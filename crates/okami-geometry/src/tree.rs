@@ -257,6 +257,15 @@ impl<T: Copy> DynamicTree<T> {
 
     /// Every leaf whose enlarged box overlaps `aabb`.
     pub fn query_aabb(&self, aabb: Aabb, stack: &mut QueryStack, mut hit: impl FnMut(ProxyId, T)) {
+        self.query_aabb_while(aabb, stack, |id, data| {
+            hit(id, data);
+            true
+        });
+    }
+
+    /// [`DynamicTree::query_aabb`] until `hit` returns false (nothing more
+    /// is visited). Returns false if it was stopped.
+    pub fn query_aabb_while(&self, aabb: Aabb, stack: &mut QueryStack, mut hit: impl FnMut(ProxyId, T) -> bool) -> bool {
         self.walk(stack, &mut hit, |b| {
             if !aabb.overlaps(b) {
                 Containment::Outside
@@ -265,14 +274,21 @@ impl<T: Copy> DynamicTree<T> {
             } else {
                 Containment::Intersects
             }
-        });
+        })
     }
 
     /// Every leaf whose enlarged box is inside or crosses `frustum`. A node
     /// wholly inside gives all its leaves with no more tests; one wholly
     /// outside is skipped with everything under it.
     pub fn query_frustum(&self, frustum: &Frustum, stack: &mut QueryStack, mut hit: impl FnMut(ProxyId, T)) {
-        self.walk(stack, &mut hit, |b| frustum.test(b));
+        self.walk(
+            stack,
+            &mut |id, data| {
+                hit(id, data);
+                true
+            },
+            |b| frustum.test(b),
+        );
     }
 
     /// The nearest leaf along `ray` within `max_t` (in lengths of its
@@ -604,7 +620,14 @@ impl<T: Copy> DynamicTree<T> {
     // --- Queries ----------------------------------------------------------
 
     /// Depth first from the root: `test` says where each node's box is.
-    fn walk(&self, stack: &mut QueryStack, hit: &mut impl FnMut(ProxyId, T), test: impl Fn(Aabb) -> Containment) {
+    /// Visits every leaf `test` doesn't rule out, until `hit` returns false;
+    /// returns false if it stopped there.
+    fn walk(
+        &self,
+        stack: &mut QueryStack,
+        hit: &mut impl FnMut(ProxyId, T) -> bool,
+        test: impl Fn(Aabb) -> Containment,
+    ) -> bool {
         let stack = &mut stack.nodes;
         stack.clear();
         if self.root != NULL {
@@ -619,14 +642,18 @@ impl<T: Copy> DynamicTree<T> {
                     Containment::Intersects => false,
                 };
             if n.is_leaf() {
-                if let Some(data) = n.data {
-                    hit(ProxyId(i), data);
+                if let Some(data) = n.data
+                    && !hit(ProxyId(i), data)
+                {
+                    stack.clear();
+                    return false;
                 }
             } else {
                 stack.push((n.child1, inside));
                 stack.push((n.child2, inside));
             }
         }
+        true
     }
 }
 

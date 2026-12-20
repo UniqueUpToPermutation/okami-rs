@@ -1,8 +1,8 @@
 # Design: collision (one `Collider` interface, two levels, a world changed by deltas)
 
-Status: **draft** (2026-12-20). **Step 1 built** (okami-geometry: `Convex`, `Placed`,
-GJK/EPA, `closest`, `intersects`, `contact`, `shape_cast`, rays per primitive); the rest
-not yet; §10 lists what's still open.
+Status: **draft** (2026-12-20). **Steps 1–2 built** (okami-geometry: `Convex`, `Placed`,
+GJK/EPA, `closest`, `intersects`, `contact`, `shape_cast`, rays per primitive; the
+`Collider` interface, `Convex` and `TriangleMesh` as colliders); the rest not yet; §10 lists what's still open.
 
 > I want to start building a physics system for the okami engine, we should
 > start with collision. I imagine we should start with defining primitives
@@ -113,42 +113,50 @@ TLAS, with boxes generalised to any `Collider`.
 
 ## 1. The `Collider` interface
 
-A collider answers queries **in its own space**. Whoever holds it under a
-transform (a TLAS instance) carries the query into that space first and the
-answer back out.
+Built (step 2, `collider.rs`). **Queries stay in the query's space**: a
+collider is handed its `Placement` (its own space carried into the query's,
+with the inverse), and answers there. A nested collider gets its parent's
+placement times its own (`Placement::then`); a primitive at the bottom
+places itself by that whole transform (`Convex::placed`, exact under any
+affine transform). (The first draft carried the query down into each
+collider's space instead; a contact's depth isn't kept by a transform that
+stretches, so under uneven scale it would come back wrong.)
 
 ```rust
-/// Anything collision queries can be asked of, in its own space.
+/// Anything collision queries can be asked of.
 pub trait Collider: Send + Sync {
     /// The box around it, in its own space.
     fn bounds(&self) -> Aabb;
     /// The first hit along `ray` within `max_t`.
-    fn raycast(&self, ray: Ray, max_t: f32, cx: &mut QueryContext) -> Option<Hit>;
-    /// Every part `query` overlaps.
-    fn overlap(&self, query: &ConvexQuery, cx: &mut QueryContext, f: &mut dyn FnMut(Part) -> Flow);
-    /// Every part `query` penetrates, with how to push it out.
-    fn contacts(&self, query: &ConvexQuery, cx: &mut QueryContext, f: &mut dyn FnMut(Contact) -> Flow);
-    /// The first time `query`, moved by `motion`, touches it (0..=max_t).
-    fn shape_cast(&self, query: &ConvexQuery, motion: Vec3, max_t: f32, cx: &mut QueryContext) -> Option<Hit>;
+    fn raycast(&self, placement: &Placement, ray: Ray, max_t: f32, cx: &mut QueryContext) -> Option<Hit>;
+    /// Every part `query` overlaps, until `f` says stop.
+    fn overlap(&self, placement: &Placement, query: &Placed, cx: &mut QueryContext,
+               f: &mut dyn FnMut(Part) -> Flow) -> Flow;
+    /// Every part `query` touches or goes into, with how to push it out.
+    fn contacts(&self, placement: &Placement, query: &Placed, cx: &mut QueryContext,
+                f: &mut dyn FnMut(Part, Contact) -> Flow) -> Flow;
+    /// The first time `query`, moved by `motion · t`, touches a part (0..=max_t).
+    fn shape_cast(&self, placement: &Placement, query: &Placed, motion: Vec3, max_t: f32,
+                  cx: &mut QueryContext) -> Option<Hit>;
 }
 ```
 
-- **The query side is always convex**: a ray, or a `ConvexQuery { shape:
-  Convex, transform: Mat4 }`, where `Convex` is a sphere, capsule, box,
-  triangle or convex hull. That's every query a game or a character
-  controller asks ("is my capsule touching anything", "how far can it move
-  this way"). Going down a level is one matrix multiply: the query's
-  transform times the instance's inverse. What a collider *contains* may be
-  anything, a triangle soup or another TLAS. (Collider-against-collider
-  pairs, mesh against mesh, are for the physics step to define.)
-- **`Hit` and `Contact` carry a `Part`**: the path of ids down to what was
-  hit. The TLAS pushes the instance's id, a mesh its triangle's index; a
+- **The query side is always convex**: a ray, or a `Placed` (a `Convex`
+  under its transform: sphere, capsule, box or triangle). That's every
+  query a game or a character controller asks ("is my capsule touching
+  anything", "how far can it move this way"). What a collider *contains*
+  may be anything, a triangle soup or another TLAS. (Collider-against-
+  collider pairs, mesh against mesh, are for the physics step to define.)
+- **`Hit` and each contact carry a `Part`**: the path of ids down to what
+  was hit. The TLAS pushes the instance's id, a mesh its triangle's index; a
   nested TLAS pushes its own. A small fixed-depth array: nothing on the
   query path allocates.
-- **`QueryContext`** holds what every level needs: the filter (layers, the
-  mask, an entity to `exclude`, so a capsule sweeping itself doesn't hit
-  its own instance), the scratch stacks for tree walks (`QueryStack`,
-  reused), and the `Part` being built. Passed down, never stored.
+- **`QueryContext`** holds what every level needs: the filter
+  (`QueryFilter`: the query's layers and mask, an id to `exclude`, so a
+  capsule sweeping itself doesn't hit its own instance), a pool of tree
+  walks' stacks (each walk takes one and gives it back, so nested walks
+  don't share one), and the `Part` so far (`within(id, …)`). Kept by the
+  caller between queries: once grown, nothing allocates.
 - **`Flow`** (`Continue`/`Stop`) lets "is anything there?" stop at the
   first part.
 - **A trait object at the leaves**: a TLAS's instances hold
@@ -163,8 +171,8 @@ pub trait Collider: Send + Sync {
 |---|---|---|
 | `Sphere`, `Capsule`, `Cuboid` | a primitive | GJK (§3); closed forms for rays |
 | `Triangle` | a primitive | GJK; Möller–Trumbore for rays |
-| `ConvexHull` | points (and faces for rays) | GJK |
-| `TriangleMesh` | triangles in its own BVH (a `DynamicTree` built once, or a static BVH later) | each triangle reached: as `Triangle` |
+| `ConvexHull` (later, with hull assets) | points (and faces for rays) | GJK |
+| `TriangleMesh` (built) | triangles in its own BVH (a `DynamicTree` built once, no margin; a static BVH later) | each triangle reached: as `Triangle` |
 | `Tlas` | instances | each instance reached: its collider, the query carried into its space |
 
 A capsule is a segment along its local Y, grown by a radius (Y up: a
@@ -428,9 +436,10 @@ world takes the transform straight from the delta, not a step later from
    (distance, closest points, overlap), the core + radius fast path,
    contacts (EPA, box SAT), shape cast, rays per primitive. Unit tests per
    pair, sheared and unevenly scaled cases, bad input.
-2. okami-geometry, the interface: `Collider`, `QueryContext`, `Part`, `Hit`,
-   `Contact`; the primitives as colliders; `TriangleMesh`. (`ConvexHull`
-   as a collider, written by hand; importing hulls from meshes can wait.)
+2. okami-geometry, the interface (**built**): `Collider`, `Placement`,
+   `QueryContext`, `QueryFilter`, `Part`, `Hit`, `Flow`; `Convex` as a
+   collider; `TriangleMesh`; `DynamicTree::query_aabb_while`. (`ConvexHull`
+   moved to step 7, with hull assets: it needs a shape that isn't `Copy`.)
 3. okami-geometry, the world: `Tlas`, `InstanceSet`, `CollisionWorld`,
    `CollisionWorldDelta`, `Owner`, filters. Unit tests including a nested
    TLAS and a shared BLAS.
@@ -441,7 +450,10 @@ world takes the transform straight from the delta, not a step later from
    `COLLISION_WORLD`; everything that used `Colliders` moved over.
 6. A capsule character: kinematic move-and-slide (shape cast, slide along
    the normal, a few iterations, depenetrate by `contacts`; ground by a
-   short cast down).
+   short cast down). Mind a mesh's **internal edges**: near the seam
+   between two triangles of one flat surface, the triangle beside also
+   touches by its edge, shallower and tilted; take the deepest contacts or
+   merge those that agree, or the character snags on seams.
 7. Hulls and meshes as assets: importers, front ends, the sim's backends.
 8. Physics: its own design.
 

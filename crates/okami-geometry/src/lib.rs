@@ -19,22 +19,32 @@
 //!   out) and [`shape_cast`] (when one moving meets the other). The
 //!   collision design (docs/design/collision.md) builds its `Collider`s on
 //!   them.
+//! - [`Collider`]: what every collision shape answers (a ray's first hit,
+//!   overlaps, contacts, shape casts), given its [`Placement`] and answering
+//!   in the query's space; [`Convex`] is one, [`TriangleMesh`] (triangles in
+//!   a tree of their own) another. A hit names what it hit by a [`Part`]
+//!   (ids down to it); a [`QueryContext`] carries the filter and reusable
+//!   working memory.
 //!
 //! Plain data, no blocks: the blocks keeping a tree (the renderer's
 //! `BoundsTree`) live in the workstream that owns it. Nothing here panics on
 //! bad input (a NaN box, an unknown proxy): it's on the live path.
 
 mod aabb;
+mod collider;
 mod contact;
 mod convex;
 mod frustum;
 mod gjk;
+mod mesh;
 mod ray;
 mod tree;
 
 pub use aabb::Aabb;
+pub use collider::{Collider, Flow, Hit, MAX_PART_DEPTH, Part, Placement, QueryContext, QueryFilter};
 pub use contact::{CAST_TOLERANCE, CastHit, Closest, Contact, closest, contact, intersects, shape_cast};
 pub use convex::{Convex, Placed};
 pub use frustum::{Containment, Frustum};
+pub use mesh::{MeshError, TriangleMesh};
 pub use ray::{Ray, SurfaceHit};
 pub use tree::{DynamicTree, ProxyId, QueryStack};
