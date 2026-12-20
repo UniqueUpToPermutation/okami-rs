@@ -457,6 +457,21 @@ world takes the transform straight from the delta, not a step later from
 7. Hulls and meshes as assets: importers, front ends, the sim's backends.
 8. Physics: its own design.
 
+## Later (owner, 2026-12-20: on the list, not yet)
+
+- **Convex decomposition**: a closed mesh cut into a few convex hulls
+  (approximate, V-HACD or CoACD style, at content build time), stored as an
+  asset whose collider is a small nested set of hulls. Needs `ConvexHull`
+  (step 7). For block levels, the cheap exact kind: merge runs of adjacent
+  cubes into the largest boxes covering them, so a floor is one box and has
+  no seams to catch on.
+- **Height fields for terrain**: a grid of heights as a collider of its
+  own, rather than terrain as a triangle mesh.
+- **A mesh's internal edges** (step 6's note): if taking the deepest
+  contacts isn't enough, flags per triangle edge made when the mesh is
+  built (whether the neighbour across it lies flat), so seam contacts are
+  corrected inside `TriangleMesh`.
+
 ## 10. Still open
 
 Nothing for steps 1–6.
