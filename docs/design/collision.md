@@ -1,0 +1,449 @@
+# Design: collision (one `Collider` interface, two levels, a world changed by deltas)
+
+Status: **draft** (2026-12-20; fifth pass with the owner's answers). Nothing
+is built yet; §10 lists what's still open.
+
+> I want to start building a physics system for the okami engine, we should
+> start with collision. I imagine we should start with defining primitives
+> (we already have some in okami-geometry), we will need a capsule for
+> players. Then we will need to build an acceleration structure. Luckily I
+> already have a BVH implemented, so we should use that. Then, we should
+> think about how to assemble a "collision world". The collision world will
+> be constant every frame and will only be updated at the end of the frame
+> in the same way that we handle everything else in the engine. So, we
+> should merge staged changes into it at the end of the frame, the input to
+> this will be a CollisionWorldDelta. Furthermore, at some point, we will
+> implement a physics engine, and the way that will work is that it will
+> run at a different framerate (probably) and send a CollisionWorldDelta to
+> the sim at the end of an update cycle. (Owner, 2026-12-20)
+
+> We don't need a new crate, we can build this into okami-geometry. For the
+> components attached, we can have them in okami-sim. But the components
+> should only be a thin layer above the CollisionWorld. E.g., a component is
+> just an identifier to something in the CollisionWorld. […] The collision
+> world is split into two parts the top layer approximation structure
+> (TLAS) and the bottom layer approximation structure (BLAS), the TLAS in
+> our case (although maybe we will have an alternative in the future, so
+> you should come up with an appropriate collider interface), allows
+> collision queries against the AABBs of collision shapes with transforms,
+> then, when we get to a bottom node, we evaluate against the BLAS, which
+> might another TLAS or a just primitive shape (triangle, sphere, capsule,
+> box, etc.). Everything should implement a generic Collider interface.
+> (Owner, 2026-12-20)
+
+> The shapes should be serialized in a global collision world, like I said,
+> components are just uuids of bottom nodes in the TLAS. Just u64 is fine.
+> (Owner, 2026-12-20)
+
+> Let's make the entity the id for bottom nodes in the TLAS then. Another
+> thing to note is that since scenes can import other scenes, there may
+> actually be multiple CollisionWorlds (they are stored as entities of the
+> root node) and the one of the bottom nodes of a TLAS can be a TLAS of
+> another entity. […] The collider attached to an entity will inherit its
+> transform relative to its in the CollisionWorld above it. […] Shapes will
+> be serialized as part of the CollisionWorld. And the collision world will
+> be attached to the scene root (or if there is a scene in another scene,
+> there will be another one attached to the subordinate scene root.)
+> (Owner, 2026-12-20)
+
+> 1) Log a warning and skip. 2) We don't need this yet. Shapes should be
+> handled like resources. (Owner, 2026-12-20)
+
+> Primitives like boxes, triangles, and capsules don't need to be handled
+> like resources. But yes, a convex hull, or a mesh for example, will be an
+> asset and should be treated like one. […] Shapes are named by scene and
+> id. But it might be the case that two scene share the same asset (e.g.,
+> convex hull, etc.) (Owner, 2026-12-20)
+
+## Decisions (owner, 2026-12-20)
+
+1. **Everything is in okami-geometry**: the `Collider` interface, the
+   primitives, the TLAS, the `CollisionWorld` and its delta. No new crate.
+2. **okami-sim's components are a thin layer**: an identifier for something
+   in the `CollisionWorld`, not the geometry itself.
+3. **Two levels.** A TLAS holds *instances* (a collider and a transform) by
+   their world AABBs; reaching a leaf, the query goes on into that
+   instance's BLAS, which is a primitive, a triangle mesh, or another TLAS.
+4. **One generic `Collider` interface** that everything implements:
+   primitives, meshes, and the TLAS itself (so it can nest, and another TLAS
+   can replace ours later).
+5. **Instances take any affine transform** (scale, even shear), as world
+   transforms do: the TLAS computes each one's world AABB from it.
+6. **The bounding volume stays the AABB** (over spheres): tight for
+   axis-aligned blocks, floors and a standing capsule, unions exact, and
+   it's what `DynamicTree` is built on.
+7. **A `CollisionWorld` is a component of a scene's root entity**, and
+   the scene's shapes are serialized in it (in the scene file). A scene
+   placed in another scene brings its own, on the placed root: there are as
+   many collision worlds as scene instances, nested as the scenes are (§5).
+   Other components are only ids (§8).
+8. **Ids are plain `u64`s**: okami-geometry stays glam-only, with no
+   dependency on okami-ecs. **A bottom node's id in a TLAS is its entity**
+   (the entity's bits as a `u64`).
+9. **Convex hulls from content can wait**: no hull importer for now.
+10. **A collider is placed relative to its collision world**: its entity's
+   world transform taken relative to the entity holding the nearest
+   collision world above it.
+11. **Primitives are plain data; hulls and meshes are assets.** A sphere,
+   capsule, box or triangle is written inline in its world's shape table.
+   A convex hull or a triangle mesh is an asset ([assets](assets.md)): a
+   counted `Resource<…>` by its own path, loaded by content, its backend
+   kept by whoever queries it, released when the last reference goes, and
+   **shared by every scene naming it** (§8).
+14. **A shape is named by its scene and its id** in that scene's world;
+   the asset it may name has a path of its own.
+12. **A `Collider` with no collision world above it is skipped**, with a
+   warning (logged once per entity).
+13. **Queries start at the top world only**, for now; asking one placed
+   scene's world by its entity can come when something needs it.
+
+## 0. What exists
+
+From 2026-12-11 ([okami-sim.md](../agents/okami-sim.md#collision-collisionrs)):
+`BoxCollider { size, center, layers }` on entities, and `CollisionTree`, a
+sim block keeping `Colliders` (a `DynamicTree<Entity>` of world AABBs, each
+box's local box and world matrix) from `Changed<BoxCollider>` and
+`Changed<WorldTransform>`, given to game blocks by the tag `COLLIDERS`:
+raycasts, points, AABB overlap. blocks-game's controller and player use it.
+
+`Colliders` is already a one-level version of this design: a tree of
+transformed boxes, the exact test in the box's own space. It becomes the
+TLAS, with boxes generalised to any `Collider`.
+
+## 1. The `Collider` interface
+
+A collider answers queries **in its own space**. Whoever holds it under a
+transform (a TLAS instance) carries the query into that space first and the
+answer back out.
+
+```rust
+/// Anything collision queries can be asked of, in its own space.
+pub trait Collider: Send + Sync {
+    /// The box around it, in its own space.
+    fn bounds(&self) -> Aabb;
+    /// The first hit along `ray` within `max_t`.
+    fn raycast(&self, ray: Ray, max_t: f32, cx: &mut QueryContext) -> Option<Hit>;
+    /// Every part `query` overlaps.
+    fn overlap(&self, query: &ConvexQuery, cx: &mut QueryContext, f: &mut dyn FnMut(Part) -> Flow);
+    /// Every part `query` penetrates, with how to push it out.
+    fn contacts(&self, query: &ConvexQuery, cx: &mut QueryContext, f: &mut dyn FnMut(Contact) -> Flow);
+    /// The first time `query`, moved by `motion`, touches it (0..=max_t).
+    fn shape_cast(&self, query: &ConvexQuery, motion: Vec3, max_t: f32, cx: &mut QueryContext) -> Option<Hit>;
+}
+```
+
+- **The query side is always convex**: a ray, or a `ConvexQuery { shape:
+  Convex, transform: Mat4 }`, where `Convex` is a sphere, capsule, box,
+  triangle or convex hull. That's every query a game or a character
+  controller asks ("is my capsule touching anything", "how far can it move
+  this way"). Going down a level is one matrix multiply: the query's
+  transform times the instance's inverse. What a collider *contains* may be
+  anything, a triangle soup or another TLAS. (Collider-against-collider
+  pairs, mesh against mesh, are for the physics step to define.)
+- **`Hit` and `Contact` carry a `Part`**: the path of ids down to what was
+  hit. The TLAS pushes the instance's id, a mesh its triangle's index; a
+  nested TLAS pushes its own. A small fixed-depth array: nothing on the
+  query path allocates.
+- **`QueryContext`** holds what every level needs: the filter (layers, the
+  mask, an entity to `exclude`, so a capsule sweeping itself doesn't hit
+  its own instance), the scratch stacks for tree walks (`QueryStack`,
+  reused), and the `Part` being built. Passed down, never stored.
+- **`Flow`** (`Continue`/`Stop`) lets "is anything there?" stop at the
+  first part.
+- **A trait object at the leaves**: a TLAS's instances hold
+  `Arc<dyn Collider>`, so primitives, meshes and nested TLASes mix in one
+  tree, and one hull or mesh is **shared** by every instance of it (a
+  hundred rocks, one hull). One virtual call per leaf reached is nothing
+  next to the test itself.
+
+## 2. The BLAS kinds
+
+| Collider | Inside | Exact test |
+|---|---|---|
+| `Sphere`, `Capsule`, `Cuboid` | a primitive | GJK (§3); closed forms for rays |
+| `Triangle` | a primitive | GJK; Möller–Trumbore for rays |
+| `ConvexHull` | points (and faces for rays) | GJK |
+| `TriangleMesh` | triangles in its own BVH (a `DynamicTree` built once, or a static BVH later) | each triangle reached: as `Triangle` |
+| `Tlas` | instances | each instance reached: its collider, the query carried into its space |
+
+A capsule is a segment along its local Y, grown by a radius (Y up: a
+standing character is an unrotated capsule).
+
+## 3. GJK and the exact tests
+
+**GJK** (Gilbert, Johnson and Keerthi, 1988) finds the distance between two
+convex shapes, or that they overlap, without ever looking at their faces.
+It needs one thing from each shape, its **support function**: the farthest
+point of the shape in a given direction (a sphere: centre + radius ×
+direction; a box: the corner whose signs match it; a hull: its point with
+the largest dot product).
+
+The idea: two shapes A and B overlap exactly when their **Minkowski
+difference** `A − B` (every `a − b`) holds the origin, and their distance is
+the origin's distance from it. `A − B` is never built: its support in a
+direction `d` is `support_A(d) − support_B(−d)`. GJK keeps a simplex (a
+point, segment, triangle or tetrahedron) of such support points, and each
+iteration replaces it with the sub-simplex nearest the origin plus a new
+support point towards the origin, until no point comes nearer (apart:
+distance and closest points) or the simplex encloses the origin (overlap).
+Usually 3–10 iterations.
+
+Why it suits this design:
+
+- **One algorithm for every pair.** n shapes need n support functions, not
+  n² hand-written tests. A new primitive is one function.
+- **Any affine transform is free.** The support of `M·A` is `M · support_A(Mᵀ
+  d)`, so a sheared box or a capsule under uneven scale (an ellipsoid-ish
+  shape) is tested exactly with no new code. That's decision 5, kept
+  exact.
+- **A radius on top is free too.** A sphere is a point grown by a radius, a
+  capsule a segment grown by one: run GJK on the cores, subtract the radii.
+  That's faster and more robust for round shapes (Box2D v3 works this
+  way). It's a fast path for rigid (or uniformly scaled) transforms; under
+  uneven scale the full support function is used.
+
+What GJK doesn't give, and what covers it:
+
+- **Penetration depth when the cores overlap**: EPA (expanding polytope),
+  which continues from GJK's final tetrahedron; SAT for box against box.
+  With rounded cores it's rare: a capsule controller keeps a skin width
+  and depenetrates from shallow contacts that GJK gives directly.
+- **Shape casts**: conservative advancement. Move the query by distance ÷
+  closing speed along `motion` and repeat until within a tolerance.
+- **Rays**: closed forms per primitive (slab test, ray–sphere,
+  ray–capsule, Möller–Trumbore), faster than GJK's ray cast.
+
+Nothing panics on bad input (NaN, a zero radius, a degenerate matrix): no
+hit, as `Aabb::repaired` and `Colliders` already do.
+
+## 4. The TLAS
+
+`Tlas` (an implementation of `Collider`) holds **instances**:
+
+```rust
+pub struct Instance {
+    pub collider: Arc<dyn Collider>,
+    pub transform: Mat4,   // any affine; the inverse kept beside it
+    pub filter: Filter,    // layers (what it is), mask (what it meets)
+    pub id: u64,           // its entity, as a u64
+}
+```
+
+on the existing `DynamicTree`, each leaf the instance's world AABB
+(`collider.bounds().transformed(transform)`, Arvo's method as now). A query
+walks the tree, and at each leaf it reaches checks the filter, carries the
+query into the instance's space by the inverse, and asks its collider.
+
+It has a mutation side the world uses (`insert`, `set_transform`,
+`set_collider`, `remove`, by an `InstanceId`) apart from `Collider`'s
+read-only side. **Another TLAS later** (a uniform grid suits a block game,
+a static BVH built once for a level) is another type with the same two
+sides: the `Collider` trait for queries and a small `InstanceSet` trait for
+the mutations, so the world is generic over it.
+
+## 5. The collision world and its delta
+
+`CollisionWorld` (okami-geometry) is the TLAS of one scene instance plus the
+scene's **shapes**: the colliders, by `u64` id, that its entities' `Collider`
+components name (a primitive now, meshes later; each behind an `Arc`, so
+every instance of a scene shares them). In okami-geometry a shape is only an
+`Arc<dyn Collider>`; that it's a resource is okami-sim's business (§8), so
+the crate stays glam-only. It's a component of the scene's root
+entity, serialized with the scene.
+
+### Nested worlds
+
+A scene placed in another brings its own world, on the entity it's placed
+on. **In the outer world's TLAS that entity is one bottom node whose
+collider is the inner world's TLAS**, placed by the entity's transform
+relative to the outer world's. A query that reaches it carries on into the
+inner world in its space, down as many levels as scenes nest. A hit's
+`Part` is the path of entities down to it (the placed scene's root, then
+the entity hit, then a triangle).
+
+```text
+level (root, CollisionWorld A)
+├─ floor         Collider(shape 1 of A)      → node in A
+├─ house         (placed scene, CollisionWorld B) → node in A, its collider B's TLAS
+│  ├─ wall       Collider(shape 1 of B)      → node in B
+│  └─ door       Collider(shape 2 of B)      → node in B
+└─ player        Collider(shape 2 of A)      → node in A
+```
+
+A shape id is looked up in the nearest world above its entity, so ids need
+only be unique within one scene file.
+
+The worlds the game asks are the top one (the default scene's root),
+whose tree holds the rest. **Nobody writes any world during a step**:
+blocks read the top one through a tag (`COLLISION_WORLD`, replacing
+`COLLIDERS`), and they change only by applying a `CollisionWorldDelta`:
+
+```rust
+pub struct CollisionWorldDelta { ops: Vec<WorldOp> }
+
+pub enum WorldOp {
+    /// Add a node to `world`, or replace its collider, filter and transform.
+    Set { world: u64, id: u64, collider: NodeCollider, transform: Mat4, filter: Filter, owner: Owner },
+    /// Move it, relative to its world: what most ops are.
+    Move { world: u64, id: u64, transform: Mat4 },
+    Remove { world: u64, id: u64 },
+    /// A world itself: made with its shapes, or gone (its nodes with it).
+    AddWorld { world: u64, shapes: Vec<(u64, Arc<dyn Collider>)> },
+    RemoveWorld { world: u64 },
+}
+
+/// What a node is: one of its world's shapes, or another world.
+pub enum NodeCollider { Shape(u64), World(u64) }
+```
+
+`world` and `id` are entities. Since every entity is in one world, `world`
+is redundant in principle, but saying it keeps applying a delta a lookup
+by key, with no hierarchy to search.
+
+**Refitting upwards.** Moving a node in an inner world can change that
+world's bounds, and so its node's box in the world above. Applying a delta
+ends by refitting, innermost first, the outer node of every world whose
+bounds changed. Cheap: one `move_proxy` per changed world, and the tree's
+enlarged boxes absorb small changes.
+
+Ordered, applied in order; `append` (later after earlier); `Clone` and
+mailable (an `Arc` clone, not the geometry, so a mesh can travel to another
+workstream for nothing); cleared keeping its capacity. **Never skipped**,
+like every delta in the engine.
+
+### When it's applied
+
+In the sim, step n:
+
+1. **Parallel**: every block reads the world as step n − 1 left it. Writes
+   to the collider components and `Transform`s are staged as always.
+2. **Between steps** the keeper applies, in order, the sim's own delta (what
+   changed in step n) and every physics delta that has arrived (§7),
+   oldest first.
+
+The ECS reports step n's changes at the start of step n + 1 (database
+load's `Changed<T>`), so in blocks "between steps" is the first thing step
+n + 1 does, before any reader (they request the keeper's tag). That's
+`CollisionTree`'s timing today: a collider moved in step n is found there
+from step n + 1.
+
+## 6. Who moves what
+
+Two different kinds of thing are in the world, and ownership means
+something different for each:
+
+- **Instances move: each has one owner.** `Owner::Sim` (placed by its
+  entity's `WorldTransform`, relative to its world's entity: the level, triggers, a kinematic character)
+  or `Owner::Physics` (a dynamic body: its transform comes only from
+  physics deltas). The sim makes no `Move` for a physics-owned instance;
+  the keeper drops a physics `Move` of a sim-owned one (logged once).
+  Without this, two sources fight over one transform every step.
+- **Shapes don't move: they're immutable and shared.** A primitive, hull or
+  mesh is behind an `Arc`, read by every instance using it and
+  by every workstream holding the world (the sim's and the physics'
+  mirror). Nobody edits it in place, so it needs no owner. To change it
+  (a hot-reloaded mesh, destructible terrain), build a new one and `Set`
+  the instances to it; whoever owns the *instance* sends that.
+- **Nested worlds are not shared: one per scene instance.** Ten houses
+  placed are ten worlds (sharing their shapes), each with its own nodes
+  keyed by its own entities, so a door can open in one house only. A
+  world is changed by deltas like the top one; its node in the world above
+  is owned like any other (a placed scene moved by the sim, or a whole
+  scene as one physics body).
+
+A dynamic body's transform must reach the ECS too, so the renderer draws it
+there. A sim block writes its `Transform` from the same physics delta; the
+world takes the transform straight from the delta, not a step later from
+`WorldTransform`.
+
+## 7. Physics, later (only what the world must allow)
+
+- A `physics` workstream at its own fixed rate, with **its own
+  `CollisionWorld`**, a mirror kept the same way.
+- sim → physics: the sim's `CollisionWorldDelta` each step (level changes,
+  the kinematic player's moves), and commands (impulses) in their own mail.
+- physics → sim: at the end of each update cycle, a delta of the dynamic
+  bodies' transforms to the keeper's inbox (`COLLISION_DELTA`). Mail is
+  lossless, so a sim step that receives several applies them all, in order.
+- Different rates: a physics delta could carry its step's time for the sim
+  or renderer to interpolate. That's for the physics design.
+
+## 8. okami-sim: the thin layer
+
+- **`CollisionWorld`, on a scene's root**: the shapes, serialized in the
+  scene file, by id (below). A placed scene (`Prefab`) gets its scene's world on the entity it's
+  placed on, when database store expands it.
+- **Shapes are entries of their scene's world, named by scene and id**
+  (decisions 11, 14). An entry is either a primitive, written inline, or
+  an asset it names:
+
+  ```toml
+  [entity.CollisionWorld.shapes]
+  1 = { box = { half_extents = [0.5, 0.5, 0.5] } }
+  2 = { capsule = { radius = 0.3, half_height = 0.6 } }
+  3 = { hull = "rocks/boulder.hull" }   # later: an asset, shared by every scene naming it
+  ```
+
+  - **Primitives** are plain data in the component: no loading, no
+    counting. The sim makes their `Arc<dyn Collider>` when it reads the
+    world (one per entry, shared by every placed copy of the scene).
+  - **Hulls and meshes** are assets, as meshes and textures are: the entry
+    holds a `Resource<ConvexHull>` (or `Resource<TriangleMesh>`) by the
+    asset's own path, so two scenes naming `rocks/boulder.hull` share one.
+    **The sim keeps their backends**: a block (as `SceneUploader` does
+    for scenes) turns `Loaded<T>` into an `Arc<dyn Collider>` in the ECS's
+    asset section by the asset's key and drops it on `Release<T>`.
+    `ColliderChanges` looks the `Arc` up there, so the delta carries no
+    resources and okami-geometry sees only the `Arc`.
+  - **An asset not loaded yet**: its nodes wait and are added the step it
+    arrives (scenes come whole, their assets settled first, so that's the
+    rare case of one set at run time). **One that failed** (assets.md A14:
+    announced, never retried): its nodes are skipped, warned once.
+  - Physics later gets the same `Loaded<T>` mail, or takes the `Arc`s from
+    the sim's deltas.
+- **`Collider(u64)`**: a shape id of the nearest world above the entity
+  (`[entity.Collider] shape = 2`, plus `layers` and `mask`). No geometry.
+  Its node's transform is the entity's `WorldTransform` relative to that
+  world's entity (`world⁻¹ · entity`). With no world above it, it's skipped
+  with a warning (decision 12).
+- `BoxCollider` scenes (blocks-game's) move to the new form once it exists:
+  each distinct box becomes a shape of the scene's world and an id on its
+  entity.
+- **`ColliderChanges`**: from `Changed<CollisionWorld>`,
+  `Changed<Collider>` and `Changed<WorldTransform>`, makes the sim's delta
+  for the step (only sim-owned moves): worlds added and removed, nodes set
+  and moved. A world's entity moving moves its node in the world above,
+  and nothing inside it (its nodes are relative to it).
+- **`CollisionWorldKeeper`**: holds the `CollisionWorld` in its output (tag
+  `COLLISION_WORLD`), applies `ColliderChanges`' delta and then its inbox's.
+  The only writer.
+- `collision.rs` is replaced; the behaviours' `raycast` node, the editor and
+  blocks-game's controller and player move to the new world, and the
+  shapes get debug drawing.
+
+## 9. Steps
+
+1. okami-geometry, primitives: `Convex` and support functions, GJK
+   (distance, closest points, overlap), the core + radius fast path,
+   contacts (EPA, box SAT), shape cast, rays per primitive. Unit tests per
+   pair, sheared and unevenly scaled cases, bad input.
+2. okami-geometry, the interface: `Collider`, `QueryContext`, `Part`, `Hit`,
+   `Contact`; the primitives as colliders; `TriangleMesh`. (`ConvexHull`
+   as a collider, written by hand; importing hulls from meshes can wait.)
+3. okami-geometry, the world: `Tlas`, `InstanceSet`, `CollisionWorld`,
+   `CollisionWorldDelta`, `Owner`, filters. Unit tests including a nested
+   TLAS and a shared BLAS.
+4. Nested worlds: `NodeCollider::World`, refitting upwards, `Part` paths
+   through worlds. Unit tests with a world in a world in a world.
+5. okami-sim: the `CollisionWorld` and `Collider` components (read from
+   scene files; prefabs bringing their worlds), `ColliderChanges`, `CollisionWorldKeeper`,
+   `COLLISION_WORLD`; everything that used `Colliders` moved over.
+6. A capsule character: kinematic move-and-slide (shape cast, slide along
+   the normal, a few iterations, depenetrate by `contacts`; ground by a
+   short cast down).
+7. Hulls and meshes as assets: importers, front ends, the sim's backends.
+8. Physics: its own design.
+
+## 10. Still open
+
+Nothing for steps 1–6.

@@ -3035,3 +3035,37 @@ WorldTransform of the camera as the view transform".
 - **Nothing is overwritten**: a taken name refuses the whole move.
 - **Rust code naming a moved file is pointed out, not changed** (agent's
   choice): the same path can be another project's, as the examples' are.
+
+## 2026-12-20: collision as one `Collider` interface over two levels
+
+- Owner: collision first, towards physics; a capsule for players; the world
+  constant during a step and changed only by merging a `CollisionWorldDelta`
+  at its end; a physics workstream later sending such deltas at its own rate.
+  Design: [collision](../design/collision.md) (draft).
+- **No new crate**: the interface, primitives, TLAS and world in
+  okami-geometry; okami-sim's components only identify things in the world.
+- **TLAS and BLAS behind one generic `Collider` interface** (owner): the TLAS
+  holds transformed instances by their AABBs, a leaf's BLAS is a primitive, a
+  mesh or another TLAS, and another TLAS can replace ours.
+- **AABBs over bounding spheres** (owner asked): tighter for blocks, floors and
+  a standing capsule, unions exact, what `DynamicTree` is built on.
+- **Instances take any affine transform**; GJK's support functions make that
+  exact for convex shapes (agent's proposal, over baking scale into shapes).
+- **One owner per instance; BLAS geometry immutable and shared** behind an
+  `Arc` (agent's proposal, answering the owner's question about hulls and
+  meshes): changing it means a new one, `Set` by the instance's owner.
+- **Shapes live in a serialized, global collision world; a component is only a
+  `u64` id** of a bottom node in it (owner). Ids are `u64`s, so okami-geometry
+  needs no okami-ecs. Hull importing waits.
+- **A `CollisionWorld` per scene instance, on its root entity**, its shapes
+  serialized in it (owner): a placed scene brings its own, which is a bottom
+  node of the world above. A bottom node's id is its entity; a collider is
+  placed relative to the nearest world above it. Nested worlds are one per
+  instance, sharing shapes (agent's note), and a moved inner node refits its
+  world's node upwards.
+- **Primitives are plain data; hulls and meshes are assets** (owner): a box,
+  capsule, sphere or triangle written inline in its world's shape table; a
+  hull or mesh a counted `Resource` by its own path, shared by every scene
+  naming it, its `Arc<dyn Collider>` backend kept by the sim, so okami-geometry
+  sees only the `Arc`. A shape is named by scene and id (owner). A `Collider`
+  with no world above it is skipped with a warning (owner).

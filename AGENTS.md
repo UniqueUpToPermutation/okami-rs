@@ -208,6 +208,14 @@ cargo doc -p okami-visual --no-deps --open           # browse the public API
   culls it per view (the camera, each cascade), each view drawing its own slice of the instances
   (the `culling` example: 1011 mesh instances drawn instead of 2885);
   okami-ecs change tracking (`In<Changed<T>>` from database load: what changed since the last step)
+- [design/collision.md](docs/design/collision.md): **collision** (draft, 2026-12-20): one
+  `Collider` trait (primitives, hulls, meshes, the TLAS itself); a TLAS of instances (a shared
+  `Arc<dyn Collider>` under any affine transform) on `DynamicTree`, each leaf's BLAS asked in its
+  own space; GJK on support functions; a `CollisionWorld` in okami-geometry, read-only during a
+  step, changed only by `CollisionWorldDelta`s between steps (the sim's own, later a physics
+  workstream's); a `CollisionWorld` on each scene instance's root (its shapes serialized there),
+  nested as scenes are; `Collider(u64)` names a shape, its node keyed by the entity; one owner per
+  node, immutable shared shapes
 - [design/tags.md](docs/design/tags.md): **tags** (built, 2026-12-11): the project's collection, hash
   sets of entities in the world, `child { tag }` in behaviours
 - [design/projects.md](docs/design/projects.md): **projects with okami as a submodule** (built,
