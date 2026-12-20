@@ -10,17 +10,31 @@
 //!   (GDC 2019): a new leaf's sibling chosen by branch and bound on the
 //!   surface area heuristic, enlarged boxes so small moves cost nothing,
 //!   tree rotations on the way back up; queries by box and by frustum.
+//! - [`Convex`]: the convex primitives (sphere, capsule, box, triangle), and
+//!   [`Placed`], one carried into a space by any affine transform (scale and
+//!   shear too), as a core grown by a radius; rays against each
+//!   ([`Convex::raycast`]).
+//! - The tests between two placed shapes, by GJK (and EPA when their cores
+//!   overlap): [`closest`], [`intersects`], [`contact`] (the shortest way
+//!   out) and [`shape_cast`] (when one moving meets the other). The
+//!   collision design (docs/design/collision.md) builds its `Collider`s on
+//!   them.
 //!
 //! Plain data, no blocks: the blocks keeping a tree (the renderer's
 //! `BoundsTree`) live in the workstream that owns it. Nothing here panics on
 //! bad input (a NaN box, an unknown proxy): it's on the live path.
 
 mod aabb;
+mod contact;
+mod convex;
 mod frustum;
+mod gjk;
 mod ray;
 mod tree;
 
 pub use aabb::Aabb;
+pub use contact::{CAST_TOLERANCE, CastHit, Closest, Contact, closest, contact, intersects, shape_cast};
+pub use convex::{Convex, Placed};
 pub use frustum::{Containment, Frustum};
-pub use ray::{BoxHit, Ray};
+pub use ray::{Ray, SurfaceHit};
 pub use tree::{DynamicTree, ProxyId, QueryStack};

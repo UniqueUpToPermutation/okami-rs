@@ -1,7 +1,8 @@
 # Design: collision (one `Collider` interface, two levels, a world changed by deltas)
 
-Status: **draft** (2026-12-20; fifth pass with the owner's answers). Nothing
-is built yet; §10 lists what's still open.
+Status: **draft** (2026-12-20). **Step 1 built** (okami-geometry: `Convex`, `Placed`,
+GJK/EPA, `closest`, `intersects`, `contact`, `shape_cast`, rays per primitive); the rest
+not yet; §10 lists what's still open.
 
 > I want to start building a physics system for the okami engine, we should
 > start with collision. I imagine we should start with defining primitives
