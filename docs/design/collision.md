@@ -106,7 +106,9 @@ GJK/EPA, `closest`, `intersects`, `contact`, `shape_cast`, rays per primitive; t
    are tiny; prefabs give many entities one definition. okami-geometry is
    unchanged (deltas already carry shapes by value).
 12. **A `Collider` with no collision world above it is skipped**, with a
-   warning (logged once per entity).
+   warning (logged once per entity). Deliberate (owner, 2026-12-20): "ignoring things
+   outside of scene bounds makes sense, it means you can effectively have two
+   scenes at once"; games won't spawn colliders at the top level.
 13. **Queries start at the top world only**, for now; asking one placed
    scene's world by its entity can come when something needs it.
 

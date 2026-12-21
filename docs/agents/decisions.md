@@ -3098,3 +3098,6 @@ WorldTransform of the camera as the view transform".
   stray small ones in the TLAS visualizer): enlarged leaves suit the
   renderer's moving objects, but padded static level blocks, and padded a
   placed scene once per level of nesting; empty prefabs showed as 0.1 boxes.
+- **Colliders outside any scene stay ignored** (owner, 2026-12-20): "it
+  means you can effectively have two scenes at once"; games won't spawn
+  colliders at the top level.
