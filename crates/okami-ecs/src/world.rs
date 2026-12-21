@@ -13,7 +13,7 @@ use crate::{
     delta::Logs,
     entity::{Adopted, Entities},
     hierarchy::{Unplaced, WorldTransform},
-    scene::{MAX_SCENE_DEPTH, Unexpanded},
+    scene::{MAX_SCENE_DEPTH, SceneIndex, Unexpanded},
     storage::AnyStorage,
     tags::{TagSets, Tags},
 };
@@ -231,7 +231,10 @@ impl World {
                 progress = true;
                 let Some(data) = data.filter(|_| depth < MAX_SCENE_DEPTH) else { continue };
                 let own_behaviour = self.get::<Behaviour>(entity).is_some();
-                for local in data.spawn_on(self, entity) {
+                for (index, local) in data.spawn_on(self, entity).into_iter().enumerate() {
+                    if self.get::<SceneIndex>(local).is_none() {
+                        self.insert(local, SceneIndex { instance: entity, index: index as u32 });
+                    }
                     // Which instance its behaviours are of (its own, if the
                     // entity placing the scene has some, aren't the scene's).
                     if !(local == entity && own_behaviour)
@@ -507,14 +510,24 @@ impl World {
         }
     }
 
-    /// Track exactly `components`, each from scratch: the next take of
-    /// each reports every entity with one (database load, built or
-    /// rebuilt: a block that's new, or kept its state, catches up).
-    pub(crate) fn track_only(&mut self, components: &[TypeId]) {
-        self.tracks.retain(|t| components.contains(&t.component));
+    /// Track `components` too, and start every track from scratch: the
+    /// next take of each reports every entity with one (database load,
+    /// built or rebuilt: a block that's new, or kept its state, catches
+    /// up). Others' tracks are kept: two workstreams may take turns on one
+    /// world (the scene editor's and Play's), each its own `Changed` pins.
+    pub(crate) fn track_also(&mut self, components: &[TypeId]) {
         for &component in components {
             self.track_type(component);
         }
+        self.restart_changes();
+    }
+
+    /// Start every track from scratch: the next take of each reports every
+    /// entity with one, as a first take does. A track starting from
+    /// scratch records nothing until it's taken, so a workstream that isn't
+    /// stepping (its turn on a shared world over) keeps no log. Done when
+    /// one workstream hands the world to another: each sees it whole.
+    pub fn restart_changes(&mut self) {
         for track in &mut self.tracks {
             track.fresh = true;
             track.log.clear();

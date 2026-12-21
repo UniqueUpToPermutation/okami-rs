@@ -108,7 +108,7 @@ pub use entity::Entity;
 pub use hierarchy::{Children, Name, Parent, PropagateTransforms, WorldTransform, propagate_transforms};
 pub use query::{AssetView, Assets, Query, QueryData, QueryView, Term, With, Without};
 pub use registry::{ComponentError, ComponentRegistry, DynamicValue, MakeFn};
-pub use scene::{MAX_SCENE_DEPTH, Prefab, Scene, SceneBackend, SceneUploader, SceneEntity, SceneImporter, SceneParams};
+pub use scene::{MAX_SCENE_DEPTH, Prefab, Scene, SceneBackend, SceneUploader, SceneEntity, SceneIndex, SceneImporter, SceneParams};
 pub use storage::{AssetSet, SparseSet};
 pub use store::{AssetStore, Despawn, DynamicStore, Instantiate, Spawn, Store};
 pub use tags::{Tagged, TaggedView, Tags, check_tag, declare_tags, declared_tags};

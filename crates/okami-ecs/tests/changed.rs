@@ -207,3 +207,31 @@ fn a_type_nobody_asks_about_isnt_tracked() {
     ws.step();
     assert!(!ecs.world().is_tracked::<Position>());
 }
+
+/// Two workstreams taking turns on one world (the scene editor's and
+/// Play's): building one keeps the other's tracks.
+#[test]
+fn a_second_workstream_on_the_world_keeps_the_firsts_tracks() {
+    let ecs = Ecs::new();
+    let _first = Workstream::build(okami_ecs::phased(&ecs, Receive::default(), See::default(), Nothing)).unwrap();
+    assert!(ecs.world().is_tracked::<Position>());
+    let _second = Workstream::build(okami_ecs::phased(&ecs, Nothing, Nudge::default(), Nothing)).unwrap();
+    assert!(ecs.world().is_tracked::<Position>(), "still the first's");
+}
+
+/// Restarting: the next take reports everything; meanwhile nothing is
+/// logged.
+#[test]
+fn restarting_the_changes_reports_every_entity_next() {
+    let mut world = World::new();
+    let a = world.spawn();
+    world.insert(a, Position(1.0));
+    let b = world.spawn();
+    world.insert(b, Position(2.0));
+    take(&mut world);
+    world.insert(a, Position(3.0));
+    world.restart_changes();
+    world.insert(b, Position(4.0));
+    assert_eq!(take(&mut world), (vec![a, b], vec![]), "all, as a first take");
+    assert_eq!(take(&mut world), (vec![], vec![]));
+}

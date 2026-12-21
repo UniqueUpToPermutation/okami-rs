@@ -626,6 +626,24 @@ impl Prefab {
 
 impl Component for Prefab {}
 
+/// Where an entity of a scene instance came from: the scene's `[[entity]]`
+/// `index` (file order; the scene's tracks' entity after them), of the
+/// instance whose [`Prefab`] is on `instance`. Put on by prefab expansion;
+/// an entity a scene's root becomes (the entity with the `Prefab` itself)
+/// keeps the one it had, from the scene placing it. The scene editor finds
+/// the file's entities by it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SceneIndex {
+    pub instance: Entity,
+    pub index: u32,
+}
+
+impl Component for SceneIndex {
+    fn map_entities(&mut self, map: &mut dyn FnMut(Entity) -> Entity) {
+        self.instance = map(self.instance);
+    }
+}
+
 /// An entity whose [`Prefab`] isn't expanded yet (kept by the world), and
 /// how deep in nested scenes it is.
 #[derive(Debug, Clone, Copy)]

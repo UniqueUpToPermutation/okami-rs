@@ -253,7 +253,7 @@ impl Block for Frame {
         let placed = |camera: &Camera, world: Option<&WorldTransform>| {
             PlacedCamera::new(*camera, world.map_or(glam::Mat4::IDENTITY, |w| w.matrix()))
         };
-        let camera = io.read(self.cameras).view().iter().next().map(|(_, (camera, world))| placed(camera, world)).unwrap_or_default();
+        let camera = crate::looked_through(&io.read(self.cameras)).unwrap_or_default();
         let sky = io.read(self.skies).view().iter().next().map(|(_, (sky,))| sky.material.key());
         let view = camera.view();
         let view_proj = camera.camera.projection(aspect) * view;

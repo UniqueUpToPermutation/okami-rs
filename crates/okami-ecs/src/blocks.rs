@@ -176,7 +176,7 @@ impl Block for DatabaseLoad {
             })
             .collect();
         // From scratch, built or rebuilt: the first step reports everything.
-        self.ecs.world_mut().track_only(&components);
+        self.ecs.world_mut().track_also(&components);
 
         let made =
             per_type::<QueryKind, QueryInfo>(r, unlinked, readers, |r, spec, info| r.output_of(spec, &info.port));

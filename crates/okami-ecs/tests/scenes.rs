@@ -13,7 +13,7 @@ use okami_asset::{
 use okami_block::{Block, Engine, Io, Nothing, Out, Ports, Workstream};
 use okami_ecs::{
     Children, Component, ComponentRegistry, DynamicDelta, Ecs, Entity, Instantiate, MAX_SCENE_DEPTH, Name, Parent,
-    Prefab, Scene, SceneBackend, SceneImporter, SceneParams, SceneUploader, World,
+    Prefab, Scene, SceneBackend, SceneImporter, SceneIndex, SceneParams, SceneUploader, World,
 };
 
 fn folder(name: &str) -> PathBuf {
@@ -247,6 +247,52 @@ fn scenes_nest_and_a_scene_in_itself_stops() {
     let before = world.len();
     world.expand_prefabs();
     assert_eq!(world.len() - before, MAX_SCENE_DEPTH as usize, "one entity per level, then it stops");
+}
+
+/// Each entity an instance makes says where it came from: its scene's
+/// entity, by place in the file, and which instance; nested scenes' their
+/// own scene's, of their own instance; an entity a scene's root becomes
+/// keeps the one from the scene placing it.
+#[test]
+fn expanded_entities_know_their_place_in_their_file() {
+    let registry = Registry::new();
+    let mut world = World::new();
+    let inner = scene(&registry, &mut world, "gen:inner", ring_and_box());
+    let mut outer = DynamicDelta::new();
+    let (lamp, holder) = (outer.spawn(), outer.spawn());
+    outer.set(lamp, Name::new("lamp"));
+    outer.set(holder, Name::new("holder"));
+    outer.set(holder, Prefab::new(inner.clone()));
+    let outer = scene(&registry, &mut world, "gen:outer", outer);
+    let e = world.spawn();
+    world.insert(e, Prefab::new(outer));
+    world.expand_prefabs();
+    let at = |name: &str| world.get::<SceneIndex>(named(&world, name)[0]).copied();
+    assert_eq!(world.get::<SceneIndex>(e), None, "the instance itself is no scene's");
+    assert_eq!(at("lamp"), Some(SceneIndex { instance: e, index: 0 }));
+    let holder = named(&world, "holder")[0];
+    assert_eq!(at("holder"), Some(SceneIndex { instance: e, index: 1 }));
+    assert_eq!(at("ring"), Some(SceneIndex { instance: holder, index: 0 }));
+    assert_eq!(at("box"), Some(SceneIndex { instance: holder, index: 1 }));
+
+    // A scene with one top entity: the entity placing it becomes it.
+    let mut rooted = ring_and_box();
+    let ring = rooted.entities().next().unwrap();
+    rooted.set_root(ring);
+    let rooted = scene(&registry, &mut world, "gen:rooted", rooted);
+    let mut placing = DynamicDelta::new();
+    let (first, second) = (placing.spawn(), placing.spawn());
+    placing.set(first, Name::new("first"));
+    placing.set(second, Prefab::new(rooted));
+    let placing = scene(&registry, &mut world, "gen:placing", placing);
+    let top = world.spawn();
+    world.insert(top, Prefab::new(placing));
+    world.expand_prefabs();
+    let second = world.get::<Children>(top).unwrap().iter().find(|&c| world.get::<Prefab>(c).is_some()).unwrap();
+    assert_eq!(world.get::<Name>(second).map(|n| n.as_str()), Some("ring"), "it became the ring");
+    assert_eq!(world.get::<SceneIndex>(second), Some(&SceneIndex { instance: top, index: 1 }), "the placing scene's");
+    let boxed = world.get::<Children>(second).unwrap().iter().next().unwrap();
+    assert_eq!(world.get::<SceneIndex>(boxed), Some(&SceneIndex { instance: second, index: 1 }));
 }
 
 #[test]

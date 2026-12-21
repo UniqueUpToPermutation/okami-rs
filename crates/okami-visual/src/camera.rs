@@ -145,6 +145,31 @@ impl Default for PlacedCamera {
     }
 }
 
+/// The [`Camera`] to look through, of several: on the same entity. The
+/// renderer draws through the first camera with one, else the first camera
+/// ([`CameraQuery`](crate::CameraQuery), [`looked_through`]). The scene
+/// editor puts it on its own camera (or on the scene's, looking through
+/// it), so the scene's cameras can stay in the world as they are.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ViewCamera;
+
+impl okami_ecs::Component for ViewCamera {}
+
+/// The camera to look through, placed: the first with a [`ViewCamera`],
+/// else the first (`None`: no camera).
+pub fn looked_through(cameras: &crate::CameraQuery) -> Option<PlacedCamera> {
+    let view = cameras.view();
+    let mut first = None;
+    for (_, (camera, world, chosen)) in view.iter() {
+        let placed = PlacedCamera::new(*camera, world.map_or(glam::Mat4::IDENTITY, |w| w.matrix()));
+        if chosen.is_some() {
+            return Some(placed);
+        }
+        first = first.or(Some(placed));
+    }
+    first
+}
+
 /// Where the camera's passes are culled from, instead of the scene's
 /// [`Camera`]: the picture is still drawn through the `Camera`, but only
 /// what this one sees is drawn in it (docs/design/visibility.md). A way to
@@ -176,6 +201,34 @@ mod tests {
         assert!(placed.view().abs_diff_eq(world.inverse(), 1e-5));
         assert!(placed.view().abs_diff_eq(camera::rh::view::look_at_mat4(eye, target, Vec3::Y), 1e-5));
         assert!(placed.forward().abs_diff_eq((target - eye).normalize(), 1e-6));
+    }
+
+    /// The camera with a `ViewCamera` is looked through, wherever it is
+    /// among the cameras; without one, the first.
+    #[test]
+    fn the_chosen_camera_is_looked_through() {
+        let ecs = okami_ecs::Ecs::new();
+        let at = |x: f32| okami_ecs::WorldTransform(Mat4::from_translation(Vec3::X * x));
+        let (a, b) = {
+            let mut world = ecs.world_mut();
+            let (a, b) = (world.spawn(), world.spawn());
+            for (e, x) in [(a, 1.0), (b, 2.0)] {
+                world.insert(e, Camera::default());
+                world.insert(e, at(x));
+            }
+            (a, b)
+        };
+        let eye = || {
+            let mut cameras = crate::CameraQuery::default();
+            cameras.refresh_from(&ecs);
+            looked_through(&cameras).map(|c| c.eye.x)
+        };
+        assert_eq!(eye(), Some(1.0), "the first");
+        ecs.world_mut().insert(b, ViewCamera);
+        assert_eq!(eye(), Some(2.0), "the chosen one");
+        ecs.world_mut().despawn(a);
+        ecs.world_mut().despawn(b);
+        assert_eq!(eye(), None);
     }
 
     /// Scales (a parent's) move it, but don't stretch what it sees; a

@@ -1,6 +1,7 @@
 # Design: the scene editor as blocks (an ECS workstream, handed to Play)
 
-Status: **draft** (2026-12-20), for the owner's review. Nothing built.
+Status: **decided** (2026-12-20); **step 1 built** (`SceneIndex`, `World::restart_changes`,
+database load keeping others' tracks, `ViewCamera`).
 
 > It's kinda obnoxious that your maze is basically invisible to me when I see
 > the editor. Can we think of a way to potential solve this kind of
@@ -41,6 +42,8 @@ frames.
    game's (plus the generic ones the sim has where they fit).
 2. **Play takes the editor's world, not a copy**: on ▶ the world is handed
    to the play workstream (the game's blocks); on ■ it's handed back.
+3. **The view can still orbit during Play** (§7.1).
+4. **▶ rebuilds the scene from the text** (§7.2).
 
 ## 1. The workstream
 
@@ -136,13 +139,14 @@ reads the world as the step began. What that shifts:
    the renderer for a frame before its removal. Instead, **a renderer
    change**: a `ViewCamera` marker; the renderer looks through the camera
    that has it, else the first. The editor's camera has it; the scene's
-   cameras stay untouched in the world, so nothing is taken out on ▶ or
-   put back on ■. "Through" moves the editor camera to the scene camera's
-   place (as now) rather than switching cameras.
+   cameras stay in the world, so nothing is taken out on ▶ or put back on
+   ■. Looking through the scene's camera moves the marker onto it (in
+   Play too, where the game moves it); orbiting moves it back. The sim's
+   `Clicks` aims from the same camera (`looked_through`).
 4. **Steps without a frame** (a command arrives between frames): the step's
    delta can't be dropped (deltas are never skipped). `publish frame`
-   keeps it and appends the next steps' until a frame is due
-   (`DatabaseDelta`'s `append`, private now, made public).
+   keeps it and appends the next steps' (`DatabaseDelta::append`) until a
+   frame is due.
 5. **Picks** are unchanged: the request goes with a frame's delta, the
    answer comes by mail a frame later at most.
 
@@ -160,11 +164,14 @@ on it). They never step the world at the same time:
   twice.
 - **`Changed<T>` is the world's too** (`World::take_changes`, per component
   type), so two workstreams taking it would split the changes between
-  them. At each handover the world's change tracks restart (a new
-  `World::restart_changes`: the next take reports every entity, as a
+  them. At each handover the world's change tracks restart
+  (`World::restart_changes`: the next take reports every entity, as a
   first take does), so the game's first step sees the whole scene, as when
   a game's scene is instantiated, and the editor's first step after ■ sees
-  the scene rebuilt.
+  the scene rebuilt. A restarted track logs nothing until it's taken, so
+  the workstream not stepping keeps no log. Building a database load used
+  to keep only its own tracks (dropping the other workstream's); it now
+  adds its own and restarts all.
 
 **▶ (`play control`):**
 
@@ -210,8 +217,8 @@ copy matches the world after each handover).
 The editor works after each step; the tests above stay green.
 
 1. **Groundwork, each tested alone:** prefab expansion puts `SceneIndex` on
-   what it makes (okami-ecs); `World::restart_changes` and a public
-   `DatabaseDelta::append` (okami-ecs); the renderer's `ViewCamera`
+   what it makes (okami-ecs); `World::restart_changes`, database load
+   keeping others' tracks (okami-ecs); the renderer's `ViewCamera`
    (okami-visual: `Frame` takes the first camera today).
 2. **The editor on an `Ecs`:** the workstream as §1 with `hello`, `scene
    text` (§2), `view`, `propagate transforms`, `publish frame` (§3.4);
@@ -224,15 +231,11 @@ The editor works after each step; the tests above stay green.
 5. Then the next design: **components that expand into entities**, in
    database store, so the maze shows in the editor.
 
-## 7. Open
+## 7. Decided (owner, 2026-12-20: "Keep orbiting during play and rebuild from text")
 
-1. **Looking around while playing.** Today the view can leave the scene's
-   camera during Play (orbit with the mouse). With the editor camera kept
-   as `EditorOnly` and `ViewCamera` moved between it and the scene's
-   camera, it still can. Keep it (games must ignore `EditorOnly` cameras),
-   or drop orbiting during Play (simpler: the editor camera taken out on ▶)?
-   Proposal: keep it.
+1. **Looking around while playing** stays: the editor camera is kept
+   (`EditorOnly`), `ViewCamera` moves between it and the scene's camera,
+   and the game ignores `EditorOnly` entities where it matters.
 2. **▶ rebuilds from the text** (§4, step 1) rather than playing the world
-   exactly as shown: playhead values, icons and a half-finished drag would
-   otherwise leak into the game. Proposal: rebuild; the world is the same,
-   only its scene is made again.
+   exactly as shown: playhead values, icons and a half-finished drag
+   don't leak into the game.

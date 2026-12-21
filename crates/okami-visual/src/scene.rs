@@ -24,7 +24,7 @@ use okami_ecs::{Component, ComponentError, ComponentRegistry, DatabaseDelta, Que
 use glam::Vec4;
 
 use crate::{
-    Ambient, Camera, CullCamera, EditorIcon, Light, Param, ParamType, Transform,
+    Ambient, Camera, CullCamera, EditorIcon, Light, Param, ParamType, Transform, ViewCamera,
     params::{ParamName, ParamValue},
     skinned_mesh::SkinnedDraw,
     sprite::SpriteDraw,
@@ -301,6 +301,7 @@ pub type RenderSet = (
     RenderSceneGlobals,
     MaterialValues,
     Camera,
+    ViewCamera,
     CullCamera,
     Sky,
     Light,
@@ -316,8 +317,9 @@ pub type RenderDelta = DatabaseDelta<RenderSet>;
 
 /// The scene-wide values (one match: the entity with them).
 pub type GlobalsQuery = Query<(RenderSceneGlobals, Option<MaterialValues>)>;
-/// Cameras, where their entities are (the first is looked through).
-pub type CameraQuery = Query<(Camera, Option<WorldTransform>)>;
+/// Cameras, where their entities are, and which is chosen to look
+/// through ([`looked_through`](crate::looked_through)).
+pub type CameraQuery = Query<(Camera, Option<WorldTransform>, Option<ViewCamera>)>;
 /// Cameras culled from instead of the scene's (the first is used).
 pub type CullCameraQuery = Query<(CullCamera, Option<WorldTransform>)>;
 /// Skies (the first is drawn).

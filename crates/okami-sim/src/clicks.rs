@@ -1,14 +1,13 @@
 //! [`Clicks`]: the mouse's clicks and moves as rays into the scene, for
 //! behaviours' `on_click` and `on_mouse_move` (docs/design/behaviours.md §8).
 
-use glam::{Mat4, UVec2, Vec2, Vec3};
+use glam::{UVec2, Vec2, Vec3};
 use okami_behaviour::Button;
 use okami_block::{Block, In, Inbox, Io, Out, Ports, Tag};
 use okami_core::{MouseButton, PointerEvent, PointerEventKind, WindowEvent, WindowEventKind};
-use okami_ecs::{Query, WorldTransform};
 use okami_engine::input::{POINTER_INPUT, WINDOW_INPUT};
 use okami_geometry::Ray;
-use okami_visual::{Camera, PlacedCamera};
+use okami_visual::PlacedCamera;
 
 /// This step's clicks ([`Clicks`]'s output).
 pub const CLICKS: Tag<Vec<Click>> = Tag::named("okami_sim::clicks");
@@ -52,7 +51,7 @@ pub struct Clicks {
     #[inbox(capacity = 16, requests = WINDOW_INPUT)]
     pub window: Inbox<WindowEvent>,
     #[input]
-    pub cameras: In<Query<(Camera, Option<WorldTransform>)>>,
+    pub cameras: In<okami_visual::CameraQuery>,
     #[output(provides = CLICKS)]
     pub clicks: Out<Vec<Click>>,
     #[output(provides = MOUSE_MOVE)]
@@ -80,9 +79,7 @@ impl Block for Clicks {
         let mut clicks = io.write(self.clicks);
         clicks.clear();
         let cameras = io.read(self.cameras);
-        let camera = cameras.view().iter().next().map(|(_, (camera, world))| {
-            PlacedCamera::new(*camera, world.map_or(Mat4::IDENTITY, |w| w.matrix()))
-        });
+        let camera = okami_visual::looked_through(&cameras);
         for event in io.receive(self.pointer) {
             match event.kind {
                 PointerEventKind::Moved { x, y } => self.cursor = Some(Vec2::new(x, y)),
