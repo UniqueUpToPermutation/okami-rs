@@ -216,6 +216,11 @@ cargo doc -p okami-visual --no-deps --open           # browse the public API
   workstream's); a TLAS per scene instance, keyed by its root entity, nested as scenes are; the
   `Collider` component holds its shape (inline primitive or asset path) and the world is a cache
   built from components; deltas name everything by entity; only assets shared; one owner per node
+- [design/editor-blocks.md](docs/design/editor-blocks.md): **the scene editor as blocks** (draft,
+  2026-12-20, nothing built): the editor an ECS workstream like the sim (database load, a block per
+  job: scene text, selection, playhead, gizmo, view, pick, icons, outline, the sim's visualizers and
+  transforms, database store), the edited scene a real `Prefab` instance; ▶ hands the same world to
+  the play workstream and ■ hands it back (one `Ecs`, taking turns; rebuilt from the text)
 - [design/tags.md](docs/design/tags.md): **tags** (built, 2026-12-11): the project's collection, hash
   sets of entities in the world, `child { tag }` in behaviours
 - [design/projects.md](docs/design/projects.md): **projects with okami as a submodule** (built,

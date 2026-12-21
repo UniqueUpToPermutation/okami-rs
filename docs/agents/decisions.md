@@ -3135,3 +3135,15 @@ WorldTransform of the camera as the view transform".
 - **A body steps up onto a low body in the contact solve** (agent's fix,
   from the maze demo): the level's step-up leaves bodies out, so walking
   into a platform 0.2 high was an overlap pushed back sideways.
+
+## 2026-12-20: the scene editor becomes an ECS workstream (draft design)
+
+- **The editor is split into blocks** (owner: "I think we should split the
+  editor into blocks so I can better understand the code"): today `Editor`
+  does everything inside the one `EditScene` block, unseen in the graph.
+  It becomes an ECS workstream like the sim with only the editor's blocks
+  ([editor-blocks](../design/editor-blocks.md)).
+- **Play takes the editor's world** (owner): one `Ecs`, the editor and the
+  play workstream taking turns; the renderer's copy stays whole because
+  `World::collect` tracks changes in the world, per set. Chosen over a
+  chain of blocks passing a plain `World` along (a second, home-made ECS).
