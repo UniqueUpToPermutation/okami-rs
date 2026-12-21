@@ -1,9 +1,9 @@
 # Design: collision (one `Collider` interface, two levels, a world changed by deltas)
 
-Status: **draft** (2026-12-20). **Steps 1–3 built** (okami-geometry: `Convex`, `Placed`,
+Status: **draft** (2026-12-20). **Steps 1–4 built** (okami-geometry: `Convex`, `Placed`,
 GJK/EPA, `closest`, `intersects`, `contact`, `shape_cast`, rays per primitive; the
 `Collider` interface, `Convex` and `TriangleMesh` as colliders; `Tlas`, `InstanceSet`,
-`CollisionWorld`, `CollisionWorldDelta`, `Owner`); the rest not yet; §10 lists what's still open.
+`CollisionWorld` (a TLAS per scene, nested), `CollisionWorldDelta`, `Owner`); the rest not yet; §10 lists what's still open.
 
 > I want to start building a physics system for the okami engine, we should
 > start with collision. I imagine we should start with defining primitives
@@ -253,73 +253,97 @@ the mutations, so the world is generic over it.
 
 ## 5. The collision world and its delta
 
-`CollisionWorld` (okami-geometry) is the TLAS of one scene instance plus the
-scene's **shapes**: the colliders, by `u64` id, that its entities' `Collider`
-components name (a primitive now, meshes later; each behind an `Arc`, so
-every instance of a scene shares them). In okami-geometry a shape is only an
-`Arc<dyn Collider>`; that it's a resource is okami-sim's business (§8), so
-the crate stays glam-only. It's a component of the scene's root
-entity, serialized with the scene.
+Built (steps 3–4, `world.rs`). `CollisionWorld` (okami-geometry) holds **one
+TLAS per scene instance, keyed by the scene's root entity**, and which scene
+each node is in. In okami-sim, the scene's shapes are serialized in a
+`CollisionWorld` component on its root (§8); here a node holds what it is
+directly:
+
+```rust
+pub enum NodeCollider {
+    Primitive(Convex),          // the node's own value
+    Asset(Arc<dyn Collider>),   // a mesh or hull asset: shared by everything naming it
+    Scene,                      // the TLAS of the scene whose root is this node
+}
+```
+
+**Only assets are shared** (owner, 2026-12-20: "Assets are shared across
+the program but nothing else is"). A primitive belongs to its node; a
+scene's TLAS belongs to this world and changes in place, so a door opens in
+one placed house only.
 
 ### Nested worlds
 
-A scene placed in another brings its own world, on the entity it's placed
-on. **In the outer world's TLAS that entity is one bottom node whose
-collider is the inner world's TLAS**, placed by the entity's transform
-relative to the outer world's. A query that reaches it carries on into the
-inner world in its space, down as many levels as scenes nest. A hit's
-`Part` is the path of entities down to it (the placed scene's root, then
-the entity hit, then a triangle).
+A scene placed in another brings its own TLAS. **In the scene above, its
+root entity is one node whose collider is that TLAS** (`NodeCollider::Scene`:
+the node's id *is* the placed scene's root, so it names it with no other
+handle), placed relative to the scene above's root. A query that reaches it
+carries on into that scene, down as many levels as scenes nest; a hit's
+`Part` is the path of entities down to it (the placed scene's root, then the
+entity hit, then a triangle). Each scene answers as a `Collider`
+(`SceneRef`), so everything still goes through the one interface.
 
 ```text
-level (root, CollisionWorld A)
-├─ floor         Collider(shape 1 of A)      → node in A
-├─ house         (placed scene, CollisionWorld B) → node in A, its collider B's TLAS
-│  ├─ wall       Collider(shape 1 of B)      → node in B
-│  └─ door       Collider(shape 2 of B)      → node in B
-└─ player        Collider(shape 2 of A)      → node in A
+level (root 100: its TLAS)
+├─ floor    node in 100
+├─ house    root 200 of a placed scene: node in 100, its collider 200's TLAS
+│  ├─ wall  node in 200
+│  └─ door  node in 200
+└─ player   node in 100
 ```
 
-A shape id is looked up in the nearest world above its entity, so ids need
-only be unique within one scene file.
-
-The worlds the game asks are the top one (the default scene's root),
-whose tree holds the rest. **Nobody writes any world during a step**:
-blocks read the top one through a tag (`COLLISION_WORLD`, replacing
-`COLLIDERS`), and they change only by applying a `CollisionWorldDelta`:
+Queries start at the **top scenes** (those not placed in another: the
+default scene's root). **Nobody writes the world during a step**: blocks
+read it through a tag (`COLLISION_WORLD`, replacing `COLLIDERS`), and it
+changes only by applying a `CollisionWorldDelta`, **everything in it named
+by entity** (owner: "Deltas should name the scene they change only by the
+entity id, not by anything else"):
 
 ```rust
-pub struct CollisionWorldDelta { ops: Vec<WorldOp> }
+pub struct CollisionWorldDelta { from: Owner, ops: Vec<WorldOp> }
 
 pub enum WorldOp {
-    /// Add a node to `world`, or replace its collider, filter and transform.
-    Set { world: u64, id: u64, collider: NodeCollider, transform: Mat4, filter: Filter, owner: Owner },
-    /// Move it, relative to its world: what most ops are.
-    Move { world: u64, id: u64, transform: Mat4 },
-    Remove { world: u64, id: u64 },
-    /// A world itself: made with its shapes, or gone (its nodes with it).
-    AddWorld { world: u64, shapes: Vec<(u64, Arc<dyn Collider>)> },
-    RemoveWorld { world: u64 },
+    AddScene { root: u64 },                       // an empty TLAS for a scene
+    RemoveScene { root: u64 },                    // it, all in it, and its node above
+    Set { scene: u64, id: u64, collider: NodeCollider, transform: Mat4,
+          layers: u32, mask: u32, owner: Owner }, // into `scene` (by root entity)
+    Move { id: u64, transform: Mat4 },            // only from the node's owner
+    Remove { id: u64 },
 }
-
-/// What a node is: one of its world's shapes, or another world.
-pub enum NodeCollider { Shape(u64), World(u64) }
 ```
 
-`world` and `id` are entities. Since every entity is in one world, `world`
-is redundant in principle, but saying it keeps applying a delta a lookup
-by key, with no hierarchy to search.
+`Move` and `Remove` name only the entity: the world knows which scene holds
+it. A `Set` of an entity that's in another scene moves it there. Refused
+ops are reported (`Refusal`: not the owner, a missing node or scene, a scene
+that would hold itself, a transform that can't be undone) for the caller to
+log; nothing panics.
 
-**Refitting upwards.** Moving a node in an inner world can change that
-world's bounds, and so its node's box in the world above. Applying a delta
-ends by refitting, innermost first, the outer node of every world whose
-bounds changed. Cheap: one `move_proxy` per changed world, and the tree's
+**Refitting upwards.** Moving a node in a placed scene can change that
+scene's box, and so its node's box in the scene above. Applying a delta
+ends by refitting, innermost first, the node of every scene whose box may
+have changed. Cheap: one `move_proxy` per changed scene, and the tree's
 enlarged boxes absorb small changes.
 
-Ordered, applied in order; `append` (later after earlier); `Clone` and
-mailable (an `Arc` clone, not the geometry, so a mesh can travel to another
-workstream for nothing); cleared keeping its capacity. **Never skipped**,
+Ordered, applied in order; `append` (only from the same sender: its moves
+would count as this one's); `Clone` and mailable (assets go as an `Arc`
+clone, not the geometry); cleared keeping its capacity. **Never skipped**,
 like every delta in the engine.
+
+### Two worlds, one channel
+
+(Owner, 2026-12-20: "the physics workflow and the simulation workflow will
+maintain effectively two separate collision worlds (sharing only assets),
+and they will synchronize with each other between updates. Otherwise, there
+should be absolutely no communication between these two different collision
+worlds.")
+
+- The sim and the physics each keep a `CollisionWorld` of their own. They
+  share nothing but asset colliders.
+- **Deltas are the only channel**, and self-contained: primitives by value,
+  assets by their handle, everything else by entity.
+- **`apply` reads a delta without consuming it**, so the sim applies its
+  own delta to its world and mails the very same delta to the physics:
+  both worlds go through identical changes.
 
 ### When it's applied
 
@@ -449,10 +473,15 @@ world takes the transform straight from the delta, not a step later from
    from the same sender) and `apply`, which reports what it refused
    (`Refusal`: a move by someone not the owner, a missing instance, a
    transform that can't be undone) for the caller to log. Anyone may set or
-   remove; only the owner moves. Unit tests including a nested TLAS and a
-   shared mesh. The `world` field and world ops of §5 are step 4's.
-4. Nested worlds: `NodeCollider::World`, refitting upwards, `Part` paths
-   through worlds. Unit tests with a world in a world in a world.
+   remove; only the owner moves. Restructured by step 4.
+4. Nested worlds (**built**): one TLAS per scene by root entity,
+   `NodeCollider` (`Primitive` by value, `Asset` shared, `Scene`), deltas
+   naming everything by entity (`AddScene`, `RemoveScene`, `Set` into a
+   scene, `Move`/`Remove` by entity alone), refitting upwards, `SceneRef`
+   (a scene as a `Collider`), `apply` by reference (one delta, two worlds).
+   Unit tests: a door moving in its own house only, scenes three deep
+   refitting all the way up, cycles refused, only assets shared, two worlds
+   kept in step by deltas alone.
 5. okami-sim: the `CollisionWorld` and `Collider` components (read from
    scene files; prefabs bringing their worlds), `ColliderChanges`, `CollisionWorldKeeper`,
    `COLLISION_WORLD`; everything that used `Colliders` moved over.

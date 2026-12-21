@@ -3069,3 +3069,18 @@ WorldTransform of the camera as the view transform".
   naming it, its `Arc<dyn Collider>` backend kept by the sim, so okami-geometry
   sees only the `Arc`. A shape is named by scene and id (owner). A `Collider`
   with no world above it is skipped with a warning (owner).
+
+## 2026-12-20: collision deltas name everything by entity; only assets are shared
+
+- **Deltas name scenes and nodes only by entity** (owner): a scene by its root
+  entity, a node by its own; `Move`/`Remove` by entity alone (the world knows
+  the scene), a placed scene a node whose id is its root.
+- **Only assets are shared** (owner): primitives by value in their node, a
+  scene's TLAS owned by the world and changed in place (one per placed copy),
+  meshes and hulls behind an `Arc`.
+- **The sim and the physics keep two worlds, sharing only assets, in step by
+  deltas alone** (owner): no other communication. `apply` takes the delta by
+  reference so one delta goes to both (agent's choice).
+- **Queries stay in the query's space** (agent's choice, step 2): a collider
+  gets its placement; carrying the query down wouldn't keep contact depths
+  under uneven scale.
