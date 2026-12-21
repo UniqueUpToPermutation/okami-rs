@@ -331,6 +331,32 @@ fn room(world: &CollisionWorld, bodies: &[BodyInput], moving: &[Moving], i: usiz
     }
 }
 
+/// How far up body `i` goes to stand on body `j` (both where they are
+/// now), if that's a step it can take: it was on the ground, `j`'s top is
+/// walkable and no more than its `step_height` above, and the level leaves
+/// room above. The level's steps are `move_alone`'s; this is the same for
+/// bodies, which the level's queries leave out.
+fn step_onto(world: &CollisionWorld, bodies: &[BodyInput], moving: &[Moving], i: usize, j: usize, cx: &mut QueryContext) -> Option<Vec3> {
+    let b = &bodies[i];
+    let step = b.body.step_height;
+    if !b.was_grounded || b.body.inverse_mass() == 0.0 || step.is_nan() || step <= 0.0 {
+        return None;
+    }
+    let solver = Solver::new(world, b);
+    let up = solver.up;
+    let raised = b.shape.translated(moving[i].offset + up * step);
+    let them = bodies[j].shape.translated(moving[j].offset);
+    if contact(&raised, &them).is_some_and(|c| c.depth > 1e-5) {
+        return None; // still inside it a step up: too high
+    }
+    let hit = shape_cast(&raised, -up * step, &them, 1.0)?;
+    if hit.normal.dot(up) < EDGE_SUPPORT || !solver.walkable(hit.normal) {
+        return None;
+    }
+    let lift = up * (step * (1.0 - hit.t) + solver.skin);
+    (room(world, bodies, moving, i, lift, cx) > 0.999).then_some(lift)
+}
+
 /// Part 2: overlaps between bodies and with the level, shared by inverse
 /// mass, in rounds; then each body of finite mass out of the level.
 fn solve_contacts(world: &CollisionWorld, bodies: &[BodyInput], moving: &mut [Moving], cx: &mut QueryContext) {
@@ -348,19 +374,27 @@ fn solve_contacts(world: &CollisionWorld, bodies: &[BodyInput], moving: &mut [Mo
                     continue;
                 }
                 let Some(c) = overlap(bodies, moving, i, j) else { continue };
-                let skin = Solver::skin_of(&bodies[i].body).max(Solver::skin_of(&bodies[j].body));
-                let push = c.normal * (c.depth + skin);
-                // Shares by inverse mass; what one can't take (the level is
-                // in the way: a crate against a wall) the other takes.
-                let (di, dj) = (push * (w[i] / total), -push * (w[j] / total));
-                let (ri, rj) = (room(world, bodies, moving, i, di, cx), room(world, bodies, moving, j, dj, cx));
-                if w[i] > 0.0 {
-                    correction[i] += di * ri - dj * (1.0 - rj);
-                }
-                if w[j] > 0.0 {
-                    correction[j] += dj * rj - di * (1.0 - ri);
-                }
                 any = true;
+                // Walking into a body no higher than a step: up onto it, as
+                // onto a ledge (a platform, an elevator that's down).
+                if let Some(lift) = step_onto(world, bodies, moving, i, j, cx) {
+                    correction[i] += lift;
+                } else if let Some(lift) = step_onto(world, bodies, moving, j, i, cx) {
+                    correction[j] += lift;
+                } else {
+                    let skin = Solver::skin_of(&bodies[i].body).max(Solver::skin_of(&bodies[j].body));
+                    let push = c.normal * (c.depth + skin);
+                    // Shares by inverse mass; what one can't take (the level
+                    // is in the way: a crate against a wall) the other takes.
+                    let (di, dj) = (push * (w[i] / total), -push * (w[j] / total));
+                    let (ri, rj) = (room(world, bodies, moving, i, di, cx), room(world, bodies, moving, j, dj, cx));
+                    if w[i] > 0.0 {
+                        correction[i] += di * ri - dj * (1.0 - rj);
+                    }
+                    if w[j] > 0.0 {
+                        correction[j] += dj * rj - di * (1.0 - ri);
+                    }
+                }
                 if met.insert((i, j)) {
                     let closing = (closing_velocity(&bodies[i]) - closing_velocity(&bodies[j])).dot(c.normal);
                     let impulse = (-closing).max(0.0) / total;
@@ -1106,6 +1140,29 @@ mod tests {
         // A step behind it (0.075): the first, before it knew what it stood on.
         assert!((rider.z - lift.z).abs() < 0.08 && (rider.x - lift.x).abs() < 1e-3, "rode along: {rider} on {lift}");
         assert!(things[1].motion.grounded && things[1].motion.ground == Some(Entity::from_bits(Thing::id(0))));
+    }
+
+    #[test]
+    fn walking_into_a_low_platform_steps_up_onto_it_but_not_a_high_one() {
+        let world = level(20.0, 0.2);
+        for (top, onto) in [(0.2, true), (0.5, false)] {
+            let platform = Convex::Cuboid { half_extents: Vec3::new(1.0, top * 0.5, 1.0) };
+            let mut things = [
+                Thing::new(platform, Vec3::new(-5.0, top * 0.5, -5.0), f32::INFINITY, Vec3::ZERO, false),
+                Thing::new(CAPSULE, Vec3::new(-7.0, 0.81, -5.0), 80.0, Vec3::X * 2.0, true),
+            ];
+            for _ in 0..30 {
+                tick(&world, &mut things);
+            }
+            let (feet, motion) = (things[1].at - FEET, &things[1].motion);
+            if onto {
+                assert!(feet.x > -5.0 && (feet.y - (top + 0.01)).abs() < 0.02, "on it: {feet}");
+                assert_eq!(motion.ground, Some(Entity::from_bits(Thing::id(0))), "{motion:?}");
+            } else {
+                assert!(feet.x < -6.25 && feet.y < 0.05, "stopped at its side: {feet}");
+            }
+            assert!(things[0].at.abs_diff_eq(Vec3::new(-5.0, top * 0.5, -5.0), 1e-5), "nothing moved it");
+        }
     }
 
     #[test]

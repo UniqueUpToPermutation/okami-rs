@@ -584,6 +584,13 @@ give a constraint for the velocity of a kinematic body".
   where they are this step, not a step behind; a pair meets if each one's
   mask shares a bit with the other's layers. O(n²) pairs with a box test:
   enough for a handful; a tree when there are crowds.
+- **Stepping onto bodies**: the level's step-up leaves bodies out, so the
+  contact solve does it for them: a body that was on the ground, overlapping
+  another whose top is walkable and no more than its `step_height` above,
+  goes up onto it instead of sharing the overlap (a platform, an elevator
+  that's down; found by the maze demo, where the character couldn't get
+  onto a lift 0.2 high). Not onto a body still overlapped a step up (a
+  crate, another character), nor without room above.
 - **Ground and riding** (`settle`): the ground under each body where it
   ended: the level, or another body (a cast against its shape this step).
   On another body, `ground` names it, and next step the body is first

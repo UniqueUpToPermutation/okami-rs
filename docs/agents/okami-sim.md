@@ -254,7 +254,7 @@ against a hand-built `CollisionWorld`: falling, walls, corners, ramps
 falling off a high one, push-out, the plane clipping (a floor corner
 too); equal masses meeting in the middle, 80 kg shoving 20 kg at the
 inelastic speed and the impulse of their first touch, a crate against a
-wall not pushed into it, an elevator carrying a rider up exactly, a
+wall not pushed into it, stepping onto a low platform but not a high one, an elevator carrying a rider up exactly, a
 platform carrying one sideways, an elevator crushing one into a ceiling,
 a landing's impulse. `tests/kinematic.rs`: a real sim (falls, lands,
 walks; no `Collider`: skipped; an infinite platform carrying a rider whose

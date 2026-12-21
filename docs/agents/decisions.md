@@ -3132,3 +3132,6 @@ WorldTransform of the camera as the view transform".
   are part of it (they only excluded the body's own node before).
 - **A body with no `WorldTransform` yet waits a step** (agent's fix): on
   its first step the block placed it at the origin.
+- **A body steps up onto a low body in the contact solve** (agent's fix,
+  from the maze demo): the level's step-up leaves bodies out, so walking
+  into a platform 0.2 high was an overlap pushed back sideways.

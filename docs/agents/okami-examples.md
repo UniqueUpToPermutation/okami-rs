@@ -48,7 +48,8 @@ cargo xtask golden                             # review failures (examples/golde
   text's note glow, tentacles' phase, notes' keys); `hue`.
 - `src/headless.rs`: `render(name, game, time, (w, h), out)` (and
   `render_project(dir, …)`, the same for a project anywhere: a game's
-  snapshots, e.g. a game's `snapshot` example): the
+  snapshots, e.g. a game's `snapshot` example; `OKAMI_SCENE` starts
+  another scene, as `okami_engine::main` does): the
   project's own `config/engine.toml`, but modules `content` and `sim`
   only (content built into `out`, `rate` 1e6: no pacing; sim
   `fixed_dt` 1/60, `deltas` 2), `Runtime::start` (never `startup`: no
