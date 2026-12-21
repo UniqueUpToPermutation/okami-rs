@@ -231,6 +231,24 @@ Rebuilt 2026-12-20 on okami-geometry's collision world
   with its own capsule and a hat moving as one, removal and despawning, a
   collider with no scene skipped); behaviours' raycast tests.
 
+## Kinematic bodies (`kinematic.rs`)
+
+Built 2026-12-20 ([collision](../design/collision.md) §11). `KinematicBody`
+(scene files: `[entity.KinematicBody] velocity`, `max_slope` (degrees),
+`step_height`, `skin`, `up`; registered) beside a `Collider`; the game sets
+`velocity` (gravity is the game's), `MoveKinematicBodies` (`move kinematic
+bodies`, after `collision world`) moves the body against the world as the
+step began (its own node excluded) and writes its `Transform` (the
+solver's: don't write it from the game the same step) and
+`KinematicMotion` (`velocity` with what blocked it taken out, `moved`,
+`grounded`, `ground_normal`, `touched`). `move_body` is plain (no ECS), so
+it's unit-tested against a hand-built `CollisionWorld`: falling, walls,
+corners, ramps (walkable and not), steps (low and high), snapping off a
+low ledge and falling off a high one, push-out, the plane clipping.
+`tests/kinematic.rs`: a real sim (falls, lands, walks; no `Collider`:
+skipped). The `velocity` a game sets in step n is read in n + 1 (queries are
+the start-of-step world).
+
 ## Play (`play.rs`)
 
 The scene editor's ▶ (design/scene-editor.md §2, *Play*). With `paused`

@@ -1,6 +1,6 @@
 # Design: collision (one `Collider` interface, two levels, a world changed by deltas)
 
-Status: **draft** (2026-12-20). **Steps 1–5 built** (okami-geometry: `Convex`, `Placed`,
+Status: **draft** (2026-12-20). **Steps 1–6 built** (okami-geometry: `Convex`, `Placed`,
 GJK/EPA, `closest`, `intersects`, `contact`, `shape_cast`, rays per primitive; the
 `Collider` interface, `Convex` and `TriangleMesh` as colliders; `Tlas`, `InstanceSet`,
 `CollisionWorld` (a TLAS per scene, nested), `CollisionWorldDelta`, `Owner`); the rest not yet; §10 lists what's still open.
@@ -509,14 +509,57 @@ of what's drawn: **only components are serialized** (decision 15).
 5. (**built**) okami-sim: the `Collider` component (its shape inline, read from scene
    files), a TLAS per scene root, `ColliderChanges`, `CollisionWorldKeeper`,
    `COLLISION_WORLD`; everything that used `Colliders` moved over.
-6. A capsule character: kinematic move-and-slide (shape cast, slide along
-   the normal, a few iterations, depenetrate by `contacts`; ground by a
-   short cast down). Mind a mesh's **internal edges**: near the seam
-   between two triangles of one flat surface, the triangle beside also
-   touches by its edge, shallower and tilted; take the deepest contacts or
-   merge those that agree, or the character snags on seams.
+6. (**built**) Kinematic bodies (§11): `KinematicBody` (a desired
+   velocity, constrained by the world) beside a `Collider`,
+   `MoveKinematicBodies`, `KinematicMotion`; move-and-slide, push-out by the
+   deepest contact (a mesh's internal edges), slopes, steps, snapping to
+   the ground. Unit tests against a hand-built world; a real sim's.
 7. Hulls and meshes as assets: importers, front ends, the sim's backends.
 8. Physics: its own design.
+
+## 11. Kinematic bodies
+
+Built (step 6, `okami-sim/src/kinematic.rs`). Owner, 2026-12-20: "implement
+character control as kinematics bodies components, where we effectively
+give a constraint for the velocity of a kinematic body".
+
+- **`KinematicBody { velocity, max_slope, step_height, skin, up }`**: the
+  game sets a desired velocity; every surface the body touches (normal `n`)
+  allows only `v · n ≥ 0`, and what's left moves it. Kinematic: collisions
+  constrain it, nothing pushes it. With physics, its velocity will be
+  prescribed (dynamic bodies are pushed out of its way).
+- **Its shape is the entity's `Collider`, a separate component** (owner);
+  without one it's skipped, warned once.
+- **Gravity, jumping, acceleration are the game's** (owner: game gravity is
+  often not physics gravity). The game reads **`KinematicMotion`** (written
+  by the solver: `velocity` with what blocked it taken out, `moved`,
+  `grounded`, `ground_normal`, `touched`) and sets the next velocity.
+  Separate components, so the game and the solver never write the same one.
+- **`MoveKinematicBodies`** (sim Parallel, after the collision world, before
+  `propagate transforms`): per body, `move_body` (plain, no ECS) against the
+  world as the step began, its own node left out (`QueryFilter::exclude`;
+  a body that's a scene root leaves out its whole scene). It writes the
+  body's `Transform` (the move carried into the parent's space): **the
+  solver's**, a game writing it the same step would race it.
+- **`move_body`**: push out of overlaps (the deepest contact each time, to
+  `skin` away: a mesh's internal edges report shallower, tilted ones); slide
+  (shape cast, stop `skin` short along the normal, clip what's left and the
+  velocity by every plane met: along one, along the crease of two, or
+  nothing; up to 4 slides); a surface steeper than `max_slope` is a wall
+  while not falling (its normal laid flat, so it isn't climbed); **step
+  up** when walking into a wall (up by at most `step_height`, across, down
+  onto ground no more than `step_height` above the current ground, measured
+  face to face: a rounded foot catching a higher ledge's rim mustn't climb
+  it stage by stage); **ground** by a short cast down, judged by **the face
+  under the contact** (a short ray just past it: a foot on a ledge's rim
+  stands on the flat top, not the tilted edge normal), and only if the
+  contact is within about 75° of straight down (a side grazing a rim
+  slips off); **snap down** by up to `step_height` when it walked off a
+  slope or low ledge while grounded and not rising.
+- **A step behind**, as every query: two bodies moving into each other the
+  same step may overlap a little; the next step pushes them apart.
+- Later, for physics: a `Move` op carrying the body's velocity, so a
+  dynamic body it hits gets pushed by it.
 
 ## Later (owner, 2026-12-20: on the list, not yet)
 

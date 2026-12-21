@@ -3101,3 +3101,16 @@ WorldTransform of the camera as the view transform".
 - **Colliders outside any scene stay ignored** (owner, 2026-12-20): "it
   means you can effectively have two scenes at once"; games won't spawn
   colliders at the top level.
+
+## 2026-12-20: kinematic bodies
+
+- **Character control is a kinematic body: a velocity constraint** (owner):
+  the game sets a desired velocity, the world's surfaces allow only
+  `v · n ≥ 0`, the rest moves the body; nothing pushes it.
+- **Gravity is the game's** (owner: "often it is different from physics
+  gravity"); the body reports `KinematicMotion` for the game to use.
+- **A `KinematicBody` sits beside a `Collider`** (owner), the shape not
+  repeated.
+- **Ground is judged by the face under the contact, steps face to face**
+  (agent's, from failing tests): a rounded foot on a ledge's rim reports a
+  tilted normal; measured per attempt, it climbed a too-high ledge in stages.

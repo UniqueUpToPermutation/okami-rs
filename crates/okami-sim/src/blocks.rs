@@ -157,6 +157,8 @@ pub struct SimParallel {
     pub collider_changes: Child<crate::ColliderChanges>,
     /// The collision world (tag `COLLISION_WORLD`), for the game's blocks to query.
     pub collision: Child<crate::CollisionWorldKeeper>,
+    /// Moves kinematic bodies by their desired velocity, against the collision world.
+    pub kinematic: Child<crate::MoveKinematicBodies>,
     /// Every block's debug drawing, mailed to the renderer each step.
     pub debug_draw: Child<okami_visual::debug::CollectDebugDraw>,
     /// The default scene, until the workstream's Begin gets it (it hands
@@ -228,6 +230,9 @@ impl Block for SimParallel {
         // The collision world (tag COLLISION_WORLD): game blocks request it.
         self.collider_changes = r.child("collider changes", crate::ColliderChanges::default());
         self.collision = r.child("collision world", crate::CollisionWorldKeeper::default());
+        // After the collision world (it requests COLLISION_WORLD); before
+        // `propagate transforms` (late), which takes its Transform writes.
+        self.kinematic = r.child("move kinematic bodies", crate::MoveKinematicBodies::default());
         // Late: links the game's track control to `animate` (see `TrackControlLinks`).
         r.late_child("track control links", okami_ecs::TrackControlLinks, LateScope::Parallel);
         // What's turned on in VS Code's Debugging tab.
