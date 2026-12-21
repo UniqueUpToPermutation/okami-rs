@@ -6,12 +6,12 @@
 //!   begin     await editor: sleeps until a command, a frame drawn, a play's
 //!                           step or a frame due; paces frames; Play's phases
 //!                           (▶, ■); skips Parallel while the play has the world
+//!             hello         `ready` first; `config` → the renderer's live settings;
+//!                           `visualizers` → the renderer, the play and `visualize`
 //!             viewport size `resize`: the frames' size from the next frame on
 //!             play view     the view during Play (orbit, through) → mailed to the play
 //!             to game       the viewport's input during Play, the game's (window tags)
 //!   parallel  database load
-//!             hello           `ready` first; `config` → the renderer's live settings;
-//!                             `visualizers` → the renderer and the play
 //!             scene uploader  nested scenes content loaded (the sim's)
 //!             scene text      the text → a scene of its own, placed by a Prefab
 //!                             (expanded by database store, as the game's are)
@@ -136,6 +136,10 @@ pub const PLAY_VIEW: Tag<Option<EditorView>> = Tag::named("okami_editor::play_vi
 pub const GAME_POINTER: Tag<Vec<GamePointer>> = Tag::named("okami_editor::game_pointer");
 /// `play view`'s events.
 pub const PLAY_EVENTS: Tag<Vec<SceneEvent>> = Tag::named("okami_editor::play_events");
+/// `hello`'s events (in Begin).
+pub const HELLO_EVENTS: Tag<Vec<SceneEvent>> = Tag::named("okami_editor::hello_events");
+/// The debug visualizers turned on now (VS Code's Debugging tab), from `hello`.
+pub const SHOWN_VISUALIZERS: Tag<okami_engine::visualizers::Visualizers> = Tag::named("okami_editor::shown_visualizers");
 /// The Parallel blocks' events, collected.
 pub const EDIT_EVENTS: Tag<Vec<SceneEvent>> = Tag::named("okami_editor::edit_events");
 /// Ask the play for a step this step (mailed by End).
@@ -280,8 +284,6 @@ pub struct EditorParts {
     /// The scene's path in the content folder: its `#gen.out` names its
     /// own generators' outputs.
     pub path: Option<String>,
-    /// The render module's name in the project's config.
-    pub render_module: String,
     /// The editor's camera (made in the world, `EditorOnly`).
     pub camera: Entity,
 }
@@ -290,7 +292,6 @@ pub struct EditorParts {
 #[derive(okami_block::BlockDoc)]
 pub struct EditorParallel {
     parts: Option<EditorParts>,
-    pub hello: Child<Hello>,
     pub scene_uploader: Child<SceneUploader>,
     pub scene_text: Child<SceneText>,
     pub gizmo: Child<GizmoBlock>,
@@ -310,7 +311,6 @@ impl EditorParallel {
     pub fn new(parts: EditorParts) -> Self {
         Self {
             parts: Some(parts),
-            hello: Child::default(),
             scene_uploader: Child::default(),
             scene_text: Child::default(),
             gizmo: Child::default(),
@@ -341,7 +341,6 @@ impl Block for EditorParallel {
         // Registered once per build (the parts move into the blocks).
         let Some(parts) = self.parts.take() else { return };
         let icons = okami_preview::icons::EditorIcons::new(&parts.load);
-        self.hello = r.child("hello", Hello::new(parts.render_module));
         self.scene_uploader = r.child("scene uploader", SceneUploader::default());
         self.scene_text = r.child("scene text", SceneText::new(parts.load, parts.path));
         self.gizmo = r.child("gizmo", GizmoBlock::default());
@@ -363,7 +362,6 @@ impl Block for EditorParallel {
         // Every block's events to `collect events`, every block's drawing to `frame drawing`.
         let say = l[self.collect_events].events;
         for events in [
-            l[self.hello].events,
             l[self.scene_text].events,
             l[self.gizmo].events,
             l[self.view].events,
@@ -384,18 +382,21 @@ impl Block for EditorParallel {
 /// touches the world (it runs during Play).
 #[derive(okami_block::BlockDoc)]
 pub struct EditorBegin {
-    parts: Option<(AwaitEditor, Viewport)>,
+    parts: Option<(AwaitEditor, Viewport, String)>,
     pub await_editor: Child<AwaitEditor>,
+    pub hello: Child<Hello>,
     pub size: Child<ViewportSize>,
     pub play_view: Child<PlayView>,
     pub to_game: Child<ToGame>,
 }
 
 impl EditorBegin {
-    pub fn new(await_editor: AwaitEditor, viewport: Viewport) -> Self {
+    /// `render_module`: the render module's name in the project's config.
+    pub fn new(await_editor: AwaitEditor, viewport: Viewport, render_module: String) -> Self {
         Self {
-            parts: Some((await_editor, viewport)),
+            parts: Some((await_editor, viewport, render_module)),
             await_editor: Child::default(),
+            hello: Child::default(),
             size: Child::default(),
             play_view: Child::default(),
             to_game: Child::default(),
@@ -413,8 +414,9 @@ impl Ports for EditorBegin {
 
 impl Block for EditorBegin {
     fn register(&mut self, r: &mut Registrar) {
-        let Some((await_editor, viewport)) = self.parts.take() else { return };
+        let Some((await_editor, viewport, render_module)) = self.parts.take() else { return };
         self.await_editor = r.child("await editor", await_editor);
+        self.hello = r.child("hello", Hello::new(render_module));
         self.size = r.child("viewport size", ViewportSize::new(viewport));
         self.play_view = r.child("play view", PlayView::default());
         self.to_game = r.child("to game", ToGame::default());

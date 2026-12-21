@@ -115,9 +115,9 @@ pub fn add_editor(
         world.insert(camera, Transform::default());
         camera
     };
-    let parts = EditorParts { load, path: scene.map(str::to_owned), render_module: render_module.to_owned(), camera };
+    let parts = EditorParts { load, path: scene.map(str::to_owned), camera };
     let root = Phased::new(
-        EditorBegin::new(AwaitEditor::new(quit, pace, ecs.clone(), can_play), viewport),
+        EditorBegin::new(AwaitEditor::new(quit, pace, ecs.clone(), can_play), viewport, render_module.to_owned()),
         EcsParallel::new(&ecs, EditorParallel::new(parts)),
         EditorEnd::new(PublishFrame::new(ecs.clone())),
     )

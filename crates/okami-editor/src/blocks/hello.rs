@@ -5,13 +5,14 @@ use okami_engine::visualizers::{VISUALIZERS, Visualizers};
 use okami_protocol::scene::{SceneCommand, SceneEvent};
 use okami_visual::runtime::{LiveRenderSettings, RENDER_SETTINGS};
 
-use super::COMMANDS;
+use super::{COMMANDS, HELLO_EVENTS, SHOWN_VISUALIZERS};
 
 /// Says `ready` on the first step (the components scene files can use,
 /// their defaults, the live settings, the game's behaviour blocks, tags and
 /// signals); hands `config` texts (`config/engine.toml` as edited) to the
 /// renderer as live settings, and `visualizers` (VS Code's Debugging tab) to
-/// the renderer and the play.
+/// the renderer, the play and `visualize`. In Begin: it runs during Play
+/// too (nothing of it touches the world).
 #[derive(Ports)]
 pub struct Hello {
     /// The render module's name in the project's config: where its live
@@ -20,14 +21,16 @@ pub struct Hello {
     greeted: bool,
     #[input(requests = COMMANDS)]
     pub commands: In<Vec<SceneCommand>>,
-    #[output]
+    #[output(provides = HELLO_EVENTS)]
     pub events: Out<Vec<SceneEvent>>,
+    /// The visualizers turned on now, for `visualize`.
+    #[output(provides = SHOWN_VISUALIZERS)]
+    pub shown: Out<Visualizers>,
     /// To the renderer's `Frame`.
     #[outbox(requests = RENDER_SETTINGS)]
     pub render_settings: Outbox<LiveRenderSettings>,
     /// The debug visualizers turned on, as a game's connection to VS Code
-    /// says them: to the renderer and the play (the editor's own `visualize`
-    /// reads the command).
+    /// says them: to the renderer and the play.
     #[outbox(provides = VISUALIZERS)]
     pub visualizers: Outbox<Visualizers>,
 }
@@ -39,6 +42,7 @@ impl Hello {
             greeted: false,
             commands: In::default(),
             events: Out::default(),
+            shown: Out::default(),
             render_settings: Outbox::default(),
             visualizers: Outbox::default(),
         }
@@ -66,7 +70,11 @@ impl Block for Hello {
                     Ok(settings) => io.send(self.render_settings, settings),
                     Err(message) => events.push(SceneEvent::Error { message: format!("config/engine.toml: {message}") }),
                 },
-                SceneCommand::Visualizers { shown } => io.send(self.visualizers, shown.iter().cloned().collect()),
+                SceneCommand::Visualizers { shown } => {
+                    let shown: Visualizers = shown.iter().cloned().collect();
+                    *io.write(self.shown) = shown.clone();
+                    io.send(self.visualizers, shown);
+                }
                 _ => {}
             }
         }

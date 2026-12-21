@@ -5,7 +5,7 @@ use okami_preview::{network::NetworkMail, viewport::Viewport};
 use okami_protocol::scene::{SceneCommand, SceneEvent};
 use okami_visual::DebugDraw;
 
-use super::{BEGIN_EVENTS, COMMANDS, DRAWN_FRAME, EDIT_EVENTS, FRAME_DRAW, FRAME_DUE, PLAY_EVENTS, SIZE};
+use super::{BEGIN_EVENTS, COMMANDS, DRAWN_FRAME, EDIT_EVENTS, FRAME_DRAW, FRAME_DUE, HELLO_EVENTS, PLAY_EVENTS, SIZE};
 use crate::{Image, MAX_SIZE};
 
 /// The Parallel blocks' events, in the order they ran, for [`Say`].
@@ -26,12 +26,14 @@ impl Block for CollectEvents {
 }
 
 /// Mails the step's events to the network, for the scene editor: Begin's
-/// (Play's phases, then the view during Play), then the Parallel blocks'.
+/// (`hello`'s, Play's phases, the view during Play), then the Parallel blocks'.
 /// In End: it runs whether the Parallel phase does or not.
 #[derive(Ports, Default)]
 pub struct Say {
     #[input(take, requests = BEGIN_EVENTS)]
     pub begin: In<Vec<SceneEvent>>,
+    #[input(take, requests = HELLO_EVENTS)]
+    pub hello: In<Vec<SceneEvent>>,
     #[input(take, requests = PLAY_EVENTS)]
     pub play: In<Vec<SceneEvent>>,
     #[input(take, requests = EDIT_EVENTS)]
@@ -43,8 +45,9 @@ pub struct Say {
 
 impl Block for Say {
     fn process(&mut self, io: &Io) {
-        let (begin, play, edit) = (io.take(self.begin), io.take(self.play), io.take(self.edit));
-        for event in begin.iter().chain(&play).chain(&edit) {
+        let (begin, hello) = (io.take(self.begin), io.take(self.hello));
+        let (play, edit) = (io.take(self.play), io.take(self.edit));
+        for event in hello.iter().chain(&begin).chain(&play).chain(&edit) {
             io.send(self.mail, NetworkMail::event(event));
         }
     }

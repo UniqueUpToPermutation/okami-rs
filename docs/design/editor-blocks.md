@@ -56,12 +56,13 @@ As built (okami-editor `blocks/`; the module docs of `blocks/mod.rs` draw it too
 editor   Begin     (none of it touches the world: it runs during Play)
                      await editor   commands, pacing, Play's phases; RUN_PARALLEL false
                                     while the play has the world (§4)
+                     hello          `ready` on the first step; `config` → the renderer's live
+                                    settings; `visualizers` → the renderer, the play, `visualize`
                      viewport size  `resize`: the frames' size from the next frame on
                      play view      the view during Play: orbit or through → mailed to the play
                      to game        the viewport's input during Play (the window's tags)
          Parallel  EcsParallel (skipped while the play has the world):
                      database load
-                     hello          `ready` on the first step; `config` → the renderer's live settings
                      scene uploader nested scenes (the sim's block)
                      scene text     the text → the edited scene: a Prefab root of the text's scene (§2)
                      gizmo          mode, snap, hover, drags: pointer → Store<Transform>; `moving`/`moved`;
@@ -286,8 +287,8 @@ Steps 1–4 are built (2–3 together).
    the Parallel phase is skipped (`RUN_PARALLEL`, okami-block), Begin and
    End forward; the guest mode is gone.
 2. **Begin and End are composites.** What runs during Play had to leave the
-   Parallel phase: `viewport size`, `play view` (new) and `to game` in
-   Begin; `say` and `send frame` in End (`collect events` stays in
+   Parallel phase: `hello` (`visualizers` and `config` act during Play
+   too), `viewport size`, `play view` (new) and `to game` in Begin; `say` and `send frame` in End (`collect events` stays in
    Parallel, gathering the blocks' events by link).
 3. **The play's deltas still come back through the editor** (`PLAYED`),
    not straight to the renderer as §4 first said: `publish frame` keeps

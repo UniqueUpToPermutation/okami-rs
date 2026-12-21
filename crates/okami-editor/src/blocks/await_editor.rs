@@ -51,8 +51,9 @@ pub enum Pace {
 /// While the play has the world ([`PlayPhase::away`]: from the step after
 /// it's told to start until its stop's step has come back), the
 /// workstream's Parallel phase is skipped (`RUN_PARALLEL`: the world is
-/// one thread's at a time), and only what Begin's blocks forward goes on
-/// (the pointer, keys, `through`, `resize`); other commands wait until
+/// one thread's at a time), and only what Begin's blocks take goes on
+/// (the pointer, keys, `through`, `resize`, `visualizers`, `config`);
+/// other commands wait until
 /// the world is the editor's again. A play step is asked for with each
 /// frame ([`STEP_PLAY`], mailed by End), one at a time.
 ///
@@ -232,11 +233,13 @@ impl Block for AwaitEditor {
                             self.play = PlayPhase::StopAsked;
                         }
                     }
-                    // What Begin's blocks forward to the play.
+                    // What Begin's blocks take, during Play too.
                     command @ (SceneCommand::Pointer(_)
                     | SceneCommand::Key { .. }
                     | SceneCommand::Through { .. }
-                    | SceneCommand::Resize { .. }) => {
+                    | SceneCommand::Resize { .. }
+                    | SceneCommand::Visualizers { .. }
+                    | SceneCommand::Config { .. }) => {
                         self.busy_until = now + SETTLE;
                         received.push(command);
                     }

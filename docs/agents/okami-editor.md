@@ -75,13 +75,6 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
   `RUN_PARALLEL`, whether the Parallel phase runs (not while the play has
   the world: `PlayPhase::away`); commands for the Parallel phase that come
   then are held until it runs again.
-- `viewport size` (`ViewportSize`): `resize` is applied with the next frame
-  (`OffscreenTarget::resize`, below); `SIZE` is the frames' size now.
-- `play view` (`PlayView`) and `to game` (`ToGame`): the view and the
-  game's input during Play (below).
-
-**Parallel** (`EditorParallel`, between database load and store):
-
 - `hello`: says `ready { components, choices, defaults, settings }` on the
   first step (`settings`: the project's **live settings**,
   `okami_editor::live_settings`: sections of `PropertySchema`s at
@@ -94,7 +87,15 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
   text }` command (`config/engine.toml` as edited) is read by
   `live_render_settings` and mailed to the renderer's `Frame` on
   `RENDER_SETTINGS` (a text that doesn't read is an `error`); `visualizers`
-  are mailed to the renderer and the play.
+  are mailed to the renderer and the play, and are `visualize`'s
+  (`SHOWN_VISUALIZERS`). Both act during Play too.
+- `viewport size` (`ViewportSize`): `resize` is applied with the next frame
+  (`OffscreenTarget::resize`, below); `SIZE` is the frames' size now.
+- `play view` (`PlayView`) and `to game` (`ToGame`): the view and the
+  game's input during Play (below).
+
+**Parallel** (`EditorParallel`, between database load and store):
+
 - `scene uploader`: the scenes content loaded (nested prefabs), as the sim's.
 - `scene text` (`SceneText`): **a scene from text** is read as a file is
   (`SceneImporter::load`, through a `LoadContext` whose ports are
