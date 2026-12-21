@@ -1,41 +1,47 @@
 //! **Play** (the scene editor's ▶): the sim's own blocks, stepped when the
-//! editor asks, on a scene the editor gives it, its changes mailed back to
-//! the editor instead of to the renderer.
+//! editor asks, on **the editor's world**, lent to it for the play
+//! (docs/design/editor-blocks.md §4), its changes mailed back to the editor
+//! instead of to the renderer.
 //!
 //! ```text
-//!  editor ──PLAY: start { scene } · step { delta } · stop──▶ play (its own thread)
-//!  play   Begin  AwaitPlay: sleeps until told; start puts the scene's data
-//!                in the world and says to start it (START_SCENE, as the
-//!                game's first step does), stop despawns it; a step (or
-//!                stop) is timed as the game's are ── SIM_CLOCK
+//!  editor ──PLAY: start · view · step { delta } · stop──▶ play (its own thread)
+//!  play   Begin  AwaitPlay: sleeps until told; start: the scene's clock from
+//!                0 (the editor has put the scene in the world already); stop
+//!                despawns what played (all but the editor's own entities
+//!                and the scene's globals); a step (or stop) is timed as the
+//!                game's are ── SIM_CLOCK; the editor's view ── EDITOR_VIEW
 //!         Parallel  database load, SimParallel (the game's blocks, behaviours,
-//!                animations, ...), database store: this step's RenderDelta
-//!         End    PlayPublish ──PLAYED: { delta, time, stopped }──▶ editor
+//!                animations, ...; `follow editor view`), database store:
+//!                this step's RenderDelta
+//!         End    PlayPublish ──PLAYED: { delta, time, scene camera, stopped }──▶ editor
 //! ```
 //!
 //! The project's sim module adds it when it's `paused` with `play` (the
 //! editor's helper sets both): the game's blocks are made as for a game,
-//! but nothing runs until the editor says `start`. The world is the play's
-//! own: the editor's scene is never touched, and stopping throws the
-//! played one away. Like the sim, deltas circulate: the editor hands each
-//! step an emptied one (or none, at first) to be filled.
-
-use std::sync::Arc;
+//! but nothing runs until the editor says `start`. Its world
+//! ([`AwaitPlay::ecs`]) is the one the editor's workstream is built on:
+//! from `start` until the stop's step has been sent back, only the play
+//! touches it (the editor's Parallel phase is skipped, `RUN_PARALLEL`); the
+//! editor only forwards what it hears (input by the window's tags, its
+//! view and the steps by mail). Like the sim, deltas circulate: the editor
+//! hands each step an emptied one (or none, at first) to be filled.
 
 use okami_block::{In, Inbox, Io, Out, Outbox, Phased, Ports, SHOULD_LOOP, Tag, Waited, Workstream};
-use okami_ecs::{DynamicDelta, Ecs, EcsParallel, Entity, Scene, SceneBackend};
-use okami_visual::{RenderDelta, okami_asset::Resource};
+use okami_ecs::{Ecs, EcsParallel, EditorOnly, Entity, Query, Scene, Store, WorldTransform};
+use okami_visual::{Camera, PlacedCamera, RenderDelta, Transform, ViewCamera, glam::Mat4, okami_asset::Resource};
 
-use crate::{EMPTY_RENDER_DELTA, SIM_CLOCK, SIM_STEP, START_SCENE, SimParallel, SimSettings, SimStep, StepClock};
+use crate::{EMPTY_RENDER_DELTA, GameBlock, SIM_CLOCK, SIM_STEP, START_SCENE, SimParallel, SimSettings, SimStep, StepClock};
 
 /// What the editor tells the play.
 // A step's delta is moved, not copied: its size doesn't matter.
 #[allow(clippy::large_enum_variant)]
 #[derive(Clone)]
 pub enum PlayMail {
-    /// Play this scene from the start: whatever played before is thrown
-    /// away.
-    Start(PlayScene),
+    /// Play the scene the world holds now (the editor has just made it
+    /// again from its text): its time from 0.
+    Start,
+    /// Where the editor looks from now (from the next step on).
+    View(EditorView),
     /// Take one step: its delta to fill (emptied, back from the renderer;
     /// `None`: make one).
     Step(Option<RenderDelta>),
@@ -44,12 +50,21 @@ pub enum PlayMail {
     Stop,
 }
 
-/// A scene to play: its front end (made in code, by the editor) and its
-/// entities' data, as its importer read it.
-#[derive(Clone)]
-pub struct PlayScene {
-    pub scene: Resource<Scene>,
-    pub data: Arc<DynamicDelta>,
+/// Where the scene editor looks from during Play: its camera (an
+/// [`EditorOnly`] entity), and what it shows.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct EditorView {
+    pub camera: Entity,
+    pub look: EditorLook,
+}
+
+/// What the editor's view shows during Play.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum EditorLook {
+    /// The editor's camera, placed here (its orbit camera).
+    At { camera: Camera, transform: Transform },
+    /// Through this camera of the scene's, as the game moves it.
+    Through(Entity),
 }
 
 /// What a step made, for the editor.
@@ -59,6 +74,9 @@ pub struct PlayFrame {
     pub delta: RenderDelta,
     /// The scene's time, in seconds, since it started.
     pub time: f64,
+    /// Where the camera looked through is, as the step began (while the
+    /// view is a scene camera): for the orbit camera to start from there.
+    pub scene_camera: Option<PlacedCamera>,
     /// The play stopped: this delta despawns what it played.
     pub stopped: bool,
 }
@@ -73,6 +91,10 @@ pub const PLAYED: Tag<PlayFrame> = Tag::named("okami_sim::played");
 /// From [`AwaitPlay`] to [`PlayPublish`]: whether this step is to be sent
 /// (it ran: not woken to shut down), and whether it's the stop's.
 const PLAY_STEP: Tag<PlayStep> = Tag::named("okami_sim::play_step");
+/// From [`AwaitPlay`]: where the editor looks from ([`FollowEditorView`]).
+const EDITOR_VIEW: Tag<Option<EditorView>> = Tag::named("okami_sim::editor_view");
+/// From [`FollowEditorView`] to [`PlayPublish`]: the scene camera looked through.
+const SCENE_VIEW: Tag<Option<PlacedCamera>> = Tag::named("okami_sim::scene_view");
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, okami_block::Describe)]
 pub struct PlayStep {
@@ -85,17 +107,17 @@ pub type PlayRoot = Phased<AwaitPlay, EcsParallel<SimParallel>, PlayPublish>;
 
 /// The play workstream on `ecs` (a world of its own): see the [module
 /// docs](self). `parallel` is the sim's, with the game's blocks; made as
-/// the game's sim is ([`crate::blocks::build`]), with its own Begin and End.
+/// the game's sim is ([`crate::blocks::build`]), with its own Begin and End,
+/// and [`FollowEditorView`].
 pub fn play_workstream(settings: &SimSettings, ecs: &Ecs, parallel: SimParallel) -> Result<Workstream, okami_block::BuildError> {
+    let parallel = parallel.with_game([GameBlock::new("follow editor view", FollowEditorView::default())]);
     crate::blocks::build(ecs, AwaitPlay::new(settings, ecs.clone()), "await play", parallel, PlayPublish::default())
 }
 
 /// The play's Begin: sleeps until the editor says something. `start`
-/// throws away what played before, puts the scene's data into the world
-/// (as content's loads are, a [`SceneBackend`]) and says to start it
-/// ([`START_SCENE`]: the sim's [`DefaultScene`](crate::DefaultScene)
-/// instantiates it, as the game's default scene) on the next step, the
-/// clock from 0 ([`StepClock`], the game's); `stop` despawns it all; a
+/// starts the clock from 0 ([`StepClock`], the game's): the scene is in
+/// the world already, the editor's; `stop` despawns what played (all but
+/// the editor's own entities, [`EditorOnly`], and the scene's globals); a
 /// `step` (and the stop) runs a step.
 #[derive(Ports)]
 pub struct AwaitPlay {
@@ -112,12 +134,9 @@ pub struct AwaitPlay {
     pub empty_render_delta: Out<Option<RenderDelta>>,
     #[output(provides = PLAY_STEP)]
     pub play: Out<PlayStep>,
-    /// The scene played (its data held in the world while it plays).
-    #[state]
-    playing: Option<Resource<Scene>>,
-    /// A scene to start on the next step.
-    #[state]
-    starting: Option<Resource<Scene>>,
+    /// Where the editor looks from: the last it said.
+    #[output(provides = EDITOR_VIEW)]
+    pub view: Out<Option<EditorView>>,
     /// Deltas to fill, the editor's.
     #[state]
     pool: Vec<RenderDelta>,
@@ -136,23 +155,33 @@ impl AwaitPlay {
             start: Out::default(),
             empty_render_delta: Out::default(),
             play: Out::default(),
-            playing: None,
-            starting: None,
+            view: Out::default(),
             pool: Vec::new(),
             clock: StepClock::default(),
         }
     }
 
-    /// Everything played away: its entities (the world holds nothing
-    /// else) and its scene's data.
+    /// The world it plays in: the editor's.
+    pub fn ecs(&self) -> &Ecs {
+        &self.ecs
+    }
+
+    /// Everything played away: every entity but the editor's own and the
+    /// scene's globals (the editor makes the scene again from its text);
+    /// the renderer looks through the editor's camera again.
     fn clear(&mut self) {
         let mut world = self.ecs.world_mut();
-        let all: Vec<Entity> = world.entities().collect();
-        for entity in all {
+        let kept = |world: &okami_ecs::World, e: Entity| {
+            world.get::<EditorOnly>(e).is_some() || world.get::<okami_visual::RenderSceneGlobals>(e).is_some()
+        };
+        let gone: Vec<Entity> = world.entities().filter(|&e| !kept(&world, e)).collect();
+        for entity in gone {
             world.despawn(entity);
         }
-        if let Some(scene) = self.playing.take() {
-            world.remove_asset::<SceneBackend>(scene.key());
+        let cameras: Vec<Entity> =
+            world.entities().filter(|&e| world.get::<EditorOnly>(e).is_some() && world.get::<Camera>(e).is_some()).collect();
+        for camera in cameras {
+            world.insert(camera, ViewCamera);
         }
     }
 }
@@ -169,29 +198,90 @@ impl okami_block::Block for AwaitPlay {
             }
             for mail in io.receive(self.mail) {
                 match mail {
-                    PlayMail::Start(PlayScene { scene, data }) => {
-                        self.clear();
-                        self.ecs.world_mut().set_asset(scene.key(), SceneBackend::Loaded(data));
-                        self.playing = Some(scene.clone());
-                        self.starting = Some(scene);
+                    PlayMail::Start => {
                         self.clock.restart();
+                        *io.write(self.view) = None;
                     }
+                    PlayMail::View(view) => *io.write(self.view) = Some(view),
                     PlayMail::Step(delta) => {
                         self.pool.extend(delta);
                         steps += 1;
                     }
                     PlayMail::Stop => {
                         self.clear();
-                        self.starting = None;
+                        // The editor's camera is looked through again: no view to follow.
+                        *io.write(self.view) = None;
                         stopped = true;
                     }
                 }
             }
         }
         *io.write(self.empty_render_delta) = self.pool.pop();
-        *io.write(self.start) = self.starting.take();
         *io.write(self.step) = self.clock.tick(self.max_dt, self.fixed_dt);
         *io.write(self.play) = PlayStep { send: true, stopped };
+    }
+}
+
+/// Every camera: its lens, where it is, and whether it's looked through.
+type Cameras = Query<(Camera, Option<WorldTransform>, Option<Transform>, Option<ViewCamera>)>;
+
+/// The scene editor's view during Play, in the played world: the editor's
+/// camera placed where the editor says (its orbit camera), and the
+/// renderer looking through it (its [`ViewCamera`]); or, looking through a
+/// camera of the scene's, that one's the [`ViewCamera`] (as the game moves
+/// it, the same step), and where it is is sent back
+/// ([`PlayFrame::scene_camera`]). Writes only what differs from the world.
+#[derive(Ports, Default)]
+pub struct FollowEditorView {
+    #[input(requests = EDITOR_VIEW)]
+    pub view: In<Option<EditorView>>,
+    #[input]
+    pub cameras: In<Cameras>,
+    #[output]
+    pub lens: Out<Store<Camera>>,
+    #[output]
+    pub transform: Out<Store<Transform>>,
+    #[output]
+    pub view_camera: Out<Store<ViewCamera>>,
+    #[output(provides = SCENE_VIEW)]
+    pub scene_view: Out<Option<PlacedCamera>>,
+}
+
+impl okami_block::Block for FollowEditorView {
+    fn process(&mut self, io: &Io) {
+        *io.write(self.scene_view) = None;
+        let Some(EditorView { camera: editor, look }) = *io.read(self.view) else { return };
+        let cameras = io.read(self.cameras);
+        let cameras = cameras.view();
+        let shown = match look {
+            EditorLook::At { camera, transform } => {
+                if let Some((lens, _, placed, _)) = cameras.get(editor) {
+                    if *lens != camera {
+                        io.write(self.lens).set(editor, camera);
+                    }
+                    if placed != Some(&transform) {
+                        io.write(self.transform).set(editor, transform);
+                    }
+                }
+                editor
+            }
+            EditorLook::Through(scene) => {
+                if let Some((camera, world, ..)) = cameras.get(scene) {
+                    let matrix = world.map_or(Mat4::IDENTITY, |w| w.matrix());
+                    *io.write(self.scene_view) = Some(PlacedCamera::new(*camera, matrix));
+                }
+                scene
+            }
+        };
+        // The renderer looks through the first with a ViewCamera: only `shown` has one.
+        let mut marks = io.write(self.view_camera);
+        for (entity, (.., marked)) in cameras.iter() {
+            match (entity == shown, marked.is_some()) {
+                (true, false) => marks.set(entity, ViewCamera),
+                (false, true) => marks.remove(entity),
+                _ => {}
+            }
+        }
     }
 }
 
@@ -209,6 +299,8 @@ pub struct PlayPublish {
     pub play: In<PlayStep>,
     #[input(requests = SIM_STEP)]
     pub step: In<SimStep>,
+    #[input(requests = SCENE_VIEW)]
+    pub scene_view: In<Option<PlacedCamera>>,
     #[outbox(requests = PLAYED)]
     pub played: Outbox<PlayFrame>,
     #[output(initial = true, provides = SHOULD_LOOP)]
@@ -226,6 +318,7 @@ impl okami_block::Block for PlayPublish {
             None => io.take(self.render_changes),
         };
         let time = io.read(self.step).time;
-        io.send(self.played, PlayFrame { delta, time, stopped: play.stopped });
+        let scene_camera = *io.read(self.scene_view);
+        io.send(self.played, PlayFrame { delta, time, scene_camera, stopped: play.stopped });
     }
 }

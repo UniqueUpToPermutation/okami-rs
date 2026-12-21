@@ -263,28 +263,36 @@ n + 1 (queries are the start-of-step world).
 
 ## Play (`play.rs`)
 
-The scene editor's ▶ (design/scene-editor.md §2, *Play*). With `paused`
-and `play` the module adds a `play` workstream (`play_workstream`):
-`AwaitPlay` (Begin) → `EcsParallel<SimParallel>` (the game's blocks)
-→ `PlayPublish` (End), on a world of its own, made by the sim's own
+The scene editor's ▶ (design/editor-blocks.md §4). With `paused` and
+`play` the module adds a `play` workstream (`play_workstream`):
+`AwaitPlay` (Begin) → `EcsParallel<SimParallel>` (the game's blocks, and
+`follow editor view`) → `PlayPublish` (End), made by the sim's own
 `build`, its steps timed by the same `StepClock`. Only the ends differ:
-what wakes a step and where its delta goes.
+what wakes a step and where its delta goes. **Its world is the editor's**
+(`AwaitPlay::ecs`: the editor builds its workstream on it): from `Start`
+until the stop's step is sent back only the play touches it (the editor's
+Parallel phase is skipped, `RUN_PARALLEL`).
 
 - `AwaitPlay` sleeps on its inbox (`PLAY`, the editor's `PlayMail`):
-  `Start(PlayScene { scene, data })` (a scene asset made in code, the
-  editor's text) clears the world, sets the scene's `SceneBackend` and
-  outputs the scene on `START_SCENE` with the next step: **the game's
-  `DefaultScene` places it**, so it appears at the end of the first step
-  and its behaviours first tick on the second, exactly as in the game;
-  the clock from 0. `Step(Option<RenderDelta>)` runs a step (the delta,
-  emptied, for database store to fill); `Stop` despawns everything and
-  runs one more step so its delta says so.
-- `PlayPublish` mails `PlayFrame { delta, time, stopped }` (`PLAYED`)
-  to the editor, not `FRAME_DELTA` to the renderer.
+  `Start`: the editor has just put the scene in the world (a `Prefab`
+  root, expanded by the first step's database store, so its behaviours
+  first tick on the second step, as in the game); the clock from 0.
+  `View(EditorView)`: where the editor looks from, from the next step.
+  `Step(Option<RenderDelta>)` runs a step (the delta, emptied, for
+  database store to fill); `Stop` despawns everything but `EditorOnly`
+  entities and the scene's globals, gives the editor's camera its
+  `ViewCamera` back, and runs one more step so its delta says so.
+- `follow editor view` (`FollowEditorView`): `EditorLook::At { camera,
+  transform }` places the editor's camera (and it has the `ViewCamera`);
+  `Through(entity)` moves the `ViewCamera` onto that scene camera (the
+  renderer follows it as the game moves it) and says where it is
+  (`PlayFrame::scene_camera`). Writes only what differs.
+- `PlayPublish` mails `PlayFrame { delta, time, scene_camera, stopped }`
+  (`PLAYED`) to the editor, not `FRAME_DELTA` to the renderer.
 - No globals entity is made (the editor's world has the scene's): the
   scene's time goes back with each frame instead.
 - Its `CollectDebugDraw` mails the game's debug drawing to the renderer
   as the sim's does (the editor sends none while playing).
 - Tests: `tests/play.rs` (start, steps, stop, start again;
   `play_steps_as_the_game_does`: one scene in the sim and in Play, the
-  same world step for step).
+  same world step for step; the editor's view followed, given back on stop).

@@ -193,9 +193,11 @@ blocks, port marks, order edges and `MergeMode::Drain`
   Changed<T>)` keeps each entity's first entry (what it had at the last
   take), puts it in `set` if it has a `T` now, else in `removed` if it
   had one (added-and-gone: neither), and empties the log; a fresh track
-  (new, or reset by `track_only`, which database load calls at every
-  build) reports every entity with a `T` in `set` and logs nothing until
-  then. **Mirroring**: `apply_delta(&mut DatabaseDelta<S>)` moves the
+  (new, or reset: `track_also`, which database load calls at every build,
+  adds its types and restarts every track, keeping other workstreams' on
+  the same world; `restart_changes` restarts them all, at the scene
+  editor's handovers to and from Play) reports every entity with a `T` in
+  `set` and logs nothing until then. **Mirroring**: `apply_delta(&mut DatabaseDelta<S>)` moves the
   values in (emptying the delta) under the sender's ids: `adopt(e)`
   holds another world's entity here (`Entities::adopt`: `Yes`,
   `Replacing(old)` (a later generation: despawn the old, then hold),
@@ -214,8 +216,12 @@ blocks, port marks, order edges and `MergeMode::Drain`
   entity itself: its own components stay, `Tags` united, its `Animator`
   told where it's placed, `Animator::place`), other roots
   (entities without a `Parent`) parented to the entity, its `Behaviour`s
-  given their `instance`, nested markers
-  get `depth + 1`; nothing past `MAX_SCENE_DEPTH`.
+  given their `instance`, each entity it made a `SceneIndex { instance,
+  index }` (its place in the scene's file: how the scene editor names the
+  file's entities; one it has already is kept), nested markers
+  get `depth + 1`; nothing past `MAX_SCENE_DEPTH`. `EditorOnly` marks the
+  scene editor's own entities (its camera) in the world it lends to Play:
+  kept when a play is cleared away.
 - `tags.rs` ([tags](../design/tags.md)): `Tags` (an entity's, read-only
   once set), the world's `TagSets` (a `HashSet<Entity>` per tag, kept by
   `insert`/`remove`/`despawn` through `forget_tags`), the `In<Tagged>` pin
@@ -293,7 +299,7 @@ blocks, port marks, order edges and `MergeMode::Drain`
 | `In<Query<Q>>` | Parallel | load (output); store runs after its block |
 | `Out<Store<T>>`, `Out<Spawn>`, `Out<Despawn>` | Parallel | store (input, `Drain`) |
 | `Out<DatabaseDelta<S>>` | Begin, Parallel | load (input, `Drain`): applied before the queries |
-| `In<Changed<T>>` | Parallel | load (output): entities whose `T` changed since the previous step; load `track_only`s the types asked for at every build (the first step reports everything) |
+| `In<Changed<T>>` | Parallel | load (output): entities whose `T` changed since the previous step; load `track_also`s the types asked for at every build (the first step reports everything) |
 | `In<DatabaseDelta<S>>` | Parallel, End | store (output): what changed this step; store `watch`es `S` when built, and stops watching sets no pin asks for any more |
 
 ## Gotchas

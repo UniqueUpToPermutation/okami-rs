@@ -20,7 +20,8 @@ onto blocks.
   interface dictionaries, `LinkError`/`BuildError`.
 - `graph.rs`: `compile` (storage slots, merge steps, execution order,
   the `ParallelPlan`), `Layout`. Every `bool` output tagged
-  `SHOULD_LOOP`, anywhere, is in `Layout::should_loop`.
+  `SHOULD_LOOP`, anywhere, is in `Layout::should_loop`; every Begin `bool`
+  output tagged `RUN_PARALLEL` in `Layout::run_parallel`.
 - `workstream.rs`: `Workstream::step` (inline, or with Parallel on the pool),
   `Io`, and the control API (`read`, `set`).
 - `parallel.rs`: `configure_parallel_pool(threads)` (sizes rayon's
@@ -336,6 +337,11 @@ even with no annotated fields, because `Ports` is a supertrait.
   (phase, registration position), so phases run in order.
   `should_loop_ports`: **every** `bool` output tagged `SHOULD_LOOP`, in
   any block, phased or not (`Layout::should_loop`; owner, 2026-12-02).
+- **Skipping Parallel** (`RUN_PARALLEL`, `run_parallel_ports`): after
+  Begin runs, `step_with` reads Begin's `RUN_PARALLEL` outputs; if any is
+  `false` the Parallel phase doesn't run this step (End does). Its blocks'
+  outputs keep their last values; their inboxes keep their mail. For a
+  workstream that lends its world (the scene editor's during Play).
 - `Workstream::should_loop()` reads those slots after a step: `true` if
   any is (no allocation; `false` without one); `is_phased()`;
   `parallel::<P>()` / `Engine::parallel::<P>(id)` reach the Parallel block as its own

@@ -3147,3 +3147,31 @@ WorldTransform of the camera as the view transform".
   play workstream taking turns; the renderer's copy stays whole because
   `World::collect` tracks changes in the world, per set. Chosen over a
   chain of blocks passing a plain `World` along (a second, home-made ECS).
+
+## 2026-12-21: the scene editor as blocks, built; the editor forwards during Play
+
+- **During Play the editor forwards; it doesn't step the world** (owner:
+  "Maybe during play, we should have the editor forward instructions
+  rather than take back the world"). `Ecs::world()`/`world_mut()` are
+  `AtomicRefCell` borrows: two threads on the world at once panics. A
+  first build let the editor keep stepping as a guest (its stores writing
+  only its own entities, strict turns with the play): dropped. Now the
+  editor's Parallel phase is skipped while the play has the world, and
+  Begin and End (which never touch it) forward the input, the view and
+  the steps.
+- **`RUN_PARALLEL`** (okami-block, agent's): a Begin block's `bool` output
+  with that tag skips the step's Parallel phase when `false`; End still
+  runs. A general way for a workstream to lend its world for a while,
+  visible in the graph as a tagged output.
+- **The play places the editor's camera** (agent's): a play-only block,
+  `follow editor view`, takes the editor's view by mail (`PlayMail::View`):
+  the editor's camera where the orbit camera is, or the `ViewCamera` moved
+  onto the scene's camera so the renderer follows the game's camera the
+  same step. okami-sim can't use okami-editor's `OrbitCamera` (it's the
+  editor's dependency), so the editor's Begin orbits and the play only
+  places.
+- **The play's deltas still come back through the editor** (`PLAYED`), not
+  straight to the renderer as the draft said: one chain of deltas for the
+  renderer across both workstreams, and play steps paced by frames.
+- **After ■ the view keeps where Play left the orbit camera**, through the
+  scene's camera only if it was before ▶ (as before).

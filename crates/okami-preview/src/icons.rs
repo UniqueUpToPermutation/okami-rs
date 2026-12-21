@@ -84,6 +84,28 @@ impl EditorIcons {
         self.put(world, entity, Picture::Icon(icon.icon), icon.color, icon.size);
     }
 
+    /// The sprite an [`EditorIcon`] is drawn as (`None`: it couldn't be
+    /// made), for a world written through stores (the scene editor's).
+    pub fn sprite(&mut self, icon: &EditorIcon) -> Option<SpriteDraw> {
+        self.make(Picture::Icon(icon.icon), icon.color, icon.size)
+    }
+
+    /// The sprite a [`Light`] without an `EditorIcon` is drawn as: a sun if
+    /// it's directional, a bulb if it's a point, in its colour.
+    pub fn light_sprite(&mut self, light: &Light) -> Option<SpriteDraw> {
+        let picture = match light.kind {
+            LightKind::Directional => Picture::Sun,
+            LightKind::Point => Picture::Icon(Icon::Lightbulb),
+        };
+        self.make(picture, light_color(light.color), EditorIcon::default().size)
+    }
+
+    fn make(&mut self, picture: Picture, color: Vec4, size: f32) -> Option<SpriteDraw> {
+        let material = self.material(picture)?;
+        let sprite = SpriteDraw::new(material).with_billboard(Billboard::Camera);
+        Some(sprite.with_size(Vec2::splat(size)).with_color(color))
+    }
+
     /// Every entity of `world` with a `T` and no sprite gets what `look`
     /// says: a picture, its colour, its size.
     fn give<T: Component>(&mut self, world: &mut World, look: impl Fn(&T) -> (Picture, Vec4, f32)) {
@@ -98,9 +120,8 @@ impl EditorIcons {
     }
 
     fn put(&mut self, world: &mut World, entity: Entity, picture: Picture, color: Vec4, size: f32) {
-        if let Some(material) = self.material(picture) {
-            let sprite = SpriteDraw::new(material).with_billboard(Billboard::Camera);
-            world.insert(entity, sprite.with_size(Vec2::splat(size)).with_color(color));
+        if let Some(sprite) = self.make(picture, color, size) {
+            world.insert(entity, sprite);
         }
     }
 

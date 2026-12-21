@@ -116,7 +116,9 @@ pub use world::World;
 
 use std::sync::Arc;
 
-use atomic_refcell::{AtomicRef, AtomicRefCell, AtomicRefMut};
+use atomic_refcell::AtomicRefCell;
+/// The borrows [`Ecs::world`] and [`Ecs::world_mut`] hand out.
+pub use atomic_refcell::{AtomicRef, AtomicRefMut};
 
 /// A component: any `Send + Sync + 'static` Rust type, marked with
 /// `impl Component for MyType {}` (the marker is what lets a query say
@@ -131,6 +133,13 @@ pub trait Component: Send + Sync + 'static {
         let _ = map;
     }
 }
+
+/// An entity of the scene editor's own (its camera), in the world it
+/// lends to Play: no scene's, kept when a play is cleared away.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct EditorOnly;
+
+impl Component for EditorOnly {}
 
 /// Here, not in okami-asset (which defines it, and which okami-ecs depends
 /// on): the orphan rule lets only the trait's crate or the type's crate

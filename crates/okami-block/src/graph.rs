@@ -114,6 +114,9 @@ pub(crate) struct Layout {
     pub phases: Option<[u32; 3]>,
     /// The outputs tagged `SHOULD_LOOP` (any phase).
     pub should_loop: Vec<u32>,
+    /// Begin's outputs tagged `RUN_PARALLEL`: the Parallel phase is
+    /// skipped in a step one of them is `false`.
+    pub run_parallel: Vec<u32>,
 }
 
 impl Layout {
@@ -370,6 +373,7 @@ pub(crate) fn compile(
 
     let parallel = parallel_plan(&build, &phase, &order);
     let should_loop = should_loop_ports(&build);
+    let run_parallel = run_parallel_ports(&build, &phase);
     let interfaces = std::mem::take(&mut build.block_mut(root_index).dictionary);
     let mut exposed = vec![false; port_count];
     for interface in &interfaces {
@@ -439,6 +443,7 @@ pub(crate) fn compile(
         unresolved: build.unresolved.clone(),
         phases: build.phases,
         should_loop,
+        run_parallel,
     };
     debug_assert_eq!(layout.root_id, root_id);
 
@@ -562,6 +567,20 @@ fn should_loop_ports(build: &Build) -> Vec<u32> {
             p.kind == InterfaceKind::Out
                 && p.provides.is_some_and(|t| t.id == SHOULD_LOOP.id())
                 && p.type_id == std::any::TypeId::of::<bool>()
+        })
+        .map(|(port, _)| port)
+        .collect()
+}
+
+/// Every `bool` output tagged `RUN_PARALLEL` in the Begin phase.
+fn run_parallel_ports(build: &Build, phase: &HashMap<u32, Phase>) -> Vec<u32> {
+    build
+        .live_ports()
+        .filter(|(_, p)| {
+            p.kind == InterfaceKind::Out
+                && p.provides.is_some_and(|t| t.id == crate::RUN_PARALLEL.id())
+                && p.type_id == std::any::TypeId::of::<bool>()
+                && phase.get(&p.owner) == Some(&Phase::Begin)
         })
         .map(|(port, _)| port)
         .collect()

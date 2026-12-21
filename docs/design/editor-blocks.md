@@ -1,7 +1,10 @@
 # Design: the scene editor as blocks (an ECS workstream, handed to Play)
 
-Status: **decided** (2026-12-20); **step 1 built** (`SceneIndex`, `World::restart_changes`,
-database load keeping others' tracks, `ViewCamera`).
+Status: **decided** (2026-12-20); **steps 1–4 built** (2026-12-21): the editor is an ECS
+workstream of blocks; during Play the world is the play's and the editor **forwards** (§4,
+owner 2026-12-21: "Maybe during play, we should have the editor forward instructions rather
+than take back the world"). Step 5 (components that expand into entities) is next. What
+changed while building: §8.
 
 > It's kinda obnoxious that your maze is basically invisible to me when I see
 > the editor. Can we think of a way to potential solve this kind of
@@ -47,29 +50,42 @@ frames.
 
 ## 1. The workstream
 
+As built (okami-editor `blocks/`; the module docs of `blocks/mod.rs` draw it too):
+
 ```text
-editor   Begin     AwaitEditor: commands, pacing (as now); holds while the play has the world (§4)
-         Parallel  EcsParallel:
+editor   Begin     (none of it touches the world: it runs during Play)
+                     await editor   commands, pacing, Play's phases; RUN_PARALLEL false
+                                    while the play has the world (§4)
+                     viewport size  `resize`: the frames' size from the next frame on
+                     play view      the view during Play: orbit or through → mailed to the play
+                     to game        the viewport's input during Play (the window's tags)
+         Parallel  EcsParallel (skipped while the play has the world):
                      database load
                      hello          `ready` on the first step; `config` → the renderer's live settings
+                     scene uploader nested scenes (the sim's block)
                      scene text     the text → the edited scene: a Prefab root of the text's scene (§2)
-                     selection      `select` commands and picks → what's selected, the active one last
-                     playhead       tracks at the playhead, or a state machine's preview (Store per field)
-                     gizmo          mode, snap, hover, drags: pointer → Store<Transform>; `moving`/`moved`
-                     view           the orbit camera: pointer turns, pans, zooms; Home; through; resize; clicks
-                     pick           a click or a drop → PickRequest; Picked → `picked`/`placed`
+                     gizmo          mode, snap, hover, drags: pointer → Store<Transform>; `moving`/`moved`;
+                                    drawn on top
+                     view           the orbit camera: pointer turns, pans, zooms; Home; through; clicks
+                                    and drops → a pick; hands its view to `play view` on ▶
+                     pick           PickRequest with a frame; Picked → `picked`/`placed`
+                     selection      `select` commands and picks → `Selected` on the file's entities
+                     playhead       tracks at the playhead, or a state machine's preview
                      icons          lights' and EditorIcon sprites, cameras' icons (hidden near the eye)
                      outline        boxes round what's selected → DebugDraw
-                     draw gizmo     → DebugDraw (on top)
-                     visualizers    the sim's drawing of nav graphs and colliders → DebugDraw
-                     collect debug draw   (the sim's aggregator)
-                     play control   ▶ and ■ (§4)
+                     visualize      nav graphs and colliders → DebugDraw
+                     frame drawing  the step's DebugDraw, for the frame
+                     collect events the blocks' events, for `say`
                      propagate transforms (the sim's block: late, sees the step's writes)
                      database store prefabs (and later expansions) here, as in the sim;
                                     the RenderDelta collected
-         End       publish frame: when a frame is due, the delta, the debug drawing,
-                   the pick request ──▶ render; else the delta kept for the next (§3)
-render, encode, network, content: as now
+         End       (runs during Play too)
+                     publish frame  when a frame is due: the debug drawing, a pick, the delta
+                                    (the play's steps' too) ──▶ render; else kept for the next (§3);
+                                    Play's start, view, steps, stop ──▶ play
+                     say            the step's events ──▶ network
+                     send frame     the frame drawn ──▶ encode
+render, encode, network, content: as before
 ```
 
 Each block keeps its own state (`#[state]`) and reads the commands it
@@ -150,12 +166,17 @@ reads the world as the step began. What that shifts:
 5. **Picks** are unchanged: the request goes with a frame's delta, the
    answer comes by mail a frame later at most.
 
-## 4. Play: the world handed over and back
+## 4. Play: the world lent to the play; the editor forwards
 
-**One `Ecs`, two workstreams taking turns.** The play workstream is built
-on the editor's `Ecs` (the sim module, when `play`, makes the play's `Ecs`
-and provides it by tag at startup; the editor module builds its workstream
-on it). They never step the world at the same time:
+**One `Ecs`, two workstreams, one at a time.** The play workstream is built
+on the editor's `Ecs` (the editor module finds the play workstream and
+builds its own on the play's world). `Ecs::world()`/`world_mut()` are
+`AtomicRefCell` borrows, not locks: two threads touching the world at once
+panics. So from the step after `start` until the stop's step has come back,
+**nothing of the editor's touches the world**: `await editor`'s
+`RUN_PARALLEL` output is `false` and the workstream skips its Parallel
+phase (okami-block: a Begin block's `bool` output tagged `RUN_PARALLEL`).
+Begin and End still run, and they never touch the world.
 
 - **The renderer's copy stays whole.** What changed since the last delta
   is recorded by the world itself, per component set (`World::collect`),
@@ -163,43 +184,50 @@ on it). They never step the world at the same time:
   exactly what changed since the other's last delta: nothing lost or sent
   twice.
 - **`Changed<T>` is the world's too** (`World::take_changes`, per component
-  type), so two workstreams taking it would split the changes between
-  them. At each handover the world's change tracks restart
+  type). At each handover the world's change tracks restart
   (`World::restart_changes`: the next take reports every entity, as a
-  first take does), so the game's first step sees the whole scene, as when
-  a game's scene is instantiated, and the editor's first step after ■ sees
-  the scene rebuilt. A restarted track logs nothing until it's taken, so
-  the workstream not stepping keeps no log. Building a database load used
-  to keep only its own tracks (dropping the other workstream's); it now
-  adds its own and restarts all.
+  first take does), so the game's first step sees the whole scene and the
+  editor's first step after ■ sees the scene rebuilt. A restarted track
+  logs nothing until it's taken. Building a database load used to keep
+  only its own tracks (dropping the other workstream's); it now adds its
+  own and restarts all (`track_also`).
 
-**▶ (`play control`):**
+**The phases** (`PlayPhase`, said by `await editor`, one a step):
 
-1. The edited scene is rebuilt from the text in the same world (a new
-   root, the old one despawned): what the file says, without what the
-   editor laid over it (the playhead's values, icons). Expansions run
-   again in store, so the game starts from exactly what the editor showed
-   at time 0.
-2. The editor's own entities (its camera, marked `EditorOnly`) stay; the
-   game's blocks must ignore `EditorOnly` entities where it matters (the
-   sim's `Clicks` takes the scene's camera, not the editor's).
-3. Next step, `AwaitEditor` sends `PlayMail::Start` (the scene's root
-   already in the world: the play starts it as `START_SCENE` would,
-   without instantiating it again) and **holds**: it doesn't end its step
-   while playing, so the editor's database load and store don't run. It
-   still hears commands (■, the pointer and keys: passed to the game as
-   now, by `POINTER_INPUT`, `KEY_INPUT`, `WINDOW_INPUT`, `ALL_INPUT`),
-   paces the play's steps (`PlayMail::Step` when a frame is due), and
-   passes frames back from the renderer to the encoder.
-4. The play's End mails its delta **to the renderer directly**
-   (`FRAME_DELTA`), as the game's sim does, with its own debug drawing.
-   No more `PLAYED` frames spliced into the editor's.
+1. **Starting** (▶): `scene text` rebuilds the scene from the text in the
+   same world: what the file says, without what the editor laid over it
+   (playhead values, icons: not given while playing). Prefabs expand in
+   store.
+2. **Handing**: the rebuilt scene is in the world; `view` finds its camera
+   (the view starts through it) and mails its view to `play view`; `publish
+   frame`, after the step's database store, restarts the change tracks and
+   mails `PlayMail::Start`.
+3. **On**: the Parallel phase is skipped. Begin forwards: `to game` turns
+   the keys, the viewport's size and the pointer events that are the
+   game's (`play view` decides, in order: the pointer is the game's while
+   the view is the scene's camera) into the window's tags (`POINTER_INPUT`,
+   `KEY_INPUT`, `WINDOW_INPUT`, `ALL_INPUT`); `play view` orbits as `view`
+   does (`Looking`, shared) and says what to show; `publish frame` mails it
+   (`PlayMail::View`) and a step with each frame (`PlayMail::Step`, one in
+   flight at a time); the play's steps come back (`PLAYED`) and their
+   deltas go on to the renderer with the frames. Other commands are held
+   until the world is the editor's again.
+4. **StopAsked** (■): what's held is let go (`to game`), `PlayMail::Stop`
+   is mailed. **Stopping**: wait for the stop's step (its delta despawns
+   what played: everything but `EditorOnly` entities and the scene's
+   globals). **Stopped**: the world is the editor's; the change tracks
+   restart, `scene text` rebuilds the scene from the text, `view` takes the
+   orbit camera where `play view` left it, and looks through the scene's
+   camera if it did before ▶.
 
-**■:** `AwaitEditor` sends `PlayMail::Stop`; the play's last step clears
-what it played (as now: everything but `EditorOnly` entities and the
-scene's globals); `AwaitEditor` stops holding; the world's change tracks
-restart; `scene text` rebuilds the scene from the text (which couldn't
-change: edits are refused while playing); the view goes back as it was.
+**The view during Play, in the played world**: the play workstream has one
+block of its own, `follow editor view` (okami-sim `FollowEditorView`): told
+`At { camera, transform }` it places the editor's camera and gives it the
+`ViewCamera`; told `Through(entity)` it moves the `ViewCamera` onto the
+scene's camera (the renderer looks through it as the game moves it, that
+same step) and sends back where it is (`PlayFrame::scene_camera`), for the
+orbit camera to start from when the view leaves it. On stop the play puts
+the `ViewCamera` back on the editor's camera.
 
 ## 5. Tests
 
@@ -208,13 +236,19 @@ workstream, the render workstream and content in turn, as okami-examples'
 headless harness does for the sim. `crates/okami-examples/tests/all/editor.rs`
 keeps its cases (a text drawn, Home, the gizmo's drags, the rings, the
 scale handles, a refused text, tracks at the playhead) and
-`editor_helper.rs` its end-to-end run; new: a play handed over and back
-(the world's entities after ■ are the text's again; the renderer's
-copy matches the world after each handover).
+`editor_helper.rs` its end-to-end run (Play included: the game hears the
+size, a press, a key, a resize, loses the mouse and gets it back). Added:
+in Play the world holds the scene made again from its text, without the
+editor's icons, and after ■ the text's scene again with them; the play
+places the editor's camera as told, looks through the scene's camera, and
+gives the `ViewCamera` back on stop (okami-sim `tests/play.rs`); a Begin
+skipping the Parallel phase (okami-block `tests/phases.rs`).
 
 ## 6. Build order
 
 The editor works after each step; the tests above stay green.
+
+Steps 1–4 are built (2–3 together).
 
 1. **Groundwork, each tested alone:** prefab expansion puts `SceneIndex` on
    what it makes (okami-ecs); `World::restart_changes`, database load
@@ -226,8 +260,8 @@ The editor works after each step; the tests above stay green.
    steps it.
 3. **The rest as blocks:** `selection`, `gizmo`, `pick`, `playhead`,
    `icons`, `outline`, `draw gizmo`, `visualizers`; `Editor` gone.
-4. **Play handed over** (§4): the shared `Ecs`, `AwaitEditor` holding, the
-   play publishing to the renderer, `PLAYED` gone.
+4. **Play handed over** (§4): the shared `Ecs`, the editor's Parallel phase
+   skipped and Begin and End forwarding.
 5. Then the next design: **components that expand into entities**, in
    database store, so the maze shows in the editor.
 
@@ -239,3 +273,31 @@ The editor works after each step; the tests above stay green.
 2. **▶ rebuilds from the text** (§4, step 1) rather than playing the world
    exactly as shown: playhead values, icons and a half-finished drag
    don't leak into the game.
+
+## 8. What changed while building (2026-12-21)
+
+1. **The editor forwards; it doesn't hold.** The plan had `AwaitEditor`
+   hold its step during Play. A first build instead let the editor keep
+   stepping as a "guest" on the world (database load and store skipping
+   what wasn't its own); that needed strict turns with the play, since
+   the world's borrows panic when two threads meet, and a guest mode in
+   okami-ecs. Owner, 2026-12-21: "Maybe during play, we should have the
+   editor forward instructions rather than take back the world". Built:
+   the Parallel phase is skipped (`RUN_PARALLEL`, okami-block), Begin and
+   End forward; the guest mode is gone.
+2. **Begin and End are composites.** What runs during Play had to leave the
+   Parallel phase: `viewport size`, `play view` (new) and `to game` in
+   Begin; `say` and `send frame` in End (`collect events` stays in
+   Parallel, gathering the blocks' events by link).
+3. **The play's deltas still come back through the editor** (`PLAYED`),
+   not straight to the renderer as §4 first said: `publish frame` keeps
+   one chain of deltas for the renderer across both workstreams, and each
+   play step is paced by a frame.
+4. **The outline is a step behind a drag** (§3.2): it reads the world as
+   the step began. Not fixed yet.
+5. **After ■** the view is the orbit camera where the play left it, through
+   the scene's camera only if it was before ▶ (as before).
+6. **No collect-debug-draw or sim visualizers reused**: `frame drawing`
+   collects the editor's own drawing, sent only with a frame and not while
+   the play has the world (the play sends its own every step); `visualize`
+   is the editor's.

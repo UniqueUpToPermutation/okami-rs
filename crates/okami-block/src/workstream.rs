@@ -162,17 +162,23 @@ impl Workstream {
             realtime: graph.layout.realtime,
         };
         let mut failed = Vec::new();
-        let pooled = match &mut graph.parallel {
-            Some(plan) if plan.parallel && !graph.layout.realtime => Some(plan),
-            _ => None,
-        };
-        match pooled {
+        let realtime = graph.layout.realtime;
+        match &mut graph.parallel {
             // Begin and End here; Parallel on rayon's pool, as parallel as
-            // the links allow.
+            // the links allow (or here, if that isn't worth it), unless
+            // Begin says to skip it (`RUN_PARALLEL`).
             Some(plan) => {
                 let (start, end) = (plan.start, plan.end);
                 run_inline(&shared, &graph.order[..start], &mut graph.blocks, &mut failed);
-                run_pooled(&shared, plan, &mut graph.blocks, &mut failed);
+                let run = graph.layout.run_parallel.iter().all(|&port| {
+                    let slot = graph.slots.get(graph.port_slot[port as usize] as usize);
+                    slot.and_then(|s| s.try_borrow().ok().and_then(|v| v.downcast_ref::<bool>().copied())).unwrap_or(true)
+                });
+                if run && plan.parallel && !realtime {
+                    run_pooled(&shared, plan, &mut graph.blocks, &mut failed);
+                } else if run {
+                    run_inline(&shared, &graph.order[start..end], &mut graph.blocks, &mut failed);
+                }
                 run_inline(&shared, &graph.order[end..], &mut graph.blocks, &mut failed);
             }
             None => run_inline(&shared, &graph.order, &mut graph.blocks, &mut failed),

@@ -1,0 +1,458 @@
+//! The **editor** workstream: an ECS workstream like the sim's, with the
+//! scene editor's blocks instead of the game's (docs/design/editor-blocks.md).
+//!
+//! ```text
+//!  network ──SceneCommand──▶ editor (Phased)
+//!   begin     await editor: sleeps until a command, a frame drawn, a play's
+//!                           step or a frame due; paces frames; Play's phases
+//!                           (▶, ■); skips Parallel while the play has the world
+//!             viewport size `resize`: the frames' size from the next frame on
+//!             play view     the view during Play (orbit, through) → mailed to the play
+//!             to game       the viewport's input during Play, the game's (window tags)
+//!   parallel  database load
+//!             hello           `ready` first; `config` → the renderer's live settings;
+//!                             `visualizers` → the renderer and the play
+//!             scene uploader  nested scenes content loaded (the sim's)
+//!             scene text      the text → a scene of its own, placed by a Prefab
+//!                             (expanded by database store, as the game's are)
+//!             gizmo           W/E/R, snapping, the pointer on the gizmo → Transforms;
+//!                             `moving`/`moved`; drawn on top
+//!             view            the orbit camera (turn, pan, zoom, Home, through) →
+//!                             the editor's camera; clicks and drops → a pick
+//!             pick            a pick asked of the renderer with a frame; what it picked
+//!             selection       `select` and picks → `Selected` on the file's entities
+//!             playhead        tracks at the playhead, or a state machine's preview
+//!             icons           sprites for EditorIcons, lights and cameras
+//!             outline         boxes round what's selected
+//!             visualize       nav graphs and colliders (VS Code's Debugging tab)
+//!             frame drawing   the step's debug drawing, for the frame
+//!             collect events  the blocks' events, for `say`
+//!             propagate transforms (late: the sim's)
+//!             database store  prefabs expanded; the step's RenderDelta
+//!   end       publish frame: when a frame is due, the drawing, a pick and the
+//!                            delta (the play's steps' too) ──▶ render; Play's
+//!                            start, view, steps, stop ──▶ play
+//!             say            the step's events ──▶ network
+//!             send frame     the frame drawn ──▶ encode
+//!  render (its own thread) … Readback ──Image──▶ await editor;  AwaitDeltas ──DRAWN──▶ publish frame;
+//!             IdPass ──PICKED──▶ pick
+//!  play (the sim's) ──PLAYED──▶ await editor, on the editor's own world
+//! ```
+//!
+//! **During Play the world is the play's, and the editor forwards** (§4):
+//! on ▶ the scene is made again from its text, and once it's in the world
+//! the play starts on it. From then until the stop's step has come back,
+//! the editor's Parallel phase is skipped (`RUN_PARALLEL`): nothing of the
+//! editor's touches the world. Begin and End still run: the viewport's
+//! input goes to the game, the view (orbiting, or through the scene's
+//! camera) and the steps to the play by mail, the play's deltas and the
+//! frames on. On ■ the play clears what it played and the editor makes
+//! the scene again from its text.
+//!
+//! **One frame is drawn at a time:** a delta goes to the renderer only once
+//! the last frame came back. **Paced by change:** 60 frames a second for 2
+//! s after any command (what a text names may still be loading), then 2 a
+//! second; never more than two waiting to be shown.
+
+mod await_editor;
+mod gizmo;
+mod hello;
+mod icons;
+mod outline;
+mod pick;
+mod play_view;
+mod playhead;
+mod publish;
+mod say;
+mod scene_text;
+mod selection;
+mod to_game;
+mod view;
+mod visualize;
+
+use okami_block::{Block, Child, LateScope, Linker, Ports, Registrar, Tag};
+use okami_sim::play::EditorView;
+use okami_visual::PlacedCamera;
+use okami_ecs::{Component, Entity, PropagateTransforms, Query, SceneIndex, SceneUploader};
+use okami_preview::viewport::Viewport;
+use okami_protocol::scene::{Pointer, SceneCommand, SceneEvent};
+use okami_sim::play::PlayFrame;
+use okami_visual::{DebugDraw, PickRequest, glam::Vec3, okami_asset::import::LoadContext};
+
+pub use await_editor::{AwaitEditor, Pace};
+pub use gizmo::GizmoBlock;
+pub use hello::Hello;
+pub use icons::Icons;
+pub use outline::Outline;
+pub use pick::Pick;
+pub use play_view::PlayView;
+pub use playhead::Playhead;
+pub use publish::PublishFrame;
+pub use say::{CollectEvents, FrameDrawing, Say, SendFrame, ViewportSize};
+pub use scene_text::SceneText;
+pub use selection::SelectionBlock;
+pub use to_game::ToGame;
+pub use view::View;
+pub use visualize::Visualize;
+
+use crate::{Image, camera::OrbitCamera};
+
+/// [`AwaitEditor`] → the Parallel blocks: this step's commands (not
+/// `frame` or `quit`).
+pub const COMMANDS: Tag<Vec<SceneCommand>> = Tag::named("okami_editor::commands");
+/// A frame is asked of the renderer this step.
+pub const FRAME_DUE: Tag<bool> = Tag::named("okami_editor::frame_due");
+/// The frame that came back, to be sent.
+pub const DRAWN_FRAME: Tag<Option<Image>> = Tag::named("okami_editor::drawn_frame");
+/// Where Play is ([`PlayPhase`]).
+pub const PLAY_PHASE: Tag<PlayPhase> = Tag::named("okami_editor::play_phase");
+/// The play's steps that came back since the last step, for the next frame.
+pub const PLAYED_FRAMES: Tag<Vec<PlayFrame>> = Tag::named("okami_editor::played_frames");
+/// Where the scene's camera looked through was in the play's last step
+/// that said (for `play view`).
+pub const PLAYED_CAMERA: Tag<Option<PlacedCamera>> = Tag::named("okami_editor::played_camera");
+/// [`AwaitEditor`]'s own events (Play's).
+pub const BEGIN_EVENTS: Tag<Vec<SceneEvent>> = Tag::named("okami_editor::begin_events");
+/// The frames' size now (`resize` counts from the next frame).
+pub const SIZE: Tag<(u32, u32)> = Tag::named("okami_editor::size");
+/// The edited scene ([`Edited`]).
+pub const EDITED: Tag<Edited> = Tag::named("okami_editor::edited");
+/// The pointer events the gizmo didn't take, for the view.
+pub const POINTER_LEFT: Tag<Vec<Pointer>> = Tag::named("okami_editor::pointer_left");
+/// A pick to ask of the renderer ([`PickAsk`]), from the view.
+pub const PICK_ASK: Tag<Option<PickAsk>> = Tag::named("okami_editor::pick_ask");
+/// What a click picked (the file's entity, whether it toggles), for the selection.
+pub const PICKED_FILE: Tag<Option<PickedFile>> = Tag::named("okami_editor::picked_file");
+/// The pick request to mail with this frame's delta.
+pub const PICK_REQUEST: Tag<Option<PickRequest>> = Tag::named("okami_editor::pick_request");
+/// The view, from `view` to `play view` as the play starts (mail).
+pub const VIEW_HANDOVER: Tag<ViewHandover> = Tag::named("okami_editor::view_handover");
+/// Where the view was during Play, for `view` once it has stopped.
+pub const PLAYED_VIEW: Tag<Option<PlayedView>> = Tag::named("okami_editor::played_view");
+/// What the view shows during Play, if it changed: mailed to the play.
+pub const PLAY_VIEW: Tag<Option<EditorView>> = Tag::named("okami_editor::play_view");
+/// During Play: the pointer's events that are the game's, in order, and
+/// where it lost the pointer (the view left the scene's camera).
+pub const GAME_POINTER: Tag<Vec<GamePointer>> = Tag::named("okami_editor::game_pointer");
+/// `play view`'s events.
+pub const PLAY_EVENTS: Tag<Vec<SceneEvent>> = Tag::named("okami_editor::play_events");
+/// The Parallel blocks' events, collected.
+pub const EDIT_EVENTS: Tag<Vec<SceneEvent>> = Tag::named("okami_editor::edit_events");
+/// Ask the play for a step this step (mailed by End).
+pub const STEP_PLAY: Tag<bool> = Tag::named("okami_editor::step_play");
+/// The step's debug drawing, collected, for the frame.
+pub const FRAME_DRAW: Tag<DebugDraw> = Tag::named("okami_editor::frame_draw");
+
+/// Where Play is, step by step (said by [`AwaitEditor`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum PlayPhase {
+    /// Editing.
+    #[default]
+    Off,
+    /// ▶ this step: the scene is made again from its text.
+    Starting,
+    /// The scene made again is in the world: the view finds its camera;
+    /// after this step's database store, the play is told to start.
+    Handing,
+    /// Playing: the world is the play's (the editor's Parallel phase is skipped).
+    On,
+    /// ■ this step: the play is told to stop (after this step).
+    StopAsked,
+    /// Waiting for the play's last step (the world is the play's until it's back).
+    Stopping,
+    /// The play has stopped: the world is the editor's again; the scene is
+    /// made again from its text.
+    Stopped,
+}
+
+impl PlayPhase {
+    /// Whether the world is the play's this step: the editor's Parallel
+    /// phase is skipped.
+    pub fn away(self) -> bool {
+        matches!(self, PlayPhase::On | PlayPhase::StopAsked | PlayPhase::Stopping)
+    }
+
+    /// Whether the scene is playing, or about to (edits wait).
+    pub fn playing(self) -> bool {
+        !matches!(self, PlayPhase::Off)
+    }
+}
+
+/// The edited scene: its root (the entity whose `Prefab` places it, once
+/// it's in the world), how many entities its file has, and which text it
+/// is (a count of texts loaded).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Edited {
+    pub root: Option<Entity>,
+    pub entities: usize,
+    pub generation: u64,
+}
+
+impl Edited {
+    /// The file's entity `index` in the world, among `entities` (a query of
+    /// every entity's [`SceneIndex`]).
+    pub fn entity(&self, entities: &Query<(SceneIndex,)>, index: usize) -> Option<Entity> {
+        let root = self.root?;
+        let view = entities.view();
+        let found = view.iter().find(|(_, (at,))| at.instance == root && at.index as usize == index).map(|(e, _)| e);
+        found.filter(|_| index < self.entities)
+    }
+
+    /// The file's entity `entity` is or is part of (an entity of a scene
+    /// nested in it: the file's entity holding it).
+    pub fn file_index(
+        &self,
+        entities: &Query<(SceneIndex,)>,
+        parents: &Query<(okami_ecs::Parent,)>,
+        entity: Option<Entity>,
+    ) -> Option<usize> {
+        let root = self.root?;
+        let (entities, parents) = (entities.view(), parents.view());
+        let mut at = entity;
+        loop {
+            let entity = at?;
+            if let Some((index,)) = entities.get(entity)
+                && index.instance == root
+                && (index.index as usize) < self.entities
+            {
+                return Some(index.index as usize);
+            }
+            at = parents.get(entity).map(|(p,)| p.get());
+        }
+    }
+}
+
+/// What the view asks the renderer to pick.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum PickAsk {
+    /// A click at this pixel: select what's there (`toggle`: Ctrl/Cmd held,
+    /// added to the selection or taken out).
+    Click { x: u32, y: u32, toggle: bool },
+    /// Something dropped at this pixel, landing at `point`: say what's under it.
+    Place { x: u32, y: u32, point: Vec3 },
+}
+
+/// The view as `view` hands it to `play view` when the play starts.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ViewHandover {
+    /// The editor's camera.
+    pub camera: Entity,
+    pub orbit: OrbitCamera,
+    pub through: bool,
+    /// The scene's camera, and where it was.
+    pub scene_camera: Option<(Entity, PlacedCamera)>,
+}
+
+/// The pointer, for the played game: an event of its own, or the pointer
+/// went back to the editor (what's held is let go).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum GamePointer {
+    Event(Pointer),
+    Lost,
+}
+
+/// Where the view was during Play.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PlayedView {
+    pub orbit: OrbitCamera,
+    pub through: bool,
+}
+
+/// What a click picked.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PickedFile {
+    pub entity: Option<usize>,
+    pub toggle: bool,
+}
+
+/// On the file's entities that are selected: the active one's (the
+/// gizmo's) is `active`. Written by [`SelectionBlock`]; the editor's own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Selected {
+    pub active: bool,
+}
+
+impl Component for Selected {}
+
+/// What the editor's Parallel phase is made with.
+pub struct EditorParts {
+    pub load: LoadContext,
+    /// The scene's path in the content folder: its `#gen.out` names its
+    /// own generators' outputs.
+    pub path: Option<String>,
+    /// The render module's name in the project's config.
+    pub render_module: String,
+    /// The editor's camera (made in the world, `EditorOnly`).
+    pub camera: Entity,
+}
+
+/// The editor workstream's Parallel phase: see the [module docs](self).
+#[derive(okami_block::BlockDoc)]
+pub struct EditorParallel {
+    parts: Option<EditorParts>,
+    pub hello: Child<Hello>,
+    pub scene_uploader: Child<SceneUploader>,
+    pub scene_text: Child<SceneText>,
+    pub gizmo: Child<GizmoBlock>,
+    pub view: Child<View>,
+    pub pick: Child<Pick>,
+    pub selection: Child<SelectionBlock>,
+    pub playhead: Child<Playhead>,
+    pub icons: Child<Icons>,
+    pub outline: Child<Outline>,
+    pub visualize: Child<Visualize>,
+    pub frame_drawing: Child<FrameDrawing>,
+    pub collect_events: Child<CollectEvents>,
+    pub propagate_transforms: Child<PropagateTransforms>,
+}
+
+impl EditorParallel {
+    pub fn new(parts: EditorParts) -> Self {
+        Self {
+            parts: Some(parts),
+            hello: Child::default(),
+            scene_uploader: Child::default(),
+            scene_text: Child::default(),
+            gizmo: Child::default(),
+            view: Child::default(),
+            pick: Child::default(),
+            selection: Child::default(),
+            playhead: Child::default(),
+            icons: Child::default(),
+            outline: Child::default(),
+            visualize: Child::default(),
+            frame_drawing: Child::default(),
+            collect_events: Child::default(),
+            propagate_transforms: Child::default(),
+        }
+    }
+}
+
+impl Ports for EditorParallel {
+    fn register_ports(&mut self, _r: &mut Registrar<'_>) {}
+
+    fn doc(&self) -> &'static str {
+        Self::BLOCK_DOC
+    }
+}
+
+impl Block for EditorParallel {
+    fn register(&mut self, r: &mut Registrar) {
+        // Registered once per build (the parts move into the blocks).
+        let Some(parts) = self.parts.take() else { return };
+        let icons = okami_preview::icons::EditorIcons::new(&parts.load);
+        self.hello = r.child("hello", Hello::new(parts.render_module));
+        self.scene_uploader = r.child("scene uploader", SceneUploader::default());
+        self.scene_text = r.child("scene text", SceneText::new(parts.load, parts.path));
+        self.gizmo = r.child("gizmo", GizmoBlock::default());
+        self.view = r.child("view", View::new(parts.camera));
+        self.pick = r.child("pick", Pick::default());
+        self.selection = r.child("selection", SelectionBlock::default());
+        self.playhead = r.child("playhead", Playhead::default());
+        self.icons = r.child("icons", Icons::new(icons));
+        self.outline = r.child("outline", Outline::default());
+        self.visualize = r.child("visualize", Visualize::default());
+        self.frame_drawing = r.child("frame drawing", FrameDrawing::default());
+        self.collect_events = r.child("collect events", CollectEvents::default());
+        // Late: it takes every block's transform writes (the gizmo's, the playhead's).
+        self.propagate_transforms =
+            r.late_child("propagate transforms", PropagateTransforms::default(), LateScope::Parallel);
+    }
+
+    fn link(&mut self, l: &mut Linker<'_>) -> Result<(), okami_block::LinkError> {
+        // Every block's events to `collect events`, every block's drawing to `frame drawing`.
+        let say = l[self.collect_events].events;
+        for events in [
+            l[self.hello].events,
+            l[self.scene_text].events,
+            l[self.gizmo].events,
+            l[self.view].events,
+            l[self.pick].events,
+            l[self.selection].events,
+        ] {
+            l.connect(events, say)?;
+        }
+        let draws = l[self.frame_drawing].draws;
+        for draw in [l[self.gizmo].draw, l[self.outline].draw, l[self.visualize].draw] {
+            l.connect(draw, draws)?;
+        }
+        Ok(())
+    }
+}
+
+/// The editor workstream's Begin: see the [module docs](self). None of it
+/// touches the world (it runs during Play).
+#[derive(okami_block::BlockDoc)]
+pub struct EditorBegin {
+    parts: Option<(AwaitEditor, Viewport)>,
+    pub await_editor: Child<AwaitEditor>,
+    pub size: Child<ViewportSize>,
+    pub play_view: Child<PlayView>,
+    pub to_game: Child<ToGame>,
+}
+
+impl EditorBegin {
+    pub fn new(await_editor: AwaitEditor, viewport: Viewport) -> Self {
+        Self {
+            parts: Some((await_editor, viewport)),
+            await_editor: Child::default(),
+            size: Child::default(),
+            play_view: Child::default(),
+            to_game: Child::default(),
+        }
+    }
+}
+
+impl Ports for EditorBegin {
+    fn register_ports(&mut self, _r: &mut Registrar<'_>) {}
+
+    fn doc(&self) -> &'static str {
+        Self::BLOCK_DOC
+    }
+}
+
+impl Block for EditorBegin {
+    fn register(&mut self, r: &mut Registrar) {
+        let Some((await_editor, viewport)) = self.parts.take() else { return };
+        self.await_editor = r.child("await editor", await_editor);
+        self.size = r.child("viewport size", ViewportSize::new(viewport));
+        self.play_view = r.child("play view", PlayView::default());
+        self.to_game = r.child("to game", ToGame::default());
+    }
+}
+
+/// The editor workstream's End: see the [module docs](self). Runs during
+/// Play too (frames and events go on).
+#[derive(okami_block::BlockDoc)]
+pub struct EditorEnd {
+    publish: Option<PublishFrame>,
+    pub publish_frame: Child<PublishFrame>,
+    pub say: Child<Say>,
+    pub send: Child<SendFrame>,
+}
+
+impl EditorEnd {
+    pub fn new(publish: PublishFrame) -> Self {
+        Self { publish: Some(publish), publish_frame: Child::default(), say: Child::default(), send: Child::default() }
+    }
+}
+
+impl Ports for EditorEnd {
+    fn register_ports(&mut self, _r: &mut Registrar<'_>) {}
+
+    fn doc(&self) -> &'static str {
+        Self::BLOCK_DOC
+    }
+}
+
+impl Block for EditorEnd {
+    fn register(&mut self, r: &mut Registrar) {
+        let Some(publish) = self.publish.take() else { return };
+        self.publish_frame = r.child("publish frame", publish);
+        self.say = r.child("say", Say::default());
+        self.send = r.child("send frame", SendFrame::default());
+    }
+}
+
+/// The editor workstream's root.
+pub type EditorRoot = okami_block::Phased<EditorBegin, okami_ecs::EcsParallel<EditorParallel>, EditorEnd>;

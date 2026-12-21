@@ -8,11 +8,13 @@
 //!
 //! In editor mode it runs the project's `content` and `sim` modules (so the
 //! game's components are registered, and what the scene names loads from
-//! the project's content), but not the sim's steps: **the game is paused**.
-//! The scene comes as text from the editor (saved or not), is kept in a
-//! world of the [`Editor`]'s own and drawn offscreen through the editor's
-//! orbit camera, the move gizmo over it. JSON lines: commands on stdin,
-//! events and frames (JPEG) on stdout ([`okami_protocol::scene`]).
+//! the project's content), but not the sim's steps: **the game is paused**
+//! until ▶. The scene comes as text from the editor (saved or not), is
+//! placed in the world of the editor's workstream (an ECS workstream of
+//! blocks, [`blocks`], on the play's world: docs/design/editor-blocks.md)
+//! and drawn offscreen through the editor's orbit camera, the move gizmo
+//! over it. JSON lines: commands on stdin, events and frames (JPEG) on
+//! stdout ([`okami_protocol::scene`]).
 //!
 //! ```text
 //!  main thread  the runtime's host loop: module updates (the engine to VS Code), until `quit`
@@ -26,12 +28,11 @@
 //!
 //! Everything but the main thread is a workstream (the `editor` module,
 //! [`EditorModule`]), run by okami-engine's `Runtime` as a game's are.
-//! [`Session`] is the same scene, renderer and editor, stepped by hand
-//! (tests).
+//! [`Session`] is the same workstreams, the editor and the renderer
+//! stepped by hand (tests).
 
-mod blocks;
+pub mod blocks;
 mod camera;
-mod editor;
 mod gizmo;
 mod input;
 mod module;
@@ -50,16 +51,19 @@ use std::{
 };
 
 use okami_block::{Engine, MailReceiver, MailSender};
+use okami_ecs::{Ecs, Entity, World};
 use okami_engine::{EngineConfig, ModuleConfig, Project, Registry, Runtime, Settings};
-use okami_preview::network::{ErrorLog, Threads};
-use okami_visual::{DEBUG_DRAW, DebugDraw, PICK, PICKED, PickRequest, Picked, RenderDelta, okami_asset::Asset, runtime::{FRAME_DELTA, RenderSettings}};
+use okami_preview::network::{ErrorLog, NetworkMail, Threads};
+use okami_protocol::scene::{Pointer, SceneCommand, SceneEvent, ShownLayer, Snap};
+use okami_visual::{PlacedCamera, glam::Vec3, runtime::RenderSettings};
 
-pub use blocks::{AwaitEditor, EditScene, EditorParallel, SendFrame};
+pub use blocks::{AwaitEditor, EditorBegin, EditorEnd, EditorParallel, EditorRoot, Pace, PublishFrame};
 pub use camera::OrbitCamera;
-pub use editor::{Editor, Image};
-pub use okami_ecs::propagate_transforms;
 pub use gizmo::{Gizmo, Handle};
-pub use module::{EditorIo, EditorModule, SIZE};
+pub use module::{EditorHandles, EditorIo, EditorModule, SIZE, add_editor};
+
+/// Rendered pixels: RGBA8, sRGB, rows top-down.
+pub type Image = okami_preview::Image;
 pub use okami_preview::viewport::{MAX_SIZE, Readback, Viewport};
 pub use okami_protocol::scene::GizmoMode;
 
@@ -322,40 +326,37 @@ fn toml_text(value: &toml::Value) -> String {
     }
 }
 
-/// The helper's scene, renderer and [`Editor`], **stepped by hand**: the
-/// project's content on a thread of its own, the render workstream
-/// stepped by [`render`](Self::render). What tests drive (the helper
-/// itself runs the same pieces as blocks: [`run_helper`]).
+/// The helper's workstreams **stepped by hand**: the editor's (as the
+/// helper makes it, [`add_editor`]) and the renderer's, stepped by
+/// [`render`](Self::render) and the commands; the project's content, and
+/// the play, on threads of their own. What tests drive: each command is
+/// mailed to the editor and a step taken ([`command`](Self::command)),
+/// what it says kept; what the blocks know is read back from them.
 pub struct Session {
     pub project: String,
     runtime: Runtime,
     engine: Arc<Mutex<Engine>>,
-    pub editor: Editor,
+    editor: EditorHandles,
+    blocks: Blocks,
     render: okami_block::WorkstreamId,
-    deltas: MailSender<RenderDelta>,
-    pick: MailSender<PickRequest>,
-    /// The gizmo, to the renderer's debug drawing.
-    debug: MailSender<DebugDraw>,
-    picked: MailReceiver<Picked>,
-    /// What clicks picked, in order ([`Editor::picked`]'s answers): taken
-    /// by the caller.
-    pub picks: Vec<Option<usize>>,
-    /// Where drops landed, in order ([`Editor::placed`]'s answers: the
-    /// point and the entity under it): taken by the caller.
-    pub placed: Vec<(okami_visual::glam::Vec3, Option<usize>)>,
+    commands: MailSender<SceneCommand>,
+    events: MailReceiver<NetworkMail>,
     frames: MailReceiver<Image>,
-    scenes: MailReceiver<okami_visual::okami_asset::Loaded<okami_ecs::Scene>>,
-    released: MailReceiver<okami_visual::okami_asset::Release<okami_ecs::Scene>>,
-    /// Content's thread.
+    /// What clicks picked, in order (`picked`): taken by the caller.
+    pub picks: Vec<Option<usize>>,
+    /// Where drops landed, in order (`placed`: the point and the entity
+    /// under it): taken by the caller.
+    pub placed: Vec<(Vec3, Option<usize>)>,
+    /// Content's thread and the play's.
     pub threads: Threads,
     stopped: bool,
 }
 
 impl Session {
     /// The project containing `start`, in editor mode (its content built
-    /// into `out` if given, else where its settings say), with a render
-    /// workstream and an [`Editor`].
-    pub fn start(start: &Path, registry: &Registry, out: Option<&Path>) -> Result<Self, String> {
+    /// into `out` if given, else where its settings say), the scene's path
+    /// in its content folder `scene` (what its `#gen.out` parts are of).
+    pub fn start(start: &Path, registry: &Registry, out: Option<&Path>, scene: Option<&str>) -> Result<Self, String> {
         let (project, clear_color, render_settings) = editor_project(start, out)?;
         let name = project.name().to_owned();
         let mut runtime = Runtime::start(project, registry);
@@ -370,38 +371,43 @@ impl Session {
             let mut engine = engine.lock().unwrap_or_else(|p| p.into_inner());
             let viewport = Viewport::new(SIZE)?;
             let (render, readback) = okami_preview::viewport::add_render(&mut engine, &viewport, &render_settings.settings)?;
+            let quit = Arc::new(AtomicBool::new(false));
+            let editor = add_editor(&mut engine, viewport, scene, &render_settings.name, clear_color, quit, Pace::ByHand)
+                .map_err(|err| err.to_string())?;
             let delivery = okami_block::Delivery::default();
             let err = |err: okami_block::EngineError| err.to_string();
-            let deltas = engine.sender_tag(FRAME_DELTA).map_err(err)?;
-            let pick = engine.sender_tag(PICK).map_err(err)?;
-            let debug = engine.sender_tag(DEBUG_DRAW).map_err(err)?;
-            let picked = engine.listen_tag(PICKED, delivery).map_err(err)?;
+            let commands = engine.sender(editor.commands).map_err(err)?;
+            let events = engine.listen(editor.events, delivery).map_err(err)?;
             let frames = engine.listen(readback, delivery).map_err(err)?;
-            let scenes = engine.listen_tag(okami_ecs::Scene::LOADED, delivery).map_err(err)?;
-            let released = engine.listen_tag(okami_ecs::Scene::RELEASE, delivery).map_err(err)?;
-            let editor = Editor::new(&engine, viewport, clear_color);
-            let content = engine.workstreams().find(|(_, l)| *l == okami_content::runtime::WORKSTREAM).map(|(id, _)| id);
-            if let Some(content) = content {
-                threads.start(&mut engine, "okami-editor", content, true);
+            let root = engine.root::<EditorRoot>(editor.id).map_err(err)?;
+            let parallel = engine.get(engine.get(root.parallel).map_err(err)?.main).map_err(err)?;
+            let parallel = Blocks {
+                scene_text: parallel.scene_text,
+                gizmo: parallel.gizmo,
+                view: parallel.view,
+                selection: parallel.selection,
+            };
+            for label in [okami_content::runtime::WORKSTREAM, okami_sim::play::WORKSTREAM] {
+                let id = engine.workstreams().find(|(_, l)| *l == label).map(|(id, _)| id);
+                if let Some(id) = id {
+                    threads.start(&mut engine, "okami-editor", id, true);
+                }
             }
-            Ok::<_, String>((editor, render, deltas, pick, debug, picked, frames, scenes, released))
+            Ok::<_, String>((editor, parallel, render, commands, events, frames))
         })();
         match parts {
-            Ok((editor, render, deltas, pick, debug, picked, frames, scenes, released)) => Ok(Self {
+            Ok((editor, blocks, render, commands, events, frames)) => Ok(Self {
                 project: name,
                 runtime,
                 engine,
                 editor,
+                blocks,
                 render,
-                deltas,
-                pick,
-                debug,
-                picked,
+                commands,
+                events,
+                frames,
                 picks: Vec::new(),
                 placed: Vec::new(),
-                frames,
-                scenes,
-                released,
                 threads,
                 stopped: false,
             }),
@@ -418,41 +424,224 @@ impl Session {
         self.engine.lock().unwrap_or_else(|p| p.into_inner())
     }
 
-    /// A frame, as the helper's blocks make one: the scenes content loaded
-    /// given to the editor, its delta drawn (one render step, here) with a
-    /// click's pick request, if any (what it picked selected, and kept in
-    /// [`picks`](Self::picks)) with the gizmo's debug drawing, and the frame
-    /// read back.
-    pub fn render(&mut self) -> Result<Image, String> {
-        for loaded in self.scenes.drain() {
-            self.editor.scene_loaded(loaded);
-        }
-        for release in self.released.drain() {
-            self.editor.scene_released(release);
-        }
-        let mut delta = RenderDelta::default();
-        let mut draw = DebugDraw::default();
-        self.editor.frame(&mut delta, &mut draw);
-        self.debug.send(draw);
-        if let Some(pick) = self.editor.take_pick() {
-            self.pick.send(pick);
-        }
-        self.deltas.send(delta);
+    /// The world the scene is in (the editor's, and the play's).
+    pub fn world(&self) -> okami_ecs::AtomicRef<'_, World> {
+        self.editor.ecs.world()
+    }
+
+    /// The world, shared.
+    pub fn ecs(&self) -> &Ecs {
+        &self.editor.ecs
+    }
+
+    /// One step of the editor (asking for a frame, or not): what it said.
+    pub fn step(&mut self, frame: bool) -> Vec<SceneEvent> {
         {
-            let mut engine = self.engine.lock().unwrap_or_else(|p| p.into_inner());
+            let mut engine = self.engine();
+            if let Some(ws) = engine.workstream_mut(self.editor.id) {
+                let _ = ws.set(self.editor.ask_frame, frame);
+                ws.step();
+            }
+        }
+        let said: Vec<SceneEvent> = self
+            .events
+            .drain()
+            .filter_map(|mail| match mail {
+                NetworkMail::Send(line) => serde_json::from_str(&line).ok(),
+                _ => None,
+            })
+            .collect();
+        for event in &said {
+            match event {
+                SceneEvent::Picked { entity, .. } => self.picks.push(*entity),
+                SceneEvent::Placed { point, entity } => self.placed.push((Vec3::from(*point), *entity)),
+                _ => {}
+            }
+        }
+        said
+    }
+
+    /// Mail `command` to the editor and take a step: what it said.
+    pub fn command(&mut self, command: SceneCommand) -> Vec<SceneEvent> {
+        self.commands.send(command);
+        self.step(false)
+    }
+
+    /// A frame, as the helper's blocks make one: a step of the editor with
+    /// a frame due (its delta, its drawing and any pick mailed to the
+    /// renderer), one of the renderer, the frame read back; and a step of
+    /// the editor to take what it picked (kept in [`picks`](Self::picks)
+    /// and [`placed`](Self::placed)).
+    pub fn render(&mut self) -> Result<Image, String> {
+        self.step(true);
+        {
+            let mut engine = self.engine();
             engine.workstream_mut(self.render).ok_or("the render workstream was taken out of the engine")?.step();
             engine.collect_garbage();
         }
-        for picked in self.picked.drain() {
-            match self.editor.placed(picked.entity) {
-                Some(placed) => self.placed.push(placed),
-                None => {
-                    let (entity, _) = self.editor.picked(picked.entity);
-                    self.picks.push(entity);
-                }
-            }
-        }
+        self.step(false);
         self.frames.drain().last().ok_or_else(|| "no frame came back (see the log)".to_string())
+    }
+
+    /// Draw `text` (a scene file): the number of its entities, or why not.
+    pub fn scene(&mut self, text: &str) -> Result<usize, String> {
+        let said = self.command(SceneCommand::Scene { text: text.to_owned() });
+        // Placed: the scene's entities are in the world from the next step.
+        self.step(false);
+        said.into_iter()
+            .find_map(|event| match event {
+                SceneEvent::Loaded { entities } => Some(Ok(entities)),
+                SceneEvent::Error { message } => Some(Err(message)),
+                _ => None,
+            })
+            .unwrap_or_else(|| Err("the editor said nothing of it".into()))
+    }
+
+    /// Select the file's entity `index` alone, the gizmo on it.
+    pub fn select(&mut self, index: Option<usize>) {
+        self.select_many(index, index.as_slice());
+    }
+
+    /// Select the file's `entities`, the gizmo on `active`.
+    pub fn select_many(&mut self, active: Option<usize>, entities: &[usize]) {
+        self.command(SceneCommand::Select { entity: active, entities: entities.to_vec() });
+        self.step(false); // marked: the gizmo and the outline see it next
+    }
+
+    pub fn set_mode(&mut self, mode: GizmoMode) {
+        self.command(SceneCommand::Gizmo { mode });
+    }
+
+    pub fn set_snap(&mut self, snap: Snap) {
+        self.command(SceneCommand::Snap(snap));
+    }
+
+    pub fn home(&mut self) {
+        self.command(SceneCommand::Home);
+    }
+
+    pub fn resize(&mut self, width: u32, height: u32) {
+        self.command(SceneCommand::Resize { width, height });
+    }
+
+    pub fn set_time(&mut self, seconds: f32, animation: Option<String>) {
+        self.command(SceneCommand::Time { seconds, animation });
+    }
+
+    pub fn show_layers(&mut self, layers: Vec<ShownLayer>) {
+        self.command(SceneCommand::Layers { layers });
+    }
+
+    pub fn set_through(&mut self, on: bool) {
+        self.command(SceneCommand::Through { on });
+    }
+
+    /// Something dropped at pixel (`x`, `y`): asked with the next frame.
+    pub fn place(&mut self, x: f32, y: f32) {
+        self.command(SceneCommand::Place { x, y });
+    }
+
+    /// The pointer did something over the viewport: what the gizmo said of
+    /// it (`moving`, `moved`).
+    pub fn pointer(&mut self, pointer: Pointer) -> Vec<SceneEvent> {
+        let said = self.command(SceneCommand::Pointer(pointer));
+        said.into_iter().filter(|e| matches!(e, SceneEvent::Moving { .. } | SceneEvent::Moved { .. })).collect()
+    }
+
+    /// ▶: steps until the play has the world (`false`: it didn't start).
+    pub fn play(&mut self) -> bool {
+        let said = self.command(SceneCommand::Play { on: true });
+        if said.contains(&SceneEvent::Playing { on: false }) {
+            return false;
+        }
+        for _ in 0..4 {
+            self.step(false);
+        }
+        true
+    }
+
+    /// ■: steps until the play has stopped, and the scene is made again.
+    pub fn stop_play(&mut self) {
+        let mut said = self.command(SceneCommand::Play { on: false });
+        for _ in 0..100 {
+            if said.contains(&SceneEvent::Playing { on: false }) {
+                break;
+            }
+            said = self.step(false);
+        }
+        self.step(false);
+        self.step(false);
+    }
+
+    fn block<B: okami_block::Block, T>(&self, child: okami_block::Child<B>, read: impl FnOnce(&B) -> T) -> T {
+        let engine = self.engine();
+        read(engine.get(child).expect("the editor's block"))
+    }
+
+    /// The world entity of the file's entity `index`.
+    pub fn entity(&self, index: usize) -> Option<Entity> {
+        let edited = self.block(self.blocks.scene_text, |b| b.edited_now());
+        let world = self.world();
+        let found = world.storage::<okami_ecs::SceneIndex>()?.iter().find(|(_, at)| {
+            Some(at.instance) == edited.root && at.index as usize == index
+        });
+        found.map(|(e, _)| e).filter(|_| index < edited.entities)
+    }
+
+    /// How many entities the file has (as last loaded).
+    pub fn len(&self) -> usize {
+        self.block(self.blocks.scene_text, |b| b.edited_now().entities)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// The gizmo on the selected entity, as the world is now (a step taken
+    /// to see it).
+    pub fn gizmo(&mut self) -> Option<Gizmo> {
+        self.step(false);
+        self.block(self.blocks.gizmo, |b| b.gizmo())
+    }
+
+    pub fn mode(&self) -> GizmoMode {
+        self.block(self.blocks.gizmo, |b| b.mode())
+    }
+
+    pub fn snap(&self) -> Snap {
+        self.block(self.blocks.gizmo, |b| b.snap())
+    }
+
+    pub fn orbit(&self) -> OrbitCamera {
+        self.block(self.blocks.view, |b| b.orbit())
+    }
+
+    /// The camera drawn through.
+    pub fn view(&self) -> PlacedCamera {
+        self.block(self.blocks.view, |b| b.view())
+    }
+
+    pub fn through(&self) -> bool {
+        self.block(self.blocks.view, |b| b.through())
+    }
+
+    pub fn has_camera(&self) -> bool {
+        self.block(self.blocks.view, |b| b.has_camera())
+    }
+
+    /// The active entity: the gizmo's.
+    pub fn selected(&self) -> Option<usize> {
+        self.block(self.blocks.selection, |b| b.active())
+    }
+
+    /// Everything selected, the active one last.
+    pub fn selection(&self) -> Vec<usize> {
+        self.block(self.blocks.selection, |b| b.selection().to_vec())
+    }
+
+    /// The editor's camera.
+    pub fn camera(&self) -> Entity {
+        self.editor.camera
     }
 
     /// Stop its threads and shut the engine down.
@@ -462,6 +651,14 @@ impl Session {
             self.runtime.shut_down();
         }
     }
+}
+
+/// The editor's blocks a [`Session`] reads back.
+struct Blocks {
+    scene_text: okami_block::Child<blocks::SceneText>,
+    gizmo: okami_block::Child<blocks::GizmoBlock>,
+    view: okami_block::Child<blocks::View>,
+    selection: okami_block::Child<blocks::SelectionBlock>,
 }
 
 impl Drop for Session {

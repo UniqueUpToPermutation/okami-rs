@@ -1,0 +1,146 @@
+//! [`PlayView`]: the view during Play, in Begin.
+
+use okami_block::{Block, In, Inbox, Io, Out, Ports};
+use okami_protocol::scene::{SceneCommand, SceneEvent};
+use okami_sim::play::{EditorLook, EditorView};
+use okami_visual::{Camera, PlacedCamera};
+
+use super::{
+    COMMANDS, GAME_POINTER, GamePointer, PLAY_EVENTS, PLAY_PHASE, PLAY_VIEW, PLAYED_CAMERA, PLAYED_VIEW, PlayPhase, PlayedView, SIZE,
+    VIEW_HANDOVER, ViewHandover,
+};
+use crate::camera::{Looked, Looking, OrbitCamera};
+
+/// The view while the world is lent to the play (the editor's Parallel
+/// phase, with [`View`](super::View), doesn't run then): it takes the
+/// view as `view` had it when the play started, and orbits it as `view`
+/// does (a drag turns, the wheel zooms; nothing picks) or looks through
+/// the scene's camera (`through`, the scene's camera to start). It never
+/// touches the world: what to show is mailed to the play ([`EditorView`],
+/// by End), which places the editor's camera, or has the renderer look
+/// through the scene's (as the game moves it). The pointer is the game's
+/// while the view is the scene's camera. Where it ends up goes back to
+/// `view` once the play has stopped ([`PlayedView`]).
+#[derive(Ports, Default)]
+pub struct PlayView {
+    /// The view as `view` handed it over; `None` when not playing.
+    state: Option<ViewHandover>,
+    looking: Looking,
+    /// The scene's camera, where it was last (the play says each step).
+    scene_camera: Option<PlacedCamera>,
+    sent: Option<EditorView>,
+    said: Option<bool>,
+    #[inbox(provides = VIEW_HANDOVER)]
+    pub handover: Inbox<ViewHandover>,
+    #[input(requests = COMMANDS)]
+    pub commands: In<Vec<SceneCommand>>,
+    #[input(requests = PLAY_PHASE)]
+    pub phase: In<PlayPhase>,
+    #[input(requests = PLAYED_CAMERA)]
+    pub played: In<Option<PlacedCamera>>,
+    #[input(requests = SIZE)]
+    pub size: In<(u32, u32)>,
+    /// What to show, if it changed: mailed to the play by End.
+    #[output(provides = PLAY_VIEW)]
+    pub view: Out<Option<EditorView>>,
+    /// The pointer's events that are the game's (the view is the scene's
+    /// camera), in order, and where it lost it.
+    #[output(provides = GAME_POINTER)]
+    pub game_pointer: Out<Vec<GamePointer>>,
+    #[output(provides = PLAYED_VIEW)]
+    pub played_view: Out<Option<PlayedView>>,
+    #[output(provides = PLAY_EVENTS)]
+    pub events: Out<Vec<SceneEvent>>,
+}
+
+impl PlayView {
+    /// What to show: through the scene's camera, or the orbit camera (with
+    /// the scene camera's exposure, tone mapping and gamma).
+    fn look(state: &ViewHandover) -> EditorLook {
+        match state.scene_camera {
+            Some((entity, _)) if state.through => EditorLook::Through(entity),
+            scene => {
+                let orbit = state.orbit.camera();
+                let camera = match scene {
+                    Some((_, scene)) => {
+                        let Camera { exposure, tonemap, gamma, .. } = scene.camera;
+                        Camera { exposure, tonemap, gamma, ..orbit.camera }
+                    }
+                    None => orbit.camera,
+                };
+                EditorLook::At { camera, transform: orbit.transform() }
+            }
+        }
+    }
+}
+
+impl Block for PlayView {
+    fn process(&mut self, io: &Io) {
+        let phase = *io.read(self.phase);
+        *io.write(self.view) = None;
+        for handover in io.receive(self.handover) {
+            self.scene_camera = handover.scene_camera.map(|(_, c)| c);
+            self.state = Some(handover);
+            self.looking.reset();
+            self.sent = None;
+            self.said = None;
+        }
+        if phase == PlayPhase::Off {
+            self.state = None;
+        }
+        if let Some(camera) = *io.read(self.played) {
+            self.scene_camera = Some(camera);
+        }
+        io.write(self.game_pointer).clear();
+        let height = io.read(self.size).1 as f32;
+        let scene_camera = self.scene_camera;
+        let Some(state) = self.state.as_mut().filter(|_| phase.away()) else {
+            *io.write(self.played_view) = self.state.map(|s| PlayedView { orbit: s.orbit, through: s.through });
+            return;
+        };
+        // Leaving the scene's camera: the orbit camera from where it is.
+        let leave = |state: &mut ViewHandover| {
+            if state.through
+                && let Some(camera) = scene_camera
+            {
+                state.orbit = OrbitCamera::looking(&camera, state.orbit.distance);
+            }
+            state.through = false;
+        };
+        let mut game = io.write(self.game_pointer);
+        for command in io.read(self.commands).iter() {
+            match command {
+                SceneCommand::Through { on: true } => state.through = state.scene_camera.is_some(),
+                SceneCommand::Through { on: false } => {
+                    if state.through {
+                        game.push(GamePointer::Lost);
+                    }
+                    leave(state);
+                }
+                // The game's while the view is its camera.
+                SceneCommand::Pointer(pointer) if state.through => {
+                    self.looking.reset();
+                    game.push(GamePointer::Event(*pointer));
+                }
+                SceneCommand::Pointer(pointer) => {
+                    let looked = self.looking.pointer(pointer);
+                    if !matches!(looked, Looked::Nothing | Looked::Click { .. }) {
+                        state.orbit.apply(looked, height);
+                    }
+                }
+                _ => {}
+            }
+        }
+        drop(game);
+        let view = EditorView { camera: state.camera, look: Self::look(state) };
+        if self.sent != Some(view) {
+            self.sent = Some(view);
+            *io.write(self.view) = Some(view);
+        }
+        if self.said.replace(state.through) != Some(state.through) {
+            io.write(self.events).push(SceneEvent::Camera { through: state.through, available: state.scene_camera.is_some() });
+        }
+        *io.write(self.played_view) = Some(PlayedView { orbit: state.orbit, through: state.through });
+    }
+}
+

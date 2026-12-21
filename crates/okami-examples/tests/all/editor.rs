@@ -43,9 +43,9 @@ fn session() -> Session {
     okami_sim::register_with_game(&mut registry, okami_examples::text::game);
     let out = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("content").join("editor");
     let mut session =
-        Session::start(&okami_examples::project_dir("static_mesh"), &registry, Some(&out)).expect("the helper starts");
-    session.editor.resize(WIDTH, HEIGHT);
-    session.editor.set_path("scenes/main.scene.toml");
+        Session::start(&okami_examples::project_dir("static_mesh"), &registry, Some(&out), Some("scenes/main.scene.toml"))
+            .expect("the helper starts");
+    session.resize(WIDTH, HEIGHT);
     session
 }
 
@@ -75,11 +75,11 @@ fn pointer(kind: PointerKind, at: Vec2) -> Pointer {
 
 /// A gizmo drag from `from` to `to`: moving, then what it changed.
 fn drag(session: &mut Session, from: Vec2, to: Vec2) -> Vec<SceneEvent> {
-    assert!(session.editor.pointer(pointer(PointerKind::Down, from)).is_empty());
+    assert!(session.pointer(pointer(PointerKind::Down, from)).is_empty());
     let halfway = from.lerp(to, 0.5);
-    assert_eq!(session.editor.pointer(pointer(PointerKind::Move, halfway)), [SceneEvent::Moving { entity: 1 }]);
-    assert!(session.editor.pointer(pointer(PointerKind::Move, to)).is_empty());
-    session.editor.pointer(pointer(PointerKind::Up, to))
+    assert_eq!(session.pointer(pointer(PointerKind::Move, halfway)), [SceneEvent::Moving { entity: 1 }]);
+    assert!(session.pointer(pointer(PointerKind::Move, to)).is_empty());
+    session.pointer(pointer(PointerKind::Up, to))
 }
 
 #[test]
@@ -89,19 +89,23 @@ fn a_scene_from_text_is_drawn_and_its_entities_moved_turned_and_scaled_with_the_
     assert!(okami_editor::components().iter().any(|c| c == "Orbit"), "the game's components are registered");
     let choices = okami_editor::choices();
     assert_eq!(choices["SpriteDraw"]["billboard"], ["fixed", "camera", "upright"], "an enum field's words, as files write them");
-    assert_eq!(session.editor.scene(SCENE), Ok(2));
+    assert_eq!(session.scene(SCENE), Ok(2));
     render_until_drawn(&mut session);
-    let world = session.editor.world();
-    assert_eq!(world.storage::<Camera>().map(|s| s.len()), Some(1), "only the editor's camera is looked through");
-    let home = session.editor.orbit().camera();
+    {
+        let world = session.world();
+        let looked: Vec<_> = world.storage::<okami_visual::ViewCamera>().map(|s| s.iter().map(|(e, _)| e).collect()).unwrap_or_default();
+        assert_eq!(looked, [session.camera()], "only the editor's camera is looked through");
+        assert_eq!(world.storage::<Camera>().map(|s| s.len()), Some(2), "the scene's camera stays in the world");
+    }
+    let home = session.orbit().camera();
     assert!(home.eye.distance(okami_visual::glam::Vec3::new(0.0, 1.5, 4.0)) < 1e-3, "home: the scene's camera");
 
     // Selected: the gizmo is drawn on it. (Not snapping, to measure drags.)
-    assert!(session.editor.snap().on, "snapping is on to start");
-    session.editor.set_snap(Snap { on: false, ..Snap::default() });
-    session.editor.select(Some(1));
+    assert!(session.snap().on, "snapping is on to start");
+    session.set_snap(Snap { on: false, ..Snap::default() });
+    session.select(Some(1));
     let image = session.render().unwrap();
-    let gizmo = session.editor.gizmo().expect("a gizmo on the cube");
+    let gizmo = session.gizmo().expect("a gizmo on the cube");
     let (from, tip) = gizmo.line(0).expect("the X arrow is seen");
     assert_eq!(pixel(&image, tip), [230, 70, 70], "the X arrow's tip");
 
@@ -116,7 +120,7 @@ fn a_scene_from_text_is_drawn_and_its_entities_moved_turned_and_scaled_with_the_
 
     // Dragged by the XZ square: moved in X and Z, not Y.
     session.render().unwrap();
-    let gizmo = session.editor.gizmo().unwrap();
+    let gizmo = session.gizmo().unwrap();
     let square = gizmo.plane(1).expect("the XZ square is seen");
     let middle = square.iter().sum::<Vec2>() / 4.0;
     assert_eq!(gizmo.hit(middle), Some(Handle::Plane(1)));
@@ -126,7 +130,7 @@ fn a_scene_from_text_is_drawn_and_its_entities_moved_turned_and_scaled_with_the_
 
     // Dragged by the middle box: moved in the plane facing the camera.
     session.render().unwrap();
-    let gizmo = session.editor.gizmo().unwrap();
+    let gizmo = session.gizmo().unwrap();
     let centre = gizmo.screen(gizmo.origin).unwrap();
     assert_eq!(gizmo.hit(centre), Some(Handle::Centre));
     let before = okami_visual::glam::Vec3::new(px, py, pz);
@@ -139,8 +143,8 @@ fn a_scene_from_text_is_drawn_and_its_entities_moved_turned_and_scaled_with_the_
     assert!(on_screen.distance(Vec2::new(20.0, -30.0)) < 1.0, "under the pointer: {on_screen}");
 
     // Turned an eighth round the Z ring (Z points at the camera): around Z.
-    session.editor.set_mode(GizmoMode::Rotate);
-    let gizmo = session.editor.gizmo().unwrap();
+    session.set_mode(GizmoMode::Rotate);
+    let gizmo = session.gizmo().unwrap();
     let centre = gizmo.screen(gizmo.origin).unwrap();
     let on_ring = *gizmo.ring(2).iter().find(|&&p| gizmo.hit(p) == Some(Handle::Axis(2))).expect("the Z ring is seen");
     let turned = centre + Vec2::from_angle(std::f32::consts::FRAC_PI_4).rotate(on_ring - centre);
@@ -152,8 +156,8 @@ fn a_scene_from_text_is_drawn_and_its_entities_moved_turned_and_scaled_with_the_
     assert!(x.abs() < 0.1 && y.abs() < 0.1 && (z.abs() - 45.0).abs() < 2.0, "turned around Z: {:?}", [x, y, z]);
 
     // Stretched along its own X, then scaled evenly from the middle box.
-    session.editor.set_mode(GizmoMode::Scale);
-    let gizmo = session.editor.gizmo().unwrap();
+    session.set_mode(GizmoMode::Scale);
+    let gizmo = session.gizmo().unwrap();
     let (from, tip) = gizmo.line(0).expect("the X handle is seen");
     let events = drag(&mut session, tip, tip + (tip - from).normalize() * 20.0);
     let [SceneEvent::Moved { entity: 1, translation: None, rotation_degrees: None, scale: Some([x, y, z]), more: false }] = events[..]
@@ -169,11 +173,11 @@ fn a_scene_from_text_is_drawn_and_its_entities_moved_turned_and_scaled_with_the_
     assert!((sx / x - even).abs() < 1e-3 && (sy - even).abs() < 1e-3 && (sz - even).abs() < 1e-3, "{:?}", [sx, sy, sz]);
 
     // Snapping: a turn in whole 15° steps from where it was; Ctrl held, free.
-    session.editor.set_snap(Snap::default());
-    session.editor.set_mode(GizmoMode::Rotate);
+    session.set_snap(Snap::default());
+    session.set_mode(GizmoMode::Rotate);
     session.render().unwrap();
-    let rotation = |s: &Session| s.editor.world().get::<Transform>(s.editor.entity(1).unwrap()).unwrap().rotation;
-    let gizmo = session.editor.gizmo().unwrap();
+    let rotation = |s: &Session| s.world().get::<Transform>(s.entity(1).unwrap()).unwrap().rotation;
+    let gizmo = session.gizmo().unwrap();
     let centre = gizmo.screen(gizmo.origin).unwrap();
     let on_ring = *gizmo.ring(2).iter().find(|&&p| gizmo.hit(p) == Some(Handle::Axis(2))).expect("the Z ring is seen");
     let turned = centre + Vec2::from_angle(40f32.to_radians()).rotate(on_ring - centre);
@@ -183,50 +187,50 @@ fn a_scene_from_text_is_drawn_and_its_entities_moved_turned_and_scaled_with_the_
     assert!((snapped - 45.0).abs() < 0.01, "40° snapped to 45°: {snapped}");
     let before = rotation(&session);
     let held = |kind, at: Vec2| Pointer { ctrl: true, ..pointer(kind, at) };
-    session.editor.pointer(held(PointerKind::Down, on_ring));
-    session.editor.pointer(held(PointerKind::Move, on_ring.lerp(turned, 0.5)));
-    session.editor.pointer(held(PointerKind::Move, turned));
-    session.editor.pointer(held(PointerKind::Up, turned));
+    session.pointer(held(PointerKind::Down, on_ring));
+    session.pointer(held(PointerKind::Move, on_ring.lerp(turned, 0.5)));
+    session.pointer(held(PointerKind::Move, turned));
+    session.pointer(held(PointerKind::Up, turned));
     let free = before.angle_between(rotation(&session)).to_degrees();
     assert!((free - 40.0).abs() < 1.0, "Ctrl held: not snapped: {free}");
     // A move in whole 0.25s.
-    session.editor.set_mode(GizmoMode::Translate);
+    session.set_mode(GizmoMode::Translate);
     session.render().unwrap();
-    let gizmo = session.editor.gizmo().unwrap();
+    let gizmo = session.gizmo().unwrap();
     let (from, tip) = gizmo.line(0).unwrap();
-    let x = |s: &Session| s.editor.world().get::<Transform>(s.editor.entity(1).unwrap()).unwrap().translation.x;
+    let x = |s: &Session| s.world().get::<Transform>(s.entity(1).unwrap()).unwrap().translation.x;
     let start = x(&session);
     drag(&mut session, tip, tip + (tip - from).normalize() * 90.0);
     let moved = x(&session) - start;
     assert!(moved > 0.2 && ((moved / 0.25) - (moved / 0.25).round()).abs() < 1e-3, "moved in steps of 0.25: {moved}");
 
     // A text that doesn't load: refused, the last one stays.
-    let error = session.editor.scene("[[entity]]\n[entity.Nope]\n").unwrap_err();
+    let error = session.scene("[[entity]]\n[entity.Nope]\n").unwrap_err();
     assert!(error.contains("Nope"), "{error}");
-    assert_eq!(session.editor.len(), 2);
+    assert_eq!(session.len(), 2);
 
     // Animated: drawn as its track is at the timeline's playhead.
     let animated = format!(
         "{SCENE}\n[[track]]\nentity = \"cube\"\nfield = \"Transform\"\n\
          keys = [{{ time = 0, translation = [0, 0, 0], interpolation = \"linear\" }}, {{ time = 2, translation = [2, 0, 0] }}]\n"
     );
-    assert_eq!(session.editor.scene(&animated), Ok(2), "the file's entities, not its tracks'");
+    assert_eq!(session.scene(&animated), Ok(2), "the file's entities, not its tracks'");
     session.render().unwrap();
-    let x = |s: &Session| s.editor.world().get::<Transform>(s.editor.entity(1).unwrap()).unwrap().translation.x;
+    let x = |s: &Session| s.world().get::<Transform>(s.entity(1).unwrap()).unwrap().translation.x;
     assert_eq!(x(&session), 0.0);
-    session.editor.set_time(1.0, None);
+    session.set_time(1.0, None);
     session.render().unwrap();
     assert!((x(&session) - 1.0).abs() < 1e-5, "{}", x(&session));
-    session.editor.set_time(5.0, None);
+    session.set_time(5.0, None);
     session.render().unwrap();
     assert_eq!(x(&session), 2.0, "past the end: the last key holds");
     // A machine's preview: the animation at its time, by its weight (with
     // the file's value, x = 0, for the rest); the playhead takes over again.
     let shown = |time, weight| okami_protocol::scene::ShownLayer { animation: "main".into(), time, weight };
-    session.editor.show_layers(vec![shown(2.0, 0.25)]);
+    session.show_layers(vec![shown(2.0, 0.25)]);
     session.render().unwrap();
     assert!((x(&session) - 0.5).abs() < 1e-5, "a quarter of the way to x = 2: {}", x(&session));
-    session.editor.set_time(1.0, None);
+    session.set_time(1.0, None);
     session.render().unwrap();
     assert!((x(&session) - 1.0).abs() < 1e-5, "the playhead again");
 
@@ -246,31 +250,31 @@ fn a_scene_from_text_is_drawn_and_its_entities_moved_turned_and_scaled_with_the_
         "{SCENE}\n[[track]]\nentity = \"camera\"\nfield = \"Transform\"\n\
          keys = [{{ time = 0, translation = [0, 1.5, 4], interpolation = \"linear\" }}, {{ time = 2, translation = [4, 1.5, 4] }}]\n"
     );
-    assert_eq!(session.editor.scene(&flying), Ok(2));
-    session.editor.set_time(1.0, None);
+    assert_eq!(session.scene(&flying), Ok(2));
+    session.set_time(1.0, None);
     session.render().unwrap();
-    assert!(session.editor.has_camera() && !session.editor.through(), "the orbit camera to start");
-    session.editor.set_through(true);
+    assert!(session.has_camera() && !session.through(), "the orbit camera to start");
+    session.set_through(true);
     session.render().unwrap();
-    assert!(session.editor.through());
-    assert!(session.editor.view().eye.distance(okami_visual::glam::Vec3::new(2.0, 1.5, 4.0)) < 1e-4, "{:?}", session.editor.view().eye);
-    session.editor.set_time(2.0, None);
+    assert!(session.through());
+    assert!(session.view().eye.distance(okami_visual::glam::Vec3::new(2.0, 1.5, 4.0)) < 1e-4, "{:?}", session.view().eye);
+    session.set_time(2.0, None);
     session.render().unwrap();
-    assert!(session.editor.view().eye.distance(okami_visual::glam::Vec3::new(4.0, 1.5, 4.0)) < 1e-4, "it follows the playhead");
+    assert!(session.view().eye.distance(okami_visual::glam::Vec3::new(4.0, 1.5, 4.0)) < 1e-4, "it follows the playhead");
     // Turning the view leaves it, from where it was.
     let centre = Vec2::new(WIDTH as f32 / 2.0, HEIGHT as f32 / 2.0);
     let right = Pointer { button: PointerButton::Right, ..pointer(PointerKind::Down, centre) };
-    session.editor.pointer(right);
-    session.editor.pointer(pointer(PointerKind::Move, centre));
-    session.editor.pointer(pointer(PointerKind::Up, centre));
-    assert!(!session.editor.through(), "turning the view leaves the scene's camera");
-    assert!(session.editor.orbit().eye().distance(okami_visual::glam::Vec3::new(4.0, 1.5, 4.0)) < 1e-3, "{:?}", session.editor.orbit().eye());
+    session.pointer(right);
+    session.pointer(pointer(PointerKind::Move, centre));
+    session.pointer(pointer(PointerKind::Up, centre));
+    assert!(!session.through(), "turning the view leaves the scene's camera");
+    assert!(session.orbit().eye().distance(okami_visual::glam::Vec3::new(4.0, 1.5, 4.0)) < 1e-3, "{:?}", session.orbit().eye());
     // A scene without a camera has none to look through.
-    session.editor.set_through(true);
-    assert_eq!(session.editor.scene(&SCENE.replace("[entity.Camera]\n", "")), Ok(2));
-    assert!(!session.editor.has_camera() && !session.editor.through());
-    session.editor.set_through(true);
-    assert!(!session.editor.through());
+    session.set_through(true);
+    assert_eq!(session.scene(&SCENE.replace("[entity.Camera]\n", "")), Ok(2));
+    assert!(!session.has_camera() && !session.through());
+    session.set_through(true);
+    assert!(!session.through());
 
     selection_outlined(&mut session);
     several_move(&mut session);
@@ -283,28 +287,28 @@ fn a_scene_from_text_is_drawn_and_its_entities_moved_turned_and_scaled_with_the_
     // A scene whose camera is in one nested in it: looked through all the
     // same, once that's loaded.
     let nested = "[[entity]]\nname = \"level\"\n[entity.Transform]\n[entity.Prefab]\nscene = \"scenes/main.scene.toml\"\n";
-    assert_eq!(session.editor.scene(nested), Ok(1));
+    assert_eq!(session.scene(nested), Ok(1));
     for _ in 0..500 {
         session.render().unwrap();
-        if session.editor.has_camera() {
+        if session.has_camera() {
             break;
         }
         thread::sleep(Duration::from_millis(10));
     }
-    assert!(session.editor.has_camera(), "the nested scene's camera");
-    session.editor.set_through(true);
-    assert!(session.editor.through());
+    assert!(session.has_camera(), "the nested scene's camera");
+    session.set_through(true);
+    assert!(session.through());
     session.stop();
 }
 
 /// What's selected has a box drawn round it (on top): the active one's
 /// brighter; none when nothing is.
 fn selection_outlined(session: &mut Session) {
-    assert_eq!(session.editor.scene(SCENE), Ok(2));
-    session.editor.home();
-    session.editor.select(None);
+    assert_eq!(session.scene(SCENE), Ok(2));
+    session.home();
+    session.select(None);
     let plain = render_until_drawn(session);
-    session.editor.select(Some(1));
+    session.select(Some(1));
     let outlined = session.render().unwrap();
     if let Ok(path) = std::env::var("OKAMI_SAVE_OUTLINE") {
         image::save_buffer(path, &outlined.pixels, outlined.width, outlined.height, image::ColorType::Rgba8).unwrap();
@@ -321,7 +325,7 @@ fn selection_outlined(session: &mut Session) {
     };
     assert_eq!(boxed(&plain), 0, "nothing selected: no box");
     assert!(boxed(&outlined) > 10, "a box round the cube (much of it under the gizmo, the frame small): {} pixels", boxed(&outlined));
-    session.editor.select(None);
+    session.select(None);
 }
 
 /// Several selected: the gizmo on the active one, a drag moves them all
@@ -331,13 +335,13 @@ fn several_move(session: &mut Session) {
     let scene = format!(
         "{SCENE}\n[[entity]]\nname = \"other\"\n[entity.Transform]\ntranslation = [1, 0, -1]\n\n[[entity]]\nname = \"child\"\nparent = \"cube\"\n[entity.Transform]\ntranslation = [0, 1, 0]\n"
     );
-    assert_eq!(session.editor.scene(&scene), Ok(4));
-    session.editor.set_snap(Snap { on: false, ..Snap::default() });
-    session.editor.select_many(Some(1), &[2, 3, 1]);
-    assert_eq!(session.editor.selected(), Some(1), "the gizmo's");
-    assert_eq!(session.editor.selection(), [2, 3, 1]);
+    assert_eq!(session.scene(&scene), Ok(4));
+    session.set_snap(Snap { on: false, ..Snap::default() });
+    session.select_many(Some(1), &[2, 3, 1]);
+    assert_eq!(session.selected(), Some(1), "the gizmo's");
+    assert_eq!(session.selection(), [2, 3, 1]);
     session.render().unwrap();
-    let gizmo = session.editor.gizmo().expect("a gizmo on the cube");
+    let gizmo = session.gizmo().expect("a gizmo on the cube");
     let (from, tip) = gizmo.line(0).expect("the X arrow is seen");
     let events = drag(session, tip, tip + (tip - from).normalize() * 30.0);
     let [
@@ -352,10 +356,10 @@ fn several_move(session: &mut Session) {
 
     // Turned a quarter round the Z ring: both turn, the other one round
     // the cube (the gizmo's centre), so it moves too.
-    session.editor.set_mode(GizmoMode::Rotate);
-    session.editor.set_snap(Snap { on: true, rotate_degrees: 90.0, ..Snap::default() });
+    session.set_mode(GizmoMode::Rotate);
+    session.set_snap(Snap { on: true, rotate_degrees: 90.0, ..Snap::default() });
     session.render().unwrap();
-    let gizmo = session.editor.gizmo().unwrap();
+    let gizmo = session.gizmo().unwrap();
     let centre = gizmo.screen(gizmo.origin).unwrap();
     let on_ring = *gizmo.ring(2).iter().find(|&&p| gizmo.hit(p) == Some(Handle::Axis(2))).expect("the Z ring is seen");
     let turned = centre + Vec2::from_angle(std::f32::consts::FRAC_PI_2 * 0.9).rotate(on_ring - centre);
@@ -371,48 +375,48 @@ fn several_move(session: &mut Session) {
     // The other was 1 to the cube's right (in X): a quarter round Z puts it 1 above or below.
     let (dx, dy) = (other_now[0] - cube[0], other_now[1] - cube[1]);
     assert!(dx.abs() < 1e-3 && (dy.abs() - 1.0).abs() < 1e-3 && (other_now[2] + 1.0).abs() < 1e-3, "round the cube: {other_now:?}");
-    session.editor.set_mode(GizmoMode::Translate);
-    session.editor.select(None);
+    session.set_mode(GizmoMode::Translate);
+    session.select(None);
 }
 
 /// A Ctrl/Cmd-click adds what it picks to the selection, the active one
 /// now; again, takes it away; on nothing, the selection stays.
 fn clicks_add_and_take_away(session: &mut Session) {
-    assert_eq!(session.editor.scene(SCENE), Ok(2));
-    session.editor.select(None);
-    session.editor.home();
+    assert_eq!(session.scene(SCENE), Ok(2));
+    session.select(None);
+    session.home();
     // Turning: no box at the gizmo's centre to press on (its rings are
     // further out).
-    session.editor.set_mode(GizmoMode::Rotate);
+    session.set_mode(GizmoMode::Rotate);
     render_until_drawn(session);
     let centre = Vec2::new(WIDTH as f32 / 2.0, HEIGHT as f32 / 2.0);
     let click = |session: &mut Session, at: Vec2| {
         let ctrl = |kind| Pointer { ctrl: true, ..pointer(kind, at) };
-        assert!(session.editor.pointer(ctrl(PointerKind::Down)).is_empty());
-        assert!(session.editor.pointer(ctrl(PointerKind::Up)).is_empty());
+        assert!(session.pointer(ctrl(PointerKind::Down)).is_empty());
+        assert!(session.pointer(ctrl(PointerKind::Up)).is_empty());
         session.render().unwrap();
         std::mem::take(&mut session.picks)
     };
     assert_eq!(click(session, centre), [Some(1)]);
-    assert_eq!(session.editor.selection(), [1], "added");
+    assert_eq!(session.selection(), [1], "added");
     assert_eq!(click(session, Vec2::new(4.0, 4.0)), [Some(1)], "nothing there: as it was");
     // With the camera selected too (the cube still the active one): on
     // the cube off its centre, where the gizmo's rings (edge on) aren't.
     // Where the cube is, from a frame with nothing selected (no gizmo or
     // box over it; picking ignores those anyway).
-    session.editor.select(None);
+    session.select(None);
     let image = session.render().unwrap();
-    session.editor.select_many(Some(1), &[0, 1]);
+    session.select_many(Some(1), &[0, 1]);
     session.render().unwrap();
-    let gizmo = session.editor.gizmo().expect("on the cube");
+    let gizmo = session.gizmo().expect("on the cube");
     let off = (-20..=20)
         .flat_map(|y| (-20..=20).map(move |x| centre + Vec2::new(x as f32, y as f32)))
         .find(|&at| gizmo.hit(at).is_none() && pixel(&image, at)[0] > 80 && pixel(&image, at)[1] < 60)
         .expect("somewhere on the cube no handle is");
     assert_eq!(click(session, off), [Some(0)], "taken away: the one left is active");
-    assert_eq!(session.editor.selection(), [0]);
-    session.editor.select(None);
-    session.editor.set_mode(GizmoMode::Translate);
+    assert_eq!(session.selection(), [0]);
+    session.select(None);
+    session.set_mode(GizmoMode::Translate);
 }
 
 /// Where a drop lands (`place`): on the cube, it says the cube (a
@@ -421,27 +425,27 @@ fn clicks_add_and_take_away(session: &mut Session) {
 /// turns around.
 fn drops_place(session: &mut Session) {
     use okami_visual::glam::Vec3;
-    assert_eq!(session.editor.scene(SCENE), Ok(2));
-    session.editor.select(None);
-    session.editor.home();
+    assert_eq!(session.scene(SCENE), Ok(2));
+    session.select(None);
+    session.home();
     render_until_drawn(session);
     let place = |session: &mut Session, at: Vec2| {
-        session.editor.place(at.x, at.y);
+        session.place(at.x, at.y);
         session.render().unwrap();
         std::mem::take(&mut session.placed)
     };
     let on_cube = place(session, Vec2::new(WIDTH as f32 / 2.0, HEIGHT as f32 / 2.0));
     assert_eq!(on_cube.len(), 1);
     assert_eq!(on_cube[0].1, Some(1), "the cube is under it");
-    assert_eq!(session.editor.selected(), None, "a drop selects nothing");
+    assert_eq!(session.selected(), None, "a drop selects nothing");
     assert!(session.picks.is_empty(), "nor is it a click's pick");
     let ground = place(session, Vec2::new(4.0, HEIGHT as f32 - 4.0));
     assert_eq!(ground[0].1, None);
     assert!(ground[0].0.y.abs() < 1e-3, "on the ground: {:?}", ground[0].0);
     let sky = place(session, Vec2::new(WIDTH as f32 / 2.0, 2.0));
-    let camera = session.editor.view();
+    let camera = session.view();
     let distance = sky[0].0.distance(camera.eye);
-    assert!((distance - session.editor.orbit().distance).abs() < 1e-3, "in front of the camera: {:?}", sky[0].0);
+    assert!((distance - session.orbit().distance).abs() < 1e-3, "in front of the camera: {:?}", sky[0].0);
     assert!(sky[0].0.y > 0.0 && sky[0].0 != Vec3::ZERO);
 }
 
@@ -451,9 +455,9 @@ fn drops_place(session: &mut Session) {
 fn default_material(session: &mut Session) {
     let plain = SCENE.replace("material = \"#cube.material\"\n", "").replace("color = [1, 0, 0, 1]\n", "");
     assert!(!plain.contains("material ="));
-    assert_eq!(session.editor.scene(&plain), Ok(2));
-    session.editor.select(None);
-    session.editor.home();
+    assert_eq!(session.scene(&plain), Ok(2));
+    session.select(None);
+    session.home();
     let image = render_until_drawn(session);
     let (mut purple, mut orange) = (0, 0);
     for y in (HEIGHT / 4..HEIGHT * 3 / 4).step_by(2) {
@@ -479,9 +483,9 @@ fn icons_show(session: &mut Session) {
         "{SCENE}\n[[entity]]\nname = \"controller\"\n[entity.Transform]\ntranslation = [0, -0.5625, -1.5]\n[entity.EditorIcon]\nicon = \"circle-filled\"\ncolor = [0, 1, 0, 1]\n"
     );
     assert!(!okami_editor::choices()["EditorIcon"]["icon"].is_empty(), "a drop-down in Properties");
-    assert_eq!(session.editor.scene(&scene), Ok(3));
-    session.editor.select(None);
-    session.editor.home();
+    assert_eq!(session.scene(&scene), Ok(3));
+    session.select(None);
+    session.home();
     let centre = Vec2::new(WIDTH as f32 / 2.0, HEIGHT as f32 / 2.0);
     let green = |image: &Image| matches!(pixel(image, centre), [r, g, b] if g > 200 && r < 60 && b < 60);
     let drawn = (0..500).any(|_| {
@@ -493,17 +497,17 @@ fn icons_show(session: &mut Session) {
         green(&image)
     });
     assert!(drawn, "the icon, in front of the cube before it");
-    session.editor.pointer(pointer(PointerKind::Down, centre));
-    session.editor.pointer(pointer(PointerKind::Up, centre));
+    session.pointer(pointer(PointerKind::Down, centre));
+    session.pointer(pointer(PointerKind::Up, centre));
     session.render().unwrap();
     assert_eq!(std::mem::take(&mut session.picks), [Some(2)], "the icon picked, not the cube");
     // Icons among themselves, back to front: a nearer red one covers it,
     // whichever is first in the file.
-    session.editor.select(None);
+    session.select(None);
     let nearer = "\n[[entity]]\nname = \"nearer\"\n[entity.Transform]\ntranslation = [0, 0.5625, 1.5]\n\
                   [entity.EditorIcon]\nicon = \"circle-filled\"\ncolor = [1, 0, 0, 1]\n";
     for text in [format!("{scene}{nearer}"), format!("{nearer}{scene}")] {
-        assert_eq!(session.editor.scene(&text), Ok(4));
+        assert_eq!(session.scene(&text), Ok(4));
         let image = render_until_drawn(session);
         assert!(matches!(pixel(&image, centre), [r, g, b] if r > 200 && g < 60 && b < 60), "{:?}", pixel(&image, centre));
     }
@@ -517,14 +521,14 @@ fn icons_show(session: &mut Session) {
         + &light("sun", 0, "[entity.Light]\ncolor = [0, 2, 0]\n")
         + &light("bulb", 1, "[entity.Light]\nkind = \"point\"\n")
         + &light("own", -1, "[entity.Light]\n[entity.EditorIcon]\ncolor = [1, 0, 0, 1]\n");
-    assert_eq!(session.editor.scene(&lit), Ok(4));
-    session.editor.home();
+    assert_eq!(session.scene(&lit), Ok(4));
+    session.home();
     let drawn = (0..500).any(|_| {
         thread::sleep(Duration::from_millis(10));
         green(&session.render().expect("a frame"))
     });
     assert!(drawn, "the sun, in its light's colour");
-    let sprite = |i: usize| session.editor.world().get::<SpriteDraw>(session.editor.entity(i).unwrap()).unwrap().clone();
+    let sprite = |i: usize| session.world().get::<SpriteDraw>(session.entity(i).unwrap()).unwrap().clone();
     assert_ne!(sprite(1).material, sprite(2).material, "a directional light's isn't a point's");
     assert_eq!(sprite(3).color.to_array(), [1.0, 0.0, 0.0, 1.0], "its own icon");
 
@@ -533,35 +537,35 @@ fn icons_show(session: &mut Session) {
     let second = "[[entity]]\nname = \"camera\"\n[entity.Transform]\ntranslation = [0, 0, 4]\n[entity.Camera]\n\n\
                   [[entity]]\nname = \"second\"\n[entity.Camera]\n\
                   [entity.EditorIcon]\nicon = \"circle-filled\"\ncolor = [0, 1, 0, 1]\n";
-    assert_eq!(session.editor.scene(second), Ok(2));
-    session.editor.home();
+    assert_eq!(session.scene(second), Ok(2));
+    session.home();
     let drawn = (0..500).any(|_| {
         thread::sleep(Duration::from_millis(10));
         green(&session.render().expect("a frame"))
     });
     assert!(drawn, "the second camera, its own icon");
-    let sprites = |s: &Session| s.editor.world().storage::<SpriteDraw>().map_or(0, |s| s.len());
+    let sprites = |s: &Session| s.world().storage::<SpriteDraw>().map_or(0, |s| s.len());
     assert_eq!(sprites(session), 1, "not the one looked through");
-    session.editor.pointer(pointer(PointerKind::Down, centre));
-    session.editor.pointer(pointer(PointerKind::Up, centre));
+    session.pointer(pointer(PointerKind::Down, centre));
+    session.pointer(pointer(PointerKind::Up, centre));
     session.render().unwrap();
     assert_eq!(std::mem::take(&mut session.picks), [Some(1)], "the camera picked by its icon");
-    assert!(session.editor.gizmo().is_some(), "moving it gives it a `Transform`");
-    session.editor.select(Some(0));
-    assert!(session.editor.gizmo().is_none(), "the view is there");
-    session.editor.pointer(Pointer { delta: 2000.0, ..pointer(PointerKind::Wheel, centre) });
+    assert!(session.gizmo().is_some(), "moving it gives it a `Transform`");
+    session.select(Some(0));
+    assert!(session.gizmo().is_none(), "the view is there");
+    session.pointer(Pointer { delta: 2000.0, ..pointer(PointerKind::Wheel, centre) });
     session.render().unwrap();
     assert_eq!(sprites(session), 2, "from further off, the first one's too");
-    assert!(session.editor.gizmo().is_some(), "and it can be moved");
-    session.editor.select(None);
+    assert!(session.gizmo().is_some(), "and it can be moved");
+    session.select(None);
 
     // Nothing at its sprite's sides: a line there was the texture's other
     // side, as sampling wraps round. (189.1 pixels across: the middles of
     // pixels 5 and 194 are just inside its edges.)
     let alone = "[[entity]]\nname = \"camera\"\n[entity.Transform]\ntranslation = [0, 0, 4]\n[entity.Camera]\n\n[[entity]]\nname = \"controller\"\n\
                  [entity.Transform]\n[entity.EditorIcon]\nicon = \"game\"\nsize = 5.823\n";
-    assert_eq!(session.editor.scene(alone), Ok(2));
-    session.editor.home();
+    assert_eq!(session.scene(alone), Ok(2));
+    session.home();
     let white = |image: &Image| (0..WIDTH).any(|x| pixel(image, Vec2::new(x as f32, centre.y)).iter().all(|&c| c > 180));
     let image = (0..500).find_map(|_| {
         thread::sleep(Duration::from_millis(10));
@@ -574,17 +578,22 @@ fn icons_show(session: &mut Session) {
             assert_eq!(pixel(&image, Vec2::new(x as f32, y as f32)), background, "a line by the icon at {x}, {y}");
         }
     }
-    assert_eq!(session.editor.scene(&scene), Ok(3));
+    assert_eq!(session.scene(&scene), Ok(3));
 
-    let sprites = |s: &Session| s.editor.world().storage::<SpriteDraw>().map_or(0, |s| s.len());
-    assert_eq!(sprites(session), 1);
-    let play = session.editor.play().expect("it plays");
+    let sprites = |s: &Session| s.world().storage::<SpriteDraw>().map_or(0, |s| s.len());
+    // Home: the view is the scene camera's (no icon for it), not 1.5 off,
+    // right at the edge of "near".
+    session.home();
     session.render().unwrap();
-    assert_eq!(sprites(session), 0, "out of the world while it plays");
-    let mut world = okami_ecs::World::new();
-    play.data.spawn_into(&mut world);
-    assert!(world.storage::<SpriteDraw>().is_none_or(|s| s.is_empty()), "the game gets no sprite for it");
-    session.editor.stop();
+    assert_eq!(sprites(session), 1);
+    assert!(session.play(), "it plays");
+    session.render().unwrap();
+    let names = |s: &Session| s.world().storage::<okami_ecs::Name>().map_or(0, |n| n.len());
+    assert_eq!(names(session), 3, "the scene, made again from its text, is the play's");
+    assert_eq!(sprites(session), 0, "the game gets no sprite for its icon");
+    session.stop_play();
+    session.render().unwrap();
+    assert_eq!(names(session), 3, "made again from its text");
     assert_eq!(sprites(session), 1, "back");
 }
 
@@ -594,37 +603,37 @@ fn icons_show(session: &mut Session) {
 /// (Part of the test above: one session per process, its registries are
 /// global.)
 fn clicks_pick(session: &mut Session) {
-    assert_eq!(session.editor.scene(SCENE), Ok(2));
-    session.editor.select(None);
-    session.editor.home();
+    assert_eq!(session.scene(SCENE), Ok(2));
+    session.select(None);
+    session.home();
     render_until_drawn(session);
     let centre = Vec2::new(WIDTH as f32 / 2.0, HEIGHT as f32 / 2.0);
     let corner = Vec2::new(4.0, 4.0);
     let click = |session: &mut Session, from: Vec2, to: Vec2| {
-        assert!(session.editor.pointer(pointer(PointerKind::Down, from)).is_empty());
-        assert!(session.editor.pointer(pointer(PointerKind::Move, to)).is_empty());
-        assert!(session.editor.pointer(pointer(PointerKind::Up, to)).is_empty());
+        assert!(session.pointer(pointer(PointerKind::Down, from)).is_empty());
+        assert!(session.pointer(pointer(PointerKind::Move, to)).is_empty());
+        assert!(session.pointer(pointer(PointerKind::Up, to)).is_empty());
         session.render().unwrap();
         std::mem::take(&mut session.picks)
     };
 
     // The cube: picked and selected (the gizmo on it).
     assert_eq!(click(session, centre, centre), [Some(1)]);
-    assert_eq!(session.editor.selected(), Some(1));
-    assert!(session.editor.gizmo().is_some());
+    assert_eq!(session.selected(), Some(1));
+    assert!(session.gizmo().is_some());
 
     // Nothing there: deselected.
     assert_eq!(click(session, corner, corner), [None]);
-    assert_eq!(session.editor.selected(), None);
+    assert_eq!(session.selected(), None);
 
     // A nudge under the slop is a click; the view doesn't turn.
-    let view = session.editor.orbit().camera();
+    let view = session.orbit().camera();
     assert_eq!(click(session, centre, centre + Vec2::new(2.0, 1.0)), [Some(1)]);
-    assert_eq!(session.editor.orbit().camera().eye, view.eye, "the view held");
+    assert_eq!(session.orbit().camera().eye, view.eye, "the view held");
 
     // A drag turns the view and picks nothing.
-    session.editor.select(None);
+    session.select(None);
     assert!(click(session, centre, centre + Vec2::new(30.0, 0.0)).is_empty());
-    assert_ne!(session.editor.orbit().camera().eye, view.eye, "the view turned");
-    assert_eq!(session.editor.selected(), None);
+    assert_ne!(session.orbit().camera().eye, view.eye, "the view turned");
+    assert_eq!(session.selected(), None);
 }

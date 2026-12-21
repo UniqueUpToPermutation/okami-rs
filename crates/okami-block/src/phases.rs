@@ -24,6 +24,12 @@
 //! if **any** of its blocks has a `bool` output tagged [`SHOULD_LOOP`]
 //! that's `true` ([`Workstream::should_loop`]).
 //!
+//! **Skipping the Parallel phase**: a Begin block with a `bool` output
+//! tagged [`RUN_PARALLEL`] that's `false` after Begin has run skips the
+//! step's Parallel phase (End still runs). For a workstream whose world is
+//! lent to another for a while (the scene editor's, during Play): none of
+//! its Parallel blocks may touch it then.
+//!
 //! [`Workstream::should_loop`]: crate::Workstream::should_loop
 
 use std::borrow::Cow;
@@ -34,6 +40,11 @@ use crate::{Block, Child, Ports, Registrar, Tag};
 /// steps again if any block's is `true` (in any phase, or with no phases).
 /// None, or all `false`: the workstream has finished.
 pub const SHOULD_LOOP: Tag<bool> = Tag::named("okami_block::should_loop");
+
+/// The tag of a Begin block's `bool` output that says whether this step's
+/// Parallel phase runs: it's skipped if any is `false` (Begin and End run
+/// as ever). None: it always runs. Outputs in other phases don't count.
+pub const RUN_PARALLEL: Tag<bool> = Tag::named("okami_block::run_parallel");
 
 /// Which phase of a workstream a block belongs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]

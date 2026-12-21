@@ -5,7 +5,8 @@
 //! ```text
 //!  stdin    ReadStdin: a line per step ──mail──▶ network            (not joined: see below)
 //!  network  commands in, events and snapshots out (okami-preview's)
-//!  editor   AwaitEditor → EditScene + SendFrame (crate::blocks)
+//!  editor   AwaitEditor → database load, the editor's blocks, database store → PublishFrame
+//!           (crate::blocks), on the play's world
 //!  render   the renderer, offscreen, ending in Readback (okami_preview::viewport)
 //!  encode   frames as JPEG ──mail──▶ network (okami-preview's)
 //! ```
@@ -26,19 +27,121 @@ use std::{
     },
 };
 
-use okami_block::{Phase, Phased, Repeat, Workstream, WorkstreamId};
+use okami_block::{Engine, In, Inbox, Outbox, Phase, Phased, Workstream, WorkstreamId};
+use okami_ecs::{Ecs, EcsParallel, EditorOnly, Entity, Scene};
 use okami_engine::{Configure, Context, Module, ModuleError, Schedule};
 use okami_preview::{
     encode::add_encoder,
     network::{ReadStdin, Threads, NetworkMail, add_network, add_reader},
 };
 use okami_protocol::scene::SceneCommand;
+use okami_visual::{
+    Camera, MaterialValues, RenderSceneGlobals, Transform, ViewCamera,
+    glam::Vec4,
+    okami_asset::{Asset, ContentPort, Font, Material, Mesh, Shader, Skeleton, Texture, import::LoadContext},
+};
 
 use crate::{
-    blocks::{AwaitEditor, EditorParallel, EditorRoot},
-    editor::Editor,
+    Image,
+    blocks::{AwaitEditor, EditorBegin, EditorEnd, EditorParallel, EditorParts, EditorRoot, Pace, PublishFrame},
 };
 use okami_preview::viewport::{Viewport, add_render};
+
+/// The editor workstream as [`add_editor`] made it: its id, and what's
+/// connected to it from outside.
+pub struct EditorHandles {
+    pub id: WorkstreamId,
+    /// Its world: the play's, if there's a play.
+    pub ecs: Ecs,
+    /// The editor's camera.
+    pub camera: Entity,
+    pub commands: Inbox<SceneCommand>,
+    pub frames: Inbox<Image>,
+    pub unsent: Inbox<()>,
+    /// What it says, for the network.
+    pub events: Outbox<NetworkMail>,
+    /// The frames drawn, for the encoder.
+    pub drawn: Outbox<Image>,
+    /// By hand: ask for a frame this step.
+    pub ask_frame: In<bool>,
+}
+
+/// Add the editor workstream to `engine` (its content added already: it
+/// loads through it), drawing into `viewport`, its scene's path in the
+/// content folder `scene` (`None`: none), its scenes' background
+/// `clear_color` (linear RGB). It's built on the play workstream's world,
+/// if the engine has one (the sim's, `play`: ▶ hands it the world), else
+/// on a world of its own (nothing to play). `quit`: set when the scene
+/// editor says `quit`.
+pub fn add_editor(
+    engine: &mut Engine,
+    viewport: Viewport,
+    scene: Option<&str>,
+    render_module: &str,
+    clear_color: [f32; 3],
+    quit: Arc<AtomicBool>,
+    pace: Pace,
+) -> Result<EditorHandles, ModuleError> {
+    let play = engine.workstreams().find(|(_, label)| *label == okami_sim::play::WORKSTREAM).map(|(id, _)| id);
+    let play_ecs = play.and_then(|id| {
+        let root = engine.root::<okami_sim::play::PlayRoot>(id).ok()?;
+        Some(engine.get(root.begin).ok()?.ecs().clone())
+    });
+    let can_play = play_ecs.is_some();
+    let ecs = play_ecs.unwrap_or_default();
+
+    let load = LoadContext::new(okami_visual::okami_asset::registry().clone());
+    port::<Texture>(engine, &load);
+    port::<Font>(engine, &load);
+    port::<Shader>(engine, &load);
+    port::<Mesh>(engine, &load);
+    port::<Skeleton>(engine, &load);
+    port::<Material>(engine, &load);
+    port::<Scene>(engine, &load);
+
+    let camera = {
+        let mut world = ecs.world_mut();
+        // The scene's globals (time, clear colour), as the sim makes them.
+        if world.storage::<RenderSceneGlobals>().is_none_or(|s| s.is_empty()) {
+            let globals = world.spawn();
+            let [r, g, b] = clear_color;
+            world.insert(globals, RenderSceneGlobals { time: 0.0, clear_color: Vec4::new(r, g, b, 1.0) });
+            world.insert(globals, MaterialValues::default());
+        }
+        let camera = world.spawn();
+        world.insert(camera, EditorOnly);
+        world.insert(camera, ViewCamera);
+        world.insert(camera, Camera::default());
+        world.insert(camera, Transform::default());
+        camera
+    };
+    let parts = EditorParts { load, path: scene.map(str::to_owned), render_module: render_module.to_owned(), camera };
+    let root = Phased::new(
+        EditorBegin::new(AwaitEditor::new(quit, pace, ecs.clone(), can_play), viewport),
+        EcsParallel::new(&ecs, EditorParallel::new(parts)),
+        EditorEnd::new(PublishFrame::new(ecs.clone())),
+    )
+    .named(Phase::Begin, "await work")
+    .named(Phase::Parallel, "edit")
+    .named(Phase::End, "publish");
+    let id = engine.add("editor", Workstream::build(root)?);
+    engine.set_icon(id, "edit")?;
+    let root = engine.root::<EditorRoot>(id)?;
+    let begin = engine.get(engine.get(root.begin)?.await_editor)?;
+    let (commands, frames, unsent, ask_frame) = (begin.commands, begin.frames, begin.unsent, begin.ask_frame);
+    let end = engine.get(root.end)?;
+    let (say, send) = (end.say, end.send);
+    let events = engine.get(say)?.mail;
+    let drawn = engine.get(send)?.frames;
+    Ok(EditorHandles { id, ecs, camera, commands, frames, unsent, events, drawn, ask_frame })
+}
+
+/// Load assets of kind `T` through content's loader, if it has one.
+fn port<T: Asset>(engine: &Engine, load: &LoadContext) {
+    if let Ok(port) = ContentPort::<T>::from_engine(engine) {
+        load.set_port(port);
+    }
+}
 
 /// The module's kind, in the helper's config.
 pub const KIND: &str = "editor";
@@ -104,26 +207,16 @@ impl Module for EditorModule {
             self.stdin = Some(add_reader(&mut engine, network.inbox, ReadStdin::from(input))?);
         }
 
-        // Content is configured already: the editor loads through it.
-        let mut editor = Editor::new(&engine, viewport, io.clear_color);
-        editor.set_path(&io.scene);
-        let root = Phased::new(AwaitEditor::new(io.quit), EditorParallel::new(editor, io.render.name.clone()), Repeat::default())
-            .named(Phase::Begin, "await work")
-            .named(Phase::Parallel, "edit");
-        let id = engine.add("editor", Workstream::build(root)?);
-        engine.set_icon(id, "edit")?;
-        let root = engine.root::<EditorRoot>(id)?;
-        let begin = engine.get(root.begin)?;
-        let (commands, frames, unsent) = (begin.commands, begin.frames, begin.unsent);
-        let parallel = engine.get(root.parallel)?;
-        let (edit, send) = (parallel.edit, parallel.send);
-        let events = engine.get(edit)?.events;
-        let drawn = engine.get(send)?.frames;
-        engine.connect_mail(network.commands, commands)?;
-        engine.connect_mail(readback, frames)?;
-        engine.connect_mail(encoder.unsent, unsent)?;
-        engine.connect_mail(events, network.inbox)?;
-        engine.connect_mail(drawn, encoder.frames)?;
+        // Content and the sim (its play) are configured already: the
+        // editor loads through one, and plays on the other's world.
+        let editor =
+            add_editor(&mut engine, viewport, Some(&io.scene), &io.render.name, io.clear_color, io.quit, Pace::Live)?;
+        let id = editor.id;
+        engine.connect_mail(network.commands, editor.commands)?;
+        engine.connect_mail(readback, editor.frames)?;
+        engine.connect_mail(encoder.unsent, editor.unsent)?;
+        engine.connect_mail(editor.events, network.inbox)?;
+        engine.connect_mail(editor.drawn, encoder.frames)?;
 
         crate::ERRORS.connect(network.mail.clone());
         self.mail = Some(network.mail);

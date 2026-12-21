@@ -35,10 +35,11 @@ blocks?"):
 
 ```text
  stdin    ReadStdin: a line per step ──mail──▶ network   (started by the module, not joined)
- network  commands ──▶ AwaitEditor; events, frames, snapshots ──▶ stdout (okami-preview's)
- editor   AwaitEditor → EditScene + SendFrame → Repeat (blocks.rs)
- render   the renderer (offscreen), its End Readback: the frame ──▶ AwaitEditor (okami_preview::viewport)
- encode   SendFrame's frames as JPEG ──▶ network; unsent ──▶ AwaitEditor (okami-preview's)
+ network  commands ──▶ await editor; events, frames, snapshots ──▶ stdout (okami-preview's)
+ editor   an ECS workstream of blocks (blocks/, below), on the play's world
+ render   the renderer (offscreen), its End Readback: the frame ──▶ await editor (okami_preview::viewport)
+ encode   send frame's frames as JPEG ──▶ network; unsent ──▶ await editor (okami-preview's)
+ play     the sim's Play (okami-sim.md): the game's blocks, on the same world, while playing
  content  the project's
 ```
 
@@ -47,202 +48,206 @@ workstream isn't the runtime's (it joins its threads): the module starts
 it with okami-preview's `Threads` (`join = false`) and it ends with the
 process or with stdin.
 
-**The editor workstream** (`blocks.rs`):
+## The editor workstream (`blocks/`)
 
-- `AwaitEditor` (Begin) sleeps on its three inboxes at once
-  (`Io::wait_any`: commands, frames back from Readback, frames the
-  encoder couldn't send) until the next frame is due, and hands the
-  commands on and says whether a frame is due. **Paced by change:** 60
-  a second for 2 s after any command (what a text names may still be
-  loading), then 2 a second; never more than two waiting to be shown
-  (the scene editor says `frame` for each). **One frame in the renderer
-  at a time**: a frame is asked for only once the last came back (or 2 s
-  passed: it couldn't be read), so each frame that returns answers the
-  last delta. The render workstream's first step draws a frame nobody
-  asked for: dropped.
-- `EditScene` (Parallel) owns the `Editor`: says `ready { components,
-  choices, defaults, settings }` on its first step (`settings`: the
-  project's **live settings**, `okami_editor::live_settings`: sections of
-  `PropertySchema`s at `[modules.<module>.<path>]`, render's `shadows`
-  and `visibility` now; also printed alone, without running anything, by
-  `okami_editor::main` when `OKAMI_DESCRIBE=settings` (`describe`: one
-  line `{"type":"settings","settings":[...]}`, for Project Settings with
-  no scene open; checked before `OKAMI_EDITOR`); a `config { text }` command, `config/engine.toml` as edited, is
-  read by `live_render_settings` and mailed to the renderer's `Frame` on
-  `RENDER_SETTINGS`; a text that doesn't read is an `error`, nothing
-  changed) (`choices`: per component, the words its
-  enum fields take, `okami_ecs::field_choices`; `defaults`: per component
-  its fields' defaults, `ComponentRegistry::defaults`, as TOML text,
-  numbers as the `f32`s they are: `okami_editor::defaults`), applies the commands
-  (events mailed to the network), takes the scenes content loaded
-  (`Loaded<Scene>`/`Release<Scene>` by tag: nested prefabs), and when a
-  frame is due fills a returned delta (`DRAWN`) and mails it to render
-  (`FRAME_DELTA`), the gizmo mailed first as debug drawing
-  (`DebugDraw`'s `on_top`, to `DEBUG_DRAW`: the renderer's
-  `AwaitDebugDraw`; design/debug-draw.md), so the frame drawing the
-  delta draws the gizmo with it.
-- `SendFrame` (Parallel) mails the frame that came back to the encoder.
-- **Play** (`play { on }`): `EditScene` mails the `play` workstream
-  `start` with the text's data (`Editor::play`, which takes the text's
-  scene out of its world), then a `step` each frame (one at a time, with a
-  delta from its pool), and appends each `PlayFrame`'s delta to the
-  frame's, its `Camera` changes cleared (the first kept for `through`:
-  `play_camera`, and that entity's `WorldTransform`: `play_camera_at`) and its time set as the scene's (`set_play_time`); no
-  gizmo, boxes or picks meanwhile. `AwaitEditor` keeps frames at 60 a
-  second while playing. `play { on: false }` mails `stop`; once its frame
-  is back (or 2 s passed), `Editor::stop` puts the text back (the latest:
-  texts that came while playing were only kept) and `playing { on }` is
-  said each way. **The mouse** (`input.rs`, `GameInput`): playing looks
-  through the scene's camera (`Editor::play`; `stop` puts the view back as
-  it was), and while it does (`game_has_mouse`) the viewport's pointer is
-  the game's, not the gizmo's or the view's: `EditScene` provides
-  `okami_engine::input`'s `POINTER_INPUT`, `WINDOW_INPUT` (the frames'
-  size, at the start and when it changes) and `ALL_INPUT`, as the window
-  does in a game. `through` off, or stop, lets go of held buttons and says
-  `Left`. Keys aren't sent: `KEY_INPUT` and `TEXT_INPUT` go unanswered in
-  the helper. Tested end to end in okami-examples'
-  `tests/all/editor_helper.rs` (a behaviour moves the cube: the frames differ).
+Design: [design/editor-blocks.md](../design/editor-blocks.md). `add_editor`
+(module.rs) builds it, `Phased<EditorBegin, EcsParallel<EditorParallel>,
+EditorEnd>` (`EditorRoot`), on the **play workstream's `Ecs`** (found by
+its label; none: a world of its own, and ▶ says it can't play), with the
+scene's globals and the **editor's camera** (`EditorOnly`, `ViewCamera`,
+`Camera`, `Transform`) made in it; `EditorHandles` are what the module
+and `Session` connect. The module docs of `blocks/mod.rs` draw every
+block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
+`EDITED`, ...); each reads the commands it cares about from `COMMANDS`.
 
-**`Session`** is the same pieces **stepped by hand**, for tests:
-`Session::start` runs the editor project's modules (`Runtime::start`,
-not `startup`), adds the render workstream (`viewport::add_render`) and
-puts content on a thread; `render()` gives the editor the loaded scenes,
-makes its frame (`Editor::frame` → delta + the gizmo's `DebugDraw`,
-both mailed), steps render once and takes the frame back.
+**Begin** (none of it touches the world: it runs during Play):
 
-## Editor (`editor.rs`)
+- `await editor` (`AwaitEditor`) sleeps on its inboxes at once
+  (`Io::wait_any`: commands, frames back from Readback, frames the encoder
+  couldn't send, the play's steps) until the next frame is due, hands the
+  commands on and says whether a frame is due. **Paced by change:** 60 a
+  second for 2 s after any command (what a text names may still be
+  loading), then 2 a second; never more than two waiting to be shown (the
+  scene editor says `frame` for each). **One frame in the renderer at a
+  time**: a frame is asked for only once the last came back (or 2 s
+  passed). `Pace::ByHand` (tests): it never waits; a frame is due when
+  `ask_frame` is set. It says where Play is (`PlayPhase`) and, through
+  `RUN_PARALLEL`, whether the Parallel phase runs (not while the play has
+  the world: `PlayPhase::away`); commands for the Parallel phase that come
+  then are held until it runs again.
+- `viewport size` (`ViewportSize`): `resize` is applied with the next frame
+  (`OffscreenTarget::resize`, below); `SIZE` is the frames' size now.
+- `play view` (`PlayView`) and `to game` (`ToGame`): the view and the
+  game's input during Play (below).
 
-A `World` of its own, owned by `EditScene` (not a sim workstream):
-loading a text, moving an entity and reading where things are are
-direct changes to it. Each `frame(delta)`: a pending resize applied
-(between frames: the renderer isn't drawing), `settle` (expand
-prefabs, remove every `Camera` but the editor's, `propagate_transforms`),
-Home if pending, the editor's camera written if it changed,
-`world.collect` into the delta; returns the `Overlay` (the gizmo as
-drawn, and the handle held).
+**Parallel** (`EditorParallel`, between database load and store):
 
-- **A scene from text:** `SceneImporter::load` (the same reading as a
-  file; unsaved text never touches disk) through a `LoadContext` whose
-  ports are content's (`ContentPort::from_engine` per kind), then
-  `DynamicDelta::spawn_into`: the returned entities are in file order,
-  so `entities[i]` is the file's `[[entity]]` `i` (how the protocol
-  names entities). The roots get a fresh root entity as parent. The new
-  instance is made **before** the old one is despawned, so what both use
-  isn't released and loaded again. A text that doesn't load returns the
-  error; the last one stays drawn. The same text again changes nothing.
-- **The playhead** (timeline.md §4): `set_time(seconds, animation)` (the
-  `time` command; the Timeline's animation). `settle` applies every
-  `Animator` in the world at it (`values_at(time, animation)`: that
-  animation's tracks at that time, wrapped when it loops, the others'
-  fields at the file's values; none named: every animation; whatever its
-  playback), nested scenes' too, but only when due (a new text, a new
-  time, a scene loaded): not every frame, so a gizmo drag on an animated
-  entity holds until the text comes back. The animator's entity is left
-  out of `entities` (and the count `scene` returns): it isn't the file's.
-- **A state machine preview** (state-machines.md §5): the `layers`
-  command (`ShownLayer { animation, time, weight }`s, sent every frame by
-  the State Machines view, which runs the machine) is drawn instead of the
-  playhead (`show_layers`; `Animator::values_of`); the next `time` shows
-  the playhead again. The helper runs no machine itself.
-- **Cameras:** the scene's are removed from the world (the renderer looks
-  through the first `Camera` it finds), so only the editor's
-  `OrbitCamera` is looked through. The first in the file is kept as
-  `scene_camera` (with its entity), taken each `settle` as the tracks
-  left it, before it's removed: Home goes there, else frames every
-  entity. **Looking through it** (`through { on }`, `set_through`;
-  `view()` is the camera drawn and the gizmo's): the scene's camera at
-  the playhead, so a camera track plays in the viewport; turning,
-  panning or zooming leaves it for the orbit camera from there
-  (`OrbitCamera::looking`, turning around a point as far ahead as the middle
-  of what the scene draws, `distance_ahead`: a camera doesn't say what it
-  looks at). Off when the scene has no camera. The
-  orbit camera takes the scene camera's `exposure`, `tonemap` and `gamma`, so
-  the viewport is tone mapped as the game is from anywhere.
-  Each has an icon (`camera_icons`, as its `Camera` is gone), hidden while
-  the view is within 1.5 units of it; no gizmo on one the view is at.
-  `EditScene` says `camera { through, available }` whenever either
-  changes (the page's button).
-- **Pointer** (frame pixels): left on a gizmo handle drags it; otherwise
-  left or right turns, middle or Shift pans, the wheel zooms. **A left
-  click picks** (design/render-passes.md step 4): a left press (no
-  Shift) off the gizmo that moves less than `CLICK_SLOP` (4 px) before
-  it's let go doesn't turn the view; on release it's a `PickRequest`
-  (`PICK_RADIUS` 3 px around the press) that `EditScene` mails (tag
-  `PICK`) just before the next frame's delta (the renderer steps only on
-  a delta; its `IdPass` takes the request in that step if it was waiting
-  when the step began, else the next: a frame later at most). The
-  `Picked` back (inbox, tag `PICKED`) goes to `Editor::picked`: the
-  file's entity it is, or holds (up its `Parent`s: a nested scene's
-  entity), selected (none: deselected), and said as `picked { entity,
-  entities }`. **Several selected** (`select { entity, entities }`,
-  `select_many`; `selected` a list, the active one last: `selected()`,
-  `selection()`): a Ctrl/Cmd press (`click_toggle`, carried to the pick
-  as `pick_toggle`) adds what it picks, as the active one, or takes it
-  away (the last left active); picking nothing leaves the selection.
-  Moving further than the slop turns the view by everything moved.
-  `Session` does the same by hand (`picks`).
-  **Dropping** (`place` command, `Editor::place(x, y)`): where an asset
-  dropped at that pixel goes: the pointer's ray (`view_proj` inverted)
-  on the ground plane (y = 0, when it points down and meets it within
-  10⁴), else in front of the camera at the orbit's distance; kept in
-  `placing` while a radius-0 `PickRequest` asks what's under it.
-  `Editor::placed` turns that pick's answer into `placed { point,
-  entity }` (the file's entity there, for a material dropped on it)
-  instead of a selection. `Session` keeps them in `placed`. A drag
-  changes the entity's `Transform` in the world as it goes (`moving`
-  once), always from the transform it had when the drag began, and on
-  release says what it changed, relative to the parent, for the scene
-  editor to write into the text: `moved { entity, translation }`,
-  `{ entity, rotation_degrees }` (Euler XYZ, as the file reads it) or
-  `{ entity, scale }`. With several selected, the gizmo is on the active
-  one and a drag holds them all (`Drag::held`, a `Held` each: start
-  transform, world position, parent space; those under another selected
-  entity left out, they go with it; the start position from the
-  parent's matrix and the entity's own `Transform`, as its
-  `WorldTransform` lags a drag just made until the next frame): moved by
-  the same world offset, turned around the active one's start position
-  (the others' positions and rotations; its `moved` then has the new
-  `translation` too), or scaled
-  each in place by the active one's factor; on release a `moved` each,
-  all but the last `more` (the extension writes them as one edit).
-  **Outlines** (`Editor::outline`, in `frame`, on top, 3 px:
-  `OUTLINE_WIDTH`, `DebugLayer::box_lines_width`): a box round each
-  selected entity, the active one brighter (`SELECTED_ACTIVE`, the
-  others `SELECTED`): one mesh's bounds (`Mesh::min`/`max`, from its
-  `MeshDraw`/`SkinnedDraw` once loaded) turned with it; several (a
-  group, a nested scene: `drawn_boxes` down its `Children`) one world
-  box round them all; nothing drawn (a light, the camera) a `MARKER`
-  0.3 box where it is, but not round the eye (the scene's camera seen
-  through or from Home: it would cross the whole view).
-- **Gizmo mode** (`gizmo { mode }`, `Editor::set_mode`; a drag in
-  progress ends):
+- `hello`: says `ready { components, choices, defaults, settings }` on the
+  first step (`settings`: the project's **live settings**,
+  `okami_editor::live_settings`: sections of `PropertySchema`s at
+  `[modules.<module>.<path>]`, render's `shadows` and `visibility` now;
+  also printed alone by `okami_editor::main` when `OKAMI_DESCRIBE=settings`
+  (`describe`: one line `{"type":"settings","settings":[...]}`, checked
+  before `OKAMI_EDITOR`); `choices`: per component, the words its enum
+  fields take, `okami_ecs::field_choices`; `defaults`: per component its
+  fields' defaults as TOML text, `okami_editor::defaults`); a `config {
+  text }` command (`config/engine.toml` as edited) is read by
+  `live_render_settings` and mailed to the renderer's `Frame` on
+  `RENDER_SETTINGS` (a text that doesn't read is an `error`); `visualizers`
+  are mailed to the renderer and the play.
+- `scene uploader`: the scenes content loaded (nested prefabs), as the sim's.
+- `scene text` (`SceneText`): **a scene from text** is read as a file is
+  (`SceneImporter::load`, through a `LoadContext` whose ports are
+  content's; unsaved text never touches disk), registered as a scene made
+  in code (`editor:scene/<n>`), its data set in the world's asset section
+  and **placed by a `Prefab`** on a root of its own: database store expands
+  it as the game's are, and gives each entity it makes a `SceneIndex {
+  instance, index }` (the file's `[[entity]]` `index`: how the protocol
+  names entities). The old scene's root is despawned, its data removed
+  once nothing is placed from it. A text that doesn't load is an `error`;
+  the last stays. Says `loaded { entities }`. `EDITED` is the edited scene
+  for the others (its root, its count, a generation per text). Made again
+  from the text on ▶ and after ■; texts that come meanwhile wait.
+- `gizmo` (`GizmoBlock`): the mode, snapping, the pointer on the gizmo:
+  drags → `Store<Transform>`, `moving`/`moved` (below); drawn on top
+  (`DebugDraw`); the pointer events it didn't take go to `view`
+  (`POINTER_LEFT`).
+- `view` (`View`): the editor's camera (below); clicks and drops → a pick
+  to ask (`PICK_ASK`).
+- `pick` (`Pick`): the pick asked goes with the next frame (`PICK_REQUEST`,
+  `PICK_RADIUS` 3 px); what comes back (`PICKED`) is the file's entity it
+  is or holds (up its `Parent`s), to `selection`, or a `placed { point,
+  entity }` for a drop.
+- `selection` (`SelectionBlock`): `select { entity, entities }` and picks
+  (a Ctrl/Cmd click adds what it picks as the active one, or takes it
+  away; picking nothing leaves it); says `picked { entity, entities }`;
+  marks the file's selected entities with `Selected { active }` (the
+  others' marks removed).
+- `playhead` (`Playhead`, timeline.md §4): `time { seconds, animation }`
+  applies every `Animator` at it (`values_at`: that animation's tracks,
+  wrapped when it loops, the others' fields at the file's values; none
+  named: every animation), nested scenes' too, only when due (a new time, a
+  new text, an animator changed): `Transform`s by `Store`, the rest by a
+  `DynamicStore`. **A state machine preview** (state-machines.md §5): the
+  `layers` command is drawn instead (`Animator::values_of`); the next
+  `time` shows the playhead again. Not from ▶ on.
+- `icons` (`Icons`): sprites for `EditorIcon`s, lights without one (a sun,
+  a bulb, in their colour) and the scene's cameras (their own icon, else a
+  camera), not for one within 1.5 units of the view's eye (from Home the
+  view is there); not while playing (the game gets none).
+- `outline` (`Outline`, on top, 3 px): a box round each selected entity,
+  the active one brighter: one mesh's bounds turned with it; several (a
+  group, a nested scene, down its `Children`) one world box; nothing drawn
+  (a light, a camera) a 0.3 marker box, but not round the eye. It reads
+  the world as the step began: a step behind a drag.
+- `visualize`: nav graphs and colliders, as VS Code's Debugging tab says.
+- `frame drawing` (the step's drawing, for the frame), `collect events`
+  (the blocks' events, for `say`), `propagate transforms` (late, the
+  sim's), then database store.
+
+**End** (runs during Play too):
+
+- `publish frame` (`PublishFrame`): when a frame is due, mails the
+  renderer the step's drawing (not while the play has the world: it sends
+  its own), a pick if one is asked, and **what changed since the last
+  frame**: the editor's steps' deltas and the play's steps', appended
+  (deltas are never skipped; emptied ones come back on `DRAWN` to be
+  filled again). Play's mail goes from here (below).
+- `say`: the step's events ──▶ network. `send frame`: the frame that came
+  back ──▶ encode.
+
+**The editor's camera** (`view`): the orbit camera (`OrbitCamera`; a drag
+turns, Shift or the middle button pans, the wheel zooms: `Looking`, shared
+with `play view`), written to the editor's camera when it changes; the
+renderer looks through the camera with the `ViewCamera`, the editor's. The
+scene's cameras stay in the world. **Home** (`home`, and the first text):
+the scene's camera (`OrbitCamera::looking`, turning around a point as far
+ahead as the middle of what the scene draws: `distance_ahead`), else every
+entity in view. **Looking through** (`through { on }`): the editor's camera
+follows the scene's (the first in the file, else one in a scene nested in
+it), at the playhead; turning, panning or zooming leaves it for the orbit
+camera from there. The orbit camera takes the scene camera's `exposure`,
+`tonemap` and `gamma`. Says `camera { through, available }` when either
+changes. **A left click picks** (render-passes.md step 4): a left press (no
+Shift) that moves less than 4 px before it's let go; further, it turns the
+view by all it moved. **Dropping** (`place`): the pointer's ray on the
+ground (y = 0, when it points down and meets it within 10⁴), else in front
+of the camera; asked with a radius-0 pick.
+
+**The gizmo** (`gizmo`): left on a handle drags it, always from the
+transform it had when the drag began (`moving` once), and on release says
+what it changed, relative to the parent, for the scene editor to write:
+`moved { entity, translation }`, `{ entity, rotation_degrees }` (Euler XYZ)
+or `{ entity, scale }`. With several selected the gizmo is on the active
+one and a drag holds them all (those under another selected entity left
+out): moved by the same world offset, turned around the active one's start
+position, or scaled each in place; a `moved` each, all but the last `more`.
+No gizmo on a camera the view is at.
+
+- **Gizmo mode** (`gizmo { mode }`; a drag in progress ends):
   - *translate*: the world point on the axis nearest the pointer's ray,
     minus where the drag took hold, through the parent's inverse world
     matrix.
   - *rotate*: the angle the pointer has swept around the gizmo's centre
     on screen (summed move by move, so past a whole turn too; ignored
     within 2 px of the centre), negated when the axis points at the
-    camera (screen clockwise vs. right-handed); the world turn is put
-    into parent space (`parent⁻¹ · turn · parent · start`).
-  - *scale*, along the entity's own axes (its world rotation): a handle
-    scales that axis by how far along it the pointer is now over where
-    it took hold (at least 0.01×); the middle box scales evenly, doubling
-    every 100 px right or up.
-  - `Editor::gizmo()` is the gizmo as drawn (tests find handles with it).
-- **Snapping** (`snap { on, translate, rotate_degrees, scale }`,
-  `Editor::set_snap`; on, 0.25 / 15° / 0.1 by default; `Pointer.ctrl`
-  inverts it for the move): translate rounds the distance along the axis
-  (a plane handle: each world axis of the offset), rotate the swept
-  angle, scale the axis's factor to increments (an even scale: the
-  largest axis's new size, the others in proportion).
-- **`OffscreenTarget::resize`** (okami-visual): `resize` swaps in a
-  texture of another size behind a lock, so GPU backends survive a
-  viewport resize (a new render workstream wouldn't get the assets
-  already mailed). ColorPass remakes its depth buffer when the size
-  changes, as for a window. The `Viewport` (GPU + target, okami-preview's `viewport.rs`, shared
-  with the material preview)
-  is shared by the editor (resizes it between frames), the renderer and
-  `Readback`.
+    camera; the world turn is put into parent space.
+  - *scale*, along the entity's own axes: a handle scales that axis by how
+    far along it the pointer is now over where it took hold (at least
+    0.01×); the middle box scales evenly, doubling every 100 px right or up.
+- **Snapping** (`snap { on, translate, rotate_degrees, scale }`; on, 0.25 /
+  15° / 0.1 by default; `Pointer.ctrl` inverts it for the move): translate
+  rounds the distance along the axis, rotate the swept angle, scale the
+  axis's factor (an even scale: the largest axis's new size, the others in
+  proportion).
+- **`OffscreenTarget::resize`** (okami-visual): swaps in a texture of
+  another size behind a lock, so GPU backends survive a viewport resize.
+  The `Viewport` (okami-preview's `viewport.rs`) is shared by `viewport
+  size`, the renderer and `Readback`.
+
+## Play (`play { on }`)
+
+The play workstream runs on **the editor's world**; while it has it the
+editor's Parallel phase is skipped and the editor **forwards**
+(design/editor-blocks.md §4). By `PlayPhase`, one a step:
+
+- **Starting** (▶; "can't play" if the program has no play workstream):
+  `scene text` makes the scene again from its text (no playhead values,
+  no icons). **Handing**: `view` mails its view to `play view`
+  (`VIEW_HANDOVER`; the view starts through the scene's camera); `publish
+  frame` restarts the world's change tracks and mails `PlayMail::Start`.
+- **On**: Parallel skipped. `play view` orbits as `view` does (from where
+  it was) or looks through the scene's camera, and says which pointer
+  events are the game's (`GAME_POINTER`: while it looks through); `to game`
+  (`input.rs`'s `GameInput`) turns those, the keys and the viewport's size
+  into `okami_engine::input`'s `POINTER_INPUT`, `KEY_INPUT`,
+  `WINDOW_INPUT`, `ALL_INPUT`, as a window does in a game; through off lets
+  go of held buttons and says `Left`. `publish frame` mails the view when
+  it changes (`PlayMail::View`: the play's `follow editor view` places the
+  editor's camera, or gives the scene's camera the `ViewCamera`) and a
+  step with each frame (one at a time); the play's steps (`PLAYED`) come
+  back with their deltas, appended to the frames'.
+- **StopAsked** (■): held input let go, `PlayMail::Stop`. **Stopping**:
+  until the stop's step is back (its delta despawns what played).
+  **Stopped**: change tracks restart, the scene is made again from the
+  text, `view` takes the orbit camera where Play left it, through the
+  scene's camera if it was before ▶. `playing { on }` is said each way.
+
+Tested end to end in okami-examples' `tests/all/editor_helper.rs` and by
+`Session` in `tests/all/editor.rs`.
+
+## `Session` (lib.rs)
+
+The same workstreams **stepped by hand**, for tests: `Session::start(start,
+registry, out, scene)` runs the editor project's modules
+(`Runtime::start`), adds the render workstream (`viewport::add_render`)
+and the editor (`add_editor`, `Pace::ByHand`), and puts content and the
+play on threads. `command` mails a command and steps the editor (what it
+said comes back; `picks` and `placed` are kept); `render()` steps the
+editor with a frame due, the renderer once, and the editor again, and
+returns the frame; `scene`, `select`, `pointer`, `play`, `stop_play`, ...
+wrap the commands; `world()`, `entity(i)`, `gizmo()`, `orbit()`, `view()`,
+`through()`, `selection()` read the world and the blocks back.
 
 ## Gizmo (`gizmo.rs`)
 
@@ -286,11 +291,11 @@ nearest, so the entity stays under the pointer at any angle.
 - Unit: the orbit camera (looking through a camera keeps it, turning
   keeps the distance), the gizmo (arrows hit at their tips, a point on an
   axis found, rings and the middle box hit, squares hit inside and gone
-  edge on, colours drawn), `propagate_transforms`
-  (hierarchy, groups, stale ones removed).
+  edge on, colours drawn).
 - `crates/okami-examples/tests/all/editor.rs`: a `Session` on the
   `static_mesh` project: a scene from text drawn (frames until content
-  has loaded it), only the editor's camera, Home at the scene's camera,
+  has loaded it), only the editor's camera looked through (the scene's
+  stays in the world), Home at the scene's camera,
   the gizmo's X tip in its colour, a drag along X → `moving`, `moved`
   with x > 0 only; a drag on the XZ square → moved in X and Z, not Y; a
   drag on the middle box → moved across the camera's view, under the
@@ -298,13 +303,15 @@ nearest, so the entity stays under the pointer at any angle.
   ≈ [0, 0, ±45]; a drag out along the X scale handle → scale x > 1 only;
   50 px right on the middle box → √2 evenly; a text with an unknown component refused (the last stays);
   a track on the cube's translation: still 2 entities, x 0 at time 0, 1 at
-  1 s, 2 past the end.
+  1 s, 2 past the end; Play: the world holds the scene made again, without
+  its icons, and after ■ the text's scene with them.
 - `crates/okami-examples/tests/all/editor_helper.rs`: `run_helper` on a
   thread, its stdin a `std::io::pipe`, its stdout a shared buffer,
   acknowledging frames as VS Code does: `ready`, `hello` and a snapshot
   with content, network, encode, render and editor (no sim), `loaded`
-  with 2 entities, a frame the size asked for, no errors, `quit` →
-  success.
+  with 2 entities, a frame the size asked for, no errors; Play: the game
+  hears the size, a press, a key, a resize, loses the mouse when the view
+  leaves its camera and gets it back; `quit` → success.
 - By hand: `OKAMI_EDITOR=scenes/main.scene.toml
   target/debug/okami-examples static_mesh`, JSON lines on stdin
   (`{"type":"request_snapshot"}` for its engine, as VS Code asks).

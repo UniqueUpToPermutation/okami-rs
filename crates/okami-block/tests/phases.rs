@@ -4,7 +4,7 @@
 use std::sync::{Arc, Mutex};
 
 use okami_block::{
-    Block, BuildError, Child, Engine, In, Io, Nothing, Out, Phase, Phased, Ports, Repeat, SHOULD_LOOP, Tag, Workstream,
+    Block, BuildError, Child, Engine, In, Io, Nothing, Out, Phase, Phased, Ports, RUN_PARALLEL, Repeat, SHOULD_LOOP, Tag, Workstream,
 };
 
 type Log = Arc<Mutex<Vec<&'static str>>>;
@@ -288,4 +288,42 @@ fn order_runs_blocks_in_order_without_links_and_parallel_finds_a_wrapped_block()
     assert!(at("last") < at("first"), "{ran:?}");
     assert!(ws.parallel::<Pair>().is_some(), "the first Pair inside the Work phase");
     assert!(ws.parallel::<Wrapper>().is_some());
+}
+
+/// Begin: lets the Parallel phase run every other step.
+#[derive(Ports)]
+struct EveryOther {
+    log: Log,
+    steps: u32,
+    #[output(provides = RUN_PARALLEL)]
+    run: Out<bool>,
+}
+
+impl Block for EveryOther {
+    fn process(&mut self, io: &Io) {
+        self.log.lock().unwrap().push("b");
+        *io.write(self.run) = self.steps.is_multiple_of(2);
+        self.steps += 1;
+    }
+}
+
+#[test]
+fn begin_can_skip_the_parallel_phase() {
+    for two in [false, true] {
+        let log = Log::default();
+        let begin = EveryOther { log: log.clone(), steps: 0, run: Out::default() };
+        let mut ws = if two {
+            // A composite of two blocks.
+            Workstream::build(Phased::new(begin, pair(("w1", "w2"), &log), note("e", &log))).unwrap()
+        } else {
+            Workstream::build(Phased::new(begin, note("w", &log), note("e", &log))).unwrap()
+        };
+        for _ in 0..3 {
+            ws.step();
+        }
+        let ran: Vec<&str> = log.lock().unwrap().iter().copied().filter(|n| n.starts_with('w')).collect();
+        let expected: &[&str] = if two { &["w1", "w2", "w1", "w2"] } else { &["w", "w"] };
+        assert_eq!(ran, expected, "the Parallel phase ran in steps 1 and 3 only");
+        assert_eq!(log.lock().unwrap().iter().filter(|n| **n == "e").count(), 3, "End ran every step");
+    }
 }

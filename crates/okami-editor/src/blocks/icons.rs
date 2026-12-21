@@ -1,0 +1,122 @@
+//! [`Icons`]: sprites for what draws nothing of its own.
+
+use std::collections::HashSet;
+
+use okami_block::{Block, In, Io, Out, Ports};
+use okami_ecs::{EditorOnly, Entity, Query, Store, WorldTransform};
+use okami_preview::icons::EditorIcons;
+use okami_visual::{Camera, CameraQuery, EditorIcon, Icon, Light, glam::Vec3, sprite::SpriteDraw};
+
+use super::{PLAY_PHASE, PlayPhase};
+
+/// How near the view's eye (world units) a camera's icon isn't drawn: from
+/// Home the view is the camera's, its icon all over it.
+const CAMERA_ICON_NEAR: f32 = 1.5;
+
+/// What has an `EditorIcon`: whether it has a sprite, whether it's a camera.
+type Marked = Query<(EditorIcon, Option<SpriteDraw>, Option<Camera>)>;
+/// Lights: whether they have a sprite, or an `EditorIcon` of their own.
+type Lights = Query<(Light, Option<SpriteDraw>, Option<EditorIcon>)>;
+/// Cameras: where, their own icon, their sprite, whether the editor's.
+type Cameras = Query<(Camera, Option<WorldTransform>, Option<EditorIcon>, Option<SpriteDraw>, Option<EditorOnly>)>;
+
+/// Gives what has an [`EditorIcon`] its sprite (a character of the
+/// Codicons font, camera-facing), and lights one without the component (a
+/// sun, a bulb, in their colour), and the scene's cameras one (their own
+/// `EditorIcon`, else a camera), but not while the view is where it is.
+/// Only what has no sprite of its own; the sprite renderer draws them (and
+/// picks them). Nothing while playing: the scene is made again from its
+/// text on ▶, without them.
+#[derive(Ports)]
+pub struct Icons {
+    icons: Option<EditorIcons>,
+    /// The entities given a sprite here.
+    given: HashSet<Entity>,
+    #[input(requests = PLAY_PHASE)]
+    pub phase: In<PlayPhase>,
+    #[input]
+    pub marked: In<Marked>,
+    #[input]
+    pub lights: In<Lights>,
+    #[input]
+    pub cameras: In<Cameras>,
+    #[input]
+    pub view: In<CameraQuery>,
+    #[output]
+    pub sprites: Out<Store<SpriteDraw>>,
+}
+
+impl Icons {
+    /// `icons`: what they're drawn with (`None`: no content to make them).
+    pub fn new(icons: Option<EditorIcons>) -> Self {
+        Self {
+            icons,
+            given: HashSet::new(),
+            phase: In::default(),
+            marked: In::default(),
+            lights: In::default(),
+            cameras: In::default(),
+            view: In::default(),
+            sprites: Out::default(),
+        }
+    }
+}
+
+impl Block for Icons {
+    fn process(&mut self, io: &Io) {
+        let phase = *io.read(self.phase);
+        let Some(icons) = &mut self.icons else { return };
+        if phase.playing() {
+            self.given.clear();
+            return;
+        }
+        let eye = okami_visual::looked_through(&io.read(self.view)).map_or(Vec3::splat(f32::INFINITY), |v| v.eye);
+        let mut sprites = io.write(self.sprites);
+        let mut seen = HashSet::new();
+
+        // The scene's cameras: shown but where the view is.
+        let cameras = io.read(self.cameras);
+        for (entity, (_, world, own, sprite, editor)) in cameras.view().iter() {
+            if editor.is_some() {
+                continue;
+            }
+            seen.insert(entity);
+            let at = world.map_or(Vec3::ZERO, |w| w.matrix().w_axis.truncate());
+            let near = at.distance(eye) < CAMERA_ICON_NEAR;
+            let given = self.given.contains(&entity);
+            if near && given {
+                sprites.remove(entity);
+                self.given.remove(&entity);
+            } else if !near && sprite.is_none() {
+                let look = own.copied().unwrap_or(EditorIcon { icon: Icon::DeviceCameraVideo, ..EditorIcon::default() });
+                if let Some(sprite) = icons.sprite(&look) {
+                    sprites.set(entity, sprite);
+                    self.given.insert(entity);
+                }
+            }
+        }
+        // What has an EditorIcon (cameras' are above).
+        let marked = io.read(self.marked);
+        for (entity, (icon, sprite, camera)) in marked.view().iter() {
+            seen.insert(entity);
+            if sprite.is_none() && camera.is_none()
+                && let Some(sprite) = icons.sprite(icon)
+            {
+                sprites.set(entity, sprite);
+                self.given.insert(entity);
+            }
+        }
+        // Lights without one.
+        let lights = io.read(self.lights);
+        for (entity, (light, sprite, icon)) in lights.view().iter() {
+            seen.insert(entity);
+            if sprite.is_none() && icon.is_none()
+                && let Some(sprite) = icons.light_sprite(light)
+            {
+                sprites.set(entity, sprite);
+                self.given.insert(entity);
+            }
+        }
+        self.given.retain(|e| seen.contains(e));
+    }
+}

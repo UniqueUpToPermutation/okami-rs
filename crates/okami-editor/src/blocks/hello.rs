@@ -1,0 +1,74 @@
+//! [`Hello`]: what the editor says first, and the project-wide settings.
+
+use okami_block::{Block, In, Io, Out, Outbox, Ports};
+use okami_engine::visualizers::{VISUALIZERS, Visualizers};
+use okami_protocol::scene::{SceneCommand, SceneEvent};
+use okami_visual::runtime::{LiveRenderSettings, RENDER_SETTINGS};
+
+use super::COMMANDS;
+
+/// Says `ready` on the first step (the components scene files can use,
+/// their defaults, the live settings, the game's behaviour blocks, tags and
+/// signals); hands `config` texts (`config/engine.toml` as edited) to the
+/// renderer as live settings, and `visualizers` (VS Code's Debugging tab) to
+/// the renderer and the play.
+#[derive(Ports)]
+pub struct Hello {
+    /// The render module's name in the project's config: where its live
+    /// settings are, in a `config` text.
+    render_module: String,
+    greeted: bool,
+    #[input(requests = COMMANDS)]
+    pub commands: In<Vec<SceneCommand>>,
+    #[output]
+    pub events: Out<Vec<SceneEvent>>,
+    /// To the renderer's `Frame`.
+    #[outbox(requests = RENDER_SETTINGS)]
+    pub render_settings: Outbox<LiveRenderSettings>,
+    /// The debug visualizers turned on, as a game's connection to VS Code
+    /// says them: to the renderer and the play (the editor's own `visualize`
+    /// reads the command).
+    #[outbox(provides = VISUALIZERS)]
+    pub visualizers: Outbox<Visualizers>,
+}
+
+impl Hello {
+    pub fn new(render_module: String) -> Self {
+        Self {
+            render_module,
+            greeted: false,
+            commands: In::default(),
+            events: Out::default(),
+            render_settings: Outbox::default(),
+            visualizers: Outbox::default(),
+        }
+    }
+}
+
+impl Block for Hello {
+    fn process(&mut self, io: &Io) {
+        let mut events = io.write(self.events);
+        if !std::mem::replace(&mut self.greeted, true) {
+            events.push(SceneEvent::Ready {
+                components: crate::components(),
+                choices: crate::choices(),
+                defaults: crate::defaults(),
+                settings: crate::live_settings(&self.render_module),
+                behaviour_blocks: crate::behaviour_blocks(),
+                tags: okami_ecs::declared_tags(),
+                signals: crate::signals(),
+            });
+        }
+        for command in io.read(self.commands).iter() {
+            match command {
+                // A text that doesn't read (half typed) changes nothing.
+                SceneCommand::Config { text } => match crate::live_render_settings(text, &self.render_module) {
+                    Ok(settings) => io.send(self.render_settings, settings),
+                    Err(message) => events.push(SceneEvent::Error { message: format!("config/engine.toml: {message}") }),
+                },
+                SceneCommand::Visualizers { shown } => io.send(self.visualizers, shown.iter().cloned().collect()),
+                _ => {}
+            }
+        }
+    }
+}
