@@ -523,25 +523,29 @@ Built (step 6, `okami-sim/src/kinematic.rs`). Owner, 2026-12-20: "implement
 character control as kinematics bodies components, where we effectively
 give a constraint for the velocity of a kinematic body".
 
-- **`KinematicBody { velocity, max_slope, step_height, skin, up }`**: the
-  game sets a desired velocity; every surface the body touches (normal `n`)
-  allows only `v · n ≥ 0`, and what's left moves it. Kinematic: collisions
-  constrain it, nothing pushes it. With physics, its velocity will be
-  prescribed (dynamic bodies are pushed out of its way).
+- **`KinematicBody { velocity, mass, max_slope, step_height, skin, up }`**:
+  the game sets a desired velocity; every surface the body touches (normal
+  `n`) allows only `v · n ≥ 0`, and what's left moves it. Other bodies push
+  it by mass (below). With physics, its velocity will be prescribed
+  (dynamic bodies are pushed out of its way).
 - **Its shape is the entity's `Collider`, a separate component** (owner);
   without one it's skipped, warned once.
 - **Gravity, jumping, acceleration are the game's** (owner: game gravity is
   often not physics gravity). The game reads **`KinematicMotion`** (written
   by the solver: `velocity` with what blocked it taken out, `moved`,
-  `grounded`, `ground_normal`, `touched`) and sets the next velocity.
+  `grounded`, `ground_normal`, `ground` (the body it stands on), `touched`,
+  `contacts` with impulses, `crushed`) and sets the next velocity.
   Separate components, so the game and the solver never write the same one.
 - **`MoveKinematicBodies`** (sim Parallel, after the collision world, before
-  `propagate transforms`): per body, `move_body` (plain, no ECS) against the
-  world as the step began, its own node left out (`QueryFilter::exclude`;
-  a body that's a scene root leaves out its whole scene). It writes the
-  body's `Transform` (the move carried into the parent's space): **the
-  solver's**, a game writing it the same step would race it.
-- **`move_body`**: push out of overlaps (the deepest contact each time, to
+  `propagate transforms`): gathers every body (one with no `WorldTransform`
+  yet waits a step) and runs `move_bodies` (plain, no ECS). World queries
+  leave out **every body and its descendants** (`QueryContext::ignore`):
+  the world's copies are a step old, and a body's solid children are part
+  of it. It writes each body's `Transform` (the move carried into the
+  parent's space): **the solver's**, a game writing it the same step would
+  race it.
+- **Each body alone** (`move_alone`), against the level: carried first (by
+  what it stood on), then push out of overlaps (the deepest contact each time, to
   `skin` away: a mesh's internal edges report shallower, tilted ones); slide
   (shape cast, stop `skin` short along the normal, clip what's left and the
   velocity by every plane met: along one, along the crease of two, or
@@ -555,9 +559,58 @@ give a constraint for the velocity of a kinematic body".
   stands on the flat top, not the tilted edge normal), and only if the
   contact is within about 75° of straight down (a side grazing a rim
   slips off); **snap down** by up to `step_height` when it walked off a
-  slope or low ledge while grounded and not rising.
-- **A step behind**, as every query: two bodies moving into each other the
-  same step may overlap a little; the next step pushes them apart.
+  slope or low ledge while grounded and not rising. A body of **infinite
+  mass** skips all this and moves exactly by its velocity, through the
+  level too.
+- **Mass** (owner, 2026-12-20: "an elevator should effectively have infinite
+  mass so that nothing can divert it from its path, whereas the player
+  should have a finite mass. The mass should characterize how bad a
+  collision with something else is"). Two overlapping bodies each move a
+  share of the overlap by inverse mass, `w = 1/m`: A moves `d·wA/(wA+wB)`.
+  The level is infinite mass. `mass = inf` (valid TOML) is `w = 0`; zero,
+  negative or NaN count as 1. A light body pushed by a heavy one settles
+  at the perfectly inelastic speed, `v·m₁/(m₁+m₂)` (tested: 80 kg pushing
+  20 kg at 2 → 1.6).
+- **The contact solve** (`solve_contacts`), after every body's own move: 8
+  rounds, each from the last round's places for every body at once
+  (Jacobi: no body goes first, order doesn't matter). Each round shares
+  every body–body overlap by mass and pushes each body out of the level by
+  its deepest contact. **What one can't take the other takes**: before a
+  body takes its share, a cast says how much of it the level allows; the
+  rest goes to the other body. Without it a light crate against a wall took
+  99% of each round's overlap into the wall and the wall gave it back, so
+  a heavy player gained ~1% a round and walked through the crate (the
+  test caught it). Then each body out of the level once more. Bodies meet
+  where they are this step, not a step behind; a pair meets if each one's
+  mask shares a bit with the other's layers. O(n²) pairs with a box test:
+  enough for a handful; a tree when there are crowds.
+- **Ground and riding** (`settle`): the ground under each body where it
+  ended: the level, or another body (a cast against its shape this step).
+  On another body, `ground` names it, and next step the body is first
+  **carried** by that body's move: exact for infinite mass (`velocity·dt`),
+  else its last step's. A rider trails a sideways platform by one step
+  (its first, before it knew what it stood on), and the gap doesn't grow.
+- **Crushed**: still inside the level or a body of infinite mass by more
+  than `max(4·skin, 0.02)` after the solve: an elevator pressing it into a
+  ceiling. Nothing can resolve it; `crushed` is set and those contacts are
+  marked `crushing`; the game decides.
+- **Impulses** (`KinematicContact { other, normal, impulse, crushing }`, one
+  per other entity, the hardest): `J = μ·closing speed along the normal`,
+  `μ = m₁m₂/(m₁+m₂)` (against the level or infinite mass, the body's own
+  mass). Closing speeds are the bodies' last-step moves (`moved/dt`; an
+  infinite body's own velocity), so pressing against something that
+  already stopped you is 0, and landing from a fall is `m·v`.
+- **`clip`** returns the nearest allowed velocity: three planes with
+  independent normals pushing back leave only zero (a corner of two walls
+  and the floor: falling in, stopped; jumping in, up the corner), and a
+  crease is taken only if both of its planes push back (non-negative
+  multipliers), else the first that meets every plane.
+- **Limits**: bodies aren't swept against each other, only the level, so
+  very fast, thin bodies could pass through each other in a step
+  (characters move far less than their radius per step). A finite body
+  falling onto another sinks into it for that step and is pushed out by
+  the solve. Two finite bodies squeezed between walls stay overlapping
+  (not "crushed": only infinite mass crushes).
 - Later, for physics: a `Move` op carrying the body's velocity, so a
   dynamic body it hits gets pushed by it.
 

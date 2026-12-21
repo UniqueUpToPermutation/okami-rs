@@ -75,7 +75,7 @@ pub use collision::{
     ALL_LAYERS, COLLIDER_CHANGES, COLLISION_WORLD, Collider, ColliderChanges, ColliderShape, Collision, CollisionWorldKeeper,
     RayHit,
 };
-pub use kinematic::{KinematicBody, KinematicMotion, MoveKinematicBodies, move_body};
+pub use kinematic::{BodyInput, KinematicBody, KinematicContact, KinematicMotion, MoveKinematicBodies, move_bodies};
 pub use module::{Game, GameFn, SimModule, SimSettings};
 pub use navigation::{NavEdge, NavGraph, NavPath};
 /// What a game's behaviour blocks are described and given with.

@@ -15,6 +15,8 @@
 //! ([`Convex::placed`] by its transform). What a collider *holds* is
 //! anything.
 
+use std::collections::HashSet;
+
 use glam::{Mat4, Vec3};
 
 use crate::contact::{Contact, contact, intersects, shape_cast};
@@ -178,6 +180,10 @@ impl QueryFilter {
 #[derive(Clone, Debug, Default)]
 pub struct QueryContext {
     pub filter: QueryFilter,
+    /// Instances' ids to leave out besides the filter's `exclude`, at any
+    /// level of nesting (the sim's kinematic bodies, which it moves and
+    /// meets by where they are this step, not by the world's copies).
+    pub ignore: HashSet<u64>,
     part: Part,
     /// Spare stacks: each tree walk takes one for as long as it runs (one
     /// per level of nesting at once), and gives it back.
@@ -187,6 +193,12 @@ pub struct QueryContext {
 impl QueryContext {
     pub fn new(filter: QueryFilter) -> Self {
         Self { filter, ..Self::default() }
+    }
+
+    /// Whether an instance with these `id`, `layers` and `mask` counts: the
+    /// filter admits it and it isn't ignored.
+    pub fn admits(&self, id: u64, layers: u32, mask: u32) -> bool {
+        self.filter.admits(id, layers, mask) && !self.ignore.contains(&id)
     }
 
     /// The path down to the collider being asked.

@@ -798,7 +798,7 @@ impl<S: InstanceSet> SceneRef<'_, S> {
         }
         cx.with_stack(|cx, stack| {
             let finished = set.query_aabb(local, stack, &mut |node| {
-                if !cx.filter.admits(node.id, node.layers, node.mask) {
+                if !cx.admits(node.id, node.layers, node.mask) {
                     return true;
                 }
                 let inner = placement.then(&node.placement);
@@ -822,7 +822,7 @@ impl<S: InstanceSet> Collider for SceneRef<'_, S> {
         let mut best: Option<Hit> = None;
         cx.with_stack(|cx, stack| {
             set.query_ray(local, max_t, stack, &mut |node| {
-                if !cx.filter.admits(node.id, node.layers, node.mask) {
+                if !cx.admits(node.id, node.layers, node.mask) {
                     return None;
                 }
                 let inner = placement.then(&node.placement);
@@ -963,6 +963,8 @@ mod tests {
         let mut cx = QueryContext::new(QueryFilter { exclude: Some(1), ..QueryFilter::default() });
         let along = Ray::new(Vec3::new(-5.0, 0.0, 0.0), Vec3::X);
         assert_eq!(ids(world.raycast(along, 100.0, &mut cx)), Some(vec![2]));
+        cx.ignore.insert(2);
+        assert_eq!(ids(world.raycast(along, 100.0, &mut cx)), Some(vec![3]), "1 excluded, 2 ignored");
     }
 
     #[test]

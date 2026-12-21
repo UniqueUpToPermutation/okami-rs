@@ -3114,3 +3114,21 @@ WorldTransform of the camera as the view transform".
 - **Ground is judged by the face under the contact, steps face to face**
   (agent's, from failing tests): a rounded foot on a ledge's rim reports a
   tilted normal; measured per attempt, it climbed a too-high ledge in stages.
+- **Bodies meet each other by mass** (owner: "an elevator should
+  effectively have infinite mass so that nothing can divert it from its
+  path, whereas the player should have a finite mass. The mass should
+  characterize how bad a collision with something else is"): overlaps
+  shared by inverse mass in a contact solve that meets bodies where they
+  are this step; `mass = inf` moves exactly by its velocity; impulses
+  (`μ·closing speed`) reported per contact; `crushed` when caught between
+  infinite masses, for the game to decide. Riding: a body is carried by
+  the body it stood on.
+- **The contact solve is Jacobi, and a body's share is limited by the
+  level** (agent's): Jacobi so no body goes first; the limit because a
+  light crate against a wall otherwise took nearly all of every round's
+  overlap into the wall, and a heavy player walked through it.
+- **World queries leave out every body and its descendants** (agent's):
+  the world's copies of bodies are a step old, and a body's solid children
+  are part of it (they only excluded the body's own node before).
+- **A body with no `WorldTransform` yet waits a step** (agent's fix): on
+  its first step the block placed it at the origin.

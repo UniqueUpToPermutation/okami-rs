@@ -49,7 +49,7 @@ fn a_body_falls_onto_the_floor_then_walks() {
     {
         let world = ecs.world();
         let feet = world.get::<Transform>(body).unwrap().translation;
-        let motion = *world.get::<KinematicMotion>(body).unwrap();
+        let motion = world.get::<KinematicMotion>(body).unwrap().clone();
         assert!((feet.y - 0.01).abs() < 2e-3, "a skin above the floor: {feet}");
         assert!(motion.grounded && motion.velocity.y.abs() < 1e-4, "{motion:?}");
     }
@@ -75,4 +75,42 @@ fn a_body_without_a_collider_is_skipped() {
     let world = ecs.world();
     assert_eq!(world.get::<Transform>(body).unwrap().translation, Vec3::new(0.0, 2.0, 0.0));
     assert!(world.get::<KinematicMotion>(body).is_none());
+}
+
+#[test]
+fn a_platform_of_infinite_mass_carries_a_rider_with_a_solid_hat() {
+    let ecs = Ecs::new();
+    let rider = world(&ecs, true);
+    let (platform, hat) = {
+        let mut world = ecs.world_mut();
+        let level = world.get::<Parent>(rider).unwrap().get();
+        // The platform on the floor, sliding along x at 1 per second; nothing diverts it.
+        let platform = world.spawn();
+        world.insert(platform, Parent::new(level));
+        world.insert(platform, Transform::from_translation(Vec3::new(0.0, 0.1, 0.0)));
+        world.insert(platform, Collider::cuboid(Vec3::new(2.0, 0.2, 2.0)));
+        world.insert(platform, KinematicBody { velocity: Vec3::X, mass: f32::INFINITY, ..KinematicBody::default() });
+        // The rider standing on it, still (no game here to give it gravity).
+        world.insert(rider, Transform::from_translation(Vec3::new(0.0, 0.21, 0.0)));
+        world.insert(rider, KinematicBody { mass: 80.0, ..KinematicBody::default() });
+        // A hat sunk into its head: part of the rider, so it never pushes the rider.
+        let hat = world.spawn();
+        world.insert(hat, Parent::new(rider));
+        world.insert(hat, Transform::from_translation(Vec3::new(0.0, 1.5, 0.0)));
+        world.insert(hat, Collider::cuboid(Vec3::splat(0.4)));
+        (platform, hat)
+    };
+    let mut ws = sim(&ecs);
+    for _ in 0..20 {
+        ws.step();
+    }
+    let world = ecs.world();
+    let at = |e| world.get::<Transform>(e).unwrap().translation;
+    let (lift, feet) = (at(platform), at(rider));
+    // 19 steps of 0.1 (the first step's dt is 0).
+    assert!((lift.x - 1.9).abs() < 1e-3, "nothing diverted it: {lift}");
+    assert!((feet.x - lift.x).abs() < 0.11 && (feet.y - 0.21).abs() < 0.02, "rode along on top: {feet} on {lift}");
+    let motion = world.get::<KinematicMotion>(rider).unwrap();
+    assert!(motion.grounded && motion.ground == Some(platform), "{motion:?}");
+    assert!(motion.contacts.iter().all(|c| c.other != hat), "never met its own hat: {motion:?}");
 }
