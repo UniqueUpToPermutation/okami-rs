@@ -3084,3 +3084,8 @@ WorldTransform of the camera as the view transform".
 - **Queries stay in the query's space** (agent's choice, step 2): a collider
   gets its placement; carrying the query down wouldn't keep contact depths
   under uneven scale.
+- **The shape lives on the `Collider` component** (owner, 2026-12-20,
+  reversing "components are only ids"): a primitive inline or an asset by
+  path; the collision world is a cache built from components and not
+  serialized. Easier editing, no entity→root shape ids to break on copy,
+  reparent or prefab, one serialized source. okami-geometry unchanged.

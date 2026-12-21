@@ -61,8 +61,10 @@ GJK/EPA, `closest`, `intersects`, `contact`, `shape_cast`, rays per primitive; t
 
 1. **Everything is in okami-geometry**: the `Collider` interface, the
    primitives, the TLAS, the `CollisionWorld` and its delta. No new crate.
-2. **okami-sim's components are a thin layer**: an identifier for something
-   in the `CollisionWorld`, not the geometry itself.
+2. **okami-sim's components are a thin layer** over the `CollisionWorld`:
+   the world is built from them, like the renderer's `BoundsTree`.
+   *Revised 2026-12-20:* the shape itself lives on the `Collider` component
+   (decision 15), not an id into a table.
 3. **Two levels.** A TLAS holds *instances* (a collider and a transform) by
    their world AABBs; reaching a leaf, the query goes on into that
    instance's BLAS, which is a primitive, a triangle mesh, or another TLAS.
@@ -74,11 +76,11 @@ GJK/EPA, `closest`, `intersects`, `contact`, `shape_cast`, rays per primitive; t
 6. **The bounding volume stays the AABB** (over spheres): tight for
    axis-aligned blocks, floors and a standing capsule, unions exact, and
    it's what `DynamicTree` is built on.
-7. **A `CollisionWorld` is a component of a scene's root entity**, and
-   the scene's shapes are serialized in it (in the scene file). A scene
+7. **Every scene instance has its own TLAS, on its root entity.** A scene
    placed in another scene brings its own, on the placed root: there are as
-   many collision worlds as scene instances, nested as the scenes are (§5).
-   Other components are only ids (§8).
+   many as scene instances, nested as the scenes are (§5). *Revised
+   2026-12-20:* nothing is serialized for it; it's rebuilt from the
+   entities' `Collider` components (decision 15).
 8. **Ids are plain `u64`s**: okami-geometry stays glam-only, with no
    dependency on okami-ecs. **A bottom node's id in a TLAS is its entity**
    (the entity's bits as a `u64`).
@@ -87,13 +89,22 @@ GJK/EPA, `closest`, `intersects`, `contact`, `shape_cast`, rays per primitive; t
    world transform taken relative to the entity holding the nearest
    collision world above it.
 11. **Primitives are plain data; hulls and meshes are assets.** A sphere,
-   capsule, box or triangle is written inline in its world's shape table.
+   capsule, box or triangle is written inline in its entity's `Collider`.
    A convex hull or a triangle mesh is an asset ([assets](assets.md)): a
    counted `Resource<…>` by its own path, loaded by content, its backend
    kept by whoever queries it, released when the last reference goes, and
    **shared by every scene naming it** (§8).
-14. **A shape is named by its scene and its id** in that scene's world;
-   the asset it may name has a path of its own.
+14. ~~A shape is named by its scene and its id~~ (superseded by 15).
+15. **The shape lives on the component** (owner, 2026-12-20, "I think this
+   is a better design"). `Collider { shape, layers, mask }` holds a
+   primitive by value or an asset by path; the `CollisionWorld` is a cache
+   built from components and isn't serialized. Reasons: the editor edits
+   one component and draws from it; no ids pointing from an entity to its
+   root's table, which break on copying between scenes, reparenting or
+   making a prefab of a subtree; only components are serialized, so
+   nothing can disagree. Sharing: hulls and meshes are assets; primitives
+   are tiny; prefabs give many entities one definition. okami-geometry is
+   unchanged (deltas already carry shapes by value).
 12. **A `Collider` with no collision world above it is skipped**, with a
    warning (logged once per entity).
 13. **Queries start at the top world only**, for now; asking one placed
@@ -255,8 +266,8 @@ the mutations, so the world is generic over it.
 
 Built (steps 3–4, `world.rs`). `CollisionWorld` (okami-geometry) holds **one
 TLAS per scene instance, keyed by the scene's root entity**, and which scene
-each node is in. In okami-sim, the scene's shapes are serialized in a
-`CollisionWorld` component on its root (§8); here a node holds what it is
+each node is in. In okami-sim it's built from the entities' `Collider`
+components, which hold the shapes (§8); here a node holds what it is
 directly:
 
 ```rust
@@ -404,50 +415,56 @@ world takes the transform straight from the delta, not a step later from
 
 ## 8. okami-sim: the thin layer
 
-- **`CollisionWorld`, on a scene's root**: the shapes, serialized in the
-  scene file, by id (below). A placed scene (`Prefab`) gets its scene's world on the entity it's
-  placed on, when database store expands it.
-- **Shapes are entries of their scene's world, named by scene and id**
-  (decisions 11, 14). An entry is either a primitive, written inline, or
-  an asset it names:
+The world is a cache of the components, as the renderer's `BoundsTree` is
+of what's drawn: **only components are serialized** (decision 15).
+
+- **`Collider`, on any entity**: its shape, written inline, plus `layers`
+  and `mask`:
 
   ```toml
-  [entity.CollisionWorld.shapes]
-  1 = { box = { half_extents = [0.5, 0.5, 0.5] } }
-  2 = { capsule = { radius = 0.3, half_height = 0.6 } }
-  3 = { hull = "rocks/boulder.hull" }   # later: an asset, shared by every scene naming it
+  [entity.Collider]
+  shape = { capsule = { radius = 0.3, half_height = 0.6 } }
+  layers = 1
+
+  [entity.Collider]
+  shape = { box = { half_extents = [0.5, 0.5, 0.5] } }
+
+  [entity.Collider]
+  shape = { hull = "rocks/boulder.hull" }   # later: an asset, shared by everything naming it
   ```
 
+  The shape is okami-sim's own serializable enum (`ColliderShape`: `Box`,
+  `Sphere`, `Capsule`, later `Hull` and `Mesh` by path), converted to a
+  `Convex` or an asset's `Arc<dyn Collider>` when the delta is made, so
+  okami-geometry needs neither serde nor okami-asset.
   - **Primitives** are plain data in the component: no loading, no
-    counting. The sim makes their `Arc<dyn Collider>` when it reads the
-    world (one per entry, shared by every placed copy of the scene).
-  - **Hulls and meshes** are assets, as meshes and textures are: the entry
-    holds a `Resource<ConvexHull>` (or `Resource<TriangleMesh>`) by the
-    asset's own path, so two scenes naming `rocks/boulder.hull` share one.
-    **The sim keeps their backends**: a block (as `SceneUploader` does
+    counting; copied by value into the node.
+  - **Hulls and meshes** are assets, as meshes and textures are: the
+    component holds a `Resource<ConvexHull>` (or `Resource<TriangleMesh>`)
+    by the asset's path, so everything naming `rocks/boulder.hull` shares
+    one. **The sim keeps their backends**: a block (as `SceneUploader` does
     for scenes) turns `Loaded<T>` into an `Arc<dyn Collider>` in the ECS's
     asset section by the asset's key and drops it on `Release<T>`.
     `ColliderChanges` looks the `Arc` up there, so the delta carries no
     resources and okami-geometry sees only the `Arc`.
-  - **An asset not loaded yet**: its nodes wait and are added the step it
-    arrives (scenes come whole, their assets settled first, so that's the
-    rare case of one set at run time). **One that failed** (assets.md A14:
-    announced, never retried): its nodes are skipped, warned once.
+  - **An asset not loaded yet**: its node waits and is added the step it
+    arrives. **One that failed** (assets.md A14: announced, never retried):
+    skipped, warned once.
   - Physics later gets the same `Loaded<T>` mail, or takes the `Arc`s from
     the sim's deltas.
-- **`Collider(u64)`**: a shape id of the nearest world above the entity
-  (`[entity.Collider] shape = 2`, plus `layers` and `mask`). No geometry.
-  Its node's transform is the entity's `WorldTransform` relative to that
-  world's entity (`world⁻¹ · entity`). With no world above it, it's skipped
-  with a warning (decision 12).
-- `BoxCollider` scenes (blocks-game's) move to the new form once it exists:
-  each distinct box becomes a shape of the scene's world and an id on its
-  entity.
-- **`ColliderChanges`**: from `Changed<CollisionWorld>`,
-  `Changed<Collider>` and `Changed<WorldTransform>`, makes the sim's delta
-  for the step (only sim-owned moves): worlds added and removed, nodes set
-  and moved. A world's entity moving moves its node in the world above,
-  and nothing inside it (its nodes are relative to it).
+- **Each scene instance's root gets a TLAS**: the default scene's root and
+  every placed scene's (`Prefab`) root, found from the scene hierarchy; no
+  component needed (a marker could come if a scene ever needs settings).
+- **A node's transform** is its entity's `WorldTransform` relative to the
+  root of the nearest scene above it (`root⁻¹ · entity`). A `Collider` with
+  no scene above it is skipped with a warning (decision 12).
+- `BoxCollider` scenes (blocks-game's) move to `Collider` with a `box`
+  shape (`center` becomes a child entity or an offset, decided in step 5).
+- **`ColliderChanges`**: from `Changed<Collider>`, `Changed<WorldTransform>`
+  and scenes placed and removed, makes the sim's delta for the step (only
+  sim-owned moves): scenes added and removed, nodes set and moved. A placed
+  scene's root moving moves its node in the scene above, and nothing
+  inside it (its nodes are relative to it).
 - **`CollisionWorldKeeper`**: holds the `CollisionWorld` in its output (tag
   `COLLISION_WORLD`), applies `ColliderChanges`' delta and then its inbox's.
   The only writer.
@@ -482,8 +499,8 @@ world takes the transform straight from the delta, not a step later from
    Unit tests: a door moving in its own house only, scenes three deep
    refitting all the way up, cycles refused, only assets shared, two worlds
    kept in step by deltas alone.
-5. okami-sim: the `CollisionWorld` and `Collider` components (read from
-   scene files; prefabs bringing their worlds), `ColliderChanges`, `CollisionWorldKeeper`,
+5. okami-sim: the `Collider` component (its shape inline, read from scene
+   files), a TLAS per scene root, `ColliderChanges`, `CollisionWorldKeeper`,
    `COLLISION_WORLD`; everything that used `Colliders` moved over.
 6. A capsule character: kinematic move-and-slide (shape cast, slide along
    the normal, a few iterations, depenetrate by `contacts`; ground by a
