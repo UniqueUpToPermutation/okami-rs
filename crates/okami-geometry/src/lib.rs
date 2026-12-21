@@ -25,6 +25,11 @@
 //!   a tree of their own) another. A hit names what it hit by a [`Part`]
 //!   (ids down to it); a [`QueryContext`] carries the filter and reusable
 //!   working memory.
+//! - The collision world: [`Tlas`] (instances, each a shared collider under
+//!   a transform, in a [`DynamicTree`]; a collider itself, so TLASes nest),
+//!   behind the [`InstanceSet`] trait so another can replace it;
+//!   [`CollisionWorld`], changed only by applying a [`CollisionWorldDelta`],
+//!   with an [`Owner`] per instance who alone may move it.
 //!
 //! Plain data, no blocks: the blocks keeping a tree (the renderer's
 //! `BoundsTree`) live in the workstream that owns it. Nothing here panics on
@@ -39,6 +44,7 @@ mod gjk;
 mod mesh;
 mod ray;
 mod tree;
+mod world;
 
 pub use aabb::Aabb;
 pub use collider::{Collider, Flow, Hit, MAX_PART_DEPTH, Part, Placement, QueryContext, QueryFilter};
@@ -48,3 +54,4 @@ pub use frustum::{Containment, Frustum};
 pub use mesh::{MeshError, TriangleMesh};
 pub use ray::{Ray, SurfaceHit};
 pub use tree::{DynamicTree, ProxyId, QueryStack};
+pub use world::{CollisionWorld, CollisionWorldDelta, Instance, InstanceSet, Owner, Refusal, Refused, Tlas, WorldOp};

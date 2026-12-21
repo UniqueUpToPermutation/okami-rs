@@ -184,6 +184,12 @@ impl<T: Copy> DynamicTree<T> {
         if self.root == NULL { 0 } else { self.nodes[self.root as usize].height as u32 }
     }
 
+    /// The root's box: around every leaf's enlarged box (so a little bigger
+    /// than their tight boxes). `None` when empty.
+    pub fn root_bounds(&self) -> Option<Aabb> {
+        (self.root != NULL).then(|| self.nodes[self.root as usize].aabb)
+    }
+
     /// The surface area heuristic's cost: the internal nodes' areas
     /// summed (slide 74).
     pub fn cost(&self) -> f32 {

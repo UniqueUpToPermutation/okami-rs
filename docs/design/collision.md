@@ -1,8 +1,9 @@
 # Design: collision (one `Collider` interface, two levels, a world changed by deltas)
 
-Status: **draft** (2026-12-20). **Steps 1–2 built** (okami-geometry: `Convex`, `Placed`,
+Status: **draft** (2026-12-20). **Steps 1–3 built** (okami-geometry: `Convex`, `Placed`,
 GJK/EPA, `closest`, `intersects`, `contact`, `shape_cast`, rays per primitive; the
-`Collider` interface, `Convex` and `TriangleMesh` as colliders); the rest not yet; §10 lists what's still open.
+`Collider` interface, `Convex` and `TriangleMesh` as colliders; `Tlas`, `InstanceSet`,
+`CollisionWorld`, `CollisionWorldDelta`, `Owner`); the rest not yet; §10 lists what's still open.
 
 > I want to start building a physics system for the okami engine, we should
 > start with collision. I imagine we should start with defining primitives
@@ -440,9 +441,16 @@ world takes the transform straight from the delta, not a step later from
    `QueryContext`, `QueryFilter`, `Part`, `Hit`, `Flow`; `Convex` as a
    collider; `TriangleMesh`; `DynamicTree::query_aabb_while`. (`ConvexHull`
    moved to step 7, with hull assets: it needs a shape that isn't `Copy`.)
-3. okami-geometry, the world: `Tlas`, `InstanceSet`, `CollisionWorld`,
-   `CollisionWorldDelta`, `Owner`, filters. Unit tests including a nested
-   TLAS and a shared BLAS.
+3. okami-geometry, the world (**built**, `world.rs`): `Tlas` (instances in a
+   `DynamicTree` by id; a `Collider`, so it nests), `InstanceSet`,
+   `CollisionWorld` (an instance set plus each instance's `Owner`; query
+   shorthands in its own space; a `Collider` too), `CollisionWorldDelta`
+   (one sender's ops, `from`; `Set`/`Move`/`Remove` by id; `append` only
+   from the same sender) and `apply`, which reports what it refused
+   (`Refusal`: a move by someone not the owner, a missing instance, a
+   transform that can't be undone) for the caller to log. Anyone may set or
+   remove; only the owner moves. Unit tests including a nested TLAS and a
+   shared mesh. The `world` field and world ops of §5 are step 4's.
 4. Nested worlds: `NodeCollider::World`, refitting upwards, `Part` paths
    through worlds. Unit tests with a world in a world in a world.
 5. okami-sim: the `CollisionWorld` and `Collider` components (read from
