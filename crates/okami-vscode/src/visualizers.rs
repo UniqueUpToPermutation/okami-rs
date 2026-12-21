@@ -18,8 +18,10 @@ pub const VISUALIZERS: Tag<Visualizers> = Tag::named("okami::visualizers");
 
 /// The navigation graphs: nodes and edges.
 pub const NAVIGATION: &str = "navigation";
-/// The box colliders.
+/// The colliders' shapes.
 pub const COLLIDERS: &str = "colliders";
+/// The collision world's trees: each scene's TLAS.
+pub const COLLISION_TREES: &str = "collision_trees";
 /// The bounding volume tree the renderer culls with.
 pub const BOUNDS: &str = "bounds";
 

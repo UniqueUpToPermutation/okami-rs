@@ -437,6 +437,28 @@ impl<S: InstanceSet> CollisionWorld<S> {
         self.scenes.contains_key(&root).then_some(SceneRef { world: self, root })
     }
 
+    /// Every scene, by its root entity.
+    pub fn scenes(&self) -> impl Iterator<Item = u64> + '_ {
+        self.scenes.keys().copied()
+    }
+
+    /// Scene `root`'s space carried into the world's: its top scene's
+    /// placement, then each placed scene's node down to it.
+    pub fn scene_to_world(&self, root: u64) -> Option<Mat4> {
+        let mut to_world = Mat4::IDENTITY;
+        let mut at = root;
+        for _ in 0..=self.scenes.len() {
+            match self.scene_of.get(&at) {
+                Some(&above) => {
+                    to_world = self.scenes.get(&above)?.set.get(at)?.placement.to_query() * to_world;
+                    at = above;
+                }
+                None => return Some(self.scenes.get(&at)?.top.to_query() * to_world),
+            }
+        }
+        None // a cycle: Set refuses those
+    }
+
     /// The scenes not placed in another: where queries start.
     pub fn top_scenes(&self) -> impl Iterator<Item = u64> + '_ {
         self.scenes.keys().copied().filter(|root| !self.scene_of.contains_key(root))
@@ -1237,6 +1259,21 @@ mod tests {
         apply(&mut world, &delta);
         assert_eq!(world.raycast(down(2.0, 0.0), 100.0, &mut cx), None);
         assert_eq!((world.node(2).is_none(), world.len()), (true, 2));
+    }
+
+    #[test]
+    fn a_scene_space_is_carried_into_the_world_through_the_scenes_above() {
+        let mut world = row();
+        let mut delta = CollisionWorldDelta::new(Owner::Sim);
+        delta.move_to(LEVEL, at(0.0, 0.0, 5.0));
+        apply(&mut world, &delta);
+        place_house(&mut world, 200, 201, at(10.0, 0.0, 0.0));
+        assert_eq!(world.scene_to_world(LEVEL), Some(at(0.0, 0.0, 5.0)));
+        assert_eq!(world.scene_to_world(200), Some(at(10.0, 0.0, 5.0)));
+        assert_eq!(world.scene_to_world(999), None);
+        let mut roots: Vec<u64> = world.scenes().collect();
+        roots.sort();
+        assert_eq!(roots, [LEVEL, 200]);
     }
 
     #[test]

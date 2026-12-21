@@ -5,13 +5,15 @@ use glam::{Mat4, Vec3, Vec4};
 use okami_block::{Block, In, Inbox, Io, Out, Ports};
 use okami_ecs::{Query, WorldTransform};
 use okami_engine::visualizers::{self, VISUALIZERS, Visualizers};
+use okami_geometry::CollisionWorld;
 use okami_visual::DebugDraw;
 
-use crate::{Collider, ColliderShape, NavGraph};
+use crate::{COLLISION_WORLD, Collider, ColliderShape, Collision, NavGraph};
 
 /// Draws the visualizers that are on ([`Visualizers`]): the entities'
-/// navigation graphs ([`draw_nav_graph`]) and colliders
-/// ([`draw_collider`]), as the step began.
+/// navigation graphs ([`draw_nav_graph`]), colliders
+/// ([`draw_collider`]) and the collision world's trees
+/// ([`draw_collision_trees`]), as the step began.
 #[derive(Ports, Default)]
 pub struct DrawVisualizers {
     #[inbox(requests = VISUALIZERS)]
@@ -20,6 +22,8 @@ pub struct DrawVisualizers {
     pub graphs: In<Query<(NavGraph, Option<WorldTransform>)>>,
     #[input]
     pub colliders: In<Query<(Collider, Option<WorldTransform>)>>,
+    #[input(requests = COLLISION_WORLD)]
+    pub collision: In<Collision>,
     #[output]
     pub draw: Out<DebugDraw>,
     #[state]
@@ -42,6 +46,9 @@ impl Block for DrawVisualizers {
             for (_, (collider, placed)) in io.read(self.colliders).view().iter() {
                 draw_collider(&mut draw, collider, placed.map_or(Mat4::IDENTITY, |w| w.matrix()));
             }
+        }
+        if self.shown.has(visualizers::COLLISION_TREES) {
+            draw_collision_trees(&mut io.write(self.draw), io.read(self.collision).world());
         }
     }
 }
@@ -93,6 +100,28 @@ pub fn draw_collider(draw: &mut DebugDraw, collider: &Collider, placed: Mat4) {
     }
 }
 
+/// Each scene's TLAS in `world`: every node's box (leaves yellow, branches
+/// from magenta near the leaves to blue at the root), carried from its
+/// scene's space into the world's, so a placed scene's boxes turn with it.
+/// A placed scene is a leaf of the scene above: its box holds its tree.
+pub fn draw_collision_trees(draw: &mut DebugDraw, world: &CollisionWorld) {
+    for root in world.scenes() {
+        let (Some(set), Some(to_world)) = (world.scene_set(root), world.scene_to_world(root)) else { continue };
+        let tree = set.tree();
+        let tallest = tree.height().max(1) as f32;
+        tree.for_each_node(|aabb, height| {
+            let color = if height == 0 {
+                Vec4::new(1.0, 0.85, 0.2, 0.9)
+            } else {
+                let t = height as f32 / tallest;
+                Vec4::new(1.0 - 0.7 * t, 0.3 * (1.0 - t), 1.0, 0.35 + 0.4 * t)
+            };
+            let fit = Mat4::from_translation(aabb.center()) * Mat4::from_scale(aabb.max - aabb.min);
+            draw.on_top.box_lines(to_world * fit, color);
+        });
+    }
+}
+
 /// Points round a circle about `center` (in the shape's space, carried by
 /// `at`) in the plane of `u` and `v`, from `u` towards `v`; `turns` of 1
 /// closes it, 0.5 is the half from `u` over `v` to `−u`.
@@ -120,6 +149,26 @@ mod tests {
         let lines: Vec<_> = draw.line_segments().map(|(a, b, ..)| (a, b)).collect();
         assert_eq!(lines, [(Vec3::Y, Vec3::new(1.0, 1.0, 0.0))]);
         assert_eq!(draw.on_top.counts(), draw.counts(), "and through what hides it");
+    }
+
+    #[test]
+    fn each_scenes_tree_is_drawn_where_its_scene_is() {
+        use okami_geometry::{CollisionWorldDelta, NodeCollider, Owner};
+        let cube = NodeCollider::Primitive(okami_geometry::Convex::Cuboid { half_extents: Vec3::splat(0.5) });
+        let mut world = CollisionWorld::new();
+        let mut delta = CollisionWorldDelta::new(Owner::Sim);
+        delta.add_scene(1);
+        delta.move_to(1, Mat4::from_translation(Vec3::new(0.0, 0.0, 10.0)));
+        delta.set(1, 2, cube.clone(), Mat4::IDENTITY, 1, 1, Owner::Sim);
+        world.apply(&delta, |r| panic!("{r:?}"));
+        let mut draw = DebugDraw::default();
+        draw_collision_trees(&mut draw, &world);
+        let ends: Vec<Vec3> = draw.on_top.line_segments().flat_map(|(a, b, ..)| [a, b]).collect();
+        assert_eq!(ends.len(), 24, "one leaf: a box's 12 edges");
+        let (min, max) = ends.iter().fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(lo, hi), &p| (lo.min(p), hi.max(p)));
+        // Around the cube (enlarged a little, as the tree's leaves are), at z = 10.
+        assert!(min.cmple(Vec3::new(-0.5, -0.5, 9.5)).all() && max.cmpge(Vec3::new(0.5, 0.5, 10.5)).all(), "{min} {max}");
+        assert!(min.z > 9.0 && max.z < 11.0, "{min} {max}");
     }
 
     #[test]

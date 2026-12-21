@@ -222,6 +222,11 @@ Rebuilt 2026-12-20 on okami-geometry's collision world
 - **A step behind the transforms**, as before: a collider moved in step n
   is found there from step n + 1; a game waiting for its colliders checks
   `Collision::contains`.
+- **Visualizers** (`visualizers.rs`, VS Code's Debugging tab): `colliders`
+  draws every `Collider`'s shape (boxes, spheres' great circles, capsules'
+  rings and sides) from the components; `collision_trees` each scene's TLAS
+  (`draw_collision_trees`: every tree node's box, carried by
+  `CollisionWorld::scene_to_world`, so a placed scene's turn with it).
 - Tests: `tests/collision.rs` (a real sim: the step's lag, a placed prefab
   with its own capsule and a hat moving as one, removal and despawning, a
   collider with no scene skipped); behaviours' raycast tests.

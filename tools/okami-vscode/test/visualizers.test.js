@@ -36,6 +36,6 @@ test("what's on is remembered, and told to every okami connected", () => {
 test("the names are okami's", () => {
   const path = require("node:path").join(__dirname, "../../../crates/okami-vscode/src/visualizers.rs");
   const rust = require("node:fs").readFileSync(path, "utf8");
-  const names = [...rust.matchAll(/pub const [A-Z]+: &str = "(\w+)"/g)].map((m) => m[1]);
+  const names = [...rust.matchAll(/pub const [A-Z_]+: &str = "(\w+)"/g)].map((m) => m[1]);
   assert.deepEqual(ALL.map((v) => v.name), names);
 });

@@ -113,6 +113,7 @@ Debug Visualizers…*), in running games and the scene editor alike:
 |---|---|---|
 | `navigation` | every `NavGraph`: nodes, and edges joining them | `DrawVisualizers` (okami-sim) |
 | `colliders` | every `Collider`'s shape | `DrawVisualizers` |
+| `collision_trees` | each scene's TLAS in the sim's collision world (leaves yellow, branches magenta to blue by height), carried into the world by its scene's placement | `DrawVisualizers` (`draw_collision_trees`) |
 | `bounds` | the renderer's tree of boxes (as `show_bounds` does) | `ShowBounds` (okami-visual) |
 
 The extension sends all that's on (`visualizers`,
