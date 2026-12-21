@@ -3093,3 +3093,8 @@ WorldTransform of the camera as the view transform".
 - **A scene root's own collider is a node of its own scene**, under the
   root's id; top scenes are placed by a `Move` of their root (agent's
   choice, step 5: a prefab's top entity, the player, carries its capsule).
+- **Collision TLAS leaves are exact** (no margin), and a placed scene with
+  nothing in it has no leaf (agent's fix, after the owner saw loose boxes and
+  stray small ones in the TLAS visualizer): enlarged leaves suit the
+  renderer's moving objects, but padded static level blocks, and padded a
+  placed scene once per level of nesting; empty prefabs showed as 0.1 boxes.

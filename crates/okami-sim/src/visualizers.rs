@@ -166,7 +166,7 @@ mod tests {
         let ends: Vec<Vec3> = draw.on_top.line_segments().flat_map(|(a, b, ..)| [a, b]).collect();
         assert_eq!(ends.len(), 24, "one leaf: a box's 12 edges");
         let (min, max) = ends.iter().fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(lo, hi), &p| (lo.min(p), hi.max(p)));
-        // Around the cube (enlarged a little, as the tree's leaves are), at z = 10.
+        // Around the cube, exactly (collision trees' leaves aren't enlarged), at z = 10.
         assert!(min.cmple(Vec3::new(-0.5, -0.5, 9.5)).all() && max.cmpge(Vec3::new(0.5, 0.5, 10.5)).all(), "{min} {max}");
         assert!(min.z > 9.0 && max.z < 11.0, "{min} {max}");
     }

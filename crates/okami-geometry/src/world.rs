@@ -81,23 +81,24 @@ pub struct Node {
 /// (a grid, a BVH built once for a level) would be another implementation.
 /// It only keeps nodes and their boxes (which the world computes: a placed
 /// scene's box depends on that scene); [`CollisionWorld`] goes on into what
-/// they hold.
+/// they hold. A box of `None` is a node holding nothing (a placed scene
+/// with no colliders yet): kept, but never met by a query.
 pub trait InstanceSet: Default + Send + Sync {
     /// Adds `node` with its box in the scene's space, or replaces the one
     /// with its id.
-    fn set(&mut self, node: Node, bounds: Aabb);
+    fn set(&mut self, node: Node, bounds: Option<Aabb>);
     /// Moves the node with `id`; false if there's none.
-    fn set_placement(&mut self, id: u64, placement: Placement, bounds: Aabb) -> bool;
+    fn set_placement(&mut self, id: u64, placement: Placement, bounds: Option<Aabb>) -> bool;
     /// The node's box changed (what it holds changed); false if there's none.
-    fn set_bounds(&mut self, id: u64, bounds: Aabb) -> bool;
+    fn set_bounds(&mut self, id: u64, bounds: Option<Aabb>) -> bool;
     fn remove(&mut self, id: u64) -> Option<Node>;
     fn get(&self, id: u64) -> Option<&Node>;
     fn len(&self) -> usize;
     fn is_empty(&self) -> bool {
         self.len() == 0
     }
-    /// Around every node, in the scene's space (empty: a zero box).
-    fn bounds(&self) -> Aabb;
+    /// Around every node, in the scene's space (`None`: nothing in it).
+    fn bounds(&self) -> Option<Aabb>;
     /// Every node.
     fn nodes(&self) -> Vec<&Node>;
     /// Every node whose box may meet `aabb`, until `f` returns false;
@@ -109,12 +110,35 @@ pub trait InstanceSet: Default + Send + Sync {
     fn query_ray(&self, ray: Ray, max_t: f32, stack: &mut QueryStack, f: &mut dyn FnMut(&Node) -> Option<f32>);
 }
 
-/// A TLAS on [`DynamicTree`]: each node's box as a leaf (enlarged, so small
-/// moves cost nothing).
-#[derive(Clone, Debug, Default)]
+/// A TLAS on [`DynamicTree`]: each node's box as a leaf, **exact** (no
+/// margin, unlike the renderer's culling tree): queries prune as tightly as
+/// they can, and a placed scene's box isn't padded again at each level. A
+/// move costs a tree update; a node holding nothing has no leaf.
+#[derive(Clone, Debug)]
 pub struct Tlas {
     tree: DynamicTree<u64>,
-    nodes: HashMap<u64, (ProxyId, Node)>,
+    nodes: HashMap<u64, (Option<ProxyId>, Node)>,
+}
+
+impl Default for Tlas {
+    fn default() -> Self {
+        Self { tree: DynamicTree::new().with_margin(0.0, 0.0), nodes: HashMap::new() }
+    }
+}
+
+/// Puts `id`'s leaf at `bounds`: added, moved, or taken out (`None`).
+fn place_leaf(tree: &mut DynamicTree<u64>, proxy: &mut Option<ProxyId>, id: u64, bounds: Option<Aabb>) {
+    match (*proxy, bounds) {
+        (Some(p), Some(b)) => {
+            tree.move_proxy(p, b);
+        }
+        (None, Some(b)) => *proxy = Some(tree.insert(b, id)),
+        (Some(p), None) => {
+            tree.remove(p);
+            *proxy = None;
+        }
+        (None, None) => {}
+    }
 }
 
 impl Tlas {
@@ -125,35 +149,30 @@ impl Tlas {
 }
 
 impl InstanceSet for Tlas {
-    fn set(&mut self, node: Node, bounds: Aabb) {
-        match self.nodes.get_mut(&node.id) {
-            Some((proxy, old)) => {
-                self.tree.move_proxy(*proxy, bounds);
-                *old = node;
-            }
-            None => {
-                let proxy = self.tree.insert(bounds, node.id);
-                self.nodes.insert(node.id, (proxy, node));
-            }
-        }
+    fn set(&mut self, node: Node, bounds: Option<Aabb>) {
+        let (proxy, old) = self.nodes.entry(node.id).or_insert((None, node.clone()));
+        place_leaf(&mut self.tree, proxy, node.id, bounds);
+        *old = node;
     }
 
-    fn set_placement(&mut self, id: u64, placement: Placement, bounds: Aabb) -> bool {
+    fn set_placement(&mut self, id: u64, placement: Placement, bounds: Option<Aabb>) -> bool {
         let Some((proxy, node)) = self.nodes.get_mut(&id) else { return false };
         node.placement = placement;
-        self.tree.move_proxy(*proxy, bounds);
+        place_leaf(&mut self.tree, proxy, id, bounds);
         true
     }
 
-    fn set_bounds(&mut self, id: u64, bounds: Aabb) -> bool {
-        let Some((proxy, _)) = self.nodes.get(&id) else { return false };
-        self.tree.move_proxy(*proxy, bounds);
+    fn set_bounds(&mut self, id: u64, bounds: Option<Aabb>) -> bool {
+        let Some((proxy, _)) = self.nodes.get_mut(&id) else { return false };
+        place_leaf(&mut self.tree, proxy, id, bounds);
         true
     }
 
     fn remove(&mut self, id: u64) -> Option<Node> {
         let (proxy, node) = self.nodes.remove(&id)?;
-        self.tree.remove(proxy);
+        if let Some(p) = proxy {
+            self.tree.remove(p);
+        }
         Some(node)
     }
 
@@ -165,8 +184,8 @@ impl InstanceSet for Tlas {
         self.nodes.len()
     }
 
-    fn bounds(&self) -> Aabb {
-        self.tree.root_bounds().unwrap_or_default()
+    fn bounds(&self) -> Option<Aabb> {
+        self.tree.root_bounds()
     }
 
     fn nodes(&self) -> Vec<&Node> {
@@ -579,7 +598,7 @@ impl<S: InstanceSet> CollisionWorld<S> {
                     return Err(Refused::NotOwner { owner: node.owner, by });
                 }
                 let placement = Placement::new(transform).ok_or(Refused::BadTransform)?;
-                let bounds = self.collider_bounds(id, &node.collider).transformed(placement.to_query()).repaired();
+                let bounds = self.collider_bounds(id, &node.collider).map(|b| b.transformed(placement.to_query()).repaired());
                 if let Some(s) = self.scenes.get_mut(&scene) {
                     s.set.set_placement(id, placement, bounds);
                 }
@@ -633,18 +652,19 @@ impl<S: InstanceSet> CollisionWorld<S> {
         })
     }
 
-    /// What a node holds, as a box in its own space.
-    fn collider_bounds(&self, id: u64, collider: &NodeCollider) -> Aabb {
+    /// What a node holds, as a box in its own space (`None`: a placed scene
+    /// with nothing in it).
+    fn collider_bounds(&self, id: u64, collider: &NodeCollider) -> Option<Aabb> {
         match collider {
-            NodeCollider::Primitive(c) => c.bounds(),
-            NodeCollider::Asset(a) => a.bounds(),
-            NodeCollider::Scene => self.scenes.get(&id).map(|s| s.set.bounds()).unwrap_or_default(),
+            NodeCollider::Primitive(c) => Some(c.bounds()),
+            NodeCollider::Asset(a) => Some(a.bounds()),
+            NodeCollider::Scene => self.scenes.get(&id).and_then(|s| s.set.bounds()),
         }
     }
 
     /// A node's box in its scene's space.
-    fn node_bounds(&self, node: &Node) -> Aabb {
-        self.collider_bounds(node.id, &node.collider).transformed(node.placement.to_query()).repaired()
+    fn node_bounds(&self, node: &Node) -> Option<Aabb> {
+        self.collider_bounds(node.id, &node.collider).map(|b| b.transformed(node.placement.to_query()).repaired())
     }
 
     /// Each changed placed scene's box, again, in the scene above, innermost
@@ -791,7 +811,7 @@ impl<S: InstanceSet> SceneRef<'_, S> {
 
 impl<S: InstanceSet> Collider for SceneRef<'_, S> {
     fn bounds(&self) -> Aabb {
-        self.set().map(|s| s.bounds()).unwrap_or_default()
+        self.set().and_then(|s| s.bounds()).unwrap_or_default()
     }
 
     fn raycast(&self, placement: &Placement, ray: Ray, max_t: f32, cx: &mut QueryContext) -> Option<Hit> {
@@ -1274,6 +1294,43 @@ mod tests {
         let mut roots: Vec<u64> = world.scenes().collect();
         roots.sort();
         assert_eq!(roots, [LEVEL, 200]);
+    }
+
+    /// A prefab with no colliders (a camera) is a node of the level, but
+    /// out of its tree until something solid is in it; leaves are exact.
+    #[test]
+    fn an_empty_placed_scene_is_out_of_the_tree_and_boxes_are_exact() {
+        let mut world = row();
+        let mut delta = CollisionWorldDelta::new(Owner::Sim);
+        delta.add_scene(600);
+        delta.set(LEVEL, 600, NodeCollider::Scene, at(0.0, 0.0, 9.0), 1, 1, Owner::Sim);
+        apply(&mut world, &delta);
+        let level = world.scene_set(LEVEL).unwrap();
+        let mut leaves = Vec::new();
+        level.tree().for_each_node(|aabb, height| {
+            if height == 0 {
+                leaves.push(aabb);
+            }
+        });
+        assert_eq!(leaves.len(), 3, "the three cubes, not the empty scene");
+        let unit = Aabb::new(Vec3::splat(-0.5), Vec3::splat(0.5));
+        assert!(leaves.contains(&unit), "exact, not enlarged: {leaves:?}");
+        assert_eq!(world.scene_of(600), Some(LEVEL));
+        // Something solid in it: in the tree, and found.
+        let mut delta = CollisionWorldDelta::new(Owner::Sim);
+        delta.set(600, 601, cube(), Mat4::IDENTITY, 1, 1, Owner::Sim);
+        apply(&mut world, &delta);
+        assert_eq!(ids(world.raycast(down(0.0, 9.0), 100.0, &mut QueryContext::default())), Some(vec![600, 601]));
+        let mut boxes = 0;
+        world.scene_set(LEVEL).unwrap().tree().for_each_node(|_, h| boxes += usize::from(h == 0));
+        assert_eq!(boxes, 4);
+        // Emptied again: out again.
+        let mut delta = CollisionWorldDelta::new(Owner::Sim);
+        delta.remove(601);
+        apply(&mut world, &delta);
+        let mut boxes = 0;
+        world.scene_set(LEVEL).unwrap().tree().for_each_node(|_, h| boxes += usize::from(h == 0));
+        assert_eq!(boxes, 3);
     }
 
     #[test]

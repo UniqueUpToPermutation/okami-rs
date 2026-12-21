@@ -239,28 +239,27 @@ hit, as `Aabb::repaired` and `Colliders` already do.
 
 ## 4. The TLAS
 
-`Tlas` (an implementation of `Collider`) holds **instances**:
+Built (`world.rs`). A scene's `Tlas` holds its **nodes** (`Node`: its
+entity as `id`, a `NodeCollider`, a `Placement` relative to the scene's
+root, `layers`, `mask`, `owner`) on the existing `DynamicTree`, each leaf
+the node's box in the scene's space (`bounds().transformed(placement)`,
+Arvo's method). A query walks the tree and, at each leaf it reaches, checks
+the filter and asks what the node holds with the node's placement added
+(queries stay in the query's space, §1).
 
-```rust
-pub struct Instance {
-    pub collider: Arc<dyn Collider>,
-    pub transform: Mat4,   // any affine; the inverse kept beside it
-    pub filter: Filter,    // layers (what it is), mask (what it meets)
-    pub id: u64,           // its entity, as a u64
-}
-```
-
-on the existing `DynamicTree`, each leaf the instance's world AABB
-(`collider.bounds().transformed(transform)`, Arvo's method as now). A query
-walks the tree, and at each leaf it reaches checks the filter, carries the
-query into the instance's space by the inverse, and asks its collider.
-
-It has a mutation side the world uses (`insert`, `set_transform`,
-`set_collider`, `remove`, by an `InstanceId`) apart from `Collider`'s
-read-only side. **Another TLAS later** (a uniform grid suits a block game,
-a static BVH built once for a level) is another type with the same two
-sides: the `Collider` trait for queries and a small `InstanceSet` trait for
-the mutations, so the world is generic over it.
+- **Exact boxes** (2026-12-20, from the TLAS visualizer: the owner found the
+  blocks' boxes too loose). Unlike the renderer's culling tree, a TLAS's
+  leaves aren't enlarged: queries prune as tightly as they can, and a placed
+  scene's box isn't padded again at every level it's nested in. A move costs
+  one tree update, cheap at this scale.
+- **A node holding nothing has no leaf**: a placed scene with no colliders
+  (a camera or controller prefab) stays a node of the scene above, but out
+  of its tree until something solid is in it (`InstanceSet` boxes are
+  `Option<Aabb>`).
+- **Another TLAS later** (a uniform grid suits a block game, a static BVH
+  built once for a level) is another implementation of `InstanceSet` (set,
+  move, refit and remove nodes; box and ray queries); the world is generic
+  over it.
 
 ## 5. The collision world and its delta
 
@@ -332,8 +331,7 @@ log; nothing panics.
 **Refitting upwards.** Moving a node in a placed scene can change that
 scene's box, and so its node's box in the scene above. Applying a delta
 ends by refitting, innermost first, the node of every scene whose box may
-have changed. Cheap: one `move_proxy` per changed scene, and the tree's
-enlarged boxes absorb small changes.
+have changed. Cheap: one `move_proxy` per changed scene.
 
 Ordered, applied in order; `append` (only from the same sender: its moves
 would count as this one's); `Clone` and mailable (assets go as an `Arc`
