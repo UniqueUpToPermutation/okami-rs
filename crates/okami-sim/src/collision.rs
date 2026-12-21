@@ -1,262 +1,442 @@
-//! Collision: boxes on entities ([`BoxCollider`]) kept in a bounding
-//! volume tree ([`Colliders`]) by the [`CollisionTree`] block, for the
-//! game's blocks to ask what's where: a ray's first hit
-//! ([`Colliders::raycast`]), what holds a point, what overlaps a box.
-//! The sim's counterpart of the renderer's culling tree
-//! (okami-visual's `BoundsTree`), on the same `okami-geometry` BVH.
+//! Collision (docs/design/collision.md §8): the [`Collider`] component, a thin
+//! layer over okami-geometry's [`CollisionWorld`], which is a cache built
+//! from the components and never saved.
 //!
 //! ```text
-//!  sim Parallel:  database load ── Changed<BoxCollider>, Changed<WorldTransform>,
-//!                                  Query<(BoxCollider, WorldTransform)> ──▶ CollisionTree
-//!                 CollisionTree ── Colliders (tag COLLIDERS) ──▶ game blocks (requests = COLLIDERS)
+//!  sim Parallel:  database load ── Changed<Collider | WorldTransform | Prefab | Parent>,
+//!                                  Query<…> ──▶ ColliderChanges
+//!                 ColliderChanges ── CollisionWorldDelta (COLLIDER_CHANGES) ──▶ CollisionWorldKeeper
+//!                 CollisionWorldKeeper ── Collision (COLLISION_WORLD) ──▶ game blocks, behaviours
 //! ```
 //!
-//! - **One step behind the transforms:** the tree is brought up to date
-//!   from the start-of-step world, so a collider moved this step is where
-//!   it was until the next. Level geometry doesn't move; something that
-//!   does is found where the previous step left it.
-//! - A collider's box turns with its entity (an oriented box): the tree
-//!   holds its world AABB, the exact tests are in its own space.
-//! - Nothing here moves anything: there's no physics, only queries.
+//! - **A TLAS per scene instance**, keyed by its root (the entity with the
+//!   [`Prefab`]: the default scene's, and every placed scene's). A placed
+//!   scene is one node of the scene above; a collider is a node of the
+//!   nearest scene at or above its entity, placed relative to that scene's
+//!   root. A root's own collider is a node of its own scene.
+//! - **A collider with no scene above it is skipped**, with a warning once
+//!   (owner's decision).
+//! - **One step behind the transforms:** the world is brought up to date
+//!   from the start-of-step changes, so a collider moved this step is found
+//!   where it was until the next.
+//! - **Only [`CollisionWorldKeeper`] writes the world**, by applying deltas
+//!   between steps; a physics workstream's deltas will be applied there too.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use glam::{Mat4, Vec3};
 use okami_block::{Block, In, Io, Out, Ports, Tag};
-use okami_ecs::{Changed, Component, Entity, Query, WorldTransform};
-use okami_geometry::{Aabb, DynamicTree, ProxyId, QueryStack, Ray};
+use okami_ecs::{Changed, Children, Component, Entity, Parent, Prefab, Query, QueryView, WorldTransform};
+use okami_geometry::{
+    Convex, CollisionWorld, CollisionWorldDelta, Flow, NodeCollider, Owner, QueryContext, QueryFilter, Ray,
+};
 use serde::{Deserialize, Serialize};
 
-/// The tag of [`CollisionTree`]'s output: a game block's
-/// `#[input(requests = COLLIDERS)] colliders: In<Colliders>`.
-pub const COLLIDERS: Tag<Colliders> = Tag::named("okami_sim::colliders");
+/// The tag of [`CollisionWorldKeeper`]'s output: a game block's
+/// `#[input(requests = COLLISION_WORLD)] collision: In<Collision>`.
+pub const COLLISION_WORLD: Tag<Collision> = Tag::named("okami_sim::collision_world");
 
-/// Every layer: what [`BoxCollider::layers`] is unless set, and the mask
-/// that asks about every collider.
+/// The tag of [`ColliderChanges`]' output: the sim's own delta for the step.
+pub const COLLIDER_CHANGES: Tag<CollisionWorldDelta> = Tag::named("okami_sim::collider_changes");
+
+/// Every layer: what [`Collider::layers`] and [`Collider::mask`] are unless
+/// set, and the mask that asks about every collider.
 pub const ALL_LAYERS: u32 = u32::MAX;
 
-/// A solid box on an entity, placed by its world transform (it turns and
-/// scales with it).
+/// A collider's shape, in its entity's own space (it turns and scales with
+/// the entity). Capsules stand along the entity's y axis.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum ColliderShape {
+    /// `size` across (default 1 on each axis).
+    Box {
+        #[serde(default = "one")]
+        size: Vec3,
+    },
+    Sphere {
+        #[serde(default = "half")]
+        radius: f32,
+    },
+    /// A segment `2 · half_height` long, grown by `radius`: `2 · (half_height
+    /// + radius)` tall in all.
+    Capsule {
+        #[serde(default = "half")]
+        radius: f32,
+        #[serde(default = "half")]
+        half_height: f32,
+    },
+}
+
+fn one() -> Vec3 {
+    Vec3::ONE
+}
+
+fn half() -> f32 {
+    0.5
+}
+
+impl ColliderShape {
+    /// As okami-geometry's primitive (`None`: a size below 0, a NaN).
+    pub fn convex(&self) -> Option<Convex> {
+        let convex = match *self {
+            ColliderShape::Box { size } => Convex::Cuboid { half_extents: size * 0.5 },
+            ColliderShape::Sphere { radius } => Convex::Sphere { radius },
+            ColliderShape::Capsule { radius, half_height } => Convex::Capsule { half_height, radius },
+        };
+        convex.is_valid().then_some(convex)
+    }
+}
+
+/// A solid shape on an entity, placed by its world transform: what
+/// [`Collision`]'s queries find.
 ///
 /// In a scene file:
 ///
 /// ```toml
-/// [entity.BoxCollider]
-/// size = [1.0, 1.0, 1.0]     # across, in the entity's own space (default 1)
-/// center = [0.0, 0.0, 0.0]   # from the entity's origin (default 0)
-/// layers = 1                 # a bit mask queries filter by (default: every layer)
+/// [entity.Collider]
+/// shape = { capsule = { radius = 0.3, half_height = 0.6 } }   # or { box = { size = [1, 1, 1] } }, { sphere = { radius = 0.5 } }
+/// offset = [0.0, 0.9, 0.0]   # from the entity's origin, in its own space (default 0)
+/// layers = 1                 # what it is: a bit mask queries filter by (default: every layer)
+/// mask = 1                   # what it meets (default: every layer)
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
-pub struct BoxCollider {
-    pub size: Vec3,
-    pub center: Vec3,
+pub struct Collider {
+    pub shape: ColliderShape,
+    pub offset: Vec3,
     pub layers: u32,
+    pub mask: u32,
 }
 
-impl Default for BoxCollider {
+impl Default for Collider {
     fn default() -> Self {
-        Self { size: Vec3::ONE, center: Vec3::ZERO, layers: ALL_LAYERS }
+        Self { shape: ColliderShape::Box { size: Vec3::ONE }, offset: Vec3::ZERO, layers: ALL_LAYERS, mask: ALL_LAYERS }
     }
 }
 
-impl BoxCollider {
-    /// The box in the entity's own space.
-    pub fn local(&self) -> Aabb {
-        Aabb::from_center_half(self.center, self.size.abs() * 0.5)
+impl Collider {
+    /// A box `size` across.
+    pub fn cuboid(size: Vec3) -> Self {
+        Self { shape: ColliderShape::Box { size }, ..Self::default() }
+    }
+
+    /// On `layers`.
+    pub fn with_layers(mut self, layers: u32) -> Self {
+        self.layers = layers;
+        self
+    }
+
+    /// Its shape's space in its entity's.
+    pub fn local(&self) -> Mat4 {
+        Mat4::from_translation(self.offset)
     }
 }
 
-impl Component for BoxCollider {}
+impl Component for Collider {}
 
-/// A ray's first hit ([`Colliders::raycast`]).
+/// A ray's first hit ([`Collision::raycast`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RayHit {
+    /// The entity whose collider it is.
     pub entity: Entity,
     /// How far from the ray's origin, in world units.
     pub distance: f32,
     pub point: Vec3,
-    /// The world normal of the face hit (unit length); zero if the ray
-    /// started inside the box.
+    /// The surface's world normal (unit length); zero if the ray started
+    /// inside.
     pub normal: Vec3,
 }
 
-/// One collider as the tree keeps it.
-#[derive(Clone, Copy, Debug)]
-struct Entry {
-    proxy: ProxyId,
-    local: Aabb,
-    world: Mat4,
-    /// World to the entity's own space.
-    inverse: Mat4,
-    layers: u32,
-}
-
-/// Every [`BoxCollider`]'s world box, in a bounding volume tree: what the
-/// game asks what's where. Plain data: [`CollisionTree`] keeps it up to
-/// date; game blocks read it (tag [`COLLIDERS`]).
-///
-/// The queries take a `layers` mask: only colliders sharing a bit with it
-/// count ([`ALL_LAYERS`]: all).
+/// The collision world as the sim keeps it ([`CollisionWorldKeeper`], tag
+/// [`COLLISION_WORLD`]), with the queries a game asks most, by entity. The
+/// whole world ([`world`](Self::world)) answers the rest (contacts, shape
+/// casts).
 #[derive(Default)]
-pub struct Colliders {
-    tree: DynamicTree<Entity>,
-    entries: HashMap<Entity, Entry>,
-    dirty: Vec<Entity>,
+pub struct Collision {
+    world: CollisionWorld,
 }
 
-impl Colliders {
-    /// How many entities have a collider.
-    pub fn len(&self) -> usize {
-        self.entries.len()
+impl Collision {
+    /// okami-geometry's world: nodes by `Entity::to_bits`.
+    pub fn world(&self) -> &CollisionWorld {
+        &self.world
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
-    }
-
+    /// Whether `entity`'s collider is in the world.
     pub fn contains(&self, entity: Entity) -> bool {
-        self.entries.contains_key(&entity)
+        let id = entity.to_bits();
+        if self.world.has_scene(id) {
+            self.world.node_in(id, id).is_some()
+        } else {
+            self.world.node(id).is_some()
+        }
     }
 
-    /// Every entity with a collider.
-    pub fn entities(&self) -> impl Iterator<Item = Entity> + '_ {
-        self.entries.keys().copied()
-    }
-
-    /// `entity`'s collider in the world: its box in its own space, and the
-    /// transform placing it.
-    pub fn get(&self, entity: Entity) -> Option<(Aabb, Mat4)> {
-        self.entries.get(&entity).map(|e| (e.local, e.world))
-    }
-
-    /// The tree (each leaf's data its entity), e.g. to draw it.
-    pub fn tree(&self) -> &DynamicTree<Entity> {
-        &self.tree
-    }
-
-    /// The first collider `ray` meets within `max_distance` (world units:
-    /// the ray's `dir` needn't be of length 1).
+    /// The first collider on one of `layers` (a mask: [`ALL_LAYERS`] for
+    /// all) that `ray` meets within `max_distance` (world units: the ray's
+    /// `dir` needn't be of length 1).
     pub fn raycast(&self, ray: Ray, max_distance: f32, layers: u32) -> Option<RayHit> {
         let length = ray.dir.length();
         if length <= 0.0 || !length.is_finite() {
             return None;
         }
         let ray = Ray::new(ray.origin, ray.dir / length);
-        let (_, entity, t) = self.tree.query_ray(ray, max_distance, &mut QueryStack::default(), |_, entity| {
-            let entry = self.entries.get(&entity).filter(|e| e.layers & layers != 0)?;
-            // In the box's own space, `t` is the same (`Ray::transformed`).
-            entry.local.ray_hit(ray.transformed(entry.inverse), max_distance).map(|hit| hit.t)
-        })?;
-        let entry = &self.entries[&entity];
-        let local = entry.local.ray_hit(ray.transformed(entry.inverse), max_distance).map_or(Vec3::ZERO, |h| h.normal);
-        // A normal goes to the world by the inverse transpose.
-        let normal = entry.inverse.transpose().transform_vector3(local).normalize_or_zero();
-        Some(RayHit { entity, distance: t, point: ray.at(t), normal })
+        let hit = self.world.raycast(ray, max_distance, &mut context(layers))?;
+        let entity = Entity::from_bits(hit.part.last()?);
+        Some(RayHit { entity, distance: hit.t, point: hit.point, normal: hit.normal })
     }
 
-    /// Every collider holding `point` (on its surface counts).
+    /// Every entity on one of `layers` whose collider holds `point` (on its
+    /// surface counts).
     pub fn at_point(&self, point: Vec3, layers: u32, mut hit: impl FnMut(Entity)) {
-        self.overlapping(Aabb::new(point, point), layers, |entity| {
-            let entry = &self.entries[&entity];
-            if entry.local.expanded(Vec3::splat(1e-4)).contains_point(entry.inverse.transform_point3(point)) {
-                hit(entity);
+        let Some(probe) = Convex::Sphere { radius: 1e-4 }.placed(Mat4::from_translation(point)) else { return };
+        self.world.overlap(&probe, &mut context(layers), |part| {
+            if let Some(id) = part.last() {
+                hit(Entity::from_bits(id));
             }
+            Flow::Continue
         });
     }
 
-    /// Whether any collider holds `point`.
+    /// Whether any collider on one of `layers` holds `point`.
     pub fn is_solid(&self, point: Vec3, layers: u32) -> bool {
-        let mut any = false;
-        self.at_point(point, layers, |_| any = true);
-        any
+        let Some(probe) = Convex::Sphere { radius: 1e-4 }.placed(Mat4::from_translation(point)) else { return false };
+        self.world.any_overlap(&probe, &mut context(layers))
     }
+}
 
-    /// Every collider whose world box overlaps `aabb` (by their world AABBs:
-    /// a turned collider's is bigger than it).
-    pub fn overlapping(&self, aabb: Aabb, layers: u32, mut hit: impl FnMut(Entity)) {
-        self.tree.query_aabb(aabb, &mut QueryStack::default(), |_, entity| {
-            if let Some(entry) = self.entries.get(&entity)
-                && entry.layers & layers != 0
-                && entry.local.transformed(entry.world).overlaps(aabb)
-            {
-                hit(entity);
-            }
-        });
-    }
+/// A query context meeting colliders on `layers`.
+fn context(layers: u32) -> QueryContext {
+    QueryContext::new(QueryFilter { mask: layers, ..QueryFilter::default() })
+}
 
-    /// Bring the tree up to date: `changed` are the entities whose collider
-    /// or world transform changed (set or removed), `now` what each has
-    /// now (`None`: no collider).
-    pub fn update(
-        &mut self,
-        changed: impl IntoIterator<Item = Entity>,
-        mut now: impl FnMut(Entity) -> Option<(BoxCollider, Mat4)>,
-    ) {
-        self.dirty.clear();
-        self.dirty.extend(changed);
-        self.dirty.sort_unstable();
-        self.dirty.dedup();
-        for i in 0..self.dirty.len() {
-            let entity = self.dirty[i];
-            let Some((collider, world)) = now(entity) else {
-                if let Some(entry) = self.entries.remove(&entity) {
-                    self.tree.remove(entry.proxy);
-                }
-                continue;
-            };
-            let local = collider.local();
-            let aabb = local.transformed(world).repaired();
-            let inverse = world.inverse();
-            if !aabb.is_valid() || !inverse.is_finite() {
-                // A degenerate transform (scale 0): nothing to hit.
-                if let Some(entry) = self.entries.remove(&entity) {
-                    self.tree.remove(entry.proxy);
-                }
+/// What [`ColliderChanges`] last told the world a scene is.
+#[derive(Clone, Copy, Debug)]
+struct SceneState {
+    /// The scene it's placed in (`None`: a top scene).
+    above: Option<Entity>,
+    /// Where, relative to that scene's root (a top scene: in the world);
+    /// `None` until first said.
+    placement: Option<Mat4>,
+}
+
+/// What [`ColliderChanges`] last told the world a collider is.
+#[derive(Clone, Copy, Debug)]
+struct NodeState {
+    scene: Entity,
+    collider: Collider,
+    placement: Mat4,
+}
+
+/// Moves smaller than this aren't sent (an ancestor's move re-propagates
+/// its descendants' world transforms; relative to their scene's root they
+/// didn't move).
+const SAME: f32 = 1e-5;
+
+/// Hierarchies deeper than this aren't walked (a guard: the world refuses
+/// cycles).
+const MAX_DEPTH: usize = 1024;
+
+type ColliderQueryData = (Option<Collider>, Option<WorldTransform>, Option<Prefab>, Option<Parent>, Option<Children>);
+type ColliderQuery = Query<ColliderQueryData>;
+type View<'a> = QueryView<'a, ColliderQueryData>;
+
+/// Makes the sim's [`CollisionWorldDelta`] for the step (tag
+/// [`COLLIDER_CHANGES`]) from what changed since the last: scenes added and
+/// removed (entities given or losing a [`Prefab`]), placed scenes moved,
+/// colliders set, moved and removed. Remembers what it told the world, so
+/// it sends only real changes.
+#[derive(Ports, Default)]
+pub struct ColliderChanges {
+    #[input]
+    pub colliders_changed: In<Changed<Collider>>,
+    #[input]
+    pub moved: In<Changed<WorldTransform>>,
+    #[input]
+    pub prefabs_changed: In<Changed<Prefab>>,
+    #[input]
+    pub reparented: In<Changed<Parent>>,
+    #[input]
+    pub entities: In<ColliderQuery>,
+    #[output(provides = COLLIDER_CHANGES)]
+    pub delta: Out<CollisionWorldDelta>,
+    #[state]
+    scenes: HashMap<Entity, SceneState>,
+    #[state]
+    nodes: HashMap<Entity, NodeState>,
+    /// Colliders warned about (no scene above, a bad shape), so once each.
+    #[state]
+    warned: HashSet<Entity>,
+}
+
+impl Block for ColliderChanges {
+    fn process(&mut self, io: &Io) {
+        let entities = io.read(self.entities);
+        let view = entities.view();
+        let mut dirty = BTreeSet::new();
+        for changed in [
+            both(&io.read(self.colliders_changed)).collect::<Vec<_>>(),
+            both(&io.read(self.moved)).collect(),
+            both(&io.read(self.prefabs_changed)).collect(),
+        ] {
+            dirty.extend(changed);
+        }
+        // A move to another parent can move a whole subtree to another scene.
+        let reparented: Vec<Entity> = both(&io.read(self.reparented)).collect();
+        for entity in reparented {
+            descendants(&view, entity, &mut dirty);
+        }
+
+        let mut delta = io.write(self.delta);
+        delta.clear();
+        let is_root = |e: Entity| view.get(e).is_some_and(|(_, _, prefab, ..)| prefab.is_some());
+
+        // Scenes gone (or no longer placed in any scene: there's no op to
+        // take a placed scene out, so it's made again as a top scene).
+        let mut removals: Vec<Entity> = dirty.iter().copied().collect();
+        while let Some(e) = removals.pop() {
+            let Some(state) = self.scenes.get(&e).copied() else { continue };
+            let unplaced = state.above.is_some() && root_above(&view, e).is_none();
+            if is_root(e) && !unplaced {
                 continue;
             }
-            let layers = collider.layers;
-            match self.entries.get_mut(&entity) {
-                Some(entry) => {
-                    self.tree.move_proxy(entry.proxy, aabb);
-                    *entry = Entry { proxy: entry.proxy, local, world, inverse, layers };
+            delta.remove_scene(e.to_bits());
+            let mut forgotten = Vec::new();
+            self.forget_scene(e, &mut forgotten);
+            for f in forgotten {
+                // Still there: set again where they are now.
+                if dirty.insert(f) {
+                    removals.push(f);
                 }
-                None => {
-                    let proxy = self.tree.insert(aabb, entity);
-                    self.entries.insert(entity, Entry { proxy, local, world, inverse, layers });
+            }
+        }
+        // Scenes new: their subtrees may be in another scene now.
+        let added: Vec<Entity> = dirty.iter().copied().filter(|&e| is_root(e) && !self.scenes.contains_key(&e)).collect();
+        for &e in &added {
+            delta.add_scene(e.to_bits());
+            self.scenes.insert(e, SceneState { above: None, placement: None });
+            // Its collider was an ordinary node: the world took it away.
+            if self.nodes.get(&e).is_some_and(|n| n.scene != e) {
+                self.nodes.remove(&e);
+            }
+        }
+        for &e in &added {
+            descendants(&view, e, &mut dirty);
+        }
+
+        for &e in &dirty {
+            let (collider, world, _, parent, _) = view.get(e).unwrap_or((None, None, None, None, None));
+            let world = world.map_or(Mat4::IDENTITY, |w| w.matrix());
+            let world_of = |s: Entity| view.get(s).and_then(|(_, w, ..)| w).map_or(Mat4::IDENTITY, |w| w.matrix());
+            // Where the scene `e` is the root of is, in the scene above.
+            if let Some(state) = self.scenes.get_mut(&e) {
+                let above = root_above(&view, e);
+                let placement = match above {
+                    Some(p) => world_of(p).inverse() * world,
+                    None => world,
+                };
+                let moved = !state.placement.is_some_and(|old| old.abs_diff_eq(placement, SAME));
+                match above {
+                    Some(p) if state.above != Some(p) => {
+                        let (id, scene) = (e.to_bits(), p.to_bits());
+                        delta.set(scene, id, NodeCollider::Scene, placement, ALL_LAYERS, ALL_LAYERS, Owner::Sim);
+                    }
+                    _ if moved => delta.move_to(e.to_bits(), placement),
+                    _ => {}
                 }
+                *state = SceneState { above, placement: Some(placement) };
+            }
+            // Its collider, in the nearest scene at or above it.
+            let scene = if self.scenes.contains_key(&e) { Some(e) } else { parent.and_then(|p| root_at_or_above(&view, p.get())) };
+            let wanted = collider.copied().and_then(|c| {
+                let Some(scene) = scene else {
+                    self.warn(e, "has a Collider but no scene above it (no Prefab): skipped");
+                    return None;
+                };
+                let Some(convex) = c.shape.convex() else {
+                    self.warn(e, "has a Collider whose shape is unusable (a size below 0, a NaN): skipped");
+                    return None;
+                };
+                let placement =
+                    if scene == e { c.local() } else { world_of(scene).inverse() * world * c.local() };
+                self.warned.remove(&e);
+                Some((scene, c, convex, placement))
+            });
+            match (wanted, self.nodes.get(&e).copied()) {
+                (Some((scene, c, _, placement)), Some(old)) if old.scene == scene && old.collider == c => {
+                    if !old.placement.abs_diff_eq(placement, SAME) {
+                        delta.move_to(e.to_bits(), placement);
+                        self.nodes.insert(e, NodeState { placement, ..old });
+                    }
+                }
+                (Some((scene, c, convex, placement)), _) => {
+                    let (id, s) = (e.to_bits(), scene.to_bits());
+                    delta.set(s, id, NodeCollider::Primitive(convex), placement, c.layers, c.mask, Owner::Sim);
+                    self.nodes.insert(e, NodeState { scene, collider: c, placement });
+                }
+                (None, Some(_)) => {
+                    delta.remove(e.to_bits());
+                    self.nodes.remove(&e);
+                }
+                (None, None) => {}
             }
         }
     }
 }
 
-/// Keeps [`Colliders`] up to date in its output (tag [`COLLIDERS`]): the
-/// world box of every entity with a [`BoxCollider`], placed by its
-/// [`WorldTransform`] (none: where it is in its own space), in a bounding
-/// volume tree. Each step it touches only the entities whose collider or
-/// world transform changed since the last (`Changed<T>`).
-#[derive(Ports, Default)]
-pub struct CollisionTree {
-    #[input]
-    pub moved: In<Changed<WorldTransform>>,
-    #[input]
-    pub changed: In<Changed<BoxCollider>>,
-    #[input]
-    pub colliders: In<Query<(BoxCollider, Option<WorldTransform>)>>,
-    /// The tree, kept here from step to step (readers borrow it).
-    #[output(provides = COLLIDERS)]
-    pub tree: Out<Colliders>,
+impl ColliderChanges {
+    /// Scene `root` removed from the world, with everything in it (scenes
+    /// placed in it too): forgotten here, and their entities in `forgotten`.
+    fn forget_scene(&mut self, root: Entity, forgotten: &mut Vec<Entity>) {
+        self.scenes.remove(&root);
+        forgotten.push(root);
+        let nodes: Vec<Entity> = self.nodes.iter().filter(|(_, n)| n.scene == root).map(|(&e, _)| e).collect();
+        for e in nodes {
+            self.nodes.remove(&e);
+            forgotten.push(e);
+        }
+        let inner: Vec<Entity> = self.scenes.iter().filter(|(_, s)| s.above == Some(root)).map(|(&e, _)| e).collect();
+        for e in inner {
+            self.forget_scene(e, forgotten);
+        }
+    }
+
+    fn warn(&mut self, entity: Entity, what: &str) {
+        if self.warned.insert(entity) {
+            log::warn!("collision: entity {entity:?} {what}");
+        }
+    }
 }
 
-impl Block for CollisionTree {
-    fn process(&mut self, io: &Io) {
-        let (moved, changed, colliders) = (io.read(self.moved), io.read(self.changed), io.read(self.colliders));
-        let colliders = colliders.view();
-        let dirty = both(&moved).chain(both(&changed));
-        io.write(self.tree).update(dirty, |entity| {
-            let (collider, world) = colliders.get(entity)?;
-            Some((*collider, world.map_or(Mat4::IDENTITY, |w| w.matrix())))
-        });
+/// The nearest scene root at or above `entity`.
+fn root_at_or_above(view: &View<'_>, entity: Entity) -> Option<Entity> {
+    let mut at = entity;
+    for _ in 0..MAX_DEPTH {
+        let (_, _, prefab, parent, _) = view.get(at)?;
+        if prefab.is_some() {
+            return Some(at);
+        }
+        at = parent?.get();
+    }
+    None
+}
+
+/// The nearest scene root strictly above `entity`.
+fn root_above(view: &View<'_>, entity: Entity) -> Option<Entity> {
+    let (.., parent, _) = view.get(entity)?;
+    root_at_or_above(view, parent?.get())
+}
+
+/// `entity` and everything under it, into `into`.
+fn descendants(view: &View<'_>, entity: Entity, into: &mut BTreeSet<Entity>) {
+    let mut stack = vec![entity];
+    while let Some(e) = stack.pop() {
+        if !into.insert(e) && e != entity {
+            continue;
+        }
+        if let Some((.., Some(children))) = view.get(e) {
+            stack.extend(children.iter());
+        }
     }
 }
 
@@ -265,78 +445,23 @@ fn both<T>(changed: &Changed<T>) -> impl Iterator<Item = Entity> + '_ {
     changed.set().iter().chain(changed.removed()).copied()
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use glam::Quat;
+/// Keeps the sim's [`CollisionWorld`] (in [`Collision`], tag
+/// [`COLLISION_WORLD`]): applies [`ColliderChanges`]' delta each step, and
+/// logs what the world refused. The only writer.
+#[derive(Ports, Default)]
+pub struct CollisionWorldKeeper {
+    #[input(requests = COLLIDER_CHANGES)]
+    pub changes: In<CollisionWorldDelta>,
+    /// The world, kept here from step to step (readers borrow it).
+    #[output(provides = COLLISION_WORLD)]
+    pub world: Out<Collision>,
+}
 
-    fn grid() -> (Colliders, Vec<Entity>) {
-        // Three unit cubes along x at 0, 1, 2; a fourth turned 45° at (0, 3, 0).
-        let mut colliders = Colliders::default();
-        let mut world = okami_ecs::World::new();
-        let ids: Vec<Entity> = (0..4).map(|_| world.spawn()).collect();
-        let place = |i: usize| match i {
-            3 => Mat4::from_rotation_translation(Quat::from_rotation_y(45f32.to_radians()), Vec3::new(0.0, 3.0, 0.0)),
-            _ => Mat4::from_translation(Vec3::new(i as f32, 0.0, 0.0)),
-        };
-        colliders.update(ids.clone(), |e| {
-            let i = ids.iter().position(|x| *x == e)?;
-            Some((BoxCollider { layers: if i == 2 { 2 } else { 1 }, ..Default::default() }, place(i)))
+impl Block for CollisionWorldKeeper {
+    fn process(&mut self, io: &Io) {
+        let changes = io.read(self.changes);
+        io.write(self.world).world.apply(&changes, |refusal| {
+            log::warn!("collision: {:?} refused for entity {:?}", refusal.why, Entity::from_bits(refusal.id));
         });
-        (colliders, ids)
-    }
-
-    #[test]
-    fn a_ray_hits_the_nearest_collider_and_its_face() {
-        let (colliders, ids) = grid();
-        let hit = colliders.raycast(Ray::new(Vec3::new(-5.0, 0.2, 0.0), Vec3::X * 3.0), 100.0, ALL_LAYERS).unwrap();
-        assert_eq!(hit.entity, ids[0]);
-        assert!((hit.distance - 4.5).abs() < 1e-5, "{hit:?}");
-        assert_eq!(hit.normal, Vec3::NEG_X);
-        let hit = colliders.raycast(Ray::new(Vec3::new(1.1, 5.0, 0.1), Vec3::NEG_Y), 100.0, ALL_LAYERS).unwrap();
-        assert_eq!((hit.entity, hit.normal), (ids[1], Vec3::Y));
-    }
-
-    #[test]
-    fn layers_filter_what_a_ray_sees() {
-        let (colliders, ids) = grid();
-        let ray = Ray::new(Vec3::new(2.0, 5.0, 0.0), Vec3::NEG_Y);
-        assert_eq!(colliders.raycast(ray, 100.0, 2).map(|h| h.entity), Some(ids[2]));
-        assert_eq!(colliders.raycast(ray, 100.0, 1), None);
-    }
-
-    #[test]
-    fn a_turned_collider_is_hit_where_it_really_is() {
-        let (colliders, ids) = grid();
-        // Turned 45°, its corner reaches x = 0.707: a ray at x = 0.6 hits it.
-        let ray = Ray::new(Vec3::new(0.6, 3.0, -5.0), Vec3::Z);
-        let hit = colliders.raycast(ray, 100.0, ALL_LAYERS).unwrap();
-        assert_eq!(hit.entity, ids[3]);
-        // Right of its middle, it meets the face turned from its own +X.
-        let expected = Quat::from_rotation_y(45f32.to_radians()) * Vec3::X;
-        assert!((hit.normal - expected).length() < 1e-4, "{hit:?}");
-        // x = 0.75 passes its corner, though inside its world AABB.
-        assert_eq!(colliders.raycast(Ray::new(Vec3::new(0.75, 3.0, -5.0), Vec3::Z), 100.0, ALL_LAYERS), None);
-    }
-
-    #[test]
-    fn points_are_solid_inside_colliders_only() {
-        let (colliders, _) = grid();
-        assert!(colliders.is_solid(Vec3::new(1.0, 0.0, 0.0), ALL_LAYERS));
-        assert!(colliders.is_solid(Vec3::new(0.5, 0.0, 0.0), ALL_LAYERS)); // between two: on both
-        assert!(!colliders.is_solid(Vec3::new(1.0, 1.0, 0.0), ALL_LAYERS));
-        assert!(!colliders.is_solid(Vec3::new(0.6, 3.0, 0.6), ALL_LAYERS)); // the turned one's AABB corner
-    }
-
-    #[test]
-    fn removed_colliders_are_forgotten_and_moved_ones_follow() {
-        let (mut colliders, ids) = grid();
-        colliders.update([ids[0]], |_| None);
-        assert_eq!(colliders.len(), 3);
-        assert!(!colliders.is_solid(Vec3::ZERO, ALL_LAYERS));
-        colliders
-            .update([ids[1]], |_| Some((BoxCollider::default(), Mat4::from_translation(Vec3::new(0.0, 0.0, 9.0)))));
-        assert!(colliders.is_solid(Vec3::new(0.0, 0.0, 9.0), ALL_LAYERS));
-        assert!(!colliders.is_solid(Vec3::new(1.0, 0.0, 0.0), ALL_LAYERS));
     }
 }

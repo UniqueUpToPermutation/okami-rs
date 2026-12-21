@@ -1,6 +1,6 @@
 # Design: collision (one `Collider` interface, two levels, a world changed by deltas)
 
-Status: **draft** (2026-12-20). **Steps 1–4 built** (okami-geometry: `Convex`, `Placed`,
+Status: **draft** (2026-12-20). **Steps 1–5 built** (okami-geometry: `Convex`, `Placed`,
 GJK/EPA, `closest`, `intersects`, `contact`, `shape_cast`, rays per primitive; the
 `Collider` interface, `Convex` and `TriangleMesh` as colliders; `Tlas`, `InstanceSet`,
 `CollisionWorld` (a TLAS per scene, nested), `CollisionWorldDelta`, `Owner`); the rest not yet; §10 lists what's still open.
@@ -418,16 +418,18 @@ world takes the transform straight from the delta, not a step later from
 The world is a cache of the components, as the renderer's `BoundsTree` is
 of what's drawn: **only components are serialized** (decision 15).
 
-- **`Collider`, on any entity**: its shape, written inline, plus `layers`
-  and `mask`:
+- **`Collider`, on any entity** (built, step 5): its shape, written inline,
+  an `offset` from the entity's origin (owner: "use an offset on
+  Collider"; replaces `BoxCollider.center`), `layers` and `mask`:
 
   ```toml
   [entity.Collider]
-  shape = { capsule = { radius = 0.3, half_height = 0.6 } }
+  shape = { capsule = { radius = 0.3, half_height = 0.6 } }   # along the entity's y
+  offset = [0.0, 0.9, 0.0]
   layers = 1
 
   [entity.Collider]
-  shape = { box = { half_extents = [0.5, 0.5, 0.5] } }
+  shape = { box = { size = [1.0, 1.0, 1.0] } }
 
   [entity.Collider]
   shape = { hull = "rocks/boulder.hull" }   # later: an asset, shared by everything naming it
@@ -455,11 +457,16 @@ of what's drawn: **only components are serialized** (decision 15).
 - **Each scene instance's root gets a TLAS**: the default scene's root and
   every placed scene's (`Prefab`) root, found from the scene hierarchy; no
   component needed (a marker could come if a scene ever needs settings).
+  **A root's own collider** (a prefab whose top entity is solid: the
+  player's capsule) is a node of its own scene, under the root's id
+  (`Set { scene: root, id: root }`); a **top scene** is placed in the world
+  by a `Move` of its root. A placed scene leaves the scene above only by
+  `RemoveScene` (the sim removes and adds again one moved to the top).
 - **A node's transform** is its entity's `WorldTransform` relative to the
   root of the nearest scene above it (`root⁻¹ · entity`). A `Collider` with
   no scene above it is skipped with a warning (decision 12).
-- `BoxCollider` scenes (blocks-game's) move to `Collider` with a `box`
-  shape (`center` becomes a child entity or an offset, decided in step 5).
+- `BoxCollider` is gone; blocks-game's level uses `Collider` with a `box`
+  shape.
 - **`ColliderChanges`**: from `Changed<Collider>`, `Changed<WorldTransform>`
   and scenes placed and removed, makes the sim's delta for the step (only
   sim-owned moves): scenes added and removed, nodes set and moved. A placed
@@ -499,7 +506,7 @@ of what's drawn: **only components are serialized** (decision 15).
    Unit tests: a door moving in its own house only, scenes three deep
    refitting all the way up, cycles refused, only assets shared, two worlds
    kept in step by deltas alone.
-5. okami-sim: the `Collider` component (its shape inline, read from scene
+5. (**built**) okami-sim: the `Collider` component (its shape inline, read from scene
    files), a TLAS per scene root, `ColliderChanges`, `CollisionWorldKeeper`,
    `COLLISION_WORLD`; everything that used `Colliders` moved over.
 6. A capsule character: kinematic move-and-slide (shape cast, slide along

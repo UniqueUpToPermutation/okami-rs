@@ -70,7 +70,10 @@ pub use blocks::{
     workstream_with_parallel,
 };
 pub use clicks::{CLICKS, Click, Clicks, MOUSE_MOVE, MOUSE_RAY, MouseMove};
-pub use collision::{BoxCollider, COLLIDERS, Colliders, CollisionTree, RayHit};
+pub use collision::{
+    ALL_LAYERS, COLLIDER_CHANGES, COLLISION_WORLD, Collider, ColliderChanges, ColliderShape, Collision, CollisionWorldKeeper,
+    RayHit,
+};
 pub use module::{Game, GameFn, SimModule, SimSettings};
 pub use navigation::{NavEdge, NavGraph, NavPath};
 /// What a game's behaviour blocks are described and given with.
@@ -128,13 +131,13 @@ pub fn register(registry: &mut okami_engine::Registry) {
 }
 
 /// Register the sim's own components that scene files can hold
-/// (`BoxCollider`, `NavGraph`) in the global component registry. [`register`] and
+/// (`Collider`, `NavGraph`) in the global component registry. [`register`] and
 /// [`register_with_game`] do it.
 pub fn register_components() {
     let mut registry = okami_ecs::ComponentRegistry::global().write().unwrap_or_else(|p| p.into_inner());
     // Only fails if another type took the name: nothing to do about it here.
-    if let Err(err) = registry.add_with_defaults::<BoxCollider>("BoxCollider") {
-        log::warn!("BoxCollider: {err}");
+    if let Err(err) = registry.add_with_defaults::<Collider>("Collider") {
+        log::warn!("Collider: {err}");
     }
     if let Err(err) = registry.add_with_defaults::<NavGraph>("NavGraph") {
         log::warn!("NavGraph: {err}");

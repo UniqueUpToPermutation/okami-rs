@@ -42,6 +42,19 @@ impl Entity {
         self.generation
     }
 
+    /// The entity as one number (its generation in the high 32 bits, its
+    /// index in the low): how plain-data crates name it (okami-geometry's
+    /// collision world keys nodes by it). [`from_bits`](Self::from_bits)
+    /// gives it back.
+    pub fn to_bits(self) -> u64 {
+        (u64::from(self.generation) << 32) | u64::from(self.index)
+    }
+
+    /// The entity [`to_bits`](Self::to_bits) made `bits` of.
+    pub fn from_bits(bits: u64) -> Self {
+        Self { index: bits as u32, generation: (bits >> 32) as u32 }
+    }
+
     /// Spawned this step: not in the world until database store applies it.
     pub fn is_placeholder(self) -> bool {
         self.generation == PLACEHOLDER

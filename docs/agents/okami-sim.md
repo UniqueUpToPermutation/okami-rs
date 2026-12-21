@@ -70,8 +70,8 @@ values) and every later one only the time.
   animations (by name), no tag), `collect debug drawing`
   (`okami_visual::debug::CollectDebugDraw`, the aggregator: every block's
   `Out<DebugDraw>`, linked by the late `debug drawing links`, mailed to the
-  renderer each step; design/debug-draw.md), `collision tree`
-  (`CollisionTree`, `collision.rs`, below), `propagate transforms` (`okami_ecs::PropagateTransforms`) and the game's
+  renderer each step; design/debug-draw.md), `collider changes` and
+  `collision world` (`ColliderChanges`, `CollisionWorldKeeper`, `collision.rs`, below), `propagate transforms` (`okami_ecs::PropagateTransforms`) and the game's
   blocks (`with_game(GameBlock…)`, added with `child_boxed` under their
   labels; `with_scene(Option<Resource<Scene>>)` for the default scene:
   the builder hands it to `SimBegin`, which outputs it on `START_SCENE` on
@@ -185,35 +185,46 @@ n − 1 steps ahead of the renderer.
 
 ## Collision (`collision.rs`)
 
-Built 2026-12-11 (owner: "creating a Box Collider on the object and have a
-block in the sim that builds a collision BVH like the renderer does for its
-culling BVH"). Queries only: nothing is pushed apart, there's no physics.
+Rebuilt 2026-12-20 on okami-geometry's collision world
+([collision](../design/collision.md) §8; replaced `BoxCollider`, `Colliders`,
+`CollisionTree`, `COLLIDERS`). Queries only: nothing is pushed apart yet.
 
-- `BoxCollider { size, center, layers }` (scene files: `[entity.BoxCollider]`,
-  registered by `register_components`, which `register` and
-  `register_with_game` call): a box in the entity's own space, placed by its
-  `WorldTransform` (turned and scaled with it: an oriented box). `layers` is
-  a bit mask queries filter by (default every bit).
-- `CollisionTree`, a child of `SimParallel` (`collision tree`): from
-  `Changed<BoxCollider>` and `Changed<WorldTransform>` keeps `Colliders` (a
-  `DynamicTree<Entity>` of the world AABBs plus each collider's local box,
-  world matrix and inverse) in its output, tag **`COLLIDERS`**: a game block
-  asks with `#[input(requests = COLLIDERS)] colliders: In<Colliders>`
-  (siblings in `SimParallel`, so the tag resolves in the tree; it also
-  orders the game block after the tree).
-- `Colliders`: `raycast(ray, max_distance, layers) -> Option<RayHit {
-  entity, distance, point, normal }>` (the tree's `query_ray`, closest
-  first; the exact test in the collider's own space, where a ray's `t` is
-  the same; the normal back through the inverse transpose), `at_point`,
-  `is_solid`, `overlapping(aabb)`, `get`, `contains`, `tree`.
-- **A step behind the transforms:** the tree is updated from the
-  start-of-step world (database load's `Changed<T>`), and `WorldTransform`
-  is written late in the step by `PropagateTransforms`, so a collider moved
-  in step n is found there from step n + 1. A static level doesn't care;
-  a game waiting for its colliders checks `Colliders::contains`.
-- Tests: the unit tests in `collision.rs` (nearest hit and face, layers, a
-  turned box, points, moves and removals); `tests/collision.rs` (a real sim:
-  a game block requesting `COLLIDERS`, the step's lag).
+- `Collider { shape, offset, layers, mask }` (scene files: `[entity.Collider]
+  shape = { box = { size = [1, 1, 1] } }` / `{ sphere = { radius } }` /
+  `{ capsule = { radius, half_height } }`, capsules along the entity's y;
+  registered by `register_components`): the shape lives on the component
+  (owner's decision); the world is a cache built from components, never
+  saved. `ColliderShape::convex` makes okami-geometry's `Convex`.
+- **A TLAS per scene instance**, keyed by its root: an entity with a
+  `Prefab` (the default scene's root and every placed scene's). A placed
+  scene is a node of the scene above; a collider a node of the nearest
+  scene at or above its entity, placed relative to that root
+  (`root⁻¹ · world · offset`); a root's own collider a node of its own
+  scene. **No scene above: skipped, warned once** (owner's decision).
+  Node ids are `Entity::to_bits` (`from_bits` back; added to okami-ecs).
+- `ColliderChanges` (`collider changes`): from `Changed<Collider>`,
+  `Changed<WorldTransform>`, `Changed<Prefab>` and `Changed<Parent>` (a
+  moved subtree) makes the sim's `CollisionWorldDelta` (tag
+  `COLLIDER_CHANGES`): scenes added/removed (a placed scene moved to the top
+  is removed and added again: no op takes a placed scene out), placed scenes
+  moved, colliders set/moved/removed. It remembers what it told the world
+  and sends only real changes: moves under `1e-5` aren't sent, so a root
+  moving moves only its node above (its descendants' world transforms
+  change, their placement relative to it doesn't).
+- `CollisionWorldKeeper` (`collision world`): applies that delta (refusals
+  logged) and keeps `Collision` in its output, tag **`COLLISION_WORLD`**: a
+  game block asks with `#[input(requests = COLLISION_WORLD)] collision:
+  In<Collision>`. The only writer; physics deltas will be applied here too.
+- `Collision`: `raycast(ray, max_distance, layers) -> Option<RayHit {
+  entity, distance, point, normal }>`, `at_point`, `is_solid` (a 1e-4
+  sphere's overlap), `contains`, `world()` for the rest (contacts, shape
+  casts, `Part` paths). `layers` arguments are masks (`ALL_LAYERS`).
+- **A step behind the transforms**, as before: a collider moved in step n
+  is found there from step n + 1; a game waiting for its colliders checks
+  `Collision::contains`.
+- Tests: `tests/collision.rs` (a real sim: the step's lag, a placed prefab
+  with its own capsule and a hat moving as one, removal and despawning, a
+  collider with no scene skipped); behaviours' raycast tests.
 
 ## Play (`play.rs`)
 

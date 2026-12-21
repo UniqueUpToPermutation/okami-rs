@@ -105,7 +105,7 @@ ping = { op = "send", signal = "ping", to = "self" }
 
 fn load(text: &str) -> Result<(okami_ecs::Scene, okami_ecs::DynamicDelta), String> {
     ComponentRegistry::global().write().unwrap().add::<Level>("Level").unwrap();
-    ComponentRegistry::global().write().unwrap().add::<okami_sim::BoxCollider>("BoxCollider").unwrap();
+    ComponentRegistry::global().write().unwrap().add::<okami_sim::Collider>("Collider").unwrap();
     ComponentRegistry::global().write().unwrap().add::<okami_sim::NavGraph>("NavGraph").unwrap();
     ComponentRegistry::global().write().unwrap().add::<okami_visual::Camera>("Camera").unwrap();
     let cx = LoadContext::new(Registry::new());
@@ -428,8 +428,8 @@ fn raycast_a_games_blocks_and_a_timeline_waited_for() {
 name = "floor"
 [entity.Transform]
 translation = [0.0, -0.5, 0.0]
-[entity.BoxCollider]
-size = [10.0, 1.0, 10.0]
+[entity.Collider]
+shape = { box = { size = [10.0, 1.0, 10.0] } }
 
 [[entity]]
 name = "asker"
@@ -613,8 +613,8 @@ translation = [0.0, 0.0, 10.0]
 [[entity]]
 name = "box"
 [entity.Transform]
-[entity.BoxCollider]
-size = [2.0, 2.0, 2.0]
+[entity.Collider]
+shape = { box = { size = [2.0, 2.0, 2.0] } }
 
 [[entity]]
 name = "watcher"
@@ -664,8 +664,8 @@ translation = [0.0, 0.0, 10.0]
 [[entity]]
 name = "box"
 [entity.Transform]
-[entity.BoxCollider]
-size = [2.0, 2.0, 2.0]
+[entity.Collider]
+shape = { box = { size = [2.0, 2.0, 2.0] } }
 
 [[entity]]
 name = "watcher"

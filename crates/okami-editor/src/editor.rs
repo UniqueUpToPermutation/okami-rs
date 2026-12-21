@@ -20,7 +20,7 @@ use okami_ecs::{
 use okami_animation::Layer;
 use okami_engine::visualizers::{self, Visualizers};
 use okami_sim::{
-    BoxCollider, NavGraph,
+    Collider, NavGraph,
     visualizers::{draw_collider, draw_nav_graph},
 };
 use okami_protocol::scene::{GizmoMode, Pointer, PointerButton, PointerKind, SceneEvent, ShownLayer, Snap};
@@ -1026,8 +1026,8 @@ impl Editor {
             }
         }
         if self.visualizers.has(visualizers::COLLIDERS) {
-            for (entity, collider) in self.world.storage::<BoxCollider>().into_iter().flat_map(|s| s.iter()) {
-                draw_collider(draw, collider.local(), placed(entity));
+            for (entity, collider) in self.world.storage::<Collider>().into_iter().flat_map(|s| s.iter()) {
+                draw_collider(draw, collider, placed(entity));
             }
         }
     }

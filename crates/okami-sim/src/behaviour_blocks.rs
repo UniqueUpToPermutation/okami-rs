@@ -15,7 +15,7 @@ use okami_behaviour::{
 use okami_ecs::{Component, DynamicValue, Entity};
 use okami_geometry::Ray;
 
-use crate::{Colliders, NavGraph, behaviours::View, collision::ALL_LAYERS};
+use crate::{ALL_LAYERS, Collision, NavGraph, behaviours::View};
 
 /// How far `raycast` looks.
 const FAR: f32 = 1.0e6;
@@ -66,9 +66,9 @@ impl<'a> BlockContext<'a> {
         self.world.mouse_ray
     }
 
-    /// Every `BoxCollider`, to ask what's where.
-    pub fn colliders(&self) -> &'a Colliders {
-        self.world.colliders
+    /// The collision world, to ask what's where.
+    pub fn collision(&self) -> &'a Collision {
+        self.world.collision
     }
 }
 
@@ -298,7 +298,7 @@ fn mouse_ray(cx: &BlockContext<'_>, _: &BlockArgs<'_>) -> Vec<Value<Entity>> {
 /// rest none.
 fn raycast(cx: &BlockContext<'_>, args: &BlockArgs<'_>) -> Vec<Value<Entity>> {
     let ray = args.vec3("origin").zip(args.vec3("direction"));
-    match ray.and_then(|(origin, direction)| cx.colliders().raycast(Ray::new(origin, direction), FAR, ALL_LAYERS)) {
+    match ray.and_then(|(origin, direction)| cx.collision().raycast(Ray::new(origin, direction), FAR, ALL_LAYERS)) {
         Some(hit) => vec![
             Value::Bool(true),
             Value::Vec3(hit.point),

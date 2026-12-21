@@ -237,7 +237,7 @@ The owner's brief, for a game whose cube rolls where you click:
 | `on_mouse_move` | Event: what the mouse points at may have changed (it moved, or the camera did), once a step at most. `origin`, `direction` as `on_click`'s; none once it leaves the window, so a `raycast` from it misses |
 | `on_key { key }` | Event: a key pressed, once however long it's held. By its place on a US keyboard, spelt as okami's `Key` (and the web's `KeyboardEvent.code`): `KeyA`, `ArrowLeft`, `Space` |
 | `mouse_ray` | Pure: `origin`, `direction` of what the mouse points at now, for any event (a key, a tick): `on_mouse_move`'s ray, there every step. None while it's outside the window |
-| `raycast { origin, direction }` | Pure: `hit`, `point`, `normal`, `entity`, `distance` of the first `BoxCollider` (colliders as the step began) |
+| `raycast { origin, direction }` | Pure: `hit`, `point`, `normal`, `entity`, `distance` of the first `Collider` (the collision world as the step began) |
 | `find_path { graph, from, to }` | Pure: `found`, `path`, `cost`: the shortest way through the `NavGraph` on `graph` ([navigation](navigation.md)) |
 | `child { of?, tag }` | Pure: the child with a tag ([tags](tags.md)) |
 | `get` of `WorldTransform` | Where an entity is in the world |

@@ -3089,3 +3089,7 @@ WorldTransform of the camera as the view transform".
   path; the collision world is a cache built from components and not
   serialized. Easier editing, no entity→root shape ids to break on copy,
   reparent or prefab, one serialized source. okami-geometry unchanged.
+- **`Collider` has an `offset`** (owner), replacing `BoxCollider.center`.
+- **A scene root's own collider is a node of its own scene**, under the
+  root's id; top scenes are placed by a `Move` of their root (agent's
+  choice, step 5: a prefab's top entity, the player, carries its capsule).

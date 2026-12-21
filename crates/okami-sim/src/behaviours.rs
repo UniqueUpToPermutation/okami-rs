@@ -17,7 +17,7 @@ use okami_visual::Transform;
 use rayon::prelude::*;
 
 use crate::{
-    CLICKS, COLLIDERS, Click, Colliders, MOUSE_MOVE, MOUSE_RAY, MouseMove, NavGraph, SIM_STEP, SimStep,
+    CLICKS, COLLISION_WORLD, Click, Collision, MOUSE_MOVE, MOUSE_RAY, MouseMove, NavGraph, SIM_STEP, SimStep,
     behaviour_blocks::{BehaviourBlocks, BlockContext, BlockWrites, NewTimeline, TimelineSet},
 };
 
@@ -114,8 +114,8 @@ pub struct RunBehaviours {
     #[input]
     pub tagged: In<Tagged>,
     /// What `raycast` (and the game's blocks) meet.
-    #[input(requests = COLLIDERS)]
-    pub colliders: In<Colliders>,
+    #[input(requests = COLLISION_WORLD)]
+    pub collision: In<Collision>,
     #[input(requests = CLICKS)]
     pub clicks: In<Vec<Click>>,
     #[input(requests = MOUSE_MOVE)]
@@ -188,7 +188,7 @@ pub(crate) struct View<'a> {
     tagged: &'a TaggedView<'a>,
     animations: &'a QueryView<'a, (Animator,)>,
     nav_graphs: &'a QueryView<'a, (NavGraph,)>,
-    pub(crate) colliders: &'a Colliders,
+    pub(crate) collision: &'a Collision,
     pub(crate) mouse_ray: Option<(Vec3, Vec3)>,
     blocks: &'a BehaviourBlocks,
 }
@@ -378,7 +378,7 @@ impl Block for RunBehaviours {
         let (parents, children) = (io.read(self.parents), io.read(self.children));
         let (behaviours, transforms, parents, children) =
             (behaviours.view(), transforms.view(), parents.view(), children.view());
-        let (worlds, tagged, colliders) = (io.read(self.worlds), io.read(self.tagged), io.read(self.colliders));
+        let (worlds, tagged, collision) = (io.read(self.worlds), io.read(self.tagged), io.read(self.collision));
         let (worlds, tagged) = (worlds.view(), tagged.view());
         let animations = io.read(self.animations);
         let animations = animations.view();
@@ -393,7 +393,7 @@ impl Block for RunBehaviours {
             tagged: &tagged,
             animations: &animations,
             nav_graphs: &nav_graphs,
-            colliders: &colliders,
+            collision: &collision,
             mouse_ray: *io.read(self.mouse_ray),
             blocks: &self.blocks,
         };

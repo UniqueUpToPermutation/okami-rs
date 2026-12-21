@@ -14,7 +14,7 @@
  */
 const ALL = [
   { name: "navigation", label: "Navigation graphs", doc: "Every NavGraph: its nodes, and the edges joining them." },
-  { name: "colliders", label: "Box colliders", doc: "Every BoxCollider: what raycasts and the game's rules meet." },
+  { name: "colliders", label: "Colliders", doc: "Every Collider's shape: what raycasts and the game's rules meet." },
   { name: "bounds", label: "Culling bounds", doc: "The tree of boxes the renderer finds what's in view with." },
 ];
 

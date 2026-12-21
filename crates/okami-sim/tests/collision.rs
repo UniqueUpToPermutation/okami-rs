@@ -1,59 +1,141 @@
-//! Collision in a real sim: `CollisionTree` keeps the colliders' tree, a
-//! game block requests it by tag (docs/agents/okami-sim.md, *Collision*).
+//! Collision in a real sim: `ColliderChanges` turns the colliders into the
+//! sim's delta, `CollisionWorldKeeper` applies it, a game block requests the
+//! world by tag (docs/design/collision.md §8).
 
 use std::sync::{Arc, Mutex};
 
 use okami_block::{Block, In, Io, Ports};
-use okami_ecs::Ecs;
+use okami_ecs::{DynamicDelta, Ecs, Entity, Parent, Prefab, Scene, SceneBackend};
 use okami_geometry::Ray;
-use okami_sim::{BoxCollider, COLLIDERS, Colliders, GameBlock, SimParallel, SimSettings, collision::ALL_LAYERS};
+use okami_sim::{ALL_LAYERS, COLLISION_WORLD, Collider, ColliderShape, Collision, GameBlock, SimParallel, SimSettings};
+use okami_visual::okami_asset::{ContentPort, Registry};
 use okami_visual::{Transform, glam::Vec3};
 
-/// Per step: the ray's hit height, and whether the origin is solid.
-type Seen = Arc<Mutex<Vec<(Option<f32>, bool)>>>;
+/// Per step: what a ray straight down at x = 2 hit (its height and entity),
+/// and whether there's anything at the origin.
+type Seen = Arc<Mutex<Vec<(Option<(f32, Entity)>, bool)>>>;
 
-/// What a game block saw each step: a ray straight down at x = 2, and
-/// whether there's anything at the origin.
 #[derive(Ports)]
 struct Probe {
-    #[input(requests = COLLIDERS)]
-    colliders: In<Colliders>,
+    #[input(requests = COLLISION_WORLD)]
+    collision: In<Collision>,
     seen: Seen,
 }
 
 impl Block for Probe {
     fn process(&mut self, io: &Io) {
-        let colliders = io.read(self.colliders);
-        let down = colliders.raycast(Ray::new(Vec3::new(2.0, 10.0, 0.0), Vec3::NEG_Y), 100.0, ALL_LAYERS);
-        let seen = (down.map(|h| h.point.y), colliders.is_solid(Vec3::ZERO, ALL_LAYERS));
+        let collision = io.read(self.collision);
+        let down = collision.raycast(Ray::new(Vec3::new(2.0, 10.0, 0.0), Vec3::NEG_Y), 100.0, ALL_LAYERS);
+        let seen = (down.map(|h| (h.point.y, h.entity)), collision.is_solid(Vec3::ZERO, ALL_LAYERS));
         self.seen.lock().unwrap().push(seen);
     }
 }
 
+/// A scene instance's root: an entity with a `Prefab` of an empty scene
+/// (made in code), so colliders under it have a scene to be in.
+fn scene_root(ecs: &Ecs, at: Vec3) -> Entity {
+    let registry = Registry::new();
+    let scene = registry.insert(&ContentPort::made_in_code(|_| {}), "gen:root", Scene::default(), DynamicDelta::new());
+    let mut world = ecs.world_mut();
+    world.set_asset(scene.key(), SceneBackend::Loaded(Arc::new(DynamicDelta::new())));
+    let root = world.spawn();
+    world.insert(root, Transform::from_translation(at));
+    world.insert(root, Prefab::new(scene));
+    root
+}
+
+fn sim(ecs: &Ecs, seen: &Seen) -> okami_block::Workstream {
+    let probe = Probe { collision: In::default(), seen: seen.clone() };
+    let settings = SimSettings { deltas: 1000, fixed_dt: Some(0.5), ..SimSettings::default() };
+    let parallel = SimParallel::default().with_game([GameBlock::new("probe", probe)]);
+    let ws = okami_sim::workstream_with_parallel(&settings, ecs, parallel).unwrap();
+    // Content's and the renderer's mail go unanswered here; the world doesn't.
+    assert!(!ws.unresolved_tags().iter().any(|u| u.tag.contains("collision")), "{:?}", ws.unresolved_tags());
+    ws
+}
+
 #[test]
-fn a_game_block_finds_the_colliders_a_step_after_they_move() {
+fn a_game_block_finds_colliders_a_step_after_they_move() {
     let ecs = Ecs::new();
+    let level = scene_root(&ecs, Vec3::ZERO);
     let block = {
         let mut world = ecs.world_mut();
         let block = world.spawn();
+        world.insert(block, Parent::new(level));
         world.insert(block, Transform::from_translation(Vec3::ZERO));
-        world.insert(block, BoxCollider { size: Vec3::new(1.0, 2.0, 1.0), ..Default::default() });
+        world.insert(block, Collider::cuboid(Vec3::new(1.0, 2.0, 1.0)));
         block
     };
     let seen = Arc::new(Mutex::new(Vec::new()));
-    let probe = Probe { colliders: In::default(), seen: seen.clone() };
-    let settings = SimSettings { deltas: 1000, fixed_dt: Some(0.5), ..SimSettings::default() };
-    let parallel = SimParallel::default().with_game([GameBlock::new("probe", probe)]);
-    let mut ws = okami_sim::workstream_with_parallel(&settings, &ecs, parallel).unwrap();
-    // Content's and the renderer's mail go unanswered here; the colliders don't.
-    assert!(!ws.unresolved_tags().iter().any(|u| u.tag.contains("colliders")), "{:?}", ws.unresolved_tags());
-
-    ws.step(); // the collider has no world transform yet: placed by its own space
-    ws.step();
+    let mut ws = sim(&ecs, &seen);
+    ws.step(); // world transforms made…
+    ws.step(); // …and the collider placed by them
     ecs.world_mut().insert(block, Transform::from_translation(Vec3::new(2.0, 0.0, 0.0)));
     ws.step(); // the new transform reaches WorldTransform this step…
-    ws.step(); // …and the tree the next
+    ws.step(); // …and the world the next
     let seen = seen.lock().unwrap().clone();
     assert_eq!(seen[1], (None, true), "at the origin");
-    assert_eq!(seen[3], (Some(1.0), false), "moved under the ray: its top at y = 1");
+    assert_eq!(seen[3], (Some((1.0, block)), false), "moved under the ray: its top at y = 1");
+}
+
+/// A prefab placed in the level (a player: its own capsule, offset up, and a
+/// hat under it), moving as one: only its node in the level moves.
+#[test]
+fn a_placed_scene_moves_with_its_root() {
+    let ecs = Ecs::new();
+    let level = scene_root(&ecs, Vec3::ZERO);
+    let player = scene_root(&ecs, Vec3::new(2.0, 0.0, 5.0));
+    let hat = {
+        let mut world = ecs.world_mut();
+        world.insert(player, Parent::new(level));
+        let capsule = ColliderShape::Capsule { radius: 0.5, half_height: 0.5 };
+        world.insert(player, Collider { shape: capsule, offset: Vec3::Y, ..Collider::default() });
+        let hat = world.spawn();
+        world.insert(hat, Parent::new(player));
+        world.insert(hat, Transform::from_translation(Vec3::new(0.0, 3.0, 0.0)));
+        world.insert(hat, Collider::cuboid(Vec3::splat(0.5)));
+        hat
+    };
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let mut ws = sim(&ecs, &seen);
+    ws.step();
+    ws.step();
+    ecs.world_mut().insert(player, Transform::from_translation(Vec3::new(2.0, 0.0, 0.0)));
+    ws.step();
+    ws.step();
+    let probe = seen;
+    let seen = seen_now(&probe);
+    assert_eq!(seen[1].0, None, "at z = 5, away from the ray");
+    assert_eq!(seen[3].0, Some((3.25, hat)), "walked under it: the hat's top first");
+    // The hat's collider taken off: the ray meets the player's own capsule
+    // (offset 1 up, 1 tall above its middle: its top at y = 2).
+    ecs.world_mut().remove::<Collider>(hat);
+    ws.step();
+    // The player gone, scene and all.
+    ecs.world_mut().despawn(player);
+    ws.step();
+    let seen = seen_now(&probe);
+    assert_eq!(seen[4].0.map(|(y, e)| ((y * 1e3).round() / 1e3, e)), Some((2.0, player)));
+    assert_eq!(seen[5].0, None);
+}
+
+fn seen_now(seen: &Seen) -> Vec<(Option<(f32, Entity)>, bool)> {
+    seen.lock().unwrap().clone()
+}
+
+/// No scene above it: skipped (with a warning), not an error.
+#[test]
+fn a_collider_with_no_scene_above_it_is_skipped() {
+    let ecs = Ecs::new();
+    {
+        let mut world = ecs.world_mut();
+        let loose = world.spawn();
+        world.insert(loose, Transform::from_translation(Vec3::ZERO));
+        world.insert(loose, Collider::default());
+    }
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let mut ws = sim(&ecs, &seen);
+    ws.step();
+    ws.step();
+    assert_eq!(seen.lock().unwrap()[1], (None, false));
 }

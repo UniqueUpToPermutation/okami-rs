@@ -153,8 +153,10 @@ pub struct SimParallel {
     pub default_scene: Child<DefaultScene>,
     pub animate: Child<crate::Animate>,
     pub propagate_transforms: Child<PropagateTransforms>,
-    /// Every `BoxCollider` in a tree, for the game's blocks to query.
-    pub collision: Child<crate::CollisionTree>,
+    /// The sim's delta to the collision world: what changed in the colliders.
+    pub collider_changes: Child<crate::ColliderChanges>,
+    /// The collision world (tag `COLLISION_WORLD`), for the game's blocks to query.
+    pub collision: Child<crate::CollisionWorldKeeper>,
     /// Every block's debug drawing, mailed to the renderer each step.
     pub debug_draw: Child<okami_visual::debug::CollectDebugDraw>,
     /// The default scene, until the workstream's Begin gets it (it hands
@@ -223,8 +225,9 @@ impl Block for SimParallel {
         let blocks = std::mem::take(&mut self.behaviour_blocks);
         r.child("run behaviours", crate::RunBehaviours::with_blocks(blocks));
         self.animate = r.child("animate", crate::Animate::default());
-        // The colliders' tree (tag COLLIDERS): game blocks request it.
-        self.collision = r.child("collision tree", crate::CollisionTree::default());
+        // The collision world (tag COLLISION_WORLD): game blocks request it.
+        self.collider_changes = r.child("collider changes", crate::ColliderChanges::default());
+        self.collision = r.child("collision world", crate::CollisionWorldKeeper::default());
         // Late: links the game's track control to `animate` (see `TrackControlLinks`).
         r.late_child("track control links", okami_ecs::TrackControlLinks, LateScope::Parallel);
         // What's turned on in VS Code's Debugging tab.

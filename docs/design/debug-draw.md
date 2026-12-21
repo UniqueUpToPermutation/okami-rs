@@ -112,7 +112,7 @@ Debug Visualizers…*), in running games and the scene editor alike:
 | Name | Draws | By |
 |---|---|---|
 | `navigation` | every `NavGraph`: nodes, and edges joining them | `DrawVisualizers` (okami-sim) |
-| `colliders` | every `BoxCollider`'s box | `DrawVisualizers` |
+| `colliders` | every `Collider`'s shape | `DrawVisualizers` |
 | `bounds` | the renderer's tree of boxes (as `show_bounds` does) | `ShowBounds` (okami-visual) |
 
 The extension sends all that's on (`visualizers`,

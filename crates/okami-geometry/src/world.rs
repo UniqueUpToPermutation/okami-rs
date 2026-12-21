@@ -5,7 +5,9 @@
 //! - **Everything is named by entity.** A node's id is its entity; a scene
 //!   is named by its root entity; a placed scene is a node of the scene
 //!   above whose id *is* that root, its collider that scene's TLAS
-//!   ([`NodeCollider::Scene`]). Deltas carry nothing else.
+//!   ([`NodeCollider::Scene`]). A root's own collider (a prefab whose top
+//!   entity is solid) is a node of its own scene, under the root's id.
+//!   Deltas carry nothing else.
 //! - **Only assets are shared.** A primitive is a node's own value; a mesh or
 //!   hull asset is an `Arc<dyn Collider>`, shared by every node, scene and
 //!   workstream naming it; a scene's TLAS belongs to this world alone and
@@ -185,13 +187,18 @@ impl InstanceSet for Tlas {
 pub enum WorldOp {
     /// A scene's TLAS, empty, for its root entity `root`. Placed in another
     /// scene by a [`WorldOp::Set`] of `root` there with
-    /// [`NodeCollider::Scene`]; until then a top scene, where queries start.
+    /// [`NodeCollider::Scene`]; until then a top scene, where queries start,
+    /// placed by a [`WorldOp::Move`] of `root`. If `root` was a node of
+    /// another scene, that node goes: set its collider again in its own
+    /// scene.
     AddScene { root: u64 },
     /// A scene's TLAS and everything in it: its nodes, the scenes placed in
     /// it, and its node in the scene above.
     RemoveScene { root: u64 },
     /// Adds node `id` to `scene` (by its root entity), or replaces it (moving
-    /// it there from another scene if it was in one).
+    /// it there from another scene if it was in one). With `id == scene`,
+    /// the root's own collider, relative to itself. A scene's root can't be
+    /// an ordinary node of another scene: only that scene's node there.
     Set {
         scene: u64,
         id: u64,
@@ -203,7 +210,12 @@ pub enum WorldOp {
         owner: Owner,
     },
     /// Moves node `id` (relative to its scene's root). Only from its owner.
+    /// A top scene's root: where that scene is in the world. (A root's own
+    /// collider moves with it; a `Set` changes where it is on it.)
     Move { id: u64, transform: Mat4 },
+    /// Removes node `id`; a scene's root: its own collider. A placed scene
+    /// leaves the scene above only by a `RemoveScene`, or a `Set` placing it
+    /// elsewhere.
     Remove { id: u64 },
 }
 
@@ -226,6 +238,13 @@ impl WorldOp {
 pub struct CollisionWorldDelta {
     from: Owner,
     ops: Vec<WorldOp>,
+}
+
+/// An empty delta from the sim (what a block's output starts as).
+impl Default for CollisionWorldDelta {
+    fn default() -> Self {
+        Self::new(Owner::Sim)
+    }
 }
 
 impl CollisionWorldDelta {
@@ -331,12 +350,23 @@ pub enum Refused {
     /// A transform that can't be undone (a scale of 0, a NaN): nothing
     /// changes.
     BadTransform,
+    /// An ordinary node `Set` for a scene's root in another scene: its own
+    /// collider goes in its own scene.
+    SceneRoot,
 }
 
-/// One scene's TLAS, and where it is.
-#[derive(Clone, Debug, Default)]
+/// One scene's TLAS, and where it is if it's a top scene (placed in
+/// another, its node there says).
+#[derive(Clone, Debug)]
 struct Scene<S> {
     set: S,
+    top: Placement,
+}
+
+impl<S: Default> Default for Scene<S> {
+    fn default() -> Self {
+        Self { set: S::default(), top: Placement::IDENTITY }
+    }
 }
 
 /// The scenes' TLASes, by root entity, and which scene each node is in:
@@ -363,9 +393,27 @@ impl<S: InstanceSet> CollisionWorld<S> {
         Self::default()
     }
 
-    /// Node `id`, if it's in a scene.
+    /// Node `id`, if it's in a scene: a placed scene's root, its node in the
+    /// scene above; a top scene's root, its own collider.
     pub fn node(&self, id: u64) -> Option<&Node> {
-        self.scenes.get(self.scene_of.get(&id)?)?.set.get(id)
+        match self.scene_of.get(&id) {
+            Some(scene) => self.scenes.get(scene)?.set.get(id),
+            None => self.scenes.get(&id)?.set.get(id),
+        }
+    }
+
+    /// Node `id` of scene `scene` (`id == scene`: the root's own collider).
+    pub fn node_in(&self, scene: u64, id: u64) -> Option<&Node> {
+        self.scenes.get(&scene)?.set.get(id)
+    }
+
+    /// Where top scene `root` is in the world (`None`: no such scene, or
+    /// it's placed in another).
+    pub fn top_placement(&self, root: u64) -> Option<&Placement> {
+        if self.scene_of.contains_key(&root) {
+            return None;
+        }
+        self.scenes.get(&root).map(|s| &s.top)
     }
 
     /// The scene node `id` is in (by root entity).
@@ -394,13 +442,13 @@ impl<S: InstanceSet> CollisionWorld<S> {
         self.scenes.keys().copied().filter(|root| !self.scene_of.contains_key(root))
     }
 
-    /// How many nodes, in every scene.
+    /// How many nodes, in every scene (a placed scene's node above counted).
     pub fn len(&self) -> usize {
-        self.scene_of.len()
+        self.scenes.values().map(|s| s.set.len()).sum()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.scene_of.is_empty()
+        self.scenes.values().all(|s| s.set.is_empty())
     }
 
     /// Carries out `delta`'s ops in order, then refits every placed scene
@@ -423,6 +471,12 @@ impl<S: InstanceSet> CollisionWorld<S> {
             &WorldOp::AddScene { root } => {
                 if self.scenes.contains_key(&root) {
                     return Err(Refused::SceneExists);
+                }
+                // An ordinary node until now: gone (its collider is set
+                // again in its own scene).
+                if let Some(old) = self.scene_of.remove(&root) {
+                    self.scenes.get_mut(&old).map(|s| s.set.remove(root));
+                    self.dirty.insert(old);
                 }
                 self.scenes.insert(root, Scene::default());
                 Ok(())
@@ -449,6 +503,24 @@ impl<S: InstanceSet> CollisionWorld<S> {
                     if self.chain(scene).any(|s| s == id) {
                         return Err(Refused::Cycle);
                     }
+                } else if id == scene {
+                    // The root's own collider, in its own scene.
+                    let node = Node {
+                        id,
+                        collider: collider.clone(),
+                        placement,
+                        layers: *layers,
+                        mask: *mask,
+                        owner: *owner,
+                    };
+                    let bounds = self.node_bounds(&node);
+                    if let Some(s) = self.scenes.get_mut(&scene) {
+                        s.set.set(node, bounds);
+                    }
+                    self.dirty.insert(scene);
+                    return Ok(());
+                } else if self.scenes.contains_key(&id) {
+                    return Err(Refused::SceneRoot);
                 }
                 // Moving to another scene: out of the old one first.
                 if let Some(&old) = self.scene_of.get(&id)
@@ -474,7 +546,12 @@ impl<S: InstanceSet> CollisionWorld<S> {
                 Ok(())
             }
             &WorldOp::Move { id, transform } => {
-                let scene = *self.scene_of.get(&id).ok_or(Refused::Missing)?;
+                let Some(&scene) = self.scene_of.get(&id) else {
+                    // A top scene's root: where the scene is.
+                    let top = self.scenes.get_mut(&id).ok_or(Refused::Missing)?;
+                    top.top = Placement::new(transform).ok_or(Refused::BadTransform)?;
+                    return Ok(());
+                };
                 let node = self.scenes.get(&scene).and_then(|s| s.set.get(id)).ok_or(Refused::Missing)?;
                 if node.owner != by {
                     return Err(Refused::NotOwner { owner: node.owner, by });
@@ -488,11 +565,15 @@ impl<S: InstanceSet> CollisionWorld<S> {
                 Ok(())
             }
             &WorldOp::Remove { id } => {
+                if let Some(own) = self.scenes.get_mut(&id) {
+                    // A scene's root: its own collider.
+                    own.set.remove(id).ok_or(Refused::Missing)?;
+                    self.dirty.insert(id);
+                    return Ok(());
+                }
                 let scene = self.scene_of.remove(&id).ok_or(Refused::Missing)?;
                 let node = self.scenes.get_mut(&scene).and_then(|s| s.set.remove(id));
                 self.dirty.insert(scene);
-                // A placed scene's node gone: it's a top scene now (its TLAS
-                // stays until a RemoveScene).
                 node.map(|_| ()).ok_or(Refused::Missing)
             }
         }
@@ -502,6 +583,9 @@ impl<S: InstanceSet> CollisionWorld<S> {
     fn remove_scene(&mut self, root: u64) {
         let Some(scene) = self.scenes.remove(&root) else { return };
         for node in scene.set.nodes() {
+            if node.id == root {
+                continue; // its own collider
+            }
             self.scene_of.remove(&node.id);
             if let NodeCollider::Scene = node.collider {
                 self.remove_scene(node.id);
@@ -577,7 +661,7 @@ impl<S: InstanceSet> CollisionWorld<S> {
         let mut best: Option<Hit> = None;
         for root in self.top_scenes() {
             let reach = best.map_or(max_t, |b| b.t);
-            if let Some(hit) = (SceneRef { world: self, root }).raycast(&Placement::IDENTITY, ray, reach, cx)
+            if let Some(hit) = (SceneRef { world: self, root }).raycast(&self.scenes[&root].top, ray, reach, cx)
                 && best.is_none_or(|b| hit.t < b.t)
             {
                 best = Some(hit);
@@ -589,7 +673,7 @@ impl<S: InstanceSet> CollisionWorld<S> {
     /// Every part `query` overlaps, until `f` says stop.
     pub fn overlap(&self, query: &Placed, cx: &mut QueryContext, mut f: impl FnMut(Part) -> Flow) -> Flow {
         for root in self.top_scenes() {
-            if (SceneRef { world: self, root }).overlap(&Placement::IDENTITY, query, cx, &mut f) == Flow::Stop {
+            if (SceneRef { world: self, root }).overlap(&self.scenes[&root].top, query, cx, &mut f) == Flow::Stop {
                 return Flow::Stop;
             }
         }
@@ -604,7 +688,7 @@ impl<S: InstanceSet> CollisionWorld<S> {
     /// Every part `query` touches or goes into, with how to push it out.
     pub fn contacts(&self, query: &Placed, cx: &mut QueryContext, mut f: impl FnMut(Part, Contact) -> Flow) -> Flow {
         for root in self.top_scenes() {
-            if (SceneRef { world: self, root }).contacts(&Placement::IDENTITY, query, cx, &mut f) == Flow::Stop {
+            if (SceneRef { world: self, root }).contacts(&self.scenes[&root].top, query, cx, &mut f) == Flow::Stop {
                 return Flow::Stop;
             }
         }
@@ -617,7 +701,7 @@ impl<S: InstanceSet> CollisionWorld<S> {
         let mut best: Option<Hit> = None;
         for root in self.top_scenes() {
             let reach = best.map_or(max_t, |b| b.t);
-            if let Some(hit) = (SceneRef { world: self, root }).shape_cast(&Placement::IDENTITY, query, motion, reach, cx)
+            if let Some(hit) = (SceneRef { world: self, root }).shape_cast(&self.scenes[&root].top, query, motion, reach, cx)
                 && best.is_none_or(|b| hit.t < b.t)
             {
                 best = Some(hit);
@@ -650,6 +734,12 @@ impl<S: InstanceSet> SceneRef<'_, S> {
         }
     }
 
+    /// `f` with `node`'s id added to the path, except a placed scene's own
+    /// collider, whose root ends the path already (a top scene's starts it).
+    fn within<R>(&self, cx: &mut QueryContext, node: &Node, f: impl FnOnce(&mut QueryContext) -> R) -> R {
+        if node.id == self.root && cx.part().last() == Some(self.root) { f(cx) } else { cx.within(node.id, f) }
+    }
+
     /// Every admitted node whose box may meet `near` (in the query's space),
     /// until `f` says stop.
     fn each_near(
@@ -670,7 +760,7 @@ impl<S: InstanceSet> SceneRef<'_, S> {
                     return true;
                 }
                 let inner = placement.then(&node.placement);
-                cx.within(node.id, |cx| self.with_collider(node, |c| f(cx, c, &inner))) == Flow::Continue
+                self.within(cx, node, |cx| self.with_collider(node, |c| f(cx, c, &inner))) == Flow::Continue
             });
             if finished { Flow::Continue } else { Flow::Stop }
         })
@@ -695,7 +785,7 @@ impl<S: InstanceSet> Collider for SceneRef<'_, S> {
                 }
                 let inner = placement.then(&node.placement);
                 let reach = best.map_or(max_t, |b| b.t);
-                let hit = cx.within(node.id, |cx| self.with_collider(node, |c| c.raycast(&inner, ray, reach, cx)))?;
+                let hit = self.within(cx, node, |cx| self.with_collider(node, |c| c.raycast(&inner, ray, reach, cx)))?;
                 if best.is_none_or(|b| hit.t < b.t) {
                     best = Some(hit);
                 }
@@ -1073,6 +1163,80 @@ mod tests {
         assert_eq!(refused, [Refused::BadTransform, Refused::BadTransform]);
         assert!(world.node(5).is_none());
         assert_eq!(world.node(1).unwrap().placement.to_query(), at(0.0, 0.0, 0.0));
+    }
+
+    /// A prefab whose top entity is solid (a player: root 500 with a
+    /// capsule of its own, a hat entity 501 above it), placed in the level.
+    #[test]
+    fn a_scene_root_has_a_collider_of_its_own() {
+        let mut world = row();
+        let mut delta = CollisionWorldDelta::new(Owner::Sim);
+        delta.add_scene(500);
+        let capsule = NodeCollider::Primitive(Convex::Capsule { half_height: 0.5, radius: 0.5 });
+        delta.set(500, 500, capsule, at(0.0, 1.0, 0.0), 1, 1, Owner::Sim); // its own, an offset up
+        delta.set(500, 501, cube(), at(0.0, 3.0, 0.0), 1, 1, Owner::Sim);
+        delta.set(LEVEL, 500, NodeCollider::Scene, at(10.0, 0.0, 0.0), 1, 1, Owner::Sim);
+        apply(&mut world, &delta);
+        let mut cx = QueryContext::default();
+        let hit = world.raycast(down(10.0, 0.0), 100.0, &mut cx).unwrap();
+        assert_eq!(hit.part.ids(), &[500, 501], "the hat first");
+        let side = Ray::new(Vec3::new(5.0, 1.0, 0.0), Vec3::X);
+        let hit = world.raycast(side, 100.0, &mut cx).unwrap();
+        assert_eq!(hit.part.ids(), &[500], "its own collider: the root once");
+        assert!((hit.t - 4.5).abs() < 1e-4, "{hit:?}");
+        // The player walks: its own collider and its hat go with it.
+        let mut delta = CollisionWorldDelta::new(Owner::Sim);
+        delta.move_to(500, at(10.0, 0.0, 7.0));
+        apply(&mut world, &delta);
+        assert_eq!(world.raycast(side, 100.0, &mut cx), None);
+        let side = Ray::new(Vec3::new(5.0, 1.0, 7.0), Vec3::X);
+        assert_eq!(ids(world.raycast(side, 100.0, &mut cx)), Some(vec![500]));
+        assert_eq!(world.node_in(500, 500).unwrap().placement.to_query(), at(0.0, 1.0, 0.0), "fixed on it");
+        // Removing its collider leaves the scene and the hat.
+        let mut delta = CollisionWorldDelta::new(Owner::Sim);
+        delta.remove(500);
+        delta.set(LEVEL, 500, cube(), Mat4::IDENTITY, 1, 1, Owner::Sim); // not an ordinary node elsewhere
+        let mut refused = Vec::new();
+        world.apply(&delta, |r| refused.push(r.why));
+        assert_eq!(refused, [Refused::SceneRoot]);
+        assert_eq!(world.raycast(side, 100.0, &mut cx), None);
+        assert_eq!(ids(world.raycast(down(10.0, 7.0), 100.0, &mut cx)), Some(vec![500, 501]));
+    }
+
+    #[test]
+    fn a_top_scene_is_where_its_root_is() {
+        let mut world = row();
+        let mut delta = CollisionWorldDelta::new(Owner::Sim);
+        delta.move_to(LEVEL, at(0.0, 0.0, 5.0));
+        delta.set(LEVEL, LEVEL, cube(), at(0.0, 0.0, -2.0), 1, 1, Owner::Sim); // the level's own
+        apply(&mut world, &delta);
+        let mut cx = QueryContext::default();
+        assert_eq!(world.raycast(down(2.0, 0.0), 100.0, &mut cx), None);
+        assert_eq!(ids(world.raycast(down(2.0, 5.0), 100.0, &mut cx)), Some(vec![2]));
+        assert_eq!(ids(world.raycast(down(0.0, 3.0), 100.0, &mut cx)), Some(vec![LEVEL]), "its own: the root");
+        assert_eq!(world.top_placement(LEVEL).unwrap().to_query(), at(0.0, 0.0, 5.0));
+        assert_eq!(world.len(), 4);
+    }
+
+    #[test]
+    fn a_node_that_becomes_a_scene_leaves_the_scene_it_was_in() {
+        let mut world = row();
+        let mut delta = CollisionWorldDelta::new(Owner::Sim);
+        delta.add_scene(2); // cube 2 gets a Prefab
+        apply(&mut world, &delta);
+        let mut cx = QueryContext::default();
+        assert_eq!(world.raycast(down(2.0, 0.0), 100.0, &mut cx), None, "its node in the level went");
+        let mut delta = CollisionWorldDelta::new(Owner::Sim);
+        delta.set(2, 2, cube(), Mat4::IDENTITY, 1, 1, Owner::Sim);
+        delta.set(LEVEL, 2, NodeCollider::Scene, at(2.0, 0.0, 0.0), 1, 1, Owner::Sim);
+        apply(&mut world, &delta);
+        assert_eq!(ids(world.raycast(down(2.0, 0.0), 100.0, &mut cx)), Some(vec![2]));
+        // Its scene removed: its own collider and its node above go too.
+        let mut delta = CollisionWorldDelta::new(Owner::Sim);
+        delta.remove_scene(2);
+        apply(&mut world, &delta);
+        assert_eq!(world.raycast(down(2.0, 0.0), 100.0, &mut cx), None);
+        assert_eq!((world.node(2).is_none(), world.len()), (true, 2));
     }
 
     #[test]
