@@ -335,7 +335,7 @@ fn a_dynamic_delta_spawns_fresh_instances() {
     assert_eq!(children(&world, first[0]), [first[1]]);
 }
 
-#[derive(Debug, Clone, PartialEq, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 struct Spin {
     speed: f32,

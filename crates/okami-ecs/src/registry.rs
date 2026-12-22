@@ -46,6 +46,14 @@ impl<T: Component> DynamicValue for T {
     }
 }
 
+/// Writes `entity`'s value of one registered type as a file writes it
+/// (`None`: it has none; the message: why it can't be written).
+pub type WriteFn = fn(&World, Entity) -> Option<Result<toml::Value, String>>;
+
+fn write<T: Component + Serialize>(world: &World, entity: Entity) -> Option<Result<toml::Value, String>> {
+    world.get::<T>(entity).map(|value| toml::Value::try_from(value).map_err(|e| e.to_string()))
+}
+
 /// Makes a value of one registered type from TOML (the message: why not).
 pub type MakeFn = fn(toml::Value) -> Result<Box<dyn DynamicValue>, String>;
 
@@ -58,6 +66,10 @@ struct Entry {
     type_name: &'static str,
     set: SetFn,
     make: MakeFn,
+    write: WriteFn,
+    /// A dump leaves it out: what it makes is in the world already
+    /// ([`set_generates`](ComponentRegistry::set_generates)).
+    generates: bool,
     choices: fn() -> BTreeMap<String, Vec<String>>,
     /// Its field names in its order (`field_names`).
     fields: fn() -> Vec<&'static str>,
@@ -88,7 +100,7 @@ pub enum ComponentError {
 /// ```
 /// use okami_ecs::{Component, ComponentRegistry, DynamicDelta};
 ///
-/// #[derive(Clone, serde::Deserialize)]
+/// #[derive(Clone, serde::Deserialize, serde::Serialize)]
 /// struct Speed(f32);
 /// impl Component for Speed {}
 ///
@@ -133,7 +145,10 @@ impl ComponentRegistry {
     /// Register `T` as `name`. Registering the same type under the same
     /// name again changes nothing; another type under a taken name is an
     /// error.
-    pub fn add<T: Component + Clone + DeserializeOwned>(&mut self, name: &str) -> Result<(), ComponentError> {
+    ///
+    /// `Serialize` must write what `Deserialize` reads: a dump of a world
+    /// ([`dump_world`](crate::dump_world)) writes each component with it.
+    pub fn add<T: Component + Clone + DeserializeOwned + Serialize>(&mut self, name: &str) -> Result<(), ComponentError> {
         if let Some(entry) = self.by_name.get(name) {
             return if entry.component == TypeId::of::<T>() {
                 Ok(())
@@ -146,6 +161,8 @@ impl ComponentRegistry {
             type_name: std::any::type_name::<T>(),
             set: set::<T>,
             make: make::<T>,
+            write: write::<T>,
+            generates: false,
             choices: crate::field_choices::<T>,
             fields: crate::choices::field_names::<T>,
             defaults: None,
@@ -167,6 +184,26 @@ impl ComponentRegistry {
             toml::Value::Table(defaults) => self.set_defaults(name, defaults),
             _ => Err(invalid("its default isn't written as a table".into())),
         }
+    }
+
+    /// Mark `name` as making entities of its own when the game starts (the
+    /// maze demo's `Maze` builds its walls): a dump of the world, which
+    /// writes those entities, leaves it out, or loading the dump would
+    /// make them twice.
+    pub fn set_generates(&mut self, name: &str) -> Result<(), ComponentError> {
+        let entry = self.by_name.get_mut(name).ok_or_else(|| ComponentError::Unknown(name.into()))?;
+        entry.generates = true;
+        Ok(())
+    }
+
+    /// The registered names a dump writes, sorted, each with the function
+    /// that writes it: every one but those that
+    /// [`generate`](Self::set_generates).
+    pub fn writers(&self) -> Vec<(&str, WriteFn)> {
+        let mut writers: Vec<(&str, WriteFn)> =
+            self.by_name.iter().filter(|(_, e)| !e.generates).map(|(n, e)| (n.as_str(), e.write)).collect();
+        writers.sort_unstable_by_key(|(n, _)| *n);
+        writers
     }
 
     /// What `name`'s fields are when a file leaves them out, written as a

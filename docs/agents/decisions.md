@@ -3175,3 +3175,28 @@ WorldTransform of the camera as the view transform".
   renderer across both workstreams, and play steps paced by frames.
 - **After ■ the view keeps where Play left the orbit camera**, through the
   scene's camera only if it was before ▶ (as before).
+
+## 2026-12-22: dumping the world to a scene file
+
+- **A dump button in the scene editor** (owner: "it would be useful to dump
+  everything to a scene file so that we can recreate bugs like this ...
+  add a dump option to the scene viewer that opens a save file dialog").
+  The helper writes the world as it is (the played world during Play)
+  and the extension asks where to save it once it's back, so the dump is
+  of the moment of the click.
+- **Flat** (owner's choice of three): every entity as it is, the hierarchy
+  by name, no `Prefab`s once expanded; a component that makes entities of
+  its own (`Maze`) is marked by the game (`set_generates`) and left out,
+  or loading would make them twice. Rejected: waiting for components that
+  expand into entities (step 5 of editor-blocks) first; writing only the
+  file's entities plus overrides (entities spawned at run time have no
+  stable names to match).
+- **Every registered component must `Serialize`** (agent's): `add` requires
+  it, so a dump never silently drops a type. The renderer's draws gained
+  derives (`MeshDraw`, `SpriteDraw`, `TextDraw`, `SkinnedDraw`, `Sky`;
+  `Pose` and `TextString` through their file forms).
+- **During Play the play dumps** (agent's): the editor mails
+  `PlayMail::Dump` and the play writes its world between its steps (only
+  one thread may borrow the world); the text comes back in `PlayFrame`.
+- **Snapping moved to the bottom left of the viewport** (owner), its own
+  bar, out of the top-right toolbar; the error box sits above it.

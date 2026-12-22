@@ -47,11 +47,11 @@ impl Component for TextDraw {}
 ///
 /// In a scene file: `[entity.Pose]`, empty (the game fills it) or with
 /// `joints = [{ translation = [..] }, ..]`.
-#[derive(Debug, Clone, Default, PartialEq, serde::Deserialize)]
-#[serde(from = "PoseFile")]
+#[derive(Debug, Clone, Default, PartialEq, serde::Deserialize, serde::Serialize)]
+#[serde(from = "PoseFile", into = "PoseFile")]
 pub struct Pose(Vec<Transform>);
 
-#[derive(serde::Deserialize)]
+#[derive(serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 struct PoseFile {
     #[serde(default)]
@@ -61,6 +61,12 @@ struct PoseFile {
 impl From<PoseFile> for Pose {
     fn from(file: PoseFile) -> Self {
         Self(file.joints)
+    }
+}
+
+impl From<Pose> for PoseFile {
+    fn from(pose: Pose) -> Self {
+        Self { joints: pose.0 }
     }
 }
 
@@ -91,11 +97,11 @@ impl Component for Pose {}
 /// has both.
 ///
 /// In a scene file: `[entity.TextString]` with `text = "..."`.
-#[derive(Debug, Clone, Default, PartialEq, serde::Deserialize)]
-#[serde(from = "TextFile")]
+#[derive(Debug, Clone, Default, PartialEq, serde::Deserialize, serde::Serialize)]
+#[serde(from = "TextFile", into = "TextFile")]
 pub struct TextString(String);
 
-#[derive(serde::Deserialize)]
+#[derive(serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 struct TextFile {
     text: String,
@@ -104,6 +110,12 @@ struct TextFile {
 impl From<TextFile> for TextString {
     fn from(file: TextFile) -> Self {
         Self(file.text)
+    }
+}
+
+impl From<TextString> for TextFile {
+    fn from(text: TextString) -> Self {
+        Self { text: text.0 }
     }
 }
 
@@ -239,7 +251,7 @@ impl Component for RenderSceneGlobals {}
 /// everything (once it has a backend). The first entity's with one.
 ///
 /// In a scene file: `[entity.Sky]` with `material = "..."`.
-#[derive(Debug, Clone, PartialEq, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Sky {
     pub material: Resource<Material>,

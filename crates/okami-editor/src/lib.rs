@@ -560,6 +560,25 @@ impl Session {
         true
     }
 
+    /// `dump`: the world as a scene file (`dumped`). During Play it comes
+    /// back with the play's next step: steps (each asking a frame, so a
+    /// step of the play) until it does.
+    pub fn dump(&mut self) -> Result<String, String> {
+        let mut said = self.command(SceneCommand::Dump);
+        for _ in 0..200 {
+            let dumped = said.iter().find_map(|event| match event {
+                SceneEvent::Dumped { text, .. } => Some(text.clone()),
+                _ => None,
+            });
+            if let Some(text) = dumped {
+                return Ok(text);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5)); // the play's on its own thread
+            said = self.step(true);
+        }
+        Err("no dump came back".into())
+    }
+
     /// ■: steps until the play has stopped, and the scene is made again.
     pub fn stop_play(&mut self) {
         let mut said = self.command(SceneCommand::Play { on: false });

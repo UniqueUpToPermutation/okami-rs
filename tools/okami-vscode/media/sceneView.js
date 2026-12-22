@@ -316,6 +316,8 @@ for (const [key, input] of STEPS) {
 setSnap(snap);
 
 home.addEventListener("click", () => send({ type: "home" }));
+const dump = /** @type {HTMLButtonElement} */ (document.getElementById("dump"));
+dump.addEventListener("click", () => send({ type: "dump" }));
 play.addEventListener("click", () => send({ type: "play", on: !play.classList.contains("on") }));
 through.addEventListener("click", () => send({ type: "through", on: !through.classList.contains("on") }));
 restart.addEventListener("click", () => vscode.postMessage({ type: "restart" }));

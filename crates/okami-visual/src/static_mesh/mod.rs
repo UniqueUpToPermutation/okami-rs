@@ -35,7 +35,7 @@ pub const DEFAULT_VERTEX: &str = include_str!("vertex.wgsl");
 /// no material: the engine's default, a purple and orange checker,
 /// [`DEFAULT_MATERIAL`](okami_asset::import::engine::DEFAULT_MATERIAL)) and
 /// `color` (default white).
-#[derive(Debug, Clone, PartialEq, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
 #[serde(try_from = "MeshDrawFile")]
 pub struct MeshDraw {
     pub mesh: Resource<Mesh>,

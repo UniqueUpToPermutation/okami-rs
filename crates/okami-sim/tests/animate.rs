@@ -17,7 +17,7 @@ use okami_visual::{
 };
 
 /// A level, to animate a component that isn't a transform.
-#[derive(Debug, Clone, PartialEq, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
 struct Level {
     value: f32,
 }

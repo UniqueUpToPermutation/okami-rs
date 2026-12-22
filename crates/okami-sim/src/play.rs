@@ -4,16 +4,17 @@
 //! instead of to the renderer.
 //!
 //! ```text
-//!  editor ──PLAY: start · view · step { delta } · stop──▶ play (its own thread)
+//!  editor ──PLAY: start · view · step { delta } · dump · stop──▶ play (its own thread)
 //!  play   Begin  AwaitPlay: sleeps until told; start: the scene's clock from
 //!                0 (the editor has put the scene in the world already); stop
 //!                despawns what played (all but the editor's own entities
 //!                and the scene's globals); a step (or stop) is timed as the
-//!                game's are ── SIM_CLOCK; the editor's view ── EDITOR_VIEW
+//!                game's are ── SIM_CLOCK; the editor's view ── EDITOR_VIEW;
+//!                dump: the world as a scene file, now ── PLAY_DUMP
 //!         Parallel  database load, SimParallel (the game's blocks, behaviours,
 //!                animations, ...; `follow editor view`), database store:
 //!                this step's RenderDelta
-//!         End    PlayPublish ──PLAYED: { delta, time, scene camera, stopped }──▶ editor
+//!         End    PlayPublish ──PLAYED: { delta, time, scene camera, dump, stopped }──▶ editor
 //! ```
 //!
 //! The project's sim module adds it when it's `paused` with `play` (the
@@ -27,7 +28,9 @@
 //! hands each step an emptied one (or none, at first) to be filled.
 
 use okami_block::{In, Inbox, Io, Out, Outbox, Phased, Ports, SHOULD_LOOP, Tag, Waited, Workstream};
-use okami_ecs::{Ecs, EcsParallel, EditorOnly, Entity, Query, Scene, Store, WorldTransform};
+use okami_ecs::{
+    ComponentRegistry, Dump, Ecs, EcsParallel, EditorOnly, Entity, Query, Scene, Store, World, WorldTransform,
+};
 use okami_visual::{Camera, PlacedCamera, RenderDelta, Transform, ViewCamera, glam::Mat4, okami_asset::Resource};
 
 use crate::{EMPTY_RENDER_DELTA, GameBlock, SIM_CLOCK, SIM_STEP, START_SCENE, SimParallel, SimSettings, SimStep, StepClock};
@@ -45,9 +48,24 @@ pub enum PlayMail {
     /// Take one step: its delta to fill (emptied, back from the renderer;
     /// `None`: make one).
     Step(Option<RenderDelta>),
+    /// Write the played world as a scene file ([`dump_scene`]), as it is
+    /// before the next step: sent back with that step
+    /// ([`PlayFrame::dump`]).
+    Dump,
     /// Throw the played scene away: one more step says so (its delta
     /// despawns it), `stopped`.
     Stop,
+}
+
+/// The scene a world holds, as a scene file ([`okami_ecs::dump_world`],
+/// with the process's [`ComponentRegistry`]): every entity but the
+/// editor's own ([`EditorOnly`]) and the scene's globals. To keep the
+/// state a bug left the game in, and load it again.
+pub fn dump_scene(world: &World) -> Dump {
+    let registry = ComponentRegistry::global().read().unwrap_or_else(|p| p.into_inner());
+    okami_ecs::dump_world(world, &registry, |world, e| {
+        world.get::<EditorOnly>(e).is_none() && world.get::<okami_visual::RenderSceneGlobals>(e).is_none()
+    })
 }
 
 /// Where the scene editor looks from during Play: its camera (an
@@ -77,6 +95,9 @@ pub struct PlayFrame {
     /// Where the camera looked through is, as the step began (while the
     /// view is a scene camera): for the orbit camera to start from there.
     pub scene_camera: Option<PlacedCamera>,
+    /// The world as a scene file, as this step began: a [`PlayMail::Dump`]
+    /// came with it.
+    pub dump: Option<Dump>,
     /// The play stopped: this delta despawns what it played.
     pub stopped: bool,
 }
@@ -95,6 +116,8 @@ const PLAY_STEP: Tag<PlayStep> = Tag::named("okami_sim::play_step");
 const EDITOR_VIEW: Tag<Option<EditorView>> = Tag::named("okami_sim::editor_view");
 /// From [`FollowEditorView`] to [`PlayPublish`]: the scene camera looked through.
 const SCENE_VIEW: Tag<Option<PlacedCamera>> = Tag::named("okami_sim::scene_view");
+/// From [`AwaitPlay`] to [`PlayPublish`]: the world dumped, if asked.
+const PLAY_DUMP: Tag<Option<Dump>> = Tag::named("okami_sim::play_dump");
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, okami_block::Describe)]
 pub struct PlayStep {
@@ -137,6 +160,9 @@ pub struct AwaitPlay {
     /// Where the editor looks from: the last it said.
     #[output(provides = EDITOR_VIEW)]
     pub view: Out<Option<EditorView>>,
+    /// The world as a scene file, if the editor asked.
+    #[output(provides = PLAY_DUMP)]
+    pub dump: Out<Option<Dump>>,
     /// Deltas to fill, the editor's.
     #[state]
     pool: Vec<RenderDelta>,
@@ -156,6 +182,7 @@ impl AwaitPlay {
             empty_render_delta: Out::default(),
             play: Out::default(),
             view: Out::default(),
+            dump: Out::default(),
             pool: Vec::new(),
             clock: StepClock::default(),
         }
@@ -191,6 +218,7 @@ impl okami_block::Block for AwaitPlay {
         *io.write(self.play) = PlayStep::default();
         *io.write(self.empty_render_delta) = None;
         *io.write(self.start) = None;
+        *io.write(self.dump) = None;
         let (mut steps, mut stopped) = (0usize, false);
         while steps == 0 && !stopped {
             if io.wait(self.mail, None) == Waited::Interrupted {
@@ -203,6 +231,8 @@ impl okami_block::Block for AwaitPlay {
                         *io.write(self.view) = None;
                     }
                     PlayMail::View(view) => *io.write(self.view) = Some(view),
+                    // Between steps: the world is still, and only the play's.
+                    PlayMail::Dump => *io.write(self.dump) = Some(dump_scene(&self.ecs.world())),
                     PlayMail::Step(delta) => {
                         self.pool.extend(delta);
                         steps += 1;
@@ -301,6 +331,8 @@ pub struct PlayPublish {
     pub step: In<SimStep>,
     #[input(requests = SCENE_VIEW)]
     pub scene_view: In<Option<PlacedCamera>>,
+    #[input(take, requests = PLAY_DUMP)]
+    pub dump: In<Option<Dump>>,
     #[outbox(requests = PLAYED)]
     pub played: Outbox<PlayFrame>,
     #[output(initial = true, provides = SHOULD_LOOP)]
@@ -319,6 +351,7 @@ impl okami_block::Block for PlayPublish {
         };
         let time = io.read(self.step).time;
         let scene_camera = *io.read(self.scene_view);
-        io.send(self.played, PlayFrame { delta, time, scene_camera, stopped: play.stopped });
+        let dump = io.take(self.dump);
+        io.send(self.played, PlayFrame { delta, time, scene_camera, dump, stopped: play.stopped });
     }
 }

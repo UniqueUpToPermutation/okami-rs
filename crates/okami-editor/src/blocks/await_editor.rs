@@ -13,7 +13,10 @@ use okami_ecs::Ecs;
 use okami_protocol::scene::{SceneCommand, SceneEvent};
 use okami_sim::play::{PLAYED, PlayFrame};
 
-use super::{BEGIN_EVENTS, COMMANDS, DRAWN_FRAME, FRAME_DUE, PLAY_PHASE, PLAYED_CAMERA, PLAYED_FRAMES, PlayPhase, STEP_PLAY};
+use super::{
+    BEGIN_EVENTS, COMMANDS, DRAWN_FRAME, DUMP_PLAY, FRAME_DUE, PLAY_PHASE, PLAYED_CAMERA, PLAYED_FRAMES, PlayPhase,
+    STEP_PLAY,
+};
 use crate::Image;
 
 /// At most this many frames a second (and only while fewer than
@@ -56,6 +59,11 @@ pub enum Pace {
 /// other commands wait until
 /// the world is the editor's again. A play step is asked for with each
 /// frame ([`STEP_PLAY`], mailed by End), one at a time.
+///
+/// `dump` writes the world as a scene file (`dumped`): here and now while
+/// the world is the editor's (Begin runs alone); while the play has it,
+/// End mails the play to ([`DUMP_PLAY`]), and the dump comes back with
+/// its next step.
 ///
 /// `quit` (or stdin closing) sets the flag the helper's main thread
 /// watches, and stops the frames.
@@ -101,6 +109,9 @@ pub struct AwaitEditor {
     /// Ask the play for a step this step.
     #[output(provides = STEP_PLAY)]
     pub step_play: Out<bool>,
+    /// Ask the play for a dump of its world this step.
+    #[output(provides = DUMP_PLAY)]
+    pub dump_play: Out<bool>,
     next_frame: Instant,
     busy_until: Instant,
     /// Frames sent to be shown, not yet shown.
@@ -142,6 +153,7 @@ impl AwaitEditor {
             run_parallel: Out::default(),
             events: Out::default(),
             step_play: Out::default(),
+            dump_play: Out::default(),
             next_frame: now,
             busy_until: now + SETTLE,
             in_flight: 0,
@@ -174,6 +186,7 @@ impl Block for AwaitEditor {
     fn process(&mut self, io: &Io) {
         *io.write(self.frame_due) = false;
         *io.write(self.step_play) = false;
+        *io.write(self.dump_play) = false;
         io.write(self.received).clear(); // read by many, taken by none
         if self.pace == Pace::Live && self.wait(io) == Waited::Interrupted {
             return; // shutting down
@@ -185,13 +198,16 @@ impl Block for AwaitEditor {
         {
             return;
         }
-        let played: Vec<PlayFrame> = io.receive(self.played).collect();
+        let mut played: Vec<PlayFrame> = io.receive(self.played).collect();
         if !played.is_empty() {
             self.stepping = false;
         }
         self.stop_back |= played.iter().any(|frame| frame.stopped);
         let now = Instant::now();
         let mut events = io.write(self.events);
+        for dump in played.iter_mut().filter_map(|frame| frame.dump.take()) {
+            events.push(SceneEvent::Dumped { text: dump.text, warnings: dump.warnings });
+        }
         // A phase lasts one step, but for playing and stopping.
         self.play = match self.play {
             PlayPhase::Starting => PlayPhase::Handing,
@@ -214,6 +230,17 @@ impl Block for AwaitEditor {
                         self.quit.store(true, Ordering::SeqCst);
                     }
                     SceneCommand::Unknown => {}
+                    SceneCommand::Dump => match self.play {
+                        // The play's world, as its next step begins.
+                        PlayPhase::On => *io.write(self.dump_play) = true,
+                        // Stopping: after, the scene made again.
+                        phase if phase.away() => self.held.push(SceneCommand::Dump),
+                        // Begin runs alone: the world is still.
+                        _ => {
+                            let dump = okami_sim::play::dump_scene(&self.ecs.world());
+                            events.push(SceneEvent::Dumped { text: dump.text, warnings: dump.warnings });
+                        }
+                    },
                     SceneCommand::Play { on: true } => {
                         self.busy_until = now + SETTLE;
                         if self.play != PlayPhase::Off {

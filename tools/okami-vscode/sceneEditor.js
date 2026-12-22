@@ -457,6 +457,9 @@ function attach(context, panel, document, dir, rel, file, log) {
             editor.playing = !!event.on;
             showEntity();
             break;
+          case "dumped":
+            if (typeof event.text === "string") saveDump(document.uri, event.text, event.warnings);
+            break;
           case "stopped":
             helper = undefined;
             ready = false;
@@ -726,6 +729,33 @@ function attach(context, panel, document, dir, rel, file, log) {
   panel.webview.html = pageHtml(panel.webview, media);
 }
 
+/**
+ * The world the helper dumped (the toolbar's dump button: the played world
+ * during Play), saved where the user says: beside the scene to start with.
+ * @param {vscode.Uri} scene @param {string} text @param {unknown} warnings
+ */
+async function saveDump(scene, text, warnings) {
+  const base = path.basename(scene.fsPath).replace(/\.scene\.toml$/, "");
+  const stamp = new Date().toISOString().slice(0, 19).replace(/[-:]/g, "").replace("T", "-");
+  const target = await vscode.window.showSaveDialog({
+    defaultUri: vscode.Uri.file(path.join(path.dirname(scene.fsPath), `${base}.dump-${stamp}.scene.toml`)),
+    filters: { Scene: ["toml"] },
+    title: "Save the world as a scene",
+  });
+  if (!target) return;
+  try {
+    await vscode.workspace.fs.writeFile(target, Buffer.from(text, "utf8"));
+  } catch (err) {
+    vscode.window.showErrorMessage(`Couldn't save the dump: ${err}`);
+    return;
+  }
+  const left = Array.isArray(warnings) ? warnings.length : 0;
+  const note = left > 0 ? ` (${left} thing${left === 1 ? "" : "s"} left out: see the comments at its top)` : "";
+  vscode.window.showInformationMessage(`Saved the world as ${path.basename(target.fsPath)}${note}.`, "Open").then((open) => {
+    if (open) vscode.commands.executeCommand("vscode.openWith", target, VIEW_TYPE);
+  });
+}
+
 /** The gizmo modes' toolbar icons (16 × 16, drawn in the text colour): mode, tooltip, SVG. */
 const ICONS = [
   [
@@ -754,6 +784,8 @@ const CAMERA_ICON = `<svg viewBox="0 0 16 16"><rect x="1.5" y="5.5" width="9" he
 /** The Play button's icons: a triangle, and (playing) a square to stop. */
 const PLAY_ICON = `<svg viewBox="0 0 16 16"><path d="M4.5 2.5v11l9-5.5z"/></svg>`;
 const STOP_ICON = `<svg viewBox="0 0 16 16"><rect x="3.5" y="3.5" width="9" height="9"/></svg>`;
+/** The dump button's icon: an arrow down into a tray. */
+const DUMP_ICON = `<svg viewBox="0 0 16 16"><path d="M8 1.5v8.5M4.5 6.5L8 10l3.5-3.5M1.5 10.5v4h13v-4"/></svg>`;
 /** The Home button's icon: a house. */
 const HOME_ICON = `<svg viewBox="0 0 16 16"><path d="M1.5 7.5L8 1.8l6.5 5.7M3.5 6v8.5h3.5v-4h2v4h3.5V6"/></svg>`;
 
@@ -804,17 +836,18 @@ function pageHtml(webview, media) {
     color: var(--vscode-foreground); border: 1px solid var(--vscode-focusBorder); }
   #view { width: 100%; height: 100%; display: block; user-select: none; }
   #toolbar { position: absolute; top: 6px; right: 6px; display: flex; gap: 4px; }
+  /* The snap bar: the magnet and its steps, bottom left. */
+  #snap { position: absolute; left: 6px; bottom: 6px; display: flex; gap: 1px; align-items: stretch; }
   button { background: var(--vscode-button-secondaryBackground); color: var(--vscode-button-secondaryForeground);
            border: none; padding: 3px 9px; border-radius: 2px; cursor: pointer; font: inherit; }
-  #toolbar button { width: 26px; height: 26px; padding: 0; display: flex; align-items: center; justify-content: center; }
-  #toolbar svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.4;
+  #toolbar button, #snap button { width: 26px; height: 26px; padding: 0; display: flex; align-items: center; justify-content: center; }
+  #toolbar svg, #snap svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.4;
                  stroke-linecap: round; stroke-linejoin: round; }
   button:hover { background: var(--vscode-button-secondaryHoverBackground); }
   button:disabled { opacity: 0.4; cursor: default; }
   button:disabled:hover { background: var(--vscode-button-secondaryBackground); }
   button.on { background: var(--vscode-button-background); color: var(--vscode-button-foreground); }
   #modes { display: flex; gap: 1px; margin-right: 6px; }
-  #snap { display: flex; gap: 1px; margin-right: 6px; align-items: stretch; }
   #snap input { width: 64px; height: 26px; box-sizing: border-box; padding: 0 4px; font: inherit; border-radius: 2px;
                 background: var(--vscode-input-background); color: var(--vscode-input-foreground);
                 border: 1px solid var(--vscode-input-border, transparent); }
@@ -828,13 +861,14 @@ function pageHtml(webview, media) {
   #status-box { position: absolute; inset: 0; pointer-events: none; }
   #status-box button { pointer-events: auto; }
   #restart { display: none; margin: 1em auto; }
-  #error { display: none; position: absolute; left: 6px; right: 6px; bottom: 6px; padding: 6px 9px; white-space: pre-wrap;
+  #error { display: none; position: absolute; left: 6px; right: 6px; bottom: 38px; padding: 6px 9px; white-space: pre-wrap;
            background: var(--vscode-inputValidation-errorBackground); border: 1px solid var(--vscode-inputValidation-errorBorder); }
 </style>
 </head>
 <body>
 <div id="viewport"><img id="view" alt=""></div>
-<div id="toolbar"><button id="play" title="Play the scene as the game would (its behaviours, animations and the game's blocks); edits wait until it stops" aria-label="Play" data-play="${encodeURIComponent(PLAY_ICON)}" data-stop="${encodeURIComponent(STOP_ICON)}">${PLAY_ICON}</button><div id="modes">${ICONS.map(([mode, title, svg]) => `<button data-mode="${mode}" title="${title}" aria-label="${title}">${svg}</button>`).join("")}</div><div id="snap"><button id="snap-on" title="Snap the gizmo's drags to steps (Ctrl/Cmd held while dragging: the other way)" aria-label="Snap">${MAGNET_ICON}</button><input id="snap-translate" type="number" min="0" step="0.05" title="Move step" aria-label="Move step"><input id="snap-rotate" type="number" min="0" step="1" title="Turn step (degrees)" aria-label="Turn step in degrees"><input id="snap-scale" type="number" min="0" step="0.05" title="Scale step" aria-label="Scale step"></div><button id="through" title="Look through the scene's camera, at the playhead (turning the view leaves it; while playing, the mouse is then the game's)" aria-label="Look through the scene's camera" disabled>${CAMERA_ICON}</button><button id="home" title="The camera back where it started" aria-label="Home">${HOME_ICON}</button></div>
+<div id="toolbar"><button id="play" title="Play the scene as the game would (its behaviours, animations and the game's blocks); edits wait until it stops" aria-label="Play" data-play="${encodeURIComponent(PLAY_ICON)}" data-stop="${encodeURIComponent(STOP_ICON)}">${PLAY_ICON}</button><div id="modes">${ICONS.map(([mode, title, svg]) => `<button data-mode="${mode}" title="${title}" aria-label="${title}">${svg}</button>`).join("")}</div><button id="through" title="Look through the scene's camera, at the playhead (turning the view leaves it; while playing, the mouse is then the game's)" aria-label="Look through the scene's camera" disabled>${CAMERA_ICON}</button><button id="home" title="The camera back where it started" aria-label="Home">${HOME_ICON}</button><button id="dump" title="Save the world as it is now as a scene file (while playing: the played world), to load again and see a bug again" aria-label="Dump the world to a scene file">${DUMP_ICON}</button></div>
+<div id="snap"><button id="snap-on" title="Snap the gizmo's drags to steps (Ctrl/Cmd held while dragging: the other way)" aria-label="Snap">${MAGNET_ICON}</button><input id="snap-translate" type="number" min="0" step="0.05" title="Move step" aria-label="Move step"><input id="snap-rotate" type="number" min="0" step="1" title="Turn step (degrees)" aria-label="Turn step in degrees"><input id="snap-scale" type="number" min="0" step="0.05" title="Scale step" aria-label="Scale step"></div>
 <div id="status-box"><div id="status">Starting…</div><div style="position:absolute;left:0;right:0;top:60%;text-align:center"><button id="restart">Restart the helper</button></div></div>
 <div id="error"></div>
 <script type="module" nonce="${nonce}" src="${script}"></script>

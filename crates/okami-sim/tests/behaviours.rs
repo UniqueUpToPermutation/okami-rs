@@ -16,7 +16,7 @@ use okami_visual::{
 };
 
 /// A level a behaviour sets: a component other than a transform.
-#[derive(Debug, Clone, PartialEq, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
 struct Level {
     value: f32,
 }

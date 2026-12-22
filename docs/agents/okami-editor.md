@@ -234,6 +234,14 @@ editor's Parallel phase is skipped and the editor **forwards**
   text, `view` takes the orbit camera where Play left it, through the
   scene's camera if it was before ▶. `playing { on }` is said each way.
 
+**`dump`** (the world as a scene file, `dumped { text, warnings }`):
+`await editor` dumps at once while the world is the editor's (Begin runs
+alone; `okami_sim::play::dump_scene`); while it's the play's (**On**) it
+sets `DUMP_PLAY`, `publish frame` mails `PlayMail::Dump` before the step,
+the play's `AwaitPlay` dumps between steps and `PlayPublish` sends it back
+in that step's `PlayFrame::dump`, which `await editor` says as `dumped`.
+Asked while stopping, it waits (held) and dumps the scene made again.
+
 Tested end to end in okami-examples' `tests/all/editor_helper.rs` and by
 `Session` in `tests/all/editor.rs`.
 
@@ -247,7 +255,7 @@ play on threads. `command` mails a command and steps the editor (what it
 said comes back; `picks` and `placed` are kept); `render()` steps the
 editor with a frame due, the renderer once, and the editor again, and
 returns the frame; `scene`, `select`, `pointer`, `play`, `stop_play`, ...
-wrap the commands; `world()`, `entity(i)`, `gizmo()`, `orbit()`, `view()`,
+wrap the commands (`dump()` steps until the dump comes back); `world()`, `entity(i)`, `gizmo()`, `orbit()`, `view()`,
 `through()`, `selection()` read the world and the blocks back.
 
 ## Gizmo (`gizmo.rs`)

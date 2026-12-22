@@ -41,7 +41,7 @@ pub const PRELUDE: &str = include_str!("prelude.wgsl");
 pub const DEFAULT_VERTEX: &str = include_str!("vertex.wgsl");
 
 /// Horizontal alignment of each line around the text's origin.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum TextAlign {
     #[default]
@@ -60,7 +60,7 @@ pub enum TextAlign {
 /// In a scene file: `[entity.TextDraw]` with `font`, `material` (paths),
 /// `color` (white), `size` (1) and `align` (`"left"`, `"center"`,
 /// `"right"`).
-#[derive(Debug, Clone, PartialEq, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct TextDraw {
     pub font: Resource<Font>,

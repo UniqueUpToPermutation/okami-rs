@@ -34,7 +34,7 @@ fn compile(text: &str) -> Result<Vec<u8>, String> {
 }
 
 /// A component that holds an asset, as draws do.
-#[derive(Debug, Clone, serde::Deserialize)]
+#[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 struct Model {
     mesh: Resource<Mesh>,
@@ -46,7 +46,7 @@ fn register_model() {
 }
 
 /// An asset and a number: a draw with an animated colour.
-#[derive(Debug, Clone, serde::Deserialize)]
+#[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 struct Lamp {
     mesh: Resource<Mesh>,

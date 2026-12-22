@@ -40,7 +40,7 @@ pub const DEFAULT_VERTEX: &str = include_str!("vertex.wgsl");
 ///
 /// In a scene file: `[entity.SkinnedDraw]` with `mesh`, `skeleton`,
 /// `material` (paths) and `color` (default white).
-#[derive(Debug, Clone, PartialEq, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct SkinnedDraw {
     /// Of skinned vertices.

@@ -8,7 +8,7 @@ use okami_visual::{
     runtime::{DRAWN, FRAME_DELTA},
 };
 
-use super::{FRAME_DRAW, FRAME_DUE, PICK_REQUEST, PLAY_PHASE, PLAY_VIEW, PLAYED_FRAMES, PlayPhase, STEP_PLAY};
+use super::{DUMP_PLAY, FRAME_DRAW, FRAME_DUE, PICK_REQUEST, PLAY_PHASE, PLAY_VIEW, PLAYED_FRAMES, PlayPhase, STEP_PLAY};
 use okami_sim::play::EditorView;
 
 /// Emptied deltas kept to be filled again, at most.
@@ -24,7 +24,8 @@ const POOL: usize = 8;
 /// Play's mail goes from here, after the step's database store (the play
 /// may take the world then): `start` once the scene made again is in the
 /// world (the world's changes start again for the play: it sees it
-/// whole), the view when Begin's `play view` changes it, a step when
+/// whole), the view when Begin's `play view` changes it, `dump` when
+/// Begin asks (before the step it comes back with), a step when
 /// Begin asks for one (with a frame), `stop`. Keeps the workstream looping.
 #[derive(Ports)]
 pub struct PublishFrame {
@@ -42,6 +43,8 @@ pub struct PublishFrame {
     pub phase: In<PlayPhase>,
     #[input(requests = STEP_PLAY)]
     pub step_play: In<bool>,
+    #[input(requests = DUMP_PLAY)]
+    pub dump_play: In<bool>,
     #[input(requests = PLAY_VIEW)]
     pub play_view: In<Option<EditorView>>,
     #[input(take, requests = PLAYED_FRAMES)]
@@ -76,6 +79,7 @@ impl PublishFrame {
             frame_due: In::default(),
             phase: In::default(),
             step_play: In::default(),
+            dump_play: In::default(),
             play_view: In::default(),
             played: In::default(),
             pick_request: In::default(),
@@ -115,6 +119,9 @@ impl Block for PublishFrame {
         }
         if let Some(view) = *io.read(self.play_view) {
             io.send(self.play, PlayMail::View(view));
+        }
+        if *io.read(self.dump_play) {
+            io.send(self.play, PlayMail::Dump);
         }
         let draw = io.take(self.frame_draw);
         let pick = io.take(self.pick_request);

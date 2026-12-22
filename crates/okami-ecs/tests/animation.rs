@@ -21,7 +21,7 @@ fn load(text: &str) -> Result<(Scene, DynamicDelta), String> {
 }
 
 /// A brightness, to animate a number.
-#[derive(Debug, Clone, PartialEq, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 struct Glow {
     level: f32,
@@ -342,7 +342,7 @@ fn a_machine_plays_its_state_and_blends_on_a_trigger() {
 }
 
 /// Something shown or not, as a state machine's states say.
-#[derive(Debug, Clone, PartialEq, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields, default)]
 struct Hint {
     show: bool,

@@ -80,7 +80,7 @@ pub fn run(name: &str, game: GameFn) -> ExitCode {
 /// game knows): what a game block moves it by.
 ///
 /// In a scene file: `[entity.Orbit] index = 3`.
-#[derive(Debug, Clone, Copy, PartialEq, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Orbit {
     pub index: u32,
@@ -110,7 +110,7 @@ pub fn load<T: okami_visual::okami_asset::Asset>(
 /// Register `T` as a component scene files can hold, named `name`.
 pub fn register_component<T>(name: &str) -> Result<(), ModuleError>
 where
-    T: okami_ecs::Component + Clone + serde::de::DeserializeOwned,
+    T: okami_ecs::Component + Clone + serde::de::DeserializeOwned + serde::Serialize,
 {
     let mut registry = okami_ecs::ComponentRegistry::global().write().unwrap_or_else(|p| p.into_inner());
     registry.add::<T>(name).map_err(|err| -> ModuleError { err.to_string().into() })

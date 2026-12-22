@@ -284,6 +284,7 @@ fn a_scene_from_text_is_drawn_and_its_entities_moved_turned_and_scaled_with_the_
     default_material(&mut session);
     icons_show(&mut session);
     visualizers_in_play(&mut session);
+    dumps(&mut session);
 
     // A scene whose camera is in one nested in it: looked through all the
     // same, once that's loaded.
@@ -664,4 +665,46 @@ fn visualizers_in_play(session: &mut Session) {
     let off_again = frame(session);
     assert_eq!(differ(&off, &off_again), 0, "and gone again");
     session.stop_play();
+}
+
+/// `dump`: the world as a scene file, flat; during Play the played world,
+/// as the game left it; and the dump loads again.
+fn dumps(session: &mut Session) {
+    let scene = "[[entity]]\nname = \"camera\"\n[entity.Transform]\ntranslation = [0, 1.5, 4]\n[entity.Camera]\n\n\
+                 [[entity]]\nname = \"box\"\n[entity.Transform]\ntranslation = [0, 0, 0]\n[entity.Collider]\n\n\
+                 [[animation]]\nname = \"slide\"\nlength = 100\nautoplay = true\n\n\
+                 [[track]]\nanimation = \"slide\"\nentity = \"box\"\nfield = \"Transform\"\n\
+                 keys = [{ time = 0, translation = [0, 0, 0], interpolation = \"linear\" }, { time = 100, translation = [100, 0, 0] }]\n";
+    assert_eq!(session.scene(scene), Ok(2));
+    let entities = |text: &str| -> Vec<toml::Table> {
+        let file: toml::Table = toml::from_str(text).unwrap_or_else(|err| panic!("the dump is TOML: {err}\n{text}"));
+        file["entity"].as_array().expect("[[entity]]").iter().map(|e| e.as_table().unwrap().clone()).collect()
+    };
+    let named = |list: &[toml::Table], name: &str| -> toml::Table {
+        list.iter().find(|e| e["name"].as_str() == Some(name)).unwrap_or_else(|| panic!("`{name}` in {list:#?}")).clone()
+    };
+    let x = |entity: &toml::Table| entity["Transform"]["translation"][0].as_float().expect("a translation");
+
+    let edited = session.dump().expect("a dump while editing");
+    let list = entities(&edited);
+    assert!(named(&list, "box").contains_key("Collider"), "{edited}");
+    let cameras = list.iter().filter(|e| e.contains_key("Camera")).count();
+    assert_eq!(cameras, 1, "the scene's camera, not the editor's: {edited}");
+
+    assert!(session.play(), "it plays");
+    for _ in 0..20 {
+        thread::sleep(Duration::from_millis(10));
+        session.render().unwrap();
+    }
+    let played = session.dump().expect("a dump while playing");
+    let list = entities(&played);
+    // Played from 0, a few steps in (editing, the playhead may be anywhere).
+    let moved = x(&named(&list, "box"));
+    assert!(moved > 0.0 && moved < 2.0, "the box where the animation has moved it: {played}");
+    assert_eq!(list.iter().filter(|e| e.contains_key("Camera")).count(), 1, "{played}");
+    assert!(played.contains("animations left out"), "said, at the top: {played}");
+    session.stop_play();
+
+    // It loads again: the same entities (and nothing made twice).
+    assert_eq!(session.scene(&played), Ok(list.len()), "{played}");
 }

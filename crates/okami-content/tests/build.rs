@@ -427,7 +427,7 @@ fn scenes_build_and_load_the_scenes_they_nest() {
 }
 
 /// A component holding an asset, as draws do.
-#[derive(Debug, Clone, serde::Deserialize)]
+#[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 struct Model {
     #[allow(dead_code)]

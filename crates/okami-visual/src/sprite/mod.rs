@@ -31,7 +31,7 @@ pub const PRELUDE: &str = include_str!("prelude.wgsl");
 pub const DEFAULT_VERTEX: &str = include_str!("vertex.wgsl");
 
 /// How a sprite is oriented.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Billboard {
     /// Oriented by the transform: the quad lies in its local XY plane,
@@ -63,7 +63,7 @@ impl Billboard {
 /// In a scene file: `[entity.SpriteDraw]` with `material` (a path); the
 /// rest as [`new`](Self::new) sets them unless given (`billboard =
 /// "fixed" | "camera" | "upright"`).
-#[derive(Debug, Clone, PartialEq, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields, from = "SpriteFile")]
 pub struct SpriteDraw {
     /// Its shader must be of kind `sprite`.

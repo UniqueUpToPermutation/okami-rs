@@ -76,8 +76,13 @@ blocks, port marks, order edges and `MergeMode::Drain`
   order, then each column, values cloned and mapped; `Clone` via
   `clone_box`).
 - `registry.rs`: `ComponentRegistry` (name → `Entry { TypeId, type_name,
-  set: fn(&mut DynamicDelta, Entity, toml::Value) }`, `T: Component + Clone
-  + DeserializeOwned` read with `toml::Value::try_into`; `add` is
+  set: fn(&mut DynamicDelta, Entity, toml::Value), write: WriteFn, generates }`,
+  `T: Component + Clone + DeserializeOwned + Serialize` read with
+  `toml::Value::try_into` and written with `toml::Value::try_from` (`Serialize`
+  must write what `Deserialize` reads: types read through a file form
+  (`from`/`try_from`) write theirs with `into`, `Pose`, `TextString`);
+  `set_generates(name)`: a component that makes entities of its own (the
+  maze demo's `Maze`), left out of dumps; `writers()`; `add` is
   idempotent for the same type, `NameTaken` for another;
   `global()` = `LazyLock<RwLock<_>>` with the builtins (`Transform`)),
   `ComponentError { Unknown, Invalid { name, message }, NameTaken }`;
@@ -140,6 +145,15 @@ blocks, port marks, order edges and `MergeMode::Drain`
   `Transform`), so a blended rotation keeps its way round rather than
   flipping to the short way mid-blend (state-machines.md §3). `TrackControl::fire`
   queues a `TriggerCommand`.
+- `dump.rs`: `dump_world(world, registry, keep) -> Dump { text, warnings }`:
+  every entity `keep` takes as an `[[entity]]`, parents first (depth first),
+  names from `Name` made unique (`wall.2`; `entity.<n>` without one),
+  `parent` by name when the parent is kept; every registered component but
+  generators, `Prefab` left out once expanded (its entities are written:
+  flat); entities with nothing written below them left out; behaviours and
+  animations not written (warned, as comments at the top). Floats an `f32`
+  held are written as the `f32` (`tidy`). okami-sim's `play::dump_scene`
+  keeps all but `EditorOnly` and the globals. Tests: `tests/dump.rs`.
 - `registry.rs` also: `DynamicValue` (a boxed component of a type chosen
   at run time: `insert_into(world, entity)`, `as_any`, `into_any`),
   `MakeFn` (`maker(name)`: TOML → `Box<dyn DynamicValue>`), `type_of(name)`;

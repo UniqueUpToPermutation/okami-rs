@@ -92,6 +92,10 @@ pub enum SceneCommand {
     /// The debug visualizers turned on ([`HostMessage::Visualizers`](crate::HostMessage::Visualizers),
     /// which comes on the same pipe).
     Visualizers { shown: Vec<String> },
+    /// The world as it is now, written as a scene file: what's drawn (the
+    /// played world during Play), to load again when a bug left it in a
+    /// bad state. Answered by [`SceneEvent::Dumped`].
+    Dump,
     /// Stop (said when stdin closes).
     Quit,
     /// Anything this version doesn't know (ignored).
@@ -254,6 +258,14 @@ pub enum SceneEvent {
     /// the camera at its target's distance; `entity`, the file's entity
     /// drawn there (as `picked` says it), if any. Nothing is selected.
     Placed { point: [f32; 3], entity: Option<usize> },
+    /// The world dumped ([`SceneCommand::Dump`]): a `.scene.toml`'s
+    /// `text`, flat (every entity as it is, no prefabs); `warnings`, what
+    /// it couldn't write (also comments at its top).
+    Dumped {
+        text: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        warnings: Vec<String>,
+    },
 }
 
 /// A game's block for behaviours ([`SceneEvent::Ready`]): okami-behaviour's

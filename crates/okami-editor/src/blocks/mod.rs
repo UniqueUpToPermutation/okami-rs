@@ -144,6 +144,8 @@ pub const SHOWN_VISUALIZERS: Tag<okami_engine::visualizers::Visualizers> = Tag::
 pub const EDIT_EVENTS: Tag<Vec<SceneEvent>> = Tag::named("okami_editor::edit_events");
 /// Ask the play for a step this step (mailed by End).
 pub const STEP_PLAY: Tag<bool> = Tag::named("okami_editor::step_play");
+/// From `await editor` to `publish frame`: mail the play a dump this step.
+pub const DUMP_PLAY: Tag<bool> = Tag::named("okami_editor::dump_play");
 /// The step's debug drawing, collected, for the frame.
 pub const FRAME_DRAW: Tag<DebugDraw> = Tag::named("okami_editor::frame_draw");
 
