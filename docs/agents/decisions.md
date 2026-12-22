@@ -3402,3 +3402,19 @@ WorldTransform of the camera as the view transform".
   cell**: types already unused (written by hand) aren't the stroke's to
   remove. Numbers aren't reused until the highest goes (`id_for` takes
   the highest plus one), so no cell changes meaning.
+
+## 2026-12-22: made entities in the Scene panel
+
+- **The helper says the list; the panel doesn't read the world**
+  (agent's): what brushes made isn't in the text the panel parses, and
+  only the helper runs the brushes. `made { entities }` is said whole
+  whenever it changes (compared with what was said): a grid's few
+  hundred entries are small, and a whole list can't drift.
+- **A group per cell or chunk, collapsed** (owner's §7: "grouped by cell
+  and by chunk, greyed"): a level's grid makes hundreds; collapsed they
+  don't bury the file's entities.
+- **Overrides aren't listed twice**: they are the file's entities, shown
+  from the text under the grid already.
+- **Selecting by name is answered as a pick** (agent's): the extension
+  needs the made entity's components for Properties, which only the
+  helper has; `picked { made, components }` already carries them.

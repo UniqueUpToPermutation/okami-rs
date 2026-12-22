@@ -863,6 +863,15 @@ fn made_entities_are_picked_and_moved(session: &mut Session) {
     assert_eq!(*moved, made);
     assert!(x > 0.6, "moved along X, in the grid's space: {x}");
 
+    // The Scene panel's list: the box, under the grid; selected by name
+    // (`select { made }`), said back with its components as a pick is.
+    let listed = session.made.clone().expect("made said");
+    assert_eq!(listed, [okami_protocol::scene::MadeItem { made: made.clone(), parent: None }]);
+    session.command(SceneCommand::Select { entity: None, entities: vec![], made: Some(made.clone()) });
+    let [(selected, components)] = &std::mem::take(&mut session.made_picks)[..] else { panic!("said back once") };
+    assert_eq!(*selected, made);
+    assert!(components.iter().any(|c| c.name == "MeshDraw"), "{components:?}");
+
     // Selecting the file's entity: the made one isn't any more.
     session.select(Some(0));
     session.render().unwrap();

@@ -332,6 +332,20 @@ pub enum SceneEvent {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         gone: Vec<usize>,
     },
+    /// What brushes made in the edited file's grids, for the Scene panel:
+    /// every entity but overrides (the file's own, shown as they are),
+    /// said again whenever it changes. Selected by `select { made }`.
+    Made { entities: Vec<MadeItem> },
+}
+
+/// An entity a brush made ([`SceneEvent::Made`]): which, and the made
+/// entity of the same brush it's under (by the brush's name for it; none:
+/// under the grid).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MadeItem {
+    pub made: MadeRef,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
 }
 
 /// A game's block for behaviours ([`SceneEvent::Ready`]): okami-behaviour's

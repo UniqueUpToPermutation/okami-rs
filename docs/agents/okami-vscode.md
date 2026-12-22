@@ -1328,7 +1328,13 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   `picked` event, which `editor.select`s it like a click here; the panel
   reveals it, selected, unfocused; a click on nothing deselects in the
   editor and Properties, while the panel's highlight stays: a tree view
-  can't be told to select nothing),
+  can't be told to select nothing); under a voxel grid, what its brushes
+  made (the helper's `made`, kept as `editor.madeList`): a group per cell
+  or chunk, collapsed, their entities greyed (`contextValue`
+  `sceneMade`/`sceneMadeGroup`: none of the file's commands), chosen by
+  `editor.selectMade` (`select { made }`), revealed when the viewport
+  picks one (`onDidPick`'s `made`); test/sceneTree.test.js fakes
+  `vscode` and the editor to check it,
   **parsed from the document's text** in JS (`sceneText.entities`: name,
   parent, component tables, in file order; `hierarchy` by parent name,
   an unknown parent shown at the top), so it is right before any helper

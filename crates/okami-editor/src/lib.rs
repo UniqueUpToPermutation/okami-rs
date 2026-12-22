@@ -363,6 +363,8 @@ pub struct Session {
     /// Where drops landed, in order (`placed`: the point and the entity
     /// under it): taken by the caller.
     pub placed: Vec<(Vec3, Option<usize>)>,
+    /// What brushes made, as last said (`made`).
+    pub made: Option<Vec<okami_protocol::scene::MadeItem>>,
     /// Content's thread and the play's.
     pub threads: Threads,
     stopped: bool,
@@ -425,6 +427,7 @@ impl Session {
                 picks: Vec::new(),
                 made_picks: Vec::new(),
                 placed: Vec::new(),
+                made: None,
                 threads,
                 stopped: false,
             }),
@@ -473,6 +476,7 @@ impl Session {
                 SceneEvent::Picked { made: Some(made), components, .. } => self.made_picks.push((made.clone(), components.clone())),
                 SceneEvent::Picked { entity, .. } => self.picks.push(*entity),
                 SceneEvent::Placed { point, entity } => self.placed.push((Vec3::from(*point), *entity)),
+                SceneEvent::Made { entities } => self.made = Some(entities.clone()),
                 _ => {}
             }
         }

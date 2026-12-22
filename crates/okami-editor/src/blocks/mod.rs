@@ -62,6 +62,7 @@ mod gizmo;
 mod hello;
 mod icons;
 mod outline;
+mod made_list;
 mod paint;
 mod pick;
 mod play_view;
@@ -89,6 +90,7 @@ pub use gizmo::GizmoBlock;
 pub use hello::Hello;
 pub use icons::Icons;
 pub use outline::Outline;
+pub use made_list::MadeList;
 pub use paint::Paint;
 pub use pick::Pick;
 pub use play_view::PlayView;
@@ -351,6 +353,7 @@ pub struct EditorParallel {
     pub gizmo: Child<GizmoBlock>,
     pub view: Child<View>,
     pub paint: Child<Paint>,
+    pub made_list: Child<MadeList>,
     pub pick: Child<Pick>,
     pub selection: Child<SelectionBlock>,
     pub playhead: Child<Playhead>,
@@ -371,6 +374,7 @@ impl EditorParallel {
             gizmo: Child::default(),
             view: Child::default(),
             paint: Child::default(),
+            made_list: Child::default(),
             pick: Child::default(),
             selection: Child::default(),
             playhead: Child::default(),
@@ -402,6 +406,7 @@ impl Block for EditorParallel {
         self.gizmo = r.child("gizmo", GizmoBlock::default());
         self.view = r.child("view", View::new(parts.camera));
         self.paint = r.child("paint", Paint::default());
+        self.made_list = r.child("made list", MadeList::default());
         self.pick = r.child("pick", Pick::default());
         self.selection = r.child("selection", SelectionBlock::default());
         self.playhead = r.child("playhead", Playhead::default());
@@ -431,6 +436,7 @@ impl Block for EditorParallel {
             l[self.gizmo].events,
             l[self.view].events,
             l[self.paint].events,
+            l[self.made_list].events,
             l[self.pick].events,
             l[self.selection].events,
         ] {

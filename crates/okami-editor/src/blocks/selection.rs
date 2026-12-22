@@ -73,10 +73,13 @@ impl SelectionBlock {
 impl Block for SelectionBlock {
     fn process(&mut self, io: &Io) {
         let phase = *io.read(self.phase);
+        // Selected by name (the Scene panel): said back with its components, as a pick is.
+        let mut announce = None;
         for command in io.read(self.commands).iter() {
             if let SceneCommand::Select { entity, entities, made } = command {
                 self.select(*entity, entities);
                 self.made = made.clone();
+                announce = made.clone();
                 if self.made.is_some() {
                     self.selected.clear();
                 }
@@ -85,6 +88,7 @@ impl Block for SelectionBlock {
         let edited = *io.read(self.edited);
         let (entities, mades) = (io.read(self.entities), io.read(self.mades));
         let picked = io.take(self.picked);
+        let picked = picked.or_else(|| announce.map(|made| PickedFile { entity: None, toggle: false, made: Some(made) }));
         if let Some(PickedFile { made: Some(made), .. }) = picked {
             // A brush's: selected alone (a Ctrl/Cmd click too), said with its components.
             self.selected.clear();

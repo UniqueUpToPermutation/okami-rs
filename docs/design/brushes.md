@@ -305,8 +305,17 @@ pub fn game(game: &mut Game<'_>) -> Result<(), ModuleError> {
   moves it (`moved { made }`). The first edit, in Properties or by the
   gizmo, writes an override under the grid (`sceneText.addOverride`: a
   `BrushOverride` and a copy of the edited component, as it is) and
-  selects that. Removing a brush's component is refused. Not yet: made
-  entities in the Scene panel.
+  selects that. Removing a brush's component is refused.
+- **As built (2026-12-22): in the Scene panel too.** The editor's `made
+  list` block says `made { entities }` whenever what brushes made in the
+  file's grids changes (each a `MadeItem`: its `MadeRef` and the made
+  entity of the same maker it's under; overrides left out, the file's
+  own); the panel shows a group per cell (`cell 0, 0, 2`) or chunk
+  (`chunk 0, 0, 0`, "made by Maze") under the grid, collapsed, their
+  entities greyed and nested as made. Choosing one is `select { made }`,
+  which the helper answers as a pick (`picked { made, components }`); a
+  pick in the viewport reveals it in the panel. None of the file's
+  commands (rename, delete, drag) apply to them.
 - **An override shows the brush's components too** (`made_components`):
   those its file doesn't write, dimmed; editing one copies it whole into
   the file first.
@@ -328,7 +337,7 @@ pub fn game(game: &mut Game<'_>) -> Result<(), ModuleError> {
 4. The painting tool (§7).
 5. Brush types as graphs; other kinds of brushes.
 
-Still open from §7: made entities in the Scene panel.
+§7 is built.
 
 ## As built (step 1)
 

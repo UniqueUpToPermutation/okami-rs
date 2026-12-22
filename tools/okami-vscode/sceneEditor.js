@@ -44,7 +44,9 @@ const COMMIT_MS = 400;
  *   selected: number | null,
  *   selection: number[],
  *   made: { ref: import("./sceneText").MadeRef, components: import("./sceneText").ComponentText[] } | null,
+ *   madeList: { made: import("./sceneText").MadeRef, parent?: string }[],
  *   select: (index: number | null) => void,
+ *   selectMade: (ref: import("./sceneText").MadeRef) => void,
  *   selectMany: (indices: number[], active: number | null) => void,
  *   edit: (after: string) => Promise<boolean>,
  *   time: number,
@@ -216,6 +218,18 @@ function attach(context, panel, document, dir, rel, file, log) {
     // Instead, an entity a brush made (picked in the viewport; not in the
     // file): Properties shows it, an edit writes an override of it.
     made: null,
+    // Everything brushes made in the file's grids (the helper's `made`):
+    // the Scene panel lists them under their grids.
+    madeList: [],
+    // An entity a brush made, chosen in the Scene panel: the helper selects
+    // it and says it back (`picked { made, components }`), as a click does.
+    selectMade(ref) {
+      editor.selected = null;
+      editor.selection = [];
+      editor.made = { ref, components: [] };
+      if (helper && ready) helper.send({ type: "select", entity: null, entities: [], made: ref });
+      showEntity();
+    },
     select(index) {
       editor.selectMany(index === null ? [] : [index], index);
     },
@@ -483,6 +497,12 @@ function attach(context, panel, document, dir, rel, file, log) {
               });
             break;
           }
+          case "made":
+            editor.madeList = Array.isArray(event.entities)
+              ? event.entities.filter((e) => e && typeof e === "object" && e.made && typeof e.made === "object")
+              : [];
+            if (current === editor) changed.fire(undefined);
+            break;
           case "picked": {
             if (event.made && typeof event.made === "object") {
               // An entity a brush made: the helper selected it, alone.
@@ -492,7 +512,7 @@ function attach(context, panel, document, dir, rel, file, log) {
               showEntity();
               properties.follow(source);
               if (vscode.workspace.getConfiguration("okami").get("properties.revealOnSelect", true)) properties.reveal();
-              picked.fire({ editor, index: null });
+              picked.fire({ editor, index: null, made: event.made });
               break;
             }
             // A click in the viewport: the helper selected it already
@@ -535,6 +555,7 @@ function attach(context, panel, document, dir, rel, file, log) {
           case "stopped":
             helper = undefined;
             ready = false;
+            editor.madeList = [];
             if (editor.playing) {
               editor.playing = false;
               showEntity();

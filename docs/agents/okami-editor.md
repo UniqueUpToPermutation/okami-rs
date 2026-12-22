@@ -128,6 +128,11 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
   `voxels_painted { grid, palette, cells, gone }` for the file (`gone`:
   overrides of cells the stroke erased or repainted; a type whose last
   cell went leaves the palette).
+- `made list` (`MadeList`): `made { entities }`, every entity a brush or
+  chunk generator made in the file's grids but overrides, with the made
+  entity it's under; said when it changes, not while playing (the Scene
+  panel's list, brushes.md §7). `selection` answers `select { made }`
+  with `picked { made, components }`, as a pick.
 - `pick` (`Pick`): the pick asked goes with the next frame (`PICK_REQUEST`,
   `PICK_RADIUS` 3 px); what comes back (`PICKED`) is the file's entity it
   is or holds (up its `Parent`s), to `selection`, or a `placed { point,
