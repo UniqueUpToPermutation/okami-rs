@@ -4,26 +4,35 @@ const test = require("node:test");
 const assert = require("node:assert");
 const palette = require("../palette");
 
-test("the palette shows the brush types with icons, in order, with their pictures, keys and the one painted", () => {
+test("the palette shows every brush type, in order, with its picture (none: a plain brush), key and whether it's painted", () => {
   const editor = {
+    voxelKinds: ["wall", "plain", "crate", "goal"],
     voxelIcons: [
       { kind: "wall", image: "icons.png", part: [0, 0, 0.25, 0.5] },
       { kind: "crate", image: "maze.gen.toml#crate.material" },
-      { kind: "goal", image: "missing.png", part: [0, 0, 0, 1] },
+      { kind: "goal", image: "missing.png", part: [0, 0, 0.5, 1] },
+      { kind: "old", image: "icons.png" },
     ],
     paintKind: "crate",
     iconFile: (image) => ({ "icons.png": "/p/content/icons.png", "maze.gen.toml#crate.material": "/p/target/content/@thumbnails/a.png" })[image] ?? null,
   };
-  const items = palette.paletteItems(editor, { 3: "crate" }, (file) => `src:${file}`);
+  const items = palette.paletteItems(editor, { 3: "crate", 5: "plain" }, (file) => `src:${file}`);
   assert.deepStrictEqual(
-    items.map(({ kind, src, part, key, current }) => [kind, src, part, key, current]),
+    items.map(({ kind, image, src, part, key, current }) => [kind, image, src, part, key, current]),
     [
-      ["wall", "src:/p/content/icons.png", [0, 0, 0.25, 0.5], null, false],
-      ["crate", "src:/p/target/content/@thumbnails/a.png", null, "3", true],
-      ["goal", null, null, null, false],
+      ["wall", "icons.png", "src:/p/content/icons.png", [0, 0, 0.25, 0.5], null, false],
+      ["plain", null, null, null, "5", false],
+      ["crate", "maze.gen.toml#crate.material", "src:/p/target/content/@thumbnails/a.png", null, "3", true],
+      ["goal", "missing.png", null, null, null, false],
+      ["old", "icons.png", "src:/p/content/icons.png", null, null, false],
     ],
-    "a part of no size is all of it; no picture yet: null",
+    "no icon: no picture; an icon not built yet: no picture either; one with an icon not in the kinds still shown",
   );
+});
+
+test("a part of no size is all of the picture", () => {
+  assert.strictEqual(palette.validPart([0, 0, 0, 1]), null);
+  assert.deepStrictEqual(palette.validPart([0, 0, 1, 1]), [0, 0, 1, 1]);
 });
 
 test("a digit goes to one brush: taken from another, the brush's old one freed, the same again takes it away", () => {

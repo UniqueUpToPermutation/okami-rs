@@ -40,7 +40,7 @@ function register(context, log) {
     const tiles = items.map((item) => ({ ...item, style: palette.partStyle(item.part) }));
     const empty = tiles.length
       ? null
-      : "No brushes with icons.";
+      : "The game has no brushes.";
     webview.postMessage({ type: "palette", items: tiles, empty });
   };
 
@@ -114,6 +114,7 @@ function html(webview, media) {
              font-size: 14px; }
   .key { position: absolute; top: 1px; right: 1px; min-width: 12px; padding: 0 3px; border-radius: 6px; text-align: center;
          background: var(--vscode-badge-background); color: var(--vscode-badge-foreground); font-size: 9px; line-height: 12px; }
+  .picture.plain { opacity: 0.75; }
   .name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10px; opacity: 0.85; }
   #empty { opacity: 0.7; padding: 4px; line-height: 1.4; }
 </style>

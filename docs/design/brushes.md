@@ -322,8 +322,9 @@ pub fn game(game: &mut Game<'_>) -> Result<(), ModuleError> {
   or a fraction-sized `part` of it); `ready { voxel_icons }` says them,
   in order. The okami sidebar's **Brush Palette** view (`paletteView.js`, its
   logic in `palette.js`) shows the active scene editor's as tiles (a
-  picture file as it is, any other asset as its built thumbnail; types
-  without an icon aren't shown); a click paints with one (`pick-kind`
+  picture file as it is, any other asset as its built thumbnail; every
+  type is shown, one without an icon as a plain paintbrush; the palette
+  is the only place to pick a type, the toolbar has no dropdown); a click paints with one (`pick-kind`
   to the page: it turns to painting), the one painted highlighted. The
   user gives tiles number keys (a digit over a tile; the same digit or
   Backspace takes it away), kept per workspace; in the viewport 1–9 pick
@@ -439,8 +440,8 @@ Where the code differs from the plan above, and why:
   (`GizmoMode::Paint`: no gizmo), shown only when the game registered
   brush types (`ready { voxel_kinds }`: `VoxelTypes::kinds`, carried by
   the play's `AwaitPlay::voxel_kinds` as its editor blocks are). While
-  painting, the toolbar shows a kind picker and a replace toggle
-  (`paint { kind, replace }`).
+  painting, the toolbar shows a replace toggle; the kind is picked in the
+  Brush Palette (`paint { kind, replace }`).
 - **Clicks**: the view leaves left presses to `paint` instead of
   picking (see Strokes below). `paint` casts the pointer's ray through the grid in its own space
   (`VoxelGrid::raycast`: a 3D DDA through the sparse cells, Amanatides

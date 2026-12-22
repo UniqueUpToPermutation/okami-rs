@@ -46,6 +46,7 @@ const COMMIT_MS = 400;
  *   selection: number[],
  *   made: { ref: import("./sceneText").MadeRef, components: import("./sceneText").ComponentText[] } | null,
  *   madeList: { made: import("./sceneText").MadeRef, parent?: string }[],
+ *   voxelKinds: string[],
  *   voxelIcons: { kind: string, image: string, part?: number[] }[],
  *   paintKind: string | null,
  *   pickKind: (kind: string) => void,
@@ -238,6 +239,7 @@ function attach(context, panel, document, dir, rel, file, log) {
     // the Scene panel lists them under their grids.
     madeList: [],
     // The brush types' icons (the helper's `ready`): the palette's.
+    voxelKinds: [],
     voxelIcons: [],
     // The brush type the painting tool paints now (the page's `paint`).
     paintKind: null,
@@ -447,6 +449,7 @@ function attach(context, panel, document, dir, rel, file, log) {
         switch (event.type) {
           case "ready":
             ready = true;
+            editor.voxelKinds = Array.isArray(event.voxel_kinds) ? event.voxel_kinds.filter((k) => typeof k === "string") : [];
             editor.voxelIcons = Array.isArray(event.voxel_icons)
               ? event.voxel_icons.filter((i) => i && typeof i.kind === "string" && typeof i.image === "string")
               : [];
@@ -1057,8 +1060,6 @@ function pageHtml(webview, media) {
   #paint-mode.on { display: block; }
   #paint-mode.replace { background: rgba(200, 150, 30, 0.9); }
   #paint-mode.erase { background: rgba(200, 50, 40, 0.9); }
-  #paint-kind { height: 26px; font: inherit; border-radius: 2px; background: var(--vscode-dropdown-background);
-                color: var(--vscode-dropdown-foreground); border: 1px solid var(--vscode-dropdown-border, transparent); }
   #snap input { width: 64px; height: 26px; box-sizing: border-box; padding: 0 4px; font: inherit; border-radius: 2px;
                 background: var(--vscode-input-background); color: var(--vscode-input-foreground);
                 border: 1px solid var(--vscode-input-border, transparent); }
@@ -1078,7 +1079,7 @@ function pageHtml(webview, media) {
 </head>
 <body>
 <div id="viewport"><img id="view" alt=""></div>
-<div id="toolbar"><button id="play" title="Play the scene as the game would (its behaviours, animations and the game's blocks); edits wait until it stops" aria-label="Play" data-play="${encodeURIComponent(PLAY_ICON)}" data-stop="${encodeURIComponent(STOP_ICON)}">${PLAY_ICON}</button><div id="modes">${ICONS.map(([mode, title, svg]) => `<button data-mode="${mode}" title="${title}" aria-label="${title}"${mode === "paint" ? ' class="none"' : ""}>${svg}</button>`).join("")}</div><div id="paint-tools"><select id="paint-kind" title="What the painting tool paints: the game's brush types" aria-label="Brush type"></select><button id="paint-replace" title="Repaint the cell under the pointer instead of adding one against its face" aria-label="Replace">${REPLACE_ICON}</button><button id="paint-rect" title="Drag out a rectangle (from the cell the drag begins on to the one it ends on) instead of painting every cell the pointer crosses; hold Shift while dragging to raise it into a box (its height across the face it began on)" aria-label="Rectangle">${RECT_ICON}</button></div><button id="through" title="Look through the scene's camera, at the playhead (turning the view leaves it; while playing, the mouse is then the game's)" aria-label="Look through the scene's camera" disabled>${CAMERA_ICON}</button><button id="home" title="The camera back where it started" aria-label="Home">${HOME_ICON}</button><button id="dump" title="Save the world as it is now as a scene file (while playing: the played world), to load again and see a bug again" aria-label="Dump the world to a scene file">${DUMP_ICON}</button></div>
+<div id="toolbar"><button id="play" title="Play the scene as the game would (its behaviours, animations and the game's blocks); edits wait until it stops" aria-label="Play" data-play="${encodeURIComponent(PLAY_ICON)}" data-stop="${encodeURIComponent(STOP_ICON)}">${PLAY_ICON}</button><div id="modes">${ICONS.map(([mode, title, svg]) => `<button data-mode="${mode}" title="${title}" aria-label="${title}"${mode === "paint" ? ' class="none"' : ""}>${svg}</button>`).join("")}</div><div id="paint-tools"><button id="paint-replace" title="Repaint the cell under the pointer instead of adding one against its face" aria-label="Replace">${REPLACE_ICON}</button><button id="paint-rect" title="Drag out a rectangle (from the cell the drag begins on to the one it ends on) instead of painting every cell the pointer crosses; hold Shift while dragging to raise it into a box (its height across the face it began on)" aria-label="Rectangle">${RECT_ICON}</button></div><button id="through" title="Look through the scene's camera, at the playhead (turning the view leaves it; while playing, the mouse is then the game's)" aria-label="Look through the scene's camera" disabled>${CAMERA_ICON}</button><button id="home" title="The camera back where it started" aria-label="Home">${HOME_ICON}</button><button id="dump" title="Save the world as it is now as a scene file (while playing: the played world), to load again and see a bug again" aria-label="Dump the world to a scene file">${DUMP_ICON}</button></div>
 <div id="snap"><button id="snap-on" title="Snap the gizmo's drags to steps (Ctrl/Cmd held while dragging: the other way)" aria-label="Snap">${MAGNET_ICON}</button><input id="snap-translate" type="number" min="0" step="0.05" title="Move step" aria-label="Move step"><input id="snap-rotate" type="number" min="0" step="1" title="Turn step (degrees)" aria-label="Turn step in degrees"><input id="snap-scale" type="number" min="0" step="0.05" title="Scale step" aria-label="Scale step"></div>
 <div id="paint-mode"></div>
 <div id="status-box"><div id="status">Starting…</div><div style="position:absolute;left:0;right:0;top:60%;text-align:center"><button id="restart">Restart the helper</button></div></div>

@@ -304,7 +304,6 @@ function setMode(next) {
 /** @type {string[]} */
 let kinds = [];
 const paintTools = /** @type {HTMLElement} */ (document.getElementById("paint-tools"));
-const paintKind = /** @type {HTMLSelectElement} */ (document.getElementById("paint-kind"));
 const paintReplace = /** @type {HTMLButtonElement} */ (document.getElementById("paint-replace"));
 const paintRect = /** @type {HTMLButtonElement} */ (document.getElementById("paint-rect"));
 /** The kind painted, whether it repaints, and what a drag paints (`free`, `rect`): kept across the page's reloads. */
@@ -326,7 +325,6 @@ function showPaintMode(held = erasing) {
 }
 function sendPaint() {
   if (!kinds.includes(painting.kind)) painting.kind = kinds[0] || "";
-  paintKind.value = painting.kind;
   paintReplace.classList.toggle("on", painting.replace);
   paintRect.classList.toggle("on", painting.shape === "rect");
   vscode.setState({ ...(vscode.getState() || {}), painting });
@@ -336,15 +334,10 @@ function sendPaint() {
 /** @param {unknown} list */
 function setKinds(list) {
   kinds = Array.isArray(list) ? list.filter((k) => typeof k === "string") : [];
-  paintKind.replaceChildren(...kinds.map((kind) => Object.assign(document.createElement("option"), { value: kind, textContent: kind })));
   const button = document.querySelector('#modes button[data-mode="paint"]');
   if (button) button.classList.toggle("none", kinds.length === 0);
   if (mode === "paint" && kinds.length === 0) mode = "translate";
 }
-paintKind.addEventListener("change", () => {
-  painting = { ...painting, kind: paintKind.value };
-  sendPaint();
-});
 paintRect.addEventListener("click", () => {
   painting = { ...painting, shape: painting.shape === "rect" ? "free" : "rect" };
   sendPaint();
@@ -388,7 +381,7 @@ setMode(mode);
 
 // ---- the palette ------------------------------------------------------------------------
 //
-// The Palette view (paletteView.js) picks a brush type here (`pick-kind`:
+// The Brush Palette view (paletteView.js) picks a brush type here (`pick-kind`:
 // painted with, the tool turned to painting), and gives brushes number
 // keys (`palette-keys`, digit → kind): in the viewport, 1–9 pick theirs.
 /** @type {Record<string, string>} */

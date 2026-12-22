@@ -8,19 +8,31 @@
 const DIGITS = ["1", "2", "3", "4", "5", "6", "7", "8", "9"];
 
 /**
- * The palette for a scene editor: its brush types that have an icon, in
- * the game's order, each its picture (`src`, through `toSrc`, from the
- * file `iconFile` finds; null: not built yet), the part of it shown, its
- * key, and whether it's the one being painted.
- * @param {{ voxelIcons: { kind: string, image: string, part?: number[] }[], paintKind: string | null, iconFile: (image: string) => string | null }} editor
+ * The palette for a scene editor: every brush type of the game, in its
+ * order, each its picture (`src`, through `toSrc`, from the file `iconFile`
+ * finds; null: it has no icon, or its picture isn't built yet, and the
+ * palette draws a plain brush), the part of it shown, its key, and whether
+ * it's the one being painted. Types with an icon but missing from `voxelKinds`
+ * (an older helper) are shown too.
+ * @param {{ voxelKinds?: string[], voxelIcons: { kind: string, image: string, part?: number[] }[], paintKind: string | null, iconFile: (image: string) => string | null }} editor
  * @param {Record<string, string>} keys digit → kind
  * @param {(file: string) => string} toSrc
  */
 function paletteItems(editor, keys, toSrc) {
-  return editor.voxelIcons.map(({ kind, image, part }) => {
-    const file = editor.iconFile(image);
+  const kinds = [...(editor.voxelKinds || [])];
+  for (const { kind } of editor.voxelIcons) if (!kinds.includes(kind)) kinds.push(kind);
+  return kinds.map((kind) => {
+    const icon = editor.voxelIcons.find((i) => i.kind === kind) ?? null;
+    const file = icon ? editor.iconFile(icon.image) : null;
     const key = Object.keys(keys).find((digit) => keys[digit] === kind) ?? null;
-    return { kind, image, src: file ? toSrc(file) : null, part: validPart(part), key, current: editor.paintKind === kind };
+    return {
+      kind,
+      image: icon ? icon.image : null,
+      src: file ? toSrc(file) : null,
+      part: file && icon ? validPart(icon.part) : null,
+      key,
+      current: editor.paintKind === kind,
+    };
   });
 }
 

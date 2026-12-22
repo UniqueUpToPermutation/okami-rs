@@ -1262,7 +1262,8 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   the webview's state and sent as `gizmo { mode }` again when a helper is
   `ready`, and remembered by the extension for a restart); **the
   painting tool** (a fourth mode, the brush, B; shown only when `ready {
-  voxel_kinds }` names some: a kind picker, a replace toggle and a
+  voxel_kinds }` names some: the kind is picked in the Brush Palette
+  view (no dropdown; the first kind until then), a replace toggle and a
   rectangle toggle (`shape`; Shift while dragging raises it into a box,
   the badge says so) beside the
   modes while painting, kept in the webview's state as `painting` and
@@ -1328,8 +1329,11 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   a `crates/app`.
 - **The Brush Palette view** (`paletteView.js`, webview view `okami.palette`
   in the okami sidebar; its logic in `palette.js`, its page
-  `media/palette.js`): the active scene editor's brush types that have an
-  icon (`editor.voxelIcons`, from `ready { voxel_icons }`) as tiles:
+  `media/palette.js`): every brush type of the active scene editor
+  (`editor.voxelKinds`, from `ready { voxel_kinds }`), each with its icon
+  if it has one (`editor.voxelIcons`, from `ready { voxel_icons }`), else
+  a plain paintbrush (an SVG, also while its picture isn't built), as
+  tiles, its name under it:
   `editor.iconFile` finds the picture (a picture file in content as it
   is, else the asset's thumbnail in the built content's `@thumbnails`),
   `partStyle` shows an icon's part by background size and position. A
