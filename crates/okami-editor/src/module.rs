@@ -86,10 +86,10 @@ pub fn add_editor(
     let play_parts = play.and_then(|id| {
         let root = engine.root::<okami_sim::play::PlayRoot>(id).ok()?;
         let begin = engine.get(root.begin).ok()?;
-        Some((begin.ecs().clone(), begin.voxels().clone()))
+        Some((begin.ecs().clone(), begin.editor_blocks().to_vec()))
     });
     let can_play = play_parts.is_some();
-    let (ecs, voxels) = play_parts.unwrap_or_default();
+    let (ecs, sim_blocks) = play_parts.unwrap_or_default();
 
     let load = LoadContext::new(okami_visual::okami_asset::registry().clone());
     port::<Texture>(engine, &load);
@@ -116,7 +116,7 @@ pub fn add_editor(
         world.insert(camera, Transform::default());
         camera
     };
-    let parts = EditorParts { load, path: scene.map(str::to_owned), camera, voxels };
+    let parts = EditorParts { load, path: scene.map(str::to_owned), camera, sim_blocks };
     let root = Phased::new(
         EditorBegin::new(AwaitEditor::new(quit, pace, ecs.clone(), can_play), viewport, render_module.to_owned()),
         EcsParallel::new(&ecs, EditorParallel::new(parts)),

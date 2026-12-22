@@ -54,11 +54,16 @@ impl Block for Say {
 }
 
 /// The step's debug drawing, every block's (the gizmo's, the outline's,
-/// the visualizers'), for the frame.
+/// the visualizers', and the sim blocks' that run in the editor), for the
+/// frame.
 #[derive(Ports, Default)]
 pub struct FrameDrawing {
     #[input(merge = Drain)]
     pub draws: In<DebugDraw>,
+    /// The drawing of the sim blocks that run in the editor (left unlinked:
+    /// `sim drawing links` links every one of theirs here).
+    #[input(merge = Drain)]
+    pub sim_draws: In<DebugDraw>,
     #[output(provides = FRAME_DRAW)]
     pub draw: Out<DebugDraw>,
 }
@@ -67,6 +72,8 @@ impl Block for FrameDrawing {
     fn process(&mut self, io: &Io) {
         let mut draws = io.read(self.draws).clone();
         io.write(self.draw).append(&mut draws);
+        let mut sim = io.read(self.sim_draws).clone();
+        io.write(self.draw).append(&mut sim);
     }
 }
 

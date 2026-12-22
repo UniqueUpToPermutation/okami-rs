@@ -466,6 +466,11 @@ entry, so it survives `take` and rebuilds; `WorkstreamSnapshot::icon`). Used by 
 
 ## API notes
 
+- `Block::in_editor()` (false unless a block says so): a sim block that
+  shows the scene and should run in the scene editor too (okami-sim's
+  `editor_blocks`, okami-editor's Parallel phase). The platform itself
+  never reads it.
+
 - `Registrar::get(child)` reads a child's handles during `register`, to
   pass them to `private`/`alias`. In `link`, `&l[block]` reaches any block
   of the tree (e.g. a grandchild through a child's `Child` field).

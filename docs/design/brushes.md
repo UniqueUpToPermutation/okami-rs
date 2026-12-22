@@ -258,7 +258,9 @@ pub fn game(game: &mut Game<'_>) -> Result<(), ModuleError> {
 - **The game and Play**: `VoxelBlocks` in `SimParallel`, so in the sim and
   the play alike. A grid in a scene the game loads makes its brushes the
   step it's there.
-- **The editor**: `VoxelBlocks` in `EditorParallel`. Painting (later) edits
+- **The editor**: `VoxelBlocks` in `EditorParallel`, as a sim block that
+  says it runs in the editor too (`Block::in_editor`; the game's blocks
+  may say so as well). Painting (later) edits
   the scene's text, as the gizmo does; the text reloads, the keeper diffs
   the grid, and only what changed regenerates. ▶ makes the scene again
   from its text: the play's keeper sees new grids and makes everything.

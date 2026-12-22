@@ -67,7 +67,7 @@ fn the_game_adds_its_blocks_when_the_sim_is_configured() {
     let seen = called.clone();
     okami_sim::register_with_game(&mut registry, move |game| {
         assert_eq!(game.context().name(), "sim");
-        game.add("nop", Nop);
+        game.add("nop", || Nop);
         seen.set(true);
         Ok(())
     });

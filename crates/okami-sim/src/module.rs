@@ -12,7 +12,7 @@ use serde::Deserialize;
 use okami_behaviour::{BehaviourEnum, Choice, Value, catalogue::OpInfo};
 use okami_ecs::Entity;
 
-use crate::{BehaviourBlocks, BlockArgs, BlockContext, BlockWrites, GameBlock, NewTimeline, SimParallel, WORKSTREAM};
+use crate::{BehaviourBlocks, BlockArgs, BlockContext, BlockWrites, NewTimeline, SimParallel, WORKSTREAM};
 
 /// `[modules.sim]`.
 #[derive(Debug, Clone, Deserialize)]
@@ -91,7 +91,7 @@ pub type GameFn = Rc<dyn Fn(&mut Game<'_>) -> Result<(), ModuleError>>;
 /// blocks go (the sim's Parallel phase, [`SimParallel`]).
 pub struct Game<'a> {
     cx: &'a Context<'a>,
-    blocks: Vec<GameBlock>,
+    blocks: Vec<crate::BlockFactory>,
     behaviour_blocks: BehaviourBlocks,
     signals: Vec<Choice>,
     voxels: crate::voxel::VoxelTypes,
@@ -103,9 +103,12 @@ impl<'a> Game<'a> {
         self.cx
     }
 
-    /// Add `block` to the sim's Parallel phase, labelled `label`.
-    pub fn add<B: Block>(&mut self, label: &str, block: B) -> &mut Self {
-        self.blocks.push(GameBlock::new(label, block));
+    /// Add a block to the sim's Parallel phase, labelled `label`, made by
+    /// `make` (`Spin::default`, or `move || Glow::new(blob.clone())`): the
+    /// sim and Play each make their own, and the scene editor too if the
+    /// block says so ([`Block::in_editor`]).
+    pub fn add<B: Block>(&mut self, label: &str, make: impl Fn() -> B + Send + Sync + 'static) -> &mut Self {
+        self.blocks.push(crate::BlockFactory::new(label, make));
         self
     }
 
@@ -236,10 +239,12 @@ impl Module for SimModule {
         if self.settings.paused {
             if self.settings.play {
                 // The game waits for the editor's Play.
+                let editor = crate::blocks::editor_blocks(&game.blocks, &game.voxels);
                 let parallel = SimParallel::default()
-                    .with_game(game.blocks)
+                    .with_game(game.blocks.iter().map(crate::BlockFactory::make))
                     .with_behaviour_blocks(game.behaviour_blocks)
-                    .with_voxels(game.voxels);
+                    .with_voxels(game.voxels)
+                    .with_editor_blocks(editor);
                 let workstream = crate::play::play_workstream(&self.settings, &okami_ecs::Ecs::new(), parallel)?;
                 let id = cx.add_workstream(crate::play::WORKSTREAM, workstream, Schedule::Thread)?;
                 cx.engine().set_icon(id, "play")?;
@@ -248,7 +253,7 @@ impl Module for SimModule {
         }
         let parallel = SimParallel::default()
             .with_scene(scene)
-            .with_game(game.blocks)
+            .with_game(game.blocks.iter().map(crate::BlockFactory::make))
             .with_behaviour_blocks(game.behaviour_blocks)
             .with_voxels(game.voxels);
         let workstream = crate::workstream_with_parallel(&self.settings, &okami_ecs::Ecs::new(), parallel)?;

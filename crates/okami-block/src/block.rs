@@ -60,6 +60,18 @@ pub trait Block: Ports + Any + Send {
         let _ = previous;
     }
 
+    /// Whether this block also runs in the scene editor: a sim block that
+    /// only shows the scene (a colour kept in step with a component, debug
+    /// drawing, the voxel brushes making what's painted), so what's edited
+    /// looks as it will when played. The editor builds its own (the sim's
+    /// and Play's are theirs) in its Parallel phase, on the edited world;
+    /// its debug drawing is drawn there too. It mustn't need what only a
+    /// played game has (the step's time, input): the editor has none. False
+    /// unless a block says so.
+    fn in_editor(&self) -> bool {
+        false
+    }
+
     /// A **late** block's second registration (see [`crate::late`]):
     /// after the rest of the tree has linked and resolved its tags, with
     /// the interfaces in its scope that are still unlinked and marked.

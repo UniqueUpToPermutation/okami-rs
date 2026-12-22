@@ -17,7 +17,7 @@ use okami_visual::{
 /// The game: [`Sun`].
 pub fn game(game: &mut Game<'_>) -> Result<(), ModuleError> {
     let sky = crate::load::<Material>(game, "scenes/main.scene.toml#sky.material")?;
-    game.add("sun", Sun::new(sky));
+    game.add("sun", move || Sun::new(sky.clone()));
     Ok(())
 }
 

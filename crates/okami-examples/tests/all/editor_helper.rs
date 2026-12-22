@@ -153,7 +153,7 @@ fn the_helper_runs_as_workstreams_speaking_through_its_pipes() {
         // A game with `Orbit`, which SCENE uses (static_mesh's has no
         // components of its own now its motion is tracks).
         okami_sim::register_with_game(&mut registry, |game| {
-            game.add("hears", Hears::default());
+            game.add("hears", Hears::default);
             okami_examples::text::game(game)
         });
         let out = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("content").join("editor_helper");

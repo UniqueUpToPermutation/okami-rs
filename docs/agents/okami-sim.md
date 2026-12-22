@@ -73,7 +73,10 @@ values) and every later one only the time.
   renderer each step; design/debug-draw.md), `collider changes` and
   `collision world` (`ColliderChanges`, `CollisionWorldKeeper`, `collision.rs`, below), `propagate transforms` (`okami_ecs::PropagateTransforms`) and the game's
   blocks (`with_game(GameBlock…)`, added with `child_boxed` under their
-  labels; `with_scene(Option<Resource<Scene>>)` for the default scene:
+  labels; `Game::add(label, make)` keeps a `BlockFactory`, so the sim,
+  Play and the editor each make their own; `editor_blocks` picks those
+  whose block says `in_editor()` (okami's `VoxelBlocks` among them),
+  carried by `SimParallel::with_editor_blocks` to `AwaitPlay::editor_blocks()`; `with_scene(Option<Resource<Scene>>)` for the default scene:
   the builder hands it to `SimBegin`, which outputs it on `START_SCENE` on
   its first step).
   `DefaultScene` (`#[state]` scene + done; a scene on `START_SCENE`
@@ -301,8 +304,9 @@ Parallel phase is skipped, `RUN_PARALLEL`).
 
 design/brushes.md (§8 step 1 built, 2026-12-22). `VoxelBlocks` (a
 composite, child `voxels`) sits in `SimParallel`, so in the sim and in
-Play, and in the editor's `EditorParallel` (the editor builds its own from
-`AwaitPlay::voxels()`). The game adds types through `Game::voxel_brush`
+Play, and in the editor's `EditorParallel` (`VoxelBlocks::in_editor` is true:
+the editor makes its own from `AwaitPlay::editor_blocks()`, as any sim
+block that says so). The game adds types through `Game::voxel_brush`
 (a block factory), `voxel_brush_fn` (a function, wrapped in `FnBrush`) and
 `chunk_generator::<C>` (a function of its component and a `BuildChunk`);
 they become `VoxelTypes`, factories so each workstream makes its own

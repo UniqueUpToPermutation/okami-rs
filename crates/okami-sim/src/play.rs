@@ -134,7 +134,7 @@ pub type PlayRoot = Phased<AwaitPlay, EcsParallel<SimParallel>, PlayPublish>;
 /// and [`FollowEditorView`].
 pub fn play_workstream(settings: &SimSettings, ecs: &Ecs, parallel: SimParallel) -> Result<Workstream, okami_block::BuildError> {
     let parallel = parallel.with_game([GameBlock::new("follow editor view", FollowEditorView::default())]);
-    let begin = AwaitPlay::new(settings, ecs.clone()).with_voxels(parallel.voxels().clone());
+    let begin = AwaitPlay::new(settings, ecs.clone()).with_editor_blocks(parallel.editor_blocks().to_vec());
     crate::blocks::build(ecs, begin, "await play", parallel, PlayPublish::default())
 }
 
@@ -169,8 +169,8 @@ pub struct AwaitPlay {
     pool: Vec<RenderDelta>,
     #[state]
     clock: StepClock,
-    /// The game's voxel brush types, for the editor's own blocks.
-    voxels: crate::voxel::VoxelTypes,
+    /// The sim blocks the editor runs too, for it to make its own.
+    editor_blocks: Vec<crate::BlockFactory>,
 }
 
 impl AwaitPlay {
@@ -188,19 +188,20 @@ impl AwaitPlay {
             dump: Out::default(),
             pool: Vec::new(),
             clock: StepClock::default(),
-            voxels: Default::default(),
+            editor_blocks: Vec::new(),
         }
     }
 
-    fn with_voxels(mut self, voxels: crate::voxel::VoxelTypes) -> Self {
-        self.voxels = voxels;
+    fn with_editor_blocks(mut self, blocks: Vec<crate::BlockFactory>) -> Self {
+        self.editor_blocks = blocks;
         self
     }
 
-    /// The game's voxel brush types and chunk generators: the editor makes
-    /// its own blocks of them, so what's painted shows.
-    pub fn voxels(&self) -> &crate::voxel::VoxelTypes {
-        &self.voxels
+    /// The sim blocks that run in the scene editor too ([`Block::in_editor`](okami_block::Block::in_editor):
+    /// okami's voxel brushes, the game's that show the scene): the editor
+    /// makes its own, so what's edited looks as it will when played.
+    pub fn editor_blocks(&self) -> &[crate::BlockFactory] {
+        &self.editor_blocks
     }
 
     /// The world it plays in: the editor's.

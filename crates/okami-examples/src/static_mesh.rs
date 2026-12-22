@@ -17,7 +17,7 @@ use okami_visual::{
 /// The game: [`Glow`].
 pub fn game(game: &mut Game<'_>) -> Result<(), ModuleError> {
     let blob = crate::load::<Material>(game, "scenes/main.scene.toml#blob.material")?;
-    game.add("glow", Glow::new(blob));
+    game.add("glow", move || Glow::new(blob.clone()));
     Ok(())
 }
 

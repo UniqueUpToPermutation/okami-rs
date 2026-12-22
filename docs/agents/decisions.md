@@ -3267,3 +3267,23 @@ WorldTransform of the camera as the view transform".
   That entity will be responsible for its color"): okami-demos' `block`
   brush makes a `Tile` per open face; a face's paint and goal are its
   tile's, set by an override of the tile.
+
+## 2026-12-22: sim blocks in the editor (`Block::in_editor`)
+
+- **A sim block says whether it runs in the scene editor too** (owner:
+  "allow sim blocks to specify whether they should be included in the
+  editor's pipeline"; asked: on the block type, and okami's as well as
+  the game's). `Block::in_editor() -> bool`, false by default. Why: the
+  editor showed what brushes made but not what the game's blocks do to
+  it (okami-demos' tile colours and goals); a special case per block
+  (as the voxel blocks were) doesn't scale.
+- **`Game::add` takes a factory** (`game.add("tiles", Tiles::default)`):
+  the sim, Play and the editor each need their own instance. The sim asks
+  one made instance `in_editor()` and hands the editor the factories that
+  say yes (`editor_blocks`, through Play's `AwaitPlay`).
+- **Their debug drawing joins the editor's frame** through a late
+  `DebugDrawLinks` into `FrameDrawing`'s second, unlinked input: blocks
+  draw as they do in the sim, nothing linked by hand.
+- **okami-demos splits `Level`** into `Tiles` (draws paint and goals,
+  editor too) and `Level` (says when the level is complete, played only).
+

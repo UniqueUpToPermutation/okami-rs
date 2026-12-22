@@ -68,7 +68,7 @@ pub use animate::Animate;
 pub use behaviour_blocks::{BehaviourBlocks, BlockArgs, BlockContext, BlockWrites, NewTimeline};
 pub use behaviours::{MAX_WAVES, RunBehaviours, SIGNALS, SignalMail, TimelineEnd};
 pub use blocks::{
-    DefaultScene, GameBlock, Publish, SimBegin, SimParallel, SimRoot, SceneClock, StepClock, workstream, workstream_with,
+    BlockFactory, DefaultScene, GameBlock, Publish, SimBegin, SimParallel, SimRoot, SceneClock, StepClock, workstream, workstream_with,
     workstream_with_parallel,
 };
 pub use clicks::{CLICKS, Click, Clicks, MOUSE_MOVE, MOUSE_RAY, MouseMove};
@@ -166,7 +166,7 @@ pub fn register_components() {
 ///
 /// ```ignore
 /// okami_sim::register_with_game(&mut registry, |game| {
-///     game.add("spin", Spin::default());
+///     game.add("spin", Spin::default);
 ///     Ok(())
 /// });
 /// ```

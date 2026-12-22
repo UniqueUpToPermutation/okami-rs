@@ -15,7 +15,7 @@ use crate::Orbit;
 /// The game: [`Sway`].
 pub fn game(game: &mut Game<'_>) -> Result<(), ModuleError> {
     crate::register_component::<Orbit>("Orbit")?;
-    game.add("sway", Sway::default());
+    game.add("sway", Sway::default);
     Ok(())
 }
 

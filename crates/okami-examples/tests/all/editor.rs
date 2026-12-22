@@ -42,6 +42,9 @@ fn session() -> Session {
     // now its motion is tracks; text's game needs nothing loaded.
     okami_sim::register_with_game(&mut registry, |game| {
         okami_examples::text::game(game)?;
+        // One block runs in the editor too, one only when played (sim_blocks_in_the_editor).
+        game.add("marks in the editor", || Marks { editor: true, ..Marks::default() });
+        game.add("marks when played", Marks::default);
         // A voxel brush type: a crate's box (voxels_in_the_editor_and_play).
         game.voxel_brush_fn("crate", 0, |event| {
             let at = event.voxels.centre(event.cell);
@@ -55,6 +58,62 @@ fn session() -> Session {
             .expect("the helper starts");
     session.resize(WIDTH, HEIGHT);
     session
+}
+
+/// Which blocks marked an entity: one that runs in the editor too, or one
+/// only when played.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+struct Marked {
+    editor: bool,
+    played: bool,
+}
+
+impl okami_ecs::Component for Marked {}
+
+/// Marks every entity with a `Transform` as seen by it.
+#[derive(okami_block::Ports, Default)]
+struct Marks {
+    #[input]
+    seen: okami_block::In<okami_ecs::Query<(okami_visual::Transform, Option<Marked>)>>,
+    #[output]
+    marks: okami_block::Out<okami_ecs::Store<Marked>>,
+    editor: bool,
+}
+
+impl okami_block::Block for Marks {
+    fn in_editor(&self) -> bool {
+        self.editor
+    }
+
+    fn process(&mut self, io: &okami_block::Io) {
+        let seen = io.read(self.seen);
+        let mut marks = io.write(self.marks);
+        for (entity, (_, marked)) in seen.view().iter() {
+            let mut marked = marked.copied().unwrap_or_default();
+            let before = marked;
+            if self.editor {
+                marked.editor = true;
+            } else {
+                marked.played = true;
+            }
+            if marked != before {
+                marks.set(entity, marked);
+            }
+        }
+    }
+}
+
+/// A game block that says it runs in the editor runs there; one that
+/// doesn't, only when played.
+fn sim_blocks_in_the_editor(session: &mut Session) {
+    assert_eq!(session.scene(SCENE), Ok(2));
+    for _ in 0..3 {
+        session.render().unwrap();
+    }
+    let world = session.world();
+    let marks: Vec<Marked> = world.entities().filter_map(|e| world.get::<Marked>(e).copied()).collect();
+    assert!(!marks.is_empty() && marks.iter().all(|m| m.editor), "the editor ran the block that says so: {marks:?}");
+    assert!(marks.iter().all(|m| !m.played), "and not the other: {marks:?}");
 }
 
 fn pixel(image: &Image, at: Vec2) -> [u8; 3] {
@@ -95,6 +154,7 @@ fn a_scene_from_text_is_drawn_and_its_entities_moved_turned_and_scaled_with_the_
     let _alone = crate::alone();
     let mut session = session();
     assert!(okami_editor::components().iter().any(|c| c == "Orbit"), "the game's components are registered");
+    sim_blocks_in_the_editor(&mut session);
     let choices = okami_editor::choices();
     assert_eq!(choices["SpriteDraw"]["billboard"], ["fixed", "camera", "upright"], "an enum field's words, as files write them");
     assert_eq!(session.scene(SCENE), Ok(2));

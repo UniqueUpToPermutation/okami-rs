@@ -288,9 +288,10 @@ pub struct EditorParts {
     pub path: Option<String>,
     /// The editor's camera (made in the world, `EditorOnly`).
     pub camera: Entity,
-    /// The game's voxel brush types and chunk generators (what's painted
-    /// is made in the editor too).
-    pub voxels: okami_sim::voxel::VoxelTypes,
+    /// The sim blocks that run in the editor too (`Block::in_editor`:
+    /// okami's voxel brushes, the game's that show the scene), each made
+    /// here as the sim makes its own.
+    pub sim_blocks: Vec<okami_sim::BlockFactory>,
 }
 
 /// The editor workstream's Parallel phase: see the [module docs](self).
@@ -358,8 +359,14 @@ impl Block for EditorParallel {
         self.visualize = r.child("visualize", Visualize::default());
         self.frame_drawing = r.child("frame drawing", FrameDrawing::default());
         self.collect_events = r.child("collect events", CollectEvents::default());
-        // Voxel brushes, made as the game makes them (design/brushes.md §5).
-        r.child("voxels", okami_sim::voxel::VoxelBlocks::new(parts.voxels));
+        // The sim blocks that run in the editor too (voxel brushes, the
+        // game's that show the scene), made as the sim makes its own; their
+        // debug drawing to `frame drawing` (late: their unlinked drawing).
+        for make in &parts.sim_blocks {
+            let (label, block, type_name) = make.make().into_parts();
+            r.child_boxed(label, block, type_name);
+        }
+        r.late_child("sim drawing links", okami_visual::debug::DebugDrawLinks, LateScope::Parallel);
         // Late: it takes every block's transform writes (the gizmo's, the playhead's).
         self.propagate_transforms =
             r.late_child("propagate transforms", PropagateTransforms::default(), LateScope::Parallel);

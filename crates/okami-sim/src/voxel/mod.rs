@@ -606,6 +606,11 @@ impl Ports for VoxelBlocks {
 }
 
 impl Block for VoxelBlocks {
+    /// What's painted is made in the scene editor too.
+    fn in_editor(&self) -> bool {
+        true
+    }
+
     fn register(&mut self, r: &mut Registrar) {
         let reach = self.types.brushes.iter().map(|(k, reach, _)| (k.clone(), *reach)).collect();
         r.child("voxel keeper", VoxelKeeper::new(reach));

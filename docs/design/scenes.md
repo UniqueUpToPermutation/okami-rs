@@ -189,7 +189,7 @@ before its entities do.
 the wall clock says: the same steps give the same scene (golden tests).
 
 Game blocks (S8, Built): `okami_sim::register_with_game(&mut registry,
-|game| { game.add("spin", Spin::default()); Ok(()) })`. The fn runs at
+|game| { game.add("spin", Spin::default); Ok(()) })`. The fn runs at
 the sim's configure (`game.context()` reaches the engine, for content's
 ports); the blocks become children of `SimParallel`, linked by tag
 (`SIM_STEP`), their unlinked queries and stores reaching the world.

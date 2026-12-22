@@ -142,6 +142,14 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
   (a light, a camera) a 0.3 marker box, but not round the eye. It reads
   the world as the step began: a step behind a drag.
 - `visualize`: nav graphs and colliders, as VS Code's Debugging tab says.
+- **The sim blocks that run in the editor too**: every one whose
+  `Block::in_editor()` is true, okami's (`voxels`) and the game's (e.g.
+  okami-demos' `tiles`, drawing tiles in their paint and goals), made
+  from `EditorParts::sim_blocks` (Play's `AwaitPlay::editor_blocks()`)
+  under their labels. Their unlinked `Out<DebugDraw>`s reach `frame
+  drawing`'s `sim_draws` through the late `sim drawing links`
+  (`DebugDrawLinks`). Like the rest of the Parallel phase, they don't run
+  in Play (the play's own do).
 - `frame drawing` (the step's drawing, for the frame), `collect events`
   (the blocks' events, for `say`), `propagate transforms` (late, the
   sim's), then database store.

@@ -1,6 +1,6 @@
 //! The sim workstream's phases: [`SimBegin`], [`SceneClock`], [`Publish`].
 
-use std::time::Instant;
+use std::{sync::Arc, time::Instant};
 
 use okami_block::{
     Phase, Block, Child, In, Inbox, Io, LateScope, Out, Outbox, Phased, Ports, Registrar, SHOULD_LOOP, Waited, Workstream,
@@ -170,6 +170,8 @@ pub struct SimParallel {
     behaviour_blocks: crate::BehaviourBlocks,
     /// The game's voxel brush types and chunk generators.
     voxels: crate::voxel::VoxelTypes,
+    /// The sim blocks the scene editor runs too ([`editor_blocks`]).
+    editor: Vec<BlockFactory>,
 }
 
 /// A block of the game's, for [`SimParallel`]: made by
@@ -188,6 +190,59 @@ impl GameBlock {
     pub fn label(&self) -> &str {
         &self.label
     }
+
+    /// Its label, the block and its type's name: to add it elsewhere
+    /// (`Registrar::child_boxed`), as the scene editor does.
+    pub fn into_parts(self) -> (String, Box<dyn Block>, &'static str) {
+        (self.label, self.block, self.type_name)
+    }
+
+    /// Whether the block runs in the scene editor too ([`Block::in_editor`]).
+    pub fn in_editor(&self) -> bool {
+        self.block.in_editor()
+    }
+}
+
+/// Makes a sim block, labelled: what [`Game::add`](crate::Game::add) keeps,
+/// so the sim, Play and the scene editor each build their own. Cheap to
+/// clone.
+#[derive(Clone)]
+pub struct BlockFactory {
+    label: Arc<str>,
+    make: Arc<dyn Fn() -> GameBlock + Send + Sync>,
+}
+
+impl BlockFactory {
+    pub fn new<B: Block>(label: &str, make: impl Fn() -> B + Send + Sync + 'static) -> Self {
+        let label: Arc<str> = label.into();
+        let named = label.clone();
+        Self { label, make: Arc::new(move || GameBlock::new(&*named, make())) }
+    }
+
+    pub fn label(&self) -> &str {
+        &self.label
+    }
+
+    /// A new one.
+    pub fn make(&self) -> GameBlock {
+        (self.make)()
+    }
+}
+
+impl std::fmt::Debug for BlockFactory {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "BlockFactory({})", self.label)
+    }
+}
+
+/// The sim blocks that run in the scene editor too, okami's and the
+/// game's: every one of `game` and of okami's own that can be made apart
+/// (now: the voxel brushes, `voxels`) whose block says so
+/// ([`Block::in_editor`]), asked of one made to see.
+pub fn editor_blocks(game: &[BlockFactory], voxels: &crate::voxel::VoxelTypes) -> Vec<BlockFactory> {
+    let types = voxels.clone();
+    let okami = [BlockFactory::new("voxels", move || crate::voxel::VoxelBlocks::new(types.clone()))];
+    okami.into_iter().chain(game.iter().cloned()).filter(|f| f.make().in_editor()).collect()
 }
 
 impl SimParallel {
@@ -212,6 +267,16 @@ impl SimParallel {
     /// The game's voxel brush types and chunk generators.
     pub fn voxels(&self) -> &crate::voxel::VoxelTypes {
         &self.voxels
+    }
+
+    /// The sim blocks the scene editor runs too (Play hands them over).
+    pub fn with_editor_blocks(mut self, blocks: Vec<BlockFactory>) -> Self {
+        self.editor = blocks;
+        self
+    }
+
+    pub fn editor_blocks(&self) -> &[BlockFactory] {
+        &self.editor
     }
 
     /// What the blocks in behaviours do (the engine's, and the game's own).
