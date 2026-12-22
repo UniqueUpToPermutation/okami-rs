@@ -27,6 +27,7 @@ function showPlaying(/** @type {boolean} */ on) {
   play.title = on ? "Stop: the scene as the file has it again, to edit" : "Play the scene as the game would (its behaviours, animations and the game's blocks); edits wait until it stops";
   play.setAttribute("aria-label", on ? "Stop" : "Play");
   for (const bar of [modes, snapBar]) bar.classList.toggle("locked", on);
+  showPaintMode();
 }
 
 /** @param {any} command */
@@ -129,6 +130,7 @@ const BUTTONS = ["left", "middle", "right"];
 function pointer(kind, e, more = {}) {
   const { x, y } = at(e);
   const ctrl = e.ctrlKey || e.metaKey;
+  if (ctrl !== erasing) showPaintMode(ctrl);
   send({ type: "pointer", kind, x, y, button: BUTTONS[e.button] || "left", shift: e.shiftKey, ctrl, ...more });
 }
 
@@ -168,6 +170,7 @@ viewport.addEventListener("pointermove", (e) => (over = { clientX: e.clientX, cl
 viewport.addEventListener("pointerdown", (e) => (over = { clientX: e.clientX, clientY: e.clientY }));
 /** @param {{ ctrlKey: boolean, metaKey: boolean, shiftKey: boolean }} keys */
 function modifiers(keys) {
+  showPaintMode(keys.ctrlKey || keys.metaKey);
   if (!over || play.classList.contains("on")) return;
   const { ctrlKey, metaKey, shiftKey } = keys;
   pointer("move", /** @type {any} */ ({ ...over, button: 0, ctrlKey, metaKey, shiftKey }));
@@ -243,6 +246,7 @@ function setMode(next) {
     button.classList.toggle("on", /** @type {HTMLElement} */ (button).dataset.mode === mode);
   }
   paintTools.classList.toggle("on", mode === "paint");
+  showPaintMode();
   send({ type: "gizmo", mode });
   if (mode === "paint") sendPaint();
 }
@@ -257,12 +261,26 @@ const paintKind = /** @type {HTMLSelectElement} */ (document.getElementById("pai
 const paintReplace = /** @type {HTMLButtonElement} */ (document.getElementById("paint-replace"));
 /** The kind painted and whether it repaints: kept across the page's reloads. */
 let painting = { kind: "", replace: false, ...((vscode.getState() || {}).painting || {}) };
+const paintMode = /** @type {HTMLElement} */ (document.getElementById("paint-mode"));
+/** Ctrl or Cmd held, as the page last saw it. */
+let erasing = false;
+/** The badge saying what a click does while painting: add, replace, or (Ctrl/Cmd) erase. @param {boolean} [held] */
+function showPaintMode(held = erasing) {
+  erasing = held;
+  const on = mode === "paint" && !play.classList.contains("on");
+  const what = erasing ? "erase" : painting.replace ? "replace" : "add";
+  paintMode.className = on ? `on ${what}` : "";
+  const names = { add: "Add", replace: "Replace", erase: "Erase" };
+  const mac = /Mac/.test(navigator.platform);
+  paintMode.textContent = `${names[what]}${what === "erase" ? "" : `: ${painting.kind}`}  ·  ${mac ? "⌘" : "Ctrl"} to erase`;
+}
 function sendPaint() {
   if (!kinds.includes(painting.kind)) painting.kind = kinds[0] || "";
   paintKind.value = painting.kind;
   paintReplace.classList.toggle("on", painting.replace);
   vscode.setState({ ...(vscode.getState() || {}), painting });
   if (painting.kind) send({ type: "paint", kind: painting.kind, replace: painting.replace });
+  showPaintMode();
 }
 /** @param {unknown} list */
 function setKinds(list) {

@@ -1,0 +1,112 @@
+// The scene editor's page (media/sceneView.js) on a fake page: what it sends
+// the helper when keys are pressed with the pointer still.
+"use strict";
+const test = require("node:test");
+const assert = require("node:assert");
+const path = require("path");
+const { pathToFileURL } = require("url");
+
+/** A page of fake elements: listeners by target and type, messages sent kept. */
+function fakePage() {
+  const listeners = new Map();
+  const on = (target) => (type, fn) => {
+    const key = `${target}:${type}`;
+    if (!listeners.has(key)) listeners.set(key, []);
+    listeners.get(key).push(fn);
+  };
+  const fire = (target, type, e) => (listeners.get(`${target}:${type}`) || []).forEach((fn) => fn(e));
+  const element = (id) => ({
+    id,
+    dataset: {},
+    style: {},
+    value: "",
+    title: "",
+    textContent: "",
+    className: "",
+    innerHTML: "",
+    classList: {
+      s: new Set(),
+      toggle(c, v) {
+        if (v ?? !this.s.has(c)) this.s.add(c);
+        else this.s.delete(c);
+      },
+      contains(c) {
+        return this.s.has(c);
+      },
+      add(c) {
+        this.s.add(c);
+      },
+      remove(c) {
+        this.s.delete(c);
+      },
+    },
+    addEventListener: on(id),
+    setAttribute() {},
+    replaceChildren() {},
+    setPointerCapture() {},
+    hasPointerCapture: () => false,
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 200, height: 100 }),
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    appendChild() {},
+  });
+  const elements = new Map();
+  const byId = (id) => {
+    if (!elements.has(id)) elements.set(id, element(id));
+    return elements.get(id);
+  };
+  const sent = [];
+  globalThis.document = {
+    getElementById: byId,
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    addEventListener: on("document"),
+    createElement: () => element("x"),
+    body: element("body"),
+  };
+  globalThis.acquireVsCodeApi = () => ({ postMessage: (m) => sent.push(m), getState: () => ({ mode: "paint" }), setState() {} });
+  globalThis.window = { addEventListener: on("window") };
+  Object.defineProperty(globalThis, "navigator", { value: { platform: "MacIntel" }, configurable: true });
+  globalThis.requestAnimationFrame = (fn) => setTimeout(fn, 0);
+  globalThis.HTMLInputElement = class {};
+  globalThis.ResizeObserver = class {
+    observe() {}
+  };
+  return { fire, sent, byId };
+}
+
+test("Ctrl or Cmd pressed and let go with the pointer still: the pointer said again, the badge says erase", async () => {
+  const page = fakePage();
+  await import(pathToFileURL(path.join(__dirname, "..", "media", "sceneView.js")).href);
+  page.fire("window", "message", { data: { type: "event", event: { type: "ready", voxel_kinds: ["wall"] } } });
+  page.fire("window", "message", { data: { type: "event", event: { type: "frame", width: 200, height: 100, jpeg: "" } } });
+  const still = { clientX: 50, clientY: 40, button: 0, pointerId: 1, ctrlKey: false, metaKey: false, shiftKey: false };
+  page.fire("viewport", "pointermove", still);
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  page.sent.length = 0;
+  const key = (type, name, held) =>
+    page.fire("window", type, {
+      key: name,
+      repeat: false,
+      ctrlKey: held && name === "Control",
+      metaKey: held && name === "Meta",
+      shiftKey: false,
+      target: {},
+      preventDefault() {},
+      stopImmediatePropagation() {},
+    });
+  const pointers = () => page.sent.filter((m) => m.command && m.command.type === "pointer").map((m) => [m.command.kind, m.command.ctrl]);
+  key("keydown", "Meta", true);
+  assert.deepStrictEqual(pointers(), [["move", true]]);
+  assert.match(page.byId("paint-mode").className, /erase/);
+  key("keyup", "Meta", false);
+  key("keydown", "Control", true);
+  key("keyup", "Control", false);
+  assert.deepStrictEqual(pointers(), [["move", true], ["move", false], ["move", true], ["move", false]]);
+  assert.match(page.byId("paint-mode").className, /\badd\b/);
+  // Not while playing: the keys are the game's.
+  page.fire("window", "message", { data: { type: "event", event: { type: "playing", on: true } } });
+  page.sent.length = 0;
+  key("keydown", "Control", true);
+  assert.deepStrictEqual(pointers(), []);
+});

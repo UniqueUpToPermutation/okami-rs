@@ -979,6 +979,12 @@ function pageHtml(webview, media) {
   #modes button[data-mode="paint"].none { display: none; }
   #paint-tools { display: none; gap: 1px; margin-right: 6px; }
   #paint-tools.on { display: flex; }
+  /* What a click does while painting (the keys held), bottom middle. */
+  #paint-mode { display: none; position: absolute; left: 50%; bottom: 6px; transform: translateX(-50%); padding: 3px 10px;
+                border-radius: 2px; font-size: 12px; pointer-events: none; color: #fff; background: rgba(40, 150, 200, 0.85); }
+  #paint-mode.on { display: block; }
+  #paint-mode.replace { background: rgba(200, 150, 30, 0.9); }
+  #paint-mode.erase { background: rgba(200, 50, 40, 0.9); }
   #paint-kind { height: 26px; font: inherit; border-radius: 2px; background: var(--vscode-dropdown-background);
                 color: var(--vscode-dropdown-foreground); border: 1px solid var(--vscode-dropdown-border, transparent); }
   #snap input { width: 64px; height: 26px; box-sizing: border-box; padding: 0 4px; font: inherit; border-radius: 2px;
@@ -1002,6 +1008,7 @@ function pageHtml(webview, media) {
 <div id="viewport"><img id="view" alt=""></div>
 <div id="toolbar"><button id="play" title="Play the scene as the game would (its behaviours, animations and the game's blocks); edits wait until it stops" aria-label="Play" data-play="${encodeURIComponent(PLAY_ICON)}" data-stop="${encodeURIComponent(STOP_ICON)}">${PLAY_ICON}</button><div id="modes">${ICONS.map(([mode, title, svg]) => `<button data-mode="${mode}" title="${title}" aria-label="${title}"${mode === "paint" ? ' class="none"' : ""}>${svg}</button>`).join("")}</div><div id="paint-tools"><select id="paint-kind" title="What the painting tool paints: the game's brush types" aria-label="Brush type"></select><button id="paint-replace" title="Repaint the cell under the pointer instead of adding one against its face" aria-label="Replace">${REPLACE_ICON}</button></div><button id="through" title="Look through the scene's camera, at the playhead (turning the view leaves it; while playing, the mouse is then the game's)" aria-label="Look through the scene's camera" disabled>${CAMERA_ICON}</button><button id="home" title="The camera back where it started" aria-label="Home">${HOME_ICON}</button><button id="dump" title="Save the world as it is now as a scene file (while playing: the played world), to load again and see a bug again" aria-label="Dump the world to a scene file">${DUMP_ICON}</button></div>
 <div id="snap"><button id="snap-on" title="Snap the gizmo's drags to steps (Ctrl/Cmd held while dragging: the other way)" aria-label="Snap">${MAGNET_ICON}</button><input id="snap-translate" type="number" min="0" step="0.05" title="Move step" aria-label="Move step"><input id="snap-rotate" type="number" min="0" step="1" title="Turn step (degrees)" aria-label="Turn step in degrees"><input id="snap-scale" type="number" min="0" step="0.05" title="Scale step" aria-label="Scale step"></div>
+<div id="paint-mode"></div>
 <div id="status-box"><div id="status">Starting…</div><div style="position:absolute;left:0;right:0;top:60%;text-align:center"><button id="restart">Restart the helper</button></div></div>
 <div id="error"></div>
 <script type="module" nonce="${nonce}" src="${script}"></script>
