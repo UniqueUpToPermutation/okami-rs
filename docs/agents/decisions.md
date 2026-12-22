@@ -3218,3 +3218,18 @@ WorldTransform of the camera as the view transform".
   `a_foot_on_a_rim_walks_off_it` (okami-geometry), and
   `a_foot_resting_on_a_curbs_rim_walks_every_way` (okami-sim, the dump's
   exact place; fails without the fix).
+
+## 2026-12-22: brushes (generated scenes), designed
+
+- **Brushes** (owner): generated scenes, an input plus generation with
+  edits on top, a tool per kind; the first kind voxel brushes. Design in
+  design/brushes.md with the owner's answers: types in Rust first (graphs
+  later), a palette per grid, one brush per cell plus chunk generators
+  (their own components, which set chunk size and rebuild policy), the
+  grid in the scene file, edits as overrides by (cell or chunk, name),
+  descriptions handed to one spawner, a changed cell's reach regenerated,
+  run-time edits by `SetVoxels` messages, made entities shown under the
+  grid, painting on faces, prefabs allowed. First slice: the runtime and
+  its blocks.
+- **Collision assets (step 7) wait** (owner: "primitives are probably good
+  for the time being").
