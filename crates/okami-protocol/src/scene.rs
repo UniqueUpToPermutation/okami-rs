@@ -322,8 +322,16 @@ pub enum SceneEvent {
     },
     /// The painting tool changed the file's entity `grid`'s `VoxelGrid`:
     /// its `palette` (an inline table's TOML text, `{ 1 = "wall" }`) and
-    /// `cells` (the string) as they are now, to write into the file.
-    VoxelsPainted { grid: usize, palette: String, cells: String },
+    /// `cells` (the string) as they are now, to write into the file; and
+    /// the file's entities to delete with it (`gone`): overrides of what a
+    /// cell the stroke erased or repainted made, which nothing makes now.
+    VoxelsPainted {
+        grid: usize,
+        palette: String,
+        cells: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        gone: Vec<usize>,
+    },
 }
 
 /// A game's block for behaviours ([`SceneEvent::Ready`]): okami-behaviour's

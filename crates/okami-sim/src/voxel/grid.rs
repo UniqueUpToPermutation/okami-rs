@@ -323,6 +323,11 @@ impl Palette {
     pub fn iter(&self) -> impl Iterator<Item = (u32, &Arc<str>)> {
         self.kinds.iter().map(|(id, kind)| (*id, kind))
     }
+
+    /// `id` no longer a type (its number free again). Whether it was one.
+    pub fn remove(&mut self, id: u32) -> bool {
+        self.kinds.remove(&id).is_some()
+    }
 }
 
 /// A voxel grid: cells painted with palette numbers, each a brush of its

@@ -1,9 +1,11 @@
 //! [`Paint`]: the voxel painting tool.
 
+use std::collections::HashSet;
+
 use okami_block::{Block, In, Io, Out, Ports};
 use okami_ecs::{Entity, Parent, Query, SceneIndex, Store, WorldTransform};
 use okami_protocol::scene::{GizmoMode, PaintShape, Pointer, PointerButton, PointerKind, SceneCommand, SceneEvent};
-use okami_sim::voxel::{VoxelGrid, VoxelHit};
+use okami_sim::voxel::{BrushOverride, MadeKey, VoxelGrid, VoxelHit};
 use okami_visual::{
     CameraQuery, DebugDraw, DebugLayer, PlacedCamera,
     glam::{IVec3, Mat4, Vec2, Vec3, Vec4},
@@ -13,6 +15,15 @@ use super::{COMMANDS, EDITED, Edited, PLAY_PHASE, POINTER_LEFT, PlayPhase, SIZE,
 
 /// The grids: their cells, their place in a file, where they are.
 type Grids = Query<(VoxelGrid, Option<SceneIndex>, Option<WorldTransform>)>;
+/// The file's overrides of what brushes made: under their grid's entity.
+type Overrides = Query<(BrushOverride, Parent, SceneIndex)>;
+
+/// An override of what a cell's brush made, in the edited file.
+struct FileOverride {
+    grid: Entity,
+    cell: IVec3,
+    index: usize,
+}
 
 /// How far a ray looks through a grid, in cells crossed.
 const REACH: u32 = 1024;
@@ -261,6 +272,10 @@ pub struct Paint {
     pub parents: In<Query<(Parent,)>>,
     #[input]
     pub cameras: In<CameraQuery>,
+    /// Overrides, so a stroke that erases or repaints a cell deletes its
+    /// overrides with it (they would name nothing).
+    #[input]
+    pub overrides: In<Overrides>,
     #[output]
     pub write: Out<Store<VoxelGrid>>,
     #[output]
@@ -471,14 +486,34 @@ impl Paint {
     }
 
     /// The stroke let go: said, if it changed anything.
-    fn finish(&mut self, events: &mut Vec<SceneEvent>) {
-        if let Some(drag) = self.drag.take().filter(|d| d.changed) {
-            events.push(SceneEvent::VoxelsPainted {
-                grid: drag.index,
-                palette: drag.grid.palette_text(),
-                cells: drag.grid.cells_text(),
-            });
+    /// The stroke over: said, with what it leaves behind cleared up. An
+    /// override of a cell it erased or repainted goes (the cell's brush is
+    /// gone, or another type's, which won't make what it names); a type
+    /// whose last cell it erased leaves the palette. Undone with the rest.
+    fn finish(&mut self, events: &mut Vec<SceneEvent>, overrides: &[FileOverride]) {
+        let Some(mut drag) = self.drag.take().filter(|d| d.changed) else {
+            return;
+        };
+        let changes = drag.grid.cells.changes_from(&drag.base.cells);
+        let lost: HashSet<IVec3> = changes.iter().filter(|(_, was, _)| *was != 0).map(|(cell, _, _)| *cell).collect();
+        let mut gone: Vec<usize> = overrides
+            .iter()
+            .filter(|o| o.grid == drag.entity && lost.contains(&o.cell))
+            .map(|o| o.index)
+            .collect();
+        gone.sort_unstable();
+        let used: HashSet<u32> = drag.grid.cells.painted().map(|(_, id)| id).collect();
+        let was_used: HashSet<u32> = changes.iter().map(|(_, was, _)| *was).filter(|&id| id != 0).collect();
+        let palette = std::sync::Arc::make_mut(&mut drag.grid.palette);
+        for id in was_used.difference(&used) {
+            palette.remove(*id);
         }
+        events.push(SceneEvent::VoxelsPainted {
+            grid: drag.index,
+            palette: drag.grid.palette_text(),
+            cells: drag.grid.cells_text(),
+            gone,
+        });
     }
 }
 
@@ -486,12 +521,25 @@ impl Block for Paint {
     fn process(&mut self, io: &Io) {
         let phase = *io.read(self.phase);
         let mut events = io.write(self.events);
+        // The edited file's overrides of cells' brushes (few: read each step).
+        let root = io.read(self.edited).root;
+        let file_overrides: Vec<FileOverride> = io
+            .read(self.overrides)
+            .view()
+            .iter()
+            .filter_map(|(_, (o, parent, index))| match o.key {
+                MadeKey::Cell(cell) if Some(index.instance) == root => {
+                    Some(FileOverride { grid: parent.get(), cell, index: index.index as usize })
+                }
+                _ => None,
+            })
+            .collect();
         for command in io.read(self.commands).iter() {
             match command {
                 SceneCommand::Gizmo { mode } => {
                     self.painting = *mode == GizmoMode::Paint;
                     if !self.painting {
-                        self.finish(&mut events);
+                        self.finish(&mut events, &file_overrides);
                     }
                 }
                 SceneCommand::Paint { kind, replace, shape } => {
@@ -504,7 +552,7 @@ impl Block for Paint {
         }
         let pointers = io.read(self.pointer);
         if !self.painting || phase.playing() {
-            self.finish(&mut events);
+            self.finish(&mut events, &file_overrides);
             for pointer in pointers.iter() {
                 self.hover = (pointer.kind != PointerKind::Leave).then_some((Vec2::new(pointer.x, pointer.y), pointer.ctrl));
             }
@@ -526,7 +574,7 @@ impl Block for Paint {
             Some((entity, index, grid, world.map_or(Mat4::IDENTITY, |w| w.matrix())))
         });
         let Some((entity, index, grid, world)) = placed else {
-            self.finish(&mut events);
+            self.finish(&mut events, &file_overrides);
             return;
         };
 
@@ -536,7 +584,7 @@ impl Block for Paint {
             let at = Vec2::new(pointer.x, pointer.y);
             match pointer.kind {
                 PointerKind::Down if pointer.button == PointerButton::Left && !pointer.shift => {
-                    self.finish(&mut events);
+                    self.finish(&mut events, &file_overrides);
                     self.drag = self.begin(entity, index, &grid, world, &view, size, at, pointer.ctrl);
                     if let Some(drag) = self.drag.as_ref().filter(|d| d.changed) {
                         written = Some((drag.entity, drag.grid.clone()));
@@ -558,7 +606,7 @@ impl Block for Paint {
                         }
                     }
                 }
-                PointerKind::Up | PointerKind::Leave => self.finish(&mut events),
+                PointerKind::Up | PointerKind::Leave => self.finish(&mut events, &file_overrides),
                 _ => {}
             }
             self.hover = match pointer.kind {

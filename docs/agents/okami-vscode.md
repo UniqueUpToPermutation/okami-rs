@@ -1267,8 +1267,9 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   the badge says so) beside the
   modes while painting, kept in the webview's state as `painting` and
   sent as `paint { kind, replace }`, remembered by the extension like
-  `gizmo`; the helper's `voxels_painted { grid, palette, cells }` is
+  `gizmo`; the helper's `voxels_painted { grid, palette, cells, gone }` is
   written into the grid's `[entity.VoxelGrid]` by `sceneText.setVoxels`,
+  the `gone` overrides deleted (`sceneText.deleteEntity`) in the same edit,
   one edit per stroke (a click or a drag): brushes.md, "As built (step
   4)"; pressing or letting go of Ctrl, Cmd or Shift with the pointer
   over the viewport sends a `move` where it last was, so the preview

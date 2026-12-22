@@ -466,6 +466,15 @@ Where the code differs from the plan above, and why:
   grid's `[entity.VoxelGrid]` (`sceneText.setVoxels`), one edit per click,
   undone a click at a time. A kind the palette doesn't have gets its next
   number (`VoxelGrid::id_for`).
+- **What a stroke leaves behind is cleared in the same edit**: overrides
+  of a cell it erased or repainted (they would name what no brush makes:
+  in the editor, made again from the text, an override with no brush is a
+  bare entity of its own components) are listed in `voxels_painted`'s
+  `gone` (their file indices) and deleted by the extension with the
+  cells; a type whose last cell it erased or repainted leaves the
+  palette (`Palette::remove`; types no cell used before the stroke are
+  left alone). One undo brings all back. A chunk generator's overrides
+  stay: a chunk outlives its cells.
 - Tests: the raycast and palette in okami-sim; in the editor test
   (`painting`), a click on an empty grid's floor, one against the face
   it made, Ctrl-click erasing, replace with a new kind; `setVoxels` in

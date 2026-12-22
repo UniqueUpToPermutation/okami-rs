@@ -523,8 +523,13 @@ function attach(context, panel, document, dir, rel, file, log) {
           case "voxels_painted":
             // The painting tool's cells, written into the grid (one edit each:
             // undone a stroke at a time). Drawn already: the helper has them.
+            // Overrides of cells it erased or repainted go in the same edit.
             if (Number.isInteger(event.grid)) {
-              editor.change((text) => sceneText.setVoxels(text, event.grid, event.palette, event.cells));
+              const gone = Array.isArray(event.gone) ? event.gone.filter((i) => Number.isInteger(i) && i !== event.grid) : [];
+              editor.change((text) => {
+                const painted = sceneText.setVoxels(text, event.grid, event.palette, event.cells);
+                return painted === null || !gone.length ? painted : sceneText.deleteEntity(painted, gone);
+              });
             }
             break;
           case "stopped":

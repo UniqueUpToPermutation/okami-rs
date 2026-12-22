@@ -894,7 +894,7 @@ fn painting(session: &mut Session) {
         session.pointer(Pointer { ctrl, ..pointer(PointerKind::Down, centre) });
         let events = session.pointer(Pointer { ctrl, ..pointer(PointerKind::Up, centre) });
         let painted = events.iter().find_map(|e| match e {
-            SceneEvent::VoxelsPainted { grid: 1, palette, cells } => Some((palette.clone(), cells.clone())),
+            SceneEvent::VoxelsPainted { grid: 1, palette, cells, .. } => Some((palette.clone(), cells.clone())),
             _ => None,
         });
         let (palette, cells) = painted.unwrap_or_else(|| panic!("painted: {events:?}"));
@@ -906,6 +906,7 @@ fn painting(session: &mut Session) {
 
     // On the empty grid's floor, under the pointer.
     let (palette, grid) = click(session, false);
+    let one_cell = (palette.clone(), grid.cells_text());
     assert_eq!(palette, r#"{ 1 = "crate" }"#);
     assert_eq!(painted(&grid), [IVec3::ZERO]);
     session.render().unwrap();
@@ -961,10 +962,11 @@ fn painting(session: &mut Session) {
     let (_, grid) = click(session, true);
     assert_eq!(painted(&grid), [IVec3::ZERO]);
     session.render().unwrap();
-    // Replace: painted over with a new kind, the palette's next number.
+    // Replace: painted over with a new kind, the palette's next number; the
+    // old kind's last cell gone, it leaves the palette.
     session.command(SceneCommand::Paint { kind: "other".into(), replace: true, shape: PaintShape::Free });
     let (palette, grid) = click(session, false);
-    assert_eq!(palette, r#"{ 1 = "crate", 2 = "other" }"#);
+    assert_eq!(palette, r#"{ 2 = "other" }"#);
     assert_eq!(grid.kind_at(IVec3::ZERO).map(|k| &**k), Some("other"));
     session.render().unwrap();
 
@@ -977,7 +979,7 @@ fn painting(session: &mut Session) {
             assert!(session.pointer(Pointer { ctrl, ..pointer(PointerKind::Move, at) }).is_empty(), "nothing said while dragging");
         }
         let events = session.pointer(Pointer { ctrl, ..pointer(PointerKind::Up, to) });
-        let [SceneEvent::VoxelsPainted { grid: 1, palette, cells }] = &events[..] else { panic!("one edit a stroke: {events:?}") };
+        let [SceneEvent::VoxelsPainted { grid: 1, palette, cells, .. }] = &events[..] else { panic!("one edit a stroke: {events:?}") };
         assert!(session.orbit().eye().distance(eye) < 1e-5, "the view didn't turn");
         session.render().unwrap();
         toml::from_str(&format!("chunk = [8, 8, 8]\npalette = {palette}\ncells = \"{cells}\"\n")).unwrap()
@@ -1042,6 +1044,22 @@ fn painting(session: &mut Session) {
         session.pointer(pointer(PointerKind::Up, Vec2::new(500.0, 560.0)));
         session.resize(WIDTH, HEIGHT);
     }
+    // Erasing a cell takes its overrides with it, and its type, if no other
+    // cell is one, leaves the palette: one edit, undone together.
+    let (palette, cells) = one_cell;
+    let with_override = format!(
+        "[[entity]]\nname = \"camera\"\n[entity.Transform]\ntranslation = [0, 1.5, 4]\nrotation_degrees = [-20.556, 0, 0]\n[entity.Camera]\n\n\
+         [[entity]]\nname = \"grid\"\n[entity.Transform]\ntranslation = [-0.5, 0, -0.5]\n[entity.VoxelGrid]\nchunk = [8, 8, 8]\npalette = {palette}\ncells = \"{cells}\"\n\n\
+         [[entity]]\nname = \"edited\"\nparent = \"grid\"\n[entity.BrushOverride]\ncell = [0, 0, 0]\nname = \"box\"\n"
+    );
+    assert_eq!(session.scene(&with_override), Ok(3));
+    session.command(SceneCommand::Paint { kind: "crate".into(), replace: false, shape: PaintShape::Free });
+    session.render().unwrap();
+    session.pointer(Pointer { ctrl: true, ..pointer(PointerKind::Down, centre) });
+    let events = session.pointer(Pointer { ctrl: true, ..pointer(PointerKind::Up, centre) });
+    let [SceneEvent::VoxelsPainted { grid: 1, palette, gone, .. }] = &events[..] else { panic!("one edit: {events:?}") };
+    assert_eq!(gone, &[2], "the erased cell's override goes");
+    assert_eq!(palette, "{}", "its type with it");
     session.set_mode(GizmoMode::Translate);
 }
 

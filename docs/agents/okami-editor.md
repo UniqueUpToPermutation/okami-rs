@@ -125,7 +125,9 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
   with the face it grows from, its layer's grid and a line to the floor;
   a press and its drag → a stroke on one plane, the grid written as it
   goes (`Store<VoxelGrid>`: its brushes make it at once), and on release
-  `voxels_painted { grid, palette, cells }` for the file.
+  `voxels_painted { grid, palette, cells, gone }` for the file (`gone`:
+  overrides of cells the stroke erased or repainted; a type whose last
+  cell went leaves the palette).
 - `pick` (`Pick`): the pick asked goes with the next frame (`PICK_REQUEST`,
   `PICK_RADIUS` 3 px); what comes back (`PICKED`) is the file's entity it
   is or holds (up its `Parent`s), to `selection`, or a `placed { point,

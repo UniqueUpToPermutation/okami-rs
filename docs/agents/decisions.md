@@ -3388,3 +3388,17 @@ WorldTransform of the camera as the view transform".
 - **Erase and replace start on the floor's cell when nothing is hit**
   (owner: "Rectangle erase doesn't let me start on an empty block"):
   before, a stroke that erased had to begin on a painted cell.
+
+## 2026-12-22: a stroke clears what it leaves behind
+
+- **Overrides of erased or repainted cells are deleted with the stroke**
+  (owner chose the cleanup; how is agent's): left in the file, made again
+  from the text with no brush to adopt them, they were bare entities of
+  their own components (a `Block` with no box). Repainting counts: the
+  cell's brush is another type's, which won't make what they name. The
+  helper lists them (`gone`), the extension deletes them in the stroke's
+  edit, so one undo restores both.
+- **A type leaves the palette only when the stroke erased its last
+  cell**: types already unused (written by hand) aren't the stroke's to
+  remove. Numbers aren't reused until the highest goes (`id_for` takes
+  the highest plus one), so no cell changes meaning.
