@@ -3297,3 +3297,18 @@ WorldTransform of the camera as the view transform".
   `VoxelGrid` special case in the extension: any component may have
   fields only its tool writes. They stay in the file and are read as ever.
 
+## 2026-12-22: picking what a brush made
+
+- **A click on a made entity selects it, not its grid** (owner: "I can't
+  select any of the other blocks besides the ones that have a source or
+  goal"). Named by `MadeRef` (grid index, cell or chunk, name), not a
+  world entity: made entities are made again with every text, and the
+  name is what an override holds.
+- **An override is written at the first edit, not at the click**
+  (agent's): clicking around mustn't fill the file with empty
+  overrides. It carries the edited component whole, as it was, since an
+  override's component replaces the brush's whole.
+- **The outermost made entity below the file's is picked** (agent's): an
+  override is placed under the grid, so a made entity under another made
+  one would be moved in the wrong space.
+

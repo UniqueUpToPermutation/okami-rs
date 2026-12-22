@@ -1834,9 +1834,68 @@ function withoutToolFields(model, toolFields) {
   return { ...model, components };
 }
 
+/**
+ * @typedef {{ grid: number, cell?: number[], chunk?: number[], generator?: string, name: string }} MadeRef
+ * An entity a brush made (not in the file): its grid's entity, and what an
+ * override of it names (design/brushes.md §7).
+ * @typedef {{ name: string, text: string }} ComponentText
+ * A component as a file writes it: its table's `key = value` lines.
+ */
+
+/**
+ * Properties' model of an entity a brush made, from its components as the
+ * helper said them: as if it were a file's entity, its grid's place
+ * (`entity`) and name (`parent`), marked `made`.
+ * @param {MadeRef} made @param {ComponentText[]} components @param {any} [defaults] @param {string | null} [gridName]
+ */
+function madeModel(made, components, defaults = {}, gridName = null) {
+  const text = [
+    "[[entity]]",
+    line("name", made.name),
+    ...components.flatMap((c) => [`[entity.${c.name}]`, ...c.text.split("\n").filter((l) => l.trim() !== "")]),
+    "",
+  ].join("\n");
+  const model = entityModel(text, 0, undefined, defaults);
+  return model && { ...model, entity: made.grid, parent: gridName, made };
+}
+
+/**
+ * `text` with an override of `made` (a brush's entity) added under its
+ * grid: a new entity, named after it and its cell, with a
+ * `[entity.BrushOverride]` naming it and a copy of each of its components
+ * in `carry` (as `components` gives them: an edit to one writes its every
+ * value, the override's own winning whole). Its index too; null if the
+ * grid isn't there.
+ * @param {string} text @param {MadeRef} made @param {ComponentText[]} components @param {string[]} carry
+ * @returns {{ text: string, index: number } | null}
+ */
+function addOverride(text, made, components, carry) {
+  if (!entities(text)[made.grid]) return null;
+  const where = made.cell ? made.cell.join(", ") : `chunk ${(made.chunk || []).join(", ")}`;
+  const added = addEntity(text, made.grid, `${made.name} (${where})`);
+  const lines = added.text.split("\n");
+  while (lines.length && lines[lines.length - 1].trim() === "") lines.pop();
+  lines.push("[entity.BrushOverride]");
+  if (made.cell) lines.push(`cell = [${made.cell.join(", ")}]`);
+  else {
+    lines.push(`chunk = [${(made.chunk || []).join(", ")}]`);
+    if (made.generator) lines.push(line("generator", made.generator));
+  }
+  lines.push(line("name", made.name));
+  for (const name of carry) {
+    const component = components.find((c) => c.name === name);
+    if (!component || name === "BrushOverride") continue;
+    lines.push(`[entity.${name}]`, ...component.text.split("\n").filter((l) => l.trim() !== ""));
+  }
+  lines.push("");
+  return { text: lines.join("\n"), index: added.index };
+}
+
 module.exports = {
   textIfStill,
   withoutToolFields,
+  madeModel,
+  addOverride,
   helperRun,
   setTranslation,
   setTransform,

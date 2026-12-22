@@ -1387,6 +1387,14 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   lines, arrays over several lines too; `parseValue` reads strings,
   numbers, booleans and arrays of them; anything else, an inline table
   or a date, has no `value` and is shown as written, read-only) and sent.
+  **An entity a brush made** (`picked { made, components }`: not in the
+  file) is shown from its components (`sceneText.madeModel`; the grid as
+  its parent) and kept as `editor.made` (selecting anything else clears
+  it; a new helper is told again, `select { made }`). Its first edit, in
+  Properties or by the gizmo (`moved { made }`), writes an override of it
+  under the grid (`sceneText.addOverride`: named `<name> (<cell>)`, a
+  `BrushOverride`, a copy of the component edited), selects that and
+  changes it as any entity; removing a component is refused.
   Fields a tool writes, not a person (`ready { tool_fields }`, from
   `ComponentRegistry::set_tool_fields`: a `VoxelGrid`'s `palette` and
   `cells`) aren't shown at all (`sceneText.withoutToolFields`).

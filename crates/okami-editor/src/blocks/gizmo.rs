@@ -2,6 +2,8 @@
 
 use okami_block::{Block, In, Io, Out, Ports};
 use okami_ecs::{Entity, Parent, Query, SceneIndex, Store, WorldTransform};
+use okami_protocol::scene::MadeRef;
+use okami_sim::voxel::BrushMade;
 use okami_protocol::scene::{GizmoMode, Pointer, PointerButton, PointerKind, SceneCommand, SceneEvent, Snap};
 use okami_visual::{
     CameraQuery, DebugDraw, PlacedCamera, Transform,
@@ -12,11 +14,12 @@ use super::{COMMANDS, EDITED, Edited, PLAY_PHASE, POINTER_LEFT, PlayPhase, SIZE,
 use crate::gizmo::{AXES, Gizmo, Handle};
 
 /// A selected entity a gizmo drag moves, as it was when the drag began.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct Held {
     entity: Entity,
-    /// Its place in the file.
+    /// Its place in the file (one a brush made: its grid's, and which).
     index: usize,
+    made: Option<MadeRef>,
     /// Its transform then (relative to its parent), and where it was in
     /// the world.
     start: Transform,
@@ -61,9 +64,16 @@ struct Drag {
     ctrl: bool,
 }
 
+/// The selected entities, their place in the file (none: a brush made
+/// it) and where they are.
+type SelectedQuery = Query<(Selected, Option<SceneIndex>, Option<WorldTransform>)>;
+
 /// What the world says, for the gizmo: read at the start of the step.
 struct Scene<'a> {
-    selected: &'a Query<(Selected, SceneIndex, Option<WorldTransform>)>,
+    selected: &'a SelectedQuery,
+    edited: Edited,
+    indices: &'a Query<(SceneIndex,)>,
+    mades: &'a Query<(BrushMade,)>,
     transforms: &'a Query<(Transform,)>,
     parents: &'a Query<(Parent,)>,
     worlds: &'a Query<(WorldTransform,)>,
@@ -99,7 +109,11 @@ pub struct GizmoBlock {
     #[input(requests = EDITED)]
     pub edited: In<Edited>,
     #[input]
-    pub selected: In<Query<(Selected, SceneIndex, Option<WorldTransform>)>>,
+    pub selected: In<SelectedQuery>,
+    #[input]
+    pub indices: In<Query<(SceneIndex,)>>,
+    #[input]
+    pub mades: In<Query<(BrushMade,)>>,
     #[input]
     pub transforms: In<Query<(Transform,)>>,
     #[input]
@@ -133,6 +147,8 @@ impl Default for GizmoBlock {
             phase: In::default(),
             edited: In::default(),
             selected: In::default(),
+            indices: In::default(),
+            mades: In::default(),
             transforms: In::default(),
             parents: In::default(),
             worlds: In::default(),
@@ -168,7 +184,8 @@ impl GizmoBlock {
     /// The gizmo on the active entity, if it's placed.
     fn find(&self, scene: &Scene) -> Option<(Entity, usize, Gizmo)> {
         let selected = scene.selected.view();
-        let (entity, (_, index, world)) = selected.iter().find(|(_, (s, _, _))| s.active)?;
+        let (entity, (_, _, world)) = selected.iter().find(|(_, (s, _, _))| s.active)?;
+        let (index, _) = Self::named(scene, entity)?;
         let (_, rotation, origin) = world?.matrix().to_scale_rotation_translation();
         let view = scene.view;
         if origin.distance(view.eye) < view.camera.near {
@@ -179,12 +196,23 @@ impl GizmoBlock {
             GizmoMode::Scale => AXES.map(|axis| (rotation * axis).normalize_or(axis)),
             GizmoMode::Translate | GizmoMode::Rotate => AXES,
         };
-        Some((entity, index.index as usize, Gizmo::new(self.mode, origin, axes, &view, scene.size)))
+        Some((entity, index, Gizmo::new(self.mode, origin, axes, &view, scene.size)))
+    }
+
+    /// How `entity` is named to the editor: its place in the file, or (one
+    /// a brush made) its grid's and which.
+    fn named(scene: &Scene, entity: Entity) -> Option<(usize, Option<MadeRef>)> {
+        if let Some((_, Some(index), _)) = scene.selected.view().get(entity) {
+            return Some((index.index as usize, None));
+        }
+        let made = super::made_ref(&scene.edited, scene.indices, scene.mades.view().get(entity)?.0)?;
+        Some((made.grid, Some(made)))
     }
 
     /// `entity` (the file's `index`) as a drag begins, if it can move (its
     /// parent isn't scaled to nothing).
-    fn held(scene: &Scene, entity: Entity, index: usize) -> Option<Held> {
+    fn held(scene: &Scene, entity: Entity) -> Option<Held> {
+        let (index, made) = Self::named(scene, entity)?;
         let parent = scene.parents.view().get(entity).map(|(p,)| p.get());
         let worlds = scene.worlds.view();
         let parent_world = parent.and_then(|p| worlds.get(p)).map_or(Mat4::IDENTITY, |(w,)| w.matrix());
@@ -195,7 +223,7 @@ impl GizmoBlock {
         let (_, parent_rotation, _) = parent_world.to_scale_rotation_translation();
         let start = scene.transforms.view().get(entity).map(|(t,)| *t).unwrap_or_default();
         let start_world = parent_world.transform_point3(start.translation);
-        Some(Held { entity, index, start, start_world, to_parent, parent_rotation, now: start })
+        Some(Held { entity, index, made, start, start_world, to_parent, parent_rotation, now: start })
     }
 
     fn start_drag(&mut self, scene: &Scene, (entity, index, gizmo): (Entity, usize, Gizmo), handle: Handle, at: Vec2) -> bool {
@@ -213,7 +241,7 @@ impl GizmoBlock {
             },
             None => Vec3::ZERO,
         };
-        let Some(active) = Self::held(scene, entity, index) else {
+        let Some(active) = Self::held(scene, entity) else {
             return false; // a parent scaled to nothing: nowhere to move to
         };
         // The others selected, but those under another selected entity
@@ -221,7 +249,7 @@ impl GizmoBlock {
         let selected = scene.selected.view();
         let picked: Vec<Entity> = selected.iter().map(|(e, _)| e).collect();
         let parents = scene.parents.view();
-        let others = selected.iter().filter(|&(e, _)| e != entity).filter_map(|(e, (_, i, _))| {
+        let others = selected.iter().filter(|&(e, _)| e != entity).filter_map(|(e, _)| {
             let mut up = parents.get(e).map(|(p,)| p.get());
             while let Some(parent) = up {
                 if picked.contains(&parent) {
@@ -229,8 +257,9 @@ impl GizmoBlock {
                 }
                 up = parents.get(parent).map(|(p,)| p.get());
             }
-            Self::held(scene, e, i.index as usize)
+            Self::held(scene, e)
         });
+        let start = active.start;
         let mut held: Vec<Held> = std::iter::once(active).chain(others).collect();
         // The rest in the file's order (as they're said).
         held[1..].sort_by_key(|h| h.index);
@@ -241,7 +270,7 @@ impl GizmoBlock {
             handle,
             gizmo,
             origin: gizmo.origin,
-            start: active.start,
+            start,
             held,
             pointer: at,
             along,
@@ -380,6 +409,7 @@ impl Block for GizmoBlock {
             self.hover = None;
         }
         let (width, height) = *io.read(self.size);
+        let (indices, mades) = (io.read(self.indices), io.read(self.mades));
         let (selected, transforms, parents, worlds, cameras) = (
             io.read(self.selected),
             io.read(self.transforms),
@@ -389,6 +419,9 @@ impl Block for GizmoBlock {
         );
         let scene = Scene {
             selected: &selected,
+            edited,
+            indices: &indices,
+            mades: &mades,
             transforms: &transforms,
             parents: &parents,
             worlds: &worlds,
@@ -433,7 +466,11 @@ impl Block for GizmoBlock {
                             // One per entity moved, the last without `more`.
                             let count = drag.held.len();
                             for (i, held) in drag.held.iter().enumerate() {
-                                events.push(moved(held.index, drag.gizmo.mode, &held.start, &held.now, i + 1 < count));
+                                let mut said = moved(held.index, drag.gizmo.mode, &held.start, &held.now, i + 1 < count);
+                                if let SceneEvent::Moved { made, .. } = &mut said {
+                                    made.clone_from(&held.made);
+                                }
+                                events.push(said);
                             }
                         }
                     }
@@ -489,5 +526,5 @@ fn moved(entity: usize, mode: GizmoMode, start: &Transform, now: &Transform, mor
     if translation.is_none() && now.translation.distance(start.translation) > 1e-5 {
         translation = Some(now.translation.to_array());
     }
-    SceneEvent::Moved { entity, translation, rotation_degrees, scale, more }
+    SceneEvent::Moved { entity, translation, rotation_degrees, scale, more, made: None }
 }

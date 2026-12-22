@@ -2,7 +2,8 @@
 
 use okami_block::{Block, In, Io, Out, Ports};
 use okami_ecs::{Entity, Query, SceneIndex, Store};
-use okami_protocol::scene::{SceneCommand, SceneEvent};
+use okami_protocol::scene::{MadeRef, SceneCommand, SceneEvent};
+use okami_sim::voxel::BrushMade;
 
 use super::{COMMANDS, EDITED, Edited, PICKED_FILE, PLAY_PHASE, PickedFile, PlayPhase, Selected};
 
@@ -12,10 +13,13 @@ use super::{COMMANDS, EDITED, Edited, PICKED_FILE, PLAY_PHASE, PickedFile, PlayP
 /// stays): says `picked`. Marks the selected entities in the world
 /// ([`Selected`], the active one's `active`), for the gizmo and the
 /// outline, again whenever the scene is made again. Nothing is marked
-/// while playing.
+/// while playing. Or, alone, an entity a brush made (`made`: picked, or
+/// selected by name), found again by its name whenever it's made again;
+/// its picking says its components too.
 #[derive(Ports, Default)]
 pub struct SelectionBlock {
     selected: Vec<usize>,
+    made: Option<MadeRef>,
     #[input(requests = COMMANDS)]
     pub commands: In<Vec<SceneCommand>>,
     #[input(take, requests = PICKED_FILE)]
@@ -28,6 +32,8 @@ pub struct SelectionBlock {
     pub entities: In<Query<(SceneIndex,)>>,
     #[input]
     pub marked: In<Query<(Selected,)>>,
+    #[input]
+    pub mades: In<Query<(BrushMade,)>>,
     #[output]
     pub marks: Out<Store<Selected>>,
     #[output]
@@ -66,11 +72,27 @@ impl Block for SelectionBlock {
     fn process(&mut self, io: &Io) {
         let phase = *io.read(self.phase);
         for command in io.read(self.commands).iter() {
-            if let SceneCommand::Select { entity, entities } = command {
+            if let SceneCommand::Select { entity, entities, made } = command {
                 self.select(*entity, entities);
+                self.made = made.clone();
+                if self.made.is_some() {
+                    self.selected.clear();
+                }
             }
         }
-        if let Some(PickedFile { entity, toggle }) = io.take(self.picked) {
+        let edited = *io.read(self.edited);
+        let (entities, mades) = (io.read(self.entities), io.read(self.mades));
+        let picked = io.take(self.picked);
+        if let Some(PickedFile { made: Some(made), .. }) = picked {
+            // A brush's: selected alone (a Ctrl/Cmd click too), said with its components.
+            self.selected.clear();
+            let found = super::made_entity(&edited, &entities, &mades, &made);
+            let view = mades.view();
+            let components = found.zip(view.world()).map(|(e, world)| super::component_texts(world, e)).unwrap_or_default();
+            self.made = Some(made.clone());
+            io.write(self.events).push(SceneEvent::Picked { entity: None, entities: Vec::new(), made: Some(made), components });
+        } else if let Some(PickedFile { entity, toggle, .. }) = picked {
+            self.made = None;
             match (toggle, entity) {
                 (true, Some(index)) if self.selected.contains(&index) => {
                     let mut selected = self.selected.clone();
@@ -86,14 +108,19 @@ impl Block for SelectionBlock {
                 (true, None) => {}
                 (false, entity) => self.select(entity, entity.as_slice()),
             }
-            io.write(self.events).push(SceneEvent::Picked { entity: self.active(), entities: self.selected.clone() });
+            io.write(self.events).push(SceneEvent::Picked {
+                entity: self.active(),
+                entities: self.selected.clone(),
+                made: None,
+                components: Vec::new(),
+            });
         }
 
         // The marks, as the selection says.
-        let edited = *io.read(self.edited);
-        let entities = io.read(self.entities);
         let wanted: Vec<(Entity, Selected)> = if phase.playing() {
             Vec::new()
+        } else if let Some(made) = &self.made {
+            super::made_entity(&edited, &entities, &mades, made).map(|e| (e, Selected { active: true })).into_iter().collect()
         } else {
             let active = self.active();
             let found = self.selected.iter().filter_map(|&i| Some((edited.entity(&entities, i)?, Selected { active: Some(i) == active })));

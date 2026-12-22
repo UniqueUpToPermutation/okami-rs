@@ -35,6 +35,9 @@ pub enum SceneCommand {
         entity: Option<usize>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         entities: Vec<usize>,
+        /// Instead, an entity a brush made (not in the file): selected alone.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        made: Option<MadeRef>,
     },
     /// What the gizmo does: move, rotate or scale (`translate` to start).
     Gizmo { mode: GizmoMode },
@@ -239,6 +242,10 @@ pub enum SceneEvent {
         scale: Option<[f32; 3]>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         more: bool,
+        /// What moved is an entity a brush made, under `entity` (its grid):
+        /// which. Its transform's written into an override of it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        made: Option<MadeRef>,
     },
     /// What the view looks through, said when it changes: the scene's
     /// camera (`through`) or the orbit camera, and whether the scene has
@@ -253,10 +260,17 @@ pub enum SceneEvent {
     /// editor selects it too. `entities`: everything selected now (a
     /// Ctrl/Cmd-click adds `entity` to what was, or takes it away), the
     /// active one `entity` (after taking one away: the last left).
+    /// Or an entity a brush made (`made`, not in the file: `entity`
+    /// none), selected alone, with its components as a file would write
+    /// them (`components`), for Properties; an edit writes an override.
     Picked {
         entity: Option<usize>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         entities: Vec<usize>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        made: Option<MadeRef>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        components: Vec<ComponentText>,
     },
     /// Where a drop asked about ([`SceneCommand::Place`]) lands: `point`,
     /// where the pixel's ray meets the ground (y = 0), else in front of
@@ -318,6 +332,30 @@ pub struct BehaviourChoice {
     pub doc: String,
 }
 
+/// An entity a brush made, which the file doesn't have (design/brushes.md
+/// §7): the file's entity of its grid (`grid`), and what an override of it
+/// names: its cell (a brush's) or its chunk and generator (a chunk
+/// generator's), and the name its maker gave it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MadeRef {
+    pub grid: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cell: Option<[i32; 3]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chunk: Option<[i32; 3]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub generator: Option<String>,
+    pub name: String,
+}
+
+/// A component as a file writes it: its name and its table's lines
+/// (`key = value`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ComponentText {
+    pub name: String,
+    pub text: String,
+}
+
 /// A component field's default ([`SceneEvent::Ready`]).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FieldDefault {
@@ -347,16 +385,17 @@ mod tests {
             })
         );
         let select: SceneCommand = serde_json::from_str(r#"{"type":"select"}"#).unwrap();
-        assert_eq!(select, SceneCommand::Select { entity: None, entities: vec![] });
+        assert_eq!(select, SceneCommand::Select { entity: None, entities: vec![], made: None });
         let several: SceneCommand = serde_json::from_str(r#"{"type":"select","entity":2,"entities":[0,2]}"#).unwrap();
-        assert_eq!(several, SceneCommand::Select { entity: Some(2), entities: vec![0, 2] });
+        assert_eq!(several, SceneCommand::Select { entity: Some(2), entities: vec![0, 2], made: None });
         let unknown: SceneCommand = serde_json::from_str(r#"{"type":"later"}"#).unwrap();
         assert_eq!(unknown, SceneCommand::Unknown);
-        let moved = SceneEvent::Moved { entity: 2, translation: Some([1.0, 0.0, 0.5]), rotation_degrees: None, scale: None, more: false };
+        let moved =
+            SceneEvent::Moved { entity: 2, translation: Some([1.0, 0.0, 0.5]), rotation_degrees: None, scale: None, more: false, made: None };
         assert_eq!(serde_json::to_string(&moved).unwrap(), r#"{"type":"moved","entity":2,"translation":[1.0,0.0,0.5]}"#);
-        let first = SceneEvent::Moved { entity: 0, translation: None, rotation_degrees: None, scale: Some([2.0; 3]), more: true };
+        let first = SceneEvent::Moved { entity: 0, translation: None, rotation_degrees: None, scale: Some([2.0; 3]), more: true, made: None };
         assert_eq!(serde_json::to_string(&first).unwrap(), r#"{"type":"moved","entity":0,"scale":[2.0,2.0,2.0],"more":true}"#);
-        let picked = SceneEvent::Picked { entity: Some(1), entities: vec![3, 1] };
+        let picked = SceneEvent::Picked { entity: Some(1), entities: vec![3, 1], made: None, components: vec![] };
         assert_eq!(serde_json::to_string(&picked).unwrap(), r#"{"type":"picked","entity":1,"entities":[3,1]}"#);
         let time: SceneCommand = serde_json::from_str(r#"{"type":"time","seconds":1.5}"#).unwrap();
         assert_eq!(time, SceneCommand::Time { seconds: 1.5, animation: None });

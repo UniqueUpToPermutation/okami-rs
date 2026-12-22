@@ -45,10 +45,14 @@ fn session() -> Session {
         // One block runs in the editor too, one only when played (sim_blocks_in_the_editor).
         game.add("marks in the editor", || Marks { editor: true, ..Marks::default() });
         game.add("marks when played", Marks::default);
-        // A voxel brush type: a crate's box (voxels_in_the_editor_and_play).
-        game.voxel_brush_fn("crate", 0, |event| {
+        // A voxel brush type: a crate's box, drawn as the scene's cube
+        // (voxels_in_the_editor_and_play, made_entities_are_picked_and_moved).
+        let mesh = okami_examples::load::<okami_visual::okami_asset::Mesh>(game, "scenes/main.scene.toml#cube.mesh")?;
+        let material = okami_examples::load::<okami_visual::okami_asset::Material>(game, "scenes/main.scene.toml#cube.material")?;
+        game.voxel_brush_fn("crate", 0, move |event| {
             let at = event.voxels.centre(event.cell);
-            vec![okami_sim::voxel::MadeEntity::new("box").with(okami_visual::Transform::from_translation(at))]
+            let draw = okami_visual::static_mesh::MeshDraw::new(mesh.clone(), material.clone());
+            vec![okami_sim::voxel::MadeEntity::new("box").with(okami_visual::Transform::from_translation(at)).with(draw)]
         });
         Ok(())
     });
@@ -185,7 +189,7 @@ fn a_scene_from_text_is_drawn_and_its_entities_moved_turned_and_scaled_with_the_
     // Dragged along X: moved there, then said where to.
     let further = tip + (tip - from).normalize() * 30.0;
     let events = drag(&mut session, tip, further);
-    let [SceneEvent::Moved { entity: 1, translation: Some([x, y, z]), rotation_degrees: None, scale: None, more: false }] = events[..]
+    let [SceneEvent::Moved { entity: 1, translation: Some([x, y, z]), rotation_degrees: None, scale: None, more: false, .. }] = events[..]
     else {
         panic!("{events:?}")
     };
@@ -222,7 +226,7 @@ fn a_scene_from_text_is_drawn_and_its_entities_moved_turned_and_scaled_with_the_
     let on_ring = *gizmo.ring(2).iter().find(|&&p| gizmo.hit(p) == Some(Handle::Axis(2))).expect("the Z ring is seen");
     let turned = centre + Vec2::from_angle(std::f32::consts::FRAC_PI_4).rotate(on_ring - centre);
     let events = drag(&mut session, on_ring, turned);
-    let [SceneEvent::Moved { entity: 1, translation: None, rotation_degrees: Some([x, y, z]), scale: None, more: false }] = events[..]
+    let [SceneEvent::Moved { entity: 1, translation: None, rotation_degrees: Some([x, y, z]), scale: None, more: false, .. }] = events[..]
     else {
         panic!("{events:?}")
     };
@@ -233,7 +237,7 @@ fn a_scene_from_text_is_drawn_and_its_entities_moved_turned_and_scaled_with_the_
     let gizmo = session.gizmo().unwrap();
     let (from, tip) = gizmo.line(0).expect("the X handle is seen");
     let events = drag(&mut session, tip, tip + (tip - from).normalize() * 20.0);
-    let [SceneEvent::Moved { entity: 1, translation: None, rotation_degrees: None, scale: Some([x, y, z]), more: false }] = events[..]
+    let [SceneEvent::Moved { entity: 1, translation: None, rotation_degrees: None, scale: Some([x, y, z]), more: false, .. }] = events[..]
     else {
         panic!("{events:?}")
     };
@@ -358,6 +362,7 @@ fn a_scene_from_text_is_drawn_and_its_entities_moved_turned_and_scaled_with_the_
     icons_show(&mut session);
     visualizers_in_play(&mut session);
     voxels_in_the_editor_and_play(&mut session);
+    made_entities_are_picked_and_moved(&mut session);
     dumps(&mut session);
 
     // A scene whose camera is in one nested in it: looked through all the
@@ -786,6 +791,67 @@ fn voxels_in_the_editor_and_play(session: &mut Session) {
         assert_eq!(boxes(session), 3, "made again from the text");
     }
     assert_eq!(raised(session), 3.0);
+}
+
+/// An entity a brush made (not in the file) is picked by a click, said
+/// with its components, and moved by the gizmo: `moved` names it (its
+/// grid's place and which), for the editor to write an override.
+fn made_entities_are_picked_and_moved(session: &mut Session) {
+    use okami_protocol::scene::MadeRef;
+    use okami_sim::voxel::VoxelGrid;
+    use okami_visual::glam::{IVec3, UVec3, Vec3};
+    let mut grid = VoxelGrid::new(Vec3::ONE, UVec3::splat(8)).with_kind(1, "crate");
+    grid.paint(IVec3::ZERO, 1);
+    let cells = toml::Value::try_from(&grid).unwrap()["cells"].as_str().unwrap().to_owned();
+    // The crate's box at the origin, where the view looks.
+    let scene = format!(
+        "[[entity]]\nname = \"camera\"\n[entity.Transform]\ntranslation = [0, 1.5, 4]\nrotation_degrees = [-20.556, 0, 0]\n[entity.Camera]\n\n\
+         [[entity]]\nname = \"grid\"\n[entity.Transform]\ntranslation = [-0.5, -0.5, -0.5]\n[entity.VoxelGrid]\nchunk = [8, 8, 8]\n\
+         palette = {{ 1 = \"crate\" }}\ncells = \"{cells}\"\n"
+    );
+    assert_eq!(session.scene(&scene), Ok(2), "{scene}");
+    session.select(None);
+    session.home();
+    session.set_mode(GizmoMode::Translate);
+    render_until_drawn(session);
+    let centre = Vec2::new(WIDTH as f32 / 2.0, HEIGHT as f32 / 2.0);
+    assert!(session.pointer(pointer(PointerKind::Down, centre)).is_empty());
+    assert!(session.pointer(pointer(PointerKind::Up, centre)).is_empty());
+    session.render().unwrap();
+    assert!(session.picks.is_empty(), "not the file's grid: {:?}", session.picks);
+    let made = MadeRef { grid: 1, cell: Some([0, 0, 0]), chunk: None, generator: None, name: "box".into() };
+    let [(picked, components)] = &std::mem::take(&mut session.made_picks)[..] else { panic!("the box picked once") };
+    assert_eq!(*picked, made);
+    let names: Vec<&str> = components.iter().map(|c| c.name.as_str()).collect();
+    assert!(names.contains(&"Transform") && names.contains(&"MeshDraw"), "{components:?}");
+    let transform = components.iter().find(|c| c.name == "Transform").unwrap();
+    assert!(transform.text.contains("translation = [0.5, 0.5, 0.5]"), "{}", transform.text);
+
+    // The gizmo's on it; a drag along X says `moved` of the made box.
+    session.set_snap(Snap { on: false, ..Snap::default() });
+    session.render().unwrap();
+    let gizmo = session.gizmo().expect("a gizmo on the made box");
+    let (from, tip) = gizmo.line(0).expect("the X arrow is seen");
+    let further = tip + (tip - from).normalize() * 30.0;
+    assert!(session.pointer(pointer(PointerKind::Down, tip)).is_empty());
+    let moving = session.pointer(pointer(PointerKind::Move, tip.lerp(further, 0.5)));
+    assert_eq!(moving, [SceneEvent::Moving { entity: 1 }], "named by its grid");
+    session.pointer(pointer(PointerKind::Move, further));
+    let events = session.pointer(pointer(PointerKind::Up, further));
+    let [SceneEvent::Moved { entity: 1, translation: Some([x, _, _]), made: Some(ref moved), .. }] = events[..] else {
+        panic!("{events:?}")
+    };
+    assert_eq!(*moved, made);
+    assert!(x > 0.6, "moved along X, in the grid's space: {x}");
+
+    // Selecting the file's entity: the made one isn't any more.
+    session.select(Some(0));
+    session.render().unwrap();
+    let world = session.world();
+    let marked = world.entities().filter(|&e| world.get::<okami_sim::voxel::BrushMade>(e).is_some()).filter(|&e| {
+        world.get::<okami_editor::blocks::Selected>(e).is_some()
+    });
+    assert_eq!(marked.count(), 0);
 }
 
 fn dumps(session: &mut Session) {

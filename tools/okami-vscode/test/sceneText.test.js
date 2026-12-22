@@ -16,6 +16,8 @@ const {
   addComponent,
   removeComponent,
   withoutToolFields,
+  madeModel,
+  addOverride,
 } = require("../sceneText");
 
 const SCENE = `# a scene
@@ -750,4 +752,42 @@ cells = "AQgAAA"
     ["cell", "chunk"],
   );
   assert.deepEqual(withoutToolFields(model, {}), model, "nothing hidden without a list");
+});
+
+test("an entity a brush made: shown from its components, overridden under its grid", () => {
+  const text = `[[entity]]
+name = "grid"
+[entity.VoxelGrid]
+cell = [1, 1, 1]
+`;
+  const made = { grid: 0, cell: [1, 0, -1], name: "top" };
+  const components = [
+    { name: "Transform", text: "translation = [0.5, 1, 0.5]" },
+    { name: "Tile", text: 'paint = "white"\ngoal = "none"' },
+  ];
+  const model = madeModel(made, components);
+  assert.ok(model);
+  assert.equal(model.name, "top");
+  assert.deepEqual(model.made, made);
+  assert.deepEqual(
+    model.components.map((c) => [c.name, c.fields.map((f) => f.key)]),
+    [["Transform", ["translation"]], ["Tile", ["paint", "goal"]]],
+  );
+
+  const added = addOverride(text, made, components, ["Tile"]);
+  assert.ok(added);
+  assert.equal(added.index, 1);
+  const override = entityModel(added.text, 1);
+  assert.ok(override);
+  assert.equal(override.name, "top (1, 0, -1)");
+  assert.equal(override.parent, "grid");
+  assert.deepEqual(
+    override.components.map((c) => [c.name, c.fields.map((f) => f.text)]),
+    [["BrushOverride", ["[1, 0, -1]", '"top"']], ["Tile", ['"white"', '"none"']]],
+    "only what's carried, as it was",
+  );
+  // A chunk generator's: its chunk and generator.
+  const chunked = addOverride(text, { grid: 0, chunk: [0, 0, 0], generator: "maze", name: "wall.3" }, [], []);
+  assert.ok(chunked && /chunk = \[0, 0, 0\]\ngenerator = "maze"\nname = "wall.3"/.test(chunked.text), chunked && chunked.text);
+  assert.equal(addOverride(text, { ...made, grid: 5 }, components, []), null, "no grid");
 });

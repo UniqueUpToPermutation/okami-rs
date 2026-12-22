@@ -3,7 +3,8 @@
 use std::collections::VecDeque;
 
 use okami_block::{Block, In, Inbox, Io, Out, Ports};
-use okami_ecs::{Parent, Query, SceneIndex};
+use okami_ecs::{Entity, Parent, Query, SceneIndex};
+use okami_sim::voxel::BrushMade;
 use okami_protocol::scene::SceneEvent;
 use okami_visual::{PICKED, PickRequest, Picked};
 
@@ -17,7 +18,9 @@ const PICK_RADIUS: u32 = 3;
 /// the request goes with the next frame's delta (the renderer draws only
 /// when one comes, and picks in that frame), the answer comes by mail.
 /// A click's answer is the file's entity it is or is part of (an entity of
-/// a nested scene: the file's entity holding it), for the selection; a
+/// a nested scene: the file's entity holding it), or an entity a brush
+/// made (the outermost under the file's: what an override names), for
+/// the selection; a
 /// drop's is said (`placed`: where it lands and what's under it). Nothing
 /// is picked while playing.
 #[derive(Ports, Default)]
@@ -38,6 +41,8 @@ pub struct Pick {
     pub entities: In<Query<(SceneIndex,)>>,
     #[input]
     pub parents: In<Query<(Parent,)>>,
+    #[input]
+    pub mades: In<Query<(BrushMade,)>>,
     /// What the renderer picked.
     #[inbox(capacity = 8, requests = PICKED)]
     pub picked: Inbox<Picked>,
@@ -73,16 +78,44 @@ impl Block for Pick {
             self.sent.push_back(ask);
         }
         let edited = *io.read(self.edited);
-        let (entities, parents) = (io.read(self.entities), io.read(self.parents));
+        let (entities, parents, mades) = (io.read(self.entities), io.read(self.parents), io.read(self.mades));
         for picked in answers {
             let Some(ask) = self.sent.pop_front() else { continue };
             let entity = edited.file_index(&entities, &parents, picked.entity);
             match ask {
-                PickAsk::Click { toggle, .. } => *io.write(self.picked_file) = Some(PickedFile { entity, toggle }),
+                PickAsk::Click { toggle, .. } => {
+                    let made = made_under_file(&edited, &entities, &parents, &mades, picked.entity);
+                    let made = made.and_then(|m| super::made_ref(&edited, &entities, mades.view().get(m)?.0));
+                    *io.write(self.picked_file) = Some(PickedFile { entity, toggle, made });
+                }
                 PickAsk::Place { point, .. } => {
                     io.write(self.events).push(SceneEvent::Placed { point: point.to_array(), entity });
                 }
             }
         }
     }
+}
+
+/// The outermost entity a brush made that `entity` is or is part of, below
+/// the file's entity holding it (none: it's the file's own, or no brush's).
+fn made_under_file(
+    edited: &Edited,
+    entities: &Query<(SceneIndex,)>,
+    parents: &Query<(Parent,)>,
+    mades: &Query<(BrushMade,)>,
+    entity: Option<Entity>,
+) -> Option<Entity> {
+    let root = edited.root?;
+    let (entities, parents, mades) = (entities.view(), parents.view(), mades.view());
+    let (mut at, mut made) = (entity, None);
+    while let Some(entity) = at {
+        if entities.get(entity).is_some_and(|(i,)| i.instance == root && (i.index as usize) < edited.entities) {
+            break; // the file's own (an override is too)
+        }
+        if mades.get(entity).is_some() {
+            made = Some(entity);
+        }
+        at = parents.get(entity).map(|(p,)| p.get());
+    }
+    made
 }

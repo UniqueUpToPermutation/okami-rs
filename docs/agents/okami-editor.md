@@ -119,12 +119,18 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
 - `pick` (`Pick`): the pick asked goes with the next frame (`PICK_REQUEST`,
   `PICK_RADIUS` 3 px); what comes back (`PICKED`) is the file's entity it
   is or holds (up its `Parent`s), to `selection`, or a `placed { point,
-  entity }` for a drop.
+  entity }` for a drop. Or, a click on what a brush made (`BrushMade`,
+  not the file's): the outermost made entity below the file's, as a
+  `MadeRef` (`made_ref`: its grid's index, cell or chunk, name).
 - `selection` (`SelectionBlock`): `select { entity, entities }` and picks
   (a Ctrl/Cmd click adds what it picks as the active one, or takes it
   away; picking nothing leaves it); says `picked { entity, entities }`;
   marks the file's selected entities with `Selected { active }` (the
-  others' marks removed).
+  others' marks removed). Or one made entity alone (`made`: picked, or
+  `select { made }`), found again by its `MadeRef` whenever it's made
+  again (`made_entity`), said in `picked { made, components }`
+  (`component_texts`: the registry's writers). The gizmo moves it as any
+  (`moved { entity: <its grid>, made }`).
 - `playhead` (`Playhead`, timeline.md §4): `time { seconds, animation }`
   applies every `Animator` at it (`values_at`: that animation's tracks,
   wrapped when it loops, the others' fields at the file's values; none
@@ -261,7 +267,7 @@ registry, out, scene)` runs the editor project's modules
 (`Runtime::start`), adds the render workstream (`viewport::add_render`)
 and the editor (`add_editor`, `Pace::ByHand`), and puts content and the
 play on threads. `command` mails a command and steps the editor (what it
-said comes back; `picks` and `placed` are kept); `render()` steps the
+said comes back; `picks`, `made_picks` and `placed` are kept); `render()` steps the
 editor with a frame due, the renderer once, and the editor again, and
 returns the frame; `scene`, `select`, `pointer`, `play`, `stop_play`, ...
 wrap the commands (`dump()` steps until the dump comes back); `world()`, `entity(i)`, `gizmo()`, `orbit()`, `view()`,

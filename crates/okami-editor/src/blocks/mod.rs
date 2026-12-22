@@ -75,7 +75,8 @@ use okami_sim::play::EditorView;
 use okami_visual::PlacedCamera;
 use okami_ecs::{Component, Entity, PropagateTransforms, Query, SceneIndex, SceneUploader};
 use okami_preview::viewport::Viewport;
-use okami_protocol::scene::{Pointer, SceneCommand, SceneEvent};
+use okami_protocol::scene::{ComponentText, MadeRef, Pointer, SceneCommand, SceneEvent};
+use okami_sim::voxel::{BrushMade, MadeKey};
 use okami_sim::play::PlayFrame;
 use okami_visual::{DebugDraw, PickRequest, glam::Vec3, okami_asset::import::LoadContext};
 
@@ -264,11 +265,52 @@ pub struct PlayedView {
     pub through: bool,
 }
 
-/// What a click picked.
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// What a click picked: the file's entity, or an entity a brush made
+/// (`made`; `entity` its grid's).
+#[derive(Debug, Clone, PartialEq)]
 pub struct PickedFile {
     pub entity: Option<usize>,
     pub toggle: bool,
+    pub made: Option<MadeRef>,
+}
+
+/// How the protocol names `made` (an entity a brush made): its grid's
+/// place in the edited file, and what an override of it names. None if
+/// its grid isn't the file's.
+pub fn made_ref(edited: &Edited, indices: &Query<(SceneIndex,)>, made: &BrushMade) -> Option<MadeRef> {
+    let root = edited.root?;
+    let at = *indices.view().get(made.grid)?.0;
+    let grid = at.index as usize;
+    if at.instance != root || grid >= edited.entities {
+        return None;
+    }
+    let (cell, chunk, generator) = match &made.key {
+        MadeKey::Cell(cell) => (Some(cell.to_array()), None, None),
+        MadeKey::Chunk { generator, chunk } => (None, Some(chunk.to_array()), Some(generator.to_string())),
+    };
+    Some(MadeRef { grid, cell, chunk, generator, name: made.name.clone() })
+}
+
+/// The entity a brush made that `made` names, in the world now (made
+/// again since: another entity, found by its grid, key and name).
+pub fn made_entity(edited: &Edited, indices: &Query<(SceneIndex,)>, mades: &Query<(BrushMade,)>, made: &MadeRef) -> Option<Entity> {
+    let grid = edited.entity(indices, made.grid)?;
+    let view = mades.view();
+    let found = view.iter().find(|(_, (m,))| m.grid == grid && made_ref(edited, indices, m).as_ref() == Some(made));
+    found.map(|(e, _)| e)
+}
+
+/// `entity`'s components a file can hold, as a file writes them (the
+/// registry's writers: what a dump writes).
+pub fn component_texts(world: &okami_ecs::World, entity: Entity) -> Vec<ComponentText> {
+    let registry = okami_ecs::ComponentRegistry::global().read().unwrap_or_else(|p| p.into_inner());
+    let mut texts = Vec::new();
+    for (name, write) in registry.writers() {
+        let Some(Ok(toml::Value::Table(table))) = write(world, entity) else { continue };
+        let lines: Vec<String> = table.iter().map(|(key, value)| format!("{key} = {}", crate::toml_text(value))).collect();
+        texts.push(ComponentText { name: name.to_owned(), text: lines.join("\n") });
+    }
+    texts
 }
 
 /// On the file's entities that are selected: the active one's (the

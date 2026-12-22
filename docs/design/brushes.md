@@ -297,6 +297,16 @@ pub fn game(game: &mut Game<'_>) -> Result<(), ModuleError> {
 - **Made entities in the Scene panel**, under the grid, grouped by cell
   and by chunk, greyed; selecting one puts the gizmo on it; an edit writes
   or updates its override entity (§2).
+- **As built (2026-12-22): picked in the viewport.** A click on what a
+  brush made (and no override is) selects it: the outermost made entity
+  under the file's (`pick`), named by `MadeRef { grid, cell | chunk +
+  generator, name }`, said in `picked { made, components }` (its
+  components as a file writes them). Properties shows them; the gizmo
+  moves it (`moved { made }`). The first edit, in Properties or by the
+  gizmo, writes an override under the grid (`sceneText.addOverride`: a
+  `BrushOverride` and a copy of the edited component, as it is) and
+  selects that. Removing a brush's component is refused. Not yet: made
+  entities in the Scene panel.
 
 ## 8. Steps
 

@@ -328,7 +328,7 @@ pub fn behaviour_blocks() -> Vec<okami_protocol::scene::BehaviourBlock> {
 
 /// `value` as a file would write it, numbers as `f32`s (the components'
 /// own: `60°` in radians is `1.0471976`, not the `f64` of that `f32`).
-fn toml_text(value: &toml::Value) -> String {
+pub(crate) fn toml_text(value: &toml::Value) -> String {
     match value {
         toml::Value::Float(x) => {
             let text = (*x as f32).to_string();
@@ -357,6 +357,9 @@ pub struct Session {
     frames: MailReceiver<Image>,
     /// What clicks picked, in order (`picked`): taken by the caller.
     pub picks: Vec<Option<usize>>,
+    /// What clicks picked that a brush made (`picked { made }`), with its
+    /// components: taken by the caller.
+    pub made_picks: Vec<(okami_protocol::scene::MadeRef, Vec<okami_protocol::scene::ComponentText>)>,
     /// Where drops landed, in order (`placed`: the point and the entity
     /// under it): taken by the caller.
     pub placed: Vec<(Vec3, Option<usize>)>,
@@ -420,6 +423,7 @@ impl Session {
                 events,
                 frames,
                 picks: Vec::new(),
+                made_picks: Vec::new(),
                 placed: Vec::new(),
                 threads,
                 stopped: false,
@@ -466,6 +470,7 @@ impl Session {
             .collect();
         for event in &said {
             match event {
+                SceneEvent::Picked { made: Some(made), components, .. } => self.made_picks.push((made.clone(), components.clone())),
                 SceneEvent::Picked { entity, .. } => self.picks.push(*entity),
                 SceneEvent::Placed { point, entity } => self.placed.push((Vec3::from(*point), *entity)),
                 _ => {}
@@ -517,7 +522,7 @@ impl Session {
 
     /// Select the file's `entities`, the gizmo on `active`.
     pub fn select_many(&mut self, active: Option<usize>, entities: &[usize]) {
-        self.command(SceneCommand::Select { entity: active, entities: entities.to_vec() });
+        self.command(SceneCommand::Select { entity: active, entities: entities.to_vec(), made: None });
         self.step(false); // marked: the gizmo and the outline see it next
     }
 

@@ -43,6 +43,7 @@ const COMMIT_MS = 400;
  *   panel: vscode.WebviewPanel,
  *   selected: number | null,
  *   selection: number[],
+ *   made: { ref: import("./sceneText").MadeRef, components: import("./sceneText").ComponentText[] } | null,
  *   select: (index: number | null) => void,
  *   selectMany: (indices: number[], active: number | null) => void,
  *   edit: (after: string) => Promise<boolean>,
@@ -195,13 +196,18 @@ function attach(context, panel, document, dir, rel, file, log) {
     // and everything selected (it too): the Scene panel's selection.
     selected: null,
     selection: [],
+    // Instead, an entity a brush made (picked in the viewport; not in the
+    // file): Properties shows it, an edit writes an override of it.
+    made: null,
     select(index) {
       editor.selectMany(index === null ? [] : [index], index);
     },
     selectMany(indices, active) {
       const all = [...new Set(indices)];
       const index = active !== null && all.includes(active) ? active : all.length ? all[all.length - 1] : null;
-      if (editor.selected === index && all.length === editor.selection.length && all.every((i) => editor.selection.includes(i))) return;
+      const same = editor.selected === index && all.length === editor.selection.length && all.every((i) => editor.selection.includes(i));
+      if (same && editor.made === null) return;
+      editor.made = null;
       editor.selected = index;
       editor.selection = all;
       if (helper && ready) helper.send({ type: "select", entity: index, entities: all });
@@ -331,7 +337,16 @@ function attach(context, panel, document, dir, rel, file, log) {
   /** The selected entity, as the text has it (changes not yet written included), to the Properties tab. */
   const showEntity = () => {
     const text = pending ?? textOf(document);
-    const model = editor.selected === null ? null : sceneText.entityModel(text, editor.selected, editor.animation, defaults);
+    const model = editor.made
+      ? sceneText.madeModel(
+          editor.made.ref,
+          editor.made.components,
+          defaults,
+          (sceneText.entities(text)[editor.made.ref.grid] || { name: null }).name,
+        )
+      : editor.selected === null
+        ? null
+        : sceneText.entityModel(text, editor.selected, editor.animation, defaults);
     const state = {
       type: "entity",
       source: source.key,
@@ -402,7 +417,11 @@ function attach(context, panel, document, dir, rel, file, log) {
             // animation (else written as the entity's own value, which
             // another animation's track then puts back).
             handle.send({ type: "time", seconds: editor.time, animation: editor.animation });
-            handle.send({ type: "select", entity: editor.selected, entities: editor.selection });
+            handle.send(
+              editor.made
+                ? { type: "select", entity: null, made: editor.made.ref }
+                : { type: "select", entity: editor.selected, entities: editor.selection },
+            );
             break;
           case "moved":
             // One per entity a drag moved, all but the last `more`: one edit.
@@ -438,6 +457,17 @@ function attach(context, panel, document, dir, rel, file, log) {
             break;
           }
           case "picked": {
+            if (event.made && typeof event.made === "object") {
+              // An entity a brush made: the helper selected it, alone.
+              editor.selected = null;
+              editor.selection = [];
+              editor.made = { ref: event.made, components: Array.isArray(event.components) ? event.components : [] };
+              showEntity();
+              properties.follow(source);
+              if (vscode.workspace.getConfiguration("okami").get("properties.revealOnSelect", true)) properties.reveal();
+              picked.fire({ editor, index: null });
+              break;
+            }
             // A click in the viewport: the helper selected it already
             // (a Ctrl/Cmd-click: added to the selection, or taken away).
             const index = Number.isInteger(event.entity) ? event.entity : null;
@@ -498,12 +528,23 @@ function attach(context, panel, document, dir, rel, file, log) {
     const vector = (/** @type {any} */ v) => Array.isArray(v) && v.length === 3 && v.every(Number.isFinite);
     await commit(); // values from the Properties tab first
     let text = textOf(document);
+    /** An override written for a moved entity a brush made: selected after. @type {number | null} */
+    let overridden = null;
     for (const event of events) {
-      const index = event.entity;
+      let index = event.entity;
       /** @type {any} */
       const change = {};
       for (const key of ["translation", "rotation_degrees", "scale"]) if (vector(event[key])) change[key] = event[key];
       if (!Number.isInteger(index) || Object.keys(change).length === 0) continue;
+      if (event.made && typeof event.made === "object") {
+        // A brush's entity: written as an override of it (its Transform as it was, then moved).
+        const components = editor.made ? editor.made.components : [];
+        const added = sceneText.addOverride(text, event.made, components, ["Transform"]);
+        if (!added) continue;
+        text = added.text;
+        index = added.index;
+        overridden = index;
+      }
       // An animated value is keyed at the playhead instead.
       const entity = sceneText.entities(text)[index];
       const animated = sceneText.trackFields(text, entity ? entity.name : null, editor.animation);
@@ -522,7 +563,10 @@ function attach(context, panel, document, dir, rel, file, log) {
       }
       text = after;
     }
-    await editor.edit(text);
+    if ((await editor.edit(text)) && overridden !== null) {
+      editor.select(overridden);
+      picked.fire({ editor, index: overridden });
+    }
   };
 
   /** Write the changes waiting in `pending` into the document (one edit). */
@@ -545,6 +589,30 @@ function attach(context, panel, document, dir, rel, file, log) {
       vscode.window.showInformationMessage(PLAYING);
       showEntity(); // the form's own copy back
       return;
+    }
+    if (editor.made) {
+      // An entity a brush made: its override written first (with the
+      // component edited, as it is), selected, then changed as any other.
+      const made = editor.made;
+      if (change.kind === "remove_component") {
+        vscode.window.showInformationMessage(`${made.ref.name} is the brush's: its components come from the brush.`);
+        showEntity();
+        return;
+      }
+      const carry = change.kind === "set" || change.kind === "key" ? [String(change.component)] : [];
+      const added = sceneText.addOverride(pending ?? textOf(document), made.ref, made.components, carry);
+      if (!added) {
+        showEntity();
+        return;
+      }
+      pending = added.text;
+      index = added.index;
+      editor.made = null;
+      editor.selected = index;
+      editor.selection = [index];
+      if (helper && ready) helper.send({ type: "scene", text: added.text });
+      if (helper && ready) helper.send({ type: "select", entity: index, entities: [index] });
+      picked.fire({ editor, index });
     }
     const text = pending ?? textOf(document);
     /** @type {string | null} */
