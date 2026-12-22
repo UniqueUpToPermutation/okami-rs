@@ -61,6 +61,7 @@ pub mod kinematic;
 mod module;
 mod navigation;
 pub mod play;
+mod scene2d;
 pub mod visualizers;
 pub mod voxel;
 
@@ -79,6 +80,7 @@ pub use collision::{
 pub use kinematic::{BodyInput, KinematicBody, KinematicContact, KinematicMotion, MoveKinematicBodies, move_bodies};
 pub use module::{Game, GameFn, SimModule, SimSettings};
 pub use navigation::{NavEdge, NavGraph, NavPath};
+pub use scene2d::Scene2D;
 /// What a game's behaviour blocks are described and given with.
 pub use okami_behaviour::{self, BehaviourEnum, SignalName, Value as BehaviourValue, catalogue as behaviour_catalogue};
 
@@ -151,17 +153,25 @@ pub fn register_components() {
     if let Err(err) = registry.add_with_defaults::<voxel::VoxelGrid>("VoxelGrid") {
         log::warn!("VoxelGrid: {err}");
     }
+    if let Err(err) = registry.add_with_defaults::<voxel::PixelGrid>("PixelGrid") {
+        log::warn!("PixelGrid: {err}");
+    }
+    if let Err(err) = registry.add_with_defaults::<Scene2D>("Scene2D") {
+        log::warn!("Scene2D: {err}");
+    }
     if let Err(err) = registry.add::<voxel::BrushOverride>("BrushOverride") {
         log::warn!("BrushOverride: {err}");
     }
     // Dumps write what the brushes made, not the grid (it would make them
     // again on load: design/brushes.md §5).
-    if let Err(err) = registry.set_generates("VoxelGrid") {
-        log::warn!("VoxelGrid: {err}");
-    }
     // Painted, not typed: Properties doesn't show them (design/brushes.md §4).
-    if let Err(err) = registry.set_tool_fields("VoxelGrid", &["palette", "cells"]) {
-        log::warn!("VoxelGrid: {err}");
+    for grid in ["VoxelGrid", "PixelGrid"] {
+        if let Err(err) = registry.set_generates(grid) {
+            log::warn!("{grid}: {err}");
+        }
+        if let Err(err) = registry.set_tool_fields(grid, &["palette", "cells"]) {
+            log::warn!("{grid}: {err}");
+        }
     }
 }
 

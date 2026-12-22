@@ -154,6 +154,42 @@ impl<'a> Game<'a> {
         self
     }
 
+    /// A pixel brush type (docs/design/2d.md): as
+    /// [`voxel_brush`](Self::voxel_brush), for `PixelGrid`s; its block
+    /// reads [`PIXEL_EVENTS`](crate::voxel::PIXEL_EVENTS) (2D cells) and
+    /// answers in an `Out<VoxelMade>`. `reach` is a square around its cell.
+    pub fn pixel_brush<B: Block>(
+        &mut self,
+        kind: &str,
+        reach: u32,
+        make: impl Fn() -> B + Send + Sync + 'static,
+    ) -> crate::voxel::BrushType<'_> {
+        self.voxels.brush_of::<crate::voxel::Pixels, B>(kind, reach, make);
+        self.voxels.brush_type(kind)
+    }
+
+    /// A pixel brush type made of a function: what a cell makes when it's
+    /// painted (kept while its neighbours change, gone when it's erased).
+    pub fn pixel_brush_fn(
+        &mut self,
+        kind: &str,
+        reach: u32,
+        make: impl Fn(&crate::voxel::PixelEvent) -> Vec<crate::voxel::MadeEntity> + Send + Sync + 'static,
+    ) -> crate::voxel::BrushType<'_> {
+        self.voxels.brush_fn_of::<crate::voxel::Pixels>(kind, reach, make);
+        self.voxels.brush_type(kind)
+    }
+
+    /// A pixel grids' chunk generator: as [`chunk_generator`](Self::chunk_generator),
+    /// for `PixelGrid`s with a `C`.
+    pub fn pixel_chunk_generator<C: crate::voxel::ChunkSettings>(
+        &mut self,
+        build: impl Fn(&C, &crate::voxel::BuildPixelChunk) -> Vec<crate::voxel::MadeEntity> + Send + Sync + 'static,
+    ) -> &mut Self {
+        self.voxels.chunk_generator_of::<C, crate::voxel::Pixels>(build);
+        self
+    }
+
     /// The game's signals: `S`'s variants (`#[derive(BehaviourEnum)]`). All
     /// there are: a scene whose behaviours name another doesn't load. Called
     /// again, they add up.

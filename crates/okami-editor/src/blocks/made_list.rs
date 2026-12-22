@@ -53,7 +53,7 @@ impl Block for MadeList {
             })
             .collect();
         items.sort_by(|a, b| {
-            let key = |i: &MadeItem| (i.made.grid, i.made.cell, i.made.chunk, i.made.generator.clone(), i.made.name.clone());
+            let key = |i: &MadeItem| (i.made.grid, i.made.cell.clone(), i.made.chunk.clone(), i.made.generator.clone(), i.made.name.clone());
             key(a).cmp(&key(b))
         });
         if self.said.as_ref() != Some(&items) {

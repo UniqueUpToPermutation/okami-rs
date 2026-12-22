@@ -97,7 +97,7 @@ impl Gizmo {
     pub fn new(mode: GizmoMode, origin: Vec3, axes: [Vec3; 3], camera: &PlacedCamera, size: Vec2) -> Self {
         let forward = camera.forward();
         let depth = (origin - camera.eye).dot(forward).max(1e-4);
-        let unit = 2.0 * depth * (camera.camera.fov_y / 2.0).tan() / size.y.max(1.0);
+        let unit = camera.camera.world_per_pixel(depth, size.y);
         let view_proj = camera.view_proj(size.x / size.y.max(1.0));
         Self { mode, origin, axes, eye: camera.eye, forward, view_proj, size, unit }
     }

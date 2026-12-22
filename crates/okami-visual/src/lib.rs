@@ -88,7 +88,7 @@ pub use backend::{
     BackendDelta, Backends, FontBackend, MaterialBackend, MeshBackend, ShaderBackend, SkeletonBackend, TextureBackend,
 };
 pub use uploader::GpuUploader;
-pub use camera::{Camera, CullCamera, PlacedCamera, Tonemap, ViewCamera, looked_through};
+pub use camera::{Camera, CullCamera, PlacedCamera, Projection, Tonemap, ViewCamera, looked_through};
 pub use context::{DEPTH_FORMAT, HDR_FORMAT, MAX_TEXTURES, RenderContext};
 pub use okami_asset::{BlendMode, Transform};
 pub use editor_icon::{EditorIcon, Icon};

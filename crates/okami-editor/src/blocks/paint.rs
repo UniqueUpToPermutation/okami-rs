@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use okami_block::{Block, In, Io, Out, Ports};
 use okami_ecs::{Entity, Parent, Query, SceneIndex, Store, WorldTransform};
 use okami_protocol::scene::{GizmoMode, PaintShape, Pointer, PointerButton, PointerKind, SceneCommand, SceneEvent, VoxelSet};
-use okami_sim::voxel::{BrushOverride, MadeKey, VoxelGrid, VoxelHit};
+use okami_sim::voxel::{BrushOverride, PixelGrid, VoxelGrid, VoxelHit};
 use okami_visual::{
     CameraQuery, DebugDraw, DebugLayer, PlacedCamera,
     glam::{IVec3, Mat4, Vec2, Vec3, Vec4},
@@ -15,6 +15,42 @@ use super::{COMMANDS, EDITED, Edited, PLAY_PHASE, POINTER_LEFT, PlayPhase, SIZE,
 
 /// The grids: their cells, their place in a file, where they are.
 type Grids = Query<(VoxelGrid, Option<SceneIndex>, Option<WorldTransform>)>;
+/// The pixel grids, the same.
+type PixelGrids = Query<(PixelGrid, Option<SceneIndex>, Option<WorldTransform>)>;
+
+/// A pixel grid as the tool paints it: a voxel grid one layer deep (its
+/// cells at z = 0, as it keeps them).
+fn as_voxels(grid: &PixelGrid) -> VoxelGrid {
+    VoxelGrid {
+        cell: grid.cell,
+        palette: grid.palette.clone(),
+        cells: grid.cells.clone(),
+        sets: grid.sets.clone(),
+        _dim: std::marker::PhantomData,
+    }
+}
+
+/// The voxel grid the tool painted, as the pixel grid it is.
+fn as_pixels(grid: &VoxelGrid) -> PixelGrid {
+    PixelGrid {
+        cell: grid.cell,
+        palette: grid.palette.clone(),
+        cells: grid.cells.clone(),
+        sets: grid.sets.clone(),
+        _dim: std::marker::PhantomData,
+    }
+}
+
+/// The grid painted, found in the world: its entity, its place in the
+/// file, its cells (a pixel grid's as one layer of voxels), whether it's
+/// a pixel grid, and where it is.
+struct Target {
+    entity: Entity,
+    index: usize,
+    grid: VoxelGrid,
+    flat: bool,
+    world: Mat4,
+}
 /// The file's overrides of what brushes made: under their grid's entity.
 type Overrides = Query<(BrushOverride, Parent, SceneIndex)>;
 
@@ -86,6 +122,8 @@ struct Drag {
     entity: Entity,
     index: usize,
     grid: VoxelGrid,
+    /// A pixel grid (one layer: its plane, z = 0; no boxes).
+    flat: bool,
     /// What it does where it goes (the first cell's).
     stroke: Stroke,
     /// The number it paints (0: erases).
@@ -275,6 +313,8 @@ pub struct Paint {
     #[input]
     pub grids: In<Grids>,
     #[input]
+    pub pixel_grids: In<PixelGrids>,
+    #[input]
     pub selected: In<Query<(Selected,)>>,
     #[input]
     pub parents: In<Query<(Parent,)>>,
@@ -286,6 +326,8 @@ pub struct Paint {
     pub overrides: In<Overrides>,
     #[output]
     pub write: Out<Store<VoxelGrid>>,
+    #[output]
+    pub write_pixels: Out<Store<PixelGrid>>,
     #[output]
     pub draw: Out<DebugDraw>,
     #[output]
@@ -312,17 +354,29 @@ impl Paint {
         self.painting
     }
 
-    /// The grid painted: the selected one or the one holding what's
-    /// selected, else the file's only one. Its world entity and place in
-    /// the file.
-    fn target(edited: &Edited, grids: &Grids, selected: &Query<(Selected,)>, parents: &Query<(Parent,)>) -> Option<(Entity, usize)> {
+    /// The grid painted (voxel or pixel): the selected one or the one
+    /// holding what's selected, else the file's only one. Its world entity
+    /// and place in the file.
+    fn target(
+        edited: &Edited,
+        grids: &Grids,
+        pixel_grids: &PixelGrids,
+        selected: &Query<(Selected,)>,
+        parents: &Query<(Parent,)>,
+    ) -> Option<(Entity, usize)> {
         let root = edited.root?;
-        let grids = grids.view();
-        let in_file = |entity: Entity| match grids.get(entity) {
-            Some((_, Some(index), _)) if index.instance == root && (index.index as usize) < edited.entities => {
-                Some((entity, index.index as usize))
+        let (grids, pixel_grids) = (grids.view(), pixel_grids.view());
+        let in_file = |entity: Entity| {
+            let index = match grids.get(entity) {
+                Some((_, index, _)) => index,
+                None => pixel_grids.get(entity)?.1,
+            };
+            match index {
+                Some(index) if index.instance == root && (index.index as usize) < edited.entities => {
+                    Some((entity, index.index as usize))
+                }
+                _ => None,
             }
-            _ => None,
         };
         let (selected, parents) = (selected.view(), parents.view());
         let active = selected.iter().find(|(_, (s,))| s.active).map(|(e, _)| e);
@@ -333,7 +387,7 @@ impl Paint {
             }
             at = parents.get(entity).map(|(p,)| p.get());
         }
-        let mut all = grids.iter().filter_map(|(entity, _)| in_file(entity));
+        let mut all = grids.iter().map(|(e, _)| e).chain(pixel_grids.iter().map(|(e, _)| e)).filter_map(in_file);
         match (all.next(), all.next()) {
             (Some(only), None) => Some(only),
             _ => None,
@@ -343,9 +397,11 @@ impl Paint {
     /// What a click at `pointer` (`erase`: Ctrl/Cmd held) would do to
     /// `grid` (placed by `world`), seen through `view` on a viewport of
     /// `size`; and the painted cell the pointer is on, if any.
+    #[allow(clippy::too_many_arguments)]
     fn stroke(
         &self,
         grid: &VoxelGrid,
+        flat: bool,
         world: Mat4,
         view: &PlacedCamera,
         size: Vec2,
@@ -353,6 +409,18 @@ impl Paint {
         erase: bool,
     ) -> Option<(Stroke, Option<VoxelHit>)> {
         let (origin, direction) = local_ray(world, view, size, pointer)?;
+        if flat {
+            // A pixel grid: the cell where the ray meets its plane.
+            let cell = as_pixels(grid).plane_cell(origin, direction)?.0.extend(0);
+            let stroke = if erase {
+                Stroke::Erase(cell)
+            } else if self.replace {
+                Stroke::Replace(cell)
+            } else {
+                Stroke::Add(cell)
+            };
+            return Some((stroke, None));
+        }
         let hit = grid.raycast(origin, direction, REACH);
         let stroke = match hit {
             Some(hit) if erase => Stroke::Erase(hit.cell),
@@ -437,11 +505,40 @@ fn preview(draw: &mut DebugDraw, grid: &VoxelGrid, world: Mat4, stroke: Stroke, 
     }
 }
 
-/// A rectangle being dragged, from cell `low` to `high`: a see-through
-/// slab over its cells, outlined on top.
-fn rect_preview(draw: &mut DebugDraw, grid: &VoxelGrid, world: Mat4, low: IVec3, high: IVec3, color: Vec4) {
+/// Where a click would paint a pixel grid: the cell's square on the grid's
+/// plane, see-through and outlined on top, and the plane's grid round it,
+/// fading out.
+fn pixel_preview(draw: &mut DebugDraw, grid: &VoxelGrid, world: Mat4, stroke: Stroke) {
+    let (cell, color) = (stroke.cell(), stroke.color());
     let tint = |alpha: f32| color.truncate().extend(alpha);
-    let (from, to) = (grid.corner(low), grid.corner(high + IVec3::ONE));
+    let point = |x: f32, y: f32| world.transform_point3(Vec3::new(x * grid.cell.x, y * grid.cell.y, 0.0));
+    let (x, y) = (cell.x as f32, cell.y as f32);
+    let square = [point(x, y), point(x + 1.0, y), point(x + 1.0, y + 1.0), point(x, y + 1.0)];
+    quad(&mut draw.depth_tested, square, tint(0.35));
+    quad(&mut draw.on_top, square, tint(0.12));
+    for k in 0..4 {
+        draw.on_top.line_width(square[k], square[(k + 1) % 4], 2.5, color);
+    }
+    let middle = Vec2::new(x + 0.5, y + 0.5);
+    let fade = |at: Vec2| tint(0.5 * (1.0 - at.distance(middle) / (LAYER_GRID as f32 + 1.0)).max(0.0));
+    for i in -LAYER_GRID..=LAYER_GRID + 1 {
+        for j in -LAYER_GRID..=LAYER_GRID {
+            let (a, b) = ((cell.x + i) as f32, (cell.y + j) as f32);
+            draw.on_top.line(point(a, b), point(a, b + 1.0), fade(Vec2::new(a, b + 0.5)));
+            let (c, d) = ((cell.x + j) as f32, (cell.y + i) as f32);
+            draw.on_top.line(point(c, d), point(c + 1.0, d), fade(Vec2::new(c + 0.5, d)));
+        }
+    }
+}
+
+/// A rectangle being dragged, from cell `low` to `high`: a see-through
+/// slab over its cells, outlined on top (a pixel grid's flat, on its plane).
+fn rect_preview(draw: &mut DebugDraw, grid: &VoxelGrid, flat: bool, world: Mat4, low: IVec3, high: IVec3, color: Vec4) {
+    let tint = |alpha: f32| color.truncate().extend(alpha);
+    let (from, mut to) = (grid.corner(low), grid.corner(high + IVec3::ONE));
+    if flat {
+        to.z = from.z;
+    }
     let grow = grid.cell * 0.01;
     let place = world * Mat4::from_translation((from + to) * 0.5) * Mat4::from_scale(to - from + grow * 2.0);
     let corner = |i: usize| place.transform_point3(Vec3::new((i & 1) as f32, ((i >> 1) & 1) as f32, ((i >> 2) & 1) as f32) - 0.5);
@@ -472,16 +569,14 @@ impl Paint {
     #[allow(clippy::too_many_arguments)]
     fn begin(
         &self,
-        entity: Entity,
-        index: usize,
-        grid: &VoxelGrid,
-        world: Mat4,
+        target: &Target,
         view: &PlacedCamera,
         size: Vec2,
         pointer: Vec2,
         erase: bool,
     ) -> Option<Drag> {
-        let (stroke, hit) = self.stroke(grid, world, view, size, pointer, erase)?;
+        let Target { entity, index, ref grid, flat, world } = *target;
+        let (stroke, hit) = self.stroke(grid, flat, world, view, size, pointer, erase)?;
         if !matches!(stroke, Stroke::Erase(_)) && !self.allowed(grid) {
             return None; // not one of the grid's sets
         }
@@ -494,6 +589,7 @@ impl Paint {
         // The plane: the face hit's (adding against it, the new layer on
         // it; repainting or erasing, the hit cells' own), else the floor.
         let (axis, plane, layer) = match hit {
+            _ if flat => (2, 0.0, 0),
             Some(hit) if hit.normal != IVec3::ZERO => {
                 let axis = (0..3).find(|&a| hit.normal[a] != 0).unwrap_or(1);
                 let plane = (hit.cell[axis] + hit.normal[axis].max(0)) as f32;
@@ -505,7 +601,7 @@ impl Paint {
         let base = grid.clone();
         let shape = self.shape;
         let mut drag =
-            Drag { entity, index, grid, stroke, id, axis, plane, layer, last: cell, changed: false, shape, start: cell, base, height: 0 };
+            Drag { entity, index, grid, flat, stroke, id, axis, plane, layer, last: cell, changed: false, shape, start: cell, base, height: 0 };
         drag.apply(cell);
         Some(drag)
     }
@@ -535,6 +631,7 @@ impl Paint {
         }
         events.push(SceneEvent::VoxelsPainted {
             grid: drag.index,
+            component: if drag.flat { "PixelGrid" } else { "VoxelGrid" }.to_owned(),
             palette: drag.grid.palette_text(),
             cells: drag.grid.cells_text(),
             gone,
@@ -552,11 +649,9 @@ impl Block for Paint {
             .read(self.overrides)
             .view()
             .iter()
-            .filter_map(|(_, (o, parent, index))| match o.key {
-                MadeKey::Cell(cell) if Some(index.instance) == root => {
-                    Some(FileOverride { grid: parent.get(), cell, index: index.index as usize })
-                }
-                _ => None,
+            .filter_map(|(_, (o, parent, index))| {
+                let cell = o.key.cell().filter(|_| Some(index.instance) == root)?;
+                Some(FileOverride { grid: parent.get(), cell, index: index.index as usize })
             })
             .collect();
         for command in io.read(self.commands).iter() {
@@ -580,9 +675,14 @@ impl Block for Paint {
         // text comes back, and it has no root for a step or two): that
         // would say "every brush" and then the grid's sets again.
         if !phase.playing() && io.read(self.edited).root.is_some() {
-            let (edited, grids) = (io.read(self.edited), io.read(self.grids));
-            let target = Self::target(&edited, &grids, &io.read(self.selected), &io.read(self.parents));
-            let sets = target.and_then(|(e, _)| grids.view().get(e).map(|(g, ..)| g.sets.clone())).unwrap_or_default();
+            let (edited, grids, pixel_grids) = (io.read(self.edited), io.read(self.grids), io.read(self.pixel_grids));
+            let target = Self::target(&edited, &grids, &pixel_grids, &io.read(self.selected), &io.read(self.parents));
+            let sets = target
+                .and_then(|(e, _)| {
+                    let voxels = grids.view().get(e).map(|(g, ..)| g.sets.clone());
+                    voxels.or_else(|| pixel_grids.view().get(e).map(|(g, ..)| g.sets.clone()))
+                })
+                .unwrap_or_default();
             if self.said_sets.as_ref() != Some(&sets) {
                 self.said_sets = Some(sets.clone());
                 events.push(SceneEvent::PaintSets { sets });
@@ -599,33 +699,38 @@ impl Block for Paint {
 
         let edited = *io.read(self.edited);
         let (grids, selected, parents) = (io.read(self.grids), io.read(self.selected), io.read(self.parents));
+        let pixel_grids = io.read(self.pixel_grids);
         let (width, height) = *io.read(self.size);
         let size = Vec2::new(width as f32, height as f32);
         let view = okami_visual::looked_through(&io.read(self.cameras)).unwrap_or_default();
         // The grid: the stroke's, else the one painted now.
         let target = match &self.drag {
             Some(drag) => Some((drag.entity, drag.index)),
-            None => Self::target(&edited, &grids, &selected, &parents),
+            None => Self::target(&edited, &grids, &pixel_grids, &selected, &parents),
         };
         let placed = target.and_then(|(entity, index)| {
-            let (grid, _, world) = grids.view().get(entity).map(|(g, _, w)| (g.clone(), (), w.copied()))?;
-            Some((entity, index, grid, world.map_or(Mat4::IDENTITY, |w| w.matrix())))
+            let (grid, flat, world) = match grids.view().get(entity) {
+                Some((g, _, w)) => (g.clone(), false, w.copied()),
+                None => pixel_grids.view().get(entity).map(|(g, _, w)| (as_voxels(g), true, w.copied()))?,
+            };
+            Some(Target { entity, index, grid, flat, world: world.map_or(Mat4::IDENTITY, |w| w.matrix()) })
         });
-        let Some((entity, index, grid, world)) = placed else {
+        let Some(target) = placed else {
             self.finish(&mut events, &file_overrides);
             return;
         };
+        let (grid, flat, world) = (&target.grid, target.flat, target.world);
 
         // The grid as strokes have changed it this step, to write.
-        let mut written: Option<(Entity, VoxelGrid)> = None;
+        let mut written: Option<(Entity, VoxelGrid, bool)> = None;
         for pointer in pointers.iter() {
             let at = Vec2::new(pointer.x, pointer.y);
             match pointer.kind {
                 PointerKind::Down if pointer.button == PointerButton::Left && !pointer.shift => {
                     self.finish(&mut events, &file_overrides);
-                    self.drag = self.begin(entity, index, &grid, world, &view, size, at, pointer.ctrl);
+                    self.drag = self.begin(&target, &view, size, at, pointer.ctrl);
                     if let Some(drag) = self.drag.as_ref().filter(|d| d.changed) {
-                        written = Some((drag.entity, drag.grid.clone()));
+                        written = Some((drag.entity, drag.grid.clone(), drag.flat));
                     }
                 }
                 PointerKind::Move => {
@@ -634,13 +739,13 @@ impl Block for Paint {
                     {
                         // A rectangle with Shift held: raised into a box; else
                         // on to the cell under the pointer on its plane.
-                        let changed = if drag.shape == PaintShape::Rect && pointer.shift {
+                        let changed = if drag.shape == PaintShape::Rect && pointer.shift && !drag.flat {
                             drag.height_to(origin, direction)
                         } else {
                             drag.cell_on_plane(origin, direction).is_some_and(|cell| drag.drag_to(cell))
                         };
                         if changed {
-                            written = Some((drag.entity, drag.grid.clone()));
+                            written = Some((drag.entity, drag.grid.clone(), drag.flat));
                         }
                     }
                 }
@@ -656,8 +761,10 @@ impl Block for Paint {
 
         // In the world as it goes: its brushes make what it holds now, before
         // the file's text comes back with it (said once it's let go).
-        if let Some((entity, grid)) = written {
-            io.write(self.write).set(entity, grid);
+        match written {
+            Some((entity, grid, false)) => io.write(self.write).set(entity, grid),
+            Some((entity, grid, true)) => io.write(self.write_pixels).set(entity, as_pixels(&grid)),
+            None => {}
         }
 
         // The cell under the pointer: on the stroke's plane while dragging.
@@ -667,20 +774,26 @@ impl Block for Paint {
                 if let Some((origin, direction)) = local_ray(world, &view, size, pointer)
                     && let Some(cell) = drag.cell_on_plane(origin, direction)
                 {
+                    let draw = &mut io.write(self.draw);
                     match drag.shape {
-                        PaintShape::Free => preview(&mut io.write(self.draw), &drag.grid, world, drag.stroke.at(cell), None),
+                        PaintShape::Free if drag.flat => pixel_preview(draw, &drag.grid, world, drag.stroke.at(cell)),
+                        PaintShape::Free => preview(draw, &drag.grid, world, drag.stroke.at(cell), None),
                         PaintShape::Rect => {
                             let (low, high) = drag.rect();
-                            rect_preview(&mut io.write(self.draw), &drag.grid, world, low, high, drag.stroke.color());
+                            rect_preview(draw, &drag.grid, drag.flat, world, low, high, drag.stroke.color());
                         }
                     }
                 }
             }
             None => {
-                if let Some((stroke, hit)) = self.stroke(&grid, world, &view, size, pointer, erase)
-                    && (matches!(stroke, Stroke::Erase(_)) || self.allowed(&grid))
+                if let Some((stroke, hit)) = self.stroke(grid, flat, world, &view, size, pointer, erase)
+                    && (matches!(stroke, Stroke::Erase(_)) || self.allowed(grid))
                 {
-                    preview(&mut io.write(self.draw), &grid, world, stroke, hit);
+                    if flat {
+                        pixel_preview(&mut io.write(self.draw), grid, world, stroke);
+                    } else {
+                        preview(&mut io.write(self.draw), grid, world, stroke, hit);
+                    }
                 }
             }
         }

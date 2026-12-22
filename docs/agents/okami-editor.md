@@ -127,7 +127,13 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
   goes (`Store<VoxelGrid>`: its brushes make it at once), and on release
   `voxels_painted { grid, palette, cells, gone }` for the file (`gone`:
   overrides of cells the stroke erased or repainted; a type whose last
-  cell went leaves the palette).
+  cell went leaves the palette). A `PixelGrid` (2d.md step 1) is painted
+  the same way, converted to a one-layer `VoxelGrid` and back
+  (`as_voxels`/`as_pixels`, `Target.flat`): the cell where the ray meets
+  its plane z = 0, a square preview and a fading grid on the plane, no
+  boxes (Shift ignored), written through `Store<PixelGrid>`, said with
+  `component: "PixelGrid"` (the extension's `setVoxels` writes that
+  table).
 - `made list` (`MadeList`): `made { entities }`, every entity a brush or
   chunk generator made in the file's grids but overrides, with the made
   entity it's under; said when it changes, not while playing (the Scene

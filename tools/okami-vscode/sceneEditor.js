@@ -605,7 +605,8 @@ function attach(context, panel, document, dir, rel, file, log) {
             if (Number.isInteger(event.grid)) {
               const gone = Array.isArray(event.gone) ? event.gone.filter((i) => Number.isInteger(i) && i !== event.grid) : [];
               editor.change((text) => {
-                const painted = sceneText.setVoxels(text, event.grid, event.palette, event.cells);
+                const component = event.component === "PixelGrid" ? "PixelGrid" : "VoxelGrid";
+                const painted = sceneText.setVoxels(text, event.grid, event.palette, event.cells, component);
                 return painted === null || !gone.length ? painted : sceneText.deleteEntity(painted, gone);
               });
             }

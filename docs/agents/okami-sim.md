@@ -312,6 +312,21 @@ block that says so). The game adds types through `Game::voxel_brush`
 they become `VoxelTypes`, factories so each workstream makes its own
 blocks.
 
+**Pixel grids** (design/2d.md step 1): everything below is generic over a
+`Dim` (`dim.rs`: `Voxels`, `Pixels`: the cell and size types, the
+component's name, its tags, `to3`/`from3`); the voxel names are aliases
+(`VoxelGrid = Grid<Voxels>`, `VoxelKeeper = GridKeeper<Voxels>`, ...).
+`VoxelBlocks` holds a keeper and a collector per dimension (`pixel
+keeper`, `pixel brushes`) on their own tags (`PIXEL_CHANGES`,
+`PIXEL_EVENTS`, `PIXEL_EDITS`), so a voxel brush never hears a pixel
+grid; one spawner takes both. Inside, cells stay 3D (`VoxelCells`, a
+pixel's z = 0; `D::depth` keeps the keeper's neighbour search in the
+plane); a brush sees `IVec2`. `MadeKey::Pixel`, `PixelChunk`: overrides
+written `cell = [x, y]`. The game: `Game::pixel_brush`, `pixel_brush_fn`,
+`pixel_chunk_generator` (a `BuildPixelChunk`). A brush's event and a
+chunk build call the grid `now` (was `voxels`). `Scene2D`
+(`scene2d.rs`) is only a marker the editor will read (step 2).
+
 - `grid.rs`: `VoxelCells` (a sparse `HashMap<IVec3, Arc<Chunk>>`, chunks
   made by painting and dropped when emptied; clones share chunks, a
   changed one is copied by `Arc::make_mut`; `changes_from` skips chunks

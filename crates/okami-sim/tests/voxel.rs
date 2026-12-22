@@ -68,7 +68,7 @@ impl Block for CrateBrush {
                 VoxelChange::Create | VoxelChange::NeighbourChanged { .. } => {
                     self.times += 1;
                     log.push(format!("{:?} {}", event.change, event.cell));
-                    let centre = event.voxels.centre(event.cell);
+                    let centre = event.now.centre(event.cell);
                     made.push(event.made(vec![
                         MadeEntity::new("box")
                             .with(Transform::from_translation(centre))

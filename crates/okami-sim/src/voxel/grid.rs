@@ -1,15 +1,20 @@
 //! The grid: [`VoxelCells`] (a sparse map of chunks of `u32`s, unbounded),
-//! its [`Palette`], and the [`VoxelGrid`] component (docs/design/brushes.md §2).
+//! its [`Palette`], and the [`Grid`] components, [`VoxelGrid`] and
+//! [`PixelGrid`] (docs/design/brushes.md §2, docs/design/2d.md).
 
 use std::{
     collections::{BTreeMap, HashMap},
     sync::Arc,
 };
 
+use std::marker::PhantomData;
+
 use base64::Engine as _;
-use glam::{IVec3, UVec3, Vec3};
+use glam::{IVec2, IVec3, UVec2, UVec3, Vec2, Vec3};
 use okami_ecs::Component;
 use serde::{Deserialize, Serialize};
+
+use super::{Dim, Pixels, Voxels};
 
 /// A chunk's size in cells, at most, per axis (a chunk is allocated
 /// whole: 256³ is 64 MiB).
@@ -330,9 +335,11 @@ impl Palette {
     }
 }
 
-/// A voxel grid: cells painted with palette numbers, each a brush of its
-/// number's type (design/brushes.md). The entity's transform places cell
-/// (0, 0, 0)'s corner; a cell is `cell` in size, along +x +y +z.
+/// A grid of brushes (design/brushes.md, design/2d.md): cells painted with
+/// palette numbers, each a brush of its number's type. [`VoxelGrid`] (3D,
+/// cells `IVec3`) and [`PixelGrid`] (2D, cells `IVec2` in the entity's XY
+/// plane) are its two dimensions. The entity's transform places cell 0's
+/// corner; a cell is `cell` in size, along +x +y (+z).
 ///
 /// In a scene file:
 ///
@@ -343,74 +350,73 @@ impl Palette {
 /// palette = { 1 = "wall", 2 = "crate" }
 /// cells = "AQ…"              # binary, base64 (VoxelCells::encode): written by tools
 /// sets = ["maze"]            # the brush sets the editor paints it with (none: every brush)
+///
+/// [entity.PixelGrid]         # the same, two numbers where VoxelGrid has three
+/// cell = [1.0, 1.0]
+/// chunk = [32, 32]
 /// ```
 ///
 /// Cloning is cheap (the palette and the cells are shared).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(try_from = "VoxelGridFile", into = "VoxelGridFile")]
-pub struct VoxelGrid {
+pub struct Grid<D: Dim> {
+    /// A cell's size, as kept (a pixel's depth is 1): see [`cell_size`](Self::cell_size).
     pub cell: Vec3,
     pub palette: Arc<Palette>,
+    /// Kept as 3D cells: a pixel grid's are at z = 0, its chunks one deep.
     pub cells: Arc<VoxelCells>,
     /// The brush sets (`BrushType::set`) the scene editor paints it with:
     /// its palette shows theirs, and it paints no other. None: every
     /// brush. An editing aid: the game may set any cell (`SetVoxels`).
     pub sets: Vec<String>,
+    pub _dim: PhantomData<fn() -> D>,
+}
+
+/// A 3D grid of voxel brushes.
+pub type VoxelGrid = Grid<Voxels>;
+/// A 2D grid of pixel brushes (docs/design/2d.md).
+pub type PixelGrid = Grid<Pixels>;
+
+// By hand, not derived: a derive would ask `D` itself to be Clone, Debug…
+impl<D: Dim> Clone for Grid<D> {
+    fn clone(&self) -> Self {
+        Self { cell: self.cell, palette: self.palette.clone(), cells: self.cells.clone(), sets: self.sets.clone(), _dim: PhantomData }
+    }
+}
+
+impl<D: Dim> PartialEq for Grid<D> {
+    fn eq(&self, other: &Self) -> bool {
+        self.cell == other.cell && self.palette == other.palette && self.cells == other.cells && self.sets == other.sets
+    }
+}
+
+impl<D: Dim> std::fmt::Debug for Grid<D> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct(D::COMPONENT)
+            .field("cell", &self.cell)
+            .field("palette", &self.palette)
+            .field("cells", &self.cells.len())
+            .field("sets", &self.sets)
+            .finish()
+    }
 }
 
 impl Default for VoxelGrid {
     fn default() -> Self {
-        Self { cell: Vec3::ONE, palette: Arc::default(), cells: Arc::new(VoxelCells::new(UVec3::splat(16))), sets: Vec::new() }
+        Self::new(Vec3::ONE, UVec3::splat(16))
     }
 }
 
-impl Component for VoxelGrid {}
+impl Default for PixelGrid {
+    fn default() -> Self {
+        Self::new(Vec2::ONE, UVec2::splat(32))
+    }
+}
+
+impl<D: Dim> Component for Grid<D> {}
 
 impl VoxelGrid {
     /// Empty: cells of `cell`, chunks of `chunk` cells.
     pub fn new(cell: Vec3, chunk: UVec3) -> Self {
-        Self { cell, palette: Arc::default(), cells: Arc::new(VoxelCells::new(chunk)), sets: Vec::new() }
-    }
-
-    /// Painted in the editor with the brushes of `set` (and any others given).
-    pub fn with_set(mut self, set: &str) -> Self {
-        if !self.sets.iter().any(|s| s == set) {
-            self.sets.push(set.to_owned());
-        }
-        self
-    }
-
-    /// Whether the editor may paint it with `kind`, in the sets `kind_sets`
-    /// (its brush type's): yes if the grid names no sets or shares one.
-    pub fn allows(&self, kind_sets: &[String]) -> bool {
-        self.sets.is_empty() || self.sets.iter().any(|s| kind_sets.contains(s))
-    }
-
-    /// With `kind` as number `id`.
-    pub fn with_kind(mut self, id: u32, kind: &str) -> Self {
-        Arc::make_mut(&mut self.palette).set(id, kind);
-        self
-    }
-
-    /// Paint `cell` with `id` (0: erase).
-    pub fn paint(&mut self, cell: IVec3, id: u32) -> &mut Self {
-        Arc::make_mut(&mut self.cells).set(cell, id);
-        self
-    }
-
-    /// The type painted at `cell`, if any.
-    pub fn kind_at(&self, cell: IVec3) -> Option<&Arc<str>> {
-        self.palette.kind(self.cells.get(cell))
-    }
-
-    /// Where `cell`'s corner is, in the grid's entity's space.
-    pub fn corner(&self, cell: IVec3) -> Vec3 {
-        cell.as_vec3() * self.cell
-    }
-
-    /// Where `cell`'s middle is, in the grid's entity's space.
-    pub fn centre(&self, cell: IVec3) -> Vec3 {
-        (cell.as_vec3() + 0.5) * self.cell
+        Self::kept(cell, chunk)
     }
 
     /// The first painted cell along the ray from `origin` along `direction`
@@ -459,6 +465,90 @@ impl VoxelGrid {
         let at = (origin + direction * t) / self.cell;
         (t > 0.0 && at.is_finite()).then(|| (IVec3::new(at.x.floor() as i32, 0, at.z.floor() as i32), t))
     }
+}
+
+impl PixelGrid {
+    /// Empty: cells of `cell`, chunks of `chunk` cells.
+    pub fn new(cell: Vec2, chunk: UVec2) -> Self {
+        Self::kept(cell.extend(1.0), chunk.extend(1))
+    }
+
+    /// Where the ray from `origin` along `direction` (the grid's entity's
+    /// space) meets the grid's plane (z = 0), ahead: the cell there, and
+    /// how far (`t`, in `direction`'s lengths). Painting picks cells so.
+    pub fn plane_cell(&self, origin: Vec3, direction: Vec3) -> Option<(IVec2, f32)> {
+        let t = -origin.z / direction.z;
+        let at = (origin + direction * t) / self.cell;
+        (t > 0.0 && at.is_finite()).then(|| (IVec2::new(at.x.floor() as i32, at.y.floor() as i32), t))
+    }
+}
+
+impl<D: Dim> Grid<D> {
+    /// Empty, from the kept forms of its sizes.
+    fn kept(cell: Vec3, chunk: UVec3) -> Self {
+        Self { cell, palette: Arc::default(), cells: Arc::new(VoxelCells::new(chunk)), sets: Vec::new(), _dim: PhantomData }
+    }
+
+    /// A cell's size.
+    pub fn cell_size(&self) -> D::Size {
+        D::size_from3(self.cell)
+    }
+
+    /// Painted in the editor with the brushes of `set` (and any others given).
+    pub fn with_set(mut self, set: &str) -> Self {
+        if !self.sets.iter().any(|s| s == set) {
+            self.sets.push(set.to_owned());
+        }
+        self
+    }
+
+    /// Whether the editor may paint it with `kind`, in the sets `kind_sets`
+    /// (its brush type's): yes if the grid names no sets or shares one.
+    pub fn allows(&self, kind_sets: &[String]) -> bool {
+        self.sets.is_empty() || self.sets.iter().any(|s| kind_sets.contains(s))
+    }
+
+    /// With `kind` as number `id`.
+    pub fn with_kind(mut self, id: u32, kind: &str) -> Self {
+        Arc::make_mut(&mut self.palette).set(id, kind);
+        self
+    }
+
+    /// Paint `cell` with `id` (0: erase).
+    pub fn paint(&mut self, cell: D::Cell, id: u32) -> &mut Self {
+        Arc::make_mut(&mut self.cells).set(D::to3(cell), id);
+        self
+    }
+
+    /// `cell`'s palette number (0: empty).
+    pub fn get(&self, cell: D::Cell) -> u32 {
+        self.cells.get(D::to3(cell))
+    }
+
+    /// The type painted at `cell`, if any.
+    pub fn kind_at(&self, cell: D::Cell) -> Option<&Arc<str>> {
+        self.palette.kind(self.get(cell))
+    }
+
+    /// Every painted cell and its number, chunk by chunk.
+    pub fn painted(&self) -> impl Iterator<Item = (D::Cell, u32)> + '_ {
+        self.cells.painted().map(|(c, id)| (D::from3(c), id))
+    }
+
+    /// Where `cell`'s corner is, in the grid's entity's space.
+    pub fn corner(&self, cell: D::Cell) -> Vec3 {
+        D::to3(cell).as_vec3() * self.cell
+    }
+
+    /// Where `cell`'s middle is, in the grid's entity's space (a pixel's:
+    /// on the plane, z = 0).
+    pub fn centre(&self, cell: D::Cell) -> Vec3 {
+        let mut at = (D::to3(cell).as_vec3() + 0.5) * self.cell;
+        if D::AXES == 2 {
+            at.z = 0.0;
+        }
+        at
+    }
 
     /// `kind`'s number in the palette, given the next free one if it has
     /// none yet.
@@ -502,14 +592,15 @@ fn sign(x: f32) -> i32 {
     }
 }
 
-/// [`VoxelGrid`] as a file writes it.
+/// A [`Grid`] as a file writes it: `cell` and `chunk` have as many numbers
+/// as the grid has axes (unset: 1s, and 16 or 32 per axis).
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct VoxelGridFile {
-    #[serde(default = "one")]
-    cell: [f32; 3],
-    #[serde(default = "sixteen")]
-    chunk: [u32; 3],
+struct GridFile {
+    #[serde(default)]
+    cell: Option<Vec<f32>>,
+    #[serde(default)]
+    chunk: Option<Vec<u32>>,
     #[serde(default)]
     palette: BTreeMap<String, String>,
     #[serde(default)]
@@ -519,23 +610,28 @@ struct VoxelGridFile {
     sets: Vec<String>,
 }
 
-fn one() -> [f32; 3] {
-    [1.0; 3]
-}
-
-fn sixteen() -> [u32; 3] {
-    [16; 3]
-}
-
-impl TryFrom<VoxelGridFile> for VoxelGrid {
-    type Error = String;
-
-    fn try_from(file: VoxelGridFile) -> Result<Self, String> {
-        let cell = Vec3::from_array(file.cell);
+impl<D: Dim> Grid<D> {
+    fn from_file(file: GridFile) -> Result<Self, String> {
+        let axes = D::AXES;
+        let numbers = |name: &str, given: Option<usize>| match given {
+            Some(n) if n != axes => Err(format!("{name}: {n} numbers (a {} has {axes})", D::COMPONENT)),
+            _ => Ok(()),
+        };
+        numbers("cell", file.cell.as_ref().map(Vec::len))?;
+        numbers("chunk", file.chunk.as_ref().map(Vec::len))?;
+        let mut cell = [1.0f32; 3];
+        for (i, v) in file.cell.iter().flatten().enumerate() {
+            cell[i] = *v;
+        }
+        let cell = Vec3::from_array(cell);
         if !cell.is_finite() || cell.min_element() <= 0.0 {
             return Err(format!("cell: {cell} (each part above 0)"));
         }
-        let chunk = UVec3::from_array(file.chunk);
+        let mut chunk = if axes == 2 { [32, 32, 1] } else { [16; 3] };
+        for (i, v) in file.chunk.iter().flatten().enumerate() {
+            chunk[i] = *v;
+        }
+        let chunk = D::chunk3(chunk);
         if chunk.min_element() == 0 || chunk.max_element() > MAX_CHUNK {
             return Err(format!("chunk: {chunk} (each part 1 to {MAX_CHUNK})"));
         }
@@ -547,19 +643,33 @@ impl TryFrom<VoxelGridFile> for VoxelGrid {
             }
         }
         let cells = VoxelCells::decode(&file.cells, chunk)?;
-        Ok(Self { cell, palette: Arc::new(palette), cells: Arc::new(cells), sets: file.sets })
+        if axes == 2 && cells.painted().any(|(c, _)| c.z != 0) {
+            return Err("cells: a pixel grid's cells are all at z = 0".into());
+        }
+        Ok(Self { cell, palette: Arc::new(palette), cells: Arc::new(cells), sets: file.sets, _dim: PhantomData })
+    }
+
+    fn to_file(&self) -> GridFile {
+        let axes = D::AXES;
+        GridFile {
+            cell: Some(self.cell.to_array()[..axes].to_vec()),
+            chunk: Some(self.cells.chunk_size().to_array()[..axes].to_vec()),
+            palette: self.palette.iter().map(|(id, kind)| (id.to_string(), kind.to_string())).collect(),
+            cells: self.cells.encode(),
+            sets: self.sets.clone(),
+        }
     }
 }
 
-impl From<VoxelGrid> for VoxelGridFile {
-    fn from(grid: VoxelGrid) -> Self {
-        Self {
-            cell: grid.cell.to_array(),
-            chunk: grid.cells.chunk_size().to_array(),
-            palette: grid.palette.iter().map(|(id, kind)| (id.to_string(), kind.to_string())).collect(),
-            cells: grid.cells.encode(),
-            sets: grid.sets,
-        }
+impl<D: Dim> Serialize for Grid<D> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.to_file().serialize(serializer)
+    }
+}
+
+impl<'de, D: Dim> Deserialize<'de> for Grid<D> {
+    fn deserialize<De: serde::Deserializer<'de>>(deserializer: De) -> Result<Self, De::Error> {
+        Self::from_file(GridFile::deserialize(deserializer)?).map_err(serde::de::Error::custom)
     }
 }
 

@@ -49,14 +49,24 @@ fn session() -> Session {
         // (voxels_in_the_editor_and_play, made_entities_are_picked_and_moved).
         let mesh = okami_examples::load::<okami_visual::okami_asset::Mesh>(game, "scenes/main.scene.toml#cube.mesh")?;
         let material = okami_examples::load::<okami_visual::okami_asset::Material>(game, "scenes/main.scene.toml#cube.material")?;
+        let (mesh_for_tiles, material_for_tiles) = (mesh.clone(), material.clone());
         game.voxel_brush_fn("crate", 0, move |event| {
-            let at = event.voxels.centre(event.cell);
+            let at = event.now.centre(event.cell);
             let draw = okami_visual::static_mesh::MeshDraw::new(mesh.clone(), material.clone());
             vec![okami_sim::voxel::MadeEntity::new("box").with(okami_visual::Transform::from_translation(at)).with(draw)]
         })
         // In the palette: the second of an atlas of 4 × 2.
         .icon(okami_sim::voxel::BrushIcon::image("textures/icons.png").cell(1, 0, 4, 2))
         .set("crates");
+        // A pixel brush type: a flat tile (pixel_painting).
+        let (mesh, material) = (mesh_for_tiles, material_for_tiles);
+        game.pixel_brush_fn("tile", 0, move |event| {
+            let at = event.now.centre(event.cell);
+            let draw = okami_visual::static_mesh::MeshDraw::new(mesh.clone(), material.clone());
+            let place = okami_visual::Transform { scale: okami_visual::glam::Vec3::new(1.0, 1.0, 0.1), ..okami_visual::Transform::from_translation(at) };
+            vec![okami_sim::voxel::MadeEntity::new("tile").with(place).with(draw)]
+        })
+        .set("tiles");
         Ok(())
     });
     let out = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("content").join("editor");
@@ -179,7 +189,8 @@ fn a_scene_from_text_is_drawn_and_its_entities_moved_turned_and_scaled_with_the_
     };
     assert_eq!(session.voxel_icons, [crate_icon]);
     let crates = okami_protocol::scene::VoxelSet { name: "crates".into(), kinds: vec!["crate".into()] };
-    assert_eq!(session.voxel_sets, [crates], "the brush sets, said in `ready`");
+    let tiles = okami_protocol::scene::VoxelSet { name: "tiles".into(), kinds: vec!["tile".into()] };
+    assert_eq!(session.voxel_sets, [crates, tiles], "the brush sets, said in `ready` (a pixel brush's too)");
     render_until_drawn(&mut session);
     {
         let world = session.world();
@@ -377,6 +388,7 @@ fn a_scene_from_text_is_drawn_and_its_entities_moved_turned_and_scaled_with_the_
     voxels_in_the_editor_and_play(&mut session);
     made_entities_are_picked_and_moved(&mut session);
     painting(&mut session);
+    pixel_painting(&mut session);
     dumps(&mut session);
 
     // A scene whose camera is in one nested in it: looked through all the
@@ -845,7 +857,7 @@ fn made_entities_are_picked_and_moved(session: &mut Session) {
     assert!(session.pointer(pointer(PointerKind::Up, centre)).is_empty());
     session.render().unwrap();
     assert!(session.picks.is_empty(), "not the file's grid: {:?}", session.picks);
-    let made = MadeRef { grid: 1, cell: Some([0, 0, 0]), chunk: None, generator: None, name: "box".into() };
+    let made = MadeRef { grid: 1, cell: Some(vec![0, 0, 0]), chunk: None, generator: None, name: "box".into() };
     let [(picked, components)] = &std::mem::take(&mut session.made_picks)[..] else { panic!("the box picked once") };
     assert_eq!(*picked, made);
     {
@@ -893,6 +905,76 @@ fn made_entities_are_picked_and_moved(session: &mut Session) {
         world.get::<okami_editor::blocks::Selected>(e).is_some()
     });
     assert_eq!(marked.count(), 0);
+}
+
+/// The painting tool on a pixel grid: a click paints the cell where the
+/// pointer's ray meets the grid's plane, said as `voxels_painted` of its
+/// `PixelGrid`; Ctrl erases; a drag paints a row on the plane; brushes
+/// outside the grid's sets are refused.
+fn pixel_painting(session: &mut Session) {
+    use okami_sim::voxel::{BrushMade, PixelGrid};
+    use okami_visual::glam::{IVec2, Vec3};
+    let scene = "[[entity]]\nname = \"camera\"\n[entity.Transform]\ntranslation = [0, 0, 10]\n[entity.Camera]\nprojection = \"orthographic\"\n\n\
+                 [[entity]]\nname = \"grid\"\n[entity.Transform]\ntranslation = [-0.5, -0.5, 0]\n[entity.PixelGrid]\nchunk = [8, 8]\nsets = [\"tiles\"]\n";
+    assert_eq!(session.scene(scene), Ok(2));
+    session.select(None);
+    session.home();
+    session.render().unwrap();
+    session.set_mode(GizmoMode::Paint);
+    session.render().unwrap();
+    assert_eq!(session.paint_sets.last().map(|s| &s[..]), Some(&["tiles".to_owned()][..]), "the pixel grid's sets said");
+    session.command(SceneCommand::Paint { kind: "tile".into(), replace: false, shape: PaintShape::Free });
+    // Where the view's middle ray meets the plane z = 0, in the grid's cells.
+    let orbit = session.orbit();
+    let (eye, target) = (orbit.eye(), orbit.target);
+    let t = -eye.z / (target - eye).z;
+    let hit = eye + (target - eye) * t - Vec3::new(-0.5, -0.5, 0.0);
+    let expected = IVec2::new(hit.x.floor() as i32, hit.y.floor() as i32);
+    let centre = Vec2::new(WIDTH as f32 / 2.0, HEIGHT as f32 / 2.0);
+    let click = |session: &mut Session, at: Vec2, ctrl: bool| -> Option<PixelGrid> {
+        session.pointer(Pointer { ctrl, ..pointer(PointerKind::Down, at) });
+        let events = session.pointer(Pointer { ctrl, ..pointer(PointerKind::Up, at) });
+        let painted = events.iter().find_map(|e| match e {
+            SceneEvent::VoxelsPainted { grid: 1, component, palette, cells, .. } => {
+                assert_eq!(component, "PixelGrid");
+                Some(toml::from_str(&format!("chunk = [8, 8]\npalette = {palette}\ncells = \"{cells}\"\n")).expect("reads back"))
+            }
+            _ => None,
+        });
+        session.render().unwrap();
+        painted
+    };
+    let painted = |grid: &PixelGrid| grid.painted().map(|(cell, _)| cell).collect::<Vec<_>>();
+    let grid = click(session, centre, false).expect("painted");
+    assert_eq!(painted(&grid), [expected]);
+    {
+        let world = session.world();
+        let held = world.entities().find_map(|e| world.get::<PixelGrid>(e).cloned()).expect("the grid");
+        assert_eq!(painted(&held), [expected], "in the world at once");
+        let tiles = world.entities().filter(|&e| world.get::<BrushMade>(e).is_some_and(|m| m.name == "tile")).count();
+        assert_eq!(tiles, 1, "its brush made its tile");
+    }
+    // Painting over it again with the same kind: nothing changes (no stacking up).
+    assert!(click(session, centre, false).is_none_or(|g| painted(&g) == [expected]));
+    // A drag to the right: a row on the plane.
+    session.pointer(pointer(PointerKind::Down, centre));
+    for k in 1..=8 {
+        session.pointer(pointer(PointerKind::Move, centre + Vec2::new(k as f32 * 20.0, 0.0)));
+    }
+    let events = session.pointer(pointer(PointerKind::Up, centre + Vec2::new(160.0, 0.0)));
+    let [SceneEvent::VoxelsPainted { cells, palette, .. }] = &events[..] else { panic!("one edit a stroke: {events:?}") };
+    let grid: PixelGrid = toml::from_str(&format!("chunk = [8, 8]\npalette = {palette}\ncells = \"{cells}\"\n")).unwrap();
+    let row = painted(&grid);
+    assert!(row.len() > 1 && row.contains(&expected), "{row:?}");
+    session.render().unwrap();
+    // Ctrl: erased.
+    let grid = click(session, centre, true).expect("erased");
+    assert!(!painted(&grid).contains(&expected));
+    // A brush outside the grid's sets: refused.
+    session.command(SceneCommand::Paint { kind: "crate".into(), replace: false, shape: PaintShape::Free });
+    assert!(click(session, centre, false).is_none(), "crate isn't in the tiles set");
+    session.set_mode(GizmoMode::Translate);
+    session.render().unwrap();
 }
 
 /// The painting tool: clicks paint a grid's cells (on its floor, against

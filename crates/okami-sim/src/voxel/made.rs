@@ -8,7 +8,7 @@ use std::{
     sync::Arc,
 };
 
-use glam::IVec3;
+use glam::{IVec2, IVec3};
 use okami_block::{
     Block, In, InterfaceKind, Io, Mark, Marked, Merge, MergeMode, Out, Phase, PortType, Ports, Registrar, Unlinked,
 };
@@ -16,14 +16,39 @@ use okami_visual::Transform;
 use okami_ecs::{Component, Despawn, DynamicStore, DynamicValue, Entity, Parent, Query, Spawn, Store};
 use serde::{Deserialize, Serialize};
 
-use super::{VOXEL_CHANGES, VoxelChange, VoxelChanges};
+use super::{Change, Dim, GridChanges, Pixels, Voxels};
 
 /// What a description replaces: a cell's brush's, or a chunk's (by its
-/// generator's name and the grid's chunk coordinate).
+/// generator's name and the grid's chunk coordinate); a voxel grid's or a
+/// pixel grid's (the key says its dimension).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum MadeKey {
     Cell(IVec3),
     Chunk { generator: Arc<str>, chunk: IVec3 },
+    /// A pixel grid's cell.
+    Pixel(IVec2),
+    /// A pixel grid's chunk.
+    PixelChunk { generator: Arc<str>, chunk: IVec2 },
+}
+
+impl MadeKey {
+    /// The cell, if it's a brush's (a pixel's at z = 0).
+    pub fn cell(&self) -> Option<IVec3> {
+        match self {
+            MadeKey::Cell(cell) => Some(*cell),
+            MadeKey::Pixel(cell) => Some(cell.extend(0)),
+            _ => None,
+        }
+    }
+
+    /// The chunk generator's name and the chunk, if it's a chunk's.
+    pub fn chunk(&self) -> Option<(&Arc<str>, IVec3)> {
+        match self {
+            MadeKey::Chunk { generator, chunk } => Some((generator, *chunk)),
+            MadeKey::PixelChunk { generator, chunk } => Some((generator, chunk.extend(0))),
+            _ => None,
+        }
+    }
 }
 
 /// One entity to make: its name (the brush's own, unique in its
@@ -193,7 +218,8 @@ impl Component for BrushMade {
 /// ```
 ///
 /// For a chunk generator's: `chunk = [0, 0, 0]` and `generator = "Maze"`
-/// (its component's name) in place of `cell`.
+/// (its component's name) in place of `cell`. A pixel grid's have two
+/// numbers (`cell = [3, 1]`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(try_from = "OverrideFile", into = "OverrideFile")]
 pub struct BrushOverride {
@@ -208,9 +234,9 @@ impl Component for BrushOverride {}
 #[serde(deny_unknown_fields)]
 struct OverrideFile {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    cell: Option<[i32; 3]>,
+    cell: Option<Vec<i32>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    chunk: Option<[i32; 3]>,
+    chunk: Option<Vec<i32>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     generator: Option<String>,
     name: String,
@@ -221,10 +247,16 @@ impl TryFrom<OverrideFile> for BrushOverride {
 
     fn try_from(file: OverrideFile) -> Result<Self, String> {
         let key = match (file.cell, file.chunk, file.generator) {
-            (Some(cell), None, None) => MadeKey::Cell(IVec3::from_array(cell)),
-            (None, Some(chunk), Some(generator)) => {
-                MadeKey::Chunk { generator: generator.into(), chunk: IVec3::from_array(chunk) }
-            }
+            (Some(cell), None, None) => match cell[..] {
+                [x, y, z] => MadeKey::Cell(IVec3::new(x, y, z)),
+                [x, y] => MadeKey::Pixel(IVec2::new(x, y)),
+                _ => return Err(format!("cell: {} numbers (3 for a voxel grid's, 2 for a pixel grid's)", cell.len())),
+            },
+            (None, Some(chunk), Some(generator)) => match chunk[..] {
+                [x, y, z] => MadeKey::Chunk { generator: generator.into(), chunk: IVec3::new(x, y, z) },
+                [x, y] => MadeKey::PixelChunk { generator: generator.into(), chunk: IVec2::new(x, y) },
+                _ => return Err(format!("chunk: {} numbers (3 for a voxel grid's, 2 for a pixel grid's)", chunk.len())),
+            },
             (None, Some(_), None) => return Err("a chunk's override needs its `generator`".into()),
             _ => return Err("an override has a `cell`, or a `chunk` and its `generator`".into()),
         };
@@ -234,12 +266,13 @@ impl TryFrom<OverrideFile> for BrushOverride {
 
 impl From<BrushOverride> for OverrideFile {
     fn from(o: BrushOverride) -> Self {
-        match o.key {
-            MadeKey::Cell(cell) => Self { cell: Some(cell.to_array()), chunk: None, generator: None, name: o.name },
-            MadeKey::Chunk { generator, chunk } => {
-                Self { cell: None, chunk: Some(chunk.to_array()), generator: Some(generator.to_string()), name: o.name }
-            }
-        }
+        let (cell, chunk, generator) = match o.key {
+            MadeKey::Cell(cell) => (Some(cell.to_array().to_vec()), None, None),
+            MadeKey::Pixel(cell) => (Some(cell.to_array().to_vec()), None, None),
+            MadeKey::Chunk { generator, chunk } => (None, Some(chunk.to_array().to_vec()), Some(generator.to_string())),
+            MadeKey::PixelChunk { generator, chunk } => (None, Some(chunk.to_array().to_vec()), Some(generator.to_string())),
+        };
+        Self { cell, chunk, generator, name: o.name }
     }
 }
 
@@ -255,8 +288,10 @@ impl From<BrushOverride> for OverrideFile {
 /// while it reacts.
 #[derive(Ports, Default)]
 pub struct BrushSpawner {
-    #[input(requests = VOXEL_CHANGES)]
-    pub changes: In<VoxelChanges>,
+    #[input(requests = Voxels::CHANGES)]
+    pub changes: In<GridChanges<Voxels>>,
+    #[input(requests = Pixels::CHANGES)]
+    pub pixel_changes: In<GridChanges<Pixels>>,
     /// Every block's descriptions (linked by [`VoxelMadeLinks`]).
     #[input(merge = Drain, take)]
     pub made: In<VoxelMade>,
@@ -286,15 +321,12 @@ pub struct BrushSpawner {
 
 impl Block for BrushSpawner {
     fn process(&mut self, io: &Io) {
-        let changes = io.read(self.changes);
+        let (voxels, pixels) = (io.read(self.changes), io.read(self.pixel_changes));
         let made = io.take(self.made).take();
-        let removed: Vec<(Entity, MadeKey)> = changes
-            .events
-            .iter()
-            .filter(|e| matches!(e.change, VoxelChange::Remove { .. }))
-            .map(|e| (e.grid, MadeKey::Cell(e.cell)))
-            .collect();
-        if made.is_empty() && removed.is_empty() && changes.cleared.is_empty() {
+        let mut removed: Vec<(Entity, MadeKey)> = removed_keys(&voxels);
+        removed.extend(removed_keys(&pixels));
+        let cleared: HashSet<Entity> = voxels.cleared.iter().chain(&pixels.cleared).copied().collect();
+        if made.is_empty() && removed.is_empty() && cleared.is_empty() {
             return;
         }
         // What each key made, from the world as the step began.
@@ -303,7 +335,6 @@ impl Block for BrushSpawner {
         let overrides = io.read(self.overrides);
         let overrides = overrides.view();
         let mut by_key: HashMap<(Entity, &MadeKey), Vec<Entity>> = HashMap::new();
-        let cleared: HashSet<Entity> = changes.cleared.iter().copied().collect();
         let mut gone: Vec<Entity> = Vec::new();
         for (entity, (mark,)) in existing.iter() {
             if cleared.contains(&mark.grid) {
@@ -396,4 +427,14 @@ impl Block for BrushSpawner {
             }
         }
     }
+}
+
+/// The keys of brushes `changes` removes (a cell erased or repainted).
+fn removed_keys<D: Dim>(changes: &GridChanges<D>) -> Vec<(Entity, MadeKey)> {
+    changes
+        .events
+        .iter()
+        .filter(|e| matches!(e.change, Change::Remove { .. }))
+        .map(|e| (e.grid, D::cell_key(D::to3(e.cell))))
+        .collect()
 }

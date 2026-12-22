@@ -331,13 +331,16 @@ pub enum SceneEvent {
     /// no grid: every brush), said when they change: the palette shows
     /// theirs, and other brushes aren't painted.
     PaintSets { sets: Vec<String> },
-    /// The painting tool changed the file's entity `grid`'s `VoxelGrid`:
-    /// its `palette` (an inline table's TOML text, `{ 1 = "wall" }`) and
-    /// `cells` (the string) as they are now, to write into the file; and
-    /// the file's entities to delete with it (`gone`): overrides of what a
-    /// cell the stroke erased or repainted made, which nothing makes now.
+    /// The painting tool changed the file's entity `grid`'s grid (its
+    /// `component`: `VoxelGrid` or `PixelGrid`): its `palette` (an inline
+    /// table's TOML text, `{ 1 = "wall" }`) and `cells` (the string) as
+    /// they are now, to write into the file; and the file's entities to
+    /// delete with it (`gone`): overrides of what a cell the stroke erased
+    /// or repainted made, which nothing makes now.
     VoxelsPainted {
         grid: usize,
+        #[serde(default = "voxel_grid")]
+        component: String,
         palette: String,
         cells: String,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -430,10 +433,12 @@ pub struct BehaviourChoice {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MadeRef {
     pub grid: usize,
+    /// The brush's cell: three numbers for a voxel grid's, two for a pixel grid's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cell: Option<[i32; 3]>,
+    pub cell: Option<Vec<i32>>,
+    /// The chunk generator's chunk (as `cell`, three numbers or two).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub chunk: Option<[i32; 3]>,
+    pub chunk: Option<Vec<i32>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub generator: Option<String>,
     pub name: String,
@@ -523,4 +528,9 @@ pub struct SettingsSection {
     pub title: String,
     /// Its settings, with their defaults (what a key the file leaves out is).
     pub properties: Vec<crate::content::PropertySchema>,
+}
+
+/// [`SceneEvent::VoxelsPainted`]'s component when it says none.
+fn voxel_grid() -> String {
+    "VoxelGrid".to_owned()
 }

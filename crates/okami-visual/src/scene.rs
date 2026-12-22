@@ -384,6 +384,6 @@ mod tests {
         let light: Light = toml::Value::Table(registry.defaults("Light").into_iter().collect()).try_into().unwrap();
         assert_eq!(light, Light::default());
         let names: Vec<String> = registry.defaults("Camera").into_iter().map(|(f, _)| f).collect();
-        assert_eq!(names, ["fov_y", "near", "far", "exposure", "tonemap", "gamma"]);
+        assert_eq!(names, ["fov_y", "near", "far", "exposure", "tonemap", "gamma", "projection", "height"]);
     }
 }

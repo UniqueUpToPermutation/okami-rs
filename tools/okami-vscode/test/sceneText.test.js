@@ -172,6 +172,10 @@ test("the painting tool's cells written into a grid, its other keys kept", () =>
   assert.equal(setVoxels(grid, 1, "1 = 2", "AAAA"), null);
   assert.equal(setVoxels(grid, 1, "{}", 'x"\ny = 1'), null);
   assert.equal(setVoxels(grid, 7, "{}", "AAAA"), null, "no such entity");
+  // A pixel grid's table, by its component.
+  const pixels = grid.replace("VoxelGrid]\nchunk = [8, 8, 8]", "PixelGrid]\nchunk = [8, 8]");
+  assert.match(setVoxels(pixels, 1, '{ 1 = "ground" }', "AQ==", "PixelGrid") || "", /\[entity\.PixelGrid\]\npalette = \{ 1 = "ground" \}\nchunk = \[8, 8\]\ncells = "AQ=="/);
+  assert.equal(setVoxels(pixels, 1, "{}", "", "Transform"), null, "only grids");
 });
 
 test("a component's value set, a component added and removed", () => {

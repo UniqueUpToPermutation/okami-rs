@@ -3466,3 +3466,27 @@ WorldTransform of the camera as the view transform".
 - **`sets` always written** (agent's): Properties lists a component's
   fields from its default's serialization, so an empty list left out
   would never be offered there.
+
+## 2026-12-22: pixel grids and the orthographic camera
+
+[2d.md](../design/2d.md) step 1.
+
+- **One core over two dimensions** (owner's choice: own component,
+  shared core): `Dim` (`Voxels`, `Pixels`) gives the cell and size types,
+  the component's name and the tags; the keeper, collector, brush blocks
+  and chunk generators are generic over it. Cells are kept in 3D inside
+  (`VoxelCells`, a pixel's z always 0), so storage, chunks and the
+  spawner are shared; a 2D brush only ever sees `IVec2`.
+- **Separate tags per dimension** (agent's): a voxel brush never hears a
+  pixel grid, and a brush kind belongs to one dimension.
+- **`BrushEvent.now`, `BuildChunk.now`** (agent's): renamed from
+  `voxels`, which read wrongly for a pixel grid. okami-demos updated.
+- **Plain-function brushes still make only on `Create`** (unchanged): a
+  neighbour's change is heard by block brushes.
+- **The paint tool paints a pixel grid as one layer of voxels**
+  (agent's): the block converts it in and out, so strokes, rows,
+  rectangles, sets and overrides are the same code; Shift (boxes) does
+  nothing on a pixel grid.
+- **`Camera.projection` and `height`** (owner's choice: orthographic);
+  `half_height_at`/`world_per_pixel` (agent's) so shadows and the gizmo
+  ask the lens instead of reading `fov_y`.

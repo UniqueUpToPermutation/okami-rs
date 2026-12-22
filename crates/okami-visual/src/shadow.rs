@@ -147,11 +147,11 @@ pub(crate) fn cascades(settings: &ShadowSettings, world: Mat4, camera: &PlacedCa
 pub(crate) fn cascade(settings: &ShadowSettings, world: Mat4, camera: &PlacedCamera, aspect: f32, near: f32, far: f32) -> Cascade {
     let direction = Light::direction(world);
     let to_world = camera.view().inverse();
-    let tan = (camera.camera.fov_y * 0.5).tan();
     let corners: Vec<Vec3> = [near, far]
         .into_iter()
         .flat_map(|d| {
-            let (h, w) = (d * tan, d * tan * aspect);
+            let h = camera.camera.half_height_at(d);
+            let w = h * aspect;
             [(-w, -h), (w, -h), (-w, h), (w, h)].map(|(x, y)| (to_world * glam::Vec4::new(x, y, -d, 1.0)).xyz())
         })
         .collect();
@@ -260,18 +260,25 @@ mod tests {
     /// slice inside the map, in front of the light's near plane.
     #[test]
     fn each_cascade_covers_its_slice() {
+        let orthographic = Camera { projection: crate::Projection::Orthographic, height: 12.0, ..Camera::default() };
+        for lens in [Camera::default(), orthographic] {
+            covers_its_slice(lens);
+        }
+    }
+
+    fn covers_its_slice(lens: Camera) {
         let settings = ShadowSettings::default();
         let world = Mat4::from_rotation_y(0.6) * Mat4::from_rotation_x(-0.9);
-        let camera = PlacedCamera::looking_at(Camera::default(), Vec3::new(3.0, 2.0, 8.0), Vec3::new(0.0, 0.5, 0.0));
+        let camera = PlacedCamera::looking_at(lens, Vec3::new(3.0, 2.0, 8.0), Vec3::new(0.0, 0.5, 0.0));
         let aspect = 16.0 / 9.0;
         let all = cascades(&settings, world, &camera, aspect);
         assert_eq!(all.len(), 4);
         let to_world = camera.view().inverse();
-        let tan = (camera.camera.fov_y * 0.5).tan();
         let mut near = camera.camera.near;
         for c in &all {
             for d in [near, c.far] {
-                let (h, w) = (d * tan, d * tan * aspect);
+                let h = camera.camera.half_height_at(d);
+                let w = h * aspect;
                 for (x, y) in [(-w, -h), (w, -h), (-w, h), (w, h)] {
                     let p = c.view_proj.project_point3((to_world * glam::Vec4::new(x, y, -d, 1.0)).xyz());
                     assert!(p.x.abs() <= 1.0 && p.y.abs() <= 1.0 && (0.0..=1.0).contains(&p.z), "{p} in {c:?}");

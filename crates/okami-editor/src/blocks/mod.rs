@@ -293,8 +293,10 @@ pub fn made_ref(edited: &Edited, indices: &Query<(SceneIndex,)>, made: &BrushMad
         return None;
     }
     let (cell, chunk, generator) = match &made.key {
-        MadeKey::Cell(cell) => (Some(cell.to_array()), None, None),
-        MadeKey::Chunk { generator, chunk } => (None, Some(chunk.to_array()), Some(generator.to_string())),
+        MadeKey::Cell(cell) => (Some(cell.to_array().to_vec()), None, None),
+        MadeKey::Pixel(cell) => (Some(cell.to_array().to_vec()), None, None),
+        MadeKey::Chunk { generator, chunk } => (None, Some(chunk.to_array().to_vec()), Some(generator.to_string())),
+        MadeKey::PixelChunk { generator, chunk } => (None, Some(chunk.to_array().to_vec()), Some(generator.to_string())),
     };
     Some(MadeRef { grid, cell, chunk, generator, name: made.name.clone() })
 }
