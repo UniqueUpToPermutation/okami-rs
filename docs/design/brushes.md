@@ -375,8 +375,12 @@ Where the code differs from the plan above, and why:
   writes, so an override entity (which exists already, so database store
   doesn't place it as new) had its world transform a step late, and the
   blocks level made its tiles in the wrong place. Tested.
-- okami-demos' blocks level is a grid (`block` brush type) with its six
-  painted or goal blocks as overrides with their own `Block`.
+- okami-demos' blocks level is a grid (`block` brush type, reach 1: made
+  again when a neighbour changes). Each block is an entity and so is each
+  of its open faces, a `Tile` holding its own paint and goal (owner: "a
+  separate entity per face is the best. That entity will be responsible
+  for its color"); the painted faces and goals are overrides of tiles
+  (`cell`, the face's name).
 - Owner (2026-12-22), on paint and goals as brushes of their own beside a
   face: "the best way to implement this is to just allow the user to
   select the entity of the face they care about and edit its properties"

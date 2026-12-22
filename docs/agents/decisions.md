@@ -3263,3 +3263,7 @@ WorldTransform of the camera as the view transform".
 - **Paint and goals stay `Block` fields, set by overrides** (owner: "just
   allow the user to select the entity of the face they care about and
   edit its properties"), not brushes of their own beside a face.
+- **A face is an entity** (owner: "separate entity per face is the best.
+  That entity will be responsible for its color"): okami-demos' `block`
+  brush makes a `Tile` per open face; a face's paint and goal are its
+  tile's, set by an override of the tile.
