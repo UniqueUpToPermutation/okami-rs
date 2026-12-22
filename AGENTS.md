@@ -224,7 +224,7 @@ cargo doc -p okami-visual --no-deps --open           # browse the public API
   input, the view and steps), ■ gives it back (rebuilt from the text); next: components that expand
   into entities
 - [design/brushes.md](docs/design/brushes.md): **brushes: generated scenes** (decided,
-  2026-12-22; step 1 built, the runtime and its blocks): a brush is an input plus generation, with edits on top; the first
+  2026-12-22; steps 1–2 built: the runtime and its blocks, okami-demos' maze moved to a grid): a brush is an input plus generation, with edits on top; the first
   kind the voxel brush (a grid of palette numbers painted on faces, unbounded: a sparse map of
   chunks, the grid's chunk and cell sizes, its cells a binary string in the scene file; one brush
   per cell created with the grid and its cell, a chunk generator component per grid for

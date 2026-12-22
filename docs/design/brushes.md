@@ -1,7 +1,8 @@
 # Design: brushes (generated scenes), starting with voxel brushes
 
 Status: **decided** (2026-12-22; the owner's answers to §9 folded in). §8
-step 1 **built** (2026-12-22; see "As built" below); step 2 (the maze) next.
+steps 1 and 2 **built** (2026-12-22; see "As built" below); step 3
+(overrides) or 4 (the painting tool) next.
 
 > I want to switch focus to the idea of generated scenes, which I want to
 > call brushes. (Owner, 2026-12-22)
@@ -332,6 +333,26 @@ Where the code differs from the plan above, and why:
   done in the keeper, for the editor's and the play's shared world now,
   and for dumps later). Dumps still leave the grid out
   (`set_generates`), as §5 says.
+
+## As built (step 2: the maze, in okami-demos)
+
+- The scene's `maze` entity holds the `VoxelGrid` (one layer, chunks of
+  32 × 4 × 32: the maze is one chunk) and the game's `Maze`, now the chunk
+  generator's settings (heights, colours, crate mass, `rebuild_after`; its
+  `rows` gone). The grid sits half a cell back so cells are centred on
+  whole coordinates, as the text maze's were.
+- `maze::build::chunk` makes a floor under each layer's painted cells and
+  the static types (wall, curb, ledge, plateau, goal's plateau) merged
+  into the largest boxes; `MazeBrush` (one block type, made per kind) the
+  crate, elevator and goal, from the grid's `Maze`, and again when it
+  changes. The static types are registered as brushes that make nothing,
+  so the collector doesn't warn of them.
+- **The player is not a `start` brush** (§6 listed one): the character
+  stays the scene's own entities (its body, eyes and camera), which a
+  brush would have to rebuild in code. A `start` type can come when a
+  game needs several or spawned ones.
+- Until the painting tool, `cargo run -p maze --example rows -- <file>`
+  turns a maze drawn as text into the grid's TOML.
 
 ## 9. Answered (owner, 2026-12-22)
 
