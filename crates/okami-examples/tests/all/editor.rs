@@ -946,7 +946,10 @@ fn painting(session: &mut Session) {
     }
     let reddish = |image: &Image| image.pixels.chunks(4).filter(|p| p[0] > 150 && p[1] < 120 && p[2] < 120).count();
     assert!(reddish(&erasing) > reddish(&over) + 50, "red to erase: {} vs {}", reddish(&erasing), reddish(&over));
+    // Ctrl let go, the pointer still: back to adding (no red).
     session.pointer(pointer(PointerKind::Move, centre));
+    let released = session.render().unwrap();
+    assert!(reddish(&released) + 50 < reddish(&erasing), "back from red: {} vs {}", reddish(&released), reddish(&erasing));
     // Against the face the pointer is on: a neighbour.
     let (_, grid) = click(session, false);
     let cells = painted(&grid);
