@@ -39,8 +39,17 @@ pub enum SceneCommand {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         made: Option<MadeRef>,
     },
-    /// What the gizmo does: move, rotate or scale (`translate` to start).
+    /// What the gizmo does: move, rotate or scale (`translate` to start),
+    /// or no gizmo but the painting tool (`paint`).
     Gizmo { mode: GizmoMode },
+    /// What the painting tool paints: `kind`, one of [`SceneEvent::Ready`]'s
+    /// `voxel_kinds`; `replace`: the cell under the pointer is repainted
+    /// instead of one added against its face.
+    Paint {
+        kind: String,
+        #[serde(default)]
+        replace: bool,
+    },
     /// The pointer over the viewport, in the frame's pixels.
     Pointer(Pointer),
     /// A key over the viewport while the scene plays: the game's. `key` is
@@ -136,6 +145,11 @@ pub enum GizmoMode {
     /// Handles along the entity's own axes (drag one to stretch along it),
     /// and a box in the middle (drag it to scale evenly).
     Scale,
+    /// No gizmo: the painting tool. A click paints a voxel grid's cells
+    /// with [`SceneCommand::Paint`]'s kind (against the face under the
+    /// pointer, or the cell under it with `replace`); Ctrl/Cmd-click
+    /// erases the cell under it. Answered by [`SceneEvent::VoxelsPainted`].
+    Paint,
 }
 
 /// What the pointer did over the viewport.
@@ -201,6 +215,9 @@ pub enum SceneEvent {
         /// show them.
         #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
         tool_fields: BTreeMap<String, Vec<String>>,
+        /// The game's voxel brush types: what the painting tool offers.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        voxel_kinds: Vec<String>,
         /// The project's settings that change while it runs (its "globals",
         /// edited in Properties): where each is in `config/engine.toml`.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -290,6 +307,10 @@ pub enum SceneEvent {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         warnings: Vec<String>,
     },
+    /// The painting tool changed the file's entity `grid`'s `VoxelGrid`:
+    /// its `palette` (an inline table's TOML text, `{ 1 = "wall" }`) and
+    /// `cells` (the string) as they are now, to write into the file.
+    VoxelsPainted { grid: usize, palette: String, cells: String },
 }
 
 /// A game's block for behaviours ([`SceneEvent::Ready`]): okami-behaviour's

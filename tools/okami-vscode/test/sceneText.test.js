@@ -19,6 +19,7 @@ const {
   madeModel,
   addOverride,
   withBrushComponents,
+  setVoxels,
 } = require("../sceneText");
 
 const SCENE = `# a scene
@@ -158,6 +159,19 @@ test("TOML values read and written", () => {
   assert.equal(formatValue(0.123456), "0.1235");
   assert.equal(formatValue('say "hi"'), '"say \\"hi\\""');
   assert.equal(formatValue({ a: 1 }), null);
+});
+
+test("the painting tool's cells written into a grid, its other keys kept", () => {
+  const grid = `[[entity]]\nname = "camera"\n[entity.Camera]\n\n[[entity]]\nname = "grid"\n[entity.VoxelGrid]\nchunk = [8, 8, 8]\ncells = "AAAA"\n\n[[entity]]\nname = "after"\n`;
+  const text = setVoxels(grid, 1, '{ 1 = "wall", 2 = "crate" }', "AQgA+/==") || "";
+  assert.match(text, /\[entity\.VoxelGrid\]\npalette = \{ 1 = "wall", 2 = "crate" \}\nchunk = \[8, 8, 8\]\ncells = "AQgA\+\/=="\n\n\[\[entity\]\]\nname = "after"/);
+  // The first paint of a grid without a palette yet: both added.
+  const fresh = setVoxels(grid.replace('cells = "AAAA"\n', ""), 1, "{}", "") || "";
+  assert.match(fresh, /\[entity\.VoxelGrid\]\n(palette = \{\}\n|cells = ""\n){2}chunk = \[8, 8, 8\]\n/);
+  // Not what the helper writes: nothing.
+  assert.equal(setVoxels(grid, 1, "1 = 2", "AAAA"), null);
+  assert.equal(setVoxels(grid, 1, "{}", 'x"\ny = 1'), null);
+  assert.equal(setVoxels(grid, 7, "{}", "AAAA"), null, "no such entity");
 });
 
 test("a component's value set, a component added and removed", () => {

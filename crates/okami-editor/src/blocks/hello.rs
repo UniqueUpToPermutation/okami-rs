@@ -18,6 +18,8 @@ pub struct Hello {
     /// The render module's name in the project's config: where its live
     /// settings are, in a `config` text.
     render_module: String,
+    /// The game's voxel brush types (the painting tool's).
+    voxel_kinds: Vec<String>,
     greeted: bool,
     #[input(requests = COMMANDS)]
     pub commands: In<Vec<SceneCommand>>,
@@ -36,9 +38,10 @@ pub struct Hello {
 }
 
 impl Hello {
-    pub fn new(render_module: String) -> Self {
+    pub fn new(render_module: String, voxel_kinds: Vec<String>) -> Self {
         Self {
             render_module,
+            voxel_kinds,
             greeted: false,
             commands: In::default(),
             events: Out::default(),
@@ -58,6 +61,7 @@ impl Block for Hello {
                 choices: crate::choices(),
                 defaults: crate::defaults(),
                 tool_fields: crate::tool_fields(),
+                voxel_kinds: self.voxel_kinds.clone(),
                 settings: crate::live_settings(&self.render_module),
                 behaviour_blocks: crate::behaviour_blocks(),
                 tags: okami_ecs::declared_tags(),

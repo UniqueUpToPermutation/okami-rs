@@ -1260,7 +1260,14 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   `currentColor`, so no font in the page's CSP; tooltips name them; also
   W / E / R with no modifier; the mode kept in
   the webview's state and sent as `gizmo { mode }` again when a helper is
-  `ready`, and remembered by the extension for a restart); Home; **look
+  `ready`, and remembered by the extension for a restart); **the
+  painting tool** (a fourth mode, the brush, B; shown only when `ready {
+  voxel_kinds }` names some: a kind picker and a replace toggle beside the
+  modes while painting, kept in the webview's state as `painting` and
+  sent as `paint { kind, replace }`, remembered by the extension like
+  `gizmo`; the helper's `voxels_painted { grid, palette, cells }` is
+  written into the grid's `[entity.VoxelGrid]` by `sceneText.setVoxels`,
+  one edit per click: brushes.md, "As built (step 4)"); Home; **look
   through the scene's camera** (`#through`: sends `through { on }`; lit
   and enabled by the helper's `camera { through, available }`, so it
   goes out when the view is turned; not kept across a restart);

@@ -388,6 +388,94 @@ impl VoxelGrid {
     pub fn centre(&self, cell: IVec3) -> Vec3 {
         (cell.as_vec3() + 0.5) * self.cell
     }
+
+    /// The first painted cell along the ray from `origin` along `direction`
+    /// (the grid's entity's space; `t` in `direction`'s lengths), within
+    /// `max_cells` cells crossed: a 3D DDA (Amanatides & Woo), from cell to
+    /// cell across the nearest boundary. `normal`: the face it entered by
+    /// (zero if the ray starts inside it).
+    pub fn raycast(&self, origin: Vec3, direction: Vec3, max_cells: u32) -> Option<VoxelHit> {
+        let (p, d) = (origin / self.cell, direction / self.cell);
+        if !p.is_finite() || !d.is_finite() || d == Vec3::ZERO {
+            return None;
+        }
+        let mut cell = p.floor().as_ivec3();
+        let step = IVec3::new(sign(d.x), sign(d.y), sign(d.z));
+        // How far along the ray the next boundary is on each axis, and the
+        // distance between boundaries.
+        let boundary = |axis: usize| -> f32 {
+            match step[axis] {
+                1 => (cell[axis] as f32 + 1.0 - p[axis]) / d[axis],
+                -1 => (cell[axis] as f32 - p[axis]) / d[axis],
+                _ => f32::INFINITY,
+            }
+        };
+        let mut next = Vec3::new(boundary(0), boundary(1), boundary(2));
+        let delta = Vec3::new(1.0 / d.x.abs(), 1.0 / d.y.abs(), 1.0 / d.z.abs());
+        let (mut normal, mut t) = (IVec3::ZERO, 0.0);
+        for _ in 0..max_cells {
+            if self.cells.get(cell) != 0 {
+                return Some(VoxelHit { cell, normal, t });
+            }
+            let axis = if next.x <= next.y && next.x <= next.z { 0 } else if next.y <= next.z { 1 } else { 2 };
+            t = next[axis];
+            cell[axis] += step[axis];
+            next[axis] += delta[axis];
+            normal = IVec3::ZERO;
+            normal[axis] = -step[axis];
+        }
+        None
+    }
+
+    /// Where the ray from `origin` along `direction` meets the grid's floor
+    /// (the bottom of layer 0, y = 0 in its space) ahead: the cell of layer
+    /// 0 there, and how far (`t`). Painting on an empty grid starts here.
+    pub fn floor_cell(&self, origin: Vec3, direction: Vec3) -> Option<(IVec3, f32)> {
+        let t = -origin.y / direction.y;
+        let at = (origin + direction * t) / self.cell;
+        (t > 0.0 && at.is_finite()).then(|| (IVec3::new(at.x.floor() as i32, 0, at.z.floor() as i32), t))
+    }
+
+    /// `kind`'s number in the palette, given the next free one if it has
+    /// none yet.
+    pub fn id_for(&mut self, kind: &str) -> u32 {
+        if let Some(id) = self.palette.id_of(kind) {
+            return id;
+        }
+        let id = self.palette.iter().map(|(id, _)| id).max().unwrap_or(0) + 1;
+        Arc::make_mut(&mut self.palette).set(id, kind);
+        id
+    }
+
+    /// Its cells as its file writes them (`cells = "..."`'s string).
+    pub fn cells_text(&self) -> String {
+        self.cells.encode()
+    }
+
+    /// Its palette as its file writes it, an inline table: `{ 1 = "block" }`.
+    pub fn palette_text(&self) -> String {
+        let kinds: Vec<String> = self.palette.iter().map(|(id, kind)| format!("{id} = {}", toml::Value::from(kind.to_string()))).collect();
+        if kinds.is_empty() { "{}".to_owned() } else { format!("{{ {} }}", kinds.join(", ")) }
+    }
+}
+
+/// What [`VoxelGrid::raycast`] hit: a painted cell, the face the ray came
+/// in by (its outward normal; zero if it started inside), how far.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct VoxelHit {
+    pub cell: IVec3,
+    pub normal: IVec3,
+    pub t: f32,
+}
+
+fn sign(x: f32) -> i32 {
+    if x > 0.0 {
+        1
+    } else if x < 0.0 {
+        -1
+    } else {
+        0
+    }
 }
 
 /// [`VoxelGrid`] as a file writes it.
@@ -450,6 +538,48 @@ impl From<VoxelGrid> for VoxelGridFile {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_ray_finds_the_first_painted_cell_and_the_face_it_came_in_by() {
+        let mut grid = VoxelGrid::new(Vec3::ONE, UVec3::splat(8));
+        grid.paint(IVec3::new(3, 0, 0), 1).paint(IVec3::new(5, 0, 0), 1).paint(IVec3::new(-2, 4, 9), 1);
+        // Along +X from the left: cell 3, in by its -X face, 2.5 along.
+        let hit = grid.raycast(Vec3::new(0.5, 0.5, 0.5), Vec3::X, 64).expect("a hit");
+        assert_eq!((hit.cell, hit.normal), (IVec3::new(3, 0, 0), IVec3::NEG_X));
+        assert!((hit.t - 2.5).abs() < 1e-5, "{}", hit.t);
+        // From the right, along -X: cell 5 first, by its +X face.
+        let hit = grid.raycast(Vec3::new(9.5, 0.5, 0.5), Vec3::NEG_X, 64).unwrap();
+        assert_eq!((hit.cell, hit.normal), (IVec3::new(5, 0, 0), IVec3::X));
+        // Down onto it from above, slanted: by its top.
+        let hit = grid.raycast(Vec3::new(3.2, 6.0, 0.6), Vec3::new(0.05, -1.0, -0.05), 64).unwrap();
+        assert_eq!((hit.cell, hit.normal), (IVec3::new(3, 0, 0), IVec3::Y));
+        // In negative cells, any direction, larger cells: the far one found.
+        let big = VoxelGrid { cell: Vec3::splat(2.0), ..grid.clone() };
+        let hit = big.raycast(Vec3::new(-3.0, 9.0, 30.0), Vec3::new(0.0, 0.0, -1.0), 64).unwrap();
+        assert_eq!((hit.cell, hit.normal), (IVec3::new(-2, 4, 9), IVec3::Z));
+        assert!((hit.t - 10.0).abs() < 1e-4, "{}", hit.t);
+        // Started inside: no face.
+        assert_eq!(grid.raycast(Vec3::new(3.5, 0.5, 0.5), Vec3::Y, 8).unwrap().normal, IVec3::ZERO);
+        // Nothing that way, or too far.
+        assert_eq!(grid.raycast(Vec3::new(0.5, 0.5, 0.5), Vec3::NEG_X, 64), None);
+        assert_eq!(grid.raycast(Vec3::new(0.5, 0.5, 0.5), Vec3::X, 2), None);
+        assert_eq!(grid.raycast(Vec3::ZERO, Vec3::ZERO, 64), None);
+        // The floor under a ray from above.
+        assert_eq!(grid.floor_cell(Vec3::new(1.5, 4.0, -2.5), Vec3::new(0.0, -2.0, 0.0)), Some((IVec3::new(1, 0, -3), 2.0)));
+        assert_eq!(grid.floor_cell(Vec3::new(1.5, 4.0, -2.5), Vec3::Y), None, "looking up");
+    }
+
+    #[test]
+    fn a_new_kind_gets_the_next_number_and_the_palette_reads_as_a_file_writes_it() {
+        let mut grid = VoxelGrid::new(Vec3::ONE, UVec3::splat(8)).with_kind(1, "block").with_kind(4, "wall");
+        assert_eq!(grid.id_for("wall"), 4);
+        assert_eq!(grid.id_for("crate"), 5);
+        assert_eq!(grid.palette_text(), r#"{ 1 = "block", 4 = "wall", 5 = "crate" }"#);
+        grid.paint(IVec3::ONE, 5);
+        let text = format!("palette = {}\ncells = \"{}\"\n", grid.palette_text(), grid.cells_text());
+        let read: VoxelGrid = toml::from_str(&format!("chunk = [8, 8, 8]\n{text}")).unwrap();
+        assert_eq!(read.kind_at(IVec3::ONE).map(|k| &**k), Some("crate"));
+    }
 
     #[test]
     fn cells_paint_anywhere_and_chunks_come_and_go() {

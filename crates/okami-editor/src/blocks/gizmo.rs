@@ -195,6 +195,8 @@ impl GizmoBlock {
         let axes = match self.mode {
             GizmoMode::Scale => AXES.map(|axis| (rotation * axis).normalize_or(axis)),
             GizmoMode::Translate | GizmoMode::Rotate => AXES,
+            // Painting: no gizmo, every pointer event the view's.
+            GizmoMode::Paint => return None,
         };
         Some((entity, index, Gizmo::new(self.mode, origin, axes, &view, scene.size)))
     }
@@ -522,6 +524,7 @@ fn moved(entity: usize, mode: GizmoMode, start: &Transform, now: &Transform, mor
             rotation_degrees = Some([x.to_degrees(), y.to_degrees(), z.to_degrees()]);
         }
         GizmoMode::Scale => scale = Some(now.scale.to_array()),
+        GizmoMode::Paint => {}
     }
     if translation.is_none() && now.translation.distance(start.translation) > 1e-5 {
         translation = Some(now.translation.to_array());

@@ -54,6 +54,7 @@ window.addEventListener("message", (e) => {
     case "ready":
       showStatus("Loading the scene…");
       sendSize(true);
+      setKinds(event.voxel_kinds);
       setMode(mode);
       setSnap(snap);
       return;
@@ -205,19 +206,56 @@ view.addEventListener("dragstart", (e) => e.preventDefault());
 
 // ---- the gizmo's mode -----------------------------------------------------------------
 
-const MODES = ["translate", "rotate", "scale"];
-/** What the gizmo does: kept across the page's reloads. */
+const MODES = ["translate", "rotate", "scale", "paint"];
+/** What the gizmo does (or `paint`: the painting tool): kept across the page's reloads. */
 let mode = (vscode.getState() || {}).mode || "translate";
 /** @param {string} next */
 function setMode(next) {
   if (!MODES.includes(next)) return;
+  if (next === "paint" && kinds.length === 0) return; // the game has no brush types
   mode = next;
   vscode.setState({ ...(vscode.getState() || {}), mode });
   for (const button of document.querySelectorAll("#modes button")) {
     button.classList.toggle("on", /** @type {HTMLElement} */ (button).dataset.mode === mode);
   }
+  paintTools.classList.toggle("on", mode === "paint");
   send({ type: "gizmo", mode });
+  if (mode === "paint") sendPaint();
 }
+
+// ---- the painting tool -----------------------------------------------------------------
+
+/** The game's voxel brush types (the helper's `ready`). */
+/** @type {string[]} */
+let kinds = [];
+const paintTools = /** @type {HTMLElement} */ (document.getElementById("paint-tools"));
+const paintKind = /** @type {HTMLSelectElement} */ (document.getElementById("paint-kind"));
+const paintReplace = /** @type {HTMLButtonElement} */ (document.getElementById("paint-replace"));
+/** The kind painted and whether it repaints: kept across the page's reloads. */
+let painting = { kind: "", replace: false, ...((vscode.getState() || {}).painting || {}) };
+function sendPaint() {
+  if (!kinds.includes(painting.kind)) painting.kind = kinds[0] || "";
+  paintKind.value = painting.kind;
+  paintReplace.classList.toggle("on", painting.replace);
+  vscode.setState({ ...(vscode.getState() || {}), painting });
+  if (painting.kind) send({ type: "paint", kind: painting.kind, replace: painting.replace });
+}
+/** @param {unknown} list */
+function setKinds(list) {
+  kinds = Array.isArray(list) ? list.filter((k) => typeof k === "string") : [];
+  paintKind.replaceChildren(...kinds.map((kind) => Object.assign(document.createElement("option"), { value: kind, textContent: kind })));
+  const button = document.querySelector('#modes button[data-mode="paint"]');
+  if (button) button.classList.toggle("none", kinds.length === 0);
+  if (mode === "paint" && kinds.length === 0) mode = "translate";
+}
+paintKind.addEventListener("change", () => {
+  painting = { ...painting, kind: paintKind.value };
+  sendPaint();
+});
+paintReplace.addEventListener("click", () => {
+  painting = { ...painting, replace: !painting.replace };
+  sendPaint();
+});
 for (const button of document.querySelectorAll("#modes button")) {
   button.addEventListener("click", () => setMode(/** @type {HTMLElement} */ (button).dataset.mode || ""));
 }
@@ -238,8 +276,8 @@ function gameKey(e) {
 window.addEventListener("keydown", gameKey, true);
 window.addEventListener("keyup", gameKey, true);
 
-// W, E, R as in most 3D editors (with no modifier: Ctrl/Cmd ones are VS Code's).
-const KEYS = /** @type {Record<string, string>} */ ({ w: "translate", e: "rotate", r: "scale" });
+// W, E, R as in most 3D editors, B the brush (with no modifier: Ctrl/Cmd ones are VS Code's).
+const KEYS = /** @type {Record<string, string>} */ ({ w: "translate", e: "rotate", r: "scale", b: "paint" });
 window.addEventListener("keydown", (e) => {
   if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
   if (e.target instanceof HTMLInputElement) return; // typing a step

@@ -1,9 +1,9 @@
 # Design: brushes (generated scenes), starting with voxel brushes
 
 Status: **decided** (2026-12-22; the owner's answers to §9 folded in). §8
-steps 1–3 **built** (2026-12-22; see "As built" below): the runtime, the
-maze, overrides (in the file; editing a made entity in the scene editor
-to write one is part of step 4's tooling, next).
+steps 1–4 **built** (2026-12-22; see "As built" below): the runtime, the
+maze, overrides (written by the scene editor when a made entity is
+edited), the painting tool.
 
 > I want to switch focus to the idea of generated scenes, which I want to
 > call brushes. (Owner, 2026-12-22)
@@ -262,7 +262,7 @@ pub fn game(game: &mut Game<'_>) -> Result<(), ModuleError> {
   says it runs in the editor too (`Block::in_editor`; the game's blocks
   may say so as well). The grid's `palette` and `cells` are never
   edited as text: Properties doesn't show them (`set_tool_fields`); the
-  painting tool writes them. Painting (later) edits
+  painting tool writes them. Painting edits
   the scene's text, as the gizmo does; the text reloads, the keeper diffs
   the grid, and only what changed regenerates. ▶ makes the scene again
   from its text: the play's keeper sees new grids and makes everything.
@@ -327,6 +327,9 @@ pub fn game(game: &mut Game<'_>) -> Result<(), ModuleError> {
 3. Overrides (§2, §7).
 4. The painting tool (§7).
 5. Brush types as graphs; other kinds of brushes.
+
+Still open from §7: made entities in the Scene panel; painting by
+dragging (a stroke of several cells, one edit).
 
 ## As built (step 1)
 
@@ -402,6 +405,38 @@ Where the code differs from the plan above, and why:
   face: "the best way to implement this is to just allow the user to
   select the entity of the face they care about and edit its properties"
   (overrides, written by the editor: step 4).
+
+## As built (step 4: the painting tool)
+
+- **The toolbar's brush (B)**: a fourth mode beside move, rotate and scale
+  (`GizmoMode::Paint`: no gizmo), shown only when the game registered
+  brush types (`ready { voxel_kinds }`: `VoxelTypes::kinds`, carried by
+  the play's `AwaitPlay::voxel_kinds` as its editor blocks are). While
+  painting, the toolbar shows a kind picker and a replace toggle
+  (`paint { kind, replace }`).
+- **Clicks**: the view hands a click to `paint` instead of `pick`
+  (`PAINT_CLICK`); a drag still turns the view, Shift-drag pans.
+  `paint` casts the pointer's ray through the grid in its own space
+  (`VoxelGrid::raycast`: a 3D DDA through the sparse cells, Amanatides
+  & Woo, the face entered) and adds a cell against the face hit, or on
+  the grid's floor (layer 0, `floor_cell`) when the ray meets no cell;
+  `replace` repaints the cell hit; Ctrl/Cmd-click erases it. The cell a
+  click would change is outlined under the pointer, on top (white: add,
+  amber: repaint, red: erase).
+- **Which grid**: the selected one, or the one holding what's selected
+  (a made entity, an override), else the file's only grid.
+- **Written**: the grid is set in the editor's world at once (its brushes
+  make what it now holds, before the text comes back), and said as
+  `voxels_painted { grid, palette, cells }` (the palette an inline table's
+  text, the cells the base64 string); the extension writes both into the
+  grid's `[entity.VoxelGrid]` (`sceneText.setVoxels`), one edit per click,
+  undone a click at a time. A kind the palette doesn't have gets its next
+  number (`VoxelGrid::id_for`).
+- Tests: the raycast and palette in okami-sim; in the editor test
+  (`painting`), a click on an empty grid's floor, one against the face
+  it made, Ctrl-click erasing, replace with a new kind; `setVoxels` in
+  the extension's tests. Not checked by a test: the outline under the
+  pointer, and the toolbar in VS Code.
 
 ## 9. Answered (owner, 2026-12-22)
 

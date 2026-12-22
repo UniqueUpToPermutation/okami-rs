@@ -7,7 +7,7 @@
 use std::{path::PathBuf, thread, time::Duration};
 
 use okami_editor::{GizmoMode, Handle, Image, Session};
-use okami_protocol::scene::{Pointer, PointerButton, PointerKind, SceneEvent, Snap};
+use okami_protocol::scene::{Pointer, PointerButton, PointerKind, SceneCommand, SceneEvent, Snap};
 use okami_visual::{Camera, Transform, glam::Vec2};
 
 const WIDTH: u32 = 200;
@@ -363,6 +363,7 @@ fn a_scene_from_text_is_drawn_and_its_entities_moved_turned_and_scaled_with_the_
     visualizers_in_play(&mut session);
     voxels_in_the_editor_and_play(&mut session);
     made_entities_are_picked_and_moved(&mut session);
+    painting(&mut session);
     dumps(&mut session);
 
     // A scene whose camera is in one nested in it: looked through all the
@@ -870,6 +871,68 @@ fn made_entities_are_picked_and_moved(session: &mut Session) {
         world.get::<okami_editor::blocks::Selected>(e).is_some()
     });
     assert_eq!(marked.count(), 0);
+}
+
+/// The painting tool: clicks paint a grid's cells (on its floor, against
+/// a face, over a cell), Ctrl-clicks erase, each said as `voxels_painted`
+/// and put in the world at once.
+fn painting(session: &mut Session) {
+    use okami_sim::voxel::{BrushMade, VoxelGrid};
+    use okami_visual::glam::IVec3;
+    // An empty grid, its cell (0, 0, 0) at the origin, where the view looks.
+    let scene = "[[entity]]\nname = \"camera\"\n[entity.Transform]\ntranslation = [0, 1.5, 4]\nrotation_degrees = [-20.556, 0, 0]\n[entity.Camera]\n\n\
+                 [[entity]]\nname = \"grid\"\n[entity.Transform]\ntranslation = [-0.5, 0, -0.5]\n[entity.VoxelGrid]\nchunk = [8, 8, 8]\n";
+    assert_eq!(session.scene(scene), Ok(2));
+    session.select(None);
+    session.home();
+    session.render().unwrap();
+    session.set_mode(GizmoMode::Paint);
+    assert!(session.gizmo().is_none(), "no gizmo while painting");
+    session.command(SceneCommand::Paint { kind: "crate".into(), replace: false });
+    let centre = Vec2::new(WIDTH as f32 / 2.0, HEIGHT as f32 / 2.0);
+    let click = |session: &mut Session, ctrl: bool| -> (String, VoxelGrid) {
+        session.pointer(Pointer { ctrl, ..pointer(PointerKind::Down, centre) });
+        let events = session.pointer(Pointer { ctrl, ..pointer(PointerKind::Up, centre) });
+        let painted = events.iter().find_map(|e| match e {
+            SceneEvent::VoxelsPainted { grid: 1, palette, cells } => Some((palette.clone(), cells.clone())),
+            _ => None,
+        });
+        let (palette, cells) = painted.unwrap_or_else(|| panic!("painted: {events:?}"));
+        let grid = toml::from_str(&format!("chunk = [8, 8, 8]\npalette = {palette}\ncells = \"{cells}\"\n")).expect("the grid reads back");
+        assert!(session.picks.is_empty() && session.made_picks.is_empty(), "a paint click picks nothing");
+        (palette, grid)
+    };
+    let painted = |grid: &VoxelGrid| grid.cells.painted().map(|(cell, _)| cell).collect::<Vec<_>>();
+
+    // On the empty grid's floor, under the pointer.
+    let (palette, grid) = click(session, false);
+    assert_eq!(palette, r#"{ 1 = "crate" }"#);
+    assert_eq!(painted(&grid), [IVec3::ZERO]);
+    session.render().unwrap();
+    {
+        let world = session.world();
+        let held = world.entities().find_map(|e| world.get::<VoxelGrid>(e).cloned()).expect("the grid");
+        assert_eq!(painted(&held), [IVec3::ZERO], "in the world at once");
+        let boxes = world.entities().filter(|&e| world.get::<BrushMade>(e).is_some()).count();
+        assert_eq!(boxes, 1, "its brush made its box");
+    }
+    // Against the face the pointer is on: a neighbour.
+    let (_, grid) = click(session, false);
+    let cells = painted(&grid);
+    assert_eq!(cells.len(), 2, "{cells:?}");
+    let added = *cells.iter().find(|&&c| c != IVec3::ZERO).unwrap();
+    assert_eq!((added.abs().element_sum(), added.min_element() >= 0), (1, true), "beside it, towards the view: {added}");
+    session.render().unwrap();
+    // Ctrl: the cell under the pointer erased (the nearer one).
+    let (_, grid) = click(session, true);
+    assert_eq!(painted(&grid), [IVec3::ZERO]);
+    session.render().unwrap();
+    // Replace: painted over with a new kind, the palette's next number.
+    session.command(SceneCommand::Paint { kind: "other".into(), replace: true });
+    let (palette, grid) = click(session, false);
+    assert_eq!(palette, r#"{ 1 = "crate", 2 = "other" }"#);
+    assert_eq!(grid.kind_at(IVec3::ZERO).map(|k| &**k), Some("other"));
+    session.set_mode(GizmoMode::Translate);
 }
 
 fn dumps(session: &mut Session) {

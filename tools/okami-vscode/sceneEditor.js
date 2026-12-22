@@ -149,6 +149,9 @@ function attach(context, panel, document, dir, rel, file, log) {
   /** The gizmo's mode the viewport last chose (`gizmo` command), likewise. */
   /** @type {any} */
   let gizmo;
+  /** What the painting tool paints (`paint` command), likewise. */
+  /** @type {any} */
+  let paint;
   /** What the helper said: the component names it knows, the words its enum fields take, its last load error. */
   /** @type {string[]} */
   let components = [];
@@ -427,6 +430,7 @@ function attach(context, panel, document, dir, rel, file, log) {
             showEntity();
             if (size) handle.send(size);
             if (gizmo) handle.send(gizmo);
+            if (paint) handle.send(paint);
             sendScene();
             // Always: without it the helper draws every animation's
             // tracks, while a gizmo move is keyed only into the Timeline's
@@ -515,6 +519,13 @@ function attach(context, panel, document, dir, rel, file, log) {
             break;
           case "dumped":
             if (typeof event.text === "string") saveDump(document.uri, event.text, event.warnings);
+            break;
+          case "voxels_painted":
+            // The painting tool's cells, written into the grid (one edit each:
+            // undone a stroke at a time). Drawn already: the helper has them.
+            if (Number.isInteger(event.grid)) {
+              editor.change((text) => sceneText.setVoxels(text, event.grid, event.palette, event.cells));
+            }
             break;
           case "stopped":
             helper = undefined;
@@ -828,6 +839,7 @@ function attach(context, panel, document, dir, rel, file, log) {
         if (!command || typeof command.type !== "string") return;
         if (command.type === "resize") size = command;
         if (command.type === "gizmo") gizmo = command;
+        if (command.type === "paint") paint = command;
         if (helper) helper.send(command);
         return;
       }
@@ -883,7 +895,15 @@ const ICONS = [
     // A small box in a corner, an arrow out to the opposite corner.
     `<svg viewBox="0 0 16 16"><rect x="1.5" y="8.5" width="6" height="6"/><path d="M7.5 8.5l7-7M10 1.5h4.5V6"/></svg>`,
   ],
+  [
+    "paint",
+    "Paint a voxel grid's cells with the kind chosen: click against a face to add one, Ctrl/Cmd-click to erase (B)",
+    // A paintbrush: a handle, its ferrule, the bristles' tip.
+    `<svg viewBox="0 0 16 16"><path d="M14.5 1.5L8 8M9.5 9.5l-3-3M6.5 6.5c-2 0-3 1.2-3 3 0 1.6-.7 2.8-2 3.5 2.6.8 6.3.6 7.6-1.7.6-1.1.5-2.4-.1-3.3"/></svg>`,
+  ],
 ];
+/** The painting tool's replace toggle's icon: two arrows round a square. */
+const REPLACE_ICON = `<svg viewBox="0 0 16 16"><rect x="5" y="5" width="6" height="6"/><path d="M2.5 6.5a5.5 5.5 0 0 1 9.4-3.4M13.5 9.5a5.5 5.5 0 0 1-9.4 3.4M12 1v2.3H9.7M4 15v-2.3h2.3"/></svg>`;
 /** The snap button's icon: a horseshoe magnet. */
 const MAGNET_ICON = `<svg viewBox="0 0 16 16"><path d="M3 2.5v6a5 5 0 0 0 10 0v-6h-3v6a2 2 0 0 1-4 0v-6zM3 5.5h3M10 5.5h3"/></svg>`;
 /** The look-through button's icon: a film camera. */
@@ -955,6 +975,12 @@ function pageHtml(webview, media) {
   button:disabled:hover { background: var(--vscode-button-secondaryBackground); }
   button.on { background: var(--vscode-button-background); color: var(--vscode-button-foreground); }
   #modes { display: flex; gap: 1px; margin-right: 6px; }
+  /* Painting: no paint button for a game without brush types, the kind and replace only while painting. */
+  #modes button[data-mode="paint"].none { display: none; }
+  #paint-tools { display: none; gap: 1px; margin-right: 6px; }
+  #paint-tools.on { display: flex; }
+  #paint-kind { height: 26px; font: inherit; border-radius: 2px; background: var(--vscode-dropdown-background);
+                color: var(--vscode-dropdown-foreground); border: 1px solid var(--vscode-dropdown-border, transparent); }
   #snap input { width: 64px; height: 26px; box-sizing: border-box; padding: 0 4px; font: inherit; border-radius: 2px;
                 background: var(--vscode-input-background); color: var(--vscode-input-foreground);
                 border: 1px solid var(--vscode-input-border, transparent); }
@@ -974,7 +1000,7 @@ function pageHtml(webview, media) {
 </head>
 <body>
 <div id="viewport"><img id="view" alt=""></div>
-<div id="toolbar"><button id="play" title="Play the scene as the game would (its behaviours, animations and the game's blocks); edits wait until it stops" aria-label="Play" data-play="${encodeURIComponent(PLAY_ICON)}" data-stop="${encodeURIComponent(STOP_ICON)}">${PLAY_ICON}</button><div id="modes">${ICONS.map(([mode, title, svg]) => `<button data-mode="${mode}" title="${title}" aria-label="${title}">${svg}</button>`).join("")}</div><button id="through" title="Look through the scene's camera, at the playhead (turning the view leaves it; while playing, the mouse is then the game's)" aria-label="Look through the scene's camera" disabled>${CAMERA_ICON}</button><button id="home" title="The camera back where it started" aria-label="Home">${HOME_ICON}</button><button id="dump" title="Save the world as it is now as a scene file (while playing: the played world), to load again and see a bug again" aria-label="Dump the world to a scene file">${DUMP_ICON}</button></div>
+<div id="toolbar"><button id="play" title="Play the scene as the game would (its behaviours, animations and the game's blocks); edits wait until it stops" aria-label="Play" data-play="${encodeURIComponent(PLAY_ICON)}" data-stop="${encodeURIComponent(STOP_ICON)}">${PLAY_ICON}</button><div id="modes">${ICONS.map(([mode, title, svg]) => `<button data-mode="${mode}" title="${title}" aria-label="${title}"${mode === "paint" ? ' class="none"' : ""}>${svg}</button>`).join("")}</div><div id="paint-tools"><select id="paint-kind" title="What the painting tool paints: the game's brush types" aria-label="Brush type"></select><button id="paint-replace" title="Repaint the cell under the pointer instead of adding one against its face" aria-label="Replace">${REPLACE_ICON}</button></div><button id="through" title="Look through the scene's camera, at the playhead (turning the view leaves it; while playing, the mouse is then the game's)" aria-label="Look through the scene's camera" disabled>${CAMERA_ICON}</button><button id="home" title="The camera back where it started" aria-label="Home">${HOME_ICON}</button><button id="dump" title="Save the world as it is now as a scene file (while playing: the played world), to load again and see a bug again" aria-label="Dump the world to a scene file">${DUMP_ICON}</button></div>
 <div id="snap"><button id="snap-on" title="Snap the gizmo's drags to steps (Ctrl/Cmd held while dragging: the other way)" aria-label="Snap">${MAGNET_ICON}</button><input id="snap-translate" type="number" min="0" step="0.05" title="Move step" aria-label="Move step"><input id="snap-rotate" type="number" min="0" step="1" title="Turn step (degrees)" aria-label="Turn step in degrees"><input id="snap-scale" type="number" min="0" step="0.05" title="Scale step" aria-label="Scale step"></div>
 <div id="status-box"><div id="status">Starting…</div><div style="position:absolute;left:0;right:0;top:60%;text-align:center"><button id="restart">Restart the helper</button></div></div>
 <div id="error"></div>

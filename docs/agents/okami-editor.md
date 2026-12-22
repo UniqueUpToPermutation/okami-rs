@@ -115,7 +115,14 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
   (`DebugDraw`); the pointer events it didn't take go to `view`
   (`POINTER_LEFT`).
 - `view` (`View`): the editor's camera (below); clicks and drops → a pick
-  to ask (`PICK_ASK`).
+  to ask (`PICK_ASK`); while painting (`gizmo { mode: paint }`), clicks
+  → `paint` instead (`PAINT_CLICK`, Ctrl/Cmd: erase).
+- `paint` (`Paint`): the painting tool (brushes.md, "As built (step
+  4)"): the grid painted (the selected one, the one holding what's
+  selected, else the file's only one), the ray through its cells
+  (`VoxelGrid::raycast`), the cell a click would change outlined on top;
+  a click → the grid written (`Store<VoxelGrid>`: its brushes make it at
+  once) and `voxels_painted { grid, palette, cells }` for the file.
 - `pick` (`Pick`): the pick asked goes with the next frame (`PICK_REQUEST`,
   `PICK_RADIUS` 3 px); what comes back (`PICKED`) is the file's entity it
   is or holds (up its `Parent`s), to `selection`, or a `placed { point,
@@ -273,7 +280,7 @@ and the editor (`add_editor`, `Pace::ByHand`), and puts content and the
 play on threads. `command` mails a command and steps the editor (what it
 said comes back; `picks`, `made_picks` and `placed` are kept); `render()` steps the
 editor with a frame due, the renderer once, and the editor again, and
-returns the frame; `scene`, `select`, `pointer`, `play`, `stop_play`, ...
+returns the frame; `scene`, `select`, `pointer` (what it says: the gizmo's `moving`/`moved`, the painting tool's `voxels_painted`), `play`, `stop_play`, ...
 wrap the commands (`dump()` steps until the dump comes back); `world()`, `entity(i)`, `gizmo()`, `orbit()`, `view()`,
 `through()`, `selection()` read the world and the blocks back.
 

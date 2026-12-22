@@ -560,10 +560,12 @@ impl Session {
     }
 
     /// The pointer did something over the viewport: what the gizmo said of
-    /// it (`moving`, `moved`).
+    /// it (`moving`, `moved`), or the painting tool (`voxels_painted`).
     pub fn pointer(&mut self, pointer: Pointer) -> Vec<SceneEvent> {
         let said = self.command(SceneCommand::Pointer(pointer));
-        said.into_iter().filter(|e| matches!(e, SceneEvent::Moving { .. } | SceneEvent::Moved { .. })).collect()
+        said.into_iter()
+            .filter(|e| matches!(e, SceneEvent::Moving { .. } | SceneEvent::Moved { .. } | SceneEvent::VoxelsPainted { .. }))
+            .collect()
     }
 
     /// ▶: steps until the play has the world (`false`: it didn't start).

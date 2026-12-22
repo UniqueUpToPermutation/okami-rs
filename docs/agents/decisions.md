@@ -3328,3 +3328,20 @@ WorldTransform of the camera as the view transform".
   writing one field alone would put the rest back to defaults (a tile's
   rotation and scale lost on a move).
 
+
+## 2026-12-22: the voxel painting tool (brushes step 4)
+
+- **Picked by a ray through the grid, not the renderer's IdPass**
+  (design §7): an empty cell isn't drawn, and what a brush makes needn't
+  fill its cell, so the helper walks the sparse cells (a DDA) in the
+  grid's own space. The floor (layer 0) is where an empty grid starts.
+- **A fourth mode, not a separate tool** (agent's): painting and moving
+  can't both have a click; as a mode of the gizmo's toolbar (B) the view
+  knows whose clicks are whose, and W/E/R/B switch as one row.
+- **Ctrl/Cmd erases; replace is a toggle** (agent's): Shift already pans
+  and Alt is VS Code's; the pointer carries only Shift and Ctrl/Cmd.
+- **The grid is written in the world at once, and the text follows**
+  (agent's): the brushes make the new cell without waiting for the
+  extension's round trip, and a second click before the text comes back
+  paints on the first. Each `voxels_painted` carries the whole grid, so
+  edits applied in order end where the last click left it.

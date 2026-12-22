@@ -580,6 +580,20 @@ function setComponentKey(text, index, component, key, value) {
 }
 
 /**
+ * `text` with entity `index`'s voxel grid as the painting tool left it
+ * (the helper's `voxels_painted`): its `palette` (an inline table's text)
+ * and `cells` (base64), the rest of its `[entity.VoxelGrid]` kept. Null if
+ * either doesn't look like what the helper writes, or there's no entity.
+ * @param {string} text @param {number} index @param {string} palette @param {string} cells @returns {string | null}
+ */
+function setVoxels(text, index, palette, cells) {
+  if (typeof palette !== "string" || !/^\{[^\n]*\}$/.test(palette.trim())) return null;
+  if (typeof cells !== "string" || !/^[A-Za-z0-9+/=]*$/.test(cells)) return null;
+  const withPalette = setComponentKey(text, index, "VoxelGrid", "palette", palette.trim());
+  return withPalette === null ? null : setComponentKey(withPalette, index, "VoxelGrid", "cells", JSON.stringify(cells));
+}
+
+/**
  * `text` with `[entity.<component>]` added to entity `index`, at its end:
  * empty, or with `body`'s `key = value` lines (a copy of a component as a
  * brush made it). Null if no such entity, or it has one.
@@ -1915,6 +1929,7 @@ function withBrushComponents(model, components, defaults = {}) {
 }
 
 module.exports = {
+  setVoxels,
   textIfStill,
   withBrushComponents,
   withoutToolFields,

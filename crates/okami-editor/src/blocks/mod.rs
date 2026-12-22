@@ -19,6 +19,9 @@
 //!                             `moving`/`moved`; drawn on top
 //!             view            the orbit camera (turn, pan, zoom, Home, through) →
 //!                             the editor's camera; clicks and drops → a pick
+//!                             (painting: clicks → `paint`)
+//!             paint           the painting tool (B): a voxel grid's cells painted
+//!                             where clicked → the grid; `voxels_painted`
 //!             pick            a pick asked of the renderer with a frame; what it picked
 //!             selection       `select` and picks → `Selected` on the file's entities
 //!             playhead        tracks at the playhead, or a state machine's preview
@@ -59,6 +62,7 @@ mod gizmo;
 mod hello;
 mod icons;
 mod outline;
+mod paint;
 mod pick;
 mod play_view;
 mod playhead;
@@ -85,6 +89,7 @@ pub use gizmo::GizmoBlock;
 pub use hello::Hello;
 pub use icons::Icons;
 pub use outline::Outline;
+pub use paint::Paint;
 pub use pick::Pick;
 pub use play_view::PlayView;
 pub use playhead::Playhead;
@@ -122,6 +127,8 @@ pub const EDITED: Tag<Edited> = Tag::named("okami_editor::edited");
 pub const POINTER_LEFT: Tag<Vec<Pointer>> = Tag::named("okami_editor::pointer_left");
 /// A pick to ask of the renderer ([`PickAsk`]), from the view.
 pub const PICK_ASK: Tag<Option<PickAsk>> = Tag::named("okami_editor::pick_ask");
+/// A click the view saw while painting, for `paint`.
+pub const PAINT_CLICK: Tag<Option<PaintClick>> = Tag::named("okami_editor::paint_click");
 /// What a click picked (the file's entity, whether it toggles), for the selection.
 pub const PICKED_FILE: Tag<Option<PickedFile>> = Tag::named("okami_editor::picked_file");
 /// The pick request to mail with this frame's delta.
@@ -239,6 +246,14 @@ pub enum PickAsk {
     Place { x: u32, y: u32, point: Vec3 },
 }
 
+/// A click in the viewport while painting, at this pixel (`erase`: Ctrl/Cmd held).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PaintClick {
+    pub x: f32,
+    pub y: f32,
+    pub erase: bool,
+}
+
 /// The view as `view` hands it to `play view` when the play starts.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ViewHandover {
@@ -344,6 +359,7 @@ pub struct EditorParallel {
     pub scene_text: Child<SceneText>,
     pub gizmo: Child<GizmoBlock>,
     pub view: Child<View>,
+    pub paint: Child<Paint>,
     pub pick: Child<Pick>,
     pub selection: Child<SelectionBlock>,
     pub playhead: Child<Playhead>,
@@ -363,6 +379,7 @@ impl EditorParallel {
             scene_text: Child::default(),
             gizmo: Child::default(),
             view: Child::default(),
+            paint: Child::default(),
             pick: Child::default(),
             selection: Child::default(),
             playhead: Child::default(),
@@ -393,6 +410,7 @@ impl Block for EditorParallel {
         self.scene_text = r.child("scene text", SceneText::new(parts.load, parts.path));
         self.gizmo = r.child("gizmo", GizmoBlock::default());
         self.view = r.child("view", View::new(parts.camera));
+        self.paint = r.child("paint", Paint::default());
         self.pick = r.child("pick", Pick::default());
         self.selection = r.child("selection", SelectionBlock::default());
         self.playhead = r.child("playhead", Playhead::default());
@@ -421,13 +439,14 @@ impl Block for EditorParallel {
             l[self.scene_text].events,
             l[self.gizmo].events,
             l[self.view].events,
+            l[self.paint].events,
             l[self.pick].events,
             l[self.selection].events,
         ] {
             l.connect(events, say)?;
         }
         let draws = l[self.frame_drawing].draws;
-        for draw in [l[self.gizmo].draw, l[self.outline].draw, l[self.visualize].draw] {
+        for draw in [l[self.gizmo].draw, l[self.paint].draw, l[self.outline].draw, l[self.visualize].draw] {
             l.connect(draw, draws)?;
         }
         Ok(())
@@ -438,7 +457,7 @@ impl Block for EditorParallel {
 /// touches the world (it runs during Play).
 #[derive(okami_block::BlockDoc)]
 pub struct EditorBegin {
-    parts: Option<(AwaitEditor, Viewport, String)>,
+    parts: Option<(AwaitEditor, Viewport, String, Vec<String>)>,
     pub await_editor: Child<AwaitEditor>,
     pub hello: Child<Hello>,
     pub size: Child<ViewportSize>,
@@ -447,10 +466,11 @@ pub struct EditorBegin {
 }
 
 impl EditorBegin {
-    /// `render_module`: the render module's name in the project's config.
-    pub fn new(await_editor: AwaitEditor, viewport: Viewport, render_module: String) -> Self {
+    /// `render_module`: the render module's name in the project's config;
+    /// `voxel_kinds`: the game's voxel brush types.
+    pub fn new(await_editor: AwaitEditor, viewport: Viewport, render_module: String, voxel_kinds: Vec<String>) -> Self {
         Self {
-            parts: Some((await_editor, viewport, render_module)),
+            parts: Some((await_editor, viewport, render_module, voxel_kinds)),
             await_editor: Child::default(),
             hello: Child::default(),
             size: Child::default(),
@@ -470,9 +490,9 @@ impl Ports for EditorBegin {
 
 impl Block for EditorBegin {
     fn register(&mut self, r: &mut Registrar) {
-        let Some((await_editor, viewport, render_module)) = self.parts.take() else { return };
+        let Some((await_editor, viewport, render_module, voxel_kinds)) = self.parts.take() else { return };
         self.await_editor = r.child("await editor", await_editor);
-        self.hello = r.child("hello", Hello::new(render_module));
+        self.hello = r.child("hello", Hello::new(render_module, voxel_kinds));
         self.size = r.child("viewport size", ViewportSize::new(viewport));
         self.play_view = r.child("play view", PlayView::default());
         self.to_game = r.child("to game", ToGame::default());
