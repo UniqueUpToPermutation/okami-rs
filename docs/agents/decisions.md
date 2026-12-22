@@ -3312,3 +3312,11 @@ WorldTransform of the camera as the view transform".
   override is placed under the grid, so a made entity under another made
   one would be moved in the wrong space.
 
+## 2026-12-22: a voxel grid's editor icon
+
+- **A voxel grid without an `EditorIcon` gets one** (owner: "add an
+  editor icon for a voxel grid"): Codicons' `table` (added to `Icon`),
+  drawn by the editor's `icons` as lights' and cameras' are, at the
+  grid's origin. A click on it selects the grid (a click on what it
+  made selects that).
+

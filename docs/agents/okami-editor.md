@@ -140,8 +140,9 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
   `layers` command is drawn instead (`Animator::values_of`); the next
   `time` shows the playhead again. Not from ▶ on.
 - `icons` (`Icons`): sprites for `EditorIcon`s, lights without one (a sun,
-  a bulb, in their colour) and the scene's cameras (their own icon, else a
-  camera), not for one within 1.5 units of the view's eye (from Home the
+  a bulb, in their colour), voxel grids without one (`table`, a grid, at
+  the grid's origin: its cell 0's corner) and the scene's cameras (their
+  own icon, else a camera), not for one within 1.5 units of the view's eye (from Home the
   view is there); not while playing (the game gets none).
 - `outline` (`Outline`, on top, 3 px): a box round each selected entity,
   the active one brighter: one mesh's bounds turned with it; several (a

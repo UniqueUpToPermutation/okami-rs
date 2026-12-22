@@ -105,6 +105,7 @@ icons! {
     Gift "gift" '\u{EAF9}',
     Package "package" '\u{EB29}',
     Layers "layers" '\u{EBD2}',
+    Table "table" '\u{EBB7}',
     Paintcan "paintcan" '\u{EB2A}',
     Wand "wand" '\u{EBCF}',
     Tools "tools" '\u{EB6D}',

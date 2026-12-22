@@ -5,6 +5,7 @@ use std::collections::HashSet;
 use okami_block::{Block, In, Io, Out, Ports};
 use okami_ecs::{EditorOnly, Entity, Query, Store, WorldTransform};
 use okami_preview::icons::EditorIcons;
+use okami_sim::voxel::VoxelGrid;
 use okami_visual::{Camera, CameraQuery, EditorIcon, Icon, Light, glam::Vec3, sprite::SpriteDraw};
 
 use super::{PLAY_PHASE, PlayPhase};
@@ -19,11 +20,17 @@ type Marked = Query<(EditorIcon, Option<SpriteDraw>, Option<Camera>)>;
 type Lights = Query<(Light, Option<SpriteDraw>, Option<EditorIcon>)>;
 /// Cameras: where, their own icon, their sprite, whether the editor's.
 type Cameras = Query<(Camera, Option<WorldTransform>, Option<EditorIcon>, Option<SpriteDraw>, Option<EditorOnly>)>;
+/// Voxel grids: whether they have a sprite, or an `EditorIcon` of their own.
+type Grids = Query<(VoxelGrid, Option<SpriteDraw>, Option<EditorIcon>)>;
+
+/// A voxel grid's icon, unless it has an `EditorIcon` of its own.
+const GRID_ICON: EditorIcon = EditorIcon { icon: Icon::Table, color: okami_visual::glam::Vec4::ONE, size: 0.6 };
 
 /// Gives what has an [`EditorIcon`] its sprite (a character of the
 /// Codicons font, camera-facing), and lights one without the component (a
-/// sun, a bulb, in their colour), and the scene's cameras one (their own
-/// `EditorIcon`, else a camera), but not while the view is where it is.
+/// sun, a bulb, in their colour), and voxel grids one (a grid, at their
+/// corner), and the scene's cameras one (their own `EditorIcon`, else a
+/// camera), but not while the view is where it is.
 /// Only what has no sprite of its own; the sprite renderer draws them (and
 /// picks them). Nothing while playing: the scene is made again from its
 /// text on ▶, without them.
@@ -41,6 +48,8 @@ pub struct Icons {
     #[input]
     pub cameras: In<Cameras>,
     #[input]
+    pub grids: In<Grids>,
+    #[input]
     pub view: In<CameraQuery>,
     #[output]
     pub sprites: Out<Store<SpriteDraw>>,
@@ -56,6 +65,7 @@ impl Icons {
             marked: In::default(),
             lights: In::default(),
             cameras: In::default(),
+            grids: In::default(),
             view: In::default(),
             sprites: Out::default(),
         }
@@ -112,6 +122,17 @@ impl Block for Icons {
             seen.insert(entity);
             if sprite.is_none() && icon.is_none()
                 && let Some(sprite) = icons.light_sprite(light)
+            {
+                sprites.set(entity, sprite);
+                self.given.insert(entity);
+            }
+        }
+        // Voxel grids without one.
+        let grids = io.read(self.grids);
+        for (entity, (_, sprite, icon)) in grids.view().iter() {
+            seen.insert(entity);
+            if sprite.is_none() && icon.is_none()
+                && let Some(sprite) = icons.sprite(&GRID_ICON)
             {
                 sprites.set(entity, sprite);
                 self.given.insert(entity);

@@ -822,6 +822,12 @@ fn made_entities_are_picked_and_moved(session: &mut Session) {
     let made = MadeRef { grid: 1, cell: Some([0, 0, 0]), chunk: None, generator: None, name: "box".into() };
     let [(picked, components)] = &std::mem::take(&mut session.made_picks)[..] else { panic!("the box picked once") };
     assert_eq!(*picked, made);
+    {
+        // The grid has an icon of its own (a grid), drawn as a sprite.
+        let world = session.world();
+        let grid = world.entities().find(|&e| world.get::<VoxelGrid>(e).is_some()).expect("the grid");
+        assert!(world.get::<okami_visual::sprite::SpriteDraw>(grid).is_some(), "the grid's icon");
+    }
     let names: Vec<&str> = components.iter().map(|c| c.name.as_str()).collect();
     assert!(names.contains(&"Transform") && names.contains(&"MeshDraw"), "{components:?}");
     let transform = components.iter().find(|c| c.name == "Transform").unwrap();
