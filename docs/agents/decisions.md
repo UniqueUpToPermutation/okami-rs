@@ -3418,3 +3418,12 @@ WorldTransform of the camera as the view transform".
 - **Selecting by name is answered as a pick** (agent's): the extension
   needs the made entity's components for Properties, which only the
   helper has; `picked { made, components }` already carries them.
+
+## 2026-12-22: no paint preview without focus
+
+- **The page hides it** (owner: "if the scene window doesn't have focus,
+  it doesn't activate the brush placement helper"): unfocused, Ctrl/Cmd
+  can't reach the page, so the preview could show the wrong action. The
+  page says the pointer left (on blur, once for unfocused moves), and
+  where it is again when focus returns. Only while painting: the gizmo's
+  hover still follows the pointer.

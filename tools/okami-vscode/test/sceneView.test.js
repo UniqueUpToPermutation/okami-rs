@@ -56,7 +56,9 @@ function fakePage() {
     return elements.get(id);
   };
   const sent = [];
+  const focus = { on: true };
   globalThis.document = {
+    hasFocus: () => focus.on,
     getElementById: byId,
     querySelector: () => null,
     querySelectorAll: () => [],
@@ -72,7 +74,7 @@ function fakePage() {
   globalThis.ResizeObserver = class {
     observe() {}
   };
-  return { fire, sent, byId };
+  return { fire, sent, byId, focus };
 }
 
 test("Ctrl or Cmd pressed and let go with the pointer still: the pointer said again, the badge says erase", async () => {
@@ -111,6 +113,17 @@ test("Ctrl or Cmd pressed and let go with the pointer still: the pointer said ag
   assert.deepStrictEqual(paint, [{ type: "paint", kind: "wall", replace: false, shape: "rect" }]);
   assert.match(page.byId("paint-mode").textContent, /^Add rectangle: wall/);
   assert.match(page.byId("paint-mode").textContent, /⇧ while dragging: height$/);
+  // Without focus (another part of VS Code has it): no preview, as its
+  // keys can't reach the page; back with focus.
+  page.sent.length = 0;
+  page.focus.on = false;
+  page.fire("window", "blur", {});
+  page.fire("viewport", "pointermove", { ...still, clientX: 60 });
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.deepStrictEqual(pointers(), [["leave", false]], "left once, moves not said");
+  page.focus.on = true;
+  page.fire("window", "focus", {});
+  assert.deepStrictEqual(pointers(), [["leave", false], ["move", false]]);
   // Not while playing: the keys are the game's.
   page.fire("window", "message", { data: { type: "event", event: { type: "playing", on: true } } });
   page.sent.length = 0;

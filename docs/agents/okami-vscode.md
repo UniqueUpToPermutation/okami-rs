@@ -1277,7 +1277,10 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   at the viewport's bottom right while painting (clear of the toolbar, top right, and the snap bar, bottom left; at most half the width, wrapping) says what a click does,
   Add / Replace / Erase, following the keys as the page sees them;
   `test/sceneView.test.js` runs the page on a fake DOM; keys reach the
-  page only while the viewport has focus, as in any webview); Home; **look
+  page only while the viewport has focus, as in any webview, so while
+  painting without focus there's no preview: the pointer said to have
+  left (on blur, and once for moves while unfocused), said again where it
+  is when focus comes back); Home; **look
   through the scene's camera** (`#through`: sends `through { on }`; lit
   and enabled by the helper's `camera { through, available }`, so it
   goes out when the view is turned; not kept across a restart);

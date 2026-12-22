@@ -141,7 +141,20 @@ viewport.addEventListener("pointerdown", (e) => {
   viewport.setPointerCapture(e.pointerId);
   pointer("down", e);
 });
+/**
+ * Painting, the page without focus (another part of VS Code has it): no
+ * preview, as the keys that change it (Ctrl/Cmd) don't reach the page. The
+ * pointer said to have left, once; it comes back with focus.
+ */
+const unfocused = () => mode === "paint" && !document.hasFocus();
+let leftUnfocused = false;
 viewport.addEventListener("pointermove", (e) => {
+  if (unfocused()) {
+    if (!leftUnfocused) pointer("leave", e);
+    leftUnfocused = true;
+    return;
+  }
+  leftUnfocused = false;
   if (!pendingMove) {
     requestAnimationFrame(() => {
       if (pendingMove) pointer("move", pendingMove);
@@ -181,8 +194,21 @@ for (const type of ["keydown", "keyup"]) {
     if (["Control", "Meta", "Shift"].includes(key.key) && !key.repeat) modifiers(key);
   });
 }
-// Let go elsewhere (the window lost focus): none held.
-window.addEventListener("blur", () => modifiers({ ctrlKey: false, metaKey: false, shiftKey: false }));
+// Let go elsewhere (the window lost focus): none held; painting, the
+// preview goes until focus comes back (then the pointer said where it is).
+window.addEventListener("blur", () => {
+  if (mode === "paint" && over && !play.classList.contains("on")) {
+    showPaintMode(false);
+    pointer("leave", /** @type {any} */ ({ ...over, button: 0, ctrlKey: false, metaKey: false, shiftKey: false }));
+    leftUnfocused = true;
+    return;
+  }
+  modifiers({ ctrlKey: false, metaKey: false, shiftKey: false });
+});
+window.addEventListener("focus", () => {
+  leftUnfocused = false;
+  modifiers({ ctrlKey: false, metaKey: false, shiftKey: false });
+});
 viewport.addEventListener(
   "wheel",
   (e) => {

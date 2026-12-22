@@ -382,6 +382,13 @@ Where the code differs from the plan above, and why:
   game needs several or spawned ones.
 - Until the painting tool, `cargo run -p maze --example rows -- <file>`
   turns a maze drawn as text into the grid's TOML.
+- **Run-time edits, played** (2026-12-22): okami-demos' `maze::dig::Dig`
+  sends `SetVoxels` from the keys: F digs out the wall, curb or ledge the
+  character faces, G builds a wall in the empty cell it faces (not onto a
+  body). With `rebuild_after = 1` the chunk generator builds the maze's
+  merged boxes again straight after (within the few steps the test waits), colliders with them; the maze's
+  `tests/dig.rs` plays the scene in the editor's `Session` and checks
+  the grid and the solid boxes after each key.
 
 ## As built (step 3: overrides)
 
