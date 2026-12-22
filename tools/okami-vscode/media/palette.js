@@ -30,6 +30,12 @@ function show(items, message) {
         picture.textContent = item.kind.slice(0, 1).toUpperCase();
       }
       tile.append(picture);
+      if (item.kind) {
+        const name = document.createElement("div");
+        name.className = "name";
+        name.textContent = item.kind;
+        tile.append(name);
+      }
       if (item.key) {
         const key = document.createElement("div");
         key.className = "key";

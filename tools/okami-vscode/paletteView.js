@@ -104,7 +104,7 @@ function html(webview, media) {
 <style>
   body { margin: 0; padding: 6px; font-family: var(--vscode-font-family); font-size: var(--vscode-font-size);
          color: var(--vscode-foreground); }
-  #tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(40px, 1fr)); gap: 4px; }
+  #tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(44px, 1fr)); gap: 4px; }
   .tile { position: relative; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 3px;
           border: 1px solid transparent; border-radius: 3px; background: none; color: inherit; font: inherit; cursor: pointer; }
   .tile:hover, .tile:focus { background: var(--vscode-list-hoverBackground); outline: none; }
@@ -114,6 +114,7 @@ function html(webview, media) {
              font-size: 14px; }
   .key { position: absolute; top: 1px; right: 1px; min-width: 12px; padding: 0 3px; border-radius: 6px; text-align: center;
          background: var(--vscode-badge-background); color: var(--vscode-badge-foreground); font-size: 9px; line-height: 12px; }
+  .name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10px; opacity: 0.85; }
   #empty { opacity: 0.7; padding: 4px; line-height: 1.4; }
 </style>
 </head>
