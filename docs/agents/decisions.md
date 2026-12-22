@@ -3427,3 +3427,8 @@ WorldTransform of the camera as the view transform".
   page says the pointer left (on blur, once for unfocused moves), and
   where it is again when focus returns. Only while painting: the gizmo's
   hover still follows the pointer.
+- **The click that brings focus back doesn't paint** (owner: "if I click
+  back into focus, it doesn't place something"): its press, its drag and
+  its release aren't sent while painting; its release says where the
+  pointer is (the preview back). The focus event can come just before
+  the press or after it, so a press within 150 ms of focus counts too.

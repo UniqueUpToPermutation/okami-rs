@@ -1280,7 +1280,9 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   page only while the viewport has focus, as in any webview, so while
   painting without focus there's no preview: the pointer said to have
   left (on blur, and once for moves while unfocused), said again where it
-  is when focus comes back); Home; **look
+  is when focus comes back; a left press that brings focus, the page
+  unfocused at it or focused under 150 ms before, isn't sent, nor its
+  drag: it only focuses); Home; **look
   through the scene's camera** (`#through`: sends `through { on }`; lit
   and enabled by the helper's `camera { through, available }`, so it
   goes out when the view is turned; not kept across a restart);

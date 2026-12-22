@@ -137,8 +137,22 @@ function pointer(kind, e, more = {}) {
 /** A move waiting for the next animation frame (moves come faster than frames). */
 /** @type {PointerEvent | undefined} */
 let pendingMove;
+/**
+ * Painting, a left press that brings the page focus (from elsewhere in VS
+ * Code) only focuses it: not sent, nor its drag; on release the pointer is
+ * said where it is (the preview back). Its focus event can come just before
+ * the press or after it: either counts.
+ */
+let focusPress = false;
+let focusedAt = -Infinity;
+const FOCUS_CLICK_MS = 150;
 viewport.addEventListener("pointerdown", (e) => {
   viewport.setPointerCapture(e.pointerId);
+  const gettingFocus = !document.hasFocus() || performance.now() - focusedAt < FOCUS_CLICK_MS;
+  if (mode === "paint" && e.button === 0 && gettingFocus && !play.classList.contains("on")) {
+    focusPress = true;
+    return;
+  }
   pointer("down", e);
 });
 /**
@@ -149,6 +163,7 @@ viewport.addEventListener("pointerdown", (e) => {
 const unfocused = () => mode === "paint" && !document.hasFocus();
 let leftUnfocused = false;
 viewport.addEventListener("pointermove", (e) => {
+  if (focusPress) return;
   if (unfocused()) {
     if (!leftUnfocused) pointer("leave", e);
     leftUnfocused = true;
@@ -164,6 +179,11 @@ viewport.addEventListener("pointermove", (e) => {
   pendingMove = e;
 });
 viewport.addEventListener("pointerup", (e) => {
+  if (focusPress && e.button === 0) {
+    focusPress = false;
+    pointer("move", e);
+    return;
+  }
   if (pendingMove) pointer("move", pendingMove);
   pendingMove = undefined;
   pointer("up", e);
@@ -206,6 +226,7 @@ window.addEventListener("blur", () => {
   modifiers({ ctrlKey: false, metaKey: false, shiftKey: false });
 });
 window.addEventListener("focus", () => {
+  focusedAt = performance.now();
   leftUnfocused = false;
   modifiers({ ctrlKey: false, metaKey: false, shiftKey: false });
 });

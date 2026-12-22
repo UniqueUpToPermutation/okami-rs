@@ -124,6 +124,25 @@ test("Ctrl or Cmd pressed and let go with the pointer still: the pointer said ag
   page.focus.on = true;
   page.fire("window", "focus", {});
   assert.deepStrictEqual(pointers(), [["leave", false], ["move", false]]);
+  // A click that brings focus back only focuses: not a paint.
+  page.sent.length = 0;
+  page.focus.on = false;
+  page.fire("window", "blur", {});
+  page.sent.length = 0;
+  page.fire("viewport", "pointerdown", still);
+  page.focus.on = true;
+  page.fire("window", "focus", {});
+  page.sent.length = 0;
+  page.fire("viewport", "pointermove", { ...still, clientX: 70 });
+  page.fire("viewport", "pointerup", still);
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.deepStrictEqual(pointers(), [["move", false]], "no down or up: the preview back");
+  // The next press, focused, paints.
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  page.sent.length = 0;
+  page.fire("viewport", "pointerdown", still);
+  page.fire("viewport", "pointerup", still);
+  assert.deepStrictEqual(pointers().map(([kind]) => kind), ["down", "up"]);
   // Not while playing: the keys are the game's.
   page.fire("window", "message", { data: { type: "event", event: { type: "playing", on: true } } });
   page.sent.length = 0;
