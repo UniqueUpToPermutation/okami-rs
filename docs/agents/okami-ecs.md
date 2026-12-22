@@ -82,7 +82,9 @@ blocks, port marks, order edges and `MergeMode::Drain`
   must write what `Deserialize` reads: types read through a file form
   (`from`/`try_from`) write theirs with `into`, `Pose`, `TextString`);
   `set_generates(name)`: a component that makes entities of its own (the
-  maze demo's `Maze`), left out of dumps; `writers()`; `add` is
+  maze demo's `Maze`), left out of dumps; `set_tool_fields(name, fields)`:
+  fields a tool writes, never a person (a `VoxelGrid`'s `palette` and
+  `cells`), which editors don't show (`tool_fields(name)`); `writers()`; `add` is
   idempotent for the same type, `NameTaken` for another;
   `global()` = `LazyLock<RwLock<_>>` with the builtins (`Transform`)),
   `ComponentError { Unknown, Invalid { name, message }, NameTaken }`;

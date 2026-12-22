@@ -1818,8 +1818,25 @@ function textIfStill(current, message) {
   return current === message.base ? message.text : null;
 }
 
+/**
+ * `model` without the fields a tool writes, not a person (a voxel grid's
+ * palette and cells, painted in the viewport): `toolFields` by component,
+ * as the helper's `ready` gives them. Properties never shows them.
+ * @template {{ components: { name: string, fields: { key: string }[] }[] }} M
+ * @param {M} model @param {Record<string, string[]>} toolFields @returns {M}
+ */
+function withoutToolFields(model, toolFields) {
+  const components = model.components.map((component) => {
+    const hidden = toolFields[component.name];
+    if (!Array.isArray(hidden) || hidden.length === 0) return component;
+    return { ...component, fields: component.fields.filter((field) => !hidden.includes(field.key)) };
+  });
+  return { ...model, components };
+}
+
 module.exports = {
   textIfStill,
+  withoutToolFields,
   helperRun,
   setTranslation,
   setTransform,

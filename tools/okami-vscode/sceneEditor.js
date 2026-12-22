@@ -156,6 +156,8 @@ function attach(context, panel, document, dir, rel, file, log) {
   /** Its components' fields' defaults (what Properties shows for fields the file leaves out). */
   /** @type {Record<string, import("./sceneText").FieldDefault[]>} */
   let defaults = {};
+  /** Its components' fields a tool writes (Properties leaves them out). @type {Record<string, string[]>} */
+  let toolFields = {};
   /** @type {string | null} */
   let loadError = null;
   /**
@@ -334,7 +336,7 @@ function attach(context, panel, document, dir, rel, file, log) {
       type: "entity",
       source: source.key,
       model: model && {
-        ...withChoices(model, choices),
+        ...withChoices(sceneText.withoutToolFields(model, toolFields), choices),
         file: path.basename(file),
         scene: file,
         available: components,
@@ -375,6 +377,7 @@ function attach(context, panel, document, dir, rel, file, log) {
             components = Array.isArray(event.components) ? event.components : [];
             choices = event.choices && typeof event.choices === "object" ? event.choices : {};
             defaults = event.defaults && typeof event.defaults === "object" ? event.defaults : {};
+            toolFields = event.tool_fields && typeof event.tool_fields === "object" ? event.tool_fields : {};
             loadError = null;
             // The game's own blocks and tags, for the Behaviours view.
             editor.behaviourBlocks = Array.isArray(event.behaviour_blocks) ? event.behaviour_blocks : [];

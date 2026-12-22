@@ -75,7 +75,8 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
   `RUN_PARALLEL`, whether the Parallel phase runs (not while the play has
   the world: `PlayPhase::away`); commands for the Parallel phase that come
   then are held until it runs again.
-- `hello`: says `ready { components, choices, defaults, settings }` on the
+- `hello`: says `ready { components, choices, defaults, tool_fields, settings }`
+  (`tool_fields`: what Properties doesn't show, `okami_editor::tool_fields`) on the
   first step (`settings`: the project's **live settings**,
   `okami_editor::live_settings`: sections of `PropertySchema`s at
   `[modules.<module>.<path>]`, render's `shadows` and `visibility` now;

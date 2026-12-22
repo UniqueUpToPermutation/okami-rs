@@ -1387,6 +1387,9 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   lines, arrays over several lines too; `parseValue` reads strings,
   numbers, booleans and arrays of them; anything else, an inline table
   or a date, has no `value` and is shown as written, read-only) and sent.
+  Fields a tool writes, not a person (`ready { tool_fields }`, from
+  `ComponentRegistry::set_tool_fields`: a `VoxelGrid`'s `palette` and
+  `cells`) aren't shown at all (`sceneText.withoutToolFields`).
   With the helper's `ready { defaults }`, the fields the file leaves out
   are there too (`default: true`, the default's text and value; in the
   component's order after the written fields that have none, a mesh's

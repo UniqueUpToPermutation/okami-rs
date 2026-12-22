@@ -76,6 +76,9 @@ struct Entry {
     /// Its fields' defaults as a file writes them, for editors to show
     /// what a file leaves out ([`set_defaults`](ComponentRegistry::set_defaults)).
     defaults: Option<toml::Table>,
+    /// Its fields a tool writes, not a person: editors don't show them
+    /// ([`set_tool_fields`](ComponentRegistry::set_tool_fields)).
+    tool_fields: Vec<String>,
 }
 
 /// What went wrong reading a component by name.
@@ -166,6 +169,7 @@ impl ComponentRegistry {
             choices: crate::field_choices::<T>,
             fields: crate::choices::field_names::<T>,
             defaults: None,
+            tool_fields: Vec::new(),
         };
         self.by_name.insert(name.into(), entry);
         Ok(())
@@ -214,6 +218,20 @@ impl ComponentRegistry {
         let entry = self.by_name.get_mut(name).ok_or_else(|| ComponentError::Unknown(name.into()))?;
         entry.defaults = Some(defaults);
         Ok(())
+    }
+
+    /// Mark `fields` of `name` as written by a tool, never by hand (a voxel
+    /// grid's palette and cells, painted in the viewport): editors leave
+    /// them out of what they show (the scene editor's Properties).
+    pub fn set_tool_fields(&mut self, name: &str, fields: &[&str]) -> Result<(), ComponentError> {
+        let entry = self.by_name.get_mut(name).ok_or_else(|| ComponentError::Unknown(name.into()))?;
+        entry.tool_fields = fields.iter().map(|&f| f.to_owned()).collect();
+        Ok(())
+    }
+
+    /// `name`'s fields a tool writes ([`set_tool_fields`](Self::set_tool_fields)).
+    pub fn tool_fields(&self, name: &str) -> &[String] {
+        self.by_name.get(name).map_or(&[], |entry| &entry.tool_fields)
     }
 
     /// `name`'s defaults ([`set_defaults`](Self::set_defaults)), in its

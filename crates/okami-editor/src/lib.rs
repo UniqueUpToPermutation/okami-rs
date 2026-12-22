@@ -268,10 +268,23 @@ pub fn defaults() -> BTreeMap<String, Vec<okami_protocol::scene::FieldDefault>> 
         .names()
         .into_iter()
         .map(|name| {
-            let fields = registry.defaults(name).into_iter();
+            let tool = registry.tool_fields(name);
+            let fields = registry.defaults(name).into_iter().filter(|(field, _)| !tool.contains(field));
             let fields = fields.map(|(field, value)| okami_protocol::scene::FieldDefault { field, value: toml_text(&value) });
             (name.to_owned(), fields.collect::<Vec<_>>())
         })
+        .filter(|(_, fields)| !fields.is_empty())
+        .collect()
+}
+
+/// For each component that has them, its fields a tool writes, not a
+/// person (`ComponentRegistry::set_tool_fields`): Properties leaves them out.
+pub fn tool_fields() -> BTreeMap<String, Vec<String>> {
+    let registry = okami_ecs::ComponentRegistry::global().read().unwrap_or_else(|p| p.into_inner());
+    registry
+        .names()
+        .into_iter()
+        .map(|name| (name.to_owned(), registry.tool_fields(name).to_vec()))
         .filter(|(_, fields)| !fields.is_empty())
         .collect()
 }

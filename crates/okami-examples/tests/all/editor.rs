@@ -155,6 +155,11 @@ fn a_scene_from_text_is_drawn_and_its_entities_moved_turned_and_scaled_with_the_
     let mut session = session();
     assert!(okami_editor::components().iter().any(|c| c == "Orbit"), "the game's components are registered");
     sim_blocks_in_the_editor(&mut session);
+    // A voxel grid's palette and cells are painted, not typed: Properties
+    // isn't told of them.
+    assert_eq!(okami_editor::tool_fields()["VoxelGrid"], ["palette", "cells"]);
+    let grid: Vec<_> = okami_editor::defaults()["VoxelGrid"].iter().map(|d| d.field.clone()).collect();
+    assert!(!grid.iter().any(|f| f == "palette" || f == "cells"), "{grid:?}");
     let choices = okami_editor::choices();
     assert_eq!(choices["SpriteDraw"]["billboard"], ["fixed", "camera", "upright"], "an enum field's words, as files write them");
     assert_eq!(session.scene(SCENE), Ok(2));

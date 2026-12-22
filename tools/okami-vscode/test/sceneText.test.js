@@ -15,6 +15,7 @@ const {
   setComponentKey,
   addComponent,
   removeComponent,
+  withoutToolFields,
 } = require("../sceneText");
 
 const SCENE = `# a scene
@@ -730,4 +731,23 @@ test("an entity's behaviours: read in either form, written as one list", () => {
   const model = entityModel(added, 1);
   assert.deepEqual(model.runs, [{ graph: "blink", values: {} }]);
   assert.equal(model.behaviours.length, 2);
+});
+
+test("fields a tool writes aren't shown", () => {
+  const text = `[[entity]]
+name = "grid"
+[entity.VoxelGrid]
+cell = [1, 1, 1]
+chunk = [8, 8, 8]
+palette = { 1 = "block" }
+cells = "AQgAAA"
+`;
+  const model = entityModel(text, 0);
+  assert.ok(model);
+  const shown = withoutToolFields(model, { VoxelGrid: ["palette", "cells"] });
+  assert.deepEqual(
+    shown.components.find((c) => c.name === "VoxelGrid")?.fields.map((f) => f.key),
+    ["cell", "chunk"],
+  );
+  assert.deepEqual(withoutToolFields(model, {}), model, "nothing hidden without a list");
 });

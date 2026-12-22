@@ -57,6 +57,7 @@ impl Block for Hello {
                 components: crate::components(),
                 choices: crate::choices(),
                 defaults: crate::defaults(),
+                tool_fields: crate::tool_fields(),
                 settings: crate::live_settings(&self.render_module),
                 behaviour_blocks: crate::behaviour_blocks(),
                 tags: okami_ecs::declared_tags(),

@@ -159,6 +159,10 @@ pub fn register_components() {
     if let Err(err) = registry.set_generates("VoxelGrid") {
         log::warn!("VoxelGrid: {err}");
     }
+    // Painted, not typed: Properties doesn't show them (design/brushes.md §4).
+    if let Err(err) = registry.set_tool_fields("VoxelGrid", &["palette", "cells"]) {
+        log::warn!("VoxelGrid: {err}");
+    }
 }
 
 /// Make the `sim` module available, with the game's blocks: `game` adds

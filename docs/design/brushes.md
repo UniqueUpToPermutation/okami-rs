@@ -260,7 +260,9 @@ pub fn game(game: &mut Game<'_>) -> Result<(), ModuleError> {
   step it's there.
 - **The editor**: `VoxelBlocks` in `EditorParallel`, as a sim block that
   says it runs in the editor too (`Block::in_editor`; the game's blocks
-  may say so as well). Painting (later) edits
+  may say so as well). The grid's `palette` and `cells` are never
+  edited as text: Properties doesn't show them (`set_tool_fields`); the
+  painting tool writes them. Painting (later) edits
   the scene's text, as the gizmo does; the text reloads, the keeper diffs
   the grid, and only what changed regenerates. ▶ makes the scene again
   from its text: the play's keeper sees new grids and makes everything.

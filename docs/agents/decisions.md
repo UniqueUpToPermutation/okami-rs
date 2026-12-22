@@ -3287,3 +3287,13 @@ WorldTransform of the camera as the view transform".
 - **okami-demos splits `Level`** into `Tiles` (draws paint and goals,
   editor too) and `Level` (says when the level is complete, played only).
 
+## 2026-12-22: a voxel grid's palette and cells aren't edited in Properties
+
+- **Fields a tool writes are hidden from Properties** (owner: "I shouldn't
+  be able to edit cells in the voxel grid, or the palette. Please remove
+  these from the editor"). `ComponentRegistry::set_tool_fields(name,
+  fields)`, sent in `ready { tool_fields }`; the extension drops them
+  from the selected entity's components. A general mark, not a
+  `VoxelGrid` special case in the extension: any component may have
+  fields only its tool writes. They stay in the file and are read as ever.
+

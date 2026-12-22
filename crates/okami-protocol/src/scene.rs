@@ -193,6 +193,11 @@ pub enum SceneEvent {
         /// Properties shows for a field the file doesn't write.
         #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
         defaults: BTreeMap<String, Vec<FieldDefault>>,
+        /// For each component that has them, its fields a tool writes, not
+        /// a person (a voxel grid's palette and cells): Properties doesn't
+        /// show them.
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        tool_fields: BTreeMap<String, Vec<String>>,
         /// The project's settings that change while it runs (its "globals",
         /// edited in Properties): where each is in `config/engine.toml`.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
