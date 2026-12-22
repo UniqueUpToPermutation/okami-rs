@@ -102,20 +102,21 @@ function html(webview, media) {
 <meta http-equiv="Content-Security-Policy" content="${csp}">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
-  body { margin: 0; padding: 6px; font: var(--vscode-font-family); font-size: 11px; color: var(--vscode-foreground); }
-  #tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(64px, 1fr)); gap: 6px; }
-  .tile { position: relative; display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 4px;
+  body { margin: 0; padding: 6px; font-family: var(--vscode-font-family); font-size: var(--vscode-font-size);
+         color: var(--vscode-foreground); }
+  #tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(44px, 1fr)); gap: 4px; }
+  .tile { position: relative; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 3px;
           border: 1px solid transparent; border-radius: 3px; background: none; color: inherit; font: inherit; cursor: pointer; }
   .tile:hover, .tile:focus { background: var(--vscode-list-hoverBackground); outline: none; }
   .tile.current { border-color: var(--vscode-focusBorder); background: var(--vscode-list-activeSelectionBackground); }
-  .picture { width: 48px; height: 48px; border-radius: 2px; background-repeat: no-repeat; image-rendering: pixelated;
+  .picture { width: 32px; height: 32px; border-radius: 3px; background-repeat: no-repeat;
              background-color: var(--vscode-editorWidget-background); display: flex; align-items: center; justify-content: center;
-             font-size: 20px; opacity: 0.95; }
-  .name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .key { position: absolute; top: 2px; right: 3px; min-width: 14px; padding: 0 3px; border-radius: 7px; text-align: center;
-         background: var(--vscode-badge-background); color: var(--vscode-badge-foreground); font-size: 10px; line-height: 14px; }
+             font-size: 14px; }
+  .name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10px; opacity: 0.85; }
+  .key { position: absolute; top: 1px; right: 1px; min-width: 12px; padding: 0 3px; border-radius: 6px; text-align: center;
+         background: var(--vscode-badge-background); color: var(--vscode-badge-foreground); font-size: 9px; line-height: 12px; }
   #empty { opacity: 0.7; padding: 4px; line-height: 1.4; }
-  #hint { opacity: 0.6; margin-top: 8px; line-height: 1.4; }
+  #hint { opacity: 0.6; margin-top: 8px; line-height: 1.4; font-size: 11px; }
 </style>
 </head>
 <body>
