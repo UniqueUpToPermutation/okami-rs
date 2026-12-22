@@ -1002,6 +1002,29 @@ fn painting(session: &mut Session) {
     assert!(wide >= 3 && deep >= 2, "a rectangle, not a line: {low} to {high}");
     assert_eq!((low.y, high.y), (0, 0), "on the floor");
     assert_eq!(cells.len() as i32, wide * deep, "filled: {cells:?}");
+    // Erasing a rectangle may begin on an empty cell (the floor's): all of it goes.
+    // Begun off to the right on the bare floor (cell (8, 0, 0): no cube in
+    // the way), ended beyond the rectangle's near left corner.
+    let grid = drag(session, Vec2::new(centre.x + 250.0, centre.y), Vec2::new(centre.x - 95.0, centre.y + 60.0), true);
+    let left: Vec<IVec3> = painted(&grid).into_iter().filter(|&c| c != IVec3::ZERO).collect();
+    assert!(left.is_empty(), "the rectangle erased: {left:?} of {cells:?}");
+    // Shift while dragging a rectangle raises it into a box: a filled one.
+    let (a, b) = (Vec2::new(centre.x - 40.0, centre.y + 40.0), Vec2::new(centre.x + 40.0, centre.y + 55.0));
+    session.pointer(pointer(PointerKind::Down, a));
+    session.pointer(pointer(PointerKind::Move, b));
+    for k in 1..=4 {
+        session.pointer(Pointer { shift: true, ..pointer(PointerKind::Move, b - Vec2::Y * (35.0 * k as f32)) });
+    }
+    let events = session.pointer(Pointer { shift: true, ..pointer(PointerKind::Up, b - Vec2::Y * 140.0) });
+    let [SceneEvent::VoxelsPainted { palette, cells, .. }] = &events[..] else { panic!("one edit: {events:?}") };
+    let grid: VoxelGrid = toml::from_str(&format!("chunk = [8, 8, 8]\npalette = {palette}\ncells = \"{cells}\"\n")).unwrap();
+    let cells: Vec<IVec3> = painted(&grid).into_iter().filter(|&c| c != IVec3::ZERO).collect();
+    let low = cells.iter().fold(IVec3::MAX, |a, &c| a.min(c));
+    let high = cells.iter().fold(IVec3::MIN, |a, &c| a.max(c));
+    let size = high - low + IVec3::ONE;
+    assert!(low.y == 0 && size.y >= 2, "raised from the floor: {low} to {high}");
+    assert_eq!(cells.len() as i32, size.x * size.y * size.z, "a filled box: {low} to {high}");
+    session.render().unwrap();
     if let Ok(path) = std::env::var("OKAMI_SAVE_PAINT") {
         // A rectangle being dragged, larger: its slab.
         session.resize(800, 600);

@@ -447,6 +447,16 @@ Where the code differs from the plan above, and why:
   the grid as it was before the drag as the corner moves (so shrinking
   it gives cells back), at most 256 cells a side. Add, replace and erase
   alike; drawn as a see-through slab, outlined; one edit when let go.
+  **Boxes** (owner: "how do I size the rectangle in the third
+  dimension"): Shift held during the drag (Shift only pans the view at
+  the press) raises the rectangle across its plane into a box: its
+  height is where the pointer's ray meets the upright plane through the
+  rectangle's far corner that holds the plane's axis and faces the
+  camera, in cells from the rectangle's layer (either way); let go of
+  Shift and the drag resizes the base again, the height kept.
+- **Starting on nothing**: erase and replace may begin where the ray
+  meets no painted cell; the stroke starts at the floor's cell there (a
+  rectangle erasing everything inside it, begun beside it).
 - **Which grid**: the selected one, or the one holding what's selected
   (a made entity, an override), else the file's only grid.
 - **Written**: the grid is set in the editor's world at once (its brushes

@@ -1263,7 +1263,8 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   `ready`, and remembered by the extension for a restart); **the
   painting tool** (a fourth mode, the brush, B; shown only when `ready {
   voxel_kinds }` names some: a kind picker, a replace toggle and a
-  rectangle toggle (`shape`) beside the
+  rectangle toggle (`shape`; Shift while dragging raises it into a box,
+  the badge says so) beside the
   modes while painting, kept in the webview's state as `painting` and
   sent as `paint { kind, replace }`, remembered by the extension like
   `gizmo`; the helper's `voxels_painted { grid, palette, cells }` is

@@ -3374,3 +3374,17 @@ WorldTransform of the camera as the view transform".
 - **Painted again from the grid as it was** (agent's): as the corner
   moves the rectangle can shrink; painting over the stroke's own cells
   would leave the larger one's behind.
+
+## 2026-12-22: raising a rectangle into a box
+
+- **Shift during the drag** (agent's; owner asked how to size the third
+  dimension): Shift at the press pans the view, but once a paint drag
+  has begun the view ignores it, so it is free to mean "height". A
+  second drag or a toolbar height field would cost a step for every box.
+- **The height read on an upright plane through the far corner, facing
+  the camera** (agent's): the drag's own plane can't give a height (the
+  ray meets it at one height only), and a plane facing the camera turns
+  vertical pointer motion into height at any angle the view is turned.
+- **Erase and replace start on the floor's cell when nothing is hit**
+  (owner: "Rectangle erase doesn't let me start on an empty block"):
+  before, a stroke that erased had to begin on a painted cell.

@@ -94,6 +94,9 @@ struct Drag {
     /// The grid before it began (a rectangle is painted again from it as
     /// its corner moves).
     base: VoxelGrid,
+    /// A rectangle raised into a box (Shift): how many cells it goes on
+    /// across its plane, from its layer (negative: the other way).
+    height: i32,
 }
 
 impl Drag {
@@ -137,11 +140,16 @@ impl Drag {
         }
     }
 
-    /// The rectangle's corners: where it began and `to`, no further apart
-    /// than [`MAX_SIDE`] (low, high; on its layer).
-    fn rect(&self, to: IVec3) -> (IVec3, IVec3) {
-        let to = self.start + (to - self.start).clamp(IVec3::splat(1 - MAX_SIDE), IVec3::splat(MAX_SIDE - 1));
-        (self.start.min(to), self.start.max(to))
+    /// The rectangle's (or box's) corners, low and high: from where it
+    /// began to the last cell reached on its plane, and across the plane
+    /// from its layer by its height; no side longer than [`MAX_SIDE`].
+    fn rect(&self) -> (IVec3, IVec3) {
+        let to = self.start + (self.last - self.start).clamp(IVec3::splat(1 - MAX_SIDE), IVec3::splat(MAX_SIDE - 1));
+        let (mut low, mut high) = (self.start.min(to), self.start.max(to));
+        let height = self.height.clamp(1 - MAX_SIDE, MAX_SIDE - 1);
+        low[self.axis] = self.layer.min(self.layer + height);
+        high[self.axis] = self.layer.max(self.layer + height);
+        (low, high)
     }
 
     fn rect_to(&mut self, to: IVec3) -> bool {
@@ -149,7 +157,38 @@ impl Drag {
             return false;
         }
         self.last = to;
-        let (low, high) = self.rect(to);
+        self.repaint()
+    }
+
+    /// Raise the rectangle (Shift held): its height where the ray from
+    /// `origin` along `direction` meets the upright plane through its far
+    /// corner, facing the camera. Whether the grid changed.
+    fn height_to(&mut self, origin: Vec3, direction: Vec3) -> bool {
+        let (p, d) = (origin / self.grid.cell, direction / self.grid.cell);
+        // The plane holds the axis across the rectangle; it faces the ray.
+        let mut normal = d;
+        normal[self.axis] = 0.0;
+        let corner = self.last.as_vec3() + 0.5;
+        let facing = d.dot(normal);
+        if normal.length_squared() < 1e-12 || facing.abs() < 1e-12 {
+            return false; // looking straight along the axis: no height to read
+        }
+        let t = (corner - p).dot(normal) / facing;
+        let at = (p + d * t)[self.axis];
+        if !(t > 0.0 && at.is_finite()) {
+            return false;
+        }
+        let height = at.floor() as i32 - self.layer;
+        if height == self.height {
+            return false;
+        }
+        self.height = height;
+        self.repaint()
+    }
+
+    /// The rectangle (or box) painted again over the grid as it was.
+    fn repaint(&mut self) -> bool {
+        let (low, high) = self.rect();
         self.grid = self.base.clone();
         self.changed = false;
         for x in low.x..=high.x {
@@ -284,7 +323,10 @@ impl Paint {
             // Started inside a painted cell: no face to add against.
             Some(hit) if hit.normal == IVec3::ZERO => return None,
             Some(hit) => Stroke::Add(hit.cell + hit.normal),
-            None if erase || self.replace => return None,
+            // Nothing under the pointer: the floor's cell (a stroke may
+            // begin beside what it erases or repaints).
+            None if erase => Stroke::Erase(grid.floor_cell(origin, direction)?.0),
+            None if self.replace => Stroke::Replace(grid.floor_cell(origin, direction)?.0),
             None => Stroke::Add(grid.floor_cell(origin, direction)?.0),
         };
         Some((stroke, hit))
@@ -423,7 +465,7 @@ impl Paint {
         let base = grid.clone();
         let shape = self.shape;
         let mut drag =
-            Drag { entity, index, grid, stroke, id, axis, plane, layer, last: cell, changed: false, shape, start: cell, base };
+            Drag { entity, index, grid, stroke, id, axis, plane, layer, last: cell, changed: false, shape, start: cell, base, height: 0 };
         drag.apply(cell);
         Some(drag)
     }
@@ -503,10 +545,17 @@ impl Block for Paint {
                 PointerKind::Move => {
                     if let Some(drag) = &mut self.drag
                         && let Some((origin, direction)) = local_ray(world, &view, size, at)
-                        && let Some(cell) = drag.cell_on_plane(origin, direction)
-                        && drag.drag_to(cell)
                     {
-                        written = Some((drag.entity, drag.grid.clone()));
+                        // A rectangle with Shift held: raised into a box; else
+                        // on to the cell under the pointer on its plane.
+                        let changed = if drag.shape == PaintShape::Rect && pointer.shift {
+                            drag.height_to(origin, direction)
+                        } else {
+                            drag.cell_on_plane(origin, direction).is_some_and(|cell| drag.drag_to(cell))
+                        };
+                        if changed {
+                            written = Some((drag.entity, drag.grid.clone()));
+                        }
                     }
                 }
                 PointerKind::Up | PointerKind::Leave => self.finish(&mut events),
@@ -535,7 +584,7 @@ impl Block for Paint {
                     match drag.shape {
                         PaintShape::Free => preview(&mut io.write(self.draw), &drag.grid, world, drag.stroke.at(cell), None),
                         PaintShape::Rect => {
-                            let (low, high) = drag.rect(drag.last);
+                            let (low, high) = drag.rect();
                             rect_preview(&mut io.write(self.draw), &drag.grid, world, low, high, drag.stroke.color());
                         }
                     }

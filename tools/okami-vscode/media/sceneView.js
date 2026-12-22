@@ -274,7 +274,8 @@ function showPaintMode(held = erasing) {
   const names = { add: "Add", replace: "Replace", erase: "Erase" };
   const mac = /Mac/.test(navigator.platform);
   const shape = painting.shape === "rect" ? " rectangle" : "";
-  paintMode.textContent = `${names[what]}${shape}${what === "erase" ? "" : `: ${painting.kind}`}  ·  ${mac ? "⌘" : "Ctrl"} to erase`;
+  const height = shape ? "  ·  ⇧ while dragging: height" : "";
+  paintMode.textContent = `${names[what]}${shape}${what === "erase" ? "" : `: ${painting.kind}`}  ·  ${mac ? "⌘" : "Ctrl"} to erase${height}`;
 }
 function sendPaint() {
   if (!kinds.includes(painting.kind)) painting.kind = kinds[0] || "";

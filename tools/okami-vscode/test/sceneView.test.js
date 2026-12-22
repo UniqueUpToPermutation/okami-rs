@@ -110,6 +110,7 @@ test("Ctrl or Cmd pressed and let go with the pointer still: the pointer said ag
   const paint = page.sent.map((m) => m.command).filter((c) => c && c.type === "paint");
   assert.deepStrictEqual(paint, [{ type: "paint", kind: "wall", replace: false, shape: "rect" }]);
   assert.match(page.byId("paint-mode").textContent, /^Add rectangle: wall/);
+  assert.match(page.byId("paint-mode").textContent, /⇧ while dragging: height$/);
   // Not while playing: the keys are the game's.
   page.fire("window", "message", { data: { type: "event", event: { type: "playing", on: true } } });
   page.sent.length = 0;
