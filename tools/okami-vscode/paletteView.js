@@ -1,5 +1,5 @@
 // @ts-check
-// The Palette view (in the okami sidebar): the brush types of the scene
+// The Brush Palette view (in the okami sidebar): the brush types of the scene
 // editor last active that have an icon (`BrushIcon`, given at
 // registration in Rust), as tiles. A click paints with one (the editor
 // turns to painting); hovering one and pressing 1–9 gives it that number
@@ -16,7 +16,7 @@ const VIEW = "okami.palette";
 const KEYS = "okami.paletteKeys";
 
 /**
- * Register the Palette view (at activation).
+ * Register the Brush Palette view (at activation).
  * @param {vscode.ExtensionContext} context @param {vscode.OutputChannel} log
  */
 function register(context, log) {

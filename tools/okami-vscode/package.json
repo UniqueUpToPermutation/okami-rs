@@ -278,7 +278,7 @@
         {
           "type": "webview",
           "id": "okami.palette",
-          "name": "Palette"
+          "name": "Brush Palette"
         }
       ],
       "okami-debugging": [

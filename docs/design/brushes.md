@@ -320,7 +320,7 @@ pub fn game(game: &mut Game<'_>) -> Result<(), ModuleError> {
   given at registration (`game.voxel_brush(..).icon(BrushIcon::image(
   "icons/maze.png").cell(0, 0, 4, 2))`: a texture asset by content path,
   or a fraction-sized `part` of it); `ready { voxel_icons }` says them,
-  in order. The okami sidebar's **Palette** view (`paletteView.js`, its
+  in order. The okami sidebar's **Brush Palette** view (`paletteView.js`, its
   logic in `palette.js`) shows the active scene editor's as tiles (a
   picture file as it is, any other asset as its built thumbnail; types
   without an icon aren't shown); a click paints with one (`pick-kind`

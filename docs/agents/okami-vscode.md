@@ -1326,7 +1326,7 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   first, started through `OKAMI_SCENE` (okami-engine). `launchFor(file)`
   is the plain part (tested): only a project's own `content/` scenes, with
   a `crates/app`.
-- **The Palette view** (`paletteView.js`, webview view `okami.palette`
+- **The Brush Palette view** (`paletteView.js`, webview view `okami.palette`
   in the okami sidebar; its logic in `palette.js`, its page
   `media/palette.js`): the active scene editor's brush types that have an
   icon (`editor.voxelIcons`, from `ready { voxel_icons }`) as tiles:
