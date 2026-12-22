@@ -3,9 +3,9 @@
 use okami_block::{Block, In, Io, Out, Ports};
 use okami_ecs::{Entity, Parent, Query, SceneIndex, Store, WorldTransform};
 use okami_protocol::scene::{GizmoMode, Pointer, PointerKind, SceneCommand, SceneEvent};
-use okami_sim::voxel::VoxelGrid;
+use okami_sim::voxel::{VoxelGrid, VoxelHit};
 use okami_visual::{
-    CameraQuery, DebugDraw, PlacedCamera,
+    CameraQuery, DebugDraw, DebugLayer, PlacedCamera,
     glam::{IVec3, Mat4, Vec2, Vec3, Vec4},
 };
 
@@ -19,9 +19,12 @@ const REACH: u32 = 1024;
 
 /// The colours of the cell the pointer is on: one to be added, repainted
 /// or erased.
-const ADD: Vec4 = Vec4::new(1.0, 1.0, 1.0, 1.0);
+const ADD: Vec4 = Vec4::new(0.25, 0.8, 1.0, 1.0);
 const REPLACE: Vec4 = Vec4::new(1.0, 0.8, 0.2, 1.0);
 const ERASE: Vec4 = Vec4::new(1.0, 0.25, 0.2, 1.0);
+
+/// How far round the cell its layer's grid is drawn, in cells.
+const LAYER_GRID: i32 = 4;
 
 /// What a click would do where the pointer is.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -56,7 +59,7 @@ impl Stroke {
 /// pointer clicks: against the face of the painted cell under it (or on
 /// the grid's floor, layer 0, where there's none), or over that cell
 /// with `replace`; Ctrl/Cmd-click erases it. The cell a click would
-/// change is drawn under the pointer, white to add, amber to repaint,
+/// change is drawn under the pointer, cyan to add, amber to repaint,
 /// red to erase.
 ///
 /// The grid painted is the selected one, or the grid holding what's
@@ -136,19 +139,99 @@ impl Paint {
 
     /// What a click at `pointer` (`erase`: Ctrl/Cmd held) would do to
     /// `grid` (placed by `world`), seen through `view` on a viewport of
-    /// `size`.
-    fn stroke(&self, grid: &VoxelGrid, world: Mat4, view: &PlacedCamera, size: Vec2, pointer: Vec2, erase: bool) -> Option<Stroke> {
+    /// `size`; and the painted cell the pointer is on, if any.
+    fn stroke(
+        &self,
+        grid: &VoxelGrid,
+        world: Mat4,
+        view: &PlacedCamera,
+        size: Vec2,
+        pointer: Vec2,
+        erase: bool,
+    ) -> Option<(Stroke, Option<VoxelHit>)> {
         let (origin, direction) = local_ray(world, view, size, pointer)?;
         let hit = grid.raycast(origin, direction, REACH);
-        match hit {
-            Some(hit) if erase => Some(Stroke::Erase(hit.cell)),
-            Some(hit) if self.replace => Some(Stroke::Replace(hit.cell)),
+        let stroke = match hit {
+            Some(hit) if erase => Stroke::Erase(hit.cell),
+            Some(hit) if self.replace => Stroke::Replace(hit.cell),
             // Started inside a painted cell: no face to add against.
-            Some(hit) => (hit.normal != IVec3::ZERO).then_some(Stroke::Add(hit.cell + hit.normal)),
-            None if erase || self.replace => None,
-            None => grid.floor_cell(origin, direction).map(|(cell, _)| Stroke::Add(cell)),
+            Some(hit) if hit.normal == IVec3::ZERO => return None,
+            Some(hit) => Stroke::Add(hit.cell + hit.normal),
+            None if erase || self.replace => return None,
+            None => Stroke::Add(grid.floor_cell(origin, direction)?.0),
+        };
+        Some((stroke, hit))
+    }
+}
+
+/// The corners of `cell`'s face towards `normal` (a unit axis), in the
+/// world, grown by `grow` (a fraction of a cell) all round.
+fn face(grid: &VoxelGrid, world: Mat4, cell: IVec3, normal: IVec3, grow: f32) -> [Vec3; 4] {
+    let axis = (0..3).find(|&a| normal[a] != 0).unwrap_or(1);
+    let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);
+    let centre = cell.as_vec3() + 0.5 + normal.as_vec3() * (0.5 + grow);
+    let half = 0.5 + grow;
+    let at = |su: f32, sv: f32| {
+        let mut p = centre;
+        p[u] += su * half;
+        p[v] += sv * half;
+        world.transform_point3(p * grid.cell)
+    };
+    [at(-1.0, -1.0), at(1.0, -1.0), at(1.0, 1.0), at(-1.0, 1.0)]
+}
+
+fn quad(layer: &mut DebugLayer, [a, b, c, d]: [Vec3; 4], color: Vec4) {
+    layer.triangle(a, b, c, color).triangle(a, c, d, color);
+}
+
+const FACES: [IVec3; 6] = [IVec3::X, IVec3::NEG_X, IVec3::Y, IVec3::NEG_Y, IVec3::Z, IVec3::NEG_Z];
+
+/// Where a click would paint, drawn so it reads in depth: the cell as a
+/// see-through ghost (in the scene, and fainter through what hides it)
+/// outlined on top; the face it grows from filled; its layer's grid round
+/// it, fading out; and a line down to the grid's floor with its footprint
+/// there, when it's above or below layer 0.
+fn preview(draw: &mut DebugDraw, grid: &VoxelGrid, world: Mat4, stroke: Stroke, hit: Option<VoxelHit>) {
+    let (cell, color) = (stroke.cell(), stroke.color());
+    let tint = |alpha: f32| color.truncate().extend(alpha);
+    for normal in FACES {
+        quad(&mut draw.depth_tested, face(grid, world, cell, normal, 0.01), tint(0.35));
+        quad(&mut draw.on_top, face(grid, world, cell, normal, 0.01), tint(0.08));
+    }
+    let place = world * Mat4::from_translation(grid.centre(cell)) * Mat4::from_scale(grid.cell * 1.02);
+    draw.on_top.box_lines_width(place, 2.5, color);
+    // The face painted against (adding), or the hit cell's face (replace, erase).
+    if let Some(hit) = hit.filter(|h| h.normal != IVec3::ZERO) {
+        quad(&mut draw.on_top, face(grid, world, hit.cell, hit.normal, 0.005), tint(0.45));
+    }
+    // Its layer's grid: the cells' bottom edges round it, fading with distance.
+    let point = |x: f32, z: f32| world.transform_point3(Vec3::new(x, cell.y as f32, z) * grid.cell);
+    let middle = Vec2::new(cell.x as f32 + 0.5, cell.z as f32 + 0.5);
+    let fade = |at: Vec2| tint(0.5 * (1.0 - at.distance(middle) / (LAYER_GRID as f32 + 1.0)).max(0.0));
+    for i in -LAYER_GRID..=LAYER_GRID + 1 {
+        for j in -LAYER_GRID..=LAYER_GRID {
+            let (a, b) = ((cell.x + i) as f32, (cell.z + j) as f32);
+            // Along Z at x = a, and along X at z = (cell.z + i).
+            draw.depth_tested.line(point(a, b), point(a, b + 1.0), fade(Vec2::new(a, b + 0.5)));
+            let (x, z) = ((cell.x + j) as f32, (cell.z + i) as f32);
+            draw.depth_tested.line(point(x, z), point(x + 1.0, z), fade(Vec2::new(x + 0.5, z)));
         }
     }
+    // Down (or up) to the floor, and the footprint there.
+    if cell.y != 0 {
+        let foot = IVec3::new(cell.x, 0, cell.z);
+        // From the cell's face towards the floor to the floor (y = 0).
+        let from = grid.centre(cell) - Vec3::Y * grid.cell.y * 0.5 * cell.y.signum() as f32;
+        let to = grid.corner(foot) + Vec3::new(grid.cell.x, 0.0, grid.cell.z) * 0.5;
+        draw.on_top.line_width(world.transform_point3(from), world.transform_point3(to), 1.5, tint(0.6));
+        let corners = face(grid, world, foot, IVec3::NEG_Y, 0.0);
+        for k in 0..4 {
+            draw.on_top.line(corners[k], corners[(k + 1) % 4], tint(0.6));
+        }
+    }
+}
+
+impl Paint {
 }
 
 /// The ray through pixel `pointer` of a viewport of `size` seen through
@@ -200,15 +283,13 @@ impl Block for Paint {
 
         // The cell under the pointer.
         if let Some((pointer, erase)) = self.hover
-            && let Some(stroke) = self.stroke(&grid, world, &view, size, pointer, erase)
+            && let Some((stroke, hit)) = self.stroke(&grid, world, &view, size, pointer, erase)
         {
-            let cell = stroke.cell();
-            let place = world * Mat4::from_translation(grid.centre(cell)) * Mat4::from_scale(grid.cell * 1.02);
-            io.write(self.draw).on_top.box_lines(place, stroke.color());
+            preview(&mut io.write(self.draw), &grid, world, stroke, hit);
         }
 
         let Some(click) = click else { return };
-        let Some(stroke) = self.stroke(&grid, world, &view, size, Vec2::new(click.x, click.y), click.erase) else { return };
+        let Some((stroke, _)) = self.stroke(&grid, world, &view, size, Vec2::new(click.x, click.y), click.erase) else { return };
         let mut painted = grid.clone();
         let id = match stroke {
             Stroke::Erase(_) => 0,

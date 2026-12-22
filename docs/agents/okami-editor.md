@@ -120,7 +120,8 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
 - `paint` (`Paint`): the painting tool (brushes.md, "As built (step
   4)"): the grid painted (the selected one, the one holding what's
   selected, else the file's only one), the ray through its cells
-  (`VoxelGrid::raycast`), the cell a click would change outlined on top;
+  (`VoxelGrid::raycast`), the cell a click would change drawn as a ghost
+  with the face it grows from, its layer's grid and a line to the floor;
   a click → the grid written (`Store<VoxelGrid>`: its brushes make it at
   once) and `voxels_painted { grid, palette, cells }` for the file.
 - `pick` (`Pick`): the pick asked goes with the next frame (`PICK_REQUEST`,

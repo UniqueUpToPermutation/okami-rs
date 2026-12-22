@@ -3345,3 +3345,9 @@ WorldTransform of the camera as the view transform".
   extension's round trip, and a second click before the text comes back
   paints on the first. Each `voxels_painted` carries the whole grid, so
   edits applied in order end where the last click left it.
+- **The preview shows depth, not just a box** (owner: "very difficult to
+  tell where I am placing things"; the how is the agent's): an outline
+  alone gives no sense of how far away a cell is. The ghost is depth
+  tested (it hides behind walls, as the cell would), with a faint copy on
+  top so it's never lost; the layer's grid and the line to the floor say
+  which height and which column it's in.

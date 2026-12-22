@@ -33,7 +33,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::GameBlock;
 
-pub use grid::{MAX_CHUNK, Palette, VoxelCells, VoxelGrid};
+pub use grid::{MAX_CHUNK, Palette, VoxelCells, VoxelGrid, VoxelHit};
 pub use made::{BrushMade, BrushOverride, BrushSpawner, Made, MadeEntity, MadeKey, VoxelMade, VoxelMadeLinks};
 
 /// The tag of [`VoxelKeeper`]'s output: what happened to the grids this step.

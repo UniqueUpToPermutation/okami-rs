@@ -916,6 +916,27 @@ fn painting(session: &mut Session) {
         let boxes = world.entities().filter(|&e| world.get::<BrushMade>(e).is_some()).count();
         assert_eq!(boxes, 1, "its brush made its box");
     }
+    // Where a click would paint is drawn under the pointer, and goes when it leaves.
+    if let Ok(path) = std::env::var("OKAMI_SAVE_PAINT") {
+        session.resize(800, 600);
+        // The cube's front face, then its top (a cell above the floor).
+        for (at, suffix) in [(Vec2::new(400.0, 300.0), "front"), (Vec2::new(150.0, 470.0), "floor")] {
+            session.pointer(pointer(PointerKind::Move, at));
+            for _ in 0..3 {
+                session.render().unwrap();
+            }
+            let image = session.render().unwrap();
+            let path = path.replace(".png", &format!("-{suffix}.png"));
+            image::save_buffer(path, &image.pixels, image.width, image.height, image::ColorType::Rgba8).unwrap();
+        }
+        session.resize(WIDTH, HEIGHT);
+    }
+    session.pointer(pointer(PointerKind::Leave, centre));
+    let away = session.render().unwrap();
+    session.pointer(pointer(PointerKind::Move, centre));
+    let over = session.render().unwrap();
+    let changed = away.pixels.chunks(4).zip(over.pixels.chunks(4)).filter(|(a, b)| a != b).count();
+    assert!(changed > 200, "the preview drawn: {changed} pixels changed");
     // Against the face the pointer is on: a neighbour.
     let (_, grid) = click(session, false);
     let cells = painted(&grid);

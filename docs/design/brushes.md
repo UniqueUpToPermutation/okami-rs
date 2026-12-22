@@ -420,9 +420,14 @@ Where the code differs from the plan above, and why:
   (`VoxelGrid::raycast`: a 3D DDA through the sparse cells, Amanatides
   & Woo, the face entered) and adds a cell against the face hit, or on
   the grid's floor (layer 0, `floor_cell`) when the ray meets no cell;
-  `replace` repaints the cell hit; Ctrl/Cmd-click erases it. The cell a
-  click would change is outlined under the pointer, on top (white: add,
-  amber: repaint, red: erase).
+  `replace` repaints the cell hit; Ctrl/Cmd-click erases it.
+- **The preview** (owner: "it is very difficult to tell where I am
+  placing things"): the cell a click would change is a see-through ghost
+  (cyan: add, amber: repaint, red: erase), solid enough in the scene and
+  faint through what hides it, outlined on top; the face it grows from
+  (or the face hit) filled; its layer's grid round it, fading out over 4
+  cells; and, off layer 0, a line to the floor with its footprint there.
+  The editor test saves it with `OKAMI_SAVE_PAINT=<file.png>`.
 - **Which grid**: the selected one, or the one holding what's selected
   (a made entity, an override), else the file's only grid.
 - **Written**: the grid is set in the editor's world at once (its brushes
