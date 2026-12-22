@@ -59,9 +59,14 @@ built yet; §8 step 1 next.
 8. **Brush types hand over descriptions**: a list of entities to make, each
    named by the brush. One shared block spawns them, keeps track of what
    made what, replaces it on regenerating, and applies overrides.
-9. **A changed cell regenerates its brush and its neighbours'** within a
-   reach each type declares; everything else stays as it is (a crate the
-   game pushed stays pushed).
+9. **A changed cell's brush and its neighbours react** (owner, 2026-12-22:
+   "the brush and its neighbors should also get the opportunity to react
+   when this happens"). A new cell's brush is created; an erased or
+   repainted cell's brush is told it's going (`RemoveVoxelBrush`, while
+   what it made is still there); every brush within the reach of the
+   changed cell is told (`VoxelNeighbourChanged`) and chooses: generate
+   again, or keep what it made (a crate the game pushed stays pushed).
+   Everything else is left alone.
 10. **Grids change at run time too**: the game sends `SetVoxels` messages,
     applied between steps as collision deltas are; what they touch
     regenerates in the game as in the editor.
@@ -80,7 +85,9 @@ built yet; §8 step 1 next.
     once a cell in it is painted. A generator's chunks are the grid's.
 16. **The grid sets the cell size**, per axis.
 17. **Erasing a cell at run time despawns what its brush made**, even if
-    the game is using it (a crate being pushed).
+    the game is using it (a crate being pushed), at the end of the step
+    its brush was told it's going (decision 9), so it can react first
+    (debris where the crate was, a sound, a signal).
 
 ## 1. The pieces
 
@@ -91,7 +98,7 @@ built yet; §8 step 1 next.
                      ┌──────────────────── voxel keeper ─────────────────────────┐
                      │ each grid's cells; diffs; dirty cells (+ reach); chunk counts │
                      └──────┬───────────────────────────────────┬───────────────┘
-                 CreateVoxelBrush (per dirty cell)        BuildChunk (per due chunk)
+      VoxelEvents: create · remove · neighbour changed     BuildChunk (per due chunk)
                             ▼                                    ▼
                   voxel brushes (collector)               chunk generator blocks
                     by type ▼                              (one per generator component)
@@ -155,10 +162,20 @@ wall_height = 1.4                 # its own settings, as any component
 - `VoxelCells`: the sparse map of chunks of `u32`s, shared as an `Arc`
   snapshot (a brush reads the whole grid without copying it; a changed
   chunk is copied, the others shared: an `Arc` per chunk).
-- `CreateVoxelBrush { grid: Entity, cell: IVec3, kind: Arc<str>, cells:
-  Arc<VoxelCells>, palette: Arc<Palette> }`: make the brush at `cell`
-  (`kind`: its type's name; the cell may now be empty, `kind` `""`, which
-  removes what it made).
+- **What a brush hears**, `VoxelEvent`s, each with `grid: Entity`, `cell:
+  IVec3`, `kind: Arc<str>` (the brush's type), `cells: Arc<VoxelCells>`
+  and `palette: Arc<Palette>` (the grid as it is now), and what happened:
+  - `Create`: its cell was painted with its type: make yourself.
+  - `Remove { by: u32 }`: its cell was erased (`by` 0) or repainted
+    (another type's number): you're going. What it made is still in the
+    world this step (readable through queries, by its `BrushMade`
+    marker); the spawner despawns it at the end of the step. A repaint is
+    a `Remove` for the old type, then a `Create` for the new one.
+  - `NeighbourChanged { at: IVec3, was: u32, now: u32 }`: a cell within
+    its type's reach changed. Answer with a `Made` to generate again, or
+    with nothing to keep what it made.
+
+  (`CreateVoxelBrush` in the owner's words is the `Create` event.)
 - `BuildChunk { grid, generator: TypeId, chunk: ChunkBounds, cells,
   palette }`.
 - `Made { grid: Entity, key: MadeKey, entities: Vec<MadeEntity> }`, the
@@ -178,18 +195,25 @@ the sim's, the play's and the editor's Parallel phase):
    each chunk's count of local edits. From `Changed<VoxelGrid>` (a file
    loaded or edited: diff old and new cells; a new grid: every cell) and
    `SetVoxels` mail (applied in order, nothing lost; written back into the
-   `VoxelGrid` component too, so a dump keeps it). Dirty cells: each
-   changed cell, and every cell within its old and new types' `reach`
-   (§4). Out: `CreateVoxelBrush` for each, and `BuildChunk` for each
+   `VoxelGrid` component too, so a dump keeps it). For each changed cell:
+   `Remove` to its old brush (if it had one) and `Create` to its new one
+   (if painted); `NeighbourChanged` to each painted cell within reach of
+   it (a cell is within reach if the change is within the reach of the
+   neighbour's type, §4; one event per change it sees, in order). Out:
+   those `VoxelEvent`s, and `BuildChunk` for each
    chunk whose count reached its generator's `rebuild_after` (counts
    reset). A grid despawned: everything it made goes (its children).
 2. **`voxel brushes`** (the collector the owner proposed): takes every
-   `CreateVoxelBrush` (the keeper's, and any other sender's later: a tool,
-   a game block), sorts them by type, and hands each type block its own
-   (an output per type, by tag). A kind the palette names but the game
-   doesn't have is warned once and makes nothing.
-3. **A block per brush type** (the game's, e.g. `crate brush`): for each
-   `CreateVoxelBrush` of its kind, a `Made` (empty: nothing).
+   `VoxelEvent` (the keeper's, and any other sender's later: a tool, a
+   game block), sorts them by type, and hands each type block its own (an
+   output per type, by tag). A kind the palette names but the game doesn't
+   have is warned once and makes nothing.
+3. **A block per brush type** (the game's, e.g. `crate brush`): reacts to
+   its kind's events: a `Made` for a `Create` (empty: nothing), a `Made`
+   or nothing for a `NeighbourChanged`; for a `Remove`, nothing to
+   answer (it goes), but anything else. It's an ordinary game block: it
+   may also write components, spawn entities of its own (debris that
+   outlives the brush), send signals or mail.
 4. **A block per chunk generator** (the game's): for each `BuildChunk` of
    its component, reading its component's settings, a `Made` keyed by
    the chunk.
@@ -218,10 +242,12 @@ pub fn game(game: &mut Game<'_>) -> Result<(), ModuleError> {
   their own blocks from it (the editor's helper hadn't run game blocks
   before; brushes are the game code it now runs, so what's painted shows).
 - **A type's `reach`**: how far its brush looks at neighbours (0: only its
-  cell). The keeper regenerates the cells within the larger of a changed
-  cell's old and new types' reach.
+  cell; 1: the 26 around it). A brush hears `NeighbourChanged` for a
+  change within its reach.
 - **A simple type needn't be a block**: `game.voxel_brush_fn("goal", 0,
-  |create| Made { .. })`, a plain function, wrapped in a block for it.
+  |create| Made { .. })`, a plain function of the grid and cell, wrapped in
+  a block that makes on `Create`, keeps on `NeighbourChanged`, and does
+  nothing more on `Remove`.
 - The palette's names are checked against the game's types when a scene
   loads (a warning names the unknown ones).
 
@@ -269,11 +295,13 @@ pub fn game(game: &mut Game<'_>) -> Result<(), ModuleError> {
 ## 8. Steps
 
 1. **The runtime** (the first slice, decision 14): `VoxelGrid` (its file
-   form, `VoxelCells`), the messages, `voxel keeper`, `voxel brushes`,
+   form, `VoxelCells`), the messages (`VoxelEvent`s: create, remove,
+   neighbour changed), `voxel keeper`, `voxel brushes`,
    `brush spawner`, `Game::voxel_brush`/`chunk_generator`, `VoxelBlocks`
    in the sim's, the play's and the editor's Parallel phases. Tests: a
    test game's types and a chunk generator; a grid loads and makes its
-   brushes; a changed cell regenerates itself and its reach only; chunks
+   brushes; a removed brush reacts before what it made goes; a changed cell's
+   neighbours within reach hear it and keep or remake; chunks
    rebuild after `rebuild_after` edits; `SetVoxels` at run time; a grid
    shown in the editor (`Session`).
 2. The maze moved over (§6).
@@ -294,6 +322,9 @@ pub fn game(game: &mut Game<'_>) -> Result<(), ModuleError> {
 2. **The grid sets the chunk size** and keeps a sparse map of chunks,
    unbounded; generators use the grid's chunks (decision 15).
 3. **Cell size per axis, set by the grid** (decision 16).
-4. **Erasing a cell despawns what it made**, in use or not (decision 17).
+4. **Erasing a cell despawns what it made**, in use or not (decision 17),
+   after it and its neighbours had the chance to react ("the brush and its
+   neighbors should also get the opportunity to react when this happens":
+   decision 9).
 
 Nothing open for step 1.
