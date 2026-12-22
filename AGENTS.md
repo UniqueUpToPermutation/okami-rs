@@ -223,10 +223,12 @@ cargo doc -p okami-visual --no-deps --open           # browse the public API
   the play workstream (the editor's Parallel phase skipped, `RUN_PARALLEL`; Begin and End forward
   input, the view and steps), ■ gives it back (rebuilt from the text); next: components that expand
   into entities
-- [design/brushes.md](docs/design/brushes.md): **brushes: generated scenes** (draft,
-  2026-12-22): a brush is an input plus generation, with edits on top; the first kind the
-  voxel brush (a grid of palette numbers painted on faces, one brush per cell created with the
-  grid and its cell, a chunk generator component per grid for whole-chunk geometry); a keeper,
+- [design/brushes.md](docs/design/brushes.md): **brushes: generated scenes** (decided,
+  2026-12-22; nothing built): a brush is an input plus generation, with edits on top; the first
+  kind the voxel brush (a grid of palette numbers painted on faces, unbounded: a sparse map of
+  chunks, the grid's chunk and cell sizes, its cells a binary string in the scene file; one brush
+  per cell created with the grid and its cell, a chunk generator component per grid for
+  whole-chunk geometry); a keeper,
   a collector of `CreateVoxelBrush`, a block per brush type and chunk generator describing what
   to make, one spawner; in the sim, Play and the editor; regenerated when cells change, at run
   time too (`SetVoxels`)

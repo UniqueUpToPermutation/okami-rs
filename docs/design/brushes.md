@@ -1,7 +1,7 @@
 # Design: brushes (generated scenes), starting with voxel brushes
 
-Status: **draft** (2026-12-22), for the owner's review. Nothing built. §9 lists
-what's still open.
+Status: **decided** (2026-12-22; the owner's answers to §9 folded in). Nothing
+built yet; §8 step 1 next.
 
 > I want to switch focus to the idea of generated scenes, which I want to
 > call brushes. (Owner, 2026-12-22)
@@ -49,10 +49,10 @@ what's still open.
    generator**, a component of its own (with its own settings, in
    Properties), which runs over a chunk of cells at a time (geometry that
    needs the whole chunk: merged boxes, meshes). **The generator's
-   component sets the chunk size and how many local edits a dirty chunk
-   waits for** before it's rebuilt. For the maze: one chunk, rebuilt after
-   every edit.
-6. **The grid is in the scene file**, a component on an entity.
+   component sets how many local edits a dirty chunk waits for** before
+   it's rebuilt. For the maze: one chunk, rebuilt after every edit.
+6. **The grid is in the scene file**, a component on an entity; **its
+   cells as a binary string** (base64), not meant to be edited by hand.
 7. **What's made can be edited**, the edit kept as an override: a local
    brush's by (cell, the brush's own name for the entity); a chunk
    generator's by (chunk, the generator's name for it).
@@ -75,6 +75,12 @@ what's still open.
     are painted **on faces**, like voxel editors.
 14. **The first slice is the runtime and its blocks** (§8): no painting
     tool, no overrides, the maze not moved over yet.
+15. **The grid sets the chunk size** and keeps **a sparse map of chunks**:
+    painting can go on in any direction without bounds; a chunk exists
+    once a cell in it is painted. A generator's chunks are the grid's.
+16. **The grid sets the cell size**, per axis.
+17. **Erasing a cell at run time despawns what its brush made**, even if
+    the game is using it (a crate being pushed).
 
 ## 1. The pieces
 
@@ -108,27 +114,32 @@ frame. The same blocks run in the sim, in Play and in the editor (§5).
 name = "maze"
 [entity.Transform]                # the grid's cell (0, 0, 0) is here; cells along +x +y +z
 [entity.VoxelGrid]
-cell = 1.0                        # a cell's size
+cell = [1.0, 1.0, 1.0]            # a cell's size, per axis
+chunk = [32, 8, 32]               # a chunk's size in cells (the maze fits in one)
 palette = { 1 = "wall", 2 = "curb", 3 = "crate", 4 = "goal", 5 = "start" }
-# Rows along x, one per (y, z) that has cells: where it starts, then runs
-# of "id*count" (or one id); 0 is empty. Compact for levels painted in runs.
-rows = [
-  { y = 0, z = 0, x = 0, cells = "1*17" },
-  { y = 0, z = 1, x = 0, cells = "1,0*5,1,0*5,1,0,0,4,1" },
-]
+cells = "AQAAABAAAAA…"            # the painted chunks, binary, base64: written by tools, not by hand
 [entity.MazeChunks]               # the chunk generator: a component of the game's
-chunk = []                        # its size in cells; empty: the whole grid is one chunk
 rebuild_after = 1                 # local edits a dirty chunk waits for
 wall_height = 1.4                 # its own settings, as any component
 ```
 
-- **`VoxelGrid`** is okami's (registered by okami-sim): `cell`, `palette`,
-  `rows`. It reads into a sparse grid (chunks of 16³ in memory, so a grid
-  may grow in any direction as it's painted, negative coordinates too).
+- **`VoxelGrid`** is okami's (registered by okami-sim): `cell`, `chunk`,
+  `palette`, `cells`. In memory a **sparse map of chunks** by chunk
+  coordinate (`HashMap<IVec3, Chunk>`, each `chunk.x × chunk.y × chunk.z`
+  `u32`s): any coordinate, negative too, no bounds; a chunk is made when a
+  cell in it is painted and dropped when its last cell is erased.
+- **`cells`, the binary form**: a version byte, then each chunk (in
+  coordinate order, so the same grid writes the same string): its
+  coordinate (three `i32`s) and its cells run-length encoded (runs of
+  `(count: u32, id: u32)`), little-endian, then base64. Painted levels are
+  mostly runs, so it stays small. A text a newer version wrote, or a
+  broken one, fails the scene's load with a message (the editor shows it),
+  never a panic. Changing `chunk` re-chunks the cells.
 - **Chunk generators' components are the game's**, registered like any
   component, plus registered as chunk generators (§4). Every chunk
-  generator component has `chunk` and `rebuild_after` (a shared struct it
-  flattens in, `ChunkPolicy`), and whatever settings it wants.
+  generator component has `rebuild_after` (a shared struct it flattens
+  in, `ChunkPolicy`) and whatever settings it wants; its chunks are the
+  grid's.
 - **Brush types have no file presence** beyond their palette name: a type
   is the game's code.
 - **Overrides** (not in the first slice) would be entities of the file
@@ -141,8 +152,9 @@ wall_height = 1.4                 # its own settings, as any component
 
 **Plain data** (okami-sim `voxel` module):
 
-- `VoxelCells`: the sparse grid of `u32`s, shared as an `Arc` snapshot (a
-  brush reads the whole grid without copying it).
+- `VoxelCells`: the sparse map of chunks of `u32`s, shared as an `Arc`
+  snapshot (a brush reads the whole grid without copying it; a changed
+  chunk is copied, the others shared: an `Arc` per chunk).
 - `CreateVoxelBrush { grid: Entity, cell: IVec3, kind: Arc<str>, cells:
   Arc<VoxelCells>, palette: Arc<Palette> }`: make the brush at `cell`
   (`kind`: its type's name; the cell may now be empty, `kind` `""`, which
@@ -151,11 +163,11 @@ wall_height = 1.4                 # its own settings, as any component
   palette }`.
 - `Made { grid: Entity, key: MadeKey, entities: Vec<MadeEntity> }`, the
   description: `MadeKey::Cell(IVec3)` or `MadeKey::Chunk { generator,
-  chunk: IVec3 }`; `MadeEntity { name, parent: Option<String> (another of
+  chunk: IVec3 }` (the grid's chunk coordinate); `MadeEntity { name, parent: Option<String> (another of
   the same `Made`), components: Vec<Box<dyn DynamicValue>> }` (any
   component, typed; a `Prefab` among them is expanded as usual). Positions
   are relative to the grid's entity: the brush works in grid space
-  (`cell × size`).
+  (`cell × size`, per axis).
 - `SetVoxels { grid: Entity, cells: Vec<(IVec3, u32)> }` (by palette
   number; a run-time edit).
 
@@ -248,7 +260,8 @@ pub fn game(game: &mut Game<'_>) -> Result<(), ModuleError> {
   cell against it, click a cell to repaint it, a modifier to erase. The
   helper picks against the grid's cells (a ray through the sparse grid,
   not the renderer's IdPass: empty cells aren't drawn) and answers with
-  the cell and face; the extension edits the `rows` text.
+  the cell and face; the helper writes the grid's new `cells` string and
+  the extension puts it into the text.
 - **Made entities in the Scene panel**, under the grid, grouped by cell
   and by chunk, greyed; selecting one puts the gizmo on it; an edit writes
   or updates its override entity (§2).
@@ -268,13 +281,19 @@ pub fn game(game: &mut Game<'_>) -> Result<(), ModuleError> {
 4. The painting tool (§7).
 5. Brush types as graphs; other kinds of brushes.
 
-## 9. Still open
+## 9. Answered (owner, 2026-12-22)
 
-1. **The cells' text form** (§2's `rows` of `"id*count"` runs): fine for
-   maze-sized grids; a big grid may want a binary file later (decided: in
-   the scene file for now).
-2. **Chunk size in memory** (16³) versus a generator's `chunk`: a
-   generator's chunks are whole numbers of memory chunks, or any size?
-3. **Grid space**: uniform cells (`cell = 1.0`) only, or a size per axis?
-4. **Removing a cell's brush at run time** while the game holds what it
-   made (a crate being pushed): the spawner despawns it. Fine?
+> 1) Can we just have a binary string for the contents of the grid, we
+> will not need to edit it by hand. 2) Actually let us make it so that the
+> voxel grid specifies the chunk size and that it allocates a sparse map
+> of chunks so that a user can keep on painting forever in theory and
+> doesn't need to worry about boundaries. 3) Set by the grid. 4) Yes.
+
+1. **The cells are a binary string** (§2: run-length encoded chunks,
+   base64).
+2. **The grid sets the chunk size** and keeps a sparse map of chunks,
+   unbounded; generators use the grid's chunks (decision 15).
+3. **Cell size per axis, set by the grid** (decision 16).
+4. **Erasing a cell despawns what it made**, in use or not (decision 17).
+
+Nothing open for step 1.
