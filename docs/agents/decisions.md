@@ -3319,4 +3319,12 @@ WorldTransform of the camera as the view transform".
   drawn by the editor's `icons` as lights' and cameras' are, at the
   grid's origin. A click on it selects the grid (a click on what it
   made selects that).
+- **An override shows its brush's components** (owner: "is it possible
+  for us to still see the other components that haven't been
+  overridden"): the helper says the selected override's components as
+  the world has them (`made_components`); Properties shows those the file
+  doesn't write, dimmed. An edit copies the component whole first
+  (agent's): an override's component replaces the brush's whole, so
+  writing one field alone would put the rest back to defaults (a tile's
+  rotation and scale lost on a move).
 

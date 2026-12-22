@@ -307,6 +307,9 @@ pub fn game(game: &mut Game<'_>) -> Result<(), ModuleError> {
   `BrushOverride` and a copy of the edited component, as it is) and
   selects that. Removing a brush's component is refused. Not yet: made
   entities in the Scene panel.
+- **An override shows the brush's components too** (`made_components`):
+  those its file doesn't write, dimmed; editing one copies it whole into
+  the file first.
 
 ## 8. Steps
 

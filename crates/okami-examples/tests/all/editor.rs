@@ -781,6 +781,18 @@ fn voxels_in_the_editor_and_play(session: &mut Session) {
     assert_eq!(boxes(session), 3, "made in the editor");
     assert_eq!(boxes(session), 3);
     assert_eq!(raised(session), 3.0);
+    // The override selected: its components as the world has them, its
+    // own Transform and the brush's MeshDraw, said once.
+    let said = session.command(okami_protocol::scene::SceneCommand::Select { entity: Some(1), entities: vec![1], made: None });
+    let found: Vec<_> = said.iter().filter(|e| matches!(e, SceneEvent::MadeComponents { .. })).collect();
+    let [SceneEvent::MadeComponents { entity: 1, components }] = &found[..] else { panic!("{said:?}") };
+    let names: Vec<&str> = components.iter().map(|c| c.name.as_str()).collect();
+    assert!(names.contains(&"MeshDraw") && names.contains(&"Transform"), "{names:?}");
+    let transform = components.iter().find(|c| c.name == "Transform").unwrap();
+    assert!(transform.text.contains("translation = [2.5, 3.0, 0.5]"), "the file's own: {}", transform.text);
+    let again = session.step(true);
+    assert!(!again.iter().any(|e| matches!(e, SceneEvent::MadeComponents { .. })), "not again unchanged: {again:?}");
+    session.select(None);
     assert!(session.play(), "it plays");
     for _ in 0..10 {
         thread::sleep(Duration::from_millis(10));

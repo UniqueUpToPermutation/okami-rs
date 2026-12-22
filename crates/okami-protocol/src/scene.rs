@@ -272,6 +272,11 @@ pub enum SceneEvent {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         components: Vec<ComponentText>,
     },
+    /// The selected (active) `entity` is an override of what a brush made:
+    /// its components as the world has them, the brush's as well as the
+    /// file's, as a file writes them; Properties shows those the file
+    /// doesn't write. Said when it's selected and whenever they change.
+    MadeComponents { entity: usize, components: Vec<ComponentText> },
     /// Where a drop asked about ([`SceneCommand::Place`]) lands: `point`,
     /// where the pixel's ray meets the ground (y = 0), else in front of
     /// the camera at its target's distance; `entity`, the file's entity

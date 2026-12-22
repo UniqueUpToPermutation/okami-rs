@@ -18,6 +18,7 @@ const {
   withoutToolFields,
   madeModel,
   addOverride,
+  withBrushComponents,
 } = require("../sceneText");
 
 const SCENE = `# a scene
@@ -790,4 +791,32 @@ cell = [1, 1, 1]
   const chunked = addOverride(text, { grid: 0, chunk: [0, 0, 0], generator: "maze", name: "wall.3" }, [], []);
   assert.ok(chunked && /chunk = \[0, 0, 0\]\ngenerator = "maze"\nname = "wall.3"/.test(chunked.text), chunked && chunked.text);
   assert.equal(addOverride(text, { ...made, grid: 5 }, components, []), null, "no grid");
+});
+
+test("an override shows its brush's components dimmed; one is copied whole", () => {
+  const text = `[[entity]]
+name = "top (0, 0, 0)"
+[entity.BrushOverride]
+cell = [0, 0, 0]
+name = "top"
+[entity.Tile]
+paint = "blue"
+`;
+  const model = entityModel(text, 0);
+  assert.ok(model);
+  const world = [
+    { name: "Tile", text: 'paint = "blue"' },
+    { name: "Transform", text: "translation = [0, 0.5, 0]\nscale = [0.86, 0.86, 0.06]" },
+    { name: "BrushOverride", text: "cell = [0, 0, 0]" },
+  ];
+  const shown = withBrushComponents(model, world);
+  assert.deepEqual(
+    shown.components.map((c) => [c.name, !!(/** @type {any} */ (c).brush), c.fields.map((f) => !!(/** @type {any} */ (f).default))]),
+    [["BrushOverride", false, [false, false]], ["Tile", false, [false]], ["Transform", true, [true, true]]],
+    "the file's own first, then the brush's, not written",
+  );
+  const copied = addComponent(text, 0, "Transform", world[1].text);
+  assert.ok(copied);
+  const after = entityModel(copied, 0);
+  assert.deepEqual(after?.components.find((c) => c.name === "Transform")?.fields.map((f) => f.text), ["[0, 0.5, 0]", "[0.86, 0.86, 0.06]"]);
 });

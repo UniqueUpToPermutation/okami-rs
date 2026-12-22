@@ -580,18 +580,19 @@ function setComponentKey(text, index, component, key, value) {
 }
 
 /**
- * `text` with an empty `[entity.<component>]` added to entity `index`, at
- * its end. Null if no such entity, or it has one.
- * @param {string} text @param {number} index @param {string} component @returns {string | null}
+ * `text` with `[entity.<component>]` added to entity `index`, at its end:
+ * empty, or with `body`'s `key = value` lines (a copy of a component as a
+ * brush made it). Null if no such entity, or it has one.
+ * @param {string} text @param {number} index @param {string} component @param {string} [body] @returns {string | null}
  */
-function addComponent(text, index, component) {
+function addComponent(text, index, component, body = "") {
   if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(component)) return null;
   const lines = text.split("\n");
   const range = entityRanges(lines)[index];
   if (!range || tableRange(lines, range, component)) return null;
   let at = range[1];
   while (at > range[0] + 1 && lines[at - 1].trim() === "") at--;
-  lines.splice(at, 0, `[entity.${component}]`);
+  lines.splice(at, 0, `[entity.${component}]`, ...body.split("\n").filter((l) => l.trim() !== ""));
   return lines.join("\n");
 }
 
@@ -1891,8 +1892,31 @@ function addOverride(text, made, components, carry) {
   return { text: lines.join("\n"), index: added.index };
 }
 
+/**
+ * `model` (an override of what a brush made) with the components the world
+ * says it has (`components`, the brush's) that its file doesn't write,
+ * after its own: each `brush: true`, its fields `default: true` (shown
+ * dimmed, as not written). An edit to one copies it whole into the file
+ * first (an override's component replaces the brush's whole).
+ * @template {{ components: { name: string, fields: any[] }[] }} M
+ * @param {M} model @param {ComponentText[]} components @param {any} [defaults] @returns {M}
+ */
+function withBrushComponents(model, components, defaults = {}) {
+  const own = new Set(model.components.map((c) => c.name));
+  const missing = components.filter((c) => !own.has(c.name) && c.name !== "BrushOverride");
+  if (!missing.length) return model;
+  const shown = madeModel({ grid: 0, name: "brush" }, missing, defaults);
+  const added = (shown ? shown.components : []).map((c) => ({
+    ...c,
+    brush: true,
+    fields: c.fields.map((/** @type {any} */ f) => ({ ...f, default: true })),
+  }));
+  return { ...model, components: [...model.components, ...added] };
+}
+
 module.exports = {
   textIfStill,
+  withBrushComponents,
   withoutToolFields,
   madeModel,
   addOverride,

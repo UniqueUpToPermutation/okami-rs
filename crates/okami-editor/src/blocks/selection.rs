@@ -2,7 +2,7 @@
 
 use okami_block::{Block, In, Io, Out, Ports};
 use okami_ecs::{Entity, Query, SceneIndex, Store};
-use okami_protocol::scene::{MadeRef, SceneCommand, SceneEvent};
+use okami_protocol::scene::{ComponentText, MadeRef, SceneCommand, SceneEvent};
 use okami_sim::voxel::BrushMade;
 
 use super::{COMMANDS, EDITED, Edited, PICKED_FILE, PLAY_PHASE, PickedFile, PlayPhase, Selected};
@@ -20,6 +20,8 @@ use super::{COMMANDS, EDITED, Edited, PICKED_FILE, PLAY_PHASE, PickedFile, PlayP
 pub struct SelectionBlock {
     selected: Vec<usize>,
     made: Option<MadeRef>,
+    /// The active override's components, as last said (`made_components`).
+    said_components: Option<(usize, Vec<ComponentText>)>,
     #[input(requests = COMMANDS)]
     pub commands: In<Vec<SceneCommand>>,
     #[input(take, requests = PICKED_FILE)]
@@ -115,6 +117,19 @@ impl Block for SelectionBlock {
                 components: Vec::new(),
             });
         }
+
+        // The active entity, if it's an override (the file's, and what a
+        // brush made): its components, said when they change.
+        let active = self.active().filter(|_| self.made.is_none() && !phase.playing());
+        let found = active.and_then(|i| Some((i, edited.entity(&entities, i)?)));
+        let view = mades.view();
+        let now = found
+            .filter(|&(_, e)| view.get(e).is_some())
+            .and_then(|(i, e)| Some((i, super::component_texts(view.world()?, e))));
+        if let Some((entity, components)) = now.clone().filter(|_| now != self.said_components) {
+            io.write(self.events).push(SceneEvent::MadeComponents { entity, components });
+        }
+        self.said_components = now;
 
         // The marks, as the selection says.
         let wanted: Vec<(Entity, Selected)> = if phase.playing() {

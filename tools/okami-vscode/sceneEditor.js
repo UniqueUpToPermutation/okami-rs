@@ -159,6 +159,20 @@ function attach(context, panel, document, dir, rel, file, log) {
   let defaults = {};
   /** Its components' fields a tool writes (Properties leaves them out). @type {Record<string, string[]>} */
   let toolFields = {};
+  /**
+   * The selected override's components as the world has them (the
+   * helper's `made_components`): the brush's are shown too.
+   * @type {{ entity: number, components: import("./sceneText").ComponentText[] } | null}
+   */
+  let brushComponents = null;
+  /** `text` with entity `index`'s `component` copied whole from what its brush made, if the file doesn't write it. @param {string} text @param {number} index @param {string} component */
+  const withBrushCopy = (text, index, component) => {
+    if (!brushComponents || brushComponents.entity !== index) return text;
+    const entity = sceneText.entities(text)[index];
+    const made = brushComponents.components.find((c) => c.name === component);
+    if (!entity || !made || entity.components.includes(component)) return text;
+    return sceneText.addComponent(text, index, component, made.text) ?? text;
+  };
   /** @type {string | null} */
   let loadError = null;
   /**
@@ -337,6 +351,7 @@ function attach(context, panel, document, dir, rel, file, log) {
   /** The selected entity, as the text has it (changes not yet written included), to the Properties tab. */
   const showEntity = () => {
     const text = pending ?? textOf(document);
+    const own = editor.selected === null ? null : sceneText.entityModel(text, editor.selected, editor.animation, defaults);
     const model = editor.made
       ? sceneText.madeModel(
           editor.made.ref,
@@ -344,9 +359,9 @@ function attach(context, panel, document, dir, rel, file, log) {
           defaults,
           (sceneText.entities(text)[editor.made.ref.grid] || { name: null }).name,
         )
-      : editor.selected === null
-        ? null
-        : sceneText.entityModel(text, editor.selected, editor.animation, defaults);
+      : own && brushComponents && brushComponents.entity === editor.selected
+        ? sceneText.withBrushComponents(own, brushComponents.components, defaults)
+        : own;
     const state = {
       type: "entity",
       source: source.key,
@@ -393,6 +408,7 @@ function attach(context, panel, document, dir, rel, file, log) {
             choices = event.choices && typeof event.choices === "object" ? event.choices : {};
             defaults = event.defaults && typeof event.defaults === "object" ? event.defaults : {};
             toolFields = event.tool_fields && typeof event.tool_fields === "object" ? event.tool_fields : {};
+            brushComponents = null; // the new helper says them again
             loadError = null;
             // The game's own blocks and tags, for the Behaviours view.
             editor.behaviourBlocks = Array.isArray(event.behaviour_blocks) ? event.behaviour_blocks : [];
@@ -427,6 +443,13 @@ function attach(context, panel, document, dir, rel, file, log) {
             // One per entity a drag moved, all but the last `more`: one edit.
             movedBatch.push(event);
             if (!event.more) moved(movedBatch.splice(0));
+            break;
+          case "made_components":
+            // The selected override's components (the brush's too), for Properties.
+            if (Number.isInteger(event.entity) && Array.isArray(event.components)) {
+              brushComponents = { entity: event.entity, components: event.components };
+              if (editor.selected === event.entity) showEntity();
+            }
             break;
           case "placed": {
             // Where a drop lands (asked by `asset_drop`): made in the text, selected.
@@ -556,6 +579,7 @@ function attach(context, panel, document, dir, rel, file, log) {
           delete change[key];
         }
       }
+      if (Object.keys(change).length) text = withBrushCopy(text, index, "Transform");
       const after = Object.keys(change).length ? sceneText.setTransform(text, index, change) : text;
       if (after === null) {
         log.appendLine(`scene editor: ${file}: no entity ${index} to move`);
@@ -614,7 +638,19 @@ function attach(context, panel, document, dir, rel, file, log) {
       if (helper && ready) helper.send({ type: "select", entity: index, entities: [index] });
       picked.fire({ editor, index });
     }
-    const text = pending ?? textOf(document);
+    let text = pending ?? textOf(document);
+    // A component an override has from its brush, not the file: copied whole first.
+    if ((change.kind === "set" || change.kind === "key") && typeof change.component === "string") {
+      text = withBrushCopy(text, index, change.component);
+    }
+    if (change.kind === "remove_component" && brushComponents && brushComponents.entity === index) {
+      const entity = sceneText.entities(text)[index];
+      if (entity && !entity.components.includes(String(change.component))) {
+        vscode.window.showInformationMessage(`${change.component} is the brush's: an override can't take it away.`);
+        showEntity();
+        return;
+      }
+    }
     /** @type {string | null} */
     let after = null;
     switch (change.kind) {

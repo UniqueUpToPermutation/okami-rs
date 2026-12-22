@@ -1395,6 +1395,12 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   under the grid (`sceneText.addOverride`: named `<name> (<cell>)`, a
   `BrushOverride`, a copy of the component edited), selects that and
   changes it as any entity; removing a component is refused.
+  **An override** shows the components its brush gave it that the file
+  doesn't write too (`made_components`, `sceneText.withBrushComponents`:
+  after its own, fields dimmed as not written); an edit to one (or a gizmo
+  move, for `Transform`) first copies it whole into the file
+  (`addComponent` with a body), since an override's component replaces
+  the brush's whole; removing one is refused.
   Fields a tool writes, not a person (`ready { tool_fields }`, from
   `ComponentRegistry::set_tool_fields`: a `VoxelGrid`'s `palette` and
   `cells`) aren't shown at all (`sceneText.withoutToolFields`).

@@ -130,7 +130,10 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
   `select { made }`), found again by its `MadeRef` whenever it's made
   again (`made_entity`), said in `picked { made, components }`
   (`component_texts`: the registry's writers). The gizmo moves it as any
-  (`moved { entity: <its grid>, made }`).
+  (`moved { entity: <its grid>, made }`). The active entity, if it's an
+  override (the file's, `BrushMade` too): its components as the world has
+  them (the brush's and the file's), `made_components { entity,
+  components }`, said when it's selected and whenever they change.
 - `playhead` (`Playhead`, timeline.md §4): `time { seconds, animation }`
   applies every `Animator` at it (`values_at`: that animation's tracks,
   wrapped when it loops, the others' fields at the file's values; none
