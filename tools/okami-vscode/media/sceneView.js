@@ -259,8 +259,9 @@ let kinds = [];
 const paintTools = /** @type {HTMLElement} */ (document.getElementById("paint-tools"));
 const paintKind = /** @type {HTMLSelectElement} */ (document.getElementById("paint-kind"));
 const paintReplace = /** @type {HTMLButtonElement} */ (document.getElementById("paint-replace"));
-/** The kind painted and whether it repaints: kept across the page's reloads. */
-let painting = { kind: "", replace: false, ...((vscode.getState() || {}).painting || {}) };
+const paintRect = /** @type {HTMLButtonElement} */ (document.getElementById("paint-rect"));
+/** The kind painted, whether it repaints, and what a drag paints (`free`, `rect`): kept across the page's reloads. */
+let painting = { kind: "", replace: false, shape: "free", ...((vscode.getState() || {}).painting || {}) };
 const paintMode = /** @type {HTMLElement} */ (document.getElementById("paint-mode"));
 /** Ctrl or Cmd held, as the page last saw it. */
 let erasing = false;
@@ -272,14 +273,16 @@ function showPaintMode(held = erasing) {
   paintMode.className = on ? `on ${what}` : "";
   const names = { add: "Add", replace: "Replace", erase: "Erase" };
   const mac = /Mac/.test(navigator.platform);
-  paintMode.textContent = `${names[what]}${what === "erase" ? "" : `: ${painting.kind}`}  ·  ${mac ? "⌘" : "Ctrl"} to erase`;
+  const shape = painting.shape === "rect" ? " rectangle" : "";
+  paintMode.textContent = `${names[what]}${shape}${what === "erase" ? "" : `: ${painting.kind}`}  ·  ${mac ? "⌘" : "Ctrl"} to erase`;
 }
 function sendPaint() {
   if (!kinds.includes(painting.kind)) painting.kind = kinds[0] || "";
   paintKind.value = painting.kind;
   paintReplace.classList.toggle("on", painting.replace);
+  paintRect.classList.toggle("on", painting.shape === "rect");
   vscode.setState({ ...(vscode.getState() || {}), painting });
-  if (painting.kind) send({ type: "paint", kind: painting.kind, replace: painting.replace });
+  if (painting.kind) send({ type: "paint", kind: painting.kind, replace: painting.replace, shape: painting.shape });
   showPaintMode();
 }
 /** @param {unknown} list */
@@ -292,6 +295,10 @@ function setKinds(list) {
 }
 paintKind.addEventListener("change", () => {
   painting = { ...painting, kind: paintKind.value };
+  sendPaint();
+});
+paintRect.addEventListener("click", () => {
+  painting = { ...painting, shape: painting.shape === "rect" ? "free" : "rect" };
   sendPaint();
 });
 paintReplace.addEventListener("click", () => {

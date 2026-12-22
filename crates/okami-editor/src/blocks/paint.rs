@@ -2,7 +2,7 @@
 
 use okami_block::{Block, In, Io, Out, Ports};
 use okami_ecs::{Entity, Parent, Query, SceneIndex, Store, WorldTransform};
-use okami_protocol::scene::{GizmoMode, Pointer, PointerButton, PointerKind, SceneCommand, SceneEvent};
+use okami_protocol::scene::{GizmoMode, PaintShape, Pointer, PointerButton, PointerKind, SceneCommand, SceneEvent};
 use okami_sim::voxel::{VoxelGrid, VoxelHit};
 use okami_visual::{
     CameraQuery, DebugDraw, DebugLayer, PlacedCamera,
@@ -25,6 +25,10 @@ const ERASE: Vec4 = Vec4::new(1.0, 0.25, 0.2, 1.0);
 
 /// How far round the cell its layer's grid is drawn, in cells.
 const LAYER_GRID: i32 = 4;
+
+/// The most cells a rectangle's side takes (a slip of the pointer towards
+/// the horizon mustn't paint thousands).
+const MAX_SIDE: i32 = 256;
 
 /// What a click would do where the pointer is.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -84,6 +88,12 @@ struct Drag {
     last: IVec3,
     /// Whether it has changed a cell yet.
     changed: bool,
+    /// What it paints: the cells crossed, or a rectangle from `start`.
+    shape: PaintShape,
+    start: IVec3,
+    /// The grid before it began (a rectangle is painted again from it as
+    /// its corner moves).
+    base: VoxelGrid,
 }
 
 impl Drag {
@@ -115,6 +125,41 @@ impl Drag {
         let mut cell = at.floor().as_ivec3();
         cell[self.axis] = self.layer;
         Some(cell)
+    }
+
+    /// To `to`: freehand, every cell from the last one; a rectangle, the
+    /// one from where it began, painted again over the grid as it was.
+    /// Whether the grid changed.
+    fn drag_to(&mut self, to: IVec3) -> bool {
+        match self.shape {
+            PaintShape::Free => self.stroke_to(to),
+            PaintShape::Rect => self.rect_to(to),
+        }
+    }
+
+    /// The rectangle's corners: where it began and `to`, no further apart
+    /// than [`MAX_SIDE`] (low, high; on its layer).
+    fn rect(&self, to: IVec3) -> (IVec3, IVec3) {
+        let to = self.start + (to - self.start).clamp(IVec3::splat(1 - MAX_SIDE), IVec3::splat(MAX_SIDE - 1));
+        (self.start.min(to), self.start.max(to))
+    }
+
+    fn rect_to(&mut self, to: IVec3) -> bool {
+        if to == self.last {
+            return false;
+        }
+        self.last = to;
+        let (low, high) = self.rect(to);
+        self.grid = self.base.clone();
+        self.changed = false;
+        for x in low.x..=high.x {
+            for y in low.y..=high.y {
+                for z in low.z..=high.z {
+                    self.apply(IVec3::new(x, y, z));
+                }
+            }
+        }
+        true
     }
 
     /// From the last cell to `to`, every cell between (a fast drag skips
@@ -154,6 +199,7 @@ pub struct Paint {
     painting: bool,
     kind: Option<String>,
     replace: bool,
+    shape: PaintShape,
     /// Where the pointer is over the viewport, and whether Ctrl/Cmd is held.
     hover: Option<(Vec2, bool)>,
     /// The stroke being dragged.
@@ -312,6 +358,23 @@ fn preview(draw: &mut DebugDraw, grid: &VoxelGrid, world: Mat4, stroke: Stroke, 
     }
 }
 
+/// A rectangle being dragged, from cell `low` to `high`: a see-through
+/// slab over its cells, outlined on top.
+fn rect_preview(draw: &mut DebugDraw, grid: &VoxelGrid, world: Mat4, low: IVec3, high: IVec3, color: Vec4) {
+    let tint = |alpha: f32| color.truncate().extend(alpha);
+    let (from, to) = (grid.corner(low), grid.corner(high + IVec3::ONE));
+    let grow = grid.cell * 0.01;
+    let place = world * Mat4::from_translation((from + to) * 0.5) * Mat4::from_scale(to - from + grow * 2.0);
+    let corner = |i: usize| place.transform_point3(Vec3::new((i & 1) as f32, ((i >> 1) & 1) as f32, ((i >> 2) & 1) as f32) - 0.5);
+    // The box's six faces, by their corners' indices.
+    for [a, b, c, d] in [[0, 1, 3, 2], [4, 5, 7, 6], [0, 1, 5, 4], [2, 3, 7, 6], [0, 2, 6, 4], [1, 3, 7, 5]] {
+        let face = [corner(a), corner(b), corner(c), corner(d)];
+        quad(&mut draw.depth_tested, face, tint(0.3));
+        quad(&mut draw.on_top, face, tint(0.06));
+    }
+    draw.on_top.box_lines_width(place, 2.5, color);
+}
+
 /// The ray through pixel `pointer` of a viewport of `size` seen through
 /// `view`, in the space of an entity placed by `world`: its origin (the
 /// near plane) and direction (not of unit length there).
@@ -357,7 +420,10 @@ impl Paint {
             Some(_) => (1, cell.y as f32 + 0.5, cell.y),
             None => (1, 0.0, 0),
         };
-        let mut drag = Drag { entity, index, grid, stroke, id, axis, plane, layer, last: cell, changed: false };
+        let base = grid.clone();
+        let shape = self.shape;
+        let mut drag =
+            Drag { entity, index, grid, stroke, id, axis, plane, layer, last: cell, changed: false, shape, start: cell, base };
         drag.apply(cell);
         Some(drag)
     }
@@ -386,9 +452,10 @@ impl Block for Paint {
                         self.finish(&mut events);
                     }
                 }
-                SceneCommand::Paint { kind, replace } => {
+                SceneCommand::Paint { kind, replace, shape } => {
                     self.kind = Some(kind.clone());
                     self.replace = *replace;
+                    self.shape = *shape;
                 }
                 _ => {}
             }
@@ -437,7 +504,7 @@ impl Block for Paint {
                     if let Some(drag) = &mut self.drag
                         && let Some((origin, direction)) = local_ray(world, &view, size, at)
                         && let Some(cell) = drag.cell_on_plane(origin, direction)
-                        && drag.stroke_to(cell)
+                        && drag.drag_to(cell)
                     {
                         written = Some((drag.entity, drag.grid.clone()));
                     }
@@ -465,7 +532,13 @@ impl Block for Paint {
                 if let Some((origin, direction)) = local_ray(world, &view, size, pointer)
                     && let Some(cell) = drag.cell_on_plane(origin, direction)
                 {
-                    preview(&mut io.write(self.draw), &drag.grid, world, drag.stroke.at(cell), None);
+                    match drag.shape {
+                        PaintShape::Free => preview(&mut io.write(self.draw), &drag.grid, world, drag.stroke.at(cell), None),
+                        PaintShape::Rect => {
+                            let (low, high) = drag.rect(drag.last);
+                            rect_preview(&mut io.write(self.draw), &drag.grid, world, low, high, drag.stroke.color());
+                        }
+                    }
                 }
             }
             None => {

@@ -104,6 +104,12 @@ test("Ctrl or Cmd pressed and let go with the pointer still: the pointer said ag
   key("keyup", "Control", false);
   assert.deepStrictEqual(pointers(), [["move", true], ["move", false], ["move", true], ["move", false]]);
   assert.match(page.byId("paint-mode").className, /\badd\b/);
+  // The rectangle toggle: sent with the kind, said in the badge.
+  page.sent.length = 0;
+  page.fire("paint-rect", "click", {});
+  const paint = page.sent.map((m) => m.command).filter((c) => c && c.type === "paint");
+  assert.deepStrictEqual(paint, [{ type: "paint", kind: "wall", replace: false, shape: "rect" }]);
+  assert.match(page.byId("paint-mode").textContent, /^Add rectangle: wall/);
   // Not while playing: the keys are the game's.
   page.fire("window", "message", { data: { type: "event", event: { type: "playing", on: true } } });
   page.sent.length = 0;

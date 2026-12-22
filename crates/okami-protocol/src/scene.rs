@@ -44,11 +44,13 @@ pub enum SceneCommand {
     Gizmo { mode: GizmoMode },
     /// What the painting tool paints: `kind`, one of [`SceneEvent::Ready`]'s
     /// `voxel_kinds`; `replace`: the cell under the pointer is repainted
-    /// instead of one added against its face.
+    /// instead of one added against its face; `shape`: what a drag paints.
     Paint {
         kind: String,
         #[serde(default)]
         replace: bool,
+        #[serde(default)]
+        shape: PaintShape,
     },
     /// The pointer over the viewport, in the frame's pixels.
     Pointer(Pointer),
@@ -150,6 +152,17 @@ pub enum GizmoMode {
     /// pointer, or the cell under it with `replace`); Ctrl/Cmd-click
     /// erases the cell under it. Answered by [`SceneEvent::VoxelsPainted`].
     Paint,
+}
+
+/// What a drag of the painting tool paints, on the plane it began on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PaintShape {
+    /// Every cell the pointer crosses.
+    #[default]
+    Free,
+    /// The rectangle from the cell it began on to the one under the pointer.
+    Rect,
 }
 
 /// What the pointer did over the viewport.

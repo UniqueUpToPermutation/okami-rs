@@ -3365,3 +3365,12 @@ WorldTransform of the camera as the view transform".
 - **One edit a stroke** (agent's): the file is written when the stroke
   is let go, so undo takes back what one drag did; the world has the
   cells as it goes, so what's painted shows at once.
+
+## 2026-12-22: painting rectangles
+
+- **A toggle, not a modifier** (agent's): Shift already pans the view and
+  Ctrl/Cmd erases, so a rectangle is a toolbar toggle (`shape: rect`)
+  that combines with replace and with erasing.
+- **Painted again from the grid as it was** (agent's): as the corner
+  moves the rectangle can shrink; painting over the stroke's own cells
+  would leave the larger one's behind.

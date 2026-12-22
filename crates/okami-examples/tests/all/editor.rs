@@ -7,7 +7,7 @@
 use std::{path::PathBuf, thread, time::Duration};
 
 use okami_editor::{GizmoMode, Handle, Image, Session};
-use okami_protocol::scene::{Pointer, PointerButton, PointerKind, SceneCommand, SceneEvent, Snap};
+use okami_protocol::scene::{PaintShape, Pointer, PointerButton, PointerKind, SceneCommand, SceneEvent, Snap};
 use okami_visual::{Camera, Transform, glam::Vec2};
 
 const WIDTH: u32 = 200;
@@ -888,7 +888,7 @@ fn painting(session: &mut Session) {
     session.render().unwrap();
     session.set_mode(GizmoMode::Paint);
     assert!(session.gizmo().is_none(), "no gizmo while painting");
-    session.command(SceneCommand::Paint { kind: "crate".into(), replace: false });
+    session.command(SceneCommand::Paint { kind: "crate".into(), replace: false, shape: PaintShape::Free });
     let centre = Vec2::new(WIDTH as f32 / 2.0, HEIGHT as f32 / 2.0);
     let click = |session: &mut Session, ctrl: bool| -> (String, VoxelGrid) {
         session.pointer(Pointer { ctrl, ..pointer(PointerKind::Down, centre) });
@@ -959,7 +959,7 @@ fn painting(session: &mut Session) {
     assert_eq!(painted(&grid), [IVec3::ZERO]);
     session.render().unwrap();
     // Replace: painted over with a new kind, the palette's next number.
-    session.command(SceneCommand::Paint { kind: "other".into(), replace: true });
+    session.command(SceneCommand::Paint { kind: "other".into(), replace: true, shape: PaintShape::Free });
     let (palette, grid) = click(session, false);
     assert_eq!(palette, r#"{ 1 = "crate", 2 = "other" }"#);
     assert_eq!(grid.kind_at(IVec3::ZERO).map(|k| &**k), Some("other"));
@@ -979,7 +979,7 @@ fn painting(session: &mut Session) {
         session.render().unwrap();
         toml::from_str(&format!("chunk = [8, 8, 8]\npalette = {palette}\ncells = \"{cells}\"\n")).unwrap()
     };
-    session.command(SceneCommand::Paint { kind: "crate".into(), replace: false });
+    session.command(SceneCommand::Paint { kind: "crate".into(), replace: false, shape: PaintShape::Free });
     // Along the floor in front of the cell, left to right: a row on layer 0, no gaps.
     let row_at = Vec2::new(centre.x, centre.y + 45.0);
     let grid = drag(session, row_at - Vec2::X * 60.0, row_at + Vec2::X * 60.0, false);
@@ -991,6 +991,31 @@ fn painting(session: &mut Session) {
     // Ctrl: back across it, on its front faces' plane: erased, the first cell left alone.
     let grid = drag(session, row_at + Vec2::X * 60.0, row_at - Vec2::X * 60.0, true);
     assert_eq!(painted(&grid), [IVec3::ZERO], "the row erased");
+    // A rectangle: from the cell the drag began on to the one it ends on, every
+    // cell between, on the floor; one edit.
+    session.command(SceneCommand::Paint { kind: "crate".into(), replace: false, shape: PaintShape::Rect });
+    let grid = drag(session, Vec2::new(centre.x - 50.0, centre.y + 35.0), Vec2::new(centre.x + 50.0, centre.y + 60.0), false);
+    let cells: Vec<IVec3> = painted(&grid).into_iter().filter(|&c| c != IVec3::ZERO).collect();
+    let low = cells.iter().fold(IVec3::MAX, |a, &c| a.min(c));
+    let high = cells.iter().fold(IVec3::MIN, |a, &c| a.max(c));
+    let (wide, deep) = (high.x - low.x + 1, high.z - low.z + 1);
+    assert!(wide >= 3 && deep >= 2, "a rectangle, not a line: {low} to {high}");
+    assert_eq!((low.y, high.y), (0, 0), "on the floor");
+    assert_eq!(cells.len() as i32, wide * deep, "filled: {cells:?}");
+    if let Ok(path) = std::env::var("OKAMI_SAVE_PAINT") {
+        // A rectangle being dragged, larger: its slab.
+        session.resize(800, 600);
+        session.render().unwrap();
+        session.pointer(pointer(PointerKind::Down, Vec2::new(250.0, 520.0)));
+        session.pointer(pointer(PointerKind::Move, Vec2::new(500.0, 560.0)));
+        for _ in 0..3 {
+            session.render().unwrap();
+        }
+        let image = session.render().unwrap();
+        image::save_buffer(path.replace(".png", "-rect.png"), &image.pixels, image.width, image.height, image::ColorType::Rgba8).unwrap();
+        session.pointer(pointer(PointerKind::Up, Vec2::new(500.0, 560.0)));
+        session.resize(WIDTH, HEIGHT);
+    }
     session.set_mode(GizmoMode::Translate);
 }
 

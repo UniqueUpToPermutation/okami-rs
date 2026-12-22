@@ -439,6 +439,14 @@ Where the code differs from the plan above, and why:
   it's let go: one edit, one undo, a stroke. A click is a stroke of one
   cell. While dragging, the preview is the plane's cell under the
   pointer.
+- **Rectangles** (owner: "paint a rectangle and not just individual
+  voxels"): the toolbar's rectangle toggle (`paint { shape: rect }`;
+  `free` by default). A drag then paints the rectangle from the cell it
+  began on to the one under the pointer, on the same plane a freehand
+  stroke keeps to (a floor area, a slab on a wall), painted again over
+  the grid as it was before the drag as the corner moves (so shrinking
+  it gives cells back), at most 256 cells a side. Add, replace and erase
+  alike; drawn as a see-through slab, outlined; one edit when let go.
 - **Which grid**: the selected one, or the one holding what's selected
   (a made entity, an override), else the file's only grid.
 - **Written**: the grid is set in the editor's world at once (its brushes
