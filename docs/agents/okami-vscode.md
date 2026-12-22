@@ -1268,7 +1268,9 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   `gizmo`; the helper's `voxels_painted { grid, palette, cells }` is
   written into the grid's `[entity.VoxelGrid]` by `sceneText.setVoxels`,
   one edit per stroke (a click or a drag): brushes.md, "As built (step
-  4)"); Home; **look
+  4)"; pressing or letting go of Ctrl, Cmd or Shift with the pointer
+  over the viewport sends a `move` where it last was, so the preview
+  turns to erasing and back without a move; not while playing); Home; **look
   through the scene's camera** (`#through`: sends `through { on }`; lit
   and enabled by the helper's `camera { through, available }`, so it
   goes out when the view is turned; not kept across a restart);

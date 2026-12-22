@@ -155,7 +155,31 @@ viewport.addEventListener("pointerup", (e) => {
 });
 viewport.addEventListener("pointerleave", (e) => {
   if (!viewport.hasPointerCapture(e.pointerId)) pointer("leave", e);
+  over = undefined;
 });
+
+// Ctrl/Cmd pressed or let go with the pointer still: the pointer said again
+// where it is, with the keys as they are now (the painting tool's preview
+// turns to erasing and back without a move). Not while playing: the game's.
+/** Where the pointer last was over the viewport. */
+/** @type {{ clientX: number, clientY: number } | undefined} */
+let over;
+viewport.addEventListener("pointermove", (e) => (over = { clientX: e.clientX, clientY: e.clientY }));
+viewport.addEventListener("pointerdown", (e) => (over = { clientX: e.clientX, clientY: e.clientY }));
+/** @param {{ ctrlKey: boolean, metaKey: boolean, shiftKey: boolean }} keys */
+function modifiers(keys) {
+  if (!over || play.classList.contains("on")) return;
+  const { ctrlKey, metaKey, shiftKey } = keys;
+  pointer("move", /** @type {any} */ ({ ...over, button: 0, ctrlKey, metaKey, shiftKey }));
+}
+for (const type of ["keydown", "keyup"]) {
+  window.addEventListener(type, (e) => {
+    const key = /** @type {KeyboardEvent} */ (e);
+    if (["Control", "Meta", "Shift"].includes(key.key) && !key.repeat) modifiers(key);
+  });
+}
+// Let go elsewhere (the window lost focus): none held.
+window.addEventListener("blur", () => modifiers({ ctrlKey: false, metaKey: false, shiftKey: false }));
 viewport.addEventListener(
   "wheel",
   (e) => {
