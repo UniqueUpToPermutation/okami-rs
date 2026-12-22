@@ -19,7 +19,7 @@ function show(items, message) {
     ...items.map((item) => {
       const tile = document.createElement("button");
       tile.className = item.current ? "tile current" : "tile";
-      tile.title = item.src ? item.kind : `${item.kind} (its picture isn't built yet: build the content)`;
+      tile.title = `${item.kind}${item.src ? "" : " (picture not built)"}\nHover and press 1–9 to bind a key; Backspace unbinds`;
       const picture = document.createElement("div");
       picture.className = "picture";
       if (item.src) {
@@ -29,10 +29,7 @@ function show(items, message) {
       } else {
         picture.textContent = item.kind.slice(0, 1).toUpperCase();
       }
-      const name = document.createElement("div");
-      name.className = "name";
-      name.textContent = item.kind;
-      tile.append(picture, name);
+      tile.append(picture);
       if (item.key) {
         const key = document.createElement("div");
         key.className = "key";

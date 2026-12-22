@@ -33,14 +33,14 @@ function register(context, log) {
     const editor = sceneEditor.currentEditor();
     const webview = shown.webview;
     if (!editor) {
-      webview.postMessage({ type: "palette", items: [], empty: "Open a scene to see its brushes." });
+      webview.postMessage({ type: "palette", items: [], empty: "Open a scene." });
       return;
     }
     const items = palette.paletteItems(editor, keys, (file) => webview.asWebviewUri(vscode.Uri.file(file)).toString());
     const tiles = items.map((item) => ({ ...item, style: palette.partStyle(item.part) }));
     const empty = tiles.length
       ? null
-      : "None of the game's brush types has an icon. Give one when registering it: game.voxel_brush(…).icon(BrushIcon::image(\"icons.png\")).";
+      : "No brushes with icons.";
     webview.postMessage({ type: "palette", items: tiles, empty });
   };
 
@@ -104,7 +104,7 @@ function html(webview, media) {
 <style>
   body { margin: 0; padding: 6px; font-family: var(--vscode-font-family); font-size: var(--vscode-font-size);
          color: var(--vscode-foreground); }
-  #tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(44px, 1fr)); gap: 4px; }
+  #tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(40px, 1fr)); gap: 4px; }
   .tile { position: relative; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 3px;
           border: 1px solid transparent; border-radius: 3px; background: none; color: inherit; font: inherit; cursor: pointer; }
   .tile:hover, .tile:focus { background: var(--vscode-list-hoverBackground); outline: none; }
@@ -112,17 +112,14 @@ function html(webview, media) {
   .picture { width: 32px; height: 32px; border-radius: 3px; background-repeat: no-repeat;
              background-color: var(--vscode-editorWidget-background); display: flex; align-items: center; justify-content: center;
              font-size: 14px; }
-  .name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10px; opacity: 0.85; }
   .key { position: absolute; top: 1px; right: 1px; min-width: 12px; padding: 0 3px; border-radius: 6px; text-align: center;
          background: var(--vscode-badge-background); color: var(--vscode-badge-foreground); font-size: 9px; line-height: 12px; }
   #empty { opacity: 0.7; padding: 4px; line-height: 1.4; }
-  #hint { opacity: 0.6; margin-top: 8px; line-height: 1.4; font-size: 11px; }
 </style>
 </head>
 <body>
 <div id="tiles"></div>
 <div id="empty"></div>
-<div id="hint">Click a brush to paint with it. Then, with the pointer over a brush, press 1–9 to give it that key (in the scene's viewport the key picks it); the same digit or Backspace takes it away.</div>
 <script nonce="${nonce}" src="${script}"></script>
 </body>
 </html>`;
