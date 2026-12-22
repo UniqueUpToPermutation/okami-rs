@@ -576,7 +576,10 @@ impl Block for Paint {
             }
         }
         // The painted grid's sets, for the palette: said when they change.
-        if !phase.playing() {
+        // Not while the edited scene is placed again (after each edit its
+        // text comes back, and it has no root for a step or two): that
+        // would say "every brush" and then the grid's sets again.
+        if !phase.playing() && io.read(self.edited).root.is_some() {
             let (edited, grids) = (io.read(self.edited), io.read(self.grids));
             let target = Self::target(&edited, &grids, &io.read(self.selected), &io.read(self.parents));
             let sets = target.and_then(|(e, _)| grids.view().get(e).map(|(g, ..)| g.sets.clone())).unwrap_or_default();

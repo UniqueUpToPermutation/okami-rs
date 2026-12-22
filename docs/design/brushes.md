@@ -335,7 +335,10 @@ pub fn game(game: &mut Game<'_>) -> Result<(), ModuleError> {
   written; none: every brush). `ready { voxel_sets }` says the game's
   sets (name and types, in order). The paint block says the painted
   grid's sets as `paint_sets { sets }` when they change (the selected
-  grid, the grid of what's selected, or the file's only one), and won't
+  grid, the grid of what's selected, or the file's only one; not while
+  the edited scene is placed again after an edit, when it has no root for
+  a step or two: that said "every brush" and back, and the palette
+  flickered at every stroke), and won't
   add or repaint with a type outside them (erasing is always allowed;
   no ghost is drawn). The Brush Palette shows that grid's sets, each
   under its name (names only when there's more than one group); a grid

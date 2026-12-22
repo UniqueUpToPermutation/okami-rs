@@ -369,8 +369,9 @@ pub struct Session {
     pub voxel_icons: Vec<okami_protocol::scene::VoxelIcon>,
     /// The brush sets, as `ready` said them.
     pub voxel_sets: Vec<okami_protocol::scene::VoxelSet>,
-    /// The painted grid's brush sets, as last said (`paint_sets`).
-    pub paint_sets: Option<Vec<String>>,
+    /// The painted grid's brush sets, every time they're said
+    /// (`paint_sets`), in order.
+    pub paint_sets: Vec<Vec<String>>,
     /// Content's thread and the play's.
     pub threads: Threads,
     stopped: bool,
@@ -436,7 +437,7 @@ impl Session {
                 made: None,
                 voxel_icons: Vec::new(),
                 voxel_sets: Vec::new(),
-                paint_sets: None,
+                paint_sets: Vec::new(),
                 threads,
                 stopped: false,
             }),
@@ -490,7 +491,7 @@ impl Session {
                     self.voxel_icons = voxel_icons.clone();
                     self.voxel_sets = voxel_sets.clone();
                 }
-                SceneEvent::PaintSets { sets } => self.paint_sets = Some(sets.clone()),
+                SceneEvent::PaintSets { sets } => self.paint_sets.push(sets.clone()),
                 _ => {}
             }
         }

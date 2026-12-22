@@ -1093,15 +1093,24 @@ fn painting(session: &mut Session) {
     };
     assert_eq!(session.scene(&with_sets(r#"["walls"]"#)), Ok(2));
     session.render().unwrap();
-    assert_eq!(session.paint_sets.as_deref(), Some(&["walls".to_string()][..]), "the painted grid's sets said");
+    assert_eq!(session.paint_sets.last().map(Vec::as_slice), Some(&["walls".to_string()][..]), "the painted grid's sets said");
     session.pointer(pointer(PointerKind::Down, centre));
     let events = session.pointer(pointer(PointerKind::Up, centre));
     assert!(!events.iter().any(|e| matches!(e, SceneEvent::VoxelsPainted { .. })), "crate isn't a wall: {events:?}");
     assert_eq!(session.scene(&with_sets(r#"["walls", "crates"]"#)), Ok(2));
     session.render().unwrap();
-    assert_eq!(session.paint_sets.as_deref().map(<[String]>::len), Some(2));
-    let (palette, _) = click(session, false);
+    assert_eq!(session.paint_sets.last().map(Vec::len), Some(2));
+    let (palette, grid) = click(session, false);
     assert_eq!(palette, r#"{ 1 = "crate" }"#, "crate is in crates");
+    // The text written back (as the extension does after a stroke): placed
+    // again, the grid's sets aren't said to be none on the way.
+    let said = session.paint_sets.len();
+    let painted = format!("{}palette = {palette}\ncells = \"{}\"\n", with_sets(r#"["walls", "crates"]"#), grid.cells_text());
+    assert_eq!(session.scene(&painted), Ok(2));
+    for _ in 0..3 {
+        session.render().unwrap();
+    }
+    assert!(session.paint_sets[said..].iter().all(|s| s.len() == 2), "never none while reloading: {:?}", &session.paint_sets[said..]);
     session.set_mode(GizmoMode::Translate);
 }
 

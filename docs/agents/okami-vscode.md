@@ -1340,7 +1340,8 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   there's more than one group). The scene editor's page is told the
   types allowed (`paint-allowed`, `allowedKinds`; null: all): number keys
   skip the others, and its badge says when the one painted is outside
-  them:
+  them. The view sends the page nothing it already shows (the scene
+  editor says changes many times a second; each rebuilt every tile):
   `editor.iconFile` finds the picture (a picture file in content as it
   is, else the asset's thumbnail in the built content's `@thumbnails`),
   `partStyle` shows an icon's part by background size and position. A

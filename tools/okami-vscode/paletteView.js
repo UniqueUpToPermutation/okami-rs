@@ -28,19 +28,29 @@ function register(context, log) {
   let shown;
   let ready = false;
 
+  /** What the page shows, as last sent: the same again isn't sent (it would
+   * rebuild every tile, and the scene editor says changes many times a second). */
+  let sent = "";
+  /** @param {unknown} message */
+  const post = (message) => {
+    const text = JSON.stringify(message);
+    if (!shown || text === sent) return;
+    sent = text;
+    shown.webview.postMessage(message);
+  };
   const send = () => {
     if (!shown || !ready) return;
     const editor = sceneEditor.currentEditor();
     const webview = shown.webview;
     if (!editor) {
-      webview.postMessage({ type: "palette", groups: [], empty: "Open a scene." });
+      post({ type: "palette", groups: [], empty: "Open a scene." });
       return;
     }
     const groups = palette
       .paletteGroups(editor, keys, (file) => webview.asWebviewUri(vscode.Uri.file(file)).toString())
       .map((g) => ({ set: g.set, items: g.items.map((item) => ({ ...item, style: palette.partStyle(item.part) })) }));
     const empty = groups.length ? null : (editor.paintSets || []).length ? "No brushes in this grid's sets." : "The game has no brushes.";
-    webview.postMessage({ type: "palette", groups, empty });
+    post({ type: "palette", groups, empty });
   };
 
   context.subscriptions.push(
@@ -48,6 +58,7 @@ function register(context, log) {
       resolveWebviewView(view) {
         shown = view;
         ready = false;
+        sent = ""; // a new page shows nothing yet
         // The project's files (content pictures, built thumbnails) and the page's own.
         const roots = (vscode.workspace.workspaceFolders || []).map((f) => f.uri);
         view.webview.options = { enableScripts: true, localResourceRoots: [media, ...roots] };
@@ -61,6 +72,7 @@ function register(context, log) {
           switch (message && message.type) {
             case "ready":
               ready = true;
+              sent = ""; // the page (re)loaded: empty
               send();
               return;
             case "pick":
