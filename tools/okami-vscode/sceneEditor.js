@@ -981,8 +981,9 @@ function pageHtml(webview, media) {
   #modes button[data-mode="paint"].none { display: none; }
   #paint-tools { display: none; gap: 1px; margin-right: 6px; }
   #paint-tools.on { display: flex; }
-  /* What a click does while painting (the keys held), top left: clear of the toolbar and the snap bar. */
-  #paint-mode { display: none; position: absolute; left: 6px; top: 6px; padding: 3px 10px;
+  /* What a click does while painting (the keys held), bottom right: the toolbar is top right, the snap
+     bar bottom left; at most half the width, wrapping, so it reaches neither however narrow the view. */
+  #paint-mode { display: none; position: absolute; right: 6px; bottom: 6px; max-width: 50%; text-align: right; padding: 3px 10px;
                 border-radius: 2px; font-size: 12px; pointer-events: none; color: #fff; background: rgba(40, 150, 200, 0.85); }
   #paint-mode.on { display: block; }
   #paint-mode.replace { background: rgba(200, 150, 30, 0.9); }

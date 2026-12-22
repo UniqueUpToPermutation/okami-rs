@@ -1273,7 +1273,7 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   4)"; pressing or letting go of Ctrl, Cmd or Shift with the pointer
   over the viewport sends a `move` where it last was, so the preview
   turns to erasing and back without a move; not while playing; a badge
-  at the viewport's top left while painting says what a click does,
+  at the viewport's bottom right while painting (clear of the toolbar, top right, and the snap bar, bottom left; at most half the width, wrapping) says what a click does,
   Add / Replace / Erase, following the keys as the page sees them;
   `test/sceneView.test.js` runs the page on a fake DOM; keys reach the
   page only while the viewport has focus, as in any webview); Home; **look
