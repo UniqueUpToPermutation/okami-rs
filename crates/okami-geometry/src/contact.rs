@@ -123,15 +123,22 @@ pub fn contact(a: &Placed, b: &Placed) -> Option<Contact> {
 
 
 const MAX_CAST_STEPS: usize = 32;
+/// Touching, a motion closes on B only if it goes into B's normal by more
+/// than this much of its length: a motion clipped onto the plane it
+/// touches (a slide along it) is along it, whatever rounding left.
+const CLOSING: f32 = 1e-4;
 
 /// When A, moved by `motion · t` for `t` in `0..=max_t`, first touches B.
-/// `Some` with `t` 0 if they already touch; `None` if A misses B or moves
-/// away from it.
+/// `Some` with `t` 0 if they already touch and A moves into B; `None` if A
+/// misses B, or moves away from it or along it (touching, a motion that
+/// doesn't close on B's normal: a foot resting on a ledge's rim walking
+/// off it isn't stopped by the rim).
 ///
 /// Conservative advancement: move A by its gap ÷ how fast it closes, and
 /// again, until within [`CAST_TOLERANCE`]. Under translation the gap is a
 /// convex function of `t`, so each step lands short of the surface, never
-/// through it, and the steps close in quickly.
+/// through it, and the steps close in quickly; and a gap that isn't
+/// closing where they touch never closes later.
 pub fn shape_cast(a: &Placed, motion: Vec3, b: &Placed, max_t: f32) -> Option<CastHit> {
     if !motion.is_finite() || !max_t.is_finite() || max_t < 0.0 {
         return None;
@@ -141,14 +148,15 @@ pub fn shape_cast(a: &Placed, motion: Vec3, b: &Placed, max_t: f32) -> Option<Ca
         let moved = a.translated(motion * t);
         let Some(c) = closest(&moved, b) else {
             // Touching: at the start, or (rounding) a step reached it.
-            let normal = contact(&moved, b).map_or(-motion.normalize_or_zero(), |c| c.normal);
-            let point = contact(&moved, b).map_or(moved.core.any_point(), |c| c.point_b);
-            return Some(CastHit { t, normal, point });
+            let touch = contact(&moved, b);
+            let normal = touch.map_or(-motion.normalize_or_zero(), |c| c.normal);
+            let point = touch.map_or(moved.core.any_point(), |c| c.point_b);
+            return (-motion.dot(normal) > CLOSING * motion.length()).then_some(CastHit { t, normal, point });
         };
-        if c.distance <= CAST_TOLERANCE {
-            return Some(CastHit { t, normal: c.normal, point: c.point_b });
-        }
         let closing = -motion.dot(c.normal);
+        if c.distance <= CAST_TOLERANCE {
+            return (closing > CLOSING * motion.length()).then_some(CastHit { t, normal: c.normal, point: c.point_b });
+        }
         if closing <= 0.0 {
             return None;
         }
@@ -374,6 +382,36 @@ mod tests {
         let hit = shape_cast(&sphere(1.0, Vec3::ZERO), Vec3::X, &sphere(1.0, Vec3::new(1.5, 0.0, 0.0)), 1.0).unwrap();
         assert_eq!(hit.t, 0.0);
         assert!(near3(hit.normal, Vec3::NEG_X, 1e-5), "{hit:?}");
+    }
+
+    #[test]
+    fn a_cast_already_touching_moving_away_or_along_misses() {
+        let (a, b) = (sphere(1.0, Vec3::ZERO), sphere(1.0, Vec3::new(1.5, 0.0, 0.0)));
+        assert_eq!(shape_cast(&a, Vec3::NEG_X, &b, 1.0), None, "away");
+        // Touching, within the tolerance: away and along miss, into hits.
+        let (ball, block) = (sphere(0.5, Vec3::new(0.0, 1.0 + CAST_TOLERANCE * 0.5, 0.0)), cube(0.5, Vec3::ZERO));
+        assert_eq!(shape_cast(&ball, Vec3::Y, &block, 1.0), None, "up, away");
+        assert_eq!(shape_cast(&ball, Vec3::X * 0.2, &block, 1.0), None, "along its top");
+        assert_eq!(shape_cast(&ball, Vec3::NEG_Y, &block, 1.0).map(|h| h.t), Some(0.0), "into it");
+    }
+
+    /// A capsule's foot resting on a box's rim (a curb's edge, from
+    /// beside it), a hair inside the tolerance: walking off, away from
+    /// the box or along the rim, isn't stopped by it; walking onto it is.
+    #[test]
+    fn a_foot_on_a_rim_walks_off_it() {
+        let curb = Convex::Cuboid { half_extents: Vec3::splat(0.5) }
+            .placed(Mat4::from_scale_rotation_translation(Vec3::new(4.0, 0.25, 1.0), Quat::IDENTITY, Vec3::new(0.0, 0.125, 0.5)))
+            .unwrap();
+        // The rim: z 0, y 0.25. The foot's sphere (radius 0.3) a little
+        // before it, touching it from above.
+        let dz = 0.042;
+        let y = 0.25 + (0.3f32 * 0.3 - dz * dz).sqrt() + CAST_TOLERANCE * 0.5;
+        let foot = capsule(0.5, 0.3, Vec3::new(0.0, y + 0.5, -dz));
+        assert!(closest(&foot, &curb).is_some_and(|c| c.distance <= CAST_TOLERANCE), "touching");
+        assert_eq!(shape_cast(&foot, Vec3::new(0.0, 0.0, -0.2), &curb, 1.0), None, "back off it");
+        assert_eq!(shape_cast(&foot, Vec3::new(0.2, 0.0, 0.0), &curb, 1.0), None, "along the rim");
+        assert_eq!(shape_cast(&foot, Vec3::new(0.0, 0.0, 0.2), &curb, 1.0).map(|h| h.t), Some(0.0), "onto it");
     }
 
     /// For random casts: where one hits, A there is within the tolerance of

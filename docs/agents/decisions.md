@@ -3200,3 +3200,21 @@ WorldTransform of the camera as the view transform".
   one thread may borrow the world); the text comes back in `PlayFrame`.
 - **Snapping moved to the bottom left of the viewport** (owner), its own
   bar, out of the top-right toolbar; the error box sits above it.
+
+## 2026-12-22: a cast that starts touching hits only if it closes
+
+- **The maze's player stuck on a curb's rim** (owner's dump,
+  `tmp.scene.toml`): its foot rested on the curb's edge 0.0001 deep,
+  inside `CAST_TOLERANCE`, and `shape_cast` answered t = 0 to every
+  motion, so each slide travelled nothing, every way, even straight off.
+- **Fix in okami-geometry** (agent's): touching at the start (or within the
+  tolerance), a cast is a hit only if the motion goes into B's normal by
+  more than `CLOSING` (1e-4) of its length. Exact for convex shapes: under
+  translation the gap is convex in t, so a gap not closing where they
+  touch never closes. The relative threshold matters: the solver clips a
+  motion onto the plane it touched, and rounding left a closing speed a
+  hair above 0, which hit again and looped.
+- Tests: `a_cast_already_touching_moving_away_or_along_misses`,
+  `a_foot_on_a_rim_walks_off_it` (okami-geometry), and
+  `a_foot_resting_on_a_curbs_rim_walks_every_way` (okami-sim, the dump's
+  exact place; fails without the fix).

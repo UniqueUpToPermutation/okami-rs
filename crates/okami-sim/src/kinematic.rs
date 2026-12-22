@@ -1207,4 +1207,29 @@ mod tests {
         let still = contact_with(&things[0].motion, 10).map_or(0.0, |c| c.impulse);
         assert!(still < 1e-3, "resting: {still}");
     }
+
+    /// The maze's curb (a box scaled 4 × 0.25 × 1, as the maze builds
+    /// them) and the place a player got stuck (a scene editor dump): its
+    /// foot resting on the curb's rim, 0.0001 into it. Casts touching the
+    /// rim stopped every move at once; now walking off, along and onto it
+    /// all move, with or without a fall's push down.
+    #[test]
+    fn a_foot_resting_on_a_curbs_rim_walks_every_way() {
+        let mut world = CollisionWorld::new();
+        let mut delta = CollisionWorldDelta::new(Owner::Sim);
+        delta.add_scene(LEVEL);
+        let unit = NodeCollider::Primitive(Convex::Cuboid { half_extents: Vec3::splat(0.5) });
+        let scaled = |s: Vec3, t: Vec3| Mat4::from_scale_rotation_translation(s, glam::Quat::IDENTITY, t);
+        delta.set(LEVEL, 10, unit.clone(), scaled(Vec3::new(17.0, 1.0, 13.0), Vec3::new(8.0, -0.5, 6.0)), 1, u32::MAX, Owner::Sim);
+        delta.set(LEVEL, 11, unit, scaled(Vec3::new(4.0, 0.25, 1.0), Vec3::new(7.5, 0.125, 7.0)), 1, u32::MAX, Owner::Sim);
+        world.apply(&delta, |r| panic!("{r:?}"));
+        let feet = Vec3::new(6.324805, 0.24712439, 6.4580364);
+        for walk in [Vec3::NEG_Z, Vec3::Z, Vec3::X, Vec3::NEG_X] {
+            for down in [0.0, 0.5] {
+                let m = step(&world, feet, walk * 4.0 - Vec3::Y * down, true, DT);
+                let along = m.moved.dot(walk);
+                assert!(along > 0.15, "walking {walk} (down {down}): moved {} of 0.2", m.moved);
+            }
+        }
+    }
 }
