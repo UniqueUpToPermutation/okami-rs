@@ -1,0 +1,517 @@
+//! The grid: [`VoxelCells`] (a sparse map of chunks of `u32`s, unbounded),
+//! its [`Palette`], and the [`VoxelGrid`] component (docs/design/brushes.md §2).
+
+use std::{
+    collections::{BTreeMap, HashMap},
+    sync::Arc,
+};
+
+use base64::Engine as _;
+use glam::{IVec3, UVec3, Vec3};
+use okami_ecs::Component;
+use serde::{Deserialize, Serialize};
+
+/// A chunk's size in cells, at most, per axis (a chunk is allocated
+/// whole: 256³ is 64 MiB).
+pub const MAX_CHUNK: u32 = 256;
+
+/// The cells' binary form's version ([`VoxelCells::encode`]).
+const VERSION: u8 = 1;
+
+/// One chunk: its cells' palette numbers (0: empty), x fastest, then y,
+/// then z; and how many are painted (none: the chunk is dropped).
+#[derive(Debug, Clone, PartialEq)]
+struct Chunk {
+    cells: Box<[u32]>,
+    painted: u32,
+}
+
+/// A grid's cells: palette numbers by cell coordinate (any, negative too),
+/// 0 empty. Kept as a sparse map of chunks (the grid's chunk size): a
+/// chunk is made when a cell in it is painted and dropped when its last
+/// is erased, so painting may go on in any direction. Cloning shares the
+/// chunks (an `Arc` each): a changed chunk is copied, the rest stay
+/// shared, so snapshots are cheap.
+#[derive(Debug, Clone, PartialEq)]
+pub struct VoxelCells {
+    size: UVec3,
+    chunks: HashMap<IVec3, Arc<Chunk>>,
+}
+
+impl Default for VoxelCells {
+    fn default() -> Self {
+        Self::new(UVec3::splat(16))
+    }
+}
+
+impl VoxelCells {
+    /// Empty, its chunks `size` cells (each axis 1 to [`MAX_CHUNK`]).
+    pub fn new(size: UVec3) -> Self {
+        Self { size: size.clamp(UVec3::ONE, UVec3::splat(MAX_CHUNK)), chunks: HashMap::new() }
+    }
+
+    /// A chunk's size in cells.
+    pub fn chunk_size(&self) -> UVec3 {
+        self.size
+    }
+
+    /// The chunk `cell` is in.
+    pub fn chunk_of(&self, cell: IVec3) -> IVec3 {
+        cell.div_euclid(self.size.as_ivec3())
+    }
+
+    /// The first cell of `chunk` (its other cells: up to `chunk_size` more).
+    pub fn chunk_min(&self, chunk: IVec3) -> IVec3 {
+        chunk * self.size.as_ivec3()
+    }
+
+    fn index(&self, cell: IVec3) -> (IVec3, usize) {
+        let size = self.size.as_ivec3();
+        let local = cell.rem_euclid(size);
+        (cell.div_euclid(size), (local.x + size.x * (local.y + size.y * local.z)) as usize)
+    }
+
+    fn cell_at(&self, chunk: IVec3, index: usize) -> IVec3 {
+        let size = self.size.as_ivec3();
+        let i = index as i32;
+        self.chunk_min(chunk) + IVec3::new(i % size.x, (i / size.x) % size.y, i / (size.x * size.y))
+    }
+
+    /// `cell`'s palette number (0: empty).
+    pub fn get(&self, cell: IVec3) -> u32 {
+        let (chunk, i) = self.index(cell);
+        self.chunks.get(&chunk).map_or(0, |c| c.cells[i])
+    }
+
+    /// Paint `cell` with `id` (0: erase): what it was.
+    pub fn set(&mut self, cell: IVec3, id: u32) -> u32 {
+        let (key, i) = self.index(cell);
+        let volume = self.size.element_product() as usize;
+        let chunk = match self.chunks.get_mut(&key) {
+            Some(chunk) => chunk,
+            None if id == 0 => return 0,
+            None => self.chunks.entry(key).or_insert_with(|| Arc::new(Chunk { cells: vec![0; volume].into(), painted: 0 })),
+        };
+        let was = chunk.cells[i];
+        if was == id {
+            return was;
+        }
+        let chunk = Arc::make_mut(chunk);
+        chunk.cells[i] = id;
+        match (was, id) {
+            (0, _) => chunk.painted += 1,
+            (_, 0) => chunk.painted -= 1,
+            _ => {}
+        }
+        if chunk.painted == 0 {
+            self.chunks.remove(&key);
+        }
+        was
+    }
+
+    /// The chunks that have a painted cell, in coordinate order.
+    pub fn chunks(&self) -> Vec<IVec3> {
+        let mut keys: Vec<IVec3> = self.chunks.keys().copied().collect();
+        keys.sort_by_key(|k| k.to_array());
+        keys
+    }
+
+    /// Whether `chunk` has a painted cell.
+    pub fn has_chunk(&self, chunk: IVec3) -> bool {
+        self.chunks.contains_key(&chunk)
+    }
+
+    /// `chunk`'s painted cells and their numbers.
+    pub fn chunk_cells(&self, chunk: IVec3) -> impl Iterator<Item = (IVec3, u32)> + '_ {
+        let cells = self.chunks.get(&chunk).map(|c| &c.cells[..]).unwrap_or(&[]);
+        cells.iter().enumerate().filter(|(_, id)| **id != 0).map(move |(i, id)| (self.cell_at(chunk, i), *id))
+    }
+
+    /// Every painted cell and its number, chunk by chunk in coordinate order.
+    pub fn painted(&self) -> impl Iterator<Item = (IVec3, u32)> + '_ {
+        self.chunks().into_iter().flat_map(move |chunk| self.chunk_cells(chunk).collect::<Vec<_>>())
+    }
+
+    /// How many cells are painted.
+    pub fn len(&self) -> usize {
+        self.chunks.values().map(|c| c.painted as usize).sum()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.chunks.is_empty()
+    }
+
+    /// The same cells in chunks of `size`.
+    pub fn rechunked(&self, size: UVec3) -> Self {
+        let mut out = Self::new(size);
+        for (cell, id) in self.painted() {
+            out.set(cell, id);
+        }
+        out
+    }
+
+    /// Every cell whose number differs from `before`'s: (cell, was, now),
+    /// in coordinate order. Chunks both share (the same `Arc`) are skipped.
+    pub fn changes_from(&self, before: &VoxelCells) -> Vec<(IVec3, u32, u32)> {
+        let mut out = Vec::new();
+        if self.size == before.size {
+            let mut keys: Vec<IVec3> = self.chunks.keys().chain(before.chunks.keys()).copied().collect();
+            keys.sort_by_key(|k| k.to_array());
+            keys.dedup();
+            let volume = self.size.element_product() as usize;
+            for key in keys {
+                let (now, was) = (self.chunks.get(&key), before.chunks.get(&key));
+                if let (Some(a), Some(b)) = (now, was)
+                    && Arc::ptr_eq(a, b)
+                {
+                    continue;
+                }
+                for i in 0..volume {
+                    let (n, w) = (now.map_or(0, |c| c.cells[i]), was.map_or(0, |c| c.cells[i]));
+                    if n != w {
+                        out.push((self.cell_at(key, i), w, n));
+                    }
+                }
+            }
+        } else {
+            let was: HashMap<IVec3, u32> = before.painted().collect();
+            let now: HashMap<IVec3, u32> = self.painted().collect();
+            for (&cell, &n) in &now {
+                let w = was.get(&cell).copied().unwrap_or(0);
+                if n != w {
+                    out.push((cell, w, n));
+                }
+            }
+            for (&cell, &w) in &was {
+                if !now.contains_key(&cell) {
+                    out.push((cell, w, 0));
+                }
+            }
+        }
+        out.sort_by_key(|(cell, ..)| cell.to_array());
+        out
+    }
+
+    /// The binary form, base64 (design/brushes.md §2): a version byte, the
+    /// chunk size (three `u32`s), the number of chunks, then each chunk in
+    /// coordinate order: its coordinate (three `i32`s), its number of runs,
+    /// and the runs (`count`, `id`: `u32`s), x fastest. Little-endian. The
+    /// same cells always give the same text; none give `""`.
+    pub fn encode(&self) -> String {
+        if self.is_empty() {
+            return String::new();
+        }
+        let mut bytes = vec![VERSION];
+        let put = |bytes: &mut Vec<u8>, v: u32| bytes.extend_from_slice(&v.to_le_bytes());
+        for v in self.size.to_array() {
+            put(&mut bytes, v);
+        }
+        let keys = self.chunks();
+        put(&mut bytes, keys.len() as u32);
+        for key in keys {
+            for v in key.to_array() {
+                bytes.extend_from_slice(&v.to_le_bytes());
+            }
+            let mut runs: Vec<(u32, u32)> = Vec::new();
+            for &id in self.chunks[&key].cells.iter() {
+                match runs.last_mut() {
+                    Some((count, last)) if *last == id => *count += 1,
+                    _ => runs.push((1, id)),
+                }
+            }
+            put(&mut bytes, runs.len() as u32);
+            for (count, id) in runs {
+                put(&mut bytes, count);
+                put(&mut bytes, id);
+            }
+        }
+        base64::engine::general_purpose::STANDARD.encode(bytes)
+    }
+
+    /// Read [`encode`](Self::encode)'s text into chunks of `size` (the
+    /// text's own chunk size if they differ: re-chunked). A broken text,
+    /// or one of a newer version, is an error, never a panic.
+    pub fn decode(text: &str, size: UVec3) -> Result<Self, String> {
+        let text = text.trim();
+        if text.is_empty() {
+            return Ok(Self::new(size));
+        }
+        let bytes = base64::engine::general_purpose::STANDARD.decode(text).map_err(|e| format!("cells: not base64 ({e})"))?;
+        let mut r = Reader { bytes: &bytes, at: 0 };
+        let version = r.take(1)?[0];
+        if version != VERSION {
+            return Err(format!("cells: version {version} (this program reads {VERSION})"));
+        }
+        let own = UVec3::new(r.u32()?, r.u32()?, r.u32()?);
+        if own.min_element() == 0 || own.max_element() > MAX_CHUNK {
+            return Err(format!("cells: a chunk of {own} cells"));
+        }
+        let mut cells = Self::new(own);
+        let volume = own.element_product() as usize;
+        let chunks = r.u32()?;
+        for _ in 0..chunks {
+            let coord = IVec3::new(r.u32()? as i32, r.u32()? as i32, r.u32()? as i32);
+            let runs = r.u32()?;
+            let mut data = Vec::with_capacity(volume);
+            for _ in 0..runs {
+                let (count, id) = (r.u32()? as usize, r.u32()?);
+                if data.len() + count > volume {
+                    return Err("cells: a chunk's runs overflow it".into());
+                }
+                data.resize(data.len() + count, id);
+            }
+            if data.len() != volume {
+                return Err("cells: a chunk's runs don't fill it".into());
+            }
+            let painted = data.iter().filter(|id| **id != 0).count() as u32;
+            if painted > 0 {
+                cells.chunks.insert(coord, Arc::new(Chunk { cells: data.into(), painted }));
+            }
+        }
+        let size = size.clamp(UVec3::ONE, UVec3::splat(MAX_CHUNK));
+        Ok(if size == own { cells } else { cells.rechunked(size) })
+    }
+}
+
+/// Reads [`VoxelCells::decode`]'s bytes, never past their end.
+struct Reader<'a> {
+    bytes: &'a [u8],
+    at: usize,
+}
+
+impl<'a> Reader<'a> {
+    fn take(&mut self, n: usize) -> Result<&'a [u8], String> {
+        let slice = self.bytes.get(self.at..self.at + n).ok_or("cells: cut short")?;
+        self.at += n;
+        Ok(slice)
+    }
+
+    fn u32(&mut self) -> Result<u32, String> {
+        let b = self.take(4)?;
+        Ok(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+    }
+}
+
+/// Palette numbers' brush types, by name (`1 = "wall"`); 0 is empty.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Palette {
+    kinds: BTreeMap<u32, Arc<str>>,
+}
+
+impl Palette {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// `id`'s type (`None` for 0 or a number it doesn't have).
+    pub fn kind(&self, id: u32) -> Option<&Arc<str>> {
+        self.kinds.get(&id)
+    }
+
+    /// The number of the type named `kind`.
+    pub fn id_of(&self, kind: &str) -> Option<u32> {
+        self.kinds.iter().find(|(_, k)| &***k == kind).map(|(id, _)| *id)
+    }
+
+    /// `id` is `kind` (0 can't be: it's empty).
+    pub fn set(&mut self, id: u32, kind: &str) {
+        if id != 0 {
+            self.kinds.insert(id, kind.into());
+        }
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (u32, &Arc<str>)> {
+        self.kinds.iter().map(|(id, kind)| (*id, kind))
+    }
+}
+
+/// A voxel grid: cells painted with palette numbers, each a brush of its
+/// number's type (design/brushes.md). The entity's transform places cell
+/// (0, 0, 0)'s corner; a cell is `cell` in size, along +x +y +z.
+///
+/// In a scene file:
+///
+/// ```toml
+/// [entity.VoxelGrid]
+/// cell = [1.0, 1.0, 1.0]     # a cell's size, per axis
+/// chunk = [32, 8, 32]        # a chunk's size in cells (each axis at most 256)
+/// palette = { 1 = "wall", 2 = "crate" }
+/// cells = "AQ…"              # binary, base64 (VoxelCells::encode): written by tools
+/// ```
+///
+/// Cloning is cheap (the palette and the cells are shared).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "VoxelGridFile", into = "VoxelGridFile")]
+pub struct VoxelGrid {
+    pub cell: Vec3,
+    pub palette: Arc<Palette>,
+    pub cells: Arc<VoxelCells>,
+}
+
+impl Default for VoxelGrid {
+    fn default() -> Self {
+        Self { cell: Vec3::ONE, palette: Arc::default(), cells: Arc::new(VoxelCells::new(UVec3::splat(16))) }
+    }
+}
+
+impl Component for VoxelGrid {}
+
+impl VoxelGrid {
+    /// Empty: cells of `cell`, chunks of `chunk` cells.
+    pub fn new(cell: Vec3, chunk: UVec3) -> Self {
+        Self { cell, palette: Arc::default(), cells: Arc::new(VoxelCells::new(chunk)) }
+    }
+
+    /// With `kind` as number `id`.
+    pub fn with_kind(mut self, id: u32, kind: &str) -> Self {
+        Arc::make_mut(&mut self.palette).set(id, kind);
+        self
+    }
+
+    /// Paint `cell` with `id` (0: erase).
+    pub fn paint(&mut self, cell: IVec3, id: u32) -> &mut Self {
+        Arc::make_mut(&mut self.cells).set(cell, id);
+        self
+    }
+
+    /// The type painted at `cell`, if any.
+    pub fn kind_at(&self, cell: IVec3) -> Option<&Arc<str>> {
+        self.palette.kind(self.cells.get(cell))
+    }
+
+    /// Where `cell`'s corner is, in the grid's entity's space.
+    pub fn corner(&self, cell: IVec3) -> Vec3 {
+        cell.as_vec3() * self.cell
+    }
+
+    /// Where `cell`'s middle is, in the grid's entity's space.
+    pub fn centre(&self, cell: IVec3) -> Vec3 {
+        (cell.as_vec3() + 0.5) * self.cell
+    }
+}
+
+/// [`VoxelGrid`] as a file writes it.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct VoxelGridFile {
+    #[serde(default = "one")]
+    cell: [f32; 3],
+    #[serde(default = "sixteen")]
+    chunk: [u32; 3],
+    #[serde(default)]
+    palette: BTreeMap<String, String>,
+    #[serde(default)]
+    cells: String,
+}
+
+fn one() -> [f32; 3] {
+    [1.0; 3]
+}
+
+fn sixteen() -> [u32; 3] {
+    [16; 3]
+}
+
+impl TryFrom<VoxelGridFile> for VoxelGrid {
+    type Error = String;
+
+    fn try_from(file: VoxelGridFile) -> Result<Self, String> {
+        let cell = Vec3::from_array(file.cell);
+        if !cell.is_finite() || cell.min_element() <= 0.0 {
+            return Err(format!("cell: {cell} (each part above 0)"));
+        }
+        let chunk = UVec3::from_array(file.chunk);
+        if chunk.min_element() == 0 || chunk.max_element() > MAX_CHUNK {
+            return Err(format!("chunk: {chunk} (each part 1 to {MAX_CHUNK})"));
+        }
+        let mut palette = Palette::new();
+        for (id, kind) in &file.palette {
+            match id.parse::<u32>() {
+                Ok(0) | Err(_) => return Err(format!("palette: `{id}` isn't a number above 0")),
+                Ok(id) => palette.set(id, kind),
+            }
+        }
+        let cells = VoxelCells::decode(&file.cells, chunk)?;
+        Ok(Self { cell, palette: Arc::new(palette), cells: Arc::new(cells) })
+    }
+}
+
+impl From<VoxelGrid> for VoxelGridFile {
+    fn from(grid: VoxelGrid) -> Self {
+        Self {
+            cell: grid.cell.to_array(),
+            chunk: grid.cells.chunk_size().to_array(),
+            palette: grid.palette.iter().map(|(id, kind)| (id.to_string(), kind.to_string())).collect(),
+            cells: grid.cells.encode(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cells_paint_anywhere_and_chunks_come_and_go() {
+        let mut cells = VoxelCells::new(UVec3::new(4, 2, 4));
+        assert_eq!(cells.set(IVec3::new(-5, 3, 100), 7), 0);
+        assert_eq!(cells.get(IVec3::new(-5, 3, 100)), 7);
+        assert_eq!(cells.chunk_of(IVec3::new(-5, 3, 100)), IVec3::new(-2, 1, 25));
+        assert_eq!(cells.chunks().len(), 1);
+        cells.set(IVec3::new(-5, 3, 100), 0);
+        assert!(cells.is_empty(), "its last cell erased, the chunk goes");
+        assert_eq!(cells.set(IVec3::ZERO, 0), 0, "erasing nothing makes no chunk");
+        assert!(cells.is_empty());
+    }
+
+    #[test]
+    fn the_binary_form_reads_back_and_is_the_same_for_the_same_cells() {
+        let mut a = VoxelCells::new(UVec3::new(8, 4, 8));
+        for x in -3..20 {
+            a.set(IVec3::new(x, 0, 2), 1);
+        }
+        a.set(IVec3::new(5, -1, -9), 3);
+        let text = a.encode();
+        let b = VoxelCells::decode(&text, UVec3::new(8, 4, 8)).unwrap();
+        assert_eq!(a, b);
+        assert_eq!(b.encode(), text, "stable");
+        // Another chunk size: the same cells, re-chunked.
+        let c = VoxelCells::decode(&text, UVec3::new(3, 3, 3)).unwrap();
+        assert_eq!(c.painted().collect::<HashMap<_, _>>(), a.painted().collect::<HashMap<_, _>>());
+        assert_eq!(VoxelCells::decode("", UVec3::ONE).unwrap().len(), 0);
+        // Broken: errors, not panics.
+        assert!(VoxelCells::decode("not base64!", UVec3::ONE).is_err());
+        assert!(VoxelCells::decode(&text[..text.len() / 2], UVec3::ONE).is_err());
+        let newer = base64::engine::general_purpose::STANDARD.encode([9u8]);
+        assert!(VoxelCells::decode(&newer, UVec3::ONE).unwrap_err().contains("version 9"));
+    }
+
+    #[test]
+    fn changes_list_what_differs_and_skip_shared_chunks() {
+        let mut a = VoxelCells::new(UVec3::splat(4));
+        a.set(IVec3::new(0, 0, 0), 1);
+        a.set(IVec3::new(9, 0, 0), 2);
+        let mut b = a.clone();
+        b.set(IVec3::new(1, 0, 0), 1);
+        b.set(IVec3::new(9, 0, 0), 0);
+        assert_eq!(b.changes_from(&a), [(IVec3::new(1, 0, 0), 0, 1), (IVec3::new(9, 0, 0), 2, 0)]);
+        assert!(a.changes_from(&a.clone()).is_empty());
+        let other = b.rechunked(UVec3::splat(3));
+        assert!(other.changes_from(&b).is_empty(), "another chunk size, the same cells");
+    }
+
+    #[test]
+    fn a_grid_reads_and_writes_as_a_file_does() {
+        let grid = VoxelGrid::new(Vec3::new(1.0, 0.5, 1.0), UVec3::new(32, 8, 32)).with_kind(1, "wall").with_kind(2, "crate");
+        let mut grid = grid;
+        grid.paint(IVec3::new(2, 0, 3), 2);
+        let text = toml::to_string(&grid).unwrap();
+        let back: VoxelGrid = toml::from_str(&text).unwrap();
+        assert_eq!(back, grid, "{text}");
+        assert_eq!(back.kind_at(IVec3::new(2, 0, 3)).map(|k| &**k), Some("crate"));
+        let bad: Result<VoxelGrid, _> = toml::from_str("palette = { 0 = \"wall\" }");
+        assert!(bad.is_err());
+        let bad: Result<VoxelGrid, _> = toml::from_str("chunk = [0, 1, 1]");
+        assert!(bad.is_err());
+    }
+}

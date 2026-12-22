@@ -288,6 +288,9 @@ pub struct EditorParts {
     pub path: Option<String>,
     /// The editor's camera (made in the world, `EditorOnly`).
     pub camera: Entity,
+    /// The game's voxel brush types and chunk generators (what's painted
+    /// is made in the editor too).
+    pub voxels: okami_sim::voxel::VoxelTypes,
 }
 
 /// The editor workstream's Parallel phase: see the [module docs](self).
@@ -355,6 +358,8 @@ impl Block for EditorParallel {
         self.visualize = r.child("visualize", Visualize::default());
         self.frame_drawing = r.child("frame drawing", FrameDrawing::default());
         self.collect_events = r.child("collect events", CollectEvents::default());
+        // Voxel brushes, made as the game makes them (design/brushes.md §5).
+        r.child("voxels", okami_sim::voxel::VoxelBlocks::new(parts.voxels));
         // Late: it takes every block's transform writes (the gizmo's, the playhead's).
         self.propagate_transforms =
             r.late_child("propagate transforms", PropagateTransforms::default(), LateScope::Parallel);

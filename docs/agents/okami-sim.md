@@ -296,3 +296,55 @@ Parallel phase is skipped, `RUN_PARALLEL`).
 - Tests: `tests/play.rs` (start, steps, stop, start again;
   `play_steps_as_the_game_does`: one scene in the sim and in Play, the
   same world step for step; the editor's view followed, given back on stop).
+
+## Voxel brushes (`voxel/`)
+
+design/brushes.md (§8 step 1 built, 2026-12-22). `VoxelBlocks` (a
+composite, child `voxels`) sits in `SimParallel`, so in the sim and in
+Play, and in the editor's `EditorParallel` (the editor builds its own from
+`AwaitPlay::voxels()`). The game adds types through `Game::voxel_brush`
+(a block factory), `voxel_brush_fn` (a function, wrapped in `FnBrush`) and
+`chunk_generator::<C>` (a function of its component and a `BuildChunk`);
+they become `VoxelTypes`, factories so each workstream makes its own
+blocks.
+
+- `grid.rs`: `VoxelCells` (a sparse `HashMap<IVec3, Arc<Chunk>>`, chunks
+  made by painting and dropped when emptied; clones share chunks, a
+  changed one is copied by `Arc::make_mut`; `changes_from` skips chunks
+  both share; `encode`/`decode`: the binary base64 form, re-chunked when
+  the file's `chunk` differs, broken text an error), `Palette`, and the
+  `VoxelGrid` component (file form `VoxelGridFile`: `cell`, `chunk`,
+  `palette` with string keys, `cells`), registered as `VoxelGrid` and
+  marked `set_generates` (dumps write the made entities, not the grid).
+- `mod.rs`: `voxel keeper` (`VoxelKeeper`: its own copy of each grid;
+  `Changed<VoxelGrid>` diffed by type name (a renumbered palette changes
+  nothing; a new cell size places everything again), then `SetVoxels`
+  mail (`VOXEL_EDITS`) applied and written back; events in the order cells
+  changed: `Remove { by }` to the old type, `Create` to the new, then
+  `NeighbourChanged` to painted cells whose type's reach covers it (cells
+  changed this step left out); `VoxelChanges` on `VOXEL_CHANGES`, with each
+  grid's `GridEdits` and every grid's snapshot). **A grid it hasn't seen
+  whose `BrushMade` entities exist is adopted**, not made again: that's
+  how ▶ plays what the editor made, and why the editor and the play don't
+  make things twice in their shared world. `voxel brushes`
+  (`VoxelBrushes`): the events by type (`VoxelEvents::of(kind)`,
+  `VOXEL_EVENTS`), unknown types warned once. `ChunkGeneratorBlock<C>`:
+  counts edits per (grid, chunk), builds a chunk once `rebuild_after` are
+  reached, every chunk of a new grid or of one whose `C` changed; keyed
+  `MadeKey::Chunk { generator: C's type name, chunk }`.
+- `made.rs`: `Made`/`MadeEntity` (descriptions), `VoxelMade` (Marked,
+  drained; `VoxelMadeLinks`, late, links every block's `Out<VoxelMade>` to
+  the spawner), `BrushMade` (on every made entity), `brush spawner`
+  (`BrushSpawner`): the last description of a key this step wins; it
+  despawns what the key made (found by `BrushMade` in the step's start
+  world) and spawns the new ones as the grid's children (or of another of
+  the same description, by name), their components through a
+  `DynamicStore`; a `Remove` with no new description despawns; a grid
+  whose `VoxelGrid` went loses all it made. All at the end of the step, so
+  a removed brush still sees what it made while it reacts.
+- Tests: `tests/voxel.rs` (a test game: a block type, a function type with
+  reach 1, a chunk generator; made on load, removal heard first, repaint,
+  neighbours remake or keep, `rebuild_after`, run-time `SetVoxels`, a grid
+  gone), the unit tests in `grid.rs` (binary form, re-chunking, diffs,
+  file form), and okami-examples' editor test
+  `voxels_in_the_editor_and_play`.

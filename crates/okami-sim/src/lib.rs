@@ -62,6 +62,7 @@ mod module;
 mod navigation;
 pub mod play;
 pub mod visualizers;
+pub mod voxel;
 
 pub use animate::Animate;
 pub use behaviour_blocks::{BehaviourBlocks, BlockArgs, BlockContext, BlockWrites, NewTimeline};
@@ -146,6 +147,14 @@ pub fn register_components() {
     }
     if let Err(err) = registry.add_with_defaults::<NavGraph>("NavGraph") {
         log::warn!("NavGraph: {err}");
+    }
+    if let Err(err) = registry.add_with_defaults::<voxel::VoxelGrid>("VoxelGrid") {
+        log::warn!("VoxelGrid: {err}");
+    }
+    // Dumps write what the brushes made, not the grid (it would make them
+    // again on load: design/brushes.md §5).
+    if let Err(err) = registry.set_generates("VoxelGrid") {
+        log::warn!("VoxelGrid: {err}");
     }
 }
 

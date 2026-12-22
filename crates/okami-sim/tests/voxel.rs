@@ -1,0 +1,286 @@
+//! Voxel brushes in a real sim (docs/design/brushes.md §8 step 1): a grid
+//! makes its brushes when it's there; erased and repainted cells' brushes
+//! hear it before what they made goes; neighbours within reach hear
+//! changes and keep or make themselves again; chunks build after
+//! `rebuild_after` edits; `SetVoxels` edits at run time.
+
+use std::sync::{Arc, Mutex};
+
+use okami_block::{Block, In, Io, Out, Outbox, Ports};
+use okami_ecs::{Component, Ecs, Entity, Parent, Query};
+use okami_sim::voxel::{
+    BrushMade, ChunkPolicy, ChunkSettings, MadeEntity, MadeKey, SetVoxels, VOXEL_EDITS, VOXEL_EVENTS, VoxelChange,
+    VoxelEvents, VoxelGrid, VoxelMade, VoxelTypes,
+};
+use okami_sim::{SimParallel, SimSettings};
+use okami_visual::{
+    Transform,
+    glam::{IVec3, UVec3, Vec3},
+};
+
+/// What a test brush made: its cell, and how many times it was made.
+#[derive(Debug, Clone, PartialEq)]
+struct Made(IVec3, u32);
+impl Component for Made {}
+
+/// What the chunk generator made: how many cells its chunk has painted.
+#[derive(Debug, Clone, PartialEq)]
+struct Count(usize);
+impl Component for Count {}
+
+/// The chunk generator's component.
+#[derive(Debug, Clone)]
+struct Walls {
+    policy: ChunkPolicy,
+}
+impl Component for Walls {}
+impl ChunkSettings for Walls {
+    fn policy(&self) -> ChunkPolicy {
+        self.policy
+    }
+}
+
+type Log = Arc<Mutex<Vec<String>>>;
+
+/// The `crate` type: makes a box (and a lid under it) on `Create`, makes
+/// itself again when a neighbour changes, and says on `Remove` whether
+/// what it made is still there.
+#[derive(Ports)]
+struct CrateBrush {
+    #[input(requests = VOXEL_EVENTS)]
+    events: In<VoxelEvents>,
+    #[input]
+    made_now: In<Query<(BrushMade,)>>,
+    #[output]
+    made: Out<VoxelMade>,
+    log: Log,
+    times: u32,
+}
+
+impl Block for CrateBrush {
+    fn process(&mut self, io: &Io) {
+        let events = io.read(self.events);
+        let existing = io.read(self.made_now);
+        let mut made = io.write(self.made);
+        for event in events.of("crate") {
+            let mut log = self.log.lock().unwrap();
+            match event.change {
+                VoxelChange::Create | VoxelChange::NeighbourChanged { .. } => {
+                    self.times += 1;
+                    log.push(format!("{:?} {}", event.change, event.cell));
+                    let centre = event.voxels.centre(event.cell);
+                    made.push(event.made(vec![
+                        MadeEntity::new("box")
+                            .with(Transform::from_translation(centre))
+                            .with(Made(event.cell, self.times)),
+                        MadeEntity::new("lid").under("box").with(Transform::default()),
+                    ]));
+                }
+                VoxelChange::Remove { by } => {
+                    let still = existing
+                        .view()
+                        .iter()
+                        .filter(|(_, (m,))| m.grid == event.grid && m.key == MadeKey::Cell(event.cell))
+                        .count();
+                    log.push(format!("Remove by {by} {} ({still} still there)", event.cell));
+                }
+            }
+        }
+    }
+}
+
+/// Sends the edits the test puts in, at its next step.
+#[derive(Ports)]
+struct Editor {
+    #[outbox(requests = VOXEL_EDITS)]
+    edits: Outbox<SetVoxels>,
+    queue: Arc<Mutex<Vec<SetVoxels>>>,
+}
+
+impl Block for Editor {
+    fn process(&mut self, io: &Io) {
+        for edit in self.queue.lock().unwrap().drain(..) {
+            io.send(self.edits, edit);
+        }
+    }
+}
+
+struct Game {
+    ecs: Ecs,
+    ws: okami_block::Workstream,
+    grid: Entity,
+    log: Log,
+    queue: Arc<Mutex<Vec<SetVoxels>>>,
+}
+
+fn game(grid: VoxelGrid, rebuild_after: u32) -> Game {
+    let ecs = Ecs::new();
+    let entity = {
+        let mut world = ecs.world_mut();
+        let e = world.spawn();
+        world.insert(e, Transform::default());
+        world.insert(e, grid);
+        world.insert(e, Walls { policy: ChunkPolicy { rebuild_after } });
+        e
+    };
+    let log: Log = Arc::default();
+    let queue: Arc<Mutex<Vec<SetVoxels>>> = Arc::default();
+    let mut types = VoxelTypes::default();
+    let l = log.clone();
+    types.brush("crate", 1, move || CrateBrush {
+        events: In::default(),
+        made_now: In::default(),
+        made: Out::default(),
+        log: l.clone(),
+        times: 0,
+    });
+    types.brush_fn("wall", 1, |e| vec![MadeEntity::new("cube").with(Made(e.cell, 1))]);
+    types.chunk_generator::<Walls>(|_, chunk| vec![MadeEntity::new("count").with(Count(chunk.painted().count()))]);
+    let settings = SimSettings { deltas: 1000, fixed_dt: Some(0.1), ..SimSettings::default() };
+    let editor = okami_sim::GameBlock::new("editor", Editor { edits: Outbox::default(), queue: queue.clone() });
+    let parallel = SimParallel::default().with_voxels(types).with_game([editor]);
+    let ws = okami_sim::workstream_with_parallel(&settings, &ecs, parallel).unwrap();
+    Game { ecs, ws, grid: entity, log, queue }
+}
+
+/// A made entity: its key, name, parent and `Made`/`Count`.
+type Seen = (MadeKey, String, Entity, Option<Made>, Option<Count>);
+
+/// What's made, by key and name.
+fn made(g: &Game) -> Vec<Seen> {
+    let world = g.ecs.world();
+    let mut out: Vec<_> = world
+        .entities()
+        .filter_map(|e| {
+            let m = world.get::<BrushMade>(e)?;
+            let parent = world.get::<Parent>(e).map(|p| p.get())?;
+            Some((m.key.clone(), m.name.clone(), parent, world.get::<Made>(e).cloned(), world.get::<Count>(e).cloned()))
+        })
+        .collect();
+    out.sort_by(|a, b| format!("{:?}{}", a.0, a.1).cmp(&format!("{:?}{}", b.0, b.1)));
+    out
+}
+
+fn of_cell(g: &Game, cell: IVec3, name: &str) -> Option<Made> {
+    made(g).into_iter().find(|m| m.0 == MadeKey::Cell(cell) && m.1 == name).and_then(|m| m.3)
+}
+
+fn count(g: &Game) -> Vec<usize> {
+    made(g).into_iter().filter_map(|m| m.4).map(|c| c.0).collect()
+}
+
+fn maze() -> VoxelGrid {
+    let mut grid = VoxelGrid::new(Vec3::ONE, UVec3::splat(8)).with_kind(1, "wall").with_kind(2, "crate");
+    grid.paint(IVec3::new(0, 0, 0), 1).paint(IVec3::new(1, 0, 0), 1).paint(IVec3::new(5, 0, 5), 2);
+    grid
+}
+
+#[test]
+fn a_grid_makes_its_brushes_and_chunks_when_its_there() {
+    let mut g = game(maze(), 1);
+    g.ws.step();
+    let all = made(&g);
+    // Two walls, a crate's box and lid, one chunk's count.
+    assert_eq!(all.len(), 5, "{all:#?}");
+    assert_eq!(of_cell(&g, IVec3::new(5, 0, 5), "box"), Some(Made(IVec3::new(5, 0, 5), 1)));
+    assert_eq!(count(&g), [3]);
+    let world = g.ecs.world();
+    let (box_, lid) = (
+        all.iter().find(|m| m.1 == "box").unwrap(),
+        all.iter().find(|m| m.1 == "lid").unwrap(),
+    );
+    assert_eq!(box_.2, g.grid, "made entities are the grid's children");
+    let box_entity = world.entities().find(|&e| world.get::<BrushMade>(e).is_some_and(|m| m.name == "box")).unwrap();
+    assert_eq!(lid.2, box_entity, "a parent of the same description");
+    assert_eq!(world.get::<Transform>(box_entity).unwrap().translation, Vec3::new(5.5, 0.5, 5.5));
+    drop(world);
+    assert_eq!(*g.log.lock().unwrap(), ["Create [5, 0, 5]"]);
+    // Nothing changes: nothing is made again.
+    g.ws.step();
+    g.ws.step();
+    assert_eq!(made(&g).len(), 5);
+    assert_eq!(g.log.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn an_erased_brush_hears_it_before_what_it_made_goes() {
+    let mut g = game(maze(), 1);
+    g.ws.step();
+    let mut grid = g.ecs.world().get::<VoxelGrid>(g.grid).unwrap().clone();
+    grid.paint(IVec3::new(5, 0, 5), 0);
+    g.ecs.world_mut().insert(g.grid, grid);
+    g.ws.step();
+    assert_eq!(g.log.lock().unwrap().last().unwrap(), "Remove by 0 [5, 0, 5] (2 still there)");
+    assert_eq!(of_cell(&g, IVec3::new(5, 0, 5), "box"), None, "gone at the end of the step");
+    assert_eq!(made(&g).len(), 3);
+    assert_eq!(count(&g), [2], "the chunk built again");
+}
+
+#[test]
+fn a_repainted_cell_is_the_new_types() {
+    let mut g = game(maze(), 1);
+    g.ws.step();
+    let mut grid = g.ecs.world().get::<VoxelGrid>(g.grid).unwrap().clone();
+    grid.paint(IVec3::new(1, 0, 0), 2); // a wall becomes a crate
+    g.ecs.world_mut().insert(g.grid, grid);
+    g.ws.step();
+    assert_eq!(of_cell(&g, IVec3::new(1, 0, 0), "cube"), None, "the wall's cube went");
+    assert!(of_cell(&g, IVec3::new(1, 0, 0), "box").is_some(), "the crate's box came");
+    // The wall at (0, 0, 0) is within reach: a function brush keeps what it made.
+    assert_eq!(of_cell(&g, IVec3::ZERO, "cube"), Some(Made(IVec3::ZERO, 1)));
+}
+
+#[test]
+fn neighbours_within_reach_hear_changes_and_make_themselves_again() {
+    let mut g = game(maze(), 1);
+    g.ws.step();
+    // Next to the crate (reach 1): it hears it and makes itself again.
+    g.queue.lock().unwrap().push(SetVoxels { grid: g.grid, cells: vec![(IVec3::new(6, 1, 5), 1)] });
+    g.ws.step(); // the editor block sends
+    g.ws.step(); // the keeper applies it
+    let log = g.log.lock().unwrap().clone();
+    assert_eq!(log.last().unwrap(), "NeighbourChanged { at: IVec3(6, 1, 5), was: 0, now: 1 } [5, 0, 5]", "{log:?}");
+    assert_eq!(of_cell(&g, IVec3::new(5, 0, 5), "box"), Some(Made(IVec3::new(5, 0, 5), 2)));
+    assert!(of_cell(&g, IVec3::new(6, 1, 5), "cube").is_some());
+    // Out of reach: not heard.
+    g.queue.lock().unwrap().push(SetVoxels { grid: g.grid, cells: vec![(IVec3::new(7, 0, 5), 1)] });
+    g.ws.step();
+    g.ws.step();
+    assert_eq!(g.log.lock().unwrap().len(), log.len());
+    // The edit is written back into the component (a dump keeps it).
+    let grid = g.ecs.world().get::<VoxelGrid>(g.grid).unwrap().clone();
+    assert_eq!(grid.kind_at(IVec3::new(7, 0, 5)).map(|k| &**k), Some("wall"));
+}
+
+#[test]
+fn chunks_build_after_rebuild_after_edits() {
+    let mut g = game(maze(), 3);
+    g.ws.step();
+    assert_eq!(count(&g), [3], "a new grid builds every chunk");
+    let edit = |g: &mut Game, cell: IVec3| {
+        g.queue.lock().unwrap().push(SetVoxels { grid: g.grid, cells: vec![(cell, 1)] });
+        g.ws.step();
+        g.ws.step();
+    };
+    edit(&mut g, IVec3::new(0, 2, 0));
+    edit(&mut g, IVec3::new(0, 3, 0));
+    assert_eq!(count(&g), [3], "two edits: not yet");
+    edit(&mut g, IVec3::new(0, 4, 0));
+    assert_eq!(count(&g), [6], "the third: built");
+    // Another chunk (8 cells a side), painted far away: its own count.
+    edit(&mut g, IVec3::new(-100, 0, 40));
+    edit(&mut g, IVec3::new(-100, 1, 40));
+    edit(&mut g, IVec3::new(-100, 2, 40));
+    let mut counts = count(&g);
+    counts.sort();
+    assert_eq!(counts, [3, 6]);
+}
+
+#[test]
+fn a_grid_gone_takes_what_it_made() {
+    let mut g = game(maze(), 1);
+    g.ws.step();
+    g.ecs.world_mut().remove::<VoxelGrid>(g.grid);
+    g.ws.step();
+    assert!(made(&g).is_empty(), "{:#?}", made(&g));
+}

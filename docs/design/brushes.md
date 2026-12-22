@@ -1,7 +1,7 @@
 # Design: brushes (generated scenes), starting with voxel brushes
 
-Status: **decided** (2026-12-22; the owner's answers to §9 folded in). Nothing
-built yet; §8 step 1 next.
+Status: **decided** (2026-12-22; the owner's answers to §9 folded in). §8
+step 1 **built** (2026-12-22; see "As built" below); step 2 (the maze) next.
 
 > I want to switch focus to the idea of generated scenes, which I want to
 > call brushes. (Owner, 2026-12-22)
@@ -308,6 +308,30 @@ pub fn game(game: &mut Game<'_>) -> Result<(), ModuleError> {
 3. Overrides (§2, §7).
 4. The painting tool (§7).
 5. Brush types as graphs; other kinds of brushes.
+
+## As built (step 1)
+
+Where the code differs from the plan above, and why:
+
+- **Chunk generators are a function, not a block factory**:
+  `game.chunk_generator::<C>(|settings: &C, chunk: &BuildChunk| …)`, run
+  by the engine's `ChunkGeneratorBlock<C>`, which also counts the edits
+  and decides what's due. A game needed nothing a block gives here, and
+  a function can't get the bookkeeping wrong. Brush types stay blocks
+  (`voxel_brush`) or functions (`voxel_brush_fn`).
+- **`BuildChunk` and `MadeKey::Chunk` name the generator by its
+  component's type name**, not a `TypeId`: readable, and usable later as
+  an override's key in a file.
+- **`ChunkSettings`**, a trait the generator's component implements
+  (`fn policy(&self) -> ChunkPolicy`), rather than requiring a field.
+- **Events carry the whole grid** (`voxels: VoxelGrid`, cheap to clone:
+  `Arc`s) rather than separate `cells` and `palette`: a brush also needs
+  the cell size.
+- **No double making across ▶**: the keeper adopts a grid it hasn't seen
+  whose made entities exist (§5's "keeps them instead of generating",
+  done in the keeper, for the editor's and the play's shared world now,
+  and for dumps later). Dumps still leave the grid out
+  (`set_generates`), as §5 says.
 
 ## 9. Answered (owner, 2026-12-22)
 

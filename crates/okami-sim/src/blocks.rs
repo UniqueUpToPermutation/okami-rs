@@ -168,6 +168,8 @@ pub struct SimParallel {
     game: Vec<GameBlock>,
     /// What behaviours' blocks do, until `register` gives them to `run behaviours`.
     behaviour_blocks: crate::BehaviourBlocks,
+    /// The game's voxel brush types and chunk generators.
+    voxels: crate::voxel::VoxelTypes,
 }
 
 /// A block of the game's, for [`SimParallel`]: made by
@@ -199,6 +201,17 @@ impl SimParallel {
     pub fn with_game(mut self, blocks: impl IntoIterator<Item = GameBlock>) -> Self {
         self.game.extend(blocks);
         self
+    }
+
+    /// The game's voxel brush types and chunk generators.
+    pub fn with_voxels(mut self, voxels: crate::voxel::VoxelTypes) -> Self {
+        self.voxels = voxels;
+        self
+    }
+
+    /// The game's voxel brush types and chunk generators.
+    pub fn voxels(&self) -> &crate::voxel::VoxelTypes {
+        &self.voxels
     }
 
     /// What the blocks in behaviours do (the engine's, and the game's own).
@@ -233,6 +246,8 @@ impl Block for SimParallel {
         // After the collision world (it requests COLLISION_WORLD); before
         // `propagate transforms` (late), which takes its Transform writes.
         self.kinematic = r.child("move kinematic bodies", crate::MoveKinematicBodies::default());
+        // Voxel brushes: the grids, the game's brush types and chunk generators.
+        r.child("voxels", crate::voxel::VoxelBlocks::new(self.voxels.clone()));
         // Late: links the game's track control to `animate` (see `TrackControlLinks`).
         r.late_child("track control links", okami_ecs::TrackControlLinks, LateScope::Parallel);
         // What's turned on in VS Code's Debugging tab.

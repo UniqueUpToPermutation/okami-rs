@@ -134,7 +134,8 @@ pub type PlayRoot = Phased<AwaitPlay, EcsParallel<SimParallel>, PlayPublish>;
 /// and [`FollowEditorView`].
 pub fn play_workstream(settings: &SimSettings, ecs: &Ecs, parallel: SimParallel) -> Result<Workstream, okami_block::BuildError> {
     let parallel = parallel.with_game([GameBlock::new("follow editor view", FollowEditorView::default())]);
-    crate::blocks::build(ecs, AwaitPlay::new(settings, ecs.clone()), "await play", parallel, PlayPublish::default())
+    let begin = AwaitPlay::new(settings, ecs.clone()).with_voxels(parallel.voxels().clone());
+    crate::blocks::build(ecs, begin, "await play", parallel, PlayPublish::default())
 }
 
 /// The play's Begin: sleeps until the editor says something. `start`
@@ -168,6 +169,8 @@ pub struct AwaitPlay {
     pool: Vec<RenderDelta>,
     #[state]
     clock: StepClock,
+    /// The game's voxel brush types, for the editor's own blocks.
+    voxels: crate::voxel::VoxelTypes,
 }
 
 impl AwaitPlay {
@@ -185,7 +188,19 @@ impl AwaitPlay {
             dump: Out::default(),
             pool: Vec::new(),
             clock: StepClock::default(),
+            voxels: Default::default(),
         }
+    }
+
+    fn with_voxels(mut self, voxels: crate::voxel::VoxelTypes) -> Self {
+        self.voxels = voxels;
+        self
+    }
+
+    /// The game's voxel brush types and chunk generators: the editor makes
+    /// its own blocks of them, so what's painted shows.
+    pub fn voxels(&self) -> &crate::voxel::VoxelTypes {
+        &self.voxels
     }
 
     /// The world it plays in: the editor's.

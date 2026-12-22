@@ -3349,6 +3349,7 @@ dependencies = [
 name = "okami-sim"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "glam 0.34.2",
  "log",
  "okami-behaviour",

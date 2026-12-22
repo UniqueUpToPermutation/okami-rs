@@ -3233,3 +3233,18 @@ WorldTransform of the camera as the view transform".
   its blocks.
 - **Collision assets (step 7) wait** (owner: "primitives are probably good
   for the time being").
+
+## 2026-12-22: voxel brushes, step 1 built
+
+- **The runtime and its blocks** (design/brushes.md §8 step 1): okami-sim's
+  `voxel` module; `VoxelBlocks` in the sim's, the play's and the editor's
+  Parallel phases.
+- **Chunk generators are functions of their component** (agent's): the
+  engine's `ChunkGeneratorBlock<C>` counts edits and calls the game's
+  function; a block factory gave a game nothing but bookkeeping to get
+  wrong. Brush types may still be blocks.
+- **The keeper adopts a grid whose made entities exist** (agent's): the
+  editor and Play share one world; without this ▶ would make every brush
+  a second time. Tested in okami-examples' editor test.
+- **Generators named by their component's type name**, not a `TypeId`
+  (agent's): readable, and a key a file can hold for overrides later.

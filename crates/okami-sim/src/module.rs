@@ -94,6 +94,7 @@ pub struct Game<'a> {
     blocks: Vec<GameBlock>,
     behaviour_blocks: BehaviourBlocks,
     signals: Vec<Choice>,
+    voxels: crate::voxel::VoxelTypes,
 }
 
 impl<'a> Game<'a> {
@@ -105,6 +106,41 @@ impl<'a> Game<'a> {
     /// Add `block` to the sim's Parallel phase, labelled `label`.
     pub fn add<B: Block>(&mut self, label: &str, block: B) -> &mut Self {
         self.blocks.push(GameBlock::new(label, block));
+        self
+    }
+
+    /// A voxel brush type (design/brushes.md §4): the cells painted with
+    /// `kind` (by a grid's palette) are its brushes, told what happens to
+    /// them by the block `make` makes (it reads
+    /// [`VOXEL_EVENTS`](crate::voxel::VOXEL_EVENTS) and answers with
+    /// descriptions in an `Out<VoxelMade>`); it hears its neighbours'
+    /// changes within `reach` cells (0: none). A factory: the sim, Play and
+    /// the editor each make their own.
+    pub fn voxel_brush<B: Block>(&mut self, kind: &str, reach: u32, make: impl Fn() -> B + Send + Sync + 'static) -> &mut Self {
+        self.voxels.brush(kind, reach, make);
+        self
+    }
+
+    /// A voxel brush type made of a function: what a cell makes when it's
+    /// painted (kept while its neighbours change, gone when it's erased).
+    pub fn voxel_brush_fn(
+        &mut self,
+        kind: &str,
+        reach: u32,
+        make: impl Fn(&crate::voxel::VoxelEvent) -> Vec<crate::voxel::MadeEntity> + Send + Sync + 'static,
+    ) -> &mut Self {
+        self.voxels.brush_fn(kind, reach, make);
+        self
+    }
+
+    /// A chunk generator: grids with a `C` (the game's component, registered
+    /// as any, its settings) have their chunks made by `build` when due
+    /// ([`ChunkSettings::policy`](crate::voxel::ChunkSettings::policy)).
+    pub fn chunk_generator<C: crate::voxel::ChunkSettings>(
+        &mut self,
+        build: impl Fn(&C, &crate::voxel::BuildChunk) -> Vec<crate::voxel::MadeEntity> + Send + Sync + 'static,
+    ) -> &mut Self {
+        self.voxels.chunk_generator::<C>(build);
         self
     }
 
@@ -186,7 +222,13 @@ impl Module for SimModule {
                 Some(registry().load(&port, path))
             }
         };
-        let mut game = Game { cx, blocks: Vec::new(), behaviour_blocks: BehaviourBlocks::default(), signals: Vec::new() };
+        let mut game = Game {
+            cx,
+            blocks: Vec::new(),
+            behaviour_blocks: BehaviourBlocks::default(),
+            signals: Vec::new(),
+            voxels: Default::default(),
+        };
         if let Some(make) = &self.game {
             make(&mut game)?;
         }
@@ -194,8 +236,10 @@ impl Module for SimModule {
         if self.settings.paused {
             if self.settings.play {
                 // The game waits for the editor's Play.
-                let parallel =
-                    SimParallel::default().with_game(game.blocks).with_behaviour_blocks(game.behaviour_blocks);
+                let parallel = SimParallel::default()
+                    .with_game(game.blocks)
+                    .with_behaviour_blocks(game.behaviour_blocks)
+                    .with_voxels(game.voxels);
                 let workstream = crate::play::play_workstream(&self.settings, &okami_ecs::Ecs::new(), parallel)?;
                 let id = cx.add_workstream(crate::play::WORKSTREAM, workstream, Schedule::Thread)?;
                 cx.engine().set_icon(id, "play")?;
@@ -205,7 +249,8 @@ impl Module for SimModule {
         let parallel = SimParallel::default()
             .with_scene(scene)
             .with_game(game.blocks)
-            .with_behaviour_blocks(game.behaviour_blocks);
+            .with_behaviour_blocks(game.behaviour_blocks)
+            .with_voxels(game.voxels);
         let workstream = crate::workstream_with_parallel(&self.settings, &okami_ecs::Ecs::new(), parallel)?;
         let id = cx.add_workstream(WORKSTREAM, workstream, Schedule::Thread)?;
         cx.engine().set_icon(id, "globe")?;

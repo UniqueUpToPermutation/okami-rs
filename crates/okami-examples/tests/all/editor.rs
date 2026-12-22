@@ -40,7 +40,15 @@ fn session() -> Session {
     okami_visual::register(&mut registry);
     // A game with a component of its own (`Orbit`): static_mesh's has none
     // now its motion is tracks; text's game needs nothing loaded.
-    okami_sim::register_with_game(&mut registry, okami_examples::text::game);
+    okami_sim::register_with_game(&mut registry, |game| {
+        okami_examples::text::game(game)?;
+        // A voxel brush type: a crate's box (voxels_in_the_editor_and_play).
+        game.voxel_brush_fn("crate", 0, |event| {
+            let at = event.voxels.centre(event.cell);
+            vec![okami_sim::voxel::MadeEntity::new("box").with(okami_visual::Transform::from_translation(at))]
+        });
+        Ok(())
+    });
     let out = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("content").join("editor");
     let mut session =
         Session::start(&okami_examples::project_dir("static_mesh"), &registry, Some(&out), Some("scenes/main.scene.toml"))
@@ -284,6 +292,7 @@ fn a_scene_from_text_is_drawn_and_its_entities_moved_turned_and_scaled_with_the_
     default_material(&mut session);
     icons_show(&mut session);
     visualizers_in_play(&mut session);
+    voxels_in_the_editor_and_play(&mut session);
     dumps(&mut session);
 
     // A scene whose camera is in one nested in it: looked through all the
@@ -669,6 +678,38 @@ fn visualizers_in_play(session: &mut Session) {
 
 /// `dump`: the world as a scene file, flat; during Play the played world,
 /// as the game left it; and the dump loads again.
+/// A scene's voxel grid makes its brushes in the editor (the game's brush
+/// types run there too); ▶ plays them as they are (not made twice), ■
+/// makes them again from the text.
+fn voxels_in_the_editor_and_play(session: &mut Session) {
+    use okami_sim::voxel::{BrushMade, VoxelGrid};
+    use okami_visual::glam::{IVec3, UVec3, Vec3};
+    let mut grid = VoxelGrid::new(Vec3::ONE, UVec3::splat(8)).with_kind(1, "crate");
+    grid.paint(IVec3::new(0, 0, 0), 1).paint(IVec3::new(2, 0, 0), 1).paint(IVec3::new(-9, 0, 4), 1);
+    let cells = toml::Value::try_from(&grid).unwrap()["cells"].as_str().unwrap().to_owned();
+    let scene = format!(
+        "[[entity]]\nname = \"grid\"\n[entity.Transform]\n[entity.VoxelGrid]\nchunk = [8, 8, 8]\n\
+         palette = {{ 1 = \"crate\" }}\ncells = \"{cells}\"\n"
+    );
+    assert_eq!(session.scene(&scene), Ok(1), "{scene}");
+    let boxes = |session: &mut Session| {
+        session.render().unwrap();
+        let world = session.world();
+        world.entities().filter(|&e| world.get::<BrushMade>(e).is_some()).count()
+    };
+    assert_eq!(boxes(session), 3, "made in the editor");
+    assert_eq!(boxes(session), 3);
+    assert!(session.play(), "it plays");
+    for _ in 0..10 {
+        thread::sleep(Duration::from_millis(10));
+        assert_eq!(boxes(session), 3, "played as they are");
+    }
+    session.stop_play();
+    for _ in 0..3 {
+        assert_eq!(boxes(session), 3, "made again from the text");
+    }
+}
+
 fn dumps(session: &mut Session) {
     let scene = "[[entity]]\nname = \"camera\"\n[entity.Transform]\ntranslation = [0, 1.5, 4]\n[entity.Camera]\n\n\
                  [[entity]]\nname = \"box\"\n[entity.Transform]\ntranslation = [0, 0, 0]\n[entity.Collider]\n\n\
