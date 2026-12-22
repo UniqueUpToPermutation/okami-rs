@@ -937,6 +937,16 @@ fn painting(session: &mut Session) {
     let over = session.render().unwrap();
     let changed = away.pixels.chunks(4).zip(over.pixels.chunks(4)).filter(|(a, b)| a != b).count();
     assert!(changed > 200, "the preview drawn: {changed} pixels changed");
+    // Ctrl held, the pointer still: the cell under it, to erase (red).
+    session.pointer(Pointer { ctrl: true, ..pointer(PointerKind::Move, centre) });
+    let erasing = session.render().unwrap();
+    if let Ok(path) = std::env::var("OKAMI_SAVE_PAINT") {
+        let path = path.replace(".png", "-erase.png");
+        image::save_buffer(path, &erasing.pixels, erasing.width, erasing.height, image::ColorType::Rgba8).unwrap();
+    }
+    let reddish = |image: &Image| image.pixels.chunks(4).filter(|p| p[0] > 150 && p[1] < 120 && p[2] < 120).count();
+    assert!(reddish(&erasing) > reddish(&over) + 50, "red to erase: {} vs {}", reddish(&erasing), reddish(&over));
+    session.pointer(pointer(PointerKind::Move, centre));
     // Against the face the pointer is on: a neighbour.
     let (_, grid) = click(session, false);
     let cells = painted(&grid);
