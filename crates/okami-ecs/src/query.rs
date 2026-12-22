@@ -187,6 +187,13 @@ impl<Q: QueryData> QueryView<'_, Q> {
     pub fn is_empty(&self) -> bool {
         self.matches.is_empty()
     }
+
+    /// The whole world as the step began (read-only), for what a typed
+    /// query can't ask: e.g. [`World::has_component`] by a type chosen at
+    /// run time. `None` if the pin isn't fed by an ECS.
+    pub fn world(&self) -> Option<&World> {
+        self.world.as_deref()
+    }
 }
 
 // ---- the asset section ----------------------------------------------------------

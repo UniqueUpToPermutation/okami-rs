@@ -689,9 +689,20 @@ fn voxels_in_the_editor_and_play(session: &mut Session) {
     let cells = toml::Value::try_from(&grid).unwrap()["cells"].as_str().unwrap().to_owned();
     let scene = format!(
         "[[entity]]\nname = \"grid\"\n[entity.Transform]\n[entity.VoxelGrid]\nchunk = [8, 8, 8]\n\
-         palette = {{ 1 = \"crate\" }}\ncells = \"{cells}\"\n"
+         palette = {{ 1 = \"crate\" }}\ncells = \"{cells}\"\n\n\
+         [[entity]]\nname = \"raised\"\nparent = \"grid\"\n[entity.BrushOverride]\ncell = [2, 0, 0]\nname = \"box\"\n\
+         [entity.Transform]\ntranslation = [2.5, 3, 0.5]\n"
     );
-    assert_eq!(session.scene(&scene), Ok(1), "{scene}");
+    assert_eq!(session.scene(&scene), Ok(2), "{scene}");
+    // The override is the crate's box, raised: its own Transform wins.
+    let raised = |session: &mut Session| {
+        session.render().unwrap();
+        let world = session.world();
+        let found = world.entities().find(|&e| world.get::<okami_sim::voxel::BrushOverride>(e).is_some());
+        let o = found.expect("the override entity");
+        assert!(world.get::<BrushMade>(o).is_some(), "it is the made box");
+        world.get::<okami_visual::Transform>(o).unwrap().translation.y
+    };
     let boxes = |session: &mut Session| {
         session.render().unwrap();
         let world = session.world();
@@ -699,6 +710,7 @@ fn voxels_in_the_editor_and_play(session: &mut Session) {
     };
     assert_eq!(boxes(session), 3, "made in the editor");
     assert_eq!(boxes(session), 3);
+    assert_eq!(raised(session), 3.0);
     assert!(session.play(), "it plays");
     for _ in 0..10 {
         thread::sleep(Duration::from_millis(10));
@@ -708,6 +720,7 @@ fn voxels_in_the_editor_and_play(session: &mut Session) {
     for _ in 0..3 {
         assert_eq!(boxes(session), 3, "made again from the text");
     }
+    assert_eq!(raised(session), 3.0);
 }
 
 fn dumps(session: &mut Session) {

@@ -12,7 +12,9 @@ use glam::IVec3;
 use okami_block::{
     Block, In, InterfaceKind, Io, Mark, Marked, Merge, MergeMode, Out, Phase, PortType, Ports, Registrar, Unlinked,
 };
+use okami_visual::Transform;
 use okami_ecs::{Component, Despawn, DynamicStore, DynamicValue, Entity, Parent, Query, Spawn, Store};
+use serde::{Deserialize, Serialize};
 
 use super::{VOXEL_CHANGES, VoxelChange, VoxelChanges};
 
@@ -155,12 +157,15 @@ impl Block for VoxelMadeLinks {
 
 /// On every entity a brush made: which grid, which brush or chunk
 /// (`key`), and the brush's own name for it. How the spawner finds what
-/// to replace, and the editor what a brush made.
+/// to replace, and the editor what a brush made. On an override entity
+/// ([`BrushOverride`]), `written` lists the component types the spawner
+/// gave it: the others are the file's, and a brush doesn't touch them.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BrushMade {
     pub grid: Entity,
     pub key: MadeKey,
     pub name: String,
+    pub written: Vec<TypeId>,
 }
 
 impl Component for BrushMade {
@@ -169,10 +174,81 @@ impl Component for BrushMade {
     }
 }
 
+/// An edit to what a brush made (design/brushes.md §2): an entity of the
+/// file, a child of the grid's entity, that **is** the entity the brush
+/// names `name` for its cell (or a chunk generator for its chunk). Its own
+/// components win: the brush's are given only where it has none of the
+/// type. It's made from then on in place of a new entity; erased with its
+/// cell at run time, as anything the brush made.
+///
+/// ```toml
+/// [[entity]]
+/// name = "blue top"
+/// parent = "blocks"            # the grid's entity
+/// [entity.BrushOverride]
+/// cell = [0, 0, 2]
+/// name = "block"               # what the brush names it
+/// [entity.Block]               # replaces the brush's Block
+/// top = "blue"
+/// ```
+///
+/// For a chunk generator's: `chunk = [0, 0, 0]` and `generator = "Maze"`
+/// (its component's name) in place of `cell`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "OverrideFile", into = "OverrideFile")]
+pub struct BrushOverride {
+    pub key: MadeKey,
+    pub name: String,
+}
+
+impl Component for BrushOverride {}
+
+/// [`BrushOverride`] as a file writes it.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OverrideFile {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    cell: Option<[i32; 3]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    chunk: Option<[i32; 3]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    generator: Option<String>,
+    name: String,
+}
+
+impl TryFrom<OverrideFile> for BrushOverride {
+    type Error = String;
+
+    fn try_from(file: OverrideFile) -> Result<Self, String> {
+        let key = match (file.cell, file.chunk, file.generator) {
+            (Some(cell), None, None) => MadeKey::Cell(IVec3::from_array(cell)),
+            (None, Some(chunk), Some(generator)) => {
+                MadeKey::Chunk { generator: generator.into(), chunk: IVec3::from_array(chunk) }
+            }
+            (None, Some(_), None) => return Err("a chunk's override needs its `generator`".into()),
+            _ => return Err("an override has a `cell`, or a `chunk` and its `generator`".into()),
+        };
+        Ok(Self { key, name: file.name })
+    }
+}
+
+impl From<BrushOverride> for OverrideFile {
+    fn from(o: BrushOverride) -> Self {
+        match o.key {
+            MadeKey::Cell(cell) => Self { cell: Some(cell.to_array()), chunk: None, generator: None, name: o.name },
+            MadeKey::Chunk { generator, chunk } => {
+                Self { cell: None, chunk: Some(chunk.to_array()), generator: Some(generator.to_string()), name: o.name }
+            }
+        }
+    }
+}
+
 /// Makes what brushes describe (design/brushes.md §3, 5): each [`Made`]
 /// replaces what its key made before (despawned: found by their
 /// [`BrushMade`]), its entities spawned under the grid's entity, each
-/// marked. A `Remove` (a cell erased or repainted) despawns what its brush
+/// marked. An entity a [`BrushOverride`] names is that override entity,
+/// given the brush's components but those it has of its own (its parent
+/// too). A `Remove` (a cell erased or repainted) despawns what its brush
 /// made, unless a description for it comes the same step (a repaint);
 /// a grid's `VoxelGrid` gone despawns all it made. At the end of the
 /// step, like every write: a removed brush's entities are still there
@@ -186,6 +262,8 @@ pub struct BrushSpawner {
     pub made: In<VoxelMade>,
     #[input]
     pub existing: In<Query<(BrushMade,)>>,
+    #[input]
+    pub overrides: In<Query<(BrushOverride, Parent)>>,
     #[output]
     pub spawn: Out<Spawn>,
     #[output]
@@ -194,8 +272,16 @@ pub struct BrushSpawner {
     pub parents: Out<Store<Parent>>,
     #[output]
     pub marks: Out<Store<BrushMade>>,
+    /// Made `Transform`s, typed: `propagate transforms` takes these (not a
+    /// `DynamicStore`'s), so a made entity's world transform is right the
+    /// step it's made (an override entity, which exists already, too).
+    #[output]
+    pub transforms: Out<Store<Transform>>,
     #[output]
     pub components: Out<DynamicStore>,
+    /// Overrides that matched nothing, said once.
+    #[state]
+    warned: HashSet<Entity>,
 }
 
 impl Block for BrushSpawner {
@@ -214,6 +300,8 @@ impl Block for BrushSpawner {
         // What each key made, from the world as the step began.
         let existing = io.read(self.existing);
         let existing = existing.view();
+        let overrides = io.read(self.overrides);
+        let overrides = overrides.view();
         let mut by_key: HashMap<(Entity, &MadeKey), Vec<Entity>> = HashMap::new();
         let cleared: HashSet<Entity> = changes.cleared.iter().copied().collect();
         let mut gone: Vec<Entity> = Vec::new();
@@ -224,6 +312,11 @@ impl Block for BrushSpawner {
                 by_key.entry((mark.grid, &mark.key)).or_default().push(entity);
             }
         }
+        // The overrides, by (grid, key, name).
+        let mut overridden: HashMap<(Entity, &MadeKey, &str), Entity> = HashMap::new();
+        for (entity, (o, parent)) in overrides.iter() {
+            overridden.insert((parent.get(), &o.key, o.name.as_str()), entity);
+        }
         // The last description of a key this step is the one made.
         let mut last: HashMap<(Entity, MadeKey), usize> = HashMap::new();
         for (i, m) in made.iter().enumerate() {
@@ -231,33 +324,75 @@ impl Block for BrushSpawner {
         }
         for (grid, key) in &removed {
             if !last.contains_key(&(*grid, key.clone())) {
+                // Erased: overrides go too (run time; the editor makes all
+                // again from its text).
                 gone.extend(by_key.get(&(*grid, key)).into_iter().flatten());
             }
         }
         for (grid, key) in last.keys() {
-            gone.extend(by_key.get(&(*grid, key)).into_iter().flatten());
+            // Made again: override entities stay, made again in place.
+            let made_by = by_key.get(&(*grid, key)).into_iter().flatten();
+            gone.extend(made_by.filter(|&&e| overrides.get(e).is_none()));
         }
         let mut despawn = io.write(self.despawn);
         for entity in gone {
             despawn.despawn(entity);
         }
+        let world = existing.world();
         let mut spawn = io.write(self.spawn);
         let mut parents = io.write(self.parents);
         let mut marks = io.write(self.marks);
         let mut components = io.write(self.components);
+        let mut transforms = io.write(self.transforms);
+        let mut give = |id: Entity, component: Box<dyn DynamicValue>| {
+            if component.as_any().is::<Transform>() {
+                if let Ok(transform) = component.into_any().downcast::<Transform>() {
+                    transforms.set(id, *transform);
+                }
+            } else {
+                components.set(id, component);
+            }
+        };
         for (i, m) in made.into_iter().enumerate() {
             if last.get(&(m.grid, m.key.clone())) != Some(&i) || cleared.contains(&m.grid) {
                 continue;
             }
-            let named: HashMap<String, Entity> = m.entities.iter().map(|e| (e.name.clone(), spawn.spawn())).collect();
-            for entity in m.entities {
-                let id = named[&entity.name];
-                let parent = entity.parent.as_ref().and_then(|p| named.get(p)).copied().unwrap_or(m.grid);
-                parents.set(id, Parent::new(parent));
-                marks.set(id, BrushMade { grid: m.grid, key: m.key.clone(), name: entity.name });
-                for component in entity.components {
-                    components.set(id, component);
+            let mut named: HashMap<String, (Entity, bool)> = HashMap::new();
+            for e in &m.entities {
+                let id = match overridden.get(&(m.grid, &m.key, e.name.as_str())) {
+                    Some(&o) => (o, true),
+                    None => (spawn.spawn(), false),
+                };
+                named.insert(e.name.clone(), id);
+            }
+            for (&(grid, key, name), &o) in &overridden {
+                if grid == m.grid && *key == m.key && !named.contains_key(name) && self.warned.insert(o) {
+                    log::warn!("voxels: an override of `{name}` at {key:?}, which its brush doesn't make: it does nothing");
                 }
+            }
+            for entity in m.entities {
+                let (id, is_override) = named[&entity.name];
+                let mut written = Vec::new();
+                if is_override {
+                    // The file's own components win; the brush's from before are its.
+                    let before = existing.get(id).map(|(mark,)| mark.written.clone()).unwrap_or_default();
+                    for component in entity.components {
+                        // The boxed value's type (deref first: not the reference's).
+                        let ty = (*component.as_any()).type_id();
+                        let own = world.is_some_and(|w| w.has_component(id, ty)) && !before.contains(&ty);
+                        if !own {
+                            written.push(ty);
+                            give(id, component);
+                        }
+                    }
+                } else {
+                    let parent = entity.parent.as_ref().and_then(|p| named.get(p)).map_or(m.grid, |(e, _)| *e);
+                    parents.set(id, Parent::new(parent));
+                    for component in entity.components {
+                        give(id, component);
+                    }
+                }
+                marks.set(id, BrushMade { grid: m.grid, key: m.key.clone(), name: entity.name, written });
             }
         }
     }

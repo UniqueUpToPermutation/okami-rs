@@ -34,7 +34,7 @@ use serde::{Deserialize, Serialize};
 use crate::GameBlock;
 
 pub use grid::{MAX_CHUNK, Palette, VoxelCells, VoxelGrid};
-pub use made::{BrushMade, BrushSpawner, Made, MadeEntity, MadeKey, VoxelMade, VoxelMadeLinks};
+pub use made::{BrushMade, BrushOverride, BrushSpawner, Made, MadeEntity, MadeKey, VoxelMade, VoxelMadeLinks};
 
 /// The tag of [`VoxelKeeper`]'s output: what happened to the grids this step.
 pub const VOXEL_CHANGES: Tag<VoxelChanges> = Tag::named("okami_sim::voxel_changes");

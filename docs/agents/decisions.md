@@ -3248,3 +3248,18 @@ WorldTransform of the camera as the view transform".
   a second time. Tested in okami-examples' editor test.
 - **Generators named by their component's type name**, not a `TypeId`
   (agent's): readable, and a key a file can hold for overrides later.
+
+## 2026-12-22: brush overrides (step 3)
+
+- **An override is the made entity** (design/brushes.md §2): a
+  `BrushOverride` file entity under the grid takes the place of what its
+  brush names; its own components win. Which components are the brush's
+  is kept on the entity (`BrushMade::written`), not in a block's state,
+  so the editor's and the play's spawners agree in their shared world.
+- **Made `Transform`s are written typed** (agent's): `propagate
+  transforms` takes only `Store<Transform>` writes; through the
+  `DynamicStore` an existing entity's world transform came a step late
+  (the blocks level's tiles were laid at the grid's corner).
+- **Paint and goals stay `Block` fields, set by overrides** (owner: "just
+  allow the user to select the entity of the face they care about and
+  edit its properties"), not brushes of their own beside a face.

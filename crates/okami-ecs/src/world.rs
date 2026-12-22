@@ -168,6 +168,13 @@ impl World {
         self.entities.is_alive(entity)
     }
 
+    /// Whether `entity` has a component of the type `component` (a
+    /// `TypeId`: for code that holds components of types chosen at run
+    /// time, as boxed `DynamicValue`s).
+    pub fn has_component(&self, entity: Entity, component: TypeId) -> bool {
+        self.storages.get(&component).is_some_and(|s| s.contains_entity(entity))
+    }
+
     /// Give `entity` a `T` (replacing any it had). `false`: it doesn't
     /// exist, and nothing changed.
     ///

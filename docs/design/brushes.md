@@ -1,8 +1,9 @@
 # Design: brushes (generated scenes), starting with voxel brushes
 
 Status: **decided** (2026-12-22; the owner's answers to §9 folded in). §8
-steps 1 and 2 **built** (2026-12-22; see "As built" below); step 3
-(overrides) or 4 (the painting tool) next.
+steps 1–3 **built** (2026-12-22; see "As built" below): the runtime, the
+maze, overrides (in the file; editing a made entity in the scene editor
+to write one is part of step 4's tooling, next).
 
 > I want to switch focus to the idea of generated scenes, which I want to
 > call brushes. (Owner, 2026-12-22)
@@ -353,6 +354,33 @@ Where the code differs from the plan above, and why:
   game needs several or spawned ones.
 - Until the painting tool, `cargo run -p maze --example rows -- <file>`
   turns a maze drawn as text into the grid's TOML.
+
+## As built (step 3: overrides)
+
+- **`BrushOverride { cell | chunk + generator, name }`** (okami-sim,
+  registered): an entity of the file, a child of the grid's entity, that
+  is the entity its brush names `name`. The spawner uses it in place of a
+  new one and gives it the brush's components **except those of a type it
+  has that the spawner didn't give it** (the file's: they win); its
+  parent stays the file's. `BrushMade::written` records which types are
+  the spawner's, on the entity, so the editor and Play (one world) agree.
+  Needs okami-ecs' `World::has_component(entity, TypeId)` and
+  `QueryView::world()` (the start-of-step world, read-only).
+- Made again (a neighbour, settings): the override entity stays, its
+  brush components written again. Erased at run time: it goes with its
+  cell (in the editor every edit makes the scene again from its text).
+  An override naming something its brush doesn't make is warned of once.
+- **Made `Transform`s are written typed** (`Out<Store<Transform>>`), not
+  through the `DynamicStore`: `propagate transforms` takes only typed
+  writes, so an override entity (which exists already, so database store
+  doesn't place it as new) had its world transform a step late, and the
+  blocks level made its tiles in the wrong place. Tested.
+- okami-demos' blocks level is a grid (`block` brush type) with its six
+  painted or goal blocks as overrides with their own `Block`.
+- Owner (2026-12-22), on paint and goals as brushes of their own beside a
+  face: "the best way to implement this is to just allow the user to
+  select the entity of the face they care about and edit its properties"
+  (overrides, written by the editor: step 4).
 
 ## 9. Answered (owner, 2026-12-22)
 

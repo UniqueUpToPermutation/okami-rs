@@ -342,6 +342,15 @@ blocks.
   `DynamicStore`; a `Remove` with no new description despawns; a grid
   whose `VoxelGrid` went loses all it made. All at the end of the step, so
   a removed brush still sees what it made while it reacts.
+- **Overrides** (`made.rs`, design/brushes.md "As built (step 3)"):
+  `BrushOverride` entities under the grid are what their brush makes
+  under that name; the spawner skips the components they have of their
+  own (types not in `BrushMade::written`, checked with
+  `World::has_component` on `QueryView::world()`), keeps them when the
+  brush is made again, despawns them with their cell at run time. Made
+  `Transform`s go through a typed `Store<Transform>`: `propagate
+  transforms` ignores a `DynamicStore`'s, which left an override's world
+  transform a step late.
 - Tests: `tests/voxel.rs` (a test game: a block type, a function type with
   reach 1, a chunk generator; made on load, removal heard first, repaint,
   neighbours remake or keep, `rebuild_after`, run-time `SetVoxels`, a grid

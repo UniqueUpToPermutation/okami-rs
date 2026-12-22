@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use okami_block::{Block, In, Io, Out, Outbox, Ports};
 use okami_ecs::{Component, Ecs, Entity, Parent, Query};
 use okami_sim::voxel::{
-    BrushMade, ChunkPolicy, ChunkSettings, MadeEntity, MadeKey, SetVoxels, VOXEL_EDITS, VOXEL_EVENTS, VoxelChange,
+    BrushMade, BrushOverride, ChunkPolicy, ChunkSettings, MadeEntity, MadeKey, SetVoxels, VOXEL_EDITS, VOXEL_EVENTS, VoxelChange,
     VoxelEvents, VoxelGrid, VoxelMade, VoxelTypes,
 };
 use okami_sim::{SimParallel, SimSettings};
@@ -283,4 +283,58 @@ fn a_grid_gone_takes_what_it_made() {
     g.ecs.world_mut().remove::<VoxelGrid>(g.grid);
     g.ws.step();
     assert!(made(&g).is_empty(), "{:#?}", made(&g));
+}
+
+/// An override entity under the grid for the crate's box, its own `Made`.
+fn with_override(g: &mut Game) -> Entity {
+    let mut world = g.ecs.world_mut();
+    let o = world.spawn();
+    world.insert(o, Parent::new(g.grid));
+    world.insert(o, BrushOverride { key: MadeKey::Cell(IVec3::new(5, 0, 5)), name: "box".into() });
+    world.insert(o, Made(IVec3::new(-1, -1, -1), 42));
+    o
+}
+
+#[test]
+fn an_override_is_the_made_entity_and_its_own_components_win() {
+    let mut g = game(maze(), 1);
+    let o = with_override(&mut g);
+    g.ws.step();
+    {
+        let world = g.ecs.world();
+        assert_eq!(world.get::<Made>(o), Some(&Made(IVec3::new(-1, -1, -1), 42)), "the file's own Made wins");
+        assert_eq!(world.get::<Transform>(o).unwrap().translation, Vec3::new(5.5, 0.5, 5.5), "the brush's Transform given");
+        let placed = world.get::<okami_ecs::WorldTransform>(o).unwrap().matrix().w_axis.truncate();
+        assert_eq!(placed, Vec3::new(5.5, 0.5, 5.5), "its world transform right the same step");
+        assert_eq!(world.get::<BrushMade>(o).map(|m| m.name.as_str()), Some("box"));
+    }
+    let boxes = made(&g).into_iter().filter(|m| m.1 == "box").count();
+    assert_eq!(boxes, 1, "no second box");
+    let lid = made(&g).into_iter().find(|m| m.1 == "lid").unwrap();
+    assert_eq!(lid.2, o, "the lid under the override");
+
+    // Made again (a neighbour changed): the same entity, still its own Made.
+    g.queue.lock().unwrap().push(SetVoxels { grid: g.grid, cells: vec![(IVec3::new(6, 0, 5), 1)] });
+    g.ws.step();
+    g.ws.step();
+    assert!(g.log.lock().unwrap().last().unwrap().starts_with("NeighbourChanged"));
+    assert!(g.ecs.world().contains(o), "kept");
+    assert_eq!(g.ecs.world().get::<Made>(o), Some(&Made(IVec3::new(-1, -1, -1), 42)));
+    assert_eq!(made(&g).into_iter().filter(|m| m.1 == "box" || m.1 == "lid").count(), 2);
+
+    // Erased at run time: it goes with its cell.
+    g.queue.lock().unwrap().push(SetVoxels { grid: g.grid, cells: vec![(IVec3::new(5, 0, 5), 0)] });
+    g.ws.step();
+    g.ws.step();
+    assert!(!g.ecs.world().contains(o));
+}
+
+#[test]
+fn an_override_reads_and_writes_as_a_file_does() {
+    let cell: BrushOverride = toml::from_str("cell = [0, 0, 2]\nname = \"block\"").unwrap();
+    assert_eq!(cell, BrushOverride { key: MadeKey::Cell(IVec3::new(0, 0, 2)), name: "block".into() });
+    let chunk: BrushOverride = toml::from_str("chunk = [1, 0, 0]\ngenerator = \"Maze\"\nname = \"floor 0\"").unwrap();
+    assert_eq!(toml::from_str::<BrushOverride>(&toml::to_string(&chunk).unwrap()).unwrap(), chunk);
+    assert!(toml::from_str::<BrushOverride>("chunk = [1, 0, 0]\nname = \"x\"").is_err(), "a chunk needs its generator");
+    assert!(toml::from_str::<BrushOverride>("name = \"x\"").is_err());
 }
