@@ -328,8 +328,7 @@ pub fn game(game: &mut Game<'_>) -> Result<(), ModuleError> {
 4. The painting tool (§7).
 5. Brush types as graphs; other kinds of brushes.
 
-Still open from §7: made entities in the Scene panel; painting by
-dragging (a stroke of several cells, one edit).
+Still open from §7: made entities in the Scene panel.
 
 ## As built (step 1)
 
@@ -414,9 +413,8 @@ Where the code differs from the plan above, and why:
   the play's `AwaitPlay::voxel_kinds` as its editor blocks are). While
   painting, the toolbar shows a kind picker and a replace toggle
   (`paint { kind, replace }`).
-- **Clicks**: the view hands a click to `paint` instead of `pick`
-  (`PAINT_CLICK`); a drag still turns the view, Shift-drag pans.
-  `paint` casts the pointer's ray through the grid in its own space
+- **Clicks**: the view leaves left presses to `paint` instead of
+  picking (see Strokes below). `paint` casts the pointer's ray through the grid in its own space
   (`VoxelGrid::raycast`: a 3D DDA through the sparse cells, Amanatides
   & Woo, the face entered) and adds a cell against the face hit, or on
   the grid's floor (layer 0, `floor_cell`) when the ray meets no cell;
@@ -428,6 +426,19 @@ Where the code differs from the plan above, and why:
   (or the face hit) filled; its layer's grid round it, fading out over 4
   cells; and, off layer 0, a line to the floor with its footprint there.
   The editor test saves it with `OKAMI_SAVE_PAINT=<file.png>`.
+- **Strokes** (owner: "can we do brush drag?"): in paint mode a left drag
+  paints instead of turning the view (the view leaves left presses to
+  `paint`; the right button still turns it, Shift or the middle one
+  pans). A stroke stays on the plane it began on: the face hit's
+  (adding: the new layer against it; repainting or erasing: the hit
+  cells' own) or the floor's, so it paints a row along the floor or a
+  layer on a wall and never climbs what it has just painted. Every cell
+  between two pointer positions is done (no gaps on a fast drag); it adds
+  only where empty, repaints or erases only where painted. The grid is
+  written in the world as it goes; `voxels_painted` is said once, when
+  it's let go: one edit, one undo, a stroke. A click is a stroke of one
+  cell. While dragging, the preview is the plane's cell under the
+  pointer.
 - **Which grid**: the selected one, or the one holding what's selected
   (a made entity, an override), else the file's only grid.
 - **Written**: the grid is set in the editor's world at once (its brushes

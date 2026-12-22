@@ -3351,3 +3351,17 @@ WorldTransform of the camera as the view transform".
   tested (it hides behind walls, as the cell would), with a faint copy on
   top so it's never lost; the layer's grid and the line to the floor say
   which height and which column it's in.
+
+## 2026-12-22: painting strokes
+
+- **A drag paints; the right button turns the view** (owner asked for
+  brush drags; the split is the agent's): a left drag can't both turn the
+  view and paint. Right-drag already turned it, Shift and the middle
+  button pan.
+- **A stroke keeps to its first plane** (agent's, as voxel editors do):
+  following the ray each move would climb the cells the stroke has just
+  painted, building a staircase towards the camera. On one plane a drag
+  makes a row on the floor or a layer on a wall.
+- **One edit a stroke** (agent's): the file is written when the stroke
+  is let go, so undo takes back what one drag did; the world has the
+  cells as it goes, so what's painted shows at once.

@@ -2,7 +2,7 @@
 
 use okami_block::{Block, In, Io, Out, Outbox, Ports};
 use okami_ecs::{EditorOnly, Entity, Query, SceneIndex, Store, WorldTransform};
-use okami_protocol::scene::{GizmoMode, Pointer, SceneCommand, SceneEvent};
+use okami_protocol::scene::{GizmoMode, Pointer, PointerButton, PointerKind, SceneCommand, SceneEvent};
 use okami_visual::{
     Camera, PlacedCamera, Transform,
     glam::{Mat4, Vec2, Vec3},
@@ -12,8 +12,8 @@ use okami_visual::{
 };
 
 use super::{
-    COMMANDS, EDITED, Edited, PAINT_CLICK, PICK_ASK, PLAY_PHASE, PLAYED_VIEW, POINTER_LEFT, PaintClick, PickAsk, PlayPhase,
-    PlayedView, SIZE, VIEW_HANDOVER, ViewHandover,
+    COMMANDS, EDITED, Edited, PICK_ASK, PLAY_PHASE, PLAYED_VIEW, POINTER_LEFT, PickAsk, PlayPhase, PlayedView, SIZE,
+    VIEW_HANDOVER, ViewHandover,
 };
 use crate::camera::{Looked, Looking, OrbitCamera};
 
@@ -36,7 +36,8 @@ type Placed = Query<(WorldTransform, Option<MeshDraw>, Option<SkinnedDraw>, Opti
 /// `camera` (through, available) when that changes.
 ///
 /// A left click (a press that barely moves) asks to pick what's there (while
-/// painting, `paint` has it instead); a
+/// painting, a left press and its drag are `paint`'s: the right button
+/// still turns the view, Shift or the middle one pans); a
 /// drop asks what's under it, and where it lands (the ground under the
 /// pointer, else in front of the camera). While playing the view is the
 /// scene's camera to start ([`PlayPhase::Handing`]: it hands its view to
@@ -55,8 +56,10 @@ pub struct View {
     /// Home once the scene is placed (it was loaded, or Home asked).
     home_pending: bool,
     looking: Looking,
-    /// The painting tool's in use: clicks are its.
+    /// The painting tool's in use: left presses are its.
     painting: bool,
+    /// A left press of the painting tool's is held: its moves aren't the view's.
+    paint_press: bool,
     /// The scene's camera, and where it is (as the step began).
     scene_camera: Option<(Entity, PlacedCamera)>,
     generation: u64,
@@ -90,8 +93,6 @@ pub struct View {
     pub transform: Out<Store<Transform>>,
     #[output(provides = PICK_ASK)]
     pub ask: Out<Option<PickAsk>>,
-    #[output(provides = PAINT_CLICK)]
-    pub paint: Out<Option<PaintClick>>,
     /// The view, to Play's view in Begin (as the play starts).
     #[outbox(requests = VIEW_HANDOVER)]
     pub handover: Outbox<ViewHandover>,
@@ -111,6 +112,7 @@ impl View {
             home_pending: true,
             looking: Looking::default(),
             painting: false,
+            paint_press: false,
             scene_camera: None,
             generation: 0,
             written: None,
@@ -128,7 +130,6 @@ impl View {
             lens: Out::default(),
             transform: Out::default(),
             ask: Out::default(),
-            paint: Out::default(),
             handover: Outbox::default(),
             events: Out::default(),
         }
@@ -270,8 +271,6 @@ impl Block for View {
         let (cameras, placed, entities) = (io.read(self.cameras), io.read(self.placed), io.read(self.entities));
         let mut ask = io.write(self.ask);
         *ask = None;
-        let mut paint = io.write(self.paint);
-        *paint = None;
 
         // The scene's camera: found again for a new text (but while the
         // play has the world: the one it started with).
@@ -320,10 +319,20 @@ impl Block for View {
         }
 
         for pointer in io.read(self.pointer_left).iter() {
-            match self.looking.pointer(pointer) {
-                Looked::Click { x, y, toggle } if !phase.playing() && self.painting => {
-                    *paint = Some(PaintClick { x: x as f32, y: y as f32, erase: toggle });
+            // Painting: a left press, its drag and its release are `paint`'s.
+            let painting = self.painting && !phase.playing();
+            if pointer.kind == PointerKind::Down && pointer.button == PointerButton::Left && !pointer.shift && painting {
+                self.paint_press = true;
+            }
+            if self.paint_press {
+                if matches!(pointer.kind, PointerKind::Up | PointerKind::Leave) {
+                    self.paint_press = false;
                 }
+                if pointer.kind != PointerKind::Wheel {
+                    continue;
+                }
+            }
+            match self.looking.pointer(pointer) {
                 Looked::Click { x, y, toggle } if !phase.playing() => *ask = Some(PickAsk::Click { x, y, toggle }),
                 Looked::Nothing | Looked::Click { .. } => {}
                 looked => {

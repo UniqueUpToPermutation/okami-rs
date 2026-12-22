@@ -953,6 +953,34 @@ fn painting(session: &mut Session) {
     let (palette, grid) = click(session, false);
     assert_eq!(palette, r#"{ 1 = "crate", 2 = "other" }"#);
     assert_eq!(grid.kind_at(IVec3::ZERO).map(|k| &**k), Some("other"));
+    session.render().unwrap();
+
+    // A drag paints a stroke: said once, when it's let go; the view holds.
+    let drag = |session: &mut Session, from: Vec2, to: Vec2, ctrl: bool| -> VoxelGrid {
+        let eye = session.orbit().eye();
+        assert!(session.pointer(Pointer { ctrl, ..pointer(PointerKind::Down, from) }).is_empty(), "nothing said on the press");
+        for k in 1..=8 {
+            let at = from.lerp(to, k as f32 / 8.0);
+            assert!(session.pointer(Pointer { ctrl, ..pointer(PointerKind::Move, at) }).is_empty(), "nothing said while dragging");
+        }
+        let events = session.pointer(Pointer { ctrl, ..pointer(PointerKind::Up, to) });
+        let [SceneEvent::VoxelsPainted { grid: 1, palette, cells }] = &events[..] else { panic!("one edit a stroke: {events:?}") };
+        assert!(session.orbit().eye().distance(eye) < 1e-5, "the view didn't turn");
+        session.render().unwrap();
+        toml::from_str(&format!("chunk = [8, 8, 8]\npalette = {palette}\ncells = \"{cells}\"\n")).unwrap()
+    };
+    session.command(SceneCommand::Paint { kind: "crate".into(), replace: false });
+    // Along the floor in front of the cell, left to right: a row on layer 0, no gaps.
+    let row_at = Vec2::new(centre.x, centre.y + 45.0);
+    let grid = drag(session, row_at - Vec2::X * 60.0, row_at + Vec2::X * 60.0, false);
+    let row: Vec<IVec3> = painted(&grid).into_iter().filter(|&c| c != IVec3::ZERO).collect();
+    assert!(row.len() >= 3, "a row: {row:?}");
+    assert!(row.iter().all(|c| c.y == 0 && c.z == row[0].z && c.z > 0), "on the floor, one row in front: {row:?}");
+    let (min, max) = (row.iter().map(|c| c.x).min().unwrap(), row.iter().map(|c| c.x).max().unwrap());
+    assert_eq!((max - min + 1) as usize, row.len(), "no gaps: {row:?}");
+    // Ctrl: back across it, on its front faces' plane: erased, the first cell left alone.
+    let grid = drag(session, row_at + Vec2::X * 60.0, row_at - Vec2::X * 60.0, true);
+    assert_eq!(painted(&grid), [IVec3::ZERO], "the row erased");
     session.set_mode(GizmoMode::Translate);
 }
 

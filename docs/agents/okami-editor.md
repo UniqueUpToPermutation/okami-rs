@@ -116,14 +116,16 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
   (`POINTER_LEFT`).
 - `view` (`View`): the editor's camera (below); clicks and drops → a pick
   to ask (`PICK_ASK`); while painting (`gizmo { mode: paint }`), clicks
-  → `paint` instead (`PAINT_CLICK`, Ctrl/Cmd: erase).
+  are `paint`'s instead (a left press and its drag; the right button
+  still turns the view).
 - `paint` (`Paint`): the painting tool (brushes.md, "As built (step
   4)"): the grid painted (the selected one, the one holding what's
   selected, else the file's only one), the ray through its cells
   (`VoxelGrid::raycast`), the cell a click would change drawn as a ghost
   with the face it grows from, its layer's grid and a line to the floor;
-  a click → the grid written (`Store<VoxelGrid>`: its brushes make it at
-  once) and `voxels_painted { grid, palette, cells }` for the file.
+  a press and its drag → a stroke on one plane, the grid written as it
+  goes (`Store<VoxelGrid>`: its brushes make it at once), and on release
+  `voxels_painted { grid, palette, cells }` for the file.
 - `pick` (`Pick`): the pick asked goes with the next frame (`PICK_REQUEST`,
   `PICK_RADIUS` 3 px); what comes back (`PICKED`) is the file's entity it
   is or holds (up its `Parent`s), to `selection`, or a `placed { point,

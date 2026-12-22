@@ -19,9 +19,9 @@
 //!                             `moving`/`moved`; drawn on top
 //!             view            the orbit camera (turn, pan, zoom, Home, through) →
 //!                             the editor's camera; clicks and drops → a pick
-//!                             (painting: clicks → `paint`)
+//!                             (painting: left presses and drags are `paint`'s)
 //!             paint           the painting tool (B): a voxel grid's cells painted
-//!                             where clicked → the grid; `voxels_painted`
+//!                             where clicked or dragged → the grid; `voxels_painted`
 //!             pick            a pick asked of the renderer with a frame; what it picked
 //!             selection       `select` and picks → `Selected` on the file's entities
 //!             playhead        tracks at the playhead, or a state machine's preview
@@ -127,8 +127,7 @@ pub const EDITED: Tag<Edited> = Tag::named("okami_editor::edited");
 pub const POINTER_LEFT: Tag<Vec<Pointer>> = Tag::named("okami_editor::pointer_left");
 /// A pick to ask of the renderer ([`PickAsk`]), from the view.
 pub const PICK_ASK: Tag<Option<PickAsk>> = Tag::named("okami_editor::pick_ask");
-/// A click the view saw while painting, for `paint`.
-pub const PAINT_CLICK: Tag<Option<PaintClick>> = Tag::named("okami_editor::paint_click");
+
 /// What a click picked (the file's entity, whether it toggles), for the selection.
 pub const PICKED_FILE: Tag<Option<PickedFile>> = Tag::named("okami_editor::picked_file");
 /// The pick request to mail with this frame's delta.
@@ -244,14 +243,6 @@ pub enum PickAsk {
     Click { x: u32, y: u32, toggle: bool },
     /// Something dropped at this pixel, landing at `point`: say what's under it.
     Place { x: u32, y: u32, point: Vec3 },
-}
-
-/// A click in the viewport while painting, at this pixel (`erase`: Ctrl/Cmd held).
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct PaintClick {
-    pub x: f32,
-    pub y: f32,
-    pub erase: bool,
 }
 
 /// The view as `view` hands it to `play view` when the play starts.

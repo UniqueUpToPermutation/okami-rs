@@ -897,7 +897,7 @@ const ICONS = [
   ],
   [
     "paint",
-    "Paint a voxel grid's cells with the kind chosen: click against a face to add one, Ctrl/Cmd-click to erase (B)",
+    "Paint a voxel grid's cells with the kind chosen: click or drag against a face to add, Ctrl/Cmd to erase; right-drag turns the view (B)",
     // A paintbrush: a handle, its ferrule, the bristles' tip.
     `<svg viewBox="0 0 16 16"><path d="M14.5 1.5L8 8M9.5 9.5l-3-3M6.5 6.5c-2 0-3 1.2-3 3 0 1.6-.7 2.8-2 3.5 2.6.8 6.3.6 7.6-1.7.6-1.1.5-2.4-.1-3.3"/></svg>`,
   ],

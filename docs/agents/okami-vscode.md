@@ -1267,7 +1267,8 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   sent as `paint { kind, replace }`, remembered by the extension like
   `gizmo`; the helper's `voxels_painted { grid, palette, cells }` is
   written into the grid's `[entity.VoxelGrid]` by `sceneText.setVoxels`,
-  one edit per click: brushes.md, "As built (step 4)"); Home; **look
+  one edit per stroke (a click or a drag): brushes.md, "As built (step
+  4)"); Home; **look
   through the scene's camera** (`#through`: sends `through { on }`; lit
   and enabled by the helper's `camera { through, available }`, so it
   goes out when the view is turned; not kept across a restart);

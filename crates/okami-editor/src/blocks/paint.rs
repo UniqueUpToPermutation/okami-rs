@@ -2,14 +2,14 @@
 
 use okami_block::{Block, In, Io, Out, Ports};
 use okami_ecs::{Entity, Parent, Query, SceneIndex, Store, WorldTransform};
-use okami_protocol::scene::{GizmoMode, Pointer, PointerKind, SceneCommand, SceneEvent};
+use okami_protocol::scene::{GizmoMode, Pointer, PointerButton, PointerKind, SceneCommand, SceneEvent};
 use okami_sim::voxel::{VoxelGrid, VoxelHit};
 use okami_visual::{
     CameraQuery, DebugDraw, DebugLayer, PlacedCamera,
     glam::{IVec3, Mat4, Vec2, Vec3, Vec4},
 };
 
-use super::{COMMANDS, EDITED, Edited, PAINT_CLICK, PLAY_PHASE, POINTER_LEFT, PaintClick, PlayPhase, SIZE, Selected};
+use super::{COMMANDS, EDITED, Edited, PLAY_PHASE, POINTER_LEFT, PlayPhase, SIZE, Selected};
 
 /// The grids: their cells, their place in a file, where they are.
 type Grids = Query<(VoxelGrid, Option<SceneIndex>, Option<WorldTransform>)>;
@@ -39,6 +39,15 @@ enum Stroke {
 }
 
 impl Stroke {
+    /// The same, at `cell`.
+    fn at(self, cell: IVec3) -> Stroke {
+        match self {
+            Stroke::Add(_) => Stroke::Add(cell),
+            Stroke::Replace(_) => Stroke::Replace(cell),
+            Stroke::Erase(_) => Stroke::Erase(cell),
+        }
+    }
+
     fn cell(self) -> IVec3 {
         match self {
             Stroke::Add(cell) | Stroke::Replace(cell) | Stroke::Erase(cell) => cell,
@@ -54,20 +63,92 @@ impl Stroke {
     }
 }
 
+/// A press being dragged: one stroke, one edit.
+#[derive(Debug, Clone)]
+struct Drag {
+    /// The grid painted (its world entity, its place in the file), as the
+    /// stroke has left it so far.
+    entity: Entity,
+    index: usize,
+    grid: VoxelGrid,
+    /// What it does where it goes (the first cell's).
+    stroke: Stroke,
+    /// The number it paints (0: erases).
+    id: u32,
+    /// The plane it stays on: the axis across it, where it is (in cells),
+    /// and the layer of cells painted (their coordinate on that axis).
+    axis: usize,
+    plane: f32,
+    layer: i32,
+    /// The last cell it reached.
+    last: IVec3,
+    /// Whether it has changed a cell yet.
+    changed: bool,
+}
+
+impl Drag {
+    /// Do the stroke at `cell`: add where it's empty, repaint or erase
+    /// where it's painted. Whether it changed.
+    fn apply(&mut self, cell: IVec3) -> bool {
+        let now = self.grid.cells.get(cell);
+        let paints = match self.stroke {
+            Stroke::Add(_) => now == 0,
+            Stroke::Replace(_) => now != 0 && now != self.id,
+            Stroke::Erase(_) => now != 0,
+        };
+        if paints {
+            self.grid.paint(cell, self.id);
+            self.changed = true;
+        }
+        paints
+    }
+
+    /// The cell of its layer the ray from `origin` along `direction` (the
+    /// grid's space) meets its plane in, if it meets it ahead.
+    fn cell_on_plane(&self, origin: Vec3, direction: Vec3) -> Option<IVec3> {
+        let (p, d) = (origin / self.grid.cell, direction / self.grid.cell);
+        let t = (self.plane - p[self.axis]) / d[self.axis];
+        let at = p + d * t;
+        if !(t > 0.0 && at.is_finite()) {
+            return None;
+        }
+        let mut cell = at.floor().as_ivec3();
+        cell[self.axis] = self.layer;
+        Some(cell)
+    }
+
+    /// From the last cell to `to`, every cell between (a fast drag skips
+    /// none). Whether any changed.
+    fn stroke_to(&mut self, to: IVec3) -> bool {
+        let (from, steps) = (self.last, (to - self.last).abs().max_element());
+        let mut changed = false;
+        for k in 1..=steps {
+            let along = (to - from).as_vec3() * (k as f32 / steps as f32);
+            changed |= self.apply(from + along.round().as_ivec3());
+        }
+        self.last = to;
+        changed
+    }
+}
+
 /// The painting tool (the gizmo's `paint` mode, B): paints a voxel grid's
 /// cells with the kind chosen (`paint { kind, replace }`) where the
 /// pointer clicks: against the face of the painted cell under it (or on
 /// the grid's floor, layer 0, where there's none), or over that cell
-/// with `replace`; Ctrl/Cmd-click erases it. The cell a click would
-/// change is drawn under the pointer, cyan to add, amber to repaint,
-/// red to erase.
+/// with `replace`; Ctrl/Cmd-click erases it. **A drag paints a stroke** on
+/// the plane it started on (the face's, or the floor's): a row along the
+/// floor, a layer on a wall, never up what it has just painted; every
+/// cell it crosses, adding only where empty, repainting or erasing only
+/// where painted. The cell a click would change is drawn under the
+/// pointer, cyan to add, amber to repaint, red to erase.
 ///
 /// The grid painted is the selected one, or the grid holding what's
 /// selected (what one of its brushes made, an override), else the file's
 /// only grid. A new kind gets the palette's next number. The grid is
-/// written in the world at once (its brushes make what it now holds) and
-/// said as `voxels_painted` (its palette and cells), for the extension to
-/// write into the file. Nothing while playing.
+/// written in the world as the stroke goes (its brushes make what it now
+/// holds) and said once it's let go as `voxels_painted` (its palette and
+/// cells), for the extension to write into the file: one edit a stroke.
+/// Nothing while playing.
 #[derive(Ports, Default)]
 pub struct Paint {
     painting: bool,
@@ -75,12 +156,12 @@ pub struct Paint {
     replace: bool,
     /// Where the pointer is over the viewport, and whether Ctrl/Cmd is held.
     hover: Option<(Vec2, bool)>,
+    /// The stroke being dragged.
+    drag: Option<Drag>,
     #[input(requests = COMMANDS)]
     pub commands: In<Vec<SceneCommand>>,
     #[input(requests = POINTER_LEFT)]
     pub pointer: In<Vec<Pointer>>,
-    #[input(requests = PAINT_CLICK)]
-    pub click: In<Option<PaintClick>>,
     #[input(requests = SIZE)]
     pub size: In<(u32, u32)>,
     #[input(requests = PLAY_PHASE)]
@@ -231,9 +312,6 @@ fn preview(draw: &mut DebugDraw, grid: &VoxelGrid, world: Mat4, stroke: Stroke, 
     }
 }
 
-impl Paint {
-}
-
 /// The ray through pixel `pointer` of a viewport of `size` seen through
 /// `view`, in the space of an entity placed by `world`: its origin (the
 /// near plane) and direction (not of unit length there).
@@ -247,12 +325,67 @@ fn local_ray(world: Mat4, view: &PlacedCamera, size: Vec2, pointer: Vec2) -> Opt
     (origin.is_finite() && direction.is_finite() && direction != Vec3::ZERO).then_some((origin, direction))
 }
 
+impl Paint {
+    /// The stroke a left press at `pointer` begins, if it paints anything.
+    #[allow(clippy::too_many_arguments)]
+    fn begin(
+        &self,
+        entity: Entity,
+        index: usize,
+        grid: &VoxelGrid,
+        world: Mat4,
+        view: &PlacedCamera,
+        size: Vec2,
+        pointer: Vec2,
+        erase: bool,
+    ) -> Option<Drag> {
+        let (stroke, hit) = self.stroke(grid, world, view, size, pointer, erase)?;
+        let mut grid = grid.clone();
+        let id = match stroke {
+            Stroke::Erase(_) => 0,
+            Stroke::Add(_) | Stroke::Replace(_) => grid.id_for(self.kind.as_deref()?),
+        };
+        let cell = stroke.cell();
+        // The plane: the face hit's (adding against it, the new layer on
+        // it; repainting or erasing, the hit cells' own), else the floor.
+        let (axis, plane, layer) = match hit {
+            Some(hit) if hit.normal != IVec3::ZERO => {
+                let axis = (0..3).find(|&a| hit.normal[a] != 0).unwrap_or(1);
+                let plane = (hit.cell[axis] + hit.normal[axis].max(0)) as f32;
+                (axis, plane, cell[axis])
+            }
+            Some(_) => (1, cell.y as f32 + 0.5, cell.y),
+            None => (1, 0.0, 0),
+        };
+        let mut drag = Drag { entity, index, grid, stroke, id, axis, plane, layer, last: cell, changed: false };
+        drag.apply(cell);
+        Some(drag)
+    }
+
+    /// The stroke let go: said, if it changed anything.
+    fn finish(&mut self, events: &mut Vec<SceneEvent>) {
+        if let Some(drag) = self.drag.take().filter(|d| d.changed) {
+            events.push(SceneEvent::VoxelsPainted {
+                grid: drag.index,
+                palette: drag.grid.palette_text(),
+                cells: drag.grid.cells_text(),
+            });
+        }
+    }
+}
+
 impl Block for Paint {
     fn process(&mut self, io: &Io) {
         let phase = *io.read(self.phase);
+        let mut events = io.write(self.events);
         for command in io.read(self.commands).iter() {
             match command {
-                SceneCommand::Gizmo { mode } => self.painting = *mode == GizmoMode::Paint,
+                SceneCommand::Gizmo { mode } => {
+                    self.painting = *mode == GizmoMode::Paint;
+                    if !self.painting {
+                        self.finish(&mut events);
+                    }
+                }
                 SceneCommand::Paint { kind, replace } => {
                     self.kind = Some(kind.clone());
                     self.replace = *replace;
@@ -260,55 +393,86 @@ impl Block for Paint {
                 _ => {}
             }
         }
-        for pointer in io.read(self.pointer).iter() {
-            self.hover = match pointer.kind {
-                PointerKind::Leave => None,
-                PointerKind::Wheel => self.hover,
-                _ => Some((Vec2::new(pointer.x, pointer.y), pointer.ctrl)),
-            };
-        }
-        let click = *io.read(self.click);
+        let pointers = io.read(self.pointer);
         if !self.painting || phase.playing() {
+            self.finish(&mut events);
+            for pointer in pointers.iter() {
+                self.hover = (pointer.kind != PointerKind::Leave).then_some((Vec2::new(pointer.x, pointer.y), pointer.ctrl));
+            }
             return;
         }
 
         let edited = *io.read(self.edited);
         let (grids, selected, parents) = (io.read(self.grids), io.read(self.selected), io.read(self.parents));
-        let Some((entity, index)) = Self::target(&edited, &grids, &selected, &parents) else { return };
-        let Some((grid, _, world)) = grids.view().get(entity).map(|(g, i, w)| (g.clone(), i.copied(), w.copied())) else { return };
-        let world = world.map_or(Mat4::IDENTITY, |w| w.matrix());
         let (width, height) = *io.read(self.size);
         let size = Vec2::new(width as f32, height as f32);
         let view = okami_visual::looked_through(&io.read(self.cameras)).unwrap_or_default();
-
-        // The cell under the pointer.
-        if let Some((pointer, erase)) = self.hover
-            && let Some((stroke, hit)) = self.stroke(&grid, world, &view, size, pointer, erase)
-        {
-            preview(&mut io.write(self.draw), &grid, world, stroke, hit);
-        }
-
-        let Some(click) = click else { return };
-        let Some((stroke, _)) = self.stroke(&grid, world, &view, size, Vec2::new(click.x, click.y), click.erase) else { return };
-        let mut painted = grid.clone();
-        let id = match stroke {
-            Stroke::Erase(_) => 0,
-            Stroke::Add(_) | Stroke::Replace(_) => match &self.kind {
-                Some(kind) => painted.id_for(kind),
-                None => return,
-            },
+        // The grid: the stroke's, else the one painted now.
+        let target = match &self.drag {
+            Some(drag) => Some((drag.entity, drag.index)),
+            None => Self::target(&edited, &grids, &selected, &parents),
         };
-        if painted.cells.get(stroke.cell()) == id {
-            return;
-        }
-        painted.paint(stroke.cell(), id);
-        io.write(self.events).push(SceneEvent::VoxelsPainted {
-            grid: index,
-            palette: painted.palette_text(),
-            cells: painted.cells_text(),
+        let placed = target.and_then(|(entity, index)| {
+            let (grid, _, world) = grids.view().get(entity).map(|(g, _, w)| (g.clone(), (), w.copied()))?;
+            Some((entity, index, grid, world.map_or(Mat4::IDENTITY, |w| w.matrix())))
         });
-        // In the world at once: its brushes make what it holds now, before
-        // the file's text comes back with it.
-        io.write(self.write).set(entity, painted);
+        let Some((entity, index, grid, world)) = placed else {
+            self.finish(&mut events);
+            return;
+        };
+
+        // The grid as strokes have changed it this step, to write.
+        let mut written: Option<(Entity, VoxelGrid)> = None;
+        for pointer in pointers.iter() {
+            let at = Vec2::new(pointer.x, pointer.y);
+            match pointer.kind {
+                PointerKind::Down if pointer.button == PointerButton::Left && !pointer.shift => {
+                    self.finish(&mut events);
+                    self.drag = self.begin(entity, index, &grid, world, &view, size, at, pointer.ctrl);
+                    if let Some(drag) = self.drag.as_ref().filter(|d| d.changed) {
+                        written = Some((drag.entity, drag.grid.clone()));
+                    }
+                }
+                PointerKind::Move => {
+                    if let Some(drag) = &mut self.drag
+                        && let Some((origin, direction)) = local_ray(world, &view, size, at)
+                        && let Some(cell) = drag.cell_on_plane(origin, direction)
+                        && drag.stroke_to(cell)
+                    {
+                        written = Some((drag.entity, drag.grid.clone()));
+                    }
+                }
+                PointerKind::Up | PointerKind::Leave => self.finish(&mut events),
+                _ => {}
+            }
+            self.hover = match pointer.kind {
+                PointerKind::Leave => None,
+                PointerKind::Wheel => self.hover,
+                _ => Some((at, pointer.ctrl)),
+            };
+        }
+
+        // In the world as it goes: its brushes make what it holds now, before
+        // the file's text comes back with it (said once it's let go).
+        if let Some((entity, grid)) = written {
+            io.write(self.write).set(entity, grid);
+        }
+
+        // The cell under the pointer: on the stroke's plane while dragging.
+        let Some((pointer, erase)) = self.hover else { return };
+        match &self.drag {
+            Some(drag) => {
+                if let Some((origin, direction)) = local_ray(world, &view, size, pointer)
+                    && let Some(cell) = drag.cell_on_plane(origin, direction)
+                {
+                    preview(&mut io.write(self.draw), &drag.grid, world, drag.stroke.at(cell), None);
+                }
+            }
+            None => {
+                if let Some((stroke, hit)) = self.stroke(&grid, world, &view, size, pointer, erase) {
+                    preview(&mut io.write(self.draw), &grid, world, stroke, hit);
+                }
+            }
+        }
     }
 }
