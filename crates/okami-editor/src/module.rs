@@ -86,7 +86,12 @@ pub fn add_editor(
     let play_parts = play.and_then(|id| {
         let root = engine.root::<okami_sim::play::PlayRoot>(id).ok()?;
         let begin = engine.get(root.begin).ok()?;
-        Some((begin.ecs().clone(), begin.editor_blocks().to_vec(), begin.voxel_kinds().to_vec()))
+        let icons = begin.voxel_icons().iter().map(|(kind, icon)| okami_protocol::scene::VoxelIcon {
+            kind: kind.clone(),
+            image: icon.image.clone(),
+            part: icon.part,
+        });
+        Some((begin.ecs().clone(), begin.editor_blocks().to_vec(), (begin.voxel_kinds().to_vec(), icons.collect())))
     });
     let can_play = play_parts.is_some();
     let (ecs, sim_blocks, voxel_kinds) = play_parts.unwrap_or_default();

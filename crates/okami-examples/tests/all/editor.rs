@@ -53,7 +53,9 @@ fn session() -> Session {
             let at = event.voxels.centre(event.cell);
             let draw = okami_visual::static_mesh::MeshDraw::new(mesh.clone(), material.clone());
             vec![okami_sim::voxel::MadeEntity::new("box").with(okami_visual::Transform::from_translation(at)).with(draw)]
-        });
+        })
+        // In the palette: the second of an atlas of 4 × 2.
+        .icon(okami_sim::voxel::BrushIcon::image("textures/icons.png").cell(1, 0, 4, 2));
         Ok(())
     });
     let out = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("content").join("editor");
@@ -167,6 +169,13 @@ fn a_scene_from_text_is_drawn_and_its_entities_moved_turned_and_scaled_with_the_
     let choices = okami_editor::choices();
     assert_eq!(choices["SpriteDraw"]["billboard"], ["fixed", "camera", "upright"], "an enum field's words, as files write them");
     assert_eq!(session.scene(SCENE), Ok(2));
+    // The brush types' icons, said in `ready`: the palette's.
+    let crate_icon = okami_protocol::scene::VoxelIcon {
+        kind: "crate".into(),
+        image: "textures/icons.png".into(),
+        part: Some([0.25, 0.0, 0.25, 0.5]),
+    };
+    assert_eq!(session.voxel_icons, [crate_icon]);
     render_until_drawn(&mut session);
     {
         let world = session.world();

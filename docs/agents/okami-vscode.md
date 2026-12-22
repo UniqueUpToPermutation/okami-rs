@@ -1326,6 +1326,20 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   first, started through `OKAMI_SCENE` (okami-engine). `launchFor(file)`
   is the plain part (tested): only a project's own `content/` scenes, with
   a `crates/app`.
+- **The Palette view** (`paletteView.js`, webview view `okami.palette`
+  in the okami sidebar; its logic in `palette.js`, its page
+  `media/palette.js`): the active scene editor's brush types that have an
+  icon (`editor.voxelIcons`, from `ready { voxel_icons }`) as tiles:
+  `editor.iconFile` finds the picture (a picture file in content as it
+  is, else the asset's thumbnail in the built content's `@thumbnails`),
+  `partStyle` shows an icon's part by background size and position. A
+  click is `editor.pickKind` (the page's `pick-kind`: painting with it);
+  the one painted (`editor.paintKind`, from the page's `paint`)
+  highlighted. Number keys: a digit over a tile gives it the key
+  (`assignKey`: one brush a digit; again or Backspace: none), kept in
+  `workspaceState` (`okami.paletteKeys`) and told to every scene editor
+  page (`setPaletteKeys` → `palette-keys`), where 1–9 pick a brush (not
+  while playing). Tests: test/palette.test.js, test/sceneView.test.js.
 - **The Scene panel** (`sceneTree.js`, view `okami.scene` in the okami
   sidebar): the entities of the scene editor last active (`sceneEditor`'s
   hub: `currentEditor()`, `onDidChange` on a switch or a text change,

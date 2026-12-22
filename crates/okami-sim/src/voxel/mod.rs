@@ -519,6 +519,55 @@ type BrushFactory = Arc<dyn Fn() -> GameBlock + Send + Sync>;
 pub struct VoxelTypes {
     brushes: Vec<(Arc<str>, u32, BrushFactory)>,
     generators: Vec<(Arc<str>, BrushFactory)>,
+    icons: Vec<(Arc<str>, BrushIcon)>,
+}
+
+/// A brush type's icon in the scene editor's palette: an image (a texture
+/// asset by its content path: a picture, `icons.png`, or a generator's
+/// output, `maze.gen.toml#wall.texture`, shown as its thumbnail), or part
+/// of one ([`part`](Self::part)). A type without one isn't in the palette.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BrushIcon {
+    pub image: String,
+    /// The part shown, as fractions of the image: left, top, width,
+    /// height (none: all of it).
+    pub part: Option<[f32; 4]>,
+}
+
+impl BrushIcon {
+    /// All of the image at `path`.
+    pub fn image(path: impl Into<String>) -> Self {
+        Self { image: path.into(), part: None }
+    }
+
+    /// Only the part from (`left`, `top`), `width` by `height`, each a
+    /// fraction of the image (0..1): one icon of an atlas.
+    pub fn part(mut self, left: f32, top: f32, width: f32, height: f32) -> Self {
+        self.part = Some([left, top, width, height]);
+        self
+    }
+
+    /// Cell (`column`, `row`) of an atlas `columns` by `rows` icons alike.
+    pub fn cell(self, column: u32, row: u32, columns: u32, rows: u32) -> Self {
+        let (w, h) = (1.0 / columns.max(1) as f32, 1.0 / rows.max(1) as f32);
+        self.part(column as f32 * w, row as f32 * h, w, h)
+    }
+}
+
+/// A brush type just registered ([`Game::voxel_brush`](crate::Game::voxel_brush)):
+/// give it an icon for the palette.
+pub struct BrushType<'t> {
+    types: &'t mut VoxelTypes,
+    kind: Arc<str>,
+}
+
+impl BrushType<'_> {
+    /// Its icon in the scene editor's palette.
+    pub fn icon(self, icon: BrushIcon) -> Self {
+        self.types.icons.retain(|(k, _)| *k != self.kind);
+        self.types.icons.push((self.kind.clone(), icon));
+        self
+    }
 }
 
 impl std::fmt::Debug for VoxelTypes {
@@ -575,6 +624,17 @@ impl VoxelTypes {
     /// The brush types' names.
     pub fn kinds(&self) -> impl Iterator<Item = &Arc<str>> {
         self.brushes.iter().map(|(k, ..)| k)
+    }
+
+    /// The brush type `kind`, registered already: to give it an icon.
+    pub fn brush_type(&mut self, kind: &str) -> BrushType<'_> {
+        BrushType { types: self, kind: kind.into() }
+    }
+
+    /// The brush types' icons, in the order they were given, of types
+    /// registered (the palette's order).
+    pub fn icons(&self) -> impl Iterator<Item = (&Arc<str>, &BrushIcon)> {
+        self.icons.iter().filter(|(k, _)| self.brushes.iter().any(|(b, ..)| b == k)).map(|(k, icon)| (k, icon))
     }
 
     pub fn is_empty(&self) -> bool {

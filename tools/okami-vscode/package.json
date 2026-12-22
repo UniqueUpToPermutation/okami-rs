@@ -274,6 +274,11 @@
         {
           "id": "okami.scene",
           "name": "Scene"
+        },
+        {
+          "type": "webview",
+          "id": "okami.palette",
+          "name": "Palette"
         }
       ],
       "okami-debugging": [

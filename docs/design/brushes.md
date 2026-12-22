@@ -316,6 +316,18 @@ pub fn game(game: &mut Game<'_>) -> Result<(), ModuleError> {
   which the helper answers as a pick (`picked { made, components }`); a
   pick in the viewport reveals it in the panel. None of the file's
   commands (rename, delete, drag) apply to them.
+- **As built (2026-12-22): the palette.** A brush type may have an icon,
+  given at registration (`game.voxel_brush(..).icon(BrushIcon::image(
+  "icons/maze.png").cell(0, 0, 4, 2))`: a texture asset by content path,
+  or a fraction-sized `part` of it); `ready { voxel_icons }` says them,
+  in order. The okami sidebar's **Palette** view (`paletteView.js`, its
+  logic in `palette.js`) shows the active scene editor's as tiles (a
+  picture file as it is, any other asset as its built thumbnail; types
+  without an icon aren't shown); a click paints with one (`pick-kind`
+  to the page: it turns to painting), the one painted highlighted. The
+  user gives tiles number keys (a digit over a tile; the same digit or
+  Backspace takes it away), kept per workspace; in the viewport 1–9 pick
+  theirs. okami-demos' maze: `content/icons/maze.png`.
 - **An override shows the brush's components too** (`made_components`):
   those its file doesn't write, dimmed; editing one copies it whole into
   the file first.

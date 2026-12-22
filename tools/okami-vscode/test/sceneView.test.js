@@ -143,6 +143,16 @@ test("Ctrl or Cmd pressed and let go with the pointer still: the pointer said ag
   page.fire("viewport", "pointerdown", still);
   page.fire("viewport", "pointerup", still);
   assert.deepStrictEqual(pointers().map(([kind]) => kind), ["down", "up"]);
+  // The palette: a brush picked there is painted with; a number key it gave picks one.
+  page.sent.length = 0;
+  page.fire("window", "message", { data: { type: "event", event: { type: "ready", voxel_kinds: ["wall", "crate"] } } });
+  page.fire("window", "message", { data: { type: "palette-keys", keys: { 2: "crate" } } });
+  page.sent.length = 0;
+  const paints = () => page.sent.map((m) => m.command).filter((c) => c && c.type === "paint").map((c) => c.kind);
+  page.fire("window", "keydown", { key: "2", repeat: false, ctrlKey: false, metaKey: false, altKey: false, target: {}, preventDefault() {} });
+  page.fire("window", "message", { data: { type: "pick-kind", kind: "wall" } });
+  page.fire("window", "keydown", { key: "5", repeat: false, ctrlKey: false, metaKey: false, altKey: false, target: {}, preventDefault() {} });
+  assert.deepStrictEqual(paints(), ["crate", "wall"], "5 has no brush");
   // Not while playing: the keys are the game's.
   page.fire("window", "message", { data: { type: "event", event: { type: "playing", on: true } } });
   page.sent.length = 0;

@@ -1,0 +1,49 @@
+// The palette's logic (palette.js): what it shows, the keys given.
+"use strict";
+const test = require("node:test");
+const assert = require("node:assert");
+const palette = require("../palette");
+
+test("the palette shows the brush types with icons, in order, with their pictures, keys and the one painted", () => {
+  const editor = {
+    voxelIcons: [
+      { kind: "wall", image: "icons.png", part: [0, 0, 0.25, 0.5] },
+      { kind: "crate", image: "maze.gen.toml#crate.material" },
+      { kind: "goal", image: "missing.png", part: [0, 0, 0, 1] },
+    ],
+    paintKind: "crate",
+    iconFile: (image) => ({ "icons.png": "/p/content/icons.png", "maze.gen.toml#crate.material": "/p/target/content/@thumbnails/a.png" })[image] ?? null,
+  };
+  const items = palette.paletteItems(editor, { 3: "crate" }, (file) => `src:${file}`);
+  assert.deepStrictEqual(
+    items.map(({ kind, src, part, key, current }) => [kind, src, part, key, current]),
+    [
+      ["wall", "src:/p/content/icons.png", [0, 0, 0.25, 0.5], null, false],
+      ["crate", "src:/p/target/content/@thumbnails/a.png", null, "3", true],
+      ["goal", null, null, null, false],
+    ],
+    "a part of no size is all of it; no picture yet: null",
+  );
+});
+
+test("a digit goes to one brush: taken from another, the brush's old one freed, the same again takes it away", () => {
+  let keys = palette.assignKey({}, "wall", "1");
+  assert.deepStrictEqual(keys, { 1: "wall" });
+  keys = palette.assignKey(keys, "crate", "2");
+  keys = palette.assignKey(keys, "wall", "3");
+  assert.deepStrictEqual(keys, { 2: "crate", 3: "wall" }, "wall's 1 freed");
+  keys = palette.assignKey(keys, "goal", "2");
+  assert.deepStrictEqual(keys, { 2: "goal", 3: "wall" }, "crate lost its 2");
+  keys = palette.assignKey(keys, "goal", "2");
+  assert.deepStrictEqual(keys, { 3: "wall" }, "the same digit again: none");
+  keys = palette.assignKey(keys, "wall", null);
+  assert.deepStrictEqual(keys, {});
+  assert.deepStrictEqual(palette.assignKey({}, "wall", "0"), {}, "only 1–9");
+});
+
+test("a part of a picture fills the tile", () => {
+  assert.deepStrictEqual(palette.partStyle(null), { size: "contain", position: "center" });
+  // The second of four across, the first of two down.
+  assert.deepStrictEqual(palette.partStyle([0.25, 0, 0.25, 0.5]), { size: "400% 200%", position: `${(0.25 / 0.75) * 100}% 0%` });
+  assert.deepStrictEqual(palette.partStyle([0.75, 0.5, 0.25, 0.5]), { size: "400% 200%", position: "100% 100%" });
+});

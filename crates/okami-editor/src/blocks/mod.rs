@@ -454,7 +454,7 @@ impl Block for EditorParallel {
 /// touches the world (it runs during Play).
 #[derive(okami_block::BlockDoc)]
 pub struct EditorBegin {
-    parts: Option<(AwaitEditor, Viewport, String, Vec<String>)>,
+    parts: Option<(AwaitEditor, Viewport, String, VoxelKinds)>,
     pub await_editor: Child<AwaitEditor>,
     pub hello: Child<Hello>,
     pub size: Child<ViewportSize>,
@@ -462,10 +462,13 @@ pub struct EditorBegin {
     pub to_game: Child<ToGame>,
 }
 
+/// The game's voxel brush types, and the icons of those that have one.
+pub type VoxelKinds = (Vec<String>, Vec<okami_protocol::scene::VoxelIcon>);
+
 impl EditorBegin {
     /// `render_module`: the render module's name in the project's config;
-    /// `voxel_kinds`: the game's voxel brush types.
-    pub fn new(await_editor: AwaitEditor, viewport: Viewport, render_module: String, voxel_kinds: Vec<String>) -> Self {
+    /// `voxel_kinds`: the game's voxel brush types, and their icons.
+    pub fn new(await_editor: AwaitEditor, viewport: Viewport, render_module: String, voxel_kinds: VoxelKinds) -> Self {
         Self {
             parts: Some((await_editor, viewport, render_module, voxel_kinds)),
             await_editor: Child::default(),

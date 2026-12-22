@@ -365,6 +365,8 @@ pub struct Session {
     pub placed: Vec<(Vec3, Option<usize>)>,
     /// What brushes made, as last said (`made`).
     pub made: Option<Vec<okami_protocol::scene::MadeItem>>,
+    /// The brush types' icons, as `ready` said them (the palette).
+    pub voxel_icons: Vec<okami_protocol::scene::VoxelIcon>,
     /// Content's thread and the play's.
     pub threads: Threads,
     stopped: bool,
@@ -428,6 +430,7 @@ impl Session {
                 made_picks: Vec::new(),
                 placed: Vec::new(),
                 made: None,
+                voxel_icons: Vec::new(),
                 threads,
                 stopped: false,
             }),
@@ -477,6 +480,7 @@ impl Session {
                 SceneEvent::Picked { entity, .. } => self.picks.push(*entity),
                 SceneEvent::Placed { point, entity } => self.placed.push((Vec3::from(*point), *entity)),
                 SceneEvent::Made { entities } => self.made = Some(entities.clone()),
+                SceneEvent::Ready { voxel_icons, .. } => self.voxel_icons = voxel_icons.clone(),
                 _ => {}
             }
         }

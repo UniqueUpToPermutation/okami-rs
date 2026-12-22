@@ -119,9 +119,16 @@ impl<'a> Game<'a> {
     /// descriptions in an `Out<VoxelMade>`); it hears its neighbours'
     /// changes within `reach` cells (0: none). A factory: the sim, Play and
     /// the editor each make their own.
-    pub fn voxel_brush<B: Block>(&mut self, kind: &str, reach: u32, make: impl Fn() -> B + Send + Sync + 'static) -> &mut Self {
+    /// `.icon(BrushIcon::image("icons.png").cell(0, 0, 4, 2))` puts it in
+    /// the scene editor's palette.
+    pub fn voxel_brush<B: Block>(
+        &mut self,
+        kind: &str,
+        reach: u32,
+        make: impl Fn() -> B + Send + Sync + 'static,
+    ) -> crate::voxel::BrushType<'_> {
         self.voxels.brush(kind, reach, make);
-        self
+        self.voxels.brush_type(kind)
     }
 
     /// A voxel brush type made of a function: what a cell makes when it's
@@ -131,9 +138,9 @@ impl<'a> Game<'a> {
         kind: &str,
         reach: u32,
         make: impl Fn(&crate::voxel::VoxelEvent) -> Vec<crate::voxel::MadeEntity> + Send + Sync + 'static,
-    ) -> &mut Self {
+    ) -> crate::voxel::BrushType<'_> {
         self.voxels.brush_fn(kind, reach, make);
-        self
+        self.voxels.brush_type(kind)
     }
 
     /// A chunk generator: grids with a `C` (the game's component, registered

@@ -3432,3 +3432,20 @@ WorldTransform of the camera as the view transform".
   its release aren't sent while painting; its release says where the
   pointer is (the preview back). The focus event can come just before
   the press or after it, so a press within 150 ms of focus counts too.
+
+## 2026-12-22: the brush palette
+
+- **Icons given in Rust at registration** (owner's choice): beside the
+  brush; `.icon(BrushIcon)` on what `voxel_brush` returns
+  (`BrushType`), so registering stays one statement.
+- **Any texture asset, a part in fractions** (owner's choice of any
+  asset; fractions agent's): a picture file is shown as it is, anything
+  else as its thumbnail, which is smaller than the asset: fractions mean
+  the same part at any size. `cell(column, row, columns, rows)` for
+  atlases of equal icons.
+- **A VS Code side view** (owner's choice), webview (pictures).
+- **Number keys the user gives** (owner: "The user should be able to
+  assign number keys to brushes in the palette"): a digit pressed over a
+  tile, one brush a digit, kept in the workspace's state (the user's
+  setup, not the project's file); 1–9 in the viewport pick, and turn to
+  painting.

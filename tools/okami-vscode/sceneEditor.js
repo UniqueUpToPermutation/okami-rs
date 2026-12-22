@@ -17,6 +17,7 @@
 
 const vscode = require("vscode");
 const path = require("path");
+const fs = require("fs");
 const crypto = require("crypto");
 const materialPreview = require("./materialPreview");
 const projects = require("./projects");
@@ -45,6 +46,10 @@ const COMMIT_MS = 400;
  *   selection: number[],
  *   made: { ref: import("./sceneText").MadeRef, components: import("./sceneText").ComponentText[] } | null,
  *   madeList: { made: import("./sceneText").MadeRef, parent?: string }[],
+ *   voxelIcons: { kind: string, image: string, part?: number[] }[],
+ *   paintKind: string | null,
+ *   pickKind: (kind: string) => void,
+ *   iconFile: (image: string) => string | null,
  *   select: (index: number | null) => void,
  *   selectMade: (ref: import("./sceneText").MadeRef) => void,
  *   selectMany: (indices: number[], active: number | null) => void,
@@ -65,6 +70,17 @@ const COMMIT_MS = 400;
 
 /** @type {Set<SceneEditor>} */
 const editors = new Set();
+/**
+ * The palette's number keys (paletteView.js): digit → brush type, for
+ * every scene editor's viewport (1–9 pick a brush while painting).
+ * @type {Record<string, string>}
+ */
+let paletteKeys = {};
+/** Tell every scene editor the palette's keys. @param {Record<string, string>} keys */
+function setPaletteKeys(keys) {
+  paletteKeys = { ...keys };
+  for (const e of editors) e.panel.webview.postMessage({ type: "palette-keys", keys: paletteKeys });
+}
 /** The one the Scene panel shows: the last active. @type {SceneEditor | undefined} */
 let current;
 /** Fired when `current` changes, or its text. */
@@ -221,6 +237,24 @@ function attach(context, panel, document, dir, rel, file, log) {
     // Everything brushes made in the file's grids (the helper's `made`):
     // the Scene panel lists them under their grids.
     madeList: [],
+    // The brush types' icons (the helper's `ready`): the palette's.
+    voxelIcons: [],
+    // The brush type the painting tool paints now (the page's `paint`).
+    paintKind: null,
+    // Chosen in the palette: the page paints with it (and turns to painting).
+    pickKind(kind) {
+      panel.webview.postMessage({ type: "pick-kind", kind });
+    },
+    // The picture an icon's image is shown from: the content file itself (a
+    // picture), else the asset's thumbnail; null if neither exists yet.
+    iconFile(image) {
+      if (/\.(png|jpe?g|gif|webp)$/i.test(image) && !image.includes("#")) {
+        const file = path.join(contentRoot, ...image.split("/"));
+        if (file.startsWith(contentRoot + path.sep) && fs.existsSync(file)) return file;
+      }
+      const item = content.readThumbnails(out).items[image];
+      return item ? path.join(out, content.THUMBNAILS, item.file) : null;
+    },
     // An entity a brush made, chosen in the Scene panel: the helper selects
     // it and says it back (`picked { made, components }`), as a click does.
     selectMade(ref) {
@@ -413,6 +447,10 @@ function attach(context, panel, document, dir, rel, file, log) {
         switch (event.type) {
           case "ready":
             ready = true;
+            editor.voxelIcons = Array.isArray(event.voxel_icons)
+              ? event.voxel_icons.filter((i) => i && typeof i.kind === "string" && typeof i.image === "string")
+              : [];
+            if (current === editor) changed.fire(undefined);
             if (editor.playing) {
               // A new helper isn't playing.
               editor.playing = false;
@@ -807,6 +845,7 @@ function attach(context, panel, document, dir, rel, file, log) {
   panel.webview.onDidReceiveMessage((message) => {
     switch (message && message.type) {
       case "ready":
+        panel.webview.postMessage({ type: "palette-keys", keys: paletteKeys });
         start();
         return;
       case "restart":
@@ -865,7 +904,11 @@ function attach(context, panel, document, dir, rel, file, log) {
         if (!command || typeof command.type !== "string") return;
         if (command.type === "resize") size = command;
         if (command.type === "gizmo") gizmo = command;
-        if (command.type === "paint") paint = command;
+        if (command.type === "paint") {
+          paint = command;
+          editor.paintKind = typeof command.kind === "string" ? command.kind : null;
+          if (current === editor) changed.fire(undefined);
+        }
         if (helper) helper.send(command);
         return;
       }
@@ -1045,4 +1088,4 @@ function pageHtml(webview, media) {
 </html>`;
 }
 
-module.exports = { register, VIEW_TYPE, currentEditor, onDidChange: changed.event, onDidPick: picked.event, textOf };
+module.exports = { register, VIEW_TYPE, currentEditor, onDidChange: changed.event, onDidPick: picked.event, textOf, setPaletteKeys };

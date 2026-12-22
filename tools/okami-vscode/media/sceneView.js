@@ -386,6 +386,35 @@ window.addEventListener("keydown", (e) => {
 });
 setMode(mode);
 
+// ---- the palette ------------------------------------------------------------------------
+//
+// The Palette view (paletteView.js) picks a brush type here (`pick-kind`:
+// painted with, the tool turned to painting), and gives brushes number
+// keys (`palette-keys`, digit → kind): in the viewport, 1–9 pick theirs.
+/** @type {Record<string, string>} */
+let paletteKeys = {};
+/** Paint with `kind`, painting from now. @param {string} kind */
+function pickKind(kind) {
+  if (!kinds.includes(kind)) return;
+  painting = { ...painting, kind };
+  if (mode !== "paint") setMode("paint");
+  sendPaint();
+}
+window.addEventListener("message", (e) => {
+  const m = e.data;
+  if (m && m.type === "pick-kind" && typeof m.kind === "string") pickKind(m.kind);
+  if (m && m.type === "palette-keys" && m.keys && typeof m.keys === "object") paletteKeys = { ...m.keys };
+});
+window.addEventListener("keydown", (e) => {
+  if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+  if (e.target instanceof HTMLInputElement || play.classList.contains("on")) return;
+  const kind = paletteKeys[e.key];
+  if (kind && kinds.includes(kind)) {
+    e.preventDefault();
+    pickKind(kind);
+  }
+});
+
 // ---- copy, cut, paste, duplicate -----------------------------------------------------
 //
 // VS Code runs Ctrl/Cmd+C, X and V in a webview as the page's copy, cut

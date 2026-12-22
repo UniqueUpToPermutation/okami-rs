@@ -231,6 +231,9 @@ pub enum SceneEvent {
         /// The game's voxel brush types: what the painting tool offers.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         voxel_kinds: Vec<String>,
+        /// Their icons, those that have one: the palette, in its order.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        voxel_icons: Vec<VoxelIcon>,
         /// The project's settings that change while it runs (its "globals",
         /// edited in Properties): where each is in `config/engine.toml`.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -336,6 +339,18 @@ pub enum SceneEvent {
     /// every entity but overrides (the file's own, shown as they are),
     /// said again whenever it changes. Selected by `select { made }`.
     Made { entities: Vec<MadeItem> },
+}
+
+/// A brush type's icon ([`SceneEvent::Ready`]): `image`, a texture asset's
+/// content path (a picture, or a generator's output shown as its
+/// thumbnail), and the `part` of it shown, as fractions (left, top,
+/// width, height; none: all).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct VoxelIcon {
+    pub kind: String,
+    pub image: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part: Option<[f32; 4]>,
 }
 
 /// An entity a brush made ([`SceneEvent::Made`]): which, and the made
