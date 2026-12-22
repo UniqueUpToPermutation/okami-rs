@@ -3449,3 +3449,20 @@ WorldTransform of the camera as the view transform".
   tile, one brush a digit, kept in the workspace's state (the user's
   setup, not the project's file); 1–9 in the viewport pick, and turn to
   painting.
+
+## 2026-12-22: brush sets
+
+- **A brush's sets given at registration** (owner's choice): `.set(name)`
+  on `BrushType`, beside `.icon`; a type may be in several.
+- **A grid naming no sets takes every brush** (owner's choice): scenes
+  from before keep working.
+- **The palette shows the painted grid's sets** (owner's choice), grouped
+  by set; the painted grid is the paint tool's own choice (selected grid,
+  the grid of the selection, the only grid), said by the helper as
+  `paint_sets`, so the palette and the tool never disagree.
+- **Outside the sets: refused in the editor** (owner's choice), by the
+  paint block (the authority), not only the page; the game's `SetVoxels`
+  isn't checked: sets are for editing.
+- **`sets` always written** (agent's): Properties lists a component's
+  fields from its default's serialization, so an empty list left out
+  would never be offered there.

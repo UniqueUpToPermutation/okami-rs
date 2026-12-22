@@ -18,7 +18,7 @@ pub struct Hello {
     /// The render module's name in the project's config: where its live
     /// settings are, in a `config` text.
     render_module: String,
-    /// The game's voxel brush types (the painting tool's), and their icons.
+    /// The game's voxel brush types (the painting tool's), their icons and sets.
     voxel_kinds: super::VoxelKinds,
     greeted: bool,
     #[input(requests = COMMANDS)]
@@ -61,8 +61,9 @@ impl Block for Hello {
                 choices: crate::choices(),
                 defaults: crate::defaults(),
                 tool_fields: crate::tool_fields(),
-                voxel_kinds: self.voxel_kinds.0.clone(),
-                voxel_icons: self.voxel_kinds.1.clone(),
+                voxel_kinds: self.voxel_kinds.kinds.clone(),
+                voxel_icons: self.voxel_kinds.icons.clone(),
+                voxel_sets: self.voxel_kinds.sets.clone(),
                 settings: crate::live_settings(&self.render_module),
                 behaviour_blocks: crate::behaviour_blocks(),
                 tags: okami_ecs::declared_tags(),

@@ -1333,7 +1333,14 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   (`editor.voxelKinds`, from `ready { voxel_kinds }`), each with its icon
   if it has one (`editor.voxelIcons`, from `ready { voxel_icons }`), else
   a plain paintbrush (an SVG, also while its picture isn't built), as
-  tiles, its name under it:
+  tiles, its name under it, grouped by brush set (`paletteGroups`: the
+  painted grid's sets only, `editor.paintSets` from the helper's
+  `paint_sets`; with none, every set (`editor.voxelSets`, from `ready {
+  voxel_sets }`) then the types in none; set names shown only when
+  there's more than one group). The scene editor's page is told the
+  types allowed (`paint-allowed`, `allowedKinds`; null: all): number keys
+  skip the others, and its badge says when the one painted is outside
+  them:
   `editor.iconFile` finds the picture (a picture file in content as it
   is, else the asset's thumbnail in the built content's `@thumbnails`),
   `partStyle` shows an icon's part by background size and position. A

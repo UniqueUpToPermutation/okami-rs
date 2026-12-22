@@ -14,47 +14,20 @@ const BRUSH = `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" strok
 
 /**
  * @typedef {{ kind: string, image: string | null, src: string | null, key: string | null, current: boolean, style: { size: string, position: string } }} Tile
- * @param {Tile[]} items @param {string | null} message
+ * @param {{ set: string | null, items: Tile[] }[]} groups @param {string | null} message
  */
-function show(items, message) {
+function show(groups, message) {
+  // Set names only when there's more than one group to tell apart.
+  const named = groups.length > 1;
   tiles.replaceChildren(
-    ...items.map((item) => {
-      const tile = document.createElement("button");
-      tile.className = item.current ? "tile current" : "tile";
-      tile.title = `${item.kind}${item.image && !item.src ? " (picture not built)" : ""}\nHover and press 1–9 to bind a key; Backspace unbinds`;
-      const picture = document.createElement("div");
-      picture.className = "picture";
-      if (item.src) {
-        picture.style.backgroundImage = `url("${item.src}")`;
-        picture.style.backgroundSize = item.style.size;
-        picture.style.backgroundPosition = item.style.position;
-      } else {
-        picture.innerHTML = BRUSH;
-        picture.classList.add("plain");
-      }
-      tile.append(picture);
-      if (item.kind) {
-        const name = document.createElement("div");
-        name.className = "name";
-        name.textContent = item.kind;
-        tile.append(name);
-      }
-      if (item.key) {
-        const key = document.createElement("div");
-        key.className = "key";
-        key.textContent = item.key;
-        tile.append(key);
-      }
-      tile.addEventListener("click", () => vscode.postMessage({ type: "pick", kind: item.kind }));
-      const enter = () => (hovered = item.kind);
-      const leave = () => {
-        if (hovered === item.kind) hovered = null;
-      };
-      tile.addEventListener("mouseenter", enter);
-      tile.addEventListener("focus", enter);
-      tile.addEventListener("mouseleave", leave);
-      tile.addEventListener("blur", leave);
-      return tile;
+    ...groups.flatMap((group) => {
+      const heading = document.createElement("div");
+      heading.className = "set";
+      heading.textContent = group.set ?? "other";
+      const grid = document.createElement("div");
+      grid.className = "grid";
+      grid.append(...group.items.map(tile));
+      return named ? [heading, grid] : [grid];
     }),
   );
   empty.textContent = message || "";
@@ -74,6 +47,46 @@ window.addEventListener("keydown", (e) => {
 
 window.addEventListener("message", (event) => {
   const message = event.data;
-  if (message && message.type === "palette") show(Array.isArray(message.items) ? message.items : [], message.empty || null);
+  if (message && message.type === "palette") show(Array.isArray(message.groups) ? message.groups : [], message.empty || null);
 });
 vscode.postMessage({ type: "ready" });
+
+/** One brush's tile. @param {Tile} item */
+function tile(item) {
+  const button = document.createElement("button");
+  button.className = item.current ? "tile current" : "tile";
+  button.title = `${item.kind}${item.image && !item.src ? " (picture not built)" : ""}\nHover and press 1–9 to bind a key; Backspace unbinds`;
+  const picture = document.createElement("div");
+  picture.className = "picture";
+  if (item.src) {
+    picture.style.backgroundImage = `url("${item.src}")`;
+    picture.style.backgroundSize = item.style.size;
+    picture.style.backgroundPosition = item.style.position;
+  } else {
+    picture.innerHTML = BRUSH;
+    picture.classList.add("plain");
+  }
+  button.append(picture);
+  if (item.kind) {
+    const name = document.createElement("div");
+    name.className = "name";
+    name.textContent = item.kind;
+    button.append(name);
+  }
+  if (item.key) {
+    const key = document.createElement("div");
+    key.className = "key";
+    key.textContent = item.key;
+    button.append(key);
+  }
+  button.addEventListener("click", () => vscode.postMessage({ type: "pick", kind: item.kind }));
+  const enter = () => (hovered = item.kind);
+  const leave = () => {
+    if (hovered === item.kind) hovered = null;
+  };
+  button.addEventListener("mouseenter", enter);
+  button.addEventListener("focus", enter);
+  button.addEventListener("mouseleave", leave);
+  button.addEventListener("blur", leave);
+  return button;
+}

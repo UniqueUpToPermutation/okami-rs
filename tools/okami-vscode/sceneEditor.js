@@ -26,6 +26,7 @@ const properties = require("./propertiesView");
 const content = require("./content");
 const assetDrag = require("./assetDrag");
 const projectSettings = require("./projectSettings");
+const palette = require("./palette");
 
 /** The custom editor's view type (package.json `customEditors`). */
 const VIEW_TYPE = "okami.sceneEditor";
@@ -48,6 +49,8 @@ const COMMIT_MS = 400;
  *   madeList: { made: import("./sceneText").MadeRef, parent?: string }[],
  *   voxelKinds: string[],
  *   voxelIcons: { kind: string, image: string, part?: number[] }[],
+ *   voxelSets: { name: string, kinds: string[] }[],
+ *   paintSets: string[],
  *   paintKind: string | null,
  *   pickKind: (kind: string) => void,
  *   iconFile: (image: string) => string | null,
@@ -238,9 +241,12 @@ function attach(context, panel, document, dir, rel, file, log) {
     // Everything brushes made in the file's grids (the helper's `made`):
     // the Scene panel lists them under their grids.
     madeList: [],
-    // The brush types' icons (the helper's `ready`): the palette's.
+    // The brush types, their icons and sets (the helper's `ready`): the palette's.
     voxelKinds: [],
     voxelIcons: [],
+    voxelSets: [],
+    // The painted grid's sets (the helper's `paint_sets`; none: every brush).
+    paintSets: [],
     // The brush type the painting tool paints now (the page's `paint`).
     paintKind: null,
     // Chosen in the palette: the page paints with it (and turns to painting).
@@ -450,6 +456,12 @@ function attach(context, panel, document, dir, rel, file, log) {
           case "ready":
             ready = true;
             editor.voxelKinds = Array.isArray(event.voxel_kinds) ? event.voxel_kinds.filter((k) => typeof k === "string") : [];
+            editor.voxelSets = Array.isArray(event.voxel_sets)
+              ? event.voxel_sets
+                  .filter((s) => s && typeof s.name === "string" && Array.isArray(s.kinds))
+                  .map((s) => ({ name: s.name, kinds: s.kinds.filter((k) => typeof k === "string") }))
+              : [];
+            editor.paintSets = [];
             editor.voxelIcons = Array.isArray(event.voxel_icons)
               ? event.voxel_icons.filter((i) => i && typeof i.kind === "string" && typeof i.image === "string")
               : [];
@@ -538,6 +550,11 @@ function attach(context, panel, document, dir, rel, file, log) {
               });
             break;
           }
+          case "paint_sets":
+            editor.paintSets = Array.isArray(event.sets) ? event.sets.filter((s) => typeof s === "string") : [];
+            panel.webview.postMessage({ type: "paint-allowed", kinds: palette.allowedKinds(editor) });
+            if (current === editor) changed.fire(undefined);
+            break;
           case "made":
             editor.madeList = Array.isArray(event.entities)
               ? event.entities.filter((e) => e && typeof e === "object" && e.made && typeof e.made === "object")
@@ -849,6 +866,7 @@ function attach(context, panel, document, dir, rel, file, log) {
     switch (message && message.type) {
       case "ready":
         panel.webview.postMessage({ type: "palette-keys", keys: paletteKeys });
+        panel.webview.postMessage({ type: "paint-allowed", kinds: palette.allowedKinds(editor) });
         start();
         return;
       case "restart":

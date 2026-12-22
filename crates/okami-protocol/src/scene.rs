@@ -234,6 +234,10 @@ pub enum SceneEvent {
         /// Their icons, those that have one: the palette, in its order.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         voxel_icons: Vec<VoxelIcon>,
+        /// The brush sets: each its brush types (a grid naming sets is
+        /// painted only with theirs).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        voxel_sets: Vec<VoxelSet>,
         /// The project's settings that change while it runs (its "globals",
         /// edited in Properties): where each is in `config/engine.toml`.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -323,6 +327,10 @@ pub enum SceneEvent {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         warnings: Vec<String>,
     },
+    /// The brush sets of the grid the painting tool paints now (none, or
+    /// no grid: every brush), said when they change: the palette shows
+    /// theirs, and other brushes aren't painted.
+    PaintSets { sets: Vec<String> },
     /// The painting tool changed the file's entity `grid`'s `VoxelGrid`:
     /// its `palette` (an inline table's TOML text, `{ 1 = "wall" }`) and
     /// `cells` (the string) as they are now, to write into the file; and
@@ -351,6 +359,13 @@ pub struct VoxelIcon {
     pub image: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub part: Option<[f32; 4]>,
+}
+
+/// A brush set ([`SceneEvent::Ready`]): its name and brush types, in order.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct VoxelSet {
+    pub name: String,
+    pub kinds: Vec<String>,
 }
 
 /// An entity a brush made ([`SceneEvent::Made`]): which, and the made

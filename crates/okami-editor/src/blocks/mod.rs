@@ -342,6 +342,8 @@ pub struct EditorParts {
     /// okami's voxel brushes, the game's that show the scene), each made
     /// here as the sim makes its own.
     pub sim_blocks: Vec<okami_sim::BlockFactory>,
+    /// The game's brush sets, for the paint tool.
+    pub voxel_sets: Vec<okami_protocol::scene::VoxelSet>,
 }
 
 /// The editor workstream's Parallel phase: see the [module docs](self).
@@ -405,7 +407,7 @@ impl Block for EditorParallel {
         self.scene_text = r.child("scene text", SceneText::new(parts.load, parts.path));
         self.gizmo = r.child("gizmo", GizmoBlock::default());
         self.view = r.child("view", View::new(parts.camera));
-        self.paint = r.child("paint", Paint::default());
+        self.paint = r.child("paint", Paint::new(parts.voxel_sets.clone()));
         self.made_list = r.child("made list", MadeList::default());
         self.pick = r.child("pick", Pick::default());
         self.selection = r.child("selection", SelectionBlock::default());
@@ -462,12 +464,18 @@ pub struct EditorBegin {
     pub to_game: Child<ToGame>,
 }
 
-/// The game's voxel brush types, and the icons of those that have one.
-pub type VoxelKinds = (Vec<String>, Vec<okami_protocol::scene::VoxelIcon>);
+/// The game's voxel brush types, the icons of those that have one, and
+/// the brush sets.
+#[derive(Debug, Clone, Default)]
+pub struct VoxelKinds {
+    pub kinds: Vec<String>,
+    pub icons: Vec<okami_protocol::scene::VoxelIcon>,
+    pub sets: Vec<okami_protocol::scene::VoxelSet>,
+}
 
 impl EditorBegin {
     /// `render_module`: the render module's name in the project's config;
-    /// `voxel_kinds`: the game's voxel brush types, and their icons.
+    /// `voxel_kinds`: the game's voxel brush types, their icons and sets.
     pub fn new(await_editor: AwaitEditor, viewport: Viewport, render_module: String, voxel_kinds: VoxelKinds) -> Self {
         Self {
             parts: Some((await_editor, viewport, render_module, voxel_kinds)),

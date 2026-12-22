@@ -4,7 +4,7 @@ use std::collections::HashSet;
 
 use okami_block::{Block, In, Io, Out, Ports};
 use okami_ecs::{Entity, Parent, Query, SceneIndex, Store, WorldTransform};
-use okami_protocol::scene::{GizmoMode, PaintShape, Pointer, PointerButton, PointerKind, SceneCommand, SceneEvent};
+use okami_protocol::scene::{GizmoMode, PaintShape, Pointer, PointerButton, PointerKind, SceneCommand, SceneEvent, VoxelSet};
 use okami_sim::voxel::{BrushOverride, MadeKey, VoxelGrid, VoxelHit};
 use okami_visual::{
     CameraQuery, DebugDraw, DebugLayer, PlacedCamera,
@@ -244,8 +244,16 @@ impl Drag {
 /// holds) and said once it's let go as `voxels_painted` (its palette and
 /// cells), for the extension to write into the file: one edit a stroke.
 /// Nothing while playing.
+///
+/// A grid naming brush sets (`VoxelGrid::sets`) is painted only with
+/// theirs (erasing is always allowed); the painted grid's sets are said as
+/// `paint_sets` when they change, for the palette.
 #[derive(Ports, Default)]
 pub struct Paint {
+    /// The game's brush sets.
+    sets: Vec<VoxelSet>,
+    /// The painted grid's sets as last said.
+    said_sets: Option<Vec<String>>,
     painting: bool,
     kind: Option<String>,
     replace: bool,
@@ -285,6 +293,20 @@ pub struct Paint {
 }
 
 impl Paint {
+    /// With the game's brush sets.
+    pub fn new(sets: Vec<VoxelSet>) -> Self {
+        Self { sets, ..Self::default() }
+    }
+
+    /// Whether the kind painted may be painted into `grid`: it names no
+    /// sets, or one the kind is in.
+    fn allowed(&self, grid: &VoxelGrid) -> bool {
+        let Some(kind) = self.kind.as_deref() else { return false };
+        let kind_sets: Vec<String> =
+            self.sets.iter().filter(|s| s.kinds.iter().any(|k| k == kind)).map(|s| s.name.clone()).collect();
+        grid.allows(&kind_sets)
+    }
+
     /// Whether it's the tool in use.
     pub fn painting(&self) -> bool {
         self.painting
@@ -460,6 +482,9 @@ impl Paint {
         erase: bool,
     ) -> Option<Drag> {
         let (stroke, hit) = self.stroke(grid, world, view, size, pointer, erase)?;
+        if !matches!(stroke, Stroke::Erase(_)) && !self.allowed(grid) {
+            return None; // not one of the grid's sets
+        }
         let mut grid = grid.clone();
         let id = match stroke {
             Stroke::Erase(_) => 0,
@@ -548,6 +573,16 @@ impl Block for Paint {
                     self.shape = *shape;
                 }
                 _ => {}
+            }
+        }
+        // The painted grid's sets, for the palette: said when they change.
+        if !phase.playing() {
+            let (edited, grids) = (io.read(self.edited), io.read(self.grids));
+            let target = Self::target(&edited, &grids, &io.read(self.selected), &io.read(self.parents));
+            let sets = target.and_then(|(e, _)| grids.view().get(e).map(|(g, ..)| g.sets.clone())).unwrap_or_default();
+            if self.said_sets.as_ref() != Some(&sets) {
+                self.said_sets = Some(sets.clone());
+                events.push(SceneEvent::PaintSets { sets });
             }
         }
         let pointers = io.read(self.pointer);
@@ -639,7 +674,9 @@ impl Block for Paint {
                 }
             }
             None => {
-                if let Some((stroke, hit)) = self.stroke(&grid, world, &view, size, pointer, erase) {
+                if let Some((stroke, hit)) = self.stroke(&grid, world, &view, size, pointer, erase)
+                    && (matches!(stroke, Stroke::Erase(_)) || self.allowed(&grid))
+                {
                     preview(&mut io.write(self.draw), &grid, world, stroke, hit);
                 }
             }

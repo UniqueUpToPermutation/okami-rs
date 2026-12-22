@@ -56,3 +56,30 @@ test("a part of a picture fills the tile", () => {
   assert.deepStrictEqual(palette.partStyle([0.25, 0, 0.25, 0.5]), { size: "400% 200%", position: `${(0.25 / 0.75) * 100}% 0%` });
   assert.deepStrictEqual(palette.partStyle([0.75, 0.5, 0.25, 0.5]), { size: "400% 200%", position: "100% 100%" });
 });
+
+test("the palette groups brushes by set: the painted grid's sets only, else every set and then the rest", () => {
+  const editor = {
+    voxelKinds: ["block", "wall", "crate", "loose"],
+    voxelIcons: [],
+    voxelSets: [
+      { name: "blocks", kinds: ["block"] },
+      { name: "maze", kinds: ["wall", "crate"] },
+    ],
+    paintSets: /** @type {string[]} */ ([]),
+    paintKind: null,
+    iconFile: () => null,
+  };
+  const groups = () => palette.paletteGroups(editor, {}, (f) => f).map((g) => [g.set, g.items.map((i) => i.kind)]);
+  assert.deepStrictEqual(groups(), [
+    ["blocks", ["block"]],
+    ["maze", ["wall", "crate"]],
+    [null, ["loose"]],
+  ]);
+  assert.strictEqual(palette.allowedKinds(editor), null, "a grid naming no sets: every brush");
+  editor.paintSets = ["maze"];
+  assert.deepStrictEqual(groups(), [["maze", ["wall", "crate"]]]);
+  assert.deepStrictEqual(palette.allowedKinds(editor), ["wall", "crate"]);
+  editor.paintSets = ["maze", "blocks", "unknown"];
+  assert.deepStrictEqual(groups(), [["maze", ["wall", "crate"]], ["blocks", ["block"]], ["unknown", []]], "in the grid's order");
+  assert.deepStrictEqual(palette.allowedKinds(editor), ["wall", "crate", "block"]);
+});

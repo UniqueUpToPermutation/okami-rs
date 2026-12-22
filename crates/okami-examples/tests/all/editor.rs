@@ -55,7 +55,8 @@ fn session() -> Session {
             vec![okami_sim::voxel::MadeEntity::new("box").with(okami_visual::Transform::from_translation(at)).with(draw)]
         })
         // In the palette: the second of an atlas of 4 × 2.
-        .icon(okami_sim::voxel::BrushIcon::image("textures/icons.png").cell(1, 0, 4, 2));
+        .icon(okami_sim::voxel::BrushIcon::image("textures/icons.png").cell(1, 0, 4, 2))
+        .set("crates");
         Ok(())
     });
     let out = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("content").join("editor");
@@ -166,6 +167,7 @@ fn a_scene_from_text_is_drawn_and_its_entities_moved_turned_and_scaled_with_the_
     assert_eq!(okami_editor::tool_fields()["VoxelGrid"], ["palette", "cells"]);
     let grid: Vec<_> = okami_editor::defaults()["VoxelGrid"].iter().map(|d| d.field.clone()).collect();
     assert!(!grid.iter().any(|f| f == "palette" || f == "cells"), "{grid:?}");
+    assert!(grid.iter().any(|f| f == "sets"), "a grid's brush sets are typed in Properties: {grid:?}");
     let choices = okami_editor::choices();
     assert_eq!(choices["SpriteDraw"]["billboard"], ["fixed", "camera", "upright"], "an enum field's words, as files write them");
     assert_eq!(session.scene(SCENE), Ok(2));
@@ -176,6 +178,8 @@ fn a_scene_from_text_is_drawn_and_its_entities_moved_turned_and_scaled_with_the_
         part: Some([0.25, 0.0, 0.25, 0.5]),
     };
     assert_eq!(session.voxel_icons, [crate_icon]);
+    let crates = okami_protocol::scene::VoxelSet { name: "crates".into(), kinds: vec!["crate".into()] };
+    assert_eq!(session.voxel_sets, [crates], "the brush sets, said in `ready`");
     render_until_drawn(&mut session);
     {
         let world = session.world();
@@ -1078,6 +1082,26 @@ fn painting(session: &mut Session) {
     let [SceneEvent::VoxelsPainted { grid: 1, palette, gone, .. }] = &events[..] else { panic!("one edit: {events:?}") };
     assert_eq!(gone, &[2], "the erased cell's override goes");
     assert_eq!(palette, "{}", "its type with it");
+
+    // Brush sets: a grid naming sets is painted only with theirs, and
+    // they're said for the palette.
+    let with_sets = |sets: &str| {
+        format!(
+            "[[entity]]\nname = \"camera\"\n[entity.Transform]\ntranslation = [0, 1.5, 4]\nrotation_degrees = [-20.556, 0, 0]\n[entity.Camera]\n\n\
+             [[entity]]\nname = \"grid\"\n[entity.Transform]\ntranslation = [-0.5, 0, -0.5]\n[entity.VoxelGrid]\nchunk = [8, 8, 8]\nsets = {sets}\n"
+        )
+    };
+    assert_eq!(session.scene(&with_sets(r#"["walls"]"#)), Ok(2));
+    session.render().unwrap();
+    assert_eq!(session.paint_sets.as_deref(), Some(&["walls".to_string()][..]), "the painted grid's sets said");
+    session.pointer(pointer(PointerKind::Down, centre));
+    let events = session.pointer(pointer(PointerKind::Up, centre));
+    assert!(!events.iter().any(|e| matches!(e, SceneEvent::VoxelsPainted { .. })), "crate isn't a wall: {events:?}");
+    assert_eq!(session.scene(&with_sets(r#"["walls", "crates"]"#)), Ok(2));
+    session.render().unwrap();
+    assert_eq!(session.paint_sets.as_deref().map(<[String]>::len), Some(2));
+    let (palette, _) = click(session, false);
+    assert_eq!(palette, r#"{ 1 = "crate" }"#, "crate is in crates");
     session.set_mode(GizmoMode::Translate);
 }
 

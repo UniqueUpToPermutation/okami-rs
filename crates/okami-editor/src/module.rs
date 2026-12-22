@@ -91,7 +91,9 @@ pub fn add_editor(
             image: icon.image.clone(),
             part: icon.part,
         });
-        Some((begin.ecs().clone(), begin.editor_blocks().to_vec(), (begin.voxel_kinds().to_vec(), icons.collect())))
+        let sets = begin.voxel_sets().iter().map(|(name, kinds)| okami_protocol::scene::VoxelSet { name: name.clone(), kinds: kinds.clone() });
+        let kinds = crate::blocks::VoxelKinds { kinds: begin.voxel_kinds().to_vec(), icons: icons.collect(), sets: sets.collect() };
+        Some((begin.ecs().clone(), begin.editor_blocks().to_vec(), kinds))
     });
     let can_play = play_parts.is_some();
     let (ecs, sim_blocks, voxel_kinds) = play_parts.unwrap_or_default();
@@ -121,7 +123,7 @@ pub fn add_editor(
         world.insert(camera, Transform::default());
         camera
     };
-    let parts = EditorParts { load, path: scene.map(str::to_owned), camera, sim_blocks };
+    let parts = EditorParts { load, path: scene.map(str::to_owned), camera, sim_blocks, voxel_sets: voxel_kinds.sets.clone() };
     let root = Phased::new(
         EditorBegin::new(AwaitEditor::new(quit, pace, ecs.clone(), can_play), viewport, render_module.to_owned(), voxel_kinds),
         EcsParallel::new(&ecs, EditorParallel::new(parts)),

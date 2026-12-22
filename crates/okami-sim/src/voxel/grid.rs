@@ -342,6 +342,7 @@ impl Palette {
 /// chunk = [32, 8, 32]        # a chunk's size in cells (each axis at most 256)
 /// palette = { 1 = "wall", 2 = "crate" }
 /// cells = "AQ…"              # binary, base64 (VoxelCells::encode): written by tools
+/// sets = ["maze"]            # the brush sets the editor paints it with (none: every brush)
 /// ```
 ///
 /// Cloning is cheap (the palette and the cells are shared).
@@ -351,11 +352,15 @@ pub struct VoxelGrid {
     pub cell: Vec3,
     pub palette: Arc<Palette>,
     pub cells: Arc<VoxelCells>,
+    /// The brush sets (`BrushType::set`) the scene editor paints it with:
+    /// its palette shows theirs, and it paints no other. None: every
+    /// brush. An editing aid: the game may set any cell (`SetVoxels`).
+    pub sets: Vec<String>,
 }
 
 impl Default for VoxelGrid {
     fn default() -> Self {
-        Self { cell: Vec3::ONE, palette: Arc::default(), cells: Arc::new(VoxelCells::new(UVec3::splat(16))) }
+        Self { cell: Vec3::ONE, palette: Arc::default(), cells: Arc::new(VoxelCells::new(UVec3::splat(16))), sets: Vec::new() }
     }
 }
 
@@ -364,7 +369,21 @@ impl Component for VoxelGrid {}
 impl VoxelGrid {
     /// Empty: cells of `cell`, chunks of `chunk` cells.
     pub fn new(cell: Vec3, chunk: UVec3) -> Self {
-        Self { cell, palette: Arc::default(), cells: Arc::new(VoxelCells::new(chunk)) }
+        Self { cell, palette: Arc::default(), cells: Arc::new(VoxelCells::new(chunk)), sets: Vec::new() }
+    }
+
+    /// Painted in the editor with the brushes of `set` (and any others given).
+    pub fn with_set(mut self, set: &str) -> Self {
+        if !self.sets.iter().any(|s| s == set) {
+            self.sets.push(set.to_owned());
+        }
+        self
+    }
+
+    /// Whether the editor may paint it with `kind`, in the sets `kind_sets`
+    /// (its brush type's): yes if the grid names no sets or shares one.
+    pub fn allows(&self, kind_sets: &[String]) -> bool {
+        self.sets.is_empty() || self.sets.iter().any(|s| kind_sets.contains(s))
     }
 
     /// With `kind` as number `id`.
@@ -495,6 +514,9 @@ struct VoxelGridFile {
     palette: BTreeMap<String, String>,
     #[serde(default)]
     cells: String,
+    /// Always written, so Properties offers it (an empty list: every brush).
+    #[serde(default)]
+    sets: Vec<String>,
 }
 
 fn one() -> [f32; 3] {
@@ -525,7 +547,7 @@ impl TryFrom<VoxelGridFile> for VoxelGrid {
             }
         }
         let cells = VoxelCells::decode(&file.cells, chunk)?;
-        Ok(Self { cell, palette: Arc::new(palette), cells: Arc::new(cells) })
+        Ok(Self { cell, palette: Arc::new(palette), cells: Arc::new(cells), sets: file.sets })
     }
 }
 
@@ -536,6 +558,7 @@ impl From<VoxelGrid> for VoxelGridFile {
             chunk: grid.cells.chunk_size().to_array(),
             palette: grid.palette.iter().map(|(id, kind)| (id.to_string(), kind.to_string())).collect(),
             cells: grid.cells.encode(),
+            sets: grid.sets,
         }
     }
 }

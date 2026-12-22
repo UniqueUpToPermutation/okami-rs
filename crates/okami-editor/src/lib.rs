@@ -367,6 +367,10 @@ pub struct Session {
     pub made: Option<Vec<okami_protocol::scene::MadeItem>>,
     /// The brush types' icons, as `ready` said them (the palette).
     pub voxel_icons: Vec<okami_protocol::scene::VoxelIcon>,
+    /// The brush sets, as `ready` said them.
+    pub voxel_sets: Vec<okami_protocol::scene::VoxelSet>,
+    /// The painted grid's brush sets, as last said (`paint_sets`).
+    pub paint_sets: Option<Vec<String>>,
     /// Content's thread and the play's.
     pub threads: Threads,
     stopped: bool,
@@ -431,6 +435,8 @@ impl Session {
                 placed: Vec::new(),
                 made: None,
                 voxel_icons: Vec::new(),
+                voxel_sets: Vec::new(),
+                paint_sets: None,
                 threads,
                 stopped: false,
             }),
@@ -480,7 +486,11 @@ impl Session {
                 SceneEvent::Picked { entity, .. } => self.picks.push(*entity),
                 SceneEvent::Placed { point, entity } => self.placed.push((Vec3::from(*point), *entity)),
                 SceneEvent::Made { entities } => self.made = Some(entities.clone()),
-                SceneEvent::Ready { voxel_icons, .. } => self.voxel_icons = voxel_icons.clone(),
+                SceneEvent::Ready { voxel_icons, voxel_sets, .. } => {
+                    self.voxel_icons = voxel_icons.clone();
+                    self.voxel_sets = voxel_sets.clone();
+                }
+                SceneEvent::PaintSets { sets } => self.paint_sets = Some(sets.clone()),
                 _ => {}
             }
         }

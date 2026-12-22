@@ -520,6 +520,8 @@ pub struct VoxelTypes {
     brushes: Vec<(Arc<str>, u32, BrushFactory)>,
     generators: Vec<(Arc<str>, BrushFactory)>,
     icons: Vec<(Arc<str>, BrushIcon)>,
+    /// Brush sets, in the order first named, each its brush types in order.
+    sets: Vec<(Arc<str>, Vec<Arc<str>>)>,
 }
 
 /// A brush type's icon in the scene editor's palette: an image (a texture
@@ -555,7 +557,7 @@ impl BrushIcon {
 }
 
 /// A brush type just registered ([`Game::voxel_brush`](crate::Game::voxel_brush)):
-/// give it an icon for the palette.
+/// give it an icon for the palette, and the sets it's in.
 pub struct BrushType<'t> {
     types: &'t mut VoxelTypes,
     kind: Arc<str>,
@@ -566,6 +568,23 @@ impl BrushType<'_> {
     pub fn icon(self, icon: BrushIcon) -> Self {
         self.types.icons.retain(|(k, _)| *k != self.kind);
         self.types.icons.push((self.kind.clone(), icon));
+        self
+    }
+
+    /// In the brush set `set` (as well as any others given): a grid
+    /// naming `set` (`VoxelGrid::sets`) is painted with it in the editor.
+    pub fn set(self, set: &str) -> Self {
+        let sets = &mut self.types.sets;
+        let at = match sets.iter().position(|(name, _)| &**name == set) {
+            Some(at) => at,
+            None => {
+                sets.push((set.into(), Vec::new()));
+                sets.len() - 1
+            }
+        };
+        if !sets[at].1.contains(&self.kind) {
+            sets[at].1.push(self.kind.clone());
+        }
         self
     }
 }
@@ -635,6 +654,12 @@ impl VoxelTypes {
     /// registered (the palette's order).
     pub fn icons(&self) -> impl Iterator<Item = (&Arc<str>, &BrushIcon)> {
         self.icons.iter().filter(|(k, _)| self.brushes.iter().any(|(b, ..)| b == k)).map(|(k, icon)| (k, icon))
+    }
+
+    /// The brush sets, in the order first named, each its registered brush
+    /// types.
+    pub fn sets(&self) -> impl Iterator<Item = (&Arc<str>, Vec<&Arc<str>>)> {
+        self.sets.iter().map(|(name, kinds)| (name, kinds.iter().filter(|k| self.brushes.iter().any(|(b, ..)| b == *k)).collect()))
     }
 
     pub fn is_empty(&self) -> bool {

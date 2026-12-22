@@ -33,15 +33,14 @@ function register(context, log) {
     const editor = sceneEditor.currentEditor();
     const webview = shown.webview;
     if (!editor) {
-      webview.postMessage({ type: "palette", items: [], empty: "Open a scene." });
+      webview.postMessage({ type: "palette", groups: [], empty: "Open a scene." });
       return;
     }
-    const items = palette.paletteItems(editor, keys, (file) => webview.asWebviewUri(vscode.Uri.file(file)).toString());
-    const tiles = items.map((item) => ({ ...item, style: palette.partStyle(item.part) }));
-    const empty = tiles.length
-      ? null
-      : "The game has no brushes.";
-    webview.postMessage({ type: "palette", items: tiles, empty });
+    const groups = palette
+      .paletteGroups(editor, keys, (file) => webview.asWebviewUri(vscode.Uri.file(file)).toString())
+      .map((g) => ({ set: g.set, items: g.items.map((item) => ({ ...item, style: palette.partStyle(item.part) })) }));
+    const empty = groups.length ? null : (editor.paintSets || []).length ? "No brushes in this grid's sets." : "The game has no brushes.";
+    webview.postMessage({ type: "palette", groups, empty });
   };
 
   context.subscriptions.push(
@@ -104,7 +103,7 @@ function html(webview, media) {
 <style>
   body { margin: 0; padding: 6px; font-family: var(--vscode-font-family); font-size: var(--vscode-font-size);
          color: var(--vscode-foreground); }
-  #tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(44px, 1fr)); gap: 4px; }
+  #tiles .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(44px, 1fr)); gap: 4px; }
   .tile { position: relative; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 3px;
           border: 1px solid transparent; border-radius: 3px; background: none; color: inherit; font: inherit; cursor: pointer; }
   .tile:hover, .tile:focus { background: var(--vscode-list-hoverBackground); outline: none; }
@@ -116,6 +115,8 @@ function html(webview, media) {
          background: var(--vscode-badge-background); color: var(--vscode-badge-foreground); font-size: 9px; line-height: 12px; }
   .picture.plain { opacity: 0.75; }
   .name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10px; opacity: 0.85; }
+  .set { margin: 6px 0 3px; font-size: 11px; opacity: 0.7; }
+  .set:first-child { margin-top: 0; }
   #empty { opacity: 0.7; padding: 4px; line-height: 1.4; }
 </style>
 </head>

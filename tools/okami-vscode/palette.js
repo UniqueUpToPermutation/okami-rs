@@ -36,6 +36,43 @@ function paletteItems(editor, keys, toSrc) {
   });
 }
 
+/**
+ * The brush types a scene editor may paint now: those of the painted
+ * grid's sets (`paintSets`, from the helper's `paint_sets`), or null when
+ * it names none (every type).
+ * @param {{ voxelSets?: { name: string, kinds: string[] }[], paintSets?: string[] }} editor
+ * @returns {string[] | null}
+ */
+function allowedKinds(editor) {
+  const named = editor.paintSets || [];
+  if (named.length === 0) return null;
+  const sets = editor.voxelSets || [];
+  return [...new Set(named.flatMap((name) => (sets.find((s) => s.name === name) || { kinds: [] }).kinds))];
+}
+
+/**
+ * The palette in groups: one per brush set, under its name, each its
+ * types (`paletteItems`'). The painted grid naming sets: only theirs, in
+ * its order; else every set, then the types in none (name null). A type
+ * in several sets is in each.
+ * @param {Parameters<typeof paletteItems>[0] & { voxelSets?: { name: string, kinds: string[] }[], paintSets?: string[] }} editor
+ * @param {Record<string, string>} keys @param {(file: string) => string} toSrc
+ * @returns {{ set: string | null, items: ReturnType<typeof paletteItems> }[]}
+ */
+function paletteGroups(editor, keys, toSrc) {
+  const items = paletteItems(editor, keys, toSrc);
+  const sets = editor.voxelSets || [];
+  const named = editor.paintSets || [];
+  const of = (/** @type {string[]} */ kinds) => items.filter((item) => kinds.includes(item.kind));
+  if (named.length > 0) {
+    return named.map((name) => ({ set: name, items: of((sets.find((s) => s.name === name) || { kinds: [] }).kinds) }));
+  }
+  const groups = sets.map((s) => ({ set: /** @type {string | null} */ (s.name), items: of(s.kinds) }));
+  const loose = items.filter((item) => !sets.some((s) => s.kinds.includes(item.kind)));
+  if (loose.length > 0) groups.push({ set: null, items: loose });
+  return groups.filter((g) => g.items.length > 0);
+}
+
 /** A part as four fractions (left, top, width, height), or null. @param {unknown} part */
 function validPart(part) {
   if (!Array.isArray(part) || part.length !== 4 || !part.every((n) => typeof n === "number" && Number.isFinite(n))) return null;
@@ -71,4 +108,4 @@ function partStyle(part) {
   return { size: `${100 / w}% ${100 / h}%`, position: `${at(x, w)}% ${at(y, h)}%` };
 }
 
-module.exports = { DIGITS, paletteItems, assignKey, partStyle, validPart };
+module.exports = { DIGITS, paletteItems, paletteGroups, allowedKinds, assignKey, partStyle, validPart };

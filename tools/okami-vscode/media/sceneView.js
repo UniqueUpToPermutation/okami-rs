@@ -308,6 +308,8 @@ const paintReplace = /** @type {HTMLButtonElement} */ (document.getElementById("
 const paintRect = /** @type {HTMLButtonElement} */ (document.getElementById("paint-rect"));
 /** The kind painted, whether it repaints, and what a drag paints (`free`, `rect`): kept across the page's reloads. */
 let painting = { kind: "", replace: false, shape: "free", ...((vscode.getState() || {}).painting || {}) };
+/** The kinds the painted grid's brush sets allow (`paint-allowed`; null: every kind). @type {string[] | null} */
+let allowedKinds = null;
 const paintMode = /** @type {HTMLElement} */ (document.getElementById("paint-mode"));
 /** Ctrl or Cmd held, as the page last saw it. */
 let erasing = false;
@@ -321,7 +323,8 @@ function showPaintMode(held = erasing) {
   const mac = /Mac/.test(navigator.platform);
   const shape = painting.shape === "rect" ? " rectangle" : "";
   const height = shape ? "  ·  ⇧ while dragging: height" : "";
-  paintMode.textContent = `${names[what]}${shape}${what === "erase" ? "" : `: ${painting.kind}`}  ·  ${mac ? "⌘" : "Ctrl"} to erase${height}`;
+  const outside = what !== "erase" && !allowed(painting.kind) ? " (not in this grid's sets)" : "";
+  paintMode.textContent = `${names[what]}${shape}${what === "erase" ? "" : `: ${painting.kind}${outside}`}  ·  ${mac ? "⌘" : "Ctrl"} to erase${height}`;
 }
 function sendPaint() {
   if (!kinds.includes(painting.kind)) painting.kind = kinds[0] || "";
@@ -386,6 +389,10 @@ setMode(mode);
 // keys (`palette-keys`, digit → kind): in the viewport, 1–9 pick theirs.
 /** @type {Record<string, string>} */
 let paletteKeys = {};
+/** Whether `kind` may be painted into the painted grid. @param {string} kind */
+function allowed(kind) {
+  return allowedKinds === null || allowedKinds.includes(kind);
+}
 /** Paint with `kind`, painting from now. @param {string} kind */
 function pickKind(kind) {
   if (!kinds.includes(kind)) return;
@@ -397,12 +404,16 @@ window.addEventListener("message", (e) => {
   const m = e.data;
   if (m && m.type === "pick-kind" && typeof m.kind === "string") pickKind(m.kind);
   if (m && m.type === "palette-keys" && m.keys && typeof m.keys === "object") paletteKeys = { ...m.keys };
+  if (m && m.type === "paint-allowed") {
+    allowedKinds = Array.isArray(m.kinds) ? m.kinds.filter((k) => typeof k === "string") : null;
+    showPaintMode();
+  }
 });
 window.addEventListener("keydown", (e) => {
   if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
   if (e.target instanceof HTMLInputElement || play.classList.contains("on")) return;
   const kind = paletteKeys[e.key];
-  if (kind && kinds.includes(kind)) {
+  if (kind && kinds.includes(kind) && allowed(kind)) {
     e.preventDefault();
     pickKind(kind);
   }

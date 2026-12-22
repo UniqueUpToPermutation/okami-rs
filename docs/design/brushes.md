@@ -329,6 +329,21 @@ pub fn game(game: &mut Game<'_>) -> Result<(), ModuleError> {
   user gives tiles number keys (a digit over a tile; the same digit or
   Backspace takes it away), kept per workspace; in the viewport 1–9 pick
   theirs. okami-demos' maze: `content/icons/maze.png`.
+- **As built (2026-12-22): brush sets.** A brush type is put in sets at
+  registration (`.set("maze")`, any number); a grid names the sets it's
+  painted with (`VoxelGrid::sets`, `sets = ["maze"]` in the file, always
+  written; none: every brush). `ready { voxel_sets }` says the game's
+  sets (name and types, in order). The paint block says the painted
+  grid's sets as `paint_sets { sets }` when they change (the selected
+  grid, the grid of what's selected, or the file's only one), and won't
+  add or repaint with a type outside them (erasing is always allowed;
+  no ghost is drawn). The Brush Palette shows that grid's sets, each
+  under its name (names only when there's more than one group); a grid
+  without sets shows every set and then the types in none. The viewport
+  (`paint-allowed`) ignores number keys for types outside them and its
+  badge says "(not in this grid's sets)". An editing aid only: the game's
+  `SetVoxels` paints anything. okami-demos: `maze` (the maze's seven),
+  `blocks` (the blocks level's block).
 - **An override shows the brush's components too** (`made_components`):
   those its file doesn't write, dimmed; editing one copies it whole into
   the file first.
