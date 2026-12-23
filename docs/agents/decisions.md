@@ -3508,7 +3508,11 @@ WorldTransform of the camera as the view transform".
   helper needs no key state of its own.
 - **2D is read from the file** (`Edited::is_2d`: a `Scene2D` among the
   file's own entities, agent's), by the view and the gizmo each; a nested
-  scene's `Scene2D` doesn't make the file 2D.
+  scene's `Scene2D` doesn't make the file 2D. The view asks only once the
+  file's entities are placed: a new text (every paint stroke writes one)
+  leaves the `Scene2D` out of the world for a step, and asking then flipped
+  the view to 3D and back, homing it (the "camera resets after painting"
+  bug, 2026-12-22).
 - **Velocities go to the kinematic solver as commands, not through the
   ECS** (owner, 2026-12-22: "feed all velocity updates into the solver,
   rather than the ECS store"). A `Store<KinematicBody>` write lands at the

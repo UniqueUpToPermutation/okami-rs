@@ -990,6 +990,16 @@ fn two_d_view(session: &mut Session) {
     session.set_mode(GizmoMode::Translate);
     session.select(None);
     session.render().unwrap();
+
+    // An edit to the text (as a paint stroke writes one): the view stays
+    // where it was panned to.
+    gesture(session, PointerButton::Right, false, a, b);
+    let before = session.orbit();
+    assert_eq!(session.scene(&scene.replace("translation = [2, 1, 0]", "translation = [3, 1, 0]")), Ok(3));
+    for _ in 0..4 {
+        session.render().unwrap();
+    }
+    assert_eq!(session.orbit(), before, "an edit doesn't move the view");
 }
 
 /// The painting tool on a pixel grid: a click paints the cell where the

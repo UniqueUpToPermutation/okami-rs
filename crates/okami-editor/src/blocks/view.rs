@@ -303,9 +303,15 @@ impl Block for View {
             self.scene_camera = None;
         }
         self.scene_camera = self.find_camera(&edited, &cameras);
-        // A 2D scene: flat (a scene that became one, or stopped being one: Home again).
+        // The file's entities in the world (a new text's are made a step or
+        // so after it comes: until then nothing can be told from them).
+        let placed_yet = edited.root.is_some() && (edited.entities == 0 || edited.entity(&entities, 0).is_some());
+        // A 2D scene: flat (a scene that became one, or stopped being one:
+        // Home again). Only asked once its entities are there: mid-reload
+        // (a paint stroke's text, say) the `Scene2D` is missing for a step,
+        // and asking then flipped the view to 3D and back, homing it.
         let flat = edited.is_2d(&io.read(self.scenes_2d));
-        if flat != self.orbit.flat && !phase.playing() {
+        if placed_yet && flat != self.orbit.flat && !phase.playing() {
             self.orbit.set_flat(flat);
             self.home_pending = true;
         }
@@ -372,7 +378,6 @@ impl Block for View {
         }
 
         // Home, once there's something to go home to.
-        let placed_yet = edited.root.is_some() && (edited.entities == 0 || edited.entity(&entities, 0).is_some());
         if self.home_pending && (placed_yet || edited.generation == 0) && !phase.playing() {
             self.home_pending = false;
             self.orbit = match &self.scene_camera {
