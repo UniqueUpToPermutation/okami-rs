@@ -4,7 +4,9 @@ Status: **draft** (2026-12-23). Nothing built yet. Decided with the owner:
 the words (§1), the two kinds of blocks (§2), several scenes in one ECS
 context with entity ids unique across them (§3), singletons (§3.2),
 `SceneState` and `GlobalState` (§4), GPU objects of a view keyed by scene
-and view (§5.4). Proposed here, still to agree: the asset rules (§5), the
+and view (§5.4); later the same day (§12): both file extensions kept,
+singletons saved by the components' rules, Play playing a copy, scenes run
+one after another. Proposed here, still to agree: the asset rules (§5), the
 driver (§6), the checks (§8), the steps (§11) and the open questions (§12).
 
 > Okay. To verify, vscode currently runs multiple helper processes, one per
@@ -105,8 +107,11 @@ beside the entities, but kept apart from them. It isn't in queries over
 entities, isn't despawned with them, and isn't part of any hierarchy.
 Blocks read it with `In<Singleton<T>>` and write it with
 `Out<SingletonStore<T>>`, staged and last writer wins, as components are.
-It travels in deltas, is dumped with the scene and tracked by
-`Changed<T>`, like any component.
+It travels in deltas and is tracked by `Changed<T>`, like any component.
+**Saving and dumping treat singletons as components** (owner, 2026-12-23):
+whatever rule decides whether a component is written (a dump writes every
+registered one; a scene file what the editor wrote; a component a
+generator makes is left out, `set_generates`), decides for a singleton.
 
 What goes in singletons: data that is about the scene and that other
 blocks read, or the renderer mirrors, or a dump should keep. The editor's
@@ -244,12 +249,17 @@ The workstream, not a block, chooses which scenes run each step:
   an edit, a frame due, a pick answered), and every scene in Play.
 - **Sim and Play**: each playing scene at its own rate (`fixed_dt` per
   scene, its own clock as a singleton).
+- **Play plays a copy** (owner, 2026-12-23): ▶ makes a new scene, its own
+  `SceneId`, from the edited scene; ■ closes it. The edited scene is never
+  touched by the game, so stopping needs no rebuilding from the text, and
+  its view and selection are as they were.
 - **Render**: the scenes with a delta or a frame asked for.
 
 A step runs the workstream's blocks once per chosen scene: Begin, Parallel
-and End as now, with database load and store on that scene. Scenes may run
-one after another, or in parallel where no block with `GlobalState` is
-shared (§4.2). Mail is received once per step and handed to the scene it
+and End as now, with database load and store on that scene. Scenes run
+**one after another** (owner, 2026-12-23: no parallel scenes in the first
+version); in parallel later, where no block with `GlobalState` is shared
+(§4.2). Mail is received once per step and handed to the scene it
 names (§10's protocol); mail that names no scene (a device, a setting)
 goes to the blocks that own it.
 
@@ -292,7 +302,7 @@ it).
 `Scene2D` stays (it's on a scene's top entity, describing the scene).
 `.scene.toml` and `.prefab.toml` both load as prefabs; the extension says
 what the file is meant for (a level to open, a piece to place), as now.
-Whether to keep both extensions is §12.
+Both extensions are kept (owner, 2026-12-23).
 
 ## 10. Where today's state goes
 
@@ -346,15 +356,26 @@ project's every tab; a tab closing sends `close` and the helper sends
    starting one helper per project and routing tabs to it.
 6. Later: streaming (§5.3).
 
-## 12. Open questions
+## 12. Questions
 
-- Keep `.scene.toml` and `.prefab.toml` both, or one extension?
-- Singletons in a dump: all of them, or only those marked as saved (the
-  view and selection are the editor's, not the level's)?
-- Does the sim's Play scene share the editor scene's id (one scene handed
-  over, as now) or get its own (a copy, so the edited scene stays as it
-  was)?
-- How the render workstream learns a view's size and format for a scene
-  (a singleton the editor writes, mirrored?).
-- Which blocks run a scene in parallel with another, and does the first
-  version bother (one after another is simpler and correct).
+Answered by the owner, 2026-12-23:
+
+- Keep `.scene.toml` and `.prefab.toml` both? **Yes.**
+- Singletons in a dump? **As components**: whatever rules components have,
+  singletons have (§3.2).
+- Play: the edited scene, or a copy? **A copy** (§6): otherwise a scene
+  changed during play couldn't go back.
+- Scenes in parallel in the first version? **No** (§6).
+
+Still open:
+
+- **A view's size and format.** The renderer makes a view's target by
+  `(SceneId, ViewId)` (§5.4), so it needs that view's size (the tab's
+  viewport, in pixels) and what it draws into (offscreen with a readback
+  for the editor, the window for a game). Today the editor's
+  `ViewportSize` block resizes a target it shares with the renderer
+  directly. Proposed: the view is scene data, a component on the view's
+  camera entity (or a singleton) giving its size and kind, which the editor
+  writes from the tab's `resize` command; it reaches the renderer in the
+  scene's delta, and the target's owner makes or resizes that view's
+  target when it changes.
