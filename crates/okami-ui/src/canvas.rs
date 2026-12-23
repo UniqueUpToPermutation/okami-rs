@@ -88,6 +88,25 @@ impl NodeHeader<'_> {
     }
 }
 
+/// How much of a wire's colour is left when it's greyed out (it touches no
+/// selected node).
+pub const DIMMED_WIRE: f32 = 0.2;
+
+/// `color` greyed out: faded toward the background, its hue kept faintly.
+pub fn dimmed(color: Color32, visuals: &egui::Visuals) -> Color32 {
+    let grey = visuals.weak_text_color();
+    let mix = |a: u8, b: u8| (f32::from(a) * DIMMED_WIRE + f32::from(b) * (1.0 - DIMMED_WIRE)).round() as u8;
+    let toward = Color32::from_rgb(mix(color.r(), grey.r()), mix(color.g(), grey.g()), mix(color.b(), grey.b()));
+    toward.gamma_multiply(0.45)
+}
+
+/// Whether `wire` is greyed out: some of `nodes` are selected and neither
+/// of its ends is on one.
+pub fn greyed_out(wire: &CanvasWire, nodes: &[CanvasNode]) -> bool {
+    let on_selected = |end: &End| matches!(end, End::Pin { node, .. } if nodes.get(*node).is_some_and(|n| n.selected));
+    nodes.iter().any(|n| n.selected) && !on_selected(&wire.from) && !on_selected(&wire.to)
+}
+
 /// A node's frame: the window colour, outlined; `selected` in the
 /// selection colour, `hovered` brighter.
 pub fn node_stroke(visuals: &egui::Visuals, selected: bool, hovered: bool) -> Stroke {
@@ -759,11 +778,16 @@ impl GraphCanvas {
                 }
             };
             let mut shapes = Vec::new();
+            // With nodes selected, the wires that don't touch one are greyed
+            // out: what the selection is wired to stands out.
             for wire in wires {
                 let (Some((from, color)), Some((to, _))) = (end(wire.from, false), end(wire.to, true)) else { continue };
-                let stroke = wire
+                let mut stroke = wire
                     .stroke
                     .unwrap_or_else(|| Stroke::new(WIRE_WIDTH, color.unwrap_or(visuals.weak_text_color())));
+                if greyed_out(wire, nodes) {
+                    stroke.color = dimmed(stroke.color, &visuals);
+                }
                 shapes.extend(curve(from, to, stroke, wire.dashed));
             }
             // The wire being dragged, from its pin to the pointer; let go on a
@@ -969,6 +993,22 @@ mod tests {
             Some((PinRef { node: 0, pin: 0, output: true }, PinRef { node: 1, pin: 1, output: false })),
         );
         assert_eq!(nodes[1].pos, pos2(300.0, 10.0), "pressing a pin doesn't drag its node");
+    }
+
+    #[test]
+    fn wires_not_touching_the_selection_are_greyed_out() {
+        let mut nodes: Vec<CanvasNode> = (0..3).map(|i| CanvasNode::new(egui::Id::NULL.with(i), Pos2::ZERO, 1, 1)).collect();
+        let ab = CanvasWire::pins((0, 0), (1, 0));
+        let bc = CanvasWire::pins((1, 0), (2, 0));
+        let lane = CanvasWire { from: End::At(Pos2::ZERO), to: End::Pin { node: 2, pin: 0 }, stroke: None, dashed: false };
+        assert!(!greyed_out(&ab, &nodes) && !greyed_out(&lane, &nodes), "nothing selected: none");
+        nodes[0].selected = true;
+        assert!(!greyed_out(&ab, &nodes), "from the selected node");
+        assert!(greyed_out(&bc, &nodes) && greyed_out(&lane, &nodes));
+        nodes[2].selected = true;
+        assert!(!greyed_out(&bc, &nodes), "into another selected one");
+        let grey = dimmed(Color32::from_rgb(255, 0, 0), &egui::Visuals::dark());
+        assert!(grey.r() < 120, "faded: {grey:?}");
     }
 
     #[test]

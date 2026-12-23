@@ -45,7 +45,10 @@ The patch editor (egui-snarl) and the `okami` desktop app were removed on
   behaviours) is a
   configuration of it; none draws nodes or wires itself. A wire going
   backwards (its input left of its output) loops below both ends
-  (`curve`), so one running back doesn't lie along one running forward.
+  (`curve`), so one running back doesn't lie along one running forward. With nodes
+  selected (`CanvasNode::selected`), the wires touching none of them are
+  greyed out (`greyed_out`, `dimmed`: faded toward the weak text colour,
+  owner 2026-12-23), in every view, a wire's own stroke too.
   - **The model:** `show(ui, &mut [CanvasNode], &[CanvasWire], &mut dyn
     CanvasViewer) -> CanvasResponse`. A `CanvasNode` is an id (keeps its
     measured size across frames and rebuilds), a top-left `pos` (dragging

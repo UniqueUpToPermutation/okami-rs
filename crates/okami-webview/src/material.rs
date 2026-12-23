@@ -309,6 +309,8 @@ pub struct MaterialInspector {
     wanted_tile: Option<(u32, Option<String>)>,
     /// The tile the tile grid is to select (while its node stays selected).
     chosen_tile: Option<u32>,
+    /// A node to select once the graph is drawn (`select_node`).
+    wanted_node: Option<String>,
 }
 
 /// One change made to a file here: its text before and after.
@@ -488,6 +490,7 @@ impl Default for MaterialInspector {
             told_block: None,
             wanted_tile: None,
             chosen_tile: None,
+            wanted_node: None,
         }
     }
 }
@@ -758,6 +761,12 @@ impl MaterialInspector {
     /// selected node's on the Graph tab, the one selected in Blocks there
     /// (on other tabs, what it last was).
     fn tell_block(&mut self) {
+        if let Some(node) = self.wanted_node.take() {
+            self.view.select_node(&node);
+            if self.view.selected_block().is_none() && self.view.selected_preview().is_none() {
+                self.wanted_node = Some(node); // not drawn yet
+            }
+        }
         let went = self.go_to_tile();
         let now = match self.tab {
             Tab::Graph => {
@@ -798,6 +807,12 @@ impl MaterialInspector {
         if opened {
             self.post(&MaterialRequest::ShowProperties);
         }
+    }
+
+    /// Select node `id` of the graph shown (its id in the file), as a click
+    /// does, once it's drawn (for screenshots).
+    pub fn select_node(&mut self, id: &str) {
+        self.wanted_node = Some(id.to_owned());
     }
 
     /// The tile asked for (`SelectTile`), once the inspection shown has a

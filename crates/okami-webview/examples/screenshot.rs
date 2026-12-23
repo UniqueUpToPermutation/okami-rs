@@ -114,6 +114,10 @@ fn main() {
         "material" => {
             let mut app = MaterialInspector::new();
             app.receive(&format!(r#"{{"type":"inspection","inspection":{json}}}"#));
+            // `select=<node>`: that node selected (the wires not touching it greyed out).
+            if let Some(node) = rest.iter().find_map(|a| a.strip_prefix("select=")) {
+                app.select_node(node);
+            }
             View::Material(Box::new(app))
         }
         "content" => {
