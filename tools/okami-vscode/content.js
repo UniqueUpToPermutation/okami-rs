@@ -620,8 +620,33 @@ function fileOps(root, stashDir, trashFn) {
   };
 }
 
+/**
+ * A file's name as the content views show it: without its extensions
+ * (`maze.scene.toml` → `maze`, `wall.png` → `wall`; a name starting with
+ * a dot kept whole). The icon and the kind line tell the kinds apart.
+ * @param {string} name
+ */
+function displayName(name) {
+  const dot = name.indexOf(".", 1);
+  return dot > 0 ? name.slice(0, dot) : name;
+}
+
+/**
+ * A content file's own icon in `media/icons` (the file icon theme would
+ * show TOML's), by its name; undefined: the theme's.
+ * @param {string} name
+ */
+function fileIcon(name) {
+  const m = /\.(gen|function|scene|prefab)\.toml$/i.exec(name);
+  if (!m) return undefined;
+  const kind = m[1].toLowerCase();
+  return kind === "gen" ? "material" : kind;
+}
+
 module.exports = {
   CONTENT,
+  displayName,
+  fileIcon,
   MAX_PREVIEW_BYTES,
   contentDir,
   scanContent,

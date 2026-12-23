@@ -872,7 +872,10 @@ file icon themes show for a language they don't know. Their grammars
 (`syntaxes/`) just include `source.toml`, so a TOML extension's colours
 still apply, but TOML extensions' checking and formatting no longer do
 (they work on language `toml`): the owner chose real icons over badges
-knowing this. The Projects view uses the same icons, and a click there
+knowing this. The Projects view uses the same icons (`content.fileIcon`),
+and it and the content browser show files without their extensions
+(`content.displayName`, `display_name` in content.rs: `maze.scene.toml` →
+`maze`; owner 2026-12-23), and a click there
 inspects too. **Functions** (owner, 2026-12-04): *Inspect Function* on a
 `.function.toml` (same menus; command `okami.inspectFunction`, the same
 handler), or *Inspect* above a function's graph opened from a material

@@ -609,7 +609,8 @@ class ProjectTree {
       });
       const files = content.contentFiles(dir).map((name) => {
         const file = parent.folder ? `${parent.folder}/${name}` : name;
-        const item = new vscode.TreeItem(name, vscode.TreeItemCollapsibleState.None);
+        // Shown without its extensions (its icon tells the kind).
+        const item = new vscode.TreeItem(content.displayName(name), vscode.TreeItemCollapsibleState.None);
         // The file icon theme's icon for it (png, ttf, ...).
         item.iconPath = vscode.ThemeIcon.File;
         item.resourceUri = vscode.Uri.file(path.join(dir, name));
@@ -619,10 +620,10 @@ class ProjectTree {
         // `folder` is where it is: drops on a file go next to it.
         const arg = { project: parent.project, content: parent.content, folder: parent.folder, file };
         item.command = { command: "okami.openContentFile", title: "Open", arguments: [arg] };
-        // Materials and functions: their own icons.
-        const graph = /\.(material|function)\.toml$/i.exec(name);
-        if (graph) {
-          item.iconPath = vscode.Uri.joinPath(context.extensionUri, "media", "icons", `${graph[1].toLowerCase()}.svg`);
+        // Generators, functions, scenes and prefabs: their own icons.
+        const icon = content.fileIcon(name);
+        if (icon) {
+          item.iconPath = vscode.Uri.joinPath(context.extensionUri, "media", "icons", `${icon}.svg`);
         }
         return Object.assign(item, arg);
       });

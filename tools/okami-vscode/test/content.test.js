@@ -304,3 +304,15 @@ test("content files written in TOML are content, not settings", () => {
   });
   assert.deepStrictEqual(content.contentFiles(dir), ["lambert.function.toml", "main.gen.toml"]);
 });
+
+test("content views show names without extensions, and okami files their icons", () => {
+  assert.strictEqual(content.displayName("maze.scene.toml"), "maze");
+  assert.strictEqual(content.displayName("wall.png"), "wall");
+  assert.strictEqual(content.displayName("README"), "README");
+  assert.strictEqual(content.displayName(".hidden"), ".hidden");
+  assert.strictEqual(content.fileIcon("platformer.gen.toml"), "material");
+  assert.strictEqual(content.fileIcon("coin.prefab.toml"), "prefab");
+  assert.strictEqual(content.fileIcon("a.SCENE.toml"), "scene");
+  assert.strictEqual(content.fileIcon("lambert.function.toml"), "function");
+  assert.strictEqual(content.fileIcon("wall.png"), undefined);
+});

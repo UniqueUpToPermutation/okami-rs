@@ -226,6 +226,15 @@ pub fn file_name(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
 }
 
+/// A file's name as the content views show it: without its extensions
+/// (`maze.scene.toml` → `maze`); a name starting with a dot kept whole.
+pub fn display_name(name: &str) -> &str {
+    match name.get(1..).and_then(|rest| rest.find('.')) {
+        Some(dot) => &name[..dot + 1],
+        None => name,
+    }
+}
+
 /// Whether `path` may hold generators: a library (`.gen.toml`) or a scene
 /// ([`is_scene`]), any case (their textures, materials and meshes; the
 /// inspector shows each output).
@@ -1574,12 +1583,13 @@ fn new_folder_row(ui: &mut Ui, s: &mut State) {
 /// view sets an asset field).
 fn tile(ui: &mut Ui, s: &mut State, path: &str, is_dir: bool) -> egui::Response {
     let kind = if is_dir { "folder".to_owned() } else { s.kind_of(path).map_or_else(String::new, |k| k.kind.clone()) };
-    // The Scenes view: every tile is a scene, so just its stem, no kind line.
-    let stem = (s.scenes_only && !is_dir).then(|| file_name(path).trim_end_matches(".scene.toml").to_owned());
+    // A file by its name without extensions (the kind line tells kinds
+    // apart); the Scenes view: every tile is a scene, so no kind line.
+    let stem = (!is_dir).then(|| display_name(file_name(path)).to_owned());
     let look = assets::TileLook {
         side: s.tile,
         is_dir,
-        kind: if stem.is_some() { String::new() } else { kind.clone() },
+        kind: if s.scenes_only && !is_dir { String::new() } else { kind.clone() },
         selected: !is_dir && s.selected.as_deref() == Some(path),
         drag_hover: s.drag_hover,
         has_settings: !is_dir && s.exists(&format!("{path}.toml")),
@@ -2082,6 +2092,10 @@ mod tests {
         assert_eq!(b.state.entries("").1, ["deep/er/cave.scene.toml"]);
         // The ordinary browser is unchanged.
         assert!(!ContentBrowser::new().state.scenes_only);
+        assert_eq!(display_name("maze.scene.toml"), "maze");
+        assert_eq!(display_name("wall.png"), "wall");
+        assert_eq!(display_name(".hidden"), ".hidden");
+        assert_eq!(display_name("README"), "README");
     }
 
     #[test]
