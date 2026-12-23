@@ -3601,3 +3601,18 @@ canvas reports the node double-clicked (`CanvasResponse::double_clicked`);
 the views post `show_properties` (the Workstreams graph its `picked`).
 A selection still makes Properties follow. A State Machines double-click
 also still enters the state in a running preview.
+
+## 2026-12-23: scenes, stateless blocks, SceneState and GlobalState (draft)
+
+The owner wants one editor helper to serve every scene editor tab, each tab
+its own scene in the same workstreams. An audit found most of a tab's state
+in blocks' fields (`#[state]`, 86 of them), the sim's caches keyed by
+entity, and the renderer's one target. Decided with the owner: **scene** is
+what an ECS database stores (several per workstream, by a UUID; entity ids
+stay unique across them; singletons for a scene's one-of-a-kind data),
+**prefab** what is loaded as an asset; blocks are function blocks (pure but
+for declared state) or composites (structure only); state is
+`SceneState<T>` (per scene, private) or `GlobalState<T>` (devices, owners'
+work, memos, audio; checked by an interleaving test); GPU objects of a view
+keyed by scene and view; streamed assets as versions. The owner chose
+"State" over "Cache". docs/design/scenes-and-state.md.

@@ -242,6 +242,13 @@ cargo doc -p okami-visual --no-deps --open           # browse the public API
   2026-12-22; built: the `tileset` node, the `brushes` output, `BrushSet`; brush types and `ContentBrushes` in the sim; the palette's `brush_sets`; the tile grid in Properties (`OKAMI_DESCRIBE=brush_types`); okami-demos' platformer painted with them): a generator's
   `brushes` output lists brushes cut from a tileset, each a brush type (the game's Rust, typed
   properties) with properties; grids' `sets` name such outputs; the tile grid edited in Properties
+- [design/scenes-and-state.md](docs/design/scenes-and-state.md): **scenes, stateless blocks and
+  state** (draft, 2026-12-23): scene = an ECS database (several per workstream, by `SceneId`, entity
+  ids unique across them, singletons), prefab = a loaded asset; function blocks (functions of inputs
+  and declared state) and composite blocks (structure only); `SceneState<T>` per scene and
+  `GlobalState<T>` (devices, owners' work, memos, audio) replacing `#[state]`; assets shared by every
+  scene, one writer per kind, streaming as versions; per-view GPU objects keyed by scene and view; so
+  one editor helper can serve every tab
 - [design/tags.md](docs/design/tags.md): **tags** (built, 2026-12-11): the project's collection, hash
   sets of entities in the world, `child { tag }` in behaviours
 - [design/projects.md](docs/design/projects.md): **projects with okami as a submodule** (built,
