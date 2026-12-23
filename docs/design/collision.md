@@ -535,7 +535,18 @@ give a constraint for the velocity of a kinematic body".
   by the solver: `velocity` with what blocked it taken out, `moved`,
   `grounded`, `ground_normal`, `ground` (the body it stands on), `touched`,
   `contacts` with impulses, `crushed`) and sets the next velocity.
-  Separate components, so the game and the solver never write the same one.
+- **Velocities go to the solver, not the world** (owner, 2026-12-22): a
+  game block sends **`BodyCommands`** (`add_velocity(entity, change)`,
+  `teleport(entity, to)`), an output linked late to `MoveKinematicBodies`
+  (`BodyCommandLinks`, as debug drawing is collected), which runs after
+  every sender and moves the bodies by them **the same step**. Changes from
+  several blocks **add up**; to ask for a velocity, add `want −
+  body.velocity`. `KinematicBody::velocity` is the solver's record (what
+  blocked it taken out; a scene file's is where it starts). Before, the
+  game wrote the velocity through a `Store<KinematicBody>`, which landed at
+  the end of the step and moved the body the next: the `KinematicMotion` a
+  game read was about the velocity before last, and integrating from it
+  ran two chains a step apart (the platformer's jump zigzagged).
 - **`MoveKinematicBodies`** (sim Parallel, after the collision world, before
   `propagate transforms`): gathers every body (one with no `WorldTransform`
   yet waits a step) and runs `move_bodies` (plain, no ECS). World queries

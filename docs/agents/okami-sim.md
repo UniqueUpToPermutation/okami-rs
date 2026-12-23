@@ -239,7 +239,12 @@ Rebuilt 2026-12-20 on okami-geometry's collision world
 Built 2026-12-20 ([collision](../design/collision.md) §11). `KinematicBody`
 (scene files: `[entity.KinematicBody] velocity`, `mass` (`inf` for an
 elevator), `max_slope` (degrees), `step_height`, `skin`, `up`; registered)
-beside a `Collider`; the game sets `velocity` (gravity is the game's).
+beside a `Collider`; the game changes its velocity by `BodyCommands`
+(`add_velocity`, summed over blocks; `teleport`), an output linked late
+(`BodyCommandLinks`, `body command links`) into the solver's drained
+`In<BodyCommands>`, so the solver runs after every sender and moves bodies
+the same step; `velocity` is the solver's record, written back each step
+(gravity is the game's).
 `MoveKinematicBodies` (`move kinematic bodies`, after `collision world`)
 gathers the bodies (one with no `WorldTransform` yet waits a step), leaves
 every body and its descendants out of world queries
@@ -248,9 +253,9 @@ carries it) and runs `move_bodies`: each body alone against the level,
 then the contact solve (overlaps shared by inverse mass, 8 Jacobi rounds,
 what the level won't let one take going to the other), then ground and
 crushing. It writes each `Transform` (the solver's: don't write it from the
-game the same step; to put a body somewhere, give it a `Teleport { to }`:
-next step it's there, its `KinematicMotion` starts over, and the
-`Teleport` is taken off; it's left out of the other bodies' solve that step) and `KinematicMotion` (`velocity` with what blocked it
+game the same step; to put a body somewhere, `teleport` it: that step it's
+there, its `KinematicMotion` starts over, and it's left out of the other
+bodies' solve) and `KinematicMotion` (`velocity` with what blocked it
 taken out, `moved`, `grounded`, `ground_normal`, `ground` (a body),
 `touched`, `contacts` (`KinematicContact`: other, normal, impulse,
 crushing), `crushed`). `move_bodies` is plain (no ECS), so it's unit-tested

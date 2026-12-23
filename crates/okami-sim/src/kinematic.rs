@@ -5,11 +5,26 @@
 //! sliding along walls and floors.
 //!
 //! ```text
-//!  game blocks ── Store<KinematicBody> (velocity) ──▶ world
-//!  sim Parallel: KinematicBody, Collider, Transform, KinematicMotion,
-//!                Collision (COLLISION_WORLD), SimStep ──▶ MoveKinematicBodies
-//!                MoveKinematicBodies ── Store<Transform>, Store<KinematicMotion>
+//!  game blocks ── Out<BodyCommands> (velocity changes, teleports) ──┐
+//!  KinematicBody, Collider, Transform, KinematicMotion,               │ linked to it,
+//!  Collision (COLLISION_WORLD), SimStep ──▶ MoveKinematicBodies ◀─────┘ this step
+//!  MoveKinematicBodies ── Store<Transform>, Store<KinematicMotion>, Store<KinematicBody>
 //! ```
+//!
+//! - **Velocities go to the solver, not the world** (owner, 2026-12-22): a
+//!   game block changes a body's velocity by a [`BodyCommands`] output,
+//!   linked straight to [`MoveKinematicBodies`], which runs after every
+//!   sender and moves the body by it **the same step**. (Through a
+//!   `Store<KinematicBody>`, a velocity would land at the end of the step
+//!   and move the body only the next: a step late, and a game reading
+//!   [`KinematicMotion`] would see the move of the velocity before last.)
+//! - **Commands are changes, and they add up**: `add_velocity(entity, dv)`
+//!   from any number of blocks, summed onto the body's velocity, so a
+//!   platform's push and the player's run don't fight. To ask for a
+//!   velocity, add what it lacks: `want - body.velocity`.
+//! - **`KinematicBody::velocity` is the solver's record**: the velocity
+//!   the body goes at, what blocked it taken out (written each step); a
+//!   scene file's is where it starts. Games read it, and don't write it.
 //!
 //! - **Its shape is the entity's [`Collider`]**, a separate component (owner's
 //!   decision); a body without one is skipped, warned once. Only that
@@ -21,9 +36,8 @@
 //!   ground, what it hit and how hard) and sets the next velocity.
 //! - **Its `Transform` is the solver's**: a game block writing the same
 //!   entity's `Transform` the same step would race it (last writer wins).
-//!   To put a body somewhere (a respawn), give it a [`Teleport`]: the
-//!   solver puts it there next step, standing still, and takes the
-//!   `Teleport` off.
+//!   To put a body somewhere (a respawn), `teleport(entity, to)`: the
+//!   solver puts it there this step instead of moving it.
 //! - **Bodies meet each other by mass** ([`KinematicBody::mass`]): where two
 //!   overlap, each moves its share of the overlap by its inverse mass, so a
 //!   heavy body shoves a light one and one of infinite mass (an elevator)
@@ -50,7 +64,11 @@
 use std::collections::{HashMap, HashSet};
 
 use glam::{Mat4, Vec3};
-use okami_block::{Block, In, Io, Out, Ports};
+use std::{any::TypeId, sync::Arc};
+
+use okami_block::{
+    Block, In, InterfaceKind, Io, Mark, Marked, Merge, MergeMode, Out, Phase, PortType, Ports, Registrar, Unlinked,
+};
 use okami_ecs::{Children, Component, Entity, Parent, Query, Store, WorldTransform};
 use okami_geometry::{
     CollisionWorld, Contact, Flow, Hit, Placed, QueryContext, QueryFilter, Ray, contact, shape_cast,
@@ -68,7 +86,7 @@ use crate::{COLLISION_WORLD, Collider, Collision, SIM_STEP, SimStep};
 ///
 /// ```toml
 /// [entity.KinematicBody]
-/// velocity = [0.0, 0.0, 0.0]   # what the game asks for, world units per second
+/// velocity = [0.0, 0.0, 0.0]   # where it starts, world units per second (then the solver's)
 /// mass = 80.0                  # against other bodies; inf for an elevator (nothing diverts it)
 /// max_slope = 45.0             # the steepest ground it walks on, in degrees
 /// step_height = 0.3            # the highest ledge it steps up, and snaps down to the ground by
@@ -78,6 +96,9 @@ use crate::{COLLISION_WORLD, Collider, Collision, SIM_STEP, SimStep};
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct KinematicBody {
+    /// The velocity it goes at: the solver's record (what blocked it
+    /// taken out), changed by the game only through [`BodyCommands`]; a
+    /// write to it is overwritten by the solver's.
     pub velocity: Vec3,
     /// How hard it is to move: two overlapping bodies each move a share of
     /// the overlap by their inverse mass. `inf` (valid TOML): nothing moves
@@ -107,18 +128,107 @@ impl KinematicBody {
 
 impl Component for KinematicBody {}
 
-/// Put on a [`KinematicBody`] to put it at `to` (its `Transform`'s
-/// translation: in its parent's space) next step: [`MoveKinematicBodies`]
-/// moves it there instead of by its velocity, its [`KinematicMotion`]
-/// starts over (still, not on the ground), and the `Teleport` is taken off.
-/// Its velocity stays the game's to set.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields, default)]
-pub struct Teleport {
-    pub to: Vec3,
+/// What a game block tells kinematic bodies this step: an output any
+/// number of blocks have (`#[output] pub bodies: Out<BodyCommands>`),
+/// each linked to [`MoveKinematicBodies`] (by [`BodyCommandLinks`]), which
+/// runs after them and carries them out the same step. Each step starts
+/// empty.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct BodyCommands {
+    commands: Vec<(Entity, BodyCommand)>,
 }
 
-impl Component for Teleport {}
+/// One of [`BodyCommands`]'.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum BodyCommand {
+    /// Added to the body's velocity this step (every block's summed).
+    AddVelocity(Vec3),
+    /// Put the body at this translation (its `Transform`'s: its parent's
+    /// space) this step instead of moving it; its [`KinematicMotion`]
+    /// starts over (still, not on the ground). Its velocity is kept (with
+    /// this step's changes). Two in a step: the last linked wins.
+    Teleport(Vec3),
+}
+
+impl BodyCommands {
+    /// Changes `entity`'s velocity by `change` this step, with every other
+    /// block's changes.
+    pub fn add_velocity(&mut self, entity: Entity, change: Vec3) -> &mut Self {
+        if change != Vec3::ZERO {
+            self.commands.push((entity, BodyCommand::AddVelocity(change)));
+        }
+        self
+    }
+
+    /// Puts `entity` at `to` (in its parent's space) this step.
+    pub fn teleport(&mut self, entity: Entity, to: Vec3) -> &mut Self {
+        self.commands.push((entity, BodyCommand::Teleport(to)));
+        self
+    }
+
+    /// The commands, in the order given.
+    pub fn iter(&self) -> impl Iterator<Item = &(Entity, BodyCommand)> {
+        self.commands.iter()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.commands.is_empty()
+    }
+}
+
+/// Many blocks write one: drained into the solver's.
+impl Merge for BodyCommands {
+    fn supports(mode: MergeMode) -> bool {
+        matches!(mode, MergeMode::Single | MergeMode::Drain)
+    }
+    fn clear(&mut self) {
+        self.commands.clear();
+    }
+    /// Never called: copying isn't supported (see `supports`).
+    fn merge(&mut self, _other: &Self, _mode: MergeMode) {}
+    fn drain(&mut self, other: &mut Self) {
+        self.commands.append(&mut other.commands);
+    }
+}
+
+/// Marked, so [`BodyCommandLinks`] finds every block's.
+impl Marked for BodyCommands {
+    fn mark() -> Mark {
+        Mark { kind: TypeId::of::<BodyCommands>(), info: Arc::new(PortType::merging::<BodyCommands>()) }
+    }
+}
+
+/// Links every block's unlinked `Out<BodyCommands>` in a workstream's
+/// Parallel phase to its unlinked `In<BodyCommands>`
+/// ([`MoveKinematicBodies`]'): blocks command bodies without a tag, as many
+/// as like. A late block; it does nothing when it runs.
+#[derive(Default)]
+pub struct BodyCommandLinks;
+
+impl Ports for BodyCommandLinks {
+    fn register_ports(&mut self, _r: &mut Registrar<'_>) {}
+
+    fn doc(&self) -> &'static str {
+        "Links every block's kinematic body commands to the block that moves the bodies."
+    }
+}
+
+impl Block for BodyCommandLinks {
+    fn register_late(&mut self, r: &mut Registrar<'_>, unlinked: &[Unlinked]) {
+        let of = |kind: InterfaceKind| {
+            unlinked
+                .iter()
+                .filter(move |u| u.kind == kind && u.phase == Some(Phase::Parallel))
+                .filter(|u| u.type_id == TypeId::of::<BodyCommands>())
+        };
+        for to in of(InterfaceKind::In) {
+            for from in of(InterfaceKind::Out) {
+                // Same type, so this can't fail but for a bug: never panic in a build.
+                let _ = r.connect_late(from.port, to.port);
+            }
+        }
+    }
+}
 
 /// What a [`KinematicBody`]'s step did, written by [`MoveKinematicBodies`]:
 /// for the game to set the next velocity from.
@@ -735,13 +845,13 @@ type BodyQuery = Query<(
     Option<WorldTransform>,
     Option<Parent>,
     Option<KinematicMotion>,
-    Option<Teleport>,
 )>;
 
 /// Moves every [`KinematicBody`] by its desired velocity, constrained by the
 /// collision world and each other ([`move_bodies`]); writes its `Transform`
-/// (its parent's space) and its [`KinematicMotion`]. A body with a
-/// [`Teleport`] is put where it says instead (and left out of the others'
+/// (its parent's space), its [`KinematicMotion`] and its velocity (the
+/// record). This step's [`BodyCommands`] first: velocities changed, and a
+/// teleported body put where it says instead (left out of the others'
 /// way this step).
 #[derive(Ports, Default)]
 pub struct MoveKinematicBodies {
@@ -749,6 +859,9 @@ pub struct MoveKinematicBodies {
     pub step: In<SimStep>,
     #[input(requests = COLLISION_WORLD)]
     pub collision: In<Collision>,
+    /// Every block's commands this step ([`BodyCommandLinks`]).
+    #[input(merge = Drain)]
+    pub commands: In<BodyCommands>,
     #[input]
     pub bodies: In<BodyQuery>,
     #[input]
@@ -759,9 +872,9 @@ pub struct MoveKinematicBodies {
     pub transforms: Out<Store<Transform>>,
     #[output]
     pub motions: Out<Store<KinematicMotion>>,
-    /// Teleports done, taken off.
+    /// Velocities: the record of what each goes at.
     #[output]
-    pub teleports: Out<Store<Teleport>>,
+    pub velocities: Out<Store<KinematicBody>>,
     /// Bodies warned about having no `Collider`, so once each.
     #[state]
     warned: HashSet<Entity>,
@@ -774,6 +887,22 @@ impl Block for MoveKinematicBodies {
             (io.read(self.bodies), io.read(self.parents), io.read(self.children), io.read(self.collision));
         let (parents, children) = (parents.view(), children.view());
         let (mut transforms, mut motions) = (io.write(self.transforms), io.write(self.motions));
+        let mut velocities = io.write(self.velocities);
+
+        // This step's commands: each body's velocity change, and where it's put.
+        let mut changes: HashMap<Entity, Vec3> = HashMap::new();
+        let mut teleports: HashMap<Entity, Vec3> = HashMap::new();
+        for &(entity, command) in io.read(self.commands).iter() {
+            match command {
+                BodyCommand::AddVelocity(change) if change.is_finite() => {
+                    *changes.entry(entity).or_default() += change;
+                }
+                BodyCommand::Teleport(to) if to.is_finite() => {
+                    teleports.insert(entity, to);
+                }
+                _ => {}
+            }
+        }
 
         // The bodies this step, and the world's copies of them and their children.
         let view = bodies.view();
@@ -781,13 +910,14 @@ impl Block for MoveKinematicBodies {
         let mut entities = Vec::new();
         let mut lasts = Vec::new();
         let mut ignore = HashSet::new();
-        for (entity, (body, collider, transform, world, parent, last, teleport)) in view.iter() {
-            if let Some(teleport) = teleport {
-                if teleport.to.is_finite() {
-                    transforms.set(entity, Transform { translation: teleport.to, ..*transform });
-                }
+        for (entity, (body, collider, transform, world, parent, last)) in view.iter() {
+            let velocity = body.velocity + changes.get(&entity).copied().unwrap_or(Vec3::ZERO);
+            if let Some(&to) = teleports.get(&entity) {
+                transforms.set(entity, Transform { translation: to, ..*transform });
                 motions.set(entity, KinematicMotion::default());
-                io.write(self.teleports).remove(entity);
+                if velocity != body.velocity {
+                    velocities.set(entity, KinematicBody { velocity, ..*body });
+                }
                 continue;
             }
             let Some(collider) = collider else {
@@ -816,12 +946,12 @@ impl Block for MoveKinematicBodies {
                 shape,
                 layers: collider.layers,
                 mask: collider.mask,
-                body: *body,
+                body: KinematicBody { velocity, ..*body },
                 was_grounded: last.is_some_and(|m| m.grounded),
                 was_velocity,
                 carried: Vec3::ZERO,
             });
-            entities.push((entity, transform, parent, last.and_then(|m| m.ground)));
+            entities.push((entity, transform, parent, last.and_then(|m| m.ground), *body));
             lasts.push(last.map_or(Vec3::ZERO, |m| m.moved));
         }
 
@@ -835,7 +965,11 @@ impl Block for MoveKinematicBodies {
         }
 
         let moved = move_bodies(collision.world(), &inputs, &ignore, dt);
-        for ((entity, transform, parent, _), motion) in entities.into_iter().zip(moved) {
+        for ((entity, transform, parent, _, body), motion) in entities.into_iter().zip(moved) {
+            // The record: what it goes at now, what blocked it taken out.
+            if motion.velocity != body.velocity && motion.velocity.is_finite() {
+                velocities.set(entity, KinematicBody { velocity: motion.velocity, ..body });
+            }
             if motion.moved != Vec3::ZERO {
                 // The move is in the world; the Transform is in the parent's space.
                 let parent_world = parent

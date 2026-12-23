@@ -77,7 +77,7 @@ pub use collision::{
     ALL_LAYERS, COLLIDER_CHANGES, COLLISION_WORLD, Collider, ColliderChanges, ColliderShape, Collision, CollisionWorldKeeper,
     RayHit,
 };
-pub use kinematic::{BodyInput, KinematicBody, KinematicContact, KinematicMotion, MoveKinematicBodies, Teleport, move_bodies};
+pub use kinematic::{BodyInput, KinematicBody, KinematicContact, KinematicMotion, MoveKinematicBodies, move_bodies, BodyCommand, BodyCommandLinks, BodyCommands};
 pub use module::{Game, GameFn, SimModule, SimSettings};
 pub use navigation::{NavEdge, NavGraph, NavPath};
 pub use scene2d::Scene2D;
@@ -143,9 +143,6 @@ pub fn register_components() {
     // Only fails if another type took the name: nothing to do about it here.
     if let Err(err) = registry.add_with_defaults::<Collider>("Collider") {
         log::warn!("Collider: {err}");
-    }
-    if let Err(err) = registry.add_with_defaults::<Teleport>("Teleport") {
-        log::warn!("Teleport: {err}");
     }
     if let Err(err) = registry.add_with_defaults::<KinematicBody>("KinematicBody") {
         log::warn!("KinematicBody: {err}");

@@ -311,6 +311,8 @@ impl Block for SimParallel {
         // After the collision world (it requests COLLISION_WORLD); before
         // `propagate transforms` (late), which takes its Transform writes.
         self.kinematic = r.child("move kinematic bodies", crate::MoveKinematicBodies::default());
+        // Late: links every block's body commands to it (this step's velocities).
+        r.late_child("body command links", crate::BodyCommandLinks, LateScope::Parallel);
         // Voxel brushes: the grids, the game's brush types and chunk generators.
         r.child("voxels", crate::voxel::VoxelBlocks::new(self.voxels.clone()));
         // Late: links the game's track control to `animate` (see `TrackControlLinks`).

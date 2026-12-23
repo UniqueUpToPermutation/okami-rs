@@ -5,7 +5,11 @@
 use std::sync::Arc;
 
 use okami_ecs::{DynamicDelta, Ecs, Entity, Parent, Prefab, Scene, SceneBackend};
-use okami_sim::{Collider, ColliderShape, KinematicBody, KinematicMotion, SimParallel, SimSettings, Teleport};
+use okami_block::{Block, In, Io, Out, Ports};
+use okami_ecs::Query;
+use okami_sim::{
+    BodyCommands, Collider, ColliderShape, GameBlock, KinematicBody, KinematicMotion, SimParallel, SimSettings,
+};
 use okami_visual::okami_asset::{ContentPort, Registry};
 use okami_visual::{Transform, glam::Vec3};
 
@@ -64,27 +68,85 @@ fn a_body_falls_onto_the_floor_then_walks() {
     assert!((feet.x - 2.0).abs() < 0.25 && (feet.y - 0.01).abs() < 2e-3, "walked along the floor: {feet}");
 }
 
-/// A `Teleport` puts the body where it says (through the floor and all),
-/// standing still, and is taken off; it falls and lands from there.
+/// A game block commanding every body once, on its `at`th step: adding
+/// `add` to its velocity, or putting it at `teleport`.
+#[derive(Ports, Default)]
+struct Command {
+    #[input]
+    bodies: In<Query<(KinematicBody,)>>,
+    #[output]
+    commands: Out<BodyCommands>,
+    #[state]
+    steps: u32,
+    at: u32,
+    add: Vec3,
+    teleport: Option<Vec3>,
+}
+
+impl Block for Command {
+    fn process(&mut self, io: &Io) {
+        self.steps += 1;
+        if self.steps != self.at {
+            return;
+        }
+        let bodies = io.read(self.bodies);
+        let mut commands = io.write(self.commands);
+        for (entity, _) in bodies.view().iter() {
+            commands.add_velocity(entity, self.add);
+            if let Some(to) = self.teleport {
+                commands.teleport(entity, to);
+            }
+        }
+    }
+}
+
+fn sim_with(ecs: &Ecs, blocks: impl IntoIterator<Item = GameBlock>) -> okami_block::Workstream {
+    let settings = SimSettings { deltas: 1000, fixed_dt: Some(0.1), ..SimSettings::default() };
+    okami_sim::workstream_with_parallel(&settings, ecs, SimParallel::default().with_game(blocks)).unwrap()
+}
+
+/// Two blocks' velocity changes add up and move the body the step they're
+/// sent; the velocity is kept (the solver's record) after.
 #[test]
-fn a_teleport_puts_a_body_there_and_is_taken_off() {
+fn velocity_changes_add_up_and_move_the_body_that_step() {
     let ecs = Ecs::new();
     let body = world(&ecs, true);
-    let mut ws = sim(&ecs);
+    let push = |label| GameBlock::new(label, Command { at: 21, add: Vec3::X, ..Command::default() });
+    let mut ws = sim_with(&ecs, [push("push"), push("another push")]);
     for _ in 0..20 {
         ws.step();
     }
-    let to = Vec3::new(-3.0, -6.0, 1.5);
-    ecs.world_mut().insert(body, Teleport { to });
+    let x = |ecs: &Ecs| ecs.world().get::<Transform>(body).unwrap().translation.x;
+    assert_eq!(ecs.world().get::<KinematicBody>(body).unwrap().velocity, Vec3::ZERO, "landed: the fall taken out");
+    let before = x(&ecs);
     ws.step();
+    assert!((x(&ecs) - before - 0.2).abs() < 1e-4, "2 per second this step: {}", x(&ecs) - before);
+    assert_eq!(ecs.world().get::<KinematicBody>(body).unwrap().velocity, Vec3::X * 2.0, "the record");
+    ws.step();
+    assert!((x(&ecs) - before - 0.4).abs() < 1e-4, "and goes on: {}", x(&ecs) - before);
+}
+
+/// A teleport puts the body where it says that step (through the floor and
+/// all), its motion started over; a velocity change sent with it is kept,
+/// and moves it from there after.
+#[test]
+fn a_teleport_puts_a_body_there_that_step() {
+    let ecs = Ecs::new();
+    let body = world(&ecs, true);
+    let to = Vec3::new(-3.0, -6.0, 1.5);
+    let mut ws = sim_with(&ecs, [GameBlock::new("respawn", Command { at: 21, teleport: Some(to), add: Vec3::X, ..Command::default() })]);
+    for _ in 0..21 {
+        ws.step();
+    }
     {
         let world = ecs.world();
         assert_eq!(world.get::<Transform>(body).unwrap().translation, to, "under the floor: nothing in the way");
-        assert!(world.get::<Teleport>(body).is_none(), "taken off");
         assert_eq!(world.get::<KinematicMotion>(body), Some(&KinematicMotion::default()), "its motion starts over");
     }
+    assert_eq!(ecs.world().get::<KinematicBody>(body).unwrap().velocity, Vec3::X);
     ws.step();
-    assert_ne!(ecs.world().get::<Transform>(body).unwrap().translation, to, "moved by its velocity again");
+    let moved = ecs.world().get::<Transform>(body).unwrap().translation - to;
+    assert!((moved - Vec3::X * 0.1).length() < 1e-4, "moved by its velocity again: {moved}");
 }
 
 #[test]
