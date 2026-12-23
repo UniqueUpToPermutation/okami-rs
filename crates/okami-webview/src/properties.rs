@@ -413,7 +413,7 @@ impl PropertiesApp {
                     if let Some(form) = &mut self.tileset {
                         // A brush set has no preview: its tiles are it.
                         if let Some(path) = form.texture().map(str::to_owned)
-                            && self.previews.request(&path, 0.0)
+                            && self.previews.request_once(&path)
                         {
                             reads.push(path);
                         }
@@ -826,6 +826,20 @@ mod tests {
         app.receive(block);
         frame(&ctx, &mut app);
         assert!(app.take_outgoing().is_empty());
+        // The picture comes, with the file's time: kept, not asked again.
+        let image = image::RgbaImage::from_pixel(8, 4, image::Rgba([200, 40, 40, 255]));
+        let mut bytes = Vec::new();
+        image::DynamicImage::ImageRgba8(image)
+            .write_to(&mut std::io::Cursor::new(&mut bytes), image::ImageFormat::Png)
+            .unwrap();
+        use base64::Engine as _;
+        let png = base64::engine::general_purpose::STANDARD.encode(bytes);
+        app.receive(&format!(r#"{{"type":"bytes","path":"icons/platformer.png","mtime":1734567890123.5,"data":"{png}"}}"#));
+        for _ in 0..3 {
+            frame(&ctx, &mut app);
+        }
+        assert!(app.take_outgoing().is_empty(), "asked for once");
+        assert!(matches!(app.previews.get("icons/platformer.png"), Some(Preview::Image { .. })), "shown");
         // Another node: no tiles.
         app.receive(r#"{"type":"block","block":null,"engine":{"revision":1,"mail_links":[],"workstreams":[]}}"#);
         assert!(app.tileset.is_none());

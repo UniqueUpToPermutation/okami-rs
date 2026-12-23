@@ -73,6 +73,17 @@ impl Previews {
         true
     }
 
+    /// Whether `path` needs its bytes asked for, whatever its time (asked
+    /// for once: the answer's time is the file's); if so, it's now marked
+    /// as asked.
+    pub fn request_once(&mut self, path: &str) -> bool {
+        if !has_preview(path) || self.map.contains_key(path) {
+            return false;
+        }
+        self.map.insert(path.to_owned(), (0.0, Preview::Requested));
+        true
+    }
+
     pub fn get(&self, path: &str) -> Option<&Preview> {
         self.map.get(path).map(|(_, p)| p)
     }
