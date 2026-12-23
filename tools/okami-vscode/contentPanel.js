@@ -23,8 +23,22 @@ const properties = require("./propertiesView");
 const undoHub = require("./undoHub");
 const assetDrag = require("./assetDrag");
 
-/** The Content view, once VS Code has made it. @type {vscode.WebviewView | null} */
-let hostView = null;
+/**
+ * One view running the browser: the Content view (app `content`), or the
+ * Scenes view (app `scenes`: the same browser listing only the scene files
+ * of the folder, wherever they are; it shows the content folder the Content
+ * view last did, else the workspace project's own).
+ * @typedef {{
+ *   id: string, app: "content" | "scenes",
+ *   hostView: vscode.WebviewView | null,
+ *   target: Target | null,
+ *   attached: { key: string, flush: () => Promise<void>, dispose: () => void } | null,
+ * }} Panel
+ */
+/** @type {Panel} */
+const contentView = { id: "okami.content", app: "content", hostView: null, target: null, attached: null };
+/** @type {Panel} */
+const scenesView = { id: "okami.scenes", app: "scenes", hostView: null, target: null, attached: null };
 /** @type {vscode.ExtensionContext} */
 let extContext;
 /** @type {vscode.OutputChannel} */
@@ -34,10 +48,6 @@ let extLog;
  * folder/file to show in it once loaded.
  * @typedef {{ dir: string, rel: string, folder: string, select?: string, inside?: string }} Target
  */
-/** Shown, or to be shown once the view exists. @type {Target | null} */
-let target = null;
-/** The current folder's attachment to the view (see `attach`). @type {{ key: string, flush: () => Promise<void>, dispose: () => void } | null} */
-let attached = null;
 /**
  * content folder → copies absolute `sources` into it (folder `target`)
  * through its open browser, so the browser can undo it.
@@ -61,26 +71,60 @@ function register(context, log) {
   extContext = context;
   extLog = log;
   const media = vscode.Uri.joinPath(context.extensionUri, "media");
-  context.subscriptions.push(
-    vscode.window.registerWebviewViewProvider(
-      "okami.content",
-      {
-        resolveWebviewView(view) {
-          hostView = view;
-          view.webview.options = { enableScripts: true, localResourceRoots: [media] };
-          view.onDidDispose(() => {
-            if (attached) attached.dispose();
-            attached = null;
-            hostView = null;
-          });
-          if (target) attach(view, target);
-          else view.webview.html = placeholder();
+  for (const panel of [contentView, scenesView]) {
+    context.subscriptions.push(
+      vscode.window.registerWebviewViewProvider(
+        panel.id,
+        {
+          resolveWebviewView(view) {
+            panel.hostView = view;
+            view.webview.options = { enableScripts: true, localResourceRoots: [media] };
+            view.onDidDispose(() => {
+              if (panel.attached) panel.attached.dispose();
+              panel.attached = null;
+              panel.hostView = null;
+            });
+            if (!panel.target && panel === scenesView) panel.target = workspaceContent();
+            if (panel.target) attach(panel, view, panel.target);
+            else view.webview.html = placeholder();
+          },
         },
-      },
-      // Keep the WebAssembly app (and what's selected) while it's hidden.
-      { webviewOptions: { retainContextWhenHidden: true } },
-    ),
-  );
+        // Keep the WebAssembly app (and what's selected) while it's hidden.
+        { webviewOptions: { retainContextWhenHidden: true } },
+      ),
+    );
+  }
+}
+
+/**
+ * The Scenes view's folder before the Content view has shown one: the
+ * first workspace folder that is a project, its own content folder.
+ * @returns {Target | null}
+ */
+function workspaceContent() {
+  for (const folder of vscode.workspace.workspaceFolders || []) {
+    const dir = folder.uri.fsPath;
+    if (projects.isProject(dir) && projects.contentFolders(dir).includes(projects.CONTENT_DIR)) {
+      return { dir, rel: projects.CONTENT_DIR, folder: "" };
+    }
+  }
+  return null;
+}
+
+/**
+ * Point `panel` at `next` (a no-op if it shows that folder already),
+ * writing what's pending in the folder it showed first.
+ * @param {Panel} panel @param {Target} next
+ */
+async function retarget(panel, next) {
+  const key = projects.pathKey(path.join(next.dir, ...next.rel.split("/")));
+  if (panel.attached && panel.attached.key === key) return false;
+  panel.target = next;
+  if (panel.hostView) {
+    if (panel.attached) await panel.attached.flush();
+    attach(panel, panel.hostView, next);
+  }
+  return true;
 }
 
 /** What the view shows before any content folder is opened. */
@@ -106,32 +150,37 @@ async function showContent(_context, dir, _log, rel = projects.CONTENT_DIR, fold
   const { inside, show = true } = options;
   const next = { dir, rel, folder, select, inside };
   const key = projects.pathKey(path.join(dir, ...rel.split("/")));
-  if (hostView && attached && attached.key === key) {
+  if (contentView.hostView && contentView.attached && contentView.attached.key === key) {
     // Already shown: just go there.
     const post = posters.get(key);
     if (post) post({ type: "navigate", folder, select, inside });
   } else {
-    target = next;
-    if (hostView) {
+    contentView.target = next;
+    if (contentView.hostView) {
       // Write what's pending in the folder shown before leaving it.
-      if (attached) await attached.flush();
-      attach(hostView, next);
+      if (contentView.attached) await contentView.attached.flush();
+      attach(contentView, contentView.hostView, next);
     }
   }
+  // The Scenes view follows to the same content folder.
+  await retarget(scenesView, { dir, rel, folder: "" });
   if (!show) return;
   // Show the view (VS Code makes it on first show, which then attaches).
-  if (hostView) hostView.show(true);
+  if (contentView.hostView) contentView.hostView.show(true);
   else await vscode.commands.executeCommand("okami.content.focus");
 }
 
 /**
- * Point the view at `t`'s content folder: reload the app, list the folder,
+ * Point `panel`'s view at `t`'s content folder: reload the app, list the folder,
  * and wire its messages, watcher, undo and Properties link (all undone by
  * the returned attachment's `dispose`, when the view switches folders).
- * @param {vscode.WebviewView} view @param {Target} t
+ * @param {Panel} panel @param {vscode.WebviewView} view @param {Target} t
  */
-function attach(view, t) {
-  if (attached) attached.dispose();
+function attach(panel, view, t) {
+  if (panel.attached) panel.attached.dispose();
+  // Posters, importers and drags name the Content view's browser; the
+  // Scenes view is a second browser of the same folder.
+  const main = panel === contentView;
   const { dir, rel, folder, select, inside } = t;
   const log = extLog;
   const root = path.join(dir, ...rel.split("/"));
@@ -142,6 +191,8 @@ function attach(view, t) {
   const project = projects.describe(dir).name;
   // The project's own content is just "the content"; a crate's says whose.
   const name = rel === projects.CONTENT_DIR ? project : `${project} · ${rel}`;
+  /** This attachment, current while `panel.attached` is it. */
+  const current = () => panel.attached !== null && panel.attached.flush === flush;
   const media = vscode.Uri.joinPath(extContext.extensionUri, "media");
   view.description = name;
   /** @type {vscode.Disposable[]} */
@@ -206,12 +257,12 @@ function attach(view, t) {
       (summary) => {
         log.appendLine(`content browser: thumbnails of ${name}: ${summary}`);
         // Not left to the index's watcher alone.
-        if (attached && attached.key === key) sendThumbnails();
+        if (current()) sendThumbnails();
       },
       (err) => log.appendLine(`content browser: okami-thumbnails failed for ${name}:\n${err.message}`),
     ).finally(() => {
       drawing.delete(out);
-      if (attached && attached.key === key) drawIfStale();
+      if (current()) drawIfStale();
     });
   };
   /** @type {NodeJS.Timeout | undefined} */
@@ -278,7 +329,7 @@ function attach(view, t) {
   const importPaths = async (/** @type {string} */ target, /** @type {string[]} */ sources) => {
     if (sources.length) await copyIn(() => ops.importPaths(target, sources));
   };
-  importers.set(key, importPaths);
+  if (main) importers.set(key, importPaths);
 
   // The Properties view follows this browser while it's the active tab:
   // it shows the browser's inspector, and its edits come back here.
@@ -286,7 +337,7 @@ function attach(view, t) {
   const source = {
     // Names this browser in the Properties view's undo history, so an
     // undo reaches it even when another tab is followed.
-    key,
+    key: main ? key : `scenes:${key}`,
     state: null,
     handle: (message) => {
       switch (message.type) {
@@ -306,7 +357,7 @@ function attach(view, t) {
     },
   };
   properties.track(source);
-  properties.follow(source);
+  if (main) properties.follow(source);
   disposables.push(
     view.onDidChangeVisibility(() => {
       if (!view.visible) return;
@@ -318,8 +369,10 @@ function attach(view, t) {
 
   const dispose = () => {
     properties.forget(source);
-    importers.delete(key);
-    posters.delete(key);
+    if (main) {
+      importers.delete(key);
+      posters.delete(key);
+    }
     unsubscribe();
     removeFlusher();
     flushWaiters.forEach((resolve) => resolve());
@@ -338,7 +391,7 @@ function attach(view, t) {
       post({ type: "flush" });
       setTimeout(() => resolve(undefined), 500);
     });
-  attached = { key, flush, dispose };
+  panel.attached = { key, flush, dispose };
 
   disposables.push(view.webview.onDidReceiveMessage(async (message) => {
     switch (message && message.type) {
@@ -348,7 +401,7 @@ function attach(view, t) {
         return;
       case "ready":
         ready = true;
-        posters.set(key, post);
+        if (main) posters.set(key, post);
         // Carried by drags out of it (media/main.js), so an asset field
         // can tell another project's file apart.
         post({ type: "drag_root", root: key });
@@ -468,7 +521,7 @@ function attach(view, t) {
         return;
     }
   }));
-  view.webview.html = webviewHtml(view.webview, media, "content");
+  view.webview.html = webviewHtml(view.webview, media, panel.app);
 }
 
 /**

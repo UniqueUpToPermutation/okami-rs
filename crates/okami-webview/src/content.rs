@@ -40,6 +40,12 @@
 //! reads the files and sends them to the extension, whose `imported`
 //! answer is recorded here.
 //!
+//! **Scenes only** ([`ContentBrowser::scenes`], the app `"scenes"`: VS
+//! Code's Scenes view): the same browser showing every scene file of the
+//! content folder (`.scene.toml`, `.prefab.toml`), whatever folder it's
+//! in, as one list of tiles: no folders, no importing; going inside,
+//! opening, renaming and deleting as anywhere.
+//!
 //! **Thumbnails** (okami-preview's `okami-thumbnails`, drawn after each
 //! build into the output folder): a tile without a preview of its own
 //! (anything but pictures and fonts) shows its asset's, read as
@@ -440,6 +446,9 @@ struct State {
     new_folder: Option<(String, String, bool)>,
     outgoing: Vec<String>,
     error: Option<String>,
+    /// Every scene file, wherever it is, instead of a folder at a time
+    /// ([`ContentBrowser::scenes`]).
+    scenes_only: bool,
 }
 
 impl Default for ContentBrowser {
@@ -473,6 +482,7 @@ impl Default for ContentBrowser {
                 new_folder: None,
                 outgoing: Vec::new(),
                 error: None,
+                scenes_only: false,
             },
         }
     }
@@ -481,6 +491,14 @@ impl Default for ContentBrowser {
 impl ContentBrowser {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// The browser showing only scene files, every one in the content
+    /// folder whatever folder it's in (the Scenes view).
+    pub fn scenes() -> Self {
+        let mut browser = Self::default();
+        browser.state.scenes_only = true;
+        browser
     }
 
     /// Handle one message from the extension. Bad input is shown, never
@@ -1103,6 +1121,14 @@ impl State {
     /// What's in `dir`: its folders, then its files (settings files left
     /// out), filtered.
     fn entries(&self, dir: &str) -> (Vec<String>, Vec<String>) {
+        if self.scenes_only {
+            let filter = self.filter.to_lowercase();
+            let files = (self.files.keys())
+                .filter(|f| is_scene(f) && (filter.is_empty() || f.to_lowercase().contains(&filter)))
+                .cloned()
+                .collect();
+            return (Vec::new(), files);
+        }
         assets::entries(&self.dirs, &self.files, dir, &self.filter, |f| !self.is_settings_file(f))
     }
 }
@@ -1112,7 +1138,9 @@ fn assets(ui: &mut Ui, s: &mut State) {
     // tile size, filter, import and new folder on the right.
     ui.horizontal(|ui| {
         let inside = s.inside.clone();
-        if let Some(folder) = assets::breadcrumb(ui, &s.folder.clone(), inside.is_some()) {
+        if s.scenes_only && inside.is_none() {
+            ui.label(RichText::new("Scenes").strong()).on_hover_text("every scene and prefab in the content folder");
+        } else if let Some(folder) = assets::breadcrumb(ui, &s.folder.clone(), inside.is_some()) {
             s.open_folder(&folder);
         }
         if let Some(file) = &inside {
@@ -1143,7 +1171,7 @@ fn assets(ui: &mut Ui, s: &mut State) {
             ui.add(egui::TextEdit::singleline(&mut s.filter).hint_text("Filter").desired_width(100.0));
             // VS Code opens files dropped on a webview unless Shift is held,
             // so importing has a button (and the Projects view takes drops).
-            ui.add_enabled_ui(s.loaded, |ui| {
+            ui.add_enabled_ui(s.loaded && !s.scenes_only, |ui| {
                 let import = ui.menu_button(icons::IMPORT.to_string(), |ui| {
                     for (label, folders) in [("Files…", false), ("Folders…", true)] {
                         if ui.button(label).clicked() {
@@ -1154,7 +1182,7 @@ fn assets(ui: &mut Ui, s: &mut State) {
                 .response;
                 history::named(import, "Import", format!("copy files or folders in here.\n{DROP_HINT}"));
             });
-            let new = ui.add_enabled(s.loaded, egui::Button::new(format!("{}", icons::NEW_FOLDER)));
+            let new = ui.add_enabled(s.loaded && !s.scenes_only, egui::Button::new(format!("{}", icons::NEW_FOLDER)));
             if history::named(new, "New Folder", "make a folder here").clicked() {
                 let here = s.folder.clone();
                 s.start_new_folder(&here);
@@ -1190,7 +1218,7 @@ fn assets(ui: &mut Ui, s: &mut State) {
             s.post(&ContentRequest::Picked);
         }
         background.context_menu(|ui| {
-            if ui.button(format!("{}", icons::NEW_FOLDER)).clicked() {
+            if !s.scenes_only && ui.button(format!("{}", icons::NEW_FOLDER)).clicked() {
                 let here = s.folder.clone();
                 s.start_new_folder(&here);
             }
@@ -1202,7 +1230,9 @@ fn assets(ui: &mut Ui, s: &mut State) {
             }
         });
         if dirs.is_empty() && files.is_empty() {
-            if s.filter.is_empty() {
+            if s.filter.is_empty() && s.scenes_only {
+                ui.weak("No scenes in the content folder.");
+            } else if s.filter.is_empty() {
                 ui.weak("This folder is empty.");
             } else {
                 ui.weak("Nothing matches the filter.");
@@ -2022,6 +2052,28 @@ mod tests {
         b.start_new_folder("ui");
         b.open_folder("");
         assert!(b.state.new_folder.is_none());
+    }
+
+    #[test]
+    fn the_scenes_browser_lists_every_scene_wherever_it_is() {
+        let mut b = ContentBrowser::scenes();
+        let file = |path: &str| serde_json::json!({ "path": path, "size": 1, "mtime": 1.0 });
+        b.receive(
+            &serde_json::json!({ "type": "content", "project": "p", "dirs": ["scenes", "prefabs", "deep", "deep/er"], "files": [
+                file("main.scene.toml"), file("scenes/level.scene.toml"), file("prefabs/door.prefab.toml"),
+                file("deep/er/cave.scene.toml"), file("rock.png"), file("lib.gen.toml"), file("scenes/level.scene.toml.toml"),
+            ] })
+            .to_string(),
+        );
+        let (dirs, files) = b.state.entries("");
+        assert!(dirs.is_empty());
+        assert_eq!(files, ["deep/er/cave.scene.toml", "main.scene.toml", "prefabs/door.prefab.toml", "scenes/level.scene.toml"]);
+        // The same in any folder; the filter matches the path.
+        assert_eq!(b.state.entries("scenes").1.len(), 4);
+        b.state.filter = "PREFAB".into();
+        assert_eq!(b.state.entries("").1, ["prefabs/door.prefab.toml"]);
+        // The ordinary browser is unchanged.
+        assert!(!ContentBrowser::new().state.scenes_only);
     }
 
     #[test]

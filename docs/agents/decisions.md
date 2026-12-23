@@ -3541,3 +3541,14 @@ WorldTransform of the camera as the view transform".
   repeat the two) and once in the extension (`sceneFiles.js`). A prefab
   builds to `a.prefab.toml.scene`, apart from a scene `a.scene.toml`'s
   `a.scene`.
+
+## 2026-12-22: the Scenes view is the content browser, scenes only
+
+The owner wanted a scene browser and asked that it be "just the content
+browser with a flag switched", showing every scene even outside the top
+content folder. So it is the same `ContentBrowser` (`ContentBrowser::scenes`,
+the webview app `scenes`) and the same `contentPanel.js` code registered as
+a second view: the flag only changes what's listed (every scene and prefab
+file of the content folder, flat) and leaves out folder-making and
+importing. It follows the Content view's content folder, since a browser
+holds one folder and its thumbnails are drawn per folder.

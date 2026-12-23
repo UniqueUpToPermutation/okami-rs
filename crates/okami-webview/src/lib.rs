@@ -190,11 +190,13 @@ pub fn host_shortcut(event: &egui::Event) -> bool {
     matches!(event, egui::Event::Key { modifiers, .. } if modifiers.ctrl || modifiers.command || modifiers.mac_cmd)
 }
 
-/// The app called `name` (`"graph"`, `"content"`, `"properties"`,
+/// The app called `name` (`"graph"`, `"content"`, `"scenes"` (the content
+/// browser showing only scenes), `"properties"`,
 /// `"material"` or `"timeline"`; anything else: the graph).
 pub fn app(name: &str) -> Box<dyn WebApp> {
     match name {
         "content" => Box::new(ContentBrowser::new()),
+        "scenes" => Box::new(ContentBrowser::scenes()),
         "properties" => Box::new(PropertiesApp::new()),
         "material" => Box::new(MaterialInspector::new()),
         "timeline" => Box::new(TimelineApp::new()),

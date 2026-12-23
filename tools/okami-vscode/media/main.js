@@ -49,10 +49,10 @@ try {
     viewer.receive(json);
   }
   vscode.postMessage({ type: "ready" });
-  if (app === "content") {
-    acceptDrops(viewer, canvas);
-    offerDrags(viewer, canvas);
-  }
+  if (app === "content") acceptDrops(viewer, canvas);
+  // The Scenes view (the content browser, scenes only) doesn't import, but
+  // its tiles drag onto the scene editor as any content tile does.
+  if (app === "content" || app === "scenes") offerDrags(viewer, canvas);
   if (app === "properties") acceptAssetDrops(viewer, canvas);
   // eframe catches panics in the app; surface them.
   setInterval(() => {

@@ -469,7 +469,17 @@ different one: the current folder's `flush`, then `attach`, which
 reloads the app with `webview.html` and wires that folder's listing,
 watcher, undo subscription, flusher and Properties source, all undone by
 the attachment's `dispose`); `okami.content.focus` makes the view the
-first time (`resolveWebviewView` then attaches). The view's description
+first time (`resolveWebviewView` then attaches). **The Scenes view** (`okami.scenes`,
+its own panel container "Scenes", `media/scenes.svg`; owner, 2026-12-22:
+"just the content browser with a flag switched") is a second `Panel` of
+the same code: the app `scenes` (`ContentBrowser::scenes`, `scenes_only`)
+lists every `.scene.toml`/`.prefab.toml` of the content folder, whatever
+folder it's in, as one flat list (filter by path; no folders, Import or
+New Folder); it shows the folder the Content view last showed
+(`showContent` → `retarget`), else the workspace project's `content/`.
+Only the Content view registers its folder's poster and importer; the
+Scenes view's Properties source is keyed `scenes:<folder>`; its tiles drag
+out (no drops in). The view's description
 names the project/folder, so the app's top line is just the path and
 icon buttons (each tooltip starts with the button's name;
 `history::named` also sets `on_disabled_hover_text`, since egui shows
