@@ -181,7 +181,7 @@ mod tests {
     fn builtin_schema() {
         let schema = Importers::builtin().schema();
         let kinds: Vec<_> = schema.kinds.iter().map(|k| k.kind.as_str()).collect();
-        assert_eq!(kinds, ["texture", "font", "shader", "material", "generator", "mesh", "skeleton", "scene", "gltf"]);
+        assert_eq!(kinds, ["texture", "font", "shader", "material", "generator", "mesh", "brushes", "skeleton", "scene", "gltf"]);
         for kind in &schema.kinds {
             for p in &kind.properties {
                 assert!(!p.doc.is_empty(), "{}.{} has no doc", kind.kind, p.name);

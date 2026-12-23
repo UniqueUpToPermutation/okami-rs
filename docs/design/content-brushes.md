@@ -1,6 +1,6 @@
 # Design: brushes made in content
 
-**Status:** decided (2026-12-22), being built (§7). Builds on
+**Status:** decided (2026-12-22), being built (§7): steps 1 and 2 built. Builds on
 [brushes.md](brushes.md) (the brush runtime, palettes, sets),
 [2d.md](2d.md) (pixel grids) and
 [scene-generators.md](scene-generators.md) (generator files, their

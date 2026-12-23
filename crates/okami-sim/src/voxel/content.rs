@@ -1,0 +1,289 @@
+//! Brushes made in content (docs/design/content-brushes.md): a grid's
+//! `sets` may name a generator's `brushes` output
+//! (`platformer.gen.toml#tiles.brushes`), whose brushes are tiles given a
+//! name, a **brush type** and properties. A brush type is the game's Rust
+//! (or the engine's: `sprite`, `collider`), registered with the struct its
+//! properties are read as ([`VoxelTypes::content_type_of`],
+//! [`Game::pixel_brush_type`](crate::Game::pixel_brush_type)).
+//!
+//! The collector hands [`ContentBrushes`] every event whose kind no Rust
+//! brush has; it loads the sets the event's grid names, finds the brush
+//! the kind names, and calls its type. Events wait (in order) while their
+//! grid's sets load.
+
+use std::{
+    any::Any,
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
+
+use glam::{Vec2, Vec4};
+use okami_block::{Block, In, Io, Out, Ports};
+use okami_ecs::Entity;
+use okami_visual::{
+    Transform,
+    okami_asset::{ContentPort, LoadState, Material, Resource, import::{BrushSet, ContentBrush}, registry},
+    sprite::SpriteDraw,
+};
+use serde::de::DeserializeOwned;
+
+use super::{BrushEvent, BrushEvents, Change, Dim, Grid, MadeEntity, Pixels, VoxelMade};
+use crate::Collider2D;
+
+/// One content brush's tile, as its type is given it: the brush (its
+/// name, number and place in the texture) and its set (what draws it).
+#[derive(Clone, Copy)]
+pub struct Tile<'a> {
+    pub brush: &'a ContentBrush,
+    pub set: &'a BrushSet,
+}
+
+impl Tile<'_> {
+    /// Its number in the tileset, from the top left, row by row.
+    pub fn number(&self) -> u32 {
+        self.brush.tile
+    }
+
+    /// Its place in the texture, `[u0, v0, u1, v1]`: a sprite's `uv_rect`.
+    pub fn uv_rect(&self) -> [f32; 4] {
+        self.brush.uv_rect
+    }
+
+    /// What draws it: the set's material (`None`: it names none).
+    pub fn material(&self) -> Option<&Resource<Material>> {
+        self.set.material.as_ref()
+    }
+
+    /// A sprite of the cell's size at its centre, facing the camera (+Z),
+    /// showing the tile: an entity named `tile`. `None` if the set names
+    /// no material.
+    pub fn sprite(&self, event: &BrushEvent<Pixels>) -> Option<MadeEntity> {
+        self.tinted(event, Vec4::ONE)
+    }
+
+    /// As [`sprite`](Self::sprite), its colour `color` (linear RGBA,
+    /// multiplied in).
+    pub fn tinted(&self, event: &BrushEvent<Pixels>, color: Vec4) -> Option<MadeEntity> {
+        let sprite = SpriteDraw::new(self.material()?.clone())
+            .with_size(event.now.cell_size())
+            .with_anchor(Vec2::splat(0.5))
+            .with_uv_rect(self.uv_rect())
+            .with_color(color);
+        Some(MadeEntity::new("tile").with(Transform::from_translation(event.now.centre(event.cell))).with(sprite))
+    }
+}
+
+/// What a content brush type makes for a cell: from its brush's
+/// properties (TOML, read as the type's struct), its tile and the event;
+/// an error if the properties don't read.
+pub type ContentFn<D> = Arc<dyn Fn(&toml::Table, &Tile<'_>, &BrushEvent<D>) -> Result<Vec<MadeEntity>, String> + Send + Sync>;
+
+/// `make` as a [`ContentFn`]: the properties read as `P` first.
+pub(super) fn content_fn<D: Dim, P: DeserializeOwned + Default + 'static>(
+    make: impl Fn(&P, &Tile<'_>, &BrushEvent<D>) -> Vec<MadeEntity> + Send + Sync + 'static,
+) -> Arc<dyn Any + Send + Sync> {
+    let made: ContentFn<D> = Arc::new(move |properties, tile, event| {
+        let props: P = if properties.is_empty() {
+            P::default()
+        } else {
+            toml::Value::Table(properties.clone()).try_into().map_err(|err: toml::de::Error| err.message().to_owned())?
+        };
+        Ok(make(&props, tile, event))
+    });
+    Arc::new(made)
+}
+
+/// The engine's `sprite` type's properties: the tile tinted by `color`.
+#[derive(Debug, Clone, PartialEq, serde::Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SpriteBrush {
+    /// Linear RGBA, multiplied in (white: as drawn).
+    pub color: [f32; 4],
+}
+
+impl Default for SpriteBrush {
+    fn default() -> Self {
+        Self { color: [1.0; 4] }
+    }
+}
+
+/// The engine's `collider` type's properties: the tile and a box the
+/// size of its cell (a [`Collider2D`]), on `layers`, hitting `mask`.
+#[derive(Debug, Clone, PartialEq, serde::Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ColliderBrush {
+    pub color: [f32; 4],
+    pub layers: u32,
+    pub mask: u32,
+}
+
+impl Default for ColliderBrush {
+    fn default() -> Self {
+        let solid = Collider2D::default();
+        Self { color: [1.0; 4], layers: solid.layers, mask: solid.mask }
+    }
+}
+
+/// The engine's pixel brush types: `sprite` and `collider`.
+pub(super) fn engine_types() -> [(&'static str, Arc<dyn Any + Send + Sync>); 2] {
+    let tinted = |tile: &Tile<'_>, event: &BrushEvent<Pixels>, color: [f32; 4]| tile.tinted(event, Vec4::from_array(color));
+    [
+        (
+            "sprite",
+            content_fn::<Pixels, SpriteBrush>(move |p, tile, event| tinted(tile, event, p.color).into_iter().collect()),
+        ),
+        (
+            "collider",
+            content_fn::<Pixels, ColliderBrush>(move |p, tile, event| {
+                let solid = Collider2D::rect(event.now.cell_size()).with_layers(p.layers).with_mask(p.mask);
+                match tinted(tile, event, p.color) {
+                    Some(sprite) => vec![sprite.with(solid)],
+                    None => {
+                        vec![MadeEntity::new("tile").with(Transform::from_translation(event.now.centre(event.cell))).with(solid)]
+                    }
+                }
+            }),
+        ),
+    ]
+}
+
+/// Makes what content brushes make (see the [module docs](self)): a block
+/// per dimension, after the collector.
+#[derive(Ports)]
+pub struct ContentBrushes<D: Dim> {
+    #[input(requests = D::EVENTS)]
+    pub events: In<BrushEvents<D>>,
+    #[output]
+    pub made: Out<VoxelMade>,
+    types: HashMap<Arc<str>, ContentFn<D>>,
+    port: Option<ContentPort<BrushSet>>,
+    /// The sets loaded or loading, by the path a grid names.
+    #[state]
+    sets: HashMap<String, Resource<BrushSet>>,
+    /// Events whose grid's sets are still loading, in order.
+    #[state]
+    waiting: Vec<BrushEvent<D>>,
+    /// Each grid as last heard of: a waiting create of a cell painted
+    /// over since is dropped.
+    #[state]
+    latest: HashMap<Entity, Grid<D>>,
+    #[state]
+    warned: HashSet<String>,
+}
+
+impl<D: Dim> ContentBrushes<D> {
+    /// With the content brush types of `D` (`types`: [`ContentFn<D>`]s),
+    /// loading sets through `port` (none: content brushes make nothing).
+    pub fn new(types: impl IntoIterator<Item = (Arc<str>, Arc<dyn Any + Send + Sync>)>, port: Option<ContentPort<BrushSet>>) -> Self {
+        let types = types.into_iter().filter_map(|(name, f)| f.downcast_ref::<ContentFn<D>>().map(|f| (name, f.clone()))).collect();
+        Self {
+            events: In::default(),
+            made: Out::default(),
+            types,
+            port,
+            sets: HashMap::new(),
+            waiting: Vec::new(),
+            latest: HashMap::new(),
+            warned: HashSet::new(),
+        }
+    }
+
+    fn warn(&mut self, key: String, message: impl FnOnce() -> String) {
+        if self.warned.insert(key) {
+            log::warn!("{}: {}", D::COMPONENT, message());
+        }
+    }
+
+    /// The grid's content sets (those naming a part: `file#gen.out`),
+    /// requested if new; `None` while any is loading.
+    fn sets_of(&mut self, grid: &Grid<D>) -> Option<Vec<Resource<BrushSet>>> {
+        let mut out = Vec::new();
+        for path in grid.sets.iter().filter(|s| s.contains('#')) {
+            let resource = match self.sets.get(path) {
+                Some(r) => r.clone(),
+                None => {
+                    let Some(port) = &self.port else {
+                        let path = path.clone();
+                        self.warn(format!("port {path}"), || format!("brush set `{path}`: nothing loads brush sets here"));
+                        continue;
+                    };
+                    let r = registry().load(port, path);
+                    self.sets.insert(path.clone(), r.clone());
+                    r
+                }
+            };
+            match resource.state() {
+                LoadState::Pending => return None,
+                LoadState::Loaded => out.push(resource),
+                LoadState::Failed => {
+                    let why = resource.error().unwrap_or_default().to_owned();
+                    let path = path.clone();
+                    self.warn(format!("failed {path}"), || format!("brush set `{path}` didn't load: {why}"));
+                }
+            }
+        }
+        Some(out)
+    }
+
+    /// Make what `event` makes, if its sets have loaded (else `false`).
+    fn make(&mut self, event: &BrushEvent<D>, made: &mut VoxelMade) -> bool {
+        let Some(sets) = self.sets_of(&event.now) else { return false };
+        let kind = &event.kind;
+        let found = sets.iter().find_map(|r| {
+            let set = r.get()?;
+            set.brush(kind).is_some().then_some(set)
+        });
+        let Some(set) = found else {
+            let (kind, grid) = (kind.clone(), event.grid);
+            self.warn(format!("kind {kind}"), || {
+                format!("no brush type or content brush `{kind}` (grid {grid:?}'s sets): its cells make nothing")
+            });
+            return true;
+        };
+        let brush = set.brush(kind).expect("found");
+        let Some(make) = self.types.get(&brush.kind).cloned() else {
+            let (name, ty) = (brush.name.clone(), brush.kind.clone());
+            self.warn(format!("type {ty}"), || format!("brush `{name}`: no brush type `{ty}` in this game"));
+            return true;
+        };
+        match make(&brush.properties, &Tile { brush, set }, event) {
+            Ok(entities) => made.push(event.made(entities)),
+            Err(why) => {
+                let name = brush.name.clone();
+                self.warn(format!("props {name}"), || format!("brush `{name}`'s properties: {why}"));
+            }
+        }
+        true
+    }
+}
+
+impl<D: Dim> Block for ContentBrushes<D> {
+    fn process(&mut self, io: &Io) {
+        let events = io.read(self.events);
+        if events.content.is_empty() && self.waiting.is_empty() {
+            return;
+        }
+        for event in &events.content {
+            self.latest.insert(event.grid, event.now.clone());
+        }
+        let mut made = io.write(self.made);
+        // Those waiting first, then this step's, in order; a grid's events
+        // stay in order (one waiting holds back those after it).
+        let queue: Vec<BrushEvent<D>> = std::mem::take(&mut self.waiting).into_iter().chain(events.content.iter().cloned()).collect();
+        let mut held: HashSet<Entity> = HashSet::new();
+        for event in queue {
+            if event.change != Change::Create {
+                continue;
+            }
+            // Painted over (or erased) since: what it would make is gone.
+            let stale = self.latest.get(&event.grid).is_some_and(|g| g.kind_at(event.cell) != Some(&event.kind));
+            if stale {
+                continue;
+            }
+            if held.contains(&event.grid) || !self.make(&event, &mut made) {
+                held.insert(event.grid);
+                self.waiting.push(event);
+            }
+        }
+    }
+}

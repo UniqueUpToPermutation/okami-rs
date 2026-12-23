@@ -360,10 +360,25 @@ chunk build call the grid `now` (was `voxels`). `Scene2D`
   how ▶ plays what the editor made, and why the editor and the play don't
   make things twice in their shared world. `voxel brushes`
   (`VoxelBrushes`): the events by type (`VoxelEvents::of(kind)`,
-  `VOXEL_EVENTS`), unknown types warned once. `ChunkGeneratorBlock<C>`:
+  `VOXEL_EVENTS`); a kind no Rust type has goes to `content` (for the
+  content brushes). `ChunkGeneratorBlock<C>`:
   counts edits per (grid, chunk), builds a chunk once `rebuild_after` are
   reached, every chunk of a new grid or of one whose `C` changed; keyed
   `MadeKey::Chunk { generator: C's type name, chunk }`.
+- `content.rs` (docs/design/content-brushes.md): content brush types
+  (`VoxelTypes::content_type_of::<D, P>`, `Game::pixel_brush_type`: a
+  `ContentFn<D>`, the brush's TOML properties read as `P`, its default when
+  it has none; kept as `Arc<dyn Any>` and downcast by dimension), the
+  engine's `sprite` and `collider` (`VoxelTypes::with_engine_types`, which
+  the sim module starts from; `SpriteBrush`, `ColliderBrush`), `Tile`
+  (`number`, `uv_rect`, `material`, `sprite(event)`/`tinted`), and
+  `ContentBrushes<D>` (`voxel content brushes`, `pixel content brushes`):
+  every `content` event's grid's sets that name a part (`#`) loaded through
+  the module's `ContentPort<BrushSet>` (`VoxelTypes::set_brush_sets`, from
+  content); a grid's events wait in order while any of its sets is
+  pending; a waiting `Create` whose cell has been painted over since is
+  dropped; a kind no set has, a type the game hasn't, properties that
+  don't read: warned once, nothing made.
 - `made.rs`: `Made`/`MadeEntity` (descriptions), `VoxelMade` (Marked,
   drained; `VoxelMadeLinks`, late, links every block's `Out<VoxelMade>` to
   the spawner), `BrushMade` (on every made entity), `brush spawner`

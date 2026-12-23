@@ -1,0 +1,133 @@
+//! Brushes made in content in a real sim (docs/design/content-brushes.md):
+//! a pixel grid's set names a generator's `brushes` output; its cells
+//! painted with the set's brushes make what their types make, given the
+//! brushes' properties and tiles. The engine's `collider`; a game's own
+//! type with typed properties; a brush no set has makes nothing.
+
+use std::path::PathBuf;
+
+use okami_ecs::{Component, Ecs, Entity};
+use okami_sim::voxel::{BrushMade, MadeKey, PIXEL_EDITS, PixelGrid, SetPixels, VoxelTypes};
+use okami_sim::{Collider2D, ColliderShape2D, SimParallel, SimSettings};
+use okami_visual::{
+    Transform,
+    glam::{IVec2, UVec2, Vec2},
+    okami_asset::{ContentPort, import::BrushesImporter},
+};
+use std::sync::{Arc, Mutex};
+
+const TILES: &str = r#"
+[generators.tiles.parameters]
+image = { type = "texture", default = "sheet.png" }
+
+[generators.tiles.nodes.sheet]
+op = "tileset"
+texture = "image"
+columns = 4
+rows = 2
+
+[generators.tiles.nodes.sheet.tiles]
+0 = { name = "ground", type = "collider", layers = 2 }
+3 = { name = "coin", type = "pickup", value = 5 }
+5 = { name = "mystery", type = "nothing_registered" }
+
+[generators.tiles.outputs.brushes]
+kind = "brushes"
+tiles = "sheet"
+"#;
+
+/// The game's `pickup` type's properties.
+#[derive(Debug, Clone, Default, serde::Deserialize)]
+struct Pickup {
+    value: u32,
+}
+
+/// What a pickup made: its value and its tile's number.
+#[derive(Debug, Clone, PartialEq)]
+struct Coin(u32, u32);
+impl Component for Coin {}
+
+#[derive(okami_block::Ports)]
+struct Editor {
+    #[outbox(requests = PIXEL_EDITS)]
+    edits: okami_block::Outbox<SetPixels>,
+    queue: Arc<Mutex<Vec<SetPixels>>>,
+}
+
+impl okami_block::Block for Editor {
+    fn process(&mut self, io: &okami_block::Io) {
+        for edit in self.queue.lock().unwrap().drain(..) {
+            io.send(self.edits, edit);
+        }
+    }
+}
+
+fn folder() -> PathBuf {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("content_brushes");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("level.gen.toml"), TILES).unwrap();
+    dir
+}
+
+#[test]
+fn a_grids_content_brushes_make_what_their_types_make() {
+    let root = folder();
+    let ecs = Ecs::new();
+    let mut grid = PixelGrid::new(Vec2::new(2.0, 1.0), UVec2::splat(4))
+        .with_kind(1, "ground")
+        .with_kind(2, "coin")
+        .with_kind(3, "mystery")
+        .with_kind(4, "unheard_of")
+        .with_set("level.gen.toml#tiles.brushes");
+    grid.paint(IVec2::new(0, 0), 1).paint(IVec2::new(3, 1), 2).paint(IVec2::new(4, 0), 3).paint(IVec2::new(5, 0), 4);
+    let entity: Entity = {
+        let mut world = ecs.world_mut();
+        let e = world.spawn();
+        world.insert(e, Transform::default());
+        world.insert(e, grid);
+        e
+    };
+    let mut types = VoxelTypes::with_engine_types();
+    types.content_type_of::<okami_sim::voxel::Pixels, Pickup>("pickup", |p, tile, event| {
+        assert!(tile.material().is_none(), "the set names none");
+        vec![okami_sim::voxel::MadeEntity::new("coin")
+            .with(Transform::from_translation(event.now.centre(event.cell)))
+            .with(Coin(p.value, tile.number()))]
+    });
+    types.set_brush_sets(Some(ContentPort::direct::<BrushesImporter>(&root, |_| {})));
+    let queue: Arc<Mutex<Vec<SetPixels>>> = Arc::default();
+    let editor = okami_sim::GameBlock::new("editor", Editor { edits: okami_block::Outbox::default(), queue: queue.clone() });
+    let settings = SimSettings { deltas: 1000, fixed_dt: Some(0.1), ..SimSettings::default() };
+    let parallel = SimParallel::default().with_voxels(types).with_game([editor]);
+    let mut ws = okami_sim::workstream_with_parallel(&settings, &ecs, parallel).unwrap();
+    ws.step();
+    ws.step();
+
+    let made = |ecs: &Ecs| {
+        let world = ecs.world();
+        let mut out: Vec<_> = world
+            .entities()
+            .filter_map(|e| {
+                let m = world.get::<BrushMade>(e)?;
+                Some((m.key.clone(), world.get::<Collider2D>(e).copied(), world.get::<Coin>(e).cloned()))
+            })
+            .collect();
+        out.sort_by_key(|m| format!("{:?}", m.0));
+        out
+    };
+    let seen = made(&ecs);
+    assert_eq!(seen.len(), 2, "ground and coin; the brush of no type and the kind no set has make nothing: {seen:?}");
+    let ground = seen.iter().find(|m| m.0 == MadeKey::Pixel(IVec2::new(0, 0))).expect("the ground");
+    let collider = ground.1.expect("the engine's `collider`");
+    assert_eq!(collider.shape, ColliderShape2D::Rect { size: Vec2::new(2.0, 1.0) }, "the cell's size");
+    assert_eq!(collider.layers, 2, "its properties");
+    let coin = seen.iter().find(|m| m.0 == MadeKey::Pixel(IVec2::new(3, 1))).expect("the coin");
+    assert_eq!(coin.2, Some(Coin(5, 3)), "the game's type, given its properties and tile");
+
+    // Erased: what it made goes.
+    queue.lock().unwrap().push(SetPixels { grid: entity, cells: vec![(IVec2::new(3, 1), 0)] });
+    ws.step();
+    ws.step();
+    assert!(made(&ecs).iter().all(|m| m.2.is_none()), "the coin is gone");
+}

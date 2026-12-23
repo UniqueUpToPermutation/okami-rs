@@ -24,6 +24,7 @@
 //! and, for both, **`brush spawner`** ([`BrushSpawner`]), which makes the
 //! descriptions, replacing what each brush or chunk made before.
 
+mod content;
 mod dim;
 mod grid;
 mod made;
@@ -37,10 +38,13 @@ use std::{
 use glam::{IVec3, UVec3};
 use okami_block::{Block, In, Inbox, Io, LateScope, Out, Ports, Registrar, Tag};
 use okami_ecs::{Changed, Component, Entity, Query, Store};
+use okami_visual::okami_asset::{ContentPort, import::BrushSet};
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::GameBlock;
 
+pub use content::{ColliderBrush, ContentBrushes, ContentFn, SpriteBrush, Tile};
 pub use dim::{Dim, Pixels, Voxels};
 pub use grid::{Grid, MAX_CHUNK, Palette, PixelGrid, VoxelCells, VoxelGrid, VoxelHit};
 pub use made::{BrushMade, BrushOverride, BrushSpawner, Made, MadeEntity, MadeKey, VoxelMade, VoxelMadeLinks};
@@ -343,11 +347,14 @@ impl<D: Dim> Block for GridKeeper<D> {
 #[derive(Debug)]
 pub struct BrushEvents<D: Dim> {
     by_kind: HashMap<Arc<str>, Vec<BrushEvent<D>>>,
+    /// The events of kinds no Rust brush type has: content brushes'
+    /// ([`ContentBrushes`]), in order.
+    pub content: Vec<BrushEvent<D>>,
 }
 
 impl<D: Dim> Default for BrushEvents<D> {
     fn default() -> Self {
-        Self { by_kind: HashMap::new() }
+        Self { by_kind: HashMap::new(), content: Vec::new() }
     }
 }
 
@@ -363,13 +370,13 @@ impl<D: Dim> BrushEvents<D> {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.by_kind.is_empty()
+        self.by_kind.is_empty() && self.content.is_empty()
     }
 }
 
-/// Sorts the keeper's events by brush type for the types' blocks; a type
-/// a palette names that the game doesn't have (in this dimension) is
-/// warned of, once.
+/// Sorts the keeper's events by brush type for the types' blocks; a kind
+/// no Rust brush type has (in this dimension) is a content brush's, for
+/// [`ContentBrushes`] (which warns of one no set has).
 #[derive(Ports)]
 pub struct GridBrushes<D: Dim> {
     #[input(requests = D::CHANGES)]
@@ -378,8 +385,6 @@ pub struct GridBrushes<D: Dim> {
     pub events: Out<BrushEvents<D>>,
     #[state]
     known: HashSet<Arc<str>>,
-    #[state]
-    warned: HashSet<Arc<str>>,
 }
 
 /// The voxel grids' collector.
@@ -391,7 +396,6 @@ impl<D: Dim> GridBrushes<D> {
             changes: In::default(),
             events: Out::default(),
             known: known.into_iter().collect(),
-            warned: HashSet::new(),
         }
     }
 }
@@ -401,14 +405,13 @@ impl<D: Dim> Block for GridBrushes<D> {
         let changes = io.read(self.changes);
         let mut events = io.write(self.events);
         events.by_kind.clear();
+        events.content.clear();
         for event in &changes.events {
-            if !self.known.contains(&event.kind) {
-                if self.warned.insert(event.kind.clone()) {
-                    log::warn!("{}: no brush type `{}` in this game: its cells make nothing", D::COMPONENT, event.kind);
-                }
-                continue;
+            if self.known.contains(&event.kind) {
+                events.by_kind.entry(event.kind.clone()).or_default().push(event.clone());
+            } else {
+                events.content.push(event.clone());
             }
-            events.by_kind.entry(event.kind.clone()).or_default().push(event.clone());
         }
     }
 }
@@ -624,6 +627,11 @@ pub struct VoxelTypes {
     icons: Vec<(Arc<str>, BrushIcon)>,
     /// Brush sets, in the order first named, each its brush types in order.
     sets: Vec<(Arc<str>, Vec<Arc<str>>)>,
+    /// Content brush types ([`content`]): each a [`ContentFn`] of its
+    /// dimension.
+    content: Vec<(Arc<str>, Arc<dyn std::any::Any + Send + Sync>, GridKind)>,
+    /// What loads content brush sets (none: their brushes make nothing).
+    brush_sets: Option<ContentPort<BrushSet>>,
 }
 
 /// A brush type's icon in the scene editor's palette: an image (a texture
@@ -696,11 +704,48 @@ impl std::fmt::Debug for VoxelTypes {
         f.debug_struct("VoxelTypes")
             .field("brushes", &self.brushes.iter().map(|(k, r, _, d)| (k, r, d)).collect::<Vec<_>>())
             .field("generators", &self.generators.iter().map(|(k, _)| k).collect::<Vec<_>>())
+            .field("content", &self.content.iter().map(|(k, _, d)| (k, d)).collect::<Vec<_>>())
             .finish()
     }
 }
 
 impl VoxelTypes {
+    /// No brush types but the engine's content brush types (`sprite`,
+    /// `collider`: [`SpriteBrush`], [`ColliderBrush`]).
+    pub fn with_engine_types() -> Self {
+        let mut types = Self::default();
+        for (name, make) in content::engine_types() {
+            types.content.push((name.into(), make, GridKind::Pixels));
+        }
+        types
+    }
+
+    /// The content brush type `name` of grids of `D` (docs/design/content-brushes.md):
+    /// a brush of this type in a brush set makes what `make` does, given
+    /// the brush's properties read as `P` (its default when it has none),
+    /// its tile and the cell's event. Again under the same name: replaced.
+    pub fn content_type_of<D: Dim, P: DeserializeOwned + Default + 'static>(
+        &mut self,
+        name: &str,
+        make: impl Fn(&P, &Tile<'_>, &BrushEvent<D>) -> Vec<MadeEntity> + Send + Sync + 'static,
+    ) -> &mut Self {
+        let name: Arc<str> = name.into();
+        let dim = kind_of::<D>();
+        self.content.retain(|(k, _, d)| !(*k == name && *d == dim));
+        self.content.push((name, content::content_fn::<D, P>(make), dim));
+        self
+    }
+
+    /// Content brush sets load through `port` (the sim's content's).
+    pub fn set_brush_sets(&mut self, port: Option<ContentPort<BrushSet>>) {
+        self.brush_sets = port;
+    }
+
+    /// The content brush types' names, of both dimensions.
+    pub fn content_types(&self) -> impl Iterator<Item = &Arc<str>> {
+        self.content.iter().map(|(k, ..)| k)
+    }
+
     /// The voxel brush type `kind`, looking `reach` cells around (0: only
     /// its own), its block made by `make`. Again under the same name:
     /// replaced.
@@ -839,6 +884,10 @@ impl Block for VoxelBlocks {
         r.child("voxel brushes", GridBrushes::<Voxels>::new(known(GridKind::Voxels)));
         r.child("pixel keeper", GridKeeper::<Pixels>::new(reach(GridKind::Pixels)));
         r.child("pixel brushes", GridBrushes::<Pixels>::new(known(GridKind::Pixels)));
+        let content = |dim| self.types.content.iter().filter(move |(.., d)| *d == dim).map(|(k, f, _)| (k.clone(), f.clone()));
+        let port = self.types.brush_sets.clone();
+        r.child("voxel content brushes", ContentBrushes::<Voxels>::new(content(GridKind::Voxels), port.clone()));
+        r.child("pixel content brushes", ContentBrushes::<Pixels>::new(content(GridKind::Pixels), port));
         for (_, _, make, _) in &self.types.brushes {
             let game = make();
             r.child_boxed(game.label, game.block, game.type_name);

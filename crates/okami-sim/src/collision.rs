@@ -149,6 +149,12 @@ impl Collider2D {
         self
     }
 
+    /// Hitting what's on `mask`.
+    pub fn with_mask(mut self, mask: u32) -> Self {
+        self.mask = mask;
+        self
+    }
+
     /// The 3D collider it is in the collision world.
     pub fn as_3d(&self) -> Collider {
         let shape = match self.shape {

@@ -168,6 +168,30 @@ impl<'a> Game<'a> {
         self.voxels.brush_type(kind)
     }
 
+    /// A content brush type for pixel grids (docs/design/content-brushes.md):
+    /// a brush set's brush of type `name` makes what `make` does, given its
+    /// properties read as `P` (its default when it has none), its tile and
+    /// the cell's event. The engine has `sprite` and `collider`.
+    ///
+    /// ```ignore
+    /// #[derive(serde::Deserialize, Default)]
+    /// struct Pickup { value: u32 }
+    /// game.pixel_brush_type::<Pickup>("pickup", |p, tile, event| {
+    ///     tile.sprite(event).map(|m| m.with(Coin { value: p.value })).into_iter().collect()
+    /// });
+    /// ```
+    pub fn pixel_brush_type<P: serde::de::DeserializeOwned + Default + 'static>(
+        &mut self,
+        name: &str,
+        make: impl Fn(&P, &crate::voxel::Tile<'_>, &crate::voxel::PixelEvent) -> Vec<crate::voxel::MadeEntity>
+        + Send
+        + Sync
+        + 'static,
+    ) -> &mut Self {
+        self.voxels.content_type_of::<crate::voxel::Pixels, P>(name, make);
+        self
+    }
+
     /// A pixel brush type made of a function: what a cell makes when it's
     /// painted (kept while its neighbours change, gone when it's erased).
     pub fn pixel_brush_fn(
@@ -273,7 +297,13 @@ impl Module for SimModule {
             blocks: Vec::new(),
             behaviour_blocks: BehaviourBlocks::default(),
             signals: Vec::new(),
-            voxels: Default::default(),
+            voxels: {
+                // The engine's content brush types, and what loads brush
+                // sets (content's, if it's there).
+                let mut types = crate::voxel::VoxelTypes::with_engine_types();
+                types.set_brush_sets(ContentPort::from_engine(&cx.engine()).ok());
+                types
+            },
         };
         if let Some(make) = &self.game {
             make(&mut game)?;
