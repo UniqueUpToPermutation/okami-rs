@@ -240,6 +240,9 @@ function attach(context, panel, document, dir, rel, file, log) {
   const editor = {
     document,
     panel,
+    // Where its project and content are: the palette finds brushes there.
+    projectDir: dir,
+    contentRoot,
     // The entity the gizmo is on (the active one: Properties shows it),
     // and everything selected (it too): the Scene panel's selection.
     selected: null,

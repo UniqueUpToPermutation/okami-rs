@@ -1417,7 +1417,14 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   `partStyle` shows an icon's part by background size and position. A
   click is `editor.pickKind` (the page's `pick-kind`: painting with it);
   the one painted (`editor.paintKind`, from the page's `paint`)
-  highlighted. Number keys: a digit over a tile gives it the key
+  highlighted. A double-click (`open`) opens where the brush is defined
+  (`openDefinition`): a content set's generator file (`contentSet`: the
+  set's name is its path) at its tile's line (`brushLine`: the
+  generator's `tiles` table, `name = "<kind>"`); a Rust set's brush in
+  the project's `.rs` files (okami and `target` left out) by
+  `rustBrushPatterns`, best first: a registration with the name written
+  out, a match arm on it (`"wall" =>`: a loop registering several), a
+  `const` naming it, any mention outside a comment. Number keys: a digit over a tile gives it the key
   (`assignKey`: one brush a digit; again or Backspace: none), kept in
   `workspaceState` (`okami.paletteKeys`) and told to every scene editor
   page (`setPaletteKeys` → `palette-keys`), where 1–9 pick a brush (not

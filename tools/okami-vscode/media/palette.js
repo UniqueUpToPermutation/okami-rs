@@ -55,7 +55,7 @@ vscode.postMessage({ type: "ready" });
 function tile(item) {
   const button = document.createElement("button");
   button.className = item.current ? "tile current" : "tile";
-  button.title = `${item.kind}${item.image && !item.src ? " (picture not built)" : ""}\nHover and press 1–9 to bind a key; Backspace unbinds`;
+  button.title = `${item.kind}${item.image && !item.src ? " (picture not built)" : ""}\nHover and press 1–9 to bind a key; Backspace unbinds\nDouble-click to open its definition`;
   const picture = document.createElement("div");
   picture.className = "picture";
   if (item.src) {
@@ -80,6 +80,7 @@ function tile(item) {
     button.append(key);
   }
   button.addEventListener("click", () => vscode.postMessage({ type: "pick", kind: item.kind }));
+  button.addEventListener("dblclick", () => vscode.postMessage({ type: "open", kind: item.kind, set: item.set }));
   const enter = () => (hovered = item.kind);
   const leave = () => {
     if (hovered === item.kind) hovered = null;

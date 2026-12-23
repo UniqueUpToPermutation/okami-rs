@@ -4,11 +4,14 @@
 // registration in Rust), as tiles. A click paints with one (the editor
 // turns to painting); hovering one and pressing 1–9 gives it that number
 // key, which picks it in the viewport while painting (again, or
-// Backspace: no key). The keys are the workspace's, for every scene.
+// Backspace: no key). The keys are the workspace's, for every scene. A
+// double-click opens where the brush is defined: its tile in the generator
+// file of a content set, or its registration in the project's Rust.
 "use strict";
 
 const vscode = require("vscode");
 const crypto = require("crypto");
+const path = require("path");
 const sceneEditor = require("./sceneEditor");
 const palette = require("./palette");
 
@@ -48,7 +51,7 @@ function register(context, log) {
     }
     const groups = palette
       .paletteGroups(editor, keys, (file) => webview.asWebviewUri(vscode.Uri.file(file)).toString())
-      .map((g) => ({ set: g.set, items: g.items.map((item) => ({ ...item, style: palette.partStyle(item.part) })) }));
+      .map((g) => ({ set: g.set, items: g.items.map((item) => ({ ...item, set: g.set, style: palette.partStyle(item.part) })) }));
     const empty = groups.length ? null : (editor.paintSets || []).length ? "No brushes in this grid's sets." : "The game has no brushes.";
     post({ type: "palette", groups, empty });
   };
@@ -78,6 +81,11 @@ function register(context, log) {
             case "pick":
               if (editor && typeof message.kind === "string") editor.pickKind(message.kind);
               return;
+            case "open":
+              if (editor && typeof message.kind === "string") {
+                await openDefinition(editor, message.kind, typeof message.set === "string" ? message.set : null, log);
+              }
+              return;
             case "assign": {
               if (typeof message.kind !== "string") return;
               const digit = typeof message.digit === "string" ? message.digit : null;
@@ -93,7 +101,52 @@ function register(context, log) {
     }),
     sceneEditor.onDidChange(send),
   );
-  void log;
+}
+
+/**
+ * Open where brush `kind` (of set `set`) is defined: a content set's
+ * generator file at its tile, else the Rust that registers it.
+ * @param {{ projectDir: string, contentRoot: string }} editor @param {string} kind @param {string | null} set
+ * @param {vscode.OutputChannel} log
+ */
+async function openDefinition(editor, kind, set, log) {
+  const at = async (/** @type {vscode.Uri} */ uri, /** @type {number} */ line, /** @type {number} */ column = 0) => {
+    const position = new vscode.Position(Math.max(line, 0), column);
+    await vscode.window.showTextDocument(uri, { selection: new vscode.Range(position, position), preview: false });
+  };
+  const source = palette.contentSet(set);
+  if (source) {
+    const file = path.join(editor.contentRoot, ...source.file.split("/"));
+    try {
+      const document = await vscode.workspace.openTextDocument(vscode.Uri.file(file));
+      const line = palette.brushLine(document.getText(), source.generator, kind);
+      await at(document.uri, line);
+    } catch (err) {
+      log.appendLine(`palette: couldn't open ${file}: ${err}`);
+      vscode.window.showWarningMessage(`Couldn't open ${source.file}, where brush \`${kind}\` is defined.`);
+    }
+    return;
+  }
+  // Registered in Rust: the project's crates (not okami's, nor what's
+  // built), each pattern through every file before the next.
+  const base = vscode.Uri.file(editor.projectDir);
+  const files = await vscode.workspace.findFiles(
+    new vscode.RelativePattern(base, "**/*.rs"),
+    new vscode.RelativePattern(base, "{.okami,target,**/target,**/node_modules}/**"),
+  );
+  files.sort((a, b) => a.fsPath.localeCompare(b.fsPath));
+  const texts = await Promise.all(files.map(async (uri) => ({ uri, text: (await vscode.workspace.fs.readFile(uri)).toString() })));
+  for (const pattern of palette.rustBrushPatterns(kind)) {
+    for (const { uri, text } of texts) {
+      const match = pattern.exec(text);
+      if (!match) continue;
+      const quote = match.index + match[0].indexOf(`"${kind}"`);
+      const before = text.slice(0, Math.max(quote, match.index)).split("\n");
+      await at(uri, before.length - 1, before[before.length - 1].length);
+      return;
+    }
+  }
+  vscode.window.showInformationMessage(`Brush \`${kind}\`: no definition found in the project's Rust.`);
 }
 
 /** @param {vscode.Webview} webview @param {vscode.Uri} media */

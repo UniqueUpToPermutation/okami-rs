@@ -132,4 +132,85 @@ function partStyle(part) {
   return { size: `${100 / w}% ${100 / h}%`, position: `${at(x, w)}% ${at(y, h)}%` };
 }
 
-module.exports = { DIGITS, paletteItems, paletteGroups, allowedKinds, assignKey, partStyle, validPart, withBrushSets };
+/** @param {string} text */
+const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/**
+ * Where the content brush `kind` is defined in the generator file `text`:
+ * its tile's line (0-based) in generator `generator`'s tileset `tiles`
+ * table, as `N = { name = "<kind>", ... }`; any line naming it if the
+ * tables are written otherwise; the generator's header if it isn't
+ * there; -1 if the generator isn't either.
+ * @param {string} text @param {string} generator @param {string} kind
+ */
+function brushLine(text, generator, kind) {
+  const lines = text.split(/\r?\n/);
+  const gen = escapeRegExp(generator);
+  const named = new RegExp(`\\bname\\s*=\\s*"${escapeRegExp(kind)}"`);
+  const tiles = new RegExp(`^\\s*\\[generators\\.${gen}\\.nodes\\.[^\\]]+\\.tiles\\]`);
+  const header = new RegExp(`^\\s*\\[generators\\.${gen}[.\\]]`);
+  let inTiles = false;
+  let anywhere = -1;
+  let first = -1;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (/^\s*\[/.test(line)) inTiles = tiles.test(line);
+    if (first < 0 && header.test(line)) first = i;
+    if (named.test(line)) {
+      if (inTiles) return i;
+      if (anywhere < 0 && first >= 0) anywhere = i;
+    }
+  }
+  return anywhere >= 0 ? anywhere : first;
+}
+
+/**
+ * A pattern finding where Rust registers the brush type `kind`:
+ * `voxel_brush("kind"`, `pixel_brush_fn("kind"`, `brush_of::<..>("kind"`...
+ * @param {string} kind
+ */
+function rustBrushPattern(kind) {
+  return new RegExp(`\\b(?:voxel_|pixel_)?brush(?:_fn)?(?:_of)?\\s*(?:::<[^>]*>)?\\(\\s*"${escapeRegExp(kind)}"`);
+}
+
+/**
+ * Where to look for the Rust brush type `kind`, best first: registered
+ * with its name written out; a match arm on it (`"kind" =>`: what it
+ * makes, when a loop registers several); a constant naming it; any other
+ * mention outside a comment. Each pattern is multi-line (`m`).
+ * @param {string} kind
+ */
+function rustBrushPatterns(kind) {
+  const name = `"${escapeRegExp(kind)}"`;
+  return [
+    new RegExp(rustBrushPattern(kind).source, "m"),
+    new RegExp(`${name}\\s*(?:\\|[^=]*)?=>`, "m"),
+    new RegExp(`\\bconst\\s+\\w+\\s*:\\s*&(?:'static\\s+)?str\\s*=\\s*${name}`, "m"),
+    new RegExp(`^(?!\\s*//).*?${name}`, "m"),
+  ];
+}
+
+/**
+ * A content brush set's file and generator from its name
+ * (`platformer.gen.toml#tiles.brushes`), or null for a set registered in
+ * Rust (`maze`). @param {string | null} set
+ */
+function contentSet(set) {
+  const match = /^([^#]+)#([^.]+)\./.exec(set || "");
+  return match ? { file: match[1], generator: match[2] } : null;
+}
+
+module.exports = {
+  DIGITS,
+  paletteItems,
+  paletteGroups,
+  allowedKinds,
+  assignKey,
+  partStyle,
+  validPart,
+  withBrushSets,
+  brushLine,
+  rustBrushPattern,
+  rustBrushPatterns,
+  contentSet,
+};

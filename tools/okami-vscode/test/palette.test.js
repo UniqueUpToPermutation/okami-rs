@@ -108,3 +108,54 @@ test("a content brush set joins the kinds, sets and icons: its tiles the icons, 
     [name, [["ground", null], ["coin", [0.75, 0, 0.25, 0.5]]]],
   ]);
 });
+
+test("a content brush is found at its tile in its generator's tileset", () => {
+  const text = [
+    "[generators.look.nodes.sheet.tiles]",
+    '0 = { name = "coin", type = "sprite" }   # another generator\'s',
+    "[generators.tiles.nodes.sheet]",
+    'op = "tileset"',
+    "",
+    "[generators.tiles.nodes.sheet.tiles]",
+    '0 = { name = "ground", type = "collider", look = "subtiles" }',
+    '6 = { name = "coin", type = "pickup", value = 1 }',
+  ].join("\n");
+  assert.strictEqual(palette.brushLine(text, "tiles", "coin"), 7, "its own generator's, not another's");
+  assert.strictEqual(palette.brushLine(text, "tiles", "ground"), 6);
+  assert.strictEqual(palette.brushLine(text, "tiles", "mud"), 2, "not there: the generator");
+  assert.strictEqual(palette.brushLine(text, "gone", "coin"), -1);
+  assert.strictEqual(palette.brushLine(text.replace(/\n/g, "\r\n"), "tiles", "coin"), 7, "CRLF too");
+  assert.deepStrictEqual(palette.contentSet("levels/a.gen.toml#tiles.brushes"), { file: "levels/a.gen.toml", generator: "tiles" });
+  assert.strictEqual(palette.contentSet("maze"), null, "a Rust set");
+  assert.strictEqual(palette.contentSet(null), null);
+});
+
+test("a Rust brush is found where it's registered", () => {
+  const found = (kind, text) => palette.rustBrushPattern(kind).test(text);
+  assert.ok(found("wall", 'game.voxel_brush("wall", 0, make)'));
+  assert.ok(found("wall", 'game\n    .pixel_brush_fn(\n        "wall",'));
+  assert.ok(found("wall", 'types.brush_of::<Voxels, _>("wall", 1, f)'));
+  assert.ok(!found("wall", 'let name = "wall";'), "a string alone isn't");
+  assert.ok(!found("wall", 'game.voxel_brush("wallpaper", 0, make)'), "another brush");
+  assert.ok(found("a.b", 'voxel_brush("a.b"') && !found("a.b", 'voxel_brush("axb"'), "its name taken literally");
+});
+
+test("a Rust brush registered by a loop or a constant is found where its name is", () => {
+  const best = (kind, files) => {
+    for (const pattern of palette.rustBrushPatterns(kind)) {
+      for (const [name, text] of files) if (pattern.test(text)) return name;
+    }
+    return null;
+  };
+  const lib = ["lib.rs", "for kind in THINGS {\n    game.voxel_brush(kind, 0, make);\n}\ngame.voxel_brush(level::BLOCK, 1, f);"];
+  const build = ["build.rs", '// "wall" in a comment\npub const THINGS: [&str; 2] = ["wall", "goal"];\nmatch kind {\n    "wall" => solid(),\n    "plateau" | "goal" => flat(),\n}'];
+  const level = ["level.rs", 'pub const BLOCK: &str = "block";'];
+  const direct = ["direct.rs", 'game.pixel_brush_fn("wall", 0, f);'];
+  assert.strictEqual(best("wall", [lib, build, level]), "build.rs", "its match arm");
+  assert.strictEqual(best("goal", [lib, build, level]), "build.rs", "an arm of several");
+  assert.strictEqual(best("block", [lib, build, level]), "level.rs", "its constant");
+  assert.strictEqual(best("wall", [lib, build, direct]), "direct.rs", "written out in a registration: first");
+  assert.strictEqual(best("mud", [lib, build, level]), null);
+  const mention = palette.rustBrushPatterns("wall")[3];
+  assert.ok(!mention.test('// "wall" in a comment'), "comments aren't mentions");
+});
