@@ -1,6 +1,6 @@
 //! Scenes (docs/design/scenes.md): a TOML file of entities and their
-//! components, loaded through content as an asset ([`Scene`], data a
-//! [`DynamicDelta`]), kept by the sim ([`SceneUploader`], [`SceneBackend`]),
+//! components, loaded through content as an asset ([`Prefab`], data a
+//! [`DynamicDelta`]), kept by the sim ([`PrefabUploader`], [`PrefabBackend`]),
 //! and instantiated into a world: an entity with a [`PrefabInstance`] gets the
 //! scene's entities as its children, made by database store
 //! ([`Instantiate`], or a `PrefabInstance` set any other way).
@@ -24,33 +24,33 @@ use okami_animation::{Animation, Machines, Track, Tracks};
 
 /// A scene as everyone sees it: its entities, in file order, with their
 /// names and parents (by index). Its data, the entities' components, is a
-/// [`DynamicDelta`] ([`SceneBackend`] keeps it in the sim).
+/// [`DynamicDelta`] ([`PrefabBackend`] keeps it in the sim).
 #[derive(Debug, Clone, PartialEq, Default)]
-pub struct Scene {
-    pub entities: Vec<SceneEntity>,
+pub struct Prefab {
+    pub entities: Vec<PrefabEntity>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
-pub struct SceneEntity {
+pub struct PrefabEntity {
     pub name: Option<String>,
     /// Its parent's index (`None`: a top entity of the scene:
     /// see [`PrefabInstance`]).
     pub parent: Option<usize>,
 }
 
-impl Scene {
+impl Prefab {
     /// The index of the entity named `name`.
     pub fn find(&self, name: &str) -> Option<usize> {
         self.entities.iter().position(|e| e.name.as_deref() == Some(name))
     }
 }
 
-impl Asset for Scene {
+impl Asset for Prefab {
     type Data = DynamicDelta;
     const KIND: &'static str = "scene";
-    const LOAD: Tag<LoadRequest<Self>> = Tag::named("okami_ecs::scene::load");
-    const LOADED: Tag<Loaded<Self>> = Tag::named("okami_ecs::scene::loaded");
-    const RELEASE: Tag<Release<Self>> = Tag::named("okami_ecs::scene::release");
+    const LOAD: Tag<LoadRequest<Self>> = Tag::named("okami_ecs::prefab::load");
+    const LOADED: Tag<Loaded<Self>> = Tag::named("okami_ecs::prefab::loaded");
+    const RELEASE: Tag<Release<Self>> = Tag::named("okami_ecs::prefab::release");
 }
 
 // ---- the file ------------------------------------------------------------------------
@@ -97,12 +97,12 @@ impl Asset for Scene {
 /// `<scene>.gen`, by the generator importer); loading reads the components through the
 /// [`ComponentRegistry`] (the global one), so a component unknown to the
 /// running program fails the load, naming the entity.
-pub struct SceneImporter;
+pub struct PrefabImporter;
 
 /// Nothing to set: the file says everything.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
-pub struct SceneParams {}
+pub struct PrefabParams {}
 
 /// One `[[entity]]` of a file.
 struct FileEntity {
@@ -401,9 +401,9 @@ fn check_machines(machines: &Machines, animations: &[Animation], tracks: &[Track
     machines.check(&clips).map_err(invalid)
 }
 
-impl Importer for SceneImporter {
-    type Params = SceneParams;
-    type Asset = Scene;
+impl Importer for PrefabImporter {
+    type Params = PrefabParams;
+    type Asset = Prefab;
 
     const KIND: &'static str = "scene";
     const CONFIG: &'static str = "scenes.toml";
@@ -411,28 +411,28 @@ impl Importer for SceneImporter {
     const OUTPUT: &'static str = "scene";
     const VERSION: u32 = 1;
 
-    fn compile(source: &[u8], _params: &SceneParams) -> Result<Vec<u8>, ContentError> {
+    fn compile(source: &[u8], _params: &PrefabParams) -> Result<Vec<u8>, ContentError> {
         let (table, ..) = read(source)?;
         Ok(toml::to_string(&table).map_err(|err| invalid(err.to_string()))?.into_bytes())
     }
 
-    fn load(compiled: &[u8], cx: &LoadContext) -> Result<(Scene, DynamicDelta), ContentError> {
+    fn load(compiled: &[u8], cx: &LoadContext) -> Result<(Prefab, DynamicDelta), ContentError> {
         load_scene(compiled, cx, false).map(|(scene, delta, _)| (scene, delta))
     }
 }
 
-impl SceneImporter {
+impl PrefabImporter {
     /// [`load`](Importer::load), skipping the components the running
     /// program doesn't know (a game's, in a tool that has only the
     /// engine's: thumbnails); their names, in file order, without repeats.
-    pub fn load_known(compiled: &[u8], cx: &LoadContext) -> Result<(Scene, DynamicDelta, Vec<String>), ContentError> {
+    pub fn load_known(compiled: &[u8], cx: &LoadContext) -> Result<(Prefab, DynamicDelta, Vec<String>), ContentError> {
         load_scene(compiled, cx, true)
     }
 }
 
 /// A compiled scene, loaded; with `skip_unknown`, components nobody
 /// registered skipped (named) rather than failing it.
-fn load_scene(compiled: &[u8], cx: &LoadContext, skip_unknown: bool) -> Result<(Scene, DynamicDelta, Vec<String>), ContentError> {
+fn load_scene(compiled: &[u8], cx: &LoadContext, skip_unknown: bool) -> Result<(Prefab, DynamicDelta, Vec<String>), ContentError> {
     {
         let (_, file, tracks, behaviours) = read(compiled)?;
         let mut skipped: Vec<String> = Vec::new();
@@ -520,7 +520,7 @@ fn load_scene(compiled: &[u8], cx: &LoadContext, skip_unknown: bool) -> Result<(
             delta.set_root(ids[top]);
         }
         let front =
-            Scene { entities: file.into_iter().map(|e| SceneEntity { name: e.name, parent: e.parent }).collect() };
+            Prefab { entities: file.into_iter().map(|e| PrefabEntity { name: e.name, parent: e.parent }).collect() };
         Ok((front, delta, skipped))
     }
 }
@@ -596,7 +596,7 @@ fn animator(
 
 // ---- in a world ------------------------------------------------------------------------
 
-/// An instance of a scene, once the scene's data is in the world ([`SceneBackend`]). Database store does it, at the
+/// An instance of a scene, once the scene's data is in the world ([`PrefabBackend`]). Database store does it, at the
 /// end of the step the `PrefabInstance` is set, or of the step the data comes.
 /// Holding it keeps the scene loaded.
 ///
@@ -615,11 +615,11 @@ fn animator(
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PrefabInstance {
-    pub prefab: Resource<Scene>,
+    pub prefab: Resource<Prefab>,
 }
 
 impl PrefabInstance {
-    pub fn new(prefab: Resource<Scene>) -> Self {
+    pub fn new(prefab: Resource<Prefab>) -> Self {
         Self { prefab }
     }
 }
@@ -633,12 +633,12 @@ impl Component for PrefabInstance {}
 /// keeps the one it had, from the scene placing it. The scene editor finds
 /// the file's entities by it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct SceneIndex {
+pub struct PrefabIndex {
     pub instance: Entity,
     pub index: u32,
 }
 
-impl Component for SceneIndex {
+impl Component for PrefabIndex {
     fn map_entities(&mut self, map: &mut dyn FnMut(Entity) -> Entity) {
         self.instance = map(self.instance);
     }
@@ -655,24 +655,24 @@ impl Component for Unexpanded {}
 
 /// Scenes nested deeper than this aren't expanded (a scene that holds
 /// itself would never end).
-pub const MAX_SCENE_DEPTH: u32 = 32;
+pub const MAX_PREFAB_DEPTH: u32 = 32;
 
 /// A scene's data in a world's asset section, by the scene's key: what
-/// instances are made from. [`SceneUploader`] keeps them.
+/// instances are made from. [`PrefabUploader`] keeps them.
 #[derive(Debug, Clone)]
-pub enum SceneBackend {
+pub enum PrefabBackend {
     Loaded(Arc<DynamicDelta>),
     /// It failed to load: its instances stay empty.
     Failed(Arc<str>),
 }
 
-impl Component for SceneBackend {}
+impl Component for PrefabBackend {}
 
 /// Keeps the scenes that content loads (`.scene.toml` files), so the
 /// world can make instances of them: a block in the Parallel phase of a
 /// workstream with an ECS (the sim's).
 ///
-/// - Each [`Loaded<Scene>`] mailed by content becomes a [`SceneBackend`]
+/// - Each [`Loaded<Scene>`] mailed by content becomes a [`PrefabBackend`]
 ///   in the world's asset section, a failed load too (its instances stay
 ///   empty rather than the show stopping).
 /// - Each [`Release<Scene>`] (nothing uses the scene any more) removes it.
@@ -681,22 +681,22 @@ impl Component for SceneBackend {}
 /// children once the scene is here (database store does that). It does
 /// for scenes what `GpuUploader` does for the renderer's assets.
 #[derive(Ports, Default)]
-pub struct SceneUploader {
-    #[inbox(capacity = 64, requests = Scene::LOADED)]
-    pub loaded: Inbox<Loaded<Scene>>,
-    #[inbox(capacity = 64, requests = Scene::RELEASE)]
-    pub released: Inbox<Release<Scene>>,
+pub struct PrefabUploader {
+    #[inbox(capacity = 64, requests = Prefab::LOADED)]
+    pub loaded: Inbox<Loaded<Prefab>>,
+    #[inbox(capacity = 64, requests = Prefab::RELEASE)]
+    pub released: Inbox<Release<Prefab>>,
     #[output]
-    pub backends: Out<AssetStore<SceneBackend>>,
+    pub backends: Out<AssetStore<PrefabBackend>>,
 }
 
-impl Block for SceneUploader {
+impl Block for PrefabUploader {
     fn process(&mut self, io: &Io) {
         let mut backends = io.write(self.backends);
         for loaded in io.receive(self.loaded) {
             let backend = match loaded.result {
-                Ok(contents) => SceneBackend::Loaded(contents.data),
-                Err(err) => SceneBackend::Failed(err),
+                Ok(contents) => PrefabBackend::Loaded(contents.data),
+                Err(err) => PrefabBackend::Failed(err),
             };
             backends.set(loaded.key, backend);
         }

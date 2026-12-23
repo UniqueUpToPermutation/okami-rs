@@ -4,7 +4,7 @@
 use std::{collections::BTreeMap, rc::Rc};
 
 use okami_block::Block;
-use okami_ecs::Scene;
+use okami_ecs::Prefab;
 use okami_engine::{Configure, Context, Module, ModuleError, Schedule};
 use okami_visual::okami_asset::{ContentPort, import::check_path, registry};
 use serde::Deserialize;
@@ -303,7 +303,7 @@ impl Module for SimModule {
         let scene = match &self.settings.scene {
             None => None,
             Some(path) => {
-                let port = ContentPort::<Scene>::from_engine(&cx.engine()).map_err(|err| -> ModuleError {
+                let port = ContentPort::<Prefab>::from_engine(&cx.engine()).map_err(|err| -> ModuleError {
                     format!("scene {path:?}: nothing loads scenes ({err}); add content before the sim").into()
                 })?;
                 Some(registry().load(&port, path))

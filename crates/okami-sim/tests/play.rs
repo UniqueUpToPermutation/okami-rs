@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use okami_block::{Delivery, Engine};
-use okami_ecs::{Ecs, EditorOnly, Entity, Name, PrefabInstance, Scene, SceneBackend, SceneImporter, SceneParams, WorldTransform};
+use okami_ecs::{Ecs, EditorOnly, Entity, Name, PrefabInstance, Prefab, PrefabBackend, PrefabImporter, PrefabParams, WorldTransform};
 use okami_sim::{
     SimParallel, SimSettings,
     play::{EditorLook, EditorView, PlayFrame, PlayMail, PlayRoot, play_workstream},
@@ -35,10 +35,10 @@ go = { op = "set", component = "Transform", field = "translation", value = { op 
 
 /// [`SCENE`] as a scene asset made in code, under its own path (a
 /// registry hands out a path's first asset), and its data.
-fn scene(path: &str) -> (okami_visual::okami_asset::Resource<Scene>, Arc<okami_ecs::DynamicDelta>) {
+fn scene(path: &str) -> (okami_visual::okami_asset::Resource<Prefab>, Arc<okami_ecs::DynamicDelta>) {
     let cx = LoadContext::new(Registry::new());
-    let compiled = SceneImporter::compile(SCENE.as_bytes(), &SceneParams::default()).unwrap();
-    let (front, data) = SceneImporter::load(&compiled, &cx).unwrap();
+    let compiled = PrefabImporter::compile(SCENE.as_bytes(), &PrefabParams::default()).unwrap();
+    let (front, data) = PrefabImporter::load(&compiled, &cx).unwrap();
     let scene = Registry::new().insert(&ContentPort::made_in_code(|_| {}), path, front, data.clone());
     (scene, Arc::new(data))
 }
@@ -48,7 +48,7 @@ fn scene(path: &str) -> (okami_visual::okami_asset::Resource<Scene>, Arc<okami_e
 fn place(ecs: &Ecs, path: &str) {
     let (scene, data) = scene(path);
     let mut world = ecs.world_mut();
-    world.set_asset(scene.key(), SceneBackend::Loaded(data));
+    world.set_asset(scene.key(), PrefabBackend::Loaded(data));
     let root = world.spawn();
     world.insert(root, PrefabInstance::new(scene));
 }
@@ -124,7 +124,7 @@ fn plays_a_scene_a_step_at_a_time_and_stops() {
 fn play_steps_as_the_game_does() {
     let (game_scene, data) = scene("gen:play/game");
     let game = Ecs::new();
-    game.world_mut().set_asset(game_scene.key(), SceneBackend::Loaded(data));
+    game.world_mut().set_asset(game_scene.key(), PrefabBackend::Loaded(data));
     let game_settings = SimSettings { deltas: 1000, paused: false, play: false, ..settings() };
     let mut sim = okami_sim::workstream_with_parallel(&game_settings, &game, SimParallel::default().with_scene(Some(game_scene))).unwrap();
 

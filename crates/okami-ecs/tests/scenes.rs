@@ -12,8 +12,8 @@ use okami_asset::{
 };
 use okami_block::{Block, Engine, Io, Nothing, Out, Ports, Workstream};
 use okami_ecs::{
-    Children, Component, ComponentRegistry, DynamicDelta, Ecs, Entity, Instantiate, MAX_SCENE_DEPTH, Name, Parent,
-    PrefabInstance, Scene, SceneBackend, SceneImporter, SceneIndex, SceneParams, SceneUploader, World,
+    Children, Component, ComponentRegistry, DynamicDelta, Ecs, Entity, Instantiate, MAX_PREFAB_DEPTH, Name, Parent,
+    PrefabInstance, Prefab, PrefabBackend, PrefabImporter, PrefabIndex, PrefabParams, PrefabUploader, World,
 };
 
 fn folder(name: &str) -> PathBuf {
@@ -30,7 +30,7 @@ fn write(root: &Path, path: &str, text: &str) {
 }
 
 fn compile(text: &str) -> Result<Vec<u8>, String> {
-    SceneImporter::compile(text.as_bytes(), &SceneParams::default()).map_err(|e| e.to_string())
+    PrefabImporter::compile(text.as_bytes(), &PrefabParams::default()).map_err(|e| e.to_string())
 }
 
 /// A component that holds an asset, as draws do.
@@ -68,7 +68,7 @@ fn animated_components_name_assets_as_their_scene_did() {
     write(&root, "lamp.scene.toml", file);
     let cx = LoadContext::new(Registry::new());
     cx.set_port(ContentPort::direct_in::<MeshImporter>(&root, &cx, |_| {}));
-    let (_, data) = cx.within("lamp.scene.toml", || SceneImporter::load(&compile(file).unwrap(), &cx)).unwrap();
+    let (_, data) = cx.within("lamp.scene.toml", || PrefabImporter::load(&compile(file).unwrap(), &cx)).unwrap();
     let animator = data.entities().find_map(|e| data.get::<okami_ecs::Animator>(e).cloned()).expect("an animator");
     let lamp = std::thread::spawn(move || {
         let (_, value) = animator.values_at(1.0, None).next().expect("the lamp's");
@@ -111,7 +111,7 @@ fn loading_reads_components_and_the_assets_they_name() {
     let cx = LoadContext::new(Registry::new());
     cx.set_port(ContentPort::direct_in::<MeshImporter>(&root, &cx, |_| {}));
 
-    let (scene, data) = cx.within("room.scene.toml", || SceneImporter::load(&compile(file).unwrap(), &cx)).unwrap();
+    let (scene, data) = cx.within("room.scene.toml", || PrefabImporter::load(&compile(file).unwrap(), &cx)).unwrap();
     assert_eq!(scene.find("box"), Some(1));
     assert_eq!(scene.entities[1].parent, Some(0));
     let ids: Vec<Entity> = data.entities().collect();
@@ -122,10 +122,10 @@ fn loading_reads_components_and_the_assets_they_name() {
 
     let unknown = "[[entity]]\nname = \"x\"\n[entity.Teapot]\n[entity.Transform]\ntranslation = [1.0, 0.0, 0.0]\n\
                    [[entity]]\n[entity.Teapot]\nspout = 1\n";
-    let err = SceneImporter::load(&compile(unknown).unwrap(), &cx).unwrap_err().to_string();
+    let err = PrefabImporter::load(&compile(unknown).unwrap(), &cx).unwrap_err().to_string();
     assert!(err.contains("entity `x`") && err.contains("Teapot"), "{err}");
     // A tool knowing only the engine's components skips the rest (thumbnails).
-    let (scene, data, skipped) = SceneImporter::load_known(&compile(unknown).unwrap(), &cx).unwrap();
+    let (scene, data, skipped) = PrefabImporter::load_known(&compile(unknown).unwrap(), &cx).unwrap();
     assert_eq!((scene.entities.len(), skipped), (2, vec!["Teapot".to_owned()]));
     let x = data.entities().next().unwrap();
     assert_eq!(data.get::<Transform>(x).unwrap().translation, Vec3::X);
@@ -134,9 +134,9 @@ fn loading_reads_components_and_the_assets_they_name() {
 // ---- instances ------------------------------------------------------------------------
 
 /// A scene made in code, its data in `world`'s asset section.
-fn scene(registry: &Registry, world: &mut World, path: &str, data: DynamicDelta) -> Resource<Scene> {
-    let resource = registry.insert(&ContentPort::made_in_code(|_| {}), path, Scene::default(), data.clone());
-    world.set_asset(resource.key(), SceneBackend::Loaded(Arc::new(data)));
+fn scene(registry: &Registry, world: &mut World, path: &str, data: DynamicDelta) -> Resource<Prefab> {
+    let resource = registry.insert(&ContentPort::made_in_code(|_| {}), path, Prefab::default(), data.clone());
+    world.set_asset(resource.key(), PrefabBackend::Loaded(Arc::new(data)));
     resource
 }
 
@@ -159,7 +159,7 @@ fn named(world: &World, name: &str) -> Vec<Entity> {
 /// Instantiates `scene` once, placed at x = 5 the same step.
 #[derive(Ports, Default)]
 struct Place {
-    scene: Option<Resource<Scene>>,
+    scene: Option<Resource<Prefab>>,
     #[output]
     instantiate: Out<Instantiate>,
     #[output]
@@ -197,14 +197,14 @@ fn an_instance_is_made_by_database_store_and_placed_the_same_step() {
 fn an_instance_waits_for_its_scene_and_instances_are_separate() {
     let registry = Registry::new();
     let mut world = World::new();
-    let resource = registry.insert(&ContentPort::made_in_code(|_| {}), "gen:late", Scene::default(), ring_and_box());
+    let resource = registry.insert(&ContentPort::made_in_code(|_| {}), "gen:late", Prefab::default(), ring_and_box());
     let (a, b) = (world.spawn(), world.spawn());
     world.insert(a, PrefabInstance::new(resource.clone()));
     world.insert(b, PrefabInstance::new(resource.clone()));
     world.expand_prefabs();
     assert!(world.get::<Children>(a).is_none(), "nothing yet: the scene's data isn't here");
 
-    world.set_asset(resource.key(), SceneBackend::Loaded(Arc::new(ring_and_box())));
+    world.set_asset(resource.key(), PrefabBackend::Loaded(Arc::new(ring_and_box())));
     world.expand_prefabs();
     assert_eq!(named(&world, "ring").len(), 2, "one ring each");
     assert_ne!(world.get::<Children>(a), world.get::<Children>(b));
@@ -237,16 +237,16 @@ fn scenes_nest_and_a_scene_in_itself_stops() {
 
     // A scene holding itself: placeholder data first, then the real one.
     let looping =
-        registry.insert(&ContentPort::made_in_code(|_| {}), "gen:loop", Scene::default(), DynamicDelta::new());
+        registry.insert(&ContentPort::made_in_code(|_| {}), "gen:loop", Prefab::default(), DynamicDelta::new());
     let mut data = DynamicDelta::new();
     let me = data.spawn();
     data.set(me, PrefabInstance::new(looping.clone()));
-    world.set_asset(looping.key(), SceneBackend::Loaded(Arc::new(data)));
+    world.set_asset(looping.key(), PrefabBackend::Loaded(Arc::new(data)));
     let start = world.spawn();
     world.insert(start, PrefabInstance::new(looping));
     let before = world.len();
     world.expand_prefabs();
-    assert_eq!(world.len() - before, MAX_SCENE_DEPTH as usize, "one entity per level, then it stops");
+    assert_eq!(world.len() - before, MAX_PREFAB_DEPTH as usize, "one entity per level, then it stops");
 }
 
 /// Each entity an instance makes says where it came from: its scene's
@@ -267,13 +267,13 @@ fn expanded_entities_know_their_place_in_their_file() {
     let e = world.spawn();
     world.insert(e, PrefabInstance::new(outer));
     world.expand_prefabs();
-    let at = |name: &str| world.get::<SceneIndex>(named(&world, name)[0]).copied();
-    assert_eq!(world.get::<SceneIndex>(e), None, "the instance itself is no scene's");
-    assert_eq!(at("lamp"), Some(SceneIndex { instance: e, index: 0 }));
+    let at = |name: &str| world.get::<PrefabIndex>(named(&world, name)[0]).copied();
+    assert_eq!(world.get::<PrefabIndex>(e), None, "the instance itself is no scene's");
+    assert_eq!(at("lamp"), Some(PrefabIndex { instance: e, index: 0 }));
     let holder = named(&world, "holder")[0];
-    assert_eq!(at("holder"), Some(SceneIndex { instance: e, index: 1 }));
-    assert_eq!(at("ring"), Some(SceneIndex { instance: holder, index: 0 }));
-    assert_eq!(at("box"), Some(SceneIndex { instance: holder, index: 1 }));
+    assert_eq!(at("holder"), Some(PrefabIndex { instance: e, index: 1 }));
+    assert_eq!(at("ring"), Some(PrefabIndex { instance: holder, index: 0 }));
+    assert_eq!(at("box"), Some(PrefabIndex { instance: holder, index: 1 }));
 
     // A scene with one top entity: the entity placing it becomes it.
     let mut rooted = ring_and_box();
@@ -290,9 +290,9 @@ fn expanded_entities_know_their_place_in_their_file() {
     world.expand_prefabs();
     let second = world.get::<Children>(top).unwrap().iter().find(|&c| world.get::<PrefabInstance>(c).is_some()).unwrap();
     assert_eq!(world.get::<Name>(second).map(|n| n.as_str()), Some("ring"), "it became the ring");
-    assert_eq!(world.get::<SceneIndex>(second), Some(&SceneIndex { instance: top, index: 1 }), "the placing scene's");
+    assert_eq!(world.get::<PrefabIndex>(second), Some(&PrefabIndex { instance: top, index: 1 }), "the placing scene's");
     let boxed = world.get::<Children>(second).unwrap().iter().next().unwrap();
-    assert_eq!(world.get::<SceneIndex>(boxed), Some(&SceneIndex { instance: second, index: 1 }));
+    assert_eq!(world.get::<PrefabIndex>(boxed), Some(&PrefabIndex { instance: second, index: 1 }));
 }
 
 #[test]
@@ -301,27 +301,27 @@ fn the_scene_bridge_keeps_loaded_scenes_until_released() {
     let ecs = Ecs::new();
     let mut engine = Engine::new();
     let id = engine
-        .add("sim", Workstream::build(okami_ecs::phased(&ecs, Nothing, SceneUploader::default(), Nothing)).unwrap());
+        .add("sim", Workstream::build(okami_ecs::phased(&ecs, Nothing, PrefabUploader::default(), Nothing)).unwrap());
     // The uploader asks for content's mail (requests the tags): send to its inboxes.
-    let uploader = engine.parallel::<SceneUploader>(id).unwrap();
+    let uploader = engine.parallel::<PrefabUploader>(id).unwrap();
     let (loaded, released) = (uploader.loaded, uploader.released);
     let loaded = engine.sender(loaded).unwrap();
     let released = engine.sender(released).unwrap();
 
-    let resource = registry.insert(&ContentPort::made_in_code(|_| {}), "gen:a", Scene::default(), ring_and_box());
+    let resource = registry.insert(&ContentPort::made_in_code(|_| {}), "gen:a", Prefab::default(), ring_and_box());
     loaded.send(Loaded::inserted(&resource, Arc::new(ring_and_box())));
-    let failed = registry.load(&ContentPort::<Scene>::made_in_code(|_| {}), "scenes/missing.scene.toml");
+    let failed = registry.load(&ContentPort::<Prefab>::made_in_code(|_| {}), "scenes/missing.scene.toml");
     loaded.send(Loaded::settle(&failed, Err("no such file".into())));
     engine.step_all();
     {
         let world = ecs.world();
-        assert!(matches!(world.asset::<SceneBackend>(resource.key()), Some(SceneBackend::Loaded(d)) if d.len() == 2));
-        assert!(matches!(world.asset::<SceneBackend>(failed.key()), Some(SceneBackend::Failed(_))));
+        assert!(matches!(world.asset::<PrefabBackend>(resource.key()), Some(PrefabBackend::Loaded(d)) if d.len() == 2));
+        assert!(matches!(world.asset::<PrefabBackend>(failed.key()), Some(PrefabBackend::Failed(_))));
     }
     released.send(Release::new(resource.key(), resource.path().into()));
     engine.step_all();
-    assert!(ecs.world().asset::<SceneBackend>(resource.key()).is_none());
-    let _ = <Scene as Asset>::KIND;
+    assert!(ecs.world().asset::<PrefabBackend>(resource.key()).is_none());
+    let _ = <Prefab as Asset>::KIND;
 }
 
 /// Editors show what a file leaves out: a component's defaults, in its

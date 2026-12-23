@@ -8,16 +8,16 @@ use okami_asset::{ContentPort, Registry, Resource, Transform, glam::Vec3, import
 use okami_block::{Block, Io, Nothing, Out, Ports, Workstream};
 use okami_ecs::{
     Animator, Component, ComponentRegistry, DynamicDelta, DynamicStore, Ecs, Entity, Instantiate, Name, Parent, PrefabInstance,
-    Scene, SceneBackend, SceneImporter, SceneParams, TrackAction, TrackControl, World,
+    Prefab, PrefabBackend, PrefabImporter, PrefabParams, TrackAction, TrackControl, World,
 };
 
 fn compile(text: &str) -> Result<Vec<u8>, String> {
-    SceneImporter::compile(text.as_bytes(), &SceneParams::default()).map_err(|e| e.to_string())
+    PrefabImporter::compile(text.as_bytes(), &PrefabParams::default()).map_err(|e| e.to_string())
 }
 
-fn load(text: &str) -> Result<(Scene, DynamicDelta), String> {
+fn load(text: &str) -> Result<(Prefab, DynamicDelta), String> {
     let cx = LoadContext::new(Registry::new());
-    SceneImporter::load(&compile(text)?, &cx).map_err(|e| e.to_string())
+    PrefabImporter::load(&compile(text)?, &cx).map_err(|e| e.to_string())
 }
 
 /// A brightness, to animate a number.
@@ -147,7 +147,7 @@ fn a_track_the_component_refuses_fails_the_load() {
     assert!(load(unknown).unwrap_err().contains("Teapot"));
     // A tool knowing only the engine's components leaves such tracks out.
     let cx = LoadContext::new(Registry::new());
-    let (_, data, _) = SceneImporter::load_known(&compile(unknown).unwrap(), &cx).unwrap();
+    let (_, data, _) = PrefabImporter::load_known(&compile(unknown).unwrap(), &cx).unwrap();
     assert_eq!(data.len(), 1, "no animator: no track left");
 }
 
@@ -187,7 +187,7 @@ fn playback_is_controlled_by_name() {
 /// Instantiates `scene` twice, side by side.
 #[derive(Ports, Default)]
 struct PlaceTwo {
-    scene: Option<Resource<Scene>>,
+    scene: Option<Resource<Prefab>>,
     #[output]
     instantiate: Out<Instantiate>,
 }
@@ -207,8 +207,8 @@ fn each_instance_animates_its_own_entities() {
     let (_, data) = load(SCENE).unwrap();
     let registry = Registry::new();
     let ecs = Ecs::new();
-    let resource = registry.insert(&ContentPort::made_in_code(|_| {}), "gen:anim", Scene::default(), data.clone());
-    ecs.world_mut().set_asset(resource.key(), SceneBackend::Loaded(Arc::new(data)));
+    let resource = registry.insert(&ContentPort::made_in_code(|_| {}), "gen:anim", Prefab::default(), data.clone());
+    ecs.world_mut().set_asset(resource.key(), PrefabBackend::Loaded(Arc::new(data)));
     let place = PlaceTwo { scene: Some(resource), ..PlaceTwo::default() };
     let mut ws = Workstream::build(okami_ecs::phased(&ecs, Nothing, place, Nothing)).unwrap();
     ws.step();

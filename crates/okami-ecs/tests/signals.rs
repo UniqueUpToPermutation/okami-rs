@@ -6,7 +6,7 @@ use okami_asset::{
     import::{Importer, LoadContext},
 };
 use okami_behaviour::{BehaviourEnum, declare_signals};
-use okami_ecs::{SceneImporter, SceneParams};
+use okami_ecs::{PrefabImporter, PrefabParams};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, BehaviourEnum)]
 enum Signal {
@@ -19,8 +19,8 @@ fn load(signal: &str) -> Result<(), String> {
         "[[entity]]\n[entity.Behaviour]\ngraph = \"b\"\n[behaviours.b.nodes]\n\
          t = {{ op = \"on\", signal = \"open\", then = \"s\" }}\ns = {{ op = \"send\", signal = \"{signal}\", to = \"self\" }}\n"
     );
-    let compiled = SceneImporter::compile(text.as_bytes(), &SceneParams::default()).map_err(|e| e.to_string())?;
-    SceneImporter::load(&compiled, &LoadContext::new(Registry::new())).map(|_| ()).map_err(|e| e.to_string())
+    let compiled = PrefabImporter::compile(text.as_bytes(), &PrefabParams::default()).map_err(|e| e.to_string())?;
+    PrefabImporter::load(&compiled, &LoadContext::new(Registry::new())).map(|_| ()).map_err(|e| e.to_string())
 }
 
 #[test]

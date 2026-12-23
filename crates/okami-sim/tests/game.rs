@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use okami_block::{Block, Delivery, Engine, In, Io, Out, Ports, Workstream};
-use okami_ecs::{DynamicDelta, Ecs, Name, Query, Scene, SceneBackend, Store, WorldTransform};
+use okami_ecs::{DynamicDelta, Ecs, Name, Query, Prefab, PrefabBackend, Store, WorldTransform};
 use okami_sim::{GameBlock, SIM_STEP, SimParallel, SimRoot, SimSettings, SimStep};
 use okami_visual::{
     DebugDraw, RenderSceneGlobals, Transform,
@@ -43,7 +43,7 @@ fn the_default_scene_is_made_once_loaded_and_its_time_starts_then() {
     let mut data = DynamicDelta::new();
     let ring = data.spawn();
     data.set(ring, Name::new("ring"));
-    let scene = registry.insert(&ContentPort::made_in_code(|_| {}), "gen:main", Scene::default(), data.clone());
+    let scene = registry.insert(&ContentPort::made_in_code(|_| {}), "gen:main", Prefab::default(), data.clone());
     let ecs = Ecs::new();
     let mut ws = by_hand(&ecs, SimParallel::default().with_scene(Some(scene.clone())));
     let rings = |ecs: &Ecs| ecs.world().storage::<Name>().map_or(0, |s| s.len());
@@ -53,7 +53,7 @@ fn the_default_scene_is_made_once_loaded_and_its_time_starts_then() {
         assert_eq!((rings(&ecs), scene_time(&ecs)), (0, 0.0), "not loaded yet: nothing, and no time");
     }
     // What the scene uploader does when content's mail comes.
-    ecs.world_mut().set_asset(scene.key(), SceneBackend::Loaded(Arc::new(data)));
+    ecs.world_mut().set_asset(scene.key(), PrefabBackend::Loaded(Arc::new(data)));
     let mut times = Vec::new();
     for _ in 0..3 {
         ws.step();

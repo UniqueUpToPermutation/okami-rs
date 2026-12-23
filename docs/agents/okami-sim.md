@@ -31,8 +31,8 @@ values) and every later one only the time.
   (`okami_ecs::phased` and the phases' names); `StepClock` the one step
   timer both Begins use (first step dt 0, then `fixed_dt` or real time
   clamped to `max_dt`; `restart`); `SimParallel` is a container with children
-  `scene clock` (`SceneClock`), `scene uploader` (`okami_ecs::SceneUploader`:
-  `Loaded<Scene>`/`Release<Scene>` → `SceneBackend`s in the asset
+  `scene clock` (`SceneClock`), `scene uploader` (`okami_ecs::PrefabUploader`:
+  `Loaded<Scene>`/`Release<Scene>` → `PrefabBackend`s in the asset
   section; its tags go unmatched without content, a warning), `default scene`
   (`DefaultScene`), `run behaviours` (`RunBehaviours`, `behaviours.rs`,
   design/behaviours.md §4: every entity's `okami_ecs::Behaviour`; wave 0
@@ -76,11 +76,11 @@ values) and every later one only the time.
   labels; `Game::add(label, make)` keeps a `BlockFactory`, so the sim,
   Play and the editor each make their own; `editor_blocks` picks those
   whose block says `in_editor()` (okami's `VoxelBlocks` among them),
-  carried by `SimParallel::with_editor_blocks` to `AwaitPlay::editor_blocks()`; `with_scene(Option<Resource<Scene>>)` for the default scene:
+  carried by `SimParallel::with_editor_blocks` to `AwaitPlay::editor_blocks()`; `with_scene(Option<Resource<Prefab>>)` for the default scene:
   the builder hands it to `SimBegin`, which outputs it on `START_SCENE` on
   its first step).
   `DefaultScene` (`#[state]` scene + done; a scene on `START_SCENE`
-  replaces it and starts again): once `In<Assets<SceneBackend>>`
+  replaces it and starts again): once `In<Assets<PrefabBackend>>`
   has the scene (loaded or failed) it writes `Out<Instantiate>` once;
   it outputs `started` (`SCENE_STARTED`) every step, true from then on
   (at once without a scene). Makes the scene entity (`RenderSceneGlobals` with the
@@ -132,7 +132,7 @@ n − 1 steps ahead of the renderer.
      can't work. (The render module used to send a first delta of its
      own, which came back too and had to be dropped here; since
      2026-12-02 its first step simply doesn't wait.)
-2. **Parallel:** database load (queries); `SceneUploader` (scene
+2. **Parallel:** database load (queries); `PrefabUploader` (scene
    backends); `DefaultScene`; `PropagateTransforms`; the game's blocks;
    **`SceneClock`**, the clock: reads `SIM_CLOCK`, `SCENE_STARTED` and
    `Query<(RenderSceneGlobals,)>` (`globals`), provides `SIM_STEP` (the

@@ -817,7 +817,7 @@ impl Session {
     pub fn entity(&self, index: usize) -> Option<Entity> {
         let edited = self.block(self.blocks.scene_text, |b| b.edited_now());
         let world = self.world();
-        let found = world.storage::<okami_ecs::SceneIndex>()?.iter().find(|(_, at)| {
+        let found = world.storage::<okami_ecs::PrefabIndex>()?.iter().find(|(_, at)| {
             Some(at.instance) == edited.root && at.index as usize == index
         });
         found.map(|(e, _)| e).filter(|_| index < edited.entities)

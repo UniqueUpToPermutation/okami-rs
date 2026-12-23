@@ -40,7 +40,7 @@ impl Importers {
         importers.add::<okami_asset::import::MeshImporter>();
         importers.add::<okami_asset::import::BrushesImporter>();
         importers.add::<okami_asset::import::SkeletonImporter>();
-        importers.add::<okami_ecs::SceneImporter>();
+        importers.add::<okami_ecs::PrefabImporter>();
         importers.add::<okami_asset::import::GltfImporter>();
         importers
     }

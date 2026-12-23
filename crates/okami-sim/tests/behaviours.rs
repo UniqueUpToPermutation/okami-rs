@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use okami_block::Workstream;
-use okami_ecs::{Behaviour, Component, ComponentRegistry, Ecs, Entity, Name, SceneBackend, SceneImporter, SceneParams};
+use okami_ecs::{Behaviour, Component, ComponentRegistry, Ecs, Entity, Name, PrefabBackend, PrefabImporter, PrefabParams};
 use okami_sim::{SimParallel, SimSettings};
 use okami_visual::{
     Transform,
@@ -103,14 +103,14 @@ count = { op = "set_var", var = "n", value = { op = "add", a = "n", b = 1 } }
 ping = { op = "send", signal = "ping", to = "self" }
 "#;
 
-fn load(text: &str) -> Result<(okami_ecs::Scene, okami_ecs::DynamicDelta), String> {
+fn load(text: &str) -> Result<(okami_ecs::Prefab, okami_ecs::DynamicDelta), String> {
     ComponentRegistry::global().write().unwrap().add::<Level>("Level").unwrap();
     ComponentRegistry::global().write().unwrap().add::<okami_sim::Collider>("Collider").unwrap();
     ComponentRegistry::global().write().unwrap().add::<okami_sim::NavGraph>("NavGraph").unwrap();
     ComponentRegistry::global().write().unwrap().add::<okami_visual::Camera>("Camera").unwrap();
     let cx = LoadContext::new(Registry::new());
-    let compiled = SceneImporter::compile(text.as_bytes(), &SceneParams::default()).map_err(|e| e.to_string())?;
-    SceneImporter::load(&compiled, &cx).map_err(|e| e.to_string())
+    let compiled = PrefabImporter::compile(text.as_bytes(), &PrefabParams::default()).map_err(|e| e.to_string())?;
+    PrefabImporter::load(&compiled, &cx).map_err(|e| e.to_string())
 }
 
 fn sim(ecs: &Ecs) -> Workstream {
@@ -125,7 +125,7 @@ fn sim_with(ecs: &Ecs, text: &str, parallel: SimParallel) -> Workstream {
     let (front, data) = load(text).unwrap();
     let registry = Registry::new();
     let scene = registry.insert(&ContentPort::made_in_code(|_| {}), "gen:behaviours", front, data.clone());
-    ecs.world_mut().set_asset(scene.key(), SceneBackend::Loaded(Arc::new(data)));
+    ecs.world_mut().set_asset(scene.key(), PrefabBackend::Loaded(Arc::new(data)));
     let settings = SimSettings { deltas: 1000, fixed_dt: Some(0.5), ..SimSettings::default() };
     okami_sim::workstream_with_parallel(&settings, ecs, parallel.with_scene(Some(scene))).unwrap()
 }
@@ -293,7 +293,7 @@ struct TwoDoors {
     #[output]
     transforms: okami_block::Out<okami_ecs::Store<Transform>>,
     #[state]
-    scene: Option<okami_visual::okami_asset::Resource<okami_ecs::Scene>>,
+    scene: Option<okami_visual::okami_asset::Resource<okami_ecs::Prefab>>,
 }
 
 impl okami_block::Block for TwoDoors {
@@ -339,7 +339,7 @@ fn instances_of_a_scene_play_their_own_animations() {
     let (front, data) = load(DOOR).unwrap();
     let registry = Registry::new();
     let scene = registry.insert(&ContentPort::made_in_code(|_| {}), "gen:door", front, data.clone());
-    ecs.world_mut().set_asset(scene.key(), SceneBackend::Loaded(Arc::new(data)));
+    ecs.world_mut().set_asset(scene.key(), PrefabBackend::Loaded(Arc::new(data)));
     let settings = SimSettings { deltas: 1000, fixed_dt: Some(0.5), ..SimSettings::default() };
     let parallel = SimParallel::default().with_game([okami_sim::GameBlock::new("two doors", TwoDoors { scene: Some(scene), ..TwoDoors::default() })]);
     let mut ws = okami_sim::workstream_with_parallel(&settings, &ecs, parallel).unwrap();

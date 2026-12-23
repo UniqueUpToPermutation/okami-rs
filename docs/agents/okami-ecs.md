@@ -169,9 +169,9 @@ blocks, port marks, order edges and `MergeMode::Drain`
   variants passed to `deserialize_enum` (through `Option`, newtypes and
   `#[serde(from)]`) and stops with an error. A hand-written
   `Deserialize` that doesn't ask for a struct gives nothing.
-- `scene.rs` (scenes.md §1–3): `Scene` (front end: `entities:
-  Vec<SceneEntity { name, parent }>`, `find(name)`; `Asset` with data
-  `DynamicDelta`, tags `okami_ecs::scene::*`), `SceneImporter`
+- `prefab.rs` (scenes.md §1–3; `scene.rs` until 2026-12-23): `Prefab` (front end: `entities:
+  Vec<PrefabEntity { name, parent }>`, `find(name)`; `Asset` with data
+  `DynamicDelta`, tags `okami_ecs::scene::*`), `PrefabImporter`
   (`scene.toml` → `scene`, config `scenes.toml`; `read` checks the shape:
   `[[entity]]` (and the scene's generators, `[generators]`/`[parameters]`,
   built by the generator importer, left out here), names unique, `parent`
@@ -183,17 +183,17 @@ blocks, port marks, order edges and `MergeMode::Drain`
   entities and tracks re-serialised; loading a scene with tracks adds one
   more entity, last, with its `Animator` (each animated component made once
   with the first keys to check it; `load_known` leaves out tracks of
-  unknown components); `SceneImporter::load_known` loads skipping components
+  unknown components); `PrefabImporter::load_known` loads skipping components
   nobody registered (named), for tools with only the engine's
   (thumbnails); `load` spawns
   one delta entity per file entity, sets `Name`, `Parent`, then each
   component through `ComponentRegistry::global()` inside
   `cx.enter(..)`; errors name the entity), `PrefabInstance { prefab }`
   (registered builtin), `Unexpanded { depth }` (crate-private marker),
-  `MAX_SCENE_DEPTH` = 32, `SceneBackend { Loaded(Arc<DynamicDelta>),
-  Failed(Arc<str>) }` (asset section, by the scene's key), `SceneUploader`
-  (Parallel block: inboxes requesting `Scene::LOADED`/`RELEASE`, output
-  `AssetStore<SceneBackend>`).
+  `MAX_PREFAB_DEPTH` = 32, `PrefabBackend { Loaded(Arc<DynamicDelta>),
+  Failed(Arc<str>) }` (asset section, by the scene's key), `PrefabUploader`
+  (Parallel block: inboxes requesting `Prefab::LOADED`/`RELEASE`, output
+  `AssetStore<PrefabBackend>`).
 - `world.rs`: `World` (spawn, despawn (removes from every storage), `get_mut` (direct changes),
   insert/remove/get, `storage::<T>()`, `entities()`, `dropped()`). **Change
   tracking**: `watch::<S>()` adds a `Watch` (per type of the set, a log of
@@ -226,16 +226,16 @@ blocks, port marks, order edges and `MergeMode::Drain`
   from its parent. `Children` changes are touched, so watches see them. **Prefabs**: `insert` of a `PrefabInstance` whose scene differs from the
   entity's old one adds `Unexpanded { depth: 0 }`; `remove` of it drops
   the marker. `expand_prefabs()` loops until nothing changes: for each
-  marked entity, its scene's `SceneBackend` (missing: keep waiting;
+  marked entity, its scene's `PrefabBackend` (missing: keep waiting;
   failed, or no `PrefabInstance`: unmark), `data.spawn_on(self, entity)` (the
   delta's `root`, set by the scene importer for one top entity, is the
   entity itself: its own components stay, `Tags` united, its `Animator`
   told where it's placed, `Animator::place`), other roots
   (entities without a `Parent`) parented to the entity, its `Behaviour`s
-  given their `instance`, each entity it made a `SceneIndex { instance,
+  given their `instance`, each entity it made a `PrefabIndex { instance,
   index }` (its place in the scene's file: how the scene editor names the
   file's entities; one it has already is kept), nested markers
-  get `depth + 1`; nothing past `MAX_SCENE_DEPTH`. `EditorOnly` marks the
+  get `depth + 1`; nothing past `MAX_PREFAB_DEPTH`. `EditorOnly` marks the
   scene editor's own entities (its camera) in the world it lends to Play:
   kept when a play is cleared away.
 - `tags.rs` ([tags](../design/tags.md)): `Tags` (an entity's, read-only

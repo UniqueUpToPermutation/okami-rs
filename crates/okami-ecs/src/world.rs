@@ -8,12 +8,12 @@ use std::{
 use okami_asset::AssetKey;
 
 use crate::{
-    Animator, AssetSet, Behaviour, Changed, Children, Component, ComponentSet, DatabaseDelta, Entity, Parent, PrefabInstance, SceneBackend,
+    Animator, AssetSet, Behaviour, Changed, Children, Component, ComponentSet, DatabaseDelta, Entity, Parent, PrefabInstance, PrefabBackend,
     SparseSet,
     delta::Logs,
     entity::{Adopted, Entities},
     hierarchy::{Unplaced, WorldTransform},
-    scene::{MAX_SCENE_DEPTH, SceneIndex, Unexpanded},
+    prefab::{MAX_PREFAB_DEPTH, PrefabIndex, Unexpanded},
     storage::AnyStorage,
     tags::{TagSets, Tags},
 };
@@ -216,9 +216,9 @@ impl World {
 
     /// Give every entity with a new [`PrefabInstance`] its scene's entities, as
     /// children (a scene with one top entity: that one is this entity,
-    /// [`DynamicDelta::set_root`](crate::DynamicDelta::set_root)), if the scene's data is here ([`SceneBackend`], in the
+    /// [`DynamicDelta::set_root`](crate::DynamicDelta::set_root)), if the scene's data is here ([`PrefabBackend`], in the
     /// asset section); the others wait (a scene that failed: they stay
-    /// empty). Nested prefabs expand too, down to [`MAX_SCENE_DEPTH`].
+    /// empty). Nested prefabs expand too, down to [`MAX_PREFAB_DEPTH`].
     /// Database store runs it at the end of every step.
     pub fn expand_prefabs(&mut self) {
         loop {
@@ -228,19 +228,19 @@ impl World {
             };
             let mut progress = false;
             for (entity, depth) in pending {
-                let backend = self.get::<PrefabInstance>(entity).map(|p| self.asset::<SceneBackend>(p.prefab.key()).cloned());
+                let backend = self.get::<PrefabInstance>(entity).map(|p| self.asset::<PrefabBackend>(p.prefab.key()).cloned());
                 let data = match backend {
                     Some(None) => continue, // not loaded yet
-                    Some(Some(SceneBackend::Loaded(data))) => Some(data),
-                    Some(Some(SceneBackend::Failed(_))) | None => None,
+                    Some(Some(PrefabBackend::Loaded(data))) => Some(data),
+                    Some(Some(PrefabBackend::Failed(_))) | None => None,
                 };
                 self.storage_mut::<Unexpanded>().remove(entity);
                 progress = true;
-                let Some(data) = data.filter(|_| depth < MAX_SCENE_DEPTH) else { continue };
+                let Some(data) = data.filter(|_| depth < MAX_PREFAB_DEPTH) else { continue };
                 let own_behaviour = self.get::<Behaviour>(entity).is_some();
                 for (index, local) in data.spawn_on(self, entity).into_iter().enumerate() {
-                    if self.get::<SceneIndex>(local).is_none() {
-                        self.insert(local, SceneIndex { instance: entity, index: index as u32 });
+                    if self.get::<PrefabIndex>(local).is_none() {
+                        self.insert(local, PrefabIndex { instance: entity, index: index as u32 });
                     }
                     // Which instance its behaviours are of (its own, if the
                     // entity placing the scene has some, aren't the scene's).

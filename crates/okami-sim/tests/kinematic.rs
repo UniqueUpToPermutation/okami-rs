@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use okami_ecs::{DynamicDelta, Ecs, Entity, Parent, PrefabInstance, Scene, SceneBackend};
+use okami_ecs::{DynamicDelta, Ecs, Entity, Parent, PrefabInstance, Prefab, PrefabBackend};
 use okami_block::{Block, In, Io, Out, Ports};
 use okami_ecs::Query;
 use okami_sim::{
@@ -17,9 +17,9 @@ use okami_visual::{Transform, glam::Vec3};
 /// at y 0), and a capsule body 1.6 tall standing 2 above it.
 fn world(ecs: &Ecs, with_collider: bool) -> Entity {
     let registry = Registry::new();
-    let scene = registry.insert(&ContentPort::made_in_code(|_| {}), "gen:level", Scene::default(), DynamicDelta::new());
+    let scene = registry.insert(&ContentPort::made_in_code(|_| {}), "gen:level", Prefab::default(), DynamicDelta::new());
     let mut world = ecs.world_mut();
-    world.set_asset(scene.key(), SceneBackend::Loaded(Arc::new(DynamicDelta::new())));
+    world.set_asset(scene.key(), PrefabBackend::Loaded(Arc::new(DynamicDelta::new())));
     let level = world.spawn();
     world.insert(level, PrefabInstance::new(scene));
     let floor = world.spawn();
@@ -154,9 +154,9 @@ fn a_teleport_puts_a_body_there_that_step() {
 /// sprite layered in front): it meets them as though at z 0.
 fn world_2d(ecs: &Ecs, z: f32) -> Entity {
     let registry = Registry::new();
-    let scene = registry.insert(&ContentPort::made_in_code(|_| {}), "gen:level2d", Scene::default(), DynamicDelta::new());
+    let scene = registry.insert(&ContentPort::made_in_code(|_| {}), "gen:level2d", Prefab::default(), DynamicDelta::new());
     let mut world = ecs.world_mut();
-    world.set_asset(scene.key(), SceneBackend::Loaded(Arc::new(DynamicDelta::new())));
+    world.set_asset(scene.key(), PrefabBackend::Loaded(Arc::new(DynamicDelta::new())));
     let level = world.spawn();
     world.insert(level, PrefabInstance::new(scene));
     for (at, size) in [(Vec3::new(0.0, -0.5, 0.0), [20.0, 1.0]), (Vec3::new(2.5, 2.0, 0.0), [1.0, 4.0])] {

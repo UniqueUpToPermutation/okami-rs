@@ -21,7 +21,7 @@ library and the `okami-content-builder` executable (`src/bin/`).
   material and mesh (no sources: generators' outputs), skeleton,
   generator (`.gen.toml` libraries, and a scene's generators: every
   generated texture, material and mesh is an output of one,
-  scene-generators.md), scene (`okami_ecs::SceneImporter`: content depends on
+  scene-generators.md), scene (`okami_ecs::PrefabImporter`: content depends on
   okami-ecs for it); `add::<I>()`). `AnyImporter::handles(file_name)`
   matches a **name suffix** (`okami_asset::import::handles`), so an
   extension may have several parts (`gen.toml`).

@@ -12,7 +12,7 @@
 //!         the emptied delta (None: none yet) ── EMPTY_RENDER_DELTA keeps the newest,
 //!  Parallel   database load: the queries                                     returns the one before)
 //!         SimParallel: SceneClock, the clock (SIM_STEP, the scene's   Parallel: database load applies them
-//!         time), SceneUploader (the scenes content loaded),
+//!         time), PrefabUploader (the scenes content loaded),
 //!         DefaultScene, PropagateTransforms, the game's blocks
 //!         Database store: the step's writes; what changed in                   ▲
 //!         the scene (RenderSet), as a RenderDelta                         │
@@ -126,7 +126,7 @@ pub const SCENE_STARTED: Tag<bool> = Tag::named("okami_sim::scene_started");
 /// scene on its first step, Play's when the editor starts one. Provided by
 /// the workstream's Begin ([`SimBegin`], [`play::AwaitPlay`]), taken by
 /// [`DefaultScene`] (and [`SceneClock`], whose time starts again).
-pub const START_SCENE: Tag<Option<okami_visual::okami_asset::Resource<okami_ecs::Scene>>> = Tag::named("okami_sim::start_scene");
+pub const START_SCENE: Tag<Option<okami_visual::okami_asset::Resource<okami_ecs::Prefab>>> = Tag::named("okami_sim::start_scene");
 
 /// An emptied delta, back from the renderer, from the Begin phase to the
 /// End phase, which hands it to database store to fill next (`None`: one of the

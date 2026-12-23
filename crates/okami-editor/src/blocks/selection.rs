@@ -1,7 +1,7 @@
 //! [`SelectionBlock`]: what's selected.
 
 use okami_block::{Block, In, Io, Out, Ports};
-use okami_ecs::{Entity, Query, SceneIndex, Store};
+use okami_ecs::{Entity, Query, PrefabIndex, Store};
 use okami_protocol::scene::{ComponentText, MadeRef, SceneCommand, SceneEvent};
 use okami_sim::voxel::BrushMade;
 
@@ -31,7 +31,7 @@ pub struct SelectionBlock {
     #[input(requests = PLAY_PHASE)]
     pub phase: In<PlayPhase>,
     #[input]
-    pub entities: In<Query<(SceneIndex,)>>,
+    pub entities: In<Query<(PrefabIndex,)>>,
     #[input]
     pub marked: In<Query<(Selected,)>>,
     #[input]

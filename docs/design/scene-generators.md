@@ -281,7 +281,7 @@ One graph, three ways a value is computed:
   texture graph of one output, a material, a `MeshSource`), checked, in
   build order. Next: a generator importer whose steps are today's
   texture, material and mesh importers.
-- **okami-ecs:** `SceneImporter` replaces parts with built paths and
+- **okami-ecs:** `PrefabImporter` replaces parts with built paths and
   writes the compiled scene; `PrefabInstance` gains `parameters` (later).
 - **okami-content:** the build graph orders generator files and scenes by
   what they name of each other; the manifest's keys cover generator

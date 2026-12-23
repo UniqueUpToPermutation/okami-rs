@@ -98,7 +98,7 @@ them, as `EditScene`'s do now.
 
 | What | Owner | How others see it |
 |---|---|---|
-| The file's entities, in file order | prefab expansion (§2) | a `SceneIndex(i)` component on each, queried |
+| The file's entities, in file order | prefab expansion (§2) | a `PrefabIndex(i)` component on each, queried |
 | What's selected | `selection` | a pin (`SELECTION`) this step |
 | The editor's camera (orbit or through) | `view` | its entity's `Camera` and `Transform`, queried (start of the step) |
 | The scene's camera to look through | nobody: it stays in the world (§3) | queried |
@@ -126,7 +126,7 @@ asset of its own (as `Editor::play` already does for Play) and puts a
   maze), the next design, run there, seen in the editor and the game alike.
 
 **File order:** the protocol names entities by their place in the file.
-Prefab expansion will put a `SceneIndex(i)` on each entity it makes (`i`:
+Prefab expansion will put a `PrefabIndex(i)` on each entity it makes (`i`:
 its `[[entity]]` in its scene), so the editor finds "the file's entity 3"
 by querying the root's children. Nested scenes' entities carry their own
 scene's indices; the editor only counts those under its root directly (as
@@ -251,7 +251,7 @@ The editor works after each step; the tests above stay green.
 
 Steps 1–4 are built (2–3 together).
 
-1. **Groundwork, each tested alone:** prefab expansion puts `SceneIndex` on
+1. **Groundwork, each tested alone:** prefab expansion puts `PrefabIndex` on
    what it makes (okami-ecs); `World::restart_changes`, database load
    keeping others' tracks (okami-ecs); the renderer's `ViewCamera`
    (okami-visual: `Frame` takes the first camera today).

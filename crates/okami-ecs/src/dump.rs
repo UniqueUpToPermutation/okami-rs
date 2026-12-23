@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::{
     Children, ComponentRegistry, Entity, Name, Parent, World, animation::Animator, behaviour::Behaviour,
-    scene::Unexpanded,
+    prefab::Unexpanded,
 };
 
 /// A world as a `.scene.toml` ([`dump_world`]).

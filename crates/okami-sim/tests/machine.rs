@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use okami_block::{Block, In, Io, Out, Ports, Workstream};
-use okami_ecs::{Ecs, Name, SceneBackend, SceneImporter, SceneParams, TrackControl};
+use okami_ecs::{Ecs, Name, PrefabBackend, PrefabImporter, PrefabParams, TrackControl};
 use okami_sim::{GameBlock, SIM_STEP, SimParallel, SimSettings, SimStep};
 use okami_visual::{
     Transform,
@@ -76,11 +76,11 @@ impl Block for Halt {
 
 fn sim(ecs: &Ecs) -> Workstream {
     let cx = LoadContext::new(Registry::new());
-    let compiled = SceneImporter::compile(SCENE.as_bytes(), &SceneParams::default()).unwrap();
-    let (front, data) = SceneImporter::load(&compiled, &cx).unwrap();
+    let compiled = PrefabImporter::compile(SCENE.as_bytes(), &PrefabParams::default()).unwrap();
+    let (front, data) = PrefabImporter::load(&compiled, &cx).unwrap();
     let registry = Registry::new();
     let scene = registry.insert(&ContentPort::made_in_code(|_| {}), "gen:machine", front, data.clone());
-    ecs.world_mut().set_asset(scene.key(), SceneBackend::Loaded(Arc::new(data)));
+    ecs.world_mut().set_asset(scene.key(), PrefabBackend::Loaded(Arc::new(data)));
     let settings = SimSettings { deltas: 1000, fixed_dt: Some(0.5), ..SimSettings::default() };
     let parallel = SimParallel::default().with_scene(Some(scene)).with_game([GameBlock::new("halt", Halt::default())]);
     okami_sim::workstream_with_parallel(&settings, ecs, parallel).unwrap()
@@ -178,11 +178,11 @@ impl Block for Stop {
 fn a_spin_fading_to_rest_never_jumps() {
     let ecs = Ecs::new();
     let cx = LoadContext::new(Registry::new());
-    let compiled = SceneImporter::compile(SPIN.as_bytes(), &SceneParams::default()).unwrap();
-    let (front, data) = SceneImporter::load(&compiled, &cx).unwrap();
+    let compiled = PrefabImporter::compile(SPIN.as_bytes(), &PrefabParams::default()).unwrap();
+    let (front, data) = PrefabImporter::load(&compiled, &cx).unwrap();
     let registry = Registry::new();
     let scene = registry.insert(&ContentPort::made_in_code(|_| {}), "gen:spin", front, data.clone());
-    ecs.world_mut().set_asset(scene.key(), SceneBackend::Loaded(Arc::new(data)));
+    ecs.world_mut().set_asset(scene.key(), PrefabBackend::Loaded(Arc::new(data)));
     let settings = SimSettings { deltas: 1000, fixed_dt: Some(0.5), ..SimSettings::default() };
     let parallel = SimParallel::default().with_scene(Some(scene)).with_game([GameBlock::new("stop", Stop::default())]);
     let mut ws = okami_sim::workstream_with_parallel(&settings, &ecs, parallel).unwrap();

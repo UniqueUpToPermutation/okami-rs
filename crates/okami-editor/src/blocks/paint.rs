@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 
 use okami_block::{Block, In, Io, Out, Ports};
-use okami_ecs::{Entity, Parent, Query, SceneIndex, Store, WorldTransform};
+use okami_ecs::{Entity, Parent, Query, PrefabIndex, Store, WorldTransform};
 use okami_protocol::scene::{
     GizmoMode, PaintShape, Pointer, PointerButton, PointerKind, SceneCommand, SceneEvent, VoxelIcon, VoxelSet,
 };
@@ -17,9 +17,9 @@ use okami_visual::{
 use super::{COMMANDS, EDITED, Edited, PLAY_PHASE, POINTER_LEFT, PlayPhase, SIZE, Selected};
 
 /// The grids: their cells, their place in a file, where they are.
-type Grids = Query<(VoxelGrid, Option<SceneIndex>, Option<WorldTransform>)>;
+type Grids = Query<(VoxelGrid, Option<PrefabIndex>, Option<WorldTransform>)>;
 /// The pixel grids, the same.
-type PixelGrids = Query<(PixelGrid, Option<SceneIndex>, Option<WorldTransform>)>;
+type PixelGrids = Query<(PixelGrid, Option<PrefabIndex>, Option<WorldTransform>)>;
 
 /// A pixel grid as the tool paints it: a voxel grid one layer deep (its
 /// cells at z = 0, as it keeps them).
@@ -55,7 +55,7 @@ struct Target {
     world: Mat4,
 }
 /// The file's overrides of what brushes made: under their grid's entity.
-type Overrides = Query<(BrushOverride, Parent, SceneIndex)>;
+type Overrides = Query<(BrushOverride, Parent, PrefabIndex)>;
 
 /// An override of what a cell's brush made, in the edited file.
 struct FileOverride {

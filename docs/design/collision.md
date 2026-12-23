@@ -457,7 +457,7 @@ of what's drawn: **only components are serialized** (decision 15).
   - **Hulls and meshes** are assets, as meshes and textures are: the
     component holds a `Resource<ConvexHull>` (or `Resource<TriangleMesh>`)
     by the asset's path, so everything naming `rocks/boulder.hull` shares
-    one. **The sim keeps their backends**: a block (as `SceneUploader` does
+    one. **The sim keeps their backends**: a block (as `PrefabUploader` does
     for scenes) turns `Loaded<T>` into an `Arc<dyn Collider>` in the ECS's
     asset section by the asset's key and drops it on `Release<T>`.
     `ColliderChanges` looks the `Arc` up there, so the delta carries no

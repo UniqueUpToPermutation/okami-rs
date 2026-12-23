@@ -1,7 +1,7 @@
 //! [`GizmoBlock`]: the move, rotate and scale gizmo.
 
 use okami_block::{Block, In, Io, Out, Ports};
-use okami_ecs::{Entity, Parent, Query, SceneIndex, Store, WorldTransform};
+use okami_ecs::{Entity, Parent, Query, PrefabIndex, Store, WorldTransform};
 use okami_protocol::scene::MadeRef;
 use okami_sim::voxel::BrushMade;
 use okami_protocol::scene::{GizmoMode, Pointer, PointerButton, PointerKind, SceneCommand, SceneEvent, Snap};
@@ -66,13 +66,13 @@ struct Drag {
 
 /// The selected entities, their place in the file (none: a brush made
 /// it) and where they are.
-type SelectedQuery = Query<(Selected, Option<SceneIndex>, Option<WorldTransform>)>;
+type SelectedQuery = Query<(Selected, Option<PrefabIndex>, Option<WorldTransform>)>;
 
 /// What the world says, for the gizmo: read at the start of the step.
 struct Scene<'a> {
     selected: &'a SelectedQuery,
     edited: Edited,
-    indices: &'a Query<(SceneIndex,)>,
+    indices: &'a Query<(PrefabIndex,)>,
     mades: &'a Query<(BrushMade,)>,
     transforms: &'a Query<(Transform,)>,
     parents: &'a Query<(Parent,)>,
@@ -113,7 +113,7 @@ pub struct GizmoBlock {
     #[input]
     pub selected: In<SelectedQuery>,
     #[input]
-    pub indices: In<Query<(SceneIndex,)>>,
+    pub indices: In<Query<(PrefabIndex,)>>,
     #[input]
     pub mades: In<Query<(BrushMade,)>>,
     #[input]

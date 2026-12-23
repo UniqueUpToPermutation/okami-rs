@@ -99,11 +99,11 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
 
 - `scene uploader`: the scenes content loaded (nested prefabs), as the sim's.
 - `scene text` (`SceneText`): **a scene from text** is read as a file is
-  (`SceneImporter::load`, through a `LoadContext` whose ports are
+  (`PrefabImporter::load`, through a `LoadContext` whose ports are
   content's; unsaved text never touches disk), registered as a scene made
   in code (`editor:scene/<n>`), its data set in the world's asset section
   and **placed by a `PrefabInstance`** on a root of its own: database store expands
-  it as the game's are, and gives each entity it makes a `SceneIndex {
+  it as the game's are, and gives each entity it makes a `PrefabIndex {
   instance, index }` (the file's `[[entity]]` `index`: how the protocol
   names entities). The old scene's root is despawned, its data removed
   once nothing is placed from it. A text that doesn't load is an `error`;

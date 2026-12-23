@@ -373,7 +373,7 @@ fn generators_build_materials_and_meshes_and_load_what_they_name() {
 
 #[test]
 fn scenes_build_and_load_the_scenes_they_nest() {
-    use okami_ecs::{Name, PrefabInstance, Scene};
+    use okami_ecs::{Name, PrefabInstance, Prefab};
 
     let root = scratch("scenes");
     let content = root.join("content");
@@ -399,8 +399,8 @@ fn scenes_build_and_load_the_scenes_they_nest() {
     let mut engine = Engine::new();
     let root = Content::new(&out, Importers::builtin()).with_registry(registry.clone());
     engine.add(runtime::WORKSTREAM, Workstream::build(root).unwrap());
-    let scenes = ContentPort::<Scene>::from_engine(&engine).expect("a scene loader");
-    let loaded = engine.listen_tag(Scene::LOADED, Delivery::Queue(8)).unwrap();
+    let scenes = ContentPort::<Prefab>::from_engine(&engine).expect("a scene loader");
+    let loaded = engine.listen_tag(Prefab::LOADED, Delivery::Queue(8)).unwrap();
 
     let main = registry.load(&scenes, "scenes/main.scene.toml");
     engine.step_all();
@@ -437,7 +437,7 @@ impl okami_ecs::Component for Model {}
 
 #[test]
 fn a_scene_is_sent_once_the_assets_it_names_have_settled() {
-    use okami_ecs::{ComponentRegistry, Scene};
+    use okami_ecs::{ComponentRegistry, Prefab};
 
     let _ = ComponentRegistry::global().write().unwrap().add::<Model>("Model");
     let root = scratch("scene-waits");
@@ -466,8 +466,8 @@ fn a_scene_is_sent_once_the_assets_it_names_have_settled() {
     let mut engine = Engine::new();
     let root = Content::new(&out, Importers::builtin()).with_registry(registry.clone());
     engine.add(runtime::WORKSTREAM, Workstream::build(root).unwrap());
-    let scenes = ContentPort::<Scene>::from_engine(&engine).unwrap();
-    let scene_mail = engine.listen_tag(Scene::LOADED, Delivery::Queue(8)).unwrap();
+    let scenes = ContentPort::<Prefab>::from_engine(&engine).unwrap();
+    let scene_mail = engine.listen_tag(Prefab::LOADED, Delivery::Queue(8)).unwrap();
     let mesh_mail = engine.listen_tag(Mesh::LOADED, Delivery::Queue(8)).unwrap();
 
     let room = registry.load(&scenes, "scenes/room.scene.toml");

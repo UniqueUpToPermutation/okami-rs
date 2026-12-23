@@ -28,7 +28,7 @@ use std::{
 };
 
 use okami_block::{Engine, In, Inbox, Outbox, Phase, Phased, Workstream, WorkstreamId};
-use okami_ecs::{Ecs, EcsParallel, EditorOnly, Entity, Scene};
+use okami_ecs::{Ecs, EcsParallel, EditorOnly, Entity, Prefab};
 use okami_engine::{Configure, Context, Module, ModuleError, Schedule};
 use okami_preview::{
     encode::add_encoder,
@@ -105,7 +105,7 @@ pub fn add_editor(
     port::<Mesh>(engine, &load);
     port::<Skeleton>(engine, &load);
     port::<Material>(engine, &load);
-    port::<Scene>(engine, &load);
+    port::<Prefab>(engine, &load);
     port::<BrushSet>(engine, &load);
 
     let camera = {

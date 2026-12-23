@@ -234,11 +234,11 @@ scene's from there when it's there. `Item::for_key` names the pictures for both.
   its compiled entities loaded from `out` (`okami_content::load` through
   `ContentPort::loading_in` ports), **the engine's components only**
   (`okami_visual::register_components`; a game's skipped,
-  `SceneImporter::load_known`: owner's pick, "Engine parts only"),
+  `PrefabImporter::load_known`: owner's pick, "Engine parts only"),
   **nested scenes expanded** (a `PrefabInstance`'s scene, a glTF file's or a
   scene file's: kept as its port loads it, which blocks, so all are in
   with the scene's data; put in the world's asset section as
-  `SceneBackend`s, then `World::expand_prefabs`, as a game's database
+  `PrefabBackend`s, then `World::expand_prefabs`, as a game's database
   store does; a nested scene with a game's components fails to load and
   stays empty); a glTF file is drawn by `SceneView::model`: one entity
   with a `PrefabInstance` of it, so its default scene, as a scene naming it would

@@ -1,7 +1,7 @@
 //! [`MadeList`]: what brushes made, for the Scene panel.
 
 use okami_block::{Block, In, Io, Out, Ports};
-use okami_ecs::{Parent, Query, SceneIndex};
+use okami_ecs::{Parent, Query, PrefabIndex};
 use okami_protocol::scene::{MadeItem, SceneEvent};
 use okami_sim::voxel::BrushMade;
 
@@ -22,7 +22,7 @@ pub struct MadeList {
     #[input(requests = PLAY_PHASE)]
     pub phase: In<PlayPhase>,
     #[input]
-    pub indices: In<Query<(SceneIndex,)>>,
+    pub indices: In<Query<(PrefabIndex,)>>,
     #[input]
     pub mades: In<Query<(BrushMade, Option<Parent>)>>,
     #[output]

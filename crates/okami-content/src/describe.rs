@@ -17,7 +17,7 @@ impl ImporterProperties for ShaderImporter {}
 impl ImporterProperties for MeshImporter {}
 impl ImporterProperties for BrushesImporter {}
 impl ImporterProperties for SkeletonImporter {}
-impl ImporterProperties for okami_ecs::SceneImporter {}
+impl ImporterProperties for okami_ecs::PrefabImporter {}
 
 impl ImporterProperties for okami_asset::import::GltfImporter {
     fn properties() -> Vec<PropertySchema> {

@@ -12,7 +12,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use okami_ecs::{Entity, PrefabInstance, Scene, SceneBackend, SceneImporter, World, WorldTransform, propagate_transforms};
+use okami_ecs::{Entity, PrefabInstance, Prefab, PrefabBackend, PrefabImporter, World, WorldTransform, propagate_transforms};
 use okami_visual::{
     Ambient, Camera, EditorIcon, Light, PlacedCamera, RenderDelta, RenderSceneGlobals, Transform,
     okami_asset::{
@@ -61,18 +61,18 @@ fn port<I: Importer>(cx: &LoadContext, out: &Path, mail: Option<Mail<Loaded<I::A
 }
 
 /// Nested scenes as their port loaded them.
-type Nested = Arc<Mutex<Vec<Loaded<Scene>>>>;
+type Nested = Arc<Mutex<Vec<Loaded<Prefab>>>>;
 
 impl SceneView {
     /// The scene `path` of the compiled content `out`, its assets in
     /// `registry` and mailed through `mail`, its background `clear`.
     pub fn new(registry: &Registry, mail: &AssetMail, out: &Path, path: &str, clear: Vec4) -> Result<Self, String> {
         let (load, nested) = loading(registry, mail, out);
-        let compiled = okami_content::compiled_path(out, path, SceneImporter::OUTPUT);
+        let compiled = okami_content::compiled_path(out, path, PrefabImporter::OUTPUT);
         let bytes = std::fs::read(&compiled).map_err(|err| ContentError::io(&compiled)(err).to_string())?;
         // A game's components (this program doesn't know them) skipped.
         let (_, data, _skipped) =
-            load.within(path, || SceneImporter::load_known(&bytes, &load)).map_err(|err| err.to_string())?;
+            load.within(path, || PrefabImporter::load_known(&bytes, &load)).map_err(|err| err.to_string())?;
         let mut world = World::new();
         data.spawn_into(&mut world);
         Ok(Self::finish(world, load, &nested, registry, mail, clear))
@@ -83,7 +83,7 @@ impl SceneView {
     /// own camera if it has one.
     pub fn model(registry: &Registry, mail: &AssetMail, out: &Path, path: &str, clear: Vec4) -> Result<Self, String> {
         let (load, nested) = loading(registry, mail, out);
-        let scene = load.load::<Scene>(path).map_err(|err| err.to_string())?;
+        let scene = load.load::<Prefab>(path).map_err(|err| err.to_string())?;
         if let Some(Err(err)) = nested.lock().unwrap_or_else(|e| e.into_inner()).iter().map(|l| &l.result).next() {
             return Err(err.to_string());
         }
@@ -100,8 +100,8 @@ impl SceneView {
         // entities in, as a running game's database store does.
         for loaded in std::mem::take(&mut *nested.lock().unwrap_or_else(|e| e.into_inner())) {
             let backend = match loaded.result {
-                Ok(contents) => SceneBackend::Loaded(contents.data),
-                Err(err) => SceneBackend::Failed(err),
+                Ok(contents) => PrefabBackend::Loaded(contents.data),
+                Err(err) => PrefabBackend::Failed(err),
             };
             world.set_asset(loaded.key, backend);
         }
@@ -174,7 +174,7 @@ fn loading(registry: &Registry, mail: &AssetMail, out: &Path) -> (LoadContext, N
     load.set_port(port::<MaterialImporter>(&load, out, Some(mail.materials.clone())));
     let nested: Nested = Arc::new(Mutex::new(Vec::new()));
     let keep = nested.clone();
-    load.set_port(port::<SceneImporter>(
+    load.set_port(port::<PrefabImporter>(
         &load,
         out,
         Some(Arc::new(move |loaded| keep.lock().unwrap_or_else(|e| e.into_inner()).push(loaded))),

@@ -549,7 +549,7 @@ const STD_CRATES: [&str; 3] = ["core", "alloc", "std"];
 const FILTERS: [&str; 2] = ["With", "Without"];
 
 /// ECS wrappers always looked past: the asset section's, whose one
-/// parameter is what matters (`Assets<SceneBackend>` opens `SceneBackend`).
+/// parameter is what matters (`Assets<PrefabBackend>` opens `PrefabBackend`).
 const WRAPPERS: [&str; 2] = ["Assets", "AssetStore"];
 
 /// The type to open for a full type name: the outermost one with a path
@@ -1604,8 +1604,8 @@ mod tests {
         assert_eq!(source_type("core::option::Option<x::Values>", true).as_deref(), Some("x::Values"));
         assert_eq!(source_type("okami_ecs::query::With<x::Frozen>", true).as_deref(), Some("x::Frozen"));
         // The asset section's wrappers: what they hold, on the line too.
-        let assets = "okami_ecs::query::Assets<okami_ecs::scene::SceneBackend>";
-        assert_eq!(source_type(assets, false).as_deref(), Some("okami_ecs::scene::SceneBackend"));
+        let assets = "okami_ecs::query::Assets<okami_ecs::scene::PrefabBackend>";
+        assert_eq!(source_type(assets, false).as_deref(), Some("okami_ecs::scene::PrefabBackend"));
         let store = "okami_ecs::store::AssetStore<x::Backend>";
         assert_eq!(source_type(store, false).as_deref(), Some("x::Backend"));
         assert_eq!(source_type("f32", false), None, "a primitive has no source here");

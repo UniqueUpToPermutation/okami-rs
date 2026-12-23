@@ -9,7 +9,7 @@ use okami_asset::{
     import::{Importer, LoadContext},
 };
 use okami_ecs::{
-    Animator, Children, Entity, Name, Parent, PrefabInstance, SceneBackend, SceneImporter, SceneParams, Tags, World, check_tag,
+    Animator, Children, Entity, Name, Parent, PrefabInstance, PrefabBackend, PrefabImporter, PrefabParams, Tags, World, check_tag,
     declare_tags, declared_tags,
 };
 
@@ -44,10 +44,10 @@ fn the_world_keeps_each_tags_entities() {
     assert!(world.tagged("goal").is_none());
 }
 
-fn load(text: &str) -> Result<SceneBackend, String> {
-    let compiled = SceneImporter::compile(text.as_bytes(), &SceneParams::default()).map_err(|e| e.to_string())?;
-    let (_, data) = SceneImporter::load(&compiled, &LoadContext::new(Registry::new())).map_err(|e| e.to_string())?;
-    Ok(SceneBackend::Loaded(Arc::new(data)))
+fn load(text: &str) -> Result<PrefabBackend, String> {
+    let compiled = PrefabImporter::compile(text.as_bytes(), &PrefabParams::default()).map_err(|e| e.to_string())?;
+    let (_, data) = PrefabImporter::load(&compiled, &LoadContext::new(Registry::new())).map_err(|e| e.to_string())?;
+    Ok(PrefabBackend::Loaded(Arc::new(data)))
 }
 
 /// A world with `text`'s scene placed under a level by an entity with `own`
@@ -57,7 +57,7 @@ fn placed(text: &str, own: impl FnOnce(&mut World, Entity)) -> (World, Entity, E
     let scene = registry.insert(
         &ContentPort::made_in_code(|_| {}),
         "gen:placed",
-        okami_ecs::Scene::default(),
+        okami_ecs::Prefab::default(),
         okami_ecs::DynamicDelta::new(),
     );
     let mut world = World::new();

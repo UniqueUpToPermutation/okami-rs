@@ -29,7 +29,7 @@
 
 use okami_block::{In, Inbox, Io, Out, Outbox, Phased, Ports, SHOULD_LOOP, Tag, Waited, Workstream};
 use okami_ecs::{
-    ComponentRegistry, Dump, Ecs, EcsParallel, EditorOnly, Entity, Query, Scene, Store, World, WorldTransform,
+    ComponentRegistry, Dump, Ecs, EcsParallel, EditorOnly, Entity, Query, Prefab, Store, World, WorldTransform,
 };
 use okami_visual::{Camera, PlacedCamera, RenderDelta, Transform, ViewCamera, glam::Mat4, okami_asset::Resource};
 
@@ -159,7 +159,7 @@ pub struct AwaitPlay {
     #[output(provides = SIM_CLOCK)]
     pub step: Out<SimStep>,
     #[output(provides = START_SCENE)]
-    pub start: Out<Option<Resource<Scene>>>,
+    pub start: Out<Option<Resource<Prefab>>>,
     #[output(provides = EMPTY_RENDER_DELTA)]
     pub empty_render_delta: Out<Option<RenderDelta>>,
     #[output(provides = PLAY_STEP)]

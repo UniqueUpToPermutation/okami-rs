@@ -3,7 +3,7 @@
 use std::collections::VecDeque;
 
 use okami_block::{Block, In, Inbox, Io, Out, Ports};
-use okami_ecs::{Entity, Parent, Query, SceneIndex};
+use okami_ecs::{Entity, Parent, Query, PrefabIndex};
 use okami_sim::voxel::BrushMade;
 use okami_protocol::scene::SceneEvent;
 use okami_visual::{PICKED, PickRequest, Picked};
@@ -38,7 +38,7 @@ pub struct Pick {
     #[input(requests = EDITED)]
     pub edited: In<Edited>,
     #[input]
-    pub entities: In<Query<(SceneIndex,)>>,
+    pub entities: In<Query<(PrefabIndex,)>>,
     #[input]
     pub parents: In<Query<(Parent,)>>,
     #[input]
@@ -100,7 +100,7 @@ impl Block for Pick {
 /// the file's entity holding it (none: it's the file's own, or no brush's).
 fn made_under_file(
     edited: &Edited,
-    entities: &Query<(SceneIndex,)>,
+    entities: &Query<(PrefabIndex,)>,
     parents: &Query<(Parent,)>,
     mades: &Query<(BrushMade,)>,
     entity: Option<Entity>,

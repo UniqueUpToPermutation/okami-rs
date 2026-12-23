@@ -84,24 +84,24 @@ scene = "scenes/tree.scene.toml"
   that name the file and the entity.
 - **Asset fields** (`Resource<T>`) are written as content paths; loading
   resolves them through the registry, so a scene holds its assets alive.
-- An importer (`SceneImporter`, `.scene.toml`) checks the file at build
+- An importer (`PrefabImporter`, `.scene.toml`) checks the file at build
   time and compiles it as is (TOML).
 
 ## 2. The asset (S2, S3, Proposal)
 
-- `Scene` (front end: entity names and parents, so code can find
+- `Prefab` (front end, `Scene` until 2026-12-23: entity names and parents, so code can find
   "cube"); its data is a `DynamicDelta` (entities numbered in file
   order, components of any registered type).
-- **Built:** `Scene`, `SceneImporter`, `PrefabInstance`, `Instantiate`,
-  `SceneUploader`, `SceneBackend` are in okami-ecs (okami-asset can't depend
+- **Built:** `Prefab`, `PrefabImporter`, `PrefabInstance`, `Instantiate`,
+  `PrefabUploader`, `PrefabBackend` are in okami-ecs (okami-asset can't depend
   on it; the data is an ECS type). Components are read at **load**, not
   build: the build's program (okami-content-builder) doesn't know a
   project's components. A `Resource<T>` field reads from a path through
   the loading thread's current `LoadContext` (`LoadContext::enter`), so
   a scene's assets load with it, and its data holds them.
-- Content's `Load<SceneImporter>` mails `Loaded<Scene>` (tag
-  `Scene::LOADED`); the sim workstream has a `SceneUploader` block (its
-  `GpuUploader`) that stores each scene's delta as a `SceneBackend` in the
+- Content's `Load<PrefabImporter>` mails `Loaded<Scene>` (tag
+  `Prefab::LOADED`); the sim workstream has a `PrefabUploader` block (its
+  `GpuUploader`) that stores each scene's delta as a `PrefabBackend` in the
   sim ECS's asset section, and drops it on `Release<Scene>`.
 
 ## 3. Instances (S4, S5, Proposal)
@@ -109,7 +109,7 @@ scene = "scenes/tree.scene.toml"
 - A store pin, `Out<Instantiate>`: `instantiate(&scene, parent) ->
   Entity` (a placeholder, like `Spawn`). Database store applies it: the
   backend's entities are spawned fresh, their local references (parent)
-  remapped, and the root gets `PrefabInstance { prefab: Resource<Scene> }` (S5).
+  remapped, and the root gets `PrefabInstance { prefab: Resource<Prefab> }` (S5).
   A scene not loaded yet: the instance waits (staged until its backend
   is there) (or fails: **Open**).
 - **Built:** the instance is an entity of its own (the placeholder
@@ -120,7 +120,7 @@ scene = "scenes/tree.scene.toml"
   file): the world marks the entity, and database store expands marked
   entities at the end of every step whose scene data is there (waiting
   otherwise; a failed scene leaves the instance empty). Nesting stops
-  at `MAX_SCENE_DEPTH` (32), so a scene that holds itself ends.
+  at `MAX_PREFAB_DEPTH` (32), so a scene that holds itself ends.
   Despawning the instance takes its entities.
 - **A scene with one top entity is that entity** (owner, 2026-12-11: "the
   way that prefabs are implemented is a little weird. The controller
@@ -256,8 +256,8 @@ ports); the blocks become children of `SimParallel`, linked by tag
    queue beside its inbox); without content, `ContentPort::direct_in`.
    Importers match a name suffix (`material.toml`); the content browser
    too (`ContentSchema::kind_for_file`).
-3. **Scenes** (done): `Scene` asset + `SceneImporter`; content serves
-   them; the sim's `SceneUploader` (backends, in `SimParallel`) and
+3. **Scenes** (done): `Prefab` asset + `PrefabImporter`; content serves
+   them; the sim's `PrefabUploader` (backends, in `SimParallel`) and
    `Out<Instantiate>` (database store); `PrefabInstance`.
 4. **The sim** (done): game blocks (S8, `register_with_game`),
    `scene = ...` (S7, `DefaultScene`; `SIM_STEP` is the scene's time,

@@ -6,7 +6,7 @@ use okami_block::{
     Phase, Block, Child, In, Inbox, Io, LateScope, Out, Outbox, Phased, Ports, Registrar, SHOULD_LOOP, Waited, Workstream,
 };
 use okami_ecs::{
-    Assets, Ecs, EcsParallel, Instantiate, PropagateTransforms, Query, Scene, SceneBackend, SceneUploader, Store,
+    Assets, Ecs, EcsParallel, Instantiate, PropagateTransforms, Query, Prefab, PrefabBackend, PrefabUploader, Store,
 };
 use okami_visual::{
     MaterialValues, RenderDelta, RenderSceneGlobals,
@@ -134,7 +134,7 @@ pub type SimRoot = Phased<SimBegin, EcsParallel<SimParallel>, Publish>;
 /// renderer made). Its blocks:
 ///
 /// - [`SceneClock`]: the clock (the scene's time, and [`SIM_STEP`]);
-/// - [`SceneUploader`]: keeps the scenes content loads, so instances can be
+/// - [`PrefabUploader`]: keeps the scenes content loads, so instances can be
 ///   made of them;
 /// - [`DefaultScene`]: instantiates the default scene once it's here, and
 ///   starts the scene's time;
@@ -149,7 +149,7 @@ pub type SimRoot = Phased<SimBegin, EcsParallel<SimParallel>, Publish>;
 #[derive(Default, okami_block::BlockDoc)]
 pub struct SimParallel {
     pub scene_clock: Child<SceneClock>,
-    pub scene_uploader: Child<SceneUploader>,
+    pub scene_uploader: Child<PrefabUploader>,
     pub default_scene: Child<DefaultScene>,
     pub animate: Child<crate::Animate>,
     pub propagate_transforms: Child<PropagateTransforms>,
@@ -163,7 +163,7 @@ pub struct SimParallel {
     pub debug_draw: Child<okami_visual::debug::CollectDebugDraw>,
     /// The default scene, until the workstream's Begin gets it (it hands
     /// it to [`DefaultScene`]).
-    pub(crate) scene: Option<Resource<Scene>>,
+    pub(crate) scene: Option<Resource<Prefab>>,
     /// The game's blocks, until `register` adds them.
     game: Vec<GameBlock>,
     /// What behaviours' blocks do, until `register` gives them to `run behaviours`.
@@ -247,7 +247,7 @@ pub fn editor_blocks(game: &[BlockFactory], voxels: &crate::voxel::VoxelTypes) -
 
 impl SimParallel {
     /// Instantiate `scene` once it's loaded; the scene's time starts then.
-    pub fn with_scene(mut self, scene: Option<Resource<Scene>>) -> Self {
+    pub fn with_scene(mut self, scene: Option<Resource<Prefab>>) -> Self {
         self.scene = scene;
         self
     }
@@ -297,7 +297,7 @@ impl Ports for SimParallel {
 impl Block for SimParallel {
     fn register(&mut self, r: &mut Registrar) {
         self.scene_clock = r.child("scene clock", SceneClock::default());
-        self.scene_uploader = r.child("scene uploader", SceneUploader::default());
+        self.scene_uploader = r.child("scene uploader", PrefabUploader::default());
         self.default_scene = r.child("default scene", DefaultScene::default());
         // Behaviours run before `animate` (their track control is its input).
         // The mouse's clicks, as rays, for their `on_click`.
@@ -337,7 +337,7 @@ impl Block for SimParallel {
 /// Instantiates the scene the workstream's Begin says to start
 /// ([`START_SCENE`]: the game's default scene, `[modules.sim] scene = ...`,
 /// on its first step; Play's, when the editor starts it) once its data is
-/// in the world ([`SceneBackend`]; a scene that failed to load gives an
+/// in the world ([`PrefabBackend`]; a scene that failed to load gives an
 /// empty instance), and says so ([`SCENE_STARTED`]): the scene's time
 /// starts that step, the step its entities are made. With no scene, it has
 /// started from the first step.
@@ -349,9 +349,9 @@ impl Block for SimParallel {
 pub struct DefaultScene {
     /// A scene to start (from Begin; `None`: no new one).
     #[input(requests = START_SCENE)]
-    pub start: In<Option<Resource<Scene>>>,
+    pub start: In<Option<Resource<Prefab>>>,
     #[input]
-    pub backends: In<Assets<SceneBackend>>,
+    pub backends: In<Assets<PrefabBackend>>,
     #[output]
     pub instantiate: Out<Instantiate>,
     #[output(provides = SCENE_STARTED)]
@@ -359,7 +359,7 @@ pub struct DefaultScene {
     /// The scene, held (so it stays loaded) until it's instantiated: the
     /// instance holds it then.
     #[state]
-    scene: Option<Resource<Scene>>,
+    scene: Option<Resource<Prefab>>,
     #[state]
     done: bool,
 }
@@ -419,7 +419,7 @@ pub struct SimBegin {
     pub step: Out<SimStep>,
     /// The scene to start, on the first step (the default scene).
     #[output(provides = START_SCENE)]
-    pub start: Out<Option<Resource<Scene>>>,
+    pub start: Out<Option<Resource<Prefab>>>,
     /// Deltas back from the renderer, waiting to be filled. Kept across
     /// rebuilds, like the timing: a delta lost would never come back.
     #[state]
@@ -429,7 +429,7 @@ pub struct SimBegin {
     /// The default scene, until it's handed on (kept across rebuilds: it's
     /// started once).
     #[state]
-    scene: Option<Resource<Scene>>,
+    scene: Option<Resource<Prefab>>,
 }
 
 impl SimBegin {
@@ -449,7 +449,7 @@ impl SimBegin {
     }
 
     /// Start `scene` on the first step.
-    pub fn with_scene(mut self, scene: Option<Resource<Scene>>) -> Self {
+    pub fn with_scene(mut self, scene: Option<Resource<Prefab>>) -> Self {
         self.scene = scene;
         self
     }
@@ -497,7 +497,7 @@ pub struct SceneClock {
     pub started: In<bool>,
     /// A new scene to start: its time starts again.
     #[input(requests = START_SCENE)]
-    pub new_scene: In<Option<Resource<Scene>>>,
+    pub new_scene: In<Option<Resource<Prefab>>>,
     #[output(provides = SIM_STEP)]
     pub step: Out<SimStep>,
     #[input]

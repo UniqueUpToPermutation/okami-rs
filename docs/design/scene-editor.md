@@ -99,12 +99,12 @@ okami-preview's, made generic over the commands (owner, 2026-12-05:
 "Isn't there a way to bring this into blocks?").
 
 - **The scene from text:** each `scene { text }` is read as the content
-  importer reads a file (`SceneImporter`, from memory: unsaved edits are
+  importer reads a file (`PrefabImporter`, from memory: unsaved edits are
   never on disk) and spawned into **a world of the editor's own, in the
   editor workstream** (`DynamicDelta::spawn_into`, whose entities come in file
   order: the file index is the entity's name in the protocol), the new
   instance before the old one goes (what both use stays loaded). Built
-  so rather than as a generated `Scene` asset swapped by a block in the
+  so rather than as a generated `Prefab` asset swapped by a block in the
   sim: paused, the editor needs no sim steps, and everything it does
   (load, move, read where things are) is then a direct change to its
   world. A text that doesn't load is an `error { message }` (the message

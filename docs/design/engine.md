@@ -182,7 +182,7 @@ host thread (main): module start/update, engine.collect_garbage, VS Code snapsho
 │                      draws; End: Repeat
 ├── okami:sim/sim       Begin: after the first n steps, parks until an applied delta comes back,
 │                      provides SIM_CLOCK { index, dt, time }; Parallel: database load, SceneClock
-│                      (the clock: SIM_STEP, the scene's time), SceneUploader (scenes),
+│                      (the clock: SIM_STEP, the scene's time), PrefabUploader (scenes),
 │                      DefaultScene, PropagateTransforms, the game's blocks, database store (makes the
 │                      delta, expands new prefabs);
 │                      End: Publish mails the delta (FRAME_DELTA), Repeat

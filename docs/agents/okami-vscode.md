@@ -314,7 +314,7 @@ library's (`core::`, `alloc::`, `std::`: `Option`, `Arc`, `Box`, `Vec`
 are looked past, as are `dyn` and `&`, which aren't paths; owner,
 2026-12-02, clicking `Option<T>` used to fail), and for a listed
 parameter, past `With`/`Without` too. The asset section's wrappers are
-always looked past (`Assets<SceneBackend>` opens `SceneBackend`, as does
+always looked past (`Assets<PrefabBackend>` opens `PrefabBackend`, as does
 `AssetStore<T>` its `T`; owner, 2026-12-03). Nothing left (`Option<f32>`,
 `String`): not a link. `take_open_type()` hands it out once; the
 Properties view posts `open_type { name }` and `propertiesView.js` calls

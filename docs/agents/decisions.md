@@ -3616,3 +3616,17 @@ for declared state) or composites (structure only); state is
 work, memos, audio; checked by an interleaving test); GPU objects of a view
 keyed by scene and view; streamed assets as versions. The owner chose
 "State" over "Cache". docs/design/scenes-and-state.md.
+
+## 2026-12-23: renames, step 1 of scenes-and-state
+
+The words of docs/design/scenes-and-state.md §1, no change in behaviour.
+The component placing a prefab, `Prefab { scene }`, is now
+`PrefabInstance { prefab }` (files: `[entity.PrefabInstance] prefab =`).
+The loaded asset `Scene` is now `Prefab`, with `PrefabEntity`,
+`PrefabImporter`, `PrefabParams`, `PrefabIndex`, `MAX_PREFAB_DEPTH`,
+`PrefabBackend`, `PrefabUploader`; okami-ecs's `scene.rs` is `prefab.rs`.
+Kept: the asset kind's strings (`KIND`, `OUTPUT`: `"scene"`, which name
+compiled files and the kinds the extension switches on), the protocol's
+`Scene` messages, `Scene2D`, `SceneText`, `SceneCommand`/`SceneEvent`,
+and private structs named `Scene` (the gizmo's, the collision world's).
+

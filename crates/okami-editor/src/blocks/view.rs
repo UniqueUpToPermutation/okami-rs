@@ -1,7 +1,7 @@
 //! [`View`]: where the scene is seen from.
 
 use okami_block::{Block, In, Io, Out, Outbox, Ports};
-use okami_ecs::{EditorOnly, Entity, Query, SceneIndex, Store, WorldTransform};
+use okami_ecs::{EditorOnly, Entity, Query, PrefabIndex, Store, WorldTransform};
 use okami_protocol::scene::{GizmoMode, Pointer, PointerButton, PointerKind, SceneCommand, SceneEvent};
 use okami_visual::{
     Camera, PlacedCamera, Transform,
@@ -19,7 +19,7 @@ use crate::camera::{Looked, Looking, OrbitCamera};
 
 /// Every camera: its lens, where it is, whether it's the file's (and
 /// which), and whether it's the editor's own.
-type SceneCameras = Query<(Camera, Option<WorldTransform>, Option<SceneIndex>, Option<EditorOnly>)>;
+type SceneCameras = Query<(Camera, Option<WorldTransform>, Option<PrefabIndex>, Option<EditorOnly>)>;
 
 /// What's placed in the world, for the view: everything with a world
 /// transform, what it draws, and whether it's a camera or the editor's own.
@@ -91,7 +91,7 @@ pub struct View {
     #[input]
     pub placed: In<Placed>,
     #[input]
-    pub entities: In<Query<(SceneIndex,)>>,
+    pub entities: In<Query<(PrefabIndex,)>>,
     #[input]
     pub scenes_2d: In<Scenes2D>,
     #[output]
@@ -218,7 +218,7 @@ impl View {
     }
 
     /// The camera with every entity of the file in view.
-    fn framing(edited: &Edited, entities: &Query<(SceneIndex,)>, placed: &Placed, flat: bool) -> OrbitCamera {
+    fn framing(edited: &Edited, entities: &Query<(PrefabIndex,)>, placed: &Placed, flat: bool) -> OrbitCamera {
         let placed = placed.view();
         let points: Vec<Vec3> = (0..edited.entities)
             .filter_map(|i| edited.entity(entities, i))

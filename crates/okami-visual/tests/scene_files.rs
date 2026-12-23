@@ -1,6 +1,6 @@
 //! The scene's components in scene files (docs/design/scenes.md §7).
 
-use okami_ecs::{ComponentRegistry, SceneImporter, SceneParams};
+use okami_ecs::{ComponentRegistry, PrefabImporter, PrefabParams};
 use okami_visual::{
     Pose, TextString,
     okami_asset::{
@@ -59,8 +59,8 @@ fn draws_read_from_a_scene_file() {
     cx.set_port(ContentPort::<Skeleton>::from_fn(|_| {}));
     cx.set_port(ContentPort::<Font>::from_fn(|_| {}));
 
-    let compiled = SceneImporter::compile(SCENE.as_bytes(), &SceneParams::default()).unwrap();
-    let (scene, data) = SceneImporter::load(&compiled, &cx).unwrap();
+    let compiled = PrefabImporter::compile(SCENE.as_bytes(), &PrefabParams::default()).unwrap();
+    let (scene, data) = PrefabImporter::load(&compiled, &cx).unwrap();
     let id = |name: &str| data.entities().nth(scene.find(name).unwrap()).unwrap();
 
     let cube = data.get::<MeshDraw>(id("cube")).unwrap();
@@ -78,7 +78,7 @@ fn draws_read_from_a_scene_file() {
     assert_eq!(data.get::<TextString>(id("title")), Some(&TextString::new("okami")));
 
     let typo = "[[entity]]\n[entity.MeshDraw]\nmesh = \"a.gen.toml#a.mesh\"\nmaterial = \"a.gen.toml#b.material\"\ncolour = [1.0, 1.0, 1.0, 1.0]\n";
-    let compiled = SceneImporter::compile(typo.as_bytes(), &SceneParams::default()).unwrap();
-    let err = SceneImporter::load(&compiled, &cx).unwrap_err().to_string();
+    let compiled = PrefabImporter::compile(typo.as_bytes(), &PrefabParams::default()).unwrap();
+    let err = PrefabImporter::load(&compiled, &cx).unwrap_err().to_string();
     assert!(err.contains("colour"), "{err}");
 }

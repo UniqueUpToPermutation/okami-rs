@@ -10,7 +10,7 @@ use std::{
 
 use okami_block::{Block, In, Io, Out, Ports};
 use okami_content::Importer;
-use okami_ecs::{AssetStore, Despawn, PrefabInstance, Query, Scene, SceneBackend, SceneImporter, Spawn, Store};
+use okami_ecs::{AssetStore, Despawn, PrefabInstance, Query, Prefab, PrefabBackend, PrefabImporter, Spawn, Store};
 use okami_protocol::scene::{SceneCommand, SceneEvent};
 use okami_visual::okami_asset::{ContentPort, Resource, import::LoadContext};
 
@@ -23,7 +23,7 @@ static TEXTS: AtomicU64 = AtomicU64::new(0);
 /// as the content importer reads the file, and places it in the world with
 /// a [`PrefabInstance`] on a root entity of its own: database store expands it, as
 /// the game's scenes are (nested scenes too, once content has loaded
-/// them), each entity knowing its place in the file (`SceneIndex`). A new
+/// them), each entity knowing its place in the file (`PrefabIndex`). A new
 /// text makes a new root (the old one despawned the same step); a text that
 /// doesn't load isn't placed (the last good one stays): says `loaded`, or
 /// the error. The same text again changes nothing.
@@ -39,14 +39,14 @@ pub struct SceneText {
     path: Option<String>,
     text: Option<String>,
     /// The scene placed now, and its file's entity count.
-    scene: Option<Resource<Scene>>,
+    scene: Option<Resource<Prefab>>,
     entities: usize,
     generation: u64,
     /// The edited scene, as this step left it.
     edited: Edited,
     /// Scenes placed before, their roots despawned (or about to be): their
     /// data in the world goes once the roots have.
-    retired: VecDeque<Resource<Scene>>,
+    retired: VecDeque<Resource<Prefab>>,
     #[input(requests = COMMANDS)]
     pub commands: In<Vec<SceneCommand>>,
     #[input(requests = PLAY_PHASE)]
@@ -61,7 +61,7 @@ pub struct SceneText {
     #[output]
     pub despawn: Out<Despawn>,
     #[output]
-    pub backends: Out<AssetStore<SceneBackend>>,
+    pub backends: Out<AssetStore<PrefabBackend>>,
     #[output(provides = EDITED)]
     pub edited_out: Out<Edited>,
     #[output]
@@ -93,8 +93,8 @@ impl SceneText {
 
     /// `text` read as the content importer reads a scene file: its front
     /// end and its entities' data.
-    fn read(&self, text: &str) -> Result<(Scene, okami_ecs::DynamicDelta), String> {
-        let load = || SceneImporter::load(text.as_bytes(), &self.load);
+    fn read(&self, text: &str) -> Result<(Prefab, okami_ecs::DynamicDelta), String> {
+        let load = || PrefabImporter::load(text.as_bytes(), &self.load);
         let loaded = match &self.path {
             Some(path) => self.load.within(path, load),
             None => load(),
@@ -109,7 +109,7 @@ impl SceneText {
         let path = format!("editor:scene/{n}");
         let entities = front.entities.len();
         let scene = okami_visual::okami_asset::registry().insert(&ContentPort::made_in_code(|_| {}), &path, front, data.clone());
-        io.write(self.backends).set(scene.key(), SceneBackend::Loaded(Arc::new(data)));
+        io.write(self.backends).set(scene.key(), PrefabBackend::Loaded(Arc::new(data)));
         let root = io.write(self.spawn).spawn();
         io.write(self.prefabs).set(root, PrefabInstance::new(scene.clone()));
         if let Some(old) = self.scene.replace(scene) {

@@ -78,7 +78,7 @@ mod visualize;
 use okami_block::{Block, Child, LateScope, Linker, Ports, Registrar, Tag};
 use okami_sim::play::EditorView;
 use okami_visual::PlacedCamera;
-use okami_ecs::{Component, Entity, PropagateTransforms, Query, SceneIndex, SceneUploader};
+use okami_ecs::{Component, Entity, PropagateTransforms, Query, PrefabIndex, PrefabUploader};
 use okami_preview::viewport::Viewport;
 use okami_protocol::scene::{ComponentText, MadeRef, Pointer, SceneCommand, SceneEvent};
 use okami_sim::voxel::{BrushMade, MadeKey};
@@ -204,7 +204,7 @@ pub struct Edited {
 }
 
 /// The file's entities that are [`Scene2D`](okami_sim::Scene2D)s.
-pub type Scenes2D = Query<(okami_sim::Scene2D, SceneIndex)>;
+pub type Scenes2D = Query<(okami_sim::Scene2D, PrefabIndex)>;
 
 impl Edited {
     /// Whether the file is a 2D scene: one of its own entities has a
@@ -216,8 +216,8 @@ impl Edited {
     }
 
     /// The file's entity `index` in the world, among `entities` (a query of
-    /// every entity's [`SceneIndex`]).
-    pub fn entity(&self, entities: &Query<(SceneIndex,)>, index: usize) -> Option<Entity> {
+    /// every entity's [`PrefabIndex`]).
+    pub fn entity(&self, entities: &Query<(PrefabIndex,)>, index: usize) -> Option<Entity> {
         let root = self.root?;
         let view = entities.view();
         let found = view.iter().find(|(_, (at,))| at.instance == root && at.index as usize == index).map(|(e, _)| e);
@@ -228,7 +228,7 @@ impl Edited {
     /// nested in it: the file's entity holding it).
     pub fn file_index(
         &self,
-        entities: &Query<(SceneIndex,)>,
+        entities: &Query<(PrefabIndex,)>,
         parents: &Query<(okami_ecs::Parent,)>,
         entity: Option<Entity>,
     ) -> Option<usize> {
@@ -296,7 +296,7 @@ pub struct PickedFile {
 /// How the protocol names `made` (an entity a brush made): its grid's
 /// place in the edited file, and what an override of it names. None if
 /// its grid isn't the file's.
-pub fn made_ref(edited: &Edited, indices: &Query<(SceneIndex,)>, made: &BrushMade) -> Option<MadeRef> {
+pub fn made_ref(edited: &Edited, indices: &Query<(PrefabIndex,)>, made: &BrushMade) -> Option<MadeRef> {
     let root = edited.root?;
     let at = *indices.view().get(made.grid)?.0;
     let grid = at.index as usize;
@@ -314,7 +314,7 @@ pub fn made_ref(edited: &Edited, indices: &Query<(SceneIndex,)>, made: &BrushMad
 
 /// The entity a brush made that `made` names, in the world now (made
 /// again since: another entity, found by its grid, key and name).
-pub fn made_entity(edited: &Edited, indices: &Query<(SceneIndex,)>, mades: &Query<(BrushMade,)>, made: &MadeRef) -> Option<Entity> {
+pub fn made_entity(edited: &Edited, indices: &Query<(PrefabIndex,)>, mades: &Query<(BrushMade,)>, made: &MadeRef) -> Option<Entity> {
     let grid = edited.entity(indices, made.grid)?;
     let view = mades.view();
     let found = view.iter().find(|(_, (m,))| m.grid == grid && made_ref(edited, indices, m).as_ref() == Some(made));
@@ -366,7 +366,7 @@ pub struct EditorParts {
 #[derive(okami_block::BlockDoc)]
 pub struct EditorParallel {
     parts: Option<EditorParts>,
-    pub scene_uploader: Child<SceneUploader>,
+    pub scene_uploader: Child<PrefabUploader>,
     pub scene_text: Child<SceneText>,
     pub gizmo: Child<GizmoBlock>,
     pub view: Child<View>,
@@ -419,7 +419,7 @@ impl Block for EditorParallel {
         // Registered once per build (the parts move into the blocks).
         let Some(parts) = self.parts.take() else { return };
         let icons = if parts.icons { okami_preview::icons::EditorIcons::new(&parts.load) } else { None };
-        self.scene_uploader = r.child("scene uploader", SceneUploader::default());
+        self.scene_uploader = r.child("scene uploader", PrefabUploader::default());
         self.scene_text = r.child("scene text", SceneText::new(parts.load.clone(), parts.path));
         self.gizmo = r.child("gizmo", GizmoBlock::default());
         self.view = r.child("view", View::new(parts.camera));
