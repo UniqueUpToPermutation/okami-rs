@@ -73,6 +73,30 @@ function paletteGroups(editor, keys, toSrc) {
   return groups.filter((g) => g.items.length > 0);
 }
 
+/**
+ * The editor's kinds, sets and icons with content brush sets (`brush_sets`)
+ * added: each set replaces one of its name, its brushes join the kinds
+ * (once), their icons replace those of the same kind. Anything malformed
+ * is left out.
+ * @param {{ voxelKinds?: string[], voxelSets?: { name: string, kinds: string[] }[], voxelIcons: { kind: string, image: string, part?: number[] }[] }} editor
+ * @param {unknown} sets @param {unknown} icons
+ */
+function withBrushSets(editor, sets, icons) {
+  const voxelKinds = [...(editor.voxelKinds || [])];
+  let voxelSets = [...(editor.voxelSets || [])];
+  let voxelIcons = [...editor.voxelIcons];
+  const goodSets = (Array.isArray(sets) ? sets : [])
+    .filter((s) => s && typeof s.name === "string" && Array.isArray(s.kinds))
+    .map((s) => ({ name: s.name, kinds: s.kinds.filter((/** @type {unknown} */ k) => typeof k === "string") }));
+  for (const set of goodSets) {
+    voxelSets = voxelSets.filter((s) => s.name !== set.name).concat([set]);
+    for (const kind of set.kinds) if (!voxelKinds.includes(kind)) voxelKinds.push(kind);
+  }
+  const goodIcons = (Array.isArray(icons) ? icons : []).filter((i) => i && typeof i.kind === "string" && typeof i.image === "string");
+  for (const icon of goodIcons) voxelIcons = voxelIcons.filter((i) => i.kind !== icon.kind).concat([icon]);
+  return { voxelKinds, voxelSets, voxelIcons };
+}
+
 /** A part as four fractions (left, top, width, height), or null. @param {unknown} part */
 function validPart(part) {
   if (!Array.isArray(part) || part.length !== 4 || !part.every((n) => typeof n === "number" && Number.isFinite(n))) return null;
@@ -108,4 +132,4 @@ function partStyle(part) {
   return { size: `${100 / w}% ${100 / h}%`, position: `${at(x, w)}% ${at(y, h)}%` };
 }
 
-module.exports = { DIGITS, paletteItems, paletteGroups, allowedKinds, assignKey, partStyle, validPart };
+module.exports = { DIGITS, paletteItems, paletteGroups, allowedKinds, assignKey, partStyle, validPart, withBrushSets };

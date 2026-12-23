@@ -4,8 +4,11 @@ use std::collections::HashSet;
 
 use okami_block::{Block, In, Io, Out, Ports};
 use okami_ecs::{Entity, Parent, Query, SceneIndex, Store, WorldTransform};
-use okami_protocol::scene::{GizmoMode, PaintShape, Pointer, PointerButton, PointerKind, SceneCommand, SceneEvent, VoxelSet};
+use okami_protocol::scene::{
+    GizmoMode, PaintShape, Pointer, PointerButton, PointerKind, SceneCommand, SceneEvent, VoxelIcon, VoxelSet,
+};
 use okami_sim::voxel::{BrushOverride, PixelGrid, VoxelGrid, VoxelHit};
+use okami_visual::okami_asset::{Resource, import::{BrushSet, LoadContext}};
 use okami_visual::{
     CameraQuery, DebugDraw, DebugLayer, PlacedCamera,
     glam::{IVec3, Mat4, Vec2, Vec3, Vec4},
@@ -291,8 +294,14 @@ impl Drag {
 /// `paint_sets` when they change, for the palette.
 #[derive(Ports, Default)]
 pub struct Paint {
-    /// The game's brush sets.
+    /// The game's brush sets, and the content sets loaded.
     sets: Vec<VoxelSet>,
+    /// What loads content brush sets (a grid's set naming a part:
+    /// `platformer.gen.toml#tiles.brushes`).
+    load: Option<LoadContext>,
+    /// Content sets named by the painted grids, as loaded or loading, and
+    /// what was last said of each (`brush_sets`).
+    content: Vec<(String, Resource<BrushSet>, Option<VoxelSet>)>,
     /// The painted grid's sets as last said.
     said_sets: Option<Vec<String>>,
     painting: bool,
@@ -338,9 +347,51 @@ pub struct Paint {
 }
 
 impl Paint {
-    /// With the game's brush sets.
-    pub fn new(sets: Vec<VoxelSet>) -> Self {
-        Self { sets, ..Self::default() }
+    /// With the game's brush sets, loading content ones through `load`.
+    pub fn new(sets: Vec<VoxelSet>, load: Option<LoadContext>) -> Self {
+        Self { sets, load, ..Self::default() }
+    }
+
+    /// The content sets among `sets` (those naming a part) requested, and
+    /// those loaded since last said (or changed) said: their brushes as
+    /// kinds, their tiles as icons; kept with the game's for `allowed`.
+    fn say_content_sets(&mut self, sets: &[String], events: &mut Vec<SceneEvent>) {
+        for name in sets.iter().filter(|s| s.contains('#')) {
+            if self.content.iter().any(|(n, ..)| n == name) {
+                continue;
+            }
+            let Some(load) = &self.load else { continue };
+            match load.load::<BrushSet>(name) {
+                Ok(set) => self.content.push((name.clone(), set, None)),
+                Err(err) => log::warn!("brush set `{name}`: {err}"),
+            }
+        }
+        let mut said = Vec::new();
+        let mut icons = Vec::new();
+        for (name, resource, last) in &mut self.content {
+            let Some(set) = resource.get() else { continue };
+            let now = VoxelSet { name: name.clone(), kinds: set.brushes.iter().map(|b| b.name.to_string()).collect() };
+            if last.as_ref() == Some(&now) {
+                continue;
+            }
+            let (columns, rows) = (set.columns.max(1), set.rows.max(1));
+            let (w, h) = (1.0 / columns as f32, 1.0 / rows as f32);
+            icons.extend(set.brushes.iter().map(|b| VoxelIcon {
+                kind: b.name.to_string(),
+                image: set.texture.clone(),
+                part: Some([(b.tile % columns) as f32 * w, (b.tile / columns) as f32 * h, w, h]),
+            }));
+            *last = Some(now.clone());
+            said.push(now);
+        }
+        if said.is_empty() {
+            return;
+        }
+        for set in &said {
+            self.sets.retain(|s| s.name != set.name);
+            self.sets.push(set.clone());
+        }
+        events.push(SceneEvent::BrushSets { sets: said, icons });
     }
 
     /// Whether the kind painted may be painted into `grid`: it names no
@@ -686,6 +737,7 @@ impl Block for Paint {
                     voxels.or_else(|| pixel_grids.view().get(e).map(|(g, ..)| g.sets.clone()))
                 })
                 .unwrap_or_default();
+            self.say_content_sets(&sets, &mut events);
             if self.said_sets.as_ref() != Some(&sets) {
                 self.said_sets = Some(sets.clone());
                 events.push(SceneEvent::PaintSets { sets });

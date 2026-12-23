@@ -59,6 +59,14 @@ window.addEventListener("message", (e) => {
       showStatus("Starting…");
       error.style.display = "none";
       return;
+    case "brush_sets":
+      // Content brushes (the painted grid's sets, loaded): painted as the
+      // game's types are.
+      if (Array.isArray(event.sets)) {
+        setKinds([...new Set([...kinds, ...event.sets.flatMap((/** @type {any} */ s) => (s && Array.isArray(s.kinds) ? s.kinds : []))])]);
+        setMode(mode);
+      }
+      return;
     case "ready":
       showStatus("Loading the scene…");
       sendSize(true);

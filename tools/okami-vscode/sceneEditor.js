@@ -570,6 +570,18 @@ function attach(context, panel, document, dir, rel, file, log) {
               });
             break;
           }
+          case "brush_sets": {
+            // Content brush sets the painted grid names, loaded
+            // (docs/design/content-brushes.md): their brushes are painted
+            // as the game's types are, their tiles their icons.
+            const merged = palette.withBrushSets(editor, event.sets, event.icons);
+            editor.voxelKinds = merged.voxelKinds;
+            editor.voxelSets = merged.voxelSets;
+            editor.voxelIcons = merged.voxelIcons;
+            panel.webview.postMessage({ type: "paint-allowed", kinds: palette.allowedKinds(editor) });
+            if (current === editor) changed.fire(undefined);
+            break;
+          }
           case "paint_sets":
             editor.paintSets = Array.isArray(event.sets) ? event.sets.filter((s) => typeof s === "string") : [];
             panel.webview.postMessage({ type: "paint-allowed", kinds: palette.allowedKinds(editor) });

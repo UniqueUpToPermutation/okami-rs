@@ -341,6 +341,15 @@ pub enum SceneEvent {
     /// no grid: every brush), said when they change: the palette shows
     /// theirs, and other brushes aren't painted.
     PaintSets { sets: Vec<String> },
+    /// Content brush sets the painted grid names (a generator's `brushes`
+    /// output, docs/design/content-brushes.md), loaded: each its brushes'
+    /// names (painted as kinds), and their tiles as icons. Said once each
+    /// has loaded, and again when one changes (the content built again).
+    BrushSets {
+        sets: Vec<VoxelSet>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        icons: Vec<VoxelIcon>,
+    },
     /// The painting tool changed the file's entity `grid`'s grid (its
     /// `component`: `VoxelGrid` or `PixelGrid`): its `palette` (an inline
     /// table's TOML text, `{ 1 = "wall" }`) and `cells` (the string) as

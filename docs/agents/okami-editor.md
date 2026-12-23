@@ -133,7 +133,12 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
   its plane z = 0, a square preview and a fading grid on the plane, no
   boxes (Shift ignored), written through `Store<PixelGrid>`, said with
   `component: "PixelGrid"` (the extension's `setVoxels` writes that
-  table).
+  table). The painted grid's sets that name a part (content brush sets,
+  content-brushes.md) are loaded through the editor's `LoadContext` and,
+  once loaded (and whenever one changes), said as `brush_sets { sets,
+  icons }`: each set's brush names, and their tiles as icons (the set's
+  texture, the tile's cell as the part); kept with the game's sets so
+  `allowed` lets them be painted.
 - `made list` (`MadeList`): `made { entities }`, every entity a brush or
   chunk generator made in the file's grids but overrides, with the made
   entity it's under; said when it changes, not while playing (the Scene

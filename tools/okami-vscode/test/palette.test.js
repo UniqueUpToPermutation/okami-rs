@@ -83,3 +83,28 @@ test("the palette groups brushes by set: the painted grid's sets only, else ever
   assert.deepStrictEqual(groups(), [["maze", ["wall", "crate"]], ["blocks", ["block"]], ["unknown", []]], "in the grid's order");
   assert.deepStrictEqual(palette.allowedKinds(editor), ["wall", "crate", "block"]);
 });
+
+test("a content brush set joins the kinds, sets and icons: its tiles the icons, said again it replaces itself", () => {
+  const editor = {
+    voxelKinds: ["wall"],
+    voxelSets: [{ name: "maze", kinds: ["wall"] }],
+    voxelIcons: [{ kind: "wall", image: "icons.png" }],
+  };
+  const name = "platformer.gen.toml#tiles.brushes";
+  const first = palette.withBrushSets(
+    editor,
+    [{ name, kinds: ["ground", "coin"] }, { name: 3 }],
+    [{ kind: "coin", image: "icons/platformer.png", part: [0.75, 0, 0.25, 0.5] }, { kind: 1 }],
+  );
+  assert.deepStrictEqual(first.voxelKinds, ["wall", "ground", "coin"]);
+  assert.deepStrictEqual(first.voxelSets.map((s) => s.name), ["maze", name], "the malformed one left out");
+  assert.deepStrictEqual(first.voxelIcons.map((i) => i.kind), ["wall", "coin"]);
+  const again = palette.withBrushSets({ ...editor, ...first }, [{ name, kinds: ["ground", "spike"] }], []);
+  assert.deepStrictEqual(again.voxelSets.find((s) => s.name === name)?.kinds, ["ground", "spike"], "replaced");
+  assert.deepStrictEqual(again.voxelKinds, ["wall", "ground", "coin", "spike"]);
+  // Shown under its set when the painted grid names it.
+  const groups = palette.paletteGroups({ ...first, paintKind: null, paintSets: [name], iconFile: () => "x.png" }, {}, (f) => f);
+  assert.deepStrictEqual(groups.map((g) => [g.set, g.items.map((i) => [i.kind, i.part])]), [
+    [name, [["ground", null], ["coin", [0.75, 0, 0.25, 0.5]]]],
+  ]);
+});

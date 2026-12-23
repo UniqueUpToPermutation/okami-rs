@@ -1392,7 +1392,11 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   painted grid's sets only, `editor.paintSets` from the helper's
   `paint_sets`; with none, every set (`editor.voxelSets`, from `ready {
   voxel_sets }`) then the types in none; set names shown only when
-  there's more than one group). The scene editor's page is told the
+  there's more than one group). Content brush sets (content-brushes.md)
+  arrive as `brush_sets { sets, icons }` once the helper has loaded them
+  (`palette.withBrushSets`: a set replaces one of its name, its brushes
+  join the kinds, their icons replace those of their kind); the page adds
+  their kinds to the ones it paints. The scene editor's page is told the
   types allowed (`paint-allowed`, `allowedKinds`; null: all): number keys
   skip the others, and its badge says when the one painted is outside
   them. The view sends the page nothing it already shows (the scene
