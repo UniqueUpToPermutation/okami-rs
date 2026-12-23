@@ -92,6 +92,8 @@ impl NodeHeader<'_> {
 pub const DIMMED_WIRE: f32 = 0.22;
 /// How opaque a greyed-out pin is (no coloured wire is on it).
 pub const DIMMED_PIN: f32 = 0.35;
+/// How much thicker a wire on a selected node is drawn.
+pub const SELECTED_WIRE: f32 = 1.8;
 
 /// `color` greyed out, `opacity` of it left: the weak text colour, faint
 /// (a colour already transparent stays so).
@@ -823,6 +825,8 @@ impl GraphCanvas {
                     .unwrap_or_else(|| Stroke::new(WIRE_WIDTH, color.unwrap_or(visuals.weak_text_color())));
                 if greyed_out(wire, nodes) {
                     stroke.color = dimmed(stroke.color, &visuals, DIMMED_WIRE);
+                } else if nodes.iter().any(|n| n.selected) {
+                    stroke.width *= SELECTED_WIRE;
                 }
                 shapes.extend(curve(from, to, stroke, wire.dashed));
             }
