@@ -1047,7 +1047,7 @@ function pageHtml(webview, media) {
 <meta http-equiv="Content-Security-Policy" content="${csp}">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
-  html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #1b1b1b;
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: var(--vscode-editor-background, #1b1b1b);
                font-family: var(--vscode-font-family); font-size: var(--vscode-font-size); color: var(--vscode-foreground); }
   #viewport { position: absolute; inset: 0; touch-action: none; cursor: default; }
   #viewport.dropping { outline: 2px dashed var(--vscode-focusBorder); outline-offset: -2px; }
@@ -1087,11 +1087,18 @@ function pageHtml(webview, media) {
   .locked { opacity: 0.4; pointer-events: none; }
   #play.on { background: var(--vscode-button-background); color: var(--vscode-button-foreground); }
   #play svg { fill: currentColor; }
-  #status { position: absolute; left: 0; right: 0; top: 40%; text-align: center; white-space: pre-wrap; padding: 0 2em;
-            color: var(--vscode-descriptionForeground); }
-  #status-box { position: absolute; inset: 0; pointer-events: none; }
+  /* Until the first frame: a spinner and a short line under it, in the middle;
+     the helper stopped: why, and Restart. */
+  #status-box { position: absolute; inset: 0; pointer-events: none; display: flex; flex-direction: column;
+                align-items: center; justify-content: center; gap: 14px; padding: 0 2em; }
   #status-box button { pointer-events: auto; }
-  #restart { display: none; margin: 1em auto; }
+  #status { text-align: center; white-space: pre-wrap; color: var(--vscode-descriptionForeground); font-size: 12px; }
+  #spinner { width: 30px; height: 30px; border-radius: 50%; box-sizing: border-box;
+             border: 3px solid color-mix(in srgb, var(--vscode-foreground) 15%, transparent);
+             border-top-color: var(--vscode-progressBar-background, #0e70c0); animation: spin 0.8s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { #spinner { animation-duration: 2.4s; } }
+  #restart { display: none; }
   #error { display: none; position: absolute; left: 6px; right: 6px; bottom: 38px; padding: 6px 9px; white-space: pre-wrap;
            background: var(--vscode-inputValidation-errorBackground); border: 1px solid var(--vscode-inputValidation-errorBorder); }
 </style>
@@ -1101,7 +1108,7 @@ function pageHtml(webview, media) {
 <div id="toolbar"><button id="play" title="Play the scene as the game would (its behaviours, animations and the game's blocks); edits wait until it stops" aria-label="Play" data-play="${encodeURIComponent(PLAY_ICON)}" data-stop="${encodeURIComponent(STOP_ICON)}">${PLAY_ICON}</button><div id="modes">${ICONS.map(([mode, title, svg]) => `<button data-mode="${mode}" title="${title}" aria-label="${title}"${mode === "paint" ? ' class="none"' : ""}>${svg}</button>`).join("")}</div><div id="paint-tools"><button id="paint-replace" title="Repaint the cell under the pointer instead of adding one against its face" aria-label="Replace">${REPLACE_ICON}</button><button id="paint-rect" title="Drag out a rectangle (from the cell the drag begins on to the one it ends on) instead of painting every cell the pointer crosses; hold Shift while dragging to raise it into a box (its height across the face it began on)" aria-label="Rectangle">${RECT_ICON}</button></div><button id="through" title="Look through the scene's camera, at the playhead (turning the view leaves it; while playing, the mouse is then the game's)" aria-label="Look through the scene's camera" disabled>${CAMERA_ICON}</button><button id="home" title="The camera back where it started" aria-label="Home">${HOME_ICON}</button><button id="dump" title="Save the world as it is now as a scene file (while playing: the played world), to load again and see a bug again" aria-label="Dump the world to a scene file">${DUMP_ICON}</button></div>
 <div id="snap"><button id="snap-on" title="Snap the gizmo's drags to steps (Ctrl/Cmd held while dragging: the other way)" aria-label="Snap">${MAGNET_ICON}</button><input id="snap-translate" type="number" min="0" step="0.05" title="Move step" aria-label="Move step"><input id="snap-rotate" type="number" min="0" step="1" title="Turn step (degrees)" aria-label="Turn step in degrees"><input id="snap-scale" type="number" min="0" step="0.05" title="Scale step" aria-label="Scale step"></div>
 <div id="paint-mode"></div>
-<div id="status-box"><div id="status">Starting…</div><div style="position:absolute;left:0;right:0;top:60%;text-align:center"><button id="restart">Restart the helper</button></div></div>
+<div id="status-box"><div id="spinner" role="progressbar" aria-label="Loading"></div><div id="status">Starting…</div><button id="restart">Restart the helper</button></div>
 <div id="error"></div>
 <script type="module" nonce="${nonce}" src="${script}"></script>
 </body>

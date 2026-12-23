@@ -36,10 +36,16 @@ const send = (command) => vscode.postMessage({ type: "command", command });
 /** The last frame's size, in its pixels. */
 let frame = { width: 0, height: 0 };
 
-/** @param {string} text @param {boolean} [stopped] */
+const spinner = /** @type {HTMLElement} */ (document.getElementById("spinner"));
+/**
+ * The status over the viewport: none (`text` empty: frames are coming), on
+ * its way (a spinner and `text`), or the helper `stopped` (why, and Restart).
+ * @param {string} text @param {boolean} [stopped]
+ */
 function showStatus(text, stopped = false) {
   status.textContent = text;
   status.style.display = text ? "block" : "none";
+  spinner.style.display = text && !stopped ? "block" : "none";
   restart.style.display = stopped ? "inline-block" : "none";
 }
 
@@ -49,7 +55,8 @@ window.addEventListener("message", (e) => {
   const event = message.event;
   switch (event.type) {
     case "starting":
-      showStatus("Starting the scene editor's helper (the project's program: the first time, cargo builds it)…");
+      // The helper starting (the first time, cargo builds it).
+      showStatus("Starting…");
       error.style.display = "none";
       return;
     case "ready":
