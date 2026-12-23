@@ -865,7 +865,7 @@ innermost content folder holding the file); outside any → a page saying
 so. **Icons:** four languages, `okami-material` (`*.gen.toml`: a block graph,
 two blocks wired into a third and its output, orange; owner 2026-12-23),
 `okami-function` (two nodes and a wire, blue), `okami-scene`
-(`*.scene.toml`: a cube and a ball on the ground, green; asked 2026-12-05)
+(`*.scene.toml`: a green clapperboard; owner's pick 2026-12-23)
 and `okami-prefab` (`*.prefab.toml`: a blue block with a faint copy behind
 it; its grammar includes the scene's; owner 2026-12-23) (`filenamePatterns`), each with an `icon` (`media/icons/*.svg`), which
 file icon themes show for a language they don't know. Their grammars

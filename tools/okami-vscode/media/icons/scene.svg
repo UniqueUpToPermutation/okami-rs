@@ -1,15 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
-  <!-- A cube and a ball on the ground: a scene (things placed in a world). -->
-  <defs>
-    <radialGradient id="ball" cx="0.35" cy="0.32" r="0.75">
-      <stop offset="0" stop-color="#c8f5dc"/>
-      <stop offset="0.5" stop-color="#4cbf86"/>
-      <stop offset="1" stop-color="#1d6b45"/>
-    </radialGradient>
-  </defs>
-  <ellipse cx="8" cy="13.2" rx="7.2" ry="2.1" fill="#4cbf86" opacity="0.35"/>
-  <polygon points="4.5,4.2 8.5,5.9 4.5,7.6 0.5,5.9" fill="#9be8bf"/>
-  <polygon points="0.5,5.9 4.5,7.6 4.5,13 0.5,11.3" fill="#3fae7a"/>
-  <polygon points="4.5,7.6 8.5,5.9 8.5,11.3 4.5,13" fill="#23784f"/>
-  <circle cx="11.6" cy="9.6" r="3.6" fill="url(#ball)"/>
+  <!-- A clapperboard: a scene. -->
+  <g transform="rotate(-12 2 5.5)">
+    <rect x="1.2" y="2.6" width="13.6" height="3" rx="0.6" fill="#2f9c68"/>
+    <path d="M3.4 2.6 L5.4 5.6 M7 2.6 L9 5.6 M10.6 2.6 L12.6 5.6" stroke="#dff5e9" stroke-width="1.2"/>
+  </g>
+  <rect x="1.2" y="6.4" width="13.6" height="8" rx="1.2" fill="#3fae7a"/>
+  <path d="M1.2 8.6 H14.8" stroke="#dff5e9" stroke-width="1"/>
 </svg>
