@@ -15,7 +15,7 @@
 //! [`GraphView`]: crate::GraphView
 //! [`MaterialGraphView`]: crate::MaterialGraphView
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use egui::{
     Align, Align2, Color32, FontId, Layout, Pos2, Rect, Sense, Shape, Stroke, Ui, UiBuilder, Vec2,
@@ -88,16 +88,47 @@ impl NodeHeader<'_> {
     }
 }
 
-/// How much of a wire's colour is left when it's greyed out (it touches no
-/// selected node).
-pub const DIMMED_WIRE: f32 = 0.2;
+/// How opaque a greyed-out wire is (it touches no selected node).
+pub const DIMMED_WIRE: f32 = 0.22;
+/// How opaque a greyed-out pin is (no coloured wire is on it).
+pub const DIMMED_PIN: f32 = 0.35;
 
-/// `color` greyed out: faded toward the background, its hue kept faintly.
-pub fn dimmed(color: Color32, visuals: &egui::Visuals) -> Color32 {
-    let grey = visuals.weak_text_color();
-    let mix = |a: u8, b: u8| (f32::from(a) * DIMMED_WIRE + f32::from(b) * (1.0 - DIMMED_WIRE)).round() as u8;
-    let toward = Color32::from_rgb(mix(color.r(), grey.r()), mix(color.g(), grey.g()), mix(color.b(), grey.b()));
-    toward.gamma_multiply(0.45)
+/// `color` greyed out, `opacity` of it left: the weak text colour, faint
+/// (a colour already transparent stays so).
+pub fn dimmed(color: Color32, visuals: &egui::Visuals, opacity: f32) -> Color32 {
+    if color.a() == 0 {
+        return color;
+    }
+    visuals.weak_text_color().gamma_multiply(opacity)
+}
+
+impl PinLook {
+    /// Greyed out (no coloured wire is on it), its shape kept.
+    pub fn dimmed(&self, visuals: &egui::Visuals) -> Self {
+        Self {
+            fill: dimmed(self.fill, visuals, DIMMED_PIN),
+            stroke: Stroke::new(self.stroke.width, dimmed(self.stroke.color, visuals, DIMMED_PIN)),
+            ..self.clone()
+        }
+    }
+}
+
+/// With nodes selected, the pins a wire that isn't greyed out ends on, as
+/// (node, output?, pin); `None` with nothing selected (no pin greyed).
+pub fn lit_pins(wires: &[CanvasWire], nodes: &[CanvasNode]) -> Option<HashSet<(usize, bool, usize)>> {
+    if !nodes.iter().any(|n| n.selected) {
+        return None;
+    }
+    let mut lit = HashSet::new();
+    for wire in wires.iter().filter(|w| !greyed_out(w, nodes)) {
+        if let End::Pin { node, pin } = wire.from {
+            lit.insert((node, true, pin));
+        }
+        if let End::Pin { node, pin } = wire.to {
+            lit.insert((node, false, pin));
+        }
+    }
+    Some(lit)
 }
 
 /// Whether `wire` is greyed out: some of `nodes` are selected and neither
@@ -632,6 +663,8 @@ impl GraphCanvas {
 
             viewer.background(ui, &words);
             let wire_slot = painter.add(Shape::Noop);
+            // With a selection, the pins no coloured wire is on are greyed.
+            let lit = lit_pins(wires, nodes);
             // Each node's pins (graph space) and looks, for the wires.
             let mut pins: Vec<(Vec<Pos2>, Vec<PinLook>)> = Vec::with_capacity(nodes.len());
             for (i, node) in nodes.iter().enumerate() {
@@ -722,7 +755,10 @@ impl GraphCanvas {
                 );
                 let sides = inputs.iter().zip(&looks).enumerate().map(|(k, p)| (false, k, p));
                 for (output, k, (at, look)) in sides.chain(outputs.iter().zip(&out_looks).enumerate().map(|(k, p)| (true, k, p))) {
-                    look.paint(&painter, *at);
+                    match &lit {
+                        Some(lit) if !lit.contains(&(i, output, k)) => look.dimmed(&visuals).paint(&painter, *at),
+                        _ => look.paint(&painter, *at),
+                    }
                     if wiring {
                         // Registered after the node's box: a press here drags a wire, not the node.
                         let pin = ui.interact(square(*at, 2.0 * PIN_RADIUS + 6.0), id.with(("pin", output, k)), Sense::drag());
@@ -786,7 +822,7 @@ impl GraphCanvas {
                     .stroke
                     .unwrap_or_else(|| Stroke::new(WIRE_WIDTH, color.unwrap_or(visuals.weak_text_color())));
                 if greyed_out(wire, nodes) {
-                    stroke.color = dimmed(stroke.color, &visuals);
+                    stroke.color = dimmed(stroke.color, &visuals, DIMMED_WIRE);
                 }
                 shapes.extend(curve(from, to, stroke, wire.dashed));
             }
@@ -1007,8 +1043,15 @@ mod tests {
         assert!(greyed_out(&bc, &nodes) && greyed_out(&lane, &nodes));
         nodes[2].selected = true;
         assert!(!greyed_out(&bc, &nodes), "into another selected one");
-        let grey = dimmed(Color32::from_rgb(255, 0, 0), &egui::Visuals::dark());
-        assert!(grey.r() < 120, "faded: {grey:?}");
+        let grey = dimmed(Color32::from_rgb(255, 0, 0), &egui::Visuals::dark(), DIMMED_WIRE);
+        assert!(grey.a() < 80, "faint: {grey:?}");
+        assert_eq!(dimmed(Color32::TRANSPARENT, &egui::Visuals::dark(), DIMMED_PIN), Color32::TRANSPARENT, "a hollow pin's fill");
+        // The pins on the wire into the selected node are lit; the rest not.
+        nodes[2].selected = false;
+        let lit = lit_pins(&[ab.clone(), bc.clone()], &nodes).expect("something selected");
+        assert_eq!(lit, HashSet::from([(0, true, 0), (1, false, 0)]));
+        nodes[0].selected = false;
+        assert!(lit_pins(&[ab, bc], &nodes).is_none(), "nothing selected: no pin greyed");
     }
 
     #[test]
