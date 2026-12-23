@@ -153,6 +153,15 @@ pub enum MaterialMessage {
     TileEdit {
         edit: crate::tileset::TileEdit,
     },
+    /// Go to tile `tile` of the output's `tileset` node (the Brush
+    /// Palette's double-click): the node selected on the Graph tab once
+    /// it's drawn, the tile selected in its tile grid in Properties
+    /// (`output`: once that output is the one inspected).
+    SelectTile {
+        tile: u32,
+        #[serde(default)]
+        output: Option<String>,
+    },
     #[serde(other)]
     Unknown,
 }
@@ -295,6 +304,11 @@ pub struct MaterialInspector {
     /// The block (and node to preview) the Properties tab was last told
     /// of (`None`: not yet).
     told_block: Option<(Option<String>, Option<NodePreview>, Option<crate::tileset::TilesetModel>)>,
+    /// A tile asked for (`SelectTile`) and the output it's in, until that
+    /// output's tileset node is drawn.
+    wanted_tile: Option<(u32, Option<String>)>,
+    /// The tile the tile grid is to select (while its node stays selected).
+    chosen_tile: Option<u32>,
 }
 
 /// One change made to a file here: its text before and after.
@@ -472,6 +486,8 @@ impl Default for MaterialInspector {
             typing: false,
             live: LivePreview::default(),
             told_block: None,
+            wanted_tile: None,
+            chosen_tile: None,
         }
     }
 }
@@ -558,6 +574,7 @@ impl MaterialInspector {
                 self.blocks.select(&block);
             }
             Ok(MaterialMessage::TileEdit { edit }) => self.change_file(None, FileChange::Tile(edit)),
+            Ok(MaterialMessage::SelectTile { tile, output }) => self.wanted_tile = Some((tile, output)),
             Ok(MaterialMessage::Unsaved { unsaved }) => self.unsaved = unsaved,
             Ok(MaterialMessage::Unknown) => {}
             Err(err) => self.error = Some(format!("couldn't read a message: {err}")),
@@ -741,6 +758,7 @@ impl MaterialInspector {
     /// selected node's on the Graph tab, the one selected in Blocks there
     /// (on other tabs, what it last was).
     fn tell_block(&mut self) {
+        let went = self.go_to_tile();
         let now = match self.tab {
             Tab::Graph => {
                 let block = self.view.selected_block().and_then(|path| self.block_id(path));
@@ -757,6 +775,10 @@ impl MaterialInspector {
                     Some(Previewed::Node(node)) if self.preview_prefix().as_deref() == Some("") => self.tileset_model(&node),
                     _ => None,
                 };
+                // Another node selected: the tile asked for is done with.
+                if tileset.is_none() {
+                    self.chosen_tile = None;
+                }
                 (block, preview, tileset)
             }
             Tab::Blocks => (self.blocks.selected().map(str::to_owned), None, None),
@@ -767,14 +789,41 @@ impl MaterialInspector {
             let (block, preview, tileset) = now;
             self.post(&MaterialRequest::Block { block, preview, tileset });
         }
-        let opened = match self.tab {
-            Tab::Graph => self.view.double_clicked(),
-            Tab::Blocks => self.blocks.double_clicked(),
-            _ => false,
-        };
+        let opened = went
+            || match self.tab {
+                Tab::Graph => self.view.double_clicked(),
+                Tab::Blocks => self.blocks.double_clicked(),
+                _ => false,
+            };
         if opened {
             self.post(&MaterialRequest::ShowProperties);
         }
+    }
+
+    /// The tile asked for (`SelectTile`), once the inspection shown has a
+    /// `tileset` node drawn: that node selected on the Graph tab (outside
+    /// any function), the tile to be selected in its grid. `true` when it
+    /// went there (Properties shown).
+    fn go_to_tile(&mut self) -> bool {
+        let Some((tile, output)) = self.wanted_tile.clone() else { return false };
+        let node = self
+            .inspection
+            .as_ref()
+            .filter(|i| output.as_ref().is_none_or(|o| *o == i.output))
+            .and_then(|i| i.graph.as_ref())
+            .and_then(|g| g.nodes.iter().find(|n| n.op == "tileset"))
+            .map(|n| n.id.clone());
+        let Some(node) = node else { return false };
+        self.tab = Tab::Graph;
+        self.mode = Mode::Authored;
+        self.crumbs.clear();
+        self.view.select_node(&node);
+        if !matches!(self.view.selected_preview(), Some(Previewed::Node(n)) if n == node) {
+            return false; // not drawn yet
+        }
+        self.wanted_tile = None;
+        self.chosen_tile = Some(tile);
+        true
     }
 
     /// Node `node` of the inspected generator, if it's a `tileset`: what
@@ -811,6 +860,7 @@ impl MaterialInspector {
             tiles,
             types: Vec::new(),
             types_note: None,
+            select: self.chosen_tile,
         })
     }
 
@@ -2605,4 +2655,21 @@ mod tests {
         assert!(undone.last().is_some_and(|m| !m["after"].as_str().unwrap().contains("coin")), "{undone:?}");
     }
 
+    #[test]
+    fn going_to_a_tile_selects_its_tileset_and_the_tile_and_shows_properties() {
+        let ctx = egui::Context::default();
+        let mut app = MaterialInspector::new();
+        // Asked before the inspection is there (the inspector just opened).
+        app.receive(r#"{"type":"select_tile","tile":3,"output":"tiles.brushes"}"#);
+        frame(&ctx, &mut app);
+        app.receive(TILESET);
+        frame(&ctx, &mut app);
+        frame(&ctx, &mut app);
+        let out = app.take_outgoing();
+        let told: Vec<serde_json::Value> =
+            out.iter().filter(|m| m.starts_with(r#"{"type":"block""#)).map(|m| serde_json::from_str(m).unwrap()).collect();
+        let tileset = &told.last().expect("told")["tileset"];
+        assert_eq!((&tileset["node"], &tileset["select"]), (&"sheet".into(), &3.into()));
+        assert!(out.iter().any(|m| m.contains(r#""type":"show_properties""#)), "{out:?}");
+    }
 }

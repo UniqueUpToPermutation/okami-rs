@@ -50,6 +50,12 @@ const open = new Set();
  * @type {Map<string, string>}
  */
 const wanted = new Map();
+/**
+ * The tile to go to in a file's inspector about to open (`goToTile`), by
+ * the file's `projects.pathKey`: told once its view is ready.
+ * @type {Map<string, { tile: number, output: string | null }>}
+ */
+const wantedTiles = new Map();
 
 /**
  * Register `okami.inspectMaterial` and `okami.inspectFunction` (at
@@ -158,6 +164,27 @@ async function inspect(_context, dir, rel, file, _log, column) {
   }
   const viewType = isScene(name) ? SCENE_VIEW_TYPE : VIEW_TYPE;
   await vscode.commands.executeCommand("vscode.openWith", vscode.Uri.file(full), viewType, column);
+}
+
+/**
+ * Show output `file` (`platformer.gen.toml#tiles.brushes`, in project
+ * `dir`'s content folder `rel`) in its inspector, and go to tile `tile`
+ * of its `tileset` node (null: just the output): the node selected, the
+ * tile selected in its tile grid in Properties (the Brush Palette's
+ * double-click).
+ * @param {string} dir @param {string} rel @param {string} file @param {number | null} tile
+ */
+async function goToTile(dir, rel, file, tile) {
+  const full = content.resolveInside(path.join(dir, ...rel.split("/")), file.split("#")[0]);
+  if (!full) throw new Error(`${file} isn't in the content folder`);
+  if (tile !== null) {
+    const key = projects.pathKey(full);
+    const showing = [...open].find((i) => i.key === key);
+    const output = file.split("#")[1] || null;
+    if (showing) showing.post({ type: "select_tile", tile, output });
+    else wantedTiles.set(key, { tile, output });
+  }
+  await inspect(undefined, dir, rel, file, undefined, undefined);
 }
 
 /**
@@ -421,6 +448,10 @@ function attach(context, panel, document, dir, rel, file, log) {
       case "ready":
         ready = true;
         run();
+        if (wantedTiles.has(key)) {
+          post({ type: "select_tile", ...wantedTiles.get(key) });
+          wantedTiles.delete(key);
+        }
         // The preview is in the Properties tab: shown beside (without
         // focus, unless `okami.properties.revealOnSelect` is off).
         showBlock();
@@ -525,4 +556,4 @@ function attach(context, panel, document, dir, rel, file, log) {
   panel.webview.html = webviewHtml(panel.webview, media, "material");
 }
 
-module.exports = { register, inspect };
+module.exports = { register, inspect, goToTile };

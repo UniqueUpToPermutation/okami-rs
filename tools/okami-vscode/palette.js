@@ -196,8 +196,20 @@ function rustBrushPatterns(kind) {
  * Rust (`maze`). @param {string | null} set
  */
 function contentSet(set) {
-  const match = /^([^#]+)#([^.]+)\./.exec(set || "");
-  return match ? { file: match[1], generator: match[2] } : null;
+  const match = /^([^#]+)#(([^.]+)\..+)$/.exec(set || "");
+  return match ? { file: match[1], generator: match[3], output: match[2] } : null;
+}
+
+/**
+ * The number of the tile named `kind` in generator `generator`'s
+ * `tiles` tables (`3 = { name = "coin", ... }`), or null.
+ * @param {string} text @param {string} generator @param {string} kind
+ */
+function brushTile(text, generator, kind) {
+  const line = brushLine(text, generator, kind);
+  if (line < 0) return null;
+  const match = /^\s*"?(\d+)"?\s*=/.exec(text.split(/\r?\n/)[line]);
+  return match ? Number(match[1]) : null;
 }
 
 module.exports = {
@@ -210,6 +222,7 @@ module.exports = {
   validPart,
   withBrushSets,
   brushLine,
+  brushTile,
   rustBrushPattern,
   rustBrushPatterns,
   contentSet,

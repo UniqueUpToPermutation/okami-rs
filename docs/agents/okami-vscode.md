@@ -1418,9 +1418,15 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   click is `editor.pickKind` (the page's `pick-kind`: painting with it);
   the one painted (`editor.paintKind`, from the page's `paint`)
   highlighted. A double-click (`open`) opens where the brush is defined
-  (`openDefinition`): a content set's generator file (`contentSet`: the
-  set's name is its path) at its tile's line (`brushLine`: the
-  generator's `tiles` table, `name = "<kind>"`); a Rust set's brush in
+  (`openDefinition`): a content set's output in its generator's
+  inspector (`contentSet`: the set's name is its path and output;
+  `materialPanel.goToTile`), its tile (`brushTile`: the number of the
+  generator's `tiles` entry with `name = "<kind>"`, found through
+  `brushLine`) sent as `select_tile { tile, output }` (once the view is
+  ready, if it was opening): the inspector waits for that output's
+  inspection, selects its `tileset` node on the Graph tab (top level),
+  tells Properties with the model's `select` (the tile grid selects it
+  once: `TilesetForm::set_model`) and asks to show Properties; a Rust set's brush in
   the project's `.rs` files (okami and `target` left out) by
   `rustBrushPatterns`, best first: a registration with the name written
   out, a match arm on it (`"wall" =>`: a loop registering several), a

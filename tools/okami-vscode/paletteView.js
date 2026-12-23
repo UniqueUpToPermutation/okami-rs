@@ -14,6 +14,7 @@ const crypto = require("crypto");
 const path = require("path");
 const sceneEditor = require("./sceneEditor");
 const palette = require("./palette");
+const inspector = require("./materialPanel");
 
 const VIEW = "okami.palette";
 const KEYS = "okami.paletteKeys";
@@ -116,11 +117,13 @@ async function openDefinition(editor, kind, set, log) {
   };
   const source = palette.contentSet(set);
   if (source) {
+    // Its generator's graph in the inspector: the set's output, its
+    // tileset node and the brush's tile selected (Properties shown).
     const file = path.join(editor.contentRoot, ...source.file.split("/"));
     try {
-      const document = await vscode.workspace.openTextDocument(vscode.Uri.file(file));
-      const line = palette.brushLine(document.getText(), source.generator, kind);
-      await at(document.uri, line);
+      const text = (await vscode.workspace.fs.readFile(vscode.Uri.file(file))).toString();
+      const tile = palette.brushTile(text, source.generator, kind);
+      await inspector.goToTile(editor.projectDir, editor.contentRel, `${source.file}#${source.output}`, tile);
     } catch (err) {
       log.appendLine(`palette: couldn't open ${file}: ${err}`);
       vscode.window.showWarningMessage(`Couldn't open ${source.file}, where brush \`${kind}\` is defined.`);

@@ -37,6 +37,9 @@ pub struct TilesetModel {
     /// Why there are no `types` (yet).
     #[serde(default)]
     pub types_note: Option<String>,
+    /// A tile to select (the Brush Palette went to it), once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub select: Option<u32>,
 }
 
 /// Tiles by number, their keys strings (as JSON writes them): read as
@@ -236,6 +239,9 @@ fn toml_value(value: &Value) -> Option<toml_edit::Value> {
 pub struct TilesetForm {
     model: TilesetModel,
     selected: Option<u32>,
+    /// The model's `select` last obeyed: the same again isn't (the user
+    /// may have clicked another tile since).
+    obeyed: Option<u32>,
     /// The selected tile's name and its string properties, as being typed.
     name: String,
     typed: BTreeMap<String, String>,
@@ -245,9 +251,17 @@ pub struct TilesetForm {
 
 impl TilesetForm {
     pub fn new(model: TilesetModel) -> Self {
-        let mut form =
-            Self { model, selected: None, name: String::new(), typed: BTreeMap::new(), error: None, edits: Vec::new() };
-        form.select(None);
+        let select = model.select;
+        let mut form = Self {
+            model,
+            selected: None,
+            obeyed: select,
+            name: String::new(),
+            typed: BTreeMap::new(),
+            error: None,
+            edits: Vec::new(),
+        };
+        form.select(select);
         form
     }
 
@@ -255,8 +269,12 @@ impl TilesetForm {
     /// selected and what's typed.
     pub fn set_model(&mut self, model: TilesetModel) {
         let same = model.node == self.model.node;
+        let asked = model.select.filter(|t| model.select != self.obeyed && *t < model.columns.max(1) * model.rows.max(1));
+        self.obeyed = model.select;
         self.model = model;
-        if !same {
+        if let Some(tile) = asked {
+            self.select(Some(tile));
+        } else if !same {
             self.select(None);
         } else if let Some(n) = self.selected {
             let name = self.model.tiles.get(&n).map(|t| t.name.clone()).unwrap_or_default();
@@ -822,6 +840,33 @@ tiles = "sheet"
 "##;
 
     #[test]
+    fn a_tile_asked_for_is_selected_once() {
+        let model = |select| TilesetModel {
+            node: "sheet".into(),
+            texture: None,
+            columns: 4,
+            rows: 2,
+            tiles: tiles_in(FILE, "tiles", "sheet"),
+            types: Vec::new(),
+            types_note: None,
+            select,
+        };
+        let mut form = TilesetForm::new(model(None));
+        assert_eq!(form.selected, None);
+        form.set_model(model(Some(3)));
+        assert_eq!((form.selected, form.name.as_str()), (Some(3), "coin"));
+        // Another tile clicked; the same model again doesn't take it back.
+        form.select(Some(0));
+        form.set_model(model(Some(3)));
+        assert_eq!(form.selected, Some(0));
+        // Past the sheet: ignored.
+        form.set_model(model(Some(99)));
+        assert_eq!(form.selected, Some(0));
+        // A form made with it selects it at once.
+        assert_eq!(TilesetForm::new(model(Some(3))).selected, Some(3));
+    }
+
+        #[test]
     fn reads_the_tiles_as_written() {
         let tiles = tiles_in(FILE, "tiles", "sheet");
         assert_eq!(tiles.len(), 2);
@@ -891,6 +936,7 @@ tiles = "sheet"
             tiles: tiles_in(FILE, "tiles", "sheet"),
             types: vec![BrushTypeInfo { name: "collider".into(), grid: "pixels".into(), properties: Map::new() }],
             types_note: None,
+            select: None,
         };
         let mut form = TilesetForm::new(model);
         form.select(Some(5));
@@ -928,6 +974,7 @@ tiles = "sheet"
             tiles: model_tiles,
             types: Vec::new(),
             types_note: None,
+            select: None,
         };
         let form = TilesetForm::new(model);
         assert_eq!(form.variant_targets(8), ["ground", "dirt", "coin"], "the set's single-tile brushes");
@@ -950,7 +997,7 @@ tiles = "sheet"
         single.joins.push("dirt".into());
         let after = with_tile(&file, "tiles", &TileEdit { node: "sheet".into(), tile: 0, value: Some(single) }).unwrap();
         assert!(after.contains("0 = { name = \"ground\", type = \"collider\", joins = [\"coin\", \"dirt\"] }"), "{after}");
-        let model = TilesetModel { node: "sheet".into(), texture: None, columns: 4, rows: 3, tiles, types: Vec::new(), types_note: None };
+        let model = TilesetModel { node: "sheet".into(), texture: None, columns: 4, rows: 3, tiles, types: Vec::new(), types_note: None, select: None };
         let form = TilesetForm::new(model);
         assert_eq!(form.block(0), Some([1, 4, 5, 8, 9]));
         assert_eq!(form.block(3), None, "past the right edge");
