@@ -104,6 +104,13 @@ pub fn dimmed(color: Color32, visuals: &egui::Visuals, opacity: f32) -> Color32 
     visuals.weak_text_color().gamma_multiply(opacity)
 }
 
+/// `color` with no transparency (a wire on the selection, though its colour
+/// is the half-transparent weak text colour).
+pub fn opaque(color: Color32) -> Color32 {
+    let [r, g, b, _] = color.to_srgba_unmultiplied();
+    Color32::from_rgb(r, g, b)
+}
+
 impl PinLook {
     /// Greyed out (no coloured wire is on it), its shape kept.
     pub fn dimmed(&self, visuals: &egui::Visuals) -> Self {
@@ -827,6 +834,7 @@ impl GraphCanvas {
                     stroke.color = dimmed(stroke.color, &visuals, DIMMED_WIRE);
                 } else if nodes.iter().any(|n| n.selected) {
                     stroke.width *= SELECTED_WIRE;
+                    stroke.color = opaque(stroke.color);
                 }
                 shapes.extend(curve(from, to, stroke, wire.dashed));
             }
@@ -1049,6 +1057,9 @@ mod tests {
         assert!(!greyed_out(&bc, &nodes), "into another selected one");
         let grey = dimmed(Color32::from_rgb(255, 0, 0), &egui::Visuals::dark(), DIMMED_WIRE);
         assert!(grey.a() < 80, "faint: {grey:?}");
+        let weak = egui::Visuals::light().weak_text_color();
+        assert_eq!(opaque(weak).a(), 255, "a selected wire isn't see-through");
+        assert_eq!(opaque(Color32::RED), Color32::RED);
         assert_eq!(dimmed(Color32::TRANSPARENT, &egui::Visuals::dark(), DIMMED_PIN), Color32::TRANSPARENT, "a hollow pin's fill");
         // The pins on the wire into the selected node are lit; the rest not.
         nodes[2].selected = false;
