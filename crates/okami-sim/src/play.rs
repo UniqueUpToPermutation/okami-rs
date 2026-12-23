@@ -170,6 +170,11 @@ pub struct AwaitPlay {
     /// The world as a scene file, if the editor asked.
     #[output(provides = PLAY_DUMP)]
     pub dump: Out<Option<Dump>>,
+    /// Off when it was interrupted (shutting down) with no step to take:
+    /// the Parallel phase isn't run, so it never touches the world the
+    /// editor is using then.
+    #[output(initial = true, provides = okami_block::RUN_PARALLEL)]
+    pub run_parallel: Out<bool>,
     /// Deltas to fill, the editor's.
     #[state]
     pool: Vec<RenderDelta>,
@@ -198,6 +203,7 @@ impl AwaitPlay {
             play: Out::default(),
             view: Out::default(),
             dump: Out::default(),
+            run_parallel: Out::default(),
             pool: Vec::new(),
             clock: StepClock::default(),
             editor_blocks: Vec::new(),
@@ -278,13 +284,16 @@ impl AwaitPlay {
 impl okami_block::Block for AwaitPlay {
     fn process(&mut self, io: &Io) {
         *io.write(self.play) = PlayStep::default();
+        *io.write(self.run_parallel) = true;
         *io.write(self.empty_render_delta) = None;
         *io.write(self.start) = None;
         *io.write(self.dump) = None;
         let (mut steps, mut stopped) = (0usize, false);
         while steps == 0 && !stopped {
             if io.wait(self.mail, None) == Waited::Interrupted {
-                return; // shutting down: no step to send
+                // Shutting down: no step to send, nor a Parallel phase to run.
+                *io.write(self.run_parallel) = false;
+                return;
             }
             for mail in io.receive(self.mail) {
                 match mail {
