@@ -48,6 +48,7 @@ async function activate(context) {
   require("./materialPanel").register(context, log);
   require("./projectSettings").register(context, log);
   require("./sceneEditor").register(context, log);
+  require("./recentScenes").register(context);
   require("./sceneTree").register(context, log);
   require("./paletteView").register(context, log);
   // The Scene panel's ▶ and debug buttons: the scene shown, started (OKAMI_SCENE).

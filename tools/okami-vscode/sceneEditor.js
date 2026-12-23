@@ -23,6 +23,7 @@ const materialPreview = require("./materialPreview");
 const projects = require("./projects");
 const sceneText = require("./sceneText");
 const properties = require("./propertiesView");
+const recentScenes = require("./recentScenes");
 const content = require("./content");
 const assetDrag = require("./assetDrag");
 const projectSettings = require("./projectSettings");
@@ -114,6 +115,7 @@ function register(context, log) {
             return;
           }
           attach(context, panel, document, at.dir, at.rel, at.file, log);
+          recentScenes.record(document.uri.fsPath);
         },
       },
       // Its frames and camera kept while the tab is hidden.
@@ -400,6 +402,7 @@ function attach(context, panel, document, dir, rel, file, log) {
   properties.follow(source);
   panel.onDidChangeViewState(() => {
     if (panel.active) properties.follow(source);
+    if (panel.active) recentScenes.record(document.uri.fsPath);
     if (panel.active && current !== editor) {
       current = editor;
       changed.fire(undefined);

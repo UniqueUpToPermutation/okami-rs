@@ -356,6 +356,17 @@ canvas shows black. The docking (`egui_dock`)
 that held tree | graph | details, and later the content browser's
 panes, was removed with them: one pane each needs none.
 
+## Recent scenes (`recentScenes.js`)
+
+*okami: Open Recent Scene…* (`okami.recentScenes`; owner, 2026-12-22): a
+quick pick of the scenes opened in the scene editor, most recent first,
+kept per project window in `workspaceState` (`okami.recentScenes`, 30 at
+most). A scene is recorded when its editor opens and whenever its tab comes
+forward, so the list is in order of use; the scene open now and files gone
+are left out (so Enter goes back to the scene before). Each by name, its
+folder relative to the workspace beside it (matched too). No keybinding of
+its own: bind one in Keyboard Shortcuts.
+
 ## The Properties tab (`okami-webview/src/properties.rs`, `propertiesView.js`)
 
 A webview **panel** in the editor area (`okami.properties`, "Properties";

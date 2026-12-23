@@ -25,6 +25,12 @@
   "contributes": {
     "commands": [
       {
+        "command": "okami.recentScenes",
+        "title": "Open Recent Scene\u2026",
+        "category": "okami",
+        "icon": "$(history)"
+      },
+      {
         "command": "okami.showProjects",
         "title": "Show Projects",
         "category": "okami",
