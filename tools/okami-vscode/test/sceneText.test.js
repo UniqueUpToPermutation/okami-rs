@@ -600,8 +600,8 @@ test("dropping assets: a scene or mesh placed as a new entity, a material onto o
   const lamp = ok(dropAsset(text, { kind: "scene", path: "props/lamp.scene.toml", point: [1, 0, -2.00004], entity: null, file }));
   const placed = entities(lamp.text)[lamp.index];
   assert.equal(placed.name, "lamp");
-  assert.deepEqual(placed.components, ["Transform", "Prefab"]);
-  assert.match(lamp.text, /translation = \[1, 0, -2\]\n\[entity.Prefab\]\nscene = "props\/lamp.scene.toml"/);
+  assert.deepEqual(placed.components, ["Transform", "PrefabInstance"]);
+  assert.match(lamp.text, /translation = \[1, 0, -2\]\n\[entity.PrefabInstance\]\nprefab = "props\/lamp.scene.toml"/);
 
   // This scene's own output: written as its part; no material (the default).
   const rock = ok(dropAsset(text, { kind: "mesh", path: `${file}#rock.mesh`, point: [0, 0, 0], entity: 1, file }));

@@ -33,7 +33,7 @@ pub struct Animator {
     placed: Option<Placed>,
 }
 
-/// A scene's top entity placed somewhere ([`Prefab`](crate::Prefab)): its
+/// A scene's top entity placed somewhere ([`PrefabInstance`](crate::PrefabInstance)): its
 /// `Transform` is the placement's, and the scene's tracks of it move it from
 /// there as they would from where the file has it.
 #[derive(Clone, Copy)]
@@ -527,7 +527,7 @@ pub struct TriggerCommand {
 /// One thing done to an animation.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TrackCommand {
-    /// The instance's entity (the one with the `Prefab`); `None`: every
+    /// The instance's entity (the one with the `PrefabInstance`); `None`: every
     /// instance.
     pub instance: Option<Entity>,
     /// The animation's name.

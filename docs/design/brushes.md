@@ -72,7 +72,7 @@ edited), the painting tool.
 10. **Grids change at run time too**: the game sends `SetVoxels` messages,
     applied between steps as collision deltas are; what they touch
     regenerates in the game as in the editor.
-11. **Made entities may be prefabs** (a scattered tree as a `Prefab`), and
+11. **Made entities may be prefabs** (a scattered tree as a `PrefabInstance`), and
     expand as nested prefabs do.
 12. **The maze**: its chunk generator makes the static level (walls,
     curbs, ledges and the plateau merged into boxes, the floor); local
@@ -184,7 +184,7 @@ wall_height = 1.4                 # its own settings, as any component
   description: `MadeKey::Cell(IVec3)` or `MadeKey::Chunk { generator,
   chunk: IVec3 }` (the grid's chunk coordinate); `MadeEntity { name, parent: Option<String> (another of
   the same `Made`), components: Vec<Box<dyn DynamicValue>> }` (any
-  component, typed; a `Prefab` among them is expanded as usual). Positions
+  component, typed; a `PrefabInstance` among them is expanded as usual). Positions
   are relative to the grid's entity: the brush works in grid space
   (`cell × size`, per axis).
 - `SetVoxels { grid: Entity, cells: Vec<(IVec3, u32)> }` (by palette

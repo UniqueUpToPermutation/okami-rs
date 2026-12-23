@@ -70,7 +70,7 @@ G13. **A scene's generators are in its `.scene.toml`; libraries are
   mesh, named (`albedo`, `material`, `mesh`). Named from its file (and
   its scene) as `#<generator>.<output>`, from elsewhere as
   `<path>.gen.toml#<generator>.<output>` or `<path>.scene.toml#…`.
-- **Prefab:** a scene meant to be placed (`[entity.Prefab] scene = ...`,
+- **Prefab:** a scene meant to be placed (`[entity.PrefabInstance] prefab = ...`,
   as today). Nothing in the file marks it: any scene can be placed.
 - **Level:** a scene that places prefabs. Also nothing special.
 - **Source asset:** what isn't generated: pictures, fonts, later glTF and
@@ -144,8 +144,8 @@ And a level placing it:
 name = "rock 1"
 [entity.Transform]
 translation = [2.0, 0.0, -1.0]
-[entity.Prefab]
-scene = "prefabs/rock.scene.toml"
+[entity.PrefabInstance]
+prefab = "prefabs/rock.scene.toml"
 parameters = { seed = 4.0 }        # §6, built later (G9): rock.scene.toml's parameters
 
 [[entity]]
@@ -263,7 +263,7 @@ One graph, three ways a value is computed:
   its scene's interface (G13). Its generators read them as
   `scene.<name>`; a library's are set by nobody yet, so only their
   defaults count.
-- A placement overrides some (`[entity.Prefab] parameters = { seed = 4.0
+- A placement overrides some (`[entity.PrefabInstance] parameters = { seed = 4.0
   }`). The build generates the prefab once per distinct set of values; a
   set's outputs share files with any equal outputs, so changing only
   `tint` rebakes only what reads `tint`.
@@ -282,7 +282,7 @@ One graph, three ways a value is computed:
   build order. Next: a generator importer whose steps are today's
   texture, material and mesh importers.
 - **okami-ecs:** `SceneImporter` replaces parts with built paths and
-  writes the compiled scene; `Prefab` gains `parameters` (later).
+  writes the compiled scene; `PrefabInstance` gains `parameters` (later).
 - **okami-content:** the build graph orders generator files and scenes by
   what they name of each other; the manifest's keys cover generator
   outputs.

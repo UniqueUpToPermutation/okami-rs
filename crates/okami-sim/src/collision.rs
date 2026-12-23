@@ -3,14 +3,14 @@
 //! from the components and never saved.
 //!
 //! ```text
-//!  sim Parallel:  database load ── Changed<Collider | WorldTransform | Prefab | Parent>,
+//!  sim Parallel:  database load ── Changed<Collider | WorldTransform | PrefabInstance | Parent>,
 //!                                  Query<…> ──▶ ColliderChanges
 //!                 ColliderChanges ── CollisionWorldDelta (COLLIDER_CHANGES) ──▶ CollisionWorldKeeper
 //!                 CollisionWorldKeeper ── Collision (COLLISION_WORLD) ──▶ game blocks, behaviours
 //! ```
 //!
 //! - **A TLAS per scene instance**, keyed by its root (the entity with the
-//!   [`Prefab`]: the default scene's, and every placed scene's). A placed
+//!   [`PrefabInstance`]: the default scene's, and every placed scene's). A placed
 //!   scene is one node of the scene above; a collider is a node of the
 //!   nearest scene at or above its entity, placed relative to that scene's
 //!   root. A root's own collider is a node of its own scene.
@@ -31,7 +31,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use glam::{Mat4, Vec2, Vec3};
 use okami_block::{Block, In, Io, Out, Ports, Tag};
-use okami_ecs::{Changed, Children, Component, Entity, Parent, Prefab, Query, QueryView, WorldTransform};
+use okami_ecs::{Changed, Children, Component, Entity, Parent, PrefabInstance, Query, QueryView, WorldTransform};
 use okami_geometry::{
     Convex, CollisionWorld, CollisionWorldDelta, Flow, NodeCollider, Owner, QueryContext, QueryFilter, Ray,
 };
@@ -370,13 +370,13 @@ const SAME: f32 = 1e-5;
 const MAX_DEPTH: usize = 1024;
 
 type ColliderQueryData =
-    (Option<Collider>, Option<WorldTransform>, Option<Prefab>, Option<Parent>, Option<Children>, Option<Collider2D>);
+    (Option<Collider>, Option<WorldTransform>, Option<PrefabInstance>, Option<Parent>, Option<Children>, Option<Collider2D>);
 type ColliderQuery = Query<ColliderQueryData>;
 type View<'a> = QueryView<'a, ColliderQueryData>;
 
 /// Makes the sim's [`CollisionWorldDelta`] for the step (tag
 /// [`COLLIDER_CHANGES`]) from what changed since the last: scenes added and
-/// removed (entities given or losing a [`Prefab`]), placed scenes moved,
+/// removed (entities given or losing a [`PrefabInstance`]), placed scenes moved,
 /// colliders set, moved and removed. Remembers what it told the world, so
 /// it sends only real changes.
 #[derive(Ports, Default)]
@@ -388,7 +388,7 @@ pub struct ColliderChanges {
     #[input]
     pub moved: In<Changed<WorldTransform>>,
     #[input]
-    pub prefabs_changed: In<Changed<Prefab>>,
+    pub prefabs_changed: In<Changed<PrefabInstance>>,
     #[input]
     pub reparented: In<Changed<Parent>>,
     #[input]
@@ -487,7 +487,7 @@ impl Block for ColliderChanges {
             let scene = if self.scenes.contains_key(&e) { Some(e) } else { parent.and_then(|p| root_at_or_above(&view, p.get())) };
             let wanted = collider.and_then(|(c, is_flat)| {
                 let Some(scene) = scene else {
-                    self.warn(e, "has a Collider but no scene above it (no Prefab): skipped");
+                    self.warn(e, "has a Collider but no scene above it (no PrefabInstance): skipped");
                     return None;
                 };
                 let Some(convex) = c.shape.convex() else {

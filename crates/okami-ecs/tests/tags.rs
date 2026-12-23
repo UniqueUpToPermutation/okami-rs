@@ -9,7 +9,7 @@ use okami_asset::{
     import::{Importer, LoadContext},
 };
 use okami_ecs::{
-    Animator, Children, Entity, Name, Parent, Prefab, SceneBackend, SceneImporter, SceneParams, Tags, World, check_tag,
+    Animator, Children, Entity, Name, Parent, PrefabInstance, SceneBackend, SceneImporter, SceneParams, Tags, World, check_tag,
     declare_tags, declared_tags,
 };
 
@@ -65,7 +65,7 @@ fn placed(text: &str, own: impl FnOnce(&mut World, Entity)) -> (World, Entity, E
     let (level, at) = (world.spawn(), world.spawn());
     world.insert(at, Parent::new(level));
     own(&mut world, at);
-    world.insert(at, Prefab::new(scene));
+    world.insert(at, PrefabInstance::new(scene));
     world.expand_prefabs();
     (world, level, at)
 }

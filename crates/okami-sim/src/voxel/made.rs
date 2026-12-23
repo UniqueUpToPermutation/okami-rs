@@ -53,7 +53,7 @@ impl MadeKey {
 
 /// One entity to make: its name (the brush's own, unique in its
 /// [`Made`]), its parent (another of the same `Made`, by name; none: the
-/// grid's entity), and its components, any registered or not (a `Prefab`
+/// grid's entity), and its components, any registered or not (a `PrefabInstance`
 /// among them expands as usual). Placed in the grid's entity's space.
 pub struct MadeEntity {
     pub name: String,

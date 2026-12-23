@@ -7,7 +7,7 @@ use std::sync::Arc;
 use okami_asset::{ContentPort, Registry, Resource, Transform, glam::Vec3, import::{Importer, LoadContext}};
 use okami_block::{Block, Io, Nothing, Out, Ports, Workstream};
 use okami_ecs::{
-    Animator, Component, ComponentRegistry, DynamicDelta, DynamicStore, Ecs, Entity, Instantiate, Name, Parent, Prefab,
+    Animator, Component, ComponentRegistry, DynamicDelta, DynamicStore, Ecs, Entity, Instantiate, Name, Parent, PrefabInstance,
     Scene, SceneBackend, SceneImporter, SceneParams, TrackAction, TrackControl, World,
 };
 
@@ -218,7 +218,7 @@ fn each_instance_animates_its_own_entities() {
     assert_eq!(animators.len(), 2);
     for (at, animator) in &animators {
         let instance = world.get::<Parent>(*at).unwrap().get();
-        assert!(world.get::<Prefab>(instance).is_some(), "under its instance");
+        assert!(world.get::<PrefabInstance>(instance).is_some(), "under its instance");
         for &target in animator.targets() {
             assert!(target == instance || is_under(&world, target, instance), "animates its own instance's entities");
         }

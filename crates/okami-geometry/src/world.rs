@@ -1266,7 +1266,7 @@ mod tests {
     fn a_node_that_becomes_a_scene_leaves_the_scene_it_was_in() {
         let mut world = row();
         let mut delta = CollisionWorldDelta::new(Owner::Sim);
-        delta.add_scene(2); // cube 2 gets a Prefab
+        delta.add_scene(2); // cube 2 gets a PrefabInstance
         apply(&mut world, &delta);
         let mut cx = QueryContext::default();
         assert_eq!(world.raycast(down(2.0, 0.0), 100.0, &mut cx), None, "its node in the level went");

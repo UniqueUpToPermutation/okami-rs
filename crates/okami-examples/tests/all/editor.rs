@@ -394,7 +394,7 @@ fn a_scene_from_text_is_drawn_and_its_entities_moved_turned_and_scaled_with_the_
 
     // A scene whose camera is in one nested in it: looked through all the
     // same, once that's loaded.
-    let nested = "[[entity]]\nname = \"level\"\n[entity.Transform]\n[entity.Prefab]\nscene = \"scenes/main.scene.toml\"\n";
+    let nested = "[[entity]]\nname = \"level\"\n[entity.Transform]\n[entity.PrefabInstance]\nprefab = \"scenes/main.scene.toml\"\n";
     assert_eq!(session.scene(nested), Ok(1));
     for _ in 0..500 {
         session.render().unwrap();

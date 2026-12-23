@@ -8,7 +8,7 @@ use std::{
 use okami_asset::AssetKey;
 
 use crate::{
-    Animator, AssetSet, Behaviour, Changed, Children, Component, ComponentSet, DatabaseDelta, Entity, Parent, Prefab, SceneBackend,
+    Animator, AssetSet, Behaviour, Changed, Children, Component, ComponentSet, DatabaseDelta, Entity, Parent, PrefabInstance, SceneBackend,
     SparseSet,
     delta::Logs,
     entity::{Adopted, Entities},
@@ -198,8 +198,8 @@ impl World {
         }
         // A new scene on this entity: expanded by `expand_prefabs`.
         let new_scene = any
-            .downcast_ref::<Prefab>()
-            .is_some_and(|p| self.get::<Prefab>(entity).is_none_or(|old| old.scene != p.scene));
+            .downcast_ref::<PrefabInstance>()
+            .is_some_and(|p| self.get::<PrefabInstance>(entity).is_none_or(|old| old.prefab != p.prefab));
         // A transform on something not placed yet: placed by `place_new`.
         let unplaced = any.is::<okami_asset::Transform>() && self.get::<WorldTransform>(entity).is_none();
         let had = self.get::<T>(entity).is_some();
@@ -214,7 +214,7 @@ impl World {
         true
     }
 
-    /// Give every entity with a new [`Prefab`] its scene's entities, as
+    /// Give every entity with a new [`PrefabInstance`] its scene's entities, as
     /// children (a scene with one top entity: that one is this entity,
     /// [`DynamicDelta::set_root`](crate::DynamicDelta::set_root)), if the scene's data is here ([`SceneBackend`], in the
     /// asset section); the others wait (a scene that failed: they stay
@@ -228,7 +228,7 @@ impl World {
             };
             let mut progress = false;
             for (entity, depth) in pending {
-                let backend = self.get::<Prefab>(entity).map(|p| self.asset::<SceneBackend>(p.scene.key()).cloned());
+                let backend = self.get::<PrefabInstance>(entity).map(|p| self.asset::<SceneBackend>(p.prefab.key()).cloned());
                 let data = match backend {
                     Some(None) => continue, // not loaded yet
                     Some(Some(SceneBackend::Loaded(data))) => Some(data),
@@ -287,7 +287,7 @@ impl World {
         if let Some(parent) = (&removed as &dyn Any).downcast_ref::<Parent>() {
             self.unlink_child(parent.get(), entity);
         }
-        if (&removed as &dyn Any).is::<Prefab>() {
+        if (&removed as &dyn Any).is::<PrefabInstance>() {
             self.storage_mut::<Unexpanded>().remove(entity);
         }
         Some(removed)

@@ -43,5 +43,5 @@ intensity = 0.1
 # The game: the glTF file's scene, its 33 nodes made children of this one.
 [[entity]]
 name = "game"
-[entity.Prefab]
-scene = "models/ABeautifulGame.glb"
+[entity.PrefabInstance]
+prefab = "models/ABeautifulGame.glb"

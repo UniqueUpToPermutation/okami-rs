@@ -13,7 +13,7 @@ use okami_asset::{
 use okami_block::{Block, Engine, Io, Nothing, Out, Ports, Workstream};
 use okami_ecs::{
     Children, Component, ComponentRegistry, DynamicDelta, Ecs, Entity, Instantiate, MAX_SCENE_DEPTH, Name, Parent,
-    Prefab, Scene, SceneBackend, SceneImporter, SceneIndex, SceneParams, SceneUploader, World,
+    PrefabInstance, Scene, SceneBackend, SceneImporter, SceneIndex, SceneParams, SceneUploader, World,
 };
 
 fn folder(name: &str) -> PathBuf {
@@ -184,8 +184,8 @@ fn an_instance_is_made_by_database_store_and_placed_the_same_step() {
     ws.step();
 
     let world = ecs.world();
-    let root = world.storage::<Prefab>().unwrap().entities()[0];
-    assert_eq!(world.get::<Prefab>(root), Some(&Prefab::new(resource)));
+    let root = world.storage::<PrefabInstance>().unwrap().entities()[0];
+    assert_eq!(world.get::<PrefabInstance>(root), Some(&PrefabInstance::new(resource)));
     assert_eq!(world.get::<Transform>(root).unwrap().translation.x, 5.0, "placed the step it was made");
     let (ring, b) = (named(&world, "ring")[0], named(&world, "box")[0]);
     assert_eq!(world.get::<Parent>(ring), Some(&Parent::new(root)), "the scene's root under the instance");
@@ -199,8 +199,8 @@ fn an_instance_waits_for_its_scene_and_instances_are_separate() {
     let mut world = World::new();
     let resource = registry.insert(&ContentPort::made_in_code(|_| {}), "gen:late", Scene::default(), ring_and_box());
     let (a, b) = (world.spawn(), world.spawn());
-    world.insert(a, Prefab::new(resource.clone()));
-    world.insert(b, Prefab::new(resource.clone()));
+    world.insert(a, PrefabInstance::new(resource.clone()));
+    world.insert(b, PrefabInstance::new(resource.clone()));
     world.expand_prefabs();
     assert!(world.get::<Children>(a).is_none(), "nothing yet: the scene's data isn't here");
 
@@ -210,7 +210,7 @@ fn an_instance_waits_for_its_scene_and_instances_are_separate() {
     assert_ne!(world.get::<Children>(a), world.get::<Children>(b));
     let before = world.len();
     world.expand_prefabs();
-    world.insert(a, Prefab::new(resource));
+    world.insert(a, PrefabInstance::new(resource));
     world.expand_prefabs();
     assert_eq!(world.len(), before, "expanded once; setting the same scene again changes nothing");
 
@@ -226,10 +226,10 @@ fn scenes_nest_and_a_scene_in_itself_stops() {
     let inner = scene(&registry, &mut world, "gen:inner", ring_and_box());
     let mut outer = DynamicDelta::new();
     let holder = outer.spawn();
-    outer.set(holder, Prefab::new(inner));
+    outer.set(holder, PrefabInstance::new(inner));
     let outer = scene(&registry, &mut world, "gen:outer", outer);
     let e = world.spawn();
-    world.insert(e, Prefab::new(outer));
+    world.insert(e, PrefabInstance::new(outer));
     world.expand_prefabs();
     let ring = named(&world, "ring")[0];
     let holder = world.get::<Parent>(ring).unwrap().get();
@@ -240,10 +240,10 @@ fn scenes_nest_and_a_scene_in_itself_stops() {
         registry.insert(&ContentPort::made_in_code(|_| {}), "gen:loop", Scene::default(), DynamicDelta::new());
     let mut data = DynamicDelta::new();
     let me = data.spawn();
-    data.set(me, Prefab::new(looping.clone()));
+    data.set(me, PrefabInstance::new(looping.clone()));
     world.set_asset(looping.key(), SceneBackend::Loaded(Arc::new(data)));
     let start = world.spawn();
-    world.insert(start, Prefab::new(looping));
+    world.insert(start, PrefabInstance::new(looping));
     let before = world.len();
     world.expand_prefabs();
     assert_eq!(world.len() - before, MAX_SCENE_DEPTH as usize, "one entity per level, then it stops");
@@ -262,10 +262,10 @@ fn expanded_entities_know_their_place_in_their_file() {
     let (lamp, holder) = (outer.spawn(), outer.spawn());
     outer.set(lamp, Name::new("lamp"));
     outer.set(holder, Name::new("holder"));
-    outer.set(holder, Prefab::new(inner.clone()));
+    outer.set(holder, PrefabInstance::new(inner.clone()));
     let outer = scene(&registry, &mut world, "gen:outer", outer);
     let e = world.spawn();
-    world.insert(e, Prefab::new(outer));
+    world.insert(e, PrefabInstance::new(outer));
     world.expand_prefabs();
     let at = |name: &str| world.get::<SceneIndex>(named(&world, name)[0]).copied();
     assert_eq!(world.get::<SceneIndex>(e), None, "the instance itself is no scene's");
@@ -283,12 +283,12 @@ fn expanded_entities_know_their_place_in_their_file() {
     let mut placing = DynamicDelta::new();
     let (first, second) = (placing.spawn(), placing.spawn());
     placing.set(first, Name::new("first"));
-    placing.set(second, Prefab::new(rooted));
+    placing.set(second, PrefabInstance::new(rooted));
     let placing = scene(&registry, &mut world, "gen:placing", placing);
     let top = world.spawn();
-    world.insert(top, Prefab::new(placing));
+    world.insert(top, PrefabInstance::new(placing));
     world.expand_prefabs();
-    let second = world.get::<Children>(top).unwrap().iter().find(|&c| world.get::<Prefab>(c).is_some()).unwrap();
+    let second = world.get::<Children>(top).unwrap().iter().find(|&c| world.get::<PrefabInstance>(c).is_some()).unwrap();
     assert_eq!(world.get::<Name>(second).map(|n| n.as_str()), Some("ring"), "it became the ring");
     assert_eq!(world.get::<SceneIndex>(second), Some(&SceneIndex { instance: top, index: 1 }), "the placing scene's");
     let boxed = world.get::<Children>(second).unwrap().iter().next().unwrap();
@@ -348,5 +348,5 @@ fn components_tell_editors_their_defaults() {
     let table: toml::Table = transform.into_iter().collect();
     let read: okami_asset::Transform = toml::Value::Table(table).try_into().unwrap();
     assert_eq!(read, okami_asset::Transform::default());
-    assert!(registry.defaults("Prefab").is_empty(), "none given");
+    assert!(registry.defaults("PrefabInstance").is_empty(), "none given");
 }

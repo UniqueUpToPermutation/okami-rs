@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use okami_block::{Delivery, Engine};
-use okami_ecs::{Ecs, EditorOnly, Entity, Name, Prefab, Scene, SceneBackend, SceneImporter, SceneParams, WorldTransform};
+use okami_ecs::{Ecs, EditorOnly, Entity, Name, PrefabInstance, Scene, SceneBackend, SceneImporter, SceneParams, WorldTransform};
 use okami_sim::{
     SimParallel, SimSettings,
     play::{EditorLook, EditorView, PlayFrame, PlayMail, PlayRoot, play_workstream},
@@ -44,13 +44,13 @@ fn scene(path: &str) -> (okami_visual::okami_asset::Resource<Scene>, Arc<okami_e
 }
 
 /// Put [`SCENE`] in the world as the editor does before ▶: its data, and a
-/// root with a `Prefab` (expanded by the play's first database store).
+/// root with a `PrefabInstance` (expanded by the play's first database store).
 fn place(ecs: &Ecs, path: &str) {
     let (scene, data) = scene(path);
     let mut world = ecs.world_mut();
     world.set_asset(scene.key(), SceneBackend::Loaded(data));
     let root = world.spawn();
-    world.insert(root, Prefab::new(scene));
+    world.insert(root, PrefabInstance::new(scene));
 }
 
 /// The editor's camera, as the editor makes it.

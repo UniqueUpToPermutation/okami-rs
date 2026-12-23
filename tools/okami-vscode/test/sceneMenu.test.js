@@ -53,7 +53,7 @@ test("a light, camera or grid is added where the click was, with its component",
   assert.match(bulb.text, /name = "point light"/);
   const prefab = sceneText.addAt(scene, { what: "prefab", path: "prefabs/door.prefab.toml", point: [0, 0, 0], file: "scenes/a.scene.toml" });
   assert.ok(!("error" in prefab));
-  assert.match(prefab.text, /\[entity\.Prefab\]\nscene = "prefabs\/door\.prefab\.toml"/);
+  assert.match(prefab.text, /\[entity\.PrefabInstance\]\nprefab = "prefabs\/door\.prefab\.toml"/);
   assert.match(prefab.text, /name = "door"/);
   assert.ok("error" in sceneText.addAt(scene, { what: "dragon", point: [0, 0, 0], file: "x" }));
 });

@@ -1571,7 +1571,7 @@ function editAnimation(text, edit) {
 
 /**
  * `text` with an asset from the content browser dropped into the scene
- * editor's viewport: a scene placed (a new entity with a `Prefab`), a mesh
+ * editor's viewport: a scene placed (a new entity with a `PrefabInstance`), a mesh
  * placed (a new entity with a `MeshDraw`, no material: the engine's
  * default), at `point`; a material put on the entity under the pointer
  * (`entity`: its `MeshDraw` or `SkinnedDraw`). `file`: this scene's path
@@ -1598,7 +1598,7 @@ function dropAsset(text, drop) {
   switch (kind) {
     case "scene":
       if (source === file) return { error: "A scene can't be placed inside itself." };
-      return place(name, "Prefab", "scene");
+      return place(name, "PrefabInstance", "prefab");
     case "mesh":
       // An output's generator names it (`#rock.mesh`: rock).
       return place(part ? part.split(".")[0] : name, "MeshDraw", "mesh");

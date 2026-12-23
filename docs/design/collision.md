@@ -468,7 +468,7 @@ of what's drawn: **only components are serialized** (decision 15).
   - Physics later gets the same `Loaded<T>` mail, or takes the `Arc`s from
     the sim's deltas.
 - **Each scene instance's root gets a TLAS**: the default scene's root and
-  every placed scene's (`Prefab`) root, found from the scene hierarchy; no
+  every placed scene's (`PrefabInstance`) root, found from the scene hierarchy; no
   component needed (a marker could come if a scene ever needs settings).
   **A root's own collider** (a prefab whose top entity is solid: the
   player's capsule) is a node of its own scene, under the root's id

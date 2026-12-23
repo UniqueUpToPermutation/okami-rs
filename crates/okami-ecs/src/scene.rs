@@ -1,9 +1,9 @@
 //! Scenes (docs/design/scenes.md): a TOML file of entities and their
 //! components, loaded through content as an asset ([`Scene`], data a
 //! [`DynamicDelta`]), kept by the sim ([`SceneUploader`], [`SceneBackend`]),
-//! and instantiated into a world: an entity with a [`Prefab`] gets the
+//! and instantiated into a world: an entity with a [`PrefabInstance`] gets the
 //! scene's entities as its children, made by database store
-//! ([`Instantiate`], or a `Prefab` set any other way).
+//! ([`Instantiate`], or a `PrefabInstance` set any other way).
 
 use std::sync::Arc;
 
@@ -34,7 +34,7 @@ pub struct Scene {
 pub struct SceneEntity {
     pub name: Option<String>,
     /// Its parent's index (`None`: a top entity of the scene:
-    /// see [`Prefab`]).
+    /// see [`PrefabInstance`]).
     pub parent: Option<usize>,
 }
 
@@ -70,7 +70,7 @@ impl Asset for Scene {
 /// mesh = "#cube.mesh"             # assets by path (here one of the scene's generators' outputs)
 ///
 /// [[entity]]
-/// [entity.Prefab]                 # another scene, instantiated here
+/// [entity.PrefabInstance]                 # another scene, instantiated here
 /// scene = "scenes/tree.scene.toml"
 ///
 /// [[animation]]                   # tracks played together (okami_animation::Animation)
@@ -512,10 +512,10 @@ fn load_scene(compiled: &[u8], cx: &LoadContext, skip_unknown: bool) -> Result<(
             delta.set(id, animator);
         }
         // One top entity: the scene is that entity, wherever it's placed
-        // (but for one placing another scene: an entity has one `Prefab`).
+        // (but for one placing another scene: an entity has one `PrefabInstance`).
         let mut tops = file.iter().enumerate().filter(|(_, e)| e.parent.is_none());
         if let (Some((top, entity)), None) = (tops.next(), tops.next())
-            && !entity.components.iter().any(|(c, _)| c == "Prefab")
+            && !entity.components.iter().any(|(c, _)| c == "PrefabInstance")
         {
             delta.set_root(ids[top]);
         }
@@ -597,39 +597,39 @@ fn animator(
 // ---- in a world ------------------------------------------------------------------------
 
 /// An instance of a scene, once the scene's data is in the world ([`SceneBackend`]). Database store does it, at the
-/// end of the step the `Prefab` is set, or of the step the data comes.
+/// end of the step the `PrefabInstance` is set, or of the step the data comes.
 /// Holding it keeps the scene loaded.
 ///
 /// - **A scene with one top entity is that entity:** the one with the
-///   `Prefab` becomes it. It keeps the components it has itself (its
+///   `PrefabInstance` becomes it. It keeps the components it has itself (its
 ///   `Transform`, its name: the placement's win, whole), gets the rest from
 ///   the scene, and its tags are both's. So its parent is whatever the
 ///   prefab was placed under, and its children are the top entity's.
 /// - **A scene with several** (a level), one whose top entity has a
-///   `Prefab` itself, and a glTF file's: its top entities become children.
+///   `PrefabInstance` itself, and a glTF file's: its top entities become children.
 ///
-/// In a scene file, `[entity.Prefab] scene = "scenes/tree.scene.toml"`
-/// nests one scene in another. Setting a `Prefab` with another scene on
+/// In a scene file, `[entity.PrefabInstance] prefab = "scenes/tree.scene.toml"`
+/// nests one scene in another. Setting a `PrefabInstance` with another scene on
 /// the same entity adds that scene's entities; it doesn't take the old
 /// ones away.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Prefab {
-    pub scene: Resource<Scene>,
+pub struct PrefabInstance {
+    pub prefab: Resource<Scene>,
 }
 
-impl Prefab {
-    pub fn new(scene: Resource<Scene>) -> Self {
-        Self { scene }
+impl PrefabInstance {
+    pub fn new(prefab: Resource<Scene>) -> Self {
+        Self { prefab }
     }
 }
 
-impl Component for Prefab {}
+impl Component for PrefabInstance {}
 
 /// Where an entity of a scene instance came from: the scene's `[[entity]]`
 /// `index` (file order; the scene's tracks' entity after them), of the
-/// instance whose [`Prefab`] is on `instance`. Put on by prefab expansion;
-/// an entity a scene's root becomes (the entity with the `Prefab` itself)
+/// instance whose [`PrefabInstance`] is on `instance`. Put on by prefab expansion;
+/// an entity a scene's root becomes (the entity with the `PrefabInstance` itself)
 /// keeps the one it had, from the scene placing it. The scene editor finds
 /// the file's entities by it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -644,7 +644,7 @@ impl Component for SceneIndex {
     }
 }
 
-/// An entity whose [`Prefab`] isn't expanded yet (kept by the world), and
+/// An entity whose [`PrefabInstance`] isn't expanded yet (kept by the world), and
 /// how deep in nested scenes it is.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Unexpanded {
@@ -677,7 +677,7 @@ impl Component for SceneBackend {}
 ///   empty rather than the show stopping).
 /// - Each [`Release<Scene>`] (nothing uses the scene any more) removes it.
 ///
-/// An entity with a `Prefab` naming a scene gets the scene's entities as
+/// An entity with a `PrefabInstance` naming a scene gets the scene's entities as
 /// children once the scene is here (database store does that). It does
 /// for scenes what `GpuUploader` does for the renderer's assets.
 #[derive(Ports, Default)]

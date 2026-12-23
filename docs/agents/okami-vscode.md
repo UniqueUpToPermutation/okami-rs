@@ -1389,7 +1389,7 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   (`drops`, emptied when a helper starts) and sends `place`; the
   helper's `placed { point, entity }` takes the oldest and edits the
   text in one change (undoable): a **scene** a new entity named by its
-  stem at `point` with `Prefab.scene` (not the scene itself); a **mesh**
+  stem at `point` with `PrefabInstance.prefab` (not the scene itself); a **mesh**
   a new entity with `MeshDraw.mesh` and no material (the engine's
   default checker); a **material** on `entity`'s `MeshDraw` or
   `SkinnedDraw` (nothing there: a message). This scene's own outputs are

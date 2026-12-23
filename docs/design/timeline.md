@@ -121,7 +121,7 @@ keys = [{ time = 0.0, value = [1, 0, 0, 1] }, { time = 2.0, value = [0, 0, 1, 1]
 - A track names an entity and a component it has, or one it doesn't have:
   then its other fields are the component's defaults.
 - Tracks name only the file's own entities. Entities inside a nested
-  `Prefab` aren't addressed yet.
+  `PrefabInstance` aren't addressed yet.
 
 Compiling keeps the tracks, checked: the entity exists, the field is
 `Component.field`, there are keys, times aren't negative and are in order,

@@ -6,7 +6,7 @@ use std::{any::Any, collections::HashMap, sync::Arc};
 use okami_asset::AssetKey;
 use okami_block::{Mark, Marked, Merge, MergeMode, PortType};
 
-use crate::{Component, DynamicValue, Entity, Parent, Prefab, Scene, World};
+use crate::{Component, DynamicValue, Entity, Parent, PrefabInstance, Scene, World};
 use okami_asset::Resource;
 
 /// Staged writes of component `T`, applied by database store at the end of the
@@ -136,7 +136,7 @@ impl Spawn {
 /// [`instantiate`](Self::instantiate) returns a placeholder for the
 /// instance's entity, to use in stores this step (give it a `Transform`).
 /// Database store makes the entity after the step's spawns and before its
-/// writes, gives it a [`Prefab`] (and its `parent`'s [`Parent`]), and
+/// writes, gives it a [`PrefabInstance`] (and its `parent`'s [`Parent`]), and
 /// expands the scene under it at the end of the step, or of the step its
 /// data arrives ([`SceneBackend`](crate::SceneBackend)).
 #[derive(Default)]
@@ -309,7 +309,7 @@ fn apply_instantiate(buffer: &mut dyn Any, world: &mut World, resolve: &mut Reso
     }
     for (placeholder, scene, parent) in instantiate.instances.drain(..) {
         let entity = resolve.0[&placeholder];
-        world.insert(entity, Prefab::new(scene));
+        world.insert(entity, PrefabInstance::new(scene));
         if let Some(parent) = parent
             && !resolve.real(parent).is_some_and(|parent| world.insert(entity, Parent::new(parent)))
         {

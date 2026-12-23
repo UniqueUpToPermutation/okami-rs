@@ -151,7 +151,7 @@ blocks, port marks, order edges and `MergeMode::Drain`
   every entity `keep` takes as an `[[entity]]`, parents first (depth first),
   names from `Name` made unique (`wall.2`; `entity.<n>` without one),
   `parent` by name when the parent is kept; every registered component but
-  generators, `Prefab` left out once expanded (its entities are written:
+  generators, `PrefabInstance` left out once expanded (its entities are written:
   flat); entities with nothing written below them left out; behaviours and
   animations not written (warned, as comments at the top). Floats an `f32`
   held are written as the `f32` (`tidy`). okami-sim's `play::dump_scene`
@@ -188,7 +188,7 @@ blocks, port marks, order edges and `MergeMode::Drain`
   (thumbnails); `load` spawns
   one delta entity per file entity, sets `Name`, `Parent`, then each
   component through `ComponentRegistry::global()` inside
-  `cx.enter(..)`; errors name the entity), `Prefab { scene }`
+  `cx.enter(..)`; errors name the entity), `PrefabInstance { prefab }`
   (registered builtin), `Unexpanded { depth }` (crate-private marker),
   `MAX_SCENE_DEPTH` = 32, `SceneBackend { Loaded(Arc<DynamicDelta>),
   Failed(Arc<str>) }` (asset section, by the scene's key), `SceneUploader`
@@ -223,11 +223,11 @@ blocks, port marks, order edges and `MergeMode::Drain`
   the new parent's `Children`, made on first child); `remove` of a
   `Parent` unlinks; `insert`/`remove` of `Children` are refused;
   `despawn` despawns the `Children` first (recursively), then unlinks
-  from its parent. `Children` changes are touched, so watches see them. **Prefabs**: `insert` of a `Prefab` whose scene differs from the
+  from its parent. `Children` changes are touched, so watches see them. **Prefabs**: `insert` of a `PrefabInstance` whose scene differs from the
   entity's old one adds `Unexpanded { depth: 0 }`; `remove` of it drops
   the marker. `expand_prefabs()` loops until nothing changes: for each
   marked entity, its scene's `SceneBackend` (missing: keep waiting;
-  failed, or no `Prefab`: unmark), `data.spawn_on(self, entity)` (the
+  failed, or no `PrefabInstance`: unmark), `data.spawn_on(self, entity)` (the
   delta's `root`, set by the scene importer for one top entity, is the
   entity itself: its own components stay, `Tags` united, its `Animator`
   told where it's placed, `Animator::place`), other roots
@@ -266,7 +266,7 @@ blocks, port marks, order edges and `MergeMode::Drain`
 - `store.rs`: `Store<T>` (`set`, `remove`), `Spawn` (`spawn()` → a
   placeholder), `Despawn`, `Instantiate` (`instantiate(&scene, parent)`
   → placeholder; stage `Instantiate`, between Spawn and Write: every
-  instance's entity first (one may parent another), then `Prefab` and
+  instance's entity first (one may parent another), then `PrefabInstance` and
   `Parent`); `Merge` supporting only `Single`/`Drain` (copy
   is a no-op: never used). `Marked` carries `StoreInfo { port, stage,
   apply }`; stages Spawn < Instantiate < Write < Despawn. `Resolve` maps this step's
@@ -302,7 +302,7 @@ blocks, port marks, order edges and `MergeMode::Drain`
    stage: spawns (placeholder → entity), writes (`insert` / `remove`; for
    a placeholder not spawned this step, or a dead entity: dropped and
    counted), despawns (last, so a despawned entity's writes vanish with
-   it; not counted). Then `world.expand_prefabs()` (new `Prefab`s whose
+   it; not counted). Then `world.expand_prefabs()` (new `PrefabInstance`s whose
    scene is here), then it `collect`s each
    `DatabaseDelta<S>` output.
 5. **End**: may take the delta (`#[input(take)] In<DatabaseDelta<S>>`) and mail

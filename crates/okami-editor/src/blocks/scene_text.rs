@@ -10,7 +10,7 @@ use std::{
 
 use okami_block::{Block, In, Io, Out, Ports};
 use okami_content::Importer;
-use okami_ecs::{AssetStore, Despawn, Prefab, Query, Scene, SceneBackend, SceneImporter, Spawn, Store};
+use okami_ecs::{AssetStore, Despawn, PrefabInstance, Query, Scene, SceneBackend, SceneImporter, Spawn, Store};
 use okami_protocol::scene::{SceneCommand, SceneEvent};
 use okami_visual::okami_asset::{ContentPort, Resource, import::LoadContext};
 
@@ -21,7 +21,7 @@ static TEXTS: AtomicU64 = AtomicU64::new(0);
 
 /// Makes the scene editor's text (`scene`) a scene asset of its own, read
 /// as the content importer reads the file, and places it in the world with
-/// a [`Prefab`] on a root entity of its own: database store expands it, as
+/// a [`PrefabInstance`] on a root entity of its own: database store expands it, as
 /// the game's scenes are (nested scenes too, once content has loaded
 /// them), each entity knowing its place in the file (`SceneIndex`). A new
 /// text makes a new root (the old one despawned the same step); a text that
@@ -53,11 +53,11 @@ pub struct SceneText {
     pub phase: In<PlayPhase>,
     /// The roots: entities placing a scene.
     #[input]
-    pub roots: In<Query<(Prefab,)>>,
+    pub roots: In<Query<(PrefabInstance,)>>,
     #[output]
     pub spawn: Out<Spawn>,
     #[output]
-    pub prefabs: Out<Store<Prefab>>,
+    pub prefabs: Out<Store<PrefabInstance>>,
     #[output]
     pub despawn: Out<Despawn>,
     #[output]
@@ -111,7 +111,7 @@ impl SceneText {
         let scene = okami_visual::okami_asset::registry().insert(&ContentPort::made_in_code(|_| {}), &path, front, data.clone());
         io.write(self.backends).set(scene.key(), SceneBackend::Loaded(Arc::new(data)));
         let root = io.write(self.spawn).spawn();
-        io.write(self.prefabs).set(root, Prefab::new(scene.clone()));
+        io.write(self.prefabs).set(root, PrefabInstance::new(scene.clone()));
         if let Some(old) = self.scene.replace(scene) {
             self.retired.push_back(old);
         }
@@ -181,7 +181,7 @@ impl Block for SceneText {
         let mut backends = io.write(self.backends);
         let mut kept = VecDeque::new();
         for old in self.retired.drain(..) {
-            let placed: Vec<_> = roots.iter().filter(|(_, (p,))| p.scene == old).map(|(e, _)| e).collect();
+            let placed: Vec<_> = roots.iter().filter(|(_, (p,))| p.prefab == old).map(|(e, _)| e).collect();
             if placed.is_empty() {
                 backends.remove(old.key());
             } else {
@@ -191,7 +191,7 @@ impl Block for SceneText {
         }
         self.retired = kept;
         if let Some(scene) = &self.scene {
-            root = roots.iter().find(|(_, (p,))| &p.scene == scene).map(|(e, _)| e);
+            root = roots.iter().find(|(_, (p,))| &p.prefab == scene).map(|(e, _)| e);
         }
         self.edited = Edited { root, entities: self.entities, generation: self.generation };
         *io.write(self.edited_out) = self.edited;

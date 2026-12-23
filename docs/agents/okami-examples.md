@@ -10,7 +10,7 @@ behaviours, no game blocks), and
 `[entity.Light]`s in the scene file; each lamp an entity with a bulb
 `MeshDraw` and a point `Light`, circled by the game; ridged shapes lit
 along their tangents), and `chess` (a glTF scene, `models/ABeautifulGame.glb`,
-placed whole by a `Prefab` under a low sun with shadows; the model isn't in
+placed whole by a `PrefabInstance` under a low sun with shadows; the model isn't in
 the repository: `cargo xtask models` downloads it into the git-ignored
 `content/models/`, credits in `CREDITS.md` there; without it the golden
 test says it skipped and passes). Each is a project folder (content: a scene file, materials,

@@ -347,7 +347,7 @@ fn registered_types_are_read_by_name() {
     let mut registry = ComponentRegistry::with_builtins();
     registry.add::<Spin>("Spin").unwrap();
     registry.add::<Spin>("Spin").unwrap(); // again: no change
-    assert_eq!(registry.names(), ["Prefab", "Spin", "Tags", "Transform"]);
+    assert_eq!(registry.names(), ["PrefabInstance", "Spin", "Tags", "Transform"]);
     assert_eq!(registry.name_of::<Spin>(), Some("Spin"));
 
     let file: toml::Table = toml::from_str("[Spin]\nspeed = 2.0\n[Transform]\ntranslation = [1.0, 2.0, 3.0]").unwrap();

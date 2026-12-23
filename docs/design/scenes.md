@@ -92,7 +92,7 @@ scene = "scenes/tree.scene.toml"
 - `Scene` (front end: entity names and parents, so code can find
   "cube"); its data is a `DynamicDelta` (entities numbered in file
   order, components of any registered type).
-- **Built:** `Scene`, `SceneImporter`, `Prefab`, `Instantiate`,
+- **Built:** `Scene`, `SceneImporter`, `PrefabInstance`, `Instantiate`,
   `SceneUploader`, `SceneBackend` are in okami-ecs (okami-asset can't depend
   on it; the data is an ECS type). Components are read at **load**, not
   build: the build's program (okami-content-builder) doesn't know a
@@ -109,14 +109,14 @@ scene = "scenes/tree.scene.toml"
 - A store pin, `Out<Instantiate>`: `instantiate(&scene, parent) ->
   Entity` (a placeholder, like `Spawn`). Database store applies it: the
   backend's entities are spawned fresh, their local references (parent)
-  remapped, and the root gets `Prefab { scene: Resource<Scene> }` (S5).
+  remapped, and the root gets `PrefabInstance { prefab: Resource<Scene> }` (S5).
   A scene not loaded yet: the instance waits (staged until its backend
   is there) (or fails: **Open**).
 - **Built:** the instance is an entity of its own (the placeholder
   `instantiate` returns, made in its own stage after spawns and before
   writes, so the same step can give it a `Transform`), with the
-  `Prefab`; the scene's roots become its children (one root alone: below). **Any** new `Prefab`
-  does this (a store, `Instantiate`, a nested `[entity.Prefab]` in a
+  `PrefabInstance`; the scene's roots become its children (one root alone: below). **Any** new `PrefabInstance`
+  does this (a store, `Instantiate`, a nested `[entity.PrefabInstance]` in a
   file): the world marks the entity, and database store expands marked
   entities at the end of every step whose scene data is there (waiting
   otherwise; a failed scene leaves the instance empty). Nesting stops
@@ -125,7 +125,7 @@ scene = "scenes/tree.scene.toml"
 - **A scene with one top entity is that entity** (owner, 2026-12-11: "the
   way that prefabs are implemented is a little weird. The controller
   should be querying its parent, not grandparent"): the entity with the
-  `Prefab` becomes it, so there's none between it and where it's placed.
+  `PrefabInstance` becomes it, so there's none between it and where it's placed.
   - What the placement has itself wins, a component whole: its
     `Transform`, its name. The rest comes from the scene. Tags are both's.
   - The scene's tracks of its top entity's `Transform` move it from where
@@ -133,7 +133,7 @@ scene = "scenes/tree.scene.toml"
   - A behaviour setting its `Transform` sets the placed one: its place in
     the level.
   - A scene with several top entities (a level), one whose top entity
-    has a `Prefab` itself, and a glTF file's go under the placing entity,
+    has a `PrefabInstance` itself, and a glTF file's go under the placing entity,
     as before. (A glTF file's top entity often holds a turn or a scale of
     its own that a placement's `Transform` would lose.)
 - Nested `Instance` components in a file are expanded the same way.
@@ -230,7 +230,7 @@ ports); the blocks become children of `SimParallel`, linked by tag
 - `ComponentRegistry` (global, like the asset registry): a type
   registers under a name (`registry.add::<MeshDraw>("MeshDraw")`), with
   serde. Engine crates register their own (okami-ecs `Transform`,
-  `Prefab`; okami-visual, in `okami_visual::register`: `MeshDraw`,
+  `PrefabInstance`; okami-visual, in `okami_visual::register`: `MeshDraw`,
   `SkinnedDraw`, `SpriteDraw`, `TextDraw`, `TextString`, `Pose`,
   `Camera`, `Sky`, `EditorIcon`); a project registers its own (in its game fn).
 - `Camera` and `Sky` are components (not fields of the sim's
@@ -258,7 +258,7 @@ ports); the blocks become children of `SimParallel`, linked by tag
    too (`ContentSchema::kind_for_file`).
 3. **Scenes** (done): `Scene` asset + `SceneImporter`; content serves
    them; the sim's `SceneUploader` (backends, in `SimParallel`) and
-   `Out<Instantiate>` (database store); `Prefab`.
+   `Out<Instantiate>` (database store); `PrefabInstance`.
 4. **The sim** (done): game blocks (S8, `register_with_game`),
    `scene = ...` (S7, `DefaultScene`; `SIM_STEP` is the scene's time,
    `SIM_CLOCK` the sim's), `fixed_dt`, `PropagateTransforms` in `SimParallel`; the

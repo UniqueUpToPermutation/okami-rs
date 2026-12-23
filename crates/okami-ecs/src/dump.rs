@@ -23,9 +23,9 @@ pub struct Dump {
 /// registered component it has ([`ComponentRegistry::writers`]), as it is
 /// now.
 ///
-/// - **Flat:** entities made by a `Prefab` are written themselves, and the
-///   `Prefab` is left out (loading the file would make them twice); one
-///   whose scene wasn't there yet keeps its `Prefab`. Components that make
+/// - **Flat:** entities made by a `PrefabInstance` are written themselves, and the
+///   `PrefabInstance` is left out (loading the file would make them twice); one
+///   whose scene wasn't there yet keeps its `PrefabInstance`. Components that make
 ///   entities of their own are left out for the same reason
 ///   ([`ComponentRegistry::set_generates`]).
 /// - **The hierarchy by name:** each entity's `name` is its [`Name`]
@@ -58,7 +58,7 @@ pub fn dump_world(world: &World, registry: &ComponentRegistry, keep: impl Fn(&Wo
         let expanded = world.get::<Unexpanded>(e).is_none();
         let mut table = toml::Table::new();
         for &(name, write) in &writers {
-            if name == "Prefab" && expanded {
+            if name == "PrefabInstance" && expanded {
                 continue;
             }
             match write(world, e) {

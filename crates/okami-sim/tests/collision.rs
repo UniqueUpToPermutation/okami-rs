@@ -5,7 +5,7 @@
 use std::sync::{Arc, Mutex};
 
 use okami_block::{Block, In, Io, Ports};
-use okami_ecs::{DynamicDelta, Ecs, Entity, Parent, Prefab, Scene, SceneBackend};
+use okami_ecs::{DynamicDelta, Ecs, Entity, Parent, PrefabInstance, Scene, SceneBackend};
 use okami_geometry::Ray;
 use okami_sim::{ALL_LAYERS, COLLISION_WORLD, Collider, ColliderShape, Collision, GameBlock, SimParallel, SimSettings};
 use okami_visual::okami_asset::{ContentPort, Registry};
@@ -31,7 +31,7 @@ impl Block for Probe {
     }
 }
 
-/// A scene instance's root: an entity with a `Prefab` of an empty scene
+/// A scene instance's root: an entity with a `PrefabInstance` of an empty scene
 /// (made in code), so colliders under it have a scene to be in.
 fn scene_root(ecs: &Ecs, at: Vec3) -> Entity {
     let registry = Registry::new();
@@ -40,7 +40,7 @@ fn scene_root(ecs: &Ecs, at: Vec3) -> Entity {
     world.set_asset(scene.key(), SceneBackend::Loaded(Arc::new(DynamicDelta::new())));
     let root = world.spawn();
     world.insert(root, Transform::from_translation(at));
-    world.insert(root, Prefab::new(scene));
+    world.insert(root, PrefabInstance::new(scene));
     root
 }
 

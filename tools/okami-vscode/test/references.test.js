@@ -15,8 +15,8 @@ const LEVEL = `# scenes/player.scene.toml is the player
 name = "scenes/player.scene.toml"   # a name, not a path
 mesh = "blocks.gen.toml#block.mesh" # blocks.gen.toml
 local = "#cube.mesh"
-[entity.Prefab]
-scene = 'scenes/player.scene.toml'
+[entity.PrefabInstance]
+prefab = 'scenes/player.scene.toml'
 note = """
 "scenes/player.scene.toml" """
 list = ["textures/a.png", "textures/gone.png"]

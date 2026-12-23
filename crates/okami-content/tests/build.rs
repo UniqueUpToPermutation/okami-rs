@@ -373,7 +373,7 @@ fn generators_build_materials_and_meshes_and_load_what_they_name() {
 
 #[test]
 fn scenes_build_and_load_the_scenes_they_nest() {
-    use okami_ecs::{Name, Prefab, Scene};
+    use okami_ecs::{Name, PrefabInstance, Scene};
 
     let root = scratch("scenes");
     let content = root.join("content");
@@ -382,12 +382,12 @@ fn scenes_build_and_load_the_scenes_they_nest() {
     write(
         &content.join("scenes/main.scene.toml"),
         "[[entity]]\nname = \"ground\"\n[entity.Transform]\ntranslation = [0.0, -1.0, 0.0]\n\
-         [[entity]]\nname = \"tree\"\nparent = \"ground\"\n[entity.Prefab]\nscene = \"scenes/tree.scene.toml\"\n",
+         [[entity]]\nname = \"tree\"\nparent = \"ground\"\n[entity.PrefabInstance]\nprefab = \"scenes/tree.scene.toml\"\n",
     );
     write(&content.join("scenes/broken.scene.toml"), "[[entity]]\nparent = \"nobody\"\n");
     // Scenes naming each other: they wait for each other, so go out together.
-    write(&content.join("scenes/ping.scene.toml"), "[[entity]]\n[entity.Prefab]\nscene = \"scenes/pong.scene.toml\"\n");
-    write(&content.join("scenes/pong.scene.toml"), "[[entity]]\n[entity.Prefab]\nscene = \"scenes/ping.scene.toml\"\n");
+    write(&content.join("scenes/ping.scene.toml"), "[[entity]]\n[entity.PrefabInstance]\nprefab = \"scenes/pong.scene.toml\"\n");
+    write(&content.join("scenes/pong.scene.toml"), "[[entity]]\n[entity.PrefabInstance]\nprefab = \"scenes/ping.scene.toml\"\n");
     let report = run(&content, &out);
     assert_eq!(
         report.compiled,
@@ -414,7 +414,7 @@ fn scenes_build_and_load_the_scenes_they_nest() {
     let data = &messages[1].result.as_ref().unwrap().data;
     let tree = data.entities().nth(1).unwrap();
     assert_eq!(data.get::<Name>(tree), Some(&Name::new("tree")));
-    let nested = &data.get::<Prefab>(tree).unwrap().scene;
+    let nested = &data.get::<PrefabInstance>(tree).unwrap().prefab;
     assert_eq!(nested.path(), "scenes/tree.scene.toml");
     assert!(nested.is_loaded(), "held by the scene's data");
 

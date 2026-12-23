@@ -64,7 +64,7 @@ editor   Begin     (none of it touches the world: it runs during Play)
          Parallel  EcsParallel (skipped while the play has the world):
                      database load
                      scene uploader nested scenes (the sim's block)
-                     scene text     the text → the edited scene: a Prefab root of the text's scene (§2)
+                     scene text     the text → the edited scene: a PrefabInstance root of the text's scene (§2)
                      gizmo          mode, snap, hover, drags: pointer → Store<Transform>; `moving`/`moved`;
                                     drawn on top
                      view           the orbit camera: pointer turns, pans, zooms; Home; through; clicks
@@ -116,7 +116,7 @@ size on screen follows the camera a step late, which no one can see.
 Today the text's entities go into the world under a bare root entity
 (`DynamicDelta::spawn_into`). Instead, `scene text` makes the text a scene
 asset of its own (as `Editor::play` already does for Play) and puts a
-`Prefab` of it on the root, so **the same prefab expansion as the game's**
+`PrefabInstance` of it on the root, so **the same prefab expansion as the game's**
 (database store) makes the entities. Two gains:
 
 - The editor's world looks like the game's: the scene has a scene root,

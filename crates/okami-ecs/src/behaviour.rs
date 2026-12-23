@@ -21,7 +21,7 @@ pub struct Behaviour {
     runs: Vec<Run>,
     /// This entity's place in its scene.
     me: usize,
-    /// The instance it's in: the entity with its scene's `Prefab` (the
+    /// The instance it's in: the entity with its scene's `PrefabInstance` (the
     /// default scene is placed by one too). `None`: made without one.
     instance: Option<Entity>,
     /// The scene's entities, this instance's own.
@@ -114,7 +114,7 @@ impl Behaviour {
     }
 
     /// The instance of its scene it's in: the entity placing the scene
-    /// (with the `Prefab`). `None`: its entities were made without one.
+    /// (with the `PrefabInstance`). `None`: its entities were made without one.
     pub fn instance(&self) -> Option<Entity> {
         self.instance
     }

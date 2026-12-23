@@ -179,7 +179,7 @@ mesh = "#rock.mesh"
 material = "textures.gen.toml#rock.material"
 
 [[entity]]
-[entity.Prefab]
+[entity.PrefabInstance]
 scene = "scenes/tree.scene.toml"
 
 [generators.rock.nodes]

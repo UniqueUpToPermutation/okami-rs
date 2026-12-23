@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use okami_ecs::{DynamicDelta, Ecs, Entity, Parent, Prefab, Scene, SceneBackend};
+use okami_ecs::{DynamicDelta, Ecs, Entity, Parent, PrefabInstance, Scene, SceneBackend};
 use okami_block::{Block, In, Io, Out, Ports};
 use okami_ecs::Query;
 use okami_sim::{
@@ -13,7 +13,7 @@ use okami_sim::{
 use okami_visual::okami_asset::{ContentPort, Registry};
 use okami_visual::{Transform, glam::Vec3};
 
-/// A level root (a `Prefab` of an empty scene), a floor under it (its top
+/// A level root (a `PrefabInstance` of an empty scene), a floor under it (its top
 /// at y 0), and a capsule body 1.6 tall standing 2 above it.
 fn world(ecs: &Ecs, with_collider: bool) -> Entity {
     let registry = Registry::new();
@@ -21,7 +21,7 @@ fn world(ecs: &Ecs, with_collider: bool) -> Entity {
     let mut world = ecs.world_mut();
     world.set_asset(scene.key(), SceneBackend::Loaded(Arc::new(DynamicDelta::new())));
     let level = world.spawn();
-    world.insert(level, Prefab::new(scene));
+    world.insert(level, PrefabInstance::new(scene));
     let floor = world.spawn();
     world.insert(floor, Parent::new(level));
     world.insert(floor, Transform::from_translation(Vec3::new(0.0, -0.5, 0.0)));
@@ -158,7 +158,7 @@ fn world_2d(ecs: &Ecs, z: f32) -> Entity {
     let mut world = ecs.world_mut();
     world.set_asset(scene.key(), SceneBackend::Loaded(Arc::new(DynamicDelta::new())));
     let level = world.spawn();
-    world.insert(level, Prefab::new(scene));
+    world.insert(level, PrefabInstance::new(scene));
     for (at, size) in [(Vec3::new(0.0, -0.5, 0.0), [20.0, 1.0]), (Vec3::new(2.5, 2.0, 0.0), [1.0, 4.0])] {
         let solid = world.spawn();
         world.insert(solid, Parent::new(level));

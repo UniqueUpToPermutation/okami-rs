@@ -13,7 +13,7 @@
 //!             to game       the viewport's input during Play, the game's (window tags)
 //!   parallel  database load
 //!             scene uploader  nested scenes content loaded (the sim's)
-//!             scene text      the text → a scene of its own, placed by a Prefab
+//!             scene text      the text → a scene of its own, placed by a PrefabInstance
 //!                             (expanded by database store, as the game's are)
 //!             gizmo           W/E/R, snapping, the pointer on the gizmo → Transforms;
 //!                             `moving`/`moved`; drawn on top
@@ -193,7 +193,7 @@ impl PlayPhase {
     }
 }
 
-/// The edited scene: its root (the entity whose `Prefab` places it, once
+/// The edited scene: its root (the entity whose `PrefabInstance` places it, once
 /// it's in the world), how many entities its file has, and which text it
 /// is (a count of texts loaded).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

@@ -12,7 +12,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use okami_ecs::{Entity, Prefab, Scene, SceneBackend, SceneImporter, World, WorldTransform, propagate_transforms};
+use okami_ecs::{Entity, PrefabInstance, Scene, SceneBackend, SceneImporter, World, WorldTransform, propagate_transforms};
 use okami_visual::{
     Ambient, Camera, EditorIcon, Light, PlacedCamera, RenderDelta, RenderSceneGlobals, Transform,
     okami_asset::{
@@ -89,7 +89,7 @@ impl SceneView {
         }
         let mut world = World::new();
         let placed = world.spawn();
-        world.insert(placed, Prefab::new(scene));
+        world.insert(placed, PrefabInstance::new(scene));
         Ok(Self::finish(world, load, &nested, registry, mail, clear))
     }
 
@@ -160,7 +160,7 @@ impl SceneView {
 }
 
 /// A load context reading the compiled content `out`, what it loads in
-/// `registry` and mailed through `mail`; the nested scenes (`Prefab`s: a
+/// `registry` and mailed through `mail`; the nested scenes (`PrefabInstance`s: a
 /// glTF file's scene, another scene file) kept as they load (loads block:
 /// all are in by the time what names them is), to be spawned as the
 /// prefabs' children.

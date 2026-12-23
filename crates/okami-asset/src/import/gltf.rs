@@ -16,7 +16,7 @@
 //! drawn opaque), emissive maps (a material binds four textures; its
 //! emissive colour is kept).
 //!
-//! Placed in a scene by a `Prefab` (`scene = "models/chess.glb"`), whose
+//! Placed in a scene by a `PrefabInstance` (`scene = "models/chess.glb"`), whose
 //! entities are made from it: the editor shows them and can't change
 //! them, there's no text of theirs to edit.
 

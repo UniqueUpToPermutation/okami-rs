@@ -72,7 +72,7 @@ fn copy_dir(from: &Path, to: &Path) {
     }
 }
 
-/// A scene whose only entity is a `Prefab` (as chess's is, of its glTF
+/// A scene whose only entity is a `PrefabInstance` (as chess's is, of its glTF
 /// file) is drawn with the prefab's entities, not left empty.
 #[test]
 fn a_prefab_scene_draws_its_prefab() {
@@ -81,7 +81,7 @@ fn a_prefab_scene_draws_its_prefab() {
     copy_dir(&self::content("static_mesh"), &content);
     std::fs::write(
         content.join("scenes/nested.scene.toml"),
-        "[[entity]]\nname = \"placed\"\n[entity.Prefab]\nscene = \"scenes/main.scene.toml\"\n",
+        "[[entity]]\nname = \"placed\"\n[entity.PrefabInstance]\nprefab = \"scenes/main.scene.toml\"\n",
     )
     .unwrap();
     let out = root.join("out");

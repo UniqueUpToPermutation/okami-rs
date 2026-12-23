@@ -216,14 +216,14 @@ Rebuilt 2026-12-20 on okami-geometry's collision world
   process's table (`layers::TEST_LOCK` in unit tests; an integration
   test file is its own process).
 - **A TLAS per scene instance**, keyed by its root: an entity with a
-  `Prefab` (the default scene's root and every placed scene's). A placed
+  `PrefabInstance` (the default scene's root and every placed scene's). A placed
   scene is a node of the scene above; a collider a node of the nearest
   scene at or above its entity, placed relative to that root
   (`root⁻¹ · world · offset`); a root's own collider a node of its own
   scene. **No scene above: skipped, warned once** (owner's decision).
   Node ids are `Entity::to_bits` (`from_bits` back; added to okami-ecs).
 - `ColliderChanges` (`collider changes`): from `Changed<Collider>`,
-  `Changed<WorldTransform>`, `Changed<Prefab>` and `Changed<Parent>` (a
+  `Changed<WorldTransform>`, `Changed<PrefabInstance>` and `Changed<Parent>` (a
   moved subtree) makes the sim's `CollisionWorldDelta` (tag
   `COLLIDER_CHANGES`): scenes added/removed (a placed scene moved to the top
   is removed and added again: no op takes a placed scene out), placed scenes
@@ -301,7 +301,7 @@ until the stop's step is sent back only the play touches it (the editor's
 Parallel phase is skipped, `RUN_PARALLEL`).
 
 - `AwaitPlay` sleeps on its inbox (`PLAY`, the editor's `PlayMail`):
-  `Start`: the editor has just put the scene in the world (a `Prefab`
+  `Start`: the editor has just put the scene in the world (a `PrefabInstance`
   root, expanded by the first step's database store, so its behaviours
   first tick on the second step, as in the game); the clock from 0.
   `View(EditorView)`: where the editor looks from, from the next step.
