@@ -172,13 +172,15 @@ impl<'a> Game<'a> {
     /// a brush set's brush of type `name` makes what `make` does, given its
     /// properties read as `P` (its default when it has none), its tile and
     /// the cell's event. The engine has `sprite` and `collider`. `P` is
-    /// `Serialize` too: its default is what an editor offers a tile.
+    /// `Serialize` too: its default is what an editor offers a tile. The
+    /// tile's look (a variant, or subtiles) is chosen for it:
+    /// [`Tile::sprite`](crate::voxel::Tile::sprite) draws it.
     ///
     /// ```ignore
     /// #[derive(serde::Deserialize, serde::Serialize, Default)]
     /// struct Pickup { value: u32 }
     /// game.pixel_brush_type::<Pickup>("pickup", |p, tile, event| {
-    ///     tile.sprite(event).map(|m| m.with(Coin { value: p.value })).into_iter().collect()
+    ///     tile.sprite(event).with(Coin { value: p.value }).into()
     /// });
     /// ```
     pub fn pixel_brush_type<P: serde::de::DeserializeOwned + serde::Serialize + Default + 'static>(

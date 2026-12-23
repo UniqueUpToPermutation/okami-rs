@@ -46,7 +46,7 @@ use serde::{Deserialize, Serialize};
 use crate::GameBlock;
 
 pub use content::{
-    ColliderBrush, ContentBrushes, ContentFn, ContentTypeInfo, SpriteBrush, SurfaceBrush, Tile, registered_content_types,
+    ColliderBrush, ContentBrushes, ContentFn, ContentTypeInfo, Drawn, SpriteBrush, Tile, TileLook, registered_content_types,
 };
 pub use dim::{Dim, Pixels, Voxels};
 pub use grid::{Grid, MAX_CHUNK, Palette, PixelGrid, VoxelCells, VoxelGrid, VoxelHit};
@@ -630,9 +630,9 @@ fn kind_of<D: Dim>() -> GridKind {
     if D::AXES == 2 { GridKind::Pixels } else { GridKind::Voxels }
 }
 
-/// A content brush type: its name, its [`ContentFn`] (as `Any`), its
-/// dimension and its reach.
-type ContentType = (Arc<str>, Arc<dyn std::any::Any + Send + Sync>, GridKind, u32);
+/// A content brush type: its name, its [`ContentFn`] (as `Any`) and its
+/// dimension.
+type ContentType = (Arc<str>, Arc<dyn std::any::Any + Send + Sync>, GridKind);
 
 /// A game's brush types (voxel and pixel) and chunk generators, by name:
 /// factories, so the sim, the play and the editor each build their own
@@ -645,7 +645,7 @@ pub struct VoxelTypes {
     /// Brush sets, in the order first named, each its brush types in order.
     sets: Vec<(Arc<str>, Vec<Arc<str>>)>,
     /// Content brush types ([`content`]): each a [`ContentFn`] of its
-    /// dimension, and its reach (the game's: 0; `surface`: 1).
+    /// dimension.
     content: Vec<ContentType>,
     /// Each content brush type's default properties (its `P::default()`),
     /// by name and dimension: what an editor offers.
@@ -724,19 +724,18 @@ impl std::fmt::Debug for VoxelTypes {
         f.debug_struct("VoxelTypes")
             .field("brushes", &self.brushes.iter().map(|(k, r, _, d)| (k, r, d)).collect::<Vec<_>>())
             .field("generators", &self.generators.iter().map(|(k, _)| k).collect::<Vec<_>>())
-            .field("content", &self.content.iter().map(|(k, _, d, r)| (k, d, r)).collect::<Vec<_>>())
+            .field("content", &self.content.iter().map(|(k, _, d)| (k, d)).collect::<Vec<_>>())
             .finish()
     }
 }
 
 impl VoxelTypes {
     /// No brush types but the engine's content brush types (`sprite`,
-    /// `collider`, `surface`: [`SpriteBrush`], [`ColliderBrush`],
-    /// [`SurfaceBrush`]).
+    /// `collider`: [`SpriteBrush`], [`ColliderBrush`]).
     pub fn with_engine_types() -> Self {
         let mut types = Self::default();
-        for (name, make, defaults, reach) in content::engine_types() {
-            types.content.push((name.into(), make, GridKind::Pixels, reach));
+        for (name, make, defaults) in content::engine_types() {
+            types.content.push((name.into(), make, GridKind::Pixels));
             types.content_defaults.push((name.into(), GridKind::Pixels, defaults));
         }
         types
@@ -753,9 +752,9 @@ impl VoxelTypes {
     ) -> &mut Self {
         let name: Arc<str> = name.into();
         let dim = kind_of::<D>();
-        self.content.retain(|(k, _, d, _)| !(*k == name && *d == dim));
+        self.content.retain(|(k, _, d)| !(*k == name && *d == dim));
         self.content_defaults.retain(|(k, d, _)| !(*k == name && *d == dim));
-        self.content.push((name.clone(), content::content_fn::<D, P>(make), dim, 0));
+        self.content.push((name.clone(), content::content_fn::<D, P>(make), dim));
         self.content_defaults.push((name, dim, content::defaults_of::<P>()));
         self
     }
@@ -921,17 +920,17 @@ impl Block for VoxelBlocks {
     fn register(&mut self, r: &mut Registrar) {
         let reach = |dim| self.types.of(dim).map(|(k, reach)| (k.clone(), reach)).collect();
         // A content brush's kind is its name in a set, unknown until the
-        // set loads: every kind no Rust type has hears as far as the
-        // farthest-reaching content type of its dimension.
-        let content_reach =
-            |dim| self.types.content.iter().filter(|(.., d, _)| *d == dim).map(|(.., r)| *r).max().unwrap_or(0);
+        // set loads, and any may look at its eight neighbours (variants,
+        // subtiles: `ContentBrushes` asks which): on a pixel grid, every
+        // kind no Rust type has hears them.
+        let content_reach = |dim| u32::from(dim == GridKind::Pixels && self.types.content.iter().any(|(.., d)| *d == dim));
         let known = |dim| self.types.of(dim).map(|(k, _)| k.clone()).collect::<Vec<_>>();
         r.child("voxel keeper", GridKeeper::<Voxels>::new(reach(GridKind::Voxels)).with_others(content_reach(GridKind::Voxels)));
         r.child("voxel brushes", GridBrushes::<Voxels>::new(known(GridKind::Voxels)));
         r.child("pixel keeper", GridKeeper::<Pixels>::new(reach(GridKind::Pixels)).with_others(content_reach(GridKind::Pixels)));
         r.child("pixel brushes", GridBrushes::<Pixels>::new(known(GridKind::Pixels)));
         let content =
-            |dim| self.types.content.iter().filter(move |(_, _, d, _)| *d == dim).map(|(k, f, ..)| (k.clone(), f.clone()));
+            |dim| self.types.content.iter().filter(move |(.., d)| *d == dim).map(|(k, f, _)| (k.clone(), f.clone()));
         let port = self.types.brush_sets.clone();
         r.child("voxel content brushes", ContentBrushes::<Voxels>::new(content(GridKind::Voxels), port.clone()));
         r.child("pixel content brushes", ContentBrushes::<Pixels>::new(content(GridKind::Pixels), port));

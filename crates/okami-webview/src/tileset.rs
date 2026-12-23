@@ -63,12 +63,22 @@ pub struct TileValue {
     /// Each neighbour it names ([`NEIGHBOURS`]): `"empty"` or `"filled"`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub when: BTreeMap<String, String>,
+    /// Its look: `"subtiles"`, or "" (a single tile).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub look: String,
+    /// The other brushes whose cells it joins.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub joins: Vec<String>,
 }
 
 impl TileValue {
     /// A brush of its own (not only a variant).
     pub fn is_brush(&self) -> bool {
         !self.kind.is_empty()
+    }
+
+    pub fn is_subtiles(&self) -> bool {
+        self.is_brush() && self.look == "subtiles"
     }
 }
 
@@ -116,7 +126,11 @@ pub fn tiles_in(text: &str, generator: &str, node: &str) -> BTreeMap<u32, TileVa
             let surroundings = |k: &str| !variant_of.is_empty() && NEIGHBOURS.contains(&k);
             let mut properties = Map::new();
             let mut when = BTreeMap::new();
-            for (key, value) in tile.iter().filter(|(k, _)| !matches!(k.as_str(), "name" | "type" | "variant_of")) {
+            let look = text("look");
+            let look = if look == "single" { String::new() } else { look };
+            let joins: Vec<String> =
+                tile.get("joins").and_then(|j| j.as_array()).map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect()).unwrap_or_default();
+            for (key, value) in tile.iter().filter(|(k, _)| !matches!(k.as_str(), "name" | "type" | "variant_of" | "look" | "joins")) {
                 if surroundings(key) {
                     if let Some(v) = value.as_str().filter(|v| *v != "any") {
                         when.insert(key.clone(), v.to_owned());
@@ -125,7 +139,7 @@ pub fn tiles_in(text: &str, generator: &str, node: &str) -> BTreeMap<u32, TileVa
                     properties.insert(key.clone(), serde_json::to_value(value).ok()?);
                 }
             }
-            Some((number, TileValue { name: text("name"), kind: text("type"), properties, variant_of, when }))
+            Some((number, TileValue { name: text("name"), kind: text("type"), properties, variant_of, when, look, joins }))
         })
         .collect()
 }
@@ -164,6 +178,12 @@ pub fn with_tile(text: &str, generator: &str, edit: &TileEdit) -> Result<String,
             if tile.is_brush() {
                 fields.insert("name", tile.name.as_str().into());
                 fields.insert("type", tile.kind.as_str().into());
+                if !tile.look.is_empty() {
+                    fields.insert("look", tile.look.as_str().into());
+                }
+                if !tile.joins.is_empty() {
+                    fields.insert("joins", tile.joins.iter().map(String::as_str).collect::<toml_edit::Array>().into());
+                }
             }
             if !tile.variant_of.is_empty() {
                 fields.insert("variant_of", tile.variant_of.as_str().into());
@@ -264,6 +284,19 @@ impl TilesetForm {
 
     fn count(&self) -> u32 {
         self.model.columns.max(1) * self.model.rows.max(1)
+    }
+
+    /// The other five tiles of the 2 × 3 block a subtile brush at `anchor`
+    /// takes, if it fits in the sheet.
+    fn block(&self, anchor: u32) -> Option<[u32; 5]> {
+        let c = self.model.columns.max(1);
+        (anchor % c + 1 < c && anchor / c + 2 < self.model.rows.max(1))
+            .then(|| [anchor + 1, anchor + c, anchor + c + 1, anchor + 2 * c, anchor + 2 * c + 1])
+    }
+
+    /// The subtile brush whose block tile `n` is part of (not its anchor).
+    fn claimed_by(&self, n: u32) -> Option<u32> {
+        self.model.tiles.iter().filter(|(_, t)| t.is_subtiles()).map(|(k, _)| *k).find(|&a| self.block(a).is_some_and(|b| b.contains(&n)))
     }
 
     /// The type names offered: the game's, then any the file uses that it
@@ -368,10 +401,18 @@ impl TilesetForm {
             painter.line_segment([Pos2::new(rect.min.x, y), Pos2::new(rect.max.x, y)], line);
         }
         let accent = ui.visuals().selection.stroke.color;
-        // Blank tiles dimmed: the brushes stand out.
+        // Blank tiles dimmed: the brushes stand out (a subtile block's are
+        // its brush's).
         for n in 0..columns * rows {
-            if !self.model.tiles.contains_key(&n) {
+            if !self.model.tiles.contains_key(&n) && self.claimed_by(n).is_none() {
                 painter.rect_filled(cell_rect(n).shrink(0.5), 0.0, Color32::from_black_alpha(110));
+            }
+        }
+        // Each subtile brush's block, outlined.
+        for (&anchor, _) in self.model.tiles.iter().filter(|(_, t)| t.is_subtiles()) {
+            if self.block(anchor).is_some() {
+                let block = cell_rect(anchor).union(cell_rect(anchor + 2 * columns + 1));
+                painter.rect_stroke(block.shrink(1.5), 3.0, Stroke::new(1.5, accent.gamma_multiply(0.8)), StrokeKind::Inside);
             }
         }
         let hovered = response.hover_pos().filter(|p| rect.contains(*p)).map(|p| {
@@ -381,7 +422,10 @@ impl TilesetForm {
         });
         if let Some(n) = hovered {
             painter.rect_stroke(cell_rect(n).shrink(1.0), 2.0, Stroke::new(1.0, accent.gamma_multiply(0.6)), StrokeKind::Inside);
+            let claimed = self.claimed_by(n).and_then(|a| self.model.tiles.get(&a)).map(|t| t.name.clone());
             let tip = match self.model.tiles.get(&n) {
+                _ if claimed.is_some() => format!("{n}: part of {}'s subtiles", claimed.unwrap_or_default()),
+                Some(tile) if tile.is_subtiles() => format!("{n}: {} ({}), in subtiles", tile.name, tile.kind),
                 Some(tile) if tile.is_brush() && !tile.variant_of.is_empty() => {
                     format!("{n}: {} ({}), a variant of {}", tile.name, tile.kind, tile.variant_of)
                 }
@@ -397,7 +441,8 @@ impl TilesetForm {
         if response.clicked()
             && let Some(n) = hovered
         {
-            self.select(Some(n));
+            // A subtile block's tile selects its brush.
+            self.select(Some(self.claimed_by(n).unwrap_or(n)));
         }
     }
 
@@ -406,6 +451,7 @@ impl TilesetForm {
         ui.separator();
         ui.strong(format!("Tile {n}"));
         let types = self.type_names();
+        let mut looked: Option<String> = None;
         let current = tile.as_ref().filter(|t| t.is_brush()).map(|t| t.kind.clone());
         let mut chosen = current.clone();
         egui::Grid::new(("tile", n)).num_columns(2).spacing([8.0, 4.0]).show(ui, |ui| {
@@ -437,8 +483,46 @@ impl TilesetForm {
                     }
                 }
                 ui.end_row();
+                ui.label("Look").on_hover_text(
+                    "A single tile (and its variants), or subtiles: a 2 × 3 block from this tile, \
+                     its icon, its inner corners, and a 2 × 2 island below",
+                );
+                let mut look = tile.look.clone();
+                egui::ComboBox::from_id_salt(("tile look", n))
+                    .selected_text(if look == "subtiles" { "subtiles (2 × 3)" } else { "single tile" })
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut look, String::new(), "single tile");
+                        ui.selectable_value(&mut look, "subtiles".to_owned(), "subtiles (2 × 3)");
+                    });
+                ui.end_row();
+                if look != tile.look {
+                    looked = Some(look);
+                }
             }
         });
+        if let Some(look) = looked
+            && let Some(tile) = &tile
+        {
+            if look == "subtiles" {
+                let taken = self.block(n).map(|b| b.into_iter().find(|t| self.model.tiles.contains_key(t)));
+                match taken {
+                    None => self.error = Some("its 2 × 3 block runs past the sheet's edge".into()),
+                    Some(Some(t)) => self.error = Some(format!("its 2 × 3 block needs tile {t}, which is taken")),
+                    Some(None) if self.model.tiles.values().any(|t| t.variant_of == tile.name) => {
+                        self.error = Some("it has variants: subtiles have none".into());
+                    }
+                    Some(None) => {
+                        self.error = None;
+                        self.edit(n, Some(TileValue { look, ..tile.clone() }));
+                        return;
+                    }
+                }
+            } else {
+                self.error = None;
+                self.edit(n, Some(TileValue { look, ..tile.clone() }));
+                return;
+            }
+        }
         if chosen != current {
             let kept = tile.clone().unwrap_or_default();
             match chosen {
@@ -463,7 +547,7 @@ impl TilesetForm {
             }
             return;
         }
-        if self.variant_ui(ui, n, tile.as_ref()) {
+        if self.joins_ui(ui, n, tile.as_ref()) || self.variant_ui(ui, n, tile.as_ref()) {
             return;
         }
         if let Some(err) = &self.error {
@@ -520,11 +604,16 @@ impl TilesetForm {
         }
     }
 
-    /// The brushes a tile may be a variant of: the set's `surface`s (and
-    /// whatever one already names), not itself.
-    fn surfaces(&self, n: u32) -> Vec<String> {
-        let mut names: Vec<String> =
-            self.model.tiles.iter().filter(|(k, t)| **k != n && t.kind == "surface").map(|(_, t)| t.name.clone()).collect();
+    /// The brushes a tile may be a variant of: the set's single-tile
+    /// brushes (and whatever one already names), not itself.
+    fn variant_targets(&self, n: u32) -> Vec<String> {
+        let mut names: Vec<String> = self
+            .model
+            .tiles
+            .iter()
+            .filter(|(k, t)| **k != n && t.is_brush() && !t.is_subtiles())
+            .map(|(_, t)| t.name.clone())
+            .collect();
         if let Some(of) = self.model.tiles.get(&n).map(|t| &t.variant_of).filter(|v| !v.is_empty())
             && !names.contains(of)
         {
@@ -537,20 +626,20 @@ impl TilesetForm {
     /// neighbours it's shown in (each clicked through any, empty, filled).
     /// `true` if it made an edit.
     fn variant_ui(&mut self, ui: &mut Ui, n: u32, tile: Option<&TileValue>) -> bool {
-        let surfaces = self.surfaces(n);
+        let targets = self.variant_targets(n);
         let current = tile.map(|t| t.variant_of.clone()).unwrap_or_default();
-        if surfaces.is_empty() && current.is_empty() {
+        if targets.is_empty() && current.is_empty() {
             return false;
         }
         let mut chosen = current.clone();
         ui.add_space(4.0);
         egui::Grid::new(("tile variant", n)).num_columns(2).spacing([8.0, 4.0]).show(ui, |ui| {
-            ui.label("Variant of").on_hover_text("Another look of a surface brush, shown when its surroundings hold");
+            ui.label("Variant of").on_hover_text("Another look of a brush, shown when its surroundings hold");
             egui::ComboBox::from_id_salt(("variant of", n)).selected_text(if current.is_empty() { "none" } else { &current }).show_ui(
                 ui,
                 |ui| {
                     ui.selectable_value(&mut chosen, String::new(), "none");
-                    for name in &surfaces {
+                    for name in &targets {
                         ui.selectable_value(&mut chosen, name.clone(), name);
                     }
                 },
@@ -568,7 +657,7 @@ impl TilesetForm {
             return true;
         }
         let Some(tile) = tile.filter(|t| !t.variant_of.is_empty()) else { return false };
-        ui.weak("Shown where the neighbours are as marked (· either, ○ empty, ■ a solid brush):");
+        ui.weak(format!("Shown where the neighbours are as marked (· either, ○ empty, ■ {} or what it joins):", tile.variant_of));
         let mut clicked: Option<&str> = None;
         egui::Grid::new(("surroundings", n)).spacing([2.0, 2.0]).show(ui, |ui| {
             let size = vec2(26.0, 26.0);
@@ -601,6 +690,42 @@ impl TilesetForm {
             _ => value.when.remove(name),
         };
         self.edit(n, Some(value));
+        true
+    }
+
+    /// What brush `n` joins besides itself: a box per other brush, for a
+    /// brush whose look depends on its neighbours (subtiles, variants).
+    /// `true` if it made an edit.
+    fn joins_ui(&mut self, ui: &mut Ui, n: u32, tile: Option<&TileValue>) -> bool {
+        let Some(tile) = tile.filter(|t| t.is_brush()) else { return false };
+        let varied = self.model.tiles.values().any(|t| t.variant_of == tile.name);
+        if !tile.is_subtiles() && !varied {
+            return false;
+        }
+        let others: Vec<String> =
+            self.model.tiles.iter().filter(|(k, t)| **k != n && t.is_brush()).map(|(_, t)| t.name.clone()).collect();
+        if others.is_empty() {
+            return false;
+        }
+        ui.add_space(4.0);
+        ui.label("Joins").on_hover_text("Cells of these count as its own when it looks at its neighbours");
+        let mut joins = tile.joins.clone();
+        ui.horizontal_wrapped(|ui| {
+            for name in &others {
+                let mut on = joins.contains(name);
+                if ui.checkbox(&mut on, name).changed() {
+                    if on {
+                        joins.push(name.clone());
+                    } else {
+                        joins.retain(|j| j != name);
+                    }
+                }
+            }
+        });
+        if joins == tile.joins {
+            return false;
+        }
+        self.edit(n, Some(TileValue { joins, ..tile.clone() }));
         true
     }
 
@@ -794,7 +919,7 @@ tiles = "sheet"
         let after = with_tile(&file, "tiles", &TileEdit { node: "sheet".into(), tile: 8, value: Some(corner) }).unwrap();
         assert!(after.contains("8 = { variant_of = \"ground\", above = \"empty\", left = \"empty\" }"), "{after}");
         let mut model_tiles = tiles_in(&after, "tiles", "sheet");
-        model_tiles.get_mut(&0).unwrap().kind = "surface".into();
+        model_tiles.get_mut(&0).unwrap().kind = "sprite".into();
         let model = TilesetModel {
             node: "sheet".into(),
             texture: None,
@@ -805,8 +930,34 @@ tiles = "sheet"
             types_note: None,
         };
         let form = TilesetForm::new(model);
-        assert_eq!(form.surfaces(8), ["ground"], "the set's surfaces");
-        assert_eq!(form.surfaces(0), Vec::<String>::new(), "not itself");
-        assert_eq!(form.type_names(), ["surface", "collider", "pickup"], "a variant only has no type");
+        assert_eq!(form.variant_targets(8), ["ground", "dirt", "coin"], "the set's single-tile brushes");
+        assert_eq!(form.variant_targets(0), ["dirt", "coin"], "not itself");
+        assert_eq!(form.type_names(), ["sprite", "collider", "pickup"], "a variant only has no type");
+    }
+
+    #[test]
+    fn a_subtile_brush_is_written_with_its_look_and_joins_and_claims_its_block() {
+        let file = FILE.replace("rows = 2", "rows = 3").replace(
+            "0 = { name = \"ground\", type = \"collider\" }",
+            "0 = { name = \"ground\", type = \"collider\", look = \"subtiles\", joins = [\"coin\"] }",
+        );
+        let tiles = tiles_in(&file, "tiles", "sheet");
+        assert!(tiles[&0].is_subtiles());
+        assert_eq!(tiles[&0].joins, ["coin"]);
+        assert!(tiles[&0].properties.is_empty(), "look and joins aren't properties");
+        let mut single = tiles[&0].clone();
+        single.look.clear();
+        single.joins.push("dirt".into());
+        let after = with_tile(&file, "tiles", &TileEdit { node: "sheet".into(), tile: 0, value: Some(single) }).unwrap();
+        assert!(after.contains("0 = { name = \"ground\", type = \"collider\", joins = [\"coin\", \"dirt\"] }"), "{after}");
+        let model = TilesetModel { node: "sheet".into(), texture: None, columns: 4, rows: 3, tiles, types: Vec::new(), types_note: None };
+        let form = TilesetForm::new(model);
+        assert_eq!(form.block(0), Some([1, 4, 5, 8, 9]));
+        assert_eq!(form.block(3), None, "past the right edge");
+        assert_eq!(form.block(4), None, "past the bottom");
+        assert_eq!(form.claimed_by(5), Some(0));
+        assert_eq!(form.claimed_by(0), None, "its anchor is the brush's own");
+        assert_eq!(form.claimed_by(3), None);
+        assert_eq!(form.variant_targets(3), Vec::<String>::new(), "no variants of a subtile brush");
     }
 }

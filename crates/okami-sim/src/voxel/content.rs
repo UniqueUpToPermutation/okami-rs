@@ -24,7 +24,7 @@ use okami_visual::{
     Transform,
     okami_asset::{
         ContentPort, LoadState, Material, Resource,
-        import::{BrushSet, ContentBrush, Neighbour, TileVariant},
+        import::{BrushSet, ContentBrush, Piece, Quarter, TileVariant},
         registry,
     },
     sprite::SpriteDraw,
@@ -35,11 +35,44 @@ use super::{BrushEvent, BrushEvents, Change, Dim, Grid, MadeEntity, Pixels, Voxe
 use crate::Collider2D;
 
 /// One content brush's tile, as its type is given it: the brush (its
-/// name, number and place in the texture) and its set (what draws it).
+/// name, number and place in the texture), its set (what draws it) and
+/// its look in this cell (chosen by its neighbours: a variant, or four
+/// subtiles).
 #[derive(Clone, Copy)]
 pub struct Tile<'a> {
     pub brush: &'a ContentBrush,
     pub set: &'a BrushSet,
+    pub look: TileLook,
+}
+
+/// What a cell of a brush shows: one part of the texture, or four
+/// quarters (top left, top right, bottom left, bottom right).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum TileLook {
+    Whole([f32; 4]),
+    Quarters([[f32; 4]; 4]),
+}
+
+/// What a tile draws: the cell's entity (`tile`, at its centre: give it
+/// the type's components with [`with`](Self::with)) and, for subtiles,
+/// its four quarter sprites under it.
+#[derive(Debug)]
+pub struct Drawn(pub Vec<MadeEntity>);
+
+impl Drawn {
+    /// The cell's entity with `component` too.
+    pub fn with<T: okami_ecs::Component>(mut self, component: T) -> Self {
+        if let Some(first) = self.0.first_mut() {
+            *first = std::mem::replace(first, MadeEntity::new("")).with(component);
+        }
+        self
+    }
+}
+
+impl From<Drawn> for Vec<MadeEntity> {
+    fn from(drawn: Drawn) -> Self {
+        drawn.0
+    }
 }
 
 impl Tile<'_> {
@@ -48,9 +81,13 @@ impl Tile<'_> {
         self.brush.tile
     }
 
-    /// Its place in the texture, `[u0, v0, u1, v1]`: a sprite's `uv_rect`.
+    /// The part of the texture it shows (a single tile's, or a subtile
+    /// brush's own tile: its icon).
     pub fn uv_rect(&self) -> [f32; 4] {
-        self.brush.uv_rect
+        match self.look {
+            TileLook::Whole(rect) => rect,
+            TileLook::Quarters(_) => self.brush.uv_rect,
+        }
     }
 
     /// What draws it: the set's material (`None`: it names none).
@@ -58,37 +95,86 @@ impl Tile<'_> {
         self.set.material.as_ref()
     }
 
-    /// A sprite of the cell's size at its centre, facing the camera (+Z),
-    /// showing the tile: an entity named `tile`. `None` if the set names
-    /// no material.
-    pub fn sprite(&self, event: &BrushEvent<Pixels>) -> Option<MadeEntity> {
+    /// The cell's entity, `tile`, at its centre, showing its look facing
+    /// the camera (+Z): a sprite of the cell's size, or four of a
+    /// quarter's under it. No sprites if the set names no material.
+    pub fn sprite(&self, event: &BrushEvent<Pixels>) -> Drawn {
         self.tinted(event, Vec4::ONE)
     }
 
     /// As [`sprite`](Self::sprite), its colour `color` (linear RGBA,
     /// multiplied in).
-    pub fn tinted(&self, event: &BrushEvent<Pixels>, color: Vec4) -> Option<MadeEntity> {
-        self.showing(event, color, self.uv_rect())
-    }
-
-    /// As [`tinted`](Self::tinted), showing the part `uv_rect` of the
-    /// texture instead (one of its brush's [variants](ContentBrush::variants)).
-    pub fn showing(&self, event: &BrushEvent<Pixels>, color: Vec4, uv_rect: [f32; 4]) -> Option<MadeEntity> {
-        let sprite = SpriteDraw::new(self.material()?.clone())
-            .with_size(event.now.cell_size())
-            .with_anchor(Vec2::splat(0.5))
-            .with_uv_rect(uv_rect)
-            .with_color(color);
-        Some(MadeEntity::new("tile").with(Transform::from_translation(event.now.centre(event.cell))).with(sprite))
+    pub fn tinted(&self, event: &BrushEvent<Pixels>, color: Vec4) -> Drawn {
+        let size = event.now.cell_size();
+        let at = Transform::from_translation(event.now.centre(event.cell));
+        let sprite = |size: Vec2, rect: [f32; 4]| {
+            self.material().map(|m| {
+                SpriteDraw::new(m.clone()).with_size(size).with_anchor(Vec2::splat(0.5)).with_uv_rect(rect).with_color(color)
+            })
+        };
+        let cell = MadeEntity::new("tile").with(at);
+        match self.look {
+            TileLook::Whole(rect) => Drawn(vec![match sprite(size, rect) {
+                Some(s) => cell.with(s),
+                None => cell,
+            }]),
+            TileLook::Quarters(rects) => {
+                let mut out = vec![cell];
+                for (i, (q, rect)) in Quarter::ALL.into_iter().zip(rects).enumerate() {
+                    let Some(s) = sprite(size * 0.5, rect) else { continue };
+                    let (x, y) = q.toward();
+                    let offset = glam::Vec3::new(x as f32 * size.x * 0.25, y as f32 * size.y * 0.25, 0.0);
+                    out.push(MadeEntity::new(format!("quarter{i}")).under("tile").with(Transform::from_translation(offset)).with(s));
+                }
+                Drawn(out)
+            }
+        }
     }
 }
 
+/// What `brush` shows in the cell of `event`: by which of its neighbours
+/// it joins ([`ContentBrush::joins`]). Subtiles: each quarter by its two
+/// sides and its corner. A single tile: the variant whose surroundings
+/// hold, naming the most neighbours (a tie: the lower tile), or its own.
+pub(super) fn look_of<D: Dim>(brush: &ContentBrush, event: &BrushEvent<D>) -> TileLook {
+    let joined = |x: i32, y: i32| {
+        let near = D::from3(D::to3(event.cell) + glam::IVec3::new(x, y, 0));
+        event.kind_at(near).is_some_and(|k| brush.joins(k))
+    };
+    if let Some(subtiles) = &brush.subtiles {
+        return TileLook::Quarters(Quarter::ALL.map(|q| {
+            let (x, y) = q.toward();
+            subtiles.rect(q, Piece::of(joined(x, 0), joined(0, y), joined(x, y)))
+        }));
+    }
+    let holds = |v: &&TileVariant| {
+        v.when.iter().all(|&(n, filled)| {
+            let (x, y) = n.offset();
+            joined(x, y) == filled
+        })
+    };
+    // The most neighbours named; of those, the first (lowest tile).
+    let best = brush.variants.iter().filter(holds).fold(None::<&TileVariant>, |best, v| match best {
+        Some(b) if b.when.len() >= v.when.len() => Some(b),
+        _ => Some(v),
+    });
+    TileLook::Whole(best.map_or(brush.uv_rect, |v| v.uv_rect))
+}
+
+/// Whether `event` (a neighbour's change) changes what `brush` shows: a
+/// neighbour (of the eight) joining it or no longer joining it.
+fn changes_look<D: Dim>(brush: &ContentBrush, event: &BrushEvent<D>) -> bool {
+    let Change::NeighbourChanged { at, was, now } = event.change else { return true };
+    let d = D::to3(at) - D::to3(event.cell);
+    let palette = &event.now.palette;
+    let joins = |id: u32| palette.kind(id).is_some_and(|k| brush.joins(k));
+    brush.looks_around() && d.x.abs() <= 1 && d.y.abs() <= 1 && d.z == 0 && joins(was) != joins(now)
+}
+
 /// What a content brush type makes for a cell: from its brush's
-/// properties (TOML, read as the type's struct), its tile and the event
-/// (`None`: keep what it made, the answer to a neighbour's change it
-/// doesn't care about); an error if the properties don't read.
-pub type ContentFn<D> =
-    Arc<dyn Fn(&toml::Table, &Tile<'_>, &BrushEvent<D>) -> Result<Option<Vec<MadeEntity>>, String> + Send + Sync>;
+/// properties (TOML, read as the type's struct), its tile and the event;
+/// an error if the properties don't read.
+pub type ContentFn<D> = Arc<dyn Fn(&toml::Table, &Tile<'_>, &BrushEvent<D>) -> Result<Vec<MadeEntity>, String> + Send + Sync>;
 
 /// The properties read as `P` (its default when there are none).
 fn read_props<P: DeserializeOwned + Default>(properties: &toml::Table) -> Result<P, String> {
@@ -98,17 +184,11 @@ fn read_props<P: DeserializeOwned + Default>(properties: &toml::Table) -> Result
     toml::Value::Table(properties.clone()).try_into().map_err(|err: toml::de::Error| err.message().to_owned())
 }
 
-/// `make` as a [`ContentFn`]: the properties read as `P` first; made
-/// when its cell is painted, kept while its neighbours change.
+/// `make` as a [`ContentFn`]: the properties read as `P` first.
 pub(super) fn content_fn<D: Dim, P: DeserializeOwned + Default + 'static>(
     make: impl Fn(&P, &Tile<'_>, &BrushEvent<D>) -> Vec<MadeEntity> + Send + Sync + 'static,
 ) -> Arc<dyn Any + Send + Sync> {
-    let made: ContentFn<D> = Arc::new(move |properties, tile, event| {
-        if matches!(event.change, Change::NeighbourChanged { .. }) {
-            return Ok(None);
-        }
-        Ok(Some(make(&read_props::<P>(properties)?, tile, event)))
-    });
+    let made: ContentFn<D> = Arc::new(move |properties, tile, event| Ok(make(&read_props::<P>(properties)?, tile, event)));
     Arc::new(made)
 }
 
@@ -172,100 +252,23 @@ impl Default for ColliderBrush {
     }
 }
 
-/// The engine's `surface` type's properties: as a
-/// [`collider`](ColliderBrush)'s. A surface shows its brush's
-/// [variant](ContentBrush::variants) whose surroundings hold (the one
-/// naming the most neighbours; a tie, the lower tile), its own tile if
-/// none does: ground's corners and edges, dirt under what's on it. A
-/// neighbour is filled when a solid brush (`collider`, `surface`) of the
-/// same set is painted there.
-#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct SurfaceBrush {
-    pub color: [f32; 4],
-    pub layers: u32,
-    pub mask: u32,
-}
-
-impl Default for SurfaceBrush {
-    fn default() -> Self {
-        let solid = ColliderBrush::default();
-        Self { color: solid.color, layers: solid.layers, mask: solid.mask }
-    }
-}
-
-/// The brush types whose cells fill a surface's neighbours.
-const SOLID: [&str; 2] = ["collider", "surface"];
-
-/// The tile (its part `uv_rect`), tinted, and a box the size of the cell
-/// on `layers`, hitting `mask`: what `collider` and `surface` make.
-fn solid_tile(tile: &Tile<'_>, uv_rect: [f32; 4], event: &BrushEvent<Pixels>, color: [f32; 4], layers: u32, mask: u32) -> Vec<MadeEntity> {
-    let solid = Collider2D::rect(event.now.cell_size()).with_layers(layers).with_mask(mask);
-    match tile.showing(event, Vec4::from_array(color), uv_rect) {
-        Some(sprite) => vec![sprite.with(solid)],
-        None => vec![MadeEntity::new("tile").with(Transform::from_translation(event.now.centre(event.cell))).with(solid)],
-    }
-}
-
-/// Whether the kind `kind` is a solid brush of `set`.
-fn is_solid(set: &BrushSet, kind: Option<&Arc<str>>) -> bool {
-    kind.and_then(|k| set.brush(k)).is_some_and(|b| SOLID.contains(&&*b.kind))
-}
-
-/// `surface`: made again when a neighbour becomes solid or stops being.
-fn surface() -> Arc<dyn Any + Send + Sync> {
-    let made: ContentFn<Pixels> = Arc::new(|properties, tile, event| {
-        if let Change::NeighbourChanged { at, was, now } = event.change {
-            let d = at - event.cell;
-            let near = d.x.abs() <= 1 && d.y.abs() <= 1;
-            let palette = &event.now.palette;
-            let flipped = is_solid(tile.set, palette.kind(was)) != is_solid(tile.set, palette.kind(now));
-            if tile.brush.variants.is_empty() || !near || !flipped {
-                return Ok(None);
-            }
-        }
-        let p: SurfaceBrush = read_props(properties)?;
-        Ok(Some(solid_tile(tile, surface_shows(tile, event), event, p.color, p.layers, p.mask)))
-    });
-    Arc::new(made)
-}
-
-/// The part of the texture a `surface` shows: its best variant's, or its
-/// own tile's.
-fn surface_shows(tile: &Tile<'_>, event: &BrushEvent<Pixels>) -> [f32; 4] {
-    let filled = |n: Neighbour| {
-        let (x, y) = n.offset();
-        is_solid(tile.set, event.kind_at(event.cell + glam::IVec2::new(x, y)))
-    };
-    let holds = |v: &&TileVariant| v.when.iter().all(|&(n, f)| filled(n) == f);
-    // The most neighbours named; of those, the first (lowest tile).
-    let best = tile.brush.variants.iter().filter(holds).fold(None::<&TileVariant>, |best, v| match best {
-        Some(b) if b.when.len() >= v.when.len() => Some(b),
-        _ => Some(v),
-    });
-    best.map_or(tile.uv_rect(), |v| v.uv_rect)
-}
-
-/// One of the engine's content brush types: its name, make, defaults and
-/// reach (the cells around it whose changes it hears).
-pub(super) type EngineType = (&'static str, Arc<dyn Any + Send + Sync>, toml::Table, u32);
-
-/// The engine's pixel brush types: `sprite`, `collider` and `surface`.
-pub(super) fn engine_types() -> [EngineType; 3] {
+/// The engine's pixel brush types: `sprite` and `collider`, each its
+/// make and its defaults.
+pub(super) fn engine_types() -> [(&'static str, Arc<dyn Any + Send + Sync>, toml::Table); 2] {
     [
         (
             "sprite",
-            content_fn::<Pixels, SpriteBrush>(|p, tile, event| tile.tinted(event, Vec4::from_array(p.color)).into_iter().collect()),
+            content_fn::<Pixels, SpriteBrush>(|p, tile, event| tile.tinted(event, Vec4::from_array(p.color)).into()),
             defaults_of::<SpriteBrush>(),
-            0,
         ),
         (
             "collider",
-            content_fn::<Pixels, ColliderBrush>(|p, tile, event| solid_tile(tile, tile.uv_rect(), event, p.color, p.layers, p.mask)),
+            content_fn::<Pixels, ColliderBrush>(|p, tile, event| {
+                let solid = Collider2D::rect(event.now.cell_size()).with_layers(p.layers).with_mask(p.mask);
+                tile.tinted(event, Vec4::from_array(p.color)).with(solid).into()
+            }),
             defaults_of::<ColliderBrush>(),
-            0,
         ),
-        ("surface", surface(), defaults_of::<SurfaceBrush>(), 1),
     ]
 }
 
@@ -363,14 +366,16 @@ impl<D: Dim> ContentBrushes<D> {
             return true;
         };
         let brush = set.brush(kind).expect("found");
+        if !changes_look(brush, event) {
+            return true;
+        }
         let Some(make) = self.types.get(&brush.kind).cloned() else {
             let (name, ty) = (brush.name.clone(), brush.kind.clone());
             self.warn(format!("type {ty}"), || format!("brush `{name}`: no brush type `{ty}` in this game"));
             return true;
         };
-        match make(&brush.properties, &Tile { brush, set }, event) {
-            Ok(Some(entities)) => made.push(event.made(entities)),
-            Ok(None) => {}
+        match make(&brush.properties, &Tile { brush, set, look: look_of(brush, event) }, event) {
+            Ok(entities) => made.push(event.made(entities)),
             Err(why) => {
                 let name = brush.name.clone();
                 self.warn(format!("props {name}"), || format!("brush `{name}`'s properties: {why}"));
@@ -414,18 +419,21 @@ impl<D: Dim> Block for ContentBrushes<D> {
 #[cfg(test)]
 mod tests {
     use glam::{IVec2, UVec2, Vec2};
+    use okami_visual::okami_asset::import::{Neighbour, Subtiles};
 
     use super::*;
     use crate::voxel::PixelGrid;
 
-    fn brush(name: &str, kind: &str, tile: u32) -> ContentBrush {
+    fn brush(name: &str, tile: u32) -> ContentBrush {
         ContentBrush {
             name: name.into(),
-            kind: kind.into(),
+            kind: "collider".into(),
             tile,
             uv_rect: [tile as f32, 0.0, 0.0, 0.0],
             properties: toml::Table::new(),
             variants: Vec::new(),
+            joins: Vec::new(),
+            subtiles: None,
         }
     }
 
@@ -437,30 +445,30 @@ mod tests {
         BrushEvent { grid: Entity::from_bits(1), cell, kind: "ground".into(), change, now: grid.clone() }
     }
 
+    fn shown(look: TileLook) -> u32 {
+        match look {
+            TileLook::Whole(r) => r[0] as u32,
+            TileLook::Quarters(_) => panic!("quarters"),
+        }
+    }
+
     #[test]
-    fn a_surface_shows_the_variant_its_solid_surroundings_choose() {
+    fn a_single_tile_shows_the_variant_its_joined_neighbours_choose() {
         use Neighbour::*;
-        let mut ground = brush("ground", "surface", 0);
+        let mut ground = brush("ground", 0);
+        ground.joins = vec!["dirt".into()];
         ground.variants = vec![
             variant(1, &[(Above, true)]),
             variant(8, &[(Above, false), (Left, false)]),
             variant(9, &[(Above, false), (Right, false)]),
             variant(12, &[(Above, true), (Left, true), (AboveLeft, false)]),
         ];
-        let set = BrushSet {
-            material: None,
-            texture: String::new(),
-            columns: 4,
-            rows: 4,
-            brushes: vec![ground, brush("dirt", "collider", 1), brush("coin", "pickup", 3)],
-        };
-        let tile = Tile { brush: &set.brushes[0], set: &set };
         let mut grid = PixelGrid::new(Vec2::ONE, UVec2::splat(4)).with_kind(1, "ground").with_kind(2, "coin").with_kind(3, "dirt");
-        let shows = |grid: &PixelGrid| surface_shows(&tile, &event(grid, IVec2::ZERO, Change::Create))[0] as u32;
+        let shows = |grid: &PixelGrid| shown(look_of(&ground, &event(grid, IVec2::ZERO, Change::Create)));
         grid.paint(IVec2::ZERO, 1).paint(IVec2::new(-1, 0), 1).paint(IVec2::new(1, 0), 1);
-        assert_eq!(shows(&grid), 0, "on top, sides filled: its own");
+        assert_eq!(shows(&grid), 0, "on top, sides joined: its own");
         grid.paint(IVec2::new(0, 1), 2);
-        assert_eq!(shows(&grid), 0, "a coin above isn't solid");
+        assert_eq!(shows(&grid), 0, "it doesn't join coins");
         grid.paint(IVec2::new(-1, 1), 3).paint(IVec2::new(0, 1), 3);
         assert_eq!(shows(&grid), 1, "dirt above (and above-left): covered");
         grid.paint(IVec2::new(-1, 1), 0);
@@ -469,20 +477,37 @@ mod tests {
         assert_eq!(shows(&grid), 8, "left and above empty: the corner");
         grid.paint(IVec2::new(1, 0), 0);
         assert_eq!(shows(&grid), 8, "both corners hold: the lower tile");
+    }
 
-        // It hears a neighbour becoming solid or not, nothing else.
-        let make = surface();
-        let make = make.downcast_ref::<ContentFn<Pixels>>().unwrap();
-        let heard = |at: IVec2, was, now| {
-            make(&toml::Table::new(), &tile, &event(&grid, IVec2::ZERO, Change::NeighbourChanged { at, was, now })).unwrap().is_some()
+    #[test]
+    fn a_subtile_brush_chooses_each_quarter_by_its_sides_and_corner() {
+        // Each piece's rectangle: [quarter, piece, 0, 0], to read back.
+        let mut ground = brush("ground", 0);
+        ground.subtiles = Some(Subtiles { quarters: std::array::from_fn(|q| std::array::from_fn(|p| [q as f32, p as f32, 0.0, 0.0])) });
+        let mut grid = PixelGrid::new(Vec2::ONE, UVec2::splat(4)).with_kind(1, "ground").with_kind(2, "coin");
+        let pieces = |grid: &PixelGrid| match look_of(&ground, &event(grid, IVec2::ZERO, Change::Create)) {
+            TileLook::Quarters(q) => q.map(|r| Piece::ALL[r[1] as usize]),
+            TileLook::Whole(_) => panic!("whole"),
         };
-        assert!(heard(IVec2::new(0, 1), 0, 3), "dirt painted above");
-        assert!(heard(IVec2::new(-1, -1), 1, 0), "a diagonal erased");
-        assert!(!heard(IVec2::new(0, 1), 0, 2), "a coin isn't solid");
-        assert!(!heard(IVec2::new(0, 1), 1, 3), "ground to dirt: solid either way");
-        let plain = brush("plain", "surface", 2);
-        let plain = Tile { brush: &plain, set: &set };
-        let change = Change::NeighbourChanged { at: IVec2::new(0, 1), was: 0, now: 3 };
-        assert!(make(&toml::Table::new(), &plain, &event(&grid, IVec2::ZERO, change)).unwrap().is_none(), "no variants: deaf");
+        use Piece::*;
+        grid.paint(IVec2::ZERO, 1);
+        assert_eq!(pieces(&grid), [Outer; 4], "alone: four outer corners");
+        grid.paint(IVec2::new(1, 0), 1);
+        assert_eq!(pieces(&grid), [Outer, Horizontal, Outer, Horizontal], "joined on the right");
+        grid.paint(IVec2::new(0, 1), 1).paint(IVec2::new(1, 1), 2);
+        assert_eq!(pieces(&grid), [Vertical, Inner, Outer, Horizontal], "above too, its corner a coin");
+        grid.paint(IVec2::new(1, 1), 1);
+        assert_eq!(pieces(&grid), [Vertical, Middle, Outer, Horizontal]);
+
+        // A neighbour's change matters only if it joins or stops joining.
+        let heard = |at: IVec2, was, now| changes_look(&ground, &event(&grid, IVec2::ZERO, Change::NeighbourChanged { at, was, now }));
+        assert!(heard(IVec2::new(-1, -1), 0, 1), "a diagonal painted");
+        assert!(heard(IVec2::new(0, 1), 1, 0), "erased above");
+        assert!(!heard(IVec2::new(0, -1), 0, 2), "a coin doesn't join");
+        assert!(!heard(IVec2::new(2, 0), 0, 1), "not a neighbour");
+        let plain = brush("plain", 2);
+        let change = Change::NeighbourChanged { at: IVec2::new(0, 1), was: 0, now: 1 };
+        assert!(!changes_look(&plain, &event(&grid, IVec2::ZERO, change)), "a static tile: deaf");
+        assert!(changes_look(&plain, &event(&grid, IVec2::ZERO, Change::Create)), "but made when painted");
     }
 }

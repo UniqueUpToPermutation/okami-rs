@@ -312,6 +312,48 @@ fn a_tilesets_tiles_load_as_a_brush_set() {
 }
 
 #[test]
+fn a_subtile_brush_takes_its_quarters_from_its_block() {
+    use okami_asset::import::{BrushSet, BrushesImporter, Piece, Quarter};
+    let root = folder("brushes_subtiles");
+    image::RgbaImage::from_pixel(64, 48, image::Rgba([0, 255, 0, 255])).save(root.join("sheet.png")).unwrap();
+    let text = TILES
+        .replace("rows = 2", "rows = 3")
+        .replace("1 = { name = \"dirt\", type = \"collider\", variant_of = \"ground\", above = \"filled\", depth = 2 }\n", "")
+        .replace("6 = { variant_of = \"ground\", left = \"empty\", above = \"empty\", right = \"any\" }\n", "")
+        .replace(
+            "0 = { name = \"ground\", type = \"collider\" }",
+            "0 = { name = \"ground\", type = \"collider\", look = \"subtiles\", joins = [\"coin\"], depth = 1 }",
+        );
+    write(&root, "level.gen.toml", &text);
+    let cx = LoadContext::new(Registry::new());
+    cx.set_port(ContentPort::direct_in::<ShaderImporter>(&root, &cx, |_| {}));
+    cx.set_port(ContentPort::direct_in::<TextureImporter>(&root, &cx, |_| {}));
+    cx.set_port(ContentPort::direct_in::<MaterialImporter>(&root, &cx, |_| {}));
+    cx.set_port(ContentPort::direct_in::<BrushesImporter>(&root, &cx, |_| {}));
+    let set = cx.load::<BrushSet>("level.gen.toml#tiles.brushes").unwrap();
+    let set = set.get().unwrap_or_else(|| panic!("{:?}", set.error()));
+    let ground = set.brush("ground").unwrap();
+    assert!(ground.joins("ground") && ground.joins("coin") && !ground.joins("dirt"), "its own and what it joins");
+    assert_eq!(ground.properties.keys().collect::<Vec<_>>(), ["depth"], "`look` and `joins` aren't properties");
+    let quarters = ground.subtiles.as_ref().expect("subtiles");
+    // Tiles are 16 × 16 texels, quarters 8 × 8: (left, top) in texels.
+    let at = |q, p| {
+        let r: [f32; 4] = quarters.rect(q, p);
+        ((r[0] * 64.0).floor() as u32, (r[1] * 48.0).floor() as u32)
+    };
+    assert_eq!(at(Quarter::TopLeft, Piece::Inner), (16, 0), "the inner corners: the tile to its right");
+    assert_eq!(at(Quarter::BottomRight, Piece::Inner), (24, 8));
+    assert_eq!(at(Quarter::TopLeft, Piece::Outer), (0, 16), "the island's corner");
+    assert_eq!(at(Quarter::BottomRight, Piece::Outer), (24, 40));
+    assert_eq!(at(Quarter::TopLeft, Piece::Horizontal), (16, 16), "along the island's top, inside it");
+    assert_eq!(at(Quarter::TopRight, Piece::Horizontal), (8, 16));
+    assert_eq!(at(Quarter::TopLeft, Piece::Vertical), (0, 32), "down the island's left side");
+    assert_eq!(at(Quarter::TopLeft, Piece::Middle), (16, 32));
+    assert_eq!(at(Quarter::BottomRight, Piece::Middle), (8, 24));
+    assert_eq!(Piece::of(true, true, false), Piece::Inner);
+}
+
+#[test]
 fn a_broken_tileset_says_what_is_wrong() {
     use okami_asset::import::{BrushSet, BrushesImporter};
     let root = folder("brushes_broken");
@@ -333,6 +375,10 @@ fn a_broken_tileset_says_what_is_wrong() {
     assert!(swap(", type = \"pickup\"", "").contains("no `type`"));
     assert!(swap("columns = 4", "columns = 1.5").contains("whole number"));
     assert!(swap("3 = {", "4 = { variant_of = \"mud\" }\n3 = {").contains("no tile's brush is called that"));
+    let subtiles = |t: &str| swap("0 = { name = \"ground\", type = \"collider\" }", t);
+    assert!(subtiles("0 = { name = \"ground\", type = \"collider\", look = \"subtiles\" }").contains("2 tiles wide and 3 high"), "two rows only");
+    assert!(subtiles("0 = { name = \"ground\", type = \"collider\", look = \"blob\" }").contains("\"subtiles\""));
+    assert!(subtiles("0 = { name = \"ground\", type = \"collider\", joins = \"dirt\" }").contains("list of brush names"));
     assert!(swap("3 = {", "4 = { variant_of = \"ground\", above = \"full\" }\n3 = {").contains("\"filled\""));
     assert!(swap("tiles = \"sheet\"", "tiles = \"image\"").contains("tileset"), "not a tileset node");
     let wrong = swap("tiles = \"sheet\"", "tiles = { op = \"mul\", a = 1.0, b = 2.0 }");

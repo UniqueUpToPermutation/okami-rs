@@ -61,9 +61,10 @@ columns = 4
 rows = 2
 
 [generators.tiles.nodes.sheet.tiles]   # by tile number; blank tiles left out
-0 = { name = "ground", type = "surface" }
-1 = { name = "dirt", type = "collider", variant_of = "ground", above = "filled" }   # a brush and a variant
-8 = { variant_of = "ground", above = "empty", left = "empty" }   # a variant only: ground's corner
+0 = { name = "ground", type = "collider", look = "subtiles", joins = ["dirt"] }   # tiles 0, 1, 4, 5, 8, 9
+2 = { name = "dirt", type = "collider" }
+13 = { name = "sign", type = "sprite" }
+14 = { variant_of = "sign", below = "empty" }   # a variant only: the sign, floating
 3 = { name = "coin", type = "pickup", value = 1 }   # the rest: the type's properties
 4 = { name = "spike", type = "hazard" }
 
@@ -90,15 +91,40 @@ sets = ["platformer.gen.toml#tiles.brushes"]
 palette = { 1 = "ground", 2 = "dirt", 4 = "coin" }
 ```
 
-**Variants.** A tile with `variant_of = "<brush>"` is another look of
-that brush, shown when its surroundings hold: any of the eight
-neighbours `above_left`, `above`, `above_right`, `left`, `right`,
-`below_left`, `below`, `below_right` given as `"empty"` or `"filled"`
-(`"any"`, or left out: either). A variant tile without `name` and `type`
-is only a variant (not a brush, not in the palette); with them it's both
-(dirt: a brush, and ground covered). Built onto its brush in the set's
-file (`[[brush.variant]]`: tile, `uv_rect`, `when`); a `variant_of`
-naming no brush is a build error. Only `surface` reads them so far.
+**Looks.** A brush is a single tile (`look = "single"`, the default) or
+subtiles (`look = "subtiles"`); `joins = ["dirt", "brick"]` names the
+other brushes whose cells count as its own when its look depends on its
+neighbours.
+
+- **Variants** of a single tile: a tile with `variant_of = "<brush>"` is
+  another look of that brush, shown when its surroundings hold: any of
+  the eight neighbours `above_left`, `above`, `above_right`, `left`,
+  `right`, `below_left`, `below`, `below_right` given as `"empty"` or
+  `"filled"` (`"any"`, or left out: either). A variant tile without
+  `name` and `type` is only a variant (not a brush, not in the palette);
+  with them it's both. Built onto its brush (`[[brush.variant]]`: tile,
+  `uv_rect`, `when`); a `variant_of` naming no brush, or a subtile one, is
+  a build error.
+- **Subtiles**: the brush's tile anchors a block 2 tiles wide and 3
+  high, the usual layout of such tilesets:
+
+  ```
+  ┌──────┬──────┐
+  │ icon │inner │   the brush's own tile, and its four inner corners
+  ├──────┼──────┤
+  │ island 2 × 2│   outer corners, edges and middle, as a little island
+  │             │   would show them
+  └──────┴──────┘
+  ```
+
+  Each quarter of a cell takes one of five pieces by its horizontal
+  neighbour, its vertical neighbour and the corner between: neither
+  joined, the island's corner; only the horizontal, its top or bottom
+  edge; only the vertical, its left or right side; both and the corner,
+  its middle; both without the corner, the inner corner. The block's
+  other five tiles stay blank in the table (a build error otherwise),
+  and it must fit in the sheet. Built as each quarter's five rectangles
+  (`subtiles`, 20 of them).
 
 ## 3. Building
 
@@ -129,27 +155,28 @@ texture's name (for icons).
 - **Brush types**: `Game::pixel_brush_type::<P>(name, make)`, where `P:
   Deserialize + Default` is the type's properties and `make(&P, &Tile,
   &PixelEvent) -> Vec<MadeEntity>`. A `Tile` has its material, its
-  `uv_rect`, its number, and `sprite(event)`: a sprite of the cell's size
-  at its centre showing the tile. The engine registers `sprite` (the tile),
-  `collider` (the tile and a `Collider2D` box the size of the cell) and
-  `surface` (owner, 2026-12-22: "ground should be a special type that is
-  dirt unless there is no brush above it", then "give surface the ability
-  to have corner tiles ... each tile associated with a surface a specific
-  set of surroundings that determines when it appears"): a collider
-  showing one of its brush's **variants** (§2) by its eight neighbours.
-  A neighbour is *filled* when a solid brush (type `collider` or
-  `surface`) of the same set is painted there: coins, spikes and flags
-  leave ground its grass. Of the variants whose surroundings all hold,
-  the one naming the most neighbours is shown (a tie: the lower tile);
-  none: its own tile. Made again when a neighbour becomes solid or stops
-  being one.
+  number, its **look** in this cell (`TileLook`: one part of the texture,
+  or four quarters), chosen for it, and `sprite(event)` (a `Drawn`): the
+  cell's entity `tile` at its centre, showing the look (a sprite of the
+  cell's size, or four quarter sprites under it); `.with(component)`
+  gives that entity the type's components. The engine registers `sprite`
+  (the tile) and `collider` (the tile and a `Collider2D` box the size of
+  the cell).
+- **Looks** (owner, 2026-12-22: "we should have sub-tile brushes and
+  single tile brushes, the single tile brush should support both just
+  static tiles but also variants"; it replaced a `surface` type that
+  showed variants by solid neighbours): the look is the brush's, its type
+  only says what's made. A neighbour is **joined** when it holds the same
+  brush or one the brush `joins`. A single tile shows its variant (§2)
+  whose surroundings all hold, the one naming the most neighbours (a tie:
+  the lower tile), else its own tile. Subtiles: each quarter by its two
+  sides and the corner between them (`Piece::of`).
 - **Neighbours**: a content brush's kind is its name in a set, unknown
-  until the set loads, so the keeper gives every kind no Rust type has the
-  reach of its dimension's farthest-reaching content type (`surface`: 1;
-  a game's `pixel_brush_type`: 0). Its `NeighbourChanged` events reach
-  `ContentBrushes`, which asks the type; a type made by
-  `pixel_brush_type` answers `None` (keep what it made), `surface` makes
-  itself again only for the cell above.
+  until the set loads, and any may look at its neighbours, so on a pixel
+  grid the keeper gives every kind no Rust type has a reach of 1.
+  `ContentBrushes` makes a brush again on a `NeighbourChanged` only if its
+  look depends on its neighbours (variants, subtiles) and the change is
+  one of its eight neighbours joining it or no longer joining it.
 - **`ContentBrushes<D>`**, a block per dimension: the collector
   (`GridBrushes`) hands it every event whose kind no Rust brush has. It
   loads the brush sets the event's grid names (a `Resource<BrushSet>`

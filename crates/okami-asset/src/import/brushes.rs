@@ -12,10 +12,10 @@
 //! rows = 2
 //!
 //! [generators.tiles.nodes.sheet.tiles]
-//! 0 = { name = "ground", type = "surface" }
-//! 1 = { name = "dirt", type = "collider", variant_of = "ground", above = "filled" }
+//! 0 = { name = "ground", type = "collider", look = "subtiles", joins = ["dirt"] }
 //! 3 = { name = "coin", type = "pickup", value = 1 }   # the rest: the type's properties
-//! 8 = { variant_of = "ground", above = "empty", left = "empty" }   # a variant only
+//! 12 = { name = "dirt", type = "collider" }
+//! 13 = { variant_of = "dirt", above = "empty" }   # a variant only
 //!
 //! [generators.tiles.outputs.brushes]
 //! kind = "brushes"
@@ -47,11 +47,23 @@
 //! when = { above = "empty", left = "empty" }
 //! ```
 //!
-//! **Variants** (owner, 2026-12-22): a tile with `variant_of` is another
-//! look of that brush (a `surface`'s corners and edges), shown when its
-//! surroundings hold: each of the eight neighbours ([`Neighbour`]) it
-//! names `"empty"` or `"filled"` (left out: either). A variant tile with
-//! no `name` and `type` is only that, not a brush of its own.
+//! **Looks** (owner, 2026-12-22): a brush is a *single tile* (the
+//! default, `look = "single"`) or *subtiles* (`look = "subtiles"`). Its
+//! type decides what it makes; its look, what it shows. A neighbour is
+//! *filled* (joined) when it holds the same brush or one the brush
+//! `joins` (a list of names).
+//!
+//! - **Variants** of a single tile: a tile with `variant_of` is another
+//!   look of that brush, shown when its surroundings hold: each of the
+//!   eight neighbours ([`Neighbour`]) it names `"empty"` or `"filled"`
+//!   (left out: either). A variant tile with no `name` and `type` is only
+//!   that, not a brush of its own.
+//! - **Subtiles** ([`Subtiles`]): the brush's tile anchors a block 2
+//!   tiles wide and 3 high: its own tile (its icon), the inner corners to
+//!   its right, and below them a 2 × 2 island (outer corners, edges and
+//!   middle). A cell is drawn as four quarters, each chosen by its two
+//!   sides and the corner between them. The block's other tiles are
+//!   blank in the table.
 //!
 //! A `#` name in it (`material`, `texture`) is a part of the generator
 //! file that made it, resolved when it loads ([`LoadContext::resolve`]).
@@ -110,8 +122,95 @@ pub struct ContentBrush {
     pub uv_rect: [f32; 4],
     /// The rest of its table: given to its type.
     pub properties: toml::Table,
-    /// Its other looks, by their surroundings, in tile order.
+    /// Its other looks, by their surroundings, in tile order (a single
+    /// tile's).
     pub variants: Vec<TileVariant>,
+    /// The other brushes whose cells it joins (as well as its own).
+    pub joins: Vec<Arc<str>>,
+    /// Drawn as quarters (`look = "subtiles"`), or `None`: a single tile.
+    pub subtiles: Option<Subtiles>,
+}
+
+impl ContentBrush {
+    /// Whether a cell holding `kind` joins this brush's (fills its
+    /// neighbour).
+    pub fn joins(&self, kind: &str) -> bool {
+        *self.name == *kind || self.joins.iter().any(|j| &**j == kind)
+    }
+
+    /// Whether its look depends on its neighbours.
+    pub fn looks_around(&self) -> bool {
+        self.subtiles.is_some() || !self.variants.is_empty()
+    }
+}
+
+/// A quarter of a cell, from the top left, row by row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Quarter {
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
+}
+
+impl Quarter {
+    pub const ALL: [Quarter; 4] = [Quarter::TopLeft, Quarter::TopRight, Quarter::BottomLeft, Quarter::BottomRight];
+
+    /// Its side (left: -1, right: 1) and its edge (top: 1, bottom: -1),
+    /// y up: where its horizontal and vertical neighbours are.
+    pub fn toward(self) -> (i32, i32) {
+        match self {
+            Quarter::TopLeft => (-1, 1),
+            Quarter::TopRight => (1, 1),
+            Quarter::BottomLeft => (-1, -1),
+            Quarter::BottomRight => (1, -1),
+        }
+    }
+}
+
+/// What a quarter shows, by its neighbours: the one beside it
+/// (horizontal), the one above or below it (vertical) and the corner.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Piece {
+    /// Neither side joined.
+    Outer,
+    /// Only the horizontal neighbour joined: an edge along the top or bottom.
+    Horizontal,
+    /// Only the vertical neighbour joined: an edge along the left or right.
+    Vertical,
+    /// Both sides joined, the corner not.
+    Inner,
+    /// All three joined.
+    Middle,
+}
+
+impl Piece {
+    pub const ALL: [Piece; 5] = [Piece::Outer, Piece::Horizontal, Piece::Vertical, Piece::Inner, Piece::Middle];
+
+    /// The piece for a quarter whose horizontal, vertical and corner
+    /// neighbours are joined or not.
+    pub fn of(horizontal: bool, vertical: bool, corner: bool) -> Self {
+        match (horizontal, vertical) {
+            (false, false) => Piece::Outer,
+            (true, false) => Piece::Horizontal,
+            (false, true) => Piece::Vertical,
+            (true, true) if corner => Piece::Middle,
+            (true, true) => Piece::Inner,
+        }
+    }
+}
+
+/// A subtile brush's quarters: for each [`Quarter`], the part of the
+/// texture each [`Piece`] is (`[u0, v0, u1, v1]`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Subtiles {
+    pub quarters: [[[f32; 4]; 5]; 4],
+}
+
+impl Subtiles {
+    pub fn rect(&self, quarter: Quarter, piece: Piece) -> [f32; 4] {
+        self.quarters[quarter as usize][piece as usize]
+    }
 }
 
 /// Another look of a brush: a tile shown when the cells around it are as
@@ -215,6 +314,11 @@ struct BrushEntry {
     properties: toml::Table,
     #[serde(default, rename = "variant", skip_serializing_if = "Vec::is_empty")]
     variants: Vec<VariantEntry>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    joins: Vec<String>,
+    /// Each quarter's five pieces, quarter by quarter ([`Subtiles`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    subtiles: Option<Vec<[f32; 4]>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -244,7 +348,7 @@ impl Importer for BrushesImporter {
     /// None: brush sets are generators' outputs.
     const EXTENSIONS: &'static [&'static str] = &[];
     const OUTPUT: &'static str = "brushes";
-    const VERSION: u32 = 2;
+    const VERSION: u32 = 3;
 
     fn compile(_source: &[u8], _params: &BrushesParams) -> Result<Vec<u8>, ContentError> {
         Err(ContentError::Invalid(
@@ -285,6 +389,10 @@ impl Importer for BrushesImporter {
                                 .collect(),
                         })
                         .collect(),
+                    joins: b.joins.into_iter().map(Arc::from).collect(),
+                    subtiles: b.subtiles.filter(|q| q.len() == 20).map(|q| Subtiles {
+                        quarters: std::array::from_fn(|i| std::array::from_fn(|j| q[i * 5 + j])),
+                    }),
                 })
                 .collect(),
         };
@@ -334,9 +442,44 @@ pub fn build_brushes(graph: &MaterialGraph, material: Option<&str>, cx: &Compile
         let (u, v) = ((tile % columns) as f32 * w, (tile / columns) as f32 * h);
         [u + inset[0], v + inset[1], u + w - inset[0], v + h - inset[1]]
     };
+    // Quarter (qx, qy) of the 2 × 2 tiles from `tile` (0..4 each, from the
+    // top left), or of `tile` alone (0..2): half a texel in, each.
+    let quarter = |tile: u32, qx: u32, qy: u32| {
+        let (w, h) = (0.5 / columns as f32, 0.5 / rows as f32);
+        let (u, v) = (((tile % columns) * 2 + qx) as f32 * w, ((tile / columns) * 2 + qy) as f32 * h);
+        [u + inset[0], v + inset[1], u + w - inset[0], v + h - inset[1]]
+    };
+    // A subtile block anchored at `tile`: the inner corners its right,
+    // the island its two rows below.
+    let subtiles = |tile: u32| -> Vec<[f32; 4]> {
+        let (inner, island) = (tile + 1, tile + columns);
+        let mut out = Vec::with_capacity(20);
+        for q in Quarter::ALL {
+            let (sx, sy) = match q {
+                Quarter::TopLeft => (0, 0),
+                Quarter::TopRight => (1, 0),
+                Quarter::BottomLeft => (0, 1),
+                Quarter::BottomRight => (1, 1),
+            };
+            // In the island's 4 × 4 quarters: its rim (0 or 3) or inside
+            // it (2 for a left or top quarter, 1 for a right or bottom one).
+            let (rim_x, rim_y, in_x, in_y) = (3 * sx, 3 * sy, 2 - sx, 2 - sy);
+            for piece in Piece::ALL {
+                out.push(match piece {
+                    Piece::Outer => quarter(island, rim_x, rim_y),
+                    Piece::Horizontal => quarter(island, in_x, rim_y),
+                    Piece::Vertical => quarter(island, rim_x, in_y),
+                    Piece::Middle => quarter(island, in_x, in_y),
+                    Piece::Inner => quarter(inner, sx, sy),
+                });
+            }
+        }
+        out
+    };
 
     let mut brushes = Vec::new();
     let mut variants: Vec<(String, VariantEntry)> = Vec::new();
+    let mut subtile_blocks: Vec<(u32, [u32; 5])> = Vec::new();
     let mut names = BTreeSet::new();
     for (key, value) in node.tiles.iter().flatten() {
         let place = format!("`{}.tiles.{key}`", node.id);
@@ -369,6 +512,29 @@ pub fn build_brushes(graph: &MaterialGraph, material: Option<&str>, cx: &Compile
         if variant_of.is_some() && name.is_none() && kind.is_none() {
             continue;
         }
+        let look = match table.get("look").map(|v| v.as_str()) {
+            None | Some(Some("single")) => false,
+            Some(Some("subtiles")) => true,
+            Some(_) => return Err(bad(format!("{place}: `look` is \"single\" or \"subtiles\""))),
+        };
+        if look {
+            let (c, r) = (tile % columns, tile / columns);
+            if c + 1 >= columns || r + 2 >= rows {
+                return Err(bad(format!(
+                    "{place}: a subtile brush's tile anchors a block 2 tiles wide and 3 high, past the tileset's edge here"
+                )));
+            }
+            subtile_blocks.push((tile, [tile + 1, tile + columns, tile + columns + 1, tile + 2 * columns, tile + 2 * columns + 1]));
+        }
+        let joins = match table.get("joins") {
+            None => Vec::new(),
+            Some(toml::Value::Array(items)) => items
+                .iter()
+                .map(|i| i.as_str().map(str::to_owned))
+                .collect::<Option<Vec<_>>>()
+                .ok_or_else(|| bad(format!("{place}: `joins` is a list of brush names")))?,
+            Some(_) => return Err(bad(format!("{place}: `joins` is a list of brush names, `[\"dirt\"]`"))),
+        };
         let name = name.ok_or_else(|| bad(format!("{place}: no `name`: what the palette calls the brush")))?;
         let kind = kind.ok_or_else(|| bad(format!("{place}: no `type`: the brush type it is (`collider`, `pickup`)")))?;
         if !names.insert(name.clone()) {
@@ -377,10 +543,21 @@ pub fn build_brushes(graph: &MaterialGraph, material: Option<&str>, cx: &Compile
         let surroundings = |k: &str| variant_of.is_some() && Neighbour::from_name(k).is_some();
         let properties = table
             .iter()
-            .filter(|(k, _)| !matches!(k.as_str(), "name" | "type" | "variant_of") && !surroundings(k))
+            .filter(|(k, _)| !matches!(k.as_str(), "name" | "type" | "variant_of" | "look" | "joins") && !surroundings(k))
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
-        brushes.push(BrushEntry { name, kind, tile, uv_rect: rect(tile), properties, variants: Vec::new() });
+        let subtiles = look.then(|| subtiles(tile));
+        brushes.push(BrushEntry { name, kind, tile, uv_rect: rect(tile), properties, variants: Vec::new(), joins, subtiles });
+    }
+    // A subtile block's tiles are its own.
+    let used: BTreeSet<u32> = node.tiles.iter().flatten().filter_map(|(k, _)| k.parse().ok()).collect();
+    for (anchor, block) in &subtile_blocks {
+        if let Some(taken) = block.iter().find(|t| used.contains(t)) {
+            return Err(bad(format!(
+                "`{}.tiles.{taken}`: part of tile {anchor}'s subtiles (its 2 × 3 block), so blank in the table",
+                node.id
+            )));
+        }
     }
     brushes.sort_by_key(|b| b.tile);
     variants.sort_by_key(|(_, v)| v.tile);
@@ -388,6 +565,9 @@ pub fn build_brushes(graph: &MaterialGraph, material: Option<&str>, cx: &Compile
         let brush = brushes.iter_mut().find(|b| b.name == of).ok_or_else(|| {
             bad(format!("`{}.tiles.{}`: `variant_of = \"{of}\"`, yet no tile's brush is called that", node.id, variant.tile))
         })?;
+        if brush.subtiles.is_some() {
+            return Err(bad(format!("`{}.tiles.{}`: `{of}` is drawn in subtiles: it has no variants", node.id, variant.tile)));
+        }
         brush.variants.push(variant);
     }
     let file = BrushFile { material: material.map(str::to_owned), texture, columns, rows, brushes };

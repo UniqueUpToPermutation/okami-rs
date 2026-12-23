@@ -28,7 +28,7 @@ rows = 2
 
 [generators.tiles.nodes.sheet.tiles]
 0 = { name = "ground", type = "collider", layers = 2 }
-1 = { name = "grass", type = "surface" }
+1 = { name = "grass", type = "collider", joins = ["ground"] }
 2 = { variant_of = "grass", above = "filled" }
 3 = { name = "coin", type = "pickup", value = 5 }
 5 = { name = "mystery", type = "nothing_registered" }
@@ -101,9 +101,8 @@ fn a_grids_content_brushes_make_what_their_types_make() {
     // Each type says its properties' defaults, for the editor.
     let infos = types.content_type_infos();
     let names: Vec<&str> = infos.iter().map(|t| t.name.as_str()).collect();
-    assert_eq!(names, ["sprite", "collider", "surface", "pickup"]);
-    assert!(infos[2].properties.contains_key("layers"));
-    assert_eq!(infos[3].properties.get("value").and_then(|v| v.as_integer()), Some(0));
+    assert_eq!(names, ["sprite", "collider", "pickup"]);
+    assert_eq!(infos[2].properties.get("value").and_then(|v| v.as_integer()), Some(0));
     assert!(infos[1].properties.contains_key("layers") && infos[1].properties.contains_key("color"));
     assert_eq!(infos[0].grid, "pixels");
     types.set_brush_sets(Some(ContentPort::direct::<BrushesImporter>(&root, |_| {})));
@@ -136,8 +135,8 @@ fn a_grids_content_brushes_make_what_their_types_make() {
     let coin = seen.iter().find(|m| m.0 == MadeKey::Pixel(IVec2::new(3, 1))).expect("the coin");
     assert_eq!(coin.2, Some(Coin(5, 3)), "the game's type, given its properties and tile");
 
-    // Painted above, the surface is made again (to show what covers it);
-    // the collider beside what's painted isn't.
+    // Ground painted above (which grass joins), grass is made again (to
+    // show its variant); ground, a static tile, beside what's painted isn't.
     let entity_at = |seen: &[(MadeKey, Option<Collider2D>, Option<Coin>, Entity)], cell: IVec2| {
         seen.iter().find(|m| m.0 == MadeKey::Pixel(cell)).map(|m| m.3)
     };
