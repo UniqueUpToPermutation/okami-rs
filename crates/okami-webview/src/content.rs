@@ -43,7 +43,8 @@
 //! **Scenes only** ([`ContentBrowser::scenes`], the app `"scenes"`: VS
 //! Code's Scenes view): the same browser showing every scene of the
 //! content folder (`.scene.toml`; prefabs, `.prefab.toml`, left out),
-//! whatever folder it's in, as one list of tiles: no folders, no importing; going inside,
+//! whatever folder it's in, as one list of tiles named by their stems (no
+//! kind line): no folders, no importing; going inside,
 //! opening, renaming and deleting as anywhere.
 //!
 //! **Thumbnails** (okami-preview's `okami-thumbnails`, drawn after each
@@ -1568,21 +1569,23 @@ fn new_folder_row(ui: &mut Ui, s: &mut State) {
 /// File tiles are recorded as drag sources (a drag out to the Properties
 /// view sets an asset field).
 fn tile(ui: &mut Ui, s: &mut State, path: &str, is_dir: bool) -> egui::Response {
+    let kind = if is_dir { "folder".to_owned() } else { s.kind_of(path).map_or_else(String::new, |k| k.kind.clone()) };
+    // The Scenes view: every tile is a scene, so just its stem, no kind line.
+    let stem = (s.scenes_only && !is_dir).then(|| file_name(path).trim_end_matches(".scene.toml").to_owned());
     let look = assets::TileLook {
         side: s.tile,
         is_dir,
-        kind: if is_dir { "folder".to_owned() } else { s.kind_of(path).map_or_else(String::new, |k| k.kind.clone()) },
+        kind: if stem.is_some() { String::new() } else { kind.clone() },
         selected: !is_dir && s.selected.as_deref() == Some(path),
         drag_hover: s.drag_hover,
         has_settings: !is_dir && s.exists(&format!("{path}.toml")),
-        label: None,
+        label: stem,
     };
     let preview = match is_dir {
         true => None,
         false if has_preview(path) => s.preview(path).cloned(),
         false => s.thumbnail(path),
     };
-    let kind = look.kind.clone();
     let response = assets::tile(ui, path, &look, preview.as_ref());
     if !is_dir {
         s.drag_sources.push((response.rect, path.to_owned(), kind));

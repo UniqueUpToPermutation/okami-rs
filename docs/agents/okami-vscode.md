@@ -474,7 +474,7 @@ its own panel container "Scenes", `media/scenes.svg`; owner, 2026-12-22:
 "just the content browser with a flag switched") is a second `Panel` of
 the same code: the app `scenes` (`ContentBrowser::scenes`, `scenes_only`)
 lists every `.scene.toml` of the content folder (owner: no prefabs), whatever
-folder it's in, as one flat list (filter by path; no folders, Import or
+folder it's in, as one flat list, each tile labelled by its stem with no kind line (filter by path; no folders, Import or
 New Folder); it shows the folder the Content view last showed
 (`showContent` → `retarget`), else the workspace project's `content/`.
 Only the Content view registers its folder's poster and importer; the
