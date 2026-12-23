@@ -21,6 +21,9 @@
 //!   ground, what it hit and how hard) and sets the next velocity.
 //! - **Its `Transform` is the solver's**: a game block writing the same
 //!   entity's `Transform` the same step would race it (last writer wins).
+//!   To put a body somewhere (a respawn), give it a [`Teleport`]: the
+//!   solver puts it there next step, standing still, and takes the
+//!   `Teleport` off.
 //! - **Bodies meet each other by mass** ([`KinematicBody::mass`]): where two
 //!   overlap, each moves its share of the overlap by its inverse mass, so a
 //!   heavy body shoves a light one and one of infinite mass (an elevator)
@@ -103,6 +106,19 @@ impl KinematicBody {
 }
 
 impl Component for KinematicBody {}
+
+/// Put on a [`KinematicBody`] to put it at `to` (its `Transform`'s
+/// translation: in its parent's space) next step: [`MoveKinematicBodies`]
+/// moves it there instead of by its velocity, its [`KinematicMotion`]
+/// starts over (still, not on the ground), and the `Teleport` is taken off.
+/// Its velocity stays the game's to set.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Teleport {
+    pub to: Vec3,
+}
+
+impl Component for Teleport {}
 
 /// What a [`KinematicBody`]'s step did, written by [`MoveKinematicBodies`]:
 /// for the game to set the next velocity from.
@@ -719,11 +735,14 @@ type BodyQuery = Query<(
     Option<WorldTransform>,
     Option<Parent>,
     Option<KinematicMotion>,
+    Option<Teleport>,
 )>;
 
 /// Moves every [`KinematicBody`] by its desired velocity, constrained by the
 /// collision world and each other ([`move_bodies`]); writes its `Transform`
-/// (its parent's space) and its [`KinematicMotion`].
+/// (its parent's space) and its [`KinematicMotion`]. A body with a
+/// [`Teleport`] is put where it says instead (and left out of the others'
+/// way this step).
 #[derive(Ports, Default)]
 pub struct MoveKinematicBodies {
     #[input(requests = SIM_STEP)]
@@ -740,6 +759,9 @@ pub struct MoveKinematicBodies {
     pub transforms: Out<Store<Transform>>,
     #[output]
     pub motions: Out<Store<KinematicMotion>>,
+    /// Teleports done, taken off.
+    #[output]
+    pub teleports: Out<Store<Teleport>>,
     /// Bodies warned about having no `Collider`, so once each.
     #[state]
     warned: HashSet<Entity>,
@@ -759,7 +781,15 @@ impl Block for MoveKinematicBodies {
         let mut entities = Vec::new();
         let mut lasts = Vec::new();
         let mut ignore = HashSet::new();
-        for (entity, (body, collider, transform, world, parent, last)) in view.iter() {
+        for (entity, (body, collider, transform, world, parent, last, teleport)) in view.iter() {
+            if let Some(teleport) = teleport {
+                if teleport.to.is_finite() {
+                    transforms.set(entity, Transform { translation: teleport.to, ..*transform });
+                }
+                motions.set(entity, KinematicMotion::default());
+                io.write(self.teleports).remove(entity);
+                continue;
+            }
             let Some(collider) = collider else {
                 if self.warned.insert(entity) {
                     log::warn!("kinematic: entity {entity:?} has a KinematicBody but no Collider: skipped");

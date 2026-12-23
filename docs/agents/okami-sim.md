@@ -248,7 +248,9 @@ carries it) and runs `move_bodies`: each body alone against the level,
 then the contact solve (overlaps shared by inverse mass, 8 Jacobi rounds,
 what the level won't let one take going to the other), then ground and
 crushing. It writes each `Transform` (the solver's: don't write it from the
-game the same step) and `KinematicMotion` (`velocity` with what blocked it
+game the same step; to put a body somewhere, give it a `Teleport { to }`:
+next step it's there, its `KinematicMotion` starts over, and the
+`Teleport` is taken off; it's left out of the other bodies' solve that step) and `KinematicMotion` (`velocity` with what blocked it
 taken out, `moved`, `grounded`, `ground_normal`, `ground` (a body),
 `touched`, `contacts` (`KinematicContact`: other, normal, impulse,
 crushing), `crushed`). `move_bodies` is plain (no ECS), so it's unit-tested

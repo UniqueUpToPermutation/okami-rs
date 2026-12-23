@@ -3509,3 +3509,9 @@ WorldTransform of the camera as the view transform".
 - **2D is read from the file** (`Edited::is_2d`: a `Scene2D` among the
   file's own entities, agent's), by the view and the gizmo each; a nested
   scene's `Scene2D` doesn't make the file 2D.
+- **`Teleport` puts a kinematic body somewhere** (agent's, 2026-12-22, for
+  the platformer's respawn). A game block can't write a body's `Transform`
+  (it races the solver), and sending it there by velocity with infinite
+  mass took two steps to undo and went wrong when the game set it again
+  meanwhile. The solver does it instead, a step's move like any other, and
+  takes the component off, so a respawn is one write.

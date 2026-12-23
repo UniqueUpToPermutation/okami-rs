@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use okami_ecs::{DynamicDelta, Ecs, Entity, Parent, Prefab, Scene, SceneBackend};
-use okami_sim::{Collider, ColliderShape, KinematicBody, KinematicMotion, SimParallel, SimSettings};
+use okami_sim::{Collider, ColliderShape, KinematicBody, KinematicMotion, SimParallel, SimSettings, Teleport};
 use okami_visual::okami_asset::{ContentPort, Registry};
 use okami_visual::{Transform, glam::Vec3};
 
@@ -62,6 +62,29 @@ fn a_body_falls_onto_the_floor_then_walks() {
     }
     let feet = ecs.world().get::<Transform>(body).unwrap().translation;
     assert!((feet.x - 2.0).abs() < 0.25 && (feet.y - 0.01).abs() < 2e-3, "walked along the floor: {feet}");
+}
+
+/// A `Teleport` puts the body where it says (through the floor and all),
+/// standing still, and is taken off; it falls and lands from there.
+#[test]
+fn a_teleport_puts_a_body_there_and_is_taken_off() {
+    let ecs = Ecs::new();
+    let body = world(&ecs, true);
+    let mut ws = sim(&ecs);
+    for _ in 0..20 {
+        ws.step();
+    }
+    let to = Vec3::new(-3.0, -6.0, 1.5);
+    ecs.world_mut().insert(body, Teleport { to });
+    ws.step();
+    {
+        let world = ecs.world();
+        assert_eq!(world.get::<Transform>(body).unwrap().translation, to, "under the floor: nothing in the way");
+        assert!(world.get::<Teleport>(body).is_none(), "taken off");
+        assert_eq!(world.get::<KinematicMotion>(body), Some(&KinematicMotion::default()), "its motion starts over");
+    }
+    ws.step();
+    assert_ne!(ecs.world().get::<Transform>(body).unwrap().translation, to, "moved by its velocity again");
 }
 
 #[test]
