@@ -243,3 +243,88 @@ fn a_resource_reads_from_a_path_through_the_current_context() {
     let err = cx.enter(|| toml::from_str::<Draw>("mesh = \"../x\"")).err().unwrap();
     assert!(err.to_string().contains("content folder"), "{err}");
 }
+
+/// A tileset's tiles as brushes (docs/design/content-brushes.md).
+const TILES: &str = r##"
+[generators.tiles.parameters]
+image = { type = "texture", default = "sheet.png" }
+
+[generators.tiles.nodes.sheet]
+op = "tileset"
+texture = "image"
+columns = 4
+rows = 2
+
+[generators.tiles.nodes.sheet.tiles]
+0 = { name = "ground", type = "collider" }
+3 = { name = "coin", type = "pickup", value = 2, sound = "ding" }
+
+[generators.tiles.outputs.brushes]
+kind = "brushes"
+tiles = "sheet"
+material = "#look.material"
+
+[generators.look.parameters]
+image = { type = "texture", default = "sheet.png" }
+
+[generators.look.outputs.material]
+kind = "material"
+domain = "sprite"
+color = { op = "sample", texture = "image", uv = "uv" }
+"##;
+
+#[test]
+fn a_tilesets_tiles_load_as_a_brush_set() {
+    use okami_asset::import::{BrushSet, BrushesImporter};
+    let root = folder("brushes");
+    image::RgbaImage::from_pixel(64, 32, image::Rgba([0, 255, 0, 255])).save(root.join("sheet.png")).unwrap();
+    write(&root, "level.gen.toml", TILES);
+
+    let cx = LoadContext::new(Registry::new());
+    cx.set_port(ContentPort::direct_in::<ShaderImporter>(&root, &cx, |_| {}));
+    cx.set_port(ContentPort::direct_in::<TextureImporter>(&root, &cx, |_| {}));
+    cx.set_port(ContentPort::direct_in::<MaterialImporter>(&root, &cx, |_| {}));
+    cx.set_port(ContentPort::direct_in::<BrushesImporter>(&root, &cx, |_| {}));
+    let set = cx.load::<BrushSet>("level.gen.toml#tiles.brushes").unwrap();
+    let set = set.get().unwrap_or_else(|| panic!("{:?}", set.error()));
+    assert_eq!((set.columns, set.rows, set.texture.as_str()), (4, 2, "sheet.png"));
+    let names: Vec<_> = set.brushes.iter().map(|b| (&*b.name, &*b.kind, b.tile)).collect();
+    assert_eq!(names, [("ground", "collider", 0), ("coin", "pickup", 3)], "in tile order, blank tiles left out");
+    let coin = set.brush("coin").unwrap();
+    // Tile 3: the top row's last; half a texel (of 64 × 32) in.
+    let want = [0.75 + 0.5 / 64.0, 0.5 / 32.0, 1.0 - 0.5 / 64.0, 0.5 - 0.5 / 32.0];
+    assert!(coin.uv_rect.iter().zip(want).all(|(a, b)| (a - b).abs() < 1e-6), "{:?}", coin.uv_rect);
+    assert_eq!(coin.properties.get("value").and_then(|v| v.as_integer()), Some(2));
+    assert_eq!(coin.properties.len(), 2, "name and type aren't properties");
+    let material = set.material.as_ref().expect("named");
+    assert_eq!(material.path(), "level.gen.toml#look.material", "`#` resolved in the file that made it");
+    assert!(material.get().is_some(), "{:?}", material.error());
+}
+
+#[test]
+fn a_broken_tileset_says_what_is_wrong() {
+    use okami_asset::import::{BrushSet, BrushesImporter};
+    let root = folder("brushes_broken");
+    image::RgbaImage::from_pixel(8, 8, image::Rgba([0, 0, 0, 255])).save(root.join("sheet.png")).unwrap();
+    let error = |text: &str| {
+        write(&root, "level.gen.toml", text);
+        let cx = LoadContext::new(Registry::new());
+        cx.set_port(ContentPort::direct_in::<BrushesImporter>(&root, &cx, |_| {}));
+        let set = cx.load::<BrushSet>("level.gen.toml#tiles.brushes").unwrap();
+        set.error().unwrap_or_else(|| panic!("loaded: {text}")).to_string()
+    };
+    let base = TILES.split("[generators.look").next().unwrap().replace("material = \"#look.material\"\n", "");
+    let swap = |a: &str, b: &str| {
+        assert!(base.contains(a), "{a}");
+        error(&base.replace(a, b))
+    };
+    assert!(swap("3 = {", "8 = {").contains("0 to 7"), "past the last tile");
+    assert!(swap("name = \"coin\"", "name = \"ground\"").contains("one name each"));
+    assert!(swap(", type = \"pickup\"", "").contains("no `type`"));
+    assert!(swap("columns = 4", "columns = 1.5").contains("whole number"));
+    assert!(swap("tiles = \"sheet\"", "tiles = \"image\"").contains("tileset"), "not a tileset node");
+    let wrong = swap("tiles = \"sheet\"", "tiles = { op = \"mul\", a = 1.0, b = 2.0 }");
+    assert!(wrong.contains("reads only its `tileset` node"), "{wrong}");
+    let mixed = error(&format!("{base}\n[generators.tiles.outputs.t]\nkind = \"texture\"\nvalue = {{ op = \"tileset\", texture = \"image\", columns = 1, rows = 1 }}\n"));
+    assert!(mixed.contains("only a `brushes` output"), "{mixed}");
+}

@@ -496,6 +496,7 @@ mod tests {
             from_function: false,
             left_to_default: false,
             resolution: None,
+            tiles: None,
         }
     }
 

@@ -9,6 +9,7 @@
 //! | texture | `@textures/<key>.ktx2` (baked a texture at a time, as texture graphs were) |
 //! | material | `@materials/<key>.material` (its shader in `@shaders/`, as before) |
 //! | mesh | `@meshes/<key>.mesh` |
+//! | brushes | `@brushes/<key>.toml` (its tileset's tiles as brushes, [`super::brushes`]) |
 //!
 //! Generators are written in a scene (`rock.scene.toml`, beside its
 //! entities: compiled here too, [`Importer::HOSTED_IN`], to
@@ -278,6 +279,7 @@ fn kind(made: &Split) -> &'static str {
         Split::Texture(_) => "texture",
         Split::Material(_) => "material",
         Split::Mesh(_) => "mesh",
+        Split::Brushes { .. } => "brushes",
     }
 }
 
@@ -331,6 +333,11 @@ impl Baker<'_> {
                 let path = format!("{MESHES}/{:016x}.mesh", graph::fnv1a(&bytes));
                 self.cx.share(&path, bytes).map_err(at)?;
                 Built { part, kind: "mesh", path }
+            }
+            Split::Brushes { graph, material } => {
+                let bytes = super::brushes::build_brushes(&graph, material.as_deref(), self.cx).map_err(at)?;
+                let path = super::brushes::share_brushes(bytes, self.cx).map_err(at)?;
+                Built { part, kind: "brushes", path }
             }
         })
     }

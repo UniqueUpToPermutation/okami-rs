@@ -109,6 +109,14 @@ impl NodeTerm {
 }
 
 /// A graph's outputs, as the output block hands them to compiling.
+/// What a free output (a texture's, a mesh's, a brush set's) must be.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FreeWant {
+    Number,
+    Mesh,
+    Tileset,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Outputs(pub Vec<(String, Option<Value>)>);
 
@@ -198,8 +206,9 @@ enum OutputPlan {
     /// Any outputs, numeric (a function wrapped for the texture baker).
     Free {
         final_site: Sort,
-        /// A mesh graph's: its output a mesh (else a texture's: a number).
-        mesh: bool,
+        /// What its outputs must be: a number (a texture's), a mesh or a
+        /// tileset (a brush set's).
+        want: FreeWant,
     },
 }
 
@@ -897,7 +906,7 @@ impl Walk<'_, '_> {
             Subject::Material(material) => {
                 // A texture graph's outputs are its textures, a mesh
                 // graph's its mesh: any names.
-                let free = material.domain.is_texture() || material.domain.is_geometry();
+                let free = material.domain.is_texture() || material.domain.is_geometry() || material.domain.is_brushes();
                 let allowed = domain_outputs(material.domain);
                 let list = allowed.iter().map(|(n, _)| *n).collect::<Vec<_>>().join(", ");
                 for (name, input) in &material.graph.output {
@@ -919,7 +928,14 @@ impl Walk<'_, '_> {
                     self.plan.error(final_site, GraphError::at("output", "color", "no `color`: what the material draws"));
                 }
                 if free {
-                    OutputPlan::Free { final_site, mesh: material.domain.is_geometry() }
+                    let want = if material.domain.is_geometry() {
+                        FreeWant::Mesh
+                    } else if material.domain.is_brushes() {
+                        FreeWant::Tileset
+                    } else {
+                        FreeWant::Number
+                    };
+                    OutputPlan::Free { final_site, want }
                 } else {
                     OutputPlan::Material { domain: material.domain, final_site, has_opacity: has("opacity") }
                 }
@@ -1271,14 +1287,15 @@ impl NodeBlock {
                 }
                 Some(Vec::new())
             }
-            LeafKind::Output(OutputPlan::Free { final_site, mesh }) => {
+            LeafKind::Output(OutputPlan::Free { final_site, want }) => {
                 for (plan, v) in self.leaf.inputs.iter().zip(got) {
                     let Some(v) = v else { continue };
-                    let message = match mesh {
-                        true if v.ty != Type::Mesh => {
+                    let message = match want {
+                        FreeWant::Mesh if v.ty != Type::Mesh => {
                             format!("a mesh (a primitive: {}), not {}", ops::MESH_PRIMITIVES.join(", "), v.ty)
                         }
-                        false if !v.ty.is_numeric() => format!("a number or vector, not {}", v.ty),
+                        FreeWant::Tileset if v.ty != Type::Tileset => format!("a `tileset` node, not {}", v.ty),
+                        FreeWant::Number if !v.ty.is_numeric() => format!("a number or vector, not {}", v.ty),
                         _ => continue,
                     };
                     report.errors.push((*final_site, GraphError::at("output", &plan.name, message)));

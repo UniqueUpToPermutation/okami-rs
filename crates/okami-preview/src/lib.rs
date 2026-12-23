@@ -645,6 +645,9 @@ fn drawn(source: &Source, assets: &Assets, props: &Props, cards: &mut Cards) -> 
                 if skinned { (props.clay_skinned.clone(), ShaderKind::Skinned) } else { (props.clay.clone(), ShaderKind::Mesh) };
             Ok(done(material, kind.into(), Some(model)))
         }
+        // Its tiles are shown in the Properties view, the tileset node's
+        // tile grid (docs/design/content-brushes.md §5).
+        Split::Brushes { .. } => Err("a brush set isn't drawn here: select its `tileset` node to see its tiles".into()),
     }
 }
 

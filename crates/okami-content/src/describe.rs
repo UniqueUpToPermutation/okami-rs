@@ -6,7 +6,7 @@ use okami_protocol::content::{ContentKind, ContentSchema, PropertyEditor, Proper
 use serde::Serialize;
 
 use okami_asset::import::{
-    FontImporter, GeneratorImporter, Importer, MaterialImporter, MeshImporter, ShaderImporter, SkeletonImporter,
+    BrushesImporter, FontImporter, GeneratorImporter, Importer, MaterialImporter, MeshImporter, ShaderImporter, SkeletonImporter,
     TextureImporter,
 };
 
@@ -15,6 +15,7 @@ impl ImporterProperties for MaterialImporter {}
 impl ImporterProperties for GeneratorImporter {}
 impl ImporterProperties for ShaderImporter {}
 impl ImporterProperties for MeshImporter {}
+impl ImporterProperties for BrushesImporter {}
 impl ImporterProperties for SkeletonImporter {}
 impl ImporterProperties for okami_ecs::SceneImporter {}
 

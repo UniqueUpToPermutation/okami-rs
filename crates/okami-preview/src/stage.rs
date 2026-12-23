@@ -49,7 +49,7 @@ impl Orbit {
             Domain::Shader(ShaderKind::Mesh | ShaderKind::Skinned) | Domain::Geometry => Self { yaw: 0.6, pitch: 0.35 },
             Domain::Shader(ShaderKind::Sprite | ShaderKind::Text) => Self { yaw: 0.0, pitch: 0.08 },
             Domain::Shader(ShaderKind::Sky) => Self { yaw: 0.0, pitch: 0.25 },
-            Domain::Texture => Self { yaw: 0.0, pitch: 0.0 },
+            Domain::Texture | Domain::Brushes => Self { yaw: 0.0, pitch: 0.0 },
         }
     }
 

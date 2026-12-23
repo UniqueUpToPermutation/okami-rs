@@ -22,6 +22,10 @@ pub enum Type {
     /// make. Only a mesh output's graph has them; nothing is declared one
     /// (not in [`ALL`](Self::ALL): no parameter or function input is).
     Mesh,
+    /// A texture cut into tiles: what a `tileset` node gives, read only by
+    /// a `brushes` output (docs/design/content-brushes.md). Not in
+    /// [`ALL`](Self::ALL), as [`Mesh`](Self::Mesh) isn't.
+    Tileset,
 }
 
 impl Type {
@@ -42,6 +46,7 @@ impl Type {
             Self::Light => "light",
             Self::Lights => "lights",
             Self::Mesh => "mesh",
+            Self::Tileset => "tileset",
         }
     }
 

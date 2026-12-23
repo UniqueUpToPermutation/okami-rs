@@ -171,7 +171,7 @@ pub fn inspect_generator(content: &Path, out: &Path, path: &str) -> MaterialInsp
     let nodes = generator.reads(shown_output);
     let comments = comments_on(&generator.comments, &nodes, output);
     match made {
-        Some(Split::Material(mut graph) | Split::Texture(mut graph) | Split::Mesh(mut graph)) => {
+        Some(Split::Material(mut graph) | Split::Texture(mut graph) | Split::Mesh(mut graph) | Split::Brushes { mut graph, .. }) => {
             graph.layout = generator.layout.clone();
             graph.comments = comments;
             describe_graph(&mut inspection, &graph, &library, content, out, name);

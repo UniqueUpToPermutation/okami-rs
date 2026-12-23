@@ -52,6 +52,9 @@ enum Rule {
     /// `f32`s: a mesh (a mesh output's primitives, built when the content
     /// builds).
     Mesh,
+    /// A texture and two `f32`s: a tileset (a `brushes` output's, read
+    /// when the content builds; docs/design/content-brushes.md).
+    Tileset,
 }
 
 const fn op(name: &'static str, inputs: &'static [&'static str], rule: Rule, doc: &'static str) -> Op {
@@ -167,6 +170,12 @@ pub static OPS: &[Op] = &[
     ),
     // a mesh output's: primitives (import/mesh.rs builds them)
     mesh("cube", &["size"], &[], "mesh: a cube, size across, centred, its faces flat-shaded"),
+    op(
+        "tileset",
+        &["texture", "columns", "rows"],
+        Rule::Tileset,
+        "brushes: the texture cut into columns × rows tiles, numbered from the top left, row by row; its `tiles` table gives tiles their brushes",
+    ),
     mesh("quad", &["size"], &[], "mesh: a square in the xy plane facing +z, size across, centred"),
     mesh(
         "sphere",
@@ -260,6 +269,11 @@ impl Op {
         matches!(self.rule, Rule::Mesh)
     }
 
+    /// It makes a tileset (a `brushes` output's own nodes only).
+    pub fn makes_tileset(&self) -> bool {
+        matches!(self.rule, Rule::Tileset)
+    }
+
     /// The number input `input` is when it's left out (`None`: it must be
     /// given).
     pub fn default_of(&self, input: &str) -> Option<f32> {
@@ -276,6 +290,13 @@ impl Op {
             Rule::Mesh => {
                 expect_all(named(), Type::F32)?;
                 Ok(Type::Mesh)
+            }
+            Rule::Tileset => {
+                if inputs[0] != Type::Texture {
+                    return Err((Some(self.inputs[0]), format!("a texture, not {}", inputs[0])));
+                }
+                expect_all(named().skip(1), Type::F32)?;
+                Ok(Type::Tileset)
             }
             Rule::Texture { first, rest, result } => {
                 let x = inputs[0];

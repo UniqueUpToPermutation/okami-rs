@@ -380,6 +380,21 @@ depend on this crate and find each other by its tags.
   config `skeletons.toml`): `primitive = "chain"`, `joints`, `length`
   (`Skeleton::chain`, pairs with the `tube` mesh); compiling checks and
   keeps the TOML, loading builds the skeleton and its `data()`.
+  - `brushes.rs`: `BrushesImporter` (no source extensions: a brush set
+  is a generator's `brushes` output; docs/design/content-brushes.md):
+  `build_brushes` reads the split graph's one output, a `tileset` node
+  (`texture` a texture parameter with a default, `columns`/`rows` whole
+  numbers written in, its `tiles` table kept on `Node::tiles` by
+  file.rs), checks the tiles (a number below `columns × rows`, a unique
+  `name`, a `type`; the other keys its properties) and writes TOML
+  (`[[brush]]`: name, type, tile, `uv_rect` half a texel in when the
+  picture's size can be read through the `CompileContext`); shared as
+  `@brushes/<fnv>.toml`. Loading gives a `BrushSet` (material loaded,
+  `#` names resolved in the generator file being loaded). The graph
+  side: `Type::Tileset`, `Domain::Brushes`, op `tileset`
+  (`Rule::Tileset`, `makes_tileset`), `OutputKind::Brushes`,
+  `Split::Brushes { graph, material }`; the checker's free output wants
+  a tileset (`FreeWant`).
   - `mesh.rs`: `MeshImporter` (no source extensions: a mesh is a
   generator's output; loads `mesh` files, `@meshes/<key>`): `MeshSource`
   is a primitive (`cube | quad | sphere | tube`, `PRIMITIVES` the op

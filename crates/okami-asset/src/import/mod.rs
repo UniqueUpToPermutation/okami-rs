@@ -4,6 +4,7 @@
 //! anything else (okami-visual's examples) can call them directly
 //! ([`import`]).
 
+pub mod brushes;
 mod compile_context;
 mod context;
 pub mod engine;
@@ -24,6 +25,7 @@ use serde::{Serialize, de::DeserializeOwned};
 
 use crate::Asset;
 
+pub use brushes::{BrushSet, BrushesImporter, BrushesParams, ContentBrush};
 pub use compile_context::{CompileContext, CompileExtras};
 pub use context::LoadContext;
 pub use font::{FontImporter, FontParams};

@@ -139,8 +139,11 @@ pub struct GeneratorOutput {
     pub name: String,
     pub kind: OutputKind,
     /// What it's wired to: a texture's and a mesh's `value`; a material's
-    /// domain outputs (`color`, `opacity`, ...).
+    /// domain outputs (`color`, `opacity`, ...); a brush set's `tiles`.
     pub inputs: Vec<(String, Input)>,
+    /// A brush set's `material`: what draws its tiles, as written
+    /// (`#tile.material`, another file's by its path).
+    pub material: Option<String>,
 }
 
 /// What an output is, with its own settings.
@@ -152,6 +155,9 @@ pub enum OutputKind {
     Material { domain: ShaderKind, blend: BlendMode, double_sided: bool },
     /// Built when the content builds.
     Mesh,
+    /// A brush set: its tileset's tiles as brushes, written when the
+    /// content builds (docs/design/content-brushes.md).
+    Brushes,
 }
 
 impl OutputKind {
@@ -161,6 +167,7 @@ impl OutputKind {
             Self::Texture(_) => "texture",
             Self::Material { .. } => "material",
             Self::Mesh => "mesh",
+            Self::Brushes => "brushes",
         }
     }
 }
@@ -268,13 +275,16 @@ pub enum Split {
     /// A mesh graph (domain `geometry`) of one output, named as the
     /// output is.
     Mesh(MaterialGraph),
+    /// A brush set's graph (domain `brushes`): its tileset node, wired to
+    /// its one output (named as the output is); `material` as written.
+    Brushes { graph: MaterialGraph, material: Option<String> },
 }
 
 impl Split {
     /// The graph that makes it.
     pub fn graph(&self) -> &MaterialGraph {
         match self {
-            Self::Texture(graph) | Self::Material(graph) | Self::Mesh(graph) => graph,
+            Self::Texture(graph) | Self::Material(graph) | Self::Mesh(graph) | Self::Brushes { graph, .. } => graph,
         }
     }
 }
@@ -495,12 +505,13 @@ fn read_output(name: &str, value: &toml::Value, nodes: &mut Vec<Node>, errors: &
         Some("texture") => OutputKind::Texture(TextureOverride::default()),
         Some("material") => OutputKind::Material { domain: ShaderKind::Mesh, blend: BlendMode::default(), double_sided: false },
         Some("mesh") => OutputKind::Mesh,
+        Some("brushes") => OutputKind::Brushes,
         _ => {
-            errors.push(fail("`kind` is \"texture\", \"material\" or \"mesh\"".into()));
+            errors.push(fail("`kind` is \"texture\", \"material\", \"mesh\" or \"brushes\"".into()));
             return None;
         }
     };
-    let mut output = GeneratorOutput { name: name.to_owned(), kind, inputs: Vec::new() };
+    let mut output = GeneratorOutput { name: name.to_owned(), kind, inputs: Vec::new(), material: None };
     let mut has_domain = false;
     for (key, value) in table {
         let mut wire = |errors: &mut Vec<GraphError>| {
@@ -517,6 +528,15 @@ fn read_output(name: &str, value: &toml::Value, nodes: &mut Vec<Node>, errors: &
                 }
             }
             (OutputKind::Texture(_) | OutputKind::Mesh, "value") => wire(errors),
+            (OutputKind::Brushes, "tiles") => wire(errors),
+            (OutputKind::Brushes, "material") => match value.as_str().map(|m| (m, Part::parse(m))) {
+                Some((m, Ok(_))) => output.material = Some(m.to_owned()),
+                Some((_, Err(message))) => errors.push(fail(format!("`material`: {message}"))),
+                None => errors.push(fail("`material` names a material output: `\"#tile.material\"`".into())),
+            },
+            (OutputKind::Brushes, other) => {
+                errors.push(fail(format!("unknown key `{other}` (a brush set has kind, tiles, material)")))
+            }
             (OutputKind::Material { domain, .. }, "domain") => {
                 has_domain = true;
                 match value.as_str().map(str::parse::<Domain>) {
@@ -544,6 +564,12 @@ fn read_output(name: &str, value: &toml::Value, nodes: &mut Vec<Node>, errors: &
             (OutputKind::Mesh, other) => errors.push(fail(format!("unknown key `{other}` (a mesh has kind, value)"))),
             (OutputKind::Material { .. }, other) => errors.push(fail(format!("`{other}` isn't a name"))),
         }
+    }
+    if matches!(output.kind, OutputKind::Brushes)
+        && output.inputs.is_empty()
+        && !errors.iter().any(|e| e.input.as_deref() == Some(&format!("{name}.tiles")))
+    {
+        errors.push(fail("no `tiles`: the `tileset` node its brushes are".into()));
     }
     let needs_value = matches!(output.kind, OutputKind::Texture(_) | OutputKind::Mesh);
     if needs_value && output.inputs.is_empty() && !errors.iter().any(|e| e.input.as_deref() == Some(&format!("{name}.value"))) {
@@ -720,6 +746,17 @@ impl GeneratorFile {
                 fail(GraphError::node(&node.id, format!("`{}` makes a mesh: only a mesh output can use it", node.op)));
             }
         }
+        let tileset = |n: &Node| super::ops::builtin(&n.op).is_some_and(|o| o.makes_tileset());
+        if matches!(output.kind, OutputKind::Brushes) {
+            // Its tiles are read as written: nothing computes them.
+            for node in graph.nodes.iter().filter(|n| !tileset(n)) {
+                fail(GraphError::node(&node.id, format!("a brush set reads only its `tileset` node, not `{}`", node.op)));
+            }
+        } else {
+            for node in graph.nodes.iter().filter(|n| tileset(n)) {
+                fail(GraphError::node(&node.id, "`tileset` makes brushes: only a `brushes` output can use it"));
+            }
+        }
         if shader {
             // As the compiler refuses them (checked here, before a build).
             for node in graph.nodes.iter().filter(|n| super::ops::builtin(&n.op).is_some_and(|o| o.whole_texture())) {
@@ -784,6 +821,7 @@ impl GeneratorFile {
             domain: match output.kind {
                 OutputKind::Material { domain, .. } => Domain::Shader(domain),
                 OutputKind::Mesh => Domain::Geometry,
+                OutputKind::Brushes => Domain::Brushes,
                 OutputKind::Texture(_) => Domain::Texture,
             },
             blend: match output.kind {
@@ -804,6 +842,7 @@ impl GeneratorFile {
         Some(match output.kind {
             OutputKind::Material { .. } => Split::Material(made),
             OutputKind::Mesh => Split::Mesh(made),
+            OutputKind::Brushes => Split::Brushes { graph: made, material: output.material.clone() },
             OutputKind::Texture(_) => Split::Texture(made),
         })
     }
@@ -892,6 +931,7 @@ fn order(made: &[SplitOutput], errors: &mut Vec<GeneratorError>) -> Vec<usize> {
         Split::Texture(_) => 0,
         Split::Mesh(_) => 1,
         Split::Material(_) => 2,
+        Split::Brushes { .. } => 3,
     };
     let mut starts: Vec<usize> = (0..made.len()).collect();
     starts.sort_by_key(|&i| rank(&made[i]));

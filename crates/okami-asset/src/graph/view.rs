@@ -234,5 +234,6 @@ fn vec3(x: Input, y: Input, z: Input) -> Node {
         from_function: false,
         left_to_default: false,
         resolution: None,
+        tiles: None,
     }
 }

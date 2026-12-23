@@ -18,6 +18,10 @@ pub enum Domain {
     /// mesh its primitives make (a generator's mesh output, split out).
     /// Not in [`ALL`](Self::ALL): no file says `domain = "geometry"`.
     Geometry,
+    /// A brush set: a `brushes` output's graph, its tileset, read when the
+    /// content builds (docs/design/content-brushes.md). Not in
+    /// [`ALL`](Self::ALL).
+    Brushes,
 }
 
 impl Domain {
@@ -37,6 +41,7 @@ impl Domain {
             Self::Shader(kind) => kind.name(),
             Self::Texture => "texture",
             Self::Geometry => "geometry",
+            Self::Brushes => "brushes",
         }
     }
 
@@ -44,7 +49,7 @@ impl Domain {
     pub fn shader(self) -> Option<ShaderKind> {
         match self {
             Self::Shader(kind) => Some(kind),
-            Self::Texture | Self::Geometry => None,
+            Self::Texture | Self::Geometry | Self::Brushes => None,
         }
     }
 
@@ -55,6 +60,11 @@ impl Domain {
     /// A mesh output's graph.
     pub fn is_geometry(self) -> bool {
         self == Self::Geometry
+    }
+
+    /// A `brushes` output's graph.
+    pub fn is_brushes(self) -> bool {
+        self == Self::Brushes
     }
 }
 

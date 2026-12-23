@@ -533,6 +533,7 @@ impl Planner<'_> {
             from_function: false,
             left_to_default: false,
             resolution: None,
+            tiles: None,
         };
         for (name, ty, _) in inputs {
             let Some(zero) = zero(*ty) else {
