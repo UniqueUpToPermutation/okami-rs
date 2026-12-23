@@ -595,7 +595,7 @@
         "okami.properties.revealOnSelect": {
           "type": "boolean",
           "default": true,
-          "markdownDescription": "Open the **Properties** tab (beside the active editor, or below it when it's the only one and taller than wide; without taking focus) when you select something in a compute graph, and when a material inspector opens (its preview is there). The Content view opens it only from a file's, a folder's or the background's **Properties…** menu item."
+          "markdownDescription": "Open the **Properties** tab (beside the active editor, or below it when it's taller than wide; without taking focus) when you select something in a compute graph, and when a material inspector opens (its preview is there). The Content view opens it only from a file's, a folder's or the background's **Properties…** menu item."
         }
       }
     },

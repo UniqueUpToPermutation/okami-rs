@@ -361,12 +361,16 @@ panes, was removed with them: one pane each needs none.
 A webview **panel** in the editor area (`okami.properties`, "Properties";
 owner's choice), made on demand by `reveal()` beside the active editor
 (`ViewColumn.Beside`, `preserveFocus: true`, so it never takes focus), or
-**below it when it's the only group and taller than wide** (owner,
-2026-12-22): VS Code doesn't tell extensions the editor area's size, so
-the scene editor's `resize` (its viewport, filling its group) is noted
-(`noteEditorSize`) and `propertiesPlacement.placement` decides; below is a
-second group stacked under it (`vscode.setEditorLayout` orientation 1,
-which keeps focus); unknown shape (no scene editor yet): beside,
+**below it when it's taller than wide** (owner, 2026-12-22): VS Code
+doesn't tell extensions an editor's size, so the scene editor's `resize`
+(its viewport, filling its group) is noted (`noteEditorSize`) and
+`propertiesPlacement.placement` decides; below is the active group split
+downward (`workbench.action.newGroupBelow`, the panel made in the empty
+group, then the focus given back by `focusGroupCommand`: the ordinal
+focus commands, up to eight groups), whatever other groups are open (a
+first version split only when the scene editor's group was the only one,
+and fell back to beside when it wasn't); unknown shape (no scene editor
+yet): beside; each decision logged to the okami output channel,
 or with *okami: Show Properties*; running `PropertiesApp` (`<body data-app="properties">`). It follows the
 okami tab that was **active last**, its *source* (`propertiesView.follow`
 on creation and on `onDidChangeViewState` → active; `forget` on dispose

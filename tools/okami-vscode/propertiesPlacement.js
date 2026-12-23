@@ -3,16 +3,22 @@
 "use strict";
 
 /**
- * Below the editor when it's the only group and taller than wide (a
- * portrait window, or a tall editor), else beside it. `size`: the newest
- * size an okami editor reported of itself (the scene editor's viewport),
- * filling its group, so the editor area's shape; unknown: beside.
- * @param {number} groups the editor groups open
+ * Below the active editor when it's taller than wide (its group split
+ * downward), else beside it. `size`: the newest size an okami editor
+ * reported of itself (the scene editor's viewport, filling its group);
+ * unknown: beside.
  * @param {{ width: number, height: number } | null} size
  * @returns {"below" | "beside"}
  */
-function placement(groups, size) {
-  return groups === 1 && size !== null && size.height > size.width ? "below" : "beside";
+function placement(size) {
+  return size !== null && size.height > size.width ? "below" : "beside";
 }
 
-module.exports = { placement };
+/** VS Code's command focusing the editor group in column `column` (1 to 8), if there is one. @param {number} column */
+function focusGroupCommand(column) {
+  const names = ["First", "Second", "Third", "Fourth", "Fifth", "Sixth", "Seventh", "Eighth"];
+  const name = names[column - 1];
+  return name ? `workbench.action.focus${name}EditorGroup` : null;
+}
+
+module.exports = { placement, focusGroupCommand };

@@ -23,7 +23,7 @@
 "use strict";
 
 const vscode = require("vscode");
-const { placement } = require("./propertiesPlacement");
+const { placement, focusGroupCommand } = require("./propertiesPlacement");
 const { webviewHtml } = require("./webviewHtml");
 const undoHub = require("./undoHub");
 const assetDrag = require("./assetDrag");
@@ -86,16 +86,25 @@ function register(context, output) {
 
 /**
  * Make the Properties tab, without focus: beside the active editor, or
- * below it when it's the only group and taller than wide (a second group
- * stacked under it: `vscode.setEditorLayout`, which keeps focus where it is).
+ * below it when it's taller than wide (its group split downward, then the
+ * focus given back to it).
  */
 async function create() {
+  /** @type {vscode.ViewColumn} */
   let viewColumn = vscode.ViewColumn.Beside;
-  if (placement(vscode.window.tabGroups.all.length, editorSize) === "below") {
+  const where = placement(editorSize);
+  const size = editorSize ? `${editorSize.width}x${editorSize.height}` : "unknown";
+  log.appendLine(`properties: opening ${where} (editor ${size}, ${vscode.window.tabGroups.all.length} group(s))`);
+  /** @type {number | undefined} */
+  let giveBack;
+  if (where === "below") {
     try {
-      // orientation 1: groups top to bottom.
-      await vscode.commands.executeCommand("vscode.setEditorLayout", { orientation: 1, groups: [{}, {}] });
-      viewColumn = vscode.ViewColumn.Two;
+      giveBack = vscode.window.tabGroups.activeTabGroup.viewColumn;
+      await vscode.commands.executeCommand("workbench.action.newGroupBelow");
+      // The new group: the empty one (it may or may not have the focus now).
+      const empty = vscode.window.tabGroups.all.find((g) => g.tabs.length === 0);
+      if (empty) viewColumn = empty.viewColumn;
+      else log.appendLine("properties: no empty group after splitting below; beside");
     } catch (err) {
       log.appendLine(`properties: couldn't split below (${err}); beside`);
     }
@@ -159,6 +168,11 @@ async function create() {
     if (active && active.shown) active.shown(false);
   });
   panel.webview.html = webviewHtml(panel.webview, media, "properties");
+  // Splitting moved the focus to the new group: back to the editor.
+  if (giveBack !== undefined && vscode.window.tabGroups.activeTabGroup.viewColumn !== giveBack) {
+    const focus = focusGroupCommand(giveBack);
+    if (focus) await vscode.commands.executeCommand(focus);
+  }
 }
 
 /** Make a keyed source reachable by key (until `forget`). @param {Source} source */
