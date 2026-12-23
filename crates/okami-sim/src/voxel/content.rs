@@ -74,21 +74,30 @@ impl Tile<'_> {
 }
 
 /// What a content brush type makes for a cell: from its brush's
-/// properties (TOML, read as the type's struct), its tile and the event;
-/// an error if the properties don't read.
-pub type ContentFn<D> = Arc<dyn Fn(&toml::Table, &Tile<'_>, &BrushEvent<D>) -> Result<Vec<MadeEntity>, String> + Send + Sync>;
+/// properties (TOML, read as the type's struct), its tile and the event
+/// (`None`: keep what it made, the answer to a neighbour's change it
+/// doesn't care about); an error if the properties don't read.
+pub type ContentFn<D> =
+    Arc<dyn Fn(&toml::Table, &Tile<'_>, &BrushEvent<D>) -> Result<Option<Vec<MadeEntity>>, String> + Send + Sync>;
 
-/// `make` as a [`ContentFn`]: the properties read as `P` first.
+/// The properties read as `P` (its default when there are none).
+fn read_props<P: DeserializeOwned + Default>(properties: &toml::Table) -> Result<P, String> {
+    if properties.is_empty() {
+        return Ok(P::default());
+    }
+    toml::Value::Table(properties.clone()).try_into().map_err(|err: toml::de::Error| err.message().to_owned())
+}
+
+/// `make` as a [`ContentFn`]: the properties read as `P` first; made
+/// when its cell is painted, kept while its neighbours change.
 pub(super) fn content_fn<D: Dim, P: DeserializeOwned + Default + 'static>(
     make: impl Fn(&P, &Tile<'_>, &BrushEvent<D>) -> Vec<MadeEntity> + Send + Sync + 'static,
 ) -> Arc<dyn Any + Send + Sync> {
     let made: ContentFn<D> = Arc::new(move |properties, tile, event| {
-        let props: P = if properties.is_empty() {
-            P::default()
-        } else {
-            toml::Value::Table(properties.clone()).try_into().map_err(|err: toml::de::Error| err.message().to_owned())?
-        };
-        Ok(make(&props, tile, event))
+        if matches!(event.change, Change::NeighbourChanged { .. }) {
+            return Ok(None);
+        }
+        Ok(Some(make(&read_props::<P>(properties)?, tile, event)))
     });
     Arc::new(made)
 }
@@ -153,28 +162,81 @@ impl Default for ColliderBrush {
     }
 }
 
-/// The engine's pixel brush types: `sprite` and `collider`.
-pub(super) fn engine_types() -> [(&'static str, Arc<dyn Any + Send + Sync>, toml::Table); 2] {
-    let tinted = |tile: &Tile<'_>, event: &BrushEvent<Pixels>, color: [f32; 4]| tile.tinted(event, Vec4::from_array(color));
+/// The engine's `surface` type's properties: a [`collider`](ColliderBrush)
+/// showing another brush's tile, `covered` (a brush of its set: `dirt`),
+/// while the cell above it is painted; its own on top (`ground`, grass
+/// and all). No `covered`, or none of that name: always its own.
+#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SurfaceBrush {
+    pub color: [f32; 4],
+    pub layers: u32,
+    pub mask: u32,
+    pub covered: String,
+}
+
+impl Default for SurfaceBrush {
+    fn default() -> Self {
+        let solid = ColliderBrush::default();
+        Self { color: solid.color, layers: solid.layers, mask: solid.mask, covered: String::new() }
+    }
+}
+
+/// The tile, tinted, and a box the size of the cell on `layers`, hitting
+/// `mask`: what `collider` and `surface` make.
+fn solid_tile(tile: &Tile<'_>, event: &BrushEvent<Pixels>, color: [f32; 4], layers: u32, mask: u32) -> Vec<MadeEntity> {
+    let solid = Collider2D::rect(event.now.cell_size()).with_layers(layers).with_mask(mask);
+    match tile.tinted(event, Vec4::from_array(color)) {
+        Some(sprite) => vec![sprite.with(solid)],
+        None => vec![MadeEntity::new("tile").with(Transform::from_translation(event.now.centre(event.cell))).with(solid)],
+    }
+}
+
+/// `surface`: made again when the cell above it changes.
+fn surface() -> Arc<dyn Any + Send + Sync> {
+    let made: ContentFn<Pixels> = Arc::new(|properties, tile, event| {
+        let above = event.cell + glam::IVec2::Y;
+        if let Change::NeighbourChanged { at, was, now } = event.change {
+            // Only above, and only between empty and painted.
+            if at != above || (was == 0) == (now == 0) {
+                return Ok(None);
+            }
+        }
+        let p: SurfaceBrush = read_props(properties)?;
+        let shown = Tile { brush: surface_shows(&p, tile, event), set: tile.set };
+        Ok(Some(solid_tile(&shown, event, p.color, p.layers, p.mask)))
+    });
+    Arc::new(made)
+}
+
+/// The brush whose tile a `surface` shows: `covered`'s while the cell
+/// above is painted (if its set has one of that name), else its own.
+fn surface_shows<'a>(p: &SurfaceBrush, tile: &Tile<'a>, event: &BrushEvent<Pixels>) -> &'a ContentBrush {
+    let above = event.cell + glam::IVec2::Y;
+    let covered = !p.covered.is_empty() && event.kind_at(above).is_some();
+    covered.then(|| tile.set.brush(&p.covered)).flatten().unwrap_or(tile.brush)
+}
+
+/// One of the engine's content brush types: its name, make, defaults and
+/// reach (the cells around it whose changes it hears).
+pub(super) type EngineType = (&'static str, Arc<dyn Any + Send + Sync>, toml::Table, u32);
+
+/// The engine's pixel brush types: `sprite`, `collider` and `surface`.
+pub(super) fn engine_types() -> [EngineType; 3] {
     [
         (
             "sprite",
-            content_fn::<Pixels, SpriteBrush>(move |p, tile, event| tinted(tile, event, p.color).into_iter().collect()),
+            content_fn::<Pixels, SpriteBrush>(|p, tile, event| tile.tinted(event, Vec4::from_array(p.color)).into_iter().collect()),
             defaults_of::<SpriteBrush>(),
+            0,
         ),
         (
             "collider",
-            content_fn::<Pixels, ColliderBrush>(move |p, tile, event| {
-                let solid = Collider2D::rect(event.now.cell_size()).with_layers(p.layers).with_mask(p.mask);
-                match tinted(tile, event, p.color) {
-                    Some(sprite) => vec![sprite.with(solid)],
-                    None => {
-                        vec![MadeEntity::new("tile").with(Transform::from_translation(event.now.centre(event.cell))).with(solid)]
-                    }
-                }
-            }),
+            content_fn::<Pixels, ColliderBrush>(|p, tile, event| solid_tile(tile, event, p.color, p.layers, p.mask)),
             defaults_of::<ColliderBrush>(),
+            0,
         ),
+        ("surface", surface(), defaults_of::<SurfaceBrush>(), 1),
     ]
 }
 
@@ -278,7 +340,8 @@ impl<D: Dim> ContentBrushes<D> {
             return true;
         };
         match make(&brush.properties, &Tile { brush, set }, event) {
-            Ok(entities) => made.push(event.made(entities)),
+            Ok(Some(entities)) => made.push(event.made(entities)),
+            Ok(None) => {}
             Err(why) => {
                 let name = brush.name.clone();
                 self.warn(format!("props {name}"), || format!("brush `{name}`'s properties: {why}"));
@@ -303,7 +366,7 @@ impl<D: Dim> Block for ContentBrushes<D> {
         let queue: Vec<BrushEvent<D>> = std::mem::take(&mut self.waiting).into_iter().chain(events.content.iter().cloned()).collect();
         let mut held: HashSet<Entity> = HashSet::new();
         for event in queue {
-            if event.change != Change::Create {
+            if matches!(event.change, Change::Remove { .. }) {
                 continue;
             }
             // Painted over (or erased) since: what it would make is gone.
@@ -316,5 +379,62 @@ impl<D: Dim> Block for ContentBrushes<D> {
                 self.waiting.push(event);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use glam::{IVec2, UVec2, Vec2};
+
+    use super::*;
+    use crate::voxel::PixelGrid;
+
+    fn brush(name: &str, tile: u32) -> ContentBrush {
+        ContentBrush {
+            name: name.into(),
+            kind: "surface".into(),
+            tile,
+            uv_rect: [tile as f32, 0.0, 0.0, 0.0],
+            properties: toml::Table::new(),
+        }
+    }
+
+    fn event(grid: &PixelGrid, cell: IVec2, change: Change<Pixels>) -> BrushEvent<Pixels> {
+        BrushEvent { grid: Entity::from_bits(1), cell, kind: "ground".into(), change, now: grid.clone() }
+    }
+
+    #[test]
+    fn a_surface_shows_what_covers_it_while_the_cell_above_is_painted() {
+        let set = BrushSet {
+            material: None,
+            texture: String::new(),
+            columns: 2,
+            rows: 1,
+            brushes: vec![brush("ground", 0), brush("dirt", 1)],
+        };
+        let tile = Tile { brush: &set.brushes[0], set: &set };
+        let p = SurfaceBrush { covered: "dirt".into(), ..SurfaceBrush::default() };
+        let mut grid = PixelGrid::new(Vec2::ONE, UVec2::splat(4)).with_kind(1, "ground").with_kind(2, "coin");
+        grid.paint(IVec2::ZERO, 1).paint(IVec2::new(1, 0), 1);
+        let shows = |grid: &PixelGrid| surface_shows(&p, &tile, &event(grid, IVec2::ZERO, Change::Create)).name.clone();
+        assert_eq!(&*shows(&grid), "ground", "beside isn't above");
+        grid.paint(IVec2::new(0, 1), 2);
+        assert_eq!(&*shows(&grid), "dirt", "anything above covers it");
+        let none = SurfaceBrush::default();
+        assert_eq!(&*surface_shows(&none, &tile, &event(&grid, IVec2::ZERO, Change::Create)).name, "ground", "no `covered`");
+        let missing = SurfaceBrush { covered: "mud".into(), ..SurfaceBrush::default() };
+        assert_eq!(&*surface_shows(&missing, &tile, &event(&grid, IVec2::ZERO, Change::Create)).name, "ground", "none of that name");
+
+        // It hears only the cell above going between empty and painted.
+        let make = surface();
+        let make = make.downcast_ref::<ContentFn<Pixels>>().unwrap();
+        let heard = |at: IVec2, was, now| {
+            make(&toml::Table::new(), &tile, &event(&grid, IVec2::ZERO, Change::NeighbourChanged { at, was, now })).unwrap().is_some()
+        };
+        assert!(heard(IVec2::new(0, 1), 0, 2), "painted above");
+        assert!(heard(IVec2::new(0, 1), 2, 0), "erased above");
+        assert!(!heard(IVec2::new(0, 1), 1, 2), "repainted above: covered either way");
+        assert!(!heard(IVec2::new(1, 0), 0, 1), "beside");
+        assert!(!heard(IVec2::new(0, -1), 0, 1), "below");
     }
 }

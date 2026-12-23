@@ -61,7 +61,7 @@ columns = 4
 rows = 2
 
 [generators.tiles.nodes.sheet.tiles]   # by tile number; blank tiles left out
-0 = { name = "ground", type = "collider" }
+0 = { name = "ground", type = "surface", covered = "dirt" }   # dirt unless on top
 1 = { name = "dirt", type = "collider" }
 3 = { name = "coin", type = "pickup", value = 1 }   # the rest: the type's properties
 4 = { name = "spike", type = "hazard" }
@@ -119,8 +119,20 @@ texture's name (for icons).
   Deserialize + Default` is the type's properties and `make(&P, &Tile,
   &PixelEvent) -> Vec<MadeEntity>`. A `Tile` has its material, its
   `uv_rect`, its number, and `sprite(event)`: a sprite of the cell's size
-  at its centre showing the tile. The engine registers `sprite` (the tile)
-  and `collider` (the tile and a `Collider2D` box the size of the cell).
+  at its centre showing the tile. The engine registers `sprite` (the tile),
+  `collider` (the tile and a `Collider2D` box the size of the cell) and
+  `surface` (owner, 2026-12-22: "ground should be a special type that is
+  dirt unless there is no brush above it"): a collider showing the tile of
+  its set's brush named `covered` while the cell above it (+y) holds any
+  brush, its own while it's on top; made again when that cell goes from
+  empty to painted or back.
+- **Neighbours**: a content brush's kind is its name in a set, unknown
+  until the set loads, so the keeper gives every kind no Rust type has the
+  reach of its dimension's farthest-reaching content type (`surface`: 1;
+  a game's `pixel_brush_type`: 0). Its `NeighbourChanged` events reach
+  `ContentBrushes`, which asks the type; a type made by
+  `pixel_brush_type` answers `None` (keep what it made), `surface` makes
+  itself again only for the cell above.
 - **`ContentBrushes<D>`**, a block per dimension: the collector
   (`GridBrushes`) hands it every event whose kind no Rust brush has. It
   loads the brush sets the event's grid names (a `Resource<BrushSet>`

@@ -28,6 +28,7 @@ rows = 2
 
 [generators.tiles.nodes.sheet.tiles]
 0 = { name = "ground", type = "collider", layers = 2 }
+1 = { name = "grass", type = "surface", covered = "ground" }
 3 = { name = "coin", type = "pickup", value = 5 }
 5 = { name = "mystery", type = "nothing_registered" }
 
@@ -79,8 +80,9 @@ fn a_grids_content_brushes_make_what_their_types_make() {
         .with_kind(2, "coin")
         .with_kind(3, "mystery")
         .with_kind(4, "unheard_of")
+        .with_kind(5, "grass")
         .with_set("level.gen.toml#tiles.brushes");
-    grid.paint(IVec2::new(0, 0), 1).paint(IVec2::new(3, 1), 2).paint(IVec2::new(4, 0), 3).paint(IVec2::new(5, 0), 4);
+    grid.paint(IVec2::new(0, 0), 1).paint(IVec2::new(3, 1), 2).paint(IVec2::new(4, 0), 3).paint(IVec2::new(5, 0), 4).paint(IVec2::new(7, 0), 5);
     let entity: Entity = {
         let mut world = ecs.world_mut();
         let e = world.spawn();
@@ -98,8 +100,9 @@ fn a_grids_content_brushes_make_what_their_types_make() {
     // Each type says its properties' defaults, for the editor.
     let infos = types.content_type_infos();
     let names: Vec<&str> = infos.iter().map(|t| t.name.as_str()).collect();
-    assert_eq!(names, ["sprite", "collider", "pickup"]);
-    assert_eq!(infos[2].properties.get("value").and_then(|v| v.as_integer()), Some(0));
+    assert_eq!(names, ["sprite", "collider", "surface", "pickup"]);
+    assert!(infos[2].properties.contains_key("covered"));
+    assert_eq!(infos[3].properties.get("value").and_then(|v| v.as_integer()), Some(0));
     assert!(infos[1].properties.contains_key("layers") && infos[1].properties.contains_key("color"));
     assert_eq!(infos[0].grid, "pixels");
     types.set_brush_sets(Some(ContentPort::direct::<BrushesImporter>(&root, |_| {})));
@@ -117,20 +120,35 @@ fn a_grids_content_brushes_make_what_their_types_make() {
             .entities()
             .filter_map(|e| {
                 let m = world.get::<BrushMade>(e)?;
-                Some((m.key.clone(), world.get::<Collider2D>(e).copied(), world.get::<Coin>(e).cloned()))
+                Some((m.key.clone(), world.get::<Collider2D>(e).copied(), world.get::<Coin>(e).cloned(), e))
             })
             .collect();
         out.sort_by_key(|m| format!("{:?}", m.0));
         out
     };
     let seen = made(&ecs);
-    assert_eq!(seen.len(), 2, "ground and coin; the brush of no type and the kind no set has make nothing: {seen:?}");
+    assert_eq!(seen.len(), 3, "ground, grass and coin; the brush of no type and the kind no set has make nothing: {seen:?}");
     let ground = seen.iter().find(|m| m.0 == MadeKey::Pixel(IVec2::new(0, 0))).expect("the ground");
     let collider = ground.1.expect("the engine's `collider`");
     assert_eq!(collider.shape, ColliderShape2D::Rect { size: Vec2::new(2.0, 1.0) }, "the cell's size");
     assert_eq!(collider.layers, 2, "its properties");
     let coin = seen.iter().find(|m| m.0 == MadeKey::Pixel(IVec2::new(3, 1))).expect("the coin");
     assert_eq!(coin.2, Some(Coin(5, 3)), "the game's type, given its properties and tile");
+
+    // Painted above, the surface is made again (to show what covers it);
+    // the collider beside what's painted isn't.
+    let entity_at = |seen: &[(MadeKey, Option<Collider2D>, Option<Coin>, Entity)], cell: IVec2| {
+        seen.iter().find(|m| m.0 == MadeKey::Pixel(cell)).map(|m| m.3)
+    };
+    let (grass, ground) = (entity_at(&seen, IVec2::new(7, 0)).unwrap(), entity_at(&seen, IVec2::new(0, 0)).unwrap());
+    queue.lock().unwrap().push(SetPixels { grid: entity, cells: vec![(IVec2::new(7, 1), 1), (IVec2::new(1, 0), 1)] });
+    ws.step();
+    ws.step();
+    let seen = made(&ecs);
+    let again = entity_at(&seen, IVec2::new(7, 0)).expect("the grass, made again");
+    assert_ne!(again, grass, "made again");
+    assert!(seen.iter().find(|m| m.3 == again).unwrap().1.is_some(), "still solid");
+    assert_eq!(entity_at(&seen, IVec2::new(0, 0)), Some(ground), "a collider is kept as it was");
 
     // Erased: what it made goes.
     queue.lock().unwrap().push(SetPixels { grid: entity, cells: vec![(IVec2::new(3, 1), 0)] });
