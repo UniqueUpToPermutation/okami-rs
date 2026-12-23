@@ -6,7 +6,8 @@ context with entity ids unique across them (§3), singletons (§3.2),
 `SceneState` and `GlobalState` (§4), GPU objects of a view keyed by scene
 and view (§5.4); later the same day (§12): both file extensions kept,
 singletons saved by the components' rules, Play playing a copy, scenes run
-one after another. Proposed here, still to agree: the asset rules (§5), the
+one after another, a view as a component on its camera entity (§5.4).
+Proposed here, still to agree: the asset rules (§5), the
 driver (§6), the checks (§8), the steps (§11) and the open questions (§12).
 
 > Okay. To verify, vscode currently runs multiple helper processes, one per
@@ -241,6 +242,16 @@ keyed by scene and view, and that block frees a scene's on `SceneClosed`.
 Per-frame instance buffers are memos (§4.2), reused for each scene in
 turn.
 
+**A view is a component on its camera entity** (owner, 2026-12-23): a
+`View` giving its size in pixels and what it draws into (offscreen with a
+readback, for an editor tab; the window, for a game). The camera's entity
+is the `ViewId`. The editor writes it from the tab's `resize` command; a
+game's window module from the window's size. It reaches the renderer in the
+scene's delta like any component, and the block owning targets makes,
+resizes or frees that view's target when it is added, changed or removed.
+This replaces the editor's `ViewportSize` resizing a target it shares with
+the renderer.
+
 ## 6. The driver: which scenes step
 
 The workstream, not a block, chooses which scenes run each step:
@@ -367,15 +378,7 @@ Answered by the owner, 2026-12-23:
   changed during play couldn't go back.
 - Scenes in parallel in the first version? **No** (§6).
 
-Still open:
+- How the renderer learns a view's size and format? **A `View` component
+  on the camera's entity** (§5.4).
 
-- **A view's size and format.** The renderer makes a view's target by
-  `(SceneId, ViewId)` (§5.4), so it needs that view's size (the tab's
-  viewport, in pixels) and what it draws into (offscreen with a readback
-  for the editor, the window for a game). Today the editor's
-  `ViewportSize` block resizes a target it shares with the renderer
-  directly. Proposed: the view is scene data, a component on the view's
-  camera entity (or a singleton) giving its size and kind, which the editor
-  writes from the tab's `resize` command; it reaches the renderer in the
-  scene's delta, and the target's owner makes or resizes that view's
-  target when it changes.
+Nothing is open now; new questions go here.
