@@ -257,7 +257,9 @@ rows = 2
 
 [generators.tiles.nodes.sheet.tiles]
 0 = { name = "ground", type = "collider" }
+1 = { name = "dirt", type = "collider", variant_of = "ground", above = "filled", depth = 2 }
 3 = { name = "coin", type = "pickup", value = 2, sound = "ding" }
+6 = { variant_of = "ground", left = "empty", above = "empty", right = "any" }
 
 [generators.tiles.outputs.brushes]
 kind = "brushes"
@@ -289,7 +291,15 @@ fn a_tilesets_tiles_load_as_a_brush_set() {
     let set = set.get().unwrap_or_else(|| panic!("{:?}", set.error()));
     assert_eq!((set.columns, set.rows, set.texture.as_str()), (4, 2, "sheet.png"));
     let names: Vec<_> = set.brushes.iter().map(|b| (&*b.name, &*b.kind, b.tile)).collect();
-    assert_eq!(names, [("ground", "collider", 0), ("coin", "pickup", 3)], "in tile order, blank tiles left out");
+    assert_eq!(names, [("ground", "collider", 0), ("dirt", "collider", 1), ("coin", "pickup", 3)], "in tile order, blank tiles and variants only left out");
+    // Variants: by their surroundings, in tile order, on their brush.
+    use okami_asset::import::Neighbour;
+    let ground = set.brush("ground").unwrap();
+    let looks: Vec<_> = ground.variants.iter().map(|v| (v.tile, v.when.clone())).collect();
+    assert_eq!(looks, [(1, vec![(Neighbour::Above, true)]), (6, vec![(Neighbour::Above, false), (Neighbour::Left, false)])]);
+    let dirt = set.brush("dirt").unwrap();
+    assert!(dirt.variants.is_empty());
+    assert_eq!(dirt.properties.keys().collect::<Vec<_>>(), ["depth"], "surroundings and `variant_of` aren't properties");
     let coin = set.brush("coin").unwrap();
     // Tile 3: the top row's last; half a texel (of 64 × 32) in.
     let want = [0.75 + 0.5 / 64.0, 0.5 / 32.0, 1.0 - 0.5 / 64.0, 0.5 - 0.5 / 32.0];
@@ -322,6 +332,8 @@ fn a_broken_tileset_says_what_is_wrong() {
     assert!(swap("name = \"coin\"", "name = \"ground\"").contains("one name each"));
     assert!(swap(", type = \"pickup\"", "").contains("no `type`"));
     assert!(swap("columns = 4", "columns = 1.5").contains("whole number"));
+    assert!(swap("3 = {", "4 = { variant_of = \"mud\" }\n3 = {").contains("no tile's brush is called that"));
+    assert!(swap("3 = {", "4 = { variant_of = \"ground\", above = \"full\" }\n3 = {").contains("\"filled\""));
     assert!(swap("tiles = \"sheet\"", "tiles = \"image\"").contains("tileset"), "not a tileset node");
     let wrong = swap("tiles = \"sheet\"", "tiles = { op = \"mul\", a = 1.0, b = 2.0 }");
     assert!(wrong.contains("reads only its `tileset` node"), "{wrong}");

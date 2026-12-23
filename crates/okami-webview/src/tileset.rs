@@ -46,16 +46,35 @@ fn numbered<'de, D: serde::Deserializer<'de>>(d: D) -> Result<BTreeMap<u32, Tile
     by_text.into_iter().map(|(k, v)| k.parse::<u32>().map(|k| (k, v)).map_err(serde::de::Error::custom)).collect()
 }
 
-/// A tile's brush: its name, its type and the properties given (the
-/// type's others are its defaults).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// A tile: its brush (its name, its type and the properties given, the
+/// type's others its defaults; none: `name` and `kind` empty) and the
+/// brush it's a variant of, if any, with the surroundings it's shown in.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct TileValue {
+    #[serde(default)]
     pub name: String,
-    #[serde(rename = "type")]
+    #[serde(rename = "type", default)]
     pub kind: String,
     #[serde(default)]
     pub properties: Map<String, Value>,
+    /// The brush it's another look of ("": none).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub variant_of: String,
+    /// Each neighbour it names ([`NEIGHBOURS`]): `"empty"` or `"filled"`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub when: BTreeMap<String, String>,
 }
+
+impl TileValue {
+    /// A brush of its own (not only a variant).
+    pub fn is_brush(&self) -> bool {
+        !self.kind.is_empty()
+    }
+}
+
+/// A cell's neighbours as a variant names them, row by row from the top
+/// left (the middle, the cell itself, left out): okami-asset's `Neighbour`.
+pub const NEIGHBOURS: [&str; 8] = ["above_left", "above", "above_right", "left", "right", "below_left", "below", "below_right"];
 
 /// A content brush type: its name, the grids it's for and its
 /// properties' defaults.
@@ -92,12 +111,21 @@ pub fn tiles_in(text: &str, generator: &str, node: &str) -> BTreeMap<u32, TileVa
         .filter_map(|(number, tile)| {
             let number = number.parse::<u32>().ok()?;
             let tile = tile.as_table()?;
-            let mut properties = Map::new();
-            for (key, value) in tile.iter().filter(|(k, _)| *k != "name" && *k != "type") {
-                properties.insert(key.clone(), serde_json::to_value(value).ok()?);
-            }
             let text = |key: &str| tile.get(key).and_then(|v| v.as_str()).unwrap_or_default().to_owned();
-            Some((number, TileValue { name: text("name"), kind: text("type"), properties }))
+            let variant_of = text("variant_of");
+            let surroundings = |k: &str| !variant_of.is_empty() && NEIGHBOURS.contains(&k);
+            let mut properties = Map::new();
+            let mut when = BTreeMap::new();
+            for (key, value) in tile.iter().filter(|(k, _)| !matches!(k.as_str(), "name" | "type" | "variant_of")) {
+                if surroundings(key) {
+                    if let Some(v) = value.as_str().filter(|v| *v != "any") {
+                        when.insert(key.clone(), v.to_owned());
+                    }
+                } else {
+                    properties.insert(key.clone(), serde_json::to_value(value).ok()?);
+                }
+            }
+            Some((number, TileValue { name: text("name"), kind: text("type"), properties, variant_of, when }))
         })
         .collect()
 }
@@ -133,8 +161,18 @@ pub fn with_tile(text: &str, generator: &str, edit: &TileEdit) -> Result<String,
         }
         Some(tile) => {
             let mut fields = toml_edit::InlineTable::new();
-            fields.insert("name", tile.name.as_str().into());
-            fields.insert("type", tile.kind.as_str().into());
+            if tile.is_brush() {
+                fields.insert("name", tile.name.as_str().into());
+                fields.insert("type", tile.kind.as_str().into());
+            }
+            if !tile.variant_of.is_empty() {
+                fields.insert("variant_of", tile.variant_of.as_str().into());
+                for n in NEIGHBOURS {
+                    if let Some(v) = tile.when.get(n) {
+                        fields.insert(n, v.as_str().into());
+                    }
+                }
+            }
             for (k, v) in &tile.properties {
                 fields.insert(k, toml_value(v).ok_or_else(|| format!("`{k}` can't be written as TOML"))?);
             }
@@ -233,7 +271,7 @@ impl TilesetForm {
     fn type_names(&self) -> Vec<String> {
         let mut names: Vec<String> =
             self.model.types.iter().filter(|t| t.grid.is_empty() || t.grid == "pixels").map(|t| t.name.clone()).collect();
-        for tile in self.model.tiles.values() {
+        for tile in self.model.tiles.values().filter(|t| t.is_brush()) {
             if !names.contains(&tile.kind) {
                 names.push(tile.kind.clone());
             }
@@ -256,7 +294,7 @@ impl TilesetForm {
 
     /// A name for tile `n` no other tile has.
     fn fresh_name(&self, n: u32) -> String {
-        let taken = |name: &str| self.model.tiles.iter().any(|(k, t)| *k != n && t.name == name);
+        let taken = |name: &str| self.model.tiles.iter().any(|(k, t)| *k != n && t.is_brush() && t.name == name);
         let base = format!("tile{n}");
         let mut name = base.clone();
         let mut i = 2;
@@ -270,10 +308,10 @@ impl TilesetForm {
     pub fn ui(&mut self, ui: &mut Ui, previews: &Previews) {
         ui.heading(format!("Tileset {}", self.model.node));
         ui.weak(format!(
-            "{} × {} tiles, {} of them brushes. Click a tile to make it a brush.",
+            "{} × {} tiles, {} of them brushes. Click a tile to make it a brush, or another look of one.",
             self.model.columns,
             self.model.rows,
-            self.model.tiles.len()
+            self.model.tiles.values().filter(|t| t.is_brush()).count()
         ));
         ui.add_space(4.0);
         self.grid(ui, previews);
@@ -344,7 +382,11 @@ impl TilesetForm {
         if let Some(n) = hovered {
             painter.rect_stroke(cell_rect(n).shrink(1.0), 2.0, Stroke::new(1.0, accent.gamma_multiply(0.6)), StrokeKind::Inside);
             let tip = match self.model.tiles.get(&n) {
-                Some(tile) => format!("{n}: {} ({})", tile.name, tile.kind),
+                Some(tile) if tile.is_brush() && !tile.variant_of.is_empty() => {
+                    format!("{n}: {} ({}), a variant of {}", tile.name, tile.kind, tile.variant_of)
+                }
+                Some(tile) if tile.is_brush() => format!("{n}: {} ({})", tile.name, tile.kind),
+                Some(tile) => format!("{n}: a variant of {}", tile.variant_of),
                 None => format!("{n}: blank"),
             };
             response.clone().on_hover_text_at_pointer(tip);
@@ -364,25 +406,25 @@ impl TilesetForm {
         ui.separator();
         ui.strong(format!("Tile {n}"));
         let types = self.type_names();
-        let current = tile.as_ref().map(|t| t.kind.clone());
+        let current = tile.as_ref().filter(|t| t.is_brush()).map(|t| t.kind.clone());
         let mut chosen = current.clone();
         egui::Grid::new(("tile", n)).num_columns(2).spacing([8.0, 4.0]).show(ui, |ui| {
             ui.label("Type");
             egui::ComboBox::from_id_salt(("tile type", n))
-                .selected_text(current.as_deref().unwrap_or("none: blank"))
+                .selected_text(current.as_deref().unwrap_or("none: not a brush"))
                 .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut chosen, None, "none: blank");
+                    ui.selectable_value(&mut chosen, None, "none: not a brush");
                     for kind in &types {
                         ui.selectable_value(&mut chosen, Some(kind.clone()), kind);
                     }
                 });
             ui.end_row();
-            if let Some(tile) = &tile {
+            if let Some(tile) = tile.as_ref().filter(|t| t.is_brush()) {
                 ui.label("Name");
                 let field = ui.text_edit_singleline(&mut self.name);
                 if field.lost_focus() {
                     let name = self.name.trim().to_owned();
-                    let taken = self.model.tiles.iter().any(|(k, t)| *k != n && t.name == name);
+                    let taken = self.model.tiles.iter().any(|(k, t)| *k != n && t.is_brush() && t.name == name);
                     if name.is_empty() {
                         self.error = Some("a brush needs a name".into());
                     } else if taken {
@@ -398,11 +440,16 @@ impl TilesetForm {
             }
         });
         if chosen != current {
+            let kept = tile.clone().unwrap_or_default();
             match chosen {
+                // Not a brush: still a variant, or blank.
+                None if !kept.variant_of.is_empty() => {
+                    self.edit(n, Some(TileValue { name: String::new(), kind: String::new(), properties: Map::new(), ..kept }))
+                }
                 None => self.edit(n, None),
                 Some(kind) => {
                     let defaults = self.defaults(&kind).cloned().unwrap_or_default();
-                    let (name, mut properties) = match &tile {
+                    let (name, mut properties) = match tile.as_ref().filter(|t| t.is_brush()) {
                         Some(t) => (t.name.clone(), t.properties.clone()),
                         None => (self.fresh_name(n), Map::new()),
                     };
@@ -411,15 +458,18 @@ impl TilesetForm {
                         properties.retain(|k, _| defaults.contains_key(k));
                     }
                     self.name = name.clone();
-                    self.edit(n, Some(TileValue { name, kind, properties }));
+                    self.edit(n, Some(TileValue { name, kind, properties, ..kept }));
                 }
             }
+            return;
+        }
+        if self.variant_ui(ui, n, tile.as_ref()) {
             return;
         }
         if let Some(err) = &self.error {
             ui.colored_label(ui.visuals().error_fg_color, err);
         }
-        let Some(tile) = tile else { return };
+        let Some(tile) = tile.filter(|t| t.is_brush()) else { return };
         let defaults = self.defaults(&tile.kind).cloned();
         if defaults.is_none() && !self.model.types.is_empty() {
             ui.colored_label(ui.visuals().warn_fg_color, format!("The game has no brush type `{}`.", tile.kind));
@@ -468,6 +518,90 @@ impl TilesetForm {
             }
             self.edit(n, Some(tile));
         }
+    }
+
+    /// The brushes a tile may be a variant of: the set's `surface`s (and
+    /// whatever one already names), not itself.
+    fn surfaces(&self, n: u32) -> Vec<String> {
+        let mut names: Vec<String> =
+            self.model.tiles.iter().filter(|(k, t)| **k != n && t.kind == "surface").map(|(_, t)| t.name.clone()).collect();
+        if let Some(of) = self.model.tiles.get(&n).map(|t| &t.variant_of).filter(|v| !v.is_empty())
+            && !names.contains(of)
+        {
+            names.push(of.clone());
+        }
+        names
+    }
+
+    /// Tile `n` as another look of a brush: which, and the 3 × 3 of
+    /// neighbours it's shown in (each clicked through any, empty, filled).
+    /// `true` if it made an edit.
+    fn variant_ui(&mut self, ui: &mut Ui, n: u32, tile: Option<&TileValue>) -> bool {
+        let surfaces = self.surfaces(n);
+        let current = tile.map(|t| t.variant_of.clone()).unwrap_or_default();
+        if surfaces.is_empty() && current.is_empty() {
+            return false;
+        }
+        let mut chosen = current.clone();
+        ui.add_space(4.0);
+        egui::Grid::new(("tile variant", n)).num_columns(2).spacing([8.0, 4.0]).show(ui, |ui| {
+            ui.label("Variant of").on_hover_text("Another look of a surface brush, shown when its surroundings hold");
+            egui::ComboBox::from_id_salt(("variant of", n)).selected_text(if current.is_empty() { "none" } else { &current }).show_ui(
+                ui,
+                |ui| {
+                    ui.selectable_value(&mut chosen, String::new(), "none");
+                    for name in &surfaces {
+                        ui.selectable_value(&mut chosen, name.clone(), name);
+                    }
+                },
+            );
+            ui.end_row();
+        });
+        if chosen != current {
+            let mut value = tile.cloned().unwrap_or_default();
+            value.variant_of = chosen;
+            if value.variant_of.is_empty() {
+                value.when.clear();
+            }
+            let blank = !value.is_brush() && value.variant_of.is_empty();
+            self.edit(n, (!blank).then_some(value));
+            return true;
+        }
+        let Some(tile) = tile.filter(|t| !t.variant_of.is_empty()) else { return false };
+        ui.weak("Shown where the neighbours are as marked (· either, ○ empty, ■ a solid brush):");
+        let mut clicked: Option<&str> = None;
+        egui::Grid::new(("surroundings", n)).spacing([2.0, 2.0]).show(ui, |ui| {
+            let size = vec2(26.0, 26.0);
+            for row in 0..3 {
+                for column in 0..3 {
+                    if (row, column) == (1, 1) {
+                        ui.add_sized(size, egui::Label::new(egui::RichText::new("◆").weak()));
+                        continue;
+                    }
+                    let at = row * 3 + column;
+                    let name = NEIGHBOURS[if at > 4 { at - 1 } else { at }];
+                    let (glyph, tip) = match tile.when.get(name).map(String::as_str) {
+                        Some("empty") => ("○", "empty"),
+                        Some("filled") => ("■", "filled"),
+                        _ => ("·", "either"),
+                    };
+                    let button = ui.add_sized(size, egui::Button::new(glyph));
+                    if button.on_hover_text(format!("{}: {tip}", name.replace('_', " "))).clicked() {
+                        clicked = Some(name);
+                    }
+                }
+                ui.end_row();
+            }
+        });
+        let Some(name) = clicked else { return false };
+        let mut value = tile.clone();
+        match value.when.get(name).map(String::as_str) {
+            None => value.when.insert(name.to_owned(), "empty".into()),
+            Some("empty") => value.when.insert(name.to_owned(), "filled".into()),
+            _ => value.when.remove(name),
+        };
+        self.edit(n, Some(value));
+        true
     }
 
     /// One property's editor: its new value when a change is made.
@@ -577,7 +711,7 @@ tiles = "sheet"
         let edit = TileEdit {
             node: "sheet".into(),
             tile: 1,
-            value: Some(TileValue { name: "dirt".into(), kind: "collider".into(), properties: Map::new() }),
+            value: Some(TileValue { name: "dirt".into(), kind: "collider".into(), properties: Map::new(), ..TileValue::default() }),
         };
         let after = with_tile(FILE, "tiles", &edit).unwrap();
         let zero = after.find("0 = ").unwrap();
@@ -598,7 +732,7 @@ tiles = "sheet"
         let edit = TileEdit {
             node: "sheet".into(),
             tile: 3,
-            value: Some(TileValue { name: "coin".into(), kind: "pickup".into(), properties }),
+            value: Some(TileValue { name: "coin".into(), kind: "pickup".into(), properties, ..TileValue::default() }),
         };
         let after = with_tile(FILE, "tiles", &edit).unwrap();
         let tiles = tiles_in(&after, "tiles", "sheet");
@@ -615,7 +749,7 @@ tiles = "sheet"
         let edit = TileEdit {
             node: "sheet".into(),
             tile: 2,
-            value: Some(TileValue { name: "brick".into(), kind: "collider".into(), properties: Map::new() }),
+            value: Some(TileValue { name: "brick".into(), kind: "collider".into(), properties: Map::new(), ..TileValue::default() }),
         };
         let after = with_tile(&file, "tiles", &edit).unwrap();
         assert_eq!(tiles_in(&after, "tiles", "sheet")[&2].name, "brick");
@@ -636,10 +770,43 @@ tiles = "sheet"
         let mut form = TilesetForm::new(model);
         form.select(Some(5));
         assert_eq!(form.fresh_name(5), "tile5");
-        form.edit(5, Some(TileValue { name: form.fresh_name(5), kind: "collider".into(), properties: Map::new() }));
+        form.edit(5, Some(TileValue { name: form.fresh_name(5), kind: "collider".into(), ..TileValue::default() }));
         let edits = form.take_edits();
         assert_eq!(edits.len(), 1);
         assert_eq!(edits[0].tile, 5);
         assert_eq!(form.type_names(), ["collider", "pickup"], "the game's, then the file's others");
+    }
+
+    #[test]
+    fn a_variant_is_read_and_written_with_its_surroundings() {
+        let file = FILE.replace(
+            "3 = {",
+            "1 = { name = \"dirt\", type = \"collider\", variant_of = \"ground\", above = \"filled\" }\n8 = { variant_of = \"ground\", above = \"empty\", left = \"any\" }\n3 = {",
+        );
+        let tiles = tiles_in(&file, "tiles", "sheet");
+        assert_eq!(tiles[&1].variant_of, "ground");
+        assert_eq!(tiles[&1].when.get("above").map(String::as_str), Some("filled"));
+        assert!(tiles[&1].properties.is_empty(), "surroundings aren't properties");
+        assert!(!tiles[&8].is_brush());
+        assert_eq!(tiles[&8].when.len(), 1, "`any` is left out");
+        let mut corner = tiles[&8].clone();
+        corner.when.insert("left".into(), "empty".into());
+        let after = with_tile(&file, "tiles", &TileEdit { node: "sheet".into(), tile: 8, value: Some(corner) }).unwrap();
+        assert!(after.contains("8 = { variant_of = \"ground\", above = \"empty\", left = \"empty\" }"), "{after}");
+        let mut model_tiles = tiles_in(&after, "tiles", "sheet");
+        model_tiles.get_mut(&0).unwrap().kind = "surface".into();
+        let model = TilesetModel {
+            node: "sheet".into(),
+            texture: None,
+            columns: 4,
+            rows: 4,
+            tiles: model_tiles,
+            types: Vec::new(),
+            types_note: None,
+        };
+        let form = TilesetForm::new(model);
+        assert_eq!(form.surfaces(8), ["ground"], "the set's surfaces");
+        assert_eq!(form.surfaces(0), Vec::<String>::new(), "not itself");
+        assert_eq!(form.type_names(), ["surface", "collider", "pickup"], "a variant only has no type");
     }
 }

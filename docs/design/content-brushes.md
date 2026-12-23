@@ -61,8 +61,9 @@ columns = 4
 rows = 2
 
 [generators.tiles.nodes.sheet.tiles]   # by tile number; blank tiles left out
-0 = { name = "ground", type = "surface", covered = "dirt" }   # dirt unless on top
-1 = { name = "dirt", type = "collider" }
+0 = { name = "ground", type = "surface" }
+1 = { name = "dirt", type = "collider", variant_of = "ground", above = "filled" }   # a brush and a variant
+8 = { variant_of = "ground", above = "empty", left = "empty" }   # a variant only: ground's corner
 3 = { name = "coin", type = "pickup", value = 1 }   # the rest: the type's properties
 4 = { name = "spike", type = "hazard" }
 
@@ -88,6 +89,16 @@ The scene names the set:
 sets = ["platformer.gen.toml#tiles.brushes"]
 palette = { 1 = "ground", 2 = "dirt", 4 = "coin" }
 ```
+
+**Variants.** A tile with `variant_of = "<brush>"` is another look of
+that brush, shown when its surroundings hold: any of the eight
+neighbours `above_left`, `above`, `above_right`, `left`, `right`,
+`below_left`, `below`, `below_right` given as `"empty"` or `"filled"`
+(`"any"`, or left out: either). A variant tile without `name` and `type`
+is only a variant (not a brush, not in the palette); with them it's both
+(dirt: a brush, and ground covered). Built onto its brush in the set's
+file (`[[brush.variant]]`: tile, `uv_rect`, `when`); a `variant_of`
+naming no brush is a build error. Only `surface` reads them so far.
 
 ## 3. Building
 
@@ -122,10 +133,16 @@ texture's name (for icons).
   at its centre showing the tile. The engine registers `sprite` (the tile),
   `collider` (the tile and a `Collider2D` box the size of the cell) and
   `surface` (owner, 2026-12-22: "ground should be a special type that is
-  dirt unless there is no brush above it"): a collider showing the tile of
-  its set's brush named `covered` while the cell above it (+y) holds any
-  brush, its own while it's on top; made again when that cell goes from
-  empty to painted or back.
+  dirt unless there is no brush above it", then "give surface the ability
+  to have corner tiles ... each tile associated with a surface a specific
+  set of surroundings that determines when it appears"): a collider
+  showing one of its brush's **variants** (§2) by its eight neighbours.
+  A neighbour is *filled* when a solid brush (type `collider` or
+  `surface`) of the same set is painted there: coins, spikes and flags
+  leave ground its grass. Of the variants whose surroundings all hold,
+  the one naming the most neighbours is shown (a tie: the lower tile);
+  none: its own tile. Made again when a neighbour becomes solid or stops
+  being one.
 - **Neighbours**: a content brush's kind is its name in a set, unknown
   until the set loads, so the keeper gives every kind no Rust type has the
   reach of its dimension's farthest-reaching content type (`surface`: 1;

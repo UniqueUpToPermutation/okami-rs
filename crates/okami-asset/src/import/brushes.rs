@@ -12,8 +12,10 @@
 //! rows = 2
 //!
 //! [generators.tiles.nodes.sheet.tiles]
-//! 0 = { name = "ground", type = "collider" }
+//! 0 = { name = "ground", type = "surface" }
+//! 1 = { name = "dirt", type = "collider", variant_of = "ground", above = "filled" }
 //! 3 = { name = "coin", type = "pickup", value = 1 }   # the rest: the type's properties
+//! 8 = { variant_of = "ground", above = "empty", left = "empty" }   # a variant only
 //!
 //! [generators.tiles.outputs.brushes]
 //! kind = "brushes"
@@ -35,7 +37,21 @@
 //! tile = 3
 //! uv_rect = [0.751953, 0.001953, 0.998047, 0.498047]
 //! properties = { value = 1 }
+//!
+//! [[brush]]
+//! name = "ground"
+//! ...
+//! [[brush.variant]]
+//! tile = 8
+//! uv_rect = [...]
+//! when = { above = "empty", left = "empty" }
 //! ```
+//!
+//! **Variants** (owner, 2026-12-22): a tile with `variant_of` is another
+//! look of that brush (a `surface`'s corners and edges), shown when its
+//! surroundings hold: each of the eight neighbours ([`Neighbour`]) it
+//! names `"empty"` or `"filled"` (left out: either). A variant tile with
+//! no `name` and `type` is only that, not a brush of its own.
 //!
 //! A `#` name in it (`material`, `texture`) is a part of the generator
 //! file that made it, resolved when it loads ([`LoadContext::resolve`]).
@@ -94,6 +110,76 @@ pub struct ContentBrush {
     pub uv_rect: [f32; 4],
     /// The rest of its table: given to its type.
     pub properties: toml::Table,
+    /// Its other looks, by their surroundings, in tile order.
+    pub variants: Vec<TileVariant>,
+}
+
+/// Another look of a brush: a tile shown when the cells around it are as
+/// `when` says (each neighbour named filled or empty; the rest either).
+#[derive(Debug, Clone, PartialEq)]
+pub struct TileVariant {
+    pub tile: u32,
+    pub uv_rect: [f32; 4],
+    /// Each neighbour it cares about, and whether it's filled.
+    pub when: Vec<(Neighbour, bool)>,
+}
+
+/// One of a cell's eight neighbours on a pixel grid (above: +y).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Neighbour {
+    AboveLeft,
+    Above,
+    AboveRight,
+    Left,
+    Right,
+    BelowLeft,
+    Below,
+    BelowRight,
+}
+
+impl Neighbour {
+    pub const ALL: [Neighbour; 8] = [
+        Neighbour::AboveLeft,
+        Neighbour::Above,
+        Neighbour::AboveRight,
+        Neighbour::Left,
+        Neighbour::Right,
+        Neighbour::BelowLeft,
+        Neighbour::Below,
+        Neighbour::BelowRight,
+    ];
+
+    /// Its name in a tile's table (`above_left`).
+    pub fn name(self) -> &'static str {
+        match self {
+            Neighbour::AboveLeft => "above_left",
+            Neighbour::Above => "above",
+            Neighbour::AboveRight => "above_right",
+            Neighbour::Left => "left",
+            Neighbour::Right => "right",
+            Neighbour::BelowLeft => "below_left",
+            Neighbour::Below => "below",
+            Neighbour::BelowRight => "below_right",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|n| n.name() == name)
+    }
+
+    /// Where it is from the cell: (x, y), y up.
+    pub fn offset(self) -> (i32, i32) {
+        match self {
+            Neighbour::AboveLeft => (-1, 1),
+            Neighbour::Above => (0, 1),
+            Neighbour::AboveRight => (1, 1),
+            Neighbour::Left => (-1, 0),
+            Neighbour::Right => (1, 0),
+            Neighbour::BelowLeft => (-1, -1),
+            Neighbour::Below => (0, -1),
+            Neighbour::BelowRight => (1, -1),
+        }
+    }
 }
 
 impl Asset for BrushSet {
@@ -127,6 +213,18 @@ struct BrushEntry {
     uv_rect: [f32; 4],
     #[serde(default, skip_serializing_if = "toml::Table::is_empty")]
     properties: toml::Table,
+    #[serde(default, rename = "variant", skip_serializing_if = "Vec::is_empty")]
+    variants: Vec<VariantEntry>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct VariantEntry {
+    tile: u32,
+    uv_rect: [f32; 4],
+    /// Neighbour name: `"empty"` or `"filled"`.
+    #[serde(default)]
+    when: std::collections::BTreeMap<String, String>,
 }
 
 /// Brush sets: see the [module docs](self).
@@ -146,7 +244,7 @@ impl Importer for BrushesImporter {
     /// None: brush sets are generators' outputs.
     const EXTENSIONS: &'static [&'static str] = &[];
     const OUTPUT: &'static str = "brushes";
-    const VERSION: u32 = 1;
+    const VERSION: u32 = 2;
 
     fn compile(_source: &[u8], _params: &BrushesParams) -> Result<Vec<u8>, ContentError> {
         Err(ContentError::Invalid(
@@ -174,6 +272,19 @@ impl Importer for BrushesImporter {
                     tile: b.tile,
                     uv_rect: b.uv_rect,
                     properties: b.properties,
+                    variants: b
+                        .variants
+                        .into_iter()
+                        .map(|v| TileVariant {
+                            tile: v.tile,
+                            uv_rect: v.uv_rect,
+                            when: v
+                                .when
+                                .iter()
+                                .filter_map(|(k, s)| Some((Neighbour::from_name(k)?, s == "filled")))
+                                .collect(),
+                        })
+                        .collect(),
                 })
                 .collect(),
         };
@@ -225,6 +336,7 @@ pub fn build_brushes(graph: &MaterialGraph, material: Option<&str>, cx: &Compile
     };
 
     let mut brushes = Vec::new();
+    let mut variants: Vec<(String, VariantEntry)> = Vec::new();
     let mut names = BTreeSet::new();
     for (key, value) in node.tiles.iter().flatten() {
         let place = format!("`{}.tiles.{key}`", node.id);
@@ -236,15 +348,48 @@ pub fn build_brushes(graph: &MaterialGraph, material: Option<&str>, cx: &Compile
             return Err(bad(format!("{place}: a table, `{{ name = \"coin\", type = \"pickup\" }}`")));
         };
         let text = |key: &str| table.get(key).and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()).map(str::to_owned);
-        let name = text("name").ok_or_else(|| bad(format!("{place}: no `name`: what the palette calls the brush")))?;
-        let kind = text("type").ok_or_else(|| bad(format!("{place}: no `type`: the brush type it is (`collider`, `pickup`)")))?;
+        // A variant: its brush and its surroundings (not properties).
+        let variant_of = text("variant_of");
+        let mut when = std::collections::BTreeMap::new();
+        if let Some(of) = &variant_of {
+            for n in Neighbour::ALL {
+                match table.get(n.name()).map(|v| v.as_str()) {
+                    None | Some(Some("any")) => {}
+                    Some(Some(s @ ("empty" | "filled"))) => {
+                        when.insert(n.name().to_owned(), s.to_owned());
+                    }
+                    Some(_) => {
+                        return Err(bad(format!("{place}: `{}` is \"empty\", \"filled\" or \"any\"", n.name())));
+                    }
+                }
+            }
+            variants.push((of.clone(), VariantEntry { tile, uv_rect: rect(tile), when }));
+        }
+        let (name, kind) = (text("name"), text("type"));
+        if variant_of.is_some() && name.is_none() && kind.is_none() {
+            continue;
+        }
+        let name = name.ok_or_else(|| bad(format!("{place}: no `name`: what the palette calls the brush")))?;
+        let kind = kind.ok_or_else(|| bad(format!("{place}: no `type`: the brush type it is (`collider`, `pickup`)")))?;
         if !names.insert(name.clone()) {
             return Err(bad(format!("{place}: another tile's brush is called `{name}`: one name each")));
         }
-        let properties = table.iter().filter(|(k, _)| *k != "name" && *k != "type").map(|(k, v)| (k.clone(), v.clone())).collect();
-        brushes.push(BrushEntry { name, kind, tile, uv_rect: rect(tile), properties });
+        let surroundings = |k: &str| variant_of.is_some() && Neighbour::from_name(k).is_some();
+        let properties = table
+            .iter()
+            .filter(|(k, _)| !matches!(k.as_str(), "name" | "type" | "variant_of") && !surroundings(k))
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        brushes.push(BrushEntry { name, kind, tile, uv_rect: rect(tile), properties, variants: Vec::new() });
     }
     brushes.sort_by_key(|b| b.tile);
+    variants.sort_by_key(|(_, v)| v.tile);
+    for (of, variant) in variants {
+        let brush = brushes.iter_mut().find(|b| b.name == of).ok_or_else(|| {
+            bad(format!("`{}.tiles.{}`: `variant_of = \"{of}\"`, yet no tile's brush is called that", node.id, variant.tile))
+        })?;
+        brush.variants.push(variant);
+    }
     let file = BrushFile { material: material.map(str::to_owned), texture, columns, rows, brushes };
     toml::to_string(&file).map(String::into_bytes).map_err(|err| bad(format!("couldn't write the brush set: {err}")))
 }

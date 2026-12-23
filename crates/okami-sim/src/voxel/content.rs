@@ -22,7 +22,11 @@ use okami_block::{Block, In, Io, Out, Ports};
 use okami_ecs::Entity;
 use okami_visual::{
     Transform,
-    okami_asset::{ContentPort, LoadState, Material, Resource, import::{BrushSet, ContentBrush}, registry},
+    okami_asset::{
+        ContentPort, LoadState, Material, Resource,
+        import::{BrushSet, ContentBrush, Neighbour, TileVariant},
+        registry,
+    },
     sprite::SpriteDraw,
 };
 use serde::de::DeserializeOwned;
@@ -64,10 +68,16 @@ impl Tile<'_> {
     /// As [`sprite`](Self::sprite), its colour `color` (linear RGBA,
     /// multiplied in).
     pub fn tinted(&self, event: &BrushEvent<Pixels>, color: Vec4) -> Option<MadeEntity> {
+        self.showing(event, color, self.uv_rect())
+    }
+
+    /// As [`tinted`](Self::tinted), showing the part `uv_rect` of the
+    /// texture instead (one of its brush's [variants](ContentBrush::variants)).
+    pub fn showing(&self, event: &BrushEvent<Pixels>, color: Vec4, uv_rect: [f32; 4]) -> Option<MadeEntity> {
         let sprite = SpriteDraw::new(self.material()?.clone())
             .with_size(event.now.cell_size())
             .with_anchor(Vec2::splat(0.5))
-            .with_uv_rect(self.uv_rect())
+            .with_uv_rect(uv_rect)
             .with_color(color);
         Some(MadeEntity::new("tile").with(Transform::from_translation(event.now.centre(event.cell))).with(sprite))
     }
@@ -162,59 +172,78 @@ impl Default for ColliderBrush {
     }
 }
 
-/// The engine's `surface` type's properties: a [`collider`](ColliderBrush)
-/// showing another brush's tile, `covered` (a brush of its set: `dirt`),
-/// while the cell above it is painted; its own on top (`ground`, grass
-/// and all). No `covered`, or none of that name: always its own.
+/// The engine's `surface` type's properties: as a
+/// [`collider`](ColliderBrush)'s. A surface shows its brush's
+/// [variant](ContentBrush::variants) whose surroundings hold (the one
+/// naming the most neighbours; a tie, the lower tile), its own tile if
+/// none does: ground's corners and edges, dirt under what's on it. A
+/// neighbour is filled when a solid brush (`collider`, `surface`) of the
+/// same set is painted there.
 #[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct SurfaceBrush {
     pub color: [f32; 4],
     pub layers: u32,
     pub mask: u32,
-    pub covered: String,
 }
 
 impl Default for SurfaceBrush {
     fn default() -> Self {
         let solid = ColliderBrush::default();
-        Self { color: solid.color, layers: solid.layers, mask: solid.mask, covered: String::new() }
+        Self { color: solid.color, layers: solid.layers, mask: solid.mask }
     }
 }
 
-/// The tile, tinted, and a box the size of the cell on `layers`, hitting
-/// `mask`: what `collider` and `surface` make.
-fn solid_tile(tile: &Tile<'_>, event: &BrushEvent<Pixels>, color: [f32; 4], layers: u32, mask: u32) -> Vec<MadeEntity> {
+/// The brush types whose cells fill a surface's neighbours.
+const SOLID: [&str; 2] = ["collider", "surface"];
+
+/// The tile (its part `uv_rect`), tinted, and a box the size of the cell
+/// on `layers`, hitting `mask`: what `collider` and `surface` make.
+fn solid_tile(tile: &Tile<'_>, uv_rect: [f32; 4], event: &BrushEvent<Pixels>, color: [f32; 4], layers: u32, mask: u32) -> Vec<MadeEntity> {
     let solid = Collider2D::rect(event.now.cell_size()).with_layers(layers).with_mask(mask);
-    match tile.tinted(event, Vec4::from_array(color)) {
+    match tile.showing(event, Vec4::from_array(color), uv_rect) {
         Some(sprite) => vec![sprite.with(solid)],
         None => vec![MadeEntity::new("tile").with(Transform::from_translation(event.now.centre(event.cell))).with(solid)],
     }
 }
 
-/// `surface`: made again when the cell above it changes.
+/// Whether the kind `kind` is a solid brush of `set`.
+fn is_solid(set: &BrushSet, kind: Option<&Arc<str>>) -> bool {
+    kind.and_then(|k| set.brush(k)).is_some_and(|b| SOLID.contains(&&*b.kind))
+}
+
+/// `surface`: made again when a neighbour becomes solid or stops being.
 fn surface() -> Arc<dyn Any + Send + Sync> {
     let made: ContentFn<Pixels> = Arc::new(|properties, tile, event| {
-        let above = event.cell + glam::IVec2::Y;
         if let Change::NeighbourChanged { at, was, now } = event.change {
-            // Only above, and only between empty and painted.
-            if at != above || (was == 0) == (now == 0) {
+            let d = at - event.cell;
+            let near = d.x.abs() <= 1 && d.y.abs() <= 1;
+            let palette = &event.now.palette;
+            let flipped = is_solid(tile.set, palette.kind(was)) != is_solid(tile.set, palette.kind(now));
+            if tile.brush.variants.is_empty() || !near || !flipped {
                 return Ok(None);
             }
         }
         let p: SurfaceBrush = read_props(properties)?;
-        let shown = Tile { brush: surface_shows(&p, tile, event), set: tile.set };
-        Ok(Some(solid_tile(&shown, event, p.color, p.layers, p.mask)))
+        Ok(Some(solid_tile(tile, surface_shows(tile, event), event, p.color, p.layers, p.mask)))
     });
     Arc::new(made)
 }
 
-/// The brush whose tile a `surface` shows: `covered`'s while the cell
-/// above is painted (if its set has one of that name), else its own.
-fn surface_shows<'a>(p: &SurfaceBrush, tile: &Tile<'a>, event: &BrushEvent<Pixels>) -> &'a ContentBrush {
-    let above = event.cell + glam::IVec2::Y;
-    let covered = !p.covered.is_empty() && event.kind_at(above).is_some();
-    covered.then(|| tile.set.brush(&p.covered)).flatten().unwrap_or(tile.brush)
+/// The part of the texture a `surface` shows: its best variant's, or its
+/// own tile's.
+fn surface_shows(tile: &Tile<'_>, event: &BrushEvent<Pixels>) -> [f32; 4] {
+    let filled = |n: Neighbour| {
+        let (x, y) = n.offset();
+        is_solid(tile.set, event.kind_at(event.cell + glam::IVec2::new(x, y)))
+    };
+    let holds = |v: &&TileVariant| v.when.iter().all(|&(n, f)| filled(n) == f);
+    // The most neighbours named; of those, the first (lowest tile).
+    let best = tile.brush.variants.iter().filter(holds).fold(None::<&TileVariant>, |best, v| match best {
+        Some(b) if b.when.len() >= v.when.len() => Some(b),
+        _ => Some(v),
+    });
+    best.map_or(tile.uv_rect(), |v| v.uv_rect)
 }
 
 /// One of the engine's content brush types: its name, make, defaults and
@@ -232,7 +261,7 @@ pub(super) fn engine_types() -> [EngineType; 3] {
         ),
         (
             "collider",
-            content_fn::<Pixels, ColliderBrush>(|p, tile, event| solid_tile(tile, event, p.color, p.layers, p.mask)),
+            content_fn::<Pixels, ColliderBrush>(|p, tile, event| solid_tile(tile, tile.uv_rect(), event, p.color, p.layers, p.mask)),
             defaults_of::<ColliderBrush>(),
             0,
         ),
@@ -389,14 +418,19 @@ mod tests {
     use super::*;
     use crate::voxel::PixelGrid;
 
-    fn brush(name: &str, tile: u32) -> ContentBrush {
+    fn brush(name: &str, kind: &str, tile: u32) -> ContentBrush {
         ContentBrush {
             name: name.into(),
-            kind: "surface".into(),
+            kind: kind.into(),
             tile,
             uv_rect: [tile as f32, 0.0, 0.0, 0.0],
             properties: toml::Table::new(),
+            variants: Vec::new(),
         }
+    }
+
+    fn variant(tile: u32, when: &[(Neighbour, bool)]) -> TileVariant {
+        TileVariant { tile, uv_rect: [tile as f32, 0.0, 0.0, 0.0], when: when.to_vec() }
     }
 
     fn event(grid: &PixelGrid, cell: IVec2, change: Change<Pixels>) -> BrushEvent<Pixels> {
@@ -404,37 +438,51 @@ mod tests {
     }
 
     #[test]
-    fn a_surface_shows_what_covers_it_while_the_cell_above_is_painted() {
+    fn a_surface_shows_the_variant_its_solid_surroundings_choose() {
+        use Neighbour::*;
+        let mut ground = brush("ground", "surface", 0);
+        ground.variants = vec![
+            variant(1, &[(Above, true)]),
+            variant(8, &[(Above, false), (Left, false)]),
+            variant(9, &[(Above, false), (Right, false)]),
+            variant(12, &[(Above, true), (Left, true), (AboveLeft, false)]),
+        ];
         let set = BrushSet {
             material: None,
             texture: String::new(),
-            columns: 2,
-            rows: 1,
-            brushes: vec![brush("ground", 0), brush("dirt", 1)],
+            columns: 4,
+            rows: 4,
+            brushes: vec![ground, brush("dirt", "collider", 1), brush("coin", "pickup", 3)],
         };
         let tile = Tile { brush: &set.brushes[0], set: &set };
-        let p = SurfaceBrush { covered: "dirt".into(), ..SurfaceBrush::default() };
-        let mut grid = PixelGrid::new(Vec2::ONE, UVec2::splat(4)).with_kind(1, "ground").with_kind(2, "coin");
-        grid.paint(IVec2::ZERO, 1).paint(IVec2::new(1, 0), 1);
-        let shows = |grid: &PixelGrid| surface_shows(&p, &tile, &event(grid, IVec2::ZERO, Change::Create)).name.clone();
-        assert_eq!(&*shows(&grid), "ground", "beside isn't above");
+        let mut grid = PixelGrid::new(Vec2::ONE, UVec2::splat(4)).with_kind(1, "ground").with_kind(2, "coin").with_kind(3, "dirt");
+        let shows = |grid: &PixelGrid| surface_shows(&tile, &event(grid, IVec2::ZERO, Change::Create))[0] as u32;
+        grid.paint(IVec2::ZERO, 1).paint(IVec2::new(-1, 0), 1).paint(IVec2::new(1, 0), 1);
+        assert_eq!(shows(&grid), 0, "on top, sides filled: its own");
         grid.paint(IVec2::new(0, 1), 2);
-        assert_eq!(&*shows(&grid), "dirt", "anything above covers it");
-        let none = SurfaceBrush::default();
-        assert_eq!(&*surface_shows(&none, &tile, &event(&grid, IVec2::ZERO, Change::Create)).name, "ground", "no `covered`");
-        let missing = SurfaceBrush { covered: "mud".into(), ..SurfaceBrush::default() };
-        assert_eq!(&*surface_shows(&missing, &tile, &event(&grid, IVec2::ZERO, Change::Create)).name, "ground", "none of that name");
+        assert_eq!(shows(&grid), 0, "a coin above isn't solid");
+        grid.paint(IVec2::new(-1, 1), 3).paint(IVec2::new(0, 1), 3);
+        assert_eq!(shows(&grid), 1, "dirt above (and above-left): covered");
+        grid.paint(IVec2::new(-1, 1), 0);
+        assert_eq!(shows(&grid), 12, "the inner corner names more than covered");
+        grid.paint(IVec2::new(0, 1), 0).paint(IVec2::new(-1, 0), 0);
+        assert_eq!(shows(&grid), 8, "left and above empty: the corner");
+        grid.paint(IVec2::new(1, 0), 0);
+        assert_eq!(shows(&grid), 8, "both corners hold: the lower tile");
 
-        // It hears only the cell above going between empty and painted.
+        // It hears a neighbour becoming solid or not, nothing else.
         let make = surface();
         let make = make.downcast_ref::<ContentFn<Pixels>>().unwrap();
         let heard = |at: IVec2, was, now| {
             make(&toml::Table::new(), &tile, &event(&grid, IVec2::ZERO, Change::NeighbourChanged { at, was, now })).unwrap().is_some()
         };
-        assert!(heard(IVec2::new(0, 1), 0, 2), "painted above");
-        assert!(heard(IVec2::new(0, 1), 2, 0), "erased above");
-        assert!(!heard(IVec2::new(0, 1), 1, 2), "repainted above: covered either way");
-        assert!(!heard(IVec2::new(1, 0), 0, 1), "beside");
-        assert!(!heard(IVec2::new(0, -1), 0, 1), "below");
+        assert!(heard(IVec2::new(0, 1), 0, 3), "dirt painted above");
+        assert!(heard(IVec2::new(-1, -1), 1, 0), "a diagonal erased");
+        assert!(!heard(IVec2::new(0, 1), 0, 2), "a coin isn't solid");
+        assert!(!heard(IVec2::new(0, 1), 1, 3), "ground to dirt: solid either way");
+        let plain = brush("plain", "surface", 2);
+        let plain = Tile { brush: &plain, set: &set };
+        let change = Change::NeighbourChanged { at: IVec2::new(0, 1), was: 0, now: 3 };
+        assert!(make(&toml::Table::new(), &plain, &event(&grid, IVec2::ZERO, change)).unwrap().is_none(), "no variants: deaf");
     }
 }

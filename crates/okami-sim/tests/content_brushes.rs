@@ -28,7 +28,8 @@ rows = 2
 
 [generators.tiles.nodes.sheet.tiles]
 0 = { name = "ground", type = "collider", layers = 2 }
-1 = { name = "grass", type = "surface", covered = "ground" }
+1 = { name = "grass", type = "surface" }
+2 = { variant_of = "grass", above = "filled" }
 3 = { name = "coin", type = "pickup", value = 5 }
 5 = { name = "mystery", type = "nothing_registered" }
 
@@ -101,7 +102,7 @@ fn a_grids_content_brushes_make_what_their_types_make() {
     let infos = types.content_type_infos();
     let names: Vec<&str> = infos.iter().map(|t| t.name.as_str()).collect();
     assert_eq!(names, ["sprite", "collider", "surface", "pickup"]);
-    assert!(infos[2].properties.contains_key("covered"));
+    assert!(infos[2].properties.contains_key("layers"));
     assert_eq!(infos[3].properties.get("value").and_then(|v| v.as_integer()), Some(0));
     assert!(infos[1].properties.contains_key("layers") && infos[1].properties.contains_key("color"));
     assert_eq!(infos[0].grid, "pixels");
