@@ -41,9 +41,9 @@
 //! answer is recorded here.
 //!
 //! **Scenes only** ([`ContentBrowser::scenes`], the app `"scenes"`: VS
-//! Code's Scenes view): the same browser showing every scene file of the
-//! content folder (`.scene.toml`, `.prefab.toml`), whatever folder it's
-//! in, as one list of tiles: no folders, no importing; going inside,
+//! Code's Scenes view): the same browser showing every scene of the
+//! content folder (`.scene.toml`; prefabs, `.prefab.toml`, left out),
+//! whatever folder it's in, as one list of tiles: no folders, no importing; going inside,
 //! opening, renaming and deleting as anywhere.
 //!
 //! **Thumbnails** (okami-preview's `okami-thumbnails`, drawn after each
@@ -446,7 +446,7 @@ struct State {
     new_folder: Option<(String, String, bool)>,
     outgoing: Vec<String>,
     error: Option<String>,
-    /// Every scene file, wherever it is, instead of a folder at a time
+    /// Every scene (not prefab), wherever it is, instead of a folder at a time
     /// ([`ContentBrowser::scenes`]).
     scenes_only: bool,
 }
@@ -493,8 +493,8 @@ impl ContentBrowser {
         Self::default()
     }
 
-    /// The browser showing only scene files, every one in the content
-    /// folder whatever folder it's in (the Scenes view).
+    /// The browser showing only scenes (`.scene.toml`, not prefabs), every
+    /// one in the content folder whatever folder it's in (the Scenes view).
     pub fn scenes() -> Self {
         let mut browser = Self::default();
         browser.state.scenes_only = true;
@@ -1124,7 +1124,7 @@ impl State {
         if self.scenes_only {
             let filter = self.filter.to_lowercase();
             let files = (self.files.keys())
-                .filter(|f| is_scene(f) && (filter.is_empty() || f.to_lowercase().contains(&filter)))
+                .filter(|f| f.ends_with(".scene.toml") && (filter.is_empty() || f.to_lowercase().contains(&filter)))
                 .cloned()
                 .collect();
             return (Vec::new(), files);
@@ -1139,7 +1139,7 @@ fn assets(ui: &mut Ui, s: &mut State) {
     ui.horizontal(|ui| {
         let inside = s.inside.clone();
         if s.scenes_only && inside.is_none() {
-            ui.label(RichText::new("Scenes").strong()).on_hover_text("every scene and prefab in the content folder");
+            ui.label(RichText::new("Scenes").strong()).on_hover_text("every scene in the content folder (prefabs left out)");
         } else if let Some(folder) = assets::breadcrumb(ui, &s.folder.clone(), inside.is_some()) {
             s.open_folder(&folder);
         }
@@ -2067,11 +2067,12 @@ mod tests {
         );
         let (dirs, files) = b.state.entries("");
         assert!(dirs.is_empty());
-        assert_eq!(files, ["deep/er/cave.scene.toml", "main.scene.toml", "prefabs/door.prefab.toml", "scenes/level.scene.toml"]);
+        // Prefabs left out.
+        assert_eq!(files, ["deep/er/cave.scene.toml", "main.scene.toml", "scenes/level.scene.toml"]);
         // The same in any folder; the filter matches the path.
-        assert_eq!(b.state.entries("scenes").1.len(), 4);
-        b.state.filter = "PREFAB".into();
-        assert_eq!(b.state.entries("").1, ["prefabs/door.prefab.toml"]);
+        assert_eq!(b.state.entries("scenes").1.len(), 3);
+        b.state.filter = "DEEP".into();
+        assert_eq!(b.state.entries("").1, ["deep/er/cave.scene.toml"]);
         // The ordinary browser is unchanged.
         assert!(!ContentBrowser::new().state.scenes_only);
     }
