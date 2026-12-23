@@ -23,6 +23,7 @@
 "use strict";
 
 const vscode = require("vscode");
+const { placement } = require("./propertiesPlacement");
 const { webviewHtml } = require("./webviewHtml");
 const undoHub = require("./undoHub");
 const assetDrag = require("./assetDrag");
@@ -55,6 +56,18 @@ let media;
 /** @type {vscode.OutputChannel} */
 let log;
 
+/** The newest size an okami editor reported of itself (`noteEditorSize`). @type {{ width: number, height: number } | null} */
+let editorSize = null;
+
+/**
+ * An okami editor's size (the scene editor's viewport, as it resizes): the
+ * editor area's shape, so a new Properties tab can open below a tall one.
+ * @param {number} width @param {number} height
+ */
+function noteEditorSize(width, height) {
+  if (width > 0 && height > 0) editorSize = { width, height };
+}
+
 /** @param {any} message */
 function post(message) {
   if (view && ready) view.webview.postMessage(message);
@@ -71,12 +84,28 @@ function register(context, output) {
   context.subscriptions.push(vscode.commands.registerCommand("okami.showProperties", () => reveal()));
 }
 
-/** Make the Properties tab, beside the active editor, without focus. */
-function create() {
+/**
+ * Make the Properties tab, without focus: beside the active editor, or
+ * below it when it's the only group and taller than wide (a second group
+ * stacked under it: `vscode.setEditorLayout`, which keeps focus where it is).
+ */
+async function create() {
+  let viewColumn = vscode.ViewColumn.Beside;
+  if (placement(vscode.window.tabGroups.all.length, editorSize) === "below") {
+    try {
+      // orientation 1: groups top to bottom.
+      await vscode.commands.executeCommand("vscode.setEditorLayout", { orientation: 1, groups: [{}, {}] });
+      viewColumn = vscode.ViewColumn.Two;
+    } catch (err) {
+      log.appendLine(`properties: couldn't split below (${err}); beside`);
+    }
+  }
+  // Made meanwhile (two reveals at once): that one.
+  if (view) return;
   const panel = vscode.window.createWebviewPanel(
     "okami.properties",
     "Properties",
-    { viewColumn: vscode.ViewColumn.Beside, preserveFocus: true },
+    { viewColumn, preserveFocus: true },
     // Keep the WebAssembly app alive while the tab is hidden.
     { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [media] },
   );
@@ -185,7 +214,7 @@ function forget(source) {
  * @returns {Promise<boolean>}
  */
 async function reveal() {
-  if (!view) create();
+  if (!view) await create();
   else if (!view.visible) view.reveal(view.viewColumn, true);
   return false;
 }
@@ -195,4 +224,4 @@ function send(message) {
   post(message);
 }
 
-module.exports = { register, track, follow, update, setContext, forget, send, stream, reveal };
+module.exports = { register, track, follow, update, setContext, forget, send, stream, reveal, noteEditorSize };

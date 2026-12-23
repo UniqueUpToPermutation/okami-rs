@@ -360,7 +360,13 @@ panes, was removed with them: one pane each needs none.
 
 A webview **panel** in the editor area (`okami.properties`, "Properties";
 owner's choice), made on demand by `reveal()` beside the active editor
-(`ViewColumn.Beside`, `preserveFocus: true`, so it never takes focus),
+(`ViewColumn.Beside`, `preserveFocus: true`, so it never takes focus), or
+**below it when it's the only group and taller than wide** (owner,
+2026-12-22): VS Code doesn't tell extensions the editor area's size, so
+the scene editor's `resize` (its viewport, filling its group) is noted
+(`noteEditorSize`) and `propertiesPlacement.placement` decides; below is a
+second group stacked under it (`vscode.setEditorLayout` orientation 1,
+which keeps focus); unknown shape (no scene editor yet): beside,
 or with *okami: Show Properties*; running `PropertiesApp` (`<body data-app="properties">`). It follows the
 okami tab that was **active last**, its *source* (`propertiesView.follow`
 on creation and on `onDidChangeViewState` → active; `forget` on dispose

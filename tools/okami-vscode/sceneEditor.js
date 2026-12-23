@@ -924,7 +924,10 @@ function attach(context, panel, document, dir, rel, file, log) {
       case "command": {
         const command = message.command;
         if (!command || typeof command.type !== "string") return;
-        if (command.type === "resize") size = command;
+        if (command.type === "resize") {
+          size = command;
+          properties.noteEditorSize(command.width, command.height);
+        }
         if (command.type === "gizmo") gizmo = command;
         if (command.type === "paint") {
           paint = command;
