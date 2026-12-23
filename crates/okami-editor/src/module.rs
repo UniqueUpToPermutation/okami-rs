@@ -38,7 +38,7 @@ use okami_protocol::scene::SceneCommand;
 use okami_visual::{
     Camera, MaterialValues, RenderSceneGlobals, Transform, ViewCamera,
     glam::Vec4,
-    okami_asset::{Asset, ContentPort, Font, Material, Mesh, Shader, Skeleton, Texture, import::LoadContext},
+    okami_asset::{Asset, ContentPort, Font, Material, Mesh, Shader, Skeleton, Texture, import::{BrushSet, LoadContext}},
 };
 
 use crate::{
@@ -106,6 +106,7 @@ pub fn add_editor(
     port::<Skeleton>(engine, &load);
     port::<Material>(engine, &load);
     port::<Scene>(engine, &load);
+    port::<BrushSet>(engine, &load);
 
     let camera = {
         let mut world = ecs.world_mut();

@@ -1,6 +1,6 @@
 # Design: brushes made in content
 
-**Status:** decided (2026-12-22), being built (§7): steps 1–3 built. Builds on
+**Status:** decided (2026-12-22), being built (§7): steps 1–3 and 5 built (step 4, the tile grid, next). Builds on
 [brushes.md](brushes.md) (the brush runtime, palettes, sets),
 [2d.md](2d.md) (pixel grids) and
 [scene-generators.md](scene-generators.md) (generator files, their
@@ -162,4 +162,10 @@ texture's name (for icons).
    tiles as icons.
 4. **Inspector**: the tileset node drawn; the tile grid in Properties,
    editing the file.
-5. **okami-demos**: the platformer's tiles as content brushes.
+5. **okami-demos**: the platformer's tiles as content brushes. Built:
+   `platformer.gen.toml`'s `tiles` generator; ground, dirt and brick the
+   engine's `collider` (a box per cell: the runner doesn't snag on their
+   seams, `tests/play.rs`), the coin, spike and flag the game's `pickup`
+   (`value`), `hazard` and `goal`; its chunk generator gone. The editor
+   needed a `BrushSet` port in its `LoadContext` (`okami-editor`'s
+   `module.rs`), beside the other kinds'.

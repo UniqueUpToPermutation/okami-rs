@@ -238,7 +238,7 @@ cargo doc -p okami-visual --no-deps --open           # browse the public API
   scene's top entity, an orthographic `Camera`; the editor's 2D view (flat: pan, zoom about the
   pointer, Space-drag) and a flat gizmo; step 3: okami-demos' platformer (run, jump, coins, spikes, a flag)
 - [design/content-brushes.md](docs/design/content-brushes.md): **brushes made in content** (decided,
-  2026-12-22; steps 1–2 built: the `tileset` node, the `brushes` output, `BrushSet`; brush types and `ContentBrushes` in the sim): a generator's
+  2026-12-22; steps 1–3 and 5 built: the `tileset` node, the `brushes` output, `BrushSet`; brush types and `ContentBrushes` in the sim; the palette's `brush_sets`; okami-demos' platformer painted with them): a generator's
   `brushes` output lists brushes cut from a tileset, each a brush type (the game's Rust, typed
   properties) with properties; grids' `sets` name such outputs; the tile grid edited in Properties
 - [design/tags.md](docs/design/tags.md): **tags** (built, 2026-12-11): the project's collection, hash
