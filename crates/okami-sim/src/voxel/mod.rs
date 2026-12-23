@@ -25,6 +25,7 @@
 //! descriptions, replacing what each brush or chunk made before.
 
 mod content;
+pub(crate) use content::note_content_types;
 mod dim;
 mod grid;
 mod made;
@@ -44,7 +45,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::GameBlock;
 
-pub use content::{ColliderBrush, ContentBrushes, ContentFn, SpriteBrush, Tile};
+pub use content::{ColliderBrush, ContentBrushes, ContentFn, ContentTypeInfo, SpriteBrush, Tile, registered_content_types};
 pub use dim::{Dim, Pixels, Voxels};
 pub use grid::{Grid, MAX_CHUNK, Palette, PixelGrid, VoxelCells, VoxelGrid, VoxelHit};
 pub use made::{BrushMade, BrushOverride, BrushSpawner, Made, MadeEntity, MadeKey, VoxelMade, VoxelMadeLinks};
@@ -630,6 +631,9 @@ pub struct VoxelTypes {
     /// Content brush types ([`content`]): each a [`ContentFn`] of its
     /// dimension.
     content: Vec<(Arc<str>, Arc<dyn std::any::Any + Send + Sync>, GridKind)>,
+    /// Each content brush type's default properties (its `P::default()`),
+    /// by name and dimension: what an editor offers.
+    content_defaults: Vec<(Arc<str>, GridKind, toml::Table)>,
     /// What loads content brush sets (none: their brushes make nothing).
     brush_sets: Option<ContentPort<BrushSet>>,
 }
@@ -714,8 +718,9 @@ impl VoxelTypes {
     /// `collider`: [`SpriteBrush`], [`ColliderBrush`]).
     pub fn with_engine_types() -> Self {
         let mut types = Self::default();
-        for (name, make) in content::engine_types() {
+        for (name, make, defaults) in content::engine_types() {
             types.content.push((name.into(), make, GridKind::Pixels));
+            types.content_defaults.push((name.into(), GridKind::Pixels, defaults));
         }
         types
     }
@@ -724,7 +729,7 @@ impl VoxelTypes {
     /// a brush of this type in a brush set makes what `make` does, given
     /// the brush's properties read as `P` (its default when it has none),
     /// its tile and the cell's event. Again under the same name: replaced.
-    pub fn content_type_of<D: Dim, P: DeserializeOwned + Default + 'static>(
+    pub fn content_type_of<D: Dim, P: DeserializeOwned + serde::Serialize + Default + 'static>(
         &mut self,
         name: &str,
         make: impl Fn(&P, &Tile<'_>, &BrushEvent<D>) -> Vec<MadeEntity> + Send + Sync + 'static,
@@ -732,7 +737,9 @@ impl VoxelTypes {
         let name: Arc<str> = name.into();
         let dim = kind_of::<D>();
         self.content.retain(|(k, _, d)| !(*k == name && *d == dim));
-        self.content.push((name, content::content_fn::<D, P>(make), dim));
+        self.content_defaults.retain(|(k, d, _)| !(*k == name && *d == dim));
+        self.content.push((name.clone(), content::content_fn::<D, P>(make), dim));
+        self.content_defaults.push((name, dim, content::defaults_of::<P>()));
         self
     }
 
@@ -744,6 +751,23 @@ impl VoxelTypes {
     /// The content brush types' names, of both dimensions.
     pub fn content_types(&self) -> impl Iterator<Item = &Arc<str>> {
         self.content.iter().map(|(k, ..)| k)
+    }
+
+    /// The content brush types, each with its default properties: what
+    /// an editor offers a tile (`OKAMI_DESCRIBE=brush_types`).
+    pub fn content_type_infos(&self) -> Vec<ContentTypeInfo> {
+        self.content_defaults
+            .iter()
+            .map(|(name, dim, properties)| ContentTypeInfo {
+                name: name.to_string(),
+                grid: match dim {
+                    GridKind::Voxels => "voxels",
+                    GridKind::Pixels => "pixels",
+                }
+                .to_owned(),
+                properties: properties.clone(),
+            })
+            .collect()
     }
 
     /// The voxel brush type `kind`, looking `reach` cells around (0: only

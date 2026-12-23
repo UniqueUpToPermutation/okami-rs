@@ -98,6 +98,10 @@ pub enum PropertiesMessage {
         live: bool,
         #[serde(default)]
         preview: Option<NodePreview>,
+        /// The selected node, when it's a `tileset`: its tile grid
+        /// ([`crate::tileset`]), with the game's brush types.
+        #[serde(default)]
+        tileset: Option<crate::tileset::TilesetModel>,
     },
     /// From the live preview's process.
     Preview {
@@ -185,6 +189,8 @@ pub enum PropertiesRequest {
     /// Select `block` in the graph this view follows (a link's other end
     /// was clicked).
     Select { block: String },
+    /// For the material inspector followed: a `tileset` node's tile changed.
+    TileEdit { edit: crate::tileset::TileEdit },
     /// For the live preview's process.
     Preview { command: PreviewCommand },
     /// Start the live preview again (it stopped).
@@ -226,6 +232,8 @@ pub struct PropertiesApp {
     live: bool,
     previewing: Option<NodePreview>,
     preview: LivePreview,
+    /// The followed inspector's selected `tileset` node's tile grid.
+    tileset: Option<crate::tileset::TilesetForm>,
     outgoing: Vec<String>,
     error: Option<String>,
 }
@@ -239,6 +247,7 @@ impl Default for PropertiesApp {
             live: false,
             previewing: None,
             preview: LivePreview::default(),
+            tileset: None,
             outgoing: Vec::new(),
             error: None,
         }
@@ -258,7 +267,15 @@ impl PropertiesApp {
                 self.shown = Shown::Content(model, source);
                 self.live = false;
             }
-            Ok(PropertiesMessage::Block { engine, block, live, preview }) => {
+            Ok(PropertiesMessage::Block { engine, block, live, preview, tileset }) => {
+                self.tileset = match (tileset, self.tileset.take()) {
+                    (Some(model), Some(mut form)) => {
+                        form.set_model(model);
+                        Some(form)
+                    }
+                    (Some(model), None) => Some(crate::tileset::TilesetForm::new(model)),
+                    (None, _) => None,
+                };
                 if live && !self.preview.is_on() {
                     self.preview.turn_on();
                 }
@@ -393,14 +410,26 @@ impl PropertiesApp {
                     ui.weak("Select a file or folder in an okami content browser, a block in a compute graph, or an entity in a scene.");
                 }
                 Shown::Block(view) => {
-                    if self.live {
+                    if let Some(form) = &mut self.tileset {
+                        // A brush set has no preview: its tiles are it.
+                        if let Some(path) = form.texture().map(str::to_owned)
+                            && self.previews.request(&path, 0.0)
+                        {
+                            reads.push(path);
+                        }
+                        form.ui(ui, &self.previews);
+                        ui.add_space(8.0);
+                    } else if self.live {
                         // No title: the inspector's header says what's shown.
                         // As wide as the tab, up to a size that leaves room for the details.
                         self.preview.set_side(ui.available_width().min(PREVIEW_SIDE));
                         start_again = self.preview.ui(ui, PREVIEW_SIDE);
                         ui.add_space(8.0);
                     }
-                    view.show_details(ui);
+                    // A tileset's tiles stand alone until a block is selected.
+                    if self.tileset.is_none() || view.selected().is_some() {
+                        view.show_details(ui);
+                    }
                     jump = view.take_jump();
                     open_type = view.take_open_type();
                 }
@@ -432,6 +461,11 @@ impl PropertiesApp {
             if let Shown::Machine(form) = &mut self.shown {
                 for edit in form.take_edits() {
                     self.post(&PropertiesRequest::MachineEdit { edit });
+                }
+            }
+            if let Some(form) = &mut self.tileset {
+                for edit in form.take_edits() {
+                    self.post(&PropertiesRequest::TileEdit { edit });
                 }
             }
             if let Shown::Behaviour(form) = &mut self.shown {
@@ -776,4 +810,25 @@ mod tests {
         run(&mut app, vec![press(false)]);
         assert_eq!(app.take_outgoing(), [r#"{"type":"open_type","name":"x::Note"}"#]);
     }
+
+    #[test]
+    fn a_selected_tileset_shows_its_tiles_over_its_picture() {
+        let ctx = egui::Context::default();
+        let mut app = PropertiesApp::new();
+        let block = r#"{"type":"block","block":null,"live":false,"engine":{"revision":1,"mail_links":[],"workstreams":[]},
+            "tileset":{"node":"sheet","texture":"icons/platformer.png","columns":4,"rows":2,
+                       "tiles":{"0":{"name":"ground","type":"collider","properties":{}}},
+                       "types":[{"name":"collider","grid":"pixels","properties":{"layers":1}}]}}"#;
+        app.receive(block);
+        assert!(app.tileset.is_some(), "{:?}", app.error);
+        frame(&ctx, &mut app);
+        assert_eq!(app.take_outgoing(), [r#"{"type":"read","path":"icons/platformer.png"}"#], "its picture, once");
+        app.receive(block);
+        frame(&ctx, &mut app);
+        assert!(app.take_outgoing().is_empty());
+        // Another node: no tiles.
+        app.receive(r#"{"type":"block","block":null,"engine":{"revision":1,"mail_links":[],"workstreams":[]}}"#);
+        assert!(app.tileset.is_none());
+    }
+
 }

@@ -5,7 +5,7 @@
 
 const test = require("node:test");
 const assert = require("node:assert");
-const { describeSettings } = require("../describeSettings");
+const { describeSettings, describeBrushTypes } = require("../describeSettings");
 
 const SECTIONS = [{ module: "render", path: ["shadows"], title: "Shadows", properties: [] }];
 
@@ -45,4 +45,23 @@ test("an app that fails: its error lines say why", async () => {
 test("an app that never answers is given up on", async () => {
   const run = app(`setInterval(() => {}, 1000);`);
   await assert.rejects(describeSettings(run, { timeoutMs: 200 }), /no answer/);
+});
+
+const TYPES = [{ name: "collider", grid: "pixels", properties: { layers: 1 } }];
+
+test("brush types: the app's brush_types line", async () => {
+  const run = app(`
+    if (process.env.OKAMI_DESCRIBE !== "brush_types") process.exit(3);
+    console.log(JSON.stringify({ type: "brush_types", types: ${JSON.stringify(TYPES)} }));
+  `);
+  assert.deepStrictEqual(await describeBrushTypes(run), TYPES);
+});
+
+test("brush types: an app too old to say them is asked to be built again", async () => {
+  const run = app(`
+    console.log(JSON.stringify({ type: "ready", components: [], settings: [] }));
+    process.stdin.resume();
+    process.stdin.on("end", () => process.exit(0));
+  `);
+  await assert.rejects(describeBrushTypes(run), /build it again/);
 });

@@ -45,6 +45,7 @@ pub mod material;
 pub mod preview;
 pub mod project_settings;
 pub mod properties;
+pub mod tileset;
 pub mod timeline;
 #[cfg(target_arch = "wasm32")]
 mod web;

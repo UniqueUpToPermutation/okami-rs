@@ -37,7 +37,7 @@ tiles = "sheet"
 "#;
 
 /// The game's `pickup` type's properties.
-#[derive(Debug, Clone, Default, serde::Deserialize)]
+#[derive(Debug, Clone, Default, serde::Deserialize, serde::Serialize)]
 struct Pickup {
     value: u32,
 }
@@ -95,6 +95,13 @@ fn a_grids_content_brushes_make_what_their_types_make() {
             .with(Transform::from_translation(event.now.centre(event.cell)))
             .with(Coin(p.value, tile.number()))]
     });
+    // Each type says its properties' defaults, for the editor.
+    let infos = types.content_type_infos();
+    let names: Vec<&str> = infos.iter().map(|t| t.name.as_str()).collect();
+    assert_eq!(names, ["sprite", "collider", "pickup"]);
+    assert_eq!(infos[2].properties.get("value").and_then(|v| v.as_integer()), Some(0));
+    assert!(infos[1].properties.contains_key("layers") && infos[1].properties.contains_key("color"));
+    assert_eq!(infos[0].grid, "pixels");
     types.set_brush_sets(Some(ContentPort::direct::<BrushesImporter>(&root, |_| {})));
     let queue: Arc<Mutex<Vec<SetPixels>>> = Arc::default();
     let editor = okami_sim::GameBlock::new("editor", Editor { edits: okami_block::Outbox::default(), queue: queue.clone() });

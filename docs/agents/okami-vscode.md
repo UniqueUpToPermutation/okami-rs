@@ -417,7 +417,14 @@ inspector's live preview):
   which prints `{ type: "settings", settings }` and exits; `OKAMI_EDITOR`
   set too, so an app from before that mode runs as the helper, its
   `ready` taken and the helper stopped, never as the game); meanwhile, or
-  if it fails, `note` says so in place of the sections. The view
+  if it fails, `note` says so in place of the sections. (The same runner,
+  `describeBrushTypes`, asks for `OKAMI_DESCRIBE=brush_types`: the game's
+  content brush types for an inspector's tile grid. `brushTypes.js` keeps
+  them per project, asked once, forgotten when a `.rs` file is saved,
+  asked again no sooner than 30 s after a failure; the inspector panel
+  adds them to a `block` with a `tileset`, answers the tile grid's `read`
+  of its picture and passes its `tile_edit`s to the inspector, which
+  writes them.) The view
   reads each value at `[modules.<module>.<path>]` (unset: the schema's
   default) and an edit makes the file's new text with `toml_edit` (tables
   made as headers, comments kept; a reset removes the key), posted as

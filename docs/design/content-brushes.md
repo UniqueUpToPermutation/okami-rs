@@ -1,6 +1,6 @@
 # Design: brushes made in content
 
-**Status:** decided (2026-12-22), being built (§7): steps 1–3 and 5 built (step 4, the tile grid, next). Builds on
+**Status:** decided (2026-12-22), built (§7): steps 1–5. Builds on
 [brushes.md](brushes.md) (the brush runtime, palettes, sets),
 [2d.md](2d.md) (pixel grids) and
 [scene-generators.md](scene-generators.md) (generator files, their
@@ -145,6 +145,22 @@ texture's name (for icons).
   type's fields, from `P`'s defaults), written into the node's `tiles`
   table (`toml_edit`, the rest of the file kept), one edit per change.
   The inspector's first edit that isn't a layout or a comment.
+  Built: the inspector's `block` message carries the selected `tileset`
+  node (`okami-webview`'s `tileset::TilesetModel`: its picture, from a
+  texture parameter's default or a path; columns, rows; its tiles from
+  the file's text); the extension adds the game's types, asked once per
+  project of its app (`OKAMI_DESCRIBE=brush_types`: the content and sim
+  modules configured, the game registering them; each type's properties
+  its `P::default()`, so `P` is `Serialize` too), forgotten when a `.rs`
+  file is saved. Properties draws the picture cut into tiles (blank ones
+  dimmed) in place of the live preview; a click opens the tile's form:
+  its type (the game's, then any others the file uses; none: blank), name
+  (unique; a new brush `tile<N>`), and the type's properties (numbers,
+  booleans, strings, colours; each its default until set, ↺ back to it;
+  a type change keeps only what the new type has). Each change is a
+  `tile_edit`, written by the inspector into the node's `tiles` table
+  (`tileset::with_tile`; tiles in number order), with its undo. The
+  graph's node itself isn't drawn as its tiles yet.
 
 ## 6. Open
 

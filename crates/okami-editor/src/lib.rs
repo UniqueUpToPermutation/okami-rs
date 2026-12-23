@@ -94,7 +94,7 @@ pub fn main(registry: Registry) -> ExitCode {
             .unwrap_or_else(|| PathBuf::from("."))
     };
     if let Ok(what) = std::env::var(DESCRIBE_VAR) {
-        return describe(&start(), &what);
+        return describe(&start(), &what, &registry);
     }
     if std::env::var_os(THUMBNAILS_VAR).is_some() {
         return run_thumbnails(&start(), registry);
@@ -108,7 +108,7 @@ pub fn main(registry: Registry) -> ExitCode {
 /// [`main`] for a program that knows its project (examples).
 pub fn run_project(start: &Path, registry: Registry) -> ExitCode {
     if let Ok(what) = std::env::var(DESCRIBE_VAR) {
-        return describe(start, &what);
+        return describe(start, &what, &registry);
     }
     if std::env::var_os(THUMBNAILS_VAR).is_some() {
         return run_thumbnails(start, registry);
@@ -120,20 +120,31 @@ pub fn run_project(start: &Path, registry: Registry) -> ExitCode {
 }
 
 /// [`DESCRIBE_VAR`]'s mode: what `what` names, of the project containing
-/// `start`, as one JSON line on stdout.
-pub fn describe(start: &Path, what: &str) -> ExitCode {
-    if what != "settings" {
-        eprintln!("error: {DESCRIBE_VAR}={what}: only `settings` can be described");
-        return ExitCode::FAILURE;
-    }
+/// `start`, as one JSON line on stdout: `settings` (its live settings), or
+/// `brush_types` (its game's content brush types, with their properties'
+/// defaults: `registry`'s content and sim modules configured).
+pub fn describe(start: &Path, what: &str, registry: &Registry) -> ExitCode {
     let project = match Project::find(start) {
         Ok(project) => project,
         Err(err) => {
-            eprintln!("error: the project's settings couldn't be described: {err}");
+            eprintln!("error: the project couldn't be described: {err}");
             return ExitCode::FAILURE;
         }
     };
-    let line = describe_settings(project.engine());
+    let line = match what {
+        "settings" => describe_settings(project.engine()),
+        "brush_types" => match describe_brush_types(&project, registry) {
+            Ok(line) => line,
+            Err(err) => {
+                eprintln!("error: the game's brush types couldn't be described: {err}");
+                return ExitCode::FAILURE;
+            }
+        },
+        _ => {
+            eprintln!("error: {DESCRIBE_VAR}={what}: only `settings` and `brush_types` can be described");
+            return ExitCode::FAILURE;
+        }
+    };
     let mut out = std::io::stdout().lock();
     if writeln!(out, "{line}").and_then(|()| out.flush()).is_err() {
         return ExitCode::FAILURE;
@@ -146,6 +157,40 @@ fn describe_settings(config: &EngineConfig) -> String {
     // `json!` builds a `serde_json::Value` from JSON-like syntax; the
     // sections are `Serialize` (they go in `ready` too), so they nest as-is.
     serde_json::json!({ "type": "settings", "settings": live_settings(&render_module_name(config)) }).to_string()
+}
+
+/// The game's content brush types, as one line (`{ type: "brush_types",
+/// types: [{ name, grid, properties }] }`): the project's content and sim
+/// modules configured (the sim paused, without Play or a scene: nothing
+/// runs), which has the game register them.
+fn describe_brush_types(project: &Project, registry: &Registry) -> Result<String, String> {
+    let mut config: EngineConfig = project.engine().clone();
+    // Content too: a game may load assets as it registers (they're only
+    // asked for: nothing steps). Not built: what's built is enough.
+    config.modules.retain(|m| m.kind == "content" || m.kind == "sim");
+    if !config.modules.iter().any(|m| m.kind == "sim") {
+        return Err("the project has no sim module".into());
+    }
+    for module in &mut config.modules {
+        let mut table = module.settings.table().clone();
+        if module.kind == "content" {
+            table.insert("build".into(), false.into());
+        } else {
+            table.remove("scene");
+            table.insert("paused".into(), true.into());
+            table.insert("play".into(), false.into());
+        }
+        module.settings = Settings::new(table);
+    }
+    let project = Project::in_memory(project.root(), project.name(), config).without_vscode();
+    let mut runtime = okami_engine::Runtime::start(project, registry);
+    let failed: Vec<String> = runtime.failed().iter().map(|f| f.to_string()).collect();
+    runtime.shut_down();
+    if !failed.is_empty() {
+        return Err(failed.join("; "));
+    }
+    let types = okami_sim::voxel::registered_content_types();
+    Ok(serde_json::json!({ "type": "brush_types", "types": types }).to_string())
 }
 
 /// What the project's config calls its render module (`render` if it has none).

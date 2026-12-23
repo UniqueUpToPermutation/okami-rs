@@ -28,6 +28,8 @@ const materialPreview = require("./materialPreview");
 const projects = require("./projects");
 const properties = require("./propertiesView");
 const { webviewHtml } = require("./webviewHtml");
+const brushTypes = require("./brushTypes");
+const { helperRun } = require("./sceneText");
 
 /** The custom editor's view type (package.json `customEditors`). */
 const VIEW_TYPE = "okami.inspector";
@@ -64,6 +66,11 @@ function register(context, log) {
     }
   };
   context.subscriptions.push(
+    // The game's code changed: its brush types may have (asked again when
+    // a tileset is shown next).
+    vscode.workspace.onDidSaveTextDocument((doc) => {
+      if (doc.fileName.endsWith(".rs")) brushTypes.forget();
+    }),
     vscode.commands.registerCommand("okami.inspectMaterial", run),
     vscode.commands.registerCommand("okami.inspectFunction", run),
     // Ctrl+S in an inspector (package.json `keybindings`): its file and
@@ -180,11 +187,18 @@ function attach(context, panel, document, dir, rel, file, log) {
   let block = null;
   /** The selected node, shown by the preview: `{ node?, output? }`, or null. @type {any} */
   let selected = null;
+  /** The selected node when it's a `tileset`: its tile grid (in Properties), or null. @type {any} */
+  let tileset = null;
   /** @type {import("./propertiesView").Source} */
   const source = {
     state: null,
     handle: (/** @type {any} */ message) => {
       if (message.type === "select" && typeof message.block === "string") post({ type: "select_block", block: message.block });
+      // A tile changed in the tile grid: written by the inspector (its
+      // text, as an edit of the file, with its undo).
+      else if (message.type === "tile_edit" && message.edit) post({ type: "tile_edit", edit: message.edit });
+      // The tileset's picture, for the tile grid.
+      else if (message.type === "read" && typeof message.path === "string") properties.stream(source, content.readPreview(root, message.path));
       // The preview's square: a frame shown, the camera, what to show; start again.
       else if (message.type === "preview" && previewing && message.command && typeof message.command.type === "string") {
         previewing.send(message.command);
@@ -213,9 +227,21 @@ function attach(context, panel, document, dir, rel, file, log) {
   // (No blocks yet, or an inspection that failed: the preview still.)
   const showBlock = () => {
     const engine = blocks || (live ? { revision: 0, workstreams: [], mail_links: [] } : null);
+    // A tileset: the game's brush types with it (asked once per project;
+    // shown again when they come).
+    const tiles = tileset
+      ? (() => {
+          const known = brushTypes.brushTypes(dir, helperRun(dir), () => !disposed && showBlock(), {
+            log: (line) => log.appendLine(`inspector: ${line}`),
+          });
+          return { ...tileset, types: known.types, ...(known.note ? { types_note: known.note } : {}) };
+        })()
+      : null;
     properties.update(
       source,
-      engine ? { type: "block", engine, block, live, ...(selected ? { preview: selected } : {}) } : { type: "clear" },
+      engine
+        ? { type: "block", engine, block, live, ...(selected ? { preview: selected } : {}), ...(tiles ? { tileset: tiles } : {}) }
+        : { type: "clear" },
     );
   };
 
@@ -413,6 +439,7 @@ function attach(context, panel, document, dir, rel, file, log) {
         // a double-click: `show_properties`).
         block = typeof message.block === "string" ? message.block : null;
         selected = message.preview && typeof message.preview === "object" ? message.preview : null;
+        tileset = message.tileset && typeof message.tileset === "object" ? message.tileset : null;
         showBlock();
         return;
       case "show_properties":

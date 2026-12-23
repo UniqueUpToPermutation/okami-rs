@@ -171,16 +171,17 @@ impl<'a> Game<'a> {
     /// A content brush type for pixel grids (docs/design/content-brushes.md):
     /// a brush set's brush of type `name` makes what `make` does, given its
     /// properties read as `P` (its default when it has none), its tile and
-    /// the cell's event. The engine has `sprite` and `collider`.
+    /// the cell's event. The engine has `sprite` and `collider`. `P` is
+    /// `Serialize` too: its default is what an editor offers a tile.
     ///
     /// ```ignore
-    /// #[derive(serde::Deserialize, Default)]
+    /// #[derive(serde::Deserialize, serde::Serialize, Default)]
     /// struct Pickup { value: u32 }
     /// game.pixel_brush_type::<Pickup>("pickup", |p, tile, event| {
     ///     tile.sprite(event).map(|m| m.with(Coin { value: p.value })).into_iter().collect()
     /// });
     /// ```
-    pub fn pixel_brush_type<P: serde::de::DeserializeOwned + Default + 'static>(
+    pub fn pixel_brush_type<P: serde::de::DeserializeOwned + serde::Serialize + Default + 'static>(
         &mut self,
         name: &str,
         make: impl Fn(&P, &crate::voxel::Tile<'_>, &crate::voxel::PixelEvent) -> Vec<crate::voxel::MadeEntity>
@@ -308,6 +309,7 @@ impl Module for SimModule {
         if let Some(make) = &self.game {
             make(&mut game)?;
         }
+        crate::voxel::note_content_types(game.voxels.content_type_infos());
         okami_behaviour::declare_signals(std::mem::take(&mut game.signals));
         if self.settings.paused {
             if self.settings.play {

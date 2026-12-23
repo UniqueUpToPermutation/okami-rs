@@ -148,6 +148,11 @@ pub enum MaterialMessage {
     SelectBlock {
         block: String,
     },
+    /// The Properties tab changed a `tileset` node's tile (its tile grid):
+    /// written into the node's `tiles` table, as an edit of the file.
+    TileEdit {
+        edit: crate::tileset::TileEdit,
+    },
     #[serde(other)]
     Unknown,
 }
@@ -193,6 +198,10 @@ pub enum MaterialRequest {
         block: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         preview: Option<NodePreview>,
+        /// The selected node, when it's a `tileset`: its tile grid, shown
+        /// (and edited) in the Properties tab.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        tileset: Option<crate::tileset::TilesetModel>,
     },
     /// A node or block was double-clicked: open the Properties tab on it.
     ShowProperties,
@@ -285,7 +294,7 @@ pub struct MaterialInspector {
     live: LivePreview,
     /// The block (and node to preview) the Properties tab was last told
     /// of (`None`: not yet).
-    told_block: Option<(Option<String>, Option<NodePreview>)>,
+    told_block: Option<(Option<String>, Option<NodePreview>, Option<crate::tileset::TilesetModel>)>,
 }
 
 /// One change made to a file here: its text before and after.
@@ -328,6 +337,8 @@ enum FileChange {
     ResetLayout {
         prefix: String,
     },
+    /// A `tileset` node's tile, in its `tiles` table.
+    Tile(crate::tileset::TileEdit),
 }
 
 impl FileChange {
@@ -346,6 +357,10 @@ impl FileChange {
                 without_layout(&with_comment(text, tables, id, None)?, tables, place)
             }
             FileChange::ResetLayout { prefix } => without_layout_under(text, tables, prefix),
+            FileChange::Tile(edit) => match &tables.generator {
+                Some(generator) => crate::tileset::with_tile(text, generator, edit),
+                None => Err("a tileset is a generator's node".into()),
+            },
         }
     }
 }
@@ -542,6 +557,7 @@ impl MaterialInspector {
                 self.tab = Tab::Blocks;
                 self.blocks.select(&block);
             }
+            Ok(MaterialMessage::TileEdit { edit }) => self.change_file(None, FileChange::Tile(edit)),
             Ok(MaterialMessage::Unsaved { unsaved }) => self.unsaved = unsaved,
             Ok(MaterialMessage::Unknown) => {}
             Err(err) => self.error = Some(format!("couldn't read a message: {err}")),
@@ -737,15 +753,19 @@ impl MaterialInspector {
                     Previewed::Output(_) if prefix.is_empty() => Some(NodePreview { node: None, output: None }),
                     Previewed::Output(_) => None,
                 });
-                (block, preview)
+                let tileset = match self.view.selected_preview() {
+                    Some(Previewed::Node(node)) if self.preview_prefix().as_deref() == Some("") => self.tileset_model(&node),
+                    _ => None,
+                };
+                (block, preview, tileset)
             }
-            Tab::Blocks => (self.blocks.selected().map(str::to_owned), None),
+            Tab::Blocks => (self.blocks.selected().map(str::to_owned), None, None),
             _ => return,
         };
         if self.told_block.as_ref() != Some(&now) {
             self.told_block = Some(now.clone());
-            let (block, preview) = now;
-            self.post(&MaterialRequest::Block { block, preview });
+            let (block, preview, tileset) = now;
+            self.post(&MaterialRequest::Block { block, preview, tileset });
         }
         let opened = match self.tab {
             Tab::Graph => self.view.double_clicked(),
@@ -755,6 +775,43 @@ impl MaterialInspector {
         if opened {
             self.post(&MaterialRequest::ShowProperties);
         }
+    }
+
+    /// Node `node` of the inspected generator, if it's a `tileset`: what
+    /// the Properties tab's tile grid shows (its picture when its texture
+    /// is a picture: a parameter's default or a path; its tiles from the
+    /// file's text).
+    fn tileset_model(&self, node: &str) -> Option<crate::tileset::TilesetModel> {
+        let inspection = self.inspection.as_ref()?;
+        let found = inspection.graph.as_ref()?.nodes.iter().find(|n| n.id == node && n.op == "tileset")?;
+        let input = |name: &str| found.inputs.iter().find(|i| i.name == name);
+        let parameter = |name: &str| inspection.parameters.iter().find(|p| p.name == name);
+        let number = |name: &str| -> u32 {
+            let value = match input(name).and_then(|i| i.from.as_ref()) {
+                Some(okami_protocol::material::PortSource::Constant { value }) => value.values.first().copied(),
+                Some(okami_protocol::material::PortSource::Parameter { name, .. }) => {
+                    parameter(name).and_then(|p| p.value.as_ref()).and_then(|v| v.values.first().copied())
+                }
+                _ => None,
+            };
+            value.map_or(1, |v| v.max(1.0) as u32)
+        };
+        let picture = |path: &str| crate::preview::has_preview(path).then(|| path.to_owned());
+        let texture = input("texture").and_then(|i| match &i.from {
+            Some(okami_protocol::material::PortSource::Parameter { name, .. }) => parameter(name).and_then(|p| picture(&p.default)),
+            _ => picture(i.source.trim_matches('"')),
+        });
+        let generator = self.tables().generator?;
+        let tiles = self.text.as_deref().map(|t| crate::tileset::tiles_in(t, &generator, node)).unwrap_or_default();
+        Some(crate::tileset::TilesetModel {
+            node: node.to_owned(),
+            texture,
+            columns: number("columns"),
+            rows: number("rows"),
+            tiles,
+            types: Vec::new(),
+            types_note: None,
+        })
     }
 
     /// Whether a function is shown (rather than a material).
@@ -2484,4 +2541,67 @@ mod tests {
         app.enter(&pre);
         assert!(app.errors_here().is_empty(), "errors name the material's own nodes");
     }
+
+    /// A `brushes` output's inspection (as `okami-content-builder --inspect`
+    /// gives the platformer's), and its file.
+    const TILESET: &str = r#"{"type":"inspection","inspection":{
+        "path":"platformer.gen.toml","output":"tiles.brushes","kind":"brushes",
+        "outputs":[{"name":"tiles.brushes","kind":"brushes"}],"function":null,"domain":"brushes","blend":"opaque","double_sided":false,
+        "parameters":[{"name":"image","ty":"texture","default":"icons/platformer.png","value":null,"per":"material"}],
+        "graph":{"nodes":[{"id":"sheet","op":"tileset","doc":"","inputs":[
+            {"name":"texture","ty":"texture","source":"image","from":{"kind":"parameter","name":"image","path":[]}},
+            {"name":"columns","ty":"f32","source":"4.0","from":{"kind":"constant","value":{"ty":"f32","values":[4.0]}}},
+            {"name":"rows","ty":"f32","source":"2.0","from":{"kind":"constant","value":{"ty":"f32","values":[2.0]}}}],
+          "outputs":[{"name":"out","ty":"tileset"}],"stages":["fragment"]}],
+          "outputs":[{"name":"brushes","ty":"tileset","source":"sheet","from":{"kind":"node","node":"sheet","output":"out","path":[]}}]},
+        "functions":[],"compiled":null,"errors":[]},
+      "text":"[generators.tiles.parameters]\nimage = { type = \"texture\", default = \"icons/platformer.png\" }\n\n[generators.tiles.nodes.sheet]\nop = \"tileset\"\ntexture = \"image\"\ncolumns = 4\nrows = 2\n\n[generators.tiles.nodes.sheet.tiles]\n0 = { name = \"ground\", type = \"collider\" }\n\n[generators.tiles.outputs.brushes]\nkind = \"brushes\"\ntiles = \"sheet\"\n"}"#;
+
+    #[test]
+    fn a_selected_tileset_is_told_with_its_tiles_and_a_tile_edit_edits_the_file() {
+        let ctx = egui::Context::default();
+        let mut app = MaterialInspector::new();
+        app.receive(TILESET);
+        frame(&ctx, &mut app);
+        app.take_outgoing();
+        app.view.select_node("sheet");
+        frame(&ctx, &mut app);
+        let told: Vec<serde_json::Value> = app
+            .take_outgoing()
+            .iter()
+            .filter(|m| m.starts_with(r#"{"type":"block""#))
+            .map(|m| serde_json::from_str(m).unwrap())
+            .collect();
+        let tileset = &told.last().expect("told")["tileset"];
+        assert_eq!(tileset["node"], "sheet");
+        assert_eq!(tileset["texture"], "icons/platformer.png", "the parameter's picture");
+        assert_eq!((tileset["columns"].as_u64(), tileset["rows"].as_u64()), (Some(4), Some(2)));
+        assert_eq!(tileset["tiles"]["0"]["name"], "ground");
+
+        app.receive(
+            r#"{"type":"tile_edit","edit":{"node":"sheet","tile":3,"value":{"name":"coin","type":"pickup","properties":{"value":2}}}}"#,
+        );
+        let edits: Vec<serde_json::Value> = app
+            .take_outgoing()
+            .iter()
+            .filter(|m| m.starts_with(r#"{"type":"edit""#))
+            .map(|m| serde_json::from_str(m).unwrap())
+            .collect();
+        let after = edits.last().expect("an edit")["after"].as_str().unwrap().to_owned();
+        assert!(after.contains(r#"3 = { name = "coin", type = "pickup", value = 2 }"#), "{after}");
+        // Told again, with the tile.
+        frame(&ctx, &mut app);
+        let told: Vec<String> = app.take_outgoing().into_iter().filter(|m| m.starts_with(r#"{"type":"block""#)).collect();
+        assert!(told.last().is_some_and(|m| m.contains(r#""3":{"name":"coin""#)), "{told:?}");
+        // Undone: the file as it was.
+        app.receive(r#"{"type":"undo"}"#);
+        let undone: Vec<serde_json::Value> = app
+            .take_outgoing()
+            .iter()
+            .filter(|m| m.starts_with(r#"{"type":"edit""#))
+            .map(|m| serde_json::from_str(m).unwrap())
+            .collect();
+        assert!(undone.last().is_some_and(|m| !m["after"].as_str().unwrap().contains("coin")), "{undone:?}");
+    }
+
 }

@@ -93,8 +93,37 @@ pub(super) fn content_fn<D: Dim, P: DeserializeOwned + Default + 'static>(
     Arc::new(made)
 }
 
+/// A content brush type as an editor sees it: its name, the grids it's
+/// for (`pixels`, `voxels`) and its properties' defaults (`P::default()`).
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct ContentTypeInfo {
+    pub name: String,
+    pub grid: String,
+    pub properties: toml::Table,
+}
+
+/// `P::default()` as a table (empty if it isn't one).
+pub(super) fn defaults_of<P: serde::Serialize + Default>() -> toml::Table {
+    toml::Table::try_from(P::default()).unwrap_or_default()
+}
+
+/// The content brush types of the game the sim module was last
+/// configured with (set by it, once its game registered them): what
+/// `OKAMI_DESCRIBE=brush_types` says.
+static REGISTERED: std::sync::Mutex<Vec<ContentTypeInfo>> = std::sync::Mutex::new(Vec::new());
+
+/// What [`REGISTERED`] holds.
+pub fn registered_content_types() -> Vec<ContentTypeInfo> {
+    REGISTERED.lock().unwrap_or_else(|p| p.into_inner()).clone()
+}
+
+/// Record the game's content brush types (the sim module, configured).
+pub(crate) fn note_content_types(types: Vec<ContentTypeInfo>) {
+    *REGISTERED.lock().unwrap_or_else(|p| p.into_inner()) = types;
+}
+
 /// The engine's `sprite` type's properties: the tile tinted by `color`.
-#[derive(Debug, Clone, PartialEq, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct SpriteBrush {
     /// Linear RGBA, multiplied in (white: as drawn).
@@ -109,7 +138,7 @@ impl Default for SpriteBrush {
 
 /// The engine's `collider` type's properties: the tile and a box the
 /// size of its cell (a [`Collider2D`]), on `layers`, hitting `mask`.
-#[derive(Debug, Clone, PartialEq, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ColliderBrush {
     pub color: [f32; 4],
@@ -125,12 +154,13 @@ impl Default for ColliderBrush {
 }
 
 /// The engine's pixel brush types: `sprite` and `collider`.
-pub(super) fn engine_types() -> [(&'static str, Arc<dyn Any + Send + Sync>); 2] {
+pub(super) fn engine_types() -> [(&'static str, Arc<dyn Any + Send + Sync>, toml::Table); 2] {
     let tinted = |tile: &Tile<'_>, event: &BrushEvent<Pixels>, color: [f32; 4]| tile.tinted(event, Vec4::from_array(color));
     [
         (
             "sprite",
             content_fn::<Pixels, SpriteBrush>(move |p, tile, event| tinted(tile, event, p.color).into_iter().collect()),
+            defaults_of::<SpriteBrush>(),
         ),
         (
             "collider",
@@ -143,6 +173,7 @@ pub(super) fn engine_types() -> [(&'static str, Arc<dyn Any + Send + Sync>); 2] 
                     }
                 }
             }),
+            defaults_of::<ColliderBrush>(),
         ),
     ]
 }

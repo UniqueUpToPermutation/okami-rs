@@ -1,8 +1,11 @@
 // @ts-check
-// A project's live settings described without a scene open: its app run
-// with `OKAMI_DESCRIBE=settings` (okami-editor's `describe`) prints them
-// as one line, `{ type: "settings", settings }`, and exits. Project
-// Settings asks this when no scene editor has described them yet.
+// A project described by its app, run with `OKAMI_DESCRIBE=<what>`
+// (okami-editor's `describe`), which prints one line and exits:
+// - `settings`: its live settings, `{ type: "settings", settings }`, without
+//   a scene open. Project Settings asks this when no scene editor has
+//   described them yet.
+// - `brush_types`: its game's content brush types, `{ type: "brush_types",
+//   types }`, for the inspector's tile grid (in Properties).
 //
 // `OKAMI_EDITOR` is set too: an app built before the describe mode
 // existed starts as the scene editor's helper instead (never as the
@@ -24,9 +27,42 @@ const STDERR_LINES = 20;
  * @param {{ log?: (line: string) => void, timeoutMs?: number }} [options]
  * @returns {Promise<any[]>}
  */
-function describeSettings(run, { log = () => {}, timeoutMs = TIMEOUT_MS } = {}) {
+function describeSettings(run, options = {}) {
+  return describe(run, "settings", (event) => {
+    if (event.type === "settings" || event.type === "ready") return Array.isArray(event.settings) ? event.settings : [];
+    return undefined;
+  }, options);
+}
+
+/**
+ * The game's content brush types the program `run` describes
+ * (`OKAMI_DESCRIBE=brush_types`): `[{ name, grid, properties }]`, each
+ * type's properties its defaults. An app too old to say them starts as
+ * the helper (its `ready`): it's asked to be built again.
+ * @param {{ command: string, args: string[], cwd: string }} run
+ * @param {{ log?: (line: string) => void, timeoutMs?: number }} [options]
+ * @returns {Promise<any[]>}
+ */
+function describeBrushTypes(run, options = {}) {
+  return describe(run, "brush_types", (event) => {
+    if (event.type === "brush_types") return Array.isArray(event.types) ? event.types : [];
+    if (event.type === "ready") return new Error("the project's app is older than its brush types: build it again");
+    return undefined;
+  }, options);
+}
+
+/**
+ * Run `run` with `OKAMI_DESCRIBE=what`: the first line `accept` takes
+ * (not `undefined`; an `Error` rejects).
+ * @param {{ command: string, args: string[], cwd: string }} run
+ * @param {string} what
+ * @param {(event: any) => any} accept
+ * @param {{ log?: (line: string) => void, timeoutMs?: number }} [options]
+ * @returns {Promise<any>}
+ */
+function describe(run, what, accept, { log = () => {}, timeoutMs = TIMEOUT_MS } = {}) {
   return new Promise((resolve, reject) => {
-    const env = { ...process.env, OKAMI_DESCRIBE: "settings", OKAMI_EDITOR: "(project settings)" };
+    const env = { ...process.env, OKAMI_DESCRIBE: what, OKAMI_EDITOR: `(describing ${what})` };
     // It talks to VS Code on its pipes only, as the helper does.
     delete env.OKAMI_VSCODE;
     const child = spawn(run.command, run.args, { cwd: run.cwd, env, stdio: ["pipe", "pipe", "pipe"] });
@@ -44,13 +80,13 @@ function describeSettings(run, { log = () => {}, timeoutMs = TIMEOUT_MS } = {}) 
       stop();
     }, timeoutMs);
     timer.unref();
-    /** @param {Error | null} error @param {any[]} [settings] */
-    const finish = (error, settings) => {
+    /** @param {Error | null} error @param {any} [value] */
+    const finish = (error, value) => {
       if (done) return;
       done = true;
       clearTimeout(timer);
       if (error) reject(error);
-      else resolve(settings || []);
+      else resolve(value);
     };
     child.stdin.on("error", () => {});
     child.stdout.setEncoding("utf8");
@@ -64,8 +100,10 @@ function describeSettings(run, { log = () => {}, timeoutMs = TIMEOUT_MS } = {}) 
           log(line);
           continue;
         }
-        if (event && (event.type === "settings" || event.type === "ready")) {
-          finish(null, Array.isArray(event.settings) ? event.settings : []);
+        const taken = event && typeof event === "object" ? accept(event) : undefined;
+        if (taken !== undefined) {
+          if (taken instanceof Error) finish(taken);
+          else finish(null, taken);
           // A helper (an older app) would run on: it's done its part.
           if (event.type === "ready") stop();
         }
@@ -87,4 +125,4 @@ function describeSettings(run, { log = () => {}, timeoutMs = TIMEOUT_MS } = {}) 
   });
 }
 
-module.exports = { describeSettings };
+module.exports = { describeSettings, describeBrushTypes };
