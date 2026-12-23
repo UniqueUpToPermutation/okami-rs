@@ -510,3 +510,135 @@ through.addEventListener("click", () => send({ type: "through", on: !through.cla
 restart.addEventListener("click", () => vscode.postMessage({ type: "restart" }));
 
 vscode.postMessage({ type: "ready" });
+
+// ---- the viewport's menu ---------------------------------------------------------------
+//
+// A right click that didn't drag (a right drag turns or pans the view) asks
+// the extension for the menu (`context_menu`: where, in the frame's pixels
+// too); it answers with what can be added (`context-menu`: the kinds, the
+// prefabs, recent first) and a pick goes back as `add_entity`, placed on the
+// ground under the click (sceneMenu.js). Not while playing: the game's.
+
+const menu = /** @type {HTMLElement} */ (document.getElementById("context-menu"));
+/** Where the right button went down (client pixels). @type {{ x: number, y: number } | undefined} */
+let rightPress;
+/** Moved further than this (pixels): a drag, no menu. */
+const CLICK_SLOP = 4;
+
+function closeMenu() {
+  menu.classList.remove("on");
+  menu.replaceChildren();
+}
+
+viewport.addEventListener("pointerdown", (e) => {
+  closeMenu();
+  rightPress = e.button === 2 ? { x: e.clientX, y: e.clientY } : undefined;
+});
+viewport.addEventListener("pointerup", (e) => {
+  if (e.button !== 2 || !rightPress) return;
+  const moved = Math.hypot(e.clientX - rightPress.x, e.clientY - rightPress.y);
+  rightPress = undefined;
+  if (moved > CLICK_SLOP || play.classList.contains("on")) return;
+  vscode.postMessage({ type: "context_menu", clientX: e.clientX, clientY: e.clientY, ...at(e) });
+});
+window.addEventListener("pointerdown", (e) => {
+  if (!menu.contains(/** @type {Node} */ (e.target)) && e.target !== viewport && !viewport.contains(/** @type {Node} */ (e.target))) closeMenu();
+});
+window.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && menu.classList.contains("on")) {
+    e.preventDefault();
+    closeMenu();
+  }
+});
+window.addEventListener("blur", closeMenu);
+viewport.addEventListener("wheel", closeMenu, { passive: true });
+
+/**
+ * A menu row: `label` (and a quieter `detail`), doing `pick` when clicked.
+ * @param {string} label @param {string} [detail] @param {(() => void) | null} [pick]
+ */
+function menuItem(label, detail = "", pick = null) {
+  const row = document.createElement("div");
+  row.className = "menu-item" + (pick ? "" : " disabled");
+  row.setAttribute("role", "menuitem");
+  const name = document.createElement("span");
+  name.textContent = label;
+  row.append(name);
+  if (detail) {
+    const quiet = document.createElement("span");
+    quiet.className = "menu-detail";
+    quiet.textContent = detail;
+    row.append(quiet);
+  }
+  if (pick) {
+    row.addEventListener("click", (e) => {
+      e.stopPropagation();
+      closeMenu();
+      pick();
+    });
+  }
+  return row;
+}
+
+/** Keep `box` (position: fixed) inside the window, at most. @param {HTMLElement} box */
+function keepInside(box) {
+  const r = box.getBoundingClientRect();
+  if (r.right > window.innerWidth) box.style.left = `${Math.max(0, window.innerWidth - r.width - 2)}px`;
+  if (r.bottom > window.innerHeight) box.style.top = `${Math.max(0, window.innerHeight - r.height - 2)}px`;
+}
+
+/**
+ * The menu at (`clientX`, `clientY`): Add Entity ▸ the kinds, then the
+ * prefabs. A pick is placed at frame pixel (`x`, `y`).
+ * @param {{ clientX: number, clientY: number, x: number, y: number,
+ *   kinds: { what: string, label: string }[],
+ *   prefabs: { path: string, label: string, folder: string, recent: boolean }[] }} m
+ */
+function showMenu(m) {
+  closeMenu();
+  /** @param {string} what @param {string} [path] a prefab's */
+  const add = (what, path) => vscode.postMessage({ type: "add_entity", what, ...(path ? { path } : {}), x: m.x, y: m.y });
+  const sub = document.createElement("div");
+  sub.className = "submenu";
+  sub.setAttribute("role", "menu");
+  for (const kind of m.kinds) sub.append(menuItem(kind.label, "", () => add(kind.what)));
+  const line = document.createElement("div");
+  line.className = "menu-line";
+  sub.append(line);
+  const heading = menuItem(m.prefabs.some((p) => p.recent) ? "Recent prefabs" : "Prefabs");
+  heading.classList.add("menu-heading");
+  sub.append(heading);
+  if (m.prefabs.length === 0) sub.append(menuItem("No prefabs in the content folder"));
+  for (const prefab of m.prefabs) sub.append(menuItem(prefab.label, prefab.folder, () => add("prefab", prefab.path)));
+
+  const top = menuItem("Add Entity");
+  top.classList.add("has-submenu");
+  top.append(sub);
+  // Open on hover or a click (and stay open while the pointer is in it).
+  const open = () => {
+    top.classList.add("open");
+    sub.style.left = "";
+    sub.style.right = "";
+    const r = sub.getBoundingClientRect();
+    if (r.right > window.innerWidth) {
+      sub.style.left = "auto";
+      sub.style.right = "100%";
+    }
+    const below = r.bottom - window.innerHeight;
+    sub.style.top = below > 0 ? `${-Math.min(below + 2, r.top)}px` : "";
+  };
+  top.addEventListener("pointerenter", open);
+  top.addEventListener("click", open);
+  top.addEventListener("pointerleave", () => top.classList.remove("open"));
+  menu.append(top);
+  menu.style.left = `${m.clientX}px`;
+  menu.style.top = `${m.clientY}px`;
+  menu.classList.add("on");
+  keepInside(menu);
+}
+
+window.addEventListener("message", (e) => {
+  const m = e.data;
+  if (m && m.type === "context-menu" && Array.isArray(m.kinds) && Array.isArray(m.prefabs)) showMenu(m);
+  if (m && m.type === "event" && m.event && m.event.type === "playing" && m.event.on) closeMenu();
+});

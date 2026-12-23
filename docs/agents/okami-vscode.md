@@ -1358,6 +1358,21 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   `SkinnedDraw` (nothing there: a message). This scene's own outputs are
   written `#gen.out`. A new entity is selected. Textures and fonts
   aren't droppable yet.
+- **The viewport's menu** (owner, 2026-12-22; `media/sceneView.js` →
+  `sceneEditor.js` → `sceneMenu.js`, `sceneText.addAt`): a right click
+  that doesn't drag (4 px: a right drag turns or pans the view), not while
+  playing, posts `context_menu`; the editor answers `context-menu` with
+  `sceneMenu.menu`: **Add Entity ▸** Light, Camera, Voxel Grid, Pixel
+  Grid, then prefabs (the ones placed lately first, `okami.recentPrefabs`
+  in workspaceState, recorded whenever a `.prefab.toml` is placed, by the
+  menu or a drop; then the content folder's others; at most 12; never the
+  scene itself). A pick posts `add_entity { what, path? }` and goes the
+  drops' way (`drops` gets `{ kind: "add", what, path }`, `place` →
+  `placed`): a new entity at the ground under the click, its component
+  (`Light`, `Camera`, `VoxelGrid`, `PixelGrid`) as an empty table (its
+  defaults), or a prefab as a dropped scene; selected. The menu is plain
+  HTML in VS Code's menu colours (`#context-menu`), closed by Escape, a
+  click elsewhere, the wheel or the page losing focus.
 - **Run and debug a scene** (`sceneRun.js`, 2026-12-11): the Scene
   panel's title bar has ▶ *Run Scene* (`okami.sceneRun`: `cargo run -p
   app` in a terminal) and *Debug Scene* (`okami.sceneDebug`: CodeLLDB's

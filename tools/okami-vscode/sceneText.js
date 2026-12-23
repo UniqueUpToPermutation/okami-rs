@@ -1533,7 +1533,7 @@ function dropAsset(text, drop) {
   const { kind, path, point, entity, file } = drop;
   const ref = path.startsWith(`${file}#`) ? path.slice(file.length) : path;
   const [source, part] = path.split("#");
-  const name = (source.split("/").pop() || "asset").replace(/\.(scene|gen)\.toml$/, "").replace(/\.[^.]*$/, "");
+  const name = (source.split("/").pop() || "asset").replace(/\.(scene|prefab|gen)\.toml$/, "").replace(/\.[^.]*$/, "");
   /** @param {string} base @param {string} component @param {string} key */
   const place = (base, component, key) => {
     const added = addEntity(text, null, base);
@@ -1561,6 +1561,40 @@ function dropAsset(text, drop) {
     default:
       return { error: `A ${kind || "file like that"} can't be dropped into the scene (scenes, meshes and materials can).` };
   }
+}
+
+/** What `addAt` makes for each `what`: its name and component (sceneMenu.KINDS). */
+const ADDED = {
+  light: { base: "light", component: "Light" },
+  camera: { base: "camera", component: "Camera" },
+  voxel_grid: { base: "voxel grid", component: "VoxelGrid" },
+  pixel_grid: { base: "pixel grid", component: "PixelGrid" },
+};
+
+/**
+ * `text` with an entity added from the viewport's menu (sceneMenu.js) at
+ * `point` (the ground under the click): a light, a camera, a voxel or
+ * pixel grid (the component with its defaults), or a prefab placed
+ * (`what` "prefab", `path` its path in the content folder; as a dropped
+ * scene). `file`: this scene's path. The new text and the entity to
+ * select, or why it can't be added.
+ * @param {string} text
+ * @param {{ what: string, path?: string, point: number[], file: string }} add
+ * @returns {{ text: string, index: number } | { error: string }}
+ */
+function addAt(text, add) {
+  const { what, point, file } = add;
+  if (what === "prefab") {
+    if (typeof add.path !== "string") return { error: "No prefab named." };
+    return dropAsset(text, { kind: "scene", path: add.path, point, entity: null, file });
+  }
+  const made = Object.prototype.hasOwnProperty.call(ADDED, what) ? ADDED[/** @type {keyof typeof ADDED} */ (what)] : null;
+  if (!made) return { error: `Nothing called ${what} can be added.` };
+  const added = addEntity(text, null, made.base);
+  const at = point.map((x) => Math.round(x * 1000) / 1000);
+  let next = setTranslation(added.text, added.index, at);
+  next = next && addComponent(next, added.index, made.component);
+  return next ? { text: next, index: added.index } : { error: `Couldn't add the ${made.component}.` };
 }
 
 // ---- state machines (docs/design/state-machines.md) -------------------------------------
@@ -1956,6 +1990,7 @@ module.exports = {
   hierarchy,
   subtree,
   addEntity,
+  addAt,
   deleteEntity,
   renameEntity,
   reparentEntity,

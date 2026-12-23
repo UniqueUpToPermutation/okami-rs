@@ -23,6 +23,7 @@ const crypto = require("crypto");
 const materialPreview = require("./materialPreview");
 const projects = require("./projects");
 const sceneText = require("./sceneText");
+const sceneMenu = require("./sceneMenu");
 const properties = require("./propertiesView");
 const recentScenes = require("./recentScenes");
 const content = require("./content");
@@ -166,7 +167,11 @@ function attach(context, panel, document, dir, rel, file, log) {
   let ready = false;
   /** The helper shows a preview's layers, not the playhead (`showLayers`). */
   let layered = false;
-  /** Assets dropped, waiting for the helper to say where (`placed`, in order). @type {{ kind: string, path: string }[]} */
+  /**
+   * Assets dropped, and entities added from the viewport's menu (`kind`
+   * "add", `what`), waiting for the helper to say where (`placed`, in order).
+   * @type {{ kind: string, path?: string, what?: string }[]}
+   */
   const drops = [];
   /** The viewport's last size, for a helper (re)started after it was said. */
   /** @type {any} */
@@ -538,7 +543,10 @@ function attach(context, panel, document, dir, rel, file, log) {
             let problem = null;
             editor
               .change((text) => {
-                const result = sceneText.dropAsset(text, { ...drop, point: event.point, entity, file });
+                const result =
+                  drop.kind === "add"
+                    ? sceneText.addAt(text, { what: drop.what || "", path: drop.path, point: event.point, file })
+                    : sceneText.dropAsset(text, { ...drop, point: event.point, entity, file });
                 if ("error" in result) {
                   problem = result.error;
                   return null;
@@ -548,6 +556,8 @@ function attach(context, panel, document, dir, rel, file, log) {
               })
               .then((done) => {
                 if (done && index !== null) {
+                  // A prefab placed: first among the menu's prefabs.
+                  if (drop.path && drop.path.endsWith(".prefab.toml")) sceneMenu.recordPrefab(path.join(contentRoot, ...drop.path.split("/")));
                   editor.select(index);
                   picked.fire({ editor, index });
                 } else if (problem) vscode.window.showInformationMessage(problem);
@@ -898,6 +908,30 @@ function attach(context, panel, document, dir, rel, file, log) {
         );
         return;
       }
+      case "context_menu": {
+        // A right click that didn't drag: the menu, with this content's prefabs.
+        if (editor.playing) return;
+        const shown = sceneMenu.menu(contentRoot, file);
+        panel.webview.postMessage({ type: "context-menu", clientX: message.clientX, clientY: message.clientY, x: message.x, y: message.y, ...shown });
+        return;
+      }
+      case "add_entity": {
+        // Picked in the menu: placed on the ground under the click, as a drop is.
+        const what = String(message.what || "");
+        const prefab = what === "prefab" && typeof message.path === "string" ? message.path : undefined;
+        if (what === "prefab" && !prefab) return;
+        if (editor.playing) {
+          vscode.window.showInformationMessage(PLAYING);
+          return;
+        }
+        if (!helper || !ready) {
+          vscode.window.showInformationMessage("The scene editor's helper isn't running yet: try again once the scene shows.");
+          return;
+        }
+        drops.push({ kind: "add", what, path: prefab });
+        helper.send({ type: "place", x: Number(message.x) || 0, y: Number(message.y) || 0 });
+        return;
+      }
       case "asset_drop": {
         // From this content folder only: a path elsewhere means nothing here.
         if (message.root !== projects.pathKey(contentRoot)) {
@@ -1106,6 +1140,28 @@ function pageHtml(webview, media) {
   @keyframes spin { to { transform: rotate(360deg); } }
   @media (prefers-reduced-motion: reduce) { #spinner { animation-duration: 2.4s; } }
   #restart { display: none; }
+  /* The viewport's menu (a right click): VS Code's menu colours. */
+  #context-menu { display: none; position: fixed; z-index: 20; min-width: 150px; padding: 4px 0; border-radius: 5px;
+                  background: var(--vscode-menu-background, var(--vscode-editorWidget-background));
+                  color: var(--vscode-menu-foreground, var(--vscode-foreground));
+                  border: 1px solid var(--vscode-menu-border, var(--vscode-widget-border, transparent));
+                  box-shadow: 0 2px 8px var(--vscode-widget-shadow, rgba(0, 0, 0, 0.36)); font-size: 13px; user-select: none; }
+  #context-menu.on { display: block; }
+  .menu-item { position: relative; display: flex; align-items: baseline; gap: 12px; padding: 3px 22px 3px 14px;
+               white-space: nowrap; cursor: default; border-radius: 3px; margin: 0 4px; }
+  .menu-item:not(.disabled):hover, .menu-item.open { background: var(--vscode-menu-selectionBackground, var(--vscode-list-activeSelectionBackground));
+                  color: var(--vscode-menu-selectionForeground, var(--vscode-list-activeSelectionForeground)); }
+  .menu-item.disabled { opacity: 0.55; }
+  .menu-item.menu-heading { opacity: 0.65; font-size: 11px; padding-top: 2px; padding-bottom: 2px; }
+  .menu-detail { margin-left: auto; opacity: 0.6; font-size: 11px; }
+  .has-submenu::after { content: "›"; position: absolute; right: 8px; }
+  .submenu { display: none; position: absolute; left: 100%; top: -5px; min-width: 170px; padding: 4px 0; border-radius: 5px;
+             background: var(--vscode-menu-background, var(--vscode-editorWidget-background));
+             color: var(--vscode-menu-foreground, var(--vscode-foreground));
+             border: 1px solid var(--vscode-menu-border, var(--vscode-widget-border, transparent));
+             box-shadow: 0 2px 8px var(--vscode-widget-shadow, rgba(0, 0, 0, 0.36)); }
+  .has-submenu.open > .submenu { display: block; }
+  .menu-line { height: 1px; margin: 4px 0; background: var(--vscode-menu-separatorBackground, var(--vscode-widget-border, rgba(128, 128, 128, 0.35))); }
   #error { display: none; position: absolute; left: 6px; right: 6px; bottom: 38px; padding: 6px 9px; white-space: pre-wrap;
            background: var(--vscode-inputValidation-errorBackground); border: 1px solid var(--vscode-inputValidation-errorBorder); }
 </style>
@@ -1115,6 +1171,7 @@ function pageHtml(webview, media) {
 <div id="toolbar"><button id="play" title="Play the scene as the game would (its behaviours, animations and the game's blocks); edits wait until it stops" aria-label="Play" data-play="${encodeURIComponent(PLAY_ICON)}" data-stop="${encodeURIComponent(STOP_ICON)}">${PLAY_ICON}</button><div id="modes">${ICONS.map(([mode, title, svg]) => `<button data-mode="${mode}" title="${title}" aria-label="${title}"${mode === "paint" ? ' class="none"' : ""}>${svg}</button>`).join("")}</div><div id="paint-tools"><button id="paint-replace" title="Repaint the cell under the pointer instead of adding one against its face" aria-label="Replace">${REPLACE_ICON}</button><button id="paint-rect" title="Drag out a rectangle (from the cell the drag begins on to the one it ends on) instead of painting every cell the pointer crosses; hold Shift while dragging to raise it into a box (its height across the face it began on)" aria-label="Rectangle">${RECT_ICON}</button></div><button id="through" title="Look through the scene's camera, at the playhead (turning the view leaves it; while playing, the mouse is then the game's)" aria-label="Look through the scene's camera" disabled>${CAMERA_ICON}</button><button id="home" title="The camera back where it started" aria-label="Home">${HOME_ICON}</button><button id="dump" title="Save the world as it is now as a scene file (while playing: the played world), to load again and see a bug again" aria-label="Dump the world to a scene file">${DUMP_ICON}</button></div>
 <div id="snap"><button id="snap-on" title="Snap the gizmo's drags to steps (Ctrl/Cmd held while dragging: the other way)" aria-label="Snap">${MAGNET_ICON}</button><input id="snap-translate" type="number" min="0" step="0.05" title="Move step" aria-label="Move step"><input id="snap-rotate" type="number" min="0" step="1" title="Turn step (degrees)" aria-label="Turn step in degrees"><input id="snap-scale" type="number" min="0" step="0.05" title="Scale step" aria-label="Scale step"></div>
 <div id="paint-mode"></div>
+<div id="context-menu" role="menu"></div>
 <div id="status-box"><div id="spinner" role="progressbar" aria-label="Loading"></div><div id="status">Starting…</div><button id="restart">Restart the helper</button></div>
 <div id="error"></div>
 <script type="module" nonce="${nonce}" src="${script}"></script>

@@ -1,0 +1,113 @@
+// @ts-check
+// The scene editor's viewport menu (a right click that doesn't drag,
+// media/sceneView.js): Add Entity ▸ Light, Camera, Voxel Grid, Pixel Grid,
+// and prefabs, the ones placed lately first (this window's project:
+// workspaceState), then the content folder's others. What's picked is
+// placed on the ground under the click, as a drop is (`place` → `placed`,
+// sceneText.addAt).
+"use strict";
+
+const fs = require("fs");
+const path = require("path");
+const { remember } = require("./recentScenes");
+const { sceneStem } = require("./sceneFiles");
+
+/** workspaceState key: the prefabs placed (absolute paths), most recent first. */
+const KEY = "okami.recentPrefabs";
+/** Prefabs the menu offers at most. */
+const MAX_ITEMS = 12;
+/** Folders not searched for prefabs. */
+const SKIP = new Set(["node_modules", "target"]);
+
+/** What Add Entity makes, besides prefabs: the menu's label and `sceneText.addAt`'s `what`. */
+const KINDS = [
+  { what: "light", label: "Light" },
+  { what: "camera", label: "Camera" },
+  { what: "voxel_grid", label: "Voxel Grid" },
+  { what: "pixel_grid", label: "Pixel Grid" },
+];
+
+/**
+ * Every `.prefab.toml` under the content folder `root`, relative and `/`
+ * separated, sorted (hidden folders skipped).
+ * @param {string} root
+ * @returns {string[]}
+ */
+function listPrefabs(root) {
+  /** @type {string[]} */
+  const found = [];
+  /** @param {string} dir @param {string} rel @param {number} depth */
+  const walk = (dir, rel, depth) => {
+    let entries = [];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (entry.name.startsWith(".")) continue;
+      const child = rel ? `${rel}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) {
+        if (!SKIP.has(entry.name) && depth < 12) walk(path.join(dir, entry.name), child, depth + 1);
+      } else if (entry.name.endsWith(".prefab.toml")) {
+        found.push(child);
+      }
+    }
+  };
+  walk(root, "", 0);
+  return found.sort();
+}
+
+/**
+ * The prefabs the menu offers: those placed lately (`recent`, absolute
+ * paths, most recent first) that are in `found` (paths in the content
+ * folder `root`), then the rest of `found`; never `self` (the scene
+ * edited: not inside itself); at most `max`. Each by its stem, its folder
+ * beside it.
+ * @param {string[]} recent @param {string[]} found @param {string} root @param {string | null} self
+ * @param {number} [max]
+ * @returns {{ path: string, label: string, folder: string, recent: boolean }[]}
+ */
+function prefabItems(recent, found, root, self, max = MAX_ITEMS) {
+  const inRoot = new Set(found);
+  const rel = (/** @type {string} */ file) => path.relative(root, file).split(path.sep).join("/");
+  const lately = recent.map(rel).filter((p) => inRoot.has(p));
+  const order = [...lately, ...found.filter((p) => !lately.includes(p))].filter((p) => p !== self);
+  return order.slice(0, max).map((p) => ({
+    path: p,
+    label: sceneStem(p),
+    folder: p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "",
+    recent: lately.includes(p),
+  }));
+}
+
+/** @type {import("vscode").ExtensionContext | null} */
+let state = null;
+
+/** Keep the recent prefabs in `context`'s workspace state. @param {import("vscode").ExtensionContext} context */
+function register(context) {
+  state = context;
+}
+
+/** The prefabs placed lately (absolute paths), most recent first. */
+function recentPrefabs() {
+  return state ? state.workspaceState.get(KEY, /** @type {string[]} */ ([])) : [];
+}
+
+/** The prefab `file` (absolute) was placed: first in the list. @param {string} file */
+function recordPrefab(file) {
+  if (!state) return;
+  const list = recentPrefabs();
+  if (list[0] !== file) state.workspaceState.update(KEY, remember(list, file, 30)).then(undefined, () => {});
+}
+
+/**
+ * What the menu shows for the scene `self` (its path in the content folder
+ * `root`): the kinds and the prefabs.
+ * @param {string} root @param {string | null} self
+ */
+function menu(root, self) {
+  return { kinds: KINDS, prefabs: prefabItems(recentPrefabs(), listPrefabs(root), root, self) };
+}
+
+module.exports = { register, menu, recordPrefab, listPrefabs, prefabItems, KINDS };

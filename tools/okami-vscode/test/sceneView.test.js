@@ -49,6 +49,8 @@ function fakePage() {
     querySelector: () => null,
     querySelectorAll: () => [],
     appendChild() {},
+    append() {},
+    contains: () => false,
   });
   const elements = new Map();
   const byId = (id) => {
@@ -153,8 +155,28 @@ test("Ctrl or Cmd pressed and let go with the pointer still: the pointer said ag
   page.fire("window", "message", { data: { type: "pick-kind", kind: "wall" } });
   page.fire("window", "keydown", { key: "5", repeat: false, ctrlKey: false, metaKey: false, altKey: false, target: {}, preventDefault() {} });
   assert.deepStrictEqual(paints(), ["crate", "wall"], "5 has no brush");
+  // A right click that doesn't drag asks for the menu, where it was; a
+  // right drag (the view turning) doesn't; the answer shows it.
+  page.sent.length = 0;
+  const right = { ...still, button: 2 };
+  page.fire("viewport", "pointerdown", right);
+  page.fire("viewport", "pointerup", { ...right, clientX: 52 });
+  page.fire("viewport", "pointerdown", right);
+  page.fire("viewport", "pointerup", { ...right, clientX: 90 });
+  const asked = page.sent.filter((m) => m.type === "context_menu");
+  assert.deepStrictEqual(asked.map((m) => [m.clientX, m.clientY, Math.round(m.x), Math.round(m.y)]), [[52, 40, 52, 40]]);
+  page.fire("window", "message", {
+    data: { type: "context-menu", clientX: 52, clientY: 40, x: 52, y: 40, kinds: [{ what: "light", label: "Light" }], prefabs: [] },
+  });
+  assert.ok(page.byId("context-menu").classList.contains("on"));
+  page.fire("window", "keydown", { key: "Escape", repeat: false, ctrlKey: false, metaKey: false, altKey: false, target: {}, preventDefault() {} });
+  assert.ok(!page.byId("context-menu").classList.contains("on"), "Escape closes it");
   // Not while playing: the keys are the game's.
   page.fire("window", "message", { data: { type: "event", event: { type: "playing", on: true } } });
+  page.sent.length = 0;
+  page.fire("viewport", "pointerdown", right);
+  page.fire("viewport", "pointerup", right);
+  assert.deepStrictEqual(page.sent.filter((m) => m.type === "context_menu"), [], "no menu while playing");
   page.sent.length = 0;
   key("keydown", "Control", true);
   assert.deepStrictEqual(pointers(), []);
