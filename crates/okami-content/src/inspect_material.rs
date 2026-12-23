@@ -276,8 +276,9 @@ fn describe_graph(
     let (typed, _) = check_material_partly(material, library);
     let names = material.parameters.iter().map(|p| p.name.clone()).collect();
     let mut authored = described(&material.graph, &Describe { typed: &typed, names, functions: library }, "");
-    // Where each node runs: a shader's stages (a mesh is built once: none).
-    let placed = if material.domain.is_geometry() { Vec::new() } else { placement(material) };
+    // Where each node runs: a shader's stages (a mesh is built once, a
+    // brush set cut once: none).
+    let placed = if material.domain.is_geometry() || material.domain.is_brushes() { Vec::new() } else { placement(material) };
     for node in &mut authored.nodes {
         node.stages = placed.iter().filter(|(id, _)| *id == node.id).map(|(_, s)| s.name().to_owned()).collect();
         node.position = material.layout.iter().find(|(id, _)| *id == node.id).map(|(_, at)| *at);
@@ -329,6 +330,11 @@ fn describe_graph(
     inspection.blocks = blocks(graph::material_blocks(material, library), name, &mut authored, &mut inspection.errors, "");
     inspection.graph = Some(authored);
     inspection.functions = functions(&material.graph, library);
+    if material.domain.is_brushes() {
+        // A brush set isn't compiled: it's built into a list of brushes
+        // (`okami_asset::import::build_brushes`), never a shader.
+        return;
+    }
 
     match graph::compile_material(material, library) {
         Ok(compiled) => inspection.compiled = Some(compiled_inspection(&compiled, out, &inspection.path)),
@@ -409,7 +415,7 @@ fn inspection_error(err: &GraphError) -> InspectionError {
 
 /// How it's blended (`""` for a texture: it isn't drawn).
 fn blend_name(material: &MaterialGraph) -> String {
-    if material.domain.is_texture() || material.domain.is_geometry() {
+    if material.domain.is_texture() || material.domain.is_geometry() || material.domain.is_brushes() {
         return String::new();
     }
     match material.blend {

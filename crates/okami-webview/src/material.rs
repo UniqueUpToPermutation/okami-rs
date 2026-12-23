@@ -945,6 +945,7 @@ impl MaterialInspector {
                     _ if inspection.function.is_some() => "(a function compiles only inside a material)",
                     "texture" => "(baked, not compiled)",
                     "geometry" => "(built, not compiled)",
+                    "brushes" => "(cut into brushes, not compiled)",
                     _ => "(not compiled)",
                 });
             }

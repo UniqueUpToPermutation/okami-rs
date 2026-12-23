@@ -362,3 +362,37 @@ radius = 0.5
     let bad = inspect_material(&content, &out, "rock.gen.toml#bad.material");
     assert!(!bad.errors.is_empty() && bad.compiled.is_none());
 }
+
+#[test]
+fn a_brush_set_is_inspected_without_a_shader() {
+    let root = scratch("brushes");
+    let content = root.join("content");
+    let out = root.join("out");
+    write(
+        &content.join("tiles.gen.toml"),
+        r##"
+[generators.tiles.parameters]
+image = { type = "texture", default = "sheet.png" }
+
+[generators.tiles.nodes.sheet]
+op = "tileset"
+texture = "image"
+columns = 4
+rows = 2
+
+[generators.tiles.nodes.sheet.tiles]
+0 = { name = "ground", type = "collider" }
+
+[generators.tiles.outputs.brushes]
+kind = "brushes"
+tiles = "sheet"
+"##,
+    );
+    let inspection = inspect_material(&content, &out, "tiles.gen.toml#tiles.brushes");
+    assert!(inspection.errors.is_empty(), "{:?}", inspection.errors);
+    assert_eq!((inspection.kind.as_str(), inspection.domain.as_str()), ("brushes", "brushes"));
+    assert!(inspection.compiled.is_none(), "cut into brushes, never compiled into a shader");
+    assert_eq!(inspection.blend, "", "not drawn");
+    let sheet = inspection.graph.as_ref().unwrap().node("sheet").expect("its tileset");
+    assert!(sheet.stages.is_empty(), "no shader stages: {:?}", sheet.stages);
+}
