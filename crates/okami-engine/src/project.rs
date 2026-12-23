@@ -220,8 +220,9 @@ impl Project {
         };
         // Content paths use `/` on every platform.
         let path = relative.components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/");
-        if !path.ends_with(".scene.toml") {
-            return Err(invalid(format!("{path:?} isn't a scene (a .scene.toml file)")));
+        // okami-asset's SCENE_EXTENSIONS: a scene or a prefab.
+        if ![".scene.toml", ".prefab.toml"].iter().any(|suffix| path.ends_with(suffix)) {
+            return Err(invalid(format!("{path:?} isn't a scene (a .scene.toml or .prefab.toml file)")));
         }
         let mut found = false;
         for module in self.engine.modules.iter_mut().filter(|m| m.kind == "sim") {

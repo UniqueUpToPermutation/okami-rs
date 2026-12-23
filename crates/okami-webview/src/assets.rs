@@ -140,7 +140,7 @@ impl Listing {
         self.outputs.clear();
         self.insides.clear();
         for (path, info) in &self.files {
-            let Some(text) = info.text.as_deref().filter(|_| path.ends_with(".scene.toml") || path.ends_with(".gen.toml")) else {
+            let Some(text) = info.text.as_deref().filter(|_| crate::content::is_generator(path)) else {
                 continue;
             };
             if let Ok(found) = crate::inside::inside(text, |p| self.files.contains_key(p)) {

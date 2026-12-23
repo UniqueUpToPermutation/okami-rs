@@ -21,6 +21,7 @@
 "use strict";
 
 const vscode = require("vscode");
+const { isScene } = require("./sceneFiles");
 const path = require("path");
 const content = require("./content");
 const materialPreview = require("./materialPreview");
@@ -148,7 +149,7 @@ async function inspect(_context, dir, rel, file, _log, column) {
     if (showing) showing.show(part);
     else wanted.set(key, part);
   }
-  const viewType = name.toLowerCase().endsWith(".scene.toml") ? SCENE_VIEW_TYPE : VIEW_TYPE;
+  const viewType = isScene(name) ? SCENE_VIEW_TYPE : VIEW_TYPE;
   await vscode.commands.executeCommand("vscode.openWith", vscode.Uri.file(full), viewType, column);
 }
 

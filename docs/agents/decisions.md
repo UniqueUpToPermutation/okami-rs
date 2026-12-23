@@ -3531,3 +3531,13 @@ WorldTransform of the camera as the view transform".
   push-out), so mixed 3D geometry can't push it off its plane. Flattening
   rather than extruding deep keeps circles and capsules meeting whatever
   z their sprites are layered at.
+- **Prefabs are named `.prefab.toml`** (owner, 2026-12-22: "label prefabs
+  with .prefab.toml"). Nothing else differs: the same file format, the
+  same `SceneImporter`, generators in either, the scene editor opens both,
+  and either may be placed by a `Prefab` or started as the game's scene;
+  the name only says how it's meant to be used. The suffixes are listed
+  once in Rust (`okami_asset::import::SCENE_EXTENSIONS`, `is_scene`; the
+  WebAssembly webview and okami-engine, which can't depend on okami-asset,
+  repeat the two) and once in the extension (`sceneFiles.js`). A prefab
+  builds to `a.prefab.toml.scene`, apart from a scene `a.scene.toml`'s
+  `a.scene`.

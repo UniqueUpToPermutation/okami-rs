@@ -10,6 +10,7 @@
 "use strict";
 
 const vscode = require("vscode");
+const { isScene } = require("./sceneFiles");
 const crypto = require("crypto");
 const fs = require("fs");
 const path = require("path");
@@ -100,7 +101,7 @@ function register(ctx, output) {
     vscode.commands.registerCommand("okami.openContentFile", async (item) => {
       if (!item || !item.file) return;
       // (A scene's editor points the browser itself, inside the scene.)
-      if (!/\.scene\.toml$/i.test(item.file)) {
+      if (!isScene(item.file)) {
         await contentPanel().showContent(ctx, item.project.path, log, item.content, item.folder || "", item.file, { show: false });
       }
       await contentPanel().openAsset(item.project.path, item.content, item.file, undefined);

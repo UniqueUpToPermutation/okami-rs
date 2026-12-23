@@ -407,7 +407,7 @@ impl Importer for SceneImporter {
 
     const KIND: &'static str = "scene";
     const CONFIG: &'static str = "scenes.toml";
-    const EXTENSIONS: &'static [&'static str] = &["scene.toml"];
+    const EXTENSIONS: &'static [&'static str] = okami_asset::import::SCENE_EXTENSIONS;
     const OUTPUT: &'static str = "scene";
     const VERSION: u32 = 1;
 

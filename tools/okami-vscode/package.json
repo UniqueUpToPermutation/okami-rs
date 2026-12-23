@@ -337,7 +337,7 @@
       },
       {
         "view": "okami.scene",
-        "contents": "Open a scene file (`.scene.toml`) to see its entities here."
+        "contents": "Open a scene file (`.scene.toml` or `.prefab.toml`) to see its entities here."
       }
     ],
     "menus": {
@@ -406,7 +406,7 @@
         },
         {
           "command": "okami.inspectMaterial",
-          "when": "view == okami.projects && viewItem == contentFile && resourceFilename =~ /\\.(gen|scene)\\.toml$/",
+          "when": "view == okami.projects && viewItem == contentFile && resourceFilename =~ /\\.(gen|scene|prefab)\\.toml$/",
           "group": "0_inspect"
         },
         {
@@ -739,7 +739,8 @@
           "okami-scene"
         ],
         "filenamePatterns": [
-          "*.scene.toml"
+          "*.scene.toml",
+          "*.prefab.toml"
         ],
         "configuration": "./syntaxes/toml-language-configuration.json",
         "icon": {
@@ -785,6 +786,9 @@
         "selector": [
           {
             "filenamePattern": "*.scene.toml"
+          },
+          {
+            "filenamePattern": "*.prefab.toml"
           }
         ],
         "priority": "option"
@@ -795,6 +799,9 @@
         "selector": [
           {
             "filenamePattern": "*.scene.toml"
+          },
+          {
+            "filenamePattern": "*.prefab.toml"
           }
         ],
         "priority": "default"

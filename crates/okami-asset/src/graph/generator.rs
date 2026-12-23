@@ -184,7 +184,7 @@ impl Part {
             && !file.is_empty()
             && !GeneratorFile::holds(file)
         {
-            return Err(format!("`{text}`: outputs are another file's by its `.gen.toml` or `.scene.toml` path"));
+            return Err(format!("`{text}`: outputs are another file's by its `.gen.toml`, `.scene.toml` or `.prefab.toml` path"));
         }
         if r.path.len() != 1 {
             return Err(format!("`{text}` isn't an output: `#generator.output`, nothing after it"));
@@ -289,8 +289,9 @@ impl GeneratorFile {
     /// A library of generators' name ends so: `rock.gen.toml`.
     pub const SUFFIX: &str = "gen.toml";
     /// The files generators are written in: libraries (`rock.gen.toml`)
-    /// and scenes (`rock.scene.toml`, beside their entities).
-    pub const HOSTS: &[&str] = &[Self::SUFFIX, "scene.toml"];
+    /// and scenes (`rock.scene.toml`, `rock.prefab.toml`: beside their
+    /// entities).
+    pub const HOSTS: &[&str] = &[Self::SUFFIX, "scene.toml", "prefab.toml"];
 
     /// Whether `path` (without a part) is a file generators may be in: a
     /// library or a scene.

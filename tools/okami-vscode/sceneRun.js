@@ -8,6 +8,7 @@
 "use strict";
 
 const fs = require("fs");
+const { isScene } = require("./sceneFiles");
 const path = require("path");
 const projects = require("./projects");
 
@@ -20,11 +21,11 @@ const SCENE_VAR = "OKAMI_SCENE";
  * How to start the scene in file `full`: its project, the terminal's and
  * the debugger's settings. A string (why not) when it can't be: not in a
  * project's own `content/`, or the project has no app crate.
- * @param {string} full an absolute path to a `.scene.toml`
+ * @param {string} full an absolute path to a `.scene.toml` (or `.prefab.toml`)
  * @returns {{ dir: string, name: string, env: Record<string, string>, command: string, debug: object } | string}
  */
 function launchFor(full) {
-  if (!full.endsWith(".scene.toml")) return `${path.basename(full)} isn't a scene (a .scene.toml file).`;
+  if (!isScene(full)) return `${path.basename(full)} isn't a scene (a .scene.toml or .prefab.toml file).`;
   const where = projects.locateContent(full);
   if (!where || where.rel !== projects.CONTENT_DIR || !projects.isProject(where.dir)) {
     return `${path.basename(full)} isn't in a project's content folder: only a project's own scenes can be started.`;

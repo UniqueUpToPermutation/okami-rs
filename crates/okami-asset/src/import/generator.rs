@@ -93,7 +93,7 @@ impl Importer for GeneratorImporter {
     const READS: &'static [&'static str] = &["function.toml"];
     /// Its compiled file is the redirect: loading it lists its parts.
     const REDIRECTS: bool = false;
-    const HOSTED_IN: &'static [&'static str] = &["scene.toml"];
+    const HOSTED_IN: &'static [&'static str] = super::SCENE_EXTENSIONS;
 
     /// A scene's generators and parameters (its file without entities).
     fn hosted(source: &[u8]) -> Option<Vec<u8>> {

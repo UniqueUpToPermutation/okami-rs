@@ -4,6 +4,7 @@
 "use strict";
 
 const path = require("path");
+const { sceneStem } = require("./sceneFiles");
 const fs = require("fs");
 
 /** workspaceState key: the scenes' paths, most recent first. */
@@ -32,7 +33,7 @@ function items(list, active, root, exists) {
     .map((file) => {
       const folder = path.dirname(file);
       const rel = root && !path.relative(root, folder).startsWith("..") ? path.relative(root, folder) : folder;
-      return { label: path.basename(file).replace(/\.scene\.toml$/, ""), description: rel || ".", file };
+      return { label: sceneStem(file), description: rel || ".", file };
     });
 }
 

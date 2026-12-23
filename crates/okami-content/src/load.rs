@@ -332,6 +332,8 @@ mod tests {
         assert_eq!(at("textures/a.jpg", "ktx2"), out.join("textures/a.jpg.ktx2"));
         assert_eq!(at("meshes/cube.mesh.toml", "mesh"), out.join("meshes/cube.mesh"));
         assert_eq!(at("scenes/main.scene.toml", "scene"), out.join("scenes/main.scene"));
+        // A prefab is a scene too, named apart: never main.scene.toml's file.
+        assert_eq!(at("scenes/main.prefab.toml", "scene"), out.join("scenes/main.prefab.toml.scene"));
         assert_eq!(at("shaders/sky.wgsl", "shader"), out.join("shaders/sky.wgsl.shader"));
         // Not its own kind: kept whole.
         assert_eq!(at("fonts/Noto.ttf.toml", "font"), out.join("fonts/Noto.ttf.toml.font"));

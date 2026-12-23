@@ -11,6 +11,7 @@
 "use strict";
 
 const { spawn } = require("child_process");
+const { isScene } = require("./sceneFiles");
 const { cargoManifest } = require("./projects");
 const inspection = require("./inspection");
 
@@ -22,12 +23,12 @@ const STDERR_LINES = 12;
 
 /**
  * Whether `file` holds generators: a library (`.gen.toml`) or a scene
- * (`.scene.toml`, beside its entities).
+ * (`.scene.toml` or `.prefab.toml`, beside its entities).
  * @param {string} file
  */
 function holdsGenerators(file) {
   const name = file.toLowerCase().split("#")[0];
-  return name.endsWith(".gen.toml") || name.endsWith(".scene.toml");
+  return name.endsWith(".gen.toml") || isScene(name);
 }
 
 /**

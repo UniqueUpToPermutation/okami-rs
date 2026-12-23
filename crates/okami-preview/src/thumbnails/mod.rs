@@ -38,7 +38,7 @@ use okami_block::{Engine, Phase, Phased, Repeat, Workstream};
 use okami_visual::{
     okami_asset::{
         graph::GeneratorFile,
-        import::{GeneratorImporter, GltfImporter, Importer, TextureImporter, has_extension},
+        import::{GeneratorImporter, GltfImporter, Importer, SCENE_EXTENSIONS, TextureImporter, has_extension},
     },
     glam::Vec4,
 };
@@ -179,7 +179,7 @@ pub fn plan(content: &Path, out: &Path) -> Vec<Job> {
                 jobs.push(Job { path: format!("{rel}#{part}"), key, kind: kind.into(), how: How::Output });
             }
         }
-        if has_extension(name, &["scene.toml"]) {
+        if has_extension(name, SCENE_EXTENSIONS) {
             let scene = std::fs::read(okami_content::compiled_path(out, rel, "scene"));
             let Ok(scene) = scene else { continue }; // not built (it failed)
             let generators = std::fs::read(&compiled).unwrap_or_default();

@@ -213,6 +213,17 @@ pub fn handles<I: Importer>(file_name: &str) -> bool {
     has_extension(file_name, I::EXTENSIONS)
 }
 
+/// What scene files end in: a scene (`level.scene.toml`) or a prefab
+/// (`crate.prefab.toml`, a scene meant to be placed in others): the same
+/// file, the same importer; the name only says how it's meant to be used
+/// (owner, 2026-12-22). Generators may be in either.
+pub const SCENE_EXTENSIONS: &[&str] = &["scene.toml", "prefab.toml"];
+
+/// Whether `file_name` is a scene file ([`SCENE_EXTENSIONS`]), case ignored.
+pub fn is_scene(file_name: &str) -> bool {
+    has_extension(file_name, SCENE_EXTENSIONS)
+}
+
 /// Whether `file_name` ends in `.` and one of `extensions`, case ignored.
 pub fn has_extension(file_name: &str, extensions: &[&str]) -> bool {
     let name = file_name.to_ascii_lowercase();
@@ -337,4 +348,14 @@ pub fn check_path(path: &str) -> Result<(), ContentError> {
         return Err(ContentError::Invalid(format!("{path:?} isn't a path in the content folder")));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    /// Scenes and prefabs are scene files (any case); libraries and look-alikes aren't.
+    #[test]
+    fn scene_files_are_scenes_and_prefabs() {
+        assert!(super::is_scene("scenes/level.scene.toml") && super::is_scene("props/Crate.PREFAB.toml"));
+        assert!(!super::is_scene("rock.gen.toml") && !super::is_scene("prefab.toml") && !super::is_scene("a.prefab.toml.bak"));
+    }
 }

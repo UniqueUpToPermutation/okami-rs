@@ -16,6 +16,7 @@
 "use strict";
 
 const vscode = require("vscode");
+const { isScene, sceneStem } = require("./sceneFiles");
 const path = require("path");
 const fs = require("fs");
 const crypto = require("crypto");
@@ -371,7 +372,7 @@ function attach(context, panel, document, dir, rel, file, log) {
   // thumbnails' index (outputs' pictures).
   const sendAssets = () => {
     const { dirs, files } = content.scanContent(contentRoot);
-    const generators = (/** @type {string} */ p) => p.endsWith(".scene.toml") || p.endsWith(".gen.toml");
+    const generators = (/** @type {string} */ p) => isScene(p) || p.endsWith(".gen.toml");
     const listed = files.map(({ path: p, size, mtime, text }) => {
       if (!generators(p)) return { path: p, size, mtime };
       return { path: p, size, mtime, text: p === file ? textOf(document) : text };
@@ -951,7 +952,7 @@ function attach(context, panel, document, dir, rel, file, log) {
  * @param {vscode.Uri} scene @param {string} text @param {unknown} warnings
  */
 async function saveDump(scene, text, warnings) {
-  const base = path.basename(scene.fsPath).replace(/\.scene\.toml$/, "");
+  const base = sceneStem(scene.fsPath);
   const stamp = new Date().toISOString().slice(0, 19).replace(/[-:]/g, "").replace("T", "-");
   const target = await vscode.window.showSaveDialog({
     defaultUri: vscode.Uri.file(path.join(path.dirname(scene.fsPath), `${base}.dump-${stamp}.scene.toml`)),

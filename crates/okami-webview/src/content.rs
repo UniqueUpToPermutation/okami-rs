@@ -220,11 +220,18 @@ pub fn file_name(path: &str) -> &str {
 }
 
 /// Whether `path` may hold generators: a library (`.gen.toml`) or a scene
-/// (`.scene.toml`), any case (their textures, materials and meshes; the
+/// ([`is_scene`]), any case (their textures, materials and meshes; the
 /// inspector shows each output).
 pub fn is_generator(path: &str) -> bool {
+    file_name(path).to_ascii_lowercase().ends_with(".gen.toml") || is_scene(path)
+}
+
+/// Whether `path` is a scene file: `.scene.toml` or `.prefab.toml` (a
+/// scene meant to be placed in others), any case. (okami-asset's
+/// `SCENE_EXTENSIONS`; this crate builds for WebAssembly without it.)
+pub fn is_scene(path: &str) -> bool {
     let name = file_name(path).to_ascii_lowercase();
-    name.ends_with(".gen.toml") || name.ends_with(".scene.toml")
+    name.ends_with(".scene.toml") || name.ends_with(".prefab.toml")
 }
 
 /// Whether `path` is a material function (`.function.toml`, any case).
@@ -1316,7 +1323,7 @@ fn inside_view(ui: &mut Ui, s: &mut State, file: &str) {
                 });
             }
         });
-        if file.ends_with(".scene.toml") {
+        if is_scene(file) {
             for kind in PartKind::ALL {
                 parts_section(ui, s, file, kind, found.parts(kind));
             }
