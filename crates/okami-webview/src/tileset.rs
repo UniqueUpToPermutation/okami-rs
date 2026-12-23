@@ -40,6 +40,9 @@ pub struct TilesetModel {
     /// A tile to select (the Brush Palette went to it), once.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub select: Option<u32>,
+    /// The project's collision layers: what properties of layers offer.
+    #[serde(default)]
+    pub collision_layers: crate::layers::LayerOptions,
 }
 
 /// Tiles by number, their keys strings (as JSON writes them): read as
@@ -98,6 +101,10 @@ pub struct BrushTypeInfo {
     pub grid: String,
     #[serde(default)]
     pub properties: Map<String, Value>,
+    /// Its properties of collision layers (a set of the project's: a
+    /// `mask` it leaves out is the matrix's).
+    #[serde(default)]
+    pub layer_fields: Vec<String>,
 }
 
 /// Tile `tile` of node `node` made `value` (`None`: blank, not a brush).
@@ -332,6 +339,10 @@ impl TilesetForm {
 
     fn defaults(&self, kind: &str) -> Option<&Map<String, Value>> {
         self.model.types.iter().find(|t| t.name == kind).map(|t| &t.properties)
+    }
+
+    fn layer_fields(&self, kind: &str) -> Vec<String> {
+        self.model.types.iter().find(|t| t.name == kind).map_or_else(Vec::new, |t| t.layer_fields.clone())
     }
 
     fn edit(&mut self, tile: u32, value: Option<TileValue>) {
@@ -578,6 +589,8 @@ impl TilesetForm {
         }
         // The type's properties, then any it doesn't have that the tile gives.
         let mut keys: Vec<String> = defaults.iter().flat_map(|d| d.keys().cloned()).collect();
+        let layer_fields = self.layer_fields(&tile.kind);
+        keys.extend(layer_fields.iter().filter(|k| !keys.contains(k)).cloned().collect::<Vec<_>>());
         keys.extend(tile.properties.keys().filter(|k| !keys.contains(k)).cloned().collect::<Vec<_>>());
         if keys.is_empty() {
             ui.weak("Its type has no properties.");
@@ -590,6 +603,28 @@ impl TilesetForm {
             for key in &keys {
                 let own = tile.properties.get(key);
                 let default = defaults.as_ref().and_then(|d| d.get(key));
+                // Collision layers: the project's, as checkboxes (a mask
+                // left out is its layers' row of the matrix).
+                if layer_fields.contains(key) {
+                    ui.label(key);
+                    let options = &self.model.collision_layers;
+                    let matrix = (key == "mask").then(|| options.row(tile.properties.get("layers").or_else(|| defaults.as_ref().and_then(|d| d.get("layers")))));
+                    let value = own.or(default).filter(|v| !v.is_null());
+                    ui.push_id(("layers", key), |ui| {
+                        if let Some(value) = crate::layers::layers_field(ui, value, options, matrix.as_deref()) {
+                            changed = Some((key.clone(), (!value.is_null()).then_some(value)));
+                        }
+                    });
+                    if own.is_none() {
+                        ui.weak("default");
+                    } else if key != "mask" && ui.small_button("↺").on_hover_text("Back to the type's default").clicked() {
+                        changed = Some((key.clone(), None));
+                    } else {
+                        ui.label("");
+                    }
+                    ui.end_row();
+                    continue;
+                }
                 let Some(shown) = own.or(default).cloned() else { continue };
                 ui.label(key);
                 if let Some(value) = self.value_ui(ui, n, key, &shown) {
@@ -850,6 +885,7 @@ tiles = "sheet"
             types: Vec::new(),
             types_note: None,
             select,
+            collision_layers: Default::default(),
         };
         let mut form = TilesetForm::new(model(None));
         assert_eq!(form.selected, None);
@@ -934,9 +970,10 @@ tiles = "sheet"
             columns: 4,
             rows: 2,
             tiles: tiles_in(FILE, "tiles", "sheet"),
-            types: vec![BrushTypeInfo { name: "collider".into(), grid: "pixels".into(), properties: Map::new() }],
+            types: vec![BrushTypeInfo { name: "collider".into(), grid: "pixels".into(), properties: Map::new(), layer_fields: Vec::new() }],
             types_note: None,
             select: None,
+            collision_layers: Default::default(),
         };
         let mut form = TilesetForm::new(model);
         form.select(Some(5));
@@ -975,6 +1012,7 @@ tiles = "sheet"
             types: Vec::new(),
             types_note: None,
             select: None,
+            collision_layers: Default::default(),
         };
         let form = TilesetForm::new(model);
         assert_eq!(form.variant_targets(8), ["ground", "dirt", "coin"], "the set's single-tile brushes");
@@ -997,7 +1035,7 @@ tiles = "sheet"
         single.joins.push("dirt".into());
         let after = with_tile(&file, "tiles", &TileEdit { node: "sheet".into(), tile: 0, value: Some(single) }).unwrap();
         assert!(after.contains("0 = { name = \"ground\", type = \"collider\", joins = [\"coin\", \"dirt\"] }"), "{after}");
-        let model = TilesetModel { node: "sheet".into(), texture: None, columns: 4, rows: 3, tiles, types: Vec::new(), types_note: None, select: None };
+        let model = TilesetModel { node: "sheet".into(), texture: None, columns: 4, rows: 3, tiles, types: Vec::new(), types_note: None, select: None, collision_layers: Default::default() };
         let form = TilesetForm::new(model);
         assert_eq!(form.block(0), Some([1, 4, 5, 8, 9]));
         assert_eq!(form.block(3), None, "past the right edge");

@@ -193,6 +193,12 @@ function attach(context, panel, document, dir, rel, file, log) {
   let defaults = {};
   /** Its components' fields a tool writes (Properties leaves them out). @type {Record<string, string[]>} */
   let toolFields = {};
+  // The project's collision layers (names, each one's row of the matrix)
+  // and the components' fields of them: Properties' checkboxes.
+  /** @type {{ names: string[], hits: Record<string, string[]> }} */
+  let collisionLayers = { names: [], hits: {} };
+  /** @type {Record<string, string[]>} */
+  let layerFields = {};
   /**
    * The selected override's components as the world has them (the
    * helper's `made_components`): the brush's are shown too.
@@ -444,7 +450,7 @@ function attach(context, panel, document, dir, rel, file, log) {
       type: "entity",
       source: source.key,
       model: model && {
-        ...withChoices(sceneText.withoutToolFields(model, toolFields), choices),
+        ...sceneText.withLayers(withChoices(sceneText.withoutToolFields(model, toolFields), choices), layerFields, collisionLayers),
         file: path.basename(file),
         scene: file,
         available: components,
@@ -497,6 +503,8 @@ function attach(context, panel, document, dir, rel, file, log) {
             choices = event.choices && typeof event.choices === "object" ? event.choices : {};
             defaults = event.defaults && typeof event.defaults === "object" ? event.defaults : {};
             toolFields = event.tool_fields && typeof event.tool_fields === "object" ? event.tool_fields : {};
+            collisionLayers = sceneText.layersInfo(event.collision_layers);
+            layerFields = event.layer_fields && typeof event.layer_fields === "object" ? event.layer_fields : {};
             brushComponents = null; // the new helper says them again
             loadError = null;
             // The game's own blocks and tags, for the Behaviours view.
@@ -618,6 +626,11 @@ function attach(context, panel, document, dir, rel, file, log) {
           }
           case "error":
             loadError = typeof event.message === "string" ? event.message : null;
+            showEntity();
+            break;
+          case "collision_layers":
+            // The config's layers edited: offered at once.
+            collisionLayers = sceneText.layersInfo(event.collision_layers);
             showEntity();
             break;
           case "loaded":
@@ -786,6 +799,11 @@ function attach(context, panel, document, dir, rel, file, log) {
     let after = null;
     switch (change.kind) {
       case "set": {
+        if (change.value === null && typeof change.key === "string") {
+          // Taken out of the file (a mask back to the collision matrix's).
+          after = sceneText.removeComponentKey(text, index, String(change.component), change.key);
+          break;
+        }
         const model = sceneText.entityModel(text, index, editor.animation, defaults);
         const component = model && model.components.find((c) => c.name === change.component);
         const field = component && component.fields.find((f) => f.key === change.key);

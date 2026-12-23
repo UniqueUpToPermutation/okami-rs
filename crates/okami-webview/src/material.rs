@@ -861,6 +861,7 @@ impl MaterialInspector {
             types: Vec::new(),
             types_note: None,
             select: self.chosen_tile,
+            collision_layers: Default::default(),
         })
     }
 

@@ -8,15 +8,19 @@
 
 const { describeBrushTypes } = require("./describeSettings");
 
-/** @typedef {{ name: string, grid: string, properties: Record<string, any> }} BrushType */
-/** @typedef {{ types: BrushType[], note: string | null }} Known */
+/** @typedef {{ name: string, grid: string, properties: Record<string, any>, layer_fields?: string[] }} BrushType */
+/** @typedef {{ names: string[], hits: Record<string, string[]> }} Layers the project's collision layers */
+/** @typedef {{ types: BrushType[], note: string | null, layers: Layers }} Known */
+
+/** @type {Layers} */
+const NO_LAYERS = { names: [], hits: {} };
 
 /** After a failure, not asked again sooner. */
 const RETRY_MS = 30 * 1000;
 
 /**
- * @typedef {{ types: BrushType[] | null, error: string | null, failedAt: number, asking: Promise<void> | null,
- *   waiting: Set<() => void> }} Entry
+ * @typedef {{ types: BrushType[] | null, layers: Layers, error: string | null, failedAt: number,
+ *   asking: Promise<void> | null, waiting: Set<() => void> }} Entry
  */
 /** @type {Map<string, Entry>} by project folder */
 const byProject = new Map();
@@ -34,20 +38,21 @@ const byProject = new Map();
 function brushTypes(dir, run, changed, { log = () => {}, describe = describeBrushTypes } = {}) {
   let entry = byProject.get(dir);
   if (!entry) {
-    entry = { types: null, error: null, failedAt: 0, asking: null, waiting: new Set() };
+    entry = { types: null, layers: NO_LAYERS, error: null, failedAt: 0, asking: null, waiting: new Set() };
     byProject.set(dir, entry);
   }
-  if (entry.types) return { types: entry.types, note: null };
+  if (entry.types) return { types: entry.types, note: null, layers: entry.layers };
   if (entry.error && !entry.asking && Date.now() - entry.failedAt < RETRY_MS) {
-    return { types: [], note: noteFor(entry.error) };
+    return { types: [], note: noteFor(entry.error), layers: NO_LAYERS };
   }
   entry.waiting.add(changed);
   if (!entry.asking) {
     const asked = /** @type {Entry} */ (entry);
     asked.error = null;
     asked.asking = describe(run, { log })
-      .then((types) => {
+      .then(({ types, layers }) => {
         asked.types = types;
+        asked.layers = layers || NO_LAYERS;
       })
       .catch((/** @type {Error} */ err) => {
         asked.error = String(err && err.message ? err.message : err);
@@ -61,7 +66,7 @@ function brushTypes(dir, run, changed, { log = () => {}, describe = describeBrus
         for (const f of waiting) f();
       });
   }
-  return { types: [], note: "Reading the game's brush types (building the project's app if need be)…" };
+  return { types: [], note: "Reading the game's brush types (building the project's app if need be)…", layers: NO_LAYERS };
 }
 
 /** @param {string} error */

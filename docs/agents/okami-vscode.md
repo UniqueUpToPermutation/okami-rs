@@ -434,6 +434,26 @@ inspector's live preview):
   as `config { text }` (also after their helper's `ready`), shown at
   once. Shown by the Projects view's **Project Settings** item
   (`okami.projectSettings`) and making a project's `config/engine.toml` the active editor (the Explorer).
+  Above the sections, always (read from the text, not described), **Collision
+  Layers**: the sim module's `collision_layers` (the module of kind `sim`,
+  `sim_module`) as a triangle of checkboxes (`LayerMatrix`: a pair hits if
+  either row names the other; ticked, the row names the column; unticked,
+  out of both), a layer removed (out of the others' rows too) or added
+  (`layer_name_problem`: as okami-sim reads names), never renamed (files
+  name them); each row written `name = { hits = [...] }` (`edit_layers`).
+- **fields of collision layers** (`layers.rs`, `layers_field`): Properties'
+  entity fields carrying `layers` (the project's names and matrix rows,
+  `LayerOptions`) and a tile's brush properties in `layer_fields` are a
+  combo box (closing on a click outside) of checkboxes, All, None, and
+  for a `mask` "From the matrix" (`null`: the key taken out, shown as its
+  `layers`' row, `LayerOptions::row`). The scene editor keeps the helper's
+  `collision_layers` (`ready`, and the `collision_layers` event sent when
+  `config { text }` changes them) and `layer_fields`, and
+  `sceneText.withLayers` adds them to fields (a left-out one added as a
+  default); a `set` with a `null` value is `sceneText.removeComponentKey`.
+  The tile grid gets them from `OKAMI_DESCRIBE=brush_types`
+  (`collision_layers`, each type's `layer_fields`) through
+  `brushTypes.js` (`Known.layers`) into the model's `collision_layers`.
 - **graph:** `block { engine, block? }`; the view keeps a details-only
   `GraphView` (`set_selected` doesn't move the view) and calls
   `show_details`. Clicked types come out as `open_type { name }`, handled by

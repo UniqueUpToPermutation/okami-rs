@@ -439,7 +439,7 @@ of what's drawn: **only components are serialized** (decision 15).
   [entity.Collider]
   shape = { capsule = { radius = 0.3, half_height = 0.6 } }   # along the entity's y
   offset = [0.0, 0.9, 0.0]
-  layers = 1
+  layers = ["player"]   # the project's layers by name (§12)
 
   [entity.Collider]
   shape = { box = { size = [1.0, 1.0, 1.0] } }
@@ -644,6 +644,60 @@ give a constraint for the velocity of a kinematic body".
   (not "crushed": only infinite mass crushes).
 - Later, for physics: a `Move` op carrying the body's velocity, so a
   dynamic body it hits gets pushed by it.
+
+## 12. Collision layers
+
+Built 2026-12-22. The owner asked to define collision layers in the
+project settings and for a better way to edit them; asked, they chose
+**names in files**, **a matrix in the project's settings** (Unity-like:
+which pairs of layers hit) over a mask per collider alone, and **a
+drop-down of checkboxes** to edit a set of layers.
+
+- **The project names its layers and which hit which**, in
+  `config/engine.toml`:
+
+  ```toml
+  [modules.sim.collision_layers]
+  level  = { hits = ["player"] }
+  player = {}
+  ```
+
+  At most 32 (a bit each, by the table's order: alphabetical, as the
+  `toml` crate reads tables). **The matrix is symmetric**: a pair hits if
+  either names the other. Declared by the sim module before any scene
+  loads, as tags are (`declare_collision_layers`, a process-wide table).
+- **`CollisionLayers`** (okami-sim `layers.rs`): a `u32` while running;
+  in files the layers' names, or `"all"`. The bits are never saved, so
+  adding a layer (which can move the others' bits) changes no file. A name
+  the project doesn't have doesn't read (the scene doesn't load, saying
+  which there are). With **none declared** (a project without layers, or a
+  tool without the project's config: okami-thumbnails) any name reads as
+  every layer and everything hits everything, as before layers.
+- **`Collider`/`Collider2D`**: `layers: CollisionLayers` (default every
+  layer) and `mask: Option<CollisionLayers>`. **A mask left out is the
+  collider's layers' row of the matrix** (`Collider::hits`,
+  `default_mask`): a collider picks only what it is. A collider on a bit
+  no declared layer has (every layer, or bits set from Rust) hits
+  everything, so colliders that name no layer behave as before.
+- **Queries** (`raycast`, `at_point`, `is_solid`) take `impl
+  Into<CollisionLayers>` (a `u32` still works). Game code names layers with
+  `CollisionLayers::named(["level"])`.
+- **The engine's `collider` brush type** takes the same `layers` and
+  `mask`, as properties of a tile.
+- **Editors find the fields by type.** `CollisionLayers` reads itself as a
+  newtype named `CollisionLayers`, so okami-ecs' probe (`field_types`)
+  finds a component's (or a brush type's properties') fields of it. The
+  helper says them (`ready`'s `layer_fields`, `OKAMI_DESCRIBE=brush_types`'
+  `layer_fields`) with the layers and their rows (`collision_layers`), and
+  again when the config is edited (`collision_layers` event, from `config
+  { text }`). What's already made keeps its bits until it's made again (Play
+  makes the scene again).
+- **Editing**: Properties and the tile grid show a field of layers as one
+  line (the names, "Every layer", or a left-out mask's "From the matrix:
+  ..."), opening the project's layers as checkboxes with All, None and (for
+  a mask) "From the matrix", which takes the key out of the file. Project
+  Settings has a Collision Layers section: the matrix as a triangle of
+  checkboxes, layers added and removed (not renamed: files name them).
 
 ## Later (owner, 2026-12-20: on the list, not yet)
 

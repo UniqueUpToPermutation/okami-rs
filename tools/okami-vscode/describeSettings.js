@@ -36,16 +36,24 @@ function describeSettings(run, options = {}) {
 
 /**
  * The game's content brush types the program `run` describes
- * (`OKAMI_DESCRIBE=brush_types`): `[{ name, grid, properties }]`, each
- * type's properties its defaults. An app too old to say them starts as
+ * (`OKAMI_DESCRIBE=brush_types`): `types`, `[{ name, grid, properties,
+ * layer_fields }]`, each type's properties its defaults, and the project's
+ * collision `layers` (`{ names, hits }`, what properties of layers offer). An app too old to say them starts as
  * the helper (its `ready`): it's asked to be built again.
  * @param {{ command: string, args: string[], cwd: string }} run
  * @param {{ log?: (line: string) => void, timeoutMs?: number }} [options]
- * @returns {Promise<any[]>}
+ * @returns {Promise<{ types: any[], layers: { names: string[], hits: Record<string, string[]> } }>}
  */
 function describeBrushTypes(run, options = {}) {
   return describe(run, "brush_types", (event) => {
-    if (event.type === "brush_types") return Array.isArray(event.types) ? event.types : [];
+    if (event.type === "brush_types") {
+      const info = event.collision_layers;
+      const layers = {
+        names: info && Array.isArray(info.names) ? info.names : [],
+        hits: info && info.hits && typeof info.hits === "object" ? info.hits : {},
+      };
+      return { types: Array.isArray(event.types) ? event.types : [], layers };
+    }
     if (event.type === "ready") return new Error("the project's app is older than its brush types: build it again");
     return undefined;
   }, options);

@@ -969,8 +969,8 @@ impl Block for MoveKinematicBodies {
             inputs.push(BodyInput {
                 id: entity.to_bits(),
                 shape,
-                layers: collider.layers,
-                mask: collider.mask,
+                layers: collider.layers.bits(),
+                mask: collider.hits().bits(),
                 body: KinematicBody { velocity, ..*body },
                 was_grounded: last.is_some_and(|m| m.grounded),
                 was_velocity,

@@ -37,6 +37,8 @@ use okami_geometry::{
 };
 use serde::{Deserialize, Serialize};
 
+use crate::layers::{CollisionLayers, default_mask};
+
 /// The tag of [`CollisionWorldKeeper`]'s output: a game block's
 /// `#[input(requests = COLLISION_WORLD)] collision: In<Collision>`.
 pub const COLLISION_WORLD: Tag<Collision> = Tag::named("okami_sim::collision_world");
@@ -44,8 +46,8 @@ pub const COLLISION_WORLD: Tag<Collision> = Tag::named("okami_sim::collision_wor
 /// The tag of [`ColliderChanges`]' output: the sim's own delta for the step.
 pub const COLLIDER_CHANGES: Tag<CollisionWorldDelta> = Tag::named("okami_sim::collider_changes");
 
-/// Every layer: what [`Collider::layers`] and [`Collider::mask`] are unless
-/// set, and the mask that asks about every collider.
+/// Every layer: what [`Collider::layers`] is unless set, and what a query
+/// asking about every collider looks for.
 pub const ALL_LAYERS: u32 = u32::MAX;
 
 /// A collider's shape, in its entity's own space (it turns and scales with
@@ -115,16 +117,17 @@ pub enum ColliderShape2D {
 /// [entity.Collider2D]
 /// shape = { rect = { size = [1, 2] } }   # or { circle = { radius = 0.5 } }, { capsule = { radius = 0.3, half_height = 0.2 } }
 /// offset = [0.0, 0.5]   # from the entity's origin, in its own space (default 0)
-/// layers = 1            # as Collider's
-/// mask = 1
+/// layers = ["player"]   # as Collider's
+/// mask = ["level"]
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Collider2D {
     pub shape: ColliderShape2D,
     pub offset: Vec2,
-    pub layers: u32,
-    pub mask: u32,
+    pub layers: CollisionLayers,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mask: Option<CollisionLayers>,
 }
 
 /// How deep a [`Collider2D`]'s rectangle is in the collision world (its
@@ -133,7 +136,7 @@ pub const DEPTH_2D: f32 = 1.0;
 
 impl Default for Collider2D {
     fn default() -> Self {
-        Self { shape: ColliderShape2D::Rect { size: Vec2::ONE }, offset: Vec2::ZERO, layers: ALL_LAYERS, mask: ALL_LAYERS }
+        Self { shape: ColliderShape2D::Rect { size: Vec2::ONE }, offset: Vec2::ZERO, layers: CollisionLayers::ALL, mask: None }
     }
 }
 
@@ -144,13 +147,13 @@ impl Collider2D {
     }
 
     /// On `layers`.
-    pub fn with_layers(mut self, layers: u32) -> Self {
-        self.layers = layers;
+    pub fn with_layers(mut self, layers: impl Into<CollisionLayers>) -> Self {
+        self.layers = layers.into();
         self
     }
 
-    /// Hitting what's on `mask`.
-    pub fn with_mask(mut self, mask: u32) -> Self {
+    /// Hitting what's on `mask` (`None`: what the project's matrix says).
+    pub fn with_mask(mut self, mask: Option<CollisionLayers>) -> Self {
         self.mask = mask;
         self
     }
@@ -210,21 +213,24 @@ impl ColliderShape {
 /// [entity.Collider]
 /// shape = { capsule = { radius = 0.3, half_height = 0.6 } }   # or { box = { size = [1, 1, 1] } }, { sphere = { radius = 0.5 } }
 /// offset = [0.0, 0.9, 0.0]   # from the entity's origin, in its own space (default 0)
-/// layers = 1                 # what it is: a bit mask queries filter by (default: every layer)
-/// mask = 1                   # what it meets (default: every layer)
+/// layers = ["player"]        # what it is: the project's layers by name, or "all" (the default)
+/// mask = ["level", "crate"]   # what it meets (default: its layers' row of the project's matrix)
 /// ```
+///
+/// (`[modules.sim.collision_layers]` in config/engine.toml: [`crate::layers`].)
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Collider {
     pub shape: ColliderShape,
     pub offset: Vec3,
-    pub layers: u32,
-    pub mask: u32,
+    pub layers: CollisionLayers,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mask: Option<CollisionLayers>,
 }
 
 impl Default for Collider {
     fn default() -> Self {
-        Self { shape: ColliderShape::Box { size: Vec3::ONE }, offset: Vec3::ZERO, layers: ALL_LAYERS, mask: ALL_LAYERS }
+        Self { shape: ColliderShape::Box { size: Vec3::ONE }, offset: Vec3::ZERO, layers: CollisionLayers::ALL, mask: None }
     }
 }
 
@@ -235,9 +241,21 @@ impl Collider {
     }
 
     /// On `layers`.
-    pub fn with_layers(mut self, layers: u32) -> Self {
-        self.layers = layers;
+    pub fn with_layers(mut self, layers: impl Into<CollisionLayers>) -> Self {
+        self.layers = layers.into();
         self
+    }
+
+    /// Hitting what's on `mask` (`None`: what the project's matrix says).
+    pub fn with_mask(mut self, mask: Option<CollisionLayers>) -> Self {
+        self.mask = mask;
+        self
+    }
+
+    /// What it hits: its `mask`, else its layers' row of the project's
+    /// matrix ([`default_mask`]).
+    pub fn hits(&self) -> CollisionLayers {
+        self.mask.unwrap_or_else(|| default_mask(self.layers))
     }
 
     /// Its shape's space in its entity's.
@@ -289,7 +307,7 @@ impl Collision {
     /// The first collider on one of `layers` (a mask: [`ALL_LAYERS`] for
     /// all) that `ray` meets within `max_distance` (world units: the ray's
     /// `dir` needn't be of length 1).
-    pub fn raycast(&self, ray: Ray, max_distance: f32, layers: u32) -> Option<RayHit> {
+    pub fn raycast(&self, ray: Ray, max_distance: f32, layers: impl Into<CollisionLayers>) -> Option<RayHit> {
         let length = ray.dir.length();
         if length <= 0.0 || !length.is_finite() {
             return None;
@@ -302,7 +320,7 @@ impl Collision {
 
     /// Every entity on one of `layers` whose collider holds `point` (on its
     /// surface counts).
-    pub fn at_point(&self, point: Vec3, layers: u32, mut hit: impl FnMut(Entity)) {
+    pub fn at_point(&self, point: Vec3, layers: impl Into<CollisionLayers>, mut hit: impl FnMut(Entity)) {
         let Some(probe) = Convex::Sphere { radius: 1e-4 }.placed(Mat4::from_translation(point)) else { return };
         self.world.overlap(&probe, &mut context(layers), |part| {
             if let Some(id) = part.last() {
@@ -313,15 +331,15 @@ impl Collision {
     }
 
     /// Whether any collider on one of `layers` holds `point`.
-    pub fn is_solid(&self, point: Vec3, layers: u32) -> bool {
+    pub fn is_solid(&self, point: Vec3, layers: impl Into<CollisionLayers>) -> bool {
         let Some(probe) = Convex::Sphere { radius: 1e-4 }.placed(Mat4::from_translation(point)) else { return false };
         self.world.any_overlap(&probe, &mut context(layers))
     }
 }
 
 /// A query context meeting colliders on `layers`.
-fn context(layers: u32) -> QueryContext {
-    QueryContext::new(QueryFilter { mask: layers, ..QueryFilter::default() })
+fn context(layers: impl Into<CollisionLayers>) -> QueryContext {
+    QueryContext::new(QueryFilter { mask: layers.into().bits(), ..QueryFilter::default() })
 }
 
 /// What [`ColliderChanges`] last told the world a scene is.
@@ -495,7 +513,7 @@ impl Block for ColliderChanges {
                 }
                 (Some((scene, c, convex, placement)), _) => {
                     let (id, s) = (e.to_bits(), scene.to_bits());
-                    delta.set(s, id, NodeCollider::Primitive(convex), placement, c.layers, c.mask, Owner::Sim);
+                    delta.set(s, id, NodeCollider::Primitive(convex), placement, c.layers.bits(), c.hits().bits(), Owner::Sim);
                     self.nodes.insert(e, NodeState { scene, collider: c, placement });
                 }
                 (None, Some(_)) => {

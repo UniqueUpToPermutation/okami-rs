@@ -71,6 +71,8 @@ struct Entry {
     /// ([`set_generates`](ComponentRegistry::set_generates)).
     generates: bool,
     choices: fn() -> BTreeMap<String, Vec<String>>,
+    /// Its newtype fields' type names (`field_types`).
+    types: fn() -> BTreeMap<String, &'static str>,
     /// Its field names in its order (`field_names`).
     fields: fn() -> Vec<&'static str>,
     /// Its fields' defaults as a file writes them, for editors to show
@@ -167,6 +169,7 @@ impl ComponentRegistry {
             write: write::<T>,
             generates: false,
             choices: crate::field_choices::<T>,
+            types: crate::field_types::<T>,
             fields: crate::choices::field_names::<T>,
             defaults: None,
             tool_fields: Vec::new(),
@@ -277,6 +280,12 @@ impl ComponentRegistry {
     /// ([`field_choices`](crate::field_choices)); empty for an unknown name.
     pub fn choices(&self, name: &str) -> BTreeMap<String, Vec<String>> {
         self.by_name.get(name).map(|entry| (entry.choices)()).unwrap_or_default()
+    }
+
+    /// The type names of `name`'s newtype fields ([`field_types`](crate::field_types));
+    /// empty for an unknown name.
+    pub fn field_types(&self, name: &str) -> BTreeMap<String, &'static str> {
+        self.by_name.get(name).map(|entry| (entry.types)()).unwrap_or_default()
     }
 
     /// Read `value` as the type registered as `name` and give it to

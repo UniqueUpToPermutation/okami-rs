@@ -7,14 +7,15 @@ const assert = require("node:assert");
 const { brushTypes, forget } = require("../brushTypes");
 
 const RUN = { command: "x", args: [], cwd: "." };
-const TYPES = [{ name: "collider", grid: "pixels", properties: {} }];
+const TYPES = [{ name: "collider", grid: "pixels", properties: {}, layer_fields: ["layers", "mask"] }];
+const LAYERS = { names: ["level", "player"], hits: { level: ["player"], player: ["level"] } };
 
 test("asked once, kept; told when it answers", async () => {
   forget();
   let asked = 0;
   const describe = async () => {
     asked++;
-    return TYPES;
+    return { types: TYPES, layers: LAYERS };
   };
   let told = 0;
   const first = brushTypes("p", RUN, () => told++, { describe });
@@ -24,7 +25,7 @@ test("asked once, kept; told when it answers", async () => {
   await new Promise((r) => setImmediate(r));
   assert.strictEqual(asked, 1);
   assert.strictEqual(told, 2, "each waiting view told once");
-  assert.deepStrictEqual(brushTypes("p", RUN, () => {}, { describe }), { types: TYPES, note: null });
+  assert.deepStrictEqual(brushTypes("p", RUN, () => {}, { describe }), { types: TYPES, note: null, layers: LAYERS });
   forget("p");
   brushTypes("p", RUN, () => {}, { describe });
   assert.strictEqual(asked, 2, "forgotten: asked again");

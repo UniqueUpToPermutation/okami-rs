@@ -192,6 +192,32 @@ test("a component's value set, a component added and removed", () => {
   assert.equal(removeComponent(SCENE, 1, "Nope"), null);
 });
 
+test("a key taken out, and fields of collision layers given the project's", () => {
+  const { removeComponentKey, withLayers, layersInfo } = require("../sceneText");
+  const text = setComponentKey(SCENE, 1, "Collider", "layers", '["player"]');
+  const masked = setComponentKey(text || "", 1, "Collider", "mask", '[\n  "level",\n]');
+  const back = removeComponentKey(masked || "", 1, "Collider", "mask");
+  assert.equal(back, text, "the key, all its lines, out");
+  assert.equal(removeComponentKey(text || "", 1, "Collider", "mask"), text, "not there: as it was");
+  assert.equal(removeComponentKey(text || "", 1, "Nope", "mask"), text);
+  assert.equal(removeComponentKey(SCENE, 9, "Collider", "mask"), null, "no such entity");
+
+  const layers = layersInfo({ names: ["level", "player"], hits: { level: ["player"], player: ["level"] } });
+  assert.deepEqual(layersInfo(null), { names: [], hits: {} });
+  const model = {
+    components: [
+      { name: "Collider", fields: [{ key: "layers", value: ["player"], text: '["player"]' }] },
+      { name: "Transform", fields: [{ key: "translation", value: [0, 0, 0] }] },
+    ],
+  };
+  const given = withLayers(model, { Collider: ["layers", "mask"] }, layers);
+  assert.deepEqual(given.components[0].fields.map((/** @type {any} */ f) => [f.key, f.default || false, f.layers === layers]), [
+    ["layers", false, true],
+    ["mask", true, true],
+  ]);
+  assert.equal(given.components[1], model.components[1], "others as they were");
+});
+
 test("the helper: a project's app, or an example in the okami source", () => {
   const project = path.join(path.sep, "work", "my-game");
   assert.deepEqual(helperRun(project).args, ["run", "--quiet", "-p", "app"]);

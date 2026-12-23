@@ -160,7 +160,7 @@ fn describe_settings(config: &EngineConfig) -> String {
 }
 
 /// The game's content brush types, as one line (`{ type: "brush_types",
-/// types: [{ name, grid, properties }] }`): the project's content and sim
+/// types: [{ name, grid, properties, layer_fields }], collision_layers }`): the project's content and sim
 /// modules configured (the sim paused, without Play or a scene: nothing
 /// runs), which has the game register them.
 fn describe_brush_types(project: &Project, registry: &Registry) -> Result<String, String> {
@@ -190,7 +190,9 @@ fn describe_brush_types(project: &Project, registry: &Registry) -> Result<String
         return Err(failed.join("; "));
     }
     let types = okami_sim::voxel::registered_content_types();
-    Ok(serde_json::json!({ "type": "brush_types", "types": types }).to_string())
+    // Declared by the sim module as it was configured.
+    let layers = collision_layers();
+    Ok(serde_json::json!({ "type": "brush_types", "types": types, "collision_layers": layers }).to_string())
 }
 
 /// What the project's config calls its render module (`render` if it has none).
@@ -413,6 +415,50 @@ pub fn tool_fields() -> BTreeMap<String, Vec<String>> {
         .map(|name| (name.to_owned(), registry.tool_fields(name).to_vec()))
         .filter(|(_, fields)| !fields.is_empty())
         .collect()
+}
+
+/// For each component that has them, its fields of collision layers
+/// (`okami_sim::CollisionLayers`, found by `field_types`): Properties
+/// edits them as a set of the project's layers.
+pub fn layer_fields() -> BTreeMap<String, Vec<String>> {
+    let registry = okami_ecs::ComponentRegistry::global().read().unwrap_or_else(|p| p.into_inner());
+    registry
+        .names()
+        .into_iter()
+        .map(|name| {
+            let fields = registry.field_types(name).into_iter().filter(|(_, t)| *t == okami_sim::layers::NAME);
+            (name.to_owned(), fields.map(|(f, _)| f).collect::<Vec<_>>())
+        })
+        .filter(|(_, fields)| !fields.is_empty())
+        .collect()
+}
+
+/// The project's collision layers as declared now, and each one's row of
+/// the matrix.
+pub fn collision_layers() -> okami_protocol::scene::CollisionLayersInfo {
+    let names = okami_sim::declared_collision_layers();
+    let hits = names
+        .iter()
+        .map(|name| {
+            let row = okami_sim::CollisionLayers::named([name]).map(okami_sim::default_mask).ok().and_then(|m| m.names());
+            (name.clone(), row.unwrap_or_default())
+        })
+        .collect();
+    okami_protocol::scene::CollisionLayersInfo { names, hits }
+}
+
+/// The collision layers `text` (`config/engine.toml`, as edited) declares
+/// in its sim module's settings, declared: a scene made from now on reads
+/// them (what's already made keeps the bits it has until it's made again,
+/// as Play does).
+pub fn declare_collision_layers(text: &str) -> Result<okami_protocol::scene::CollisionLayersInfo, String> {
+    let config = okami_engine::EngineConfig::parse(text)?;
+    let settings = match config.modules.iter().find(|m| m.kind == "sim") {
+        Some(module) => module.settings.parse::<okami_sim::SimSettings>().map_err(|err| format!("[modules.{}]: {err}", module.name))?,
+        None => okami_sim::SimSettings::default(),
+    };
+    okami_sim::declare_collision_layers(&settings.collision_layers)?;
+    Ok(collision_layers())
 }
 
 fn choice(choice: &okami_sim::okami_behaviour::Choice) -> okami_protocol::scene::BehaviourChoice {

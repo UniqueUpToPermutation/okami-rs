@@ -39,12 +39,12 @@ use serde::de::{
 /// ```
 pub fn field_choices<T: DeserializeOwned>() -> BTreeMap<String, Vec<String>> {
     let mut fields = None;
-    let _ = T::deserialize(Probe { field: None, fields: &mut fields, found: &mut None });
+    let _ = T::deserialize(Probe { field: None, fields: &mut fields, found: &mut Found::default() });
     let mut choices = BTreeMap::new();
     for &field in fields.unwrap_or_default() {
-        let mut found = None;
+        let mut found = Found::default();
         let _ = T::deserialize(Probe { field: Some(field), fields: &mut None, found: &mut found });
-        if let Some(words) = found {
+        if let Some(words) = found.variants {
             choices.insert(field.to_owned(), words);
         }
     }
@@ -55,7 +55,7 @@ pub fn field_choices<T: DeserializeOwned>() -> BTreeMap<String, Vec<String>> {
 /// applied); empty if `T` isn't read as a struct.
 pub(crate) fn field_names<T: DeserializeOwned>() -> Vec<&'static str> {
     let mut fields = None;
-    let _ = T::deserialize(Probe { field: None, fields: &mut fields, found: &mut None });
+    let _ = T::deserialize(Probe { field: None, fields: &mut fields, found: &mut Found::default() });
     fields.unwrap_or_default().to_vec()
 }
 
@@ -77,12 +77,50 @@ impl de::Error for Stop {
     }
 }
 
+/// What a field's value asked for.
+#[derive(Default)]
+struct Found {
+    /// An enum's words.
+    variants: Option<Vec<String>>,
+    /// The name of the newtype it is (or that an `Option` holds).
+    newtype: Option<&'static str>,
+}
+
+/// For each of `T`'s fields that is a newtype struct (or an `Option` of
+/// one) read as such: its name (`CollisionLayers`), so editors can give
+/// some types an editor of their own. Empty if `T` isn't read as a struct.
+///
+/// ```
+/// #[derive(serde::Deserialize)]
+/// struct Meters(f32);
+///
+/// #[derive(serde::Deserialize)]
+/// struct Wall { height: Option<Meters>, name: String }
+///
+/// let types = okami_ecs::field_types::<Wall>();
+/// assert_eq!(types["height"], "Meters");
+/// assert!(!types.contains_key("name"));
+/// ```
+pub fn field_types<T: DeserializeOwned>() -> BTreeMap<String, &'static str> {
+    let mut fields = None;
+    let _ = T::deserialize(Probe { field: None, fields: &mut fields, found: &mut Found::default() });
+    let mut types = BTreeMap::new();
+    for &field in fields.unwrap_or_default() {
+        let mut found = Found::default();
+        let _ = T::deserialize(Probe { field: Some(field), fields: &mut None, found: &mut found });
+        if let Some(name) = found.newtype {
+            types.insert(field.to_owned(), name);
+        }
+    }
+    types
+}
+
 /// The whole value: notes the struct's field names; with `field`, offers
 /// a map holding just that field, its value a [`Listen`].
 struct Probe<'a> {
     field: Option<&'static str>,
     fields: &'a mut Option<&'static [&'static str]>,
-    found: &'a mut Option<Vec<String>>,
+    found: &'a mut Found,
 }
 
 impl<'de> Deserializer<'de> for Probe<'_> {
@@ -120,7 +158,7 @@ impl<'de> Deserializer<'de> for Probe<'_> {
 /// A map with one field in it.
 struct OneField<'a> {
     key: Option<&'static str>,
-    found: &'a mut Option<Vec<String>>,
+    found: &'a mut Found,
 }
 
 impl<'de> MapAccess<'de> for OneField<'_> {
@@ -140,7 +178,7 @@ impl<'de> MapAccess<'de> for OneField<'_> {
 
 /// A field's value: if it asks for an enum, notes the variants.
 struct Listen<'a> {
-    found: &'a mut Option<Vec<String>>,
+    found: &'a mut Found,
 }
 
 impl<'de> Deserializer<'de> for Listen<'_> {
@@ -156,7 +194,7 @@ impl<'de> Deserializer<'de> for Listen<'_> {
         variants: &'static [&'static str],
         _: V,
     ) -> Result<V::Value, Stop> {
-        *self.found = Some(variants.iter().map(|&v| v.to_owned()).collect());
+        self.found.variants = Some(variants.iter().map(|&v| v.to_owned()).collect());
         Err(Stop)
     }
 
@@ -164,7 +202,8 @@ impl<'de> Deserializer<'de> for Listen<'_> {
         visitor.visit_some(self)
     }
 
-    fn deserialize_newtype_struct<V: Visitor<'de>>(self, _: &'static str, visitor: V) -> Result<V::Value, Stop> {
+    fn deserialize_newtype_struct<V: Visitor<'de>>(self, name: &'static str, visitor: V) -> Result<V::Value, Stop> {
+        self.found.newtype.get_or_insert(name);
         visitor.visit_newtype_struct(self)
     }
 

@@ -21,6 +21,8 @@ pub struct Hello {
     /// The game's voxel brush types (the painting tool's), their icons and sets.
     voxel_kinds: super::VoxelKinds,
     greeted: bool,
+    /// The collision layers last told of (`None`: those in `ready`).
+    layers: Option<okami_protocol::scene::CollisionLayersInfo>,
     #[input(requests = COMMANDS)]
     pub commands: In<Vec<SceneCommand>>,
     #[output(provides = HELLO_EVENTS)]
@@ -43,6 +45,7 @@ impl Hello {
             render_module,
             voxel_kinds,
             greeted: false,
+            layers: None,
             commands: In::default(),
             events: Out::default(),
             shown: Out::default(),
@@ -68,15 +71,28 @@ impl Block for Hello {
                 behaviour_blocks: crate::behaviour_blocks(),
                 tags: okami_ecs::declared_tags(),
                 signals: crate::signals(),
+                collision_layers: self.layers.get_or_insert_with(crate::collision_layers).clone(),
+                layer_fields: crate::layer_fields(),
             });
         }
         for command in io.read(self.commands).iter() {
             match command {
                 // A text that doesn't read (half typed) changes nothing.
-                SceneCommand::Config { text } => match crate::live_render_settings(text, &self.render_module) {
-                    Ok(settings) => io.send(self.render_settings, settings),
-                    Err(message) => events.push(SceneEvent::Error { message: format!("config/engine.toml: {message}") }),
-                },
+                SceneCommand::Config { text } => {
+                    match crate::live_render_settings(text, &self.render_module) {
+                        Ok(settings) => io.send(self.render_settings, settings),
+                        Err(message) => events.push(SceneEvent::Error { message: format!("config/engine.toml: {message}") }),
+                    }
+                    // The layers Properties offers (a change only).
+                    match crate::declare_collision_layers(text) {
+                        Ok(layers) if self.layers.as_ref() != Some(&layers) => {
+                            self.layers = Some(layers.clone());
+                            events.push(SceneEvent::CollisionLayers { collision_layers: layers });
+                        }
+                        Ok(_) => {}
+                        Err(message) => events.push(SceneEvent::Error { message: format!("config/engine.toml: {message}") }),
+                    }
+                }
                 SceneCommand::Visualizers { shown } => {
                     let shown: Visualizers = shown.iter().cloned().collect();
                     *io.write(self.shown) = shown.clone();

@@ -1,7 +1,7 @@
 //! The `sim` engine module: adds the [`workstream`](crate::workstream) on
 //! its own thread.
 
-use std::rc::Rc;
+use std::{collections::BTreeMap, rc::Rc};
 
 use okami_block::Block;
 use okami_ecs::Scene;
@@ -42,6 +42,9 @@ pub struct SimSettings {
     /// The project's tags: what scenes' `[entity.Tags]` may hold and
     /// behaviours look for ([`okami_ecs::Tags`]).
     pub tags: Vec<String>,
+    /// The project's collision layers and which hit which
+    /// ([`crate::layers`]): what colliders' `layers` and `mask` name.
+    pub collision_layers: BTreeMap<String, crate::LayerSettings>,
     /// Configured, never run: the game's setup runs (its components are
     /// registered, so scene files can name them) but no sim workstream is
     /// added. The scene editor's helper (okami-editor) runs the project so:
@@ -55,7 +58,17 @@ pub struct SimSettings {
 
 impl Default for SimSettings {
     fn default() -> Self {
-        Self { deltas: 2, max_dt: 0.1, fixed_dt: None, clear_color: [0.0; 3], scene: None, tags: Vec::new(), paused: false, play: false }
+        Self {
+            deltas: 2,
+            max_dt: 0.1,
+            fixed_dt: None,
+            clear_color: [0.0; 3],
+            scene: None,
+            tags: Vec::new(),
+            collision_layers: BTreeMap::new(),
+            paused: false,
+            play: false,
+        }
     }
 }
 
@@ -286,6 +299,7 @@ impl Module for SimModule {
     fn configure(&mut self, cx: &mut Configure<'_>) -> Result<(), ModuleError> {
         // Before any scene loads: they're checked against them.
         okami_ecs::declare_tags(&self.settings.tags)?;
+        crate::declare_collision_layers(&self.settings.collision_layers)?;
         let scene = match &self.settings.scene {
             None => None,
             Some(path) => {

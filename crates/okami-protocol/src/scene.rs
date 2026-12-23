@@ -217,6 +217,21 @@ pub enum PointerButton {
     Right,
 }
 
+/// The project's collision layers, by bit, and each one's row of the
+/// matrix (which layers it hits, both ways counted).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CollisionLayersInfo {
+    pub names: Vec<String>,
+    /// For each of `names`, those it hits.
+    pub hits: BTreeMap<String, Vec<String>>,
+}
+
+impl CollisionLayersInfo {
+    pub fn is_empty(&self) -> bool {
+        self.names.is_empty()
+    }
+}
+
 /// The helper → the scene editor.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -263,7 +278,19 @@ pub enum SceneEvent {
         /// can name.
         #[serde(default)]
         signals: Vec<BehaviourChoice>,
+        /// The project's collision layers (`[modules.sim.collision_layers]`),
+        /// by bit, and its matrix's rows: what Properties offers fields of
+        /// `layer_fields`.
+        #[serde(default, skip_serializing_if = "CollisionLayersInfo::is_empty")]
+        collision_layers: CollisionLayersInfo,
+        /// For each component that has them, its fields of collision
+        /// layers (`CollisionLayers`): edited as a set of the project's.
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        layer_fields: BTreeMap<String, Vec<String>>,
     },
+    /// The project's collision layers changed (`config { text }`): those
+    /// Properties offers now.
+    CollisionLayers { collision_layers: CollisionLayersInfo },
     /// A scene text was taken: it's what's drawn now.
     Loaded { entities: usize },
     /// A frame: `jpeg`, base64.

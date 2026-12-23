@@ -649,7 +649,7 @@ pub struct VoxelTypes {
     content: Vec<ContentType>,
     /// Each content brush type's default properties (its `P::default()`),
     /// by name and dimension: what an editor offers.
-    content_defaults: Vec<(Arc<str>, GridKind, toml::Table)>,
+    content_defaults: Vec<(Arc<str>, GridKind, content::TypeDefaults)>,
     /// What loads content brush sets (none: their brushes make nothing).
     brush_sets: Option<ContentPort<BrushSet>>,
 }
@@ -774,14 +774,15 @@ impl VoxelTypes {
     pub fn content_type_infos(&self) -> Vec<ContentTypeInfo> {
         self.content_defaults
             .iter()
-            .map(|(name, dim, properties)| ContentTypeInfo {
+            .map(|(name, dim, defaults)| ContentTypeInfo {
                 name: name.to_string(),
                 grid: match dim {
                     GridKind::Voxels => "voxels",
                     GridKind::Pixels => "pixels",
                 }
                 .to_owned(),
-                properties: properties.clone(),
+                properties: defaults.properties.clone(),
+                layer_fields: defaults.layer_fields.clone(),
             })
             .collect()
     }

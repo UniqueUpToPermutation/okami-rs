@@ -261,7 +261,12 @@ function attach(context, panel, document, dir, rel, file, log) {
           const known = brushTypes.brushTypes(dir, helperRun(dir), () => !disposed && showBlock(), {
             log: (line) => log.appendLine(`inspector: ${line}`),
           });
-          return { ...tileset, types: known.types, ...(known.note ? { types_note: known.note } : {}) };
+          return {
+            ...tileset,
+            types: known.types,
+            collision_layers: known.layers,
+            ...(known.note ? { types_note: known.note } : {}),
+          };
         })()
       : null;
     properties.update(

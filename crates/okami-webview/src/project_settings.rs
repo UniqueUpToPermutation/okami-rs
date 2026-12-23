@@ -25,11 +25,22 @@ pub struct SettingsView {
     doc: DocumentMut,
     /// New texts for the file, made by edits since last taken.
     edits: Vec<String>,
+    /// A collision layer's name being typed, to add.
+    new_layer: String,
 }
 
 impl SettingsView {
     pub fn new(title: String, sections: Vec<SettingsSection>, text: String, note: Option<String>) -> Self {
-        let mut view = Self { title, sections, text: String::new(), error: None, note, doc: DocumentMut::new(), edits: Vec::new() };
+        let mut view = Self {
+            title,
+            sections,
+            text: String::new(),
+            error: None,
+            note,
+            doc: DocumentMut::new(),
+            edits: Vec::new(),
+            new_layer: String::new(),
+        };
         view.set_text(text);
         view
     }
@@ -66,6 +77,8 @@ impl SettingsView {
             ui.colored_label(ui.visuals().error_fg_color, err);
             return;
         }
+        // Read from the text: shown whether the helper has said the rest yet.
+        self.collision_layers_ui(ui);
         if self.sections.is_empty() {
             ui.weak(self.note.as_deref().unwrap_or("This project's settings haven't been read yet."));
             return;
@@ -101,6 +114,71 @@ impl SettingsView {
         }
     }
 
+    /// The project's collision layers (`[modules.<sim>.collision_layers]`):
+    /// which pairs hit, a triangle of checkboxes (a pair hits if either
+    /// names the other), each layer removable, and one to add.
+    fn collision_layers_ui(&mut self, ui: &mut Ui) {
+        let matrix = LayerMatrix::read(&self.doc);
+        let mut change = None;
+        egui::CollapsingHeader::new(RichText::new("Collision Layers").strong()).id_salt("collision layers").default_open(true).show(ui, |ui| {
+            if matrix.names.is_empty() {
+                ui.weak("No layers: every collider hits every other. Add one to give colliders layers (Collider and Collider2D's `layers`).");
+            } else {
+                ui.weak("Which layers hit which. A collider without a `mask` hits what its layers hit here.");
+                egui::ScrollArea::horizontal().id_salt("collision matrix").show(ui, |ui| {
+                    egui::Grid::new("collision matrix grid").spacing([6.0, 4.0]).show(ui, |ui| {
+                        ui.label("");
+                        // Columns from the last: each row's boxes end under its own name.
+                        for name in matrix.names.iter().rev() {
+                            ui.label(RichText::new(name).small());
+                        }
+                        ui.end_row();
+                        for (i, row) in matrix.names.iter().enumerate() {
+                            ui.horizontal(|ui| {
+                                if ui.small_button(icons::CLOSE.to_string()).on_hover_text(format!("Remove layer `{row}` (scene files naming it won't load until they don't)")).clicked() {
+                                    change = Some(LayerChange::Remove(row.clone()));
+                                }
+                                ui.label(row);
+                            });
+                            for (j, column) in matrix.names.iter().enumerate().rev() {
+                                if j < i {
+                                    ui.label("");
+                                    continue;
+                                }
+                                let mut on = matrix.hits(row, column);
+                                let tip = format!("`{row}` and `{column}` hit each other");
+                                if ui.checkbox(&mut on, "").on_hover_text(tip).changed() {
+                                    change = Some(LayerChange::Hit(row.clone(), column.clone(), on));
+                                }
+                            }
+                            ui.end_row();
+                        }
+                    });
+                });
+            }
+            ui.horizontal(|ui| {
+                let typed = ui.add(egui::TextEdit::singleline(&mut self.new_layer).hint_text("new layer").desired_width(140.0));
+                let name = self.new_layer.trim().to_owned();
+                let problem = layer_name_problem(&name, &matrix.names);
+                let add = ui.add_enabled(problem.is_none(), egui::Button::new("Add"));
+                let add = add.on_disabled_hover_text(problem.unwrap_or_default());
+                if add.clicked() || (typed.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && layer_name_problem(&name, &matrix.names).is_none()) {
+                    change = Some(LayerChange::Add(name));
+                    self.new_layer.clear();
+                }
+            });
+        });
+        if let Some(change) = change {
+            let mut doc = self.doc.clone();
+            edit_layers(&mut doc, &change);
+            let text = doc.to_string();
+            if text != self.text {
+                self.set_text(text.clone());
+                self.edits.push(text);
+            }
+        }
+    }
+
     /// Writes `change` into the text, as one edit.
     fn apply(&mut self, section: &SettingsSection, change: &PropertyChange) {
         let mut doc = self.doc.clone();
@@ -109,6 +187,153 @@ impl SettingsView {
         if text != self.text {
             self.set_text(text.clone());
             self.edits.push(text);
+        }
+    }
+}
+
+/// The collision matrix as the file has it.
+#[derive(Debug, Default, PartialEq)]
+struct LayerMatrix {
+    /// In the file's order.
+    names: Vec<String>,
+    /// Each layer's `hits`.
+    rows: Vec<Vec<String>>,
+}
+
+impl LayerMatrix {
+    fn read(doc: &DocumentMut) -> Self {
+        let Some(table) = layers_table(doc) else { return Self::default() };
+        let mut matrix = Self::default();
+        for (name, item) in table.iter() {
+            let hits = item
+                .get("hits")
+                .and_then(Item::as_array)
+                .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect())
+                .unwrap_or_default();
+            matrix.names.push(name.to_owned());
+            matrix.rows.push(hits);
+        }
+        matrix
+    }
+
+    /// Whether `a` and `b` hit: either names the other.
+    fn hits(&self, a: &str, b: &str) -> bool {
+        let names = |x: &str, y: &str| self.names.iter().position(|n| n == x).is_some_and(|i| self.rows[i].iter().any(|h| h == y));
+        names(a, b) || names(b, a)
+    }
+}
+
+/// What the Collision Layers section changed.
+#[derive(Debug, Clone, PartialEq)]
+enum LayerChange {
+    Add(String),
+    Remove(String),
+    /// The pair hits (`true`) or doesn't.
+    Hit(String, String, bool),
+}
+
+/// Why `name` can't be a new layer, if it can't (as okami-sim reads them).
+fn layer_name_problem(name: &str, names: &[String]) -> Option<String> {
+    if name.is_empty() {
+        Some("Type its name".into())
+    } else if name == "all" || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
+        Some("A layer is letters, digits, `_` and `-` (and not `all`)".into())
+    } else if names.iter().any(|n| n == name) {
+        Some(format!("There's a layer `{name}` already"))
+    } else if names.len() >= 32 {
+        Some("A project has at most 32 layers".into())
+    } else {
+        None
+    }
+}
+
+/// The sim module's name in the config (`[modules.<name>]`): the module
+/// of kind `sim` (its name, unless it says `kind = "sim"`).
+fn sim_module(doc: &DocumentMut) -> String {
+    let modules = doc.get("modules").and_then(Item::as_table);
+    let named = modules.and_then(|m| {
+        m.iter().find(|(_, item)| item.get("kind").and_then(Item::as_str) == Some("sim")).map(|(name, _)| name.to_owned())
+    });
+    named.unwrap_or_else(|| "sim".to_owned())
+}
+
+fn layers_table(doc: &DocumentMut) -> Option<&Table> {
+    doc.get("modules")?.get(sim_module(doc))?.get("collision_layers")?.as_table()
+}
+
+/// `change` written into `[modules.<sim>.collision_layers]` (made if need
+/// be): each layer `name = { hits = [...] }`.
+fn edit_layers(doc: &mut DocumentMut, change: &LayerChange) {
+    let module = sim_module(doc);
+    let mut table = doc.as_table_mut();
+    for key in ["modules", module.as_str(), "collision_layers"] {
+        let item = table.entry(key).or_insert_with(|| {
+            let mut t = Table::new();
+            t.set_implicit(true);
+            Item::Table(t)
+        });
+        if !item.is_table() {
+            *item = Item::Table(Table::new());
+        }
+        table = item.as_table_mut().expect("made a table above");
+    }
+    table.set_implicit(false);
+    let hits_of = |table: &mut Table, name: &str| -> Vec<String> {
+        table
+            .get(name)
+            .and_then(|i| i.get("hits"))
+            .and_then(Item::as_array)
+            .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect())
+            .unwrap_or_default()
+    };
+    let set_hits = |table: &mut Table, name: &str, hits: Vec<String>| {
+        let mut row = toml_edit::InlineTable::new();
+        if !hits.is_empty() {
+            row.insert("hits", Value::Array(hits.iter().map(|h| Value::from(h.as_str())).collect()));
+        }
+        match table.get_mut(name).and_then(Item::as_value_mut) {
+            Some(old) => {
+                let decor = old.decor().clone();
+                *old = Value::InlineTable(row);
+                *old.decor_mut() = decor;
+            }
+            None => {
+                table.insert(name, Item::Value(Value::InlineTable(row)));
+            }
+        }
+    };
+    match change {
+        LayerChange::Add(name) => {
+            if table.get(name).is_none() {
+                set_hits(table, name, Vec::new());
+            }
+        }
+        LayerChange::Remove(name) => {
+            table.remove(name);
+            let others: Vec<String> = table.iter().map(|(k, _)| k.to_owned()).collect();
+            for other in others {
+                let hits = hits_of(table, &other);
+                if hits.iter().any(|h| h == name) {
+                    set_hits(table, &other, hits.into_iter().filter(|h| h != name).collect());
+                }
+            }
+        }
+        LayerChange::Hit(a, b, on) => {
+            let (mut first, mut second) = (hits_of(table, a), hits_of(table, b));
+            if *on {
+                if !first.contains(b) && !second.contains(a) {
+                    first.push(b.clone());
+                    set_hits(table, a, first);
+                }
+            } else {
+                if first.contains(b) {
+                    set_hits(table, a, first.into_iter().filter(|h| h != b).collect());
+                }
+                if a != b && second.contains(a) {
+                    second.retain(|h| h != a);
+                    set_hits(table, b, second);
+                }
+            }
         }
     }
 }
@@ -292,6 +517,39 @@ mod tests {
         // The same value again changes nothing: no edit.
         view.apply(&shadows(), &PropertyChange::Set { name: "cascades".into(), value: PropertyValue::Int(2) });
         assert!(view.take_edits().is_empty());
+    }
+
+    #[test]
+    fn collision_layers_are_added_hit_and_removed_in_the_sim_modules_table() {
+        let change = |text: &str, change: LayerChange| {
+            let mut doc: DocumentMut = text.parse().unwrap();
+            edit_layers(&mut doc, &change);
+            doc.to_string()
+        };
+        let text = "[modules.sim]\ndeltas = 2\n";
+        let one = change(text, LayerChange::Add("level".into()));
+        assert_eq!(one, "[modules.sim]\ndeltas = 2\n\n[modules.sim.collision_layers]\nlevel = {}\n");
+        let two = change(&one, LayerChange::Add("player".into()));
+        let hit = change(&two, LayerChange::Hit("player".into(), "level".into(), true));
+        assert!(hit.contains("player = { hits = [\"level\"] }"), "{hit}");
+        let matrix = LayerMatrix::read(&hit.parse().unwrap());
+        assert_eq!(matrix.names, ["level", "player"]);
+        assert!(matrix.hits("level", "player") && matrix.hits("player", "level"), "both ways");
+        assert!(!matrix.hits("level", "level"));
+        // Already hitting (the other names it): nothing new written.
+        assert_eq!(change(&hit, LayerChange::Hit("level".into(), "player".into(), true)), hit);
+        // Off from either side: out of both rows.
+        let off = change(&hit, LayerChange::Hit("level".into(), "player".into(), false));
+        assert!(!LayerMatrix::read(&off.parse().unwrap()).hits("level", "player"), "{off}");
+        // A layer removed leaves the others' rows.
+        let gone = change(&hit, LayerChange::Remove("level".into()));
+        assert_eq!(LayerMatrix::read(&gone.parse().unwrap()), LayerMatrix { names: vec!["player".into()], rows: vec![vec![]] });
+        // The sim module under another name.
+        let named = change("[modules.game]\nkind = \"sim\"\n", LayerChange::Add("level".into()));
+        assert!(named.contains("[modules.game.collision_layers]"), "{named}");
+        assert!(layer_name_problem("all", &[]).is_some());
+        assert!(layer_name_problem("level", &["level".into()]).is_some());
+        assert!(layer_name_problem("crate-2", &[]).is_none());
     }
 
     #[test]

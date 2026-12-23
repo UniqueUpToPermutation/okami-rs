@@ -204,6 +204,17 @@ Rebuilt 2026-12-20 on okami-geometry's collision world
   `flattened` onto z = 0; `effective_collider` (a `Collider` wins) is what
   `ColliderChanges`, the kinematic mover and the colliders visualizer use.
   A kinematic body with one is planar (no z, `BodyInput::planar`).
+- **Collision layers** (`layers.rs`, [collision](../design/collision.md)
+  §12): `CollisionLayers` (a `u32`; names or `"all"` in files, a newtype
+  named `CollisionLayers` to serde so the probe finds its fields), the
+  project's table declared by `SimModule::configure` from
+  `[modules.sim.collision_layers]` (`declare_collision_layers`, a process
+  global like tags; none: any name is every layer). `Collider.mask` is an
+  `Option`: `Collider::hits` is it or `default_mask(layers)`, the
+  layers' row of the symmetric matrix; what `ColliderChanges` and the
+  kinematic solver use. Gotcha: tests that declare layers share the
+  process's table (`layers::TEST_LOCK` in unit tests; an integration
+  test file is its own process).
 - **A TLAS per scene instance**, keyed by its root: an entity with a
   `Prefab` (the default scene's root and every placed scene's). A placed
   scene is a node of the scene above; a collider a node of the nearest

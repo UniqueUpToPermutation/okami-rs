@@ -47,14 +47,15 @@ test("an app that never answers is given up on", async () => {
   await assert.rejects(describeSettings(run, { timeoutMs: 200 }), /no answer/);
 });
 
-const TYPES = [{ name: "collider", grid: "pixels", properties: { layers: 1 } }];
+const TYPES = [{ name: "collider", grid: "pixels", properties: { layers: "all" }, layer_fields: ["layers", "mask"] }];
 
 test("brush types: the app's brush_types line", async () => {
   const run = app(`
     if (process.env.OKAMI_DESCRIBE !== "brush_types") process.exit(3);
-    console.log(JSON.stringify({ type: "brush_types", types: ${JSON.stringify(TYPES)} }));
+    console.log(JSON.stringify({ type: "brush_types", types: ${JSON.stringify(TYPES)},
+      collision_layers: { names: ["level"], hits: { level: [] } } }));
   `);
-  assert.deepStrictEqual(await describeBrushTypes(run), TYPES);
+  assert.deepStrictEqual(await describeBrushTypes(run), { types: TYPES, layers: { names: ["level"], hits: { level: [] } } });
 });
 
 test("brush types: an app too old to say them is asked to be built again", async () => {

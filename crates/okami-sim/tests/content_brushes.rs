@@ -27,7 +27,7 @@ columns = 4
 rows = 2
 
 [generators.tiles.nodes.sheet.tiles]
-0 = { name = "ground", type = "collider", layers = 2 }
+0 = { name = "ground", type = "collider", layers = ["level"] }
 1 = { name = "grass", type = "collider", joins = ["ground"] }
 2 = { variant_of = "grass", above = "filled" }
 3 = { name = "coin", type = "pickup", value = 5 }
@@ -74,6 +74,12 @@ fn folder() -> PathBuf {
 
 #[test]
 fn a_grids_content_brushes_make_what_their_types_make() {
+    let row = |hits: &[&str]| okami_sim::LayerSettings { hits: hits.iter().map(|s| s.to_string()).collect() };
+    okami_sim::declare_collision_layers(&std::collections::BTreeMap::from([
+        ("level".to_owned(), row(&["player"])),
+        ("player".to_owned(), row(&[])),
+    ]))
+    .unwrap();
     let root = folder();
     let ecs = Ecs::new();
     let mut grid = PixelGrid::new(Vec2::new(2.0, 1.0), UVec2::splat(4))
@@ -131,7 +137,9 @@ fn a_grids_content_brushes_make_what_their_types_make() {
     let ground = seen.iter().find(|m| m.0 == MadeKey::Pixel(IVec2::new(0, 0))).expect("the ground");
     let collider = ground.1.expect("the engine's `collider`");
     assert_eq!(collider.shape, ColliderShape2D::Rect { size: Vec2::new(2.0, 1.0) }, "the cell's size");
-    assert_eq!(collider.layers, 2, "its properties");
+    assert_eq!(collider.layers.names().unwrap(), ["level"], "its properties");
+    assert_eq!(collider.mask, None, "the matrix's: level hits player");
+    assert_eq!(collider.as_3d().hits().names().unwrap(), ["player"]);
     let coin = seen.iter().find(|m| m.0 == MadeKey::Pixel(IVec2::new(3, 1))).expect("the coin");
     assert_eq!(coin.2, Some(Coin(5, 3)), "the game's type, given its properties and tile");
 

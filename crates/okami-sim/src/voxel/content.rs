@@ -199,11 +199,27 @@ pub struct ContentTypeInfo {
     pub name: String,
     pub grid: String,
     pub properties: toml::Table,
+    /// Its properties of collision layers ([`crate::CollisionLayers`]):
+    /// edited as a set of the project's.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub layer_fields: Vec<String>,
 }
 
-/// `P::default()` as a table (empty if it isn't one).
-pub(super) fn defaults_of<P: serde::Serialize + Default>() -> toml::Table {
-    toml::Table::try_from(P::default()).unwrap_or_default()
+/// A content type's properties as an editor needs them: `P::default()` as
+/// a table (empty if it isn't one), and its fields of collision layers.
+#[derive(Debug, Clone)]
+pub(super) struct TypeDefaults {
+    pub properties: toml::Table,
+    pub layer_fields: Vec<String>,
+}
+
+pub(super) fn defaults_of<P: serde::Serialize + serde::de::DeserializeOwned + Default>() -> TypeDefaults {
+    let layer_fields = okami_ecs::field_types::<P>()
+        .into_iter()
+        .filter(|(_, name)| *name == crate::layers::NAME)
+        .map(|(field, _)| field)
+        .collect();
+    TypeDefaults { properties: toml::Table::try_from(P::default()).unwrap_or_default(), layer_fields }
 }
 
 /// The content brush types of the game the sim module was last
@@ -236,13 +252,15 @@ impl Default for SpriteBrush {
 }
 
 /// The engine's `collider` type's properties: the tile and a box the
-/// size of its cell (a [`Collider2D`]), on `layers`, hitting `mask`.
+/// size of its cell (a [`Collider2D`]), on `layers`, hitting `mask`
+/// (unset: what the project's matrix says).
 #[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ColliderBrush {
     pub color: [f32; 4],
-    pub layers: u32,
-    pub mask: u32,
+    pub layers: crate::CollisionLayers,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mask: Option<crate::CollisionLayers>,
 }
 
 impl Default for ColliderBrush {
@@ -254,7 +272,7 @@ impl Default for ColliderBrush {
 
 /// The engine's pixel brush types: `sprite` and `collider`, each its
 /// make and its defaults.
-pub(super) fn engine_types() -> [(&'static str, Arc<dyn Any + Send + Sync>, toml::Table); 2] {
+pub(super) fn engine_types() -> [(&'static str, Arc<dyn Any + Send + Sync>, TypeDefaults); 2] {
     [
         (
             "sprite",

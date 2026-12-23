@@ -597,6 +597,27 @@ function setVoxels(text, index, palette, cells, component = "VoxelGrid") {
 }
 
 /**
+ * `text` without `key` in entity `index`'s component `component` (its
+ * default then, or what the project says: a mask's row of the collision
+ * matrix). The text as it is if the key isn't there; null if no such entity.
+ * @param {string} text @param {number} index @param {string} component @param {string} key
+ * @returns {string | null}
+ */
+function removeComponentKey(text, index, component, key) {
+  const lines = text.split("\n");
+  const range = entityRanges(lines)[index];
+  if (!range) return null;
+  const found = tableRange(lines, range, component);
+  if (!found) return text;
+  for (let i = found[0] + 1; i < found[1]; i++) {
+    if (keyOf(lines[i]) !== key) continue;
+    lines.splice(i, valueLines(lines.slice(i, found[1])));
+    return lines.join("\n");
+  }
+  return text;
+}
+
+/**
  * `text` with `[entity.<component>]` added to entity `index`, at its end:
  * empty, or with `body`'s `key = value` lines (a copy of a component as a
  * brush made it). Null if no such entity, or it has one.
@@ -630,6 +651,37 @@ function removeComponent(text, index, component) {
   // Its tracks go with it.
   const name = entities(text)[index].name;
   return (name === null ? lines : dropTracksOf(lines, name, component)).join("\n");
+}
+
+/**
+ * The helper's collision layers (`{ names, hits }`), checked.
+ * @param {any} info @returns {{ names: string[], hits: Record<string, string[]> }}
+ */
+function layersInfo(info) {
+  const names = info && Array.isArray(info.names) ? info.names.filter((/** @type {any} */ n) => typeof n === "string") : [];
+  const hits = info && info.hits && typeof info.hits === "object" ? info.hits : {};
+  return { names, hits };
+}
+
+/**
+ * `model` with each field of collision layers (`layerFields`, by
+ * component) carrying the project's layers as `layers`, for checkboxes;
+ * one the file leaves out (a `mask`: the matrix's) added, as a default.
+ * @template {{ components: { name: string, fields: any[] }[] }} M
+ * @param {M} model @param {Record<string, string[]>} layerFields
+ * @param {{ names: string[], hits: Record<string, string[]> }} layers @returns {M}
+ */
+function withLayers(model, layerFields, layers) {
+  const components = model.components.map((component) => {
+    const keys = layerFields[component.name];
+    if (!Array.isArray(keys) || keys.length === 0) return component;
+    const fields = component.fields.map((field) => (keys.includes(field.key) ? { ...field, layers } : field));
+    for (const key of keys) {
+      if (!fields.some((f) => f.key === key)) fields.push({ key, value: null, text: "", default: true, layers });
+    }
+    return { ...component, fields };
+  });
+  return { ...model, components };
 }
 
 // ---- entities -------------------------------------------------------------------------
@@ -1969,6 +2021,9 @@ function withBrushComponents(model, components, defaults = {}) {
 }
 
 module.exports = {
+  removeComponentKey,
+  layersInfo,
+  withLayers,
   setVoxels,
   textIfStill,
   withBrushComponents,

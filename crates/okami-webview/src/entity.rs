@@ -133,6 +133,10 @@ pub struct Field {
     /// (shown dimmed; editing it writes it).
     #[serde(default)]
     pub default: bool,
+    /// A field of collision layers: the project's, to choose from (the
+    /// extension adds them, from the helper's `layer_fields`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layers: Option<crate::layers::LayerOptions>,
 }
 
 impl Field {
@@ -410,6 +414,20 @@ impl EntityView {
                                 }
                                 _ => None,
                             };
+                            // Collision layers: the project's, as checkboxes. A
+                            // mask left out is its layers' row of the matrix.
+                            if let Some(options) = &field.layers {
+                                let value = if field.default { None } else { field.value.as_ref() };
+                                let matrix = (field.key == "mask").then(|| {
+                                    let layers = component.fields.iter().find(|f| f.key == "layers" && !f.default);
+                                    options.row(layers.and_then(|f| f.value.as_ref()))
+                                });
+                                if let Some(value) = crate::layers::layers_field(ui, value, options, matrix.as_deref()) {
+                                    let (component, key) = (component.name.clone(), field.key.clone());
+                                    self.change(EntityChange::Set { component, key, value });
+                                }
+                                return;
+                            }
                             let changed = if let Some((value, listing)) = asset {
                                 let shown = assets::asset_field(
                                     ui,
@@ -498,6 +516,7 @@ impl EntityView {
                             choices: Vec::new(),
                             animated: false,
                             default: own.is_none(),
+                            layers: None,
                         };
                         ui.push_id(&variable.key, |ui| {
                             if let Some(value) = editor(ui, &field) {

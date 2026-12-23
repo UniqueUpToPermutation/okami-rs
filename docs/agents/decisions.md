@@ -3570,6 +3570,22 @@ way: the helper panicked at every quit (the play's Parallel phase running
 on the editor's world after its Begin was interrupted); fixed with
 `RUN_PARALLEL`.
 
+## 2026-12-22: collision layers by name, a matrix in the project's settings
+
+Colliders' `layers` and `mask` were bare `u32`s, edited as numbers. The
+owner asked to define layers in the project settings and edit them better;
+asked, they chose names in files (not numbers), a matrix of which layers
+hit in `[modules.sim.collision_layers]` (a collider picks its layers, its
+mask from the matrix unless it sets one), and a drop-down of checkboxes.
+The bits are the run's own, never saved, so the table's order (alphabetical,
+as `toml` reads it) can move them freely. The matrix is symmetric (either
+naming the other is enough), as a collision matrix reads. With no layers
+declared any name reads as every layer, so tools without the project's
+config (okami-thumbnails) still load scenes. Editors find fields of layers
+by type through the probe (a newtype named `CollisionLayers`), not by
+field name. Layers aren't renamed in Project Settings: files name them, so a
+rename there alone would break them. docs/design/collision.md §12.
+
 ## 2026-12-22: Properties opens on a double-click in the scene editor
 
 Selecting an entity (viewport or Scene panel) no longer reveals the
