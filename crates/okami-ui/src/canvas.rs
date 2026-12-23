@@ -93,7 +93,7 @@ pub const DIMMED_WIRE: f32 = 0.22;
 /// How opaque a greyed-out pin is (no coloured wire is on it).
 pub const DIMMED_PIN: f32 = 0.35;
 /// How much thicker a wire on a selected node is drawn.
-pub const SELECTED_WIRE: f32 = 1.8;
+pub const SELECTED_WIRE: f32 = 1.4;
 
 /// `color` greyed out, `opacity` of it left: the weak text colour, faint
 /// (a colour already transparent stays so).
