@@ -7,6 +7,10 @@
 //! everything ([`Gizmo::debug`]), the same size on screen however far
 //! away, and hit-tested
 //! against the pointer; the [`Editor`](crate::Editor) does the dragging.
+//!
+//! In a 2D scene it's flat ([`Gizmo::flat`]): moving has the X and Y
+//! arrows and the XY square, turning the ring around Z, scaling the X and
+//! Y handles and the middle box (which leaves Z's scale alone).
 
 use okami_protocol::scene::GizmoMode;
 use okami_visual::{
@@ -91,6 +95,8 @@ pub struct Gizmo {
     size: Vec2,
     /// World units per pixel at the origin's depth.
     unit: f32,
+    /// A 2D scene's: nothing that would change Z (see the module's docs).
+    pub flat: bool,
 }
 
 impl Gizmo {
@@ -99,7 +105,18 @@ impl Gizmo {
         let depth = (origin - camera.eye).dot(forward).max(1e-4);
         let unit = camera.camera.world_per_pixel(depth, size.y);
         let view_proj = camera.view_proj(size.x / size.y.max(1.0));
-        Self { mode, origin, axes, eye: camera.eye, forward, view_proj, size, unit }
+        Self { mode, origin, axes, eye: camera.eye, forward, view_proj, size, unit, flat: false }
+    }
+
+    /// Flat (a 2D scene's), or not.
+    pub fn flat(self, flat: bool) -> Self {
+        Self { flat, ..self }
+    }
+
+    /// Whether axis `axis`'s arrow, ring or handle is there: all of them,
+    /// but flat only X's and Y's arrows and handles, and Z's ring.
+    pub fn shows(&self, axis: usize) -> bool {
+        !self.flat || (self.mode == GizmoMode::Rotate) == (axis == 2)
     }
 
     /// The frame it's drawn on, in pixels.
@@ -120,6 +137,9 @@ impl Gizmo {
     /// Axis `axis`'s arrow or scale handle on screen, from the centre to
     /// its tip (`None`: pointing at the camera, or behind it).
     pub fn line(&self, axis: usize) -> Option<(Vec2, Vec2)> {
+        if !self.shows(axis) {
+            return None;
+        }
         let centre = self.screen(self.origin)?;
         let tip = self.screen(self.origin + self.axes[axis] * LENGTH * self.unit)?;
         (centre.distance(tip) >= SHORTEST).then_some((centre, tip))
@@ -128,6 +148,9 @@ impl Gizmo {
     /// Axis `axis`'s ring on screen: points around it, the first again at
     /// the end (empty if any is behind the camera).
     pub fn ring(&self, axis: usize) -> Vec<Vec2> {
+        if !self.shows(axis) {
+            return Vec::new();
+        }
         let (u, v) = (self.axes[(axis + 1) % 3], self.axes[(axis + 2) % 3]);
         let radius = RADIUS * self.unit;
         let points: Option<Vec<Vec2>> = (0..=RING_POINTS)
@@ -143,7 +166,7 @@ impl Gizmo {
     /// screen: its four corners in order (`None`: seen edge on, behind
     /// the camera, or not moving).
     pub fn plane(&self, axis: usize) -> Option<[Vec2; 4]> {
-        if self.mode != GizmoMode::Translate {
+        if self.mode != GizmoMode::Translate || (self.flat && axis != 2) {
             return None;
         }
         let (u, v) = (self.axes[(axis + 1) % 3], self.axes[(axis + 2) % 3]);
@@ -249,6 +272,9 @@ impl Gizmo {
         }
         order.sort_by_key(|&axis| active == Some(Handle::Axis(axis)));
         for axis in order {
+            if !self.shows(axis) {
+                continue;
+            }
             let tip = self.origin + self.axes[axis] * length;
             match self.mode {
                 GizmoMode::Translate => {
@@ -411,6 +437,29 @@ mod tests {
         let gizmo = Gizmo::new(GizmoMode::Translate, Vec3::ZERO, AXES, &camera, SIZE);
         assert!(gizmo.plane(0).is_none() && gizmo.plane(1).is_none(), "the YZ and XZ planes are edge on");
         assert!(gizmo.plane(2).is_some(), "the XY plane faces the camera");
+    }
+
+    /// Flat: X and Y arrows and the XY square; only Z's ring; X and Y
+    /// scale handles; nothing else taken or drawn.
+    #[test]
+    fn a_flat_gizmo_changes_nothing_along_z() {
+        let lens = okami_visual::Camera { projection: okami_visual::Projection::Orthographic, height: 4.0, ..Default::default() };
+        let camera = PlacedCamera::looking_at(lens, Vec3::new(0.0, 0.0, 6.0), Vec3::ZERO);
+        let flat = |mode| Gizmo::new(mode, Vec3::ZERO, AXES, &camera, SIZE).flat(true);
+        let mover = flat(GizmoMode::Translate);
+        assert!(mover.line(0).is_some() && mover.line(1).is_some() && mover.line(2).is_none());
+        assert!(mover.plane(2).is_some() && mover.plane(0).is_none() && mover.plane(1).is_none());
+        let turner = flat(GizmoMode::Rotate);
+        assert!(turner.ring(0).is_empty() && turner.ring(1).is_empty() && !turner.ring(2).is_empty());
+        let point = turner.ring(2)[5];
+        assert_eq!(turner.hit(point), Some(Handle::Axis(2)));
+        let mut layer = DebugLayer::default();
+        turner.debug(&mut layer, None);
+        assert_eq!(layer.counts(), (1, RING_POINTS, 0), "one ring");
+        let scaler = flat(GizmoMode::Scale);
+        let mut layer = DebugLayer::default();
+        scaler.debug(&mut layer, None);
+        assert_eq!(layer.counts(), (3, 2, 0), "two handles and the box");
     }
 
     #[test]

@@ -12,7 +12,7 @@ use okami_visual::{
 };
 
 use super::{
-    COMMANDS, EDITED, Edited, PICK_ASK, PLAY_PHASE, PLAYED_VIEW, POINTER_LEFT, PickAsk, PlayPhase, PlayedView, SIZE,
+    COMMANDS, EDITED, Edited, PICK_ASK, PLAY_PHASE, PLAYED_VIEW, POINTER_LEFT, PickAsk, PlayPhase, PlayedView, SIZE, Scenes2D,
     VIEW_HANDOVER, ViewHandover,
 };
 use crate::camera::{Looked, Looking, OrbitCamera};
@@ -43,6 +43,11 @@ type Placed = Query<(WorldTransform, Option<MeshDraw>, Option<SkinnedDraw>, Opti
 /// scene's camera to start ([`PlayPhase::Handing`]: it hands its view to
 /// Begin's [`PlayView`](super::PlayView), which has it during the play),
 /// and after it where the play's view was.
+///
+/// In a 2D scene (the file has a `Scene2D`, [`Edited::is_2d`]) the orbit
+/// camera is flat ([`OrbitCamera::flat`]): it pans and zooms about the
+/// pointer, never turns; Home frames the scene, or the scene's camera, from
+/// in front; a drop lands on the plane z = 0.
 #[derive(Ports)]
 pub struct View {
     camera: Entity,
@@ -87,6 +92,8 @@ pub struct View {
     pub placed: In<Placed>,
     #[input]
     pub entities: In<Query<(SceneIndex,)>>,
+    #[input]
+    pub scenes_2d: In<Scenes2D>,
     #[output]
     pub lens: Out<Store<Camera>>,
     #[output]
@@ -127,6 +134,7 @@ impl View {
             cameras: In::default(),
             placed: In::default(),
             entities: In::default(),
+            scenes_2d: In::default(),
             lens: Out::default(),
             transform: Out::default(),
             ask: Out::default(),
@@ -163,10 +171,16 @@ impl View {
     /// camera, from where it was. Without a scene camera, stays off.
     fn set_through(&mut self, on: bool, placed: &Placed) {
         if !on && let Some((_, camera)) = self.scene_camera.filter(|_| self.through) {
-            self.orbit = OrbitCamera::looking(&camera, self.distance_ahead(&camera, placed));
+            self.orbit = self.orbit_from(&camera, placed);
         }
         self.through = on && self.scene_camera.is_some();
         self.through_pending = false;
+    }
+
+    /// The orbit camera where `camera` is (flat, if the view is).
+    fn orbit_from(&self, camera: &PlacedCamera, placed: &Placed) -> OrbitCamera {
+        let ahead = self.distance_ahead(camera, placed);
+        if self.orbit.flat { OrbitCamera::looking_flat(camera, ahead) } else { OrbitCamera::looking(camera, ahead) }
     }
 
     /// The camera drawn through: the scene's, or the orbit camera, which
@@ -204,18 +218,20 @@ impl View {
     }
 
     /// The camera with every entity of the file in view.
-    fn framing(edited: &Edited, entities: &Query<(SceneIndex,)>, placed: &Placed) -> OrbitCamera {
+    fn framing(edited: &Edited, entities: &Query<(SceneIndex,)>, placed: &Placed, flat: bool) -> OrbitCamera {
         let placed = placed.view();
         let points: Vec<Vec3> = (0..edited.entities)
             .filter_map(|i| edited.entity(entities, i))
             .filter_map(|e| placed.get(e).map(|(w, ..)| w.matrix().w_axis.truncate()))
             .collect();
         if points.is_empty() {
-            return OrbitCamera::default();
+            let mut orbit = OrbitCamera::default();
+            orbit.set_flat(flat);
+            return orbit;
         }
         let centre = points.iter().sum::<Vec3>() / points.len() as f32;
         let radius = points.iter().map(|p| p.distance(centre)).fold(0.0, f32::max) + 1.0;
-        OrbitCamera::framing(centre, radius)
+        OrbitCamera::framing(centre, radius, flat)
     }
 
     /// The scene's camera: the first in the file, else one in a scene
@@ -246,8 +262,8 @@ impl View {
     }
 
     /// Something dropped at pixel (`x`, `y`): where its ray meets the
-    /// ground (y = 0), else in front of the camera (as far as what it turns
-    /// around).
+    /// ground (y = 0; flat: the plane z = 0), else in front of the camera
+    /// (as far as what it turns around).
     fn drop_point(&self, x: f32, y: f32, size: Vec2, placed: &Placed) -> Vec3 {
         let camera = self.view;
         let inverse = camera.view_proj(size.x / size.y.max(1.0)).inverse();
@@ -256,6 +272,12 @@ impl View {
         let ray = (inverse.project_point3(ndc.extend(1.0)) - near).normalize_or_zero();
         let distance = if self.through { self.distance_ahead(&camera, placed) } else { self.orbit.distance };
         let ahead = camera.eye + ray * distance;
+        if self.orbit.flat && ray.z.abs() > 1e-3 {
+            let on_plane = near + ray * (-near.z / ray.z);
+            if on_plane.is_finite() {
+                return on_plane;
+            }
+        }
         let ground =
             (ray.y < -1e-3).then(|| near + ray * (-near.y / ray.y)).filter(|p| p.is_finite() && p.distance(camera.eye) < 1e4);
         ground.unwrap_or(ahead)
@@ -281,6 +303,13 @@ impl Block for View {
             self.scene_camera = None;
         }
         self.scene_camera = self.find_camera(&edited, &cameras);
+        // A 2D scene: flat (a scene that became one, or stopped being one: Home again).
+        let flat = edited.is_2d(&io.read(self.scenes_2d));
+        if flat != self.orbit.flat && !phase.playing() {
+            self.orbit.set_flat(flat);
+            self.home_pending = true;
+        }
+        self.looking.flat = self.orbit.flat;
         match phase {
             PlayPhase::Starting => {
                 self.through_before = self.through;
@@ -337,7 +366,7 @@ impl Block for View {
                 Looked::Nothing | Looked::Click { .. } => {}
                 looked => {
                     self.set_through(false, &placed);
-                    self.orbit.apply(looked, size.y);
+                    self.orbit.apply(looked, size);
                 }
             }
         }
@@ -347,8 +376,8 @@ impl Block for View {
         if self.home_pending && (placed_yet || edited.generation == 0) && !phase.playing() {
             self.home_pending = false;
             self.orbit = match &self.scene_camera {
-                Some((_, camera)) => OrbitCamera::looking(camera, self.distance_ahead(camera, &placed)),
-                None => Self::framing(&edited, &entities, &placed),
+                Some((_, camera)) => self.orbit_from(camera, &placed),
+                None => Self::framing(&edited, &entities, &placed, self.orbit.flat),
             };
         }
 

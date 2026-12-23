@@ -154,7 +154,7 @@ fn render_until_drawn(session: &mut Session) -> Image {
 }
 
 fn pointer(kind: PointerKind, at: Vec2) -> Pointer {
-    Pointer { kind, x: at.x, y: at.y, button: PointerButton::Left, shift: false, ctrl: false, delta: 0.0 }
+    Pointer { kind, x: at.x, y: at.y, button: PointerButton::Left, shift: false, ctrl: false, space: false, delta: 0.0 }
 }
 
 /// A gizmo drag from `from` to `to`: moving, then what it changed.
@@ -389,6 +389,7 @@ fn a_scene_from_text_is_drawn_and_its_entities_moved_turned_and_scaled_with_the_
     made_entities_are_picked_and_moved(&mut session);
     painting(&mut session);
     pixel_painting(&mut session);
+    two_d_view(&mut session);
     dumps(&mut session);
 
     // A scene whose camera is in one nested in it: looked through all the
@@ -905,6 +906,90 @@ fn made_entities_are_picked_and_moved(session: &mut Session) {
         world.get::<okami_editor::blocks::Selected>(e).is_some()
     });
     assert_eq!(marked.count(), 0);
+}
+
+/// A 2D scene (a `Scene2D` in the file): the view is flat (orthographic,
+/// down −Z; Home through the scene's camera's height), pans with the right
+/// button or Space and the left, never turns (a plain left drag does
+/// nothing), zooms about the pointer; the gizmo changes nothing along Z.
+fn two_d_view(session: &mut Session) {
+    use okami_visual::glam::Vec3;
+    let scene = "[[entity]]\nname = \"level\"\n[entity.Transform]\n[entity.Scene2D]\n\n\
+                 [[entity]]\nname = \"box\"\nparent = \"level\"\n[entity.Transform]\ntranslation = [2, 1, 0]\n\n\
+                 [[entity]]\nname = \"camera\"\nparent = \"level\"\n[entity.Transform]\ntranslation = [2, 1, 10]\n\
+                 [entity.Camera]\nprojection = \"orthographic\"\nheight = 8.0\n";
+    assert_eq!(session.scene(scene), Ok(3));
+    session.set_snap(Snap { on: false, ..Snap::default() });
+    session.select(None);
+    session.home();
+    session.render().unwrap();
+    let orbit = session.orbit();
+    assert!(orbit.flat, "a 2D scene's view is flat");
+    let view = orbit.camera();
+    assert_eq!(view.camera.projection, okami_visual::Projection::Orthographic);
+    assert!(view.forward().abs_diff_eq(Vec3::NEG_Z, 1e-5));
+    assert!((orbit.half_height() - 4.0).abs() < 1e-3, "Home: as tall as the scene's camera sees: {}", orbit.half_height());
+    assert!(orbit.target.truncate().distance(okami_visual::glam::Vec2::new(2.0, 1.0)) < 1e-3, "{}", orbit.target);
+
+    // A plain left drag on nothing: the view holds.
+    let size = Vec2::new(WIDTH as f32, HEIGHT as f32);
+    let (a, b) = (Vec2::new(20.0, 20.0), Vec2::new(80.0, 60.0));
+    let gesture = |session: &mut Session, button: PointerButton, space: bool, from: Vec2, to: Vec2| {
+        let at = |kind, p| Pointer { button, space, ..pointer(kind, p) };
+        session.pointer(at(PointerKind::Down, from));
+        session.pointer(at(PointerKind::Move, from.lerp(to, 0.5)));
+        session.pointer(at(PointerKind::Move, to));
+        session.pointer(at(PointerKind::Up, to));
+        session.render().unwrap();
+    };
+    gesture(session, PointerButton::Left, false, a, b);
+    assert_eq!(session.orbit(), orbit, "never turned");
+    // The right button pans: in X and Y, as far as the pointer went.
+    gesture(session, PointerButton::Right, false, a, b);
+    let panned = session.orbit();
+    let per_pixel = 2.0 * orbit.half_height() / size.y;
+    let moved = panned.target - orbit.target;
+    assert!((moved.x + 60.0 * per_pixel).abs() < 1e-3 && (moved.y - 40.0 * per_pixel).abs() < 1e-3 && moved.z == 0.0, "{moved}");
+    // Space and the left button too.
+    gesture(session, PointerButton::Left, true, b, a);
+    assert!(session.orbit().target.distance(orbit.target) < 1e-3, "panned back: {}", session.orbit().target);
+    // The wheel zooms about the pointer.
+    let on_plane = |orbit: &okami_editor::OrbitCamera, at: Vec2| {
+        let inverse = orbit.view_proj(size).inverse();
+        inverse.project_point3(Vec2::new(at.x / size.x * 2.0 - 1.0, 1.0 - at.y / size.y * 2.0).extend(0.5)).truncate()
+    };
+    let corner = Vec2::new(30.0, 25.0);
+    let under = on_plane(&session.orbit(), corner);
+    session.pointer(Pointer { delta: -2.0, ..pointer(PointerKind::Wheel, corner) });
+    session.render().unwrap();
+    assert!(session.orbit().half_height() < orbit.half_height(), "zoomed in");
+    assert!(on_plane(&session.orbit(), corner).distance(under) < 1e-3, "what was under the pointer still is");
+
+    // The gizmo: flat; the middle box moves in X and Y only.
+    session.select(Some(1));
+    session.render().unwrap();
+    let gizmo = session.gizmo().expect("a gizmo on the box");
+    assert!(gizmo.flat && gizmo.line(2).is_none() && gizmo.plane(2).is_some());
+    let centre = gizmo.screen(gizmo.origin).unwrap();
+    let events = drag(session, centre, centre + Vec2::new(30.0, -20.0));
+    let [SceneEvent::Moved { entity: 1, translation: Some([x, y, z]), .. }] = events[..] else { panic!("{events:?}") };
+    assert!(x > 2.05 && y > 1.05 && z == 0.0, "moved in X and Y: {:?}", [x, y, z]);
+    // Scaled evenly: X and Y, not Z.
+    session.set_mode(GizmoMode::Scale);
+    session.render().unwrap();
+    let gizmo = session.gizmo().unwrap();
+    let centre = gizmo.screen(gizmo.origin).unwrap();
+    let events = drag(session, centre, centre + Vec2::new(40.0, 0.0));
+    let [SceneEvent::Moved { entity: 1, scale: Some([sx, sy, sz]), .. }] = events[..] else { panic!("{events:?}") };
+    assert!(sx > 1.1 && (sx - sy).abs() < 1e-5 && sz == 1.0, "{:?}", [sx, sy, sz]);
+    // Rotating: only the ring around Z.
+    session.set_mode(GizmoMode::Rotate);
+    session.render().unwrap();
+    let gizmo = session.gizmo().unwrap();
+    assert!(gizmo.ring(0).is_empty() && gizmo.ring(1).is_empty() && !gizmo.ring(2).is_empty());
+    session.set_mode(GizmoMode::Translate);
+    session.select(None);
+    session.render().unwrap();
 }
 
 /// The painting tool on a pixel grid: a click paints the cell where the

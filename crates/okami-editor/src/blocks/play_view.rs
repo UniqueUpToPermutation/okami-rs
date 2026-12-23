@@ -92,7 +92,8 @@ impl Block for PlayView {
             self.scene_camera = Some(camera);
         }
         io.write(self.game_pointer).clear();
-        let height = io.read(self.size).1 as f32;
+        let (width, height) = *io.read(self.size);
+        let size = okami_visual::glam::Vec2::new(width as f32, height as f32);
         let scene_camera = self.scene_camera;
         let Some(state) = self.state.as_mut().filter(|_| phase.away()) else {
             *io.write(self.played_view) = self.state.map(|s| PlayedView { orbit: s.orbit, through: s.through });
@@ -103,7 +104,10 @@ impl Block for PlayView {
             if state.through
                 && let Some(camera) = scene_camera
             {
-                state.orbit = OrbitCamera::looking(&camera, state.orbit.distance);
+                state.orbit = match state.orbit.flat {
+                    true => OrbitCamera::looking_flat(&camera, (camera.eye - state.orbit.target).length()),
+                    false => OrbitCamera::looking(&camera, state.orbit.distance),
+                };
             }
             state.through = false;
         };
@@ -123,9 +127,10 @@ impl Block for PlayView {
                     game.push(GamePointer::Event(*pointer));
                 }
                 SceneCommand::Pointer(pointer) => {
+                    self.looking.flat = state.orbit.flat;
                     let looked = self.looking.pointer(pointer);
                     if !matches!(looked, Looked::Nothing | Looked::Click { .. }) {
-                        state.orbit.apply(looked, height);
+                        state.orbit.apply(looked, size);
                     }
                 }
                 _ => {}

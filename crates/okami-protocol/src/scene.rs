@@ -182,6 +182,9 @@ pub struct Pointer {
     /// Ctrl (Cmd) held: a gizmo drag snaps the other way.
     #[serde(default)]
     pub ctrl: bool,
+    /// Space held: dragging pans (a 2D scene's view: with the left button).
+    #[serde(default)]
+    pub space: bool,
     /// `wheel`: how far, in lines (positive: towards the user, zooming out).
     #[serde(default)]
     pub delta: f32,
@@ -477,9 +480,12 @@ mod tests {
                 button: PointerButton::Right,
                 shift: false,
                 ctrl: false,
+                space: false,
                 delta: 0.0
             })
         );
+        let space: SceneCommand = serde_json::from_str(r#"{"type":"pointer","kind":"down","x":3,"y":4,"space":true}"#).unwrap();
+        assert!(matches!(space, SceneCommand::Pointer(Pointer { space: true, .. })), "Space held, as the webview says it");
         let select: SceneCommand = serde_json::from_str(r#"{"type":"select"}"#).unwrap();
         assert_eq!(select, SceneCommand::Select { entity: None, entities: vec![], made: None });
         let several: SceneCommand = serde_json::from_str(r#"{"type":"select","entity":2,"entities":[0,2]}"#).unwrap();

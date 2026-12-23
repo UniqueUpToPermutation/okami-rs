@@ -126,12 +126,14 @@ function at(e) {
 }
 
 const BUTTONS = ["left", "middle", "right"];
+/** Space held over the viewport: a drag pans (a 2D scene's view: with the left button). */
+let spaceHeld = false;
 /** @param {string} kind @param {PointerEvent | MouseEvent} e @param {object} [more] */
 function pointer(kind, e, more = {}) {
   const { x, y } = at(e);
   const ctrl = e.ctrlKey || e.metaKey;
   if (ctrl !== erasing) showPaintMode(ctrl);
-  send({ type: "pointer", kind, x, y, button: BUTTONS[e.button] || "left", shift: e.shiftKey, ctrl, ...more });
+  send({ type: "pointer", kind, x, y, button: BUTTONS[e.button] || "left", shift: e.shiftKey, ctrl, space: spaceHeld, ...more });
 }
 
 /** A move waiting for the next animation frame (moves come faster than frames). */
@@ -216,7 +218,17 @@ for (const type of ["keydown", "keyup"]) {
 }
 // Let go elsewhere (the window lost focus): none held; painting, the
 // preview goes until focus comes back (then the pointer said where it is).
+// Space: held while editing (not playing: then it's the game's, nor in a step box).
+for (const type of ["keydown", "keyup"]) {
+  window.addEventListener(type, (e) => {
+    const key = /** @type {KeyboardEvent} */ (e);
+    if (key.code !== "Space" || key.target instanceof HTMLInputElement || play.classList.contains("on")) return;
+    key.preventDefault(); // no scrolling, no pressing a focused button
+    spaceHeld = type === "keydown";
+  });
+}
 window.addEventListener("blur", () => {
+  spaceHeld = false;
   if (mode === "paint" && over && !play.classList.contains("on")) {
     showPaintMode(false);
     pointer("leave", /** @type {any} */ ({ ...over, button: 0, ctrlKey: false, metaKey: false, shiftKey: false }));

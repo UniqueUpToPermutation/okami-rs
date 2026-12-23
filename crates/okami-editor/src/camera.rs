@@ -1,9 +1,11 @@
 //! The editor's camera: it turns around a point, moves closer or further,
-//! and slides sideways; the scene's own cameras aren't looked through.
+//! and slides sideways; the scene's own cameras aren't looked through. In a
+//! 2D scene it's flat ([`OrbitCamera::flat`]): looking down −Z,
+//! orthographic, panning and zooming about the pointer, never turning.
 
 use okami_protocol::scene::{Pointer, PointerButton, PointerKind};
 use okami_visual::{
-    Camera, PlacedCamera,
+    Camera, PlacedCamera, Projection,
     glam::{Mat4, Vec2, Vec3},
 };
 
@@ -16,7 +18,15 @@ pub struct OrbitCamera {
     pub pitch: f32,
     pub distance: f32,
     pub fov_y: f32,
+    /// A 2D scene's view: straight down −Z at `target`, orthographic, as
+    /// tall as a perspective view `distance` away would be at the target
+    /// (so panning and zooming read the same); never turned.
+    pub flat: bool,
 }
+
+/// A flat view's eye: this far in front of the target, along +Z (so what's
+/// a little in front of the plane is still seen).
+const FLAT_DEPTH: f32 = 500.0;
 
 /// Turning: radians per pixel dragged.
 const TURN: f32 = 0.008;
@@ -43,24 +53,65 @@ impl OrbitCamera {
             pitch: back.y.clamp(-1.0, 1.0).asin().clamp(-MAX_PITCH, MAX_PITCH),
             distance,
             fov_y: camera.camera.fov_y,
+            flat: false,
         }
     }
 
-    /// The scene around `center`, `radius` across each way, in view.
-    pub fn framing(center: Vec3, radius: f32) -> Self {
+    /// Flat, where `camera` is: the point `ahead` in front of it its
+    /// target, as tall as it sees there (an orthographic camera: its
+    /// `height`).
+    pub fn looking_flat(camera: &PlacedCamera, ahead: f32) -> Self {
+        let fov_y = Self::default().fov_y;
+        let half = camera.camera.half_height_at(ahead.max(0.01));
+        let target = camera.eye + camera.forward() * ahead;
+        Self { target, yaw: 0.0, pitch: 0.0, distance: (half / (fov_y / 2.0).tan()).max(0.01), fov_y, flat: true }
+    }
+
+    /// Flat (`flat`: looking down −Z, the same distance), or not.
+    pub fn set_flat(&mut self, flat: bool) {
+        self.flat = flat;
+        if flat {
+            (self.yaw, self.pitch) = (0.0, 0.0);
+        }
+    }
+
+    /// Half the view's height at the target, in world units.
+    pub fn half_height(&self) -> f32 {
+        self.distance * (self.fov_y / 2.0).tan()
+    }
+
+    /// The scene around `center`, `radius` across each way, in view (flat:
+    /// from straight in front).
+    pub fn framing(center: Vec3, radius: f32, flat: bool) -> Self {
         let mut camera = Self { target: center, yaw: 0.6, pitch: 0.45, ..Self::default() };
+        camera.set_flat(flat);
         camera.distance = (radius.max(0.5) / (camera.fov_y / 2.0).tan()) * 1.2;
         camera
     }
 
     pub fn eye(&self) -> Vec3 {
+        if self.flat {
+            return self.target + Vec3::Z * FLAT_DEPTH;
+        }
         let (sin_yaw, cos_yaw) = self.yaw.sin_cos();
         let (sin_pitch, cos_pitch) = self.pitch.sin_cos();
         self.target + self.distance * Vec3::new(cos_pitch * sin_yaw, sin_pitch, cos_pitch * cos_yaw)
     }
 
-    /// As the renderer's camera (near and far follow the distance).
+    /// As the renderer's camera (near and far follow the distance; flat:
+    /// orthographic, as tall as [`half_height`](Self::half_height) says).
     pub fn camera(&self) -> PlacedCamera {
+        if self.flat {
+            let lens = Camera {
+                fov_y: self.fov_y,
+                projection: Projection::Orthographic,
+                height: 2.0 * self.half_height(),
+                near: 0.1,
+                far: 2.0 * FLAT_DEPTH,
+                ..Camera::default()
+            };
+            return PlacedCamera::looking_at(lens, self.eye(), self.target);
+        }
         let lens = Camera {
             fov_y: self.fov_y,
             near: (self.distance * 0.01).clamp(0.001, 0.1),
@@ -75,8 +126,11 @@ impl OrbitCamera {
         self.camera().view_proj(size.x / size.y.max(1.0))
     }
 
-    /// Dragged by `delta` pixels: turned.
+    /// Dragged by `delta` pixels: turned (flat: never).
     pub fn turn(&mut self, delta: Vec2) {
+        if self.flat {
+            return;
+        }
         self.yaw -= delta.x * TURN;
         self.pitch = (self.pitch + delta.y * TURN).clamp(-MAX_PITCH, MAX_PITCH);
     }
@@ -88,13 +142,30 @@ impl OrbitCamera {
         let right = forward.cross(Vec3::Y).normalize_or_zero();
         let up = right.cross(forward);
         // World units per pixel at the target's distance.
-        let scale = 2.0 * self.distance * (self.fov_y / 2.0).tan() / height.max(1.0);
+        let scale = 2.0 * self.half_height() / height.max(1.0);
         self.target += (-right * delta.x + up * delta.y) * scale;
     }
 
     /// The wheel turned `lines` (positive: out).
     pub fn zoom(&mut self, lines: f32) {
         self.distance = (self.distance * ZOOM.powf(lines)).clamp(0.01, 10_000.0);
+    }
+
+    /// The wheel turned `lines` with the pointer at `at` (pixels, in a
+    /// frame `size`): flat, what's under the pointer stays under it; else
+    /// as [`zoom`](Self::zoom).
+    pub fn zoom_at(&mut self, lines: f32, at: Vec2, size: Vec2) {
+        if !self.flat {
+            return self.zoom(lines);
+        }
+        // From the middle, in world units: right and up.
+        let offset = |camera: &Self| {
+            let per_pixel = 2.0 * camera.half_height() / size.y.max(1.0);
+            Vec2::new(at.x - size.x / 2.0, size.y / 2.0 - at.y) * per_pixel
+        };
+        let before = offset(self);
+        self.zoom(lines);
+        self.target += (before - offset(self)).extend(0.0);
     }
 }
 
@@ -110,6 +181,38 @@ mod tests {
         assert!(orbit.eye().distance(camera.eye) < 1e-4, "{:?}", orbit.eye());
         assert!(orbit.target.distance(target) < 1e-4);
         assert!(orbit.camera().view().abs_diff_eq(camera.view(), 1e-4));
+    }
+
+    /// Flat: straight down −Z, orthographic, never turned; panning moves
+    /// in X and Y; zooming keeps the point under the pointer.
+    #[test]
+    fn a_flat_view_pans_and_zooms_about_the_pointer() {
+        let mut orbit = OrbitCamera::framing(Vec3::new(3.0, 2.0, 0.0), 4.0, true);
+        let camera = orbit.camera();
+        assert_eq!(camera.camera.projection, Projection::Orthographic);
+        assert!(camera.forward().abs_diff_eq(Vec3::NEG_Z, 1e-5), "{}", camera.forward());
+        let size = Vec2::new(400.0, 200.0);
+        // Where pixel `at` lands on the plane z = 0.
+        let on_plane = |orbit: &OrbitCamera, at: Vec2| {
+            let inverse = orbit.view_proj(size).inverse();
+            let ndc = Vec2::new(at.x / size.x * 2.0 - 1.0, 1.0 - at.y / size.y * 2.0);
+            inverse.project_point3(ndc.extend(0.5)).truncate()
+        };
+        let at = Vec2::new(300.0, 40.0);
+        let under = on_plane(&orbit, at);
+        orbit.zoom_at(-3.0, at, size);
+        assert!(on_plane(&orbit, at).distance(under) < 1e-3, "still under the pointer");
+        let (target, eye) = (orbit.target, orbit.eye());
+        orbit.turn(Vec2::new(40.0, 30.0));
+        assert_eq!(orbit.eye(), eye, "never turned");
+        orbit.pan(Vec2::new(10.0, -5.0), size.y);
+        let moved = orbit.target - target;
+        assert!(moved.x < 0.0 && moved.y < 0.0 && moved.z == 0.0, "{moved}");
+        // From an orthographic camera: as tall as it sees.
+        let lens = Camera { projection: Projection::Orthographic, height: 12.0, ..Camera::default() };
+        let scene = PlacedCamera::looking_at(lens, Vec3::new(5.0, 4.0, 10.0), Vec3::new(5.0, 4.0, 0.0));
+        let flat = OrbitCamera::looking_flat(&scene, 10.0);
+        assert!((flat.half_height() - 6.0).abs() < 1e-4 && flat.target.truncate().distance(Vec2::new(5.0, 4.0)) < 1e-4);
     }
 
     #[test]
@@ -135,6 +238,8 @@ const CLICK_SLOP: f32 = 4.0;
 enum Drag {
     Turn,
     Pan,
+    /// Nothing (a flat view's plain left drag: it may still be a click).
+    Hold,
 }
 
 /// What the pointer did to the view (see [`Looking::pointer`]).
@@ -145,17 +250,21 @@ pub enum Looked {
     Turn(Vec2),
     /// Pan by this many pixels.
     Pan(Vec2),
-    /// Zoom by this many wheel lines.
-    Zoom(f32),
+    /// Zoom by this many wheel lines, the pointer here.
+    Zoom { lines: f32, at: Vec2 },
     /// A click at this pixel (`toggle`: Ctrl/Cmd held).
     Click { x: u32, y: u32, toggle: bool },
 }
 
 /// The pointer's gestures on the viewport, for the orbit camera: a drag
-/// turns (Shift or the middle button: pans), the wheel zooms, a left press
-/// that barely moves is a click. The editing view's and Play's.
+/// turns (Shift, Space or the middle button: pans), the wheel zooms, a
+/// left press that barely moves is a click. A flat view's ([`flat`](Self::flat)):
+/// the middle or right button pans, or Space (or Shift) with the left; a
+/// plain left drag does nothing. The editing view's and Play's.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Looking {
+    /// The view is flat (a 2D scene's).
+    pub flat: bool,
     drag: Option<Drag>,
     /// Where a left press began that may still be a click (it hasn't
     /// moved [`CLICK_SLOP`] yet): the view doesn't turn until it has.
@@ -179,11 +288,13 @@ impl Looking {
         self.pointer = at;
         match pointer.kind {
             PointerKind::Down => {
-                self.drag = Some(match (pointer.button, pointer.shift) {
-                    (PointerButton::Middle, _) | (_, true) => Drag::Pan,
+                let panning = pointer.shift || pointer.space;
+                self.drag = Some(match (pointer.button, panning, self.flat) {
+                    (PointerButton::Middle, ..) | (_, true, _) | (PointerButton::Right, _, true) => Drag::Pan,
+                    (_, _, true) => Drag::Hold,
                     _ => Drag::Turn,
                 });
-                self.click = (pointer.button == PointerButton::Left && !pointer.shift).then_some(at);
+                self.click = (pointer.button == PointerButton::Left && !panning).then_some(at);
                 self.toggle = pointer.ctrl;
                 Looked::Nothing
             }
@@ -202,6 +313,7 @@ impl Looking {
                 match drag {
                     Drag::Turn => Looked::Turn(delta),
                     Drag::Pan => Looked::Pan(delta),
+                    Drag::Hold => Looked::Nothing,
                 }
             }
             PointerKind::Up | PointerKind::Leave => {
@@ -213,19 +325,19 @@ impl Looking {
                     _ => Looked::Nothing,
                 }
             }
-            PointerKind::Wheel => Looked::Zoom(pointer.delta),
+            PointerKind::Wheel => Looked::Zoom { lines: pointer.delta, at },
         }
     }
 }
 
 impl OrbitCamera {
-    /// Apply a gesture (turn, pan or zoom; `height`: the viewport's, in
+    /// Apply a gesture (turn, pan or zoom; `size`: the viewport's, in
     /// pixels). Whether it moved.
-    pub fn apply(&mut self, looked: Looked, height: f32) -> bool {
+    pub fn apply(&mut self, looked: Looked, size: Vec2) -> bool {
         match looked {
             Looked::Turn(delta) => self.turn(delta),
-            Looked::Pan(delta) => self.pan(delta, height),
-            Looked::Zoom(lines) => self.zoom(lines),
+            Looked::Pan(delta) => self.pan(delta, size.y),
+            Looked::Zoom { lines, at } => self.zoom_at(lines, at, size),
             Looked::Nothing | Looked::Click { .. } => return false,
         }
         true

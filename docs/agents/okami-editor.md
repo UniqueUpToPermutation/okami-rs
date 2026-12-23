@@ -211,7 +211,19 @@ follows the scene's (the first in the file, else one in a scene nested in
 it), at the playhead; turning, panning or zooming leaves it for the orbit
 camera from there. The orbit camera takes the scene camera's `exposure`,
 `tonemap` and `gamma`. Says `camera { through, available }` when either
-changes. **A left click picks** (render-passes.md step 4): a left press (no
+changes. **A 2D scene** (2d.md step 2: the file has a `Scene2D`,
+`Edited::is_2d`): the orbit camera is flat (`OrbitCamera::flat`: its eye
+500 in front of the target along +Z, orthographic, as tall as a
+perspective view `distance` away would be (`half_height`), so panning and
+zooming need no second state); `Looking::flat`: the middle or right button
+pans, or Space or Shift with the left (`Pointer.space`, sent by the
+webview while Space is held); a plain left drag does nothing (still a
+click); the wheel zooms about the pointer (`zoom_at`); Home through the
+scene's camera is `looking_flat` (as tall as it sees), else the scene
+framed from in front; drops land on z = 0. Play's view keeps it flat. The
+gizmo is flat too (`Gizmo::flat`, `shows`): X and Y arrows and the XY
+square, the ring around Z, X and Y scale handles, the middle box scaling X
+and Y only. **A left click picks** (render-passes.md step 4): a left press (no
 Shift) that moves less than 4 px before it's let go; further, it turns the
 view by all it moved. **Dropping** (`place`): the pointer's ray on the
 ground (y = 0, when it points down and meets it within 10⁴), else in front

@@ -203,7 +203,18 @@ pub struct Edited {
     pub generation: u64,
 }
 
+/// The file's entities that are [`Scene2D`](okami_sim::Scene2D)s.
+pub type Scenes2D = Query<(okami_sim::Scene2D, SceneIndex)>;
+
 impl Edited {
+    /// Whether the file is a 2D scene: one of its own entities has a
+    /// [`Scene2D`](okami_sim::Scene2D) (its top one, as written; a scene
+    /// nested in it doesn't make it 2D). The view is flat, the gizmo too.
+    pub fn is_2d(&self, scenes: &Scenes2D) -> bool {
+        let Some(root) = self.root else { return false };
+        scenes.view().iter().any(|(_, (_, at))| at.instance == root && (at.index as usize) < self.entities)
+    }
+
     /// The file's entity `index` in the world, among `entities` (a query of
     /// every entity's [`SceneIndex`]).
     pub fn entity(&self, entities: &Query<(SceneIndex,)>, index: usize) -> Option<Entity> {

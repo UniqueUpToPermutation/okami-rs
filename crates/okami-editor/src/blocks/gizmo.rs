@@ -10,7 +10,7 @@ use okami_visual::{
     glam::{EulerRot, Mat4, Quat, Vec2, Vec3},
 };
 
-use super::{COMMANDS, EDITED, Edited, PLAY_PHASE, POINTER_LEFT, PlayPhase, SIZE, Selected};
+use super::{COMMANDS, EDITED, Edited, PLAY_PHASE, POINTER_LEFT, PlayPhase, SIZE, Scenes2D, Selected};
 use crate::gizmo::{AXES, Gizmo, Handle};
 
 /// A selected entity a gizmo drag moves, as it was when the drag began.
@@ -79,6 +79,8 @@ struct Scene<'a> {
     worlds: &'a Query<(WorldTransform,)>,
     view: PlacedCamera,
     size: Vec2,
+    /// A 2D scene: the gizmo's flat.
+    flat: bool,
 }
 
 /// The gizmo on the selected entity (the active one): what it does
@@ -119,6 +121,8 @@ pub struct GizmoBlock {
     #[input]
     pub parents: In<Query<(Parent,)>>,
     #[input]
+    pub scenes_2d: In<Scenes2D>,
+    #[input]
     pub worlds: In<Query<(WorldTransform,)>>,
     #[input]
     pub cameras: In<CameraQuery>,
@@ -151,6 +155,7 @@ impl Default for GizmoBlock {
             mades: In::default(),
             transforms: In::default(),
             parents: In::default(),
+            scenes_2d: In::default(),
             worlds: In::default(),
             cameras: In::default(),
             moves: Out::default(),
@@ -198,7 +203,7 @@ impl GizmoBlock {
             // Painting: no gizmo, every pointer event the view's.
             GizmoMode::Paint => return None,
         };
-        Some((entity, index, Gizmo::new(self.mode, origin, axes, &view, scene.size)))
+        Some((entity, index, Gizmo::new(self.mode, origin, axes, &view, scene.size).flat(scene.flat)))
     }
 
     /// How `entity` is named to the editor: its place in the file, or (one
@@ -353,7 +358,8 @@ impl GizmoBlock {
                         factor = snapped / largest;
                     }
                 }
-                Change::Scale(Vec3::splat(factor))
+                // Flat: Z's scale left alone.
+                Change::Scale(if gizmo.flat { Vec3::new(factor, factor, 1.0) } else { Vec3::splat(factor) })
             }
             _ => return None,
         };
@@ -429,6 +435,7 @@ impl Block for GizmoBlock {
             worlds: &worlds,
             view: okami_visual::looked_through(&cameras).unwrap_or_default(),
             size: Vec2::new(width as f32, height as f32),
+            flat: edited.is_2d(&io.read(self.scenes_2d)),
         };
         let found = if phase.playing() { None } else { self.find(&scene) };
         // Another entity active now (selected anew): the drag is over.
@@ -490,7 +497,7 @@ impl Block for GizmoBlock {
 
         // Drawn where it is now (with what it's moving).
         let shown = match &self.drag {
-            Some(drag) => Some(Gizmo::new(drag.gizmo.mode, drag.origin, drag.gizmo.axes, &scene.view, scene.size)),
+            Some(drag) => Some(Gizmo::new(drag.gizmo.mode, drag.origin, drag.gizmo.axes, &scene.view, scene.size).flat(drag.gizmo.flat)),
             None => self.current,
         };
         if let Some(gizmo) = shown {

@@ -111,7 +111,7 @@ mod tests {
     }
 
     fn at(kind: PointerKind) -> Pointer {
-        Pointer { kind, x: 3.0, y: 4.0, button: PointerButton::Left, shift: false, ctrl: false, delta: 2.0 }
+        Pointer { kind, x: 3.0, y: 4.0, button: PointerButton::Left, shift: false, ctrl: false, space: false, delta: 2.0 }
     }
 
     const MOVED: PointerEventKind = PointerEventKind::Moved { x: 3.0, y: 4.0 };

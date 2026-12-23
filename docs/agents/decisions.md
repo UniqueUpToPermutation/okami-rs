@@ -3490,3 +3490,22 @@ WorldTransform of the camera as the view transform".
 - **`Camera.projection` and `height`** (owner's choice: orthographic);
   `half_height_at`/`world_per_pixel` (agent's) so shadows and the gizmo
   ask the lens instead of reading `fov_y`.
+
+## 2026-12-22: the editor's 2D view
+
+[2d.md](../design/2d.md) step 2.
+
+- **Flat is a mode of `OrbitCamera`, not a second camera** (agent's): its
+  `distance` still sizes the view (`half_height`), so panning, zooming,
+  Play's view and the handover between them work unchanged; the eye sits
+  500 in front of the target along +Z, so near and far don't move with
+  the zoom.
+- **A plain left drag does nothing in 2D** (the owner's decision 5 names
+  middle/right drag and Space + left for panning): it stays a click.
+  Shift + left pans too, as in 3D.
+- **Space travels with the pointer** (`Pointer.space`, agent's): the
+  webview tracks it (not while playing: then it's the game's key), so the
+  helper needs no key state of its own.
+- **2D is read from the file** (`Edited::is_2d`: a `Scene2D` among the
+  file's own entities, agent's), by the view and the gizmo each; a nested
+  scene's `Scene2D` doesn't make the file 2D.
