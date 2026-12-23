@@ -751,13 +751,27 @@
           "okami-scene"
         ],
         "filenamePatterns": [
-          "*.scene.toml",
-          "*.prefab.toml"
+          "*.scene.toml"
         ],
         "configuration": "./syntaxes/toml-language-configuration.json",
         "icon": {
           "light": "./media/icons/scene.svg",
           "dark": "./media/icons/scene.svg"
+        }
+      },
+      {
+        "id": "okami-prefab",
+        "aliases": [
+          "okami Prefab",
+          "okami-prefab"
+        ],
+        "filenamePatterns": [
+          "*.prefab.toml"
+        ],
+        "configuration": "./syntaxes/toml-language-configuration.json",
+        "icon": {
+          "light": "./media/icons/prefab.svg",
+          "dark": "./media/icons/prefab.svg"
         }
       }
     ],
@@ -776,6 +790,11 @@
         "language": "okami-scene",
         "scopeName": "source.okami-scene",
         "path": "./syntaxes/okami-scene.tmLanguage.json"
+      },
+      {
+        "language": "okami-prefab",
+        "scopeName": "source.okami-prefab",
+        "path": "./syntaxes/okami-prefab.tmLanguage.json"
       }
     ],
     "customEditors": [

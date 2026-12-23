@@ -1,0 +1,5 @@
+{
+  "$comment": "okami prefab files are scene files: the scene grammar.",
+  "scopeName": "source.okami-prefab",
+  "patterns": [{ "include": "source.okami-scene" }]
+}

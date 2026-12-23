@@ -862,9 +862,12 @@ Code keeps one per file and reveals it). `resolveCustomTextEditor` finds
 the file's project and content folder with `projects.locateContent` (the
 nearest folder up that is a project or the okami source, then its
 innermost content folder holding the file); outside any → a page saying
-so. **Icons:** three languages, `okami-material`, `okami-function` and
-`okami-scene` (`*.scene.toml`: a cube and a ball on the ground, green;
-asked 2026-12-05) (`filenamePatterns`), each with an `icon` (`media/icons/*.svg`), which
+so. **Icons:** four languages, `okami-material` (`*.gen.toml`: a block graph,
+two blocks wired into a third and its output, orange; owner 2026-12-23),
+`okami-function` (two nodes and a wire, blue), `okami-scene`
+(`*.scene.toml`: a cube and a ball on the ground, green; asked 2026-12-05)
+and `okami-prefab` (`*.prefab.toml`: a blue block with a faint copy behind
+it; its grammar includes the scene's; owner 2026-12-23) (`filenamePatterns`), each with an `icon` (`media/icons/*.svg`), which
 file icon themes show for a language they don't know. Their grammars
 (`syntaxes/`) just include `source.toml`, so a TOML extension's colours
 still apply, but TOML extensions' checking and formatting no longer do
