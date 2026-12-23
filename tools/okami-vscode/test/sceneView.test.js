@@ -171,8 +171,18 @@ test("Ctrl or Cmd pressed and let go with the pointer still: the pointer said ag
   assert.ok(page.byId("context-menu").classList.contains("on"));
   page.fire("window", "keydown", { key: "Escape", repeat: false, ctrlKey: false, metaKey: false, altKey: false, target: {}, preventDefault() {} });
   assert.ok(!page.byId("context-menu").classList.contains("on"), "Escape closes it");
+  // A double-click opens Properties; not painting (clicks paint), nor while playing.
+  page.sent.length = 0;
+  page.fire("viewport", "dblclick", still);
+  assert.deepStrictEqual(page.sent.filter((m) => m.type === "show_properties"), [], "not painting");
+  page.fire("window", "keydown", { key: "w", repeat: false, ctrlKey: false, metaKey: false, altKey: false, target: {}, preventDefault() {} });
+  page.fire("viewport", "dblclick", still);
+  assert.deepStrictEqual(page.sent.filter((m) => m.type === "show_properties").length, 1, "a double-click opens Properties");
   // Not while playing: the keys are the game's.
   page.fire("window", "message", { data: { type: "event", event: { type: "playing", on: true } } });
+  page.sent.length = 0;
+  page.fire("viewport", "dblclick", still);
+  assert.deepStrictEqual(page.sent.filter((m) => m.type === "show_properties"), [], "not while playing");
   page.sent.length = 0;
   page.fire("viewport", "pointerdown", right);
   page.fire("viewport", "pointerup", right);

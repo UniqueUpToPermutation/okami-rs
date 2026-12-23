@@ -1520,8 +1520,13 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   their labels dimmed; editing or keying one writes it as any other
   (owner 2026-12-09: an animated `Camera.eye` the file didn't write
   wasn't shown).
-  Selecting reveals the tab (`okami.properties.revealOnSelect`) and makes
-  it follow this scene editor (`properties.follow`): picking in the Scene
+  Selecting makes the tab follow this scene editor (`properties.follow`)
+  but doesn't open it (owner 2026-12-22: only a double-click should): a
+  double-click in the viewport (`dblclick` → `show_properties`; not
+  painting, not playing) or on a Scene panel row (each row's `command`,
+  `okami.sceneEntityClicked`: the same row twice within 500 ms; the tree
+  has no double-click event) calls `editor.showProperties()`, which
+  reveals it without focus. Picking in the Scene
   panel doesn't make the editor's tab active, so Properties kept showing
   what it followed before (a content browser's selection).
   - A field the helper gave words for (`ready { choices }`: an enum's,

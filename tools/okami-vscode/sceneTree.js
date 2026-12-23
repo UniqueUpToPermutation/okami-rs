@@ -35,6 +35,15 @@ const madeKey = (ref) => `${groupKey(ref)}/${ref.name}`;
 const isFile = (e) => !!e && "index" in e;
 
 /**
+ * Run by a click on an entity's row (its `command`; selecting is the
+ * tree's own): a second click on the same row within {@link DOUBLE_CLICK}
+ * ms opens the Properties view. Not in the palette.
+ */
+const CLICKED = "okami.sceneEntityClicked";
+/** Two clicks on a row this close (ms) are a double-click. */
+const DOUBLE_CLICK = 500;
+
+/**
  * Register the Scene panel and its commands (at activation).
  * @param {vscode.ExtensionContext} context @param {vscode.OutputChannel} log
  */
@@ -118,6 +127,7 @@ function register(context, log) {
         : entity?.components.includes("Light") ? "lightbulb"
         : children.length ? "symbol-namespace" : "symbol-misc");
       item.contextValue = "sceneEntity";
+      item.command = { command: CLICKED, title: "Select", arguments: [item.id] };
       return item;
     },
   };
@@ -133,6 +143,7 @@ function register(context, log) {
       item.tooltip = `${e.made.name}: made by the brush (not in the file). An edit writes an override.`;
       item.iconPath = new vscode.ThemeIcon("symbol-misc", grey);
       item.contextValue = "sceneMade";
+      item.command = { command: CLICKED, title: "Select", arguments: [item.id] };
       return item;
     }
     const { ref } = e;
@@ -300,6 +311,16 @@ function register(context, log) {
       }
       editor.select(null);
     }),
+    (() => {
+      /** The last row clicked, and when. */
+      let last = { id: "", at: 0 };
+      return vscode.commands.registerCommand(CLICKED, (/** @type {string} */ id) => {
+        const now = Date.now();
+        const double = id === last.id && now - last.at < DOUBLE_CLICK;
+        last = double ? { id: "", at: 0 } : { id, at: now };
+        if (double) sceneEditor.currentEditor()?.showProperties();
+      });
+    })(),
     vscode.commands.registerCommand("okami.sceneAddEntity", async () => {
       const now = text();
       if (now === undefined) return;

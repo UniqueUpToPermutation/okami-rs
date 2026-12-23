@@ -3569,3 +3569,12 @@ app's build, since the game's code decides what brushes make. Found on the
 way: the helper panicked at every quit (the play's Parallel phase running
 on the editor's world after its Begin was interrupted); fixed with
 `RUN_PARALLEL`.
+
+## 2026-12-22: Properties opens on a double-click in the scene editor
+
+Selecting an entity (viewport or Scene panel) no longer reveals the
+Properties view; it still makes Properties follow the scene editor, so an
+open view updates. A double-click opens it. Owner's request. The Scene
+panel's tree view has no double-click event, so each row gets a command
+and two clicks on the same row within 500 ms count as one. The graph
+views (Behaviours, State Machines, compute graphs) still reveal on select.

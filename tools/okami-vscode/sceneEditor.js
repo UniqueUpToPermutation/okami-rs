@@ -59,6 +59,7 @@ const COMMIT_MS = 400;
  *   iconFile: (image: string) => string | null,
  *   select: (index: number | null) => void,
  *   selectMade: (ref: import("./sceneText").MadeRef) => void,
+ *   showProperties: () => void,
  *   selectMany: (indices: number[], active: number | null) => void,
  *   edit: (after: string) => Promise<boolean>,
  *   time: number,
@@ -295,11 +296,16 @@ function attach(context, panel, document, dir, rel, file, log) {
       showEntity();
       // Picked (in the Scene panel too, which doesn't make this tab
       // active): Properties shows it, whatever it followed before (a
-      // content browser's selection).
+      // content browser's selection). It isn't opened: a double-click does
+      // that (`showProperties`).
       if (index !== null) properties.follow(source);
-      if (index !== null && vscode.workspace.getConfiguration("okami").get("properties.revealOnSelect", true)) {
-        properties.reveal();
-      }
+    },
+    // A double-click (in the viewport, or on a Scene panel row): the
+    // Properties view opened on what's selected, without taking focus.
+    showProperties() {
+      if (editor.selected === null && editor.made === null) return;
+      properties.follow(source);
+      properties.reveal();
     },
     // The whole text replaced, as one edit (one Ctrl+Z), unsaved. Not
     // while the scene plays (locked until it stops).
@@ -583,7 +589,6 @@ function attach(context, panel, document, dir, rel, file, log) {
               editor.made = { ref: event.made, components: Array.isArray(event.components) ? event.components : [] };
               showEntity();
               properties.follow(source);
-              if (vscode.workspace.getConfiguration("okami").get("properties.revealOnSelect", true)) properties.reveal();
               picked.fire({ editor, index: null, made: event.made });
               break;
             }
@@ -887,6 +892,9 @@ function attach(context, panel, document, dir, rel, file, log) {
       case "restart":
         stop();
         start();
+        return;
+      case "show_properties":
+        editor.showProperties();
         return;
       case "clipboard": {
         // Ctrl/Cmd+C, X, V, D and Delete in the viewport: the Scene panel's commands

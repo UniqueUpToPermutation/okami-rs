@@ -164,6 +164,13 @@ viewport.addEventListener("pointerdown", (e) => {
   }
   pointer("down", e);
 });
+// A double-click opens the Properties view on what's selected (the first
+// click picked it); a click alone doesn't. Not while playing (the game's),
+// nor painting (clicks paint).
+viewport.addEventListener("dblclick", (e) => {
+  if (e.button !== 0 || mode === "paint" || play.classList.contains("on")) return;
+  vscode.postMessage({ type: "show_properties" });
+});
 /**
  * Painting, the page without focus (another part of VS Code has it): no
  * preview, as the keys that change it (Ctrl/Cmd) don't reach the page. The
