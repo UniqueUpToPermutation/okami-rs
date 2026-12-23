@@ -994,8 +994,8 @@ fn two_d_view(session: &mut Session) {
 
 /// The painting tool on a pixel grid: a click paints the cell where the
 /// pointer's ray meets the grid's plane, said as `voxels_painted` of its
-/// `PixelGrid`; Ctrl erases; a drag paints a row on the plane; brushes
-/// outside the grid's sets are refused.
+/// `PixelGrid`; Ctrl erases; a drag paints a row on the plane; replace
+/// paints empty cells too; brushes outside the grid's sets are refused.
 fn pixel_painting(session: &mut Session) {
     use okami_sim::voxel::{BrushMade, PixelGrid};
     use okami_visual::glam::{IVec2, Vec3};
@@ -1055,6 +1055,10 @@ fn pixel_painting(session: &mut Session) {
     // Ctrl: erased.
     let grid = click(session, centre, true).expect("erased");
     assert!(!painted(&grid).contains(&expected));
+    // Replace on a pixel grid paints an empty cell too (nothing hides it).
+    session.command(SceneCommand::Paint { kind: "tile".into(), replace: true, shape: PaintShape::Free });
+    let grid = click(session, centre, false).expect("replace paints the empty cell");
+    assert!(painted(&grid).contains(&expected));
     // A brush outside the grid's sets: refused.
     session.command(SceneCommand::Paint { kind: "crate".into(), replace: false, shape: PaintShape::Free });
     assert!(click(session, centre, false).is_none(), "crate isn't in the tiles set");

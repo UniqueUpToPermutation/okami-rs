@@ -150,11 +150,14 @@ struct Drag {
 
 impl Drag {
     /// Do the stroke at `cell`: add where it's empty, repaint or erase
-    /// where it's painted. Whether it changed.
+    /// where it's painted; on a pixel grid replace paints empty cells too
+    /// (nothing hides a cell there, so it's simply "paint over"). Whether
+    /// it changed.
     fn apply(&mut self, cell: IVec3) -> bool {
         let now = self.grid.cells.get(cell);
         let paints = match self.stroke {
             Stroke::Add(_) => now == 0,
+            Stroke::Replace(_) if self.flat => now != self.id,
             Stroke::Replace(_) => now != 0 && now != self.id,
             Stroke::Erase(_) => now != 0,
         };
