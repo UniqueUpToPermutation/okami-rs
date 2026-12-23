@@ -198,6 +198,12 @@ Rebuilt 2026-12-20 on okami-geometry's collision world
   registered by `register_components`): the shape lives on the component
   (owner's decision); the world is a cache built from components, never
   saved. `ColliderShape::convex` makes okami-geometry's `Convex`.
+- `Collider2D { shape, offset, layers, mask }` (`ColliderShape2D`: `rect
+  { size }`, `circle`, `capsule`; registered): `as_3d` the same 3D collider
+  (a rect a box `DEPTH_2D` deep), placed by its world transform
+  `flattened` onto z = 0; `effective_collider` (a `Collider` wins) is what
+  `ColliderChanges`, the kinematic mover and the colliders visualizer use.
+  A kinematic body with one is planar (no z, `BodyInput::planar`).
 - **A TLAS per scene instance**, keyed by its root: an entity with a
   `Prefab` (the default scene's root and every placed scene's). A placed
   scene is a node of the scene above; a collider a node of the nearest

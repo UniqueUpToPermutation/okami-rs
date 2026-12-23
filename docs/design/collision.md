@@ -418,6 +418,19 @@ world takes the transform straight from the delta, not a step later from
 The world is a cache of the components, as the renderer's `BoundsTree` is
 of what's drawn: **only components are serialized** (decision 15).
 
+- **`Collider2D`, for 2D scenes** (built, 2026-12-22; owner: "2d versions
+  of the collider components which are just the 3d versions except the
+  collision system has a flag that means they cannot move in the z
+  axis"): `shape` (`rect { size }`, `circle { radius }`, `capsule {
+  radius, half_height }`), a 2D `offset`, `layers`, `mask`. In the world it
+  is the matching 3D collider (a rectangle a box `DEPTH_2D` = 1 deep, a
+  circle a sphere), **flattened onto z = 0** whatever its entity's z, so
+  sprites layered by z still meet. A kinematic body beside one is
+  **planar**: `BodyInput::planar` takes z out of its velocity, its move,
+  the contact solve's corrections and its push-out, so it never leaves its
+  z (its record's z velocity zero). An entity with both: the `Collider`
+  wins. There's no 2D world or solver: one cross-section of the 3D ones.
+
 - **`Collider`, on any entity** (built, step 5): its shape, written inline,
   an `offset` from the entity's origin (owner: "use an offset on
   Collider"; replaces `BoxCollider.center`), `layers` and `mask`:

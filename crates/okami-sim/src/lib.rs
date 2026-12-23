@@ -74,8 +74,8 @@ pub use blocks::{
 };
 pub use clicks::{CLICKS, Click, Clicks, MOUSE_MOVE, MOUSE_RAY, MouseMove};
 pub use collision::{
-    ALL_LAYERS, COLLIDER_CHANGES, COLLISION_WORLD, Collider, ColliderChanges, ColliderShape, Collision, CollisionWorldKeeper,
-    RayHit,
+    ALL_LAYERS, COLLIDER_CHANGES, COLLISION_WORLD, Collider, Collider2D, ColliderChanges, ColliderShape, ColliderShape2D,
+    Collision, CollisionWorldKeeper, DEPTH_2D, RayHit, effective_collider, flattened,
 };
 pub use kinematic::{BodyInput, KinematicBody, KinematicContact, KinematicMotion, MoveKinematicBodies, move_bodies, BodyCommand, BodyCommandLinks, BodyCommands};
 pub use module::{Game, GameFn, SimModule, SimSettings};
@@ -143,6 +143,9 @@ pub fn register_components() {
     // Only fails if another type took the name: nothing to do about it here.
     if let Err(err) = registry.add_with_defaults::<Collider>("Collider") {
         log::warn!("Collider: {err}");
+    }
+    if let Err(err) = registry.add_with_defaults::<Collider2D>("Collider2D") {
+        log::warn!("Collider2D: {err}");
     }
     if let Err(err) = registry.add_with_defaults::<KinematicBody>("KinematicBody") {
         log::warn!("KinematicBody: {err}");

@@ -76,7 +76,7 @@ use okami_geometry::{
 use okami_visual::Transform;
 use serde::{Deserialize, Serialize};
 
-use crate::{COLLISION_WORLD, Collider, Collision, SIM_STEP, SimStep};
+use crate::{COLLISION_WORLD, Collider, Collider2D, Collision, SIM_STEP, SimStep, effective_collider, flattened};
 
 /// A body the game moves by a desired velocity, constrained by the
 /// collision world and by other bodies, by mass (see the module docs).
@@ -300,6 +300,16 @@ pub struct BodyInput {
     pub was_velocity: Vec3,
     /// What it stood on moved this much since (it rides along).
     pub carried: Vec3,
+    /// A 2D body ([`Collider2D`](crate::Collider2D)): it never moves along
+    /// world z, whatever it meets.
+    pub planar: bool,
+}
+
+impl BodyInput {
+    /// `v` without what a planar body can't do (its z).
+    fn in_plane(&self, v: Vec3) -> Vec3 {
+        if self.planar { Vec3::new(v.x, v.y, 0.0) } else { v }
+    }
 }
 
 /// How many times a move slides along what it hits before giving up.
@@ -324,7 +334,13 @@ pub fn move_bodies(world: &CollisionWorld, bodies: &[BodyInput], ignore: &HashSe
     let dt = if dt.is_finite() { dt.max(0.0) } else { 0.0 };
     let mut cx = QueryContext::default();
     cx.ignore.clone_from(ignore);
-    let mut moving: Vec<Moving> = bodies.iter().map(|b| move_alone(world, b, &mut cx, dt)).collect();
+    let mut moving: Vec<Moving> = bodies
+        .iter()
+        .map(|b| {
+            let m = move_alone(world, b, &mut cx, dt);
+            Moving { offset: b.in_plane(m.offset), motion: KinematicMotion { velocity: b.in_plane(m.motion.velocity), ..m.motion } }
+        })
+        .collect();
     solve_contacts(world, bodies, &mut moving, &mut cx);
     for i in 0..bodies.len() {
         if bodies[i].body.inverse_mass() > 0.0 {
@@ -333,7 +349,8 @@ pub fn move_bodies(world: &CollisionWorld, bodies: &[BodyInput], ignore: &HashSe
     }
     moving
         .into_iter()
-        .map(|m| KinematicMotion { moved: m.offset, ..m.motion })
+        .zip(bodies)
+        .map(|(m, b)| KinematicMotion { moved: b.in_plane(m.offset), velocity: b.in_plane(m.motion.velocity), ..m.motion })
         .collect()
 }
 
@@ -377,7 +394,7 @@ fn note(contacts: &mut Vec<KinematicContact>, other: u64, normal: Vec3, impulse:
 /// Part 1: one body against the level (the world without bodies).
 fn move_alone(world: &CollisionWorld, b: &BodyInput, cx: &mut QueryContext, dt: f32) -> Moving {
     cx.filter = filter(b);
-    let desired = if b.body.velocity.is_finite() { b.body.velocity } else { Vec3::ZERO };
+    let desired = if b.body.velocity.is_finite() { b.in_plane(b.body.velocity) } else { Vec3::ZERO };
     let w = b.body.inverse_mass();
     if w == 0.0 {
         // Infinite mass: nothing diverts it.
@@ -540,13 +557,13 @@ fn solve_contacts(world: &CollisionWorld, bodies: &[BodyInput], moving: &mut [Mo
         if !any {
             break;
         }
-        for (m, c) in moving.iter_mut().zip(&correction) {
-            m.offset += *c;
+        for ((m, c), b) in moving.iter_mut().zip(&correction).zip(bodies) {
+            m.offset += b.in_plane(*c);
         }
     }
     for i in (0..n).filter(|&i| w[i] > 0.0) {
         cx.filter = filter(&bodies[i]);
-        moving[i].offset = Solver::new(world, &bodies[i]).push_out(moving[i].offset, cx);
+        moving[i].offset = bodies[i].in_plane(Solver::new(world, &bodies[i]).push_out(moving[i].offset, cx));
     }
 }
 
@@ -845,6 +862,7 @@ type BodyQuery = Query<(
     Option<WorldTransform>,
     Option<Parent>,
     Option<KinematicMotion>,
+    Option<Collider2D>,
 )>;
 
 /// Moves every [`KinematicBody`] by its desired velocity, constrained by the
@@ -910,8 +928,13 @@ impl Block for MoveKinematicBodies {
         let mut entities = Vec::new();
         let mut lasts = Vec::new();
         let mut ignore = HashSet::new();
-        for (entity, (body, collider, transform, world, parent, last)) in view.iter() {
-            let velocity = body.velocity + changes.get(&entity).copied().unwrap_or(Vec3::ZERO);
+        for (entity, (body, collider, transform, world, parent, last, flat)) in view.iter() {
+            let collider = effective_collider(collider, flat);
+            let planar = collider.is_some_and(|(_, planar)| planar);
+            let mut velocity = body.velocity + changes.get(&entity).copied().unwrap_or(Vec3::ZERO);
+            if planar {
+                velocity.z = 0.0;
+            }
             if let Some(&to) = teleports.get(&entity) {
                 transforms.set(entity, Transform { translation: to, ..*transform });
                 motions.set(entity, KinematicMotion::default());
@@ -920,15 +943,17 @@ impl Block for MoveKinematicBodies {
                 }
                 continue;
             }
-            let Some(collider) = collider else {
+            let Some((collider, _)) = collider else {
                 if self.warned.insert(entity) {
-                    log::warn!("kinematic: entity {entity:?} has a KinematicBody but no Collider: skipped");
+                    log::warn!("kinematic: entity {entity:?} has a KinematicBody but no Collider or Collider2D: skipped");
                 }
                 continue;
             };
             self.warned.remove(&entity);
             // Not placed yet (its first step: PropagateTransforms is late): next step.
             let Some(world) = world.map(|w| w.matrix()) else { continue };
+            // A 2D body meets the level where its collider is: on z = 0.
+            let world = if planar { flattened(world) } else { world };
             let Some(shape) = collider.shape.convex().and_then(|c| c.placed(world * collider.local())) else { continue };
             let mut stack = vec![entity];
             while let Some(e) = stack.pop() {
@@ -950,6 +975,7 @@ impl Block for MoveKinematicBodies {
                 was_grounded: last.is_some_and(|m| m.grounded),
                 was_velocity,
                 carried: Vec3::ZERO,
+                planar,
             });
             entities.push((entity, transform, parent, last.and_then(|m| m.ground), *body));
             lasts.push(last.map_or(Vec3::ZERO, |m| m.moved));
@@ -1042,6 +1068,7 @@ mod tests {
             was_grounded: was.grounded,
             was_velocity: was.moved / DT,
             carried: Vec3::ZERO,
+            planar: false,
         }
     }
 

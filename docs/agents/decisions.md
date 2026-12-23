@@ -3520,3 +3520,10 @@ WorldTransform of the camera as the view transform".
   (owner's choice over last-wins), so a push and a run don't fight;
   `KinematicBody::velocity` is the solver's record. Teleports are commands
   too (owner), replacing the `Teleport` component of earlier that day.
+- **2D collision is the 3D collision in one plane** (owner, 2026-12-22):
+  `Collider2D` (rect, circle, capsule) is the matching 3D collider
+  flattened onto z = 0, and a kinematic body with one is locked out of z
+  inside the solver, not after it (velocity, move, contact corrections,
+  push-out), so mixed 3D geometry can't push it off its plane. Flattening
+  rather than extruding deep keeps circles and capsules meeting whatever
+  z their sprites are layered at.

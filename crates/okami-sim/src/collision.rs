@@ -21,10 +21,15 @@
 //!   where it was until the next.
 //! - **Only [`CollisionWorldKeeper`] writes the world**, by applying deltas
 //!   between steps; a physics workstream's deltas will be applied there too.
+//! - **2D: [`Collider2D`]** (owner, 2026-12-22): the same 3D collider (a
+//!   rectangle a box a unit deep, a circle a sphere, a capsule a capsule),
+//!   **flattened onto z = 0** whatever its entity's z (sprites layered by z
+//!   still meet), and a kinematic body with one never moves along z (the
+//!   solver's plane lock).
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use glam::{Mat4, Vec3};
+use glam::{Mat4, Vec2, Vec3};
 use okami_block::{Block, In, Io, Out, Ports, Tag};
 use okami_ecs::{Changed, Children, Component, Entity, Parent, Prefab, Query, QueryView, WorldTransform};
 use okami_geometry::{
@@ -69,6 +74,109 @@ pub enum ColliderShape {
 
 fn one() -> Vec3 {
     Vec3::ONE
+}
+
+fn one_2d() -> Vec2 {
+    Vec2::ONE
+}
+
+/// A 2D collider's shape, in its entity's own space (it turns about z and
+/// scales with the entity). Capsules stand along the entity's y axis.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum ColliderShape2D {
+    /// `size` across (default 1 each way).
+    Rect {
+        #[serde(default = "one_2d")]
+        size: Vec2,
+    },
+    Circle {
+        #[serde(default = "half")]
+        radius: f32,
+    },
+    /// A segment `2 · half_height` long, grown by `radius`.
+    Capsule {
+        #[serde(default = "half")]
+        radius: f32,
+        #[serde(default = "half")]
+        half_height: f32,
+    },
+}
+
+/// A 2D scene's [`Collider`]: the same in the collision world (a rectangle
+/// is a box [`DEPTH_2D`] deep, a circle a sphere), but flattened onto
+/// z = 0, whatever its entity's z, and a [`KinematicBody`](crate::KinematicBody)
+/// with one moves only in x and y. An entity with both: the `Collider`
+/// wins.
+///
+/// In a scene file:
+///
+/// ```toml
+/// [entity.Collider2D]
+/// shape = { rect = { size = [1, 2] } }   # or { circle = { radius = 0.5 } }, { capsule = { radius = 0.3, half_height = 0.2 } }
+/// offset = [0.0, 0.5]   # from the entity's origin, in its own space (default 0)
+/// layers = 1            # as Collider's
+/// mask = 1
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Collider2D {
+    pub shape: ColliderShape2D,
+    pub offset: Vec2,
+    pub layers: u32,
+    pub mask: u32,
+}
+
+/// How deep a [`Collider2D`]'s rectangle is in the collision world (its
+/// box's z size): every 2D collider sits at z = 0, so any depth would do.
+pub const DEPTH_2D: f32 = 1.0;
+
+impl Default for Collider2D {
+    fn default() -> Self {
+        Self { shape: ColliderShape2D::Rect { size: Vec2::ONE }, offset: Vec2::ZERO, layers: ALL_LAYERS, mask: ALL_LAYERS }
+    }
+}
+
+impl Collider2D {
+    /// A rectangle `size` across.
+    pub fn rect(size: Vec2) -> Self {
+        Self { shape: ColliderShape2D::Rect { size }, ..Self::default() }
+    }
+
+    /// On `layers`.
+    pub fn with_layers(mut self, layers: u32) -> Self {
+        self.layers = layers;
+        self
+    }
+
+    /// The 3D collider it is in the collision world.
+    pub fn as_3d(&self) -> Collider {
+        let shape = match self.shape {
+            ColliderShape2D::Rect { size } => ColliderShape::Box { size: size.extend(DEPTH_2D) },
+            ColliderShape2D::Circle { radius } => ColliderShape::Sphere { radius },
+            ColliderShape2D::Capsule { radius, half_height } => ColliderShape::Capsule { radius, half_height },
+        };
+        Collider { shape, offset: self.offset.extend(0.0), layers: self.layers, mask: self.mask }
+    }
+}
+
+impl Component for Collider2D {}
+
+/// An entity's collider in the collision world: its [`Collider`], else its
+/// [`Collider2D`]'s, and whether it's flat (2D).
+pub fn effective_collider(collider: Option<&Collider>, flat: Option<&Collider2D>) -> Option<(Collider, bool)> {
+    match (collider, flat) {
+        (Some(c), _) => Some((*c, false)),
+        (None, Some(f)) => Some((f.as_3d(), true)),
+        (None, None) => None,
+    }
+}
+
+/// `world` moved onto z = 0 (a 2D collider's placement).
+pub fn flattened(world: Mat4) -> Mat4 {
+    let mut flat = world;
+    flat.w_axis.z = 0.0;
+    flat
 }
 
 fn half() -> f32 {
@@ -237,7 +345,8 @@ const SAME: f32 = 1e-5;
 /// cycles).
 const MAX_DEPTH: usize = 1024;
 
-type ColliderQueryData = (Option<Collider>, Option<WorldTransform>, Option<Prefab>, Option<Parent>, Option<Children>);
+type ColliderQueryData =
+    (Option<Collider>, Option<WorldTransform>, Option<Prefab>, Option<Parent>, Option<Children>, Option<Collider2D>);
 type ColliderQuery = Query<ColliderQueryData>;
 type View<'a> = QueryView<'a, ColliderQueryData>;
 
@@ -250,6 +359,8 @@ type View<'a> = QueryView<'a, ColliderQueryData>;
 pub struct ColliderChanges {
     #[input]
     pub colliders_changed: In<Changed<Collider>>,
+    #[input]
+    pub colliders_2d_changed: In<Changed<Collider2D>>,
     #[input]
     pub moved: In<Changed<WorldTransform>>,
     #[input]
@@ -276,6 +387,7 @@ impl Block for ColliderChanges {
         let mut dirty = BTreeSet::new();
         for changed in [
             both(&io.read(self.colliders_changed)).collect::<Vec<_>>(),
+            both(&io.read(self.colliders_2d_changed)).collect(),
             both(&io.read(self.moved)).collect(),
             both(&io.read(self.prefabs_changed)).collect(),
         ] {
@@ -325,7 +437,8 @@ impl Block for ColliderChanges {
         }
 
         for &e in &dirty {
-            let (collider, world, _, parent, _) = view.get(e).unwrap_or((None, None, None, None, None));
+            let (collider, world, _, parent, _, flat) = view.get(e).unwrap_or((None, None, None, None, None, None));
+            let collider = effective_collider(collider, flat);
             let world = world.map_or(Mat4::IDENTITY, |w| w.matrix());
             let world_of = |s: Entity| view.get(s).and_then(|(_, w, ..)| w).map_or(Mat4::IDENTITY, |w| w.matrix());
             // Where the scene `e` is the root of is, in the scene above.
@@ -348,7 +461,7 @@ impl Block for ColliderChanges {
             }
             // Its collider, in the nearest scene at or above it.
             let scene = if self.scenes.contains_key(&e) { Some(e) } else { parent.and_then(|p| root_at_or_above(&view, p.get())) };
-            let wanted = collider.copied().and_then(|c| {
+            let wanted = collider.and_then(|(c, is_flat)| {
                 let Some(scene) = scene else {
                     self.warn(e, "has a Collider but no scene above it (no Prefab): skipped");
                     return None;
@@ -357,8 +470,13 @@ impl Block for ColliderChanges {
                     self.warn(e, "has a Collider whose shape is unusable (a size below 0, a NaN): skipped");
                     return None;
                 };
-                let placement =
-                    if scene == e { c.local() } else { world_of(scene).inverse() * world * c.local() };
+                // 2D: where it would be on z = 0, relative to its scene.
+                let placed = if is_flat { flattened(world) } else { world };
+                let placement = if scene == e && !is_flat {
+                    c.local()
+                } else {
+                    world_of(scene).inverse() * placed * c.local()
+                };
                 self.warned.remove(&e);
                 Some((scene, c, convex, placement))
             });
@@ -412,7 +530,7 @@ impl ColliderChanges {
 fn root_at_or_above(view: &View<'_>, entity: Entity) -> Option<Entity> {
     let mut at = entity;
     for _ in 0..MAX_DEPTH {
-        let (_, _, prefab, parent, _) = view.get(at)?;
+        let (_, _, prefab, parent, ..) = view.get(at)?;
         if prefab.is_some() {
             return Some(at);
         }
@@ -423,7 +541,7 @@ fn root_at_or_above(view: &View<'_>, entity: Entity) -> Option<Entity> {
 
 /// The nearest scene root strictly above `entity`.
 fn root_above(view: &View<'_>, entity: Entity) -> Option<Entity> {
-    let (.., parent, _) = view.get(entity)?;
+    let (_, _, _, parent, ..) = view.get(entity)?;
     root_at_or_above(view, parent?.get())
 }
 
@@ -434,7 +552,7 @@ fn descendants(view: &View<'_>, entity: Entity, into: &mut BTreeSet<Entity>) {
         if !into.insert(e) && e != entity {
             continue;
         }
-        if let Some((.., Some(children))) = view.get(e) {
+        if let Some((_, _, _, _, Some(children), _)) = view.get(e) {
             stack.extend(children.iter());
         }
     }

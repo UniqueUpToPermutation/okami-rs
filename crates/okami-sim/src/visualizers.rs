@@ -8,7 +8,10 @@ use okami_engine::visualizers::{self, VISUALIZERS, Visualizers};
 use okami_geometry::CollisionWorld;
 use okami_visual::DebugDraw;
 
-use crate::{COLLISION_WORLD, Collider, ColliderShape, Collision, NavGraph};
+use crate::{COLLISION_WORLD, Collider, Collider2D, ColliderShape, Collision, NavGraph, effective_collider, flattened};
+
+/// Every collider, 3D or 2D, and where its entity is.
+type Colliders = Query<(Option<Collider>, Option<Collider2D>, Option<WorldTransform>)>;
 
 /// Draws the visualizers that are on ([`Visualizers`]): the entities'
 /// navigation graphs ([`draw_nav_graph`]), colliders
@@ -21,7 +24,7 @@ pub struct DrawVisualizers {
     #[input]
     pub graphs: In<Query<(NavGraph, Option<WorldTransform>)>>,
     #[input]
-    pub colliders: In<Query<(Collider, Option<WorldTransform>)>>,
+    pub colliders: In<Colliders>,
     #[input(requests = COLLISION_WORLD)]
     pub collision: In<Collision>,
     #[output]
@@ -43,8 +46,11 @@ impl Block for DrawVisualizers {
         }
         if self.shown.has(visualizers::COLLIDERS) {
             let mut draw = io.write(self.draw);
-            for (_, (collider, placed)) in io.read(self.colliders).view().iter() {
-                draw_collider(&mut draw, collider, placed.map_or(Mat4::IDENTITY, |w| w.matrix()));
+            for (_, (collider, flat, placed)) in io.read(self.colliders).view().iter() {
+                let Some((collider, is_flat)) = effective_collider(collider, flat) else { continue };
+                let placed = placed.map_or(Mat4::IDENTITY, |w| w.matrix());
+                // A 2D collider where the collision world has it: on z = 0.
+                draw_collider(&mut draw, &collider, if is_flat { flattened(placed) } else { placed });
             }
         }
         if self.shown.has(visualizers::COLLISION_TREES) {
