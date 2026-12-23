@@ -44,8 +44,8 @@
 //! Code's Scenes view): the same browser showing every scene of the
 //! content folder (`.scene.toml`; prefabs, `.prefab.toml`, left out),
 //! whatever folder it's in, as one list of tiles named by their stems (no
-//! kind line): no folders, no importing; going inside,
-//! opening, renaming and deleting as anywhere.
+//! kind line): no folders, no importing, no going inside (a double-click
+//! opens the scene); renaming and deleting as anywhere.
 //!
 //! **Thumbnails** (okami-preview's `okami-thumbnails`, drawn after each
 //! build into the output folder): a tile without a preview of its own
@@ -1263,7 +1263,8 @@ fn assets(ui: &mut Ui, s: &mut State) {
             }
             for file in &files {
                 let response = tile(ui, s, file, false);
-                if inside_button(ui, s, &response, file) {
+                // The Scenes view lists scenes to open: no going inside.
+                if !s.scenes_only && inside_button(ui, s, &response, file) {
                     s.go_inside(file);
                     s.post(&ContentRequest::Picked);
                 } else if response.double_clicked() {
@@ -1274,7 +1275,10 @@ fn assets(ui: &mut Ui, s: &mut State) {
                     s.post(&ContentRequest::Picked);
                 }
                 response.context_menu(|ui| {
-                    if is_generator(file) && ui.button("Go Inside").on_hover_text("its generators' outputs and what it names").clicked() {
+                    if is_generator(file)
+                        && !s.scenes_only
+                        && ui.button("Go Inside").on_hover_text("its generators' outputs and what it names").clicked()
+                    {
                         s.go_inside(file);
                     }
                     if ui.button("Open").clicked() {
