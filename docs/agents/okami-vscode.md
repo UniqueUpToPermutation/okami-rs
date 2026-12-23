@@ -872,7 +872,14 @@ file icon themes show for a language they don't know. Their grammars
 (`syntaxes/`) just include `source.toml`, so a TOML extension's colours
 still apply, but TOML extensions' checking and formatting no longer do
 (they work on language `toml`): the owner chose real icons over badges
-knowing this. The Projects view uses the same icons (`content.fileIcon`),
+knowing this. A file icon theme that sets a default `file` icon hides
+every language icon (VS Code shows them only when the theme has none):
+**vscode-icons** does, so with it active `iconTheme.js` copies okami's SVGs
+as `file_type_okami_{scene,prefab,generator,function}.svg` into
+`vsicons-custom-icons` under `vsicons.customIconFolderPath` (the user's, or
+the extension's global storage) and adds its `vsicons.associations.files`
+(the user's own kept), then runs `vscode-icons.regenerateIcons`, which asks
+to restart (owner 2026-12-23). The Projects view uses the same icons (`content.fileIcon`),
 and it and the content browser show files without their extensions
 (`content.displayName`, `display_name` in content.rs: `maze.scene.toml` →
 `maze`; owner 2026-12-23), and a click there

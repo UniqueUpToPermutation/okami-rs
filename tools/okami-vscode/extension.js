@@ -49,6 +49,7 @@ async function activate(context) {
   require("./projectSettings").register(context, log);
   require("./sceneEditor").register(context, log);
   require("./recentScenes").register(context);
+  require("./iconTheme").register(context, log);
   require("./sceneMenu").register(context);
   require("./sceneTree").register(context, log);
   require("./paletteView").register(context, log);
