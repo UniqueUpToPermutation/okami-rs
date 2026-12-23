@@ -611,7 +611,10 @@ function showMenu(m) {
   if (m.prefabs.length === 0) sub.append(menuItem("No prefabs in the content folder"));
   for (const prefab of m.prefabs) sub.append(menuItem(prefab.label, prefab.folder, () => add("prefab", prefab.path)));
 
+  // Not a disabled row (it has no pick of its own): a disabled row is faded,
+  // and its fading would fade the submenu inside it too.
   const top = menuItem("Add Entity");
+  top.classList.remove("disabled");
   top.classList.add("has-submenu");
   top.append(sub);
   // Open on hover or a click (and stay open while the pointer is in it).

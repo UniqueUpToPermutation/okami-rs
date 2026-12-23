@@ -1151,8 +1151,10 @@ function pageHtml(webview, media) {
                white-space: nowrap; cursor: default; border-radius: 3px; margin: 0 4px; }
   .menu-item:not(.disabled):hover, .menu-item.open { background: var(--vscode-menu-selectionBackground, var(--vscode-list-activeSelectionBackground));
                   color: var(--vscode-menu-selectionForeground, var(--vscode-list-activeSelectionForeground)); }
-  .menu-item.disabled { opacity: 0.55; }
-  .menu-item.menu-heading { opacity: 0.65; font-size: 11px; padding-top: 2px; padding-bottom: 2px; }
+  /* Its text faded, not the row (a faded row would fade what's inside it). */
+  .menu-item.disabled > span { opacity: 0.55; }
+  .menu-item.menu-heading > span { opacity: 0.65; }
+  .menu-item.menu-heading { font-size: 11px; padding-top: 2px; padding-bottom: 2px; }
   .menu-detail { margin-left: auto; opacity: 0.6; font-size: 11px; }
   .has-submenu::after { content: "›"; position: absolute; right: 8px; }
   .submenu { display: none; position: absolute; left: 100%; top: -5px; min-width: 170px; padding: 4px 0; border-radius: 5px;
