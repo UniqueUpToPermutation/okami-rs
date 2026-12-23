@@ -1565,7 +1565,9 @@ function dropAsset(text, drop) {
 
 /** What `addAt` makes for each `what`: its name and component (sceneMenu.KINDS). */
 const ADDED = {
-  light: { base: "light", component: "Light" },
+  // Slanting down, so it lights the ground (it shines along its -Z).
+  directional_light: { base: "directional light", component: "Light", body: 'kind = "directional"', rotation: [-50, 30, 0] },
+  point_light: { base: "point light", component: "Light", body: 'kind = "point"' },
   camera: { base: "camera", component: "Camera" },
   voxel_grid: { base: "voxel grid", component: "VoxelGrid" },
   pixel_grid: { base: "pixel grid", component: "PixelGrid" },
@@ -1573,7 +1575,7 @@ const ADDED = {
 
 /**
  * `text` with an entity added from the viewport's menu (sceneMenu.js) at
- * `point` (the ground under the click): a light, a camera, a voxel or
+ * `point` (the ground under the click): a directional or point light, a camera, a voxel or
  * pixel grid (the component with its defaults), or a prefab placed
  * (`what` "prefab", `path` its path in the content folder; as a dropped
  * scene). `file`: this scene's path. The new text and the entity to
@@ -1592,8 +1594,9 @@ function addAt(text, add) {
   if (!made) return { error: `Nothing called ${what} can be added.` };
   const added = addEntity(text, null, made.base);
   const at = point.map((x) => Math.round(x * 1000) / 1000);
-  let next = setTranslation(added.text, added.index, at);
-  next = next && addComponent(next, added.index, made.component);
+  const rotation = "rotation" in made ? made.rotation : undefined;
+  let next = setTransform(added.text, added.index, { translation: at, ...(rotation ? { rotation_degrees: rotation } : {}) });
+  next = next && addComponent(next, added.index, made.component, "body" in made ? made.body : "");
   return next ? { text: next, index: added.index } : { error: `Couldn't add the ${made.component}.` };
 }
 

@@ -588,10 +588,46 @@ function keepInside(box) {
 }
 
 /**
+ * A row `label` opening `sub` beside it, on hover or a click (staying open
+ * while the pointer is in it); flipped to the left, or raised, to stay in
+ * the window. Not a disabled row (it has no pick of its own): a disabled
+ * row's text is faded.
+ * @param {string} label @param {HTMLElement} sub
+ */
+function submenuRow(label, sub) {
+  const row = menuItem(label);
+  row.classList.remove("disabled");
+  row.classList.add("has-submenu");
+  sub.className = "submenu";
+  sub.setAttribute("role", "menu");
+  row.append(sub);
+  const open = () => {
+    row.classList.add("open");
+    sub.style.left = "";
+    sub.style.right = "";
+    sub.style.top = "";
+    const r = sub.getBoundingClientRect();
+    if (r.right > window.innerWidth) {
+      sub.style.left = "auto";
+      sub.style.right = "100%";
+    }
+    const below = r.bottom - window.innerHeight;
+    if (below > 0) sub.style.top = `${-Math.min(below + 2, r.top)}px`;
+  };
+  row.addEventListener("pointerenter", open);
+  row.addEventListener("click", (e) => {
+    e.stopPropagation();
+    open();
+  });
+  row.addEventListener("pointerleave", () => row.classList.remove("open"));
+  return row;
+}
+
+/**
  * The menu at (`clientX`, `clientY`): Add Entity ▸ the kinds, then the
  * prefabs. A pick is placed at frame pixel (`x`, `y`).
  * @param {{ clientX: number, clientY: number, x: number, y: number,
- *   kinds: { what: string, label: string }[],
+ *   kinds: { label: string, what?: string, items?: { what: string, label: string }[] }[],
  *   prefabs: { path: string, label: string, folder: string, recent: boolean }[] }} m
  */
 function showMenu(m) {
@@ -599,9 +635,16 @@ function showMenu(m) {
   /** @param {string} what @param {string} [path] a prefab's */
   const add = (what, path) => vscode.postMessage({ type: "add_entity", what, ...(path ? { path } : {}), x: m.x, y: m.y });
   const sub = document.createElement("div");
-  sub.className = "submenu";
-  sub.setAttribute("role", "menu");
-  for (const kind of m.kinds) sub.append(menuItem(kind.label, "", () => add(kind.what)));
+  for (const kind of m.kinds) {
+    if (Array.isArray(kind.items)) {
+      const inner = document.createElement("div");
+      for (const item of kind.items) inner.append(menuItem(item.label, "", () => add(item.what)));
+      sub.append(submenuRow(kind.label, inner));
+    } else if (typeof kind.what === "string") {
+      const what = kind.what;
+      sub.append(menuItem(kind.label, "", () => add(what)));
+    }
+  }
   const line = document.createElement("div");
   line.className = "menu-line";
   sub.append(line);
@@ -611,28 +654,7 @@ function showMenu(m) {
   if (m.prefabs.length === 0) sub.append(menuItem("No prefabs in the content folder"));
   for (const prefab of m.prefabs) sub.append(menuItem(prefab.label, prefab.folder, () => add("prefab", prefab.path)));
 
-  // Not a disabled row (it has no pick of its own): a disabled row is faded,
-  // and its fading would fade the submenu inside it too.
-  const top = menuItem("Add Entity");
-  top.classList.remove("disabled");
-  top.classList.add("has-submenu");
-  top.append(sub);
-  // Open on hover or a click (and stay open while the pointer is in it).
-  const open = () => {
-    top.classList.add("open");
-    sub.style.left = "";
-    sub.style.right = "";
-    const r = sub.getBoundingClientRect();
-    if (r.right > window.innerWidth) {
-      sub.style.left = "auto";
-      sub.style.right = "100%";
-    }
-    const below = r.bottom - window.innerHeight;
-    sub.style.top = below > 0 ? `${-Math.min(below + 2, r.top)}px` : "";
-  };
-  top.addEventListener("pointerenter", open);
-  top.addEventListener("click", open);
-  top.addEventListener("pointerleave", () => top.classList.remove("open"));
+  const top = submenuRow("Add Entity", sub);
   menu.append(top);
   menu.style.left = `${m.clientX}px`;
   menu.style.top = `${m.clientY}px`;

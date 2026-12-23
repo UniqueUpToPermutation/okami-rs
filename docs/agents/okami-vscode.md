@@ -1362,7 +1362,8 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   `sceneEditor.js` → `sceneMenu.js`, `sceneText.addAt`): a right click
   that doesn't drag (4 px: a right drag turns or pans the view), not while
   playing, posts `context_menu`; the editor answers `context-menu` with
-  `sceneMenu.menu`: **Add Entity ▸** Light, Camera, Voxel Grid, Pixel
+  `sceneMenu.menu`: **Add Entity ▸** Light (▸ Directional, Point: `kind` set, a
+  directional one turned to slant down, `rotation_degrees = [-50, 30, 0]`), Camera, Voxel Grid, Pixel
   Grid, then prefabs (the ones placed lately first, `okami.recentPrefabs`
   in workspaceState, recorded whenever a `.prefab.toml` is placed, by the
   menu or a drop; then the content folder's others; at most 12; never the

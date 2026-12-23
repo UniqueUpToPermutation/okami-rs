@@ -1,6 +1,6 @@
 // @ts-check
 // The scene editor's viewport menu (a right click that doesn't drag,
-// media/sceneView.js): Add Entity ▸ Light, Camera, Voxel Grid, Pixel Grid,
+// media/sceneView.js): Add Entity ▸ Light (▸ Directional, Point), Camera, Voxel Grid, Pixel Grid,
 // and prefabs, the ones placed lately first (this window's project:
 // workspaceState), then the content folder's others. What's picked is
 // placed on the ground under the click, as a drop is (`place` → `placed`,
@@ -19,9 +19,19 @@ const MAX_ITEMS = 12;
 /** Folders not searched for prefabs. */
 const SKIP = new Set(["node_modules", "target"]);
 
-/** What Add Entity makes, besides prefabs: the menu's label and `sceneText.addAt`'s `what`. */
+/**
+ * What Add Entity makes, besides prefabs: the menu's label and
+ * `sceneText.addAt`'s `what`, or a submenu of such (`items`).
+ * @type {{ label: string, what?: string, items?: { what: string, label: string }[] }[]}
+ */
 const KINDS = [
-  { what: "light", label: "Light" },
+  {
+    label: "Light",
+    items: [
+      { what: "directional_light", label: "Directional" },
+      { what: "point_light", label: "Point" },
+    ],
+  },
   { what: "camera", label: "Camera" },
   { what: "voxel_grid", label: "Voxel Grid" },
   { what: "pixel_grid", label: "Pixel Grid" },

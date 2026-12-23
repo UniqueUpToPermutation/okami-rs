@@ -34,14 +34,23 @@ test("the prefabs placed lately first, then the others; never the scene itself",
 
 test("a light, camera or grid is added where the click was, with its component", () => {
   const scene = "[[entity]]\nname = \"ground\"\n";
-  for (const { what } of KINDS) {
+  const flat = KINDS.flatMap((k) => k.items || [k]);
+  for (const { what } of flat) {
     const added = sceneText.addAt(scene, { what, point: [1.23456, 0, -2], file: "scenes/a.scene.toml" });
     assert.ok(!("error" in added), what);
     const entity = sceneText.entities(added.text)[added.index];
-    const component = { light: "Light", camera: "Camera", voxel_grid: "VoxelGrid", pixel_grid: "PixelGrid" }[what];
+    const component = { directional_light: "Light", point_light: "Light", camera: "Camera", voxel_grid: "VoxelGrid", pixel_grid: "PixelGrid" }[what];
     assert.ok(entity.components.includes(component), `${what}: ${added.text}`);
     assert.match(added.text, /translation = \[1\.235, 0, -2\]/);
   }
+  const sun = sceneText.addAt(scene, { what: "directional_light", point: [0, 0, 0], file: "x" });
+  assert.ok(!("error" in sun));
+  assert.match(sun.text, /\[entity\.Light\]\nkind = "directional"/);
+  assert.match(sun.text, /rotation_degrees = \[-50, 30, 0\]/);
+  const bulb = sceneText.addAt(scene, { what: "point_light", point: [0, 0, 0], file: "x" });
+  assert.ok(!("error" in bulb));
+  assert.match(bulb.text, /\[entity\.Light\]\nkind = "point"/);
+  assert.match(bulb.text, /name = "point light"/);
   const prefab = sceneText.addAt(scene, { what: "prefab", path: "prefabs/door.prefab.toml", point: [0, 0, 0], file: "scenes/a.scene.toml" });
   assert.ok(!("error" in prefab));
   assert.match(prefab.text, /\[entity\.Prefab\]\nscene = "prefabs\/door\.prefab\.toml"/);
