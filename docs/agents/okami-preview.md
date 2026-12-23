@@ -219,7 +219,10 @@ content browser (owner, 2026-12-07: "the content manager should have
 small visual renders of all assets in an output folder"). VS Code's
 content browser runs it whenever the folder it shows is built and its
 thumbnails are older than the build (okami-vscode.md, the content
-browser), however it was built.
+browser), however it was built. Scenes are drawn again by the project's
+app (`OKAMI_THUMBNAILS`, okami-editor.md, Scene thumbnails) into
+`@thumbnails/game/`, with the game's code (its brushes); VS Code takes a
+scene's from there when it's there. `Item::for_key` names the pictures for both.
 
 - **What:** `plan(content, out)` lists every asset: pictures (made small
   on the CPU, `picture_png`), every generator output as the build made it

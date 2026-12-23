@@ -88,6 +88,37 @@ test("thumbnails come from the built folder, their index as the browser takes it
   assert.strictEqual(Buffer.from(content.readAsset(root, out, "a.png").data, "base64").toString(), "source");
 });
 
+test("a scene the project's app drew has its thumbnail from the game's index", () => {
+  const root = scratch();
+  const out = scratch();
+  write(out, {
+    "@thumbnails/index.json": JSON.stringify({
+      version: 5,
+      items: {
+        "a.png": { key: "k", file: "f.png", kind: "picture" },
+        "scenes/level.scene.toml": { key: "okami", file: "o.png", kind: "scene" },
+        "prefabs/door.prefab.toml": { key: "okami", file: "d.png", kind: "scene" },
+      },
+    }),
+    "@thumbnails/game/index.json": JSON.stringify({
+      version: 5,
+      items: { "scenes/level.scene.toml": { key: "game", file: "g.png", kind: "scene" } },
+    }),
+    "@thumbnails/game/g.png": "with brushes",
+  });
+  assert.deepStrictEqual(content.readThumbnails(out).items, {
+    "a.png": { file: "f.png", kind: "picture" },
+    "scenes/level.scene.toml": { file: "game/g.png", kind: "scene" },
+    "prefabs/door.prefab.toml": { file: "d.png", kind: "scene" },
+  });
+  assert.strictEqual(Buffer.from(content.readAsset(root, out, "@thumbnails/game/g.png").data, "base64").toString(), "with brushes");
+  // Stale apart: the game's index is older than the build.
+  write(out, { [content.MANIFEST]: "" });
+  const old = new Date(Date.now() - 60_000);
+  fs.utimesSync(path.join(out, "@thumbnails", "game", "index.json"), old, old);
+  assert.strictEqual(content.gameThumbnailsStale(out), true);
+});
+
 test("thumbnails are drawn when the content is built and they're missing or older than the build", () => {
   const out = scratch();
   assert.strictEqual(content.thumbnailsStale(out), false, "not built: nothing to draw");

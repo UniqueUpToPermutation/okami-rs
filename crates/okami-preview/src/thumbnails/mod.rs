@@ -111,11 +111,18 @@ pub struct Job {
 impl Job {
     /// Its thumbnail's file name.
     pub fn file(&self) -> String {
-        format!("{}.png", md5(self.key.as_bytes()))
+        self.item().file
     }
 
     pub fn item(&self) -> Item {
-        Item { key: self.key.clone(), file: self.file(), kind: self.kind.clone() }
+        Item::for_key(&self.key, &self.kind)
+    }
+}
+
+impl Item {
+    /// A thumbnail drawn from `key`: its file named by the key's MD5.
+    pub fn for_key(key: &str, kind: &str) -> Self {
+        Item { key: key.to_owned(), file: format!("{}.png", md5(key.as_bytes())), kind: kind.to_owned() }
     }
 }
 

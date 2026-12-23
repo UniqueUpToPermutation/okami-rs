@@ -26,7 +26,14 @@ pub struct ShownLayer {
 pub enum SceneCommand {
     /// The scene file as it is now (saved or not): drawn instead of the
     /// last one (a text that doesn't load isn't: an [`SceneEvent::Error`]).
-    Scene { text: String },
+    /// `path`: another scene file's (its path in the content folder, which
+    /// its `#gen.out` names are of) instead of the one the helper was
+    /// started on; the scene thumbnails' driver shows one after another.
+    Scene {
+        text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        path: Option<String>,
+    },
     /// What's selected: `entities` (none: nothing), the gizmo on `entity`,
     /// the active one (last picked; one of them). Without `entities`, just
     /// `entity`.

@@ -69,7 +69,7 @@ pub struct EditorHandles {
 /// Add the editor workstream to `engine` (its content added already: it
 /// loads through it), drawing into `viewport`, its scene's path in the
 /// content folder `scene` (`None`: none), its scenes' background
-/// `clear_color` (linear RGB). It's built on the play workstream's world,
+/// and whether it shows icons (`look`). It's built on the play workstream's world,
 /// if the engine has one (the sim's, `play`: ▶ hands it the world), else
 /// on a world of its own (nothing to play). `quit`: set when the scene
 /// editor says `quit`.
@@ -78,7 +78,7 @@ pub fn add_editor(
     viewport: Viewport,
     scene: Option<&str>,
     render_module: &str,
-    clear_color: [f32; 3],
+    look: EditorLook,
     quit: Arc<AtomicBool>,
     pace: Pace,
 ) -> Result<EditorHandles, ModuleError> {
@@ -112,7 +112,7 @@ pub fn add_editor(
         // The scene's globals (time, clear colour), as the sim makes them.
         if world.storage::<RenderSceneGlobals>().is_none_or(|s| s.is_empty()) {
             let globals = world.spawn();
-            let [r, g, b] = clear_color;
+            let [r, g, b] = look.clear_color;
             world.insert(globals, RenderSceneGlobals { time: 0.0, clear_color: Vec4::new(r, g, b, 1.0) });
             world.insert(globals, MaterialValues::default());
         }
@@ -123,7 +123,14 @@ pub fn add_editor(
         world.insert(camera, Transform::default());
         camera
     };
-    let parts = EditorParts { load, path: scene.map(str::to_owned), camera, sim_blocks, voxel_sets: voxel_kinds.sets.clone() };
+    let parts = EditorParts {
+        load,
+        path: scene.map(str::to_owned),
+        camera,
+        sim_blocks,
+        voxel_sets: voxel_kinds.sets.clone(),
+        icons: look.icons,
+    };
     let root = Phased::new(
         EditorBegin::new(AwaitEditor::new(quit, pace, ecs.clone(), can_play), viewport, render_module.to_owned(), voxel_kinds),
         EcsParallel::new(&ecs, EditorParallel::new(parts)),
@@ -142,6 +149,23 @@ pub fn add_editor(
     let events = engine.get(say)?.mail;
     let drawn = engine.get(send)?.frames;
     Ok(EditorHandles { id, ecs, camera, commands, frames, unsent, events, drawn, ask_frame })
+}
+
+/// How the editor's scenes look: their background, and the editor's icons.
+#[derive(Debug, Clone, Copy)]
+pub struct EditorLook {
+    /// The scenes' background (linear RGB): the sim's `clear_color`.
+    pub clear_color: [f32; 3],
+    /// Icons on lights, cameras, grids and `EditorIcon`s (off: the scene
+    /// thumbnails, which show the scene as the game draws it).
+    pub icons: bool,
+}
+
+impl EditorLook {
+    /// The scene editor's: icons on.
+    pub fn editing(clear_color: [f32; 3]) -> Self {
+        Self { clear_color, icons: true }
+    }
 }
 
 /// Load assets of kind `T` through content's loader, if it has one.
@@ -176,6 +200,10 @@ pub struct EditorIo {
     pub render: crate::RenderModule,
     /// Set when the scene editor says `quit` (or stdin closes).
     pub quit: Arc<AtomicBool>,
+    /// Instead of VS Code, the scene thumbnails' driver
+    /// ([`crate::thumbnails`]): it shows every scene and keeps a frame of
+    /// each, then sets `quit`.
+    pub thumbnails: Option<crate::thumbnails::ThumbnailRun>,
 }
 
 /// See the [module docs](self).
@@ -209,6 +237,22 @@ impl Module for EditorModule {
         let viewport = Viewport::new(SIZE)?;
         let mut engine = cx.engine();
         let (render, readback) = add_render(&mut engine, &viewport, &io.render.settings)?;
+        if let Some(run) = io.thumbnails {
+            // The scene thumbnails: the driver in VS Code's place, the
+            // scenes as the game draws them (no icons).
+            let look = EditorLook { clear_color: io.clear_color, icons: false };
+            let editor = add_editor(&mut engine, viewport, None, &io.render.name, look, io.quit.clone(), Pace::Live)?;
+            let shots = crate::thumbnails::add_shots(&mut engine, run, io.quit)?;
+            engine.connect_mail(readback, editor.frames)?;
+            engine.connect_mail(shots.commands, editor.commands)?;
+            engine.connect_mail(editor.drawn, shots.frames)?;
+            engine.connect_mail(editor.events, shots.events)?;
+            drop(engine);
+            for (label, id) in [("render", render), ("editor", editor.id), ("scene thumbnails", shots.id)] {
+                cx.schedule(label, id, Schedule::Thread);
+            }
+            return Ok(());
+        }
         let network = add_network::<SceneCommand>(&mut engine, io.output, io.app)?;
         let encoder = add_encoder(&mut engine, JPEG_QUALITY, network.inbox)?;
         if let Some(input) = io.input {
@@ -218,7 +262,7 @@ impl Module for EditorModule {
         // Content and the sim (its play) are configured already: the
         // editor loads through one, and plays on the other's world.
         let editor =
-            add_editor(&mut engine, viewport, Some(&io.scene), &io.render.name, io.clear_color, io.quit, Pace::Live)?;
+            add_editor(&mut engine, viewport, Some(&io.scene), &io.render.name, EditorLook::editing(io.clear_color), io.quit, Pace::Live)?;
         let id = editor.id;
         engine.connect_mail(network.commands, editor.commands)?;
         engine.connect_mail(readback, editor.frames)?;

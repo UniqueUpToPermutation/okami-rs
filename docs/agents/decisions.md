@@ -3552,3 +3552,20 @@ a second view: the flag only changes what's listed (every scene of the content
 folder, flat; prefabs left out, owner's choice) and leaves out folder-making and
 importing. It follows the Content view's content folder, since a browser
 holds one folder and its thumbnails are drawn per folder.
+
+## 2026-12-22: scene thumbnails drawn by the project's app
+
+Scene thumbnails showed no brushes: `okami-thumbnails` is okami's program
+and has no game code, so voxel and pixel grids made nothing. Asked how to
+fix it, the owner chose the project's app run headless after builds
+(over thumbnails grabbed from the scene editor on save). The mode
+(`OKAMI_THUMBNAILS`) is the scene editor's helper driven by a workstream
+in VS Code's place, so every scene is made exactly as the editor makes it
+(the game's brushes, chunk generators and in-editor blocks) and nothing
+new needs to know how. Its pictures are kept apart (`@thumbnails/game/`,
+its own index) rather than merged into okami's index, so neither program
+deletes the other's; VS Code prefers the game's. Their keys include the
+app's build, since the game's code decides what brushes make. Found on the
+way: the helper panicked at every quit (the play's Parallel phase running
+on the editor's world after its Begin was interrupted); fixed with
+`RUN_PARALLEL`.

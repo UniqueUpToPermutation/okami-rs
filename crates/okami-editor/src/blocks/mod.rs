@@ -357,6 +357,9 @@ pub struct EditorParts {
     pub sim_blocks: Vec<okami_sim::BlockFactory>,
     /// The game's brush sets, for the paint tool.
     pub voxel_sets: Vec<okami_protocol::scene::VoxelSet>,
+    /// Whether lights, cameras, grids and `EditorIcon`s get their icons
+    /// (not in scene thumbnails).
+    pub icons: bool,
 }
 
 /// The editor workstream's Parallel phase: see the [module docs](self).
@@ -415,7 +418,7 @@ impl Block for EditorParallel {
     fn register(&mut self, r: &mut Registrar) {
         // Registered once per build (the parts move into the blocks).
         let Some(parts) = self.parts.take() else { return };
-        let icons = okami_preview::icons::EditorIcons::new(&parts.load);
+        let icons = if parts.icons { okami_preview::icons::EditorIcons::new(&parts.load) } else { None };
         self.scene_uploader = r.child("scene uploader", SceneUploader::default());
         self.scene_text = r.child("scene text", SceneText::new(parts.load, parts.path));
         self.gizmo = r.child("gizmo", GizmoBlock::default());

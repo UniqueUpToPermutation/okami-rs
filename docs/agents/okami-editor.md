@@ -299,6 +299,35 @@ Asked while stopping, it waits (held) and dumps the scene made again.
 Tested end to end in okami-examples' `tests/all/editor_helper.rs` and by
 `Session` in `tests/all/editor.rs`.
 
+When the helper stops, the play's Begin (`AwaitPlay`) is interrupted with
+no step to take: it turns its `RUN_PARALLEL` off, so the play's Parallel
+phase (its database load) doesn't run on the world the editor is still
+using. It used to, and panicked (`already mutably borrowed`) at every quit.
+
+## Scene thumbnails (`thumbnails.rs`, `OKAMI_THUMBNAILS`)
+
+okami-preview's `okami-thumbnails` has no game code, so what a game's
+brushes (voxel and pixel grids) and in-editor blocks make isn't in its
+scene thumbnails (owner, 2026-12-22: "the scene's thumbnails don't seem to
+include brushes"; chosen: the project's app, headless). With
+`OKAMI_THUMBNAILS` set the app is the helper (`run_thumbnails`: the same
+`editor_project`, content built, the sim paused, the editor's workstream
+and the game's in-editor blocks) with a driver workstream in VS Code's
+place (`EditorIo::thumbnails`; `add_shots`): `scene thumbnails` = `await
+frame` (`AwaitShot`: the editor's `drawn` and `events`, or a 250 ms
+timeout) → `draw scenes` (`Shots`). Per scene of `okami_preview::thumbnails::plan`
+(kind `Scene`, prefabs too): `scene { text, path }` (the protocol's
+`path`: another file's `#gen.out`s; `scene text` reloads), `loaded` →
+`home` (its camera, else all of it), every frame answered with `frame`,
+kept once 8 are in and 3 in a row are the same (or after 20 s: an animated
+one), made small (`small_png`) into `<out>/@thumbnails/game/` with its own
+`index.json`; a frame of one colour (nothing drawn: a controller prefab)
+isn't kept, so okami's (its icons) stays. Keys: okami's for the scene plus
+the app's build (`app_stamp`: the executable's size and time), so a code
+change draws them again. No icons (`EditorLook::icons` off). Done: the
+index written, orphans deleted, `quit` set; the report printed as
+`okami-thumbnails` prints it. Four demos scenes: about a second.
+
 ## `Session` (lib.rs)
 
 The same workstreams **stepped by hand**, for tests: `Session::start(start,

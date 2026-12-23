@@ -133,7 +133,14 @@ impl Block for SceneText {
         let phase = *io.read(self.phase);
         let mut events = Vec::new();
         for command in io.read(self.commands).iter() {
-            let SceneCommand::Scene { text } = command else { continue };
+            let SceneCommand::Scene { text, path } = command else { continue };
+            // Another file: its own generators' outputs, and made anew.
+            if let Some(path) = path
+                && self.path.as_ref() != Some(path)
+            {
+                self.path = Some(path.clone());
+                self.text = None;
+            }
             if self.text.as_deref() == Some(text.as_str()) {
                 events.push(SceneEvent::Loaded { entities: self.entities });
                 continue;

@@ -36,6 +36,7 @@ mod camera;
 mod gizmo;
 mod input;
 mod module;
+pub mod thumbnails;
 
 use std::{
     collections::BTreeMap,
@@ -60,7 +61,8 @@ use okami_visual::{PlacedCamera, glam::Vec3, runtime::RenderSettings};
 pub use blocks::{AwaitEditor, EditorBegin, EditorEnd, EditorParallel, EditorRoot, Pace, PublishFrame};
 pub use camera::OrbitCamera;
 pub use gizmo::{Gizmo, Handle};
-pub use module::{EditorHandles, EditorIo, EditorModule, SIZE, add_editor};
+pub use module::{EditorHandles, EditorIo, EditorLook, EditorModule, SIZE, add_editor};
+pub use thumbnails::THUMBNAILS_VAR;
 
 /// Rendered pixels: RGBA8, sRGB, rows top-down.
 pub type Image = okami_preview::Image;
@@ -94,6 +96,9 @@ pub fn main(registry: Registry) -> ExitCode {
     if let Ok(what) = std::env::var(DESCRIBE_VAR) {
         return describe(&start(), &what);
     }
+    if std::env::var_os(THUMBNAILS_VAR).is_some() {
+        return run_thumbnails(&start(), registry);
+    }
     match std::env::var(EDITOR_VAR) {
         Ok(scene) => run_editor(&start(), registry, &scene),
         Err(_) => okami_engine::main(registry),
@@ -104,6 +109,9 @@ pub fn main(registry: Registry) -> ExitCode {
 pub fn run_project(start: &Path, registry: Registry) -> ExitCode {
     if let Ok(what) = std::env::var(DESCRIBE_VAR) {
         return describe(start, &what);
+    }
+    if std::env::var_os(THUMBNAILS_VAR).is_some() {
+        return run_thumbnails(start, registry);
     }
     match std::env::var(EDITOR_VAR) {
         Ok(scene) => run_editor(start, registry, &scene),
@@ -164,7 +172,7 @@ pub fn run_editor(start: &Path, registry: Registry, scene: &str) -> ExitCode {
 /// game's components registered) and the [`EditorModule`] in a `Runtime`.
 pub fn run_helper(
     start: &Path,
-    mut registry: Registry,
+    registry: Registry,
     scene: &str,
     out: Option<&Path>,
     input: Option<Box<dyn BufRead + Send>>,
@@ -179,7 +187,80 @@ pub fn run_helper(
     };
     let quit = Arc::new(AtomicBool::new(false));
     let app = format!("{} · scene editor · {scene}", project.name());
-    let io = EditorIo { input, output, app, scene: scene.to_owned(), clear_color, render, quit: quit.clone() };
+    let io = EditorIo { input, output, app, scene: scene.to_owned(), clear_color, render, quit: quit.clone(), thumbnails: None };
+    run_module(project, registry, io, "the scene editor's helper")
+}
+
+/// [`THUMBNAILS_VAR`]'s mode ([`thumbnails`]): the thumbnails of every
+/// scene of the project's content folder drawn as the game draws them
+/// (its brushes, its in-editor blocks), into
+/// `<out>/@thumbnails/game/`; what it did printed, as `okami-thumbnails`
+/// prints it.
+pub fn run_thumbnails(start: &Path, registry: Registry) -> ExitCode {
+    log::set_logger(&ERRORS).ok();
+    log::set_max_level(log::LevelFilter::Warn);
+    let (project, clear_color, render) = match editor_project(start, None) {
+        Ok(found) => found,
+        Err(message) => {
+            eprintln!("error: the scene thumbnails weren't drawn: {message}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let content = project.engine().modules.iter().find(|m| m.kind == "content");
+    let settings = content.map_or_else(|| Ok(okami_content::ContentSettings::default()), |m| m.settings.parse::<okami_content::ContentSettings>());
+    let settings = match settings {
+        Ok(settings) => settings,
+        Err(err) => {
+            eprintln!("error: the scene thumbnails weren't drawn: [modules.content]: {err}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let report = Arc::new(Mutex::new(okami_preview::thumbnails::Report::default()));
+    let run = thumbnails::ThumbnailRun {
+        content: project.content_dir(),
+        out: project.root().join(&settings.out),
+        stamp: app_stamp(),
+        report: report.clone(),
+    };
+    let quit = Arc::new(AtomicBool::new(false));
+    let app = format!("{} · scene thumbnails", project.name());
+    let io = EditorIo {
+        input: None,
+        output: Box::new(std::io::sink()),
+        app,
+        scene: String::new(),
+        clear_color,
+        render,
+        quit,
+        thumbnails: Some(run),
+    };
+    let code = run_module(project, registry, io, "the scene thumbnails");
+    let report = report.lock().unwrap_or_else(|p| p.into_inner()).clone();
+    for path in &report.drawn {
+        println!("  drew     {path}");
+    }
+    for (path, why) in &report.failed {
+        eprintln!("  failed   {path}: {why}");
+    }
+    println!("{} drawn, {} up to date, {} removed, {} failed", report.drawn.len(), report.kept, report.removed, report.failed.len());
+    code
+}
+
+/// The app's build, for the scene thumbnails' keys (what brushes make is
+/// the game's code): its executable's size and time.
+fn app_stamp() -> String {
+    let meta = std::env::current_exe().and_then(std::fs::metadata);
+    let time = |m: &std::fs::Metadata| m.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok().map(|d| d.as_secs());
+    match meta {
+        Ok(meta) => format!("{}-{}", meta.len(), time(&meta).unwrap_or(0)),
+        Err(_) => "unknown".into(),
+    }
+}
+
+/// Run `project` with the [`EditorModule`] talking through `io` until
+/// it's told to quit (`io.quit`); `what` names it in errors.
+fn run_module(project: Project, mut registry: Registry, io: EditorIo, what: &str) -> ExitCode {
+    let quit = io.quit.clone();
     registry.add(module::KIND, EditorModule::factory(io));
     let mut config = project.engine().clone();
     config.modules.push(ModuleConfig { name: module::KIND.into(), kind: module::KIND.into(), settings: Settings::default() });
@@ -197,7 +278,7 @@ pub fn run_helper(
     runtime.shut_down();
     let failures = runtime.failed();
     for failure in failures {
-        eprintln!("error: the scene editor's helper: {failure}");
+        eprintln!("error: {what}: {failure}");
     }
     if failures.is_empty() { ExitCode::SUCCESS } else { ExitCode::FAILURE }
 }
@@ -397,7 +478,7 @@ impl Session {
             let viewport = Viewport::new(SIZE)?;
             let (render, readback) = okami_preview::viewport::add_render(&mut engine, &viewport, &render_settings.settings)?;
             let quit = Arc::new(AtomicBool::new(false));
-            let editor = add_editor(&mut engine, viewport, scene, &render_settings.name, clear_color, quit, Pace::ByHand)
+            let editor = add_editor(&mut engine, viewport, scene, &render_settings.name, EditorLook::editing(clear_color), quit, Pace::ByHand)
                 .map_err(|err| err.to_string())?;
             let delivery = okami_block::Delivery::default();
             let err = |err: okami_block::EngineError| err.to_string();
@@ -522,7 +603,7 @@ impl Session {
 
     /// Draw `text` (a scene file): the number of its entities, or why not.
     pub fn scene(&mut self, text: &str) -> Result<usize, String> {
-        let said = self.command(SceneCommand::Scene { text: text.to_owned() });
+        let said = self.command(SceneCommand::Scene { text: text.to_owned(), path: None });
         // Placed: the scene's entities are in the world from the next step.
         self.step(false);
         said.into_iter()

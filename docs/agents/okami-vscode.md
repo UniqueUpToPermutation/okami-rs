@@ -474,8 +474,8 @@ its own panel container "Scenes", `media/scenes.svg`; owner, 2026-12-22:
 "just the content browser with a flag switched") is a second `Panel` of
 the same code: the app `scenes` (`ContentBrowser::scenes`, `scenes_only`)
 lists every `.scene.toml` of the content folder (owner: no prefabs), whatever
-folder it's in, as one flat list, each tile labelled by its stem with no kind line (filter by path; no folders, Import or
-New Folder); it shows the folder the Content view last showed
+folder it's in, as one flat list, each tile labelled by its stem with no kind line (filter by path; no folders, Import,
+New Folder or going inside: a double-click opens the scene); it shows the folder the Content view last showed
 (`showContent` → `retarget`), else the workspace project's `content/`.
 Only the Content view registers its folder's poster and importer; the
 Scenes view's Properties source is keyed `scenes:<folder>`; its tiles drag
@@ -719,7 +719,15 @@ in a project. Builds go to `target/<rel>` of the okami folder
   finishes, not left to the index's watcher), so a build by any route (the Build command, the
   app's startup, the tests) gets them; one run per output folder at a
   time (`drawing`), another after it if it was built again meanwhile;
-  what it says goes to the okami output channel. It sends
+  what it says goes to the okami output channel. After it, for the
+  project's own `content/`, the project's app draws the scenes again with
+  the game's code (`content.drawGameThumbnails`: `sceneText.helperRun`
+  with `OKAMI_THUMBNAILS`, plus `OKAMI_EDITOR` and no stdin so an older
+  app quits as the helper instead of starting the game), when its index
+  (`@thumbnails/game/index.json`) is older than the build
+  (`gameThumbnailsStale`); `readThumbnails` reads both indexes, the
+  game's scenes winning (`game/<file>`). A failed run isn't tried again
+  until the next build (`gaveUp`). It sends
   `thumbnails { items }` (`content.readThumbnails(out)`, again when
   `target/<rel>/@thumbnails/index.json` changes) and answers `read` of
   `@thumbnails/<file>` from the output folder (`content.readAsset`); a tile

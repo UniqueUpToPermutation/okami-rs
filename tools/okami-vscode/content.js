@@ -7,7 +7,7 @@
 
 const fs = require("fs");
 const path = require("path");
-const { execFile } = require("child_process");
+const { execFile, spawn } = require("child_process");
 const { cargoManifest, outputRel } = require("./projects");
 
 const CONTENT = "content";
@@ -110,6 +110,12 @@ function readPreview(root, rel) {
 
 /** The thumbnails' folder in a built content folder (okami-preview's `okami-thumbnails`). */
 const THUMBNAILS = "@thumbnails";
+/**
+ * The scenes' thumbnails the project's app draws (with the game's code:
+ * its brushes; okami-editor's `OKAMI_THUMBNAILS` mode), in the thumbnails'
+ * folder, with an index of their own; a scene's there wins.
+ */
+const GAME_THUMBNAILS = "game";
 
 /**
  * A file for the browser to show: `@thumbnails/<file>` from the built
@@ -125,19 +131,24 @@ function readAsset(root, out, rel) {
 /**
  * The thumbnails' index of the built content folder `out`, as the browser
  * takes it: `{ type: "thumbnails", items: { <path>: { file, kind } } }`
- * (none if it isn't drawn yet, or unreadable).
+ * (none if it isn't drawn yet, or unreadable); a scene the project's app
+ * drew (`GAME_THUMBNAILS`) has its picture from there.
  * @param {string} out
  */
 function readThumbnails(out) {
   /** @type {Record<string, { file: string, kind: string }>} */
   const items = {};
-  try {
-    const index = JSON.parse(fs.readFileSync(path.join(out, THUMBNAILS, "index.json"), "utf8"));
-    for (const [asset, item] of Object.entries((index && index.items) || {})) {
-      if (item && typeof item.file === "string" && typeof item.kind === "string") items[asset] = { file: item.file, kind: item.kind };
+  for (const sub of ["", GAME_THUMBNAILS]) {
+    try {
+      const index = JSON.parse(fs.readFileSync(path.join(out, THUMBNAILS, sub, "index.json"), "utf8"));
+      for (const [asset, item] of Object.entries((index && index.items) || {})) {
+        if (item && typeof item.file === "string" && typeof item.kind === "string") {
+          items[asset] = { file: sub ? `${sub}/${item.file}` : item.file, kind: item.kind };
+        }
+      }
+    } catch {
+      // not drawn yet
     }
-  } catch {
-    // not drawn yet
   }
   return { type: "thumbnails", items };
 }
@@ -151,7 +162,7 @@ const MANIFEST = "content-manifest.toml";
  * than the build (`okami-thumbnails` always rewrites the index).
  * @param {string} out
  */
-function thumbnailsStale(out) {
+function thumbnailsStale(out, sub = "") {
   let built;
   try {
     built = fs.statSync(path.join(out, MANIFEST)).mtimeMs;
@@ -159,10 +170,57 @@ function thumbnailsStale(out) {
     return false; // not built: nothing to draw
   }
   try {
-    return fs.statSync(path.join(out, THUMBNAILS, "index.json")).mtimeMs < built;
+    return fs.statSync(path.join(out, THUMBNAILS, sub, "index.json")).mtimeMs < built;
   } catch {
     return true;
   }
+}
+
+/**
+ * Whether the scenes' thumbnails the project's app draws (`GAME_THUMBNAILS`)
+ * are older than the build of `out` (as `thumbnailsStale`).
+ * @param {string} out
+ */
+function gameThumbnailsStale(out) {
+  return thumbnailsStale(out, GAME_THUMBNAILS);
+}
+
+/**
+ * Draw the scenes' thumbnails with the project's app (`run`:
+ * sceneText.helperRun), `OKAMI_THUMBNAILS` set: every scene as the game
+ * draws it, brushes and all. `OKAMI_EDITOR` too, and no stdin: an app from
+ * before the mode starts as the scene editor's helper and quits at once,
+ * never as the game.
+ * @param {{ command: string, args: string[], cwd: string }} run
+ * @param {number} [timeoutMs]
+ * @returns {Promise<string>} its summary line
+ */
+function drawGameThumbnails(run, timeoutMs = 10 * 60 * 1000) {
+  return new Promise((resolve, reject) => {
+    const env = { ...process.env, OKAMI_THUMBNAILS: "1", OKAMI_EDITOR: "(scene thumbnails)" };
+    delete env.OKAMI_VSCODE;
+    const child = spawn(run.command, run.args, { cwd: run.cwd, env, stdio: ["ignore", "pipe", "pipe"] });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.setEncoding("utf8").on("data", (/** @type {string} */ chunk) => (stdout += chunk));
+    child.stderr.setEncoding("utf8").on("data", (/** @type {string} */ chunk) => (stderr = (stderr + chunk).slice(-16384)));
+    const timer = setTimeout(() => child.kill(), timeoutMs);
+    timer.unref();
+    child.on("error", (err) => {
+      clearTimeout(timer);
+      reject(err);
+    });
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      const said = stderr.trim();
+      const summary = stdout.trim().split("\n").filter((line) => /drawn, .* failed$/.test(line)).pop();
+      if (code !== 0 || !summary) {
+        reject(new Error((said || `exited with ${code}`).split("\n").slice(-12).join("\n")));
+        return;
+      }
+      resolve(said ? `${summary}\n${said}` : summary);
+    });
+  });
 }
 
 /**
@@ -572,6 +630,9 @@ module.exports = {
   readAsset,
   readThumbnails,
   thumbnailsStale,
+  gameThumbnailsStale,
+  drawGameThumbnails,
+  GAME_THUMBNAILS,
   thumbnailsArgs,
   drawThumbnails,
   MANIFEST,

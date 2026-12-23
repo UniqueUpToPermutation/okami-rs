@@ -17,6 +17,7 @@ const fs = require("fs");
 const path = require("path");
 const content = require("./content");
 const sceneParts = require("./sceneParts");
+const sceneText = require("./sceneText");
 const projects = require("./projects");
 const { webviewHtml } = require("./webviewHtml");
 const properties = require("./propertiesView");
@@ -240,7 +241,8 @@ function attach(panel, view, t) {
   watcher.onDidDelete(changedSoon);
   // The thumbnails, again whenever they're drawn (after each build).
   const sendThumbnails = () => post(content.readThumbnails(out));
-  const index = `${projects.outputRel(dir, rel)}/${content.THUMBNAILS}/index.json`;
+  // okami's index and the app's (`@thumbnails/game/index.json`).
+  const index = `${projects.outputRel(dir, rel)}/${content.THUMBNAILS}/**/index.json`;
   const thumbnailWatcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(dir), index));
   thumbnailWatcher.onDidChange(sendThumbnails);
   thumbnailWatcher.onDidCreate(sendThumbnails);
@@ -249,18 +251,47 @@ function attach(panel, view, t) {
   // command, the app starting, the tests) and they're older than the build.
   // One run per output folder at a time; another after it if the content
   // was built again meanwhile.
+  // The project's own content's scenes are drawn again by its app after
+  // (content.drawGameThumbnails: with the game's code, brushes and all).
+  const gameToo = rel === projects.CONTENT_DIR;
+  /** A run failed: not again until the next build (else it'd go round). */
+  let gaveUp = false;
   const drawIfStale = () => {
-    if (!projects.okamiSourceOf(dir) || drawing.has(out) || !content.thumbnailsStale(out)) return;
-    log.appendLine(`content browser: drawing the thumbnails of ${name} (the first time compiles okami-thumbnails)…`);
+    if (gaveUp) return;
+    const okamiStale = content.thumbnailsStale(out);
+    const gameStale = gameToo && content.gameThumbnailsStale(out);
+    if (!projects.okamiSourceOf(dir) || drawing.has(out) || (!okamiStale && !gameStale)) return;
     drawing.add(out);
-    content.drawThumbnails(dir, rel).then(
-      (summary) => {
-        log.appendLine(`content browser: thumbnails of ${name}: ${summary}`);
-        // Not left to the index's watcher alone.
-        if (current()) sendThumbnails();
-      },
-      (err) => log.appendLine(`content browser: okami-thumbnails failed for ${name}:\n${err.message}`),
-    ).finally(() => {
+    const okami = () => {
+      if (!okamiStale) return Promise.resolve();
+      log.appendLine(`content browser: drawing the thumbnails of ${name} (the first time compiles okami-thumbnails)…`);
+      return content.drawThumbnails(dir, rel).then(
+        (summary) => {
+          log.appendLine(`content browser: thumbnails of ${name}: ${summary}`);
+          // Not left to the index's watcher alone.
+          if (current()) sendThumbnails();
+        },
+        (err) => {
+          gaveUp = true;
+          log.appendLine(`content browser: okami-thumbnails failed for ${name}:\n${err.message}`);
+        },
+      );
+    };
+    const game = () => {
+      if (!gameToo || !content.gameThumbnailsStale(out)) return Promise.resolve();
+      log.appendLine(`content browser: drawing ${name}'s scenes with its app (the first time compiles it)…`);
+      return content.drawGameThumbnails(sceneText.helperRun(dir)).then(
+        (summary) => {
+          log.appendLine(`content browser: ${name}'s scenes: ${summary}`);
+          if (current()) sendThumbnails();
+        },
+        (err) => {
+          gaveUp = true;
+          log.appendLine(`content browser: the app didn't draw ${name}'s scenes:\n${err.message}`);
+        },
+      );
+    };
+    okami().then(game).finally(() => {
       drawing.delete(out);
       if (current()) drawIfStale();
     });
@@ -268,6 +299,7 @@ function attach(panel, view, t) {
   /** @type {NodeJS.Timeout | undefined} */
   let builtTimer;
   const builtSoon = () => {
+    gaveUp = false; // built again: worth another try
     clearTimeout(builtTimer);
     builtTimer = setTimeout(drawIfStale, 500);
   };
