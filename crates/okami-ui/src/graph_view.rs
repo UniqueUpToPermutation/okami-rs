@@ -63,8 +63,8 @@ pub struct GraphView {
     selected: Option<String>,
     /// Fit the whole graph on the next frame.
     fit: bool,
-    /// A block was clicked in the last `show` (even the selected one).
-    clicked: bool,
+    /// A block was double-clicked in the last `show`.
+    double_clicked: bool,
     /// A block to go to, asked for in the details (see `take_jump`).
     jump: Option<String>,
     /// A type whose source was asked for in the details (see `take_open_type`).
@@ -82,7 +82,7 @@ impl Default for GraphView {
             canvas: GraphCanvas::new("okami-graph"),
             selected: None,
             fit: false,
-            clicked: false,
+            double_clicked: false,
             jump: None,
             open_type: None,
             expanded: HashSet::new(),
@@ -239,7 +239,7 @@ impl GraphView {
         let response = self.canvas.show(ui, &mut nodes, &wires, &mut viewer);
         let toggled = viewer.toggled;
         let clicked = response.clicked.map(|(k, _)| drawn[k].block.id.clone());
-        self.clicked = clicked.is_some();
+        self.double_clicked = response.double_clicked.is_some();
         if let Some(block) = clicked {
             self.selected = Some(block);
         }
@@ -248,11 +248,10 @@ impl GraphView {
         }
     }
 
-    /// Whether a block was clicked in the last [`show`](Self::show) (also
-    /// when it was already selected): the user picked it, e.g. to see its
-    /// details.
-    pub fn clicked(&self) -> bool {
-        self.clicked
+    /// Whether a block was double-clicked in the last [`show`](Self::show):
+    /// the user asked for its details (the Properties view).
+    pub fn double_clicked(&self) -> bool {
+        self.double_clicked
     }
 
     /// The selected block: identity, interfaces, links.

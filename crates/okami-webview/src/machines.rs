@@ -163,6 +163,8 @@ pub enum MachinesRequest {
     /// Show the playhead again (the preview stopped).
     Time { seconds: f32, animation: String },
     Select { item: Option<MachineItem> },
+    /// A state was double-clicked: open the Properties view on it.
+    ShowProperties,
 }
 
 /// What's selected in the shown machine.
@@ -709,6 +711,10 @@ impl MachinesApp {
                 }
                 if name != ANY {
                     self.selected = Some(Selection::State(name));
+                    if response.double_clicked.is_some() {
+                        self.send_select();
+                        self.outgoing.push(json(&MachinesRequest::ShowProperties));
+                    }
                 }
             }
             None if response.background_clicked => self.selected = None,

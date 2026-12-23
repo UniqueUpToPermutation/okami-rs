@@ -409,13 +409,16 @@ function attach(context, panel, document, dir, rel, file, log) {
         if (typeof message.output === "string") show(message.output);
         return;
       case "block":
-        // The selected block: its details in the Properties tab (opened
-        // beside, without focus, unless `okami.properties.revealOnSelect`
-        // is off).
+        // The selected block: its details in the Properties tab (opened by
+        // a double-click: `show_properties`).
         block = typeof message.block === "string" ? message.block : null;
         selected = message.preview && typeof message.preview === "object" ? message.preview : null;
         showBlock();
-        if (block && vscode.workspace.getConfiguration("okami").get("properties.revealOnSelect", true)) properties.reveal();
+        return;
+      case "show_properties":
+        // A node or block double-clicked: Properties opened on it (beside,
+        // without focus).
+        properties.reveal();
         return;
       case "preview":
         // Bindings' values for the preview process (kept, for a restart).

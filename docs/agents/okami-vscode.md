@@ -451,8 +451,12 @@ tile's or the background's menu selects it and posts `show_properties`,
 which follows and reveals. A folder tile's shows that folder's settings
 without going into it (`State::settings_of`, the folder edited while no
 file is selected; anything else that picks what Properties shows clears
-it); the background's, the folder shown. The graph's `selected`
-with `picked: true` (`GraphView::clicked`) reveals: the panel calls
+it); the background's, the folder shown. The graph views open it
+only on a double-click on a node (`CanvasResponse::double_clicked`):
+the Workstreams graph's `selected` with `picked: true`
+(`GraphView::double_clicked`), and the Behaviours, State Machines and
+inspector views' `show_properties` (their `select`/`block` only make
+Properties follow); the panel calls
 `propertiesView.reveal()` (setting `okami.properties.revealOnSelect`,
 default on): makes the tab, or `reveal(viewColumn, true)` if it's hidden;
 never takes focus.

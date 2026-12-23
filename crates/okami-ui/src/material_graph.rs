@@ -1619,6 +1619,8 @@ pub struct MaterialGraphView {
     /// Each node's box as last drawn (graph space), by index: the frames go
     /// around them.
     rects: HashMap<usize, Rect>,
+    /// A node was double-clicked in the last `show`.
+    double_clicked: bool,
     /// Graph space → screen, as last drawn.
     to_global: egui::emath::TSTransform,
     events: Vec<GraphEvent>,
@@ -1646,6 +1648,7 @@ impl Default for MaterialGraphView {
             groups: Vec::new(),
             group_nodes: Vec::new(),
             rects: HashMap::new(),
+            double_clicked: false,
             to_global: egui::emath::TSTransform::IDENTITY,
             events: Vec::new(),
         }
@@ -1947,6 +1950,7 @@ impl MaterialGraphView {
         }
         self.rects = response.rects.iter().copied().enumerate().filter(|(_, r)| r.is_positive()).collect();
         self.to_global = response.to_global;
+        self.double_clicked = response.double_clicked.is_some();
         match response.clicked {
             Some((k, add)) => {
                 let key = self.nodes[k].key.clone();
@@ -2131,6 +2135,12 @@ impl MaterialGraphView {
         let mut selected = self.selected.iter();
         let (key, None) = (selected.next()?, selected.next()) else { return None };
         preview_of(self.nodes.iter().find(|n| n.key == *key)?)
+    }
+
+    /// Whether a node was double-clicked in the last `show`: the user asked
+    /// for its details (the Properties view).
+    pub fn double_clicked(&self) -> bool {
+        self.double_clicked
     }
 
     /// The path of the block compiling the one node selected (in the

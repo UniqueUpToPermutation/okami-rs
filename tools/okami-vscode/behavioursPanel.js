@@ -106,13 +106,15 @@ function attach(view, log) {
       case "select": {
         const item = message.item ?? null;
         properties.update(source, { type: "behaviour", item });
-        // Something picked here: Properties shows it (nothing: it stays).
-        if (item) {
-          properties.follow(source);
-          properties.reveal();
-        }
+        // Something picked here: Properties follows it (nothing: it stays),
+        // but isn't opened (a double-click does: `show_properties`).
+        if (item) properties.follow(source);
         return;
       }
+      case "show_properties":
+        properties.follow(source);
+        properties.reveal();
+        return;
       case "text": {
         const editor = sceneEditor.currentEditor();
         if (!editor) return;

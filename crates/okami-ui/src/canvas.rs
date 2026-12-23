@@ -431,6 +431,9 @@ pub struct CanvasResponse {
     /// The node clicked (also an already selected one), and whether shift
     /// (or the command key) was held: add to the selection.
     pub clicked: Option<(usize, bool)>,
+    /// The node double-clicked (it's also [`clicked`](Self::clicked)):
+    /// the views open the Properties view on it.
+    pub double_clicked: Option<usize>,
     /// The background was clicked (not a node): select nothing.
     pub background_clicked: bool,
     /// Nodes were dragged this frame.
@@ -723,6 +726,9 @@ impl GraphCanvas {
                     let shift = ui.input(|i| i.modifiers.shift || i.modifiers.command);
                     out.clicked = Some((i, shift));
                 }
+                if response.double_clicked() {
+                    out.double_clicked = Some(i);
+                }
                 if node.movable && response.dragged() {
                     let delta = response.drag_delta();
                     if node.selected {
@@ -963,5 +969,36 @@ mod tests {
             Some((PinRef { node: 0, pin: 0, output: true }, PinRef { node: 1, pin: 1, output: false })),
         );
         assert_eq!(nodes[1].pos, pos2(300.0, 10.0), "pressing a pin doesn't drag its node");
+    }
+
+    #[test]
+    fn a_node_double_clicked_is_reported_once_a_click_is_not() {
+        let ctx = egui::Context::default();
+        let mut canvas = GraphCanvas::new("double");
+        canvas.set_view_rect(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0)));
+        let mut nodes = vec![
+            CanvasNode::new(egui::Id::unique("a"), pos2(10.0, 10.0), 2, 2),
+            CanvasNode::new(egui::Id::unique("b"), pos2(300.0, 10.0), 2, 2),
+        ];
+        let mut viewer = Labels { label: 40.0 };
+        let mut rects = Vec::new();
+        for _ in 0..3 {
+            rects = run(&ctx, &mut canvas, &mut nodes, &mut viewer, Vec::new()).rects;
+        }
+        let at = pos2(rects[1].center().x, rects[1].min.y + TITLE_TOP * 0.5);
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        run(&ctx, &mut canvas, &mut nodes, &mut viewer, vec![egui::Event::PointerMoved(at)]);
+        run(&ctx, &mut canvas, &mut nodes, &mut viewer, vec![button(true)]);
+        let first = run(&ctx, &mut canvas, &mut nodes, &mut viewer, vec![button(false)]);
+        assert_eq!(first.clicked, Some((1, false)));
+        assert_eq!(first.double_clicked, None, "one click isn't a double-click");
+        run(&ctx, &mut canvas, &mut nodes, &mut viewer, vec![button(true)]);
+        let second = run(&ctx, &mut canvas, &mut nodes, &mut viewer, vec![button(false)]);
+        assert_eq!(second.double_clicked, Some(1));
     }
 }

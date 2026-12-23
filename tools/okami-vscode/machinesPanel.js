@@ -109,11 +109,14 @@ function attach(view, log) {
     if (message.type === "select") {
       const item = message.item ?? null;
       properties.update(source, { type: "machine", item });
-      // Something picked here: Properties shows it (nothing: it stays).
-      if (item) {
-        properties.follow(source);
-        properties.reveal();
-      }
+      // Something picked here: Properties follows it (nothing: it stays),
+      // but isn't opened (a double-click does: `show_properties`).
+      if (item) properties.follow(source);
+      return;
+    }
+    if (message.type === "show_properties") {
+      properties.follow(source);
+      properties.reveal();
       return;
     }
     if (message.type === "machine_edit") {

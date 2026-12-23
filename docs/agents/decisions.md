@@ -3576,5 +3576,12 @@ Selecting an entity (viewport or Scene panel) no longer reveals the
 Properties view; it still makes Properties follow the scene editor, so an
 open view updates. A double-click opens it. Owner's request. The Scene
 panel's tree view has no double-click event, so each row gets a command
-and two clicks on the same row within 500 ms count as one. The graph
-views (Behaviours, State Machines, compute graphs) still reveal on select.
+and two clicks on the same row within 500 ms count as one.
+
+Later the same day (owner: yes, the graph views too): the Behaviours,
+State Machines, inspector (Graph and Blocks tabs) and Workstreams graph
+views open Properties only on a double-click on a node too. The graph
+canvas reports the node double-clicked (`CanvasResponse::double_clicked`);
+the views post `show_properties` (the Workstreams graph its `picked`).
+A selection still makes Properties follow. A State Machines double-click
+also still enters the state in a running preview.

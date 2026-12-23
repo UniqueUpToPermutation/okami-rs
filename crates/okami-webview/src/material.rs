@@ -194,6 +194,8 @@ pub enum MaterialRequest {
         #[serde(skip_serializing_if = "Option::is_none")]
         preview: Option<NodePreview>,
     },
+    /// A node or block was double-clicked: open the Properties tab on it.
+    ShowProperties,
 }
 
 /// What the Properties tab previews of the selected node: the preview
@@ -744,6 +746,14 @@ impl MaterialInspector {
             self.told_block = Some(now.clone());
             let (block, preview) = now;
             self.post(&MaterialRequest::Block { block, preview });
+        }
+        let opened = match self.tab {
+            Tab::Graph => self.view.double_clicked(),
+            Tab::Blocks => self.blocks.double_clicked(),
+            _ => false,
+        };
+        if opened {
+            self.post(&MaterialRequest::ShowProperties);
         }
     }
 

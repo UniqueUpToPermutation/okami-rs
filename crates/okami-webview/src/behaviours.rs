@@ -120,6 +120,8 @@ pub enum BehavioursRequest {
     Text { base: String, text: String },
     /// The selected node, for the Properties view (none: nothing).
     Select { item: Option<Box<BehaviourItem>> },
+    /// A node was double-clicked: open the Properties view on it.
+    ShowProperties,
 }
 
 /// A change the Properties view's form asks for. `node` is a node's path:
@@ -1353,6 +1355,10 @@ impl BehavioursApp {
                         self.selected = BTreeSet::from([path]);
                     } else if !self.selected.remove(&path) {
                         self.selected.insert(path);
+                    }
+                    if response.double_clicked.is_some() {
+                        self.send_select();
+                        self.outgoing.push(json(&BehavioursRequest::ShowProperties));
                     }
                 }
             }

@@ -162,7 +162,7 @@ function updateStatus() {
  */
 const sources = new Map();
 
-/** Open the Properties tab for a block just picked (unless `okami.properties.revealOnSelect` is off); it doesn't take focus. */
+/** Open the Properties tab for a block just double-clicked (unless `okami.properties.revealOnSelect` is off); it doesn't take focus. */
 function revealProperties() {
   if (vscode.workspace.getConfiguration("okami").get("properties.revealOnSelect", true)) properties.reveal();
 }

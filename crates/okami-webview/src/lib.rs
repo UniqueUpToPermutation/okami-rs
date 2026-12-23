@@ -292,11 +292,11 @@ impl Inspector {
 
     /// Tell the extension when the selected block changed (the Properties
     /// view shows its details).
-    /// Also when the user clicked a block that was already selected
-    /// (`picked`: the extension then opens the Properties view).
+    /// Also when the user double-clicked a block (`picked`: the extension
+    /// then opens the Properties view).
     fn report_selection(&mut self) {
         let selected = self.view.selected().map(str::to_owned);
-        let picked = self.view.clicked();
+        let picked = self.view.double_clicked();
         if selected != self.reported || picked {
             if let Ok(json) = serde_json::to_string(&Selected { block: selected.clone(), picked }) {
                 self.outgoing.push(json);
