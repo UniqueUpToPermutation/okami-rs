@@ -88,7 +88,10 @@ pub use backend::{
     BackendDelta, Backends, FontBackend, MaterialBackend, MeshBackend, ShaderBackend, SkeletonBackend, TextureBackend,
 };
 pub use uploader::GpuUploader;
-pub use camera::{Camera, CullCamera, PlacedCamera, Projection, Tonemap, ViewCamera, looked_through};
+pub use camera::{
+    ActiveView, Camera, CullCamera, MAIN_TARGET, PlacedCamera, Projection, Tonemap, View, active_views, looked_through,
+    looked_through_entity,
+};
 pub use context::{DEPTH_FORMAT, HDR_FORMAT, MAX_TEXTURES, RenderContext};
 pub use okami_asset::{BlendMode, Transform};
 pub use editor_icon::{EditorIcon, Icon};
@@ -104,8 +107,8 @@ pub use color_pass::{ColorPass, HDR, HdrImage};
 pub use shadow::{MAX_CASCADES, ShadowSettings, ShadowTarget};
 pub use tonemap::TonemapPass;
 pub use visibility::{
-    BOUNDS, BOUNDS_DRAW, BoundsTree, Drawn, MAIN_VIEW, MAX_VIEWS, SKINNED_MARGIN, SceneBounds, ShowBounds, Source,
-    Sources, VISIBLE, Visibility, VisibilityScratch, VisibilitySettings, Visible, cascade_view, mesh_bounds,
+    BOUNDS, BOUNDS_DRAW, BoundsTree, Drawn, MAX_FRUSTUMS, SKINNED_MARGIN, SceneBounds, ShowBounds, Source,
+    Sources, VISIBLE, Visibility, VisibilityScratch, VisibilitySettings, Visible, mesh_bounds,
 };
 pub use params::{Param, ParamInfo, ParamKind, ParamType};
 pub use runtime::{Passes, RenderBegin, RenderParallel};
@@ -120,7 +123,7 @@ pub use skinned_mesh::{
 pub use sky::{SKY_COLOR, SkyColorPass, SkyPrep, SkyRenderer};
 pub use sprite::{SPRITE_COLOR, SPRITE_ID, SpriteColorPass, SpriteIdPass, SpritePrep, SpriteRenderer};
 pub use static_mesh::{MESH_COLOR, MESH_ID, MESH_SHADOW, MeshColorPass, MeshIdPass, MeshPrep, MeshRenderer, MeshShadow};
-pub use target::{CONTEXT, FrameTarget, OffscreenTarget, SURFACE, TARGET, Target, WindowSurface};
+pub use target::{CONTEXT, FrameTarget, FrameTargets, OffscreenTarget, SURFACE, TARGET, Target, WindowSurface};
 pub use text::{TEXT_COLOR, TEXT_ID, TextColorPass, TextIdPass, TextPrep, TextRenderer};
 
 /// Make the `render` module available to `config/engine.toml` (see

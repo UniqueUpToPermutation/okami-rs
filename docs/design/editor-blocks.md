@@ -154,7 +154,7 @@ reads the world as the step began. What that shifts:
    it finds, so today the editor *removes* the scene's cameras (and keeps
    one aside to look through). Staged, a new scene's camera would reach
    the renderer for a frame before its removal. Instead, **a renderer
-   change**: a `ViewCamera` marker; the renderer looks through the camera
+   change**: a `ViewCamera` marker (since replaced by `View` on the editor's camera: [scene-forest](scene-forest.md) step 2); the renderer looks through the camera
    that has it, else the first. The editor's camera has it; the scene's
    cameras stay in the world, so nothing is taken out on ▶ or put back on
    ■. Looking through the scene's camera moves the marker onto it (in

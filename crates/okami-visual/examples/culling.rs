@@ -62,7 +62,8 @@ impl<const CULL: bool, const SHOW: bool> Example for CullingExample<CULL, SHOW> 
 #[cfg(test)]
 mod tests {
     use crate::common::{Headless, assert_golden_image};
-    use okami_visual::MAIN_VIEW;
+    /// The one view's camera frustum (`FrameInfo::frustums`).
+    const MAIN_VIEW: usize = 0;
 
     #[test]
     fn matches_golden_image() {

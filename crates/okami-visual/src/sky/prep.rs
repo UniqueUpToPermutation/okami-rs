@@ -1,12 +1,13 @@
 //! [`SkyPrep`]: the sky's draw, for the colour pass.
 
-use okami_asset::ShaderKind;
+use okami_asset::{AssetKey, ShaderKind};
 use okami_block::{Block, In, Io, Out, Ports};
 use okami_ecs::Assets;
 
 use crate::{
     MaterialBackend,
     draws::{DrawList, SKY_DRAWS},
+    instancing::ViewRanges,
     frame::{FRAME, FrameInfo},
 };
 
@@ -34,12 +35,24 @@ impl Block for SkyPrep {
         let frame = io.read(self.frame);
         let materials = io.read(self.materials);
         let materials = materials.view();
-        let sky = frame.as_ref().and_then(|frame| frame.sky);
-        let material = sky.and_then(|key| materials.get(key)).filter(|material| material.kind == ShaderKind::Sky);
-        let Some(material) = material else { return };
-        list.pipeline(&material.pipelines);
-        list.bind_group(1, &material.bind_group);
-        list.draw(0..3, 0..1);
-        list.covers_target = !material.discards;
+        let Some(frame) = &*frame else { return };
+        // Each view's scene's sky: a draw per sky, in the frustums of the
+        // views showing it.
+        let mut skies: Vec<AssetKey> = frame.views.iter().filter_map(|view| view.sky).collect();
+        skies.sort_unstable();
+        skies.dedup();
+        let mut covers = true;
+        for key in skies {
+            let Some(material) = materials.get(key).filter(|material| material.kind == ShaderKind::Sky) else { continue };
+            let mut instances = ViewRanges::default();
+            for view in frame.views.iter().filter(|view| view.sky == Some(key)) {
+                instances.set(view.frustum, 0..1);
+            }
+            list.pipeline(&material.pipelines);
+            list.bind_group(1, &material.bind_group);
+            list.draw(0..3, instances);
+            covers &= !material.discards;
+        }
+        list.covers_target = covers && !list.is_empty();
     }
 }

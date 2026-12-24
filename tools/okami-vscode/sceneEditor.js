@@ -423,6 +423,8 @@ function attach(context, panel, document, dir, rel, file, log) {
   properties.track(source);
   properties.follow(source);
   panel.onDidChangeViewState(() => {
+    // A hidden tab's scene isn't drawn (its root `Disabled` in the helper).
+    if (helper && ready) helper.send({ type: "visible", on: panel.visible });
     if (panel.active) properties.follow(source);
     if (panel.active) recentScenes.record(document.uri.fsPath);
     if (panel.active && current !== editor) {
@@ -525,6 +527,7 @@ function attach(context, panel, document, dir, rel, file, log) {
             if (size) handle.send(size);
             if (gizmo) handle.send(gizmo);
             if (paint) handle.send(paint);
+            if (!panel.visible) handle.send({ type: "visible", on: false });
             sendScene();
             // Always: without it the helper draws every animation's
             // tracks, while a gizmo move is keyed only into the Timeline's

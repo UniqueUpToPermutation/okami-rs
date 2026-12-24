@@ -191,29 +191,136 @@ impl Default for PlacedCamera {
     }
 }
 
-/// The [`Camera`] to look through, of several: on the same entity. The
-/// renderer draws through the first camera with one, else the first camera
-/// ([`CameraQuery`](crate::CameraQuery), [`looked_through`]). The scene
-/// editor puts it on its own camera (or on the scene's, looking through
-/// it), so the scene's cameras can stay in the world as they are.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct ViewCamera;
+/// The name of the render workstream's own target (the window, or the
+/// image it was given): a [`View`]'s default.
+pub const MAIN_TARGET: &str = "main";
 
-impl okami_ecs::Component for ViewCamera {}
+/// A camera that's drawn: the renderer draws every active view each frame,
+/// each into its own target (docs/design/scene-forest.md). Active unless
+/// the scene it shows is [`Disabled`](okami_ecs::Disabled). One view per
+/// target: of several, the first (by entity) is drawn.
+///
+/// A world with no `View` draws through its first camera into
+/// [`MAIN_TARGET`] (a scene file's camera, a world built by hand).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct View {
+    /// Where it's drawn: [`MAIN_TARGET`], or a target registered with the
+    /// renderer by name ([`Target::with_named`](crate::Target::with_named));
+    /// a view of a target the renderer doesn't have isn't drawn.
+    pub target: String,
+    /// The scene a camera outside it shows, by its root (the scene editor's
+    /// camera: the edited scene). `None`: the camera's own scene if it has
+    /// a parent, else the whole world (every entity at the top: a world
+    /// built by hand).
+    pub shows: Option<okami_ecs::Entity>,
+}
 
-/// The camera to look through, placed: the first with a [`ViewCamera`],
-/// else the first (`None`: no camera).
-pub fn looked_through(cameras: &crate::CameraQuery) -> Option<PlacedCamera> {
-    let view = cameras.view();
-    let mut first = None;
-    for (_, (camera, world, chosen)) in view.iter() {
-        let placed = PlacedCamera::new(*camera, world.map_or(glam::Mat4::IDENTITY, |w| w.matrix()));
-        if chosen.is_some() {
-            return Some(placed);
-        }
-        first = first.or(Some(placed));
+impl Default for View {
+    fn default() -> Self {
+        Self { target: MAIN_TARGET.to_owned(), shows: None }
     }
-    first
+}
+
+impl View {
+    /// A view into [`MAIN_TARGET`] showing `scene`.
+    pub fn showing(scene: okami_ecs::Entity) -> Self {
+        Self { shows: Some(scene), ..Self::default() }
+    }
+}
+
+impl okami_ecs::Component for View {
+    fn map_entities(&mut self, map: &mut dyn FnMut(okami_ecs::Entity) -> okami_ecs::Entity) {
+        if let Some(scene) = &mut self.shows {
+            *scene = map(*scene);
+        }
+    }
+}
+
+/// The camera to look through for [`MAIN_TARGET`], placed: the first with
+/// a [`View`] into it, else the first with a `View`, else the first
+/// (`None`: no camera). What a block working on the main picture (the
+/// editor's gizmo, clicks) looks through.
+pub fn looked_through(cameras: &crate::CameraQuery) -> Option<PlacedCamera> {
+    looked_through_entity(cameras).map(|(_, placed)| placed)
+}
+
+/// [`looked_through`], with the camera's entity.
+pub fn looked_through_entity(cameras: &crate::CameraQuery) -> Option<(okami_ecs::Entity, PlacedCamera)> {
+    let view = cameras.view();
+    let mut viewed = None;
+    let mut first = None;
+    for (entity, (camera, world, chosen)) in view.iter() {
+        let placed = PlacedCamera::new(*camera, world.map_or(glam::Mat4::IDENTITY, |w| w.matrix()));
+        match chosen {
+            Some(chosen) if chosen.target == MAIN_TARGET => return Some((entity, placed)),
+            Some(_) => viewed = viewed.or(Some((entity, placed))),
+            None => first = first.or(Some((entity, placed))),
+        }
+    }
+    viewed.or(first)
+}
+
+/// A view drawn this frame ([`active_views`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ActiveView {
+    /// Its camera (`None`: the world has none; the default camera).
+    pub camera: Option<okami_ecs::Entity>,
+    pub placed: PlacedCamera,
+    pub target: String,
+    /// The scene it shows, by its root (`None`: the whole world).
+    pub scene: Option<okami_ecs::Entity>,
+}
+
+/// The views to draw this frame: every camera with a [`View`] whose scene
+/// isn't [`Disabled`](okami_ecs::Disabled), the first per target; with no
+/// `View` at all, the first camera (or the default one) into
+/// [`MAIN_TARGET`].
+pub fn active_views(
+    cameras: &crate::CameraQuery,
+    parents: &okami_ecs::QueryView<'_, (okami_ecs::Parent,)>,
+    disabled: &okami_ecs::QueryView<'_, (okami_ecs::Disabled,)>,
+) -> Vec<ActiveView> {
+    let cameras = cameras.view();
+    let own_scene = |camera: okami_ecs::Entity| parents.get(camera).map(|_| parents.scene_of(camera));
+    let off = |camera: okami_ecs::Entity, scene: Option<okami_ecs::Entity>| {
+        disabled.get(scene.unwrap_or_else(|| parents.scene_of(camera))).is_some()
+    };
+    let placed = |camera: &Camera, world: Option<&okami_ecs::WorldTransform>| {
+        PlacedCamera::new(*camera, world.map_or(glam::Mat4::IDENTITY, |w| w.matrix()))
+    };
+    let mut views: Vec<ActiveView> = Vec::new();
+    let mut any = false;
+    for (entity, (camera, world, view)) in cameras.iter() {
+        let Some(view) = view else { continue };
+        any = true;
+        let scene = view.shows.or_else(|| own_scene(entity));
+        if off(entity, scene) || views.iter().any(|v| v.target == view.target) {
+            continue;
+        }
+        views.push(ActiveView { camera: Some(entity), placed: placed(camera, world), target: view.target.clone(), scene });
+    }
+    if !any {
+        let first = cameras.iter().next();
+        let view = match first {
+            Some((entity, (camera, world, _))) => {
+                let scene = own_scene(entity);
+                (!off(entity, scene)).then(|| ActiveView {
+                    camera: Some(entity),
+                    placed: placed(camera, world),
+                    target: MAIN_TARGET.to_owned(),
+                    scene,
+                })
+            }
+            None => Some(ActiveView {
+                camera: None,
+                placed: PlacedCamera::default(),
+                target: MAIN_TARGET.to_owned(),
+                scene: None,
+            }),
+        };
+        views.extend(view);
+    }
+    views
 }
 
 /// Where the camera's passes are culled from, instead of the scene's
@@ -269,8 +376,8 @@ mod tests {
         assert!(placed.forward().abs_diff_eq((target - eye).normalize(), 1e-6));
     }
 
-    /// The camera with a `ViewCamera` is looked through, wherever it is
-    /// among the cameras; without one, the first.
+    /// The camera with a `View` is looked through, wherever it is among
+    /// the cameras; without one, the first.
     #[test]
     fn the_chosen_camera_is_looked_through() {
         let ecs = okami_ecs::Ecs::new();
@@ -290,11 +397,53 @@ mod tests {
             looked_through(&cameras).map(|c| c.eye.x)
         };
         assert_eq!(eye(), Some(1.0), "the first");
-        ecs.world_mut().insert(b, ViewCamera);
+        ecs.world_mut().insert(b, View::default());
         assert_eq!(eye(), Some(2.0), "the chosen one");
         ecs.world_mut().despawn(a);
         ecs.world_mut().despawn(b);
         assert_eq!(eye(), None);
+    }
+
+    /// Every view is drawn but those of a disabled scene, the first per
+    /// target; each shows its own scene, or the one it names.
+    #[test]
+    fn active_views_skip_disabled_scenes() {
+        use okami_ecs::{Disabled, Parent};
+        let ecs = okami_ecs::Ecs::new();
+        let (one, two, inside, editor, other) = {
+            let mut world = ecs.world_mut();
+            let [one, two, inside, editor, other] = [(); 5].map(|_| world.spawn());
+            world.insert(inside, Parent::new(one));
+            world.insert(inside, Camera::default());
+            world.insert(inside, View::default());
+            world.insert(editor, Camera::default());
+            world.insert(editor, View { target: "tab".into(), shows: Some(two) });
+            world.insert(other, Camera::default());
+            world.insert(other, View::default());
+            (one, two, inside, editor, other)
+        };
+        let active = || {
+            let (mut cameras, mut parents, mut disabled) = (
+                crate::CameraQuery::default(),
+                okami_ecs::ParentQuery::default(),
+                okami_ecs::Query::<(Disabled,)>::default(),
+            );
+            cameras.refresh_from(&ecs);
+            parents.refresh_from(&ecs);
+            disabled.refresh_from(&ecs);
+            active_views(&cameras, &parents.view(), &disabled.view())
+                .into_iter()
+                .map(|v| (v.camera.unwrap(), v.target, v.scene))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            active(),
+            [(inside, MAIN_TARGET.to_owned(), Some(one)), (editor, "tab".to_owned(), Some(two))],
+            "`other` draws into main too: the first wins"
+        );
+        ecs.world_mut().insert(one, Disabled);
+        ecs.world_mut().insert(two, Disabled);
+        assert_eq!(active(), [(other, MAIN_TARGET.to_owned(), None)], "a camera at the top: the whole world");
     }
 
     /// Scales (a parent's) move it, but don't stretch what it sees; a

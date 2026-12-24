@@ -10,7 +10,7 @@ use crate::{
     MaterialBackend, SpriteQuery,
     draws::{DrawList, SPRITE_DRAWS},
     frame::{FRAME, FrameInfo},
-    visibility::{MAIN_VIEW, VISIBLE, Visible},
+    visibility::{VISIBLE, Visible},
     instancing::{BatchKey, InstanceBatches, InstanceData},
 };
 
@@ -113,8 +113,8 @@ impl Block for SpritePrep {
         let materials = materials.view();
         let visible = io.read(self.visible);
         for (entity, (draw, transform, values)) in draws.view().iter() {
-            // Sprites are drawn by the camera's passes only.
-            let seen = visible.mask(entity) & (1 << MAIN_VIEW);
+            // Sprites are drawn by the cameras' passes only.
+            let seen = visible.mask(entity) & frame.camera_frustums();
             if seen == 0 {
                 continue;
             }
@@ -126,11 +126,12 @@ impl Block for SpritePrep {
             let key = BatchKey { blended: material.blended(), shader: material.shader, material: material_key, mesh: () };
             let world = transform.map_or(Mat4::IDENTITY, |w| w.matrix());
             let instance = SpriteRaw::new(draw, world, crate::draws::entity_id(entity));
-            let depth = -frame.view.transform_point3(draw.world_bounds(world).center()).z;
+            // Back to front for the first view that sees it.
+            let camera = frame.views[frame.frustums[seen.trailing_zeros() as usize].view].view;
+            let depth = -camera.transform_point3(draw.world_bounds(world).center()).z;
             instances.push(key, depth, instance, seen, |out| material.pack_instance(values, out));
         }
-        // Drawn by the camera only: one view.
-        instances.upload(context.gpu(), 1);
+        instances.upload(context.gpu(), frame.frustums.len());
         if instances.batches().is_empty() {
             return;
         }

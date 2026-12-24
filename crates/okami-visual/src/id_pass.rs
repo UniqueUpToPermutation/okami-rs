@@ -10,7 +10,7 @@ use crate::{
     ID_FORMAT, MESH_ID, MeshQuery, SKINNED_ID, SPRITE_ID, SkinnedQuery, SpriteQuery, TEXT_ID, TextQuery,
     draws::{PassBundle, entity_id},
     frame::{FRAME, FrameInfo},
-    target::{FrameTarget, TARGET},
+    target::{FrameTargets, TARGET},
 };
 
 /// The tag of [`Picks`]'s inbox: an asker's outbox requests it.
@@ -64,6 +64,12 @@ impl IdRegion {
 /// The tag of [`Picks`]' output: this frame's clicks to answer.
 pub(crate) const PICKS: Tag<Vec<PickRequest>> = Tag::named("okami_visual::render::picks");
 
+/// The view picks are answered through: the one drawing into
+/// [`MAIN_TARGET`](crate::MAIN_TARGET), else the first.
+pub(crate) fn picked_view(frame: &FrameInfo) -> usize {
+    frame.views.iter().position(|view| view.target == crate::MAIN_TARGET).unwrap_or(0)
+}
+
 /// Takes the clicks to answer this frame: the [`PickRequest`]s mailed
 /// (inbox `requests`, tag [`PICK`]), output `picks` for the kinds' ID pass
 /// sub-blocks (they record only when there are some) and [`IdPass`].
@@ -73,7 +79,7 @@ pub struct Picks {
     #[input(requests = FRAME)]
     pub frame: In<Option<FrameInfo>>,
     #[input(requests = TARGET)]
-    pub target: In<Option<FrameTarget>>,
+    pub target: In<FrameTargets>,
     #[inbox(capacity = 16, provides = PICK)]
     pub requests: Inbox<PickRequest>,
     #[output(provides = PICKS)]
@@ -83,7 +89,7 @@ pub struct Picks {
 #[okami_block::block]
 impl Block for Picks {
     fn process(&mut self, io: &Io) {
-        let ready = io.read(self.frame).is_some() && io.read(self.target).is_some();
+        let ready = io.read(self.frame).as_ref().is_some_and(|f| !f.views.is_empty()) && !io.read(self.target).is_empty();
         let mut picks = io.write(self.picks);
         picks.clear();
         if ready {
@@ -110,7 +116,7 @@ pub struct IdPass {
     #[input(requests = FRAME)]
     pub frame: In<Option<FrameInfo>>,
     #[input(requests = TARGET)]
-    pub target: In<Option<FrameTarget>>,
+    pub target: In<FrameTargets>,
     #[input(requests = PICKS)]
     pub picks: In<Vec<PickRequest>>,
     #[input(requests = MESH_ID)]
@@ -152,9 +158,11 @@ struct Images {
 #[okami_block::block]
 impl Block for IdPass {
     fn process(&mut self, io: &Io) {
-        let (frame, target) = (io.read(self.frame), io.read(self.target));
+        let (frame, targets) = (io.read(self.frame), io.read(self.target));
         // No frame (no window yet, minimised): requests wait for one.
-        let (Some(frame), Some(target)) = (&*frame, &*target) else { return };
+        let Some(frame) = &*frame else { return };
+        let picked = picked_view(frame);
+        let Some(target) = frame.views.get(picked).and_then(|view| targets.get(&view.target)) else { return };
         let requests: Vec<PickRequest> = io.read(self.picks).clone();
         if requests.is_empty() {
             return;
@@ -187,7 +195,7 @@ impl Block for IdPass {
                 multiview_mask: None,
             });
             let bundles = [self.meshes, self.skinned, self.sprites, self.texts].map(|b| io.read(b));
-            pass.execute_bundles(bundles.iter().filter_map(|b| b.bundle.as_ref()));
+            pass.execute_bundles(bundles.iter().filter_map(|b| b.view(picked)));
         }
 
         // Each request's square, clipped, copied into a buffer of its own.

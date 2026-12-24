@@ -31,7 +31,7 @@ use okami_block::{In, Inbox, Io, Out, Outbox, Phased, Ports, SHOULD_LOOP, Tag, W
 use okami_ecs::{
     ComponentRegistry, Dump, Ecs, EcsParallel, EditorOnly, Entity, Query, Prefab, Store, World, WorldTransform,
 };
-use okami_visual::{Camera, PlacedCamera, RenderDelta, Transform, ViewCamera, glam::Mat4, okami_asset::Resource};
+use okami_visual::{Camera, PlacedCamera, RenderDelta, Transform, glam::Mat4, okami_asset::Resource};
 
 use crate::{EMPTY_RENDER_DELTA, GameBlock, SIM_CLOCK, SIM_STEP, START_SCENE, SimParallel, SimSettings, SimStep, StepClock};
 
@@ -272,11 +272,6 @@ impl AwaitPlay {
         for entity in gone {
             world.despawn(entity);
         }
-        let cameras: Vec<Entity> =
-            world.entities().filter(|&e| world.get::<EditorOnly>(e).is_some() && world.get::<Camera>(e).is_some()).collect();
-        for camera in cameras {
-            world.insert(camera, ViewCamera);
-        }
     }
 }
 
@@ -323,15 +318,16 @@ impl okami_block::Block for AwaitPlay {
     }
 }
 
-/// Every camera: its lens, where it is, and whether it's looked through.
-type Cameras = Query<(Camera, Option<WorldTransform>, Option<Transform>, Option<ViewCamera>)>;
+/// Every camera: its lens, and where it is.
+type Cameras = Query<(Camera, Option<WorldTransform>, Option<Transform>)>;
 
 /// The scene editor's view during Play, in the played world: the editor's
-/// camera placed where the editor says (its orbit camera), and the
-/// renderer looking through it (its [`ViewCamera`]); or, looking through a
-/// camera of the scene's, that one's the [`ViewCamera`] (as the game moves
-/// it, the same step), and where it is is sent back
-/// ([`PlayFrame::scene_camera`]). Writes only what differs from the world.
+/// camera (the one with the [`View`](okami_visual::View), showing the
+/// played scene) placed where the editor says (its orbit camera); or,
+/// looking through a camera of the scene's, given that one's lens and
+/// placement (where the game moved it, as the step began), and where it is
+/// sent back ([`PlayFrame::scene_camera`]). Writes only what differs from
+/// the world.
 #[derive(Ports, Default)]
 pub struct FollowEditorView {
     #[input(requests = EDITOR_VIEW)]
@@ -342,8 +338,6 @@ pub struct FollowEditorView {
     pub lens: Out<Store<Camera>>,
     #[output]
     pub transform: Out<Store<Transform>>,
-    #[output]
-    pub view_camera: Out<Store<ViewCamera>>,
     #[output(provides = SCENE_VIEW)]
     pub scene_view: Out<Option<PlacedCamera>>,
 }
@@ -355,33 +349,22 @@ impl okami_block::Block for FollowEditorView {
         let Some(EditorView { camera: editor, look }) = *io.read(self.view) else { return };
         let cameras = io.read(self.cameras);
         let cameras = cameras.view();
-        let shown = match look {
-            EditorLook::At { camera, transform } => {
-                if let Some((lens, _, placed, _)) = cameras.get(editor) {
-                    if *lens != camera {
-                        io.write(self.lens).set(editor, camera);
-                    }
-                    if placed != Some(&transform) {
-                        io.write(self.transform).set(editor, transform);
-                    }
-                }
-                editor
-            }
+        let (lens, transform) = match look {
+            EditorLook::At { camera, transform } => (camera, transform),
             EditorLook::Through(scene) => {
-                if let Some((camera, world, ..)) = cameras.get(scene) {
-                    let matrix = world.map_or(Mat4::IDENTITY, |w| w.matrix());
-                    *io.write(self.scene_view) = Some(PlacedCamera::new(*camera, matrix));
-                }
-                scene
+                let Some((camera, world, ..)) = cameras.get(scene) else { return };
+                let matrix = world.map_or(Mat4::IDENTITY, |w| w.matrix());
+                *io.write(self.scene_view) = Some(PlacedCamera::new(*camera, matrix));
+                let (scale, rotation, translation) = matrix.to_scale_rotation_translation();
+                (*camera, Transform { translation, rotation, scale })
             }
         };
-        // The renderer looks through the first with a ViewCamera: only `shown` has one.
-        let mut marks = io.write(self.view_camera);
-        for (entity, (.., marked)) in cameras.iter() {
-            match (entity == shown, marked.is_some()) {
-                (true, false) => marks.set(entity, ViewCamera),
-                (false, true) => marks.remove(entity),
-                _ => {}
+        if let Some((now, _, placed)) = cameras.get(editor) {
+            if *now != lens {
+                io.write(self.lens).set(editor, lens);
+            }
+            if placed != Some(&transform) {
+                io.write(self.transform).set(editor, transform);
             }
         }
     }

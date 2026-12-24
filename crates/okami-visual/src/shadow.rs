@@ -178,27 +178,32 @@ pub(crate) fn cascade(settings: &ShadowSettings, world: Mat4, camera: &PlacedCam
     Cascade { far, view, view_proj: projection * view, bias: 2.0 * texel / depth }
 }
 
-/// This frame's shadow maps, made (and cleared) by [`Frame`](crate::Frame)
-/// when a light casts shadows: per cascade, its layer and group 0 through
-/// its camera (with a stand-in shadow map: the real one is being drawn).
+/// A view's shadow maps this frame, made (and cleared) by
+/// [`Frame`](crate::Frame) when a light of its scene casts shadows: per
+/// cascade, its layer, group 0 through its camera (with a stand-in shadow
+/// map: the real one is being drawn), and its frustum
+/// ([`FrameInfo::frustums`]).
 #[derive(Clone, Debug)]
 pub struct ShadowTarget {
-    pub(crate) cascades: Vec<(wgpu::TextureView, wgpu::BindGroup)>,
+    pub(crate) cascades: Vec<(wgpu::TextureView, wgpu::BindGroup, usize)>,
 }
 
-/// Draw `list` into this frame's shadow maps, if it has them: a depth-only
-/// render pass per cascade through its camera, the list replayed as
-/// [`Variant::Shadow`] with what that cascade sees
-/// ([`cascade_view`](crate::cascade_view)), submitted. The maps were cleared by `Frame`, so
-/// every kind's shadow block adds to them, in any order. Whether it drew.
+/// Draw `list` into this frame's shadow maps, each view's that has them: a
+/// depth-only render pass per cascade through its camera, the list
+/// replayed as [`Variant::Shadow`] with what that cascade's frustum sees,
+/// submitted. The maps were cleared by `Frame`, so every kind's shadow
+/// block adds to them, in any order. Whether it drew.
 pub(crate) fn draw_shadow(frame: &FrameInfo, list: &DrawList, label: &str) -> bool {
-    let Some(shadow) = &frame.shadow else { return false };
+    let mut shadows = frame.views.iter().filter_map(|v| v.shadow.as_ref()).peekable();
+    if shadows.peek().is_none() {
+        return false;
+    }
     if list.is_empty() {
         return true;
     }
     let gpu = frame.context.gpu();
     let mut encoder = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some(label) });
-    for (cascade, (view, globals)) in shadow.cascades.iter().enumerate() {
+    for (view, globals, frustum) in shadows.flat_map(|shadow| shadow.cascades.iter()) {
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some(label),
             color_attachments: &[],
@@ -212,7 +217,7 @@ pub(crate) fn draw_shadow(frame: &FrameInfo, list: &DrawList, label: &str) -> bo
             multiview_mask: None,
         });
         pass.set_bind_group(0, globals, &[]);
-        list.replay(&mut pass, Variant::Shadow, crate::cascade_view(cascade));
+        list.replay(&mut pass, Variant::Shadow, *frustum);
     }
     gpu.queue.submit([encoder.finish()]);
     true

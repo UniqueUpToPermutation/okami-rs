@@ -37,7 +37,7 @@ macro_rules! color_pass {
                 let bundle = frame.as_ref().map(|frame| {
                     let label = concat!("okami ", $kind, " colour");
                     let format = frame.context.color_format;
-                    $crate::draws::record(frame, &io.read(self.list), &frame.globals, $crate::Variant::Main, format, label)
+                    $crate::draws::record(frame, &io.read(self.list), $crate::Variant::Main, format, label, None)
                 });
                 *io.write(self.bundle) = bundle.unwrap_or_default();
             }
@@ -74,7 +74,8 @@ macro_rules! id_pass {
                 let frame = io.read(self.frame);
                 let bundle = frame.as_ref().filter(|_| !io.read(self.picks).is_empty()).map(|frame| {
                     let label = concat!("okami ", $kind, " ids");
-                    $crate::draws::record(frame, &io.read(self.list), &frame.globals, $crate::Variant::Id, $crate::ID_FORMAT, label)
+                    let view = $crate::id_pass::picked_view(frame);
+                    $crate::draws::record(frame, &io.read(self.list), $crate::Variant::Id, $crate::ID_FORMAT, label, Some(view))
                 });
                 *io.write(self.bundle) = bundle.unwrap_or_default();
             }

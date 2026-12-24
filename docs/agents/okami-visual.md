@@ -69,7 +69,7 @@ let root = runtime::root(&Ecs::new(), Target::offscreen(gpu, offscreen), Passes:
 | `src/target.rs` | `Target` block (Begin): makes the context, outputs this frame's `FrameTarget` (window: acquire, resize, Suboptimal/Lost/minimised; offscreen: the texture); `WindowSurface` (+ `open`), `OffscreenTarget` (`read_pixels`); tags `CONTEXT`, `TARGET`, `SURFACE` |
 | `src/uploader.rs` | `GpuUploader` block (Begin): 12 inboxes (`Loaded`/`Release` per kind), output `delta: Out<BackendDelta>`; builds backends; materials once their shader and textures are known, rebuilt when one is replaced; pipelines cached per (shader, blend, double-sided) |
 | `src/backend.rs` | The backends (components of the render ECS's asset section; `MeshBackend::bounds`, the mesh's `min`/`max`, for visibility), `Backends`, `BackendDelta`; `Pipelines` (a material's: the main pipeline, and the variants built the first time a pass asks, in `OnceLock`s; shared by materials with the same shader, blend and culling) |
-| `src/frame.rs` | `Frame` block (Parallel): globals uniform, lights uniform (from `LightQuery`), material params packed + uploaded when changed; `FrameInfo` (with `views`: a `Frustum` per view, the camera's then each cascade's); tag `FRAME` |
+| `src/frame.rs` | `Frame` block (Parallel): globals uniform, lights uniform (from `LightQuery`), material params packed + uploaded when changed; `FrameInfo` (`views`: a `FrameView` per active view, its target, camera, globals, sky, lights and shadow cascades from its scene; `frustums`: every view's camera frustum then its cascades', `FrustumInfo`, up to `MAX_FRUSTUMS`); `FrameState` keeps GPU state per target; tag `FRAME` |
 | `src/visibility.rs` | Visibility (design/visibility.md): `VisibilitySettings` (`cull`, `show_bounds`: `[modules.render.visibility]`, live through `Frame` into `FrameInfo::visibility`), `ShowBounds` block (the tree as debug drawing, tag `BOUNDS_DRAW`, a second input of `DebugPrep`), `SceneBounds` (plain data: an `okami_geometry::DynamicTree<Entity>` of the world boxes of entities drawing meshes, sprites or text, entity → proxy and the `Source`s its box came from (a mesh, a font), entities waiting for one, every mesh's and font's fingerprint as last seen; `update(changed, assets, drawn)`, `drawn` an entity's `Drawn`: the union of its draws' boxes, or waiting), `BoundsTree` block (six `Changed<..>` (`WorldTransform`, `MeshDraw`, `SkinnedDraw`, `SpriteDraw`, `TextDraw`, `TextString`) + the four kinds' queries + mesh and font backends; keeps `SceneBounds` in its output, tag `BOUNDS`; `mesh_bounds` (skinned grown by `SKINNED_MARGIN`), `SpriteDraw::world_bounds`, `FontLayout::bounds`), `Visible` (a byte per entity index: `TRACKED` + a bit per view; an entity not in the tree is seen by every view), `Visibility` block (`FrameInfo::views` + `BOUNDS` → `Visible`, tag `VISIBLE`; the views' queries side by side on rayon), `MAIN_VIEW`, `cascade_view(i)`, `MAX_VIEWS` |
 | `src/draws.rs` | `DrawList`: a kind's draws as recorded commands (pipeline, bind groups 1+, buffers, draws), group 0 left to the pass; `replay(encoder, variant)` (a render pass or a bundle's encoder); `PassBundle` and `record` (a list as a bundle for one pass) (a material without the variant draws nothing); `covers_target` (the sky); `entity_id`; tags `SKY_DRAWS`..`TEXT_DRAWS`, `DEBUG_DRAWS`; `Command::Fixed` (a pipeline that isn't a material's: drawn by the main variant only) |
 | `src/debug/mod.rs` | Debug drawing (design/debug-draw.md): `DebugDraw` (layers `depth_tested`, `on_top`), `DebugLayer` (points, lines, triangles; aabb, box, frustum, axes, circle, sphere, grid), the raw GPU structs; `CollectDebugDraw` (the aggregator: a drained `In<DebugDraw>`, mailed to `DEBUG_DRAW` every step), `DebugDrawLinks` (late: links Parallel `Out<DebugDraw>`s to it), `AwaitDebugDraw` (render Begin: the newest drawing, tag `DEBUG_FRAME`) |
@@ -370,15 +370,19 @@ globals + parts length. Mapping them back to the user file is a known TODO.
    with white, defaults checked against the shader's layout (warnings),
    uniform buffer.
 2. **Database load:** both deltas applied; pins refreshed.
-3. **`Frame`:** time and clear colour from the scene's
-   `RenderSceneGlobals` (the `globals` query's one match; defaults if
-   none), the camera from the first `Camera` and its entity's
-   `WorldTransform` (`cameras` query; a `PlacedCamera`, whose view is the
-   inverse of the transform without its scale; the default if none), the sky from the first `Sky` (`skies`); `delta_time` = the scene's time minus the last drawn one's;
-   globals uniform written; `views`: the camera's frustum (the first
-   `CullCamera`'s instead, if any: `FrameInfo::cull_camera`), then each
-   cascade's (from its `view_proj`). Per material backend: its default bytes,
-   then the scene's `MaterialValues` for it, uploaded if the bytes
+3. **`Frame`:** the active views (`active_views`: every camera with a
+   `View` whose scene, its `shows` or its own root, isn't `Disabled`, the
+   first per target; with no `View` anywhere, the first camera, or the
+   default, into `"main"`, seeing everything; a target the frame doesn't
+   have (`FrameTargets`: main and `Target::with_named` ones) is skipped).
+   Per view, from its scene: time and clear colour from the root's
+   `RenderSceneGlobals`, the sky, lights, ambient and `CullCamera`; the
+   camera a `PlacedCamera` (the inverse of its `WorldTransform` without
+   scale); `delta_time` = the scene's time minus the last drawn one's; its
+   globals uniform written; its camera frustum pushed to `frustums` (the
+   cull camera's instead, if any), then its cascades'. Per material
+   backend: its default bytes, then the first view's scene's
+   `MaterialValues` for it, uploaded if the bytes
    changed. Names go through the material's `parameters` (a graph
    material's `tint` → its shader's `s0`; `MaterialBackend::field`), as
    do defaults and `InstanceValues` (`pack_instance`: the material's
@@ -386,14 +390,17 @@ globals + parts length. Mapping them back to the user file is a known TODO.
    **`BoundsTree`** (beside `Frame`): the world boxes of the mesh draws
    that changed since the last step (`Changed<T>`), or whose mesh came
    or changed, moved in the tree; then **`Visibility`** (after both): the
-   tree walked once per view → `Visible` (not read by the prep blocks
-   yet: design/visibility.md step 4).
+   tree of each scene root (and the shared tree of parentless entities)
+   walked once per frustum of a view showing that scene → `Visible`, a
+   `u64` mask per entity.
 4. **The prep blocks** (side by side), each iterating its query (order = the
    draw component's storage order) and skipping draws without backends
    or with a material of another kind; mesh and skinned skip draws no view
-   sees (`Visible`, tag `VISIBLE`) and upload a section per view
-   (`FrameInfo::views`); sprites and text skip what the camera doesn't see
-   and upload one (the camera's):
+   sees (`Visible`, tag `VISIBLE`) and upload a section per frustum
+   (`FrameInfo::frustums`); sprites and text upload a section per view's
+   camera frustum. Each records one bundle per view (`PassBundle::views`);
+   `ColorPass`, `TonemapPass` and `IdPass` (the picked view: into main,
+   else the first) run per view into its target:
    - **sky**: the scene's sky material, if of kind sky: 3 vertices;
      `covers_target` unless its shader mentions `discard`.
    - **mesh / sprite / text**: model matrix from the entity's

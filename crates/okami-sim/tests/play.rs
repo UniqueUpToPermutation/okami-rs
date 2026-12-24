@@ -12,7 +12,7 @@ use okami_sim::{
     play::{EditorLook, EditorView, PlayFrame, PlayMail, PlayRoot, play_workstream},
 };
 use okami_visual::{
-    Camera, Transform, ViewCamera,
+    Camera, Transform, View,
     glam::Vec3,
     okami_asset::{
         ContentPort, Registry,
@@ -58,7 +58,7 @@ fn editor_camera(ecs: &Ecs) -> Entity {
     let mut world = ecs.world_mut();
     let camera = world.spawn();
     world.insert(camera, EditorOnly);
-    world.insert(camera, ViewCamera);
+    world.insert(camera, View::default());
     world.insert(camera, Camera::default());
     world.insert(camera, Transform::default());
     camera
@@ -174,7 +174,7 @@ fn the_editors_view_follows_its_mail_and_comes_back_on_stop() {
         engine.step_all();
         played.try_recv().expect("a step sends what it made")
     };
-    let marked = |e: Entity| ecs.world().get::<ViewCamera>(e).is_some();
+    let marked = |e: Entity| ecs.world().get::<View>(e).is_some();
 
     mail.send(PlayMail::Start);
     let at = Transform::from_translation(Vec3::new(1.0, 2.0, 3.0));
@@ -186,10 +186,12 @@ fn the_editors_view_follows_its_mail_and_comes_back_on_stop() {
 
     mail.send(PlayMail::View(EditorView { camera, look: EditorLook::Through(scene_camera) }));
     let _ = step(PlayMail::Step(Some(first.delta)));
-    assert!(marked(scene_camera) && !marked(camera), "looked through the scene's camera");
     let through = step(PlayMail::Step(None));
     let eye = through.scene_camera.expect("where the scene's camera is, sent back").eye;
     assert!(eye.distance(Vec3::new(0.0, 5.0, 0.0)) < 1e-4);
+    let placed = ecs.world().get::<Transform>(camera).unwrap().translation;
+    assert!(marked(camera) && !marked(scene_camera), "the editor's camera stays the view...");
+    assert!(placed.distance(eye) < 1e-4, "...put where the scene's camera is");
 
     let _ = step(PlayMail::Stop);
     assert!(marked(camera), "the editor's camera again");

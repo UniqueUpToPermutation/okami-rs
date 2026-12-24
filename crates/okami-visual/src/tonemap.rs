@@ -5,7 +5,7 @@ use okami_block::{Block, In, Io, Ports};
 use crate::{
     frame::{FRAME, FrameInfo},
     color_pass::{HDR, HdrImage},
-    target::{FrameTarget, TARGET},
+    target::{FrameTargets, TARGET},
 };
 
 /// The tone mapping shader: a fullscreen triangle reading the HDR image a
@@ -40,9 +40,9 @@ pub struct TonemapPass {
     #[input(requests = FRAME)]
     pub frame: In<Option<FrameInfo>>,
     #[input(requests = TARGET)]
-    pub target: In<Option<FrameTarget>>,
+    pub target: In<FrameTargets>,
     #[input(requests = HDR)]
-    pub hdr: In<Option<HdrImage>>,
+    pub hdr: In<Vec<Option<HdrImage>>>,
     #[state]
     gpu: Option<TonemapGpu>,
 }
@@ -52,6 +52,12 @@ struct TonemapGpu {
     format: wgpu::TextureFormat,
     pipeline: wgpu::RenderPipeline,
     layout: wgpu::BindGroupLayout,
+    /// Each target's settings and binding, by name.
+    targets: std::collections::HashMap<String, TargetGpu>,
+}
+
+/// One target's: its camera's settings, and its HDR image bound.
+struct TargetGpu {
     settings: wgpu::Buffer,
     uploaded: Option<Settings>,
     /// Bound to the HDR image of this generation.
@@ -115,56 +121,62 @@ impl TonemapGpu {
             multiview_mask: None,
             cache: None,
         });
+        Self { format, pipeline, layout, targets: std::collections::HashMap::new() }
+    }
+}
+
+impl TargetGpu {
+    fn new(device: &wgpu::Device) -> Self {
         let settings = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("okami tonemap settings"),
             size: size_of::<Settings>() as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        Self { format, pipeline, layout, settings, uploaded: None, bind_group: None }
+        Self { settings, uploaded: None, bind_group: None }
     }
 }
 
 #[okami_block::block]
 impl Block for TonemapPass {
     fn process(&mut self, io: &Io) {
-        let (frame, target, hdr) = (io.read(self.frame), io.read(self.target), io.read(self.hdr));
-        let (Some(frame), Some(target), Some(hdr)) = (&*frame, &*target, &*hdr) else { return };
+        let (frame, targets, hdr) = (io.read(self.frame), io.read(self.target), io.read(self.hdr));
+        let Some(frame) = &*frame else { return };
         let gpu = frame.context.gpu();
         let format = frame.context.output_format;
         if self.gpu.as_ref().is_none_or(|g| g.format != format) {
             self.gpu = Some(TonemapGpu::new(&gpu.device, format));
         }
         let state = self.gpu.as_mut().expect("made above");
-
-        // A gamma of 0 or less (or not a number) would blow up: treated as 1.
-        let gamma = if frame.gamma > 0.0 { frame.gamma } else { 1.0 };
-        let settings = Settings {
-            scale: frame.exposure.exp2(),
-            curve: frame.tonemap.index(),
-            inv_gamma: 1.0 / gamma,
-            encode: u32::from(!format.is_srgb()),
-        };
-        if state.uploaded != Some(settings) {
-            gpu.queue.write_buffer(&state.settings, 0, bytemuck::bytes_of(&settings));
-            state.uploaded = Some(settings);
-        }
-        if state.bind_group.as_ref().is_none_or(|(generation, _)| *generation != hdr.generation) {
-            let bind_group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("okami tonemap"),
-                layout: &state.layout,
-                entries: &[
-                    wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&hdr.view) },
-                    wgpu::BindGroupEntry { binding: 1, resource: state.settings.as_entire_binding() },
-                ],
-            });
-            state.bind_group = Some((hdr.generation, bind_group));
-        }
-        let bind_group = &state.bind_group.as_ref().expect("made above").1;
-
         let mut encoder =
             gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("okami tonemap") });
-        {
+        for (view, image) in frame.views.iter().zip(hdr.iter()) {
+            let (Some(target), Some(image)) = (targets.get(&view.target), image) else { continue };
+            let target_gpu = state.targets.entry(view.target.clone()).or_insert_with(|| TargetGpu::new(&gpu.device));
+            // A gamma of 0 or less (or not a number) would blow up: treated as 1.
+            let gamma = if view.gamma > 0.0 { view.gamma } else { 1.0 };
+            let settings = Settings {
+                scale: view.exposure.exp2(),
+                curve: view.tonemap.index(),
+                inv_gamma: 1.0 / gamma,
+                encode: u32::from(!format.is_srgb()),
+            };
+            if target_gpu.uploaded != Some(settings) {
+                gpu.queue.write_buffer(&target_gpu.settings, 0, bytemuck::bytes_of(&settings));
+                target_gpu.uploaded = Some(settings);
+            }
+            if target_gpu.bind_group.as_ref().is_none_or(|(generation, _)| *generation != image.generation) {
+                let bind_group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("okami tonemap"),
+                    layout: &state.layout,
+                    entries: &[
+                        wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&image.view) },
+                        wgpu::BindGroupEntry { binding: 1, resource: target_gpu.settings.as_entire_binding() },
+                    ],
+                });
+                target_gpu.bind_group = Some((image.generation, bind_group));
+            }
+            let bind_group = &target_gpu.bind_group.as_ref().expect("made above").1;
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("okami tonemap"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -188,9 +200,13 @@ impl Block for TonemapPass {
             pass.draw(0..3, 0..1);
         }
         gpu.queue.submit([encoder.finish()]);
+        state.targets.retain(|name, _| targets.get(name).is_some());
 
-        if let Some(texture) = target.present.lock().unwrap_or_else(|p| p.into_inner()).take() {
-            gpu.queue.present(texture);
+        // The window's texture, presented once every view is drawn.
+        for (_, target) in targets.iter() {
+            if let Some(texture) = target.present.lock().unwrap_or_else(|p| p.into_inner()).take() {
+                gpu.queue.present(texture);
+            }
         }
     }
 }

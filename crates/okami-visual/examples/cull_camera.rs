@@ -76,7 +76,9 @@ impl Example for CullCameraExample {
 #[cfg(test)]
 mod tests {
     use crate::common::{Example, Headless};
-    use okami_visual::{MAIN_VIEW, glam::Vec3};
+    use okami_visual::glam::Vec3;
+    /// The one view's camera frustum (`FrameInfo::frustums`).
+    const MAIN_VIEW: usize = 0;
 
     #[test]
     fn matches_golden_image() {

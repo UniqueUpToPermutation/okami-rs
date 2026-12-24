@@ -212,8 +212,12 @@ render parallel
 
 ### Views
 
-As built: `FrameInfo::views`, a `Frustum` per view (`MAIN_VIEW` = 0,
-`cascade_view(i)` = 1 + i).
+As built: `FrameInfo::frustums`, every view's camera frustum and then its
+cascades' (`FrustumInfo { frustum, view, cascade }`), up to
+`MAX_FRUSTUMS` (64) in all; `FrameInfo::views`, one `FrameView` per active
+view (a camera's `View`: [scene-forest](scene-forest.md) step 2), naming
+its camera frustum. `Visible` keeps a `u64` mask per entity. A tree per
+scene root, the parentless entities in one shared tree.
 
 **What a cascade sees is wide.** A cascade's map is fitted around a
 sphere of its slice and reaches back towards the light, so the far
@@ -342,7 +346,7 @@ Culled boxes aren't drawn apart: what the camera culls is off its screen.
   96 sprites, and 30 of 96 numbers (83 glyphs instead of 271).
 - **Every other golden image is unchanged** with culling on.
 - **Culling from another camera** (`CullCamera`, a scene component):
-  the camera's view (`MAIN_VIEW`) is culled through it instead of the
+  the camera's frustum is culled through it instead of the
   scene's `Camera`, while the picture is still drawn through the
   `Camera`; its frustum is drawn by `ShowBounds` (orange). The
   `cull_camera` example: the field from high above, culled by a camera

@@ -423,7 +423,7 @@ impl Block for EditorParallel {
         let Some(parts) = self.parts.take() else { return };
         let icons = if parts.icons { okami_preview::icons::EditorIcons::new(&parts.load) } else { None };
         self.scene_uploader = r.child("scene uploader", PrefabUploader::default());
-        self.scene_text = r.child("scene text", SceneText::new(parts.load.clone(), parts.path, parts.clear_color));
+        self.scene_text = r.child("scene text", SceneText::new(parts.load.clone(), parts.path, parts.clear_color, parts.camera));
         self.gizmo = r.child("gizmo", GizmoBlock::default());
         self.view = r.child("view", View::new(parts.camera));
         self.paint = r.child("paint", Paint::new(parts.voxel_sets.clone(), Some(parts.load.clone())));

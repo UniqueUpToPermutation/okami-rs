@@ -20,7 +20,7 @@ use okami_ecs::Entity;
 
 use wgpu::util::RenderEncoder;
 
-use crate::{MAIN_VIEW, Variant, backend::Pipelines, frame::FrameInfo, instancing::ViewRanges};
+use crate::{Variant, backend::Pipelines, frame::FrameInfo, instancing::ViewRanges};
 
 /// What an instance's `entity` holds (and the ID pass writes) for `entity`:
 /// its index + 1, so 0 is nothing. Generations stay out of shaders.
@@ -167,49 +167,65 @@ impl DrawList {
 }
 
 /// One kind's draws in one pass this frame, recorded by the kind's
-/// sub-block for that pass (its colour or ID pass) as a render bundle: the
-/// pass block ([`ColorPass`](crate::ColorPass), [`IdPass`](crate::IdPass))
-/// plays the kinds' bundles in its one render pass, in draw order. A
-/// bundle only plays into a pass with the formats it was recorded for,
-/// so each pass's sub-block records its own. `None`: nothing to draw.
+/// sub-block for that pass (its colour or ID pass) as a render bundle per
+/// view ([`FrameInfo::views`]): the pass block ([`ColorPass`](crate::ColorPass),
+/// [`IdPass`](crate::IdPass)) plays the kinds' bundles for a view in its
+/// render pass, in draw order. A bundle only plays into a pass with the
+/// formats it was recorded for, so each pass's sub-block records its own.
 #[derive(Clone, Debug, Default)]
 pub struct PassBundle {
-    pub(crate) bundle: Option<wgpu::RenderBundle>,
+    /// By view: `None`, nothing to draw in it.
+    pub(crate) views: Vec<Option<wgpu::RenderBundle>>,
     /// It writes every pixel (the sky): the target needn't be cleared.
     pub(crate) covers_target: bool,
 }
 
-/// `list` recorded as a bundle for a pass drawing `variant` into a
-/// `color_format` image with the context's depth buffer, through `globals`
-/// (the pass's camera at group 0): what the scene camera sees
-/// ([`MAIN_VIEW`]).
+impl PassBundle {
+    /// The bundle for view `view`, if it draws anything there.
+    pub(crate) fn view(&self, view: usize) -> Option<&wgpu::RenderBundle> {
+        self.views.get(view).and_then(Option::as_ref)
+    }
+}
+
+/// `list` recorded as a bundle per view, for a pass drawing `variant` into
+/// a `color_format` image with the context's depth buffer, through each
+/// view's globals (its camera at group 0): what its camera's frustum sees.
+/// `only`: record just that view (the ID pass's).
 pub(crate) fn record(
     frame: &FrameInfo,
     list: &DrawList,
-    globals: &wgpu::BindGroup,
     variant: Variant,
     color_format: wgpu::TextureFormat,
     label: &str,
+    only: Option<usize>,
 ) -> PassBundle {
     if list.is_empty() {
         return PassBundle::default();
     }
     let device = &frame.context.gpu().device;
-    let mut encoder = device.create_render_bundle_encoder(&wgpu::RenderBundleEncoderDescriptor {
-        label: Some(label),
-        color_formats: &[Some(color_format)],
-        depth_stencil: Some(wgpu::RenderBundleDepthStencil {
-            format: frame.context.depth_format,
-            depth_read_only: false,
-            stencil_read_only: true,
-        }),
-        sample_count: 1,
-        multiview: None,
-    });
-    encoder.set_bind_group(0, Some(globals), &[]);
-    list.replay(&mut encoder, variant, MAIN_VIEW);
-    PassBundle {
-        bundle: Some(encoder.finish(&wgpu::RenderBundleDescriptor { label: Some(label) })),
-        covers_target: list.covers_target,
-    }
+    let views = frame
+        .views
+        .iter()
+        .enumerate()
+        .map(|(i, view)| {
+            if only.is_some_and(|only| only != i) {
+                return None;
+            }
+            let mut encoder = device.create_render_bundle_encoder(&wgpu::RenderBundleEncoderDescriptor {
+                label: Some(label),
+                color_formats: &[Some(color_format)],
+                depth_stencil: Some(wgpu::RenderBundleDepthStencil {
+                    format: frame.context.depth_format,
+                    depth_read_only: false,
+                    stencil_read_only: true,
+                }),
+                sample_count: 1,
+                multiview: None,
+            });
+            encoder.set_bind_group(0, Some(&view.globals), &[]);
+            list.replay(&mut encoder, variant, view.frustum);
+            Some(encoder.finish(&wgpu::RenderBundleDescriptor { label: Some(label) }))
+        })
+        .collect();
+    PassBundle { views, covers_target: list.covers_target }
 }

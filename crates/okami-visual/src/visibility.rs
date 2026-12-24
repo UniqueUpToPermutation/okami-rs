@@ -43,16 +43,9 @@ pub const VISIBLE: Tag<Visible> = Tag::named("okami_visual::render::visible");
 /// The tag of [`ShowBounds`]'s drawing: the debug drawing's prep requests it.
 pub const BOUNDS_DRAW: Tag<DebugDraw> = Tag::named("okami_visual::render::bounds_draw");
 
-/// The scene camera's view: the colour and ID passes draw it.
-pub const MAIN_VIEW: usize = 0;
-
-/// Shadow cascade `i`'s view.
-pub const fn cascade_view(i: usize) -> usize {
-    1 + i
-}
-
-/// The most views a frame has: the camera and every cascade.
-pub const MAX_VIEWS: usize = 1 + crate::MAX_CASCADES;
+/// The most frustums a frame has ([`FrameInfo::frustums`]): every view's
+/// camera and cascades, a bit each in a [`Visible`] mask.
+pub const MAX_FRUSTUMS: usize = 64;
 
 /// How visibility works: `[modules.render.visibility]` in the project's
 /// `config/engine.toml`, changeable while running (the scene editor's
@@ -89,9 +82,15 @@ pub const SKINNED_MARGIN: f32 = 0.5;
 /// The world boxes of the entities that draw something (meshes, skinned
 /// meshes, sprites, text), in a bounding volume tree. Plain data:
 /// [`BoundsTree`] keeps it up to date.
+///
+/// A tree per scene (docs/design/scene-forest.md), by its root: a view
+/// culls against its own scene's. Entities that are roots themselves (at
+/// the top, drawing: a world built by hand, every entity a scene of its
+/// own) share one tree, the top's (`None`), so such a world is still one
+/// tree.
 #[derive(Default)]
 pub struct SceneBounds {
-    tree: DynamicTree<Entity>,
+    trees: HashMap<Option<Entity>, DynamicTree<Entity>>,
     entries: HashMap<Entity, Entry>,
     /// Drawn, but waiting for an asset its box needs (a mesh, a font):
     /// tried again every step.
@@ -108,6 +107,8 @@ pub struct SceneBounds {
 struct Entry {
     proxy: ProxyId,
     sources: Sources,
+    /// The tree it's in: its scene's (`None`: the top's).
+    scene: Option<Entity>,
 }
 
 /// An asset an entity's box is made from: when it comes or changes (hot
@@ -159,9 +160,16 @@ impl Drawn {
 }
 
 impl SceneBounds {
-    /// The tree of world boxes (each leaf's data its entity).
-    pub fn tree(&self) -> &DynamicTree<Entity> {
-        &self.tree
+    /// The scene `root`'s tree of world boxes (each leaf's data its
+    /// entity), if anything under it draws; `None`: the top's (entities
+    /// that are roots themselves).
+    pub fn tree(&self, root: Option<Entity>) -> Option<&DynamicTree<Entity>> {
+        self.trees.get(&root)
+    }
+
+    /// Every tree, by its scene's root (`None`: the top's).
+    pub fn trees(&self) -> impl Iterator<Item = (Option<Entity>, &DynamicTree<Entity>)> {
+        self.trees.iter().map(|(&root, tree)| (root, tree))
     }
 
     /// Whether `entity` has a box in the tree.
@@ -183,9 +191,10 @@ impl SceneBounds {
         self.entries.keys().copied()
     }
 
-    /// `entity`'s box in the tree (enlarged: see [`DynamicTree`]).
+    /// `entity`'s box in its tree (enlarged: see [`DynamicTree`]).
     pub fn fat_aabb(&self, entity: Entity) -> Option<Aabb> {
-        self.tree.fat_aabb(self.entries.get(&entity)?.proxy)
+        let entry = self.entries.get(&entity)?;
+        self.trees.get(&entry.scene)?.fat_aabb(entry.proxy)
     }
 
     /// Bring the tree up to date: `changed` are the entities whose draws
@@ -194,17 +203,38 @@ impl SceneBounds {
     /// bounds, a font's layout); `drawn` what an entity draws now.
     /// Entities waiting for an asset, or whose assets came or changed, are
     /// redone too.
+    ///
+    /// Every entity its own scene: see [`update_in`](Self::update_in).
     pub fn update(
         &mut self,
         changed: impl IntoIterator<Item = Entity>,
         assets: impl IntoIterator<Item = (Source, u64)>,
+        drawn: impl FnMut(Entity) -> Drawn,
+    ) {
+        self.update_in(changed, assets, drawn, |e| e, false);
+    }
+
+    /// [`update`](Self::update), each entity in the tree of its scene
+    /// (`scene_of`: its root). `rescope`: parents changed this step, so
+    /// entities whose scene isn't what it was move to their new scene's tree.
+    pub fn update_in(
+        &mut self,
+        changed: impl IntoIterator<Item = Entity>,
+        assets: impl IntoIterator<Item = (Source, u64)>,
         mut drawn: impl FnMut(Entity) -> Drawn,
+        scene_of: impl Fn(Entity) -> Entity,
+        rescope: bool,
     ) {
         self.step += 1;
         let step = self.step;
         self.dirty.clear();
         self.dirty.extend(changed);
         self.dirty.append(&mut self.pending);
+        if rescope {
+            let tree_of = |e: Entity| Some(scene_of(e)).filter(|&root| root != e);
+            let moved = self.entries.iter().filter(|(e, entry)| entry.scene != tree_of(**e)).map(|(e, _)| *e);
+            self.dirty.extend(moved);
+        }
 
         // An asset that's new or other than it was (hot reload): its users
         // are redone. One that's gone is forgotten (its users aren't drawn).
@@ -238,22 +268,34 @@ impl SceneBounds {
                 self.forget(entity); // draws nothing
                 continue;
             }
+            // Its scene's tree; a root itself, the top's.
+            let scene = Some(scene_of(entity)).filter(|&root| root != entity);
+            if self.entries.get(&entity).is_some_and(|entry| entry.scene != scene) {
+                self.forget(entity); // into its new scene's tree
+            }
             match self.entries.get_mut(&entity) {
                 Some(entry) => {
                     entry.sources = draw.sources;
-                    self.tree.move_proxy(entry.proxy, draw.aabb);
+                    if let Some(tree) = self.trees.get_mut(&scene) {
+                        tree.move_proxy(entry.proxy, draw.aabb);
+                    }
                 }
                 None => {
-                    let proxy = self.tree.insert(draw.aabb, entity);
-                    self.entries.insert(entity, Entry { proxy, sources: draw.sources });
+                    let proxy = self.trees.entry(scene).or_default().insert(draw.aabb, entity);
+                    self.entries.insert(entity, Entry { proxy, sources: draw.sources, scene });
                 }
             }
         }
     }
 
     fn forget(&mut self, entity: Entity) {
-        if let Some(entry) = self.entries.remove(&entity) {
-            self.tree.remove(entry.proxy);
+        if let Some(entry) = self.entries.remove(&entity)
+            && let Some(tree) = self.trees.get_mut(&entry.scene)
+        {
+            tree.remove(entry.proxy);
+            if tree.is_empty() {
+                self.trees.remove(&entry.scene);
+            }
         }
     }
 }
@@ -316,6 +358,11 @@ pub struct BoundsTree {
     pub meshes: In<Assets<MeshBackend>>,
     #[input]
     pub fonts: In<Assets<FontBackend>>,
+    /// Which scene each entity is in: its tree.
+    #[input]
+    pub parents: In<okami_ecs::ParentQuery>,
+    #[input]
+    pub reparented: In<Changed<okami_ecs::Parent>>,
     /// The tree, kept here from step to step (not copied: readers borrow it).
     #[output(provides = BOUNDS)]
     pub bounds: Out<SceneBounds>,
@@ -341,7 +388,11 @@ impl Block for BoundsTree {
             .chain(fonts.iter().map(|(key, font)| (Source::Font(key), Arc::as_ptr(&font.layout) as u64)));
         let world = |t: Option<&WorldTransform>| t.map_or(Mat4::IDENTITY, |w| w.matrix());
 
-        io.write(self.bounds).update(changed, assets, |entity| {
+        let parents = io.read(self.parents);
+        let parents = parents.view();
+        let rescope = !io.read(self.reparented).set().is_empty() || !io.read(self.reparented).removed().is_empty();
+        let scene_of = |e: Entity| parents.scene_of(e);
+        io.write(self.bounds).update_in(changed, assets, |entity| {
             let mut drawn = Drawn::NOTHING;
             let mut mesh = |key: AssetKey, transform, skinned| match meshes.get(key) {
                 Some(mesh) => drawn.add(mesh_bounds(mesh.bounds, world(transform), skinned), Some(Source::Mesh(key))),
@@ -372,7 +423,7 @@ impl Block for BoundsTree {
                 }
             }
             drawn
-        });
+        }, scene_of, rescope);
     }
 }
 
@@ -383,68 +434,88 @@ fn both<T>(changed: &Changed<T>) -> impl Iterator<Item = Entity> + '_ {
 
 // ---- what each view sees -----------------------------------------------------------
 
-/// Which views see each entity this frame ([`Visibility`]'s output, tag
-/// [`VISIBLE`]): a bit per view, [`MAIN_VIEW`] the camera's,
-/// [`cascade_view`] each shadow cascade's.
+/// Which frustums see each entity this frame ([`Visibility`]'s output, tag
+/// [`VISIBLE`]): a bit per frustum ([`FrameInfo::frustums`]: every view's
+/// camera and cascades).
 ///
-/// An entity without a box (no bounds tree entry: a sprite, text, a mesh
-/// not loaded) is seen by every view: it's never culled.
+/// A frustum sees only entities of its view's scene
+/// (docs/design/scene-forest.md); of those, with culling on, what's in its
+/// frustum in the scene's tree. An entity without a box (not in a tree: a
+/// mesh not loaded) isn't culled.
 #[derive(Clone, Debug, Default)]
 pub struct Visible {
-    /// By entity index: [`TRACKED`] (in the tree) and a bit per view.
-    masks: Vec<u8>,
-    views: usize,
+    /// By entity index: a bit per frustum.
+    masks: Vec<u64>,
+    frustums: usize,
 }
 
-/// Set in a mask when the entity is in the tree (its view bits mean
-/// something).
-const TRACKED: u8 = 0x80;
-/// Every view's bit.
-const ALL_VIEWS: u8 = (1 << MAX_VIEWS) - 1;
-
 impl Visible {
-    /// How many views this frame has (0 while there's nothing to draw into).
-    pub fn views(&self) -> usize {
-        self.views
+    /// How many frustums this frame has (0 while there's nothing to draw into).
+    pub fn frustums(&self) -> usize {
+        self.frustums
     }
 
-    /// The views that see `entity`, a bit each (bit `v` for view `v`).
-    pub fn mask(&self, entity: Entity) -> u8 {
-        match self.masks.get(entity.index() as usize) {
-            Some(&m) if m & TRACKED != 0 => m & !TRACKED,
-            _ => ALL_VIEWS,
-        }
+    /// The frustums that see `entity`, a bit each (bit `f` for frustum `f`).
+    pub fn mask(&self, entity: Entity) -> u64 {
+        self.masks.get(entity.index() as usize).copied().unwrap_or(0)
     }
 
-    /// Whether `view` sees `entity`.
-    pub fn sees(&self, view: usize, entity: Entity) -> bool {
-        view < 8 && self.mask(entity) & (1 << view) != 0
+    /// Whether frustum `f` sees `entity`.
+    pub fn sees(&self, f: usize, entity: Entity) -> bool {
+        f < MAX_FRUSTUMS && self.mask(entity) & (1 << f) != 0
     }
 
-    /// Every entity seen by all `views` views (culling off).
-    pub fn everything(&mut self, views: usize) {
-        self.views = views.min(MAX_VIEWS);
-        self.masks.clear();
-    }
-
-    /// Recompute for `views` from `bounds`: each view's query results in
-    /// `hits` (one list per view, kept between frames), then the masks.
-    pub fn compute(&mut self, bounds: &SceneBounds, views: &[Frustum], scratch: &mut VisibilityScratch) {
-        let views = &views[..views.len().min(MAX_VIEWS)];
-        self.views = views.len();
+    /// Recompute for `frustums` (each with the scene its view shows, `None`:
+    /// every scene): `entities` every entity with its scene's root;
+    /// `cull`: walk each frustum's scene's tree in `bounds` (each frustum's
+    /// hits in `scratch`, kept between frames), else every frustum sees
+    /// all of its scene.
+    pub fn compute(
+        &mut self,
+        bounds: &SceneBounds,
+        frustums: &[(Frustum, Option<Entity>)],
+        cull: bool,
+        entities: impl IntoIterator<Item = (Entity, Entity)>,
+        scratch: &mut VisibilityScratch,
+    ) {
+        let frustums = &frustums[..frustums.len().min(MAX_FRUSTUMS)];
+        self.frustums = frustums.len();
         self.masks.fill(0);
-        for entity in bounds.entities() {
-            *slot(&mut self.masks, entity) = TRACKED;
+        // Which frustums each scene's entities are seen by at all.
+        let mut everywhere = 0u64;
+        scratch.scenes.clear();
+        for (f, (_, scene)) in frustums.iter().enumerate() {
+            match scene {
+                Some(root) => *scratch.scenes.entry(*root).or_default() |= 1 << f,
+                None => everywhere |= 1 << f,
+            }
         }
-        scratch.per_view.resize_with(views.len(), Default::default);
-        // The views side by side: each walks the tree on its own.
-        scratch.per_view[..views.len()].par_iter_mut().zip(views).for_each(|((stack, hits), frustum)| {
-            hits.clear();
-            bounds.tree.query_frustum(frustum, stack, |_, entity| hits.push(entity));
-        });
-        for (view, (_, hits)) in scratch.per_view[..views.len()].iter().enumerate() {
-            for &entity in hits {
-                *slot(&mut self.masks, entity) |= 1 << view;
+        if cull {
+            scratch.hits.fill(0);
+            scratch.per_frustum.resize_with(frustums.len(), Default::default);
+            // The frustums side by side: each walks its scene's tree (or all).
+            scratch.per_frustum[..frustums.len()].par_iter_mut().zip(frustums).for_each(|((stack, hits), (frustum, scene))| {
+                hits.clear();
+                let mut walk = |tree: &DynamicTree<Entity>| tree.query_frustum(frustum, stack, |_, entity| hits.push(entity));
+                match scene {
+                    // Its scene's tree, and the top's (its root may draw).
+                    Some(root) => [Some(*root), None].into_iter().filter_map(|t| bounds.tree(t)).for_each(&mut walk),
+                    None => bounds.trees().for_each(|(_, tree)| walk(tree)),
+                }
+            });
+            for (f, (_, hits)) in scratch.per_frustum[..frustums.len()].iter().enumerate() {
+                for &entity in hits {
+                    *slot(&mut scratch.hits, entity) |= 1 << f;
+                }
+            }
+        }
+        for (entity, root) in entities {
+            let mut mask = everywhere | scratch.scenes.get(&root).copied().unwrap_or(0);
+            if cull && bounds.contains(entity) {
+                mask &= scratch.hits.get(entity.index() as usize).copied().unwrap_or(0);
+            }
+            if mask != 0 {
+                *slot(&mut self.masks, entity) = mask;
             }
         }
     }
@@ -452,7 +523,7 @@ impl Visible {
 
 /// `entity`'s mask, the masks grown to hold it. (A function, not a
 /// closure: a closure can't say its result borrows from its argument.)
-fn slot(masks: &mut Vec<u8>, entity: Entity) -> &mut u8 {
+fn slot(masks: &mut Vec<u64>, entity: Entity) -> &mut u64 {
     let i = entity.index() as usize;
     if masks.len() <= i {
         masks.resize(i + 1, 0);
@@ -463,21 +534,28 @@ fn slot(masks: &mut Vec<u8>, entity: Entity) -> &mut u8 {
 /// [`Visible::compute`]'s working memory, kept between frames.
 #[derive(Default)]
 pub struct VisibilityScratch {
-    per_view: Vec<(QueryStack, Vec<Entity>)>,
+    per_frustum: Vec<(QueryStack, Vec<Entity>)>,
+    /// By entity index: the frustums whose walk hit it.
+    hits: Vec<u64>,
+    /// By scene root: the frustums of the views showing it.
+    scenes: HashMap<Entity, u64>,
 }
 
-/// Works out what each view of the frame sees ([`FrameInfo::views`]: the
-/// camera, each shadow cascade): walks the bounds tree once per view, the
-/// views side by side, and outputs [`Visible`] (tag [`VISIBLE`]). One block
-/// for every view: how many cascades there are is a setting that can
-/// change while running. With culling off ([`VisibilitySettings::cull`]),
-/// every view sees everything.
+/// Works out what each frustum of the frame sees ([`FrameInfo::frustums`]:
+/// every view's camera and shadow cascades): walks its view's scene's
+/// bounds tree once per frustum, the frustums side by side, and outputs
+/// [`Visible`] (tag [`VISIBLE`]). One block for every frustum: how many
+/// views and cascades there are can change while running. With culling off
+/// ([`VisibilitySettings::cull`]), every frustum sees all of its scene.
 #[derive(Ports, Default)]
 pub struct Visibility {
     #[input(requests = FRAME)]
     pub frame: In<Option<FrameInfo>>,
     #[input(requests = BOUNDS)]
     pub bounds: In<SceneBounds>,
+    /// Which scene each entity is in: a view sees only its own.
+    #[input]
+    pub parents: In<okami_ecs::ParentQuery>,
     #[output(provides = VISIBLE)]
     pub visible: Out<Visible>,
     #[state]
@@ -488,13 +566,16 @@ pub struct Visibility {
 impl Block for Visibility {
     fn process(&mut self, io: &Io) {
         let frame = io.read(self.frame);
-        let views = frame.as_ref().map_or(&[][..], |f| &f.views[..]);
         let mut visible = io.write(self.visible);
-        if frame.as_ref().is_some_and(|f| !f.visibility.cull) {
-            visible.everything(views.len());
-        } else {
-            visible.compute(&io.read(self.bounds), views, &mut self.scratch);
-        }
+        let Some(frame) = &*frame else {
+            *visible = Visible::default();
+            return;
+        };
+        let frustums: Vec<_> = frame.frustums.iter().map(|f| (f.frustum, frame.views[f.view].scene)).collect();
+        let parents = io.read(self.parents);
+        let parents = parents.view();
+        let entities = parents.world().into_iter().flat_map(|world| world.entities()).map(|e| (e, parents.scene_of(e)));
+        visible.compute(&io.read(self.bounds), &frustums, frame.visibility.cull, entities, &mut self.scratch);
     }
 }
 
@@ -528,23 +609,25 @@ impl Block for ShowBounds {
         *draw = DebugDraw::default();
         let frame = io.read(self.frame);
         let Some(frame) = &*frame else { return };
-        if let Some(view_proj) = frame.cull_camera {
+        for view_proj in frame.views.iter().filter_map(|v| v.cull_camera) {
             draw.frustum(view_proj, glam::Vec4::new(1.0, 0.55, 0.1, 1.0));
         }
         if !frame.visibility.show_bounds && !self.shown.has(visualizers::BOUNDS) {
             return;
         }
         let bounds = io.read(self.bounds);
-        let tallest = bounds.tree().height().max(1) as f32;
-        bounds.tree().for_each_node(|aabb, height| {
-            let color = if height == 0 {
-                glam::Vec4::new(0.2, 1.0, 0.3, 1.0)
-            } else {
-                let t = height as f32 / tallest;
-                glam::Vec4::new(0.3 + 0.7 * t, 0.4 * (1.0 - t), 1.0, 0.35 + 0.4 * t)
-            };
-            draw.aabb(aabb.min, aabb.max, color);
-        });
+        for (_, tree) in bounds.trees() {
+            let tallest = tree.height().max(1) as f32;
+            tree.for_each_node(|aabb, height| {
+                let color = if height == 0 {
+                    glam::Vec4::new(0.2, 1.0, 0.3, 1.0)
+                } else {
+                    let t = height as f32 / tallest;
+                    glam::Vec4::new(0.3 + 0.7 * t, 0.4 * (1.0 - t), 1.0, 0.35 + 0.4 * t)
+                };
+                draw.aabb(aabb.min, aabb.max, color);
+            });
+        }
     }
 }
 
@@ -639,7 +722,9 @@ mod tests {
         scene.update(&mut bounds, [b]);
         assert!(!bounds.contains(b));
         assert_eq!(bounds.len(), 1);
-        bounds.tree().validate().unwrap();
+        for (_, tree) in bounds.trees() {
+            tree.validate().unwrap();
+        }
     }
 
     #[test]
@@ -713,16 +798,50 @@ mod tests {
         );
         let mut visible = Visible::default();
         let mut scratch = VisibilityScratch::default();
-        visible.compute(&bounds, &[camera(), side], &mut scratch);
-        assert_eq!(visible.views(), 2);
+        assert_eq!(bounds.trees().count(), 1, "every entity at the top: one tree, the top's");
+        // Every entity at the top: each its own scene, the frustums
+        // showing them all.
+        let all = [seen, beside, behind, untracked].map(|e| (e, e));
+        visible.compute(&bounds, &[(camera(), None), (side, None)], true, all, &mut scratch);
+        assert_eq!(visible.frustums(), 2);
         assert_eq!(visible.mask(seen), 0b01);
         assert_eq!(visible.mask(beside), 0b10);
         assert_eq!(visible.mask(behind), 0b00);
-        assert_eq!(visible.mask(untracked), ALL_VIEWS, "not in the tree: never culled");
-        assert!(visible.sees(MAIN_VIEW, seen) && !visible.sees(MAIN_VIEW, beside));
+        assert_eq!(visible.mask(untracked), 0b11, "not in the tree: never culled");
+        assert!(visible.sees(0, seen) && !visible.sees(0, beside));
 
-        // Next frame, one view: nothing left over from the last.
-        visible.compute(&bounds, &[side], &mut scratch);
+        // Next frame, one frustum: nothing left over from the last.
+        visible.compute(&bounds, &[(side, None)], true, all, &mut scratch);
         assert_eq!((visible.mask(seen), visible.mask(beside)), (0, 0b01));
+
+        // Culling off: each frustum sees all of what it shows.
+        visible.compute(&bounds, &[(camera(), None)], false, all, &mut scratch);
+        assert_eq!(visible.mask(behind), 0b01);
+    }
+
+    /// A frustum sees only its view's scene: its tree, and nothing of
+    /// another scene, culled or not.
+    #[test]
+    fn a_frustum_sees_only_its_scene() {
+        let mut world = World::new();
+        let (here, there, a, b) = (world.spawn(), world.spawn(), world.spawn(), world.spawn());
+        let mut scene = Scene::default();
+        scene.meshes.insert(key(1), unit());
+        scene.placed.extend([(a, (key(1), at(0.0))), (b, (key(1), at(0.0)))]);
+        let scene_of = |e: Entity| if e == a { here } else if e == b { there } else { e };
+        let mut bounds = SceneBounds::default();
+        bounds.update_in([a, b], scene.assets(), |e| scene.drawn(e), scene_of, false);
+        assert_eq!(bounds.trees().count(), 2, "a tree per scene");
+        assert!(bounds.tree(None).is_none(), "no root draws");
+        let entities = [a, b].map(|e| (e, scene_of(e)));
+        let (mut visible, mut scratch) = (Visible::default(), VisibilityScratch::default());
+        for cull in [true, false] {
+            visible.compute(&bounds, &[(camera(), Some(here)), (camera(), Some(there))], cull, entities, &mut scratch);
+            assert_eq!((visible.mask(a), visible.mask(b)), (0b01, 0b10), "cull: {cull}");
+        }
+        // `b` moves to `here`'s scene: into its tree.
+        let scene_of = |e: Entity| if e == a || e == b { here } else { e };
+        bounds.update_in([], scene.assets(), |e| scene.drawn(e), scene_of, true);
+        assert_eq!(bounds.trees().count(), 1);
     }
 }

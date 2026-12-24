@@ -15,7 +15,7 @@ pub const CONTEXT: Tag<Option<RenderContext>> = Tag::named("okami_visual::render
 
 /// The tag of [`Target`]'s `target` output (this frame's), requested by
 /// [`Frame`](crate::Frame) and [`ColorPass`](crate::ColorPass).
-pub const TARGET: Tag<Option<FrameTarget>> = Tag::named("okami_visual::render::target");
+pub const TARGET: Tag<FrameTargets> = Tag::named("okami_visual::render::target");
 
 /// The tag of the render workstream's inbox for [`WindowSurface`]s.
 pub const SURFACE: Tag<WindowSurface> = Tag::named("okami_visual::render::surface");
@@ -68,6 +68,30 @@ pub struct FrameTarget {
     pub(crate) present: Mutex<Option<wgpu::SurfaceTexture>>,
 }
 
+/// This frame's targets by name: [`MAIN_TARGET`](crate::MAIN_TARGET) (the
+/// window or the workstream's image) and the named ones
+/// ([`Target::with_named`]). Empty while there's nothing to draw into.
+#[derive(Default)]
+pub struct FrameTargets {
+    targets: Vec<(String, FrameTarget)>,
+}
+
+impl FrameTargets {
+    /// The target called `name`.
+    pub fn get(&self, name: &str) -> Option<&FrameTarget> {
+        self.targets.iter().find(|(n, _)| n == name).map(|(_, t)| t)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.targets.is_empty()
+    }
+
+    /// Every target, the main one first.
+    pub fn iter(&self) -> impl Iterator<Item = (&str, &FrameTarget)> {
+        self.targets.iter().map(|(n, t)| (n.as_str(), t))
+    }
+}
+
 /// Picks what this frame is drawn into: the window, or an offscreen image
 /// (tests, the material preview).
 ///
@@ -85,13 +109,15 @@ pub struct Target {
     #[output(provides = CONTEXT)]
     pub context: Out<Option<RenderContext>>,
     #[output(provides = TARGET)]
-    pub target: Out<Option<FrameTarget>>,
+    pub target: Out<FrameTargets>,
     /// Kept across rebuilds (the window, the GPU resources).
     #[state]
     output: Option<Output>,
     /// A context made before the first step, to output on it.
     #[state]
     pending: Option<RenderContext>,
+    /// Images drawn into by views naming them.
+    named: Vec<(String, Arc<OffscreenTarget>)>,
 }
 
 enum Output {
@@ -114,6 +140,14 @@ impl Target {
         target.output = Some(Output::Offscreen(texture));
         target
     }
+
+    /// Also draws into `texture`, for the views whose target is `name`
+    /// ([`View::target`](crate::View::target)): another editor tab's
+    /// picture, say. It must have the main target's format.
+    pub fn with_named(mut self, name: impl Into<String>, texture: Arc<OffscreenTarget>) -> Self {
+        self.named.push((name.into(), texture));
+        self
+    }
 }
 
 #[okami_block::block]
@@ -127,15 +161,22 @@ impl Block for Target {
         if let Some(context) = self.pending.take() {
             *io.write(self.context) = Some(context);
         }
-        let frame = match &mut self.output {
+        let offscreen = |texture: &OffscreenTarget| {
+            let (view, width, height) = texture.current();
+            FrameTarget { view, width, height, present: Mutex::new(None) }
+        };
+        let main = match &mut self.output {
             None => None,
-            Some(Output::Offscreen(texture)) => {
-                let (view, width, height) = texture.current();
-                Some(FrameTarget { view, width, height, present: Mutex::new(None) })
-            }
+            Some(Output::Offscreen(texture)) => Some(offscreen(texture)),
             Some(Output::Window { surface, config, window, gpu }) => next_surface_texture(surface, config, &**window, gpu),
         };
-        *io.write(self.target) = frame;
+        let mut targets = io.write(self.target);
+        targets.targets.clear();
+        // Without the main target (no window yet, minimised) nothing is drawn.
+        if let Some(main) = main {
+            targets.targets.push((crate::MAIN_TARGET.to_owned(), main));
+            targets.targets.extend(self.named.iter().map(|(name, texture)| (name.clone(), offscreen(texture))));
+        }
     }
 }
 

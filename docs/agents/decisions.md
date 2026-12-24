@@ -3653,3 +3653,21 @@ entity without a parent is a scene's root. The scene's globals
 own onto the root; the sim's `SceneClock` gives roots placed from a scene
 file their globals and keeps each root's time. A game's parentless entity is
 a scene of its own (no globals unless it's given them).
+
+## 2026-12-23: every active view drawn; Disabled scenes
+
+Step 2 of scene-forest first hid every scene but the one looked through;
+the owner rejected that ("the renderer should just render all views that
+are active") and asked for a disabled marker that the editor's hidden tabs
+put on their roots. Built: a camera's `View { target, shows }` (replacing
+the `ViewCamera` marker), one view per target; `Frame` makes a
+`FrameView` per active view from its own scene; frustums of every view
+in one list (`MAX_FRUSTUMS` = 64, a `u64` mask per entity in `Visible`);
+a bounds tree per scene root, parentless entities sharing one so a flat
+world stays one tree; bundles, colour, tone-mapping and ID passes per
+view. `Disabled` is a component, not a project tag: tags are names a
+project declares, this one is the engine's and must reach the renderer in
+`RenderSet` (with `Parent` and `View`). The editor's tab says
+`visible { on }`; `scene text` disables the edited root while hidden.
+Limits accepted for now: a material's values from the first view's scene,
+picks through one view, sprite depth by the first view seeing it.

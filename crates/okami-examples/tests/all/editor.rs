@@ -195,7 +195,7 @@ fn a_scene_from_text_is_drawn_and_its_entities_moved_turned_and_scaled_with_the_
     render_until_drawn(&mut session);
     {
         let world = session.world();
-        let looked: Vec<_> = world.storage::<okami_visual::ViewCamera>().map(|s| s.iter().map(|(e, _)| e).collect()).unwrap_or_default();
+        let looked: Vec<_> = world.storage::<okami_visual::View>().map(|s| s.iter().map(|(e, _)| e).collect()).unwrap_or_default();
         assert_eq!(looked, [session.camera()], "only the editor's camera is looked through");
         assert_eq!(world.storage::<Camera>().map(|s| s.len()), Some(2), "the scene's camera stays in the world");
     }
@@ -379,6 +379,7 @@ fn a_scene_from_text_is_drawn_and_its_entities_moved_turned_and_scaled_with_the_
     assert!(!session.through());
 
     selection_outlined(&mut session);
+    hidden_tab_is_disabled(&mut session);
     several_move(&mut session);
     clicks_pick(&mut session);
     clicks_add_and_take_away(&mut session);
@@ -412,6 +413,28 @@ fn a_scene_from_text_is_drawn_and_its_entities_moved_turned_and_scaled_with_the_
 
 /// What's selected has a box drawn round it (on top): the active one's
 /// brighter; none when nothing is.
+/// A tab that isn't visible switches its scene off: the edited root
+/// `Disabled` (not drawn), on again when it's shown.
+fn hidden_tab_is_disabled(session: &mut Session) {
+    let disabled = |session: &Session| {
+        let world = session.world();
+        world.storage::<okami_ecs::Disabled>().map_or(0, |s| s.len())
+    };
+    session.command(SceneCommand::Visible { on: false });
+    session.step(false);
+    assert_eq!(disabled(session), 1, "the edited root, switched off");
+    let root = {
+        let world = session.world();
+        world.storage::<okami_ecs::Disabled>().and_then(|s| s.iter().next().map(|(e, _)| e))
+    };
+    let camera = session.entity(0).expect("the file's camera");
+    assert_eq!(root, Some(session.world().scene_of(camera)), "on the edited scene's root");
+    session.command(SceneCommand::Visible { on: true });
+    session.step(false);
+    assert_eq!(disabled(session), 0, "shown: on again");
+    render_until_drawn(session);
+}
+
 fn selection_outlined(session: &mut Session) {
     assert_eq!(session.scene(SCENE), Ok(2));
     session.home();

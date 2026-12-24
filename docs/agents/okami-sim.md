@@ -313,12 +313,12 @@ Parallel phase is skipped, `RUN_PARALLEL`).
   `View(EditorView)`: where the editor looks from, from the next step.
   `Step(Option<RenderDelta>)` runs a step (the delta, emptied, for
   database store to fill); `Stop` despawns everything but `EditorOnly`
-  entities and the scene's globals, gives the editor's camera its
-  `ViewCamera` back, and runs one more step so its delta says so.
+  entities, and runs one more step so its delta says so.
 - `follow editor view` (`FollowEditorView`): `EditorLook::At { camera,
-  transform }` places the editor's camera (and it has the `ViewCamera`);
-  `Through(entity)` moves the `ViewCamera` onto that scene camera (the
-  renderer follows it as the game moves it) and says where it is
+  transform }` places the editor's camera (its `View` stays on it);
+  `Through(entity)` copies that scene camera's lens and world placement
+  onto the editor's camera each step (a step behind the game) and says
+  where it is
   (`PlayFrame::scene_camera`). Writes only what differs.
 - `PlayPublish` mails `PlayFrame { delta, time, scene_camera, stopped }`
   (`PLAYED`) to the editor, not `FRAME_DELTA` to the renderer.

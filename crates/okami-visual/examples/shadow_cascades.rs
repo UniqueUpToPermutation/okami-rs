@@ -119,12 +119,14 @@ mod tests {
     /// light, so it covers the camera's feet as well.)
     #[test]
     fn each_view_sees_its_part_of_the_scene() {
-        use okami_visual::{MAIN_VIEW, cascade_view};
+        // The one view's frustums: its camera's, then its cascades'.
+        const MAIN_VIEW: usize = 0;
+        let cascade_view = |i: usize| 1 + i;
         let headless = Headless::<crate::CascadesExample>::new();
         let x = headless.example();
         let visible = headless.visible();
         assert_eq!(headless.bounds_len(), 1 + 13 + 3);
-        assert_eq!(visible.views(), 1 + 4);
+        assert_eq!(visible.frustums(), 1 + 4);
         for view in 0..5 {
             assert!(visible.sees(view, x.floor), "view {view} sees the floor");
         }
@@ -143,6 +145,6 @@ mod tests {
     /// One cascade: two views.
     #[test]
     fn one_cascade_is_one_more_view() {
-        assert_eq!(Headless::<crate::CascadesExample<1>>::new().visible().views(), 2);
+        assert_eq!(Headless::<crate::CascadesExample<1>>::new().visible().frustums(), 2);
     }
 }

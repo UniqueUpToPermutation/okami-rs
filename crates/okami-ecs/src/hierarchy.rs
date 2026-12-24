@@ -71,6 +71,14 @@ pub fn scene_of(entity: Entity, parent: impl Fn(Entity) -> Option<Entity>) -> En
     at
 }
 
+/// A scene that's switched off, on its root: its views aren't drawn (the
+/// scene editor's tabs that aren't visible; docs/design/scene-forest.md).
+/// The engine's own marker, not one of a project's tags.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Disabled;
+
+impl Component for Disabled {}
+
 /// Entities' parents, for finding their scenes in a block:
 /// `io.read(self.parents).view().scene_of(e)`.
 pub type ParentQuery = Query<(Parent,)>;

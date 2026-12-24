@@ -173,8 +173,8 @@ impl Block for SkinnedPrep {
             (io.read(self.draws), io.read(self.meshes), io.read(self.skeletons), io.read(self.materials));
         let (meshes, skeletons, materials) = (meshes.view(), skeletons.view(), materials.view());
         let visible = io.read(self.visible);
-        let views = frame.views.len().max(1);
-        let wanted = ((1u16 << views) - 1) as u8;
+        let views = frame.frustums.len().max(1);
+        let wanted = frame.all_frustums();
         for (entity, (draw, transform, pose, values)) in draws.view().iter() {
             let seen = visible.mask(entity) & wanted;
             if seen == 0 {

@@ -15,44 +15,86 @@ use crate::{
     light::LightsUniform,
     shadow::{MAX_CASCADES, SHADOW_FORMAT, ShadowSettings, ShadowTarget, ShadowUniform, cascades, clear_shadow},
     runtime::{LiveRenderSettings, RENDER_SETTINGS},
-    target::{CONTEXT, FrameTarget, TARGET},
+    target::{CONTEXT, FrameTargets, TARGET},
 };
 
 /// The tag of [`Frame`]'s output: every prep block and pass requests it.
 pub const FRAME: Tag<Option<FrameInfo>> = Tag::named("okami_visual::render::frame");
 
-/// This frame, as the prep blocks and passes need it. `None` on [`Frame`]'s output while
-/// there's nothing to draw into.
+/// This frame, as the prep blocks and passes need it: every active view
+/// (docs/design/scene-forest.md), and every view's frustums in one list.
+/// `None` on [`Frame`]'s output while there's nothing to draw into.
 #[derive(Clone, Debug)]
 pub struct FrameInfo {
     pub(crate) context: RenderContext,
-    /// The scene camera's globals, and the lights: the colour pass binds
-    /// them at `@group(0)`.
-    pub(crate) globals: wgpu::BindGroup,
+    /// How visibility works (culling on or off, the tree drawn).
+    pub visibility: crate::VisibilitySettings,
+    /// The views drawn this frame, in order.
+    pub views: Vec<FrameView>,
+    /// What each frustum sees is worked out by [`Visibility`](crate::Visibility):
+    /// each view's camera, then its shadow cascades, view after view (at
+    /// most [`MAX_FRUSTUMS`](crate::MAX_FRUSTUMS)). An instance section
+    /// per frustum; a pass draws its frustum's.
+    pub frustums: Vec<FrustumInfo>,
+}
+
+impl FrameInfo {
+    /// Every frustum's bit.
+    pub fn all_frustums(&self) -> u64 {
+        bits(self.frustums.len())
+    }
+
+    /// The views' cameras' frustums (not the cascades'): what kinds that
+    /// cast no shadows draw in.
+    pub fn camera_frustums(&self) -> u64 {
+        self.views.iter().fold(0, |mask, view| mask | 1 << view.frustum)
+    }
+}
+
+/// The first `n` bits.
+pub(crate) fn bits(n: usize) -> u64 {
+    if n >= 64 { u64::MAX } else { (1 << n) - 1 }
+}
+
+/// One frustum of the frame ([`FrameInfo::frustums`]).
+#[derive(Clone, Debug)]
+pub struct FrustumInfo {
+    pub frustum: okami_geometry::Frustum,
+    /// The view it's for ([`FrameInfo::views`]).
+    pub view: usize,
+    /// Which of its shadow cascades (`None`: its camera's).
+    pub cascade: Option<usize>,
+}
+
+/// One view of the frame: a camera, drawn into its target.
+#[derive(Clone, Debug)]
+pub struct FrameView {
+    /// Its target's name ([`FrameTargets`](crate::FrameTargets)).
+    pub target: String,
     pub width: u32,
     pub height: u32,
-    /// The scene's sky material.
+    /// Its camera's globals, and its scene's lights: the colour pass binds
+    /// them at `@group(0)`.
+    pub(crate) globals: wgpu::BindGroup,
+    /// The scene it shows, by its root (`None`: the whole world).
+    pub scene: Option<okami_ecs::Entity>,
+    /// Its scene's sky material, if it has one.
     pub sky: Option<AssetKey>,
-    /// Linear RGBA, where nothing is drawn.
+    /// Its scene's background.
     pub clear_color: Vec4,
-    /// The camera's exposure, in stops, and tone mapping.
+    /// Its camera's exposure, curve and gamma ([`Camera`]): the tone
+    /// mapping pass's settings.
     pub exposure: f32,
     pub tonemap: crate::Tonemap,
     pub gamma: f32,
-    /// World space -> the scene camera's view space (it looks along -Z).
+    /// World space -> its camera's view space (it looks along -Z).
     pub view: glam::Mat4,
-    /// The shadow map to draw, when a light casts shadows.
+    /// Its shadow maps, when a light of its scene casts shadows.
     pub shadow: Option<ShadowTarget>,
-    /// How visibility works (culling on or off, the tree drawn).
-    pub visibility: crate::VisibilitySettings,
-    /// What each view sees, as a frustum (docs/design/visibility.md):
-    /// [`MAIN_VIEW`](crate::MAIN_VIEW) the scene camera's (the colour and ID
-    /// passes), then one per shadow cascade
-    /// ([`cascade_view`](crate::cascade_view)), when a light casts shadows.
-    pub views: Vec<okami_geometry::Frustum>,
-    /// When the scene has a [`CullCamera`](crate::CullCamera): its
-    /// `view_proj`, which [`MAIN_VIEW`](crate::MAIN_VIEW)'s frustum is
-    /// instead of the camera's.
+    /// Its camera's frustum ([`FrameInfo::frustums`]).
+    pub frustum: usize,
+    /// When its scene has a [`CullCamera`](crate::CullCamera): its
+    /// `view_proj`, which the camera's frustum is instead of the camera's.
     pub cull_camera: Option<glam::Mat4>,
 }
 
@@ -71,13 +113,19 @@ pub struct Frame {
     #[input(requests = CONTEXT)]
     pub context: In<Option<RenderContext>>,
     #[input(requests = TARGET)]
-    pub target: In<Option<FrameTarget>>,
+    pub target: In<FrameTargets>,
     #[input]
     pub globals: In<GlobalsQuery>,
     #[input]
     pub cameras: In<CameraQuery>,
     #[input]
     pub cull_cameras: In<CullCameraQuery>,
+    /// Scenes switched off: their views aren't drawn.
+    #[input]
+    pub disabled: In<okami_ecs::Query<(okami_ecs::Disabled,)>>,
+    /// Which scene each entity is in: a view draws its scene's.
+    #[input]
+    pub parents: In<okami_ecs::ParentQuery>,
     #[input]
     pub skies: In<SkyQuery>,
     #[input]
@@ -113,7 +161,19 @@ impl Frame {
     }
 }
 
+/// What the frame keeps between frames: each view's GPU state (by its
+/// target), and the materials' uploads.
 struct FrameState {
+    map_size: u32,
+    views: HashMap<String, ViewGpu>,
+    /// What each material's buffer holds, to skip redundant uploads.
+    uploaded: HashMap<AssetKey, Vec<u8>>,
+    scratch: Vec<u8>,
+}
+
+/// One view's GPU state: its camera's globals, its scene's lights, its
+/// shadow maps.
+struct ViewGpu {
     buffer: wgpu::Buffer,
     lights: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
@@ -128,12 +188,9 @@ struct FrameState {
     shadow_globals: Vec<wgpu::Buffer>,
     shadow_bind_groups: Vec<wgpu::BindGroup>,
     last_time: Option<f64>,
-    /// What each material's buffer holds, to skip redundant uploads.
-    uploaded: HashMap<AssetKey, Vec<u8>>,
-    scratch: Vec<u8>,
 }
 
-impl FrameState {
+impl ViewGpu {
     fn new(context: &RenderContext, map_size: u32) -> Self {
         let device = &context.gpu().device;
         let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -216,8 +273,6 @@ impl FrameState {
             shadow_globals,
             shadow_bind_groups,
             last_time: None,
-            uploaded: HashMap::new(),
-            scratch: Vec::new(),
         }
     }
 }
@@ -225,11 +280,15 @@ impl FrameState {
 #[okami_block::block]
 impl Block for Frame {
     fn process(&mut self, io: &Io) {
-        let (context, target) = (io.read(self.context), io.read(self.target));
-        let (Some(context), Some(target)) = (&*context, &*target) else {
+        let (context, targets) = (io.read(self.context), io.read(self.target));
+        let Some(context) = &*context else {
             *io.write(self.frame) = None;
             return;
         };
+        if targets.is_empty() {
+            *io.write(self.frame) = None;
+            return;
+        }
         if let Some(settings) = io.receive(self.settings).last() {
             // A new map size: the maps (and what binds them) are made again.
             if self.state.as_ref().is_some_and(|s| s.map_size != map_size(&settings.shadows, context)) {
@@ -238,77 +297,147 @@ impl Block for Frame {
             self.shadows = settings.shadows;
             self.visibility = settings.visibility;
         }
-        let state = self.state.get_or_insert_with(|| FrameState::new(context, map_size(&self.shadows, context)));
+        let state = self.state.get_or_insert_with(|| FrameState {
+            map_size: map_size(&self.shadows, context),
+            views: HashMap::new(),
+            uploaded: HashMap::new(),
+            scratch: Vec::new(),
+        });
+        let queue = &context.gpu().queue;
 
-        // Frame-wide values: the scene's one entity with globals.
-        let globals = io.read(self.globals);
-        let globals = globals.view();
-        let (scene, values) = match globals.iter().next() {
-            Some((_, (scene, values))) => (scene.clone(), values),
-            None => (RenderSceneGlobals::default(), None),
-        };
-        let time = scene.time;
-        let delta_time = state.last_time.map_or(0.0, |last| (time - last).max(0.0));
-        state.last_time = Some(time);
-        let aspect = target.width as f32 / target.height.max(1) as f32;
+        // Every active view (docs/design/scene-forest.md): each its camera,
+        // and its scene's globals, sky, lights and ambient light.
+        let parents = io.read(self.parents);
+        let parents = parents.view();
+        let active = crate::active_views(&io.read(self.cameras), &parents, &io.read(self.disabled).view());
+        let (globals, skies, lights, ambients, cull_cameras) = (
+            io.read(self.globals),
+            io.read(self.skies),
+            io.read(self.lights),
+            io.read(self.ambients),
+            io.read(self.cull_cameras),
+        );
+        let (globals, skies, lights, ambients, cull_cameras) =
+            (globals.view(), skies.view(), lights.view(), ambients.view(), cull_cameras.view());
         let placed = |camera: &Camera, world: Option<&WorldTransform>| {
             PlacedCamera::new(*camera, world.map_or(glam::Mat4::IDENTITY, |w| w.matrix()))
         };
-        let camera = crate::looked_through(&io.read(self.cameras)).unwrap_or_default();
-        let sky = io.read(self.skies).view().iter().next().map(|(_, (sky,))| sky.material.key());
-        let view = camera.view();
-        let view_proj = camera.camera.projection(aspect) * view;
-        let uniform = GlobalsUniform {
-            view_proj: view_proj.to_cols_array_2d(),
-            inv_view_proj: view_proj.inverse().to_cols_array_2d(),
-            view: view.to_cols_array_2d(),
-            camera_position: camera.eye.extend(1.0).to_array(),
-            resolution: [target.width as f32, target.height as f32],
-            time: time as f32,
-            delta_time: delta_time as f32,
-        };
-        let queue = &context.gpu().queue;
-        queue.write_buffer(&state.buffer, 0, bytemuck::bytes_of(&uniform));
-        let lights = io.read(self.lights);
-        let lights = lights.view();
-        let (mut packed, caster) = LightsUniform::pack(
-            lights.iter().map(|(_, (light, world))| (light, world.map_or(glam::Mat4::IDENTITY, |w| w.matrix()))),
-        );
-        if let Some((_, (ambient,))) = io.read(self.ambients).view().iter().next() {
-            packed.ambient = ambient.radiance().to_array();
-        }
-        queue.write_buffer(&state.lights, 0, bytemuck::bytes_of(&packed));
+        let mut views = Vec::new();
+        let mut frustums = Vec::new();
+        // The material values of the first view's scene (one buffer per
+        // material: a view of another scene draws with them too).
+        let mut values = None;
+        for active in active {
+            let Some(target) = targets.get(&active.target) else { continue };
+            let cascades_wanted = (self.shadows.cascades as usize).min(MAX_CASCADES);
+            if frustums.len() + 1 + cascades_wanted > crate::MAX_FRUSTUMS {
+                log::warn!("render: more views than {} frustums: {:?} isn't drawn", crate::MAX_FRUSTUMS, active.target);
+                continue;
+            }
+            let map = state.map_size;
+            let gpu = state.views.entry(active.target.clone()).or_insert_with(|| ViewGpu::new(context, map));
+            let in_scene = |e: okami_ecs::Entity| active.scene.is_none_or(|root| parents.scene_of(e) == root);
 
-        // The casting light's cameras, one per slice of the scene camera's
-        // view: the shadow pass draws through them, shaders read the maps
-        // through them. Each is a view, after the camera's.
-        // The camera's passes are culled through the scene's `CullCamera`,
-        // if it has one.
-        let cull_camera = io.read(self.cull_cameras).view().iter().next().map(|(_, (c, world))| placed(&c.0, world).view_proj(aspect));
-        let mut views = vec![okami_geometry::Frustum::from_view_proj(cull_camera.unwrap_or(view_proj))];
-        let shadow = caster.map(|(_, world)| {
-            let settings = ShadowSettings { map_size: state.map_size, ..self.shadows };
-            let cascades = cascades(&settings, world, &camera, aspect);
-            views.extend(cascades.iter().map(|c| okami_geometry::Frustum::from_view_proj(c.view_proj)));
-            queue.write_buffer(&state.shadow, 0, bytemuck::bytes_of(&ShadowUniform::new(&cascades, state.map_size)));
-            for (cascade, buffer) in cascades.iter().zip(&state.shadow_globals) {
-                let light_globals = GlobalsUniform {
-                    view_proj: cascade.view_proj.to_cols_array_2d(),
-                    inv_view_proj: cascade.view_proj.inverse().to_cols_array_2d(),
-                    view: cascade.view.to_cols_array_2d(),
-                    camera_position: cascade.view.inverse().w_axis.to_array(),
-                    resolution: [state.map_size as f32; 2],
-                    ..uniform
-                };
-                queue.write_buffer(buffer, 0, bytemuck::bytes_of(&light_globals));
+            // Its scene's values: on its root (showing the whole world, the
+            // first entity with globals).
+            let found = match active.scene {
+                Some(root) => globals.get(root),
+                None => globals.iter().next().map(|(_, found)| found),
+            };
+            let (scene, scene_values) = match found {
+                Some((scene, scene_values)) => (scene.clone(), scene_values),
+                None => (RenderSceneGlobals::default(), None),
+            };
+            if views.is_empty() {
+                values = scene_values;
             }
-            let layers = &state.shadow_layers[..cascades.len()];
-            // Submitted before any kind's shadow (they wait for this frame).
-            clear_shadow(context.gpu(), layers);
-            ShadowTarget {
-                cascades: layers.iter().cloned().zip(state.shadow_bind_groups.iter().cloned()).collect(),
+            let time = scene.time;
+            let delta_time = gpu.last_time.map_or(0.0, |last| (time - last).max(0.0));
+            gpu.last_time = Some(time);
+            let aspect = target.width as f32 / target.height.max(1) as f32;
+            let camera = active.placed;
+            let sky = skies.iter().find(|&(e, _)| in_scene(e)).map(|(_, (sky,))| sky.material.key());
+            let view = camera.view();
+            let view_proj = camera.camera.projection(aspect) * view;
+            let uniform = GlobalsUniform {
+                view_proj: view_proj.to_cols_array_2d(),
+                inv_view_proj: view_proj.inverse().to_cols_array_2d(),
+                view: view.to_cols_array_2d(),
+                camera_position: camera.eye.extend(1.0).to_array(),
+                resolution: [target.width as f32, target.height as f32],
+                time: time as f32,
+                delta_time: delta_time as f32,
+            };
+            queue.write_buffer(&gpu.buffer, 0, bytemuck::bytes_of(&uniform));
+            let (mut packed, caster) = LightsUniform::pack(
+                lights
+                    .iter()
+                    .filter(|&(e, _)| in_scene(e))
+                    .map(|(_, (light, world))| (light, world.map_or(glam::Mat4::IDENTITY, |w| w.matrix()))),
+            );
+            if let Some((_, (ambient,))) = ambients.iter().find(|&(e, _)| in_scene(e)) {
+                packed.ambient = ambient.radiance().to_array();
             }
-        });
+            queue.write_buffer(&gpu.lights, 0, bytemuck::bytes_of(&packed));
+
+            // Its camera's frustum (through its scene's `CullCamera`, if it
+            // has one), then its casting light's cameras, one per slice of
+            // the camera's view: the shadow pass draws through them, shaders
+            // read the maps through them.
+            let cull_camera =
+                cull_cameras.iter().find(|&(e, _)| in_scene(e)).map(|(_, (c, world))| placed(&c.0, world).view_proj(aspect));
+            let index = views.len();
+            let frustum = frustums.len();
+            frustums.push(FrustumInfo {
+                frustum: okami_geometry::Frustum::from_view_proj(cull_camera.unwrap_or(view_proj)),
+                view: index,
+                cascade: None,
+            });
+            let shadow = caster.map(|(_, world)| {
+                let settings = ShadowSettings { map_size: gpu.map_size, ..self.shadows };
+                let cascades = cascades(&settings, world, &camera, aspect);
+                queue.write_buffer(&gpu.shadow, 0, bytemuck::bytes_of(&ShadowUniform::new(&cascades, gpu.map_size)));
+                let mut drawn = Vec::with_capacity(cascades.len());
+                for (i, (cascade, buffer)) in cascades.iter().zip(&gpu.shadow_globals).enumerate() {
+                    let light_globals = GlobalsUniform {
+                        view_proj: cascade.view_proj.to_cols_array_2d(),
+                        inv_view_proj: cascade.view_proj.inverse().to_cols_array_2d(),
+                        view: cascade.view.to_cols_array_2d(),
+                        camera_position: cascade.view.inverse().w_axis.to_array(),
+                        resolution: [gpu.map_size as f32; 2],
+                        ..uniform
+                    };
+                    queue.write_buffer(buffer, 0, bytemuck::bytes_of(&light_globals));
+                    drawn.push((gpu.shadow_layers[i].clone(), gpu.shadow_bind_groups[i].clone(), frustums.len()));
+                    frustums.push(FrustumInfo {
+                        frustum: okami_geometry::Frustum::from_view_proj(cascade.view_proj),
+                        view: index,
+                        cascade: Some(i),
+                    });
+                }
+                // Submitted before any kind's shadow (they wait for this frame).
+                clear_shadow(context.gpu(), &gpu.shadow_layers[..cascades.len()]);
+                ShadowTarget { cascades: drawn }
+            });
+            views.push(FrameView {
+                target: active.target,
+                width: target.width,
+                height: target.height,
+                globals: gpu.bind_group.clone(),
+                scene: active.scene,
+                sky,
+                clear_color: scene.clear_color,
+                exposure: camera.camera.exposure,
+                tonemap: camera.camera.tonemap,
+                gamma: camera.camera.gamma,
+                view,
+                shadow,
+                frustum,
+                cull_camera,
+            });
+        }
+        // Targets gone: their views' GPU state with them.
+        state.views.retain(|name, _| targets.get(name).is_some());
 
         // Materials: defaults, then what the scene set; uploaded if changed.
         let materials = io.read(self.materials);
@@ -324,22 +453,7 @@ impl Block for Frame {
             }
         }
 
-        *io.write(self.frame) = Some(FrameInfo {
-            context: context.clone(),
-            globals: state.bind_group.clone(),
-            width: target.width,
-            height: target.height,
-            sky,
-            clear_color: scene.clear_color,
-            exposure: camera.camera.exposure,
-            tonemap: camera.camera.tonemap,
-            gamma: camera.camera.gamma,
-            view,
-            shadow,
-            visibility: self.visibility,
-            views,
-            cull_camera,
-        });
+        *io.write(self.frame) = Some(FrameInfo { context: context.clone(), visibility: self.visibility, views, frustums });
     }
 }
 

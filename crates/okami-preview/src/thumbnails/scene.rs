@@ -12,7 +12,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use okami_ecs::{Entity, PrefabInstance, Prefab, PrefabBackend, PrefabImporter, World, WorldTransform, propagate_transforms};
+use okami_ecs::{Entity, Parent, PrefabInstance, Prefab, PrefabBackend, PrefabImporter, World, WorldTransform, propagate_transforms};
 use okami_visual::{
     Ambient, Camera, EditorIcon, Light, PlacedCamera, RenderDelta, RenderSceneGlobals, Transform,
     okami_asset::{
@@ -106,17 +106,27 @@ impl SceneView {
             world.set_asset(loaded.key, backend);
         }
         world.expand_prefabs();
+        // One scene (docs/design/scene-forest.md): everything at the top
+        // under one root, as the sim places a scene; the globals on it, and
+        // what's added below under it too.
+        let root = world.spawn();
+        let tops: Vec<_> = world.scenes().filter(|&e| e != root).collect();
+        for top in tops {
+            world.insert(top, Parent::new(root));
+        }
         // Without lights of its own (a glTF file's scene): a warm key and a
         // cool fill, from the material preview's directions, and a faint
         // ambient (the default `Ambient`), so nothing is black.
         if world.storage::<Light>().is_none_or(|s| s.is_empty()) {
             if world.storage::<Ambient>().is_none_or(|s| s.is_empty()) {
                 let ambient = world.spawn();
+                world.insert(ambient, Parent::new(root));
                 world.insert(ambient, Ambient::default());
             }
             let lights = [(-0.6, -0.9, Vec3::new(1.0, 0.95, 0.88), 2.5), (2.2, -0.35, Vec3::new(0.55, 0.65, 0.9), 0.8)];
             for (yaw, pitch, color, intensity) in lights {
                 let light = world.spawn();
+                world.insert(light, Parent::new(root));
                 world.insert(light, Transform::from_rotation(Quat::from_euler(EulerRot::YXZ, yaw, pitch, 0.0)));
                 world.insert(light, Light::directional(color, intensity));
             }
@@ -132,11 +142,12 @@ impl SceneView {
         {
             icons.show(&mut world); // (the sprites keep their materials)
         }
-        let globals = world.spawn();
+        let globals = root;
         world.insert(globals, RenderSceneGlobals { time: 0.0, clear_color: clear });
         let cameras = world.storage::<Camera>().map_or(0, |s| s.iter().count());
         if cameras == 0 {
             let (camera, framing) = (world.spawn(), framing(&world));
+            world.insert(camera, Parent::new(root));
             world.insert(camera, framing.camera);
             world.insert(camera, WorldTransform(framing.transform().to_matrix()));
         }

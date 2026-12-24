@@ -32,23 +32,39 @@ use std::{cmp::Ordering, ops::Range};
 
 use okami_asset::AssetKey;
 
-use crate::{Gpu, MAX_VIEWS};
+use crate::{Gpu, MAX_FRUSTUMS};
 
-/// A draw's instances in each view (the same for a kind that isn't
-/// culled): `get(view)` is the range a pass drawing `view` draws.
+/// A draw's instances in each frustum's section (the same for every
+/// frustum when nothing was culled): `get(f)` is the range a pass drawing
+/// frustum `f` draws.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub(crate) struct ViewRanges([Range<u32>; MAX_VIEWS]);
+pub(crate) struct ViewRanges {
+    /// Per frustum; empty when `shared` holds for all.
+    per: Vec<Range<u32>>,
+    shared: Option<Range<u32>>,
+}
 
 impl ViewRanges {
     pub(crate) fn get(&self, view: usize) -> Range<u32> {
-        self.0.get(view).cloned().unwrap_or_default()
+        match &self.shared {
+            Some(range) => range.clone(),
+            None => self.per.get(view).cloned().unwrap_or_default(),
+        }
+    }
+
+    /// Frustum `view`'s range, the others before it empty if not set.
+    pub(crate) fn set(&mut self, view: usize, range: Range<u32>) {
+        if self.per.len() <= view {
+            self.per.resize(view + 1, 0..0);
+        }
+        self.per[view] = range;
     }
 }
 
-/// The same instances in every view.
+/// The same instances in every frustum.
 impl From<Range<u32>> for ViewRanges {
     fn from(range: Range<u32>) -> Self {
-        Self(std::array::from_fn(|_| range.clone()))
+        Self { per: Vec::new(), shared: Some(range) }
     }
 }
 
@@ -83,8 +99,8 @@ struct Entry<S, M, I> {
     /// How far from the camera it is: the order of blended ones.
     depth: f32,
     instance: I,
-    /// The views that see it, a bit each.
-    views: u8,
+    /// The frustums that see it, a bit each.
+    views: u64,
     /// This instance's parameter block, in `InstanceBatches::blocks`.
     block: Range<usize>,
 }
@@ -156,7 +172,7 @@ impl<S: Ord + Copy, M: Ord + Copy, I: InstanceData> InstanceBatches<S, M, I> {
         key: BatchKey<S, M>,
         depth: f32,
         instance: I,
-        views: u8,
+        views: u64,
         write_block: impl FnOnce(&mut Vec<u8>),
     ) {
         if views == 0 {
@@ -220,8 +236,8 @@ impl<S: Ord + Copy, M: Ord + Copy, I: InstanceData> InstanceBatches<S, M, I> {
         }
 
         // The instances, a section per view (in batch order in each).
-        let views = views.clamp(1, MAX_VIEWS);
-        let wanted = ((1u16 << views) - 1) as u8;
+        let views = views.clamp(1, MAX_FRUSTUMS);
+        let wanted = crate::frame::bits(views);
         let shared = self.entries.iter().all(|e| e.views & wanted == wanted);
         for view in 0..if shared { 1 } else { views } {
             for batch in &mut self.batches {
@@ -238,7 +254,7 @@ impl<S: Ord + Copy, M: Ord + Copy, I: InstanceData> InstanceBatches<S, M, I> {
                 if shared {
                     batch.instances = range.into();
                 } else {
-                    batch.instances.0[view] = range;
+                    batch.instances.set(view, range);
                 }
             }
         }

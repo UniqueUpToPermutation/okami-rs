@@ -10,7 +10,7 @@ use crate::{
     FontBackend, MaterialBackend, TextQuery,
     draws::{DrawList, TEXT_DRAWS},
     frame::{FRAME, FrameInfo},
-    visibility::{MAIN_VIEW, VISIBLE, Visible},
+    visibility::{VISIBLE, Visible},
     instancing::{BatchKey, InstanceBatches, InstanceData},
 };
 
@@ -104,8 +104,8 @@ impl Block for TextPrep {
         let (fonts, materials) = (fonts.view(), materials.view());
         let visible = io.read(self.visible);
         for (entity, (draw, string, transform, values)) in draws.view().iter() {
-            // Text is drawn by the camera's passes only.
-            let seen = visible.mask(entity) & (1 << MAIN_VIEW);
+            // Text is drawn by the cameras' passes only.
+            let seen = visible.mask(entity) & frame.camera_frustums();
             if seen == 0 {
                 continue;
             }
@@ -135,7 +135,7 @@ impl Block for TextPrep {
             }
         }
         // Drawn by the camera only: one view.
-        b.instances.upload(context.gpu(), 1);
+        b.instances.upload(context.gpu(), frame.frustums.len());
         if b.instances.batches().is_empty() {
             return;
         }

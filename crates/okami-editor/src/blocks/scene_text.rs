@@ -10,7 +10,7 @@ use std::{
 
 use okami_block::{Block, In, Io, Out, Ports};
 use okami_content::Importer;
-use okami_visual::RenderSceneGlobals;
+use okami_visual::{RenderSceneGlobals, View};
 use okami_ecs::{AssetStore, Despawn, PrefabInstance, Query, Prefab, PrefabBackend, PrefabImporter, Spawn, Store};
 use okami_protocol::scene::{SceneCommand, SceneEvent};
 use okami_visual::okami_asset::{ContentPort, Resource, import::LoadContext};
@@ -63,6 +63,15 @@ pub struct SceneText {
     #[output]
     pub globals: Out<Store<RenderSceneGlobals>>,
     clear_color: glam::Vec4,
+    /// The editor's camera, outside every scene: shown the edited one.
+    #[output]
+    pub shows: Out<Store<View>>,
+    camera: okami_ecs::Entity,
+    /// The tab isn't visible: the edited scene's root is
+    /// [`Disabled`](okami_ecs::Disabled), its view not drawn.
+    #[output]
+    pub disabled: Out<Store<okami_ecs::Disabled>>,
+    hidden: bool,
     #[output]
     pub despawn: Out<Despawn>,
     #[output]
@@ -74,7 +83,7 @@ pub struct SceneText {
 }
 
 impl SceneText {
-    pub fn new(load: LoadContext, path: Option<String>, clear_color: glam::Vec4) -> Self {
+    pub fn new(load: LoadContext, path: Option<String>, clear_color: glam::Vec4, camera: okami_ecs::Entity) -> Self {
         Self {
             load,
             path,
@@ -91,6 +100,10 @@ impl SceneText {
             prefabs: Out::default(),
             globals: Out::default(),
             clear_color,
+            shows: Out::default(),
+            camera,
+            disabled: Out::default(),
+            hidden: false,
             despawn: Out::default(),
             backends: Out::default(),
             edited_out: Out::default(),
@@ -120,6 +133,10 @@ impl SceneText {
         let root = io.write(self.spawn).spawn();
         io.write(self.prefabs).set(root, PrefabInstance::new(scene.clone()));
         io.write(self.globals).set(root, RenderSceneGlobals { time: 0.0, clear_color: self.clear_color });
+        io.write(self.shows).set(self.camera, View::showing(root));
+        if self.hidden {
+            io.write(self.disabled).set(root, okami_ecs::Disabled);
+        }
         if let Some(old) = self.scene.replace(scene) {
             self.retired.push_back(old);
         }
@@ -142,6 +159,16 @@ impl Block for SceneText {
         let phase = *io.read(self.phase);
         let mut events = Vec::new();
         for command in io.read(self.commands).iter() {
+            if let SceneCommand::Visible { on } = *command {
+                self.hidden = !on;
+                if let Some(root) = self.edited.root {
+                    match on {
+                        true => io.write(self.disabled).remove(root),
+                        false => io.write(self.disabled).set(root, okami_ecs::Disabled),
+                    }
+                }
+                continue;
+            }
             let SceneCommand::Scene { text, path } = command else { continue };
             // Another file: its own generators' outputs, and made anew.
             if let Some(path) = path

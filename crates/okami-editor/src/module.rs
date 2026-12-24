@@ -36,7 +36,7 @@ use okami_preview::{
 };
 use okami_protocol::scene::SceneCommand;
 use okami_visual::{
-    Camera, Transform, ViewCamera,
+    Camera, Transform, View,
     glam::Vec4,
     okami_asset::{Asset, ContentPort, Font, Material, Mesh, Shader, Skeleton, Texture, import::{BrushSet, LoadContext}},
 };
@@ -112,7 +112,7 @@ pub fn add_editor(
         let mut world = ecs.world_mut();
         let camera = world.spawn();
         world.insert(camera, EditorOnly);
-        world.insert(camera, ViewCamera);
+        world.insert(camera, View::default());
         world.insert(camera, Camera::default());
         world.insert(camera, Transform::default());
         camera

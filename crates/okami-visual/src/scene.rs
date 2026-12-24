@@ -24,7 +24,7 @@ use okami_ecs::{Component, ComponentError, ComponentRegistry, DatabaseDelta, Que
 use glam::Vec4;
 
 use crate::{
-    Ambient, Camera, CullCamera, EditorIcon, Light, Param, ParamType, Transform, ViewCamera,
+    Ambient, Camera, CullCamera, EditorIcon, Light, Param, ParamType, Transform,
     params::{ParamName, ParamValue},
     skinned_mesh::SkinnedDraw,
     sprite::SpriteDraw,
@@ -302,6 +302,8 @@ impl Component for MaterialValues {}
 /// Every component the renderer reads: what a sim watches and sends
 /// ([`RenderDelta`]). Applied in this order, despawns last.
 pub type RenderSet = (
+    // First: the hierarchy (which scene each entity is in) before the rest.
+    okami_ecs::Parent,
     WorldTransform,
     MeshDraw,
     SkinnedDraw,
@@ -313,7 +315,8 @@ pub type RenderSet = (
     RenderSceneGlobals,
     MaterialValues,
     Camera,
-    ViewCamera,
+    crate::View,
+    okami_ecs::Disabled,
     CullCamera,
     Sky,
     Light,
@@ -331,7 +334,7 @@ pub type RenderDelta = DatabaseDelta<RenderSet>;
 pub type GlobalsQuery = Query<(RenderSceneGlobals, Option<MaterialValues>)>;
 /// Cameras, where their entities are, and which is chosen to look
 /// through ([`looked_through`](crate::looked_through)).
-pub type CameraQuery = Query<(Camera, Option<WorldTransform>, Option<ViewCamera>)>;
+pub type CameraQuery = Query<(Camera, Option<WorldTransform>, Option<crate::View>)>;
 /// Cameras culled from instead of the scene's (the first is used).
 pub type CullCameraQuery = Query<(CullCamera, Option<WorldTransform>)>;
 /// Skies (the first is drawn).

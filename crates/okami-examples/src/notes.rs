@@ -8,7 +8,7 @@
 //! for MIDI to reach the engine as a module.)
 
 use okami_block::{Block, In, Io, Out, Ports};
-use okami_ecs::{Component, Despawn, Query, Spawn, Store};
+use okami_ecs::{Component, Despawn, Parent, ParentQuery, Query, Spawn, Store};
 use okami_engine::ModuleError;
 use okami_sim::{Game, SIM_STEP, SimStep};
 use okami_visual::{
@@ -72,8 +72,13 @@ pub struct Play {
     pub sparks: In<Query<(Spark,)>>,
     #[input]
     pub values: In<Query<(MaterialValues,)>>,
+    /// The keys' scene: the sparks are made in it (docs/design/scene-forest.md).
+    #[input]
+    pub parents: In<ParentQuery>,
     #[output]
     pub spawn: Out<Spawn>,
+    #[output]
+    pub set_parents: Out<Store<Parent>>,
     #[output]
     pub despawn: Out<Despawn>,
     #[output]
@@ -113,7 +118,9 @@ impl Play {
             keys: In::default(),
             sparks: In::default(),
             values: In::default(),
+            parents: In::default(),
             spawn: Out::default(),
+            set_parents: Out::default(),
             despawn: Out::default(),
             set_sparks: Out::default(),
             set_draws: Out::default(),
@@ -168,6 +175,9 @@ impl Block for Play {
             let strike = Strike { key: MELODY[step as usize % MELODY.len()], time: step as f64 * STEP, velocity };
             self.last_strike[strike.key] = Some(strike);
             let spark = io.write(self.spawn).spawn();
+            if let Some((key, _)) = io.read(self.keys).view().iter().next() {
+                io.write(self.set_parents).set(spark, Parent::new(io.read(self.parents).view().scene_of(key)));
+            }
             io.write(self.set_sparks).set(spark, Spark(strike));
             io.write(self.set_draws).set(spark, MeshDraw::new(self.spark_mesh.clone(), self.spark_material.clone()));
             let (placement, values) = self.spark(strike, time);

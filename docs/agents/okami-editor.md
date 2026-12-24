@@ -54,8 +54,8 @@ Design: [design/editor-blocks.md](../design/editor-blocks.md). `add_editor`
 (module.rs) builds it, `Phased<EditorBegin, EcsParallel<EditorParallel>,
 EditorEnd>` (`EditorRoot`), on the **play workstream's `Ecs`** (found by
 its label; none: a world of its own, and ▶ says it can't play), with the
-scene's globals and the **editor's camera** (`EditorOnly`, `ViewCamera`,
-`Camera`, `Transform`) made in it; `EditorHandles` are what the module
+scene's globals and the **editor's camera** (`EditorOnly`, `View` (into main, showing
+the edited root), `Camera`, `Transform`) made in it; `EditorHandles` are what the module
 and `Session` connect. The module docs of `blocks/mod.rs` draw every
 block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
 `EDITED`, ...); each reads the commands it cares about from `COMMANDS`.
@@ -207,7 +207,9 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
 **The editor's camera** (`view`): the orbit camera (`OrbitCamera`; a drag
 turns, Shift or the middle button pans, the wheel zooms: `Looking`, shared
 with `play view`), written to the editor's camera when it changes; the
-renderer looks through the camera with the `ViewCamera`, the editor's. The
+renderer draws the editor's camera, the one with a `View`; while the tab
+is hidden (`visible { on: false }`) the edited root is `Disabled` and
+nothing is drawn. The
 scene's cameras stay in the world. **Home** (`home`, and the first text):
 the scene's camera (`OrbitCamera::looking`, turning around a point as far
 ahead as the middle of what the scene draws: `distance_ahead`), else every
@@ -284,7 +286,7 @@ editor's Parallel phase is skipped and the editor **forwards**
   `WINDOW_INPUT`, `ALL_INPUT`, as a window does in a game; through off lets
   go of held buttons and says `Left`. `publish frame` mails the view when
   it changes (`PlayMail::View`: the play's `follow editor view` places the
-  editor's camera, or gives the scene's camera the `ViewCamera`) and a
+  editor's camera, or copies the scene camera's lens and placement onto it) and a
   step with each frame (one at a time); the play's steps (`PLAYED`) come
   back with their deltas, appended to the frames'.
 - **StopAsked** (■): held input let go, `PlayMail::Stop`. **Stopping**:

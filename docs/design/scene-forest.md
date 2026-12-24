@@ -38,13 +38,49 @@ Status: **draft** (2026-12-23). Decided by the owner; replaces
    clear colour) and the scene's `MaterialValues` on the root. The sim's
    `SceneClock` gives a root placed from a scene file its globals, and keeps
    each root's time from the step that made it; the editor's `scene text`
-   gives the edited scene's root its globals. The renderer still draws the
-   first globals it finds (step 2). `SIM_STEP` stays the default scene's.
-2. **Views per scene**: a view component on a camera entity; the renderer
-   draws each view through its camera, only that camera's scene, with that
-   scene's globals (culling is per view already; picking). The editor's
-   camera has no parent, so it's a scene of its own now: it moves under the
-   edited scene's root, or names the scene it looks at.
+   gives the edited scene's root its globals. `SIM_STEP` stays the
+   default scene's.
+2. **Every active view drawn** (built 2026-12-23; owner: "the renderer should
+   just render all views that are active"; "a disabled tag ... we do not
+   draw scenes that are disabled"):
+   - **`View { target, shows }`** on a camera entity replaces the
+     `ViewCamera` marker: `target` names where it's drawn (`"main"`: the
+     render workstream's own target, the window or the helper's image;
+     another name: an offscreen target the program registers with the
+     renderer, e.g. an editor tab's image; unknown names are skipped);
+     `shows` is the scene a camera outside it shows (the editor's camera:
+     the edited root), else the camera's own scene. One view per target.
+   - **`Disabled`**, a marker component on a scene's root: its views aren't
+     drawn. (A component, not one of the project's tags: tags are names a
+     project declares; this one is the engine's, and travels to the
+     renderer with the rest of `RenderSet`, as does `Parent`.)
+   - **The renderer draws every active view each frame**: `Frame` makes one
+     `FrameView` per view (its camera, globals, lights, sky and ambient from
+     its scene, its shadow cascades); the frustums of every view in one
+     list, each knowing its view and whether it's the camera's or a
+     cascade's; `Visible` a `u64` mask per entity (up to 64 frustums);
+     each kind uploads a section of instances per frustum and records a
+     bundle per view; the colour, tone-mapping and ID passes run per view
+     into its target (picks name their target).
+   - **A bounds tree per scene root** (as collision keeps a TLAS per root):
+     each view culls against its own scene's tree; an entity without a box
+     (sprites, text) is seen by its own scene's views only. Entities that
+     are roots themselves share one "top" tree, so a flat hand-built world
+     stays one tree; every view walks it. A view with no scene (no View
+     anywhere: the first camera into main, a parentless camera) sees
+     every tree.
+   - **The editor's tabs**: the extension says `visible { on }` when its
+     tab is shown or hidden (and once on ready, if hidden); `scene text`
+     puts `Disabled` on the edited root while hidden (on a root it makes
+     while hidden too). During Play the command waits until ■, so a tab
+     hidden while playing draws until then.
+   - **Limits, as built**: a material's values come from the first view's
+     scene (one buffer per material); a sprite's depth sort is by the
+     first view that sees it; picks go through one view (the one into
+     main, else the first); more than 64 frustums (views and their
+     cascades) are skipped with a warning. Play's look-through copies the
+     scene camera's lens and placement onto the editor's camera (the View
+     stays there), a step behind the game.
 3. **The editor serves several tabs** from one helper: a root per tab, its
    view and selection on the root.
 4. **Scenes kept apart**: behaviours' entities by name, tags, `child { tag
@@ -55,6 +91,7 @@ Status: **draft** (2026-12-23). Decided by the owner; replaces
 - How a block that keeps per-entity bookkeeping (entities seen, started,
   waiting) keeps it apart per scene: by entity is enough while entity ids
   are unique, which they are (one allocator).
-- How the editor serves several tabs: a root per tab in the editor's world,
-  and the renderer drawing each root's camera into its own view.
+- How the editor serves several tabs (step 3): a root per tab in the
+  editor's world, a camera with a `View` into the tab's named target
+  (`Target::with_named`), picks per target.
 - Which systems need a structure per root beyond collision.

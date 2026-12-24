@@ -97,6 +97,10 @@ pub enum SceneCommand {
     /// has it), or through the editor's orbit camera, from there. Turning,
     /// panning or zooming the view turns it off. Off to start.
     Through { on: bool },
+    /// Whether the editor's tab is visible: a hidden tab's scene is
+    /// switched off (`Disabled` on its root: not drawn;
+    /// docs/design/scene-forest.md). Visible to start.
+    Visible { on: bool },
     /// Play the scene as the game would (`on`: from the text as it is
     /// now, in a world of its own: behaviours, animations, the game's
     /// blocks), or stop and show the text's scene again. Answered by
@@ -555,6 +559,8 @@ mod tests {
         assert_eq!(snap, SceneCommand::Snap(Snap { on: false, rotate_degrees: 5.0, ..Snap::default() }));
         let through: SceneCommand = serde_json::from_str(r#"{"type":"through","on":true}"#).unwrap();
         assert_eq!(through, SceneCommand::Through { on: true });
+        let visible: SceneCommand = serde_json::from_str(r#"{"type":"visible","on":false}"#).unwrap();
+        assert_eq!(visible, SceneCommand::Visible { on: false });
         let play: SceneCommand = serde_json::from_str(r#"{"type":"play","on":true}"#).unwrap();
         assert_eq!(play, SceneCommand::Play { on: true });
         assert_eq!(serde_json::to_string(&SceneEvent::Playing { on: false }).unwrap(), r#"{"type":"playing","on":false}"#);
