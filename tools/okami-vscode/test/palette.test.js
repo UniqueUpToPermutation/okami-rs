@@ -170,6 +170,7 @@ test("a Rust brush registered by a loop or a constant is found where its name is
 test("the palette asks for a grid until brush mode has one to paint", () => {
   assert.strictEqual(palette.paletteEmpty({ paintBase: null }, [{}]), "Select a grid to paint.", "nothing selected: no brushes shown");
   assert.strictEqual(palette.paletteEmpty({ paintBase: "voxels" }, [{}]), null);
+  assert.match(palette.paletteEmpty({ paintBase: "csg" }, []), /CSG object's geometry/);
   assert.strictEqual(palette.paletteEmpty({ paintBase: "pixels", paintSets: ["walls"] }, []), "No brushes in this grid's sets.");
   assert.strictEqual(palette.paletteEmpty({ paintBase: "voxels", paintSets: [] }, []), "The game has no brushes.");
 });

@@ -87,6 +87,8 @@ test("Ctrl or Cmd pressed and let go with the pointer still: the pointer said ag
   // Brush mode on (as the page was left), but no grid selected: nothing painted, no badge.
   assert.strictEqual(page.byId("paint-mode").className, "", "no grid selected: no painting");
   assert.ok(!page.byId("paint-tools").classList.contains("on"));
+  page.fire("window", "message", { data: { type: "paint-allowed", kinds: null, base: "csg" } });
+  assert.ok(!page.byId("paint-tools").classList.contains("on"), "a CSG object: no painting tools");
   page.fire("window", "message", { data: { type: "paint-allowed", kinds: null, base: "voxels" } });
   assert.ok(page.byId("paint-tools").classList.contains("on"), "a grid selected: its tools");
   const still = { clientX: 50, clientY: 40, button: 0, pointerId: 1, ctrlKey: false, metaKey: false, shiftKey: false };

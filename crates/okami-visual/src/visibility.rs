@@ -574,9 +574,17 @@ impl Block for Visibility {
         let frustums: Vec<_> = frame.frustums.iter().map(|f| (f.frustum, frame.views[f.view].scene)).collect();
         let parents = io.read(self.parents);
         let parents = parents.view();
-        let entities = parents.world().into_iter().flat_map(|world| world.entities()).map(|e| (e, parents.scene_of(e)));
+        let entities = parents.world().into_iter().flat_map(drawn_entities);
         visible.compute(&io.read(self.bounds), &frustums, frame.visibility.cull, entities, &mut self.scratch);
     }
+}
+
+/// Every entity of `world` that may be drawn, with its scene: all but the
+/// hidden ([`okami_ecs::Hidden`], theirs or an ancestor's), which no
+/// frustum sees, so no pass (colour, shadows, the ID pass: no picking
+/// what you can't see) draws them.
+fn drawn_entities(world: &okami_ecs::World) -> impl Iterator<Item = (Entity, Entity)> + '_ {
+    world.entities().filter(|&e| !world.is_hidden(e)).map(|e| (e, world.scene_of(e)))
 }
 
 /// Draws the bounding volume tree, when the project asks
@@ -810,6 +818,21 @@ mod tests {
         drawn.wait(Source::Font(key(2)));
         assert_eq!(drawn.sources, [Some(Source::Mesh(key(1))), Some(Source::Font(key(2)))]);
         assert!(drawn.waiting);
+    }
+
+    #[test]
+    fn hidden_entities_and_what_is_under_them_are_not_drawn() {
+        let mut world = World::new();
+        let (root, lamp, light, other) = (world.spawn(), world.spawn(), world.spawn(), world.spawn());
+        world.insert(lamp, okami_ecs::Parent::new(root));
+        world.insert(light, okami_ecs::Parent::new(lamp));
+        world.insert(other, okami_ecs::Parent::new(root));
+        let drawn = |world: &World| drawn_entities(world).collect::<Vec<_>>();
+        assert_eq!(drawn(&world).len(), 4);
+        world.insert(lamp, okami_ecs::Hidden);
+        assert_eq!(drawn(&world), [(root, root), (other, root)], "the lamp and its light left out");
+        world.remove::<okami_ecs::Hidden>(lamp);
+        assert_eq!(drawn(&world).len(), 4, "drawn again");
     }
 
     #[test]

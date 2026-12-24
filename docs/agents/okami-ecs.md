@@ -261,7 +261,7 @@ blocks, port marks, order edges and `MergeMode::Drain`
   the blanket impls don't overlap), `QueryData` (tuples of 1–8 terms;
   `candidates` = the smallest required set), `Query<Q>` (the pin's value:
   the ECS handle + matching entities, refreshed by database load, or by hand
-  with `refresh_from(&ecs)` outside a workstream; capacity kept), `QueryView` (`query.view()` borrows the world: `iter()`, `get()`; per scene (scene-forest.md step 4): `scene_of(entity)`, `by_scene()` (each scene's root and its matches, `ByScene`), `in_scene(root)`).
+  with `refresh_from(&ecs)` outside a workstream; capacity kept), `QueryView` (`query.view()` borrows the world: `iter()`, `get()`; per scene (scene-forest.md step 4): `scene_of(entity)` (and `World::is_hidden(entity)`: it or an ancestor has `Hidden`, not drawn but simulated, csg.md §9), `by_scene()` (each scene's root and its matches, `ByScene`), `in_scene(root)`).
   `Marked for Query<Q>` carries `QueryInfo { port: PortType, refresh }`.
 - `store.rs`: `Store<T>` (`set`, `remove`), `Spawn` (`spawn()` → a
   placeholder), `Despawn`, `Instantiate` (`instantiate(&scene, parent)`

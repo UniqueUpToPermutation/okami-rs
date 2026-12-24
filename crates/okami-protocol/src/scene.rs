@@ -236,6 +236,9 @@ pub enum BrushBase {
     Voxels,
     /// A pixel grid: painted.
     Pixels,
+    /// A CSG object (selected, or one of its primitives): its geometry
+    /// edited, what its face brushes made hidden.
+    Csg,
 }
 
 /// What a drag of the painting tool paints, on the plane it began on.

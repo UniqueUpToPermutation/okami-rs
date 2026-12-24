@@ -402,7 +402,11 @@ globals + parts length. Mapping them back to the user file is a known TODO.
    or changed, moved in the tree; then **`Visibility`** (after both): the
    tree of each scene root (and the shared tree of parentless entities)
    walked once per frustum of a view showing that scene → `Visible`, a
-   `u64` mask per entity.
+   `u64` mask per entity. A hidden entity (`okami_ecs::Hidden`, its own or
+   an ancestor's: `World::is_hidden`; in `RenderSet`) gets no bits
+   (`drawn_entities`), so no pass draws it: colour, shadows, the ID pass
+   (not picked) and its editor icon (a sprite on it). `Frame` leaves
+   hidden lights out of the lights uniform.
 4. **The prep blocks** (side by side), each iterating its query (order = the
    draw component's storage order) and skipping draws without backends
    or with a material of another kind; mesh and skinned skip draws no view

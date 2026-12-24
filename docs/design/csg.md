@@ -393,6 +393,27 @@ Tangents from the projection, for normal maps.
   brush there turns brush mode on.
 - Not yet: the CSG base (steps 2–3).
 
+
+## As built (§9 step 2: `Hidden`)
+
+- `okami_ecs::Hidden` beside `Disabled`, and `World::is_hidden(e)` (it or
+  an ancestor; cheap when nothing is hidden). Not registered: never read
+  from or written to a scene file.
+- The renderer: `Hidden` is in `RenderSet`; `Visibility` gives hidden
+  entities no frustum (`drawn_entities`), so colour, shadows and the ID
+  pass leave them out (not picked; their editor icons, sprites on them,
+  go too); `Frame` leaves hidden lights out. Nothing else reads it: they
+  run and collide as before.
+- `CsgMade { object, by_brush }`: `by_brush` on what face brush types
+  made, not on the object's meshes or collider.
+- The editor's `hide made` block: brush mode on and a CSG object selected
+  (or a primitive of one), its `by_brush` entities get `Hidden`; off, or
+  the selection elsewhere, they lose it. Worked out each step from the
+  world, so rebuilds (new made entities) are covered.
+- `paint_sets { base: csg }` with a CSG object selected: the page doesn't
+  paint (the gizmo edits the primitives, clicks select) and the palette
+  says the geometry is being edited.
+
 ## 8. Answered (owner, 2026-12-24)
 
 Inline face brushes first (decision 5); no nesting (decision 6);

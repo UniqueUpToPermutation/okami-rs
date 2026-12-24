@@ -60,6 +60,7 @@ function allowedKinds(editor) {
  */
 function paletteEmpty(editor, groups) {
   if (!editor.paintBase) return "Select a grid to paint.";
+  if (editor.paintBase === "csg") return "Editing the CSG object's geometry: what its face brushes made is hidden.";
   if (groups.length) return null;
   return (editor.paintSets || []).length ? "No brushes in this grid's sets." : "The game has no brushes.";
 }

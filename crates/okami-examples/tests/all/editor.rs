@@ -34,6 +34,10 @@ color = [1, 0, 0, 1]
 index = 0
 "##;
 
+/// The marker face brush type's properties: none.
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct Marker {}
+
 fn session() -> Session {
     let mut registry = okami_engine::Registry::new();
     okami_content::register(&mut registry);
@@ -67,6 +71,20 @@ fn session() -> Session {
             vec![okami_sim::voxel::MadeEntity::new("tile").with(place).with(draw)]
         })
         .set("tiles");
+        // A face brush type: a crate on the face, beside it
+        // (csg_brush_mode_hides_what_faces_made).
+        let (mesh, material) = (
+            okami_examples::load::<okami_visual::okami_asset::Mesh>(game, "scenes/main.scene.toml#cube.mesh")?,
+            okami_examples::load::<okami_visual::okami_asset::Material>(game, "scenes/main.scene.toml#cube.material")?,
+        );
+        game.face_brush_type::<Marker>("marker", move |_, face| {
+            let at = face.centre + face.normal * 0.5;
+            let draw = okami_visual::static_mesh::MeshDraw::new(mesh.clone(), material.clone());
+            okami_sim::FaceMade {
+                look: Some(okami_sim::MaterialBrush::default()),
+                entities: vec![okami_sim::voxel::MadeEntity::new("crate").with(okami_visual::Transform::from_translation(at)).with(draw)],
+            }
+        });
         Ok(())
     });
     let out = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("content").join("editor");
@@ -385,6 +403,7 @@ fn a_scene_from_text_is_drawn_and_its_entities_moved_turned_and_scaled_with_the_
     clicks_add_and_take_away(&mut session);
     drops_place(&mut session);
     csg_faces_picked(&mut session);
+    csg_brush_mode_hides_what_faces_made(&mut session);
     default_material(&mut session);
     icons_show(&mut session);
     visualizers_in_play(&mut session);
@@ -705,6 +724,47 @@ fn csg_faces_picked(session: &mut Session) {
 /// A mesh dropped without a material wears the engine's default one
 /// (`engine:materials/default.gen.toml`): a purple and orange checker,
 /// both colours somewhere on the cube.
+/// Brush mode on a CSG object (csg.md §9): what its face brushes made is
+/// `Hidden` (not drawn, not picked), its meshes still drawn; back when
+/// brush mode goes off.
+fn csg_brush_mode_hides_what_faces_made(session: &mut Session) {
+    use okami_ecs::Hidden;
+    let scene = "[[entity]]\nname = \"room\"\n[entity.Transform]\n[entity.Csg]\n\n\
+                 [[entity]]\nname = \"floor\"\nparent = \"room\"\n[entity.Transform]\ntranslation = [0, -0.5, 0]\n\
+                 [entity.CsgShape]\nshape = { box = { size = [6, 1, 6] } }\nfaces.top = { type = \"marker\" }\n";
+    assert_eq!(session.scene(scene), Ok(2));
+    session.select(None);
+    session.home();
+    // The crate sits on the floor's middle, where the view looks.
+    let centre = Vec2::new(WIDTH as f32 / 2.0, HEIGHT as f32 / 2.0);
+    let crates = |session: &Session| -> Vec<bool> {
+        let world = session.world();
+        let made: Vec<_> = world.entities().filter(|&e| world.get::<okami_sim::CsgMade>(e).is_some_and(|m| m.by_brush)).collect();
+        made.into_iter().map(|e| world.get::<Hidden>(e).is_some()).collect()
+    };
+    let mut with = render_until_drawn(session);
+    for _ in 0..200 {
+        if !crates(session).is_empty() {
+            break;
+        }
+        with = session.render().unwrap();
+    }
+    assert_eq!(crates(session), [false], "the face brush made its crate, drawn");
+    session.set_brush(true);
+    session.select(Some(1)); // the floor: its object is what brush mode works on
+    let mut without = session.render().unwrap();
+    for _ in 0..3 {
+        without = session.render().unwrap();
+    }
+    assert_eq!(crates(session), [true], "hidden while brush mode is on the object");
+    assert_eq!(session.paint_bases.last(), Some(&Some(BrushBase::Csg)));
+    assert_ne!(pixel(&with, centre), pixel(&without, centre), "the crate isn't drawn");
+    session.set_brush(false);
+    session.render().unwrap();
+    assert_eq!(crates(session), [false], "drawn again with brush mode off");
+    session.select(None);
+}
+
 fn default_material(session: &mut Session) {
     let plain = SCENE.replace("material = \"#cube.material\"\n", "").replace("color = [1, 0, 0, 1]\n", "");
     assert!(!plain.contains("material ="));

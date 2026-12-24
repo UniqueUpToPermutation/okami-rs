@@ -345,7 +345,10 @@ Parallel phase is skipped, `RUN_PARALLEL`).
 `SimParallel` and in `editor_blocks`. It rebuilds an object whenever its
 `Csg`, or one of its primitives' `CsgShape`, `Transform` or `Parent`,
 changes. On a rebuild it despawns what it made before (`CsgMade`) and makes
-one `MeshDraw` entity per material under the object. Its meshes are
+one `MeshDraw` entity per material under the object, each marked
+`CsgMade { object, by_brush: false }` (its collider's too); what face
+brush types make is `by_brush: true` (what the scene editor's brush mode
+hides, `Hidden`; csg.md §9). Its meshes are
 inserted into the registry through a `ContentPort::from_fn` that queues the
 requests, then sent through the block's `Outbox<LoadRequest<Mesh>>` (which
 requests `Mesh::LOAD`), so content passes them on to the renderer.

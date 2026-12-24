@@ -338,10 +338,10 @@ function setMode(next) {
 
 /** Brush mode on: kept across the page's reloads. */
 let brush = !!(vscode.getState() || {}).brush || (vscode.getState() || {}).mode === "paint";
-/** What brush mode works on (`voxels`, `pixels`; null: nothing selected to paint). @type {string | null} */
+/** What brush mode works on (`voxels`, `pixels`, `csg`; null: nothing selected for it). @type {string | null} */
 let brushBase = null;
-/** Whether clicks paint now: brush mode on, a grid selected, not playing. */
-const paintingNow = () => brush && brushBase !== null && !play.classList.contains("on");
+/** Whether clicks paint now: brush mode on, a grid selected, not playing (a CSG object: the gizmo edits it, clicks select). */
+const paintingNow = () => brush && (brushBase === "voxels" || brushBase === "pixels") && !play.classList.contains("on");
 /** @param {boolean} on */
 function setBrush(on) {
   brush = on;

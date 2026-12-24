@@ -79,6 +79,17 @@ pub struct Disabled;
 
 impl Component for Disabled {}
 
+/// Not drawn, on an entity: it and everything under it (docs/design/csg.md
+/// §9). Unlike [`Disabled`] it's still simulated: its blocks run, it
+/// collides; the renderer leaves it out of every pass, so it can't be
+/// picked either ([`World::is_hidden`](crate::World::is_hidden)). The
+/// scene editor's state (brush mode on a CSG object hides what its face
+/// brushes made), never written to a scene file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Hidden;
+
+impl Component for Hidden {}
+
 /// Entities' parents, for finding their scenes in a block:
 /// `io.read(self.parents).view().scene_of(e)`.
 pub type ParentQuery = Query<(Parent,)>;

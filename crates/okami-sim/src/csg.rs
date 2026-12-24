@@ -404,6 +404,10 @@ pub(crate) fn note_face_types(types: Vec<ContentTypeInfo>) {
 #[derive(Debug, Clone, PartialEq)]
 pub struct CsgMade {
     pub object: Entity,
+    /// Made by a face brush (a lamp's light, grass tufts), not the object's
+    /// own meshes or collider: what the scene editor's brush mode hides
+    /// (csg.md §9).
+    pub by_brush: bool,
 }
 
 impl Component for CsgMade {
@@ -623,7 +627,7 @@ impl Block for CsgKeeper {
                         let id = spawn.spawn();
                         parents.set(id, Parent::new(object));
                         transforms.set(id, Transform::IDENTITY);
-                        marks.set(id, CsgMade { object });
+                        marks.set(id, CsgMade { object, by_brush: false });
                         let shape = ColliderShape::Mesh { mesh };
                         colliders.set(id, Collider { shape, offset: Vec3::ZERO, layers: csg.layers, mask: csg.mask });
                     }
@@ -691,7 +695,7 @@ impl Block for CsgKeeper {
                 let id = spawn.spawn();
                 parents.set(id, Parent::new(object));
                 transforms.set(id, Transform::IDENTITY);
-                marks.set(id, CsgMade { object });
+                marks.set(id, CsgMade { object, by_brush: false });
                 draws.set(id, MeshDraw::new(mesh, material));
             }
         }
@@ -738,7 +742,7 @@ fn spawn_made(
         entities.iter().map(|e| e.parent.as_deref().and_then(|p| named.get(p).copied()).unwrap_or(object)).collect();
     for ((entity, id), parent) in entities.into_iter().zip(ids).zip(parent_of) {
         parents.set(id, Parent::new(parent));
-        marks.set(id, CsgMade { object });
+        marks.set(id, CsgMade { object, by_brush: true });
         for component in entity.components {
             if component.as_any().is::<Transform>() {
                 if let Ok(transform) = component.into_any().downcast::<Transform>() {

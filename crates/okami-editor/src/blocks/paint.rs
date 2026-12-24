@@ -361,6 +361,9 @@ pub struct Paint {
     pub grids: In<Grids>,
     #[input]
     pub pixel_grids: In<PixelGrids>,
+    /// CSG objects: brush mode's other base (no painting; `paint_sets` says it).
+    #[input]
+    pub csgs: In<Query<(okami_sim::Csg,)>>,
     #[input]
     pub selected: In<Query<(Selected,)>>,
     #[input]
@@ -775,7 +778,10 @@ impl Paint {
                     Some((g, ..)) => (Some(BrushBase::Voxels), g.sets.clone()),
                     None => (Some(BrushBase::Pixels), pixel_grids.view().get(e).map(|(g, ..)| g.sets.clone()).unwrap_or_default()),
                 },
-                None => (None, Vec::new()),
+                None => {
+                    let csg = super::hide_made::brush_csg(edited.root, &io.read(self.selected), &io.read(self.parents), &io.read(self.csgs));
+                    (csg.map(|_| BrushBase::Csg), Vec::new())
+                }
             };
             // Something chosen but not marked yet (the scene placed again
             // after an edit): what's said stays until the marks catch up.

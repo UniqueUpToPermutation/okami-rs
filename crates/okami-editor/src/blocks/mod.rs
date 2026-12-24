@@ -62,6 +62,7 @@ use std::collections::HashMap;
 mod await_editor;
 mod gizmo;
 mod hello;
+mod hide_made;
 mod icons;
 mod outline;
 mod made_list;
@@ -91,6 +92,7 @@ use okami_visual::{DebugDraw, PickRequest, glam::Vec3, okami_asset::import::Load
 pub use await_editor::{AwaitEditor, Pace, TabPace};
 pub use gizmo::{GizmoBlock, GizmoState};
 pub use hello::Hello;
+pub use hide_made::{HideMade, HideMadeState};
 pub use icons::Icons;
 pub use outline::Outline;
 pub use made_list::{MadeList, MadeListState};
@@ -380,6 +382,7 @@ pub struct EditorParallel {
     pub gizmo: Child<GizmoBlock>,
     pub view: Child<View>,
     pub paint: Child<Paint>,
+    pub hide_made: Child<HideMade>,
     pub made_list: Child<MadeList>,
     pub pick: Child<Pick>,
     pub selection: Child<SelectionBlock>,
@@ -402,6 +405,7 @@ impl EditorParallel {
             gizmo: Child::default(),
             view: Child::default(),
             paint: Child::default(),
+            hide_made: Child::default(),
             made_list: Child::default(),
             pick: Child::default(),
             selection: Child::default(),
@@ -436,6 +440,7 @@ impl Block for EditorParallel {
         self.gizmo = r.child("gizmo", GizmoBlock::default());
         self.view = r.child("view", View::default());
         self.paint = r.child("paint", Paint::new(parts.voxel_sets.clone(), Some(parts.load.clone())));
+        self.hide_made = r.child("hide made", HideMade::default());
         self.made_list = r.child("made list", MadeList::default());
         self.pick = r.child("pick", Pick::default());
         self.selection = r.child("selection", SelectionBlock::default());

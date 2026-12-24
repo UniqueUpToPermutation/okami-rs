@@ -140,6 +140,13 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
   to ask (`PICK_ASK`); while painting (`gizmo { mode: paint }`), clicks
   are `paint`'s instead (a left press and its drag; the right button
   still turns the view).
+- `hide made` (`HideMade`): brush mode on (`brush { on }`, per tab in
+  `HideMadeState`) with a CSG object selected (`brush_csg`: the selected
+  one, or the one a selected primitive is in), what its face brushes made
+  (`CsgMade { by_brush }`) gets `Hidden`; worked out from the world every
+  step (made entities are made anew with each rebuild), only the marks
+  that differ change. `paint` says `paint_sets { base: csg }` then (no
+  painting; the gizmo edits the primitives).
 - `paint` (`Paint`): the painting tool (brushes.md, "As built (step
   4)"), on while brush mode is (`brush { on }`, csg.md §9): the grid
   painted is `brush_grid`'s (the selected one, or the one holding what's

@@ -373,7 +373,8 @@ impl Block for Frame {
             let (mut packed, caster) = LightsUniform::pack(
                 lights
                     .iter()
-                    .filter(|&(e, _)| in_scene(e))
+                    // A hidden light doesn't light (csg.md §9: what's hidden isn't drawn).
+                    .filter(|&(e, _)| in_scene(e) && !parents.world().is_some_and(|w| w.is_hidden(e)))
                     .map(|(_, (light, world))| (light, world.map_or(glam::Mat4::IDENTITY, |w| w.matrix()))),
             );
             if let Some((_, (ambient,))) = ambients.iter().find(|&(e, _)| in_scene(e)) {

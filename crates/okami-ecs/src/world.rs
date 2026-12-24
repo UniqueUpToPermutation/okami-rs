@@ -372,6 +372,20 @@ impl World {
         self.entities.iter()
     }
 
+    /// Whether `entity` isn't drawn: it or an ancestor is [`Hidden`](crate::Hidden).
+    /// Cheap when nothing is hidden.
+    pub fn is_hidden(&self, entity: Entity) -> bool {
+        let Some(hidden) = self.storage::<crate::Hidden>().filter(|s| !s.is_empty()) else { return false };
+        let mut at = Some(entity);
+        while let Some(e) = at {
+            if hidden.get(e).is_some() {
+                return true;
+            }
+            at = self.get::<crate::Parent>(e).map(|p| p.get());
+        }
+        false
+    }
+
     /// The scene `entity` is in: its root (docs/design/scene-forest.md).
     pub fn scene_of(&self, entity: Entity) -> Entity {
         crate::hierarchy::scene_of(entity, |e| self.get::<crate::Parent>(e).map(|p| p.get()))

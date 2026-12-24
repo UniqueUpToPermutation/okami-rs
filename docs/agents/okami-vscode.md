@@ -1353,8 +1353,9 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   painting tool** (**brush mode**: B or the brush button, a toggle apart
   from W/E/R (csg.md §9), sent as `brush { on }`, kept in the webview's
   state and remembered by the extension; it paints only while the
-  helper's `paint_sets` names a `base` (a grid selected; through
-  `paint-allowed`), the tools and badge shown only then, the Brush
+  helper's `paint_sets` names a grid `base` (`voxels`, `pixels`; through
+  `paint-allowed`; `csg`: a CSG object, its geometry edited with the
+  gizmo, what its face brushes made hidden, the palette saying so), the tools and badge shown only then, the Brush
   Palette saying "Select a grid to paint." otherwise (`paletteEmpty`);
   the button shown only when `ready { voxel_kinds }` names some: the kind is picked in the Brush Palette
   view (no dropdown; the first kind until then), a replace toggle and a
