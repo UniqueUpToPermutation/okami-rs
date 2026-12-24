@@ -269,6 +269,7 @@ async function showGraph(context, session, background = false) {
       showBlock(id);
     } else if (message.type === "error") {
       log.appendLine(`graph view: ${message.message}`);
+      require("./notify").errors().error(`graph view ${id}`, `the graph view: ${message.message}`);
     } else if (message.type === "selected") {
       // Ours, not okami's: the Properties view shows the block, and the
       // Workstreams view highlights it.

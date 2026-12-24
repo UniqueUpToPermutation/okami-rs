@@ -495,6 +495,9 @@ function attach(context, panel, document, dir, rel, file, log) {
         if (previewing) previewing.send(message.command);
         return;
       case "error":
+        log.appendLine(`inspector: ${file}: ${message.message}`);
+        require("./notify").errors().error(`inspector ${file}`, `the inspector (${file}): ${message.message}`);
+        return;
       case "log":
         log.appendLine(`inspector: ${file}: ${message.message}`);
         return;

@@ -39,7 +39,6 @@ function render() {
   $("folder").textContent = state.projectsFolder;
   $("create").toggleAttribute("disabled", state.busy || !nameInput.value.trim());
   $("busy").style.display = state.busy ? "inline" : "none";
-  $("error").textContent = state.error || "";
   $("source").textContent =
     "A new project is a git repository with okami (from GitHub) as its .okami submodule." +
     (state.source ? ` Created with okami's tool in ${state.source}.` : " You'll be asked for an okami folder to run okami's tool from.");

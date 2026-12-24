@@ -1388,7 +1388,14 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   pointer event carries `ctrl` (Ctrl or Cmd), which inverts it while
   dragging; W / E / R ignore keys typed in the inputs); a status while the helper builds and starts, and *Restart the
   helper* if it stops (cargo's last stderr lines shown); a load error as
-  a banner until the next good text.
+  a VS Code error notification (`notify.js`: shown if the text is still
+  wrong a second later, once per error until it loads again).
+- **Errors are notifications, not in the views** (owner, 2026-12-24):
+  `notify.js`'s `errors()` shows them with `showErrorMessage`, once per
+  view until the message changes; a webview's `{ type: "error" }` (the
+  graph views' `fail`, the panels' own) goes to the log and a notification.
+  Kept in the views: the inspector's compile errors and the State
+  Machines view's parse error (what the content says, not a failure).
 - **Undo and save are VS Code's own:** the document is the one file the
   editor changes, so a gizmo drag (`moved`) is one `WorkspaceEdit` of the
   document (`sceneText.setTransform`: whichever of `translation`,

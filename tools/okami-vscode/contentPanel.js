@@ -455,6 +455,7 @@ function attach(panel, view, t) {
         return;
       case "error":
         log.appendLine(`content browser: ${message.message}`);
+        require("./notify").errors().error("content browser", `the content browser: ${message.message}`);
         return;
       case "inspect":
         // The settings of what's selected, for the Properties view.

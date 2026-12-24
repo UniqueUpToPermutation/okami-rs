@@ -102,6 +102,7 @@ function attach(view, log) {
         return;
       case "error":
         log.appendLine(`behaviours: ${message.message}`);
+        require("./notify").errors().error("behaviours", `the Behaviours view: ${message.message}`);
         return;
       case "select": {
         const item = message.item ?? null;

@@ -12,7 +12,6 @@ const vscode = acquireVsCodeApi();
 const view = /** @type {HTMLImageElement} */ (document.getElementById("view"));
 const viewport = /** @type {HTMLElement} */ (document.getElementById("viewport"));
 const status = /** @type {HTMLElement} */ (document.getElementById("status"));
-const error = /** @type {HTMLElement} */ (document.getElementById("error"));
 const restart = /** @type {HTMLButtonElement} */ (document.getElementById("restart"));
 const home = /** @type {HTMLButtonElement} */ (document.getElementById("home"));
 const through = /** @type {HTMLButtonElement} */ (document.getElementById("through"));
@@ -57,7 +56,6 @@ window.addEventListener("message", (e) => {
     case "starting":
       // The helper starting (the first time, cargo builds it).
       showStatus("Starting…");
-      error.style.display = "none";
       return;
     case "brush_sets":
       // Content brushes (the painted grid's sets, loaded): painted as the
@@ -81,13 +79,7 @@ window.addEventListener("message", (e) => {
       // Taken: the next may come (at most two are on their way).
       send({ type: "frame" });
       return;
-    case "loaded":
-      error.style.display = "none";
-      return;
-    case "error":
-      error.textContent = event.message;
-      error.style.display = "block";
-      return;
+    // "loaded" and "error": the extension's (errors are notifications).
     case "playing":
       showPlaying(!!event.on);
       return;

@@ -104,6 +104,7 @@ function attach(view, log) {
     }
     if (message.type === "error") {
       log.appendLine(`state machines: ${message.message}`);
+      require("./notify").errors().error("state machines", `the State Machines view: ${message.message}`);
       return;
     }
     if (message.type === "select") {

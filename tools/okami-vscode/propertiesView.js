@@ -135,6 +135,7 @@ async function create() {
       else undoHub.redo();
     } else if (message.type === "error") {
       log.appendLine(`properties: ${message.message}`);
+      require("./notify").errors().error("properties", `the Properties view: ${message.message}`);
     } else if (message.type === "open_type" && typeof message.name === "string") {
       // A type's name was clicked in a block's details: its source.
       openType(vscode, message.name, panel.viewColumn, log).catch((err) => log.appendLine(`open type: ${err}`));

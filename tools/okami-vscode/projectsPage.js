@@ -31,7 +31,6 @@ let context;
 /** @type {vscode.OutputChannel} */
 let log;
 let busy = false;
-let lastError = null;
 const changed = new vscode.EventEmitter();
 
 /** @param {vscode.ExtensionContext} ctx @param {vscode.OutputChannel} output */
@@ -234,7 +233,6 @@ async function create(name, location) {
   const source = await okamiSource();
   if (!source) return null;
   busy = true;
-  lastError = null;
   refresh();
   try {
     return await vscode.window.withProgress(
@@ -249,7 +247,6 @@ async function create(name, location) {
       },
     );
   } catch (err) {
-    lastError = err.message;
     log.appendLine(`couldn't create the project: ${err.message}`);
     vscode.window.showErrorMessage(`okami: couldn't create the project: ${err.message}`);
     return null;
@@ -423,7 +420,6 @@ async function refresh() {
     projectsFolder: settings().folder,
     source: await okamiSource({ ask: false }),
     busy,
-    error: lastError,
   });
 }
 
@@ -524,7 +520,7 @@ function html(webview, media) {
   button.link { background: none; color: var(--vscode-textLink-foreground); padding: 0 4px; }
   button[disabled] { opacity: 0.5; cursor: default; }
   .row { grid-column: 2 / 4; display: flex; gap: 12px; align-items: center; }
-  #error, .warning { color: var(--vscode-errorForeground); }
+  .warning { color: var(--vscode-errorForeground); }
   .project { padding: 12px 14px; margin-bottom: 8px; border-radius: 6px;
              border: 1px solid var(--vscode-widget-border, var(--vscode-editorWidget-background));
              background: var(--vscode-editorWidget-background); }
@@ -554,7 +550,6 @@ function html(webview, media) {
     <div class="row">
       <button type="submit" id="create">Create project</button>
       <span id="busy" class="muted" style="display:none">creating…</span>
-      <span id="error"></span>
     </div>
     <div class="row"><span id="source"></span></div>
   </form>

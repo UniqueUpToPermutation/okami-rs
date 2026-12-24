@@ -3810,3 +3810,13 @@ Owner's design (csg.md §9).
   become closed polygon meshes, kept as a half-edge structure while
   editing and stored as vertices, face loops and face names. The BSP
   already takes any closed solid.
+
+## 2026-12-24: errors as VS Code notifications
+
+The owner: errors the viewers showed in their pages (the scene editor's
+load error banner, a graph view's failure, the projects page's line) are
+sent through VS Code's notifications instead. `notify.js` shows each once
+until it changes; a scene's load error only if it's still wrong a second
+later, so typing doesn't raise one per keystroke. Errors that describe the
+content (compile errors in the inspector, a machine that doesn't parse)
+stay in their views.

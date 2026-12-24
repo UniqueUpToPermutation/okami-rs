@@ -80,6 +80,7 @@ function attach(view, log) {
     }
     if (message.type === "error") {
       log.appendLine(`timeline: ${message.message}`);
+      require("./notify").errors().error("timeline", `the Timeline: ${message.message}`);
       return;
     }
     const editor = sceneEditor.currentEditor();

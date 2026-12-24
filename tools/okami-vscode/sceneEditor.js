@@ -21,6 +21,10 @@ const { isScene, sceneStem } = require("./sceneFiles");
 const path = require("path");
 const fs = require("fs");
 const crypto = require("crypto");
+const notify = require("./notify");
+
+/** How long a scene's text must stay unloadable before its error is a notification. */
+const ERROR_DELAY_MS = 1000;
 const materialPreview = require("./materialPreview");
 const sharedHelper = require("./sharedHelper");
 const projects = require("./projects");
@@ -485,7 +489,8 @@ function attach(context, panel, document, dir, rel, file, log) {
         file: path.basename(file),
         scene: file,
         available: components,
-        error: loadError,
+        // Load errors are notifications now (notify.js), not shown here.
+        error: null,
         playing: editor.playing,
       },
     };
@@ -540,6 +545,7 @@ function attach(context, panel, document, dir, rel, file, log) {
             layerFields = event.layer_fields && typeof event.layer_fields === "object" ? event.layer_fields : {};
             brushComponents = null; // the new helper says them again
             loadError = null;
+            notify.errors().settled(`scene ${file}`);
             // The game's own blocks and tags, for the Behaviours view.
             editor.behaviourBlocks = Array.isArray(event.behaviour_blocks) ? event.behaviour_blocks : [];
             editor.tags = Array.isArray(event.tags) ? event.tags : [];
@@ -663,7 +669,9 @@ function attach(context, panel, document, dir, rel, file, log) {
           }
           case "error":
             loadError = typeof event.message === "string" ? event.message : null;
-            showEntity();
+            // A notification, if it's still wrong in a moment (typing the
+            // text is wrong at almost every keystroke); once per error.
+            if (loadError !== null) notify.errors().later(`scene ${file}`, `${path.basename(file)}: ${loadError}`, ERROR_DELAY_MS);
             break;
           case "collision_layers":
             // The config's layers edited: offered at once.
@@ -671,9 +679,9 @@ function attach(context, panel, document, dir, rel, file, log) {
             showEntity();
             break;
           case "loaded":
+            notify.errors().settled(`scene ${file}`);
             if (loadError !== null) {
               loadError = null;
-              showEntity();
             }
             break;
           case "playing":
@@ -1266,8 +1274,6 @@ function pageHtml(webview, media) {
              box-shadow: 0 2px 8px var(--vscode-widget-shadow, rgba(0, 0, 0, 0.36)); }
   .has-submenu.open > .submenu { display: block; }
   .menu-line { height: 1px; margin: 4px 0; background: var(--vscode-menu-separatorBackground, var(--vscode-widget-border, rgba(128, 128, 128, 0.35))); }
-  #error { display: none; position: absolute; left: 6px; right: 6px; bottom: 38px; padding: 6px 9px; white-space: pre-wrap;
-           background: var(--vscode-inputValidation-errorBackground); border: 1px solid var(--vscode-inputValidation-errorBorder); }
 </style>
 </head>
 <body>
@@ -1277,7 +1283,6 @@ function pageHtml(webview, media) {
 <div id="paint-mode"></div>
 <div id="context-menu" role="menu"></div>
 <div id="status-box"><div id="spinner" role="progressbar" aria-label="Loading"></div><div id="status">Starting…</div><button id="restart">Restart the helper</button></div>
-<div id="error"></div>
 <script type="module" nonce="${nonce}" src="${script}"></script>
 </body>
 </html>`;

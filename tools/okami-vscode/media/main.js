@@ -29,12 +29,8 @@ window.addEventListener("message", (event) => {
   }
 });
 
+// The extension shows it as a notification (not in the view).
 function fail(message) {
-  const box = document.getElementById("error");
-  if (box) {
-    box.style.display = "block";
-    box.textContent = `The okami view failed: ${message}`;
-  }
   vscode.postMessage({ type: "error", message: String(message) });
 }
 
