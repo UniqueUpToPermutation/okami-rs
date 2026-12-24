@@ -22,6 +22,7 @@ struct Value {
     out: Out<f32>,
 }
 
+#[okami_block::block]
 impl Block for Value {
     fn register(&mut self, r: &mut Registrar) {
         if let Some(tag) = self.provides {
@@ -44,6 +45,7 @@ struct Echo {
     out: Out<f32>,
 }
 
+#[okami_block::block]
 impl Block for Echo {
     fn register(&mut self, r: &mut Registrar) {
         if let Some(tag) = self.requests {
@@ -65,6 +67,7 @@ struct Clock {
     #[output(initial = 0.5, provides = DT)]
     dt: Out<f32>,
 }
+#[okami_block::block]
 impl Block for Clock {}
 
 /// Tags through the derive: requests `DT`.
@@ -75,6 +78,7 @@ struct Integrate {
     #[output]
     out: Out<f32>,
 }
+#[okami_block::block]
 impl Block for Integrate {
     fn process(&mut self, io: &Io) {
         *io.write(self.out) = *io.read(self.dt);
@@ -89,6 +93,7 @@ struct Deep {
     #[child]
     integrate: Child<Integrate>,
 }
+#[okami_block::block]
 impl Block for Deep {}
 
 #[derive(Ports, Default)]
@@ -96,6 +101,7 @@ struct Work {
     #[child]
     deep: Child<Deep>,
 }
+#[okami_block::block]
 impl Block for Work {}
 
 #[derive(Ports, Default)]
@@ -105,6 +111,7 @@ struct Phases {
     #[child]
     work: Child<Work>,
 }
+#[okami_block::block]
 impl Block for Phases {}
 
 #[test]
@@ -128,6 +135,7 @@ struct Explicit {
     #[child(init = echo(DT))]
     echo: Child<Echo>,
 }
+#[okami_block::block]
 impl Block for Explicit {
     fn link(&mut self, l: &mut Linker) -> Result<(), LinkError> {
         l.connect(l[self.seven].out, l[self.echo].input)
@@ -151,6 +159,7 @@ struct Voice {
     #[child(init = echo(ENV))]
     echo: Child<Echo>,
 }
+#[okami_block::block]
 impl Block for Voice {}
 
 #[derive(Ports, Default)]
@@ -160,6 +169,7 @@ struct Voices {
     #[child(init = Voice { level: 2.0, ..Default::default() })]
     two: Child<Voice>,
 }
+#[okami_block::block]
 impl Block for Voices {}
 
 #[test]
@@ -180,6 +190,7 @@ struct Ambiguous {
     #[child(init = echo(ENV))]
     echo: Child<Echo>,
 }
+#[okami_block::block]
 impl Block for Ambiguous {}
 
 #[test]
@@ -201,6 +212,7 @@ struct Lonely {
     #[child(init = echo(DT))]
     echo: Child<Echo>,
 }
+#[okami_block::block]
 impl Block for Lonely {}
 
 #[test]
@@ -225,6 +237,7 @@ struct Hidden {
     #[child(init = value(0.5, DT))]
     clock: Child<Value>,
 }
+#[okami_block::block]
 impl Block for Hidden {
     fn register(&mut self, r: &mut Registrar) {
         let out = r.get(self.clock).out;
@@ -239,6 +252,7 @@ struct BehindPrivate {
     #[child(init = echo(DT))]
     echo: Child<Echo>,
 }
+#[okami_block::block]
 impl Block for BehindPrivate {}
 
 #[test]
@@ -258,6 +272,7 @@ struct Mixer {
     #[output]
     out: Out<f32>,
 }
+#[okami_block::block]
 impl Block for Mixer {
     fn process(&mut self, io: &Io) {
         *io.write(self.out) = *io.read(self.sum);
@@ -270,6 +285,7 @@ struct Tap {
     #[output(initial = self.level, requests = MIX)]
     out: Out<f32>,
 }
+#[okami_block::block]
 impl Block for Tap {}
 
 #[derive(Ports, Default)]
@@ -281,6 +297,7 @@ struct Bus {
     #[child]
     mixer: Child<Mixer>,
 }
+#[okami_block::block]
 impl Block for Bus {}
 
 #[test]
@@ -297,6 +314,7 @@ struct Counter {
     #[output(provides = Tag::<u32>::named("dt"))]
     out: Out<u32>,
 }
+#[okami_block::block]
 impl Block for Counter {}
 
 #[derive(Ports, Default)]
@@ -306,6 +324,7 @@ struct Mismatch {
     #[child(init = echo(DT))]
     echo: Child<Echo>,
 }
+#[okami_block::block]
 impl Block for Mismatch {}
 
 #[test]
@@ -322,6 +341,7 @@ struct Sender {
     #[outbox(requests = MIDI)]
     out: Outbox<u32>,
 }
+#[okami_block::block]
 impl Block for Sender {
     fn process(&mut self, io: &Io) {
         io.send(self.out, io.step() as u32);
@@ -336,6 +356,7 @@ struct Receiver {
     #[output]
     total: Out<u32>,
 }
+#[okami_block::block]
 impl Block for Receiver {
     fn process(&mut self, io: &Io) {
         let n = io.receive(self.input).count() as u32;
@@ -350,6 +371,7 @@ struct Both {
     #[child]
     rx: Child<Receiver>,
 }
+#[okami_block::block]
 impl Block for Both {}
 
 #[test]
@@ -367,6 +389,7 @@ struct TxRoot {
     #[child]
     tx: Child<Sender>,
 }
+#[okami_block::block]
 impl Block for TxRoot {}
 
 #[derive(Ports, Default)]
@@ -374,6 +397,7 @@ struct RxRoot {
     #[child]
     rx: Child<Receiver>,
 }
+#[okami_block::block]
 impl Block for RxRoot {}
 
 fn total(engine: &Engine, rx: okami_block::WorkstreamId) -> u32 {
@@ -483,6 +507,7 @@ fn listeners_find_outboxes_by_tag() {
         #[outbox(provides = Tag::<u32>::named("level"))]
         level: Outbox<u32>,
     }
+    #[okami_block::block]
     impl Block for Meter {
         fn process(&mut self, io: &Io) {
             io.send(self.level, 9);
@@ -493,6 +518,7 @@ fn listeners_find_outboxes_by_tag() {
         #[child]
         meter: Child<Meter>,
     }
+    #[okami_block::block]
     impl Block for MeterRoot {}
 
     let mut engine = Engine::new();

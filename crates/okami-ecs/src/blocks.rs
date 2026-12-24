@@ -152,6 +152,7 @@ impl Ports for DatabaseLoad {
     }
 }
 
+#[okami_block::block]
 impl Block for DatabaseLoad {
     fn register_late(&mut self, r: &mut Registrar, unlinked: &[Unlinked]) {
         let incoming = |pin: &Unlinked| {
@@ -251,6 +252,7 @@ impl Ports for DatabaseStore {
     }
 }
 
+#[okami_block::block]
 impl Block for DatabaseStore {
     fn register_late(&mut self, r: &mut Registrar, unlinked: &[Unlinked]) {
         // After every block that reads the world (it writes it). Query
@@ -342,6 +344,7 @@ impl<W: Block> Ports for EcsParallel<W> {
     }
 }
 
+#[okami_block::block]
 impl<W: Block> Block for EcsParallel<W> {
     fn register(&mut self, r: &mut Registrar) {
         let Some((work, ecs)) = self.parts.take() else {

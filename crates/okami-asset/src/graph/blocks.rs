@@ -1053,6 +1053,7 @@ impl Ports for NodeBlock {
     }
 }
 
+#[okami_block::block]
 impl Block for NodeBlock {
     fn process(&mut self, io: &Io) {
         let mut report = Report::default();
@@ -1344,6 +1345,7 @@ impl Ports for GraphBlock {
     }
 }
 
+#[okami_block::block]
 impl Block for GraphBlock {
     fn register(&mut self, r: &mut Registrar<'_>) {
         let Some(plan) = self.plan.take() else { return };
@@ -1429,6 +1431,7 @@ impl Ports for CompileBlock {
     }
 }
 
+#[okami_block::block]
 impl Block for CompileBlock {
     fn process(&mut self, io: &Io) {
         let outputs = io.read(self.outputs).0.clone();

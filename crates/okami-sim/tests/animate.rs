@@ -60,6 +60,7 @@ struct StartGlow {
     steps: u32,
 }
 
+#[okami_block::block]
 impl Block for StartGlow {
     fn process(&mut self, io: &Io) {
         self.steps += 1;
@@ -76,6 +77,7 @@ struct Quiet {
     tracks: Out<TrackControl>,
 }
 
+#[okami_block::block]
 impl Block for Quiet {
     fn process(&mut self, _io: &Io) {}
 }

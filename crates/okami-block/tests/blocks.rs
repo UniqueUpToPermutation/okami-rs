@@ -28,6 +28,7 @@ impl Constant {
     }
 }
 
+#[okami_block::block]
 impl Block for Constant {
     fn process(&mut self, io: &Io) {
         *io.write(self.out) = *io.read(self.value);
@@ -45,6 +46,7 @@ struct Add {
     out: Out<f32>,
 }
 
+#[okami_block::block]
 impl Block for Add {
     fn process(&mut self, io: &Io) {
         *io.write(self.out) = *io.read(self.a) + *io.read(self.b);
@@ -61,6 +63,7 @@ struct Scale {
     out: Out<f32>,
 }
 
+#[okami_block::block]
 impl Block for Scale {
     fn process(&mut self, io: &Io) {
         *io.write(self.out) = *io.read(self.input) * self.factor;
@@ -76,6 +79,7 @@ struct Bus {
     out: Out<f32>,
 }
 
+#[okami_block::block]
 impl Block for Bus {
     fn process(&mut self, io: &Io) {
         *io.write(self.out) = *io.read(self.input);
@@ -98,6 +102,7 @@ impl Mixer {
     }
 }
 
+#[okami_block::block]
 impl Block for Mixer {
     fn register(&mut self, r: &mut Registrar) {
         // `format!(..)` → a `Spec` keyed by the name's hash.
@@ -116,6 +121,7 @@ struct Counter {
     out: Out<f32>,
 }
 
+#[okami_block::block]
 impl Block for Counter {
     fn process(&mut self, io: &Io) {
         self.count += 1.0;
@@ -140,6 +146,7 @@ struct TwoAdds {
     source: Child<Constant>,
 }
 
+#[okami_block::block]
 impl Block for TwoAdds {
     fn register(&mut self, r: &mut Registrar) {
         // Registered in the *reverse* of data-flow order on purpose.
@@ -218,6 +225,7 @@ fn labels_may_repeat_keys_may_not() {
         #[input(name = "level")]
         right: In<f32>,
     }
+    #[okami_block::block]
     impl Block for SameLabels {}
     let ws = Workstream::build(SameLabels::default()).unwrap();
     let labels: Vec<_> = ws.interfaces().iter().map(|i| i.path.as_str()).collect();
@@ -228,6 +236,7 @@ fn labels_may_repeat_keys_may_not() {
         a: Out<f32>,
         b: Out<f32>,
     }
+    #[okami_block::block]
     impl Block for SameKeys {
         fn register(&mut self, r: &mut Registrar) {
             self.a = r.output(Spec::new(Key::new(1), "a"), 0.0);
@@ -249,6 +258,7 @@ fn explicit_ids_pin_keys() {
         #[input]
         cutoff: In<f32>,
     }
+    #[okami_block::block]
     impl Block for Pinned {}
     let ws = Workstream::build(Pinned::default()).unwrap();
     let keys: Vec<Key> = ws.interfaces().iter().map(|i| i.id.key).collect();
@@ -265,6 +275,7 @@ fn data_driven_links_use_interface_ids() {
         #[child(init = Scale { factor: 5.0, ..Default::default() })]
         scale: Child<Scale>,
     }
+    #[okami_block::block]
     impl Block for FromData {
         fn link(&mut self, l: &mut Linker) -> Result<(), LinkError> {
             let from = InterfaceId { block: l.id_of(self.source), key: Key::named("out") };
@@ -302,6 +313,7 @@ struct Chain {
     scale: Child<Scale>,
 }
 
+#[okami_block::block]
 impl Block for Chain {
     fn link(&mut self, l: &mut Linker) -> Result<(), LinkError> {
         l.connect(l[self.source].out, l[self.scale].input)
@@ -330,6 +342,7 @@ struct PrivateAlias {
     scale: Child<Scale>,
 }
 
+#[okami_block::block]
 impl Block for PrivateAlias {
     fn register(&mut self, r: &mut Registrar) {
         self.source = r.child("source", Constant::new(1.0));
@@ -370,6 +383,7 @@ fn a_parent_can_link_what_its_children_float_up_from_their_children() {
         #[child]
         add: Child<Add>,
     }
+    #[okami_block::block]
     impl Block for Root {
         fn link(&mut self, l: &mut Linker) -> Result<(), LinkError> {
             let chain = &l[self.chain];
@@ -399,6 +413,7 @@ fn private_interfaces_cant_be_linked_from_above() {
         #[child(init = Constant::new(1.0))]
         source: Child<Constant>,
     }
+    #[okami_block::block]
     impl Block for Root {
         fn link(&mut self, l: &mut Linker) -> Result<(), LinkError> {
             // `scale/in` is private inside `chain`.
@@ -421,6 +436,7 @@ fn a_parent_cant_link_its_own_ports() {
         #[input(name = "in")]
         input: In<f32>,
     }
+    #[okami_block::block]
     impl Block for Selfish {
         fn link(&mut self, l: &mut Linker) -> Result<(), LinkError> {
             l.connect(l[self.source].out, self.input)
@@ -441,6 +457,7 @@ fn types_are_checked_when_linking_by_id() {
         #[child]
         events: Child<EventSink>,
     }
+    #[okami_block::block]
     impl Block for Mismatch {
         fn link(&mut self, l: &mut Linker) -> Result<(), LinkError> {
             let from = InterfaceId { block: l.id_of(self.count), key: Key::named("out") };
@@ -459,6 +476,7 @@ fn unknown_ids_are_reported() {
         #[child]
         count: Child<Counter>,
     }
+    #[okami_block::block]
     impl Block for Lost {
         fn link(&mut self, l: &mut Linker) -> Result<(), LinkError> {
             let id = InterfaceId { block: BlockId::random(), key: Key::named("out") };
@@ -480,6 +498,7 @@ fn single_inputs_take_one_link() {
         #[child]
         scale: Child<Scale>,
     }
+    #[okami_block::block]
     impl Block for Twice {
         fn link(&mut self, l: &mut Linker) -> Result<(), LinkError> {
             l.connect(l[self.a].out, l[self.scale].input)?;
@@ -499,6 +518,7 @@ fn cycles_are_rejected() {
         #[child]
         b: Child<Scale>,
     }
+    #[okami_block::block]
     impl Block for Loop {
         fn link(&mut self, l: &mut Linker) -> Result<(), LinkError> {
             l.connect(l[self.a].out, l[self.b].input)?;
@@ -519,6 +539,7 @@ fn sum_inputs_add_their_links() {
         #[child]
         bus: Child<Bus>,
     }
+    #[okami_block::block]
     impl Block for Summing {
         fn register(&mut self, r: &mut Registrar) {
             self.parts = (1..=3).map(|i| r.child(format!("c{i}"), Constant::new(i as f32))).collect();
@@ -555,6 +576,7 @@ struct EventSource {
     out: Out<Events<Note>>,
 }
 
+#[okami_block::block]
 impl Block for EventSource {
     fn process(&mut self, io: &Io) {
         let mut out = io.write(self.out);
@@ -571,6 +593,7 @@ struct EventSink {
     input: In<Events<Note>>,
 }
 
+#[okami_block::block]
 impl Block for EventSink {}
 
 #[test]
@@ -585,6 +608,7 @@ fn append_inputs_merge_by_timestamp() {
         #[child]
         sink: Child<EventSink>,
     }
+    #[okami_block::block]
     impl Block for Streams {
         fn link(&mut self, l: &mut Linker) -> Result<(), LinkError> {
             l.connect(l[self.a].out, l[self.sink].input)?;
@@ -603,6 +627,7 @@ fn append_inputs_merge_by_timestamp() {
 fn merge_modes_must_suit_the_type() {
     #[derive(Ports)]
     struct BadMerge;
+    #[okami_block::block]
     impl Block for BadMerge {
         fn register(&mut self, r: &mut Registrar) {
             // Lists append; they can't be summed.
@@ -622,6 +647,7 @@ fn ports_can_depend_on_configuration() {
         mixer: Option<Child<Mixer>>,
         parts: Vec<Child<Constant>>,
     }
+    #[okami_block::block]
     impl Block for Mix {
         fn register(&mut self, r: &mut Registrar) {
             self.parts = (0..4).map(|i| r.child(format!("c{i}"), Constant::new(1.0 + i as f32))).collect();
@@ -646,6 +672,7 @@ fn ports_can_depend_on_configuration() {
 fn load_failures_name_the_block() {
     #[derive(Ports)]
     struct Missing;
+    #[okami_block::block]
     impl Block for Missing {
         fn load(&mut self, cx: &mut LoadContext) -> Result<(), BlockError> {
             Err(format!("no file for {}", cx.path()).into())
@@ -653,6 +680,7 @@ fn load_failures_name_the_block() {
     }
     #[derive(Ports, Default)]
     struct MissingHolder;
+    #[okami_block::block]
     impl Block for MissingHolder {
         fn register(&mut self, r: &mut Registrar) {
             r.child("missing", Missing);
@@ -663,6 +691,7 @@ fn load_failures_name_the_block() {
         #[child(name = "holder")]
         inner: Child<MissingHolder>,
     }
+    #[okami_block::block]
     impl Block for Root {}
     let err = Workstream::build(Root::default()).err().unwrap();
     assert_eq!(err.to_string(), "\"holder/missing\": failed to load: no file for holder/missing");
@@ -675,6 +704,7 @@ fn a_panicking_block_is_switched_off() {
         #[output]
         out: Out<f32>,
     }
+    #[okami_block::block]
     impl Block for Faulty {
         fn process(&mut self, _: &Io) {
             panic!("bug");
@@ -687,6 +717,7 @@ fn a_panicking_block_is_switched_off() {
         #[child]
         counter: Child<Counter>,
     }
+    #[okami_block::block]
     impl Block for Root {}
     let mut ws = Workstream::build(Root::default()).unwrap();
     let out = ws.get(ws.root::<Root>().unwrap().counter).unwrap().out;
@@ -713,6 +744,7 @@ fn derive_registers_in_field_order_with_labels_and_private() {
         constant: Child<Constant>,
         steps_seen: u32,
     }
+    #[okami_block::block]
     impl Block for Annotated {
         fn process(&mut self, io: &Io) {
             self.steps_seen += 1;
@@ -728,9 +760,11 @@ fn derive_registers_in_field_order_with_labels_and_private() {
     let (out, inner_out) = (root.out, ws.get(root.constant).unwrap().out);
     assert_eq!(*ws.read(out).unwrap(), -1.0, "initial value before the first step");
     ws.step();
-    assert_eq!(*ws.read(out).unwrap(), 0.0, "2.0 × the private knob's default (0.0)");
+    assert_eq!(*ws.read(out).unwrap(), -1.0, "a block with children never processes: structure only");
+    assert_eq!(ws.root::<Annotated>().unwrap().steps_seen, 0);
+    assert_eq!(ws.ignored_process(), [""], "said at build: the root has a child and a process");
     ws.step();
-    assert_eq!(*ws.read(inner_out).unwrap(), 7.0);
+    assert_eq!(*ws.read(inner_out).unwrap(), 7.0, "its child does");
 }
 
 #[test]
@@ -743,6 +777,7 @@ fn derive_works_on_generic_blocks() {
         #[output]
         out: Out<T>,
     }
+    #[okami_block::block]
     impl<T: okami_block::Merge + Default + Copy> Block for Through<T> {
         fn process(&mut self, io: &Io) {
             *io.write(self.out) = *io.read(self.input);

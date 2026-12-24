@@ -80,6 +80,7 @@ pub struct Picks {
     pub picks: Out<Vec<PickRequest>>,
 }
 
+#[okami_block::block]
 impl Block for Picks {
     fn process(&mut self, io: &Io) {
         let ready = io.read(self.frame).is_some() && io.read(self.target).is_some();
@@ -148,6 +149,7 @@ struct Images {
     depth: wgpu::TextureView,
 }
 
+#[okami_block::block]
 impl Block for IdPass {
     fn process(&mut self, io: &Io) {
         let (frame, target) = (io.read(self.frame), io.read(self.target));

@@ -98,6 +98,7 @@ struct Receive {
     apply: Out<DatabaseDelta<Positions>>,
 }
 
+#[okami_block::block]
 impl Block for Receive {
     fn process(&mut self, io: &Io) {
         let mut next = io.take(self.next);
@@ -114,6 +115,7 @@ struct See {
     seen: Out<Vec<(Vec<Entity>, Vec<Entity>)>>,
 }
 
+#[okami_block::block]
 impl Block for See {
     fn process(&mut self, io: &Io) {
         let changed = io.read(self.changed);
@@ -130,6 +132,7 @@ struct Nudge {
     write: Out<Store<Position>>,
 }
 
+#[okami_block::block]
 impl Block for Nudge {
     fn process(&mut self, io: &Io) {
         if let Some(e) = io.take(self.target) {
@@ -148,6 +151,7 @@ struct Work {
     nudge: Child<Nudge>,
 }
 
+#[okami_block::block]
 impl Block for Work {}
 
 type Root = Phased<Receive, EcsParallel<Work>, Nothing>;

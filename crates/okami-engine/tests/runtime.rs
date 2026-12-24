@@ -19,6 +19,7 @@ struct Ticker {
     ticks: Outbox<u64>,
 }
 
+#[okami_block::block]
 impl Block for Ticker {
     fn process(&mut self, io: &Io) {
         io.send(self.ticks, io.read(self.tick).index);
@@ -304,6 +305,7 @@ struct Answering {
     out: Out<Option<u32>>,
 }
 
+#[okami_block::block]
 impl Block for Answering {
     fn process(&mut self, io: &Io) {
         self.log.lock().unwrap().push("answer".into());
@@ -321,6 +323,7 @@ struct CloseAfterSave {
     saved: In<bool>,
 }
 
+#[okami_block::block]
 impl Block for CloseAfterSave {
     fn process(&mut self, io: &Io) {
         self.log.lock().unwrap().push(format!("close (saved: {})", *io.read(self.saved)));
@@ -351,6 +354,7 @@ struct Asking {
     to_running: Outbox<u32>,
 }
 
+#[okami_block::block]
 impl Block for Asking {
     fn process(&mut self, io: &Io) {
         let answer = *io.read(self.answer);
@@ -368,6 +372,7 @@ struct Save {
     saved: Out<bool>,
 }
 
+#[okami_block::block]
 impl Block for Save {
     fn process(&mut self, io: &Io) {
         self.log.lock().unwrap().push("save".into());
@@ -383,6 +388,7 @@ struct Running {
     asked: Inbox<u32>,
 }
 
+#[okami_block::block]
 impl Block for Running {
     fn process(&mut self, io: &Io) {
         for answer in io.receive(self.asked) {
@@ -497,6 +503,7 @@ struct TaggedCountdown {
     log: Option<Log>,
 }
 
+#[okami_block::block]
 impl Block for TaggedCountdown {
     fn process(&mut self, io: &Io) {
         self.seen += 1;
@@ -515,6 +522,7 @@ struct TaggedWhileLeft {
     again: Out<bool>,
 }
 
+#[okami_block::block]
 impl Block for TaggedWhileLeft {
     fn process(&mut self, io: &Io) {
         *io.write(self.again) = *io.read(self.left) > 0;

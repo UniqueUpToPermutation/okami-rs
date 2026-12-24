@@ -97,6 +97,7 @@ pub struct SpritePrep {
     instances: Option<InstanceBatches<AssetKey, (), SpriteRaw>>,
 }
 
+#[okami_block::block]
 impl Block for SpritePrep {
     fn process(&mut self, io: &Io) {
         let mut list = io.write(self.list);

@@ -48,6 +48,7 @@ impl AudioOut {
     }
 }
 
+#[okami_block::block]
 impl Block for AudioOut {}
 
 /// Glides towards a target instead of jumping. A parameter that jumps from

@@ -110,6 +110,8 @@ pub(crate) struct Layout {
     /// Requests nothing in the tree answered (ports keep their defaults;
     /// mailbox ends may still be answered by an engine).
     pub unresolved: Vec<u32>,
+    /// Blocks with children whose impl defines `process` (never run; warned).
+    pub ignored_process: Vec<u32>,
     /// The Begin, Parallel and End blocks, if the root is `Phased`.
     pub phases: Option<[u32; 3]>,
     /// The outputs tagged `SHOULD_LOOP` (any phase).
@@ -382,6 +384,24 @@ pub(crate) fn compile(
 
     let parents: HashMap<u32, u32> =
         build.order.iter().flat_map(|&p| build.block(p).children.iter().map(move |&c| (c, p))).collect();
+    // A block with children is structure only: its process never runs.
+    let ignored_process: Vec<u32> = build
+        .order
+        .iter()
+        .copied()
+        .filter(|&b| {
+            let block = build.block(b);
+            !block.children.is_empty() && block.block.as_ref().is_some_and(|i| i.defines_process())
+        })
+        .collect();
+    for &b in &ignored_process {
+        let block = build.block(b);
+        log::warn!(
+            "block {:?} ({}) has children, so its process never runs: move its work into a child block (docs/design/scene-forest.md)",
+            block.path,
+            block.type_name
+        );
+    }
     let layout = Layout {
         tree: build.tree,
         root_id: root_block,
@@ -441,6 +461,7 @@ pub(crate) fn compile(
         mail_links: build.mail_links.clone(),
         tag_links: build.tag_links.clone(),
         unresolved: build.unresolved.clone(),
+        ignored_process,
         phases: build.phases,
         should_loop,
         run_parallel,

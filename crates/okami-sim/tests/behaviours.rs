@@ -296,6 +296,7 @@ struct TwoDoors {
     scene: Option<okami_visual::okami_asset::Resource<okami_ecs::Prefab>>,
 }
 
+#[okami_block::block]
 impl okami_block::Block for TwoDoors {
     fn process(&mut self, io: &okami_block::Io) {
         let Some(scene) = self.scene.take() else {
@@ -389,6 +390,7 @@ struct Looker {
     step: u32,
 }
 
+#[okami_block::block]
 impl okami_block::Block for Looker {
     fn process(&mut self, io: &okami_block::Io) {
         self.step += 1;
@@ -567,6 +569,7 @@ struct FakeMouse {
     step: u32,
 }
 
+#[okami_block::block]
 impl okami_block::Block for FakeMouse {
     fn process(&mut self, io: &okami_block::Io) {
         use okami_core::{Modifiers, PointerEvent, PointerEventKind, Timestamp, WindowEvent, WindowEventKind};
@@ -706,6 +709,7 @@ struct FakeKeys {
     step: u32,
 }
 
+#[okami_block::block]
 impl okami_block::Block for FakeKeys {
     fn process(&mut self, io: &okami_block::Io) {
         use okami_core::{Key, KeyEvent, Modifiers, Timestamp};

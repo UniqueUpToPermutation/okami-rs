@@ -19,6 +19,7 @@ struct Source {
     #[output]
     out: Out<f32>,
 }
+#[okami_block::block]
 impl Block for Source {}
 
 #[derive(Ports, Default)]
@@ -26,6 +27,7 @@ struct Sink {
     #[input]
     input: In<f32>,
 }
+#[okami_block::block]
 impl Block for Sink {}
 
 #[derive(Ports, Default)]
@@ -35,6 +37,7 @@ struct Pair {
     #[child]
     sink: Child<Sink>,
 }
+#[okami_block::block]
 impl Block for Pair {
     fn link(&mut self, l: &mut Linker) -> Result<(), LinkError> {
         l.connect(l[self.source].out, l[self.sink].input)

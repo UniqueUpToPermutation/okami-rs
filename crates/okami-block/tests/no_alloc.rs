@@ -17,6 +17,7 @@ struct Counter {
     out: Out<u32>,
 }
 
+#[okami_block::block]
 impl Block for Counter {
     fn process(&mut self, io: &Io) {
         self.count += 1;
@@ -38,6 +39,7 @@ struct Meter {
     peak: u32,
 }
 
+#[okami_block::block]
 impl Block for Meter {
     fn process(&mut self, io: &Io) {
         for note in io.receive(self.notes) {
@@ -63,6 +65,7 @@ impl Patch {
     }
 }
 
+#[okami_block::block]
 impl Block for Patch {
     fn register(&mut self, r: &mut okami_block::Registrar) {
         self.extra = (0..self.meters).map(|i| r.child(format!("extra{i}"), Meter::default())).collect();

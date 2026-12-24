@@ -222,6 +222,7 @@ impl FrameState {
     }
 }
 
+#[okami_block::block]
 impl Block for Frame {
     fn process(&mut self, io: &Io) {
         let (context, target) = (io.read(self.context), io.read(self.target));

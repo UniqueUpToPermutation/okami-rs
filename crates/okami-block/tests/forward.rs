@@ -27,6 +27,7 @@ struct Device {
     handed: Arc<Mutex<Option<Forwarder<u32>>>>,
 }
 
+#[okami_block::block]
 impl Block for Device {
     fn process(&mut self, io: &Io) {
         let mut handed = self.handed.lock().unwrap();
@@ -42,6 +43,7 @@ struct Synth {
     notes: Inbox<u32>,
 }
 
+#[okami_block::block]
 impl Block for Synth {}
 
 #[test]
@@ -78,6 +80,7 @@ struct Reader {
     again: okami_block::Out<bool>,
 }
 
+#[okami_block::block]
 impl Block for Reader {
     fn process(&mut self, io: &Io) {
         *io.write(self.again) = true;
@@ -119,6 +122,7 @@ fn a_blocking_call_after_the_interrupt_doesnt_start() {
     struct Late {
         ran: Arc<AtomicBool>,
     }
+    #[okami_block::block]
     impl Block for Late {
         fn process(&mut self, io: &Io) {
             if io.blocking(|| {}, || ()).is_some() {

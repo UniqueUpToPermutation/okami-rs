@@ -34,6 +34,7 @@ pub struct MeshRenderer {
     pub shadow: Child<MeshShadow>,
 }
 
+#[okami_block::block]
 impl Block for MeshRenderer {
     fn link(&mut self, l: &mut Linker) -> Result<(), LinkError> {
         l.connect(l[self.prep].list, l[self.color].list)?;
@@ -60,6 +61,7 @@ pub struct MeshShadow {
     pub drawn: Out<bool>,
 }
 
+#[okami_block::block]
 impl Block for MeshShadow {
     fn process(&mut self, io: &Io) {
         let frame = io.read(self.frame);

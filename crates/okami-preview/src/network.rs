@@ -135,6 +135,7 @@ pub struct AwaitMessages {
     pub newest_snapshot: Out<Option<Arc<EngineSnapshot>>>,
 }
 
+#[okami_block::block]
 impl Block for AwaitMessages {
     fn process(&mut self, io: &Io) {
         if io.wait(self.messages, None) == okami_block::Waited::Interrupted {
@@ -191,6 +192,7 @@ impl<C: Commands> Default for ParseCommands<C> {
     }
 }
 
+#[okami_block::block]
 impl<C: Commands> Block for ParseCommands<C> {
     fn process(&mut self, io: &Io) {
         let mut errors = io.write(self.error_lines);
@@ -270,6 +272,7 @@ impl DescribeEngine {
     }
 }
 
+#[okami_block::block]
 impl Block for DescribeEngine {
     fn process(&mut self, io: &Io) {
         let mut lines = io.write(self.protocol_lines);
@@ -316,6 +319,7 @@ impl WriteStdout {
     }
 }
 
+#[okami_block::block]
 impl Block for WriteStdout {
     fn process(&mut self, io: &Io) {
         let (events, errors, inspection) =
@@ -349,6 +353,7 @@ pub struct HandleMessages<C: Commands> {
     pub write: Child<WriteStdout>,
 }
 
+#[okami_block::block]
 impl<C: Commands> Block for HandleMessages<C> {
     fn link(&mut self, l: &mut Linker) -> Result<(), LinkError> {
         l.connect(l[self.parse].error_lines, l[self.write].error_lines)?;
@@ -392,6 +397,7 @@ impl ReadStdin {
     }
 }
 
+#[okami_block::block]
 impl Block for ReadStdin {
     fn process(&mut self, io: &Io) {
         let mut line = String::new();

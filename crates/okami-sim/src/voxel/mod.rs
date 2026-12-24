@@ -251,6 +251,7 @@ impl<D: Dim> GridKeeper<D> {
     }
 }
 
+#[okami_block::block]
 impl<D: Dim> Block for GridKeeper<D> {
     fn process(&mut self, io: &Io) {
         let changed = io.read(self.changed);
@@ -413,6 +414,7 @@ impl<D: Dim> GridBrushes<D> {
     }
 }
 
+#[okami_block::block]
 impl<D: Dim> Block for GridBrushes<D> {
     fn process(&mut self, io: &Io) {
         let changes = io.read(self.changes);
@@ -452,6 +454,7 @@ impl<D: Dim> FnBrush<D> {
     }
 }
 
+#[okami_block::block]
 impl<D: Dim> Block for FnBrush<D> {
     fn process(&mut self, io: &Io) {
         let events = io.read(self.events);
@@ -562,6 +565,7 @@ impl<C: ChunkSettings, D: Dim> ChunkGeneratorBlock<C, D> {
     }
 }
 
+#[okami_block::block]
 impl<C: ChunkSettings, D: Dim> Block for ChunkGeneratorBlock<C, D> {
     fn process(&mut self, io: &Io) {
         let changes = io.read(self.changes);
@@ -912,6 +916,7 @@ impl Ports for VoxelBlocks {
     }
 }
 
+#[okami_block::block]
 impl Block for VoxelBlocks {
     /// What's painted is made in the scene editor too.
     fn in_editor(&self) -> bool {

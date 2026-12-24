@@ -27,6 +27,7 @@ struct Record {
     latest: In<Option<u64>>,
 }
 
+#[okami_block::block]
 impl Block for Record {
     fn process(&mut self, io: &Io) {
         self.steps.fetch_add(1, SeqCst);
@@ -153,6 +154,7 @@ struct Nap {
     result: Option<Waited>,
 }
 
+#[okami_block::block]
 impl Block for Nap {
     fn process(&mut self, io: &Io) {
         self.result = Some(io.sleep(Duration::from_secs(60)));
@@ -190,6 +192,7 @@ struct EitherBegin {
     timeout: Option<Duration>,
 }
 
+#[okami_block::block]
 impl Block for EitherBegin {
     fn process(&mut self, io: &Io) {
         let waited = io.wait_any(&[self.numbers.into(), self.words.into()], self.timeout);

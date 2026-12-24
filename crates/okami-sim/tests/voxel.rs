@@ -57,6 +57,7 @@ struct CrateBrush {
     times: u32,
 }
 
+#[okami_block::block]
 impl Block for CrateBrush {
     fn process(&mut self, io: &Io) {
         let events = io.read(self.events);
@@ -97,6 +98,7 @@ struct Editor {
     queue: Arc<Mutex<Vec<SetVoxels>>>,
 }
 
+#[okami_block::block]
 impl Block for Editor {
     fn process(&mut self, io: &Io) {
         for edit in self.queue.lock().unwrap().drain(..) {

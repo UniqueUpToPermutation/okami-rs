@@ -83,6 +83,7 @@ struct Command {
     teleport: Option<Vec3>,
 }
 
+#[okami_block::block]
 impl Block for Command {
     fn process(&mut self, io: &Io) {
         self.steps += 1;

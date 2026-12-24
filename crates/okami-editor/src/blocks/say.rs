@@ -18,6 +18,7 @@ pub struct CollectEvents {
     pub collected: Out<Vec<SceneEvent>>,
 }
 
+#[okami_block::block]
 impl Block for CollectEvents {
     fn process(&mut self, io: &Io) {
         // Drained into it each step: read, not taken.
@@ -43,6 +44,7 @@ pub struct Say {
     pub mail: Outbox<NetworkMail>,
 }
 
+#[okami_block::block]
 impl Block for Say {
     fn process(&mut self, io: &Io) {
         let (begin, hello) = (io.take(self.begin), io.take(self.hello));
@@ -68,6 +70,7 @@ pub struct FrameDrawing {
     pub draw: Out<DebugDraw>,
 }
 
+#[okami_block::block]
 impl Block for FrameDrawing {
     fn process(&mut self, io: &Io) {
         let mut draws = io.read(self.draws).clone();
@@ -87,6 +90,7 @@ pub struct SendFrame {
     pub frames: Outbox<Image>,
 }
 
+#[okami_block::block]
 impl Block for SendFrame {
     fn process(&mut self, io: &Io) {
         if let Some(frame) = io.take(self.frame) {
@@ -116,6 +120,7 @@ impl ViewportSize {
     }
 }
 
+#[okami_block::block]
 impl Block for ViewportSize {
     fn process(&mut self, io: &Io) {
         for command in io.read(self.commands).iter() {

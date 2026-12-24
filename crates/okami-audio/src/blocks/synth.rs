@@ -161,6 +161,7 @@ impl Voice {
     }
 }
 
+#[okami_block::block]
 impl Block for TestSynth {
     fn process(&mut self, io: &Io) {
         let Some(ctx) = io.context::<AudioContext>() else { return };

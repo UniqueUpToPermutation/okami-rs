@@ -136,6 +136,7 @@ pub struct Ui {
     pub should_loop: Out<bool>,
 }
 
+#[okami_block::block]
 impl Block for Ui {}
 
 /// The window's input: everything you do in the window (keys, mouse, typed
@@ -163,6 +164,7 @@ pub struct WindowInput {
     pub events: Outbox<InputEvent>,
 }
 
+#[okami_block::block]
 impl Block for WindowInput {
     fn process(&mut self, io: &Io) {
         for event in io.receive(self.input) {
@@ -263,6 +265,7 @@ struct OpenWindow {
     window: Out<WindowPort>,
 }
 
+#[okami_block::block]
 impl Block for OpenWindow {
     fn process(&mut self, io: &Io) {
         match self.slot.get() {

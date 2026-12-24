@@ -63,6 +63,7 @@ struct Move {
     moved: Out<Store<Position>>,
 }
 
+#[okami_block::block]
 impl Block for Move {
     fn process(&mut self, io: &Io) {
         let movers = io.read(self.movers);
@@ -85,6 +86,7 @@ struct Watch {
     sum: Out<f32>,
 }
 
+#[okami_block::block]
 impl Block for Watch {
     fn process(&mut self, io: &Io) {
         *io.write(self.sum) = io.read(self.all).view().iter().map(|(_, (p,))| p.0).sum();
@@ -97,6 +99,7 @@ struct Tick {
     #[output]
     out: Out<u32>,
 }
+#[okami_block::block]
 impl Block for Tick {}
 
 #[derive(Ports, Default)]
@@ -109,6 +112,7 @@ struct MoveAndWatch {
     watch: Child<Watch>,
 }
 
+#[okami_block::block]
 impl Block for MoveAndWatch {
     fn link(&mut self, l: &mut Linker) -> Result<(), LinkError> {
         l.connect(l[self.tick].out, l[self.watch].after)
@@ -174,6 +178,7 @@ struct SetAll {
     out: Out<Store<Position>>,
 }
 
+#[okami_block::block]
 impl Block for SetAll {
     fn process(&mut self, io: &Io) {
         let all = io.read(self.all);
@@ -192,6 +197,7 @@ struct TwoWriters {
     second: Child<SetAll>,
 }
 
+#[okami_block::block]
 impl Block for TwoWriters {}
 
 #[test]
@@ -227,6 +233,7 @@ struct Life {
     despawn: Out<Despawn>,
 }
 
+#[okami_block::block]
 impl Block for Life {
     fn process(&mut self, io: &Io) {
         let born = io.write(self.spawn).spawn();
@@ -253,6 +260,7 @@ struct LifeAndMove {
     #[child]
     movement: Child<Move>,
 }
+#[okami_block::block]
 impl Block for LifeAndMove {}
 
 #[test]
@@ -286,6 +294,7 @@ struct WriteTo {
     out: Out<Store<Position>>,
 }
 
+#[okami_block::block]
 impl Block for WriteTo {
     fn process(&mut self, io: &Io) {
         if let Some(target) = self.target {
@@ -314,6 +323,7 @@ struct Fake {
     #[output]
     out: Out<Query<(Position,)>>,
 }
+#[okami_block::block]
 impl Block for Fake {}
 
 #[derive(Ports, Default)]
@@ -324,6 +334,7 @@ struct HandLinked {
     watch: Child<Watch>,
 }
 
+#[okami_block::block]
 impl Block for HandLinked {
     fn link(&mut self, l: &mut Linker) -> Result<(), LinkError> {
         l.connect(l[self.fake].out, l[self.watch].all)
@@ -522,6 +533,7 @@ struct Publish {
     sent: Out<Vec<DatabaseDelta<Moving>>>,
 }
 
+#[okami_block::block]
 impl Block for Publish {
     fn process(&mut self, io: &Io) {
         let delta = io.take(self.changes);
@@ -538,6 +550,7 @@ struct Receive {
     apply: Out<DatabaseDelta<Moving>>,
 }
 
+#[okami_block::block]
 impl Block for Receive {
     fn process(&mut self, io: &Io) {
         let mut next = io.take(self.next);

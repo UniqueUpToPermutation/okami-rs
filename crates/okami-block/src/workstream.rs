@@ -160,6 +160,7 @@ impl Workstream {
             interrupt: &self.interrupt,
             forwarding: &self.forwarding,
             realtime: graph.layout.realtime,
+            layout: &graph.layout,
         };
         let mut failed = Vec::new();
         let realtime = graph.layout.realtime;
@@ -401,6 +402,18 @@ impl Workstream {
         }
     }
 
+    /// Paths of blocks with children whose impl defines `process`
+    /// (`#[okami_block::block]`): it never runs, a block with children
+    /// being structure only. Warned at build too.
+    pub fn ignored_process(&self) -> Vec<&str> {
+        let layout = &self.graph.layout;
+        layout
+            .ignored_process
+            .iter()
+            .filter_map(|&b| Some(layout.blocks.get(b as usize)?.as_ref()?.path.as_str()))
+            .collect()
+    }
+
     /// Interfaces that request a tag nothing in this tree provides (§5a):
     /// inputs keep their defaults, mailbox ends stay unconnected. Within an
     /// [`Engine`](crate::Engine), mailbox requests may still be answered by
@@ -528,6 +541,8 @@ struct Shared<'a> {
     interrupt: &'a Interrupt,
     forwarding: &'a Mutex<Vec<Forwarding>>,
     realtime: bool,
+    /// Which blocks have children: those never run (structure only).
+    layout: &'a crate::graph::Layout,
 }
 
 impl Shared<'_> {
@@ -547,8 +562,12 @@ impl Shared<'_> {
     }
 
     /// Run `block`'s routine: `Some(why)` if it failed (panicked, or
-    /// called [`Io::fail`]).
+    /// called [`Io::fail`]). A block with children is structure only
+    /// (docs/design/scene-forest.md): its `process` is never called.
     fn run(&self, block: usize, routine: &mut dyn Block, pooled: bool) -> Option<String> {
+        if self.layout.blocks.get(block).and_then(Option::as_ref).is_some_and(|b| !b.children.is_empty()) {
+            return None;
+        }
         let failure = RefCell::new(None);
         let io = Io {
             block: block as u32,

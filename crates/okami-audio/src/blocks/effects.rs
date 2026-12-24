@@ -41,6 +41,7 @@ impl Gain {
     }
 }
 
+#[okami_block::block]
 impl Block for Gain {
     fn process(&mut self, io: &Io) {
         let Some(ctx) = io.context::<AudioContext>() else { return };
@@ -102,6 +103,7 @@ impl LowPass {
     }
 }
 
+#[okami_block::block]
 impl Block for LowPass {
     fn process(&mut self, io: &Io) {
         let Some(ctx) = io.context::<AudioContext>() else { return };
@@ -186,6 +188,7 @@ impl Delay {
     }
 }
 
+#[okami_block::block]
 impl Block for Delay {
     fn process(&mut self, io: &Io) {
         let Some(ctx) = io.context::<AudioContext>() else { return };
@@ -248,6 +251,7 @@ impl Default for Transpose {
     }
 }
 
+#[okami_block::block]
 impl Block for Transpose {
     fn process(&mut self, io: &Io) {
         let shift = io.read(self.semitones).round() as i32;

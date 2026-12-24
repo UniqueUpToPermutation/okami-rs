@@ -694,6 +694,7 @@ impl Ports for BakeGraph {
     }
 }
 
+#[okami_block::block]
 impl Block for BakeGraph {
     fn register(&mut self, r: &mut Registrar<'_>) {
         let mut outputs = Vec::new();
@@ -790,6 +791,7 @@ impl Ports for BakeNode {
     }
 }
 
+#[okami_block::block]
 impl Block for BakeNode {
     fn process(&mut self, io: &Io) {
         let fields = self.read(io);
@@ -1024,6 +1026,7 @@ impl Ports for Encode {
     }
 }
 
+#[okami_block::block]
 impl Block for Encode {
     fn process(&mut self, io: &Io) {
         let fields = io.read(self.output).clone();

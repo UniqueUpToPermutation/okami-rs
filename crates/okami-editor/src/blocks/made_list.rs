@@ -29,6 +29,7 @@ pub struct MadeList {
     pub events: Out<Vec<SceneEvent>>,
 }
 
+#[okami_block::block]
 impl Block for MadeList {
     fn process(&mut self, io: &Io) {
         if io.read(self.phase).away() {

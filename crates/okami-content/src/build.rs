@@ -389,6 +389,7 @@ struct ContentBuild {
     nodes: Vec<PlannedBlock>,
 }
 
+#[okami_block::block]
 impl Block for ContentBuild {
     fn register(&mut self, r: &mut Registrar) {
         for node in &self.nodes {

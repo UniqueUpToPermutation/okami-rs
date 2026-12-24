@@ -23,6 +23,7 @@ pub struct TextRenderer {
     pub id: Child<TextIdPass>,
 }
 
+#[okami_block::block]
 impl Block for TextRenderer {
     fn link(&mut self, l: &mut Linker) -> Result<(), LinkError> {
         l.connect(l[self.prep].list, l[self.color].list)?;

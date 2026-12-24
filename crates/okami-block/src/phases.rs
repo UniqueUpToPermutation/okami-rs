@@ -157,6 +157,7 @@ impl<B: Block, P: Block, E: Block> Ports for Phased<B, P, E> {
     }
 }
 
+#[okami_block::block]
 impl<B: Block, P: Block, E: Block> Block for Phased<B, P, E> {
     fn register(&mut self, r: &mut Registrar) {
         // Registered once per build; a rebuild brings a fresh `Phased`.
@@ -194,6 +195,7 @@ impl Ports for Repeat {
     }
 }
 
+#[okami_block::block]
 impl Block for Repeat {}
 
 /// A Begin block that **steps its workstream when mail arrives**: it waits
@@ -271,6 +273,7 @@ impl<M: crate::Message + Sync> Ports for AwaitMail<M> {
     }
 }
 
+#[okami_block::block]
 impl<M: crate::Message + Sync> Block for AwaitMail<M> {
     fn process(&mut self, io: &crate::Io) {
         if io.wait(self.inbox, self.timeout) == crate::Waited::Interrupted {
@@ -300,4 +303,5 @@ impl Ports for Nothing {
     }
 }
 
+#[okami_block::block]
 impl Block for Nothing {}

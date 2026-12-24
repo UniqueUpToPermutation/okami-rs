@@ -87,6 +87,7 @@ pub struct TextPrep {
     buffers: Option<Buffers>,
 }
 
+#[okami_block::block]
 impl Block for TextPrep {
     fn process(&mut self, io: &Io) {
         let mut list = io.write(self.list);

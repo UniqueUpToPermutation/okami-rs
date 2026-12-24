@@ -194,6 +194,7 @@ impl WriteVsCode {
     }
 }
 
+#[okami_block::block]
 impl Block for WriteVsCode {
     fn process(&mut self, io: &Io) {
         let mut send_newest = false;
@@ -314,6 +315,7 @@ impl<M: Message + From<Host>> ReadVsCode<M> {
     }
 }
 
+#[okami_block::block]
 impl<M: Message + From<Host>> Block for ReadVsCode<M> {
     fn process(&mut self, io: &Io) {
         if self.connection.is_some() {
@@ -418,6 +420,7 @@ pub struct AwaitVsCode {
     pub host: Out<Vec<Host>>,
 }
 
+#[okami_block::block]
 impl Block for AwaitVsCode {
     fn process(&mut self, io: &Io) {
         if io.wait(self.mail, None) == Waited::Interrupted {

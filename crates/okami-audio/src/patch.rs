@@ -63,6 +63,7 @@ impl Audio {
     }
 }
 
+#[okami_block::block]
 impl Block for Audio {
     fn link(&mut self, l: &mut Linker) -> Result<(), LinkError> {
         // The nodes' interfaces float up through the patch, so they can be
@@ -96,6 +97,7 @@ impl Patch {
     }
 }
 
+#[okami_block::block]
 impl Block for Patch {
     fn register(&mut self, r: &mut Registrar) {
         let config = self.config;

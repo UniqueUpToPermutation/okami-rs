@@ -67,6 +67,7 @@ struct Player {
 #[derive(Default)]
 struct OpaqueValue;
 
+#[okami_block::block]
 impl Block for Player {
     fn process(&mut self, _io: &Io) {}
 }

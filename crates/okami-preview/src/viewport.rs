@@ -70,6 +70,7 @@ impl Readback {
     }
 }
 
+#[okami_block::block]
 impl Block for Readback {
     fn process(&mut self, io: &Io) {
         *io.write(self.again) = true;

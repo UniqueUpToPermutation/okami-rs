@@ -397,6 +397,7 @@ impl GizmoBlock {
     }
 }
 
+#[okami_block::block]
 impl Block for GizmoBlock {
     fn process(&mut self, io: &Io) {
         let phase = *io.read(self.phase);

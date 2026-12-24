@@ -33,6 +33,7 @@ pub struct DrawVisualizers {
     shown: Visualizers,
 }
 
+#[okami_block::block]
 impl Block for DrawVisualizers {
     fn process(&mut self, io: &Io) {
         if let Some(newest) = io.receive(self.chosen).last() {

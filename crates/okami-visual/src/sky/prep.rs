@@ -26,6 +26,7 @@ pub struct SkyPrep {
     pub list: Out<DrawList>,
 }
 
+#[okami_block::block]
 impl Block for SkyPrep {
     fn process(&mut self, io: &Io) {
         let mut list = io.write(self.list);

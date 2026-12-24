@@ -125,6 +125,7 @@ impl TonemapGpu {
     }
 }
 
+#[okami_block::block]
 impl Block for TonemapPass {
     fn process(&mut self, io: &Io) {
         let (frame, target, hdr) = (io.read(self.frame), io.read(self.target), io.read(self.hdr));

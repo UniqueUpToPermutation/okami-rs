@@ -72,6 +72,7 @@ pub struct ColorPass {
     image: Option<HdrImage>,
 }
 
+#[okami_block::block]
 impl Block for ColorPass {
     fn process(&mut self, io: &Io) {
         let (frame, target) = (io.read(self.frame), io.read(self.target));

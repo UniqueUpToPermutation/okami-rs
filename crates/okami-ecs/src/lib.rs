@@ -56,6 +56,7 @@
 //!     #[output]
 //!     moved: Out<Store<Position>>,
 //! }
+//! #[okami_block::block]
 //! impl Block for Move {
 //!     fn process(&mut self, io: &Io) {
 //!         let movers = io.read(self.movers);

@@ -119,6 +119,7 @@ impl AwaitPreview {
     }
 }
 
+#[okami_block::block]
 impl Block for AwaitPreview {
     fn process(&mut self, io: &Io) {
         *io.write(self.frame_due) = false;
@@ -315,6 +316,7 @@ impl PreviewMaterial {
     }
 }
 
+#[okami_block::block]
 impl Block for PreviewMaterial {
     fn process(&mut self, io: &Io) {
         self.pool.extend(io.receive(self.returned));

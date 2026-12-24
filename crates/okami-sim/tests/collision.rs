@@ -22,6 +22,7 @@ struct Probe {
     seen: Seen,
 }
 
+#[okami_block::block]
 impl Block for Probe {
     fn process(&mut self, io: &Io) {
         let collision = io.read(self.collision);

@@ -89,6 +89,7 @@ pub struct MeshPrep {
     instances: Option<InstanceBatches<AssetKey, AssetKey, InstanceRaw>>,
 }
 
+#[okami_block::block]
 impl Block for MeshPrep {
     fn process(&mut self, io: &Io) {
         let mut list = io.write(self.list);

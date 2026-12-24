@@ -128,6 +128,7 @@ impl SceneText {
     }
 }
 
+#[okami_block::block]
 impl Block for SceneText {
     fn process(&mut self, io: &Io) {
         let phase = *io.read(self.phase);

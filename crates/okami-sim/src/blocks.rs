@@ -294,6 +294,7 @@ impl Ports for SimParallel {
     }
 }
 
+#[okami_block::block]
 impl Block for SimParallel {
     fn register(&mut self, r: &mut Registrar) {
         self.scene_clock = r.child("scene clock", SceneClock::default());
@@ -364,6 +365,7 @@ pub struct DefaultScene {
     done: bool,
 }
 
+#[okami_block::block]
 impl Block for DefaultScene {
     fn process(&mut self, io: &Io) {
         if let Some(scene) = io.read(self.start).clone() {
@@ -459,6 +461,7 @@ impl SimBegin {
     }
 }
 
+#[okami_block::block]
 impl Block for SimBegin {
     fn process(&mut self, io: &Io) {
         self.collect(io);
@@ -511,6 +514,7 @@ pub struct SceneClock {
     start: Option<f64>,
 }
 
+#[okami_block::block]
 impl Block for SceneClock {
     fn process(&mut self, io: &Io) {
         let clock = *io.read(self.clock);
@@ -578,6 +582,7 @@ impl Publish {
     }
 }
 
+#[okami_block::block]
 impl Block for Publish {
     fn process(&mut self, io: &Io) {
         let full = match io.take(self.empty_render_delta) {

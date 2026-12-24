@@ -72,6 +72,7 @@ pub struct AwaitThumbnail {
     waiting: u32,
 }
 
+#[okami_block::block]
 impl Block for AwaitThumbnail {
     fn process(&mut self, io: &Io) {
         *io.write(self.frame) = None;
@@ -332,6 +333,7 @@ impl Thumbnails {
     }
 }
 
+#[okami_block::block]
 impl Block for Thumbnails {
     fn process(&mut self, io: &Io) {
         self.pool.extend(io.receive(self.returned));

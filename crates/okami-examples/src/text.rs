@@ -49,6 +49,7 @@ impl Default for Ring {
     }
 }
 
+#[okami_block::block]
 impl Block for Ring {
     fn process(&mut self, io: &Io) {
         let t = io.read(self.step).time as f32;

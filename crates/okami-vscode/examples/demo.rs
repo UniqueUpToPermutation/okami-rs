@@ -20,6 +20,7 @@ struct Lfo {
     #[output]
     out: Out<f32>,
 }
+#[okami_block::block]
 impl Block for Lfo {
     fn process(&mut self, io: &Io) {
         *io.write(self.out) = (io.step() as f32 * *io.read(self.rate)).sin();
@@ -39,6 +40,7 @@ struct Smooth {
     #[outbox]
     level: Outbox<f32>,
 }
+#[okami_block::block]
 impl Block for Smooth {
     fn process(&mut self, io: &Io) {
         let a = *io.read(self.amount);
@@ -65,6 +67,7 @@ impl Sim {
         Self { second, lfo: Child::default(), smooth: Child::default(), extra: None }
     }
 }
+#[okami_block::block]
 impl Block for Sim {
     fn register(&mut self, r: &mut okami_block::Registrar) {
         if self.second {
@@ -89,6 +92,7 @@ struct Receive {
     #[output]
     out: Out<f32>,
 }
+#[okami_block::block]
 impl Block for Receive {
     fn process(&mut self, io: &Io) {
         if let Some(level) = io.receive(self.level).last() {
@@ -106,6 +110,7 @@ struct Draw {
     #[input(default = 1.0)]
     brightness: In<f32>,
 }
+#[okami_block::block]
 impl Block for Draw {}
 
 /// The `render` workstream's root: the sim's level, received, sets what's
@@ -117,6 +122,7 @@ struct Render {
     #[child]
     draw: Child<Draw>,
 }
+#[okami_block::block]
 impl Block for Render {
     fn link(&mut self, l: &mut Linker) -> Result<(), LinkError> {
         l.connect(l[self.receive].out, l[self.draw].size)

@@ -113,6 +113,7 @@ impl MidiDevices {
     }
 }
 
+#[okami_block::block]
 impl Block for MidiDevices {
     fn process(&mut self, io: &Io) {
         let devices = self.devices.get_or_insert_with(|| {
@@ -142,6 +143,7 @@ mod tests {
         #[inbox(provides = MIDI_IN)]
         midi: Inbox<MidiEvent>,
     }
+    #[okami_block::block]
     impl Block for Player {}
 
     /// Talks to the real MIDI system; fine with no devices attached.

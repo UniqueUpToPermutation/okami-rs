@@ -11,6 +11,7 @@ struct Make {
     out: Out<Vec<u32>>,
 }
 
+#[okami_block::block]
 impl Block for Make {
     fn process(&mut self, io: &Io) {
         *io.write(self.out) = vec![1, 2, 3];
@@ -26,6 +27,7 @@ struct Keep {
     kept: Out<usize>,
 }
 
+#[okami_block::block]
 impl Block for Keep {
     fn process(&mut self, io: &Io) {
         let taken = io.take(self.input);
@@ -40,6 +42,7 @@ struct Look {
     input: In<Vec<u32>>,
 }
 
+#[okami_block::block]
 impl Block for Look {}
 
 /// Tries to take from an input not marked `take`.
@@ -49,6 +52,7 @@ struct Grab {
     input: In<Vec<u32>>,
 }
 
+#[okami_block::block]
 impl Block for Grab {
     fn process(&mut self, io: &Io) {
         io.take(self.input);
@@ -63,6 +67,7 @@ struct MakeKeep {
     keep: Child<Keep>,
 }
 
+#[okami_block::block]
 impl Block for MakeKeep {}
 
 #[test]
@@ -86,6 +91,7 @@ struct Shared {
     look: Child<Look>,
 }
 
+#[okami_block::block]
 impl Block for Shared {
     fn link(&mut self, l: &mut Linker) -> Result<(), LinkError> {
         l.connect(l[self.make].out, l[self.look].input)
@@ -107,6 +113,7 @@ struct MakeGrab {
     grab: Child<Grab>,
 }
 
+#[okami_block::block]
 impl Block for MakeGrab {}
 
 #[test]
@@ -139,6 +146,7 @@ struct Swap {
     got: Out<Vec<u32>>,
 }
 
+#[okami_block::block]
 impl Block for Swap {
     fn process(&mut self, io: &Io) {
         let full = io.replace(self.input, Vec::with_capacity(64));
@@ -153,6 +161,7 @@ struct Refill {
     out: Out<Vec<u32>>,
 }
 
+#[okami_block::block]
 impl Block for Refill {
     fn process(&mut self, io: &Io) {
         io.write(self.out).push(7);
@@ -167,6 +176,7 @@ struct RefillSwap {
     swap: Child<Swap>,
 }
 
+#[okami_block::block]
 impl Block for RefillSwap {}
 
 #[test]

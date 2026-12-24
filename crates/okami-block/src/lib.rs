@@ -16,6 +16,7 @@
 //!     #[output(initial = self.value)]
 //!     out: Out<f32>,
 //! }
+//! #[okami_block::block]
 //! impl Block for Constant {}
 //!
 //! #[derive(Ports, Default)]
@@ -25,6 +26,7 @@
 //!     #[output]
 //!     out: Out<f32>,
 //! }
+//! #[okami_block::block]
 //! impl Block for Double {
 //!     fn process(&mut self, io: &Io) {
 //!         *io.write(self.out) = 2.0 * *io.read(self.input);
@@ -38,6 +40,7 @@
 //!     #[child]
 //!     double: Child<Double>,
 //! }
+//! #[okami_block::block]
 //! impl Block for Patch {
 //!     fn link(&mut self, l: &mut Linker) -> Result<(), LinkError> {
 //!         l.connect(l[self.source].out, l[self.double].input)
@@ -50,6 +53,10 @@
 //! let out = ws.get(ws.root::<Patch>().unwrap().double).unwrap().out;
 //! assert_eq!(*ws.read(out).unwrap(), 42.0);
 //! ```
+
+// So `#[okami_block::block]` (and derives naming `::okami_block`) work
+// inside this crate too.
+extern crate self as okami_block;
 
 mod block;
 mod build;
@@ -79,6 +86,8 @@ pub use okami_block_derive::Ports;
 /// `#[derive(BlockDoc)]`: a block's doc comment as `Self::BLOCK_DOC`, for a
 /// hand-written [`Ports`] impl's `doc` to return.
 pub use okami_block_derive::BlockDoc;
+/// See [`Block::defines_process`].
+pub use okami_block_derive::block;
 /// What a type is made of (fields, variants), for inspection: shown in the
 /// VS Code graph view under each port and mailbox that carries it.
 /// `#[derive(Describe)]` writes it; field types without it are shown by

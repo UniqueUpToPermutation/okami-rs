@@ -693,6 +693,7 @@ impl Paint {
     }
 }
 
+#[okami_block::block]
 impl Block for Paint {
     fn process(&mut self, io: &Io) {
         let phase = *io.read(self.phase);

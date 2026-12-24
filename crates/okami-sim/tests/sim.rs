@@ -185,6 +185,7 @@ struct Draw {
     frames: Arc<AtomicU64>,
 }
 
+#[okami_block::block]
 impl Block for Draw {
     fn process(&mut self, io: &Io) {
         if let Some((_, (globals,))) = io.read(self.globals).view().iter().next() {

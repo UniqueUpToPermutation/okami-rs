@@ -25,6 +25,42 @@ pub fn derive_ports(input: TokenStream) -> TokenStream {
 /// `#[derive(BlockDoc)]`: the type's doc comment as `Self::BLOCK_DOC`, for
 /// blocks that implement `Ports` by hand, to return from `Ports::doc`
 /// (what `#[derive(Ports)]` generates by itself).
+/// `#[okami_block::block]` on an `impl Block for X`: says, at compile time,
+/// whether the impl gives `process` a body that does something
+/// (`Block::defines_process`). The workstream never runs a block with
+/// children (it is structure only, docs/design/scene-forest.md), and warns
+/// when such a block's impl defines `process`: that work would be lost.
+#[proc_macro_attribute]
+pub fn block(attr: TokenStream, item: TokenStream) -> TokenStream {
+    if !attr.is_empty() {
+        return syn::Error::new(proc_macro2::Span::call_site(), "#[block] takes no arguments")
+            .to_compile_error()
+            .into();
+    }
+    let mut item = syn::parse_macro_input!(item as syn::ItemImpl);
+    let defines = item.items.iter().any(|it| match it {
+        syn::ImplItem::Fn(f) if f.sig.ident == "process" => !is_empty_body(&f.block),
+        _ => false,
+    });
+    if defines {
+        item.items.push(syn::parse_quote! {
+            fn defines_process(&self) -> bool {
+                true
+            }
+        });
+    }
+    quote!(#item).into()
+}
+
+/// A body that does nothing: no statements, or only `let _ = ..;` ones
+/// (silencing an unused `io`).
+fn is_empty_body(block: &syn::Block) -> bool {
+    block.stmts.iter().all(|stmt| match stmt {
+        syn::Stmt::Local(local) => matches!(local.pat, syn::Pat::Wild(_)),
+        _ => false,
+    })
+}
+
 #[proc_macro_derive(BlockDoc)]
 pub fn derive_block_doc(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as DeriveInput);

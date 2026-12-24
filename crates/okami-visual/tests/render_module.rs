@@ -28,6 +28,7 @@ struct EmptyWindow {
     window: Out<WindowPort>,
 }
 
+#[okami_block::block]
 impl Block for EmptyWindow {
     fn process(&mut self, _io: &Io) {}
 }
@@ -108,6 +109,7 @@ struct Sim {
     all_cleared: Out<bool>,
 }
 
+#[okami_block::block]
 impl Block for Sim {
     fn process(&mut self, io: &Io) {
         for delta in io.receive(self.drawn) {

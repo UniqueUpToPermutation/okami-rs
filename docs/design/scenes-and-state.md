@@ -1,6 +1,13 @@
 # Design: scenes, stateless blocks and state
 
-Status: **draft** (2026-12-23). Nothing built yet. Decided with the owner:
+Status: **superseded** (2026-12-23) by [scene-forest](scene-forest.md): the
+owner chose one ECS world whose scenes are roots of its entity tree, with
+blocks keeping their own state. Of this design only the `Prefab` renames (§9)
+and "only blocks without children process" (§2) were kept. Steps 2–3 were
+built on branches (`feat/scenes-in-ecs`, `feat/block-state`,
+`feat/scenes-by-delta`) and dropped. Kept below as it was.
+
+Was: **draft** (2026-12-23). Decided with the owner:
 the words (§1), the two kinds of blocks (§2), several scenes in one ECS
 context with entity ids unique across them (§3), singletons (§3.2),
 `SceneState` and `GlobalState` (§4), GPU objects of a view keyed by scene

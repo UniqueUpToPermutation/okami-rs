@@ -44,6 +44,7 @@ impl Sun {
     }
 }
 
+#[okami_block::block]
 impl Block for Sun {
     fn process(&mut self, io: &Io) {
         let t = io.read(self.step).time as f32;

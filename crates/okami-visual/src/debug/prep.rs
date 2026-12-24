@@ -57,6 +57,7 @@ struct Pipelines {
     triangles: [wgpu::RenderPipeline; 2],
 }
 
+#[okami_block::block]
 impl Block for DebugPrep {
     fn process(&mut self, io: &Io) {
         let mut list = io.write(self.list);

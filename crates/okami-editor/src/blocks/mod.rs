@@ -414,6 +414,7 @@ impl Ports for EditorParallel {
     }
 }
 
+#[okami_block::block]
 impl Block for EditorParallel {
     fn register(&mut self, r: &mut Registrar) {
         // Registered once per build (the parts move into the blocks).
@@ -512,6 +513,7 @@ impl Ports for EditorBegin {
     }
 }
 
+#[okami_block::block]
 impl Block for EditorBegin {
     fn register(&mut self, r: &mut Registrar) {
         let Some((await_editor, viewport, render_module, voxel_kinds)) = self.parts.take() else { return };
@@ -547,6 +549,7 @@ impl Ports for EditorEnd {
     }
 }
 
+#[okami_block::block]
 impl Block for EditorEnd {
     fn register(&mut self, r: &mut Registrar) {
         let Some(publish) = self.publish.take() else { return };

@@ -45,6 +45,7 @@ impl Default for MidiSource {
     }
 }
 
+#[okami_block::block]
 impl Block for MidiSource {
     fn process(&mut self, io: &Io) {
         let Some(ctx) = io.context::<AudioContext>() else { return };
@@ -95,6 +96,7 @@ impl MidiFilter {
     }
 }
 
+#[okami_block::block]
 impl Block for MidiFilter {
     fn process(&mut self, io: &Io) {
         let input = io.read(self.input);

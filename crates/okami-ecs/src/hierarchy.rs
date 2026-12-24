@@ -167,6 +167,7 @@ pub struct PropagateTransforms {
     computed: Vec<(Entity, Mat4)>,
 }
 
+#[okami_block::block]
 impl Block for PropagateTransforms {
     fn register_late(&mut self, r: &mut Registrar<'_>, unlinked: &[Unlinked]) {
         let mark = <Store<Transform> as Marked>::mark();

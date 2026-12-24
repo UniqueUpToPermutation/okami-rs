@@ -8,6 +8,7 @@ license.workspace = true
 [dependencies]
 atomic_refcell.workspace = true
 crossbeam-queue.workspace = true
+log.workspace = true
 okami-block-derive.workspace = true
 okami-core.workspace = true
 rayon.workspace = true

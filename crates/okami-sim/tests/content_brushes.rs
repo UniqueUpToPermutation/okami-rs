@@ -56,6 +56,7 @@ struct Editor {
     queue: Arc<Mutex<Vec<SetPixels>>>,
 }
 
+#[okami_block::block]
 impl okami_block::Block for Editor {
     fn process(&mut self, io: &okami_block::Io) {
         for edit in self.queue.lock().unwrap().drain(..) {

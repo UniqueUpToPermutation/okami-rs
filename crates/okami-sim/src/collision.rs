@@ -404,6 +404,7 @@ pub struct ColliderChanges {
     warned: HashSet<Entity>,
 }
 
+#[okami_block::block]
 impl Block for ColliderChanges {
     fn process(&mut self, io: &Io) {
         let entities = io.read(self.entities);
@@ -599,6 +600,7 @@ pub struct CollisionWorldKeeper {
     pub world: Out<Collision>,
 }
 
+#[okami_block::block]
 impl Block for CollisionWorldKeeper {
     fn process(&mut self, io: &Io) {
         let changes = io.read(self.changes);

@@ -163,6 +163,7 @@ impl Ports for VoxelMadeLinks {
     }
 }
 
+#[okami_block::block]
 impl Block for VoxelMadeLinks {
     fn register_late(&mut self, r: &mut Registrar<'_>, unlinked: &[Unlinked]) {
         let of = |kind: InterfaceKind| {
@@ -319,6 +320,7 @@ pub struct BrushSpawner {
     warned: HashSet<Entity>,
 }
 
+#[okami_block::block]
 impl Block for BrushSpawner {
     fn process(&mut self, io: &Io) {
         let (voxels, pixels) = (io.read(self.changes), io.read(self.pixel_changes));

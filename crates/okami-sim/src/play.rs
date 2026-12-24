@@ -281,6 +281,7 @@ impl AwaitPlay {
     }
 }
 
+#[okami_block::block]
 impl okami_block::Block for AwaitPlay {
     fn process(&mut self, io: &Io) {
         *io.write(self.play) = PlayStep::default();
@@ -348,6 +349,7 @@ pub struct FollowEditorView {
     pub scene_view: Out<Option<PlacedCamera>>,
 }
 
+#[okami_block::block]
 impl okami_block::Block for FollowEditorView {
     fn process(&mut self, io: &Io) {
         *io.write(self.scene_view) = None;
@@ -410,6 +412,7 @@ pub struct PlayPublish {
     pub should_loop: Out<bool>,
 }
 
+#[okami_block::block]
 impl okami_block::Block for PlayPublish {
     fn process(&mut self, io: &Io) {
         let play = *io.read(self.play);

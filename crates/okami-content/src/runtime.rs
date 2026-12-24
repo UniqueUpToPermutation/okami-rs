@@ -107,6 +107,7 @@ impl Content {
     }
 }
 
+#[okami_block::block]
 impl Block for Content {
     fn register(&mut self, r: &mut Registrar) {
         // First: with no inputs, it runs first, so each step waits for its

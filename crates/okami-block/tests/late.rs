@@ -87,6 +87,7 @@ struct Answer {
     offered: Vec<&'static str>,
 }
 
+#[okami_block::block]
 impl Block for Answer {
     fn register_late(&mut self, r: &mut Registrar, unlinked: &[Unlinked]) {
         self.offered = unlinked.iter().map(|u| u.type_name).collect();
@@ -112,6 +113,7 @@ struct Collect {
     seen: Arc<Mutex<Vec<Vec<u32>>>>,
 }
 
+#[okami_block::block]
 impl Block for Collect {
     fn register_late(&mut self, r: &mut Registrar, unlinked: &[Unlinked]) {
         self.ins = per_type(r, unlinked, TypeId::of::<NoteKind>(), InterfaceKind::Out, &mut |r, pin| {
@@ -135,6 +137,7 @@ struct AnswerBegin {
     answer: Child<Answer>,
 }
 
+#[okami_block::block]
 impl Block for AnswerBegin {
     fn register(&mut self, r: &mut Registrar) {
         self.answer = r.late_child("answer", Answer::default(), LateScope::Parallel);
@@ -148,6 +151,7 @@ struct CollectEnd {
     seen: Arc<Mutex<Vec<Vec<u32>>>>,
 }
 
+#[okami_block::block]
 impl Block for CollectEnd {
     fn register(&mut self, r: &mut Registrar) {
         let collect = Collect { ins: Vec::new(), seen: self.seen.clone() };
@@ -166,6 +170,7 @@ struct Asker {
     got: Out<u32>,
 }
 
+#[okami_block::block]
 impl Block for Asker {
     fn process(&mut self, io: &Io) {
         *io.write(self.got) = io.read(self.ask).0;
@@ -180,6 +185,7 @@ struct Seven {
     out: Out<Ask>,
 }
 
+#[okami_block::block]
 impl Block for Seven {}
 
 /// Writes one note a step: its number.
@@ -190,6 +196,7 @@ struct Writer {
     notes: Out<Notes>,
 }
 
+#[okami_block::block]
 impl Block for Writer {
     fn process(&mut self, io: &Io) {
         io.write(self.notes).0.push(self.n);
@@ -213,6 +220,7 @@ struct Work {
 }
 
 
+#[okami_block::block]
 impl Block for Work {
     fn link(&mut self, l: &mut Linker) -> Result<(), LinkError> {
         l.connect(l[self.seven].out, l[self.c].ask)
@@ -278,6 +286,7 @@ struct Drainer {
     #[input(merge = Drain)]
     notes: In<Notes>,
 }
+#[okami_block::block]
 impl Block for Drainer {}
 
 #[derive(Ports, Default)]
@@ -285,8 +294,10 @@ struct Reader {
     #[input]
     notes: In<Notes>,
 }
+#[okami_block::block]
 impl Block for Reader {}
 
+#[okami_block::block]
 impl Block for DrainTwice {
     fn link(&mut self, l: &mut Linker) -> Result<(), LinkError> {
         l.connect(l[self.writer].notes, l[self.drain].notes)?;
@@ -310,6 +321,7 @@ struct Early {
     result: Option<Result<(), LinkError>>,
 }
 
+#[okami_block::block]
 impl Block for Early {
     fn register(&mut self, r: &mut Registrar) {
         let (out, input) = (r.get(self.seven).out, r.get(self.asker).ask);

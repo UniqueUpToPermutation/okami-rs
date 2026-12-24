@@ -371,6 +371,7 @@ impl RunBehaviours {
     }
 }
 
+#[okami_block::block]
 impl Block for RunBehaviours {
     fn process(&mut self, io: &Io) {
         let step = io.read(self.step);

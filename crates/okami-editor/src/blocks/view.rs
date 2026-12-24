@@ -284,6 +284,7 @@ impl View {
     }
 }
 
+#[okami_block::block]
 impl Block for View {
     fn process(&mut self, io: &Io) {
         let phase = *io.read(self.phase);

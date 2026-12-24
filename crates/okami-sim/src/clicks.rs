@@ -69,6 +69,7 @@ pub struct Clicks {
     ray: Option<(Vec3, Vec3)>,
 }
 
+#[okami_block::block]
 impl Block for Clicks {
     fn process(&mut self, io: &Io) {
         for event in io.receive(self.window) {

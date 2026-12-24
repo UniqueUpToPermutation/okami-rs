@@ -97,6 +97,7 @@ struct Marks {
     editor: bool,
 }
 
+#[okami_block::block]
 impl okami_block::Block for Marks {
     fn in_editor(&self) -> bool {
         self.editor

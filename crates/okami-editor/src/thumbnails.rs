@@ -125,6 +125,7 @@ impl AwaitShot {
     }
 }
 
+#[okami_block::block]
 impl Block for AwaitShot {
     fn process(&mut self, io: &Io) {
         let mut input = ShotInput::default();
@@ -272,6 +273,7 @@ impl Shots {
     }
 }
 
+#[okami_block::block]
 impl Block for Shots {
     fn process(&mut self, io: &Io) {
         if self.finished {

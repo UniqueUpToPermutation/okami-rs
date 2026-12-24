@@ -77,6 +77,7 @@ impl Icons {
     }
 }
 
+#[okami_block::block]
 impl Block for Icons {
     fn process(&mut self, io: &Io) {
         let phase = *io.read(self.phase);

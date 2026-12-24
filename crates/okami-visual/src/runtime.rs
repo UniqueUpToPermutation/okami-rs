@@ -177,6 +177,7 @@ impl OpenGpu {
     }
 }
 
+#[okami_block::block]
 impl Block for OpenGpu {
     fn process(&mut self, io: &Io) {
         let Some(window) = io.read(self.window).clone() else {
@@ -220,6 +221,7 @@ pub struct AwaitDeltas {
     started: bool,
 }
 
+#[okami_block::block]
 impl Block for AwaitDeltas {
     fn process(&mut self, io: &Io) {
         // The first step draws whatever there is (nothing: the clear colour).
@@ -276,6 +278,7 @@ impl Ports for RenderBegin {
     }
 }
 
+#[okami_block::block]
 impl Block for RenderBegin {
     fn register(&mut self, r: &mut Registrar) {
         // Registered once per build; a rebuild brings a fresh one.
@@ -397,6 +400,7 @@ impl Ports for RenderParallel {
     }
 }
 
+#[okami_block::block]
 impl Block for RenderParallel {
     fn register(&mut self, r: &mut Registrar) {
         let Some(passes) = self.passes.take() else { return };

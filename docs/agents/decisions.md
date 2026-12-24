@@ -3630,3 +3630,17 @@ compiled files and the kinds the extension switches on), the protocol's
 `Scene` messages, `Scene2D`, `SceneText`, `SceneCommand`/`SceneEvent`,
 and private structs named `Scene` (the gizmo's, the collision world's).
 
+
+## 2026-12-23: one world, a scene forest; scenes-and-state dropped
+
+The owner reversed scenes-and-state: rather than several ECS databases per
+workstream (by `SceneId`) and blocks without state (`SceneState`/
+`GlobalState`), one ECS world whose scenes are roots of its entity tree,
+scene-level data on the roots, structures such as collision built per root,
+and blocks keeping their own state. Its steps 2–3 (built on branches) were
+dropped; the `Prefab`/`PrefabInstance` renames were kept, the ECS database
+stays `World`. Kept from it too: only blocks without children process. The
+owner chose to skip a composite's `process` rather than refuse it, with a
+compile-time flag from `#[okami_block::block]` and a warning when the
+workstream is built (whether a block has children is known only then).
+docs/design/scene-forest.md.

@@ -74,6 +74,7 @@ impl PlayView {
     }
 }
 
+#[okami_block::block]
 impl Block for PlayView {
     fn process(&mut self, io: &Io) {
         let phase = *io.read(self.phase);

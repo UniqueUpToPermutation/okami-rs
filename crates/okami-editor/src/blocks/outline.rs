@@ -76,6 +76,7 @@ impl Outline {
     }
 }
 
+#[okami_block::block]
 impl Block for Outline {
     fn process(&mut self, io: &Io) {
         let eye = okami_visual::looked_through(&io.read(self.view)).map_or(Vec3::splat(f32::INFINITY), |v| v.eye);

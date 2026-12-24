@@ -29,6 +29,7 @@ struct Meet {
     out: Out<u32>,
 }
 
+#[okami_block::block]
 impl Block for Meet {
     fn process(&mut self, _io: &Io) {
         self.inside.fetch_add(1, SeqCst);
@@ -54,6 +55,7 @@ impl Ports for Meeting {
     fn register_ports(&mut self, _r: &mut Registrar<'_>) {}
 }
 
+#[okami_block::block]
 impl Block for Meeting {
     fn register(&mut self, r: &mut Registrar) {
         for (i, block) in self.blocks.drain(..).enumerate() {
@@ -101,6 +103,7 @@ struct Count {
     out: Out<f32>,
 }
 
+#[okami_block::block]
 impl Block for Count {
     fn process(&mut self, io: &Io) {
         *io.write(self.out) = io.step() as f32;
@@ -117,6 +120,7 @@ struct Scale {
     out: Out<f32>,
 }
 
+#[okami_block::block]
 impl Block for Scale {
     fn process(&mut self, io: &Io) {
         thread::sleep(Duration::from_millis(2));
@@ -137,6 +141,7 @@ struct Sum {
     out: Out<f32>,
 }
 
+#[okami_block::block]
 impl Block for Sum {
     fn process(&mut self, io: &Io) {
         *io.write(self.out) = *io.read(self.input);
@@ -152,6 +157,7 @@ struct Total {
     out: Out<f32>,
 }
 
+#[okami_block::block]
 impl Block for Total {
     fn process(&mut self, io: &Io) {
         *io.write(self.out) = *io.read(self.input);
@@ -175,6 +181,7 @@ struct Diamond {
     total: Child<Total>,
 }
 
+#[okami_block::block]
 impl Block for Diamond {
     fn link(&mut self, l: &mut Linker) -> Result<(), LinkError> {
         l.connect(l[self.input].out, l[self.left].input)?;
@@ -195,6 +202,7 @@ struct Fed {
     feed: Child<Feed>,
 }
 
+#[okami_block::block]
 impl Block for Fed {
     fn link(&mut self, l: &mut Linker) -> Result<(), LinkError> {
         let diamond = &l[self.diamond];
@@ -212,6 +220,7 @@ struct Feed {
     out: Out<f32>,
 }
 
+#[okami_block::block]
 impl Block for Feed {
     fn process(&mut self, io: &Io) {
         *io.write(self.out) = *io.read(self.input);
@@ -227,6 +236,7 @@ struct Record {
     seen: Out<f32>,
 }
 
+#[okami_block::block]
 impl Block for Record {
     fn process(&mut self, io: &Io) {
         *io.write(self.seen) = *io.read(self.result);
@@ -280,6 +290,7 @@ struct Panics {
     out: Out<u32>,
 }
 
+#[okami_block::block]
 impl Block for Panics {
     fn process(&mut self, _io: &Io) {
         panic!("boom");
@@ -293,6 +304,7 @@ struct Waits {
     inbox: Inbox<u32>,
 }
 
+#[okami_block::block]
 impl Block for Waits {
     fn process(&mut self, io: &Io) {
         io.wait(self.inbox, Some(Duration::from_secs(10)));
@@ -309,6 +321,7 @@ struct Trouble {
     count: Child<Count>,
 }
 
+#[okami_block::block]
 impl Block for Trouble {}
 
 #[test]

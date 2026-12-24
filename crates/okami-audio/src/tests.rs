@@ -94,6 +94,7 @@ impl<I: Instrument> Chain<I> {
     }
 }
 
+#[okami_block::block]
 impl<I: Instrument> Block for Chain<I> {
     fn register(&mut self, r: &mut okami_block::Registrar) {
         let instrument = self.instrument_value.take().expect("registered once");
@@ -149,6 +150,7 @@ impl Impulses {
     }
 }
 
+#[okami_block::block]
 impl Block for Impulses {
     fn process(&mut self, io: &Io) {
         let Some(ctx) = io.context::<AudioContext>() else { return };
@@ -249,6 +251,7 @@ struct Processed {
     output: Child<AudioOut>,
 }
 
+#[okami_block::block]
 impl Block for Processed {
     fn link(&mut self, l: &mut Linker) -> Result<(), LinkError> {
         l.connect(l[self.source].out, l[self.filter].input)?;
@@ -312,6 +315,7 @@ struct Constant {
     out: Out<AudioBuf>,
 }
 
+#[okami_block::block]
 impl Block for Constant {
     fn process(&mut self, io: &Io) {
         let Some(ctx) = io.context::<AudioContext>() else { return };
@@ -334,6 +338,7 @@ struct TwoConstants {
     output: Child<AudioOut>,
 }
 
+#[okami_block::block]
 impl Block for TwoConstants {
     fn link(&mut self, l: &mut Linker) -> Result<(), LinkError> {
         l.connect(l[self.first].out, l[self.output].input)?;
@@ -382,6 +387,7 @@ fn a_panicking_block_is_switched_off_and_counted() {
         #[output(initial = AudioBuf::new(CONFIG))]
         out: Out<AudioBuf>,
     }
+    #[okami_block::block]
     impl Block for Faulty {
         fn process(&mut self, _: &Io) {
             panic!("bug in a block");
@@ -396,6 +402,7 @@ fn a_panicking_block_is_switched_off_and_counted() {
         #[child(init = AudioOut::new(CONFIG))]
         output: Child<AudioOut>,
     }
+    #[okami_block::block]
     impl Block for Root {
         fn link(&mut self, l: &mut Linker) -> Result<(), LinkError> {
             l.connect(l[self.faulty].out, l[self.output].input)?;

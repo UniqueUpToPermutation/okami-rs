@@ -53,6 +53,7 @@ impl Glow {
     }
 }
 
+#[okami_block::block]
 impl Block for Glow {
     fn process(&mut self, io: &Io) {
         let t = io.read(self.step).time as f32;

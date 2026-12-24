@@ -491,3 +491,16 @@ entry, so it survives `take` and rebuilds; `WorkstreamSnapshot::icon`). Used by 
 
 Tests: `tests/blocks.rs` (one per design rule, small arithmetic blocks)
 and `tests/mail.rs` (mailboxes, engine, threads), all by handle or ID.
+
+## Only leaf blocks process
+
+`Shared::run` (workstream.rs) returns at once for a block with children:
+composites are structure only (docs/design/scene-forest.md). Every `impl
+Block` carries `#[okami_block::block]` (okami-block-derive's attribute),
+which adds `fn defines_process(&self) -> bool { true }` when the impl's
+`process` has a body other than `let _ = ..;` statements. `graph::compile`
+lists blocks with children whose `defines_process()` is true in
+`Layout::ignored_process`, logs a warning for each, and
+`Workstream::ignored_process` returns their paths. An impl without the
+attribute is never warned about. okami-block names itself `okami_block`
+(`extern crate self`) so the attribute works inside it.

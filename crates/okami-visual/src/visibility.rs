@@ -321,6 +321,7 @@ pub struct BoundsTree {
     pub bounds: Out<SceneBounds>,
 }
 
+#[okami_block::block]
 impl Block for BoundsTree {
     fn process(&mut self, io: &Io) {
         let (moved, mesh_draws, skinned_draws) =
@@ -483,6 +484,7 @@ pub struct Visibility {
     scratch: VisibilityScratch,
 }
 
+#[okami_block::block]
 impl Block for Visibility {
     fn process(&mut self, io: &Io) {
         let frame = io.read(self.frame);
@@ -516,6 +518,7 @@ pub struct ShowBounds {
     shown: Visualizers,
 }
 
+#[okami_block::block]
 impl Block for ShowBounds {
     fn process(&mut self, io: &Io) {
         if let Some(newest) = io.receive(self.chosen).last() {

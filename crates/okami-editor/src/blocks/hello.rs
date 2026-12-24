@@ -55,6 +55,7 @@ impl Hello {
     }
 }
 
+#[okami_block::block]
 impl Block for Hello {
     fn process(&mut self, io: &Io) {
         let mut events = io.write(self.events);

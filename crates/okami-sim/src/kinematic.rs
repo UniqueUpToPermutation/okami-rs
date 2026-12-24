@@ -213,6 +213,7 @@ impl Ports for BodyCommandLinks {
     }
 }
 
+#[okami_block::block]
 impl Block for BodyCommandLinks {
     fn register_late(&mut self, r: &mut Registrar<'_>, unlinked: &[Unlinked]) {
         let of = |kind: InterfaceKind| {
@@ -898,6 +899,7 @@ pub struct MoveKinematicBodies {
     warned: HashSet<Entity>,
 }
 
+#[okami_block::block]
 impl Block for MoveKinematicBodies {
     fn process(&mut self, io: &Io) {
         let dt = io.read(self.step).dt;

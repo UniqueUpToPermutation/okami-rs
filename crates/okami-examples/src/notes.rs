@@ -146,6 +146,7 @@ impl Play {
     }
 }
 
+#[okami_block::block]
 impl Block for Play {
     fn process(&mut self, io: &Io) {
         let time = io.read(self.step).time;

@@ -14,6 +14,7 @@ struct Loader {
     seen: Vec<LoadRequest<Texture>>,
 }
 
+#[okami_block::block]
 impl Block for Loader {
     fn process(&mut self, io: &Io) {
         self.seen.extend(io.receive(self.requests));

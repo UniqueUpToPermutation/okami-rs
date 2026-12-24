@@ -23,6 +23,7 @@ pub struct SpriteRenderer {
     pub id: Child<SpriteIdPass>,
 }
 
+#[okami_block::block]
 impl Block for SpriteRenderer {
     fn link(&mut self, l: &mut Linker) -> Result<(), LinkError> {
         l.connect(l[self.prep].list, l[self.color].list)?;

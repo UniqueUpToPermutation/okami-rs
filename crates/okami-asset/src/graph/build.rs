@@ -336,6 +336,7 @@ impl Ports for MeshGraph {
     }
 }
 
+#[okami_block::block]
 impl Block for MeshGraph {
     fn register(&mut self, r: &mut Registrar<'_>) {
         for planned in std::mem::take(&mut self.planned) {
@@ -459,6 +460,7 @@ impl Ports for MeshNode {
     }
 }
 
+#[okami_block::block]
 impl Block for MeshNode {
     fn process(&mut self, io: &Io) {
         let made = self.make(io);

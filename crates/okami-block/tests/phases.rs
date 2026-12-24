@@ -16,6 +16,7 @@ struct Note {
     log: Log,
 }
 
+#[okami_block::block]
 impl Block for Note {
     fn process(&mut self, _io: &Io) {
         self.log.lock().unwrap().push(self.name);
@@ -37,6 +38,7 @@ struct Pair {
     log: Log,
 }
 
+#[okami_block::block]
 impl Block for Pair {}
 
 fn pair(names: (&'static str, &'static str), log: &Log) -> Pair {
@@ -64,6 +66,7 @@ struct Counter {
     count: Out<u32>,
 }
 
+#[okami_block::block]
 impl Block for Counter {
     fn process(&mut self, io: &Io) {
         *io.write(self.count) += 1;
@@ -79,6 +82,7 @@ struct UntilThree {
     again: Out<bool>,
 }
 
+#[okami_block::block]
 impl Block for UntilThree {
     fn process(&mut self, io: &Io) {
         *io.write(self.again) = *io.read(self.count) < 3;
@@ -120,6 +124,7 @@ struct AnyAsk {
     until_three: Child<UntilThree>,
 }
 
+#[okami_block::block]
 impl Block for AnyAsk {}
 
 /// Never asks for another step (but has the output).
@@ -129,6 +134,7 @@ struct Never {
     should_loop: Out<bool>,
 }
 
+#[okami_block::block]
 impl Block for Never {}
 
 #[test]
@@ -173,6 +179,7 @@ struct WantsCount {
     count: In<u32>,
 }
 
+#[okami_block::block]
 impl Block for WantsCount {}
 
 #[test]
@@ -252,6 +259,7 @@ fn phased_must_be_the_root() {
         #[child(init = Phased::new(Nothing, Nothing, Nothing))]
         inner: Child<Phased<Nothing, Nothing, Nothing>>,
     }
+    #[okami_block::block]
     impl Block for Nested {}
     let err = Workstream::build(Nested { inner: Child::default() }).err().expect("error");
     assert!(err.to_string().contains("root"), "{err}");
@@ -270,6 +278,7 @@ struct Wrapper {
     log: Log,
 }
 
+#[okami_block::block]
 impl Block for Wrapper {
     fn register(&mut self, r: &mut okami_block::Registrar) {
         // Registered after `first`, but ordered before it.
@@ -299,6 +308,7 @@ struct EveryOther {
     run: Out<bool>,
 }
 
+#[okami_block::block]
 impl Block for EveryOther {
     fn process(&mut self, io: &Io) {
         self.log.lock().unwrap().push("b");

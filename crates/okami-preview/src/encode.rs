@@ -46,6 +46,7 @@ pub struct AwaitFrames {
     pub waiting: Out<Vec<Image>>,
 }
 
+#[okami_block::block]
 impl Block for AwaitFrames {
     fn process(&mut self, io: &Io) {
         if io.wait(self.frames, None) == okami_block::Waited::Interrupted {
@@ -81,6 +82,7 @@ impl JpegEncoder {
     }
 }
 
+#[okami_block::block]
 impl Block for JpegEncoder {
     fn process(&mut self, io: &Io) {
         for image in io.take(self.frames) {

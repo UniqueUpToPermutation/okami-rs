@@ -10,6 +10,7 @@ struct Constant {
     #[output(initial = 1.0)]
     out: Out<f32>,
 }
+#[okami_block::block]
 impl Block for Constant {}
 
 #[derive(Ports, Default)]
@@ -23,6 +24,7 @@ struct Double {
     #[outbox]
     level: Outbox<u32>,
 }
+#[okami_block::block]
 impl Block for Double {
     fn process(&mut self, io: &Io) {
         *io.write(self.out) = *io.read(self.input) * *io.read(self.factor);
@@ -34,6 +36,7 @@ struct Meter {
     #[inbox(latest)]
     level: Inbox<u32>,
 }
+#[okami_block::block]
 impl Block for Meter {}
 
 /// `source → double` by port, `double.level → meter.level` by mail.
@@ -46,6 +49,7 @@ struct Chain {
     #[child]
     meter: Child<Meter>,
 }
+#[okami_block::block]
 impl Block for Chain {
     fn link(&mut self, l: &mut Linker) -> Result<(), LinkError> {
         l.connect(l[self.source].out, l[self.double].input)?;
@@ -59,6 +63,7 @@ struct Outer {
     #[child]
     chain: Child<Chain>,
 }
+#[okami_block::block]
 impl Block for Outer {}
 
 #[test]
@@ -172,10 +177,12 @@ struct Documented {
     #[input]
     count: okami_block::In<u32>,
 }
+#[okami_block::block]
 impl okami_block::Block for Documented {}
 
 #[derive(okami_block::Ports, Default)]
 struct Undocumented {}
+#[okami_block::block]
 impl okami_block::Block for Undocumented {}
 
 #[test]

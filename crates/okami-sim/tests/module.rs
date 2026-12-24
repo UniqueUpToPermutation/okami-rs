@@ -58,6 +58,7 @@ fn unknown_settings_are_errors() {
 
 #[derive(okami_block::Ports, Default)]
 struct Nop;
+#[okami_block::block]
 impl okami_block::Block for Nop {}
 
 #[test]

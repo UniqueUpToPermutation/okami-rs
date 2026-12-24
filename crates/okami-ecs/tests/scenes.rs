@@ -166,6 +166,7 @@ struct Place {
     transforms: Out<okami_ecs::Store<Transform>>,
 }
 
+#[okami_block::block]
 impl Block for Place {
     fn process(&mut self, io: &Io) {
         let Some(scene) = self.scene.take() else { return };

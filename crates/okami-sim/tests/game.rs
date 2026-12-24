@@ -74,6 +74,7 @@ struct Mover {
     moved: Out<Store<Transform>>,
 }
 
+#[okami_block::block]
 impl Block for Mover {
     fn process(&mut self, io: &Io) {
         let time = io.read(self.step).time as f32;
@@ -131,6 +132,7 @@ struct Draws {
     draw: Out<DebugDraw>,
 }
 
+#[okami_block::block]
 impl Block for Draws {
     fn process(&mut self, io: &Io) {
         let mut draw = io.write(self.draw);

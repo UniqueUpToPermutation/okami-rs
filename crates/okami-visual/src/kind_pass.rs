@@ -30,6 +30,7 @@ macro_rules! color_pass {
             pub bundle: okami_block::Out<$crate::draws::PassBundle>,
         }
 
+        #[okami_block::block]
         impl okami_block::Block for $name {
             fn process(&mut self, io: &okami_block::Io) {
                 let frame = io.read(self.frame);
@@ -67,6 +68,7 @@ macro_rules! id_pass {
             pub bundle: okami_block::Out<$crate::draws::PassBundle>,
         }
 
+        #[okami_block::block]
         impl okami_block::Block for $name {
             fn process(&mut self, io: &okami_block::Io) {
                 let frame = io.read(self.frame);

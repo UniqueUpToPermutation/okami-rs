@@ -20,6 +20,7 @@ pub struct DebugRenderer {
     pub color: Child<DebugColorPass>,
 }
 
+#[okami_block::block]
 impl Block for DebugRenderer {
     fn link(&mut self, l: &mut Linker) -> Result<(), LinkError> {
         l.connect(l[self.prep].list, l[self.color].list)

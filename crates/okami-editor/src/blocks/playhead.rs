@@ -44,6 +44,7 @@ impl Playhead {
     }
 }
 
+#[okami_block::block]
 impl Block for Playhead {
     fn process(&mut self, io: &Io) {
         let phase = *io.read(self.phase);

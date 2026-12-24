@@ -160,6 +160,7 @@ struct Waiting<T: Asset> {
     named: Vec<Dependency>,
 }
 
+#[okami_block::block]
 impl<I: Importer> Block for Load<I> {
     fn process(&mut self, io: &Io) {
         let queued = take(&self.queue);
@@ -270,6 +271,7 @@ impl<T: Asset> Inserts<T> {
     }
 }
 
+#[okami_block::block]
 impl<T: Asset> Block for Inserts<T> {
     fn process(&mut self, io: &Io) {
         let queued = take(&self.queue);
@@ -310,6 +312,7 @@ impl<T: Asset> Releases<T> {
     }
 }
 
+#[okami_block::block]
 impl<T: Asset> Block for Releases<T> {
     fn process(&mut self, io: &Io) {
         for release in self.registry.take_released::<T>() {

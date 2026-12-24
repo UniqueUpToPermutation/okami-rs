@@ -31,6 +31,7 @@ struct Hears {
     keys: Inbox<KeyEvent>,
 }
 
+#[okami_block::block]
 impl Block for Hears {
     fn process(&mut self, io: &Io) {
         let mut heard = HEARD.lock().unwrap();

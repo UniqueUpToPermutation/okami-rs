@@ -16,6 +16,7 @@ struct Emitter {
     out: Outbox<u32>,
 }
 
+#[okami_block::block]
 impl Block for Emitter {
     fn process(&mut self, io: &Io) {
         for k in 0..self.per_step {
@@ -37,6 +38,7 @@ struct Collector {
     count: Outbox<u32>,
 }
 
+#[okami_block::block]
 impl Block for Collector {
     fn process(&mut self, io: &Io) {
         let step = io.step();
@@ -59,6 +61,7 @@ struct Gauge {
     seen: Outbox<u32>,
 }
 
+#[okami_block::block]
 impl Block for Gauge {
     fn process(&mut self, io: &Io) {
         for level in io.receive(self.level) {
@@ -76,6 +79,7 @@ struct Pair {
     collector: Child<Collector>,
 }
 
+#[okami_block::block]
 impl Block for Pair {
     fn link(&mut self, l: &mut Linker) -> Result<(), LinkError> {
         l.connect_mail(l[self.emitter].out, l[self.collector].input)
@@ -113,6 +117,7 @@ struct Flood {
     #[child]
     collector: Child<Collector>,
 }
+#[okami_block::block]
 impl Block for Flood {
     fn link(&mut self, l: &mut Linker) -> Result<(), LinkError> {
         l.connect_mail(l[self.emitter].out, l[self.collector].input)
@@ -192,6 +197,7 @@ fn unread_messages_wait_for_later_steps() {
         #[child(init = Collector { take: Some(1), ..Default::default() })]
         collector: Child<Collector>,
     }
+    #[okami_block::block]
     impl Block for Slow {
         fn link(&mut self, l: &mut Linker) -> Result<(), LinkError> {
             l.connect_mail(l[self.emitter].out, l[self.collector].input)
@@ -238,6 +244,7 @@ fn outboxes_fan_out_and_inboxes_fan_in() {
         #[child]
         right: Child<Collector>,
     }
+    #[okami_block::block]
     impl Block for Web {
         fn link(&mut self, l: &mut Linker) -> Result<(), LinkError> {
             // a → left and right; b → left (by ID, as data would).
@@ -269,6 +276,7 @@ fn a_parent_cant_wire_its_own_mailboxes() {
         #[inbox]
         mine: Inbox<u32>,
     }
+    #[okami_block::block]
     impl Block for Selfish {
         fn link(&mut self, l: &mut Linker) -> Result<(), LinkError> {
             l.connect_mail(l[self.emitter].out, self.mine)
@@ -285,6 +293,7 @@ fn ports_and_mailboxes_dont_mix() {
         #[input]
         value: okami_block::In<u32>,
     }
+    #[okami_block::block]
     impl Block for Number {}
     #[derive(Ports, Default)]
     struct Mixed {
@@ -293,6 +302,7 @@ fn ports_and_mailboxes_dont_mix() {
         #[child]
         number: Child<Number>,
     }
+    #[okami_block::block]
     impl Block for Mixed {
         fn link(&mut self, l: &mut Linker) -> Result<(), LinkError> {
             let from = InterfaceId { block: l.id_of(self.emitter), key: Key::named("out") };
@@ -368,6 +378,7 @@ fn type_mismatch_between_workstreams_by_id() {
         #[inbox]
         text: Inbox<String>,
     }
+    #[okami_block::block]
     impl Block for TextSink {}
     let mut engine = Engine::new();
     let a = engine.add("a", Workstream::build(Emitter::default()).unwrap());
@@ -385,6 +396,7 @@ fn realtime_workstreams_send_only_messages_that_own_no_memory() {
         #[outbox]
         log: Outbox<String>,
     }
+    #[okami_block::block]
     impl Block for Chatty {}
     let err = Workstream::build_realtime(Chatty::default()).err().unwrap();
     assert!(matches!(err, BuildError::NotRealtimeSafe { ref path, .. } if path == "log"), "{err}");
@@ -396,6 +408,7 @@ fn realtime_workstreams_send_only_messages_that_own_no_memory() {
         #[inbox]
         text: Inbox<String>,
     }
+    #[okami_block::block]
     impl Block for Reader {}
     assert!(Workstream::build_realtime(Reader::default()).is_ok());
 }

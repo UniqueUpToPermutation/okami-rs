@@ -182,6 +182,7 @@ impl AwaitEditor {
     }
 }
 
+#[okami_block::block]
 impl Block for AwaitEditor {
     fn process(&mut self, io: &Io) {
         *io.write(self.frame_due) = false;

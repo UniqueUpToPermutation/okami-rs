@@ -54,6 +54,7 @@ pub struct Pick {
     pub events: Out<Vec<SceneEvent>>,
 }
 
+#[okami_block::block]
 impl Block for Pick {
     fn process(&mut self, io: &Io) {
         let phase = *io.read(self.phase);

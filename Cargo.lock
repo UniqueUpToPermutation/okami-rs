@@ -3172,6 +3172,7 @@ dependencies = [
  "assert_no_alloc",
  "atomic_refcell",
  "crossbeam-queue",
+ "log",
  "okami-block-derive",
  "okami-core",
  "rayon",

@@ -17,6 +17,7 @@ struct Counter {
     out: Out<u32>,
 }
 
+#[okami_block::block]
 impl Block for Counter {
     fn process(&mut self, io: &Io) {
         self.count += 1;
@@ -35,6 +36,7 @@ struct Offset {
     out: Out<u32>,
 }
 
+#[okami_block::block]
 impl Block for Offset {
     fn process(&mut self, io: &Io) {
         *io.write(self.out) = *io.read(self.input) + *io.read(self.amount);
@@ -53,6 +55,7 @@ struct Shape {
     more: Option<Out<u32>>,
 }
 
+#[okami_block::block]
 impl Block for Shape {
     fn register(&mut self, r: &mut Registrar) {
         self.more = self.extra.then(|| r.output("more", 0));
@@ -81,6 +84,7 @@ impl Patch {
     }
 }
 
+#[okami_block::block]
 impl Block for Patch {
     fn register(&mut self, r: &mut Registrar) {
         self.offset = self.with_offset.then(|| r.child("offset", Offset::default()));
@@ -149,6 +153,7 @@ fn custom_carry_over() {
         #[output]
         out: Out<usize>,
     }
+    #[okami_block::block]
     impl Block for Recorder {
         fn carry_over(&mut self, previous: &mut dyn std::any::Any) {
             if let Some(previous) = previous.downcast_mut::<Self>() {
@@ -201,6 +206,7 @@ fn a_failed_rebuild_changes_nothing() {
         #[child]
         b: Child<Offset>,
     }
+    #[okami_block::block]
     impl Block for Loop {
         fn link(&mut self, l: &mut Linker) -> Result<(), LinkError> {
             l.connect(l[self.a].out, l[self.b].input)?;
@@ -223,6 +229,7 @@ fn a_rebuild_gives_crashed_blocks_a_fresh_start() {
         #[output]
         out: Out<u32>,
     }
+    #[okami_block::block]
     impl Block for Flaky {
         fn process(&mut self, io: &Io) {
             assert!(!self.crashes, "bug");
@@ -235,6 +242,7 @@ fn a_rebuild_gives_crashed_blocks_a_fresh_start() {
         #[child(init = Flaky { crashes: self.crashes, ..Default::default() })]
         flaky: Child<Flaky>,
     }
+    #[okami_block::block]
     impl Block for Root {}
 
     let mut ws = Workstream::build(Root { crashes: true, flaky: Child::default() }).unwrap();
@@ -260,6 +268,7 @@ struct Totaliser {
     total_out: Outbox<u32>,
 }
 
+#[okami_block::block]
 impl Block for Totaliser {
     fn process(&mut self, io: &Io) {
         for n in io.receive(self.input) {

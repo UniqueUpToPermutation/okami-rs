@@ -690,6 +690,7 @@ pub struct PrefabUploader {
     pub backends: Out<AssetStore<PrefabBackend>>,
 }
 
+#[okami_block::block]
 impl Block for PrefabUploader {
     fn process(&mut self, io: &Io) {
         let mut backends = io.write(self.backends);

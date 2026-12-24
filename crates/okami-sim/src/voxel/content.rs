@@ -403,6 +403,7 @@ impl<D: Dim> ContentBrushes<D> {
     }
 }
 
+#[okami_block::block]
 impl<D: Dim> Block for ContentBrushes<D> {
     fn process(&mut self, io: &Io) {
         let events = io.read(self.events);

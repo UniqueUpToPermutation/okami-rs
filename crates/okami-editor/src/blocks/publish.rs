@@ -94,6 +94,7 @@ impl PublishFrame {
     }
 }
 
+#[okami_block::block]
 impl Block for PublishFrame {
     fn process(&mut self, io: &Io) {
         let phase = *io.read(self.phase);

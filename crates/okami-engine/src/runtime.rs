@@ -95,6 +95,7 @@ struct PhaseRoot {
     blocks: Vec<PhaseBlock>,
 }
 
+#[okami_block::block]
 impl Block for PhaseRoot {
     fn register(&mut self, r: &mut Registrar) {
         // The key is the module's name, numbered if it added several, so

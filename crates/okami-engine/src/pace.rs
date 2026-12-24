@@ -68,6 +68,7 @@ impl Ports for Every {
     }
 }
 
+#[okami_block::block]
 impl Block for Every {
     fn process(&mut self, io: &Io) {
         let now = Instant::now();

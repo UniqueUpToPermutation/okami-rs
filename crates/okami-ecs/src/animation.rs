@@ -658,6 +658,7 @@ impl Ports for TrackControlLinks {
     }
 }
 
+#[okami_block::block]
 impl Block for TrackControlLinks {
     fn register_late(&mut self, r: &mut Registrar<'_>, unlinked: &[Unlinked]) {
         let of = |kind: InterfaceKind| {

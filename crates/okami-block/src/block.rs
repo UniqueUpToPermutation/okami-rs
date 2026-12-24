@@ -84,8 +84,20 @@ pub trait Block: Ports + Any + Send {
         let _ = (r, unlinked);
     }
 
+    /// Whether this block's impl gives [`process`](Self::process) a body
+    /// that does something: set by `#[okami_block::block]` on the impl, at
+    /// compile time (false without it). A block with children never
+    /// processes; the workstream warns at build if one says it does
+    /// ([`Workstream::ignored_process`](crate::Workstream::ignored_process)).
+    #[doc(hidden)]
+    fn defines_process(&self) -> bool {
+        false
+    }
+
     /// The core routine: read inputs, write outputs. Runs once per step,
-    /// after every block it depends on. Follow the rules of the thread
+    /// after every block it depends on. **Only for blocks without
+    /// children**: a block with children is structure only, and its
+    /// `process` is never called (docs/design/scene-forest.md). Follow the rules of the thread
     /// it runs on (the audio thread: no allocation, locks or I/O).
     fn process(&mut self, io: &Io<'_>) {
         let _ = io;
@@ -111,6 +123,7 @@ pub trait Block: Ports + Any + Send {
 ///     calls: u64,
 /// }
 ///
+/// #[okami_block::block]
 /// impl Block for Scale {
 ///     fn process(&mut self, io: &Io) {
 ///         *io.write(self.out) = *io.read(self.signal) * *io.read(self.factor) + *io.read(self.extra);

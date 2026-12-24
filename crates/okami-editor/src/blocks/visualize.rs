@@ -29,6 +29,7 @@ pub struct Visualize {
     pub draw: Out<DebugDraw>,
 }
 
+#[okami_block::block]
 impl Block for Visualize {
     fn process(&mut self, io: &Io) {
         let shown = io.read(self.shown);

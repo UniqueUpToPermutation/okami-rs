@@ -54,6 +54,7 @@ pub struct Animate {
     seen: HashSet<Entity>,
 }
 
+#[okami_block::block]
 impl Block for Animate {
     fn process(&mut self, io: &Io) {
         let dt = io.read(self.step).dt;

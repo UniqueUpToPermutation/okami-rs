@@ -91,6 +91,7 @@ struct SpawnFamily {
     done: bool,
 }
 
+#[okami_block::block]
 impl Block for SpawnFamily {
     fn process(&mut self, io: &Io) {
         if std::mem::replace(&mut self.done, true) {
@@ -157,6 +158,7 @@ impl<W: Block> Ports for WithPropagate<W> {
     fn register_ports(&mut self, _r: &mut Registrar<'_>) {}
 }
 
+#[okami_block::block]
 impl<W: Block> Block for WithPropagate<W> {
     fn register(&mut self, r: &mut Registrar) {
         let Some(work) = self.work.take() else { return };
@@ -240,6 +242,7 @@ struct Slide {
     moved: Out<Store<Transform>>,
 }
 
+#[okami_block::block]
 impl Block for Slide {
     fn process(&mut self, io: &Io) {
         let roots = io.read(self.roots);
@@ -282,6 +285,7 @@ struct SpawnUnder {
     transforms: Out<Store<Transform>>,
 }
 
+#[okami_block::block]
 impl Block for SpawnUnder {
     fn process(&mut self, io: &Io) {
         let Some(parent) = self.parent.take() else { return };

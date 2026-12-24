@@ -34,6 +34,7 @@ pub struct SkinnedRenderer {
     pub shadow: Child<SkinnedShadow>,
 }
 
+#[okami_block::block]
 impl Block for SkinnedRenderer {
     fn link(&mut self, l: &mut Linker) -> Result<(), LinkError> {
         l.connect(l[self.prep].list, l[self.color].list)?;
@@ -60,6 +61,7 @@ pub struct SkinnedShadow {
     pub drawn: Out<bool>,
 }
 
+#[okami_block::block]
 impl Block for SkinnedShadow {
     fn process(&mut self, io: &Io) {
         let frame = io.read(self.frame);

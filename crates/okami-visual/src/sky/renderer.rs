@@ -20,6 +20,7 @@ pub struct SkyRenderer {
     pub color: Child<SkyColorPass>,
 }
 
+#[okami_block::block]
 impl Block for SkyRenderer {
     fn link(&mut self, l: &mut Linker) -> Result<(), LinkError> {
         l.connect(l[self.prep].list, l[self.color].list)

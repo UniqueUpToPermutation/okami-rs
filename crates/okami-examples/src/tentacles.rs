@@ -36,6 +36,7 @@ pub struct Sway {
     pub set_poses: Out<Store<Pose>>,
 }
 
+#[okami_block::block]
 impl Block for Sway {
     fn process(&mut self, io: &Io) {
         let t = io.read(self.step).time as f32;

@@ -149,6 +149,7 @@ pub struct SkinnedPrep {
     buffers: Option<Buffers>,
 }
 
+#[okami_block::block]
 impl Block for SkinnedPrep {
     fn process(&mut self, io: &Io) {
         let mut list = io.write(self.list);

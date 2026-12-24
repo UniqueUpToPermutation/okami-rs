@@ -56,6 +56,7 @@ impl<I: Importer> Default for Defaults<I> {
 }
 
 /// Holds its value from the start; nothing to compute.
+#[okami_block::block]
 impl<I: Importer> Block for Defaults<I> {}
 
 /// One settings file (`.toml` in the content folder): changes some of the
@@ -85,6 +86,7 @@ impl<I: Importer> Override<I> {
     }
 }
 
+#[okami_block::block]
 impl<I: Importer> Block for Override<I> {
     fn process(&mut self, io: &Io) {
         let out = match (&*io.read(self.input), &self.overrides) {
@@ -138,6 +140,7 @@ impl<I: Importer> Compile<I> {
     }
 }
 
+#[okami_block::block]
 impl<I: Importer> Block for Compile<I> {
     fn process(&mut self, io: &Io) {
         let outcome = match &*io.read(self.input) {

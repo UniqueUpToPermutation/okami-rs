@@ -113,6 +113,7 @@ struct Bridge {
     gpu: Out<DatabaseDelta<Gpu>>,
 }
 
+#[okami_block::block]
 impl Block for Bridge {
     fn process(&mut self, io: &Io) {
         let todo = io.take(self.todo);
@@ -141,6 +142,7 @@ struct Draw {
     labels: Out<Store<Label>>,
 }
 
+#[okami_block::block]
 impl Block for Draw {
     fn process(&mut self, io: &Io) {
         let backends = io.read(self.backends);

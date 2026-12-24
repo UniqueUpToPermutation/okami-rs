@@ -116,6 +116,7 @@ impl Target {
     }
 }
 
+#[okami_block::block]
 impl Block for Target {
     fn process(&mut self, io: &Io) {
         for surface in io.receive(self.surface) {

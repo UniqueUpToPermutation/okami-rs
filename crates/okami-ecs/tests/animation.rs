@@ -192,6 +192,7 @@ struct PlaceTwo {
     instantiate: Out<Instantiate>,
 }
 
+#[okami_block::block]
 impl Block for PlaceTwo {
     fn process(&mut self, io: &Io) {
         let Some(scene) = self.scene.take() else { return };
@@ -244,6 +245,7 @@ struct WriteGlow {
     out: Out<DynamicStore>,
 }
 
+#[okami_block::block]
 impl Block for WriteGlow {
     fn process(&mut self, io: &Io) {
         let Some(target) = self.target.take() else { return };

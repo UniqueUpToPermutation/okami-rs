@@ -65,6 +65,7 @@ struct Halt {
     steps: u32,
 }
 
+#[okami_block::block]
 impl Block for Halt {
     fn process(&mut self, io: &Io) {
         self.steps += 1;
@@ -165,6 +166,7 @@ struct Stop {
     steps: u32,
 }
 
+#[okami_block::block]
 impl Block for Stop {
     fn process(&mut self, io: &Io) {
         self.steps += 1;

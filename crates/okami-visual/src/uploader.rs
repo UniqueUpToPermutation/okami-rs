@@ -101,6 +101,7 @@ struct Known {
     pipelines: HashMap<(AssetKey, BlendMode, bool), Arc<Pipelines>>,
 }
 
+#[okami_block::block]
 impl Block for GpuUploader {
     fn process(&mut self, io: &Io) {
         let Some(ctx) = io.read(self.context).clone() else { return };

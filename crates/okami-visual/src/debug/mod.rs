@@ -332,6 +332,7 @@ impl Ports for DebugDrawLinks {
     }
 }
 
+#[okami_block::block]
 impl Block for DebugDrawLinks {
     fn register_late(&mut self, r: &mut Registrar<'_>, unlinked: &[Unlinked]) {
         let of = |kind: InterfaceKind| {
@@ -360,6 +361,7 @@ pub struct CollectDebugDraw {
     pub mail: Outbox<DebugDraw>,
 }
 
+#[okami_block::block]
 impl Block for CollectDebugDraw {
     fn process(&mut self, io: &Io) {
         io.send(self.mail, io.read(self.draws).clone());
@@ -381,6 +383,7 @@ pub struct AwaitDebugDraw {
     pub draw: Out<DebugDraw>,
 }
 
+#[okami_block::block]
 impl Block for AwaitDebugDraw {
     fn process(&mut self, io: &Io) {
         // Not waiting: a zero timeout only lets mail that came since the
