@@ -471,7 +471,10 @@ has `Hidden`. Editor state, never written to the file.
   (`csg_edit { geometry }`, kept per tab by the page).
   - **Object mode:** a click selects a whole primitive (the brush), the
     gizmo moves it.
-  - **Geometry edit:** no gizmo (until elements move, steps 4–5); a plain
+  - **Geometry edit:** the object selected, not a primitive of it (a
+    primitive selected becomes its object, so too one chosen in the Scene
+    panel; its box not drawn, its cutters' wireframes are); no gizmo
+    (until elements move, steps 4–5); a plain
     click selects a **vertex, edge or face** of a primitive,
     Ctrl/Cmd-click adds to (or takes from) the selection, a click on
     nothing clears it. The ray is cast at the object's solid to find the

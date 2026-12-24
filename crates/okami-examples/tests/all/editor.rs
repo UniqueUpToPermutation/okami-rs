@@ -827,7 +827,7 @@ fn csg_geometry_edit_picks_elements(session: &mut Session) {
         let ndc = clip.truncate() / clip.w;
         Vec2::new((ndc.x + 1.0) * 0.5 * size.x, (1.0 - ndc.y) * 0.5 * size.y)
     };
-    let click = |session: &mut Session, at: Vec2, ctrl: bool| -> Vec<CsgElement> {
+    let click = |session: &mut Session, at: Vec2, ctrl: bool, selected: usize| -> Vec<CsgElement> {
         let press = |kind| Pointer { ctrl, ..pointer(kind, at) };
         let picks = session.picks.len();
         session.pointer(press(PointerKind::Down));
@@ -839,7 +839,7 @@ fn csg_geometry_edit_picks_elements(session: &mut Session) {
             session.render().unwrap();
         }
         assert!(session.picks.len() > picks, "a click at {at} said nothing");
-        assert_eq!(session.picks.last(), Some(&Some(1)), "the floor stays selected");
+        assert_eq!(session.picks.last(), Some(&Some(selected)), "what's selected after the click");
         session.picked_elements.last().cloned().unwrap_or_default()
     };
     let element = |part| CsgElement { entity: 1, part };
@@ -848,17 +848,19 @@ fn csg_geometry_edit_picks_elements(session: &mut Session) {
     session.set_csg_edit(true);
     session.render().unwrap();
     assert!(session.gizmo_drawn().is_none(), "geometry edit: no gizmo");
+    // The floor was selected: the room now (its elements are what a click picks).
+    assert_eq!(session.picks.last(), Some(&Some(0)), "geometry edit selects the object, not its primitive");
     // The front left corner of the top (a box's corner 6: −x, +y, +z), an
     // edge's middle along the front, the top away from the gizmo.
     let (corner, edge, top) = (Vec3::new(-3.0, 0.0, 3.0), Vec3::new(-1.5, 0.0, 3.0), Vec3::new(-1.5, 0.0, -1.0));
-    assert_eq!(click(session, screen(corner) + Vec2::new(3.0, -2.0), false), [element(ElementPart::Vertex(6))]);
-    assert_eq!(click(session, screen(edge) + Vec2::new(0.0, -2.0), false), [element(ElementPart::Edge([6, 7]))]);
+    assert_eq!(click(session, screen(corner) + Vec2::new(3.0, -2.0), false, 0), [element(ElementPart::Vertex(6))]);
+    assert_eq!(click(session, screen(edge) + Vec2::new(0.0, -2.0), false, 0), [element(ElementPart::Edge([6, 7]))]);
     let face = element(ElementPart::Face("top".into()));
-    assert_eq!(click(session, screen(top), false), std::slice::from_ref(&face), "a click: just what's picked");
+    assert_eq!(click(session, screen(top), false, 0), std::slice::from_ref(&face), "a click: just what's picked");
     // Ctrl: added, then taken away.
-    let both = click(session, screen(corner) + Vec2::new(3.0, -2.0), true);
+    let both = click(session, screen(corner) + Vec2::new(3.0, -2.0), true, 0);
     assert_eq!(both, [face.clone(), element(ElementPart::Vertex(6))]);
-    assert_eq!(click(session, screen(corner) + Vec2::new(3.0, -2.0), true), std::slice::from_ref(&face));
+    assert_eq!(click(session, screen(corner) + Vec2::new(3.0, -2.0), true, 0), std::slice::from_ref(&face));
 
     // What a click would pick is drawn: the top, tinted, under the pointer.
     let at = screen(top) + Vec2::new(0.0, 20.0);
@@ -871,9 +873,12 @@ fn csg_geometry_edit_picks_elements(session: &mut Session) {
     }
     assert_ne!(pixel(&away, at), pixel(&hovered, at), "what a click would pick is drawn");
 
-    // Object mode again: a click selects the floor whole, no elements.
+    // Object mode again: the elements go, the room stays selected; a click
+    // selects the floor whole.
     session.set_csg_edit(false);
-    assert_eq!(click(session, screen(top), false), []);
+    session.render().unwrap();
+    assert_eq!((session.picks.last(), session.picked_elements.last()), (Some(&Some(0)), Some(&vec![])));
+    assert_eq!(click(session, screen(top), false, 1), []);
     assert!(session.gizmo_drawn().is_some());
     session.set_brush(false);
     session.select(None);

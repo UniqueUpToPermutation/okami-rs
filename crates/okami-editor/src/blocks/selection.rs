@@ -1,9 +1,9 @@
 //! [`SelectionBlock`]: what's selected.
 
 use okami_block::{Block, In, Io, Out, Ports};
-use okami_ecs::{Entity, Query, PrefabIndex, Store};
+use okami_ecs::{Entity, Parent, Query, PrefabIndex, Store};
 use okami_protocol::scene::{ComponentText, CsgElement, MadeRef, SceneCommand, SceneEvent, TabCommand, TabEvent};
-use okami_sim::{CsgShape, voxel::BrushMade};
+use okami_sim::{Csg, CsgShape, voxel::BrushMade};
 
 use super::{COMMANDS, EDITED, ELEMENT_PICKED, EditorTab, Edited, ElementPick, PICKED_FILE, PLAY_PHASE, PerTab, PickedFile, Play, Selected, commands_for};
 
@@ -17,6 +17,10 @@ pub struct SelectionState {
     /// The CSG elements selected (geometry edit's clicks), by the
     /// file's entity of their primitive.
     elements: Vec<CsgElement>,
+    /// Brush mode on (`brush`), and on a CSG object editing its geometry
+    /// (`csg_edit`): the object selected, not its primitives.
+    brush: bool,
+    geometry: bool,
     /// The active override's components, as last said (`made_components`).
     said_components: Option<(usize, Vec<ComponentText>)>,
 }
@@ -114,6 +118,11 @@ pub struct SelectionBlock {
     /// CSG primitives: a selected face's number, for the mark.
     #[input]
     pub shapes: In<Query<(CsgShape,)>>,
+    /// CSG objects, and what's under what: geometry edit selects the object.
+    #[input]
+    pub csgs: In<Query<(Csg,)>>,
+    #[input]
+    pub parents: In<Query<(Parent,)>>,
     #[output]
     pub states: Out<Store<SelectionState>>,
     #[output]
@@ -128,6 +137,7 @@ impl Block for SelectionBlock {
         let play = io.read(self.phase).clone();
         let (commands, tabs, edited_all) = (io.read(self.commands), io.read(self.tabs), io.read(self.edited));
         let (entities, mades, shapes) = (io.read(self.entities), io.read(self.mades), io.read(self.shapes));
+        let (csgs, parents) = (io.read(self.csgs), io.read(self.parents));
         let mut picks = io.take(self.picked);
         let mut element_picks = io.take(self.element_picked);
         // Every tab's marks, as their selections say.
@@ -139,6 +149,11 @@ impl Block for SelectionBlock {
             // Selected by name (the Scene panel): said back with its components, as a pick is.
             let mut announce = None;
             for command in commands_for(&commands, id) {
+                match *command {
+                    SceneCommand::Brush { on } => state.brush = on,
+                    SceneCommand::CsgEdit { geometry } => state.geometry = geometry,
+                    _ => {}
+                }
                 if let SceneCommand::Select { entity, entities, made, face, elements } = command {
                     state.select(*entity, entities);
                     state.elements = elements.clone();
@@ -151,6 +166,33 @@ impl Block for SelectionBlock {
                 }
             }
             let edited = edited_all.get(&tab).copied().unwrap_or_default();
+            // Geometry edit: the CSG object selected, not a primitive of it
+            // (what a click picks there is its elements); out of it, no elements.
+            let editing = state.brush && state.geometry && state.made.is_none() && !phase.playing();
+            let mut changed = false;
+            if editing
+                && let Some(entity) = state.active().and_then(|i| edited.entity(&entities, i))
+                && let Some(object) = csg_holding(entity, &parents, &csgs).filter(|&o| o != entity)
+                && let Some(index) = edited.file_index(&entities, &parents, Some(object))
+            {
+                state.select(Some(index), &[index]);
+                state.face = None;
+                changed = true;
+            }
+            if !editing && !state.elements.is_empty() {
+                state.elements.clear();
+                changed = true;
+            }
+            if changed {
+                events.push(SceneEvent::Picked {
+                    entity: state.active(),
+                    entities: state.selected.clone(),
+                    made: None,
+                    components: Vec::new(),
+                    face: None,
+                    elements: state.elements.clone(),
+                });
+            }
             let picked = picks.remove(&tab);
             let picked = picked.or_else(|| announce.map(|made| PickedFile { entity: None, toggle: false, made: Some(made), face: None }));
             if let Some(PickedFile { made: Some(made), .. }) = picked {
@@ -257,4 +299,17 @@ impl Block for SelectionBlock {
             }
         }
     }
+}
+
+/// The CSG object `entity` is or is in, if any.
+fn csg_holding(entity: Entity, parents: &Query<(Parent,)>, csgs: &Query<(Csg,)>) -> Option<Entity> {
+    let (parents, csgs) = (parents.view(), csgs.view());
+    let mut at = Some(entity);
+    while let Some(e) = at {
+        if csgs.get(e).is_some() {
+            return Some(e);
+        }
+        at = parents.get(e).map(|(p,)| p.get());
+    }
+    None
 }

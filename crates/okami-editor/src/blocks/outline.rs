@@ -69,6 +69,10 @@ pub struct Outline {
     /// polygons, from the object's solid built again.
     #[input]
     pub csg_placed: In<Query<(CsgShape, Option<Transform>)>>,
+    /// The tabs' views: in geometry edit, a selected CSG object gets no box
+    /// (its elements are what's edited), only its cutters.
+    #[input]
+    pub tabs: In<Query<(super::EditorTab, Option<super::ViewState>)>>,
     #[output]
     pub draw: Out<DebugDraw>,
 }
@@ -130,8 +134,15 @@ impl Block for Outline {
     fn process(&mut self, io: &Io) {
         let view = io.read(self.view);
         // Each tab's scene and eye.
-        let tabs: Vec<(Entity, Vec3)> =
-            io.read(self.edited).iter().filter_map(|(&tab, edited)| Some((edited.root?, super::tab_view(&view, tab).eye))).collect();
+        let views = io.read(self.tabs);
+        let views = views.view();
+        let geometry = |tab: Entity| views.get(tab).and_then(|(_, v)| v).is_some_and(|v| v.painting() && v.geometry());
+        // (its scene, its eye, geometry edit)
+        let tabs: Vec<(Entity, Vec3, bool)> = io
+            .read(self.edited)
+            .iter()
+            .filter_map(|(&tab, edited)| Some((edited.root?, super::tab_view(&view, tab).eye, geometry(tab))))
+            .collect();
         let parents = io.read(self.parents);
         let parents = parents.view();
         let selected = io.read(self.selected);
@@ -142,7 +153,7 @@ impl Block for Outline {
         let mut csg = Vec::new();
         for (entity, (selected, world, sprite)) in selected.view().iter() {
             let root = parents.scene_of(entity);
-            let Some(&(_, eye)) = tabs.iter().find(|(r, _)| *r == root) else { continue };
+            let Some(&(_, eye, geometry)) = tabs.iter().find(|(r, ..)| *r == root) else { continue };
             let layer = &mut draw.scene(root).on_top;
             let color = if selected.active { SELECTED_ACTIVE } else { SELECTED };
             // A CSG primitive: its shape.
@@ -159,6 +170,9 @@ impl Block for Outline {
             }
             if objects.get(entity).is_some() {
                 csg.push((entity, root));
+                if geometry {
+                    continue;
+                }
             }
             let boxes = self.drawn_boxes(io, entity);
             match boxes[..] {

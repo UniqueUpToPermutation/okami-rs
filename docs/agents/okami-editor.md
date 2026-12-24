@@ -172,7 +172,11 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
   `PrimitiveShape::corners`/`face_loops`/`edges` number them), as
   `ELEMENT_PICKED` to `selection` (its `elements`: a click selects just
   that, Ctrl/Cmd adds or takes away; any other pick or `select` sets
-  them anew; said in `picked { elements }`, the entities unchanged). What a
+  them anew; said in `picked { elements }`, the entities unchanged).
+  `selection` follows `brush` and `csg_edit` too: in geometry edit a
+  selected primitive becomes its object (`csg_holding`), out of it the
+  elements go, each said with `picked`; `outline` draws no box round the
+  object then, only its cutters. What a
   click would pick (`ElementsState::pointer`, from the pointer events) is
   drawn on top (a corner's square, an edge, a face tinted), the elements
   selected in yellow.

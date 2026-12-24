@@ -1156,8 +1156,8 @@ function attach(context, panel, document, dir, rel, file, log) {
         if (command.type === "csg_edit") {
           csgEdit = command;
           editor.csgGeometry = !!command.geometry;
-          // Object mode: no elements (the palette finishes faces only in geometry edit).
-          if (!editor.csgGeometry && editor.elements.length) editor.selectMany(editor.selection, editor.selected, editor.face, []);
+          // The helper selects the object in geometry edit, and clears the
+          // elements out of it: it says so (`picked`).
           if (current === editor) changed.fire(undefined);
         }
         if (command.type === "paint") {
