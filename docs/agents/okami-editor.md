@@ -168,12 +168,8 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
   face seen (a cutter's only where it cuts: its own box, sticking out of a
   wall or lidding a pit, has no surface; owner, 2026-12-24); first, though, the nearest
   corner of any primitive within reach (on the object or past its
-  outline; hidden behind the solid or not, those in sight (by a ray
-  through their own pixel; a cutter's always) counting `IN_SIGHT_PX`
-  nearer, so they win where they fall on one another; hidden ones only
-  within `HIDDEN_VERTEX_PX` (8) and `HIDDEN_EDGE_PX` (5), as they lie
-  over a face seen and would take its clicks; faces only as
-  seen, the one hit), else the nearest edge within reach,
+  outline; only one in sight: nothing of the solid in front of it, by a
+  ray through its own pixel, a cutter's too; owner, 2026-12-24), else the nearest edge within reach,
   else the face (reach a distance in world units at the corner's depth,
   the edge's nearest point's: `reach`, nearer the eye more pixels, 14–36 px
   for corners, 10–24 px for edges; the primitive under the pointer's

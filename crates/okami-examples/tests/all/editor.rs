@@ -857,10 +857,10 @@ fn csg_geometry_edit_picks_elements(session: &mut Session) {
     assert_eq!(click(session, screen(corner) + Vec2::new(3.0, -2.0), false, 0), [element(ElementPart::Vertex(6))]);
     // Just past the outline, off the object: the corner still.
     assert_eq!(click(session, screen(corner) + Vec2::new(-5.0, 0.0), false, 0), [element(ElementPart::Vertex(6))], "past the outline");
-    // Right on the back bottom corner (0), hidden behind the floor: picked
-    // all the same (faces only as seen; corners and edges any).
+    // Right on the back bottom corner (0), hidden behind the floor: the back
+    // top one (2), a few pixels above it and seen, instead.
     let hidden = screen(Vec3::new(-3.0, -1.0, -3.0));
-    assert_eq!(click(session, hidden, false, 0), [element(ElementPart::Vertex(0))], "a hidden corner is picked");
+    assert_eq!(click(session, hidden, false, 0), [element(ElementPart::Vertex(2))], "a hidden corner isn't picked");
     assert_eq!(click(session, screen(edge) + Vec2::new(0.0, -2.0), false, 0), [element(ElementPart::Edge([6, 7]))]);
     let face = element(ElementPart::Face("top".into()));
     assert_eq!(click(session, screen(top), false, 0), std::slice::from_ref(&face), "a click: just what's picked");
@@ -904,6 +904,12 @@ fn csg_geometry_edit_picks_elements(session: &mut Session) {
     }
     let pit = click(session, screen(Vec3::new(0.0, -0.9, 0.0)), false, 0);
     assert_eq!(pit, [CsgElement { entity: 3, part: ElementPart::Face("bottom".into()) }], "a face seen, not the cutter's lid");
+    // A cutter's corner in sight: the pit's far bottom left (0), seen across it.
+    let far = click(session, screen(Vec3::new(-2.5, -0.9, -2.5)), false, 0);
+    assert_eq!(far, [CsgElement { entity: 3, part: ElementPart::Vertex(0) }], "a cutter's corner seen");
+    // Its near bottom left (4), behind the lip: not picked.
+    let near = click(session, screen(Vec3::new(-2.5, -0.9, 2.5)), false, 0);
+    assert_ne!(near, [CsgElement { entity: 3, part: ElementPart::Vertex(4) }], "a cutter's corner hidden");
 
     session.set_csg_edit(false);
     session.set_brush(false);

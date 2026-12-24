@@ -482,9 +482,8 @@ has `Hidden`. Editor state, never written to the file.
     nothing clears it. The ray is cast at the object's solid to find the
     face seen (a cutter's only where it cuts); but first the nearest vertex of any primitive within
     reach of the pointer wins, on the object or just past its outline,
-    hidden behind the solid or not (owner, 2026-12-24: faces only as
-    seen, vertices and edges any; one in sight wins a near tie; a hidden
-    one only within a few pixels, as it lies over a face seen), then the
+    only those in sight (owner, 2026-12-24: faces, vertices and edges
+    alike only as seen, a cutter's too, where it can be seen), then the
     nearest edge, else the face hit;
     reach is a distance in world units at the vertex's (edge's) depth, so
     nearer ones are easier to hit (owner, 2026-12-24), within a few pixels
