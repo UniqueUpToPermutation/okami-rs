@@ -1,6 +1,6 @@
 # CSG objects and face brushes
 
-Decided, 2026-12-24; steps 1–2 built. Level geometry built from simple solids combined
+Decided, 2026-12-24; steps 1–3 built. Level geometry built from simple solids combined
 (union, subtract, intersect), each face of the result finished by a **face
 brush**: at first a material, later anything a brush type makes. Made at
 run time, in the sim, Play and the editor, as voxel grids are.
@@ -272,6 +272,25 @@ Tangents from the projection, for normal maps.
   landing. It has a golden image. `tests/csg.rs` checks that the mesh is
   made, made again only when a primitive moves, and gone once the
   object's `Csg` is removed.
+
+## As built (step 3: the collider)
+
+- The keeper makes the collider with the meshes: every face's triangles
+  (also those whose brush has `emit = false`), welded into one indexed
+  mesh, inserted as a `CollisionMesh` (`csg:<object>/<build>/collider`,
+  sent to content through `Outbox<LoadRequest<CollisionMesh>>`). It sits
+  on its own entity under the object (`Collider { shape: Mesh, layers,
+  mask }`, `CsgMade`), made again with the meshes.
+- `Csg` has `layers` (default: every one) and `mask` (default: the
+  layers' row of the project's matrix), passed on to that `Collider`.
+- The object needs a scene above it (a `PrefabInstance` root), like any
+  collider.
+- `ColliderShape::Mesh` and the `CollisionMesh` asset are described in
+  collision.md §8 ("As built for meshes"). The collider visualizer draws
+  a mesh's triangle edges.
+- Tests (`okami-sim/tests/csg.rs`): rays hit an undrawn top face and the
+  floor of a pit cut out; a kinematic capsule falls onto a CSG floor and
+  walks up a wedge at the slope's height.
 
 ## 8. Answered (owner, 2026-12-24)
 

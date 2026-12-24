@@ -203,7 +203,12 @@ Rebuilt 2026-12-20 on okami-geometry's collision world
   `{ capsule = { radius, half_height } }`, capsules along the entity's y;
   registered by `register_components`): the shape lives on the component
   (owner's decision); the world is a cache built from components, never
-  saved. `ColliderShape::convex` makes okami-geometry's `Convex`.
+  saved. `ColliderShape::convex` makes okami-geometry's `Convex`;
+  `ColliderShape::node_collider` makes the world's node: a primitive, or
+  for `Mesh { mesh: Resource<CollisionMesh> }` (CSG objects' colliders)
+  the shared `Arc<TriangleMesh>` the asset's front end holds
+  (`NodeCollider::Asset`). `Collider` isn't `Copy` (the mesh's
+  `Resource`); a mesh can't be a kinematic body's shape.
 - `Collider2D { shape, offset, layers, mask }` (`ColliderShape2D`: `rect
   { size }`, `circle`, `capsule`; registered): `as_3d` the same 3D collider
   (a rect a box `DEPTH_2D` deep), placed by its world transform
@@ -345,8 +350,14 @@ inserted into the registry through a `ContentPort::from_fn` that queues the
 requests, then sent through the block's `Outbox<LoadRequest<Mesh>>` (which
 requests `Mesh::LOAD`), so content passes them on to the renderer.
 
+It also makes the object's collider: every face's triangles welded into a
+`CollisionMesh` (sent through `Outbox<LoadRequest<CollisionMesh>>`), on its
+own `CsgMade` entity with a `Collider` on the `Csg`'s `layers`/`mask`.
+
 Gotchas:
 
+- `tests/collision.rs` checks no tag with "collision" in it goes
+  unanswered, except the keeper's `collision_mesh::load` (no content there).
 - A mesh path is new for every build (`csg:<object>/<build>/<n>`):
   `Registry::insert` returns the live resource when the path is taken.
 - Without content (sim tests), those outboxes go unanswered: `tests/sim.rs`

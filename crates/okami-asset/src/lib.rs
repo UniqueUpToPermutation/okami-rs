@@ -47,6 +47,7 @@
 //! This crate is what content (which loads) and the renderer (which keeps
 //! backends) share; they find each other by the tags, not by name.
 
+mod collision_mesh;
 pub mod env_brdf;
 mod font;
 pub mod graph;
@@ -62,6 +63,7 @@ mod skeleton;
 mod texture;
 mod transform;
 
+pub use collision_mesh::CollisionMesh;
 pub use font::{Font, FontData};
 pub use key::AssetKey;
 pub use material::{BlendMode, Material, MaterialData, ParamValue};

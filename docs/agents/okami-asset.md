@@ -279,6 +279,11 @@ depend on this crate and find each other by its tags.
   `.mesh` format is 2 (tangents), and `MeshImporter::VERSION` 2 with it,
   so content rebuilds every mesh: bump both together, or old compiled
   meshes fail to load and draw nothing.
+- `collision_mesh.rs`: `CollisionMesh { mesh: Arc<TriangleMesh> }`
+  (okami-geometry's), data `()`: the front end is everything (no backend);
+  `CollisionMesh::insert(registry, port, path, vertices, triangles)` builds
+  the BVH once. What `ColliderShape::Mesh` names (okami-sim). Made in code
+  only; content's `Inserts`/`Releases` serve it.
 - `skeleton.rs`: `Skeleton { parents, rest_pose }` (was okami-visual's
   `SkeletonDesc`; `chain`, `joint_count`, `check`, `model_space`,
   `data`, `insert`), `SkeletonData { inverse_bind }`.

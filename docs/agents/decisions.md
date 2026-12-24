@@ -3753,3 +3753,13 @@ shows in the graph. Face UVs are projected along the **object's** axes,
 not the world's: moving an object then carries its textures with it,
 which suits prefabs placed many times. Made entities are left out of
 dumps because the object makes them again.
+
+## 2026-12-24: a collision mesh's front end is its BVH
+
+`CollisionMesh` (okami-asset) holds an `Arc<TriangleMesh>`, built once
+when it's made, instead of having the sim keep backends from `Loaded<T>`
+in the ECS's asset section, as collision.md §8 planned. Nothing but
+collision reads it, every collider naming it shares the `Arc`, and
+`ColliderChanges` needs no extra block or lookup. The cost is that
+okami-asset now depends on okami-geometry, which only needs glam.
+`Collider` stops being `Copy` because its mesh shape holds a `Resource`.

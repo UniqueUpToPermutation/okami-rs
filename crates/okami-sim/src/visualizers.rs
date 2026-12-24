@@ -85,20 +85,20 @@ pub fn draw_nav_graph(draw: &mut SceneDraw, graph: &NavGraph, placed: Mat4) {
 
 /// A collider's shape, its entity at `placed`: a box's edges; a sphere's
 /// three great circles; a capsule's rings and sides (circles at its ends,
-/// lines between, half circles over its caps).
+/// lines between, half circles over its caps); a mesh's triangles' edges.
 pub fn draw_collider(draw: &mut SceneDraw, collider: &Collider, placed: Mat4) {
     let color = Vec4::new(0.3, 1.0, 0.4, 0.9);
     let at = placed * collider.local();
-    match collider.shape {
-        ColliderShape::Box { size } => {
+    match &collider.shape {
+        &ColliderShape::Box { size } => {
             draw.on_top.box_lines(at * Mat4::from_scale(size), color);
         }
-        ColliderShape::Sphere { radius } => {
+        &ColliderShape::Sphere { radius } => {
             draw.on_top.polyline(ring(at, Vec3::ZERO, Vec3::X, Vec3::Y, radius, 1.0), color);
             draw.on_top.polyline(ring(at, Vec3::ZERO, Vec3::Y, Vec3::Z, radius, 1.0), color);
             draw.on_top.polyline(ring(at, Vec3::ZERO, Vec3::Z, Vec3::X, radius, 1.0), color);
         }
-        ColliderShape::Capsule { radius, half_height } => {
+        &ColliderShape::Capsule { radius, half_height } => {
             for y in [-half_height, half_height] {
                 draw.on_top.polyline(ring(at, Vec3::Y * y, Vec3::X, Vec3::Z, radius, 1.0), color);
             }
@@ -109,6 +109,14 @@ pub fn draw_collider(draw: &mut SceneDraw, collider: &Collider, placed: Mat4) {
             for (y, up) in [(half_height, Vec3::Y), (-half_height, Vec3::NEG_Y)] {
                 draw.on_top.polyline(ring(at, Vec3::Y * y, Vec3::X, up, radius, 0.5), color);
                 draw.on_top.polyline(ring(at, Vec3::Y * y, Vec3::Z, up, radius, 0.5), color);
+            }
+        }
+        ColliderShape::Mesh { mesh } => {
+            let Some(mesh) = mesh.get() else { return };
+            let v = mesh.mesh.vertices();
+            for &[a, b, c] in mesh.mesh.triangles() {
+                let [a, b, c] = [a, b, c].map(|i| at.transform_point3(v[i as usize]));
+                draw.on_top.polyline(vec![a, b, c, a], color);
             }
         }
     }

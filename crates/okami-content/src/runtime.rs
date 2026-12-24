@@ -9,7 +9,9 @@
 //! ├─ texture release  Releases<Texture>                               ──▶ released: Release<Texture>
 //! ├─ ...              a pair per importer (shader, font, material, mesh, skeleton, scene)
 //! ├─ skeleton         Inserts<Skeleton>  only without the skeleton importer: inserts
-//! └─ skeleton release Releases<Skeleton> passed on, no files
+//! ├─ skeleton release Releases<Skeleton> passed on, no files
+//! ├─ collision mesh   Inserts<CollisionMesh>  always: made in code only
+//! └─ collision mesh release
 //! ```
 //!
 //! A file can name other assets (a material its shader): its loader loads
@@ -123,6 +125,8 @@ impl Block for Content {
         if !self.importers.list.iter().any(|i| i.kind() == Skeleton::KIND) {
             add_made_in_code::<Skeleton>(r, &cx);
         }
+        // Collision meshes are only made in code (CSG objects' colliders).
+        add_made_in_code::<okami_asset::CollisionMesh>(r, &cx);
     }
 }
 

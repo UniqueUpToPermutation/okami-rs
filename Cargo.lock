@@ -3125,6 +3125,7 @@ dependencies = [
  "ktx2",
  "okami-block",
  "okami-core",
+ "okami-geometry",
  "rayon",
  "serde",
  "thiserror 2.0.21",

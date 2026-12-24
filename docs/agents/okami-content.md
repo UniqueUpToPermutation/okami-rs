@@ -159,7 +159,8 @@ library and the `okami-content-builder` executable (`src/bin/`).
   `Load<I>` child (key `Key::named(KIND)`, label the kind) and a
   `Releases<I::Asset>` child (`"<kind> release"`), then, if no importer
   is of kind `skeleton`, the same pair (`Inserts<T>`, `Releases<T>`) for
-  `Skeleton`. One `LoadContext` (its
+  `Skeleton`, and always that pair for `CollisionMesh` (made in code only:
+  CSG objects' colliders). One `LoadContext` (its
   registry) is shared by all the loaders. Its registry is the global
   one (`with_registry` for tests). Find a loader by tag:
   `ContentPort::<Texture>::from_engine(&engine)` (the old

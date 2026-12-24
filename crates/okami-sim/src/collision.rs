@@ -27,7 +27,10 @@
 //!   still meet), and a kinematic body with one never moves along z (the
 //!   solver's plane lock).
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::{
+    collections::{BTreeSet, HashMap, HashSet},
+    sync::Arc,
+};
 
 use glam::{Mat4, Vec2, Vec3};
 use okami_block::{Block, In, Io, Out, Ports, Tag};
@@ -35,6 +38,7 @@ use okami_ecs::{Changed, Children, Component, Entity, Parent, PrefabInstance, Qu
 use okami_geometry::{
     Convex, CollisionWorld, CollisionWorldDelta, Flow, NodeCollider, Owner, QueryContext, QueryFilter, Ray, Within,
 };
+use okami_visual::okami_asset::{CollisionMesh, Resource};
 use serde::{Deserialize, Serialize};
 
 use crate::layers::{CollisionLayers, default_mask};
@@ -52,7 +56,7 @@ pub const ALL_LAYERS: u32 = u32::MAX;
 
 /// A collider's shape, in its entity's own space (it turns and scales with
 /// the entity). Capsules stand along the entity's y axis.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum ColliderShape {
     /// `size` across (default 1 on each axis).
@@ -72,6 +76,10 @@ pub enum ColliderShape {
         #[serde(default = "half")]
         half_height: f32,
     },
+    /// Triangles ([`CollisionMesh`]), shared by every collider naming the
+    /// same mesh: a CSG object's (design/csg.md), made in code. Not for a
+    /// kinematic body (a body is convex).
+    Mesh { mesh: Resource<CollisionMesh> },
 }
 
 fn one() -> Vec3 {
@@ -175,7 +183,7 @@ impl Component for Collider2D {}
 /// [`Collider2D`]'s, and whether it's flat (2D).
 pub fn effective_collider(collider: Option<&Collider>, flat: Option<&Collider2D>) -> Option<(Collider, bool)> {
     match (collider, flat) {
-        (Some(c), _) => Some((*c, false)),
+        (Some(c), _) => Some((c.clone(), false)),
         (None, Some(f)) => Some((f.as_3d(), true)),
         (None, None) => None,
     }
@@ -193,14 +201,28 @@ fn half() -> f32 {
 }
 
 impl ColliderShape {
-    /// As okami-geometry's primitive (`None`: a size below 0, a NaN).
+    /// As okami-geometry's primitive (`None`: a size below 0, a NaN, or a
+    /// mesh).
     pub fn convex(&self) -> Option<Convex> {
         let convex = match *self {
             ColliderShape::Box { size } => Convex::Cuboid { half_extents: size * 0.5 },
             ColliderShape::Sphere { radius } => Convex::Sphere { radius },
             ColliderShape::Capsule { radius, half_height } => Convex::Capsule { half_height, radius },
+            ColliderShape::Mesh { .. } => return None,
         };
         convex.is_valid().then_some(convex)
+    }
+
+    /// What it is in the collision world: a primitive, or a mesh shared by
+    /// everything naming it (`None`: unusable, or a mesh not loaded).
+    pub fn node_collider(&self) -> Option<NodeCollider> {
+        match self {
+            ColliderShape::Mesh { mesh } => {
+                let mesh: Arc<dyn okami_geometry::Collider> = mesh.get()?.mesh.clone();
+                Some(NodeCollider::Asset(mesh))
+            }
+            _ => self.convex().map(NodeCollider::Primitive),
+        }
     }
 }
 
@@ -218,7 +240,7 @@ impl ColliderShape {
 /// ```
 ///
 /// (`[modules.sim.collision_layers]` in config/engine.toml: [`crate::layers`].)
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Collider {
     pub shape: ColliderShape,
@@ -399,7 +421,7 @@ struct SceneState {
 }
 
 /// What [`ColliderChanges`] last told the world a collider is.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 struct NodeState {
     scene: Entity,
     collider: Collider,
@@ -537,8 +559,8 @@ impl Block for ColliderChanges {
                     self.warn(e, "has a Collider but no scene above it (no PrefabInstance): skipped");
                     return None;
                 };
-                let Some(convex) = c.shape.convex() else {
-                    self.warn(e, "has a Collider whose shape is unusable (a size below 0, a NaN): skipped");
+                let Some(node) = c.shape.node_collider() else {
+                    self.warn(e, "has a Collider whose shape is unusable (a size below 0, a NaN, a mesh not loaded): skipped");
                     return None;
                 };
                 // 2D: where it would be on z = 0, relative to its scene.
@@ -549,18 +571,18 @@ impl Block for ColliderChanges {
                     world_of(scene).inverse() * placed * c.local()
                 };
                 self.warned.remove(&e);
-                Some((scene, c, convex, placement))
+                Some((scene, c, node, placement))
             });
-            match (wanted, self.nodes.get(&e).copied()) {
+            match (wanted, self.nodes.get(&e).cloned()) {
                 (Some((scene, c, _, placement)), Some(old)) if old.scene == scene && old.collider == c => {
                     if !old.placement.abs_diff_eq(placement, SAME) {
                         delta.move_to(e.to_bits(), placement);
                         self.nodes.insert(e, NodeState { placement, ..old });
                     }
                 }
-                (Some((scene, c, convex, placement)), _) => {
+                (Some((scene, c, node, placement)), _) => {
                     let (id, s) = (e.to_bits(), scene.to_bits());
-                    delta.set(s, id, NodeCollider::Primitive(convex), placement, c.layers.bits(), c.hits().bits(), Owner::Sim);
+                    delta.set(s, id, node, placement, c.layers.bits(), c.hits().bits(), Owner::Sim);
                     self.nodes.insert(e, NodeState { scene, collider: c, placement });
                 }
                 (None, Some(_)) => {

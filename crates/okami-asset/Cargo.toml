@@ -20,6 +20,8 @@ fdsm.workspace = true
 # Maths in front ends: a skeleton's rest pose (Transform), mesh bounds,
 # material parameters.
 glam.workspace = true
+# Collision meshes' front ends: their triangles in a BVH (plain data, glam only).
+okami-geometry.workspace = true
 image.workspace = true
 # Texture graphs are baked a row per task, on every core.
 rayon.workspace = true

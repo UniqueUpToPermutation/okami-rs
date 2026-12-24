@@ -26,12 +26,17 @@
 //! entities under the object marked [`CsgMade`], each a `MeshDraw` of a
 //! mesh made in code (inserted into the registry, mailed to the renderer
 //! through content). A face with no brush is drawn in the engine's
-//! default material (the checker), so nothing goes missing.
+//! default material (the checker), so nothing goes missing. Every face,
+//! drawn or not, is in the object's **collider**: one triangle mesh
+//! ([`CollisionMesh`]) on another entity under it, on the object's
+//! `layers`.
 
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     sync::{Arc, Mutex},
 };
+
+use crate::{Collider, ColliderShape, layers::CollisionLayers};
 
 use glam::{Mat4, Vec2, Vec3};
 use okami_block::{Block, In, Io, Out, Outbox, Ports};
@@ -40,7 +45,7 @@ use okami_geometry::{CsgOp, CsgPrimitive, CsgSolid, PrimitiveShape};
 use okami_visual::{
     Transform,
     okami_asset::{
-        Asset, ContentPort, LoadRequest, Material, Mesh, Resource,
+        Asset, CollisionMesh, ContentPort, LoadRequest, Material, Mesh, Resource,
         import::engine::DEFAULT_MATERIAL,
         mesh::{MeshData, Vertex},
         registry,
@@ -59,11 +64,17 @@ pub struct Csg {
     /// What positions are rounded to before CSG (object space), so the
     /// same edits make the same solid. 0: not rounded.
     pub grid: f32,
+    /// Its collider's layers, as a [`Collider`]'s (default: every one).
+    pub layers: CollisionLayers,
+    /// What its collider hits (`None`: its layers' row of the project's
+    /// matrix).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mask: Option<CollisionLayers>,
 }
 
 impl Default for Csg {
     fn default() -> Self {
-        Self { brush: None, grid: 1.0 / 64.0 }
+        Self { brush: None, grid: 1.0 / 64.0, layers: CollisionLayers::ALL, mask: None }
     }
 }
 
@@ -246,9 +257,15 @@ pub struct CsgKeeper {
     pub marks: Out<Store<CsgMade>>,
     #[output]
     pub draws: Out<Store<MeshDraw>>,
+    #[output]
+    pub colliders: Out<Store<Collider>>,
     /// The meshes made, to content (which mails them to the renderer).
     #[outbox(requests = Mesh::LOAD)]
     pub meshes: Outbox<LoadRequest<Mesh>>,
+    /// The colliders' triangles, to content (which says when they're
+    /// released).
+    #[outbox(requests = CollisionMesh::LOAD)]
+    pub collision_meshes: Outbox<LoadRequest<CollisionMesh>>,
     /// The default material's load.
     #[outbox(requests = Material::LOAD)]
     pub materials: Outbox<LoadRequest<Material>>,
@@ -265,6 +282,8 @@ pub struct CsgKeeper {
     mesh_port: Queued<Mesh>,
     #[state]
     material_port: Queued<Material>,
+    #[state]
+    collision_port: Queued<CollisionMesh>,
 }
 
 fn queued<T: Asset>() -> Queued<T> {
@@ -289,13 +308,16 @@ impl Default for CsgKeeper {
             transforms: Out::default(),
             marks: Out::default(),
             draws: Out::default(),
+            colliders: Out::default(),
             meshes: Outbox::default(),
+            collision_meshes: Outbox::default(),
             materials: Outbox::default(),
             owners: HashMap::new(),
             builds: 0,
             default_material: None,
             mesh_port: queued(),
             material_port: queued(),
+            collision_port: queued(),
         }
     }
 }
@@ -347,6 +369,7 @@ impl Block for CsgKeeper {
         let mut transforms = io.write(self.transforms);
         let mut marks = io.write(self.marks);
         let mut draws = io.write(self.draws);
+        let mut colliders = io.write(self.colliders);
         for object in dirty {
             let Some((csg, children)) = objects.get(object) else { continue };
             let mut primitives = Vec::new();
@@ -365,10 +388,30 @@ impl Block for CsgKeeper {
             }
             let solid = CsgSolid::build(&primitives, csg.grid);
 
+            let triangles = solid.triangles();
+            self.builds += 1;
+
+            // The collider: every face, drawn or not.
+            let (vertices, indices) = welded(&triangles);
+            if !indices.is_empty() {
+                let path = format!("csg:{}/{}/collider", object.to_bits(), self.builds);
+                match CollisionMesh::insert(registry(), &self.collision_port.0, &path, vertices, indices) {
+                    Ok(mesh) => {
+                        let id = spawn.spawn();
+                        parents.set(id, Parent::new(object));
+                        transforms.set(id, Transform::IDENTITY);
+                        marks.set(id, CsgMade { object });
+                        let shape = ColliderShape::Mesh { mesh };
+                        colliders.set(id, Collider { shape, offset: Vec3::ZERO, layers: csg.layers, mask: csg.mask });
+                    }
+                    Err(err) => log::warn!("csg: object {object:?}'s collider: {err}"),
+                }
+            }
+
             // The triangles by material (`None`: the default), in the order met.
             let mut parts: Vec<(Option<Resource<Material>>, MeshParts)> = Vec::new();
             let default_uv = FaceUv::default();
-            for triangle in solid.triangles() {
+            for triangle in triangles {
                 let Some(shape) = shape_of.get(&triangle.face.primitive) else { continue };
                 let name = shape.primitive().face_names().get(usize::from(triangle.face.face)).copied().unwrap_or("");
                 let brush = shape.faces.get(name).or(csg.brush.as_ref());
@@ -389,7 +432,6 @@ impl Block for CsgKeeper {
                 parts[i].1.triangle(triangle.corners, triangle.normal, uv);
             }
 
-            self.builds += 1;
             for (i, (material, mut part)) in parts.into_iter().enumerate() {
                 part.data.compute_tangents();
                 let path = format!("csg:{}/{}/{i}", object.to_bits(), self.builds);
@@ -414,7 +456,30 @@ impl Block for CsgKeeper {
         for request in self.material_port.1.lock().unwrap_or_else(|p| p.into_inner()).drain(..) {
             io.send(self.materials, request);
         }
+        for request in self.collision_port.1.lock().unwrap_or_else(|p| p.into_inner()).drain(..) {
+            io.send(self.collision_meshes, request);
+        }
     }
+}
+
+/// `triangles` as one indexed mesh, corners at the same place one vertex
+/// (the solid is closed, so its triangles share their corners exactly).
+fn welded(triangles: &[okami_geometry::CsgTriangle]) -> (Vec<Vec3>, Vec<[u32; 3]>) {
+    let mut vertices = Vec::new();
+    let mut index: HashMap<[u32; 3], u32> = HashMap::new();
+    let indices = triangles
+        .iter()
+        .map(|t| {
+            t.corners.map(|c| {
+                let c = c + Vec3::ZERO; // -0 as 0: one vertex
+                *index.entry(c.to_array().map(f32::to_bits)).or_insert_with(|| {
+                    vertices.push(c);
+                    vertices.len() as u32 - 1
+                })
+            })
+        })
+        .collect();
+    (vertices, indices)
 }
 
 fn both<T>(changed: &Changed<T>) -> impl Iterator<Item = Entity> + '_ {

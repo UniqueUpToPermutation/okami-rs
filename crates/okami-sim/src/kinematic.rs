@@ -933,7 +933,7 @@ impl Block for MoveKinematicBodies {
         let mut ignore = HashSet::new();
         for (entity, (body, collider, transform, world, parent, last, flat)) in view.iter() {
             let collider = effective_collider(collider, flat);
-            let planar = collider.is_some_and(|(_, planar)| planar);
+            let planar = collider.as_ref().is_some_and(|(_, planar)| *planar);
             let mut velocity = body.velocity + changes.get(&entity).copied().unwrap_or(Vec3::ZERO);
             if planar {
                 velocity.z = 0.0;

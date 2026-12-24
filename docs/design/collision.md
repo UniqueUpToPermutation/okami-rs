@@ -467,6 +467,19 @@ of what's drawn: **only components are serialized** (decision 15).
     skipped, warned once.
   - Physics later gets the same `Loaded<T>` mail, or takes the `Arc`s from
     the sim's deltas.
+  - **As built for meshes (2026-12-24, csg.md step 3), not the backends
+    above:** `ColliderShape::Mesh { mesh: Resource<CollisionMesh> }`, the
+    asset in okami-asset (which now depends on okami-geometry), whose
+    **front end is the `Arc<TriangleMesh>`** (its BVH built once, when it's
+    made). `ColliderChanges` takes the `Arc` from the resource
+    (`ColliderShape::node_collider`) and sends `NodeCollider::Asset`, so
+    there are no backends to keep and its data is `()`. Content serves the
+    kind with `Inserts`/`Releases` (made in code only: CSG objects'
+    colliders); no importer yet, so a path in a file doesn't load. A mesh
+    not loaded is skipped with a warning and not retried until its
+    `Collider` changes; a mesh made in code is loaded at once. A mesh
+    can't be a kinematic body's shape (the solver needs a convex one).
+    `Collider` is no longer `Copy`.
 - **Each scene instance's root gets a TLAS**: the default scene's root and
   every placed scene's (`PrefabInstance`) root, found from the scene hierarchy; no
   component needed (a marker could come if a scene ever needs settings).
