@@ -569,7 +569,7 @@ function attach(context, panel, document, dir, rel, file, log) {
               .change((text) => {
                 const result =
                   drop.kind === "add"
-                    ? sceneText.addAt(text, { what: drop.what || "", path: drop.path, point: event.point, file })
+                    ? sceneText.addAt(text, { what: drop.what || "", path: drop.path, point: event.point, file, entity })
                     : sceneText.dropAsset(text, { ...drop, point: event.point, entity, file });
                 if ("error" in result) {
                   problem = result.error;

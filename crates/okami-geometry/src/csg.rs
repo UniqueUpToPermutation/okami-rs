@@ -499,6 +499,36 @@ impl CsgSolid {
     pub fn is_empty(&self) -> bool {
         self.polygons.is_empty()
     }
+
+    /// The nearest face a ray from `origin` along `direction` (any length)
+    /// enters, and how far along it (in `direction`s): faces seen from
+    /// behind are passed through, so a ray from inside finds the way out
+    /// of nothing.
+    pub fn raycast(&self, origin: Vec3, direction: Vec3) -> Option<(FaceId, f32)> {
+        let (origin, direction) = (origin.as_dvec3(), direction.as_dvec3());
+        let mut best: Option<(FaceId, f64)> = None;
+        for polygon in &self.polygons {
+            let normal = polygon.plane.normal;
+            let facing = normal.dot(direction);
+            if facing >= 0.0 {
+                continue; // from behind, or along it
+            }
+            let t = (polygon.plane.w - normal.dot(origin)) / facing;
+            if t < 0.0 || best.is_some_and(|(_, b)| t >= b) {
+                continue;
+            }
+            let point = origin + direction * t;
+            let n = polygon.vertices.len();
+            let inside = (0..n).all(|i| {
+                let (a, b) = (polygon.vertices[i], polygon.vertices[(i + 1) % n]);
+                (b - a).cross(point - a).dot(normal) >= -PLANE_EPSILON
+            });
+            if inside {
+                best = Some((polygon.face, t));
+            }
+        }
+        best.map(|(face, t)| (face, t as f32))
+    }
 }
 
 /// The volume polygons facing out enclose (the divergence theorem: a
@@ -608,6 +638,24 @@ fn triangulate(vertices: &[DVec3], normal: DVec3) -> Vec<[DVec3; 3]> {
 mod tests {
     use super::*;
     use glam::Quat;
+
+    #[test]
+    fn rays_find_the_face_they_enter() {
+        let cube = PrimitiveShape::Box { size: Vec3::splat(2.0) };
+        let solid = CsgSolid::build(
+            &[prim(1, cube, Vec3::ZERO, CsgOp::Union), prim(2, cube, Vec3::new(1.0, 1.0, 0.0), CsgOp::Subtract)],
+            0.0,
+        );
+        // Straight down at x = -0.5: the first box's top, 1 down from y = 2.
+        let (face, t) = solid.raycast(Vec3::new(-0.5, 2.0, 0.0), Vec3::NEG_Y).unwrap();
+        assert_eq!((face, t), (FaceId { primitive: 1, face: cube.face("top").unwrap() }, 1.0));
+        // At x = 0.5: down into the bite, onto the cutter's bottom (the hole's floor), at y = 0.
+        let (face, t) = solid.raycast(Vec3::new(0.5, 2.0, 0.0), Vec3::new(0.0, -2.0, 0.0)).unwrap();
+        assert_eq!((face, t), (FaceId { primitive: 2, face: cube.face("bottom").unwrap() }, 1.0));
+        // Missing it, and from inside looking out: nothing.
+        assert_eq!(solid.raycast(Vec3::new(5.0, 2.0, 0.0), Vec3::NEG_Y), None);
+        assert_eq!(solid.raycast(Vec3::new(-0.5, -0.5, 0.0), Vec3::Y), None);
+    }
 
     fn prim(id: u64, shape: PrimitiveShape, at: Vec3, op: CsgOp) -> CsgPrimitive {
         CsgPrimitive { id, shape, transform: Mat4::from_translation(at), op }

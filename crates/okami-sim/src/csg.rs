@@ -102,12 +102,45 @@ impl Default for CsgShape {
 impl Component for CsgShape {}
 
 impl CsgShape {
-    fn primitive(&self) -> PrimitiveShape {
+    /// Its shape as okami-geometry's.
+    pub fn primitive(&self) -> PrimitiveShape {
         match self.shape {
             ShapeKind::Box { size } => PrimitiveShape::Box { size },
             ShapeKind::Wedge { size } => PrimitiveShape::Wedge { size },
         }
     }
+
+    /// The name of its face number `face` (`""`: no such face).
+    pub fn face_name(&self, face: u8) -> &'static str {
+        self.primitive().face_names().get(usize::from(face)).copied().unwrap_or("")
+    }
+
+    /// As okami-geometry's primitive, numbered `id`, placed by `transform`
+    /// (in its object's space).
+    pub fn as_primitive(&self, id: u64, transform: Option<&Transform>) -> CsgPrimitive {
+        let op = match self.op {
+            Operation::Union => CsgOp::Union,
+            Operation::Intersect => CsgOp::Intersect,
+            Operation::Subtract => CsgOp::Subtract,
+        };
+        let transform = transform.map_or(Mat4::IDENTITY, Transform::to_matrix);
+        CsgPrimitive { id, shape: self.primitive(), transform, op }
+    }
+}
+
+/// A CSG object's solid, as [`CsgKeeper`] builds it: of `children` those
+/// `shape_of` gives a [`CsgShape`] (and their `Transform`), in order, each
+/// numbered by its entity's bits. For the editor's picking too.
+pub fn object_solid<'a>(
+    csg: &Csg,
+    children: &[Entity],
+    shape_of: impl Fn(Entity) -> Option<(&'a CsgShape, Option<&'a Transform>)>,
+) -> CsgSolid {
+    let primitives: Vec<CsgPrimitive> = children
+        .iter()
+        .filter_map(|&child| shape_of(child).map(|(shape, transform)| shape.as_primitive(child.to_bits(), transform)))
+        .collect();
+    CsgSolid::build(&primitives, csg.grid)
 }
 
 /// A primitive's shape, centred on its entity.
@@ -535,21 +568,14 @@ impl Block for CsgKeeper {
         let mut components = io.write(self.components);
         for object in dirty {
             let Some((csg, children)) = objects.get(object) else { continue };
-            let mut primitives = Vec::new();
+            let children = children.map(|c| c.as_slice()).unwrap_or_default();
             let mut shape_of: HashMap<u64, &CsgShape> = HashMap::new();
-            for child in children.map(|c| c.as_slice()).unwrap_or_default() {
-                let Some((shape, transform, _)) = shapes.get(*child) else { continue };
+            for child in children {
+                let Some((shape, ..)) = shapes.get(*child) else { continue };
                 self.owners.insert(*child, object);
-                let op = match shape.op {
-                    Operation::Union => CsgOp::Union,
-                    Operation::Intersect => CsgOp::Intersect,
-                    Operation::Subtract => CsgOp::Subtract,
-                };
-                let transform = transform.map_or(Mat4::IDENTITY, Transform::to_matrix);
-                primitives.push(CsgPrimitive { id: child.to_bits(), shape: shape.primitive(), transform, op });
                 shape_of.insert(child.to_bits(), shape);
             }
-            let solid = CsgSolid::build(&primitives, csg.grid);
+            let solid = object_solid(csg, children, |e| shapes.get(e).map(|(s, t, _)| (s, t)));
 
             let triangles = solid.triangles();
             self.builds += 1;
@@ -575,7 +601,7 @@ impl Block for CsgKeeper {
             let mut looks: HashMap<FaceId, Option<MaterialBrush>> = HashMap::new();
             for (id, polygons) in solid.faces() {
                 let Some(shape) = shape_of.get(&id.primitive) else { continue };
-                let name = shape.primitive().face_names().get(usize::from(id.face)).copied().unwrap_or("");
+                let name = shape.face_name(id.face);
                 let made = match shape.faces.get(name).or(csg.brush.as_ref()) {
                     None => FaceMade::default(),
                     Some(FaceBrush::Material(b)) => FaceMade { look: b.emit.then(|| b.clone()), entities: Vec::new() },

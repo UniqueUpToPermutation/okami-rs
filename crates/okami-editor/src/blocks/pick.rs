@@ -4,7 +4,12 @@ use std::collections::VecDeque;
 
 use okami_block::{Block, In, Inbox, Io, Out, Ports};
 use okami_ecs::{Entity, Parent, Query, PrefabIndex, Store};
-use okami_sim::voxel::BrushMade;
+use okami_ecs::{Children, WorldTransform};
+use okami_sim::{Csg, CsgMade, CsgShape, object_solid, voxel::BrushMade};
+use okami_visual::{
+    Transform,
+    glam::{Mat4, Vec3},
+};
 use okami_protocol::scene::{SceneEvent, TabEvent};
 use okami_visual::{PICKED, PickRequest, Picked};
 
@@ -53,6 +58,14 @@ pub struct Pick {
     pub parents: In<Query<(Parent,)>>,
     #[input]
     pub mades: In<Query<(BrushMade,)>>,
+    /// What CSG objects made, the objects and their primitives: a pick
+    /// on a CSG object's mesh is the primitive whose face is there.
+    #[input]
+    pub csg_made: In<Query<(CsgMade,)>>,
+    #[input]
+    pub csg_objects: In<CsgObjects>,
+    #[input]
+    pub csg_shapes: In<Query<(CsgShape, Option<Transform>)>>,
     /// What the renderer picked.
     #[inbox(capacity = 8, requests = PICKED)]
     pub picked: Inbox<Picked>,
@@ -101,15 +114,23 @@ impl Block for Pick {
             let edited = edited_all.get(&tab).copied().unwrap_or_default();
             for picked in ours {
                 let Some(ask) = state.sent.pop_front() else { continue };
-                let entity = edited.file_index(&entities, &parents, picked.entity);
+                let ray = match ask {
+                    PickAsk::Click { ray, .. } | PickAsk::Place { ray, .. } => ray,
+                };
+                let face = self.csg_face(io, picked.entity, ray);
+                let entity = edited.file_index(&entities, &parents, face.map(|(p, _)| p).or(picked.entity));
                 match ask {
+                    PickAsk::Click { toggle, .. } if face.is_some() => {
+                        picked_files.insert(tab, PickedFile { entity, toggle, made: None });
+                    }
                     PickAsk::Click { toggle, .. } => {
                         let made = made_under_file(&edited, &entities, &parents, &mades, picked.entity);
                         let made = made.and_then(|m| super::made_ref(&edited, &entities, mades.view().get(m)?.0));
                         picked_files.insert(tab, PickedFile { entity, toggle, made });
                     }
                     PickAsk::Place { point, .. } => {
-                        let placed = SceneEvent::Placed { point: point.to_array(), entity };
+                        let face = face.map(|(_, name)| name.to_owned());
+                        let placed = SceneEvent::Placed { point: point.to_array(), entity, face };
                         io.write(self.events).push(TabEvent::new(id.clone(), placed));
                     }
                 }
@@ -118,6 +139,29 @@ impl Block for Pick {
         }
         *io.write(self.request) = requests;
         *io.write(self.picked_file) = picked_files;
+    }
+}
+
+/// A CSG object, its primitives (in order) and where it is.
+type CsgObjects = Query<(Csg, Option<Children>, Option<WorldTransform>)>;
+
+impl Pick {
+    /// If `picked` is a mesh a CSG object made: the primitive whose face
+    /// `ray` (world) enters first, and the face's name. The object's solid
+    /// is built again for it (a click is rare; the keeper keeps no solid).
+    fn csg_face(&self, io: &Io, picked: Option<Entity>, ray: Option<(Vec3, Vec3)>) -> Option<(Entity, &'static str)> {
+        let (made, objects, shapes) = (io.read(self.csg_made), io.read(self.csg_objects), io.read(self.csg_shapes));
+        let (shapes, objects) = (shapes.view(), objects.view());
+        let object = made.view().get(picked?)?.0.object;
+        let (csg, children, world) = objects.get(object)?;
+        let (origin, direction) = ray?;
+        let to_local = world.map_or(Mat4::IDENTITY, |w| w.matrix()).inverse();
+        let children = children.map(|c| c.as_slice()).unwrap_or_default();
+        let solid = object_solid(csg, children, |e| shapes.get(e));
+        let (face, _) = solid.raycast(to_local.transform_point3(origin), to_local.transform_vector3(direction))?;
+        let primitive = Entity::from_bits(face.primitive);
+        let (shape, _) = shapes.get(primitive)?;
+        Some((primitive, shape.face_name(face.face)))
     }
 }
 

@@ -2,6 +2,7 @@
 
 use okami_block::{Block, In, Io, Out, Ports};
 use okami_ecs::{Children, Entity, Parent, Query, WorldTransform};
+use okami_sim::{Csg, CsgShape, csg::{Operation, ShapeKind}};
 use okami_visual::{
     CameraQuery, DebugDraw,
     glam::{Mat4, Vec3, Vec4},
@@ -20,9 +21,16 @@ const SELECTED: Vec4 = Vec4::new(1.0, 0.5, 0.1, 0.8);
 const MARKER: f32 = 0.3;
 /// Their lines' width (pixels): wider than debug drawing's, to be seen.
 const OUTLINE_WIDTH: f32 = 3.0;
+/// A selected CSG object's cutters, which have no faces of their own to
+/// see: a subtract's, an intersect's.
+const SUBTRACT: Vec4 = Vec4::new(1.0, 0.3, 0.25, 0.8);
+const INTERSECT: Vec4 = Vec4::new(0.3, 0.6, 1.0, 0.8);
+const CUTTER_WIDTH: f32 = 1.5;
 
 /// What's selected: where, and its sprite (an icon's box is its sprite's).
 type SelectedQuery = Query<(Selected, Option<WorldTransform>, Option<SpriteDraw>)>;
+/// CSG primitives: their shapes, where they are, their objects.
+type CsgShapes = Query<(CsgShape, Option<WorldTransform>, Option<Parent>)>;
 /// What draws a mesh, and where.
 type Drawn = Query<(WorldTransform, Option<MeshDraw>, Option<SkinnedDraw>)>;
 
@@ -46,6 +54,12 @@ pub struct Outline {
     pub edited: In<PerTab<Edited>>,
     #[input]
     pub parents: In<Query<(Parent,)>>,
+    /// CSG primitives (drawn as their shapes) and objects (their cutters
+    /// drawn when they or one of their primitives is selected).
+    #[input]
+    pub csg_shapes: In<CsgShapes>,
+    #[input]
+    pub csg_objects: In<Query<(Csg, Option<Children>)>>,
     #[output]
     pub draw: Out<DebugDraw>,
 }
@@ -91,12 +105,28 @@ impl Block for Outline {
         let parents = io.read(self.parents);
         let parents = parents.view();
         let selected = io.read(self.selected);
+        let (shapes, objects) = (io.read(self.csg_shapes), io.read(self.csg_objects));
+        let (shapes, objects) = (shapes.view(), objects.view());
         let mut draw = io.write(self.draw);
+        // CSG objects with something of theirs selected: (object, its scene).
+        let mut csg = Vec::new();
         for (entity, (selected, world, sprite)) in selected.view().iter() {
             let root = parents.scene_of(entity);
             let Some(&(_, eye)) = tabs.iter().find(|(r, _)| *r == root) else { continue };
             let layer = &mut draw.scene(root).on_top;
             let color = if selected.active { SELECTED_ACTIVE } else { SELECTED };
+            // A CSG primitive: its shape.
+            if let Some((shape, world, parent)) = shapes.get(entity) {
+                let world = world.map_or(Mat4::IDENTITY, |w| w.matrix());
+                for (a, b) in shape_edges(shape, world) {
+                    layer.line_width(a, b, OUTLINE_WIDTH, color);
+                }
+                csg.extend(parent.map(|p| (p.get(), root)));
+                continue;
+            }
+            if objects.get(entity).is_some() {
+                csg.push((entity, root));
+            }
             let boxes = self.drawn_boxes(io, entity);
             match boxes[..] {
                 [one] => {
@@ -125,5 +155,53 @@ impl Block for Outline {
                 }
             }
         }
+        csg.sort();
+        csg.dedup();
+        for (object, root) in csg {
+            let Some((_, Some(children))) = objects.get(object) else { continue };
+            for child in children.iter() {
+                let Some((shape, world, _)) = shapes.get(child) else { continue };
+                let color = match shape.op {
+                    Operation::Union => continue,
+                    Operation::Subtract => SUBTRACT,
+                    Operation::Intersect => INTERSECT,
+                };
+                let world = world.map_or(Mat4::IDENTITY, |w| w.matrix());
+                for (a, b) in shape_edges(shape, world) {
+                    draw.scene(root).on_top.line_width(a, b, CUTTER_WIDTH, color);
+                }
+            }
+        }
     }
+}
+
+/// A CSG primitive's edges, placed by `world`: a box's twelve; a wedge's
+/// nine (its bottom, its back's sides and top, its slope's sides).
+fn shape_edges(shape: &CsgShape, world: Mat4) -> Vec<(Vec3, Vec3)> {
+    let (size, wedge) = match shape.shape {
+        ShapeKind::Box { size } => (size, false),
+        ShapeKind::Wedge { size } => (size, true),
+    };
+    let h = size * 0.5;
+    let p = |x: f32, y: f32, z: f32| world.transform_point3(Vec3::new(x * h.x, y * h.y, z * h.z));
+    let mut edges = Vec::new();
+    // The bottom.
+    for (a, b) in [((-1., -1.), (1., -1.)), ((1., -1.), (1., 1.)), ((1., 1.), (-1., 1.)), ((-1., 1.), (-1., -1.))] {
+        edges.push((p(a.0, -1.0, a.1), p(b.0, -1.0, b.1)));
+    }
+    if wedge {
+        for x in [-1.0, 1.0] {
+            edges.push((p(x, -1.0, -1.0), p(x, 1.0, -1.0))); // the back's side
+            edges.push((p(x, 1.0, -1.0), p(x, -1.0, 1.0))); // the slope's side
+        }
+        edges.push((p(-1.0, 1.0, -1.0), p(1.0, 1.0, -1.0)));
+    } else {
+        for (a, b) in [((-1., -1.), (1., -1.)), ((1., -1.), (1., 1.)), ((1., 1.), (-1., 1.)), ((-1., 1.), (-1., -1.))] {
+            edges.push((p(a.0, 1.0, a.1), p(b.0, 1.0, b.1)));
+        }
+        for (x, z) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+            edges.push((p(x, -1.0, z), p(x, 1.0, z)));
+        }
+    }
+    edges
 }

@@ -1,6 +1,7 @@
 // @ts-check
 // The scene editor's viewport menu (a right click that doesn't drag,
 // media/sceneView.js): Add Entity ▸ Light (▸ Directional, Point), Camera, Voxel Grid, Pixel Grid,
+// CSG (▸ Object, Box, Wedge),
 // and prefabs, the ones placed lately first (this window's project:
 // workspaceState), then the content folder's others. What's picked is
 // placed on the ground under the click, as a drop is (`place` → `placed`,
@@ -35,6 +36,16 @@ const KINDS = [
   { what: "camera", label: "Camera" },
   { what: "voxel_grid", label: "Voxel Grid" },
   { what: "pixel_grid", label: "Pixel Grid" },
+  {
+    // okami's docs/design/csg.md: a box or wedge goes under the CSG object
+    // clicked (or the object of the primitive clicked); else a new object.
+    label: "CSG",
+    items: [
+      { what: "csg_object", label: "Object" },
+      { what: "csg_box", label: "Box" },
+      { what: "csg_wedge", label: "Wedge" },
+    ],
+  },
 ];
 
 /**

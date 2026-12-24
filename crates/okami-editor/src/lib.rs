@@ -537,7 +537,7 @@ pub struct Session {
     pub made_picks: Vec<(okami_protocol::scene::MadeRef, Vec<okami_protocol::scene::ComponentText>)>,
     /// Where drops landed, in order (`placed`: the point and the entity
     /// under it): taken by the caller.
-    pub placed: Vec<(Vec3, Option<usize>)>,
+    pub placed: Vec<(Vec3, Option<usize>, Option<String>)>,
     /// What brushes made, as last said (`made`).
     pub made: Option<Vec<okami_protocol::scene::MadeItem>>,
     /// The brush types' icons, as `ready` said them (the palette).
@@ -663,7 +663,7 @@ impl Session {
             match event {
                 SceneEvent::Picked { made: Some(made), components, .. } => self.made_picks.push((made.clone(), components.clone())),
                 SceneEvent::Picked { entity, .. } => self.picks.push(*entity),
-                SceneEvent::Placed { point, entity } => self.placed.push((Vec3::from(*point), *entity)),
+                SceneEvent::Placed { point, entity, face } => self.placed.push((Vec3::from(*point), *entity, face.clone())),
                 SceneEvent::Made { entities } => self.made = Some(entities.clone()),
                 SceneEvent::Ready { voxel_icons, voxel_sets, .. } => {
                     self.voxel_icons = voxel_icons.clone();

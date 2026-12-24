@@ -384,6 +384,7 @@ fn a_scene_from_text_is_drawn_and_its_entities_moved_turned_and_scaled_with_the_
     clicks_pick(&mut session);
     clicks_add_and_take_away(&mut session);
     drops_place(&mut session);
+    csg_faces_picked(&mut session);
     default_material(&mut session);
     icons_show(&mut session);
     visualizers_in_play(&mut session);
@@ -653,6 +654,32 @@ fn drops_place(session: &mut Session) {
     let distance = sky[0].0.distance(camera.eye);
     assert!((distance - session.orbit().distance).abs() < 1e-3, "in front of the camera: {:?}", sky[0].0);
     assert!(sky[0].0.y > 0.0 && sky[0].0 != Vec3::ZERO);
+}
+
+/// A click on a CSG object selects the primitive whose face is there (not
+/// the object, nor the mesh it made); a drop there says the face too.
+fn csg_faces_picked(session: &mut Session) {
+    let scene = "[[entity]]\nname = \"room\"\n[entity.Transform]\n[entity.Csg]\n\n\
+                 [[entity]]\nname = \"floor\"\nparent = \"room\"\n[entity.Transform]\ntranslation = [0, -0.5, 0]\n\
+                 [entity.CsgShape]\nshape = { box = { size = [6, 1, 6] } }\n\n\
+                 [[entity]]\nname = \"pit\"\nparent = \"room\"\n[entity.Transform]\n[entity.CsgShape]\nop = \"subtract\"\n";
+    assert_eq!(session.scene(scene), Ok(3));
+    session.select(None);
+    session.home();
+    render_until_drawn(session);
+    let centre = Vec2::new(WIDTH as f32 / 2.0, HEIGHT as f32 / 2.0);
+    // Looking into the pit: its walls and floor are the cutter's faces.
+    assert!(session.pointer(pointer(PointerKind::Down, centre)).is_empty());
+    assert!(session.pointer(pointer(PointerKind::Up, centre)).is_empty());
+    session.render().unwrap();
+    assert_eq!(std::mem::take(&mut session.picks), [Some(2)], "the pit, whose face is there");
+    assert_eq!(session.selected(), Some(2));
+    session.place(centre.x, centre.y);
+    session.render().unwrap();
+    let placed = std::mem::take(&mut session.placed);
+    // The view looks down from +z at a slant: the pit's far wall, the cutter's back face.
+    assert_eq!((placed[0].1, placed[0].2.as_deref()), (Some(2), Some("back")), "{placed:?}");
+    session.select(None);
 }
 
 /// A mesh dropped without a material wears the engine's default one

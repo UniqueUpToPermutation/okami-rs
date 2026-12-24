@@ -257,10 +257,11 @@ impl Edited {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum PickAsk {
     /// A click at this pixel: select what's there (`toggle`: Ctrl/Cmd held,
-    /// added to the selection or taken out).
-    Click { x: u32, y: u32, toggle: bool },
+    /// added to the selection or taken out). `ray`: the world ray through
+    /// it (origin, direction), to find the face of a CSG object hit.
+    Click { x: u32, y: u32, toggle: bool, ray: Option<(Vec3, Vec3)> },
     /// Something dropped at this pixel, landing at `point`: say what's under it.
-    Place { x: u32, y: u32, point: Vec3 },
+    Place { x: u32, y: u32, point: Vec3, ray: Option<(Vec3, Vec3)> },
 }
 
 /// The view as `view` hands it to `play view` when the play starts.

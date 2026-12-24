@@ -1625,19 +1625,93 @@ const ADDED = {
   pixel_grid: { base: "pixel grid", component: "PixelGrid" },
 };
 
+/** CSG primitives `addAt` adds (okami's docs/design/csg.md): name and shape. */
+const CSG_SHAPES = {
+  csg_box: { base: "box", shape: "box", size: [1, 1, 1] },
+  csg_wedge: { base: "wedge", shape: "wedge", size: [1, 1, 2] },
+};
+
+/**
+ * The CSG object entity `index` is, or is a primitive of (its parent, if
+ * that has a `Csg`): its index, else null.
+ * @param {string} text @param {number | null} index @returns {number | null}
+ */
+function csgObjectOf(text, index) {
+  if (index === null) return null;
+  const list = entities(text);
+  const entity = list[index];
+  if (!entity) return null;
+  if (entity.components.includes("Csg")) return index;
+  if (!entity.components.includes("CsgShape") || entity.parent === null) return null;
+  const parent = list.find((e) => e.name === entity.parent);
+  return parent && parent.components.includes("Csg") ? parent.index : null;
+}
+
+/**
+ * Entity `index`'s translation as its file writes it (its own, not its
+ * parents'; [0, 0, 0] if none).
+ * @param {string} text @param {number} index @returns {number[]}
+ */
+function translationOf(text, index) {
+  const lines = text.split("\n");
+  const range = entityRanges(lines)[index];
+  const table = range && tableRange(lines, range, "Transform");
+  if (!table) return [0, 0, 0];
+  const found = tableEntries(lines, table).find((e) => e.key === "translation");
+  const value = found ? found.value : null;
+  return Array.isArray(value) && value.length === 3 && value.every((v) => typeof v === "number") ? value : [0, 0, 0];
+}
+
+/**
+ * `text` with a CSG primitive (`what`: "csg_box", "csg_wedge") added at
+ * `point` (its bottom there), under the CSG object `entity` is or is a
+ * primitive of; with none, a new object (at `point`) holding it.
+ * @param {string} text @param {string} what @param {number[]} point @param {number | null} entity
+ * @returns {{ text: string, index: number } | { error: string }}
+ */
+function addCsgShape(text, what, point, entity) {
+  const made = CSG_SHAPES[/** @type {keyof typeof CSG_SHAPES} */ (what)];
+  const round = (/** @type {number} */ x) => Math.round(x * 1000) / 1000;
+  let object = csgObjectOf(text, entity);
+  let next = text;
+  if (object === null) {
+    const added = addEntity(next, null, "csg object");
+    const placed = setTransform(added.text, added.index, { translation: point.map(round) });
+    next = placed && addComponent(placed, added.index, "Csg");
+    if (!next) return { error: "Couldn't add the CSG object." };
+    object = added.index;
+  }
+  // In the object's space: from where it is (not turned or scaled by it).
+  const origin = translationOf(next, object);
+  const local = point.map((x, i) => round(x - origin[i] + (i === 1 ? made.size[1] / 2 : 0)));
+  const added = addEntity(next, object, made.base);
+  const placed = setTransform(added.text, added.index, { translation: local });
+  const body = `shape = { ${made.shape} = { size = [${made.size.join(", ")}] } }`;
+  const done = placed && addComponent(placed, added.index, "CsgShape", body);
+  return done ? { text: done, index: added.index } : { error: "Couldn't add the CSG shape." };
+}
+
 /**
  * `text` with an entity added from the viewport's menu (sceneMenu.js) at
- * `point` (the ground under the click): a directional or point light, a camera, a voxel or
- * pixel grid (the component with its defaults), or a prefab placed
- * (`what` "prefab", `path` its path in the content folder; as a dropped
- * scene). `file`: this scene's path. The new text and the entity to
- * select, or why it can't be added.
+ * `point` (what's under the click, else the ground): a directional or
+ * point light, a camera, a voxel or pixel grid (the component with its
+ * defaults), a CSG object (with a box) or a CSG box or wedge (under the
+ * CSG object `entity`, the entity clicked, is or is part of: {@link addCsgShape}),
+ * or a prefab placed (`what` "prefab", `path` its path in the content
+ * folder; as a dropped scene). `file`: this scene's path. The new text and
+ * the entity to select, or why it can't be added.
  * @param {string} text
- * @param {{ what: string, path?: string, point: number[], file: string }} add
+ * @param {{ what: string, path?: string, point: number[], file: string, entity?: number | null }} add
  * @returns {{ text: string, index: number } | { error: string }}
  */
 function addAt(text, add) {
   const { what, point, file } = add;
+  if (Object.prototype.hasOwnProperty.call(CSG_SHAPES, what)) return addCsgShape(text, what, point, add.entity ?? null);
+  if (what === "csg_object") {
+    const shape = addCsgShape(text, "csg_box", point, null);
+    if ("error" in shape) return shape;
+    return { text: shape.text, index: /** @type {number} */ (csgObjectOf(shape.text, shape.index)) };
+  }
   if (what === "prefab") {
     if (typeof add.path !== "string") return { error: "No prefab named." };
     return dropAsset(text, { kind: "scene", path: add.path, point, entity: null, file });
@@ -2022,6 +2096,7 @@ function withBrushComponents(model, components, defaults = {}) {
 
 module.exports = {
   removeComponentKey,
+  csgObjectOf,
   layersInfo,
   withLayers,
   setVoxels,

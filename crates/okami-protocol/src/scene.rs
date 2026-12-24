@@ -412,8 +412,15 @@ pub enum SceneEvent {
     /// Where a drop asked about ([`SceneCommand::Place`]) lands: `point`,
     /// where the pixel's ray meets the ground (y = 0), else in front of
     /// the camera at its target's distance; `entity`, the file's entity
-    /// drawn there (as `picked` says it), if any. Nothing is selected.
-    Placed { point: [f32; 3], entity: Option<usize> },
+    /// drawn there (as `picked` says it), if any; on a CSG object, the
+    /// primitive whose face it is, and `face`, that face's name (a
+    /// material dropped there is its face brush). Nothing is selected.
+    Placed {
+        point: [f32; 3],
+        entity: Option<usize>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        face: Option<String>,
+    },
     /// The world dumped ([`SceneCommand::Dump`]): a `.scene.toml`'s
     /// `text`, flat (every entity as it is, no prefabs); `warnings`, what
     /// it couldn't write (also comments at its top).

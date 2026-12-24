@@ -363,7 +363,8 @@ impl Block for View {
                     SceneCommand::Through { on } => state.set_through(on, &placed, &scene),
                     SceneCommand::Place { x, y } if !phase.playing() => {
                         let point = state.drop_point(x, y, size, &placed, &scene);
-                        ask = Some(PickAsk::Place { x: x.max(0.0) as u32, y: y.max(0.0) as u32, point });
+                        let ray = world_ray(&state.view, size, Vec2::new(x, y));
+                        ask = Some(PickAsk::Place { x: x.max(0.0) as u32, y: y.max(0.0) as u32, point, ray });
                     }
                     _ => {}
                 }
@@ -384,7 +385,10 @@ impl Block for View {
                     }
                 }
                 match state.looking.pointer(pointer) {
-                    Looked::Click { x, y, toggle } if !phase.playing() => ask = Some(PickAsk::Click { x, y, toggle }),
+                    Looked::Click { x, y, toggle } if !phase.playing() => {
+                        let ray = world_ray(&state.view, size, Vec2::new(x as f32, y as f32));
+                        ask = Some(PickAsk::Click { x, y, toggle, ray });
+                    }
                     Looked::Nothing | Looked::Click { .. } => {}
                     looked => {
                         state.set_through(false, &placed, &scene);
@@ -427,4 +431,14 @@ impl Block for View {
         }
         *io.write(self.ask) = asks;
     }
+}
+
+/// The world ray through pixel `pointer` of a viewport of `size` seen
+/// through `view`: its origin (on the near plane) and direction.
+fn world_ray(view: &PlacedCamera, size: Vec2, pointer: Vec2) -> Option<(Vec3, Vec3)> {
+    let inverse = view.view_proj(size.x / size.y.max(1.0)).inverse();
+    let ndc = Vec2::new(pointer.x / size.x.max(1.0) * 2.0 - 1.0, 1.0 - pointer.y / size.y.max(1.0) * 2.0);
+    let near = inverse.project_point3(ndc.extend(0.0));
+    let direction = inverse.project_point3(ndc.extend(1.0)) - near;
+    (near.is_finite() && direction.is_finite() && direction != Vec3::ZERO).then_some((near, direction))
 }

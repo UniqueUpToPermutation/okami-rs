@@ -34,7 +34,7 @@ test("the prefabs placed lately first, then the others; never the scene itself",
 
 test("a light, camera or grid is added where the click was, with its component", () => {
   const scene = "[[entity]]\nname = \"ground\"\n";
-  const flat = KINDS.flatMap((k) => k.items || [k]);
+  const flat = KINDS.flatMap((k) => k.items || [k]).filter((k) => !k.what.startsWith("csg_"));
   for (const { what } of flat) {
     const added = sceneText.addAt(scene, { what, point: [1.23456, 0, -2], file: "scenes/a.scene.toml" });
     assert.ok(!("error" in added), what);
@@ -56,4 +56,29 @@ test("a light, camera or grid is added where the click was, with its component",
   assert.match(prefab.text, /\[entity\.PrefabInstance\]\nprefab = "prefabs\/door\.prefab\.toml"/);
   assert.match(prefab.text, /name = "door"/);
   assert.ok("error" in sceneText.addAt(scene, { what: "dragon", point: [0, 0, 0], file: "x" }));
+});
+
+test("CSG: an object with a box, and boxes and wedges added to the object clicked", () => {
+  const scene = "[[entity]]\nname = \"ground\"\n";
+  const flat = KINDS.flatMap((k) => k.items || [k]).map((k) => k.what);
+  assert.deepStrictEqual(flat.filter((w) => w.startsWith("csg_")), ["csg_object", "csg_box", "csg_wedge"]);
+  // An object where the click was, a unit box under it, sitting on the ground.
+  const object = sceneText.addAt(scene, { what: "csg_object", point: [2, 0, -1], file: "x" });
+  assert.ok(!("error" in object));
+  const list = sceneText.entities(object.text);
+  assert.deepStrictEqual(list[object.index].components, ["Transform", "Csg"]);
+  assert.match(object.text, /name = "box"\nparent = "csg object"\n\[entity\.Transform\]\ntranslation = \[0, 0\.5, 0\]/);
+  assert.match(object.text, /shape = \{ box = \{ size = \[1, 1, 1\] \} \}/);
+  // A wedge on the box clicked (one of the object's): under the object, in its space.
+  const box = list.findIndex((e) => e.name === "box");
+  const wedge = sceneText.addAt(object.text, { what: "csg_wedge", point: [3, 1, -1], file: "x", entity: box });
+  assert.ok(!("error" in wedge));
+  const added = sceneText.entities(wedge.text)[wedge.index];
+  assert.strictEqual(added.parent, "csg object");
+  assert.match(wedge.text, /name = "wedge"\nparent = "csg object"\n\[entity\.Transform\]\ntranslation = \[1, 1\.5, 0\]/);
+  assert.strictEqual(sceneText.csgObjectOf(wedge.text, wedge.index), object.index);
+  // Nothing of CSG's clicked: a new object for it.
+  const alone = sceneText.addAt(scene, { what: "csg_box", point: [0, 0, 0], file: "x", entity: 0 });
+  assert.ok(!("error" in alone));
+  assert.strictEqual(sceneText.entities(alone.text)[alone.index].parent, "csg object");
 });
