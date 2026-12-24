@@ -3773,3 +3773,22 @@ selects both: the primitive (the gizmo's) and its face (outlined, its
 brush a `Face: <name>` section first in Properties). It saves a mode to
 switch in and out of, and nothing is lost: the primitive's components
 are still below the face's section.
+
+## 2026-12-24: no blank frame when an edit remakes a scene
+
+Editing a CSG face in Properties made the object flicker. Two gaps added
+up, and both are fixed where they arise rather than in the CSG keeper.
+
+- **The renderer** drew a delta whose meshes hadn't come. A mesh made in
+  code is loaded in the registry at once, but its data comes through
+  content, often after the sim's delta. `GpuUploader` now waits (at most
+  100 ms) for the loaded meshes the step's deltas name. This covers
+  every mesh made in code, not only CSG's.
+- **The editor** replaced the edited scene's root in one step, while the
+  new root's entities, and what's made of them, only exist a step or two
+  later. The new root now stays `Disabled`, with the tab's view on the old
+  one, until its entities are in the world.
+
+A first attempt kept the old meshes in the CSG keeper until the new ones
+loaded. It didn't help with edits: the editor remakes the whole scene, so
+the old object and its meshes go with the old root.

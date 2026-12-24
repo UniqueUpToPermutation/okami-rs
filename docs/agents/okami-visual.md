@@ -162,7 +162,17 @@ see [okami-sim.md](okami-sim.md)), like everything in the scene.
       this frame's target; `None` (no window yet, minimised, surface
       lost) skips the frame.
     - `GpuUploader` turns this step's `Loaded`/`Release` mail into its
-      `BackendDelta`. Without a context, mail waits.
+      `BackendDelta`. Without a context, mail waits. **It waits for meshes
+      on their way:** `AwaitDeltas` says the loaded meshes its deltas name
+      (`NAMED_MESHES`: `MeshDraw`s and `SkinnedDraw`s whose mesh
+      `is_loaded()`); any the uploader hasn't had (`Known::meshes`) are
+      waited for on its own `meshes` inbox, at most `MESH_WAIT` (100 ms).
+      A mesh made in code is loaded in the registry at once, but its data
+      comes through content, often after the sim's delta. Without the
+      wait, a CSG object built again would draw nothing for a frame: the
+      delta takes the old entities away and the new ones have no backend.
+      The wait has to be the uploader's: an inbox gives a step only what
+      had come when the step began, or while that block waited on it.
   - **Parallel, database load** (on the pool): applies both deltas
     (`BackendDelta`, `RenderDelta`) and refreshes every query and asset
     pin: this frame includes them.

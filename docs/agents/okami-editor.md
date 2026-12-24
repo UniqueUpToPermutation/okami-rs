@@ -121,7 +121,14 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
   it as the game's are, and gives each entity it makes a `PrefabIndex {
   instance, index }` (the file's `[[entity]]` `index`: how the protocol
   names entities). The old scene's root is despawned, its data removed
-  once nothing is placed from it. A text that doesn't load is an `error`;
+  once nothing is placed from it. **An edit's scene is swapped in
+  without a blank frame** (`SceneTextState::showing`): the new root is
+  `Disabled` and the tab's `View` stays on the old one until the new
+  root has its entities (a step or two: its data is set in the asset
+  section, then database store expands it). That step, when what's made
+  of its entities is made too (the CSG keeper's meshes), the view moves
+  to it and the old root goes. Not on ▶, ■ or `close`: those swap at
+  once (two scenes must never play). A text that doesn't load is an `error`;
   the last stays. Says `loaded { entities }`. `EDITED` is the edited scene
   for the others (its root, its count, a generation per text). Made again
   from the text on ▶ and after ■; texts that come meanwhile wait.

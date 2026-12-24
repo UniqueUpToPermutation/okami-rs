@@ -691,6 +691,12 @@ impl Session {
         self.step(false)
     }
 
+    /// Send `command` without stepping: the next [`render`](Self::render)
+    /// takes it, as the helper does a command that comes between frames.
+    pub fn queue(&mut self, command: SceneCommand) {
+        self.commands.send(TabCommand { tab: self.tab.clone(), command });
+    }
+
     /// Open the tab `tab` for the scene at `path` in the content folder
     /// (what its `#gen.out` parts are of; no scene in it yet:
     /// [`scene`](Self::scene) one) and talk to it from now on; two steps,

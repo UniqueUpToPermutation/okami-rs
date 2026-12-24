@@ -36,6 +36,11 @@ pub struct SceneTextState {
     /// The tab isn't visible: the edited scene's root is
     /// [`Disabled`](okami_ecs::Disabled), its view not drawn.
     hidden: bool,
+    /// An edit's new scene, placed but not yet shown: `Disabled` until its
+    /// entities are in the world (its root has children), the view still on
+    /// the old scene. Shown that step, when what's made of its entities
+    /// (CSG meshes) is made too; the old one goes the same step.
+    showing: bool,
 }
 
 impl okami_ecs::Component for SceneTextState {}
@@ -66,8 +71,9 @@ pub struct SceneText {
     load: LoadContext,
     clear_color: glam::Vec4,
     /// Scenes placed before, their roots despawned (or about to be): their
-    /// data in the world goes once the roots have.
-    retired: VecDeque<Resource<Prefab>>,
+    /// data in the world goes once the roots have. One an edit replaced
+    /// waits until its tab shows the new one (the tab: `Some`).
+    retired: VecDeque<(Resource<Prefab>, Option<Entity>)>,
     #[input(requests = COMMANDS)]
     pub commands: In<Vec<TabCommand>>,
     #[input(requests = PLAY_PHASE)]
@@ -77,6 +83,9 @@ pub struct SceneText {
     /// The roots: entities placing a scene.
     #[input]
     pub roots: In<Query<(PrefabInstance,)>>,
+    /// Whose roots have their entities (an edit's scene is shown then).
+    #[input]
+    pub children: In<Query<(okami_ecs::Children,)>>,
     #[output]
     pub states: Out<Store<SceneTextState>>,
     #[output]
@@ -111,6 +120,7 @@ impl SceneText {
             phase: In::default(),
             tabs: In::default(),
             roots: In::default(),
+            children: In::default(),
             states: Out::default(),
             spawn: Out::default(),
             prefabs: Out::default(),
@@ -135,8 +145,10 @@ impl SceneText {
         loaded.map_err(|err| err.to_string())
     }
 
-    /// Place `text`'s scene for the tab `(tab, id)`: a new root, the old one away.
-    fn place(&mut self, io: &Io, (tab, id): (Entity, &str), state: &mut SceneTextState, text: &str) -> Result<usize, String> {
+    /// Place `text`'s scene for the tab `(tab, id)`: a new root, the old one
+    /// away. `edit`: an edit's, swapped in without a frame of neither (see
+    /// [`SceneTextState::showing`]) when there's an old one shown.
+    fn place(&mut self, io: &Io, (tab, id): (Entity, &str), state: &mut SceneTextState, text: &str, edit: bool) -> Result<usize, String> {
         let (front, data) = self.read(state.path.as_deref(), text)?;
         let n = TEXTS.fetch_add(1, Ordering::Relaxed);
         let path = format!("editor:scene/{n}");
@@ -146,14 +158,21 @@ impl SceneText {
         let root = io.write(self.spawn).spawn();
         io.write(self.prefabs).set(root, PrefabInstance::new(scene.clone()));
         io.write(self.globals).set(root, RenderSceneGlobals { time: 0.0, clear_color: self.clear_color });
-        io.write(self.shows).set(tab, View { target: target_name(id), shows: Some(root) });
+        // An edit's, over one shown: hidden a step, the old shown meanwhile.
+        let swap = edit && !state.hidden && (state.edited.root.is_some() || state.showing);
+        state.showing = swap;
+        if swap {
+            io.write(self.disabled).set(root, okami_ecs::Disabled);
+        } else {
+            io.write(self.shows).set(tab, View { target: target_name(id), shows: Some(root) });
+        }
         // The tab draws from now on (`Disabled` till it had a scene).
         io.write(self.disabled).remove(tab);
         if state.hidden {
             io.write(self.disabled).set(root, okami_ecs::Disabled);
         }
         if let Some(old) = state.scene.replace(scene) {
-            self.retired.push_back(old);
+            self.retired.push_back((old, swap.then_some(tab)));
         }
         state.entities = entities;
         state.generation += 1;
@@ -169,6 +188,8 @@ impl Block for SceneText {
         let roots = roots.view();
         let mut edited_out = PerTab::new();
         let mut events = Vec::new();
+        // Tabs whose edit's scene isn't shown yet: their old ones stay.
+        let mut showing: Vec<Entity> = Vec::new();
         for (tab, (EditorTab { id }, state)) in tabs.view().iter() {
             let mut state = state.cloned().unwrap_or_default();
             let phase = play.of(id);
@@ -210,7 +231,7 @@ impl Block for SceneText {
                             }
                             continue;
                         }
-                        match self.place(io, (tab, id), &mut state, text) {
+                        match self.place(io, (tab, id), &mut state, text, true) {
                             Ok(entities) => {
                                 state.text = Some(text.clone());
                                 events.push(event(SceneEvent::Loaded { entities }));
@@ -224,18 +245,32 @@ impl Block for SceneText {
             if closed {
                 // Its scene goes with it (its entity: `tabs`').
                 if let Some(old) = state.scene.take() {
-                    self.retired.push_back(old);
+                    self.retired.push_back((old, None));
                 }
                 continue;
             }
             // Made again: on ▶ (what plays is the file's), and once the play stops.
             if matches!(phase, PlayPhase::Starting | PlayPhase::Stopped)
                 && let Some(text) = state.text.clone()
-                && let Err(message) = self.place(io, (tab, id), &mut state, &text)
+                && let Err(message) = self.place(io, (tab, id), &mut state, &text, false)
             {
                 events.push(event(SceneEvent::Error { message }));
             }
             let root = state.scene.as_ref().and_then(|scene| roots.iter().find(|(_, (p,))| &p.prefab == scene).map(|(e, _)| e));
+            // An edit's scene, a step on: shown, and the old ones go (below).
+            let expanded = |root: Entity| state.entities == 0 || io.read(self.children).view().get(root).is_some();
+            if state.showing
+                && let Some(root) = root.filter(|&r| expanded(r))
+            {
+                state.showing = false;
+                io.write(self.shows).set(tab, View { target: target_name(id), shows: Some(root) });
+                if !state.hidden {
+                    io.write(self.disabled).remove(root);
+                }
+            }
+            if state.showing {
+                showing.push(tab);
+            }
             state.edited = Edited { root, entities: state.entities, generation: state.generation };
             edited_out.insert(tab, state.edited);
             io.write(self.states).set(tab, state);
@@ -247,13 +282,17 @@ impl Block for SceneText {
         let mut despawn = io.write(self.despawn);
         let mut backends = io.write(self.backends);
         let mut kept = VecDeque::new();
-        for old in self.retired.drain(..) {
+        for (old, tab) in self.retired.drain(..) {
+            if tab.is_some_and(|tab| showing.contains(&tab)) {
+                kept.push_back((old, tab)); // still drawn: its tab's new scene isn't
+                continue;
+            }
             let placed: Vec<_> = roots.iter().filter(|(_, (p,))| p.prefab == old).map(|(e, _)| e).collect();
             if placed.is_empty() {
                 backends.remove(old.key());
             } else {
                 placed.into_iter().for_each(|e| despawn.despawn(e));
-                kept.push_back(old);
+                kept.push_back((old, None));
             }
         }
         self.retired = kept;

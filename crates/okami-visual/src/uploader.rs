@@ -9,7 +9,7 @@ use okami_asset::{
     Asset, AssetKey, BlendMode, Contents, Font, Loaded, Material, MaterialData, Mesh, MeshGeometry, Release, Shader,
     Skeleton as SkeletonAsset, Texture, TextureDimension, TextureFormat,
 };
-use okami_block::{Block, In, Inbox, Io, Out, Ports};
+use okami_block::{Block, In, Inbox, Io, Out, Ports, Waited};
 use wgpu::util::DeviceExt;
 
 use crate::{
@@ -22,6 +22,7 @@ use crate::{
     params::{ParamLayout, ParamName, ParamValue},
     shader,
     skinned_mesh::Skeleton,
+    runtime::NAMED_MESHES,
     target::CONTEXT,
     text::FontLayout,
 };
@@ -47,10 +48,21 @@ use crate::{
 ///   previous backend stays.
 /// - **Before the GPU is open** (no context yet) mail waits in the inboxes
 ///   (they never drop anything).
+/// - **Meshes on their way:** a mesh made in code (a CSG object's, made
+///   again on every edit) is loaded at once, but its data comes through
+///   content, often after the delta naming it; drawn then, the delta would
+///   take the old entities away while the new have nothing to draw: a
+///   frame of nothing, a flicker. So it waits (at most [`MESH_WAIT`]) for
+///   the meshes this step's deltas name ([`NAMED_MESHES`]) that it hasn't
+///   had. (It waits on its own inbox: an inbox gives a step only what had
+///   come when the step began, or while it waited on it.)
 #[derive(Ports, Default)]
 pub struct GpuUploader {
     #[input(requests = CONTEXT)]
     pub context: In<Option<RenderContext>>,
+    /// The loaded meshes this step's deltas name (from `AwaitDeltas`).
+    #[input(requests = NAMED_MESHES)]
+    pub named_meshes: In<Vec<AssetKey>>,
     #[inbox(capacity = 64, requests = Texture::LOADED)]
     pub textures: Inbox<Loaded<Texture>>,
     #[inbox(capacity = 64, requests = Texture::RELEASE)]
@@ -99,7 +111,12 @@ struct Known {
     /// By shader, blend and culling (with their variants, made when asked
     /// for: shared by every material drawn the same way).
     pipelines: HashMap<(AssetKey, BlendMode, bool), Arc<Pipelines>>,
+    /// Meshes that came (made, or failed), not released since.
+    meshes: HashSet<AssetKey>,
 }
+
+/// The longest a step waits for the meshes its deltas name.
+pub const MESH_WAIT: std::time::Duration = std::time::Duration::from_millis(100);
 
 #[okami_block::block]
 impl Block for GpuUploader {
@@ -164,18 +181,32 @@ impl Block for GpuUploader {
             delta.remove_asset::<ShaderBackend>(release.key);
         }
 
-        for loaded in io.receive(self.meshes) {
-            match &loaded.result {
-                Ok(contents) => match mesh_backend(&ctx, &contents.data, &contents.front) {
-                    Ok(backend) => {
-                        delta.set_asset(loaded.key, backend);
-                    }
-                    Err(err) => log::error!("render: mesh {}: {err}", loaded.path),
-                },
-                Err(err) => log::error!("render: mesh {} failed to load: {err}", loaded.path),
+        // The meshes, and those this step draws still on their way waited for.
+        let deadline = std::time::Instant::now() + MESH_WAIT;
+        loop {
+            for loaded in io.receive(self.meshes) {
+                known.meshes.insert(loaded.key);
+                match &loaded.result {
+                    Ok(contents) => match mesh_backend(&ctx, &contents.data, &contents.front) {
+                        Ok(backend) => {
+                            delta.set_asset(loaded.key, backend);
+                        }
+                        Err(err) => log::error!("render: mesh {}: {err}", loaded.path),
+                    },
+                    Err(err) => log::error!("render: mesh {} failed to load: {err}", loaded.path),
+                }
+            }
+            let named = io.read(self.named_meshes);
+            if named.iter().all(|key| known.meshes.contains(key)) {
+                break;
+            }
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            if left.is_zero() || io.wait(self.meshes, Some(left)) != Waited::Ready {
+                break; // drawn without them (as before)
             }
         }
         for release in io.receive(self.mesh_releases) {
+            known.meshes.remove(&release.key);
             delta.remove_asset::<MeshBackend>(release.key);
         }
 

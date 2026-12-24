@@ -50,12 +50,18 @@ fn every_entity_without_a_parent_is_a_scene() {
     let other = world.spawn();
     world.insert(room, Parent::new(level));
     world.insert(lamp, Parent::new(room));
-    assert_eq!(world.scenes().collect::<Vec<_>>(), [level, other]);
+    // In index order: the ids come from the process's allocator, shared by
+    // the tests running beside this one, so not necessarily spawn order.
+    let sorted = |mut v: Vec<Entity>| {
+        v.sort();
+        v
+    };
+    assert_eq!(world.scenes().collect::<Vec<_>>(), sorted(vec![level, other]));
     assert_eq!([world.scene_of(lamp), world.scene_of(room), world.scene_of(level)], [level; 3]);
     assert_eq!(world.scene_of(other), other);
     world.remove::<Parent>(room);
     assert_eq!(world.scene_of(lamp), room, "moved out: a scene of its own");
-    assert_eq!(world.scenes().collect::<Vec<_>>(), [level, room, other]);
+    assert_eq!(world.scenes().collect::<Vec<_>>(), sorted(vec![level, room, other]));
 }
 
 #[test]

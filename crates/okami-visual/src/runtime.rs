@@ -78,6 +78,7 @@
 //! - GPU errors are logged, never a panic (wgpu's default is to panic).
 
 use okami_block::{Block, Child, In, Inbox, Io, Out, Outbox, Phase, Phased, Ports, Registrar, Repeat, Tag, Waited, Workstream};
+use okami_asset::{AssetKey, Mesh, Resource};
 use okami_ecs::{Ecs, EcsParallel};
 use okami_engine::{
     Configure, Module, ModuleError, Registry, Schedule,
@@ -89,7 +90,7 @@ use crate::{
     BoundsTree, ColorPass, Frame, GpuUploader, IdPass, Picks, ShadowSettings, ShowBounds, TonemapPass, Visibility,
     VisibilitySettings,
     debug::{AwaitDebugDraw, DebugRenderer}, RenderDelta, SkyRenderer, SpriteRenderer, Target, TextRenderer,
-    skinned_mesh::SkinnedRenderer, static_mesh::MeshRenderer,
+    skinned_mesh::{SkinnedDraw, SkinnedRenderer}, static_mesh::{MeshDraw, MeshRenderer},
     target::{SURFACE, WindowSurface},
 };
 
@@ -103,6 +104,11 @@ pub const FRAME_DELTA: Tag<RenderDelta> = Tag::named("okami_visual::render::fram
 /// The tag a sim's inbox provides to get applied deltas back (emptied), to
 /// refill.
 pub const DRAWN: Tag<RenderDelta> = Tag::named("okami_visual::render::drawn");
+
+/// The meshes this step's deltas name that are loaded (made in code, or
+/// read): [`AwaitDeltas`] says them, [`GpuUploader`](crate::GpuUploader)
+/// waits for those it hasn't had yet.
+pub const NAMED_MESHES: Tag<Vec<AssetKey>> = Tag::named("okami_visual::render::named_meshes");
 
 /// The render inbox's capacity. It never drops a delta (a dropped delta
 /// would lose its changes): the render workstream isn't real-time, so its
@@ -200,7 +206,9 @@ impl Block for OpenGpu {
 /// `delta` output, which database load applies to the scene (the
 /// workstream's ECS) in Parallel. None is ever skipped: each carries only
 /// what changed. Keeps the newest delta (emptied) and mails the one it held
-/// before back to the sim ([`DRAWN`]) to be refilled.
+/// before back to the sim ([`DRAWN`]) to be refilled. Says the loaded
+/// meshes they name ([`NAMED_MESHES`]): `GpuUploader` waits for any that
+/// haven't come, so they're drawn with the delta that brings them.
 #[derive(Ports, Default)]
 pub struct AwaitDeltas {
     /// Deltas mailed by the sim. Shown as `delta`, like the output it
@@ -212,6 +220,9 @@ pub struct AwaitDeltas {
     /// This step's changes. Unlinked: database load applies (and empties) it.
     #[output]
     pub delta: Out<RenderDelta>,
+    /// The loaded meshes the changes name.
+    #[output(provides = NAMED_MESHES)]
+    pub named_meshes: Out<Vec<AssetKey>>,
     /// The newest delta received, emptied, until the next one comes. Kept
     /// across rebuilds: a delta lost would never come back to the sim.
     #[state]
@@ -235,6 +246,15 @@ impl Block for AwaitDeltas {
             if let Some(previous) = self.held.replace(received) {
                 io.send(self.drawn, previous);
             }
+        }
+        let mut named = io.write(self.named_meshes);
+        named.clear();
+        let loaded = |mesh: &Resource<Mesh>| mesh.is_loaded().then(|| mesh.key());
+        if let Some(changes) = delta.changes::<MeshDraw>() {
+            named.extend(changes.iter().filter_map(|(_, draw)| loaded(&draw?.mesh)));
+        }
+        if let Some(changes) = delta.changes::<SkinnedDraw>() {
+            named.extend(changes.iter().filter_map(|(_, draw)| loaded(&draw?.mesh)));
         }
     }
 }

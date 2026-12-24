@@ -682,6 +682,24 @@ fn csg_faces_picked(session: &mut Session) {
     let placed = std::mem::take(&mut session.placed);
     assert_eq!((placed[0].1, placed[0].2.as_deref()), (Some(2), Some("back")), "{placed:?}");
     session.select(None);
+
+    // Edited again and again (a face's brush, as Properties writes it):
+    // made again each time, never a frame without it (its new meshes reach
+    // the renderer by content, after the delta: the old ones stay until then).
+    let floor = Vec2::new(WIDTH as f32 * 0.2, HEIGHT as f32 * 0.85);
+    let background = pixel(&render_until_drawn(session), Vec2::new(2.0, 2.0));
+    for scale in 1..=6 {
+        let edited = scene.replace(
+            "shape = { box = { size = [6, 1, 6] } }\n",
+            &format!("shape = {{ box = {{ size = [6, 1, 6] }} }}\nfaces.top = {{ type = \"material\", uv = {{ scale = {scale} }} }}\n"),
+        );
+        // Every step drawn, as the helper draws them.
+        session.queue(okami_protocol::scene::SceneCommand::Scene { text: edited, path: None });
+        for frame in 0..4 {
+            let image = session.render().unwrap();
+            assert_ne!(pixel(&image, floor), background, "edit {scale}, frame {frame}: the floor isn't drawn");
+        }
+    }
 }
 
 /// A mesh dropped without a material wears the engine's default one
