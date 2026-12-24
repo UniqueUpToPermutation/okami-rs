@@ -3,7 +3,7 @@
 use okami_block::{Block, In, Io, Out, Ports};
 use okami_ecs::{Entity, Query, PrefabIndex, Store};
 use okami_protocol::scene::{ComponentText, MadeRef, SceneCommand, SceneEvent, TabCommand, TabEvent};
-use okami_sim::voxel::BrushMade;
+use okami_sim::{CsgShape, voxel::BrushMade};
 
 use super::{COMMANDS, EDITED, EditorTab, Edited, PICKED_FILE, PLAY_PHASE, PerTab, PickedFile, Play, Selected, commands_for};
 
@@ -12,6 +12,8 @@ use super::{COMMANDS, EDITED, EditorTab, Edited, PICKED_FILE, PLAY_PHASE, PerTab
 pub struct SelectionState {
     selected: Vec<usize>,
     made: Option<MadeRef>,
+    /// The active entity's face selected too (a CSG primitive's, by name).
+    face: Option<String>,
     /// The active override's components, as last said (`made_components`).
     said_components: Option<(usize, Vec<ComponentText>)>,
 }
@@ -44,6 +46,11 @@ impl SelectionState {
     pub fn active(&self) -> Option<usize> {
         self.selected.last().copied()
     }
+
+    /// The active entity's face selected too, if it's a CSG primitive's.
+    pub fn face(&self) -> Option<&str> {
+        self.face.as_deref()
+    }
 }
 
 /// What's selected in each tab: the file's entities (by place in the file), the active
@@ -54,7 +61,9 @@ impl SelectionState {
 /// outline, again whenever the scene is made again. Nothing is marked
 /// while playing. Or, alone, an entity a brush made (`made`: picked, or
 /// selected by name), found again by its name whenever it's made again;
-/// its picking says its components too. Its state a [`SelectionState`] on the tab.
+/// its picking says its components too. A click on a CSG object selects
+/// the primitive and the face of it hit (said with `picked`; the mark's
+/// `face`). Its state a [`SelectionState`] on the tab.
 #[derive(Ports, Default)]
 pub struct SelectionBlock {
     #[input(requests = COMMANDS)]
@@ -73,6 +82,9 @@ pub struct SelectionBlock {
     pub marked: In<Query<(Selected,)>>,
     #[input]
     pub mades: In<Query<(BrushMade,)>>,
+    /// CSG primitives: a selected face's number, for the mark.
+    #[input]
+    pub shapes: In<Query<(CsgShape,)>>,
     #[output]
     pub states: Out<Store<SelectionState>>,
     #[output]
@@ -86,7 +98,7 @@ impl Block for SelectionBlock {
     fn process(&mut self, io: &Io) {
         let play = io.read(self.phase).clone();
         let (commands, tabs, edited_all) = (io.read(self.commands), io.read(self.tabs), io.read(self.edited));
-        let (entities, mades) = (io.read(self.entities), io.read(self.mades));
+        let (entities, mades, shapes) = (io.read(self.entities), io.read(self.mades), io.read(self.shapes));
         let mut picks = io.take(self.picked);
         // Every tab's marks, as their selections say.
         let mut wanted: Vec<(Entity, Selected)> = Vec::new();
@@ -97,9 +109,10 @@ impl Block for SelectionBlock {
             // Selected by name (the Scene panel): said back with its components, as a pick is.
             let mut announce = None;
             for command in commands_for(&commands, id) {
-                if let SceneCommand::Select { entity, entities, made } = command {
+                if let SceneCommand::Select { entity, entities, made, face } = command {
                     state.select(*entity, entities);
                     state.made = made.clone();
+                    state.face = face.clone().filter(|_| made.is_none() && state.active().is_some());
                     announce = made.clone();
                     if state.made.is_some() {
                         state.selected.clear();
@@ -108,7 +121,7 @@ impl Block for SelectionBlock {
             }
             let edited = edited_all.get(&tab).copied().unwrap_or_default();
             let picked = picks.remove(&tab);
-            let picked = picked.or_else(|| announce.map(|made| PickedFile { entity: None, toggle: false, made: Some(made) }));
+            let picked = picked.or_else(|| announce.map(|made| PickedFile { entity: None, toggle: false, made: Some(made), face: None }));
             if let Some(PickedFile { made: Some(made), .. }) = picked {
                 // A brush's: selected alone (a Ctrl/Cmd click too), said with its components.
                 state.selected.clear();
@@ -116,9 +129,12 @@ impl Block for SelectionBlock {
                 let view = mades.view();
                 let components = found.zip(view.world()).map(|(e, world)| super::component_texts(world, e)).unwrap_or_default();
                 state.made = Some(made.clone());
-                events.push(SceneEvent::Picked { entity: None, entities: Vec::new(), made: Some(made), components });
-            } else if let Some(PickedFile { entity, toggle, .. }) = picked {
+                state.face = None;
+                events.push(SceneEvent::Picked { entity: None, entities: Vec::new(), made: Some(made), components, face: None });
+            } else if let Some(PickedFile { entity, toggle, face, .. }) = picked {
                 state.made = None;
+                // Its face only if it's what's active now (not a toggle taking it away).
+                let keeps = !toggle || entity.is_some_and(|i| !state.selected.contains(&i));
                 match (toggle, entity) {
                     (true, Some(index)) if state.selected.contains(&index) => {
                         let mut selected = state.selected.clone();
@@ -134,7 +150,14 @@ impl Block for SelectionBlock {
                     (true, None) => {}
                     (false, entity) => state.select(entity, entity.as_slice()),
                 }
-                events.push(SceneEvent::Picked { entity: state.active(), entities: state.selected.clone(), made: None, components: Vec::new() });
+                state.face = face.filter(|_| keeps && entity.is_some() && entity == state.active());
+                events.push(SceneEvent::Picked {
+                    entity: state.active(),
+                    entities: state.selected.clone(),
+                    made: None,
+                    components: Vec::new(),
+                    face: state.face.clone(),
+                });
             }
 
             // The active entity, if it's an override (the file's, and what a
@@ -153,12 +176,17 @@ impl Block for SelectionBlock {
             // The marks, as the selection says.
             if !phase.playing() {
                 if let Some(made) = &state.made {
-                    wanted.extend(super::made_entity(&edited, &entities, &mades, made).map(|e| (e, Selected { active: true })));
+                    let active = Selected { active: true, face: None };
+                    wanted.extend(super::made_entity(&edited, &entities, &mades, made).map(|e| (e, active)));
                 } else {
                     let active = state.active();
-                    wanted.extend(
-                        state.selected.iter().filter_map(|&i| Some((edited.entity(&entities, i)?, Selected { active: Some(i) == active }))),
-                    );
+                    let shapes = shapes.view();
+                    wanted.extend(state.selected.iter().filter_map(|&i| {
+                        let entity = edited.entity(&entities, i)?;
+                        let face = state.face.as_deref().filter(|_| Some(i) == active);
+                        let face = face.and_then(|name| shapes.get(entity)?.0.face_index(name));
+                        Some((entity, Selected { active: Some(i) == active, face }))
+                    }));
                 }
             }
             io.write(self.events).extend(events.into_iter().map(|event| TabEvent::new(id.clone(), event)));

@@ -3763,3 +3763,13 @@ collision reads it, every collider naming it shares the `Arc`, and
 `ColliderChanges` needs no extra block or lookup. The cost is that
 okami-asset now depends on okami-geometry, which only needs glam.
 `Collider` stops being `Copy` because its mesh shape holds a `Resource`.
+
+## 2026-12-24: CSG faces picked without a face mode
+
+csg.md §6 planned a face mode (a key, like B for painting). A click on a
+CSG object already has to find the face it hit to know which primitive
+it picked (the ID pass only knows the object's mesh), so the click
+selects both: the primitive (the gizmo's) and its face (outlined, its
+brush a `Face: <name>` section first in Properties). It saves a mode to
+switch in and out of, and nothing is lost: the primitive's components
+are still below the face's section.

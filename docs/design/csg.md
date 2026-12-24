@@ -1,6 +1,6 @@
 # CSG objects and face brushes
 
-Decided, 2026-12-24; steps 1–4 built. Level geometry built from simple solids combined
+Decided, 2026-12-24; steps 1–5 built. Level geometry built from simple solids combined
 (union, subtract, intersect), each face of the result finished by a **face
 brush**: at first a material, later anything a brush type makes. Made at
 run time, in the sim, Play and the editor, as voxel grids are.
@@ -180,7 +180,8 @@ Tangents from the projection, for normal maps.
   object), reorder (the order within each kind of operation), the gizmo moves, turns and
   scales them; a subtract or intersect primitive drawn as a wireframe
   (debug drawing) when selected, since it has no faces of its own.
-- **Face mode** (a key, like B for painting): a click picks a face: the
+- **Face mode** (a key, like B for painting; built without the mode: a
+  click on the object picks both, see "As built (step 5)"): a click picks a face: the
   ray against the object's solid on the CPU (the ID pass knows entities,
   not faces). The face is outlined; its brush in Properties, edited into
   the primitive's `faces`.
@@ -200,8 +201,8 @@ Tangents from the projection, for normal maps.
    kinematic body walks the example's ramp.
 4. **Game face brush types** (`Game::face_brush_type`) through the
    collector and the spawner.
-5. **The editor**: adding primitives, face mode, dropping materials,
-   wireframes for subtract and intersect.
+5. **The editor**: adding primitives, picking faces, dropping materials,
+   wireframes for subtract and intersect. Built: see "As built (step 5)".
 
 ## As built (step 1, okami-geometry `csg.rs`)
 
@@ -319,9 +320,58 @@ Tangents from the projection, for normal maps.
 - Tests: `okami-sim/tests/csg.rs`'s `a_games_face_brush_type_makes_its_faces`
   (a hidden top with a tuft above its middle, from the type's property;
   an unknown type drawn); `csg.rs`'s parsing test.
-- Not yet: the editor offering the game's face brush types and their
-  default properties (step 5, as content brush types'
-  `OKAMI_DESCRIBE=brush_types` are).
+- The game's types are listed for editors with their default properties
+  (step 5).
+
+## As built (step 5: the editor)
+
+- **No face mode.** A click on a CSG object already finds the face it hit,
+  so a separate mode (the plan's §6, a key like B) wasn't needed. The
+  click selects the primitive whose face it hit (the ID pass picks the
+  object's mesh, `CsgMade`; the pick block builds the object's solid again
+  and casts the click's world ray at it, `CsgSolid::raycast`: the nearest
+  front-facing polygon) and **that face** too.
+  - The face travels on `PickedFile { face }`, the tab's `SelectionState`
+    (`face()`), `picked { face }` and `select { face }` (so the extension
+    gives it back when it reconnects).
+  - It sits on the active entity's `Selected { face: Option<u8> }` mark
+    (`CsgShape::face_index`/`face_name` convert).
+  - Any other click or selection drops it.
+- **Outlines** (`outline`): a selected primitive is drawn as its shape's
+  edges, and its object's subtract and intersect primitives as red and
+  blue wireframes (they have no faces of their own). The selected face is
+  drawn filled and edged: the polygons of the object's solid that carry
+  its `FaceId`, i.e. what's left of it after the cuts, rebuilt by
+  `object_solid` only while a face is selected.
+- **Properties**: the selected face is a section of its own, first,
+  `Face: <name>` (sceneText.js `faceModel`):
+  - `type` is a drop-down: `object` (no brush of its own: the object's),
+    `material`, or the game's face brush types.
+  - Then the brush's fields. For `material` these are `material`, `emit`,
+    `uv.scale`, `uv.offset` and `uv.rotation`. For a game type they are its
+    properties. Unwritten fields are dimmed at their defaults.
+  - Edits are written as the primitive's `faces.<name> = { ... }` line
+    (`setFaceField`, `setFaceBrush`). Dotted keys go inside tables. A
+    field of a face without a brush gives it a `material` brush first.
+    Removing the section takes the brush away. Faces written as one
+    `faces = { ... }` table aren't rewritten.
+- **The game's face brush types**: `Game::face_brush_type::<P>` now needs
+  `P: Serialize` too, and records `P::default()` as a table.
+  `OKAMI_DESCRIBE=brush_types` lists them as `face_types` (the content
+  types' shape, `grid = "faces"`), read by the extension's `brushTypes.js`
+  (`faceTypes`) the first time a face is selected.
+- **Adding primitives**: right-click ▸ Add Entity ▸ CSG ▸ Object, Box or
+  Wedge. A box or wedge goes under the clicked entity's object, else under
+  a new "csg object", standing on the point clicked.
+- **Dropping a material on a face** sets that face's brush (`placed
+  { face }`). It keeps an existing material brush's other fields.
+- Tests:
+  - okami-examples' editor test `csg_faces_picked`: a click into a pit
+    selects the pit and its `back` face, and a drop names it.
+  - okami-geometry's `rays_find_the_face_they_enter`.
+  - The extension's `csgFaces.test.js` (reading, writing, the section, a
+    drop) and `sceneMenu.test.js`.
+- Not yet: the Brush Palette showing face brushes (§8 question 1).
 
 ## 8. Answered (owner, 2026-12-24)
 

@@ -195,6 +195,13 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
   group, a nested scene, down its `Children`) one world box; nothing drawn
   (a light, a camera) a 0.3 marker box, but not round the eye. It reads
   the world as the step began: a step behind a drag.
+  A CSG primitive is drawn as its shape's edges instead, and its object's
+  subtract and intersect primitives as red and blue wireframes. A selected
+  face (`Selected { face }`, from a click: `pick` casts the click's ray at
+  the object's solid, built again by `okami_sim::object_solid`) is drawn
+  filled and edged: the solid's polygons carrying its `FaceId`, rebuilt
+  each frame only while a face is selected. The selection keeps the face
+  by name (`SelectionState::face`, `picked { face }`, `select { face }`).
 - `visualize`: nav graphs and colliders, as VS Code's Debugging tab says.
 - **The sim blocks that run in the editor too**: every one whose
   `Block::in_editor()` is true, okami's (`voxels`) and the game's (e.g.

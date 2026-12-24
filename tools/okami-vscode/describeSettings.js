@@ -52,7 +52,11 @@ function describeBrushTypes(run, options = {}) {
         names: info && Array.isArray(info.names) ? info.names : [],
         hits: info && info.hits && typeof info.hits === "object" ? info.hits : {},
       };
-      return { types: Array.isArray(event.types) ? event.types : [], layers };
+      return {
+        types: Array.isArray(event.types) ? event.types : [],
+        faceTypes: Array.isArray(event.face_types) ? event.face_types : [],
+        layers,
+      };
     }
     if (event.type === "ready") return new Error("the project's app is older than its brush types: build it again");
     return undefined;

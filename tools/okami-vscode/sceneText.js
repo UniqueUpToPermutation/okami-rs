@@ -1715,6 +1715,102 @@ function setFaceBrush(text, index, face, brush) {
   return lines.join("\n");
 }
 
+/** The Properties section of a selected face: `Face: <name>`. */
+const FACE_SECTION = "Face: ";
+/** A face's `type` when it has no brush of its own: the object's. */
+const OBJECT_BRUSH = "object";
+/** The `material` brush's fields as Properties shows them, and their defaults (okami-sim's `MaterialBrush`). */
+const MATERIAL_FIELDS = [
+  ["material", ""],
+  ["emit", true],
+  ["uv.scale", 1],
+  ["uv.offset", [0, 0]],
+  ["uv.rotation", 0],
+];
+
+/** @param {Record<string, any>} table @param {string} key dotted */
+function getPath(table, key) {
+  return key.split(".").reduce((at, part) => (at && typeof at === "object" ? at[part] : undefined), /** @type {any} */ (table));
+}
+
+/** `table` with dotted `key` set to `value` (undefined: taken out, and an emptied table with it). @param {Record<string, any>} table @param {string} key @param {any} value */
+function setPath(table, key, value) {
+  const [head, ...rest] = key.split(".");
+  const out = { ...table };
+  if (rest.length === 0) {
+    if (value === undefined) delete out[head];
+    else out[head] = value;
+    return out;
+  }
+  const inner = out[head] && typeof out[head] === "object" && !Array.isArray(out[head]) ? out[head] : {};
+  const changed = setPath(inner, rest.join("."), value);
+  if (Object.keys(changed).length) out[head] = changed;
+  else delete out[head];
+  return out;
+}
+
+/**
+ * Entity `index`'s face `face` as a section of Properties (`Face: <face>`,
+ * shown when a click selects a face of a CSG primitive): its brush's
+ * `type` (a drop-down: `object`, its object's brush; `material`; the game's
+ * face brush types, `faceTypes`) and its properties (unwritten ones
+ * dimmed, at their defaults: the material brush's, else the type's). Null
+ * if it has no `CsgShape`.
+ * @param {string} text @param {number} index @param {string} face
+ * @param {{ name: string, properties: Record<string, any> }[]} faceTypes
+ */
+function faceModel(text, index, face, faceTypes) {
+  const entity = entities(text)[index];
+  if (!entity || !entity.components.includes("CsgShape")) return null;
+  const brush = faceBrushes(text, index)[face] || null;
+  const type = brush && typeof brush.type === "string" ? brush.type : brush ? "material" : OBJECT_BRUSH;
+  const choices = [OBJECT_BRUSH, "material", ...faceTypes.map((t) => t.name).filter((n) => n !== "material")];
+  if (!choices.includes(type)) choices.push(type);
+  /** @param {string} key @param {any} value @param {boolean} unwritten */
+  const field = (key, value, unwritten) => {
+    const shown = formatValue(value, "") ?? JSON.stringify(value);
+    return unwritten ? { key, value, text: shown, default: true } : { key, value, text: shown };
+  };
+  const fields = [{ ...field("type", type, !brush), choices }];
+  if (brush) {
+    const known = faceTypes.find((t) => t.name === type);
+    const defaults =
+      type === "material" ? MATERIAL_FIELDS : Object.entries(known ? known.properties : {}).map(([k, v]) => [k, v]);
+    const listed = new Set();
+    for (const [key, value] of defaults) {
+      const written = getPath(brush, String(key));
+      listed.add(String(key).split(".")[0]);
+      fields.push(field(String(key), written === undefined ? value : written, written === undefined));
+    }
+    // Written, but not one the type lists.
+    for (const [key, value] of Object.entries(brush)) {
+      if (key !== "type" && !listed.has(key)) fields.push(field(key, value, false));
+    }
+  }
+  return { name: FACE_SECTION + face, fields };
+}
+
+/**
+ * `text` with a field of entity `index`'s face `face` (its Properties
+ * section, `faceModel`) set to `value`: `type` gives it a brush of that type
+ * (`object`: none, its object's), another its brush's property (dotted:
+ * inside a table; null: taken out). A face without a brush gets a
+ * `material` one first. Null if it can't be written (`setFaceBrush`).
+ * @param {string} text @param {number} index @param {string} face @param {string} key @param {any} value
+ * @returns {string | null}
+ */
+function setFaceField(text, index, face, key, value) {
+  if (key === "type") {
+    if (value === OBJECT_BRUSH) return setFaceBrush(text, index, face, null);
+    if (typeof value !== "string" || !/^[A-Za-z0-9_-]+$/.test(value)) return null;
+    const brush = faceBrushes(text, index)[face];
+    if (brush && (brush.type || "material") === value) return text;
+    return setFaceBrush(text, index, face, { type: value });
+  }
+  const brush = faceBrushes(text, index)[face] || { type: "material" };
+  return setFaceBrush(text, index, face, setPath(brush, key, value === null ? undefined : value));
+}
+
 /** CSG primitives `addAt` adds (okami's docs/design/csg.md): name and shape. */
 const CSG_SHAPES = {
   csg_box: { base: "box", shape: "box", size: [1, 1, 1] },
@@ -2189,6 +2285,9 @@ module.exports = {
   csgObjectOf,
   faceBrushes,
   setFaceBrush,
+  faceModel,
+  setFaceField,
+  FACE_SECTION,
   layersInfo,
   withLayers,
   setVoxels,

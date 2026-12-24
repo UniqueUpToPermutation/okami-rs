@@ -160,7 +160,8 @@ fn describe_settings(config: &EngineConfig) -> String {
 }
 
 /// The game's content brush types, as one line (`{ type: "brush_types",
-/// types: [{ name, grid, properties, layer_fields }], collision_layers }`): the project's content and sim
+/// types: [{ name, grid, properties, layer_fields }], face_types, collision_layers }`;
+/// `face_types` the CSG face brush types, the same shape, `grid` `"faces"`): the project's content and sim
 /// modules configured (the sim paused, without Play or a scene: nothing
 /// runs), which has the game register them.
 fn describe_brush_types(project: &Project, registry: &Registry) -> Result<String, String> {
@@ -190,9 +191,10 @@ fn describe_brush_types(project: &Project, registry: &Registry) -> Result<String
         return Err(failed.join("; "));
     }
     let types = okami_sim::voxel::registered_content_types();
+    let face_types = okami_sim::registered_face_types();
     // Declared by the sim module as it was configured.
     let layers = collision_layers();
-    Ok(serde_json::json!({ "type": "brush_types", "types": types, "collision_layers": layers }).to_string())
+    Ok(serde_json::json!({ "type": "brush_types", "types": types, "face_types": face_types, "collision_layers": layers }).to_string())
 }
 
 /// What the project's config calls its render module (`render` if it has none).
@@ -532,6 +534,8 @@ pub struct Session {
     tab: String,
     /// What clicks picked, in order (`picked`): taken by the caller.
     pub picks: Vec<Option<usize>>,
+    /// The face each of `picks` selected too (a CSG primitive's), in order.
+    pub picked_faces: Vec<Option<String>>,
     /// What clicks picked that a brush made (`picked { made }`), with its
     /// components: taken by the caller.
     pub made_picks: Vec<(okami_protocol::scene::MadeRef, Vec<okami_protocol::scene::ComponentText>)>,
@@ -605,6 +609,7 @@ impl Session {
                 frames,
                 tab: String::new(),
                 picks: Vec::new(),
+                picked_faces: Vec::new(),
                 made_picks: Vec::new(),
                 placed: Vec::new(),
                 made: None,
@@ -662,7 +667,10 @@ impl Session {
         for event in &said {
             match event {
                 SceneEvent::Picked { made: Some(made), components, .. } => self.made_picks.push((made.clone(), components.clone())),
-                SceneEvent::Picked { entity, .. } => self.picks.push(*entity),
+                SceneEvent::Picked { entity, face, .. } => {
+                    self.picks.push(*entity);
+                    self.picked_faces.push(face.clone());
+                }
                 SceneEvent::Placed { point, entity, face } => self.placed.push((Vec3::from(*point), *entity, face.clone())),
                 SceneEvent::Made { entities } => self.made = Some(entities.clone()),
                 SceneEvent::Ready { voxel_icons, voxel_sets, .. } => {
@@ -754,7 +762,7 @@ impl Session {
 
     /// Select the file's `entities`, the gizmo on `active`.
     pub fn select_many(&mut self, active: Option<usize>, entities: &[usize]) {
-        self.command(SceneCommand::Select { entity: active, entities: entities.to_vec(), made: None });
+        self.command(SceneCommand::Select { entity: active, entities: entities.to_vec(), made: None, face: None });
         self.step(false); // marked: the gizmo and the outline see it next
     }
 

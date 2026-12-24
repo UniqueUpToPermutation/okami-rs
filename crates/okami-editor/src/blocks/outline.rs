@@ -2,9 +2,9 @@
 
 use okami_block::{Block, In, Io, Out, Ports};
 use okami_ecs::{Children, Entity, Parent, Query, WorldTransform};
-use okami_sim::{Csg, CsgShape, csg::{Operation, ShapeKind}};
+use okami_sim::{Csg, CsgShape, csg::{Operation, ShapeKind}, object_solid};
 use okami_visual::{
-    CameraQuery, DebugDraw,
+    CameraQuery, DebugDraw, Transform,
     glam::{Mat4, Vec3, Vec4},
     skinned_mesh::SkinnedDraw,
     sprite::SpriteDraw,
@@ -26,11 +26,16 @@ const OUTLINE_WIDTH: f32 = 3.0;
 const SUBTRACT: Vec4 = Vec4::new(1.0, 0.3, 0.25, 0.8);
 const INTERSECT: Vec4 = Vec4::new(0.3, 0.6, 1.0, 0.8);
 const CUTTER_WIDTH: f32 = 1.5;
+/// A selected face of a CSG primitive: filled, its edges drawn.
+const FACE_FILL: Vec4 = Vec4::new(1.0, 0.8, 0.25, 0.3);
+const FACE_EDGE: Vec4 = Vec4::new(1.0, 0.95, 0.6, 1.0);
 
 /// What's selected: where, and its sprite (an icon's box is its sprite's).
 type SelectedQuery = Query<(Selected, Option<WorldTransform>, Option<SpriteDraw>)>;
 /// CSG primitives: their shapes, where they are, their objects.
 type CsgShapes = Query<(CsgShape, Option<WorldTransform>, Option<Parent>)>;
+/// CSG objects: their primitives (in order), where they are.
+type CsgObjects = Query<(Csg, Option<Children>, Option<WorldTransform>)>;
 /// What draws a mesh, and where.
 type Drawn = Query<(WorldTransform, Option<MeshDraw>, Option<SkinnedDraw>)>;
 
@@ -59,12 +64,37 @@ pub struct Outline {
     #[input]
     pub csg_shapes: In<CsgShapes>,
     #[input]
-    pub csg_objects: In<Query<(Csg, Option<Children>)>>,
+    pub csg_objects: In<CsgObjects>,
+    /// Primitives where their objects place them: a selected face's
+    /// polygons, from the object's solid built again.
+    #[input]
+    pub csg_placed: In<Query<(CsgShape, Option<Transform>)>>,
     #[output]
     pub draw: Out<DebugDraw>,
 }
 
 impl Outline {
+    /// Face number `face` of `primitive` as the solid of `object` has it
+    /// (what's left of it once cut): filled and its edges drawn, on top.
+    /// The solid is built again for it (only while a face is selected).
+    fn draw_face(&self, io: &Io, object: Entity, primitive: Entity, face: u8, layer: &mut okami_visual::debug::DebugLayer) {
+        let (objects, placed) = (io.read(self.csg_objects), io.read(self.csg_placed));
+        let (objects, placed) = (objects.view(), placed.view());
+        let Some((csg, children, world)) = objects.get(object) else { return };
+        let world = world.map_or(Mat4::IDENTITY, |w| w.matrix());
+        let children = children.map(|c| c.as_slice()).unwrap_or_default();
+        let solid = object_solid(csg, children, |e| placed.get(e));
+        for polygon in solid.polygons.iter().filter(|p| p.face.primitive == primitive.to_bits() && p.face.face == face) {
+            let points: Vec<Vec3> = polygon.vertices.iter().map(|v| world.transform_point3(v.as_vec3())).collect();
+            for i in 1..points.len().saturating_sub(1) {
+                layer.triangle(points[0], points[i], points[i + 1], FACE_FILL);
+            }
+            for (i, &a) in points.iter().enumerate() {
+                layer.line_width(a, points[(i + 1) % points.len()], OUTLINE_WIDTH, FACE_EDGE);
+            }
+        }
+    }
+
     /// The boxes of the meshes `root` and everything under it draw, each
     /// as the world matrix of a unit cube (−0.5..0.5) round its mesh.
     fn drawn_boxes(&self, io: &Io, root: Entity) -> Vec<Mat4> {
@@ -121,6 +151,9 @@ impl Block for Outline {
                 for (a, b) in shape_edges(shape, world) {
                     layer.line_width(a, b, OUTLINE_WIDTH, color);
                 }
+                if let (Some(face), Some(parent)) = (selected.face, parent) {
+                    self.draw_face(io, parent.get(), entity, face, layer);
+                }
                 csg.extend(parent.map(|p| (p.get(), root)));
                 continue;
             }
@@ -158,7 +191,7 @@ impl Block for Outline {
         csg.sort();
         csg.dedup();
         for (object, root) in csg {
-            let Some((_, Some(children))) = objects.get(object) else { continue };
+            let Some((_, Some(children), _)) = objects.get(object) else { continue };
             for child in children.iter() {
                 let Some((shape, world, _)) = shapes.get(child) else { continue };
                 let color = match shape.op {

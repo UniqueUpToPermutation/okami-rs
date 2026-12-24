@@ -208,12 +208,12 @@ pub struct ContentTypeInfo {
 /// A content type's properties as an editor needs them: `P::default()` as
 /// a table (empty if it isn't one), and its fields of collision layers.
 #[derive(Debug, Clone)]
-pub(super) struct TypeDefaults {
+pub(crate) struct TypeDefaults {
     pub properties: toml::Table,
     pub layer_fields: Vec<String>,
 }
 
-pub(super) fn defaults_of<P: serde::Serialize + serde::de::DeserializeOwned + Default>() -> TypeDefaults {
+pub(crate) fn defaults_of<P: serde::Serialize + serde::de::DeserializeOwned + Default>() -> TypeDefaults {
     let layer_fields = okami_ecs::field_types::<P>()
         .into_iter()
         .filter(|(_, name)| *name == crate::layers::NAME)

@@ -36,7 +36,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use crate::{Collider, ColliderShape, layers::CollisionLayers, voxel::MadeEntity};
+use crate::{Collider, ColliderShape, layers::CollisionLayers, voxel::{ContentTypeInfo, MadeEntity}};
 
 use glam::{Mat4, Vec2, Vec3};
 use okami_block::{Block, In, Io, Out, Outbox, Ports};
@@ -113,6 +113,11 @@ impl CsgShape {
     /// The name of its face number `face` (`""`: no such face).
     pub fn face_name(&self, face: u8) -> &'static str {
         self.primitive().face_names().get(usize::from(face)).copied().unwrap_or("")
+    }
+
+    /// The number of its face named `name` (none: no such face).
+    pub fn face_index(&self, name: &str) -> Option<u8> {
+        self.primitive().face_names().iter().position(|n| *n == name).and_then(|i| u8::try_from(i).ok())
     }
 
     /// As okami-geometry's primitive, numbered `id`, placed by `transform`
@@ -331,6 +336,8 @@ type FaceFn = Arc<dyn Fn(&toml::Table, &Face<'_>) -> Result<FaceMade, String> + 
 #[derive(Clone, Default)]
 pub struct FaceBrushTypes {
     types: HashMap<String, FaceFn>,
+    /// Each type's properties' defaults, for editors.
+    defaults: std::collections::BTreeMap<String, crate::voxel::content::TypeDefaults>,
 }
 
 impl std::fmt::Debug for FaceBrushTypes {
@@ -342,7 +349,7 @@ impl std::fmt::Debug for FaceBrushTypes {
 impl FaceBrushTypes {
     /// A type named `name`: its properties read as `P` (missing ones its
     /// default's), `make` what it makes of a face.
-    pub fn add<P: serde::de::DeserializeOwned + Default + 'static>(
+    pub fn add<P: serde::Serialize + serde::de::DeserializeOwned + Default + 'static>(
         &mut self,
         name: &str,
         make: impl Fn(&P, &Face<'_>) -> FaceMade + Send + Sync + 'static,
@@ -356,13 +363,40 @@ impl FaceBrushTypes {
             Ok(make(&p, face))
         };
         self.types.insert(name.to_owned(), Arc::new(read));
+        self.defaults.insert(name.to_owned(), crate::voxel::content::defaults_of::<P>());
         self
+    }
+
+    /// The types as an editor sees them (`grid` is `"faces"`), by name.
+    pub fn infos(&self) -> Vec<ContentTypeInfo> {
+        self.defaults
+            .iter()
+            .map(|(name, d)| ContentTypeInfo {
+                name: name.clone(),
+                grid: "faces".into(),
+                properties: d.properties.clone(),
+                layer_fields: d.layer_fields.clone(),
+            })
+            .collect()
     }
 
     /// The types' names.
     pub fn names(&self) -> impl Iterator<Item = &str> {
         self.types.keys().map(String::as_str)
     }
+}
+
+/// The face brush types of the game the sim module was last configured
+/// with: what `OKAMI_DESCRIBE=brush_types` says of them (`face_types`).
+static REGISTERED_FACES: std::sync::Mutex<Vec<ContentTypeInfo>> = std::sync::Mutex::new(Vec::new());
+
+/// What the sim module last recorded of the game's face brush types.
+pub fn registered_face_types() -> Vec<ContentTypeInfo> {
+    REGISTERED_FACES.lock().unwrap_or_else(|p| p.into_inner()).clone()
+}
+
+pub(crate) fn note_face_types(types: Vec<ContentTypeInfo>) {
+    *REGISTERED_FACES.lock().unwrap_or_else(|p| p.into_inner()) = types;
 }
 
 /// On an entity [`CsgKeeper`] made for a CSG object: made again whenever

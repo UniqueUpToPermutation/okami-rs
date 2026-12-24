@@ -24,7 +24,7 @@
 //! and, for both, **`brush spawner`** ([`BrushSpawner`]), which makes the
 //! descriptions, replacing what each brush or chunk made before.
 
-mod content;
+pub(crate) mod content;
 pub(crate) use content::note_content_types;
 mod dim;
 mod grid;

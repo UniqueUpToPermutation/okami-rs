@@ -221,14 +221,14 @@ impl<'a> Game<'a> {
     /// made again whenever the object is.
     ///
     /// ```ignore
-    /// #[derive(serde::Deserialize, Default)]
+    /// #[derive(serde::Deserialize, serde::Serialize, Default)]
     /// struct Lava { damage: f32 }
     /// game.face_brush_type::<Lava>("lava", |p, face| {
     ///     FaceMade::drawn(MaterialBrush::new(lava.clone()))
     ///         .with(MadeEntity::new("hurt").with(Hurts(p.damage)).with(Transform::from_translation(face.centre)))
     /// });
     /// ```
-    pub fn face_brush_type<P: serde::de::DeserializeOwned + Default + 'static>(
+    pub fn face_brush_type<P: serde::Serialize + serde::de::DeserializeOwned + Default + 'static>(
         &mut self,
         name: &str,
         make: impl Fn(&P, &crate::csg::Face<'_>) -> crate::csg::FaceMade + Send + Sync + 'static,
@@ -355,6 +355,7 @@ impl Module for SimModule {
             make(&mut game)?;
         }
         crate::voxel::note_content_types(game.voxels.content_type_infos());
+        crate::csg::note_face_types(game.voxels.faces.infos());
         okami_behaviour::declare_signals(std::mem::take(&mut game.signals));
         if self.settings.paused {
             if self.settings.play {

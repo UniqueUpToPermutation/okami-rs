@@ -419,7 +419,9 @@ inspector's live preview):
   `ready` taken and the helper stopped, never as the game); meanwhile, or
   if it fails, `note` says so in place of the sections. (The same runner,
   `describeBrushTypes`, asks for `OKAMI_DESCRIBE=brush_types`: the game's
-  content brush types for an inspector's tile grid. `brushTypes.js` keeps
+  content brush types for an inspector's tile grid, and its CSG face brush
+types (`face_types` → `faceTypes`: a selected face's `type` drop-down in
+the scene editor's Properties, asked the first time a face is selected). `brushTypes.js` keeps
   them per project, asked once, forgotten when a `.rs` file is saved,
   asked again no sooner than 30 s after a failure; the inspector panel
   adds them to a `block` with a `tileset`, answers the tile grid's `read`
@@ -1552,6 +1554,18 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   and written, component values set, components added and removed).
   `sceneTree.js` and the Properties source were exercised against a
   stand-in `vscode` module (not kept: no harness for it in the repo yet).
+- **A CSG face** (design/csg.md, "As built (step 5)"): a click on a CSG
+  object's mesh selects the primitive and the face hit (`picked { face }`
+  → `editor.face`; `selectMany(..., face)` and the reconnect `select` give
+  it back; anything else drops it). `showEntity` puts the face's section
+  first (`sceneText.faceModel`: `Face: <name>`, its `type` a drop-down of
+  `object`, `material` and the game's face types from `brushTypes.js`, then
+  the brush's fields, defaults dimmed). Its edits (component starting
+  `sceneText.FACE_SECTION`) go to `setFaceField` and `setFaceBrush`
+  instead of the component writers: drawn at once, written once changes
+  pause. A material dropped on a face (`placed { face }`) sets that
+  face's brush (`dropAsset`). The viewport's menu adds CSG objects, boxes
+  and wedges (`addCsgShape`). Tests: `test/csgFaces.test.js`.
 - **The entity's properties** (the Properties tab, while a scene editor
   is the source followed: `sceneEditor.js`'s `source`, `showEntity`;
   the view `crates/okami-webview/src/entity.rs`): on every selection,

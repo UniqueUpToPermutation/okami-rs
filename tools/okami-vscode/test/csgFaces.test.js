@@ -62,3 +62,41 @@ test("a material dropped on a CSG face is its brush, its uv kept", () => {
   // No face said (no CsgShape there to hold one): a mesh's material, as before.
   assert.ok("error" in drop(null), "the floor draws no mesh of its own");
 });
+
+const LAMP = { name: "lamp", grid: "faces", properties: { color: [1, 1, 1], intensity: 4, range: 6 } };
+
+test("a selected face is a section of Properties: its type, then its brush's fields", () => {
+  const top = sceneText.faceModel(SCENE, 1, "top", [LAMP]);
+  assert.strictEqual(top.name, "Face: top");
+  const byKey = Object.fromEntries(top.fields.map((f) => [f.key, f]));
+  assert.deepStrictEqual(byKey.type.choices, ["object", "material", "lamp"]);
+  assert.strictEqual(byKey.type.value, "material");
+  assert.strictEqual(byKey.material.value, "#tiles.material");
+  assert.strictEqual(byKey["uv.scale"].value, 2.0);
+  assert.ok(!byKey["uv.scale"].default, "written");
+  assert.ok(byKey.emit.default && byKey.emit.value === true, "unwritten: the default, dimmed");
+  // A game type's: its properties' defaults where not written.
+  const left = Object.fromEntries(sceneText.faceModel(SCENE, 1, "left", [LAMP]).fields.map((f) => [f.key, f]));
+  assert.deepStrictEqual(left.color.value, [1, 0.5, 0.2]);
+  assert.ok(left.intensity.default && left.intensity.value === 4);
+  // No brush: the object's.
+  const bottom = sceneText.faceModel(SCENE, 1, "bottom", [LAMP]);
+  assert.deepStrictEqual(bottom.fields.map((f) => [f.key, f.value, !!f.default]), [["type", "object", true]]);
+  assert.strictEqual(sceneText.faceModel(SCENE, 0, "top", []), null, "not a primitive");
+});
+
+test("a face's fields edited: a brush made, its properties set inside tables, its type changed or taken away", () => {
+  const brushes = (text) => sceneText.faceBrushes(text, 1);
+  // A field of a face without a brush: a material brush with it.
+  let text = sceneText.setFaceField(SCENE, 1, "bottom", "uv.rotation", 90);
+  assert.deepStrictEqual(brushes(text).bottom, { type: "material", uv: { rotation: 90 } });
+  text = sceneText.setFaceField(text, 1, "top", "uv.offset", [0.5, 0]);
+  assert.deepStrictEqual(brushes(text).top.uv, { scale: 2.0, offset: [0.5, 0] });
+  text = sceneText.setFaceField(text, 1, "top", "uv.scale", null);
+  assert.deepStrictEqual(brushes(text).top.uv, { offset: [0.5, 0] }, "taken out");
+  text = sceneText.setFaceField(text, 1, "top", "type", "lamp");
+  assert.deepStrictEqual(brushes(text).top, { type: "lamp" });
+  assert.strictEqual(sceneText.setFaceField(text, 1, "top", "type", "lamp"), text, "the same type: unchanged");
+  text = sceneText.setFaceField(text, 1, "top", "type", "object");
+  assert.ok(!("top" in brushes(text)), "the object's brush");
+});

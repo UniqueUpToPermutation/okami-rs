@@ -225,7 +225,7 @@ struct Tuft {
 
 impl okami_ecs::Component for Tuft {}
 
-#[derive(serde::Deserialize, Default)]
+#[derive(serde::Deserialize, serde::Serialize, Default)]
 #[serde(default)]
 struct Grass {
     height: f32,
@@ -256,6 +256,11 @@ fn a_games_face_brush_type_makes_its_faces() {
             MadeEntity::new("tuft").with(Tuft { face: face.name.to_owned(), height: p.height }).with(Transform::from_translation(at)),
         )
     });
+    // Listed for editors with its default properties.
+    let infos = types.faces.infos();
+    assert_eq!(infos.len(), 1);
+    assert_eq!((infos[0].name.as_str(), infos[0].grid.as_str()), ("grass", "faces"));
+    assert!(infos[0].properties.contains_key("height"), "{:?}", infos[0].properties);
     let settings = SimSettings { deltas: 1000, fixed_dt: Some(0.1), ..SimSettings::default() };
     let mut ws = okami_sim::workstream_with_parallel(&settings, &ecs, SimParallel::default().with_voxels(types)).unwrap();
     ws.step();

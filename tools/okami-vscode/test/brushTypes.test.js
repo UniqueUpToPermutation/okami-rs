@@ -15,7 +15,7 @@ test("asked once, kept; told when it answers", async () => {
   let asked = 0;
   const describe = async () => {
     asked++;
-    return { types: TYPES, layers: LAYERS };
+    return { types: TYPES, faceTypes: [{ name: "lamp", grid: "faces", properties: {} }], layers: LAYERS };
   };
   let told = 0;
   const first = brushTypes("p", RUN, () => told++, { describe });
@@ -25,7 +25,7 @@ test("asked once, kept; told when it answers", async () => {
   await new Promise((r) => setImmediate(r));
   assert.strictEqual(asked, 1);
   assert.strictEqual(told, 2, "each waiting view told once");
-  assert.deepStrictEqual(brushTypes("p", RUN, () => {}, { describe }), { types: TYPES, note: null, layers: LAYERS });
+  assert.deepStrictEqual(brushTypes("p", RUN, () => {}, { describe }), { types: TYPES, faceTypes: [{ name: "lamp", grid: "faces", properties: {} }], note: null, layers: LAYERS });
   forget("p");
   brushTypes("p", RUN, () => {}, { describe });
   assert.strictEqual(asked, 2, "forgotten: asked again");

@@ -291,12 +291,14 @@ pub struct PlayedView {
 }
 
 /// What a click picked: the file's entity, or an entity a brush made
-/// (`made`; `entity` its grid's).
+/// (`made`; `entity` its grid's); on a CSG object, the primitive and the
+/// face of it (`face`) the click hit.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PickedFile {
     pub entity: Option<usize>,
     pub toggle: bool,
     pub made: Option<MadeRef>,
+    pub face: Option<String>,
 }
 
 /// How the protocol names `made` (an entity a brush made): its grid's
@@ -341,10 +343,13 @@ pub fn component_texts(world: &okami_ecs::World, entity: Entity) -> Vec<Componen
 }
 
 /// On the file's entities that are selected: the active one's (the
-/// gizmo's) is `active`. Written by [`SelectionBlock`]; the editor's own.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// gizmo's) is `active`; on the active one, a CSG primitive, the number
+/// of its face that's selected too (`face`, outlined). Written by
+/// [`SelectionBlock`]; the editor's own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Selected {
     pub active: bool,
+    pub face: Option<u8>,
 }
 
 impl Component for Selected {}

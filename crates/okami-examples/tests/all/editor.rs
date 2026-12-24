@@ -668,16 +668,18 @@ fn csg_faces_picked(session: &mut Session) {
     session.home();
     render_until_drawn(session);
     let centre = Vec2::new(WIDTH as f32 / 2.0, HEIGHT as f32 / 2.0);
+    session.picked_faces.clear();
     // Looking into the pit: its walls and floor are the cutter's faces.
     assert!(session.pointer(pointer(PointerKind::Down, centre)).is_empty());
     assert!(session.pointer(pointer(PointerKind::Up, centre)).is_empty());
     session.render().unwrap();
     assert_eq!(std::mem::take(&mut session.picks), [Some(2)], "the pit, whose face is there");
     assert_eq!(session.selected(), Some(2));
+    // The view looks down from +z at a slant: the pit's far wall, the cutter's back face.
+    assert_eq!(std::mem::take(&mut session.picked_faces), [Some("back".to_owned())], "and the face clicked");
     session.place(centre.x, centre.y);
     session.render().unwrap();
     let placed = std::mem::take(&mut session.placed);
-    // The view looks down from +z at a slant: the pit's far wall, the cutter's back face.
     assert_eq!((placed[0].1, placed[0].2.as_deref()), (Some(2), Some("back")), "{placed:?}");
     session.select(None);
 }
@@ -935,7 +937,7 @@ fn voxels_in_the_editor_and_play(session: &mut Session) {
     assert_eq!(raised(session), 3.0);
     // The override selected: its components as the world has them, its
     // own Transform and the brush's MeshDraw, said once.
-    let said = session.command(okami_protocol::scene::SceneCommand::Select { entity: Some(1), entities: vec![1], made: None });
+    let said = session.command(okami_protocol::scene::SceneCommand::Select { entity: Some(1), entities: vec![1], made: None, face: None });
     let found: Vec<_> = said.iter().filter(|e| matches!(e, SceneEvent::MadeComponents { .. })).collect();
     let [SceneEvent::MadeComponents { entity: 1, components }] = &found[..] else { panic!("{said:?}") };
     let names: Vec<&str> = components.iter().map(|c| c.name.as_str()).collect();
@@ -1018,7 +1020,7 @@ fn made_entities_are_picked_and_moved(session: &mut Session) {
     // (`select { made }`), said back with its components as a pick is.
     let listed = session.made.clone().expect("made said");
     assert_eq!(listed, [okami_protocol::scene::MadeItem { made: made.clone(), parent: None }]);
-    session.command(SceneCommand::Select { entity: None, entities: vec![], made: Some(made.clone()) });
+    session.command(SceneCommand::Select { entity: None, entities: vec![], made: Some(made.clone()), face: None });
     let [(selected, components)] = &std::mem::take(&mut session.made_picks)[..] else { panic!("said back once") };
     assert_eq!(*selected, made);
     assert!(components.iter().any(|c| c.name == "MeshDraw"), "{components:?}");

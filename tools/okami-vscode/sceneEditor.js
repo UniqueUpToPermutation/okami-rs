@@ -32,6 +32,7 @@ const content = require("./content");
 const assetDrag = require("./assetDrag");
 const projectSettings = require("./projectSettings");
 const palette = require("./palette");
+const brushTypes = require("./brushTypes");
 
 /** The custom editor's view type (package.json `customEditors`). */
 const VIEW_TYPE = "okami.sceneEditor";
@@ -62,7 +63,8 @@ const COMMIT_MS = 400;
  *   select: (index: number | null) => void,
  *   selectMade: (ref: import("./sceneText").MadeRef) => void,
  *   showProperties: () => void,
- *   selectMany: (indices: number[], active: number | null) => void,
+ *   selectMany: (indices: number[], active: number | null, face?: string | null) => void,
+ *   face: string | null,
  *   edit: (after: string) => Promise<boolean>,
  *   time: number,
  *   animation: string,
@@ -207,6 +209,15 @@ function attach(context, panel, document, dir, rel, file, log) {
    * @type {{ entity: number, components: import("./sceneText").ComponentText[] } | null}
    */
   let brushComponents = null;
+  /**
+   * The game's face brush types (a selected face's choices), asked of its
+   * app the first time (brushTypes.js): shown again once it answers.
+   * @returns {import("./brushTypes").BrushType[]}
+   */
+  const faceTypes = () =>
+    brushTypes.brushTypes(dir, sceneText.helperRun(dir), () => !disposed && showEntity(), {
+      log: (/** @type {string} */ line) => log.appendLine(line),
+    }).faceTypes;
   /** `text` with entity `index`'s `component` copied whole from what its brush made, if the file doesn't write it. @param {string} text @param {number} index @param {string} component */
   const withBrushCopy = (text, index, component) => {
     if (!brushComponents || brushComponents.entity !== index) return text;
@@ -259,6 +270,9 @@ function attach(context, panel, document, dir, rel, file, log) {
     // Instead, an entity a brush made (picked in the viewport; not in the
     // file): Properties shows it, an edit writes an override of it.
     made: null,
+    // The active entity a CSG primitive: its face a click selected too
+    // (outlined by the helper; its brush a section of Properties).
+    face: null,
     // Everything brushes made in the file's grids (the helper's `made`):
     // the Scene panel lists them under their grids.
     madeList: [],
@@ -289,6 +303,7 @@ function attach(context, panel, document, dir, rel, file, log) {
     selectMade(ref) {
       editor.selected = null;
       editor.selection = [];
+      editor.face = null;
       editor.made = { ref, components: [] };
       if (helper && ready) helper.send({ type: "select", entity: null, entities: [], made: ref });
       showEntity();
@@ -296,15 +311,17 @@ function attach(context, panel, document, dir, rel, file, log) {
     select(index) {
       editor.selectMany(index === null ? [] : [index], index);
     },
-    selectMany(indices, active) {
+    selectMany(indices, active, face = null) {
       const all = [...new Set(indices)];
       const index = active !== null && all.includes(active) ? active : all.length ? all[all.length - 1] : null;
       const same = editor.selected === index && all.length === editor.selection.length && all.every((i) => editor.selection.includes(i));
-      if (same && editor.made === null) return;
+      const kept = index === null ? null : face;
+      if (same && editor.made === null && editor.face === kept) return;
       editor.made = null;
       editor.selected = index;
       editor.selection = all;
-      if (helper && ready) helper.send({ type: "select", entity: index, entities: all });
+      editor.face = kept;
+      if (helper && ready) helper.send({ type: "select", entity: index, entities: all, ...(kept ? { face: kept } : {}) });
       showEntity();
       // Picked (in the Scene panel too, which doesn't make this tab
       // active): Properties shows it, whatever it followed before (a
@@ -439,7 +456,10 @@ function attach(context, panel, document, dir, rel, file, log) {
   /** The selected entity, as the text has it (changes not yet written included), to the Properties tab. */
   const showEntity = () => {
     const text = pending ?? textOf(document);
-    const own = editor.selected === null ? null : sceneText.entityModel(text, editor.selected, editor.animation, defaults);
+    let own = editor.selected === null ? null : sceneText.entityModel(text, editor.selected, editor.animation, defaults);
+    // A selected face of a CSG primitive: its brush, first.
+    const face = own && editor.face && editor.selected !== null ? sceneText.faceModel(text, editor.selected, editor.face, faceTypes()) : null;
+    if (own && face) own = { ...own, components: [face, ...own.components] };
     const model = editor.made
       ? sceneText.madeModel(
           editor.made.ref,
@@ -540,7 +560,7 @@ function attach(context, panel, document, dir, rel, file, log) {
             handle.send(
               editor.made
                 ? { type: "select", entity: null, made: editor.made.ref }
-                : { type: "select", entity: editor.selected, entities: editor.selection },
+                : { type: "select", entity: editor.selected, entities: editor.selection, ...(editor.face ? { face: editor.face } : {}) },
             );
             break;
           case "moved":
@@ -616,6 +636,7 @@ function attach(context, panel, document, dir, rel, file, log) {
               // An entity a brush made: the helper selected it, alone.
               editor.selected = null;
               editor.selection = [];
+              editor.face = null;
               editor.made = { ref: event.made, components: Array.isArray(event.components) ? event.components : [] };
               showEntity();
               properties.follow(source);
@@ -626,7 +647,7 @@ function attach(context, panel, document, dir, rel, file, log) {
             // (a Ctrl/Cmd-click: added to the selection, or taken away).
             const index = Number.isInteger(event.entity) ? event.entity : null;
             const all = Array.isArray(event.entities) ? event.entities.filter(Number.isInteger) : index === null ? [] : [index];
-            editor.selectMany(all, index);
+            editor.selectMany(all, index, typeof event.face === "string" ? event.face : null);
             picked.fire({ editor, index });
             break;
           }
@@ -789,6 +810,27 @@ function attach(context, panel, document, dir, rel, file, log) {
       picked.fire({ editor, index });
     }
     let text = pending ?? textOf(document);
+    // The selected face's section: its brush, a line of the primitive's CsgShape.
+    if (typeof change.component === "string" && change.component.startsWith(sceneText.FACE_SECTION)) {
+      const face = change.component.slice(sceneText.FACE_SECTION.length);
+      const after =
+        change.kind === "set" && typeof change.key === "string"
+          ? sceneText.setFaceField(text, index, face, change.key, change.value)
+          : change.kind === "remove_component"
+            ? sceneText.setFaceBrush(text, index, face, null)
+            : null;
+      if (change.kind === "key") vscode.window.showInformationMessage("A face's brush isn't animated.");
+      if (after === null) {
+        if (change.kind !== "key") vscode.window.showWarningMessage(`The ${face} face's brush couldn't be written (are the faces written as one table?).`);
+        showEntity();
+        return;
+      }
+      pending = after;
+      if (helper && ready) helper.send({ type: "scene", text: after });
+      clearTimeout(commitTimer);
+      commitTimer = setTimeout(commit, COMMIT_MS);
+      return;
+    }
     // A component an override has from its brush, not the file: copied whole first.
     if ((change.kind === "set" || change.kind === "key") && typeof change.component === "string") {
       text = withBrushCopy(text, index, change.component);

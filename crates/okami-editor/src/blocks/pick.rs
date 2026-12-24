@@ -121,12 +121,13 @@ impl Block for Pick {
                 let entity = edited.file_index(&entities, &parents, face.map(|(p, _)| p).or(picked.entity));
                 match ask {
                     PickAsk::Click { toggle, .. } if face.is_some() => {
-                        picked_files.insert(tab, PickedFile { entity, toggle, made: None });
+                        let face = face.map(|(_, name)| name.to_owned());
+                        picked_files.insert(tab, PickedFile { entity, toggle, made: None, face });
                     }
                     PickAsk::Click { toggle, .. } => {
                         let made = made_under_file(&edited, &entities, &parents, &mades, picked.entity);
                         let made = made.and_then(|m| super::made_ref(&edited, &entities, mades.view().get(m)?.0));
-                        picked_files.insert(tab, PickedFile { entity, toggle, made });
+                        picked_files.insert(tab, PickedFile { entity, toggle, made, face: None });
                     }
                     PickAsk::Place { point, .. } => {
                         let face = face.map(|(_, name)| name.to_owned());

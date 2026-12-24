@@ -45,6 +45,10 @@ pub enum SceneCommand {
         /// Instead, an entity a brush made (not in the file): selected alone.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         made: Option<MadeRef>,
+        /// The active entity a CSG primitive: its face of this name
+        /// selected too (outlined; its brush shown in Properties).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        face: Option<String>,
     },
     /// What the gizmo does: move, rotate or scale (`translate` to start),
     /// or no gizmo but the painting tool (`paint`).
@@ -403,6 +407,10 @@ pub enum SceneEvent {
         made: Option<MadeRef>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         components: Vec<ComponentText>,
+        /// The active entity a CSG primitive, clicked on a face of it: the
+        /// face's name.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        face: Option<String>,
     },
     /// The selected (active) `entity` is an override of what a brush made:
     /// its components as the world has them, the brush's as well as the
@@ -614,9 +622,9 @@ mod tests {
         let space: SceneCommand = serde_json::from_str(r#"{"type":"pointer","kind":"down","x":3,"y":4,"space":true}"#).unwrap();
         assert!(matches!(space, SceneCommand::Pointer(Pointer { space: true, .. })), "Space held, as the webview says it");
         let select: SceneCommand = serde_json::from_str(r#"{"type":"select"}"#).unwrap();
-        assert_eq!(select, SceneCommand::Select { entity: None, entities: vec![], made: None });
+        assert_eq!(select, SceneCommand::Select { entity: None, entities: vec![], made: None, face: None });
         let several: SceneCommand = serde_json::from_str(r#"{"type":"select","entity":2,"entities":[0,2]}"#).unwrap();
-        assert_eq!(several, SceneCommand::Select { entity: Some(2), entities: vec![0, 2], made: None });
+        assert_eq!(several, SceneCommand::Select { entity: Some(2), entities: vec![0, 2], made: None, face: None });
         let unknown: SceneCommand = serde_json::from_str(r#"{"type":"later"}"#).unwrap();
         assert_eq!(unknown, SceneCommand::Unknown);
         let moved =
@@ -624,7 +632,7 @@ mod tests {
         assert_eq!(serde_json::to_string(&moved).unwrap(), r#"{"type":"moved","entity":2,"translation":[1.0,0.0,0.5]}"#);
         let first = SceneEvent::Moved { entity: 0, translation: None, rotation_degrees: None, scale: Some([2.0; 3]), more: true, made: None };
         assert_eq!(serde_json::to_string(&first).unwrap(), r#"{"type":"moved","entity":0,"scale":[2.0,2.0,2.0],"more":true}"#);
-        let picked = SceneEvent::Picked { entity: Some(1), entities: vec![3, 1], made: None, components: vec![] };
+        let picked = SceneEvent::Picked { entity: Some(1), entities: vec![3, 1], made: None, components: vec![], face: None };
         assert_eq!(serde_json::to_string(&picked).unwrap(), r#"{"type":"picked","entity":1,"entities":[3,1]}"#);
         let time: SceneCommand = serde_json::from_str(r#"{"type":"time","seconds":1.5}"#).unwrap();
         assert_eq!(time, SceneCommand::Time { seconds: 1.5, animation: None });
