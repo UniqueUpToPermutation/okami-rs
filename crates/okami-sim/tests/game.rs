@@ -21,18 +21,27 @@ fn by_hand(ecs: &Ecs, parallel: SimParallel) -> Workstream {
     okami_sim::workstream_with_parallel(&settings(), ecs, parallel).unwrap()
 }
 
-fn scene_time(ecs: &Ecs) -> f64 {
-    ecs.world().storage::<RenderSceneGlobals>().unwrap().iter().next().unwrap().1.time
+/// The time on the scene's root (none until it has globals).
+fn scene_time(ecs: &Ecs) -> Option<f64> {
+    ecs.world().storage::<RenderSceneGlobals>()?.iter().next().map(|(_, g)| g.time)
+}
+
+/// A scene's root made by hand: an entity with globals.
+fn root(ecs: &Ecs) {
+    let mut world = ecs.world_mut();
+    let root = world.spawn();
+    world.insert(root, RenderSceneGlobals::default());
 }
 
 #[test]
 fn with_fixed_dt_every_step_after_the_first_is_that_long() {
     let ecs = Ecs::new();
+    root(&ecs);
     let mut ws = by_hand(&ecs, SimParallel::default());
     let mut times = Vec::new();
     for _ in 0..4 {
         ws.step();
-        times.push(scene_time(&ecs));
+        times.push(scene_time(&ecs).unwrap());
     }
     assert_eq!(times, [0.0, 0.5, 1.0, 1.5]);
 }
@@ -50,7 +59,7 @@ fn the_default_scene_is_made_once_loaded_and_its_time_starts_then() {
 
     for _ in 0..3 {
         ws.step();
-        assert_eq!((rings(&ecs), scene_time(&ecs)), (0, 0.0), "not loaded yet: nothing, and no time");
+        assert_eq!((rings(&ecs), scene_time(&ecs)), (0, None), "not loaded yet: nothing, and no scene");
     }
     // What the scene uploader does when content's mail comes.
     ecs.world_mut().set_asset(scene.key(), PrefabBackend::Loaded(Arc::new(data)));
@@ -60,7 +69,11 @@ fn the_default_scene_is_made_once_loaded_and_its_time_starts_then() {
         assert_eq!(rings(&ecs), 1, "made once");
         times.push(scene_time(&ecs));
     }
-    assert_eq!(times, [0.0, 0.5, 1.0], "the scene's time counts from the step it was made");
+    assert_eq!(
+        times,
+        [None, Some(0.5), Some(1.0)],
+        "the scene's time counts from the step it was made (0), its root's globals given the step after"
+    );
 }
 
 /// Moves every entity with a transform to x = the scene's time.

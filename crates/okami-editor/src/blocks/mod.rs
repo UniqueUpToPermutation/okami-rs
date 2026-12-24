@@ -360,6 +360,8 @@ pub struct EditorParts {
     /// Whether lights, cameras, grids and `EditorIcon`s get their icons
     /// (not in scene thumbnails).
     pub icons: bool,
+    /// The edited scene's background: its root's [`RenderSceneGlobals`](okami_visual::RenderSceneGlobals).
+    pub clear_color: glam::Vec4,
 }
 
 /// The editor workstream's Parallel phase: see the [module docs](self).
@@ -421,7 +423,7 @@ impl Block for EditorParallel {
         let Some(parts) = self.parts.take() else { return };
         let icons = if parts.icons { okami_preview::icons::EditorIcons::new(&parts.load) } else { None };
         self.scene_uploader = r.child("scene uploader", PrefabUploader::default());
-        self.scene_text = r.child("scene text", SceneText::new(parts.load.clone(), parts.path));
+        self.scene_text = r.child("scene text", SceneText::new(parts.load.clone(), parts.path, parts.clear_color));
         self.gizmo = r.child("gizmo", GizmoBlock::default());
         self.view = r.child("view", View::new(parts.camera));
         self.paint = r.child("paint", Paint::new(parts.voxel_sets.clone(), Some(parts.load.clone())));

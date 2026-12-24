@@ -78,11 +78,25 @@ fn nothing_more(receiver: &MailReceiver<RenderDelta>) {
     assert_eq!(receiver.drain().count(), 0, "the sim should be waiting for a delta");
 }
 
+/// The sim workstream, its world holding a scene's root made by hand (an
+/// entity with globals and material values; the clock gives it the
+/// settings' clear colour and its time).
+fn with_scene(settings: &SimSettings) -> Workstream {
+    let ecs = okami_ecs::Ecs::new();
+    {
+        let mut world = ecs.world_mut();
+        let root = world.spawn();
+        world.insert(root, RenderSceneGlobals::default());
+        world.insert(root, MaterialValues::default());
+    }
+    okami_sim::workstream_with(settings, &ecs).unwrap()
+}
+
 /// The sim in an engine, with the test standing in for the renderer: it
 /// receives the deltas (`FRAME_DELTA`) and hands them back (`DRAWN`).
 fn sim(settings: &SimSettings) -> (Running, MailReceiver<RenderDelta>, okami_block::MailSender<RenderDelta>) {
     let mut engine = Engine::new();
-    let id = engine.add("sim", okami_sim::workstream(settings).unwrap());
+    let id = engine.add("sim", with_scene(settings));
     let end = engine.root::<SimRoot>(id).unwrap().end;
     let out = engine.get(end).unwrap().render_delta;
     let deltas = engine.listen(out, Delivery::Queue(16)).unwrap();
@@ -202,7 +216,7 @@ fn sim_and_renderer_step_each_other() {
     let frames = Arc::new(AtomicU64::new(0));
     let scene = okami_ecs::Ecs::new();
     let mut engine = Engine::new();
-    let sim = engine.add("sim", okami_sim::workstream(&settings(2)).unwrap());
+    let sim = engine.add("sim", with_scene(&settings(2)));
     let draw = Draw { globals: In::default(), times: times.clone(), frames: frames.clone() };
     let root = okami_ecs::phased(&scene, AwaitDeltas::default(), draw, Repeat::default());
     let render = engine.add("render", Workstream::build(root).unwrap());

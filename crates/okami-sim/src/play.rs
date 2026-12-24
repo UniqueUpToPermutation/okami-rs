@@ -59,12 +59,12 @@ pub enum PlayMail {
 
 /// The scene a world holds, as a scene file ([`okami_ecs::dump_world`],
 /// with the process's [`ComponentRegistry`]): every entity but the
-/// editor's own ([`EditorOnly`]) and the scene's globals. To keep the
-/// state a bug left the game in, and load it again.
+/// editor's own ([`EditorOnly`]). To keep the state a bug left the game
+/// in, and load it again.
 pub fn dump_scene(world: &World) -> Dump {
     let registry = ComponentRegistry::global().read().unwrap_or_else(|p| p.into_inner());
     okami_ecs::dump_world(world, &registry, |world, e| {
-        world.get::<EditorOnly>(e).is_none() && world.get::<okami_visual::RenderSceneGlobals>(e).is_none()
+        world.get::<EditorOnly>(e).is_none()
     })
 }
 
@@ -132,7 +132,8 @@ pub type PlayRoot = Phased<AwaitPlay, EcsParallel<SimParallel>, PlayPublish>;
 /// docs](self). `parallel` is the sim's, with the game's blocks; made as
 /// the game's sim is ([`crate::blocks::build`]), with its own Begin and End,
 /// and [`FollowEditorView`].
-pub fn play_workstream(settings: &SimSettings, ecs: &Ecs, parallel: SimParallel) -> Result<Workstream, okami_block::BuildError> {
+pub fn play_workstream(settings: &SimSettings, ecs: &Ecs, mut parallel: SimParallel) -> Result<Workstream, okami_block::BuildError> {
+    parallel.clear_color = Some(settings.clear_color());
     let parallel = parallel.with_game([GameBlock::new("follow editor view", FollowEditorView::default())]);
     let begin = AwaitPlay::new(settings, ecs.clone())
         .with_editor_blocks(parallel.editor_blocks().to_vec())
@@ -261,14 +262,12 @@ impl AwaitPlay {
         &self.ecs
     }
 
-    /// Everything played away: every entity but the editor's own and the
-    /// scene's globals (the editor makes the scene again from its text);
+    /// Everything played away: every entity but the editor's own (the
+    /// editor makes the scene again from its text, its root's globals too);
     /// the renderer looks through the editor's camera again.
     fn clear(&mut self) {
         let mut world = self.ecs.world_mut();
-        let kept = |world: &okami_ecs::World, e: Entity| {
-            world.get::<EditorOnly>(e).is_some() || world.get::<okami_visual::RenderSceneGlobals>(e).is_some()
-        };
+        let kept = |world: &okami_ecs::World, e: Entity| world.get::<EditorOnly>(e).is_some();
         let gone: Vec<Entity> = world.entities().filter(|&e| !kept(&world, e)).collect();
         for entity in gone {
             world.despawn(entity);

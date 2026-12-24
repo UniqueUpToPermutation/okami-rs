@@ -1,12 +1,13 @@
 //! The sim workstream's phases: [`SimBegin`], [`SceneClock`], [`Publish`].
 
-use std::{sync::Arc, time::Instant};
+use std::{collections::HashMap, sync::Arc, time::Instant};
 
 use okami_block::{
     Phase, Block, Child, In, Inbox, Io, LateScope, Out, Outbox, Phased, Ports, Registrar, SHOULD_LOOP, Waited, Workstream,
 };
 use okami_ecs::{
-    Assets, Ecs, EcsParallel, Instantiate, PropagateTransforms, Query, Prefab, PrefabBackend, PrefabUploader, Store,
+    Assets, Ecs, EcsParallel, Entity, Instantiate, Parent, PrefabInstance, PropagateTransforms, Query, Prefab,
+    PrefabBackend, PrefabUploader, Store, Without,
 };
 use okami_visual::{
     MaterialValues, RenderDelta, RenderSceneGlobals,
@@ -37,35 +38,15 @@ pub fn workstream_with(settings: &SimSettings, ecs: &Ecs) -> Result<Workstream, 
 /// [`RenderDelta`]; [`Publish`] mails it to the renderer and keeps the
 /// workstream looping.
 ///
-/// The scene's entity (with [`RenderSceneGlobals`] and [`MaterialValues`]) is
-/// made if `ecs` has none yet, and given the settings' clear colour.
-/// Rebuilding with the same ECS keeps the world, and what the renderer
-/// was sent.
+/// Each scene's root gets [`RenderSceneGlobals`] with the settings' clear
+/// colour ([`SceneClock`]). Rebuilding with the same ECS keeps the world,
+/// and what the renderer was sent.
 pub fn workstream_with_parallel(
     settings: &SimSettings,
     ecs: &Ecs,
     mut parallel: SimParallel,
 ) -> Result<Workstream, okami_block::BuildError> {
-    let [r, g, b] = settings.clear_color;
-    let clear_color = Vec4::new(r, g, b, 1.0);
-    {
-        let mut world = ecs.world_mut();
-        let existing = world.storage::<RenderSceneGlobals>().and_then(|s| s.entities().first().copied());
-        match existing {
-            Some(scene) => {
-                if let Some(globals) = world.get_mut::<RenderSceneGlobals>(scene)
-                    && globals.clear_color != clear_color
-                {
-                    globals.clear_color = clear_color;
-                }
-            }
-            None => {
-                let scene = world.spawn();
-                world.insert(scene, RenderSceneGlobals { clear_color, ..RenderSceneGlobals::default() });
-                world.insert(scene, MaterialValues::default());
-            }
-        }
-    }
+    parallel.clear_color = Some(settings.clear_color());
     let begin = SimBegin::new(settings).with_scene(parallel.scene.take());
     build(ecs, begin, "pace step", parallel, Publish::new(settings))
 }
@@ -172,6 +153,8 @@ pub struct SimParallel {
     voxels: crate::voxel::VoxelTypes,
     /// The sim blocks the scene editor runs too ([`editor_blocks`]).
     editor: Vec<BlockFactory>,
+    /// The background new scenes get ([`SceneClock`]; `None`: the default's).
+    pub(crate) clear_color: Option<Vec4>,
 }
 
 /// A block of the game's, for [`SimParallel`]: made by
@@ -297,7 +280,7 @@ impl Ports for SimParallel {
 #[okami_block::block]
 impl Block for SimParallel {
     fn register(&mut self, r: &mut Registrar) {
-        self.scene_clock = r.child("scene clock", SceneClock::default());
+        self.scene_clock = r.child("scene clock", SceneClock::new(self.clear_color.unwrap_or(RenderSceneGlobals::default().clear_color)));
         self.scene_uploader = r.child("scene uploader", PrefabUploader::default());
         self.default_scene = r.child("default scene", DefaultScene::default());
         // Behaviours run before `animate` (their track control is its input).
@@ -484,16 +467,28 @@ impl Block for SimBegin {
     }
 }
 
-/// The scene's clock: how much time this step covers, and how long the
+/// Every scene's root (an entity without a parent): placed from a scene
+/// file or not, its globals and its material values.
+pub type SceneRoots = Query<(Option<PrefabInstance>, Option<RenderSceneGlobals>, Option<MaterialValues>, Without<Parent>)>;
+
+/// The scenes' clocks: how much time this step covers, and how long each
 /// scene has been running.
 ///
-/// In the Parallel phase ([`SimParallel`]): makes the scene's
+/// In the Parallel phase ([`SimParallel`]): makes the default scene's
 /// step ([`SIM_STEP`], what game blocks request) of the sim's
-/// ([`SIM_CLOCK`]), and the scene's time ([`RenderSceneGlobals::time`]) is
-/// its time. Until the scene has started ([`SCENE_STARTED`]) the time
-/// stays 0; from then on it counts from that step (whose `dt` is 0).
+/// ([`SIM_CLOCK`]). Until the scene has started ([`SCENE_STARTED`]) its
+/// time stays 0; from then on it counts from that step (whose `dt` is 0).
+///
+/// Each scene's time is on its root (docs/design/scene-forest.md): every
+/// root (an entity without a [`Parent`]) with [`RenderSceneGlobals`] has its
+/// `time` counted from the step it was first seen with them (the step
+/// that made it). A root made from a scene file (with a
+/// [`PrefabInstance`]) gets them (the sim's clear colour), and empty
+/// [`MaterialValues`] (the scene's, for every material) if it has none.
 #[derive(Ports, Default)]
 pub struct SceneClock {
+    /// The background new scenes get, and every scene once it changes.
+    clear_color: Vec4,
     #[input(requests = SIM_CLOCK)]
     pub clock: In<SimStep>,
     #[input(requests = SCENE_STARTED)]
@@ -503,15 +498,32 @@ pub struct SceneClock {
     pub new_scene: In<Option<Resource<Prefab>>>,
     #[output(provides = SIM_STEP)]
     pub step: Out<SimStep>,
+    /// The scenes: their roots, and their globals.
     #[input]
-    pub globals: In<Query<(RenderSceneGlobals,)>>,
-    /// The globals, with this step's time. Named like the input it
-    /// updates (a field can't be: Rust names must differ).
-    #[output(name = "globals")]
-    pub set_globals: Out<Store<RenderSceneGlobals>>,
-    /// The sim's time when the scene started.
+    pub scenes: In<SceneRoots>,
+    /// Each scene's globals, with this step's time.
+    #[output]
+    pub globals: Out<Store<RenderSceneGlobals>>,
+    /// A new scene's values.
+    #[output]
+    pub values: Out<Store<MaterialValues>>,
+    /// The sim's time when the default scene started.
     #[state]
     start: Option<f64>,
+    /// The sim's time when each scene's root was made.
+    #[state]
+    starts: HashMap<Entity, f64>,
+    /// The clear colour last given every scene: a new one (the settings
+    /// changed) is given again; otherwise a scene keeps the game's.
+    #[state]
+    given: Option<Vec4>,
+}
+
+impl SceneClock {
+    /// A clock giving new scenes `clear_color` as their background.
+    pub fn new(clear_color: Vec4) -> Self {
+        Self { clear_color, ..Self::default() }
+    }
 }
 
 #[okami_block::block]
@@ -530,12 +542,30 @@ impl Block for SceneClock {
             (Some(start), true) => SimStep { time: clock.time - start, ..clock },
         };
         *io.write(self.step) = step;
-        let time = step.time;
-        let globals = io.read(self.globals);
-        let mut set = io.write(self.set_globals);
-        for (entity, (globals,)) in globals.view().iter() {
-            if globals.time != time {
-                set.set(entity, RenderSceneGlobals { time, ..globals.clone() });
+        let scenes = io.read(self.scenes);
+        let scenes = scenes.view();
+        self.starts.retain(|&root, _| scenes.get(root).is_some_and(|(_, globals, ..)| globals.is_some()));
+        let recolour = self.given != Some(self.clear_color);
+        self.given = Some(self.clear_color);
+        let mut set = io.write(self.globals);
+        let mut values = io.write(self.values);
+        for (root, (prefab, globals, material_values, _)) in scenes.iter() {
+            if prefab.is_none() && globals.is_none() {
+                continue;
+            }
+            if material_values.is_none() && globals.is_none() {
+                values.set(root, MaterialValues::default());
+            }
+            // Made at the end of the step before: its time 0 then.
+            let start = *self.starts.entry(root).or_insert(clock.time - f64::from(clock.dt));
+            let time = clock.time - start;
+            let clear_color = match globals {
+                Some(globals) if !recolour => globals.clear_color,
+                _ => self.clear_color,
+            };
+            let want = RenderSceneGlobals { time, clear_color };
+            if globals != Some(&want) {
+                set.set(root, want);
             }
         }
     }

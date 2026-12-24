@@ -369,6 +369,16 @@ impl World {
         self.entities.iter()
     }
 
+    /// The scene `entity` is in: its root (docs/design/scene-forest.md).
+    pub fn scene_of(&self, entity: Entity) -> Entity {
+        crate::hierarchy::scene_of(entity, |e| self.get::<crate::Parent>(e).map(|p| p.get()))
+    }
+
+    /// Every scene: the entities without a parent, in index order.
+    pub fn scenes(&self) -> impl Iterator<Item = Entity> + '_ {
+        self.entities().filter(|&e| self.get::<crate::Parent>(e).is_none())
+    }
+
     // ---- the asset section ----------------------------------------------------------
 
     /// Set the asset `key`'s `T` (replacing any it had). Any key may have

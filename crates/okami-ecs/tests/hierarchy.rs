@@ -42,6 +42,23 @@ fn the_world_keeps_children_in_step_with_parents() {
 }
 
 #[test]
+fn every_entity_without_a_parent_is_a_scene() {
+    let mut world = World::new();
+    let level = world.spawn();
+    let room = world.spawn();
+    let lamp = world.spawn();
+    let other = world.spawn();
+    world.insert(room, Parent::new(level));
+    world.insert(lamp, Parent::new(room));
+    assert_eq!(world.scenes().collect::<Vec<_>>(), [level, other]);
+    assert_eq!([world.scene_of(lamp), world.scene_of(room), world.scene_of(level)], [level; 3]);
+    assert_eq!(world.scene_of(other), other);
+    world.remove::<Parent>(room);
+    assert_eq!(world.scene_of(lamp), room, "moved out: a scene of its own");
+    assert_eq!(world.scenes().collect::<Vec<_>>(), [level, room, other]);
+}
+
+#[test]
 fn cycles_missing_parents_and_hand_made_children_are_refused() {
     let mut world = World::new();
     let [a, b, c] = [world.spawn(), world.spawn(), world.spawn()];

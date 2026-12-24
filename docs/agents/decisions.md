@@ -3644,3 +3644,12 @@ owner chose to skip a composite's `process` rather than refuse it, with a
 compile-time flag from `#[okami_block::block]` and a warning when the
 workstream is built (whether a block has children is known only then).
 docs/design/scene-forest.md.
+
+## 2026-12-23: a scene's root is any entity without a parent
+
+Offered a `Scene` marker component, the owner chose the plain rule: every
+entity without a parent is a scene's root. The scene's globals
+(`RenderSceneGlobals`) and material values moved from an entity of their
+own onto the root; the sim's `SceneClock` gives roots placed from a scene
+file their globals and keeps each root's time. A game's parentless entity is
+a scene of its own (no globals unless it's given them).

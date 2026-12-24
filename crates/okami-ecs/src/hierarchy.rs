@@ -59,6 +59,29 @@ impl Component for Parent {
     }
 }
 
+/// The scene `entity` is in: the root above it, or `entity` itself if it
+/// has no parent (docs/design/scene-forest.md: one world, every entity
+/// without a parent a scene's root). `parent` gives an entity's parent.
+/// The world refuses cycles, so this ends.
+pub fn scene_of(entity: Entity, parent: impl Fn(Entity) -> Option<Entity>) -> Entity {
+    let mut at = entity;
+    while let Some(up) = parent(at) {
+        at = up;
+    }
+    at
+}
+
+/// Entities' parents, for finding their scenes in a block:
+/// `io.read(self.parents).view().scene_of(e)`.
+pub type ParentQuery = Query<(Parent,)>;
+
+impl crate::QueryView<'_, (Parent,)> {
+    /// The scene `entity` is in: see [`scene_of`].
+    pub fn scene_of(&self, entity: Entity) -> Entity {
+        scene_of(entity, |e| self.get(e).map(|(p,)| p.get()))
+    }
+}
+
 /// An entity's children, in the order they got their [`Parent`]. Kept by
 /// the world (set a child's `Parent` instead): inserting or removing a
 /// `Children` yourself is refused, and deltas don't need to carry it (the

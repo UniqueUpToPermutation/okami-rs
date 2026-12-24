@@ -9,9 +9,12 @@ the render workstream each step, and runs its next step while that one is
 drawn. Its Parallel phase holds the clock, the loaded scenes, the
 default scene (`[modules.sim] scene`), the world transforms
 (`PropagateTransforms`) and **the game's blocks** (`register_with_game`), which
-move things by writing components. Without a game the first delta
-carries the scene's entity (globals, with the clear colour, and material
-values) and every later one only the time.
+move things by writing components. Scene-level data is on each scene's
+root (any entity without a parent, docs/design/scene-forest.md): the default
+scene's root gets its globals (the clear colour, the time) and material
+values the step after it's made; every later delta carries only the time.
+Until a scene's root has globals the renderer draws with the defaults (a
+black background while the scene loads).
 
 ## Files
 
@@ -83,9 +86,8 @@ values) and every later one only the time.
   replaces it and starts again): once `In<Assets<PrefabBackend>>`
   has the scene (loaded or failed) it writes `Out<Instantiate>` once;
   it outputs `started` (`SCENE_STARTED`) every step, true from then on
-  (at once without a scene). Makes the scene entity (`RenderSceneGlobals` with the
-  settings' clear colour, `MaterialValues`) if the ECS has none, else sets
-  its clear colour. The three blocks.
+  (at once without a scene). The sim's clear colour goes to `SimParallel`
+  (`SimSettings::clear_color()`), for `SceneClock`. The three blocks.
 - `module.rs`: `SimSettings` (`deltas`, serde alias `worlds` for old
   configs; `max_dt`, `fixed_dt: Option<f32>`, `clear_color`, `scene:
   Option<String>`, `paused` (configure runs the game's setup, so its
@@ -135,11 +137,15 @@ n − 1 steps ahead of the renderer.
 2. **Parallel:** database load (queries); `PrefabUploader` (scene
    backends); `DefaultScene`; `PropagateTransforms`; the game's blocks;
    **`SceneClock`**, the clock: reads `SIM_CLOCK`, `SCENE_STARTED` and
-   `Query<(RenderSceneGlobals,)>` (`globals`), provides `SIM_STEP` (the
-   scene's step: `dt` and `time` 0 until the scene starts, then `time`
-   counts from that step, `#[state] start`), stores
-   `RenderSceneGlobals` with that time when it changed (output `globals` too: field
-   `set_globals`, labelled like the input it updates); database store applies it, then collects what changed in
+   every root (`SceneRoots`), provides `SIM_STEP` (the default scene's
+   step: `dt` and `time` 0 until the scene starts, then `time` counts from
+   that step, `#[state] start`); stores each root's `RenderSceneGlobals`
+   (`globals`): a root with globals keeps its time from the step it was
+   first seen (`#[state] starts`, by entity: that step's time less its
+   `dt`, the step that made it), a root placed from a scene file
+   (`PrefabInstance`) without them gets them and empty `MaterialValues`;
+   the settings' clear colour goes to new roots, and to all when it changes
+   (`#[state] given`), otherwise a root keeps the game's; database store applies it, then collects what changed in
    `RenderSet` into its output for `Publish` (it watches `RenderSet` from
    the moment it's built; the first delta holds the whole scene).
 3. **`Publish` (End):** `#[input(take)] render_changes: In<RenderDelta>`

@@ -107,7 +107,7 @@ pub use choices::{field_choices, field_types};
 pub use delta::{Changes, ComponentSet, DatabaseDelta};
 pub use dynamic::DynamicDelta;
 pub use entity::Entity;
-pub use hierarchy::{Children, Name, Parent, PropagateTransforms, WorldTransform, propagate_transforms};
+pub use hierarchy::{Children, Name, Parent, ParentQuery, PropagateTransforms, WorldTransform, propagate_transforms, scene_of};
 pub use query::{AssetView, Assets, Query, QueryData, QueryView, Term, With, Without};
 pub use dump::{Dump, dump_world};
 pub use registry::{ComponentError, ComponentRegistry, DynamicValue, MakeFn, WriteFn};

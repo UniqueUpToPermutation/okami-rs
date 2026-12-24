@@ -36,7 +36,7 @@ use okami_preview::{
 };
 use okami_protocol::scene::SceneCommand;
 use okami_visual::{
-    Camera, MaterialValues, RenderSceneGlobals, Transform, ViewCamera,
+    Camera, Transform, ViewCamera,
     glam::Vec4,
     okami_asset::{Asset, ContentPort, Font, Material, Mesh, Shader, Skeleton, Texture, import::{BrushSet, LoadContext}},
 };
@@ -110,13 +110,6 @@ pub fn add_editor(
 
     let camera = {
         let mut world = ecs.world_mut();
-        // The scene's globals (time, clear colour), as the sim makes them.
-        if world.storage::<RenderSceneGlobals>().is_none_or(|s| s.is_empty()) {
-            let globals = world.spawn();
-            let [r, g, b] = look.clear_color;
-            world.insert(globals, RenderSceneGlobals { time: 0.0, clear_color: Vec4::new(r, g, b, 1.0) });
-            world.insert(globals, MaterialValues::default());
-        }
         let camera = world.spawn();
         world.insert(camera, EditorOnly);
         world.insert(camera, ViewCamera);
@@ -131,6 +124,7 @@ pub fn add_editor(
         sim_blocks,
         voxel_sets: voxel_kinds.sets.clone(),
         icons: look.icons,
+        clear_color: { let [r, g, b] = look.clear_color; Vec4::new(r, g, b, 1.0) },
     };
     let root = Phased::new(
         EditorBegin::new(AwaitEditor::new(quit, pace, ecs.clone(), can_play), viewport, render_module.to_owned(), voxel_kinds),

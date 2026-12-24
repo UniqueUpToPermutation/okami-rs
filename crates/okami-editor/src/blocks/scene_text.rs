@@ -10,6 +10,7 @@ use std::{
 
 use okami_block::{Block, In, Io, Out, Ports};
 use okami_content::Importer;
+use okami_visual::RenderSceneGlobals;
 use okami_ecs::{AssetStore, Despawn, PrefabInstance, Query, Prefab, PrefabBackend, PrefabImporter, Spawn, Store};
 use okami_protocol::scene::{SceneCommand, SceneEvent};
 use okami_visual::okami_asset::{ContentPort, Resource, import::LoadContext};
@@ -58,6 +59,10 @@ pub struct SceneText {
     pub spawn: Out<Spawn>,
     #[output]
     pub prefabs: Out<Store<PrefabInstance>>,
+    /// The root's globals: it's the edited scene's root (docs/design/scene-forest.md).
+    #[output]
+    pub globals: Out<Store<RenderSceneGlobals>>,
+    clear_color: glam::Vec4,
     #[output]
     pub despawn: Out<Despawn>,
     #[output]
@@ -69,7 +74,7 @@ pub struct SceneText {
 }
 
 impl SceneText {
-    pub fn new(load: LoadContext, path: Option<String>) -> Self {
+    pub fn new(load: LoadContext, path: Option<String>, clear_color: glam::Vec4) -> Self {
         Self {
             load,
             path,
@@ -84,6 +89,8 @@ impl SceneText {
             roots: In::default(),
             spawn: Out::default(),
             prefabs: Out::default(),
+            globals: Out::default(),
+            clear_color,
             despawn: Out::default(),
             backends: Out::default(),
             edited_out: Out::default(),
@@ -112,6 +119,7 @@ impl SceneText {
         io.write(self.backends).set(scene.key(), PrefabBackend::Loaded(Arc::new(data)));
         let root = io.write(self.spawn).spawn();
         io.write(self.prefabs).set(root, PrefabInstance::new(scene.clone()));
+        io.write(self.globals).set(root, RenderSceneGlobals { time: 0.0, clear_color: self.clear_color });
         if let Some(old) = self.scene.replace(scene) {
             self.retired.push_back(old);
         }

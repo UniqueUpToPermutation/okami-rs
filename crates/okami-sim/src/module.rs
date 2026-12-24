@@ -73,6 +73,12 @@ impl Default for SimSettings {
 }
 
 impl SimSettings {
+    /// The clear colour, opaque: what scenes' roots get ([`crate::SceneClock`]).
+    pub fn clear_color(&self) -> glam::Vec4 {
+        let [r, g, b] = self.clear_color;
+        glam::Vec4::new(r, g, b, 1.0)
+    }
+
     /// Settings that make sense, or why not.
     pub fn check(&self) -> Result<(), String> {
         if self.deltas < 2 {

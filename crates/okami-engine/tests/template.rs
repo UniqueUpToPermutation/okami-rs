@@ -165,10 +165,9 @@ fn the_template_sim_runs() {
     }
     std::thread::sleep(Duration::from_millis(50));
     deltas.extend(receiver.drain());
+    // No content module, so no scene: nothing in them (a scene's root
+    // would carry the clear colour, docs/design/scene-forest.md).
     assert_eq!(deltas.len(), 2);
-    let globals = deltas[0].changes::<okami_visual::RenderSceneGlobals>().and_then(|c| c.iter().next()).and_then(|(_, g)| g.cloned());
-    let clear_color = globals.map(|g| g.clear_color.to_array());
-    assert_eq!(clear_color, Some([0.02, 0.02, 0.04, 1.0]), "the template's clear colour, in the first delta");
     drop(runtime);
     std::fs::remove_dir_all(&dir).unwrap();
 }
