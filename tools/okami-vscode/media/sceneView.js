@@ -348,11 +348,40 @@ function setBrush(on) {
 function toggleBrush() {
   setBrush(!brush && kinds.length > 0);
 }
-/** The painting tools and the badge: only while clicks paint. */
+/** The painting tools and the badge: only while clicks paint; a CSG object's modes while brush mode is on it. */
 function showBrushTools() {
   paintTools.classList.toggle("on", paintingNow());
+  csgTools.classList.toggle("on", csgNow());
   showPaintMode();
 }
+
+// ---- a CSG object's modes ---------------------------------------------------------------
+//
+// Brush mode on a CSG object: object mode (clicks select primitives, the
+// gizmo moves them) or geometry edit (clicks pick vertices, edges and
+// faces); the toolbar's two buttons, or Tab, switch.
+
+const csgTools = /** @type {HTMLElement} */ (document.getElementById("csg-tools"));
+/** Geometry edit (else object mode): kept across the page's reloads. */
+let csgGeometry = !!(vscode.getState() || {}).csgGeometry;
+/** Whether brush mode is on a CSG object now (not playing). */
+const csgNow = () => brush && brushBase === "csg" && !play.classList.contains("on");
+/** @param {boolean} geometry */
+function setCsgEdit(geometry) {
+  csgGeometry = geometry;
+  vscode.setState({ ...(vscode.getState() || {}), csgGeometry });
+  document.getElementById("csg-object")?.classList.toggle("on", !geometry);
+  document.getElementById("csg-geometry")?.classList.toggle("on", geometry);
+  send({ type: "csg_edit", geometry });
+}
+document.getElementById("csg-object")?.addEventListener("click", () => setCsgEdit(false));
+document.getElementById("csg-geometry")?.addEventListener("click", () => setCsgEdit(true));
+window.addEventListener("keydown", (e) => {
+  if (e.key !== "Tab" || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || !csgNow()) return;
+  if (e.target instanceof HTMLInputElement) return;
+  e.preventDefault();
+  if (!e.repeat) setCsgEdit(!csgGeometry);
+});
 
 // ---- the painting tool -----------------------------------------------------------------
 
@@ -443,6 +472,7 @@ window.addEventListener("keydown", (e) => {
 });
 setMode(mode);
 setBrush(brush);
+setCsgEdit(csgGeometry);
 
 // ---- the palette ------------------------------------------------------------------------
 //

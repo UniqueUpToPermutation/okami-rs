@@ -405,7 +405,7 @@ fn a_scene_from_text_is_drawn_and_its_entities_moved_turned_and_scaled_with_the_
     drops_place(&mut session);
     csg_faces_picked(&mut session);
     csg_brush_mode_hides_what_faces_made(&mut session);
-    csg_shift_clicks_pick_elements(&mut session);
+    csg_geometry_edit_picks_elements(&mut session);
     default_material(&mut session);
     icons_show(&mut session);
     visualizers_in_play(&mut session);
@@ -799,11 +799,11 @@ fn csg_brush_mode_hides_what_faces_made(session: &mut Session) {
     session.select(None);
 }
 
-/// Brush mode on a CSG object: a Shift-click picks the vertex, edge or
-/// face of a primitive under the pointer (Shift+Ctrl adds or takes away),
-/// Shift held draws what's under it, and a plain click selects anew,
-/// the elements gone (csg.md §9 step 3).
-fn csg_shift_clicks_pick_elements(session: &mut Session) {
+/// Brush mode on a CSG object: in object mode a click selects primitives
+/// and the gizmo is there; in geometry edit there's no gizmo, a click picks
+/// the vertex, edge or face of a primitive under the pointer (Ctrl/Cmd adds
+/// or takes away), and what a click would pick is drawn (csg.md §9 step 3).
+fn csg_geometry_edit_picks_elements(session: &mut Session) {
     use okami_protocol::scene::{CsgElement, ElementPart};
     use okami_visual::glam::Vec3;
     let scene = "[[entity]]\nname = \"room\"\n[entity.Transform]\n[entity.Csg]\n\n\
@@ -827,8 +827,8 @@ fn csg_shift_clicks_pick_elements(session: &mut Session) {
         let ndc = clip.truncate() / clip.w;
         Vec2::new((ndc.x + 1.0) * 0.5 * size.x, (1.0 - ndc.y) * 0.5 * size.y)
     };
-    let click = |session: &mut Session, at: Vec2, shift: bool, ctrl: bool| -> Vec<CsgElement> {
-        let press = |kind| Pointer { shift, ctrl, ..pointer(kind, at) };
+    let click = |session: &mut Session, at: Vec2, ctrl: bool| -> Vec<CsgElement> {
+        let press = |kind| Pointer { ctrl, ..pointer(kind, at) };
         let picks = session.picks.len();
         session.pointer(press(PointerKind::Down));
         session.pointer(press(PointerKind::Up));
@@ -843,32 +843,38 @@ fn csg_shift_clicks_pick_elements(session: &mut Session) {
         session.picked_elements.last().cloned().unwrap_or_default()
     };
     let element = |part| CsgElement { entity: 1, part };
+    // Object mode (brush mode's start): the gizmo on the floor.
+    assert!(session.gizmo_drawn().is_some(), "object mode: the gizmo moves primitives");
+    session.set_csg_edit(true);
+    session.render().unwrap();
+    assert!(session.gizmo_drawn().is_none(), "geometry edit: no gizmo");
     // The front left corner of the top (a box's corner 6: −x, +y, +z), an
     // edge's middle along the front, the top away from the gizmo.
     let (corner, edge, top) = (Vec3::new(-3.0, 0.0, 3.0), Vec3::new(-1.5, 0.0, 3.0), Vec3::new(-1.5, 0.0, -1.0));
-    assert_eq!(click(session, screen(corner) + Vec2::new(3.0, -2.0), true, false), [element(ElementPart::Vertex(6))]);
-    assert_eq!(click(session, screen(edge) + Vec2::new(0.0, -2.0), true, false), [element(ElementPart::Edge([6, 7]))]);
+    assert_eq!(click(session, screen(corner) + Vec2::new(3.0, -2.0), false), [element(ElementPart::Vertex(6))]);
+    assert_eq!(click(session, screen(edge) + Vec2::new(0.0, -2.0), false), [element(ElementPart::Edge([6, 7]))]);
     let face = element(ElementPart::Face("top".into()));
-    assert_eq!(click(session, screen(top), true, false), std::slice::from_ref(&face), "Shift alone: just what's picked");
-    // Shift+Ctrl: added, then taken away.
-    let both = click(session, screen(corner) + Vec2::new(3.0, -2.0), true, true);
+    assert_eq!(click(session, screen(top), false), std::slice::from_ref(&face), "a click: just what's picked");
+    // Ctrl: added, then taken away.
+    let both = click(session, screen(corner) + Vec2::new(3.0, -2.0), true);
     assert_eq!(both, [face.clone(), element(ElementPart::Vertex(6))]);
-    assert_eq!(click(session, screen(corner) + Vec2::new(3.0, -2.0), true, true), std::slice::from_ref(&face));
+    assert_eq!(click(session, screen(corner) + Vec2::new(3.0, -2.0), true), std::slice::from_ref(&face));
 
-    // Shift held over the top: it's drawn tinted.
+    // What a click would pick is drawn: the top, tinted, under the pointer.
     let at = screen(top) + Vec2::new(0.0, 20.0);
+    session.pointer(pointer(PointerKind::Leave, at));
+    let away = session.render().unwrap();
     session.pointer(pointer(PointerKind::Move, at));
-    let plain = session.render().unwrap();
-    session.pointer(Pointer { shift: true, ..pointer(PointerKind::Move, at) });
     let mut hovered = session.render().unwrap();
     for _ in 0..2 {
         hovered = session.render().unwrap();
     }
-    assert_ne!(pixel(&plain, at), pixel(&hovered, at), "what Shift is over is drawn");
-    session.pointer(pointer(PointerKind::Move, at));
+    assert_ne!(pixel(&away, at), pixel(&hovered, at), "what a click would pick is drawn");
 
-    // A plain click: the floor again, no elements.
-    assert_eq!(click(session, screen(top), false, false), []);
+    // Object mode again: a click selects the floor whole, no elements.
+    session.set_csg_edit(false);
+    assert_eq!(click(session, screen(top), false), []);
+    assert!(session.gizmo_drawn().is_some());
     session.set_brush(false);
     session.select(None);
     session.picks.clear();

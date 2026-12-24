@@ -798,6 +798,11 @@ impl Session {
         self.command(SceneCommand::Brush { on });
     }
 
+    /// Brush mode on a CSG object: geometry edit (`true`) or object mode.
+    pub fn set_csg_edit(&mut self, geometry: bool) {
+        self.command(SceneCommand::CsgEdit { geometry });
+    }
+
     pub fn set_snap(&mut self, snap: Snap) {
         self.command(SceneCommand::Snap(snap));
     }

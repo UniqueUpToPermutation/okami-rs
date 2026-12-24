@@ -159,9 +159,9 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
   them as it makes it (no frame shown on a rebuild); only a tab's current
   scene un-hidden (an edit's old one keeps its marks while still shown). `paint` says `paint_sets { base: csg }` then (no
   painting; the gizmo edits the primitives).
-- `elements` (`Elements`, csg.md §9 step 3): brush mode on a CSG object
-  (`brush_csg`), a Shift-click is the view's `ELEMENT_ASK` (`Looking::shift_clicks`:
-  a Shift press may be a click there, dragged it still pans), not a pick:
+- `elements` (`Elements`, csg.md §9 step 3): geometry edit (brush mode on
+  a CSG object, `brush_csg`, with `csg_edit { geometry }`: `ViewState::geometry`;
+  `gizmo` shows none then), a click is the view's `ELEMENT_ASK`, not a pick:
   picked on the CPU, no ID pass (only the object matters, and hovering
   needs an answer every step): the ray cast at the object's solid (kept in
   the block, built again when a primitive or the grid changes) and at its
@@ -170,11 +170,10 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
   corner within 8 px on screen, else its nearest edge within 6 px, else the
   face (`ElementPart::{Vertex, Edge, Face}`: okami-geometry's
   `PrimitiveShape::corners`/`face_loops`/`edges` number them), as
-  `ELEMENT_PICKED` to `selection` (its `elements`: Shift alone selects just
-  that, Shift+Ctrl/Cmd adds or takes away; any other pick or `select` sets
-  them anew; said in `picked { elements }`, the entities unchanged). While
-  Shift is held (`ElementsState::shift_at`, from the pointer events; the
-  page sends a move when a modifier changes) what's under the pointer is
+  `ELEMENT_PICKED` to `selection` (its `elements`: a click selects just
+  that, Ctrl/Cmd adds or takes away; any other pick or `select` sets
+  them anew; said in `picked { elements }`, the entities unchanged). What a
+  click would pick (`ElementsState::pointer`, from the pointer events) is
   drawn on top (a corner's square, an edge, a face tinted), the elements
   selected in yellow.
 - `paint` (`Paint`): the painting tool (brushes.md, "As built (step

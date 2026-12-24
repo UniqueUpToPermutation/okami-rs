@@ -54,7 +54,7 @@ function allowedKinds(editor) {
  * What the palette shows instead of brushes, if anything: nothing
  * selected that brush mode works on (`paintBase`, from the helper's
  * `paint_sets`), or no brushes for it (`groups` empty).
- * @param {{ paintBase?: string | null, paintSets?: string[] }} editor
+ * @param {{ paintBase?: string | null, paintSets?: string[], csgGeometry?: boolean, elements?: { face?: string }[] }} editor
  * @param {unknown[]} groups
  * @returns {string | null}
  */
@@ -63,9 +63,10 @@ function paletteEmpty(editor, groups) {
   if (editor.paintBase === "csg") {
     const faces = (editor.elements || []).filter((e) => typeof e.face === "string").length;
     if (!groups.length) return "No face brushes: the game has none, and no materials are built.";
+    if (!editor.csgGeometry) return "Object mode. Switch to geometry edit (Tab) to choose the faces a brush finishes.";
     return faces
       ? `${faces} face${faces === 1 ? "" : "s"} selected: click a brush to finish ${faces === 1 ? "it" : "them"} with it, Ctrl/Cmd-click to take ${faces === 1 ? "its brush" : "their brushes"} away.`
-      : "Shift-click faces (Shift+Ctrl/Cmd for more), then click a brush.";
+      : "Click faces (Ctrl/Cmd-click for more), then click a brush.";
   }
   if (groups.length) return null;
   return (editor.paintSets || []).length ? "No brushes in this grid's sets." : "The game has no brushes.";

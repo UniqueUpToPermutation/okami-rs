@@ -89,8 +89,18 @@ test("Ctrl or Cmd pressed and let go with the pointer still: the pointer said ag
   assert.ok(!page.byId("paint-tools").classList.contains("on"));
   page.fire("window", "message", { data: { type: "paint-allowed", kinds: null, base: "csg" } });
   assert.ok(!page.byId("paint-tools").classList.contains("on"), "a CSG object: no painting tools");
+  assert.ok(page.byId("csg-tools").classList.contains("on"), "a CSG object: its two modes");
+  assert.ok(page.byId("csg-object").classList.contains("on"), "object mode to start");
+  const tab = { key: "Tab", repeat: false, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, target: {}, preventDefault() {} };
+  page.sent.length = 0;
+  page.fire("window", "keydown", tab);
+  assert.deepStrictEqual(page.sent.filter((m) => m.command && m.command.type === "csg_edit").map((m) => m.command.geometry), [true], "Tab: geometry edit");
+  assert.ok(page.byId("csg-geometry").classList.contains("on"));
+  page.fire("window", "keydown", tab);
+  assert.ok(page.byId("csg-object").classList.contains("on"), "Tab again: object mode");
   page.fire("window", "message", { data: { type: "paint-allowed", kinds: null, base: "voxels" } });
   assert.ok(page.byId("paint-tools").classList.contains("on"), "a grid selected: its tools");
+  assert.ok(!page.byId("csg-tools").classList.contains("on"), "a grid: no CSG modes");
   const still = { clientX: 50, clientY: 40, button: 0, pointerId: 1, ctrlKey: false, metaKey: false, shiftKey: false };
   page.fire("viewport", "pointermove", still);
   await new Promise((resolve) => setTimeout(resolve, 5));

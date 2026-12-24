@@ -66,6 +66,12 @@ pub enum SceneCommand {
     /// answered by [`SceneEvent::VoxelsPainted`]. Nothing selected, or
     /// something else: nothing changes, clicks select.
     Brush { on: bool },
+    /// Brush mode on a CSG object (csg.md §9): `geometry` false is object
+    /// mode (clicks select whole primitives, the gizmo moves them), true
+    /// geometry edit (no gizmo; a click picks the vertex, edge or face of
+    /// a primitive under the pointer, Ctrl/Cmd adds or takes away, said
+    /// in `picked { elements }`; what a click would pick drawn).
+    CsgEdit { geometry: bool },
     /// What the painting tool paints: `kind`, one of [`SceneEvent::Ready`]'s
     /// `voxel_kinds`; `replace`: the cell under the pointer is repainted
     /// instead of one added against its face; `shape`: what a drag paints.
@@ -433,8 +439,8 @@ pub enum SceneEvent {
         /// face's name.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         face: Option<String>,
-        /// The CSG elements selected (brush mode's Shift-click: Shift alone
-        /// selects the one under the pointer, Shift+Ctrl/Cmd adds or takes
+        /// The CSG elements selected (geometry edit: a click alone
+        /// selects the one under the pointer, Ctrl/Cmd adds or takes
         /// away); the entities stay as they were.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         elements: Vec<CsgElement>,

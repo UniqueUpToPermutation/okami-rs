@@ -14,7 +14,7 @@ pub struct SelectionState {
     made: Option<MadeRef>,
     /// The active entity's face selected too (a CSG primitive's, by name).
     face: Option<String>,
-    /// The CSG elements selected (brush mode's Shift-clicks), by the
+    /// The CSG elements selected (geometry edit's clicks), by the
     /// file's entity of their primitive.
     elements: Vec<CsgElement>,
     /// The active override's components, as last said (`made_components`).
@@ -60,7 +60,7 @@ impl SelectionState {
         &self.elements
     }
 
-    /// `pick`: Shift alone selects just what's picked (or nothing); with
+    /// `pick`: a click selects just what's picked (or nothing); with
     /// Ctrl/Cmd it's added, or taken away if it was selected.
     fn pick_element(&mut self, pick: ElementPick) {
         match (pick.toggle, pick.element) {
@@ -87,8 +87,8 @@ impl SelectionState {
 /// selected by name), found again by its name whenever it's made again;
 /// its picking says its components too. A click on a CSG object selects
 /// the primitive and the face of it hit (said with `picked`; the mark's
-/// `face`). In brush mode on a CSG object a Shift-click picks a vertex, edge
-/// or face instead ([`ElementPick`], from `elements`): the entities stay,
+/// `face`). In geometry edit (brush mode on a CSG object, `csg_edit`) a click
+/// picks a vertex, edge or face instead ([`ElementPick`], from `elements`): the entities stay,
 /// the elements selected change, said with `picked` (its `elements`); any
 /// other pick or `select` sets them anew. Its state a [`SelectionState`] on the tab.
 #[derive(Ports, Default)]

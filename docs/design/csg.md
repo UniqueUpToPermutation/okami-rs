@@ -465,23 +465,29 @@ has `Hidden`. Editor state, never written to the file.
   the object's meshes (a lamp's light, grass tufts) gets `Hidden` while
   brush mode is on, and loses it when it's turned off or the selection
   leaves the object. The meshes (the geometry) stay drawn.
-- **Selecting:**
-  - A plain click selects a whole primitive (the brush).
-  - **Shift-click** selects a **vertex, edge or face** of a primitive
-    instead; Shift+Ctrl/Cmd-click adds to (or takes from) the selection.
-    The ray is cast at the object's solid to find the primitive (and
-    tested against cutters' own shapes, which the solid has no surface
-    of); on that primitive, the nearest vertex within a few pixels of the
-    pointer wins, then the nearest edge, else the face hit.
-  - While Shift is held, the element under the pointer is highlighted
+- **Two modes** (owner, 2026-12-24, replacing Shift-click: "kinda
+  janky"): brush mode on a CSG object is in **object mode** (its start)
+  or **geometry edit**, switched by two toolbar buttons or Tab
+  (`csg_edit { geometry }`, kept per tab by the page).
+  - **Object mode:** a click selects a whole primitive (the brush), the
+    gizmo moves it.
+  - **Geometry edit:** no gizmo (until elements move, steps 4–5); a plain
+    click selects a **vertex, edge or face** of a primitive,
+    Ctrl/Cmd-click adds to (or takes from) the selection, a click on
+    nothing clears it. The ray is cast at the object's solid to find the
+    primitive (and tested against cutters' own shapes, which the solid
+    has no surface of); on that primitive, the nearest vertex within a
+    few pixels of the pointer wins, then the nearest edge, else the face
+    hit. What a click would pick is always highlighted under the pointer
     (vertex dots, edge lines, a face tint); selected ones are drawn in
-    yellow, as a selected face is now.
+    yellow. Shift pans, as everywhere. Leaving geometry edit clears the
+    elements.
 - **Transforming:** W/E/R act on the selected elements, about their
   centre (a face or an edge is its vertices). Moving snaps to the
   object's `grid`. **Rotating a face tilts it** (about its centre, its
   neighbours following), scaling scales the selection's vertices about
   their centre. A whole primitive selected moves as an entity, as now.
-- **Face brushes:** Shift-select faces, then click a tile in the Brush
+- **Face brushes:** in geometry edit select faces, then click a tile in the Brush
   Palette: each selected face gets that brush (its `faces.<name>`), one
   edit. Ctrl/Cmd-click on a tile takes their brushes away (back to the
   object's). Dropping a material on a face still sets it. The selected
@@ -539,7 +545,7 @@ faces.top = { type = "material", material = "#stone.material" }
    painting tools only for a selected grid, the palette's empty state.
 2. **`Hidden`** (okami-ecs; the renderer's visibility and ID pass;
    inherited), and CSG brush mode hiding what face brushes made.
-3. **Element selection** (built, 2026-12-24): Shift-click picking vertices, edges and faces,
+3. **Element selection** (built, 2026-12-24): geometry edit's clicks picking vertices, edges and faces,
    hover and selection drawing; face brushes applied from the palette
    (the automatic tiles).
 4. **Push and pull:** faces of boxes and wedges moved along their

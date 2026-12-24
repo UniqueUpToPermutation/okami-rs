@@ -3820,3 +3820,12 @@ until it changes; a scene's load error only if it's still wrong a second
 later, so typing doesn't raise one per keystroke. Errors that describe the
 content (compile errors in the inspector, a machine that doesn't parse)
 stay in their views.
+
+## 2026-12-24: CSG brush mode has two modes, not Shift-click
+
+The owner found Shift-click element selection "kinda janky": brush mode
+on a CSG object is now object mode (clicks select primitives, the gizmo
+moves them) or geometry edit (plain clicks pick vertices, edges and faces,
+Ctrl/Cmd adds; what a click would pick always drawn; no gizmo), switched
+by two toolbar buttons or Tab (`csg_edit { geometry }`). Shift pans again,
+as everywhere else.

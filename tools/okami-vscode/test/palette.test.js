@@ -171,9 +171,10 @@ test("the palette asks for a grid until brush mode has one to paint", () => {
   assert.strictEqual(palette.paletteEmpty({ paintBase: null }, [{}]), "Select a grid or a CSG object.", "nothing selected: no brushes shown");
   assert.strictEqual(palette.paletteEmpty({ paintBase: "voxels" }, [{}]), null);
   assert.match(palette.paletteEmpty({ paintBase: "csg" }, []), /No face brushes/);
-  assert.match(palette.paletteEmpty({ paintBase: "csg", elements: [] }, [{}]), /^Shift-click faces/);
+  assert.match(palette.paletteEmpty({ paintBase: "csg", csgGeometry: false }, [{}]), /^Object mode/);
+  assert.match(palette.paletteEmpty({ paintBase: "csg", csgGeometry: true, elements: [] }, [{}]), /^Click faces/);
   const two = [{ entity: 1, face: "top" }, { entity: 1, vertex: 3 }, { entity: 2, face: "left" }];
-  assert.match(palette.paletteEmpty({ paintBase: "csg", elements: two }, [{}]), /^2 faces selected/, "only faces count");
+  assert.match(palette.paletteEmpty({ paintBase: "csg", csgGeometry: true, elements: two }, [{}]), /^2 faces selected/, "only faces count");
   assert.strictEqual(palette.paletteEmpty({ paintBase: "pixels", paintSets: ["walls"] }, []), "No brushes in this grid's sets.");
   assert.strictEqual(palette.paletteEmpty({ paintBase: "voxels", paintSets: [] }, []), "The game has no brushes.");
 });

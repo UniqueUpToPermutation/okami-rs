@@ -41,6 +41,8 @@ pub struct ViewState {
     /// Brush mode is on: left presses are the painting tool's while a grid
     /// is selected.
     painting: bool,
+    /// Brush mode on a CSG object edits its geometry (`csg_edit`).
+    geometry: bool,
     /// A left press of the painting tool's is held: its moves aren't the view's.
     paint_press: bool,
     /// The scene's camera, and where it is (as the step began).
@@ -63,6 +65,7 @@ impl Default for ViewState {
             home_pending: true,
             looking: Looking::default(),
             painting: false,
+            geometry: false,
             paint_press: false,
             scene_camera: None,
             generation: 0,
@@ -144,8 +147,8 @@ pub struct View {
     pub pixel_grids: In<super::paint::PixelGrids>,
     #[input]
     pub selected: In<Query<(super::Selected,)>>,
-    /// CSG objects: brush mode on one ([`super::hide_made::brush_csg`]),
-    /// a Shift-click picks a vertex, edge or face of it.
+    /// CSG objects: geometry edit on one ([`super::hide_made::brush_csg`]),
+    /// a click picks a vertex, edge or face of it.
     #[input]
     pub csgs: In<Query<(okami_sim::Csg,)>>,
     #[output]
@@ -169,6 +172,11 @@ impl ViewState {
     /// Brush mode is on (`brush { on }`).
     pub fn painting(&self) -> bool {
         self.painting
+    }
+
+    /// Brush mode on a CSG object edits its geometry (`csg_edit { geometry }`).
+    pub fn geometry(&self) -> bool {
+        self.geometry
     }
 
     pub fn orbit(&self) -> OrbitCamera {
@@ -381,6 +389,7 @@ impl Block for View {
                 match *command {
                     SceneCommand::Home => state.home_pending = true,
                     SceneCommand::Brush { on } => state.painting = on,
+                    SceneCommand::CsgEdit { geometry } => state.geometry = geometry,
                     SceneCommand::Through { on } => state.set_through(on, &placed, &scene),
                     SceneCommand::Place { x, y } if !phase.playing() => {
                         let point = state.drop_point(x, y, size, &placed, &scene);
@@ -396,11 +405,11 @@ impl Block for View {
                 && !phase.playing()
                 && super::paint::brush_grid(&edited, &io.read(self.grids), &io.read(self.pixel_grids), &io.read(self.selected), &io.read(self.parents))
                     .is_some();
-            // Brush mode on a CSG object: Shift-clicks pick its elements.
+            // Geometry edit (brush mode on a CSG object): clicks pick its elements.
             let elements = state.painting
+                && state.geometry
                 && !phase.playing()
                 && super::hide_made::brush_csg(edited.root, &io.read(self.selected), &io.read(self.parents), &io.read(self.csgs)).is_some();
-            state.looking.shift_clicks = elements;
             for pointer in pointers.get(&tab).into_iter().flatten() {
                 // Painting: a left press, its drag and its release are `paint`'s.
                 if pointer.kind == PointerKind::Down && pointer.button == PointerButton::Left && !pointer.shift && painting {
@@ -415,10 +424,10 @@ impl Block for View {
                     }
                 }
                 match state.looking.pointer(pointer) {
-                    Looked::Click { x, y, toggle, shift: true } if elements => {
+                    Looked::Click { x, y, toggle } if elements => {
                         element_asks.insert(tab, ElementAsk { x: x as f32, y: y as f32, toggle });
                     }
-                    Looked::Click { x, y, toggle, .. } if !phase.playing() => {
+                    Looked::Click { x, y, toggle } if !phase.playing() => {
                         let ray = world_ray(&state.view, size, Vec2::new(x as f32, y as f32));
                         ask = Some(PickAsk::Click { x, y, toggle, ray });
                     }

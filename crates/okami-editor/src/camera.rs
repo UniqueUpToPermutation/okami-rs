@@ -252,9 +252,8 @@ pub enum Looked {
     Pan(Vec2),
     /// Zoom by this many wheel lines, the pointer here.
     Zoom { lines: f32, at: Vec2 },
-    /// A click at this pixel (`toggle`: Ctrl/Cmd held; `shift`: Shift
-    /// held, only while [`Looking::shift_clicks`]).
-    Click { x: u32, y: u32, toggle: bool, shift: bool },
+    /// A click at this pixel (`toggle`: Ctrl/Cmd held).
+    Click { x: u32, y: u32, toggle: bool },
 }
 
 /// The pointer's gestures on the viewport, for the orbit camera: a drag
@@ -266,17 +265,12 @@ pub enum Looked {
 pub struct Looking {
     /// The view is flat (a 2D scene's).
     pub flat: bool,
-    /// A Shift press may be a click too (brush mode on a CSG object: it
-    /// picks a vertex, edge or face); dragged, it pans as ever.
-    pub shift_clicks: bool,
     drag: Option<Drag>,
     /// Where a left press began that may still be a click (it hasn't
     /// moved [`CLICK_SLOP`] yet): the view doesn't turn until it has.
     click: Option<Vec2>,
     /// Ctrl/Cmd held at that press.
     toggle: bool,
-    /// Shift held at that press.
-    shift: bool,
     pointer: Vec2,
 }
 
@@ -300,10 +294,8 @@ impl Looking {
                     (_, _, true) => Drag::Hold,
                     _ => Drag::Turn,
                 });
-                let shift_click = pointer.shift && self.shift_clicks && !pointer.space;
-                self.click = (pointer.button == PointerButton::Left && (!panning || shift_click)).then_some(at);
+                self.click = (pointer.button == PointerButton::Left && !panning).then_some(at);
                 self.toggle = pointer.ctrl;
-                self.shift = shift_click;
                 Looked::Nothing
             }
             PointerKind::Move => {
@@ -328,8 +320,7 @@ impl Looking {
                 self.drag = None;
                 match self.click.take() {
                     Some(start) if pointer.kind == PointerKind::Up => {
-                        let (x, y) = (start.x.max(0.0).round() as u32, start.y.max(0.0).round() as u32);
-                        Looked::Click { x, y, toggle: self.toggle, shift: self.shift }
+                        Looked::Click { x: start.x.max(0.0).round() as u32, y: start.y.max(0.0).round() as u32, toggle: self.toggle }
                     }
                     _ => Looked::Nothing,
                 }

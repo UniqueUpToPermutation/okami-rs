@@ -91,6 +91,8 @@ pub struct GizmoState {
     mode: GizmoMode,
     /// Brush mode is on (B): no gizmo while it paints a selected grid.
     brush: bool,
+    /// Brush mode on a CSG object edits its geometry (`csg_edit`): no gizmo.
+    geometry: bool,
     snap: Snap,
     hover: Option<Handle>,
     drag: Option<Drag>,
@@ -103,7 +105,7 @@ pub struct GizmoState {
 
 impl Default for GizmoState {
     fn default() -> Self {
-        Self { mode: GizmoMode::Translate, brush: false, snap: Snap::default(), hover: None, drag: None, pressed: false, generation: 0, current: None }
+        Self { mode: GizmoMode::Translate, brush: false, geometry: false, snap: Snap::default(), hover: None, drag: None, pressed: false, generation: 0, current: None }
     }
 }
 
@@ -150,6 +152,9 @@ pub struct GizmoBlock {
     pub pixel_grids: In<super::paint::PixelGrids>,
     #[input]
     pub marks: In<Query<(Selected,)>>,
+    /// CSG objects: geometry edit on one hides the gizmo.
+    #[input]
+    pub csgs: In<Query<(okami_sim::Csg,)>>,
     #[input]
     pub worlds: In<Query<(WorldTransform,)>>,
     #[input]
@@ -428,6 +433,11 @@ impl Block for GizmoBlock {
                         state.drag = None;
                         state.hover = None;
                     }
+                    SceneCommand::CsgEdit { geometry } if geometry != state.geometry => {
+                        state.geometry = geometry;
+                        state.drag = None;
+                        state.hover = None;
+                    }
                     SceneCommand::Snap(snap) => state.snap = snap,
                     _ => {}
                 }
@@ -453,8 +463,10 @@ impl Block for GizmoBlock {
             };
             // Painting a grid (brush mode on, a grid selected): no gizmo,
             // every pointer event the view's and the painting tool's.
+            // Geometry edit on a CSG object: none either (its clicks pick elements).
             let painting = state.brush
-                && super::paint::brush_grid(&edited, &io.read(self.grids), &io.read(self.pixel_grids), &io.read(self.marks), &parents).is_some();
+                && (super::paint::brush_grid(&edited, &io.read(self.grids), &io.read(self.pixel_grids), &io.read(self.marks), &parents).is_some()
+                    || state.geometry && super::hide_made::brush_csg(edited.root, &io.read(self.marks), &parents, &io.read(self.csgs)).is_some());
             let found = if phase.playing() || painting { None } else { state.find(&scene) };
             // Another entity active now (selected anew): the drag is over.
             if state.drag.as_ref().is_some_and(|d| found.is_none_or(|(e, _, _)| e != d.entity)) {

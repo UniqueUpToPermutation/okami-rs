@@ -1,5 +1,5 @@
-//! [`Elements`]: brush mode's CSG elements: Shift picks a vertex, an edge or
-//! a face of a primitive (docs/design/csg.md §9).
+//! [`Elements`]: geometry edit on a CSG object: a click picks a vertex, an
+//! edge or a face of a primitive (docs/design/csg.md §9).
 
 use std::collections::HashMap;
 
@@ -23,7 +23,7 @@ use super::{
 const VERTEX_PX: f32 = 8.0;
 /// How near an edge, if no corner is.
 const EDGE_PX: f32 = 6.0;
-/// What the pointer is over while Shift is held.
+/// What a click would pick.
 const HOVER: Vec4 = Vec4::new(0.45, 0.85, 1.0, 1.0);
 const HOVER_FILL: Vec4 = Vec4::new(0.45, 0.85, 1.0, 0.25);
 /// What's selected (yellow, as a selected face is).
@@ -37,8 +37,8 @@ const FACE_EDGE_WIDTH: f32 = 2.5;
 /// Each tab's elements as this block knows them, on the tab ([`EditorTab`]'s entity).
 #[derive(Clone, Default, PartialEq)]
 pub struct ElementsState {
-    /// Where the pointer is while Shift is held (none: it isn't).
-    shift_at: Option<Vec2>,
+    /// Where the pointer is over the viewport (none: it's elsewhere).
+    pointer: Option<Vec2>,
 }
 
 impl okami_ecs::Component for ElementsState {}
@@ -53,12 +53,12 @@ type CsgShapes = Query<(CsgShape, Option<Transform>)>;
 /// What a solid was built from: the object's grid, each primitive as it was.
 type SolidKey = (u32, Vec<(Entity, CsgShape, Option<Transform>)>);
 
-/// Brush mode on a CSG object ([`super::hide_made::brush_csg`]): a
-/// Shift-click ([`ElementAsk`], from the view) picks the vertex, edge or
-/// face of a primitive under the pointer, sent to the selection
-/// ([`ElementPick`]); while Shift is held what's under the pointer is
-/// drawn (a corner's square, an edge, a face tinted), and the elements
-/// selected are drawn in yellow.
+/// Geometry edit: brush mode on a CSG object ([`super::hide_made::brush_csg`])
+/// with `csg_edit { geometry }`. A click ([`ElementAsk`], from the view)
+/// picks the vertex, edge or face of a primitive under the pointer, sent to
+/// the selection ([`ElementPick`]); what a click would pick is drawn (a
+/// corner's square, an edge, a face tinted), and the elements selected in
+/// yellow.
 ///
 /// Picked on the CPU, not by the renderer's ID pass (only the object
 /// matters, and hovering needs an answer every step): the ray is cast at
@@ -115,14 +115,13 @@ impl Block for Elements {
         for (tab, (EditorTab { id }, view, selection, state)) in tabs.view().iter() {
             let mut state = state.cloned().unwrap_or_default();
             for pointer in pointers.get(&tab).into_iter().flatten() {
-                state.shift_at = match pointer.kind {
+                state.pointer = match pointer.kind {
                     PointerKind::Leave => None,
-                    PointerKind::Wheel => state.shift_at,
-                    _ => pointer.shift.then_some(Vec2::new(pointer.x, pointer.y)),
+                    _ => Some(Vec2::new(pointer.x, pointer.y)),
                 };
             }
             let edited = edited_all.get(&tab).copied().unwrap_or_default();
-            let on = view.is_some_and(ViewState::painting) && !play.of(id).playing();
+            let on = view.is_some_and(|v| v.painting() && v.geometry()) && !play.of(id).playing();
             let object = super::hide_made::brush_csg(edited.root, &selected, &parents, &csgs).filter(|_| on);
             let (Some(object), Some(view), Some(root)) = (object, view, edited.root) else {
                 io.write(self.states).set(tab, state);
@@ -141,7 +140,7 @@ impl Block for Elements {
                 });
                 picks.insert(tab, ElementPick { element, toggle });
             }
-            let hover = state.shift_at.and_then(&mut pick);
+            let hover = state.pointer.and_then(&mut pick);
 
             let (shapes, objects) = (shapes.view(), objects.view());
             let world = objects.get(object).and_then(|(_, _, w)| w.copied()).map_or(Mat4::IDENTITY, |w| w.matrix());
