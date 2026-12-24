@@ -570,7 +570,7 @@ function attach(context, panel, document, dir, rel, file, log) {
                 const result =
                   drop.kind === "add"
                     ? sceneText.addAt(text, { what: drop.what || "", path: drop.path, point: event.point, file, entity })
-                    : sceneText.dropAsset(text, { ...drop, point: event.point, entity, file });
+                    : sceneText.dropAsset(text, { ...drop, point: event.point, entity, file, face: typeof event.face === "string" ? event.face : null });
                 if ("error" in result) {
                   problem = result.error;
                   return null;

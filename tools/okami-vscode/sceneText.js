@@ -1578,7 +1578,7 @@ function editAnimation(text, edit) {
  * in the content folder (its own outputs are written `#gen.out`). The new
  * text and the entity to select, or why it can't be dropped.
  * @param {string} text
- * @param {{ kind: string, path: string, point: number[], entity: number | null, file: string }} drop
+ * @param {{ kind: string, path: string, point: number[], entity: number | null, file: string, face?: string | null }} drop
  * @returns {{ text: string, index: number } | { error: string }}
  */
 function dropAsset(text, drop) {
@@ -1605,6 +1605,14 @@ function dropAsset(text, drop) {
     case "material": {
       const target = entity === null ? undefined : entities(text)[entity];
       if (!target) return { error: "Drop a material onto an object in the scene." };
+      // A CSG object's face (the helper said which): its face brush, the
+      // rest of a material brush's (its uv) kept.
+      if (drop.face && target.components.includes("CsgShape")) {
+        const before = faceBrushes(text, /** @type {number} */ (entity))[drop.face];
+        const brush = before && before.type === "material" ? { ...before, material: ref } : { type: "material", material: ref };
+        const next = setFaceBrush(text, /** @type {number} */ (entity), drop.face, brush);
+        return next ? { text: next, index: /** @type {number} */ (entity) } : { error: `Couldn't set the ${drop.face} face's brush.` };
+      }
       const draw = ["MeshDraw", "SkinnedDraw"].find((c) => target.components.includes(c));
       if (!draw) return { error: `${target.name || "That entity"} has no mesh to put a material on.` };
       const next = setComponentKey(text, /** @type {number} */ (entity), draw, "material", JSON.stringify(ref));
@@ -1624,6 +1632,88 @@ const ADDED = {
   voxel_grid: { base: "voxel grid", component: "VoxelGrid" },
   pixel_grid: { base: "pixel grid", component: "PixelGrid" },
 };
+
+// ---- CSG face brushes (okami's docs/design/csg.md) -----------------------------------
+
+/** A `faces.<name> = ...` line of a `CsgShape` table: its face's name. */
+const FACE_LINE = /^\s*faces\s*\.\s*([A-Za-z_][A-Za-z0-9_]*)\s*=/;
+
+/**
+ * An object as a TOML inline table (nested ones too). Null if a value
+ * can't be written.
+ * @param {Record<string, any>} table @returns {string | null}
+ */
+function inlineTable(table) {
+  const parts = [];
+  for (const [key, value] of Object.entries(table)) {
+    const text = value && typeof value === "object" && !Array.isArray(value) ? inlineTable(value) : formatValue(value, "");
+    if (text === null || !/^[A-Za-z0-9_-]+$/.test(key)) return null;
+    parts.push(`${key} = ${text}`);
+  }
+  return parts.length ? `{ ${parts.join(", ")} }` : "{}";
+}
+
+/**
+ * Entity `index`'s face brushes as written: `faces.<name> = { ... }` lines
+ * of its `[entity.CsgShape]`, by face name (each brush an object, `type`
+ * and its properties). Faces written otherwise (`faces = { ... }`) aren't
+ * read.
+ * @param {string} text @param {number} index @returns {Record<string, Record<string, any>>}
+ */
+function faceBrushes(text, index) {
+  const lines = text.split("\n");
+  const range = entityRanges(lines)[index];
+  const table = range && tableRange(lines, range, "CsgShape");
+  /** @type {Record<string, Record<string, any>>} */
+  const out = {};
+  if (!table) return out;
+  for (let i = table[0] + 1; i < table[1]; ) {
+    const face = lines[i].match(FACE_LINE);
+    const count = face ? valueLines(lines.slice(i, table[1])) : 1;
+    if (face) {
+      const source = lines.slice(i, i + count).join("\n");
+      const value = parseValue(source.slice(source.indexOf("=") + 1), true);
+      if (value && typeof value === "object" && !Array.isArray(value)) out[face[1]] = value;
+    }
+    i += count;
+  }
+  return out;
+}
+
+/**
+ * `text` with entity `index`'s face `face` finished by `brush` (`type` and
+ * properties; null: its brush taken away, the object's then), as a
+ * `faces.<face> = { ... }` line of its `[entity.CsgShape]`. Null if it has
+ * no `CsgShape`, writes its faces otherwise (`faces = { ... }`), or the
+ * brush can't be written.
+ * @param {string} text @param {number} index @param {string} face @param {Record<string, any> | null} brush
+ * @returns {string | null}
+ */
+function setFaceBrush(text, index, face, brush) {
+  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(face)) return null;
+  const lines = text.split("\n");
+  const range = entityRanges(lines)[index];
+  const table = range && tableRange(lines, range, "CsgShape");
+  if (!table) return null;
+  let found = null;
+  for (let i = table[0] + 1; i < table[1]; ) {
+    if (keyOf(lines[i]) === "faces") return null; // an inline table of them: not ours to rewrite
+    const match = lines[i].match(FACE_LINE);
+    const count = match ? valueLines(lines.slice(i, table[1])) : 1;
+    if (match && match[1] === face) found = [i, count];
+    i += count;
+  }
+  const value = brush === null ? null : inlineTable(brush);
+  if (brush !== null && value === null) return null;
+  const line = `faces.${face} = ${value}`;
+  if (found) lines.splice(found[0], found[1], ...(value === null ? [] : [line]));
+  else if (value !== null) {
+    let at = table[1];
+    while (at > table[0] + 1 && lines[at - 1].trim() === "") at--;
+    lines.splice(at, 0, line);
+  } else return text;
+  return lines.join("\n");
+}
 
 /** CSG primitives `addAt` adds (okami's docs/design/csg.md): name and shape. */
 const CSG_SHAPES = {
@@ -2097,6 +2187,8 @@ function withBrushComponents(model, components, defaults = {}) {
 module.exports = {
   removeComponentKey,
   csgObjectOf,
+  faceBrushes,
+  setFaceBrush,
   layersInfo,
   withLayers,
   setVoxels,
