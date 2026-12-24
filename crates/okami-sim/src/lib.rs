@@ -76,7 +76,7 @@ pub use blocks::{
 pub use clicks::{CLICKS, Click, Clicks, MOUSE_MOVE, MOUSE_RAY, MouseMove};
 pub use collision::{
     ALL_LAYERS, COLLIDER_CHANGES, COLLISION_WORLD, Collider, Collider2D, ColliderChanges, ColliderShape, ColliderShape2D,
-    Collision, CollisionWorldKeeper, DEPTH_2D, RayHit, effective_collider, flattened,
+    Collision, CollisionWorldKeeper, DEPTH_2D, RayHit, SceneCollision, effective_collider, flattened,
 };
 pub use layers::{
     CollisionLayers, LayerSettings, MAX_COLLISION_LAYERS, declare_collision_layers, declared_collision_layers, default_mask,

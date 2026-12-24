@@ -697,13 +697,108 @@ impl<S: InstanceSet> CollisionWorld<S> {
         }
     }
 
+    /// The world's queries limited to the top scene `root` (`None`: every
+    /// top scene, as the world's own queries). A world holds several
+    /// scenes side by side, often in the same place (the scene editor's
+    /// tabs): a body in one meets only its own scene's colliders.
+    pub fn within(&self, root: Option<u64>) -> Within<'_, S> {
+        Within { world: self, root }
+    }
+
+    /// The top scene node `id` is in (it, if it's a top scene's root): the
+    /// scene its scene is placed in, and so on up. `None`: in no scene.
+    pub fn top_scene_of(&self, id: u64) -> Option<u64> {
+        let mut at = if self.scenes.contains_key(&id) && !self.scene_of.contains_key(&id) {
+            return Some(id);
+        } else {
+            self.scene_of(id)?
+        };
+        for _ in 0..=self.scenes.len() {
+            match self.scene_of(at) {
+                Some(above) => at = above,
+                None => return Some(at),
+            }
+        }
+        None // a cycle: Set refuses those
+    }
+
     /// The first hit along `ray` (in the world's space) within `max_t`, in
     /// any top scene.
     pub fn raycast(&self, ray: Ray, max_t: f32, cx: &mut QueryContext) -> Option<Hit> {
+        self.within(None).raycast(ray, max_t, cx)
+    }
+
+    /// Every part `query` overlaps, until `f` says stop.
+    pub fn overlap(&self, query: &Placed, cx: &mut QueryContext, f: impl FnMut(Part) -> Flow) -> Flow {
+        self.within(None).overlap(query, cx, f)
+    }
+
+    /// Whether `query` overlaps anything.
+    pub fn any_overlap(&self, query: &Placed, cx: &mut QueryContext) -> bool {
+        self.within(None).any_overlap(query, cx)
+    }
+
+    /// Every part `query` touches or goes into, with how to push it out.
+    pub fn contacts(&self, query: &Placed, cx: &mut QueryContext, f: impl FnMut(Part, Contact) -> Flow) -> Flow {
+        self.within(None).contacts(query, cx, f)
+    }
+
+    /// The first time `query`, moved by `motion · t` (`t` in `0..=max_t`),
+    /// touches anything.
+    pub fn shape_cast(&self, query: &Placed, motion: Vec3, max_t: f32, cx: &mut QueryContext) -> Option<Hit> {
+        self.within(None).shape_cast(query, motion, max_t, cx)
+    }
+}
+
+/// A [`CollisionWorld`]'s queries in one top scene, or in all
+/// ([`CollisionWorld::within`]); everything in the world's space.
+pub struct Within<'a, S: InstanceSet = Tlas> {
+    world: &'a CollisionWorld<S>,
+    root: Option<u64>,
+}
+
+// By hand: a derive would ask `S: Copy`, and only a reference is copied.
+impl<S: InstanceSet> Clone for Within<'_, S> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<S: InstanceSet> Copy for Within<'_, S> {}
+
+/// The whole world's queries.
+impl<'a, S: InstanceSet> From<&'a CollisionWorld<S>> for Within<'a, S> {
+    fn from(world: &'a CollisionWorld<S>) -> Self {
+        world.within(None)
+    }
+}
+
+impl<'a, S: InstanceSet> Within<'a, S> {
+    /// The world it asks.
+    pub fn world(&self) -> &'a CollisionWorld<S> {
+        self.world
+    }
+
+    /// The top scene it's limited to (`None`: all).
+    pub fn root(&self) -> Option<u64> {
+        self.root
+    }
+
+    /// The top scenes asked, each with where it is.
+    fn tops(&self) -> impl Iterator<Item = (SceneRef<'a, S>, &'a Placement)> + 'a {
+        let (world, only) = (self.world, self.root);
+        world
+            .top_scenes()
+            .filter(move |&root| only.is_none_or(|r| r == root))
+            .map(move |root| (SceneRef { world, root }, &world.scenes[&root].top))
+    }
+
+    /// The first hit along `ray` within `max_t`.
+    pub fn raycast(&self, ray: Ray, max_t: f32, cx: &mut QueryContext) -> Option<Hit> {
         let mut best: Option<Hit> = None;
-        for root in self.top_scenes() {
+        for (scene, top) in self.tops() {
             let reach = best.map_or(max_t, |b| b.t);
-            if let Some(hit) = (SceneRef { world: self, root }).raycast(&self.scenes[&root].top, ray, reach, cx)
+            if let Some(hit) = scene.raycast(top, ray, reach, cx)
                 && best.is_none_or(|b| hit.t < b.t)
             {
                 best = Some(hit);
@@ -714,8 +809,8 @@ impl<S: InstanceSet> CollisionWorld<S> {
 
     /// Every part `query` overlaps, until `f` says stop.
     pub fn overlap(&self, query: &Placed, cx: &mut QueryContext, mut f: impl FnMut(Part) -> Flow) -> Flow {
-        for root in self.top_scenes() {
-            if (SceneRef { world: self, root }).overlap(&self.scenes[&root].top, query, cx, &mut f) == Flow::Stop {
+        for (scene, top) in self.tops() {
+            if scene.overlap(top, query, cx, &mut f) == Flow::Stop {
                 return Flow::Stop;
             }
         }
@@ -729,8 +824,8 @@ impl<S: InstanceSet> CollisionWorld<S> {
 
     /// Every part `query` touches or goes into, with how to push it out.
     pub fn contacts(&self, query: &Placed, cx: &mut QueryContext, mut f: impl FnMut(Part, Contact) -> Flow) -> Flow {
-        for root in self.top_scenes() {
-            if (SceneRef { world: self, root }).contacts(&self.scenes[&root].top, query, cx, &mut f) == Flow::Stop {
+        for (scene, top) in self.tops() {
+            if scene.contacts(top, query, cx, &mut f) == Flow::Stop {
                 return Flow::Stop;
             }
         }
@@ -741,9 +836,9 @@ impl<S: InstanceSet> CollisionWorld<S> {
     /// touches anything.
     pub fn shape_cast(&self, query: &Placed, motion: Vec3, max_t: f32, cx: &mut QueryContext) -> Option<Hit> {
         let mut best: Option<Hit> = None;
-        for root in self.top_scenes() {
+        for (scene, top) in self.tops() {
             let reach = best.map_or(max_t, |b| b.t);
-            if let Some(hit) = (SceneRef { world: self, root }).shape_cast(&self.scenes[&root].top, query, motion, reach, cx)
+            if let Some(hit) = scene.shape_cast(top, query, motion, reach, cx)
                 && best.is_none_or(|b| hit.t < b.t)
             {
                 best = Some(hit);
@@ -1260,6 +1355,43 @@ mod tests {
         assert_eq!(ids(world.raycast(down(0.0, 3.0), 100.0, &mut cx)), Some(vec![LEVEL]), "its own: the root");
         assert_eq!(world.top_placement(LEVEL).unwrap().to_query(), at(0.0, 0.0, 5.0));
         assert_eq!(world.len(), 4);
+    }
+
+    /// Two top scenes in the same place (two editor tabs): a query within
+    /// one meets only its own; a placed scene's nodes are its top scene's.
+    #[test]
+    fn queries_within_one_top_scene_meet_only_its_own() {
+        let mut world = row();
+        let other = 200;
+        let mut delta = CollisionWorldDelta::new(Owner::Sim);
+        delta.add_scene(other);
+        delta.set(other, 21, cube(), at(2.0, 0.0, 0.0), 1, 1, Owner::Sim);
+        apply(&mut world, &delta);
+        place_house(&mut world, 300, 31, at(10.0, 0.0, 0.0));
+        let mut cx = QueryContext::default();
+        assert_eq!(ids(world.within(Some(other)).raycast(down(2.0, 0.0), 100.0, &mut cx)), Some(vec![21]));
+        assert_eq!(ids(world.within(Some(LEVEL)).raycast(down(2.0, 0.0), 100.0, &mut cx)), Some(vec![2]));
+        assert_eq!(world.within(Some(other)).raycast(down(11.0, 0.0), 100.0, &mut cx), None, "the house is the level's");
+        assert!(world.within(Some(LEVEL)).raycast(down(11.0, 0.0), 100.0, &mut cx).is_some());
+        assert_eq!(world.within(Some(300)).raycast(down(2.0, 0.0), 100.0, &mut cx), None, "not a top scene: nothing");
+        let ball = Convex::Sphere { radius: 0.6 }.placed(at(2.0, 0.0, 0.0)).unwrap();
+        let mut seen = Vec::new();
+        world.within(Some(other)).overlap(&ball, &mut cx, |part| {
+            seen.push(part.last().unwrap());
+            Flow::Continue
+        });
+        assert_eq!(seen, [21]);
+        let mut both = Vec::new();
+        world.within(None).overlap(&ball, &mut cx, |part| {
+            both.push(part.last().unwrap());
+            Flow::Continue
+        });
+        both.sort();
+        assert_eq!(both, [2, 21], "every scene's");
+        assert_eq!(
+            (world.top_scene_of(2), world.top_scene_of(31), world.top_scene_of(300), world.top_scene_of(LEVEL), world.top_scene_of(999)),
+            (Some(LEVEL), Some(LEVEL), Some(LEVEL), Some(LEVEL), None)
+        );
     }
 
     #[test]

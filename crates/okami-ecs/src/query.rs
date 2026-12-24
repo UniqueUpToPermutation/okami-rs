@@ -167,6 +167,10 @@ pub struct QueryView<'a, Q> {
     query: PhantomData<fn() -> Q>,
 }
 
+/// A query's matches by scene ([`QueryView::by_scene`]): each scene's root
+/// and its matches.
+pub type ByScene<'a, Q> = Vec<(Entity, Vec<(Entity, <Q as QueryData>::Item<'a>)>)>;
+
 impl<Q: QueryData> QueryView<'_, Q> {
     /// Every match: the entity and its parts.
     pub fn iter(&self) -> impl Iterator<Item = (Entity, Q::Item<'_>)> + '_ {
@@ -187,6 +191,39 @@ impl<Q: QueryData> QueryView<'_, Q> {
 
     pub fn is_empty(&self) -> bool {
         self.matches.is_empty()
+    }
+
+    /// The scene `entity` is in: its root (docs/design/scene-forest.md).
+    /// `entity` itself if the pin isn't fed by an ECS.
+    pub fn scene_of(&self, entity: Entity) -> Entity {
+        self.world.as_deref().map_or(entity, |w| w.scene_of(entity))
+    }
+
+    /// The matches grouped by scene (docs/design/scene-forest.md step 4):
+    /// each scene's root and its matches, the scenes in the order their
+    /// first match comes, each scene's matches in the query's order. For a
+    /// block that works per scene ("the player" is each scene's).
+    ///
+    /// ```ignore
+    /// for (scene, players) in io.read(self.players).view().by_scene() {
+    ///     let Some((player, (state,))) = players.first() else { continue };
+    /// }
+    /// ```
+    pub fn by_scene(&self) -> ByScene<'_, Q> {
+        let mut scenes: ByScene<'_, Q> = Vec::new();
+        for (entity, item) in self.iter() {
+            let scene = self.scene_of(entity);
+            match scenes.iter_mut().find(|(s, _)| *s == scene) {
+                Some((_, matches)) => matches.push((entity, item)),
+                None => scenes.push((scene, vec![(entity, item)])),
+            }
+        }
+        scenes
+    }
+
+    /// The matches in the scene whose root is `scene`, in the query's order.
+    pub fn in_scene(&self, scene: Entity) -> impl Iterator<Item = (Entity, Q::Item<'_>)> + '_ {
+        self.iter().filter(move |&(entity, _)| self.scene_of(entity) == scene)
     }
 
     /// The whole world as the step began (read-only), for what a typed

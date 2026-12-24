@@ -121,14 +121,41 @@ Status: **draft** (2026-12-23). Decided by the owner; replaces
      the helper runs with `OKAMI_EDITOR` empty; `ready` kept and given to
      tabs opened later; ▶ in a tab while another plays is refused with an
      `error` ("another scene is playing").
-4. **Scenes kept apart**: behaviours' entities by name, tags, `child { tag
-   }` within their own scene.
+4. **Scenes kept apart** (built, 2026-12-24): several scenes in one world
+   run without touching each other, even in the same place (the editor's
+   tabs, levels side by side). Already so before this step: behaviours'
+   entities by name (each placed copy its own table), `child { tag }` (an
+   entity's own children), the collision world's trees (one per root).
+   This step:
+   - **Queries by scene** (owner: a grouping helper): `QueryView::by_scene()`
+     (each scene's root and its matches, in order), `in_scene(root)`,
+     `scene_of(entity)` on every view (the world finds the root; no
+     `ParentQuery` needed). A game block that wants "the player" takes each
+     scene's.
+   - **Tags by scene** (owner: added beside the world-wide ones):
+     `TaggedView::in_scene(tag, root)`, a filter of the world-wide set (no
+     second index kept, which reparenting would have to move).
+   - **Collision by scene**: okami-geometry's `CollisionWorld::within(root)`
+     (the same queries over one top scene; `None`: all) and
+     `top_scene_of(id)`; okami-sim's `Collision::in_scene(root)` →
+     `SceneCollision` (`raycast`, `at_point`, `is_solid`, `within()`).
+     Kinematic bodies move in groups, one per scene, each against its own
+     scene (a body's scene the top one its collider is in, else its root's):
+     bodies of two scenes never meet. Behaviours' `raycast` asks the
+     entity's own scene (`BlockContext::scene_collision`).
+   - **Per-scene state on the root** (owner): a game block's state for a
+     whole scene is a component on the scene's root, read by a query and
+     written by a store (in dumps if registered, gone with the scene);
+     state per entity a component on the entity, or a map by entity in
+     the block (correct across scenes: entity ids are unique). okami-demos:
+     the blocks game's `RollCells` and `LevelProgress`, the maze's
+     `GoalRun` (on the goal), the platformer's `LevelState`.
+   - Debug drawing always a scene's (`DebugDraw::scene`, the same day).
+   Not scoped: input (keys, the pointer, clicks' rays) is the window's,
+   handed to every scene; the scene editor plays one tab at a time anyway.
 
 ## Still to design
 
-- How a block that keeps per-entity bookkeeping (entities seen, started,
-  waiting) keeps it apart per scene: by entity is enough while entity ids
-  are unique, which they are (one allocator).
 - How the editor serves several tabs (step 3): a root per tab in the
   editor's world, a camera with a `View` into the tab's named target
   (`Target::with_named`), picks per target.

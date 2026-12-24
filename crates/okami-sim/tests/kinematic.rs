@@ -68,6 +68,41 @@ fn a_body_falls_onto_the_floor_then_walks() {
     assert!((feet.x - 2.0).abs() < 0.25 && (feet.y - 0.01).abs() < 2e-3, "walked along the floor: {feet}");
 }
 
+/// Two scenes in one world, in the same place (the editor's tabs, levels
+/// side by side): a body meets only its own scene's colliders and bodies
+/// (docs/design/scene-forest.md step 4). Scene B has no floor: its body
+/// falls through A's floor and through A's body.
+#[test]
+fn a_body_meets_only_its_own_scene() {
+    let ecs = Ecs::new();
+    let a_body = world(&ecs, true);
+    let b_body = {
+        let registry = Registry::new();
+        let scene = registry.insert(&ContentPort::made_in_code(|_| {}), "gen:other", Prefab::default(), DynamicDelta::new());
+        let mut world = ecs.world_mut();
+        world.set_asset(scene.key(), PrefabBackend::Loaded(Arc::new(DynamicDelta::new())));
+        let level = world.spawn();
+        world.insert(level, PrefabInstance::new(scene));
+        let body = world.spawn();
+        world.insert(body, Parent::new(level));
+        world.insert(body, Transform::from_translation(Vec3::new(0.0, 4.0, 0.0)));
+        let capsule = ColliderShape::Capsule { radius: 0.3, half_height: 0.5 };
+        world.insert(body, Collider { shape: capsule, offset: Vec3::Y * 0.8, ..Collider::default() });
+        world.insert(body, KinematicBody { velocity: Vec3::new(0.0, -4.0, 0.0), ..KinematicBody::default() });
+        body
+    };
+    let mut ws = sim(&ecs);
+    for _ in 0..20 {
+        ws.step();
+    }
+    let world = ecs.world();
+    let a_feet = world.get::<Transform>(a_body).unwrap().translation;
+    let b_feet = world.get::<Transform>(b_body).unwrap().translation;
+    assert!((a_feet.y - 0.01).abs() < 2e-3, "on its own scene's floor: {a_feet}");
+    assert!(b_feet.y < -2.0 && b_feet.x.abs() < 1e-4 && b_feet.z.abs() < 1e-4, "straight through the other scene: {b_feet}");
+    assert!(world.get::<KinematicMotion>(b_body).unwrap().contacts.is_empty(), "met nothing");
+}
+
 /// A game block commanding every body once, on its `at`th step: adding
 /// `add` to its velocity, or putting it at `teleport`.
 #[derive(Ports, Default)]

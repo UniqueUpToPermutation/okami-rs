@@ -3724,3 +3724,20 @@ the compiler finds every block that forgot, instead of a leak someone
 notices in another tab. The renderer's bounds view keeps the top-level
 entities' shared tree: each leaf in its own scene, the branches with the
 last leaf's (they mean something only in a view of the whole world).
+
+## 2026-12-24: scenes kept apart (scene forest step 4)
+
+Several scenes in one world must run without touching each other, even in
+the same place (the editor's tabs). Behaviours' names, `child { tag }` and
+the collision trees already stayed in their scene; what didn't was game
+code asking the whole world ("the first player", every scene's coins),
+world-wide collision queries (a body in one tab crushed by another tab's
+falling body) and per-scene state in block fields. Owner's choices: a
+grouping helper on query views (`by_scene`, `in_scene`) rather than
+per-scene queries; per-scene tag look-ups added beside the world-wide
+ones; a scene's state a component on its root. Tags by scene filter the
+world-wide set instead of keeping a second index per root, which every
+reparenting would have to move. Collision gets one scoped view
+(`CollisionWorld::within`) rather than a scoped copy of each query, so the
+kinematic solver's helpers only change type. Input stays the window's,
+handed to every scene.

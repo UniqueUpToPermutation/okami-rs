@@ -394,3 +394,31 @@ fn registered_types_are_read_by_name() {
 
     assert!(ComponentRegistry::global().read().unwrap().contains("Transform"), "the global one has the builtins");
 }
+
+// ---- per scene (docs/design/scene-forest.md step 4) ---------------------------------
+
+/// A query's matches grouped by scene, and one scene's alone.
+#[test]
+fn a_querys_matches_by_scene() {
+    let ecs = Ecs::new();
+    let (a, b, a_child, b_child, a_grandchild) = {
+        let mut world = ecs.world_mut();
+        let [a, b, ac, bc, ag] = [world.spawn(), world.spawn(), world.spawn(), world.spawn(), world.spawn()];
+        for (e, x) in [(a, 0.0), (b, 1.0), (ac, 2.0), (bc, 3.0), (ag, 4.0)] {
+            world.insert(e, at(x));
+        }
+        world.insert(ac, Parent::new(a));
+        world.insert(bc, Parent::new(b));
+        world.insert(ag, Parent::new(ac));
+        (a, b, ac, bc, ag)
+    };
+    let mut query = Query::<(Transform,)>::default();
+    query.refresh_from(&ecs);
+    let view = query.view();
+    assert_eq!(view.scene_of(a_grandchild), a);
+    let grouped: Vec<(Entity, Vec<Entity>)> =
+        view.by_scene().into_iter().map(|(s, m)| (s, m.into_iter().map(|(e, _)| e).collect())).collect();
+    assert_eq!(grouped, [(a, vec![a, a_child, a_grandchild]), (b, vec![b, b_child])], "each scene's, in order");
+    let in_b: Vec<Entity> = view.in_scene(b).map(|(e, _)| e).collect();
+    assert_eq!(in_b, [b, b_child]);
+}

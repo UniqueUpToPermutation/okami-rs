@@ -43,7 +43,8 @@ The world keeps **a hash set of entities per tag**, from the entities'
 despawned. Has this entity that tag, and who has it, are each one look-up.
 
 - In a block: `#[input] tagged: In<Tagged>` (database load feeds it), then
-  `tagged.view().has(entity, "goal")`, `.all("player")`.
+  `tagged.view().has(entity, "goal")`, `.all("player")`; one scene's:
+  `.in_scene("player", root)` (scene-forest.md step 4).
 - Outside one: `World::tagged("player")`.
 
 A hash set has no order, so nothing a step does may hang on the order of

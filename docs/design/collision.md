@@ -543,6 +543,12 @@ give a constraint for the velocity of a kinematic body".
   (dynamic bodies are pushed out of its way).
 - **Its shape is the entity's `Collider`, a separate component** (owner);
   without one it's skipped, warned once.
+- **Per scene** (2026-12-24, scene-forest.md step 4): bodies move in
+  groups, one per top scene, each group against its own scene only
+  (`CollisionWorld::within(root)`, the world's queries over one top scene;
+  a body's scene `top_scene_of` its collider's node, else its root's; one
+  under no scene against everything). Two scenes in the same place (the
+  editor's tabs) don't meet, nor do their bodies.
 - **Gravity, jumping, acceleration are the game's** (owner: game gravity is
   often not physics gravity). The game reads **`KinematicMotion`** (written
   by the solver: `velocity` with what blocked it taken out, `moved`,

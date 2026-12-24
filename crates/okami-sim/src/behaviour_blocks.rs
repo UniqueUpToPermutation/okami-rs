@@ -15,7 +15,7 @@ use okami_behaviour::{
 use okami_ecs::{Component, DynamicValue, Entity};
 use okami_geometry::Ray;
 
-use crate::{ALL_LAYERS, Collision, NavGraph, behaviours::View};
+use crate::{ALL_LAYERS, Collision, NavGraph, SceneCollision, behaviours::View};
 
 /// How far `raycast` looks.
 const FAR: f32 = 1.0e6;
@@ -66,9 +66,20 @@ impl<'a> BlockContext<'a> {
         self.world.mouse_ray
     }
 
-    /// The collision world, to ask what's where.
+    /// The collision world, to ask what's where, every scene's.
     pub fn collision(&self) -> &'a Collision {
         self.world.collision
+    }
+
+    /// The scene `entity` is in: its root.
+    pub fn scene_of(&self, entity: Entity) -> Entity {
+        self.world.scene_of(entity)
+    }
+
+    /// The collision world of this entity's scene alone: what a behaviour
+    /// asks (docs/design/scene-forest.md step 4).
+    pub fn scene_collision(&self) -> SceneCollision<'a> {
+        self.world.collision.in_scene(self.scene_of(self.me))
     }
 }
 
@@ -294,11 +305,11 @@ fn mouse_ray(cx: &BlockContext<'_>, _: &BlockArgs<'_>) -> Vec<Value<Entity>> {
     cx.mouse_ray().map_or_else(Vec::new, |(origin, direction)| vec![Value::Vec3(origin), Value::Vec3(direction)])
 }
 
-/// `raycast`: the first collider the ray meets. Missed: `hit` false, the
+/// `raycast`: the first collider of the entity's scene the ray meets. Missed: `hit` false, the
 /// rest none.
 fn raycast(cx: &BlockContext<'_>, args: &BlockArgs<'_>) -> Vec<Value<Entity>> {
     let ray = args.vec3("origin").zip(args.vec3("direction"));
-    match ray.and_then(|(origin, direction)| cx.collision().raycast(Ray::new(origin, direction), FAR, ALL_LAYERS)) {
+    match ray.and_then(|(origin, direction)| cx.scene_collision().raycast(Ray::new(origin, direction), FAR, ALL_LAYERS)) {
         Some(hit) => vec![
             Value::Bool(true),
             Value::Vec3(hit.point),

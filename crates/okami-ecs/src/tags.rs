@@ -187,6 +187,17 @@ impl TaggedView<'_> {
         self.set(tag).into_iter().flatten().filter(|&&e| !self.excluded(e))
     }
 
+    /// Every entity with `tag` in the scene whose root is `scene`, in no
+    /// order (docs/design/scene-forest.md step 4: a scene's own).
+    pub fn in_scene(&self, tag: &str, scene: Entity) -> impl Iterator<Item = &Entity> {
+        self.all(tag).filter(move |&&e| self.scene_of(e) == scene)
+    }
+
+    /// The scene `entity` is in: its root.
+    pub fn scene_of(&self, entity: Entity) -> Entity {
+        self.world.as_deref().map_or(entity, |w| w.scene_of(entity))
+    }
+
     /// The entities with `tag`, every scene's (those left out too); `None`:
     /// there are none.
     pub fn set(&self, tag: &str) -> Option<&HashSet<Entity>> {

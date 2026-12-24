@@ -241,10 +241,14 @@ Rebuilt 2026-12-20 on okami-geometry's collision world
   logged) and keeps `Collision` in its output, tag **`COLLISION_WORLD`**: a
   game block asks with `#[input(requests = COLLISION_WORLD)] collision:
   In<Collision>`. The only writer; physics deltas will be applied here too.
-- `Collision`: `raycast(ray, max_distance, layers) -> Option<RayHit {
-  entity, distance, point, normal }>`, `at_point`, `is_solid` (a 1e-4
-  sphere's overlap), `contains`, `world()` for the rest (contacts, shape
-  casts, `Part` paths). `layers` arguments are masks (`ALL_LAYERS`).
+- `Collision`: `in_scene(root)` → `SceneCollision`, one scene's queries
+  (scene-forest.md step 4: what a game asks; `everywhere()` for all):
+  `raycast(ray, max_distance, layers) -> Option<RayHit { entity, distance,
+  point, normal }>`, `at_point`, `is_solid` (a 1e-4 sphere's overlap),
+  `within()` for the rest (contacts, shape casts, `Part` paths). The same
+  three on `Collision` itself ask every scene. `contains`, `world()`.
+  `layers` arguments are masks (`ALL_LAYERS`). Behaviours' `raycast` asks
+  the entity's own scene (`BlockContext::scene_collision`).
 - **A step behind the transforms**, as before: a collider moved in step n
   is found there from step n + 1; a game waiting for its colliders checks
   `Collision::contains`.

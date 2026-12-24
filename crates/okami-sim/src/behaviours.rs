@@ -217,6 +217,10 @@ impl<'a> View<'a> {
         self.parents.get(entity).map(|(p,)| p.get())
     }
 
+    pub(crate) fn scene_of(&self, entity: Entity) -> Entity {
+        self.parents.scene_of(entity)
+    }
+
     fn children(&self, entity: Entity, each: &mut dyn FnMut(Entity)) {
         if let Some((children,)) = self.children.get(entity) {
             children.iter().for_each(each);

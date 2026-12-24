@@ -71,7 +71,7 @@ use okami_block::{
 };
 use okami_ecs::{Children, Component, Entity, Parent, Query, Store, WorldTransform};
 use okami_geometry::{
-    CollisionWorld, Contact, Flow, Hit, Placed, QueryContext, QueryFilter, Ray, contact, shape_cast,
+    Contact, Flow, Hit, Placed, QueryContext, QueryFilter, Ray, Within, contact, shape_cast,
 };
 use okami_visual::Transform;
 use serde::{Deserialize, Serialize};
@@ -331,7 +331,8 @@ const EDGE_SUPPORT: f32 = 0.25;
 /// that is a body or a body's solid child, left out of world queries (the
 /// solve meets bodies where they are this step). Returns each body's
 /// motion, in order. Plain: no ECS.
-pub fn move_bodies(world: &CollisionWorld, bodies: &[BodyInput], ignore: &HashSet<u64>, dt: f32) -> Vec<KinematicMotion> {
+pub fn move_bodies<'w>(world: impl Into<Within<'w>>, bodies: &[BodyInput], ignore: &HashSet<u64>, dt: f32) -> Vec<KinematicMotion> {
+    let world = world.into();
     let dt = if dt.is_finite() { dt.max(0.0) } else { 0.0 };
     let mut cx = QueryContext::default();
     cx.ignore.clone_from(ignore);
@@ -393,7 +394,7 @@ fn note(contacts: &mut Vec<KinematicContact>, other: u64, normal: Vec3, impulse:
 }
 
 /// Part 1: one body against the level (the world without bodies).
-fn move_alone(world: &CollisionWorld, b: &BodyInput, cx: &mut QueryContext, dt: f32) -> Moving {
+fn move_alone(world: Within<'_>, b: &BodyInput, cx: &mut QueryContext, dt: f32) -> Moving {
     cx.filter = filter(b);
     let desired = if b.body.velocity.is_finite() { b.in_plane(b.body.velocity) } else { Vec3::ZERO };
     let w = b.body.inverse_mass();
@@ -458,7 +459,7 @@ fn overlap(bodies: &[BodyInput], moving: &[Moving], i: usize, j: usize) -> Optio
 
 /// How much of `by` body `i` can move before the level stops it, a skin
 /// short (0 to 1). None for infinite mass: it doesn't give way.
-fn room(world: &CollisionWorld, bodies: &[BodyInput], moving: &[Moving], i: usize, by: Vec3, cx: &mut QueryContext) -> f32 {
+fn room(world: Within<'_>, bodies: &[BodyInput], moving: &[Moving], i: usize, by: Vec3, cx: &mut QueryContext) -> f32 {
     let b = &bodies[i];
     if b.body.inverse_mass() == 0.0 {
         return 0.0;
@@ -480,7 +481,7 @@ fn room(world: &CollisionWorld, bodies: &[BodyInput], moving: &[Moving], i: usiz
 /// walkable and no more than its `step_height` above, and the level leaves
 /// room above. The level's steps are `move_alone`'s; this is the same for
 /// bodies, which the level's queries leave out.
-fn step_onto(world: &CollisionWorld, bodies: &[BodyInput], moving: &[Moving], i: usize, j: usize, cx: &mut QueryContext) -> Option<Vec3> {
+fn step_onto(world: Within<'_>, bodies: &[BodyInput], moving: &[Moving], i: usize, j: usize, cx: &mut QueryContext) -> Option<Vec3> {
     let b = &bodies[i];
     let step = b.body.step_height;
     if !b.was_grounded || b.body.inverse_mass() == 0.0 || step.is_nan() || step <= 0.0 {
@@ -503,7 +504,7 @@ fn step_onto(world: &CollisionWorld, bodies: &[BodyInput], moving: &[Moving], i:
 
 /// Part 2: overlaps between bodies and with the level, shared by inverse
 /// mass, in rounds; then each body of finite mass out of the level.
-fn solve_contacts(world: &CollisionWorld, bodies: &[BodyInput], moving: &mut [Moving], cx: &mut QueryContext) {
+fn solve_contacts(world: Within<'_>, bodies: &[BodyInput], moving: &mut [Moving], cx: &mut QueryContext) {
     let n = bodies.len();
     let w: Vec<f32> = bodies.iter().map(|b| b.body.inverse_mass()).collect();
     let mut met: HashSet<(usize, usize)> = HashSet::new();
@@ -570,7 +571,7 @@ fn solve_contacts(world: &CollisionWorld, bodies: &[BodyInput], moving: &mut [Mo
 
 /// Part 3, for a body of finite mass: the ground under it where it ended
 /// (the level, or another body), and whether it's crushed.
-fn settle(world: &CollisionWorld, bodies: &[BodyInput], moving: &mut [Moving], i: usize, cx: &mut QueryContext) {
+fn settle(world: Within<'_>, bodies: &[BodyInput], moving: &mut [Moving], i: usize, cx: &mut QueryContext) {
     let b = &bodies[i];
     cx.filter = filter(b);
     let solver = Solver::new(world, b);
@@ -651,7 +652,7 @@ struct Slid {
 
 /// One body's queries against the level.
 struct Solver<'a> {
-    world: &'a CollisionWorld,
+    world: Within<'a>,
     shape: &'a Placed,
     up: Vec3,
     skin: f32,
@@ -659,7 +660,7 @@ struct Solver<'a> {
 }
 
 impl<'a> Solver<'a> {
-    fn new(world: &'a CollisionWorld, b: &'a BodyInput) -> Self {
+    fn new(world: Within<'a>, b: &'a BodyInput) -> Self {
         let body = &b.body;
         Self {
             world,
@@ -992,7 +993,33 @@ impl Block for MoveKinematicBodies {
             inputs[i].carried = if under.inverse_mass() == 0.0 { under.velocity * dt } else { lasts[g] };
         }
 
-        let moved = move_bodies(collision.world(), &inputs, &ignore, dt);
+        // Each scene's bodies on their own, against their own scene
+        // (docs/design/scene-forest.md step 4): a world holds scenes side by
+        // side, often in the same place (the editor's tabs). A body's scene
+        // is the top one its collider is in; one not in the world yet goes
+        // by its root's, and one under no scene at all against everything.
+        let world = collision.world();
+        let scope = |id: u64| {
+            world.top_scene_of(id).or_else(|| {
+                let root = parents.scene_of(Entity::from_bits(id)).to_bits();
+                world.has_scene(root).then_some(root)
+            })
+        };
+        let mut groups: Vec<(Option<u64>, Vec<usize>)> = Vec::new();
+        for (i, input) in inputs.iter().enumerate() {
+            let at = scope(input.id);
+            match groups.iter_mut().find(|(s, _)| *s == at) {
+                Some((_, members)) => members.push(i),
+                None => groups.push((at, vec![i])),
+            }
+        }
+        let mut moved = vec![KinematicMotion::default(); inputs.len()];
+        for (at, members) in groups {
+            let group: Vec<BodyInput> = members.iter().map(|&i| inputs[i]).collect();
+            for (&i, motion) in members.iter().zip(move_bodies(world.within(at), &group, &ignore, dt)) {
+                moved[i] = motion;
+            }
+        }
         for ((entity, transform, parent, _, body), motion) in entities.into_iter().zip(moved) {
             // The record: what it goes at now, what blocked it taken out.
             if motion.velocity != body.velocity && motion.velocity.is_finite() {
@@ -1016,7 +1043,7 @@ impl Block for MoveKinematicBodies {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use okami_geometry::{CollisionWorldDelta, Convex, NodeCollider, Owner};
+    use okami_geometry::{CollisionWorld, CollisionWorldDelta, Convex, NodeCollider, Owner};
 
     const LEVEL: u64 = 1;
     const DT: f32 = 0.05;

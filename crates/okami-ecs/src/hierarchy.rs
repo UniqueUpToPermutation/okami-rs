@@ -83,12 +83,6 @@ impl Component for Disabled {}
 /// `io.read(self.parents).view().scene_of(e)`.
 pub type ParentQuery = Query<(Parent,)>;
 
-impl crate::QueryView<'_, (Parent,)> {
-    /// The scene `entity` is in: see [`scene_of`].
-    pub fn scene_of(&self, entity: Entity) -> Entity {
-        scene_of(entity, |e| self.get(e).map(|(p,)| p.get()))
-    }
-}
 
 /// An entity's children, in the order they got their [`Parent`]. Kept by
 /// the world (set a child's `Parent` instead): inserting or removing a

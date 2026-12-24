@@ -57,5 +57,5 @@ pub use mesh::{MeshError, TriangleMesh};
 pub use ray::{Ray, SurfaceHit};
 pub use tree::{DynamicTree, ProxyId, QueryStack};
 pub use world::{
-    CollisionWorld, CollisionWorldDelta, InstanceSet, Node, NodeCollider, Owner, Refusal, Refused, SceneRef, Tlas, WorldOp,
+    CollisionWorld, CollisionWorldDelta, InstanceSet, Node, NodeCollider, Owner, Refusal, Refused, SceneRef, Tlas, Within, WorldOp,
 };

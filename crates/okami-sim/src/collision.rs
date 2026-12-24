@@ -33,7 +33,7 @@ use glam::{Mat4, Vec2, Vec3};
 use okami_block::{Block, In, Io, Out, Ports, Tag};
 use okami_ecs::{Changed, Children, Component, Entity, Parent, PrefabInstance, Query, QueryView, WorldTransform};
 use okami_geometry::{
-    Convex, CollisionWorld, CollisionWorldDelta, Flow, NodeCollider, Owner, QueryContext, QueryFilter, Ray,
+    Convex, CollisionWorld, CollisionWorldDelta, Flow, NodeCollider, Owner, QueryContext, QueryFilter, Ray, Within,
 };
 use serde::{Deserialize, Serialize};
 
@@ -304,6 +304,52 @@ impl Collision {
         }
     }
 
+    /// The queries of the scene whose root is `scene` alone
+    /// (docs/design/scene-forest.md step 4): a world holds scenes side by
+    /// side, often in the same place (the editor's tabs), and a game asks
+    /// its own. A scene with no colliders meets nothing.
+    pub fn in_scene(&self, scene: Entity) -> SceneCollision<'_> {
+        SceneCollision { within: self.world.within(Some(scene.to_bits())) }
+    }
+
+    /// The queries of every scene at once.
+    pub fn everywhere(&self) -> SceneCollision<'_> {
+        SceneCollision { within: self.world.within(None) }
+    }
+
+    /// The first collider on one of `layers` in any scene: see
+    /// [`SceneCollision::raycast`]. A game asks its own scene's
+    /// ([`in_scene`](Self::in_scene)).
+    pub fn raycast(&self, ray: Ray, max_distance: f32, layers: impl Into<CollisionLayers>) -> Option<RayHit> {
+        self.everywhere().raycast(ray, max_distance, layers)
+    }
+
+    /// Every entity on one of `layers` whose collider holds `point`, in any
+    /// scene.
+    pub fn at_point(&self, point: Vec3, layers: impl Into<CollisionLayers>, hit: impl FnMut(Entity)) {
+        self.everywhere().at_point(point, layers, hit)
+    }
+
+    /// Whether any collider on one of `layers`, in any scene, holds `point`.
+    pub fn is_solid(&self, point: Vec3, layers: impl Into<CollisionLayers>) -> bool {
+        self.everywhere().is_solid(point, layers)
+    }
+}
+
+/// The [`Collision`] queries of one scene ([`Collision::in_scene`]), or of
+/// all ([`Collision::everywhere`]); in the world's space, by entity.
+#[derive(Clone, Copy)]
+pub struct SceneCollision<'a> {
+    within: Within<'a>,
+}
+
+impl SceneCollision<'_> {
+    /// okami-geometry's queries, limited the same way (contacts, shape
+    /// casts).
+    pub fn within(&self) -> Within<'_> {
+        self.within
+    }
+
     /// The first collider on one of `layers` (a mask: [`ALL_LAYERS`] for
     /// all) that `ray` meets within `max_distance` (world units: the ray's
     /// `dir` needn't be of length 1).
@@ -313,7 +359,7 @@ impl Collision {
             return None;
         }
         let ray = Ray::new(ray.origin, ray.dir / length);
-        let hit = self.world.raycast(ray, max_distance, &mut context(layers))?;
+        let hit = self.within.raycast(ray, max_distance, &mut context(layers))?;
         let entity = Entity::from_bits(hit.part.last()?);
         Some(RayHit { entity, distance: hit.t, point: hit.point, normal: hit.normal })
     }
@@ -322,7 +368,7 @@ impl Collision {
     /// surface counts).
     pub fn at_point(&self, point: Vec3, layers: impl Into<CollisionLayers>, mut hit: impl FnMut(Entity)) {
         let Some(probe) = Convex::Sphere { radius: 1e-4 }.placed(Mat4::from_translation(point)) else { return };
-        self.world.overlap(&probe, &mut context(layers), |part| {
+        self.within.overlap(&probe, &mut context(layers), |part| {
             if let Some(id) = part.last() {
                 hit(Entity::from_bits(id));
             }
@@ -333,7 +379,7 @@ impl Collision {
     /// Whether any collider on one of `layers` holds `point`.
     pub fn is_solid(&self, point: Vec3, layers: impl Into<CollisionLayers>) -> bool {
         let Some(probe) = Convex::Sphere { radius: 1e-4 }.placed(Mat4::from_translation(point)) else { return false };
-        self.world.any_overlap(&probe, &mut context(layers))
+        self.within.any_overlap(&probe, &mut context(layers))
     }
 }
 
