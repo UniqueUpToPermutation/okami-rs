@@ -166,11 +166,14 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
   needs an answer every step): the ray cast at the object's solid (kept in
   the block, built again when a primitive or the grid changes) and at its
   cutters' own shapes (`ray_into_convex`: they have no surface where they
-  don't cut), the nearest wins; on its primitive, the face hit's nearest
-  corner within reach, else its nearest edge within reach, else the face
-  (reach a distance in world units at the corner's depth, the edge's
-  nearest point's: `reach`, nearer the eye more pixels, 8–24 px for
-  corners, 6–16 px for edges) (`ElementPart::{Vertex, Edge, Face}`: okami-geometry's
+  don't cut), the nearest wins for the face; first, though, the nearest
+  corner of any primitive within reach (on the object or past its
+  outline; one hidden behind the solid, by a ray through its own pixel,
+  left out; a cutter's always in), else the nearest edge within reach,
+  else the face (reach a distance in world units at the corner's depth,
+  the edge's nearest point's: `reach`, nearer the eye more pixels, 14–36 px
+  for corners, 10–24 px for edges; the primitive under the pointer's
+  half a pixel nearer, for corners two share) (`ElementPart::{Vertex, Edge, Face}`: okami-geometry's
   `PrimitiveShape::corners`/`face_loops`/`edges` number them), as
   `ELEMENT_PICKED` to `selection` (its `elements`: a click selects just
   that, Ctrl/Cmd adds or takes away; any other pick or `select` sets

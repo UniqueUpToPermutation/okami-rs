@@ -854,6 +854,12 @@ fn csg_geometry_edit_picks_elements(session: &mut Session) {
     // edge's middle along the front, the top away from the gizmo.
     let (corner, edge, top) = (Vec3::new(-3.0, 0.0, 3.0), Vec3::new(-1.5, 0.0, 3.0), Vec3::new(-1.5, 0.0, -1.0));
     assert_eq!(click(session, screen(corner) + Vec2::new(3.0, -2.0), false, 0), [element(ElementPart::Vertex(6))]);
+    // Just past the outline, off the object: the corner still.
+    assert_eq!(click(session, screen(corner) + Vec2::new(-5.0, 0.0), false, 0), [element(ElementPart::Vertex(6))], "past the outline");
+    // Right on the back bottom corner (0), hidden behind the floor: the back
+    // top one (2), 8 px above it and seen, instead.
+    let hidden = screen(Vec3::new(-3.0, -1.0, -3.0));
+    assert_eq!(click(session, hidden, false, 0), [element(ElementPart::Vertex(2))], "a hidden corner isn't picked");
     assert_eq!(click(session, screen(edge) + Vec2::new(0.0, -2.0), false, 0), [element(ElementPart::Edge([6, 7]))]);
     let face = element(ElementPart::Face("top".into()));
     assert_eq!(click(session, screen(top), false, 0), std::slice::from_ref(&face), "a click: just what's picked");

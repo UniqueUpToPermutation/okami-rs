@@ -480,9 +480,11 @@ has `Hidden`. Editor state, never written to the file.
     click selects a **vertex, edge or face** of a primitive,
     Ctrl/Cmd-click adds to (or takes from) the selection, a click on
     nothing clears it. The ray is cast at the object's solid to find the
-    primitive (and tested against cutters' own shapes, which the solid
-    has no surface of); on that primitive, the nearest vertex within
-    reach of the pointer wins, then the nearest edge, else the face hit;
+    face (and tested against cutters' own shapes, which the solid has no
+    surface of); but first the nearest vertex of any primitive within
+    reach of the pointer wins, on the object or just past its outline
+    (one hidden behind the solid doesn't count; a cutter's always does,
+    its wireframe drawn on top), then the nearest edge, else the face hit;
     reach is a distance in world units at the vertex's (edge's) depth, so
     nearer ones are easier to hit (owner, 2026-12-24), within a few pixels
     at least and a few dozen at most. What a click would pick is always highlighted under the pointer
