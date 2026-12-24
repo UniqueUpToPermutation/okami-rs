@@ -3792,3 +3792,21 @@ up, and both are fixed where they arise rather than in the CSG keeper.
 A first attempt kept the old meshes in the CSG keeper until the new ones
 loaded. It didn't help with edits: the editor remakes the whole scene, so
 the old object and its meshes go with the old root.
+
+## 2026-12-24: brush mode a toggle on the selected brush base; `Hidden`; mesh primitives
+
+Owner's design (csg.md §9).
+- B toggles brush mode. It works on the selected brush base only: a
+  grid's painting tools, or a CSG's geometry editing. The fallback to the
+  file's only grid goes.
+- A new `Hidden` component: not drawn and not picked, still simulated and
+  colliding, inherited by children. `Disabled` is meant to stop
+  simulation too, which it doesn't yet.
+- In CSG brush mode, what face brushes made is hidden. Shift-click
+  selects vertices, edges and faces, and the gizmo moves them; rotating a
+  face tilts it. Face brushes are applied from the palette to the
+  selected faces.
+- Brushes needn't be convex. Primitives that can't stay boxes or wedges
+  become closed polygon meshes, kept as a half-edge structure while
+  editing and stored as vertices, face loops and face names. The BSP
+  already takes any closed solid.

@@ -261,7 +261,7 @@ cargo doc -p okami-visual --no-deps --open           # browse the public API
   the root, per-scene structures (collision) per root, blocks keep their own state, only blocks
   without children process; replaces [scenes-and-state](docs/design/scenes-and-state.md)
   (superseded: several ECS databases and stateless blocks, dropped)
-- [design/csg.md](docs/design/csg.md): **CSG objects and face brushes** (decided, 2026-12-24; steps 1–5 built):
+- [design/csg.md](docs/design/csg.md): **CSG objects and face brushes** (decided, 2026-12-24; steps 1–5 built; §9 decided: B a toggle working on the selected brush base, `Hidden` (not drawn, still simulated), CSG geometry edited by Shift-selecting vertices, edges and faces, non-convex half-edge mesh primitives):
   boxes and wedges combined (union, subtract, intersect) under a `Csg` entity, made at run time;
   each face of the solid keeps its identity and is finished by a face brush (the brush-type
   system; first the `material` type: one mesh per material, planar UVs); a triangle-mesh collider

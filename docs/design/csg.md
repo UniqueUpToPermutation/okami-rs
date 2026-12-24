@@ -1,6 +1,6 @@
 # CSG objects and face brushes
 
-Decided, 2026-12-24; steps 1–5 built. Level geometry built from simple solids combined
+Decided, 2026-12-24; steps 1–5 built; brush mode and editing geometry decided (§9). Level geometry built from simple solids combined
 (union, subtract, intersect), each face of the result finished by a **face
 brush**: at first a material, later anything a brush type makes. Made at
 run time, in the sim, Play and the editor, as voxel grids are.
@@ -181,7 +181,8 @@ Tangents from the projection, for normal maps.
   scales them; a subtract or intersect primitive drawn as a wireframe
   (debug drawing) when selected, since it has no faces of its own.
 - **Face mode** (a key, like B for painting; built without the mode: a
-  click on the object picks both, see "As built (step 5)"): a click picks a face: the
+  click on the object picks both, see "As built (step 5)"; replaced by
+  brush mode's geometry editing, §9): a click picks a face: the
   ray against the object's solid on the CPU (the ID pass knows entities,
   not faces). The face is outlined; its brush in Properties, edited into
   the primitive's `faces`.
@@ -377,3 +378,131 @@ Tangents from the projection, for normal maps.
 
 Inline face brushes first (decision 5); no nesting (decision 6);
 subtractions after unions (decision 7).
+
+## 9. Brush mode and editing geometry (decided, owner, 2026-12-24)
+
+Replaces step 5's face picking (no mode: a click selected a primitive and
+its face) and the painting tool's choice of grid (the selected one, else
+the file's only grid).
+
+### Brush mode is a toggle
+
+**B toggles brush mode**, apart from the gizmo's W/E/R. What it does
+depends on the selected **brush base**:
+
+| Selected | Brush mode |
+|---|---|
+| A voxel or pixel grid (or what one of its brushes made) | The grid's painting tools (placement: click, drag, rectangle, box; replace; erase) and its sets in the Brush Palette, as painting works today |
+| A CSG object or one of its primitives | **Geometry editing** (below) |
+| Nothing, or anything else | Nothing: clicks select as usual, the palette says "Select a grid or CSG object" |
+
+The grid fallback (the file's only grid) goes: brush mode works on what
+is selected and nothing else.
+
+### `Hidden`: drawn no more, still simulated
+
+A new engine component, beside `Disabled`:
+
+- **`Hidden`**: the entity and everything under it **aren't drawn**, and
+  **can't be picked** (no clicking what you can't see), but they're
+  **simulated** as before: their blocks run, **they collide**.
+- **`Disabled`**: not simulated either. *As built it does less*: on a
+  scene root, the scene's views aren't drawn, and nothing else. Making it
+  stop simulation (queries and blocks leaving it out) is its own step.
+
+The renderer leaves hidden entities out where it leaves out a disabled
+scene (visibility, the ID pass): an entity is hidden if it or an ancestor
+has `Hidden`. Editor state, never written to the file.
+
+### Geometry editing (a CSG selected, brush mode on)
+
+- **What the face brushes made is hidden**: every `CsgMade` entity but
+  the object's meshes (a lamp's light, grass tufts) gets `Hidden` while
+  brush mode is on, and loses it when it's turned off or the selection
+  leaves the object. The meshes (the geometry) stay drawn.
+- **Selecting:**
+  - A plain click selects a whole primitive (the brush).
+  - **Shift-click** selects a **vertex, edge or face** of a primitive
+    instead; Shift+Ctrl/Cmd-click adds to (or takes from) the selection.
+    The ray is cast at the object's solid to find the primitive (and
+    tested against cutters' own shapes, which the solid has no surface
+    of); on that primitive, the nearest vertex within a few pixels of the
+    pointer wins, then the nearest edge, else the face hit.
+  - While Shift is held, the element under the pointer is highlighted
+    (vertex dots, edge lines, a face tint); selected ones are drawn in
+    yellow, as a selected face is now.
+- **Transforming:** W/E/R act on the selected elements, about their
+  centre (a face or an edge is its vertices). Moving snaps to the
+  object's `grid`. **Rotating a face tilts it** (about its centre, its
+  neighbours following), scaling scales the selection's vertices about
+  their centre. A whole primitive selected moves as an entity, as now.
+- **Face brushes:** Shift-select faces, then click a tile in the Brush
+  Palette: each selected face gets that brush (its `faces.<name>`), one
+  edit. Ctrl/Cmd-click on a tile takes their brushes away (back to the
+  object's). Dropping a material on a face still sets it. The selected
+  face's brush is also edited in Properties (`Face: <name>`, step 5).
+- **The palette's tiles** for a CSG: the presets of the face brush sets
+  the object names (`Csg { sets = [...] }`, made in content: a
+  generator's `face_brushes` output, each preset a name, a type and its
+  properties, e.g. "stone floor" = `material` stone at `uv.scale` 2),
+  else the game's face brush types (their defaults) and a `material` tile
+  per material in the content folder.
+
+### Primitives that aren't boxes: half-edge meshes
+
+Moving a face along its normal keeps a box a box (a resize: `size` and
+`translation` written). Anything else (an edge, a vertex, a tilted face)
+can't be written as a box or a wedge. A brush **needn't be convex**, so
+the new primitive is a **closed polygon mesh**, kept as a **half-edge
+structure** while editing:
+
+```toml
+[entity.CsgShape]
+shape = { mesh = { vertices = [[-1, 0, -1], [1, 0, -1], ...],
+                   faces = [[0, 1, 2, 3], [4, 5, 6, 7], ...],
+                   names = ["bottom", "top", ...] } }
+faces.top = { type = "material", material = "#stone.material" }
+```
+
+- **In the file:** vertices (in the primitive's space), faces as loops of
+  vertex indices (counter-clockwise from outside), and each face's name
+  (box and wedge faces keep theirs; new ones are `f<n>`). The half-edge
+  structure (twins, next, the faces round a vertex) is built from these
+  when editing and in okami-geometry; the file stays plain.
+- **A box or wedge turns into a mesh** the first time an edit can't keep
+  it one (an edge or vertex moved, a face tilted). Its face names carry
+  over, so its face brushes stay.
+- **The CSG needs nothing new in kind:** the BSP (csg.js's) works on any
+  closed solid, convex or not. A mesh primitive is its faces as polygons,
+  each keeping its `FaceId` (the face's index).
+- **It must stay a solid:** closed, every edge shared by exactly two
+  faces, faces not crossing each other. An edit that would break this is
+  refused (the gizmo stops at the last valid place). Cheap checks first
+  (manifold from the half-edges), the crossing test on the faces touched.
+- **Faces bent out of plane** (a vertex of a quad moved off its plane):
+  to decide. Proposed: the face is split into triangles along its
+  shortest diagonal, each keeping the face's name and brush (a face brush
+  then sees several polygons, as after a cut).
+
+### Steps
+
+1. **Brush mode follows the selection** for grids: the toggle, the
+   painting tools only for a selected grid, the palette's empty state.
+2. **`Hidden`** (okami-ecs; the renderer's visibility and ID pass;
+   inherited), and CSG brush mode hiding what face brushes made.
+3. **Element selection:** Shift-click picking vertices, edges and faces,
+   hover and selection drawing; face brushes applied from the palette
+   (the automatic tiles).
+4. **Push and pull:** faces of boxes and wedges moved along their
+   normals (resizes).
+5. **Mesh primitives:** the `mesh` shape, the half-edge structure,
+   validity checks; vertices and edges moved, faces tilted; boxes and
+   wedges turned into meshes on the first such edit.
+6. **Face brush sets in content:** the `face_brushes` output and
+   `Csg.sets`.
+
+### Open
+
+- Faces bent out of plane: split into triangles (proposed), or refuse
+  the move.
+- Whether a mesh primitive whose faces become coplanar again merges them.
