@@ -261,6 +261,11 @@ cargo doc -p okami-visual --no-deps --open           # browse the public API
   the root, per-scene structures (collision) per root, blocks keep their own state, only blocks
   without children process; replaces [scenes-and-state](docs/design/scenes-and-state.md)
   (superseded: several ECS databases and stateless blocks, dropped)
+- [design/csg.md](docs/design/csg.md): **CSG objects and face brushes** (draft, 2026-12-24):
+  boxes and wedges combined (union, subtract, intersect) under a `Csg` entity, made at run time;
+  each face of the solid keeps its identity and is finished by a face brush (the brush-type
+  system; first the `material` type: one mesh per material, planar UVs); a triangle-mesh collider
+  by default
 - [design/tags.md](docs/design/tags.md): **tags** (built, 2026-12-11): the project's collection, hash
   sets of entities in the world, `child { tag }` in behaviours
 - [design/projects.md](docs/design/projects.md): **projects with okami as a submodule** (built,
