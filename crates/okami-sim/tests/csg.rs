@@ -9,8 +9,9 @@ use okami_block::{Block, In, Io, Ports};
 use okami_ecs::{DynamicDelta, Ecs, Entity, Parent, Prefab, PrefabBackend, PrefabInstance};
 use okami_geometry::Ray;
 use okami_sim::{
-    ALL_LAYERS, COLLISION_WORLD, Collider, ColliderShape, Collision, Csg, CsgMade, CsgShape, GameBlock, KinematicBody, KinematicMotion,
-    SimParallel, SimSettings,
+    ALL_LAYERS, COLLISION_WORLD, Collider, ColliderShape, Collision, Csg, CsgMade, CsgShape, FaceMade, GameBlock, KinematicBody,
+    KinematicMotion, SimParallel, SimSettings,
+    voxel::{MadeEntity, VoxelTypes},
 };
 use okami_visual::okami_asset::{ContentPort, Registry};
 use okami_visual::{Transform, glam::Vec3, static_mesh::MeshDraw};
@@ -212,4 +213,63 @@ fn a_body_stands_on_a_csg_floor_and_walks_up_its_ramp() {
     assert!((feet.z + 2.0).abs() < 0.3, "walked to z = -2: {feet}");
     let height = (-1.0 - feet.z) / 4.0;
     assert!((feet.y - height).abs() < 0.08, "on the slope, {height} high: {feet}");
+}
+
+/// A marker a face brush type puts on what it makes: its face's name and
+/// the type's `height` property.
+#[derive(Debug, Clone, PartialEq)]
+struct Tuft {
+    face: String,
+    height: f32,
+}
+
+impl okami_ecs::Component for Tuft {}
+
+#[derive(serde::Deserialize, Default)]
+#[serde(default)]
+struct Grass {
+    height: f32,
+}
+
+/// A game's face brush type: the face isn't drawn, and a tuft stands at its
+/// middle, `height` above it. A face naming a type there isn't is drawn in
+/// the default material.
+#[test]
+fn a_games_face_brush_type_makes_its_faces() {
+    let ecs = Ecs::new();
+    let room = {
+        let mut world = ecs.world_mut();
+        let room = world.spawn();
+        world.insert(room, Transform::default());
+        world.insert(room, Csg::default());
+        let block = world.spawn();
+        world.insert(block, Parent::new(room));
+        world.insert(block, Transform::from_translation(Vec3::new(0.0, 0.5, 0.0)));
+        let shape = "shape = { box = { size = [2, 1, 2] } }\nfaces.top = { type = \"grass\", height = 0.25 }\nfaces.left = { type = \"moss\" }";
+        world.insert(block, toml::from_str::<CsgShape>(shape).unwrap());
+        room
+    };
+    let mut types = VoxelTypes::default();
+    types.faces.add::<Grass>("grass", |p, face| {
+        let at = face.centre + face.normal * p.height;
+        FaceMade::hidden().with(
+            MadeEntity::new("tuft").with(Tuft { face: face.name.to_owned(), height: p.height }).with(Transform::from_translation(at)),
+        )
+    });
+    let settings = SimSettings { deltas: 1000, fixed_dt: Some(0.1), ..SimSettings::default() };
+    let mut ws = okami_sim::workstream_with_parallel(&settings, &ecs, SimParallel::default().with_voxels(types)).unwrap();
+    ws.step();
+    ws.step();
+    let world = ecs.world();
+    let tufts: Vec<_> = world.entities().filter(|&e| world.get::<Tuft>(e).is_some()).collect();
+    assert_eq!(tufts.len(), 1);
+    let tuft = tufts[0];
+    assert_eq!(world.get::<Tuft>(tuft), Some(&Tuft { face: "top".into(), height: 0.25 }));
+    assert_eq!(world.get::<Transform>(tuft).unwrap().translation, Vec3::new(0.0, 1.25, 0.0), "above the top's middle");
+    assert_eq!(world.get::<Parent>(tuft).map(|p| p.get()), Some(room));
+    assert_eq!(world.get::<CsgMade>(tuft).map(|m| m.object), Some(room));
+    // The top isn't drawn: five faces of two triangles, three vertices each
+    // (the left, an unknown type, in the default material like the rest).
+    let drawn: u32 = world.entities().filter_map(|e| world.get::<MeshDraw>(e)?.mesh.get().map(|m| m.vertices)).sum();
+    assert_eq!(drawn, 5 * 2 * 3);
 }

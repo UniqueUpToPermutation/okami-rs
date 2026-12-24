@@ -638,7 +638,7 @@ fn kind_of<D: Dim>() -> GridKind {
 /// dimension.
 type ContentType = (Arc<str>, Arc<dyn std::any::Any + Send + Sync>, GridKind);
 
-/// A game's brush types (voxel and pixel) and chunk generators, by name:
+/// A game's brush types (voxel, pixel and CSG faces) and chunk generators, by name:
 /// factories, so the sim, the play and the editor each build their own
 /// blocks. A type's name names one type, of one dimension. Cheap to clone.
 #[derive(Clone, Default)]
@@ -656,6 +656,8 @@ pub struct VoxelTypes {
     content_defaults: Vec<(Arc<str>, GridKind, content::TypeDefaults)>,
     /// What loads content brush sets (none: their brushes make nothing).
     brush_sets: Option<ContentPort<BrushSet>>,
+    /// CSG objects' face brush types (design/csg.md step 4).
+    pub faces: crate::csg::FaceBrushTypes,
 }
 
 /// A brush type's icon in the scene editor's palette: an image (a texture

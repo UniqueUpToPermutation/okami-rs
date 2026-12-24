@@ -36,12 +36,12 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use crate::{Collider, ColliderShape, layers::CollisionLayers};
+use crate::{Collider, ColliderShape, layers::CollisionLayers, voxel::MadeEntity};
 
 use glam::{Mat4, Vec2, Vec3};
 use okami_block::{Block, In, Io, Out, Outbox, Ports};
-use okami_ecs::{Changed, Children, Component, Despawn, Entity, Parent, Query, Spawn, Store};
-use okami_geometry::{CsgOp, CsgPrimitive, CsgSolid, PrimitiveShape};
+use okami_ecs::{Changed, Children, Component, Despawn, DynamicStore, Entity, Parent, Query, Spawn, Store};
+use okami_geometry::{CsgOp, CsgPrimitive, CsgSolid, FaceId, PrimitiveShape};
 use okami_visual::{
     Transform,
     okami_asset::{
@@ -130,22 +130,56 @@ pub enum Operation {
     Subtract,
 }
 
-/// What finishes a face of a CSG object, by its `type`.
+/// What finishes a face of a CSG object, by its `type`: the engine's
+/// `material`, or a type of the game's ([`Game::face_brush_type`](crate::Game::face_brush_type)),
+/// its other fields the type's properties.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "lowercase")]
+#[serde(try_from = "toml::Table", into = "toml::Table")]
 pub enum FaceBrush {
-    /// Drawn in a material.
+    /// `type = "material"`: drawn in a material.
     Material(MaterialBrush),
+    /// A game's type, by name, and its properties (read as the type's
+    /// own when the face is made).
+    Game { kind: String, properties: toml::Table },
+}
+
+impl TryFrom<toml::Table> for FaceBrush {
+    type Error = String;
+
+    fn try_from(mut table: toml::Table) -> Result<Self, String> {
+        let kind = match table.remove("type") {
+            Some(toml::Value::String(kind)) => kind,
+            Some(other) => return Err(format!("a face brush's `type` is a name, not {other}")),
+            None => return Err("a face brush needs a `type` (\"material\", or one of the game's)".into()),
+        };
+        if kind == "material" {
+            // Through serde: a `material` path loads in the file's context.
+            let brush = MaterialBrush::deserialize(toml::Value::Table(table)).map_err(|e| e.to_string())?;
+            return Ok(FaceBrush::Material(brush));
+        }
+        Ok(FaceBrush::Game { kind, properties: table })
+    }
+}
+
+impl From<FaceBrush> for toml::Table {
+    fn from(brush: FaceBrush) -> Self {
+        let (kind, mut table) = match brush {
+            FaceBrush::Material(b) => ("material".to_owned(), toml::Table::try_from(b).unwrap_or_default()),
+            FaceBrush::Game { kind, properties } => (kind, properties),
+        };
+        table.insert("type".into(), toml::Value::String(kind));
+        table
+    }
 }
 
 /// The `material` face brush: its faces drawn in `material` (the engine's
 /// default without one), one mesh per material for the whole object.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct MaterialBrush {
     pub material: Option<Resource<Material>>,
     /// Make triangles for the face (false: nothing drawn; it still
-    /// collides, once CSG objects have colliders).
+    /// collides).
     pub emit: bool,
     pub uv: FaceUv,
 }
@@ -187,6 +221,114 @@ impl FaceUv {
         let turned = Vec2::from_angle(self.rotation.to_radians()).rotate(planar);
         let scale = if self.scale.abs() > f32::EPSILON { self.scale } else { 1.0 };
         turned / scale + self.offset
+    }
+}
+
+impl MaterialBrush {
+    /// Drawn in `material`.
+    pub fn new(material: Resource<Material>) -> Self {
+        Self { material: Some(material), ..Self::default() }
+    }
+
+    /// With texture coordinates laid by `uv`.
+    pub fn with_uv(mut self, uv: FaceUv) -> Self {
+        self.uv = uv;
+        self
+    }
+}
+
+/// A face of a CSG object, as a face brush type sees it: in the object's
+/// space (what it makes goes under the object, so it's placed there too).
+#[derive(Debug, Clone)]
+pub struct Face<'a> {
+    pub object: Entity,
+    /// The primitive whose face it is (on a subtract, the hole's).
+    pub primitive: Entity,
+    /// Its name on the primitive's shape (`top`, `slope`...).
+    pub name: &'a str,
+    /// Which way it faces, unit length.
+    pub normal: Vec3,
+    /// What's left of it after CSG: convex polygons, counter-clockwise
+    /// seen from the front. Several where cuts split it.
+    pub polygons: Vec<Vec<Vec3>>,
+    pub area: f32,
+    /// Its middle (by area).
+    pub centre: Vec3,
+}
+
+/// What a face brush type makes of a face: how the face is drawn (or not),
+/// and entities of its own, under the object.
+#[derive(Debug)]
+pub struct FaceMade {
+    /// Drawn as the `material` brush would (`None`: not drawn; it still
+    /// collides).
+    pub look: Option<MaterialBrush>,
+    pub entities: Vec<MadeEntity>,
+}
+
+impl Default for FaceMade {
+    /// Drawn in the engine's default material, nothing more.
+    fn default() -> Self {
+        Self { look: Some(MaterialBrush::default()), entities: Vec::new() }
+    }
+}
+
+impl FaceMade {
+    /// Drawn by `brush`.
+    pub fn drawn(brush: MaterialBrush) -> Self {
+        Self { look: Some(brush), entities: Vec::new() }
+    }
+
+    /// Not drawn (it still collides).
+    pub fn hidden() -> Self {
+        Self { look: None, entities: Vec::new() }
+    }
+
+    /// With `entity` made too (under the object; its `parent` names
+    /// another of this face's).
+    pub fn with(mut self, entity: MadeEntity) -> Self {
+        self.entities.push(entity);
+        self
+    }
+}
+
+type FaceFn = Arc<dyn Fn(&toml::Table, &Face<'_>) -> Result<FaceMade, String> + Send + Sync>;
+
+/// The game's face brush types, by name: given to [`CsgKeeper`].
+#[derive(Clone, Default)]
+pub struct FaceBrushTypes {
+    types: HashMap<String, FaceFn>,
+}
+
+impl std::fmt::Debug for FaceBrushTypes {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_set().entries(self.types.keys()).finish()
+    }
+}
+
+impl FaceBrushTypes {
+    /// A type named `name`: its properties read as `P` (missing ones its
+    /// default's), `make` what it makes of a face.
+    pub fn add<P: serde::de::DeserializeOwned + Default + 'static>(
+        &mut self,
+        name: &str,
+        make: impl Fn(&P, &Face<'_>) -> FaceMade + Send + Sync + 'static,
+    ) -> &mut Self {
+        let read = move |properties: &toml::Table, face: &Face<'_>| {
+            let p = if properties.is_empty() {
+                P::default()
+            } else {
+                P::deserialize(toml::Value::Table(properties.clone())).map_err(|e| e.to_string())?
+            };
+            Ok(make(&p, face))
+        };
+        self.types.insert(name.to_owned(), Arc::new(read));
+        self
+    }
+
+    /// The types' names.
+    pub fn names(&self) -> impl Iterator<Item = &str> {
+        self.types.keys().map(String::as_str)
     }
 }
 
@@ -259,6 +401,10 @@ pub struct CsgKeeper {
     pub draws: Out<Store<MeshDraw>>,
     #[output]
     pub colliders: Out<Store<Collider>>,
+    /// The components of what face brush types made (`Transform`s go
+    /// through `transforms`, typed).
+    #[output]
+    pub components: Out<DynamicStore>,
     /// The meshes made, to content (which mails them to the renderer).
     #[outbox(requests = Mesh::LOAD)]
     pub meshes: Outbox<LoadRequest<Mesh>>,
@@ -269,9 +415,15 @@ pub struct CsgKeeper {
     /// The default material's load.
     #[outbox(requests = Material::LOAD)]
     pub materials: Outbox<LoadRequest<Material>>,
+    /// The game's face brush types.
+    #[state]
+    types: FaceBrushTypes,
     /// Which object each primitive was built into.
     #[state]
     owners: HashMap<Entity, Entity>,
+    /// Faces whose brush failed, said once (object, type).
+    #[state]
+    warned: std::collections::HashSet<(Entity, String)>,
     /// Builds so far: each build's meshes have paths of their own.
     #[state]
     builds: u64,
@@ -294,6 +446,13 @@ fn queued<T: Asset>() -> Queued<T> {
 
 impl Default for CsgKeeper {
     fn default() -> Self {
+        Self::new(FaceBrushTypes::default())
+    }
+}
+
+impl CsgKeeper {
+    /// With the game's face brush types.
+    pub fn new(types: FaceBrushTypes) -> Self {
         Self {
             objects_changed: In::default(),
             shapes_changed: In::default(),
@@ -309,10 +468,13 @@ impl Default for CsgKeeper {
             marks: Out::default(),
             draws: Out::default(),
             colliders: Out::default(),
+            components: Out::default(),
             meshes: Outbox::default(),
             collision_meshes: Outbox::default(),
             materials: Outbox::default(),
+            types,
             owners: HashMap::new(),
+            warned: Default::default(),
             builds: 0,
             default_material: None,
             mesh_port: queued(),
@@ -370,6 +532,7 @@ impl Block for CsgKeeper {
         let mut marks = io.write(self.marks);
         let mut draws = io.write(self.draws);
         let mut colliders = io.write(self.colliders);
+        let mut components = io.write(self.components);
         for object in dirty {
             let Some((csg, children)) = objects.get(object) else { continue };
             let mut primitives = Vec::new();
@@ -408,18 +571,40 @@ impl Block for CsgKeeper {
                 }
             }
 
+            // Each face's look, by its brush; game types make entities too.
+            let mut looks: HashMap<FaceId, Option<MaterialBrush>> = HashMap::new();
+            for (id, polygons) in solid.faces() {
+                let Some(shape) = shape_of.get(&id.primitive) else { continue };
+                let name = shape.primitive().face_names().get(usize::from(id.face)).copied().unwrap_or("");
+                let made = match shape.faces.get(name).or(csg.brush.as_ref()) {
+                    None => FaceMade::default(),
+                    Some(FaceBrush::Material(b)) => FaceMade { look: b.emit.then(|| b.clone()), entities: Vec::new() },
+                    Some(FaceBrush::Game { kind, properties }) => {
+                        let face = face_of(object, Entity::from_bits(id.primitive), name, &polygons);
+                        let made = match self.types.types.get(kind) {
+                            Some(make) => make(properties, &face),
+                            None => Err(format!("no face brush type `{kind}` (the game's: {:?})", self.types)),
+                        };
+                        match made {
+                            Ok(made) => made,
+                            Err(err) => {
+                                if self.warned.insert((object, kind.clone())) {
+                                    log::warn!("csg: object {object:?}, face `{name}`: {err}; drawn in the default material");
+                                }
+                                FaceMade::default()
+                            }
+                        }
+                    }
+                };
+                spawn_made(object, made.entities, &mut spawn, &mut parents, &mut marks, &mut transforms, &mut components);
+                looks.insert(id, made.look);
+            }
+
             // The triangles by material (`None`: the default), in the order met.
             let mut parts: Vec<(Option<Resource<Material>>, MeshParts)> = Vec::new();
-            let default_uv = FaceUv::default();
             for triangle in triangles {
-                let Some(shape) = shape_of.get(&triangle.face.primitive) else { continue };
-                let name = shape.primitive().face_names().get(usize::from(triangle.face.face)).copied().unwrap_or("");
-                let brush = shape.faces.get(name).or(csg.brush.as_ref());
-                let (material, uv) = match brush {
-                    Some(FaceBrush::Material(b)) if !b.emit => continue,
-                    Some(FaceBrush::Material(b)) => (b.material.clone(), &b.uv),
-                    None => (None, &default_uv),
-                };
+                let Some(Some(look)) = looks.get(&triangle.face) else { continue };
+                let (material, uv) = (look.material.clone(), &look.uv);
                 let path = |m: &Option<Resource<Material>>| m.as_ref().map(|r| r.path().to_owned());
                 let wanted = path(&material);
                 let i = match parts.iter().position(|(m, _)| path(m) == wanted) {
@@ -458,6 +643,50 @@ impl Block for CsgKeeper {
         }
         for request in self.collision_port.1.lock().unwrap_or_else(|p| p.into_inner()).drain(..) {
             io.send(self.collision_meshes, request);
+        }
+    }
+}
+
+/// `polygons` (a face's, after CSG) as a face brush type sees them.
+fn face_of<'a>(object: Entity, primitive: Entity, name: &'a str, polygons: &[&okami_geometry::CsgPolygon]) -> Face<'a> {
+    let normal = polygons.first().map_or(Vec3::Y, |p| p.plane.normal.as_vec3());
+    let (mut area, mut weighted) = (0.0, Vec3::ZERO);
+    for p in polygons {
+        let a = p.area() as f32;
+        let middle = p.vertices.iter().map(|v| v.as_vec3()).sum::<Vec3>() / p.vertices.len().max(1) as f32;
+        area += a;
+        weighted += middle * a;
+    }
+    let centre = if area > 0.0 { weighted / area } else { Vec3::ZERO };
+    let polygons = polygons.iter().map(|p| p.vertices.iter().map(|v| v.as_vec3()).collect()).collect();
+    Face { object, primitive, name, normal, polygons, area, centre }
+}
+
+/// What a face brush type made, under `object`.
+fn spawn_made(
+    object: Entity,
+    entities: Vec<MadeEntity>,
+    spawn: &mut Spawn,
+    parents: &mut Store<Parent>,
+    marks: &mut Store<CsgMade>,
+    transforms: &mut Store<Transform>,
+    components: &mut DynamicStore,
+) {
+    let ids: Vec<Entity> = entities.iter().map(|_| spawn.spawn()).collect();
+    let named: HashMap<&str, Entity> = entities.iter().zip(&ids).map(|(e, &id)| (e.name.as_str(), id)).collect();
+    let parent_of: Vec<Entity> =
+        entities.iter().map(|e| e.parent.as_deref().and_then(|p| named.get(p).copied()).unwrap_or(object)).collect();
+    for ((entity, id), parent) in entities.into_iter().zip(ids).zip(parent_of) {
+        parents.set(id, Parent::new(parent));
+        marks.set(id, CsgMade { object });
+        for component in entity.components {
+            if component.as_any().is::<Transform>() {
+                if let Ok(transform) = component.into_any().downcast::<Transform>() {
+                    transforms.set(id, *transform);
+                }
+            } else {
+                components.set(id, component);
+            }
         }
     }
 }
@@ -507,6 +736,29 @@ mod tests {
         assert_eq!(slope.uv, FaceUv { scale: 0.5, offset: Vec2::ZERO, rotation: 90.0 });
         let object: Csg = toml::from_str("").unwrap();
         assert_eq!(object, Csg::default());
+    }
+
+    #[test]
+    fn face_brushes_of_the_games_types_keep_their_properties() {
+        let shape: CsgShape = toml::from_str(
+            r#"
+            faces.top = { type = "grass", height = 0.3 }
+            faces.left = { type = "material", emit = false }
+            "#,
+        )
+        .unwrap();
+        let mut properties = toml::Table::new();
+        properties.insert("height".into(), toml::Value::Float(0.3));
+        assert_eq!(shape.faces["top"], FaceBrush::Game { kind: "grass".into(), properties });
+        // Written back as read.
+        let top = toml::Table::from(shape.faces["top"].clone());
+        assert_eq!(top["type"].as_str(), Some("grass"));
+        assert_eq!(top["height"].as_float(), Some(0.3));
+        let left = toml::Table::from(shape.faces["left"].clone());
+        assert_eq!((left["type"].as_str(), left["emit"].as_bool()), (Some("material"), Some(false)));
+        // A brush needs its type; a material brush knows its fields.
+        assert!(toml::from_str::<CsgShape>("faces.top = { height = 1 }").is_err());
+        assert!(toml::from_str::<CsgShape>("faces.top = { type = \"material\", colour = 1 }").is_err());
     }
 
     #[test]

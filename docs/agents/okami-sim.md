@@ -350,6 +350,11 @@ inserted into the registry through a `ContentPort::from_fn` that queues the
 requests, then sent through the block's `Outbox<LoadRequest<Mesh>>` (which
 requests `Mesh::LOAD`), so content passes them on to the renderer.
 
+A face whose brush is a game's type (`Game::face_brush_type`, kept in
+`VoxelTypes::faces`) is made by calling the type in the keeper:
+`FaceMade` gives the face's look and entities, spawned under the object
+like the meshes (typed `Transform`s, the rest through `Out<DynamicStore>`).
+
 It also makes the object's collider: every face's triangles welded into a
 `CollisionMesh` (sent through `Outbox<LoadRequest<CollisionMesh>>`), on its
 own `CsgMade` entity with a `Collider` on the `Csg`'s `layers`/`mask`.

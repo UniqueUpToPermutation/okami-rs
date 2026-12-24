@@ -1,6 +1,6 @@
 # CSG objects and face brushes
 
-Decided, 2026-12-24; steps 1–3 built. Level geometry built from simple solids combined
+Decided, 2026-12-24; steps 1–4 built. Level geometry built from simple solids combined
 (union, subtract, intersect), each face of the result finished by a **face
 brush**: at first a material, later anything a brush type makes. Made at
 run time, in the sim, Play and the editor, as voxel grids are.
@@ -291,6 +291,37 @@ Tangents from the projection, for normal maps.
 - Tests (`okami-sim/tests/csg.rs`): rays hit an undrawn top face and the
   floor of a pit cut out; a kinematic capsule falls onto a CSG floor and
   walks up a wedge at the slope's height.
+
+## As built (step 4: the game's face brush types)
+
+- `Game::face_brush_type::<P>(name, make)`, `make(&P, &Face) -> FaceMade`.
+  `P` is read from the brush's fields (other than `type`), missing ones
+  from `P::default()`. `Face { object, primitive, name, normal,
+  polygons, area, centre }` is in the object's space (convex polygons,
+  counter-clockwise from the front; several where cuts split the face).
+  `FaceMade { look: Option<MaterialBrush>, entities: Vec<MadeEntity> }`:
+  `FaceMade::drawn(brush)`, `hidden()` (not drawn, still collides),
+  `default()` (the checker), `.with(entity)`. Its entities go under the
+  object (a `parent` naming another of the same face's), marked
+  `CsgMade`, and are made again with the object.
+- **No per-type blocks**, unlike the voxel brushes and unlike §4's
+  diagram: the keeper calls the types itself, as `ContentBrushes` does
+  content brush types. The object is rebuilt whole and its meshes need
+  every face's look before they can be built, so a round trip through
+  other blocks would add a step of lag. `FaceBrushTypes` (name →
+  function) lives in `VoxelTypes::faces`, the game's brush registry,
+  which already reaches the sim, Play and the editor.
+- `FaceBrush` is `Material(MaterialBrush)` or `Game { kind, properties }`,
+  read from and written back to a TOML table (`try_from`/`into`):
+  `type = "material"` must have only the material brush's fields, and any
+  other `type` is the game's. A face naming a type the game doesn't have
+  is drawn in the default material, with a warning once per object and type.
+- Tests: `okami-sim/tests/csg.rs`'s `a_games_face_brush_type_makes_its_faces`
+  (a hidden top with a tuft above its middle, from the type's property;
+  an unknown type drawn); `csg.rs`'s parsing test.
+- Not yet: the editor offering the game's face brush types and their
+  default properties (step 5, as content brush types'
+  `OKAMI_DESCRIBE=brush_types` are).
 
 ## 8. Answered (owner, 2026-12-24)
 

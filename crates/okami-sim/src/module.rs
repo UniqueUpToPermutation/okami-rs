@@ -214,6 +214,29 @@ impl<'a> Game<'a> {
         self
     }
 
+    /// A face brush type of CSG objects' (design/csg.md): what a face whose
+    /// brush has `type = name` is drawn as, and what it makes. Its other
+    /// fields are its properties, read as `P` (missing ones its default's).
+    /// What it makes goes under the object, placed in its space, and is
+    /// made again whenever the object is.
+    ///
+    /// ```ignore
+    /// #[derive(serde::Deserialize, Default)]
+    /// struct Lava { damage: f32 }
+    /// game.face_brush_type::<Lava>("lava", |p, face| {
+    ///     FaceMade::drawn(MaterialBrush::new(lava.clone()))
+    ///         .with(MadeEntity::new("hurt").with(Hurts(p.damage)).with(Transform::from_translation(face.centre)))
+    /// });
+    /// ```
+    pub fn face_brush_type<P: serde::de::DeserializeOwned + Default + 'static>(
+        &mut self,
+        name: &str,
+        make: impl Fn(&P, &crate::csg::Face<'_>) -> crate::csg::FaceMade + Send + Sync + 'static,
+    ) -> &mut Self {
+        self.voxels.faces.add::<P>(name, make);
+        self
+    }
+
     /// A pixel brush type made of a function: what a cell makes when it's
     /// painted (kept while its neighbours change, gone when it's erased).
     pub fn pixel_brush_fn(

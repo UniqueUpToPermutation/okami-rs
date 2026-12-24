@@ -84,7 +84,7 @@ pub use layers::{
 };
 pub use kinematic::{BodyInput, KinematicBody, KinematicContact, KinematicMotion, MoveKinematicBodies, move_bodies, BodyCommand, BodyCommandLinks, BodyCommands};
 pub use module::{Game, GameFn, SimModule, SimSettings};
-pub use csg::{Csg, CsgKeeper, CsgMade, CsgShape, FaceBrush, FaceUv, MaterialBrush};
+pub use csg::{Csg, CsgKeeper, CsgMade, CsgShape, Face, FaceBrush, FaceBrushTypes, FaceMade, FaceUv, MaterialBrush};
 pub use navigation::{NavEdge, NavGraph, NavPath};
 pub use scene2d::Scene2D;
 /// What a game's behaviour blocks are described and given with.
