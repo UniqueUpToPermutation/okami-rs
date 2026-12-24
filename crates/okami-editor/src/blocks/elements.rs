@@ -76,8 +76,8 @@ type SolidKey = (u32, Vec<(Entity, CsgShape, Option<Transform>)>);
 ///
 /// Picked on the CPU, not by the renderer's ID pass (only the object
 /// matters, and hovering needs an answer every step): the ray is cast at
-/// the object's solid and at its cutters' own shapes (they have no
-/// surface where they don't cut) for the face under the pointer; the
+/// the object's solid for the face seen under the pointer (a cutter's
+/// only where it cuts: elsewhere it has no surface); the
 /// nearest corner of any primitive within reach of the pointer wins (on the
 /// object or past its outline, hidden behind the solid or not, those in
 /// sight winning a near tie: [`IN_SIGHT_PX`]; a hidden one within a few
@@ -221,23 +221,9 @@ impl Elements {
         }
         let solid = &self.solids.get(&object)?.1;
         // (how far along the ray, the primitive, its face)
-        let mut best: Option<(f32, Entity, usize)> =
-            solid.raycast(origin, direction).map(|(face, t)| (t, Entity::from_bits(face.primitive), usize::from(face.face)));
-        for &child in children {
-            let Some((shape, transform)) = shapes.get(child) else { continue };
-            if shape.op == Operation::Union {
-                continue;
-            }
-            let placed = transform.map_or(Mat4::IDENTITY, Transform::to_matrix);
-            let primitive = shape.primitive();
-            let corners: Vec<Vec3> = primitive.corners().into_iter().map(|c| placed.transform_point3(c)).collect();
-            if let Some((t, face)) = ray_into_convex(&corners, primitive.face_loops(), origin, direction)
-                && best.is_none_or(|(nearest, ..)| t < nearest)
-            {
-                best = Some((t, child, face));
-            }
-        }
-        let hit = best.map(|(_, primitive, face)| (primitive, face));
+        // The face seen under the pointer: only the solid's (a cutter's
+        // where it cuts; elsewhere it has no surface, nothing to see).
+        let hit = solid.raycast(origin, direction).map(|(face, _)| (Entity::from_bits(face.primitive), usize::from(face.face)));
 
         // Every primitive's corners and edges on screen, the pointer near
         // them (on the object or off it, past its outline), hidden behind
@@ -366,67 +352,9 @@ fn segment_closest(p: Vec2, a: Vec2, b: Vec2) -> (f32, f32) {
     (p.distance(a + ab * t), t)
 }
 
-/// Where the ray from `origin` along `direction` enters the convex solid
-/// with `corners` and faces `loops` (cycles of corners, either way round):
-/// how far along `direction`, and the face entered. None if it misses, or
-/// starts inside.
-fn ray_into_convex(corners: &[Vec3], loops: &[&[usize]], origin: Vec3, direction: Vec3) -> Option<(f32, usize)> {
-    if corners.is_empty() {
-        return None;
-    }
-    let centre = corners.iter().sum::<Vec3>() / corners.len() as f32;
-    let (mut enter, mut exit, mut entered) = (f32::NEG_INFINITY, f32::INFINITY, None);
-    for (index, face) in loops.iter().enumerate() {
-        let [a, b, c] = [face[0], face[1], face[2]].map(|i| corners[i]);
-        let mut normal = (b - a).cross(c - a);
-        if normal.length_squared() < 1e-12 {
-            continue;
-        }
-        if normal.dot(a - centre) < 0.0 {
-            normal = -normal; // outwards
-        }
-        // Along the ray, the distance outside this face's plane is
-        // `-ahead + t * towards`.
-        let (ahead, towards) = (normal.dot(a - origin), normal.dot(direction));
-        if towards.abs() < 1e-12 {
-            if ahead < 0.0 {
-                return None; // outside and parallel: never in
-            }
-            continue;
-        }
-        let t = ahead / towards;
-        if towards < 0.0 {
-            if t > enter {
-                (enter, entered) = (t, Some(index));
-            }
-        } else {
-            exit = exit.min(t);
-        }
-    }
-    let entered = entered?;
-    (enter >= 0.0 && enter <= exit).then_some((enter, entered))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn rays_enter_convex_shapes_by_the_face_they_cross() {
-        let cube = PrimitiveShape::Box { size: Vec3::splat(2.0) };
-        let corners = cube.corners();
-        let top = usize::from(cube.face("top").unwrap());
-        // From above, straight down: the top, 1 along.
-        assert_eq!(ray_into_convex(&corners, cube.face_loops(), Vec3::new(0.2, 2.0, 0.0), Vec3::NEG_Y), Some((1.0, top)));
-        // Beside it, and from inside: nothing.
-        assert_eq!(ray_into_convex(&corners, cube.face_loops(), Vec3::new(3.0, 2.0, 0.0), Vec3::NEG_Y), None);
-        assert_eq!(ray_into_convex(&corners, cube.face_loops(), Vec3::ZERO, Vec3::NEG_Y), None);
-        // A wedge's slope, from the front and above.
-        let wedge = PrimitiveShape::Wedge { size: Vec3::splat(2.0) };
-        let slope = usize::from(wedge.face("slope").unwrap());
-        let hit = ray_into_convex(&wedge.corners(), wedge.face_loops(), Vec3::new(0.0, 0.5, 3.0), Vec3::NEG_Z);
-        assert_eq!(hit.map(|(_, f)| f), Some(slope));
-    }
 
     #[test]
     fn nearer_points_reach_further() {

@@ -889,6 +889,23 @@ fn csg_geometry_edit_picks_elements(session: &mut Session) {
     assert_eq!(click(session, screen(Vec3::new(-1.5, 0.0, -1.0)), false, 1), []);
     assert_eq!(session.picked_faces.last(), Some(&None), "object mode: the primitive whole, no face of it");
     assert!(session.gizmo_drawn().is_some());
+
+    // Only faces seen: a pit cut into the floor, its box's top in the
+    // floor's plane. Into it, its floor (the pit's bottom), not that lid,
+    // where there's nothing to see.
+    let scene = scene.replace("[entity.Camera]\n", "[entity.Camera]\n\n\
+        [[entity]]\nname = \"pit\"\nparent = \"room\"\n[entity.Transform]\ntranslation = [0, -0.45, 0]\n\
+        [entity.CsgShape]\nshape = { box = { size = [5, 0.9, 5] } }\nop = \"subtract\"\n");
+    assert_eq!(session.scene(&scene), Ok(4));
+    session.select(Some(1));
+    session.set_csg_edit(true);
+    for _ in 0..3 {
+        session.render().unwrap();
+    }
+    let pit = click(session, screen(Vec3::new(0.0, -0.9, 0.0)), false, 0);
+    assert_eq!(pit, [CsgElement { entity: 3, part: ElementPart::Face("bottom".into()) }], "a face seen, not the cutter's lid");
+
+    session.set_csg_edit(false);
     session.set_brush(false);
     session.select(None);
     session.picks.clear();

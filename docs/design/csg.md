@@ -480,8 +480,7 @@ has `Hidden`. Editor state, never written to the file.
     click selects a **vertex, edge or face** of a primitive,
     Ctrl/Cmd-click adds to (or takes from) the selection, a click on
     nothing clears it. The ray is cast at the object's solid to find the
-    face (and tested against cutters' own shapes, which the solid has no
-    surface of); but first the nearest vertex of any primitive within
+    face seen (a cutter's only where it cuts); but first the nearest vertex of any primitive within
     reach of the pointer wins, on the object or just past its outline,
     hidden behind the solid or not (owner, 2026-12-24: faces only as
     seen, vertices and edges any; one in sight wins a near tie; a hidden

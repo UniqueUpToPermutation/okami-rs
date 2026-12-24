@@ -164,9 +164,9 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
   `gizmo` shows none then), a click is the view's `ELEMENT_ASK`, not a pick:
   picked on the CPU, no ID pass (only the object matters, and hovering
   needs an answer every step): the ray cast at the object's solid (kept in
-  the block, built again when a primitive or the grid changes) and at its
-  cutters' own shapes (`ray_into_convex`: they have no surface where they
-  don't cut), the nearest wins for the face; first, though, the nearest
+  the block, built again when a primitive or the grid changes) for the
+  face seen (a cutter's only where it cuts: its own box, sticking out of a
+  wall or lidding a pit, has no surface; owner, 2026-12-24); first, though, the nearest
   corner of any primitive within reach (on the object or past its
   outline; hidden behind the solid or not, those in sight (by a ray
   through their own pixel; a cutter's always) counting `IN_SIGHT_PX`
