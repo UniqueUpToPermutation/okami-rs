@@ -3698,3 +3698,15 @@ the editor clears it when the world comes back. Nothing is excluded by
 default and then it costs nothing; with exclusions each candidate walks up
 to its root, which is fine for the editor's few scenes.
 
+## 2026-12-24: one scene editor helper per project (scene forest 3d)
+
+The extension's scene tabs share one helper process per project
+(`sharedHelper.js`) instead of one each: one build, one GPU device, one
+content load, and a scene opens at once once the helper runs. It gives each
+tab a handle like a process of its own (`send`, `stop`, `restart`), so the
+scene editor's code hardly changed; the handle names the tab in commands
+and filters events by it. The helper is kept 30 s after its last tab
+closes, so closing and reopening a scene doesn't rebuild and reload.
+Restart is for every tab at once (they share the process). The default tab
+`""` stays for tests, thumbnails and anyone running the helper by hand.
+

@@ -440,6 +440,7 @@ function shortType(name) {
 }
 
 function deactivate() {
+  require("./sharedHelper").stopAll();
   return server && server.stop();
 }
 

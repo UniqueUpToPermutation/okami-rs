@@ -114,8 +114,12 @@ Status: **draft** (2026-12-23). Decided by the owner; replaces
      the editor lets them in again when it has the world back (`Stopped`).
      A tab's commands wait until its entity is in the world (a tab opened
      during Play: after ■); `dump` is the tab's own scene.
-   - **3d, the extension**: one helper per window, started with the first
+   - **3d, the extension** (built): one helper per window, started with the first
      scene tab, kept a little after the last closes; lines routed by tab.
+     As built: per project folder (a window has one), `sharedHelper.js`;
+     the helper runs with `OKAMI_EDITOR` empty; `ready` kept and given to
+     tabs opened later; ▶ in a tab while another plays is refused with an
+     `error` ("another scene is playing").
 4. **Scenes kept apart**: behaviours' entities by name, tags, `child { tag
    }` within their own scene.
 

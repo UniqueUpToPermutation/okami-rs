@@ -462,6 +462,11 @@ fn two_tabs(session: &mut Session) {
     assert!(played(session, b_cube), "the play's blocks saw b's scene");
     assert!(!played(session, a_cube), "and not the default tab's");
     session.use_tab("");
+    let refused = session.command(SceneCommand::Play { on: true });
+    assert!(
+        refused.iter().any(|e| matches!(e, SceneEvent::Error { message } if message.contains("another scene is playing"))),
+        "one tab plays at a time: {refused:?}"
+    );
     let during = pixel(&session.render().unwrap(), centre);
     assert!(during[0] > during[2], "the default tab drawn while b plays: {during:?}");
     session.use_tab("b");

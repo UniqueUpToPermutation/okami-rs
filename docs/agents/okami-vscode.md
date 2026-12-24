@@ -1316,17 +1316,28 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   `okami.sceneEditor`; *Reopen Editor With… → Text Editor* for the TOML).
   `projects.locateContent` finds the project (an example project inside
   the okami source counts as one).
-- **The helper** runs per tab, from opening to closing (kept while
-  hidden, like the tab's state: `retainContextWhenHidden`), through
+- **The helper** is **one per project, shared by its scene tabs**
+  (`sharedHelper.js`; scene-forest step 3d), through
   `materialPreview.startPreview` (`label`: its name in the log):
   `sceneText.helperRun(dir)` is `cargo run --quiet -p app` in the project,
   or for `crates/okami-examples/projects/<name>` that example
-  (`--manifest-path` to the okami workspace); env `OKAMI_EDITOR=<the
-  scene's content path>` (it shows under Workstreams through its pipes:
-  a piped session). On `ready` the extension sends
-  the last viewport size, the document's text and the selection; after
-  that the text whenever the document changes (40 ms after the last
-  change). It dies with the tab (stdin closed; killed 2 s later if stuck).
+  (`--manifest-path` to the okami workspace); env `OKAMI_EDITOR=` empty
+  (editor mode, no default tab; it shows under Workstreams through its
+  pipes: a piped session). Each tab `attach`es: a tab id (`t1`, ...),
+  `open { path, tab }` sent, every command it sends given its `tab`, the
+  helper's events handed to the tab they name (those naming none, such as
+  `ready`, `collision_layers`, `stopped`, to every tab). `ready` comes once
+  a process: kept (with the latest `collision_layers`) and given to a tab
+  opened later. On `ready` the tab sends the last viewport size, the
+  document's text and the selection; after that the text whenever the
+  document changes (40 ms after the last change). A tab closed sends
+  `close` (its picture and scene taken away); the last one closed, the
+  helper is kept 30 s (`KEEP_MS`) for a tab opened again, then stopped
+  (stdin closed; killed 2 s later if stuck). *Restart the helper* starts
+  a new one for every tab (each opened again, given the new `ready`); one
+  that stops tells every tab, and the next tab starts another. Stopped
+  with the extension (`stopAll` in `deactivate`). Tests:
+  `test/sharedHelper.test.js` (a fake process).
 - **The page is plain HTML** (no WebAssembly: the tree and properties
   are VS Code views): the frame in an `<img>` filling the tab, acknowledged
   on arrival (`frame`); a `ResizeObserver` sends the size in device

@@ -3,7 +3,8 @@
 // `*.scene.toml` (a custom text editor, `okami.sceneEditor`; *Reopen Editor
 // With… → Text Editor* shows the TOML). The document is the truth: its
 // text, saved or not, goes to the project's **helper** (its own program in
-// editor mode, crates/okami-editor, run with `OKAMI_EDITOR`), which draws it
+// editor mode, crates/okami-editor, run with `OKAMI_EDITOR`; one per
+// project, shared by its scene tabs: sharedHelper.js), which draws it
 // offscreen and streams frames into the tab (media/sceneView.js). Edits made
 // here (a gizmo drag, a value in the Properties tab) change the document:
 // unsaved until Ctrl+S, undone with Ctrl+Z, as any text edit (VS Code's own,
@@ -21,6 +22,7 @@ const path = require("path");
 const fs = require("fs");
 const crypto = require("crypto");
 const materialPreview = require("./materialPreview");
+const sharedHelper = require("./sharedHelper");
 const projects = require("./projects");
 const sceneText = require("./sceneText");
 const sceneMenu = require("./sceneMenu");
@@ -162,7 +164,7 @@ function attach(context, panel, document, dir, rel, file, log) {
   let dropsAsked = 0;
   let dropsAnswered = 0;
 
-  /** @type {{ send: (command: any) => void, stop: () => void } | undefined} */
+  /** @type {{ send: (command: any) => void, stop: () => void, restart: () => void } | undefined} */
   let helper;
   /** The helper said `ready`: it takes the scene. */
   let ready = false;
@@ -470,14 +472,15 @@ function attach(context, panel, document, dir, rel, file, log) {
     if (helper || disposed) return;
     ready = false;
     post({ type: "event", event: { type: "starting" } });
-    const run = sceneText.helperRun(dir);
-    const handle = materialPreview.startPreview({
-      ...run,
-      label: "scene editor helper",
-      // Editor mode (the scene's path); its engine shows under
-      // Workstreams through its pipes.
-      env: { OKAMI_EDITOR: file },
-      onEvent: (event) => {
+    // The project's helper, shared by its scene tabs (sharedHelper.js):
+    // this tab opened in it, its commands and events this tab's. Its
+    // engine shows under Workstreams through its pipes.
+    const handle = sharedHelper.attach({
+      key: path.resolve(dir),
+      run: sceneText.helperRun(dir),
+      path: file,
+      start: materialPreview.startPreview,
+      onEvent: (/** @type {any} */ event) => {
         if (helper !== handle || disposed || !event) return;
         switch (event.type) {
           case "ready":
@@ -927,8 +930,9 @@ function attach(context, panel, document, dir, rel, file, log) {
         start();
         return;
       case "restart":
-        stop();
-        start();
+        // Every tab's helper is this one's: started again for them all.
+        if (helper) helper.restart();
+        else start();
         return;
       case "show_properties":
         editor.showProperties();

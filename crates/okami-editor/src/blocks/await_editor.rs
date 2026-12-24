@@ -413,6 +413,11 @@ impl Block for AwaitEditor {
                     SceneCommand::Play { on: true } => {
                         busy(&mut self.tabs, &tab);
                         if self.play != PlayPhase::Off {
+                            // One tab plays at a time: said, not silently refused.
+                            if self.playing.as_deref() != Some(&tab) {
+                                let message = "another scene is playing: stop it first".into();
+                                events.push(TabEvent::new(tab, SceneEvent::Error { message }));
+                            }
                             continue;
                         }
                         if self.can_play {
