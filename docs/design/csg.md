@@ -479,10 +479,14 @@ faces.top = { type = "material", material = "#stone.material" }
   faces, faces not crossing each other. An edit that would break this is
   refused (the gizmo stops at the last valid place). Cheap checks first
   (manifold from the half-edges), the crossing test on the faces touched.
-- **Faces bent out of plane** (a vertex of a quad moved off its plane):
-  to decide. Proposed: the face is split into triangles along its
-  shortest diagonal, each keeping the face's name and brush (a face brush
-  then sees several polygons, as after a cut).
+- **Faces bent out of plane** (a vertex of a quad moved off its plane)
+  are **split into triangles** along the shortest diagonal (owner,
+  2026-12-24). The first keeps the face's name and brush; the others are
+  new faces (`f<n>`) given the same brush, written as their own
+  `faces.f<n>` lines.
+- **Coplanar faces aren't merged** (owner, 2026-12-24): faces that end
+  up in one plane stay separate faces. A line eraser tool, removing the
+  edge between two faces, can come later.
 
 ### Steps
 
@@ -501,8 +505,7 @@ faces.top = { type = "material", material = "#stone.material" }
 6. **Face brush sets in content:** the `face_brushes` output and
    `Csg.sets`.
 
-### Open
+### Later
 
-- Faces bent out of plane: split into triangles (proposed), or refuse
-  the move.
-- Whether a mesh primitive whose faces become coplanar again merges them.
+- A line eraser: removing the edge between two coplanar faces, merging
+  them.
