@@ -103,10 +103,17 @@ Status: **draft** (2026-12-23). Decided by the owner; replaces
      entity) at once and the Parallel blocks again a step later, once the
      entity is in the world; debug drawing is per scene (`DebugDraw::scene`),
      drawn only by views showing that scene.
-   - **3c, Play**: one tab plays at a time; the others stay drawn, read
+   - **3c, Play** (built): one tab plays at a time; the others stay drawn, read
      only, until ■. The ECS keeps the other tabs' scenes out of the play's
      queries (excluded scenes), and ■ clears all but editor-only entities
-     and those scenes.
+     and those scenes. As built: `World::exclude_scenes(roots)` (queries
+     don't match their entities, `Changed`s don't list them, tag look-ups
+     don't find them; `get` still reads them, and a scene spawned later
+     isn't left out); `PlayMail::Start { exclude }` carries the other tabs'
+     entities and scene roots; the stop's step still leaves them out, and
+     the editor lets them in again when it has the world back (`Stopped`).
+     A tab's commands wait until its entity is in the world (a tab opened
+     during Play: after ■); `dump` is the tab's own scene.
    - **3d, the extension**: one helper per window, started with the first
      scene tab, kept a little after the last closes; lines routed by tab.
 4. **Scenes kept apart**: behaviours' entities by name, tags, `child { tag

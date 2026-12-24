@@ -146,3 +146,18 @@ impl Block for TabsBlock {
         }
     }
 }
+
+/// The scene tab `id` shows, by its root, in `world` (as the step began).
+pub fn tab_scene(world: &okami_ecs::World, id: &str) -> Option<Entity> {
+    let tab = world.storage::<EditorTab>()?.iter().find(|(_, tab)| tab.id == id).map(|(e, _)| e)?;
+    world.get::<super::SceneTextState>(tab)?.edited().root
+}
+
+/// What a play of tab `playing` leaves alone: every other tab, its entity
+/// and its scene (by their roots: a tab's entity is a root of its own).
+pub fn other_tabs(world: &okami_ecs::World, playing: &str) -> Vec<Entity> {
+    let Some(tabs) = world.storage::<EditorTab>() else { return Vec::new() };
+    let others = tabs.iter().filter(|(_, tab)| tab.id != playing).map(|(e, _)| e);
+    others.flat_map(|tab| std::iter::once(tab).chain(world.get::<super::SceneTextState>(tab).and_then(|s| s.edited().root))).collect()
+}
+

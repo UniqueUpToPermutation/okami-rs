@@ -9,7 +9,7 @@ use crate::{
 };
 
 /// A world as a `.scene.toml` ([`dump_world`]).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct Dump {
     /// The file's text.
     pub text: String,

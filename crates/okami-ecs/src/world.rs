@@ -2,7 +2,7 @@
 
 use std::{
     any::{Any, TypeId},
-    collections::HashMap,
+    collections::{HashMap, HashSet},
 };
 
 use okami_asset::AssetKey;
@@ -41,6 +41,9 @@ pub struct World {
     watches: Vec<Watch>,
     /// Component types whose changes are recorded, for [`Changed`]s.
     tracks: Vec<Track>,
+    /// Scenes left out of what blocks are handed (by root): see
+    /// [`exclude_scenes`](World::exclude_scenes).
+    excluded: HashSet<Entity>,
 }
 
 /// One tracked component type: the entities its changes were on since the
@@ -374,6 +377,30 @@ impl World {
         crate::hierarchy::scene_of(entity, |e| self.get::<crate::Parent>(e).map(|p| p.get()))
     }
 
+    /// Leave the scenes rooted at `roots` out of what blocks are handed
+    /// from now on: queries don't match their entities, [`Changed`]s don't
+    /// list them, tag look-ups don't find them (docs/design/scene-forest.md
+    /// step 3c: the scene editor's other tabs while one plays). Replaces
+    /// the scenes left out before. Their entities are still in the world:
+    /// `get` reads them, despawning a root takes its scene, deltas carry
+    /// their changes. A new scene (an entity spawned with no parent) isn't
+    /// left out.
+    pub fn exclude_scenes(&mut self, roots: impl IntoIterator<Item = Entity>) {
+        self.excluded.clear();
+        self.excluded.extend(roots);
+    }
+
+    /// The scenes left out ([`exclude_scenes`](Self::exclude_scenes)), by root.
+    pub fn excluded_scenes(&self) -> &HashSet<Entity> {
+        &self.excluded
+    }
+
+    /// Whether `entity` is in a scene left out. Nothing is left out by
+    /// default, and then it costs nothing; else it walks up to the root.
+    pub fn is_excluded(&self, entity: Entity) -> bool {
+        !self.excluded.is_empty() && self.excluded.contains(&self.scene_of(entity))
+    }
+
     /// Every scene: the entities without a parent, in index order.
     pub fn scenes(&self) -> impl Iterator<Item = Entity> + '_ {
         self.entities().filter(|&e| self.get::<crate::Parent>(e).is_none())
@@ -572,7 +599,14 @@ impl World {
         let storage = self.storages.get(&ty).and_then(|s| s.as_any().downcast_ref::<SparseSet<T>>());
         let track = &mut self.tracks[index];
         if std::mem::replace(&mut track.fresh, false) {
-            changed.set.extend(storage.into_iter().flat_map(|s| s.iter().map(|(e, _)| e)));
+            let excluded = &self.excluded;
+            let storages = &self.storages;
+            changed.set.extend(
+                storage
+                    .into_iter()
+                    .flat_map(|s| s.iter().map(|(e, _)| e))
+                    .filter(|&e| excluded.is_empty() || !excluded.contains(&scene_of_in(storages, e))),
+            );
             track.log.clear();
             return;
         }
@@ -585,7 +619,9 @@ impl World {
         track.scratch.sort_unstable_by_key(|&(_, i, _)| i);
         for &(entity, _, had) in &track.scratch {
             if storage.is_some_and(|s| s.contains(entity)) {
-                changed.set.push(entity);
+                if self.excluded.is_empty() || !self.excluded.contains(&scene_of_in(&self.storages, entity)) {
+                    changed.set.push(entity);
+                }
             } else if had {
                 changed.removed.push(entity);
             }
@@ -635,3 +671,11 @@ impl World {
         }
     }
 }
+
+/// The scene `entity` is in, read from the storages alone (where `self`
+/// is partly borrowed: [`World::take_changes`]).
+fn scene_of_in(storages: &HashMap<TypeId, Box<dyn AnyStorage>>, entity: Entity) -> Entity {
+    let parents = storages.get(&TypeId::of::<Parent>()).and_then(|s| s.as_any().downcast_ref::<SparseSet<Parent>>());
+    crate::hierarchy::scene_of(entity, |e| parents.and_then(|p| p.get(e)).map(|p| p.get()))
+}
+

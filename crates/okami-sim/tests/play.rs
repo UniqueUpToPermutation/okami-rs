@@ -92,7 +92,7 @@ fn plays_a_scene_a_step_at_a_time_and_stops() {
     // As in the game: the first step (time 0) places the scene, the second
     // (time 0.5) is its behaviours' first tick.
     place(&ecs, "gen:play/1");
-    mail.send(PlayMail::Start);
+    mail.send(PlayMail::Start { exclude: Vec::new() });
     let first = step(PlayMail::Step(None));
     assert_eq!((first.time, first.stopped), (0.0, false));
     assert!(first.delta.changes::<WorldTransform>().is_some_and(|c| !c.is_empty()), "the scene's cube, for the renderer");
@@ -110,7 +110,7 @@ fn plays_a_scene_a_step_at_a_time_and_stops() {
 
     // Started again: from the start.
     place(&ecs, "gen:play/2");
-    mail.send(PlayMail::Start);
+    mail.send(PlayMail::Start { exclude: Vec::new() });
     let again = step(PlayMail::Step(None));
     assert_eq!(again.time, 0.0);
     assert_eq!(cube_x(&ecs), Some(0.0));
@@ -137,7 +137,7 @@ fn play_steps_as_the_game_does() {
     // The play's scene in the world, as the editor places it; the game's
     // made by its default scene (both expand in the first step).
     place(&play, "gen:play/played");
-    mail.send(PlayMail::Start);
+    mail.send(PlayMail::Start { exclude: Vec::new() });
 
     let mut delta = None;
     for n in 0..6 {
@@ -176,7 +176,7 @@ fn the_editors_view_follows_its_mail_and_comes_back_on_stop() {
     };
     let marked = |e: Entity| ecs.world().get::<View>(e).is_some();
 
-    mail.send(PlayMail::Start);
+    mail.send(PlayMail::Start { exclude: Vec::new() });
     let at = Transform::from_translation(Vec3::new(1.0, 2.0, 3.0));
     mail.send(PlayMail::View(EditorView { camera, look: EditorLook::At { camera: Camera::default(), transform: at } }));
     let first = step(PlayMail::Step(None));

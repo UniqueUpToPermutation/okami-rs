@@ -284,6 +284,14 @@ No gizmo on a camera the view is at.
 
 ## Play (`play { on }`)
 
+**One tab plays** (the one that sent ▶; scene-forest step 3c): `publish
+frame` sends `PlayMail::Start { exclude }` with every other tab's entity
+and scene root (`other_tabs`), which the play leaves out of what its
+blocks see (`World::exclude_scenes`) and keeps when it stops; `await
+editor` lets them in again at **Stopped**. The other tabs stay drawn
+(their pictures paced as idle), their commands held until ■ (but for
+their pictures': `resize`, `frame`, `close`).
+
 The play workstream runs on **the editor's world**; while it has it the
 editor's Parallel phase is skipped and the editor **forwards**
 (design/editor-blocks.md §4). By `PlayPhase`, one a step:

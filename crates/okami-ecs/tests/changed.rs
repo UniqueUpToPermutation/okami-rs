@@ -239,3 +239,45 @@ fn restarting_the_changes_reports_every_entity_next() {
     assert_eq!(take(&mut world), (vec![a, b], vec![]), "all, as a first take");
     assert_eq!(take(&mut world), (vec![], vec![]));
 }
+
+/// Scenes left out (`World::exclude_scenes`: the scene editor's other tabs
+/// while one plays): queries don't match their entities and `Changed`s
+/// don't list them, though they're still in the world; a new scene isn't
+/// left out; letting them in again shows them.
+#[test]
+fn excluded_scenes_are_left_out_of_queries_and_changes() {
+    let ecs = Ecs::new();
+    let (played, other, child) = {
+        let mut world = ecs.world_mut();
+        let [played, other, child] = [(); 3].map(|_| world.spawn());
+        world.insert(child, Parent::new(other));
+        for e in [played, other, child] {
+            world.insert(e, Position(0.0));
+        }
+        (played, other, child)
+    };
+    take(&mut ecs.world_mut());
+    let matched = || {
+        let mut query = okami_ecs::Query::<(Position,)>::default();
+        query.refresh_from(&ecs);
+        let mut all = query.entities().to_vec();
+        all.sort();
+        all
+    };
+    ecs.world_mut().exclude_scenes([other]);
+    assert!(ecs.world().is_excluded(child) && !ecs.world().is_excluded(played));
+    assert_eq!(matched(), [played], "the other scene, its child too, not matched");
+    {
+        let mut world = ecs.world_mut();
+        for e in [played, other, child] {
+            world.insert(e, Position(1.0));
+        }
+    }
+    assert_eq!(take(&mut ecs.world_mut()).0, [played], "nor listed as changed");
+    assert!(ecs.world().get::<Position>(child).is_some(), "still in the world");
+    let new = ecs.world_mut().spawn();
+    ecs.world_mut().insert(new, Position(0.0));
+    assert_eq!(matched(), [played, new], "a new scene isn't left out");
+    ecs.world_mut().exclude_scenes([]);
+    assert_eq!(matched().len(), 4, "let in again");
+}

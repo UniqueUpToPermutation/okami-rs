@@ -174,20 +174,27 @@ pub struct TaggedView<'a> {
 }
 
 impl TaggedView<'_> {
-    /// Whether `entity` has `tag`: one look-up.
+    /// Whether `entity` has `tag`: one look-up (none in a scene left out,
+    /// [`World::exclude_scenes`]).
     pub fn has(&self, entity: Entity, tag: &str) -> bool {
-        self.set(tag).is_some_and(|set| set.contains(&entity))
+        self.set(tag).is_some_and(|set| set.contains(&entity)) && !self.excluded(entity)
     }
 
     /// Every entity with `tag`, in no order (so nothing a step does may hang
-    /// on it: sort them, or go through [`Children`](crate::Children)).
+    /// on it: sort them, or go through [`Children`](crate::Children)); none
+    /// of a scene left out.
     pub fn all(&self, tag: &str) -> impl Iterator<Item = &Entity> {
-        self.set(tag).into_iter().flatten()
+        self.set(tag).into_iter().flatten().filter(|&&e| !self.excluded(e))
     }
 
-    /// The entities with `tag`; `None`: there are none.
+    /// The entities with `tag`, every scene's (those left out too); `None`:
+    /// there are none.
     pub fn set(&self, tag: &str) -> Option<&HashSet<Entity>> {
         self.world.as_deref()?.tagged(tag)
+    }
+
+    fn excluded(&self, entity: Entity) -> bool {
+        self.world.as_deref().is_some_and(|w| w.is_excluded(entity))
     }
 }
 

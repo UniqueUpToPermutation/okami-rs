@@ -102,7 +102,7 @@ pub use publish::PublishFrame;
 pub use say::{CollectEvents, FrameDrawing, Say, SendFrame, ViewportSize};
 pub use scene_text::{SceneText, SceneTextState};
 pub use selection::{SelectionBlock, SelectionState};
-pub use tabs::{EditorTab, PerTab, Play, Tabs, TabsBlock, commands_for, in_scene, tab_of_target, tab_view, target_name};
+pub use tabs::{EditorTab, PerTab, Play, Tabs, TabsBlock, commands_for, in_scene, other_tabs, tab_of_target, tab_scene, tab_view, target_name};
 pub use to_game::ToGame;
 pub use view::{View, ViewState};
 pub use visualize::Visualize;

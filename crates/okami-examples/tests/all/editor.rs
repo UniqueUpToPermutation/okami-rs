@@ -449,6 +449,29 @@ fn two_tabs(session: &mut Session) {
     let a_root = session.world().scene_of(session.entity(1).expect("the cube"));
     assert_ne!(a_root, roots, "each tab its own scene root");
 
+    // b plays; the default tab stays drawn, and the play leaves its scene
+    // alone (its blocks never see it), kept when b stops.
+    let a_cube = session.entity(1).expect("the cube");
+    session.use_tab("b");
+    assert!(session.play(), "b plays");
+    for _ in 0..3 {
+        session.render().unwrap();
+    }
+    let b_cube = session.entity(1).expect("b's cube, played");
+    let played = |session: &Session, e| session.world().get::<Marked>(e).is_some_and(|m| m.played);
+    assert!(played(session, b_cube), "the play's blocks saw b's scene");
+    assert!(!played(session, a_cube), "and not the default tab's");
+    session.use_tab("");
+    let during = pixel(&session.render().unwrap(), centre);
+    assert!(during[0] > during[2], "the default tab drawn while b plays: {during:?}");
+    session.use_tab("b");
+    session.stop_play();
+    assert!(session.world().contains(a_cube), "the default tab's scene kept");
+    assert!(session.entity(1).is_some(), "b's scene made again");
+    session.use_tab("");
+    assert_eq!(session.entity(1), Some(a_cube), "the default tab's own, untouched");
+    assert!(!played(session, a_cube));
+
     session.use_tab("b");
     session.command(SceneCommand::Close);
     session.step(false);

@@ -111,9 +111,12 @@ impl Block for PublishFrame {
         self.pool.truncate(POOL);
         match phase {
             PlayPhase::Handing => {
-                // The world is the play's from now: it sees it whole.
+                // The world is the play's from now: it sees it whole, but
+                // for the other tabs (left alone, kept when it stops).
+                let tab = io.read(self.phase).tab.clone().unwrap_or_default();
+                let exclude = super::other_tabs(&self.ecs.world(), &tab);
                 self.ecs.world_mut().restart_changes();
-                io.send(self.play, PlayMail::Start);
+                io.send(self.play, PlayMail::Start { exclude });
             }
             PlayPhase::StopAsked => io.send(self.play, PlayMail::Stop),
             _ => {}

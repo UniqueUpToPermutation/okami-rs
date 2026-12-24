@@ -41,8 +41,10 @@ use crate::{EMPTY_RENDER_DELTA, GameBlock, SIM_CLOCK, SIM_STEP, START_SCENE, Sim
 #[derive(Clone)]
 pub enum PlayMail {
     /// Play the scene the world holds now (the editor has just made it
-    /// again from its text): its time from 0.
-    Start,
+    /// again from its text): its time from 0. `exclude`: scenes (by root)
+    /// the play leaves alone ([`World::exclude_scenes`]: the scene editor's
+    /// other tabs), kept when it stops.
+    Start { exclude: Vec<Entity> },
     /// Where the editor looks from now (from the next step on).
     View(EditorView),
     /// Take one step: its delta to fill (emptied, back from the renderer;
@@ -59,12 +61,13 @@ pub enum PlayMail {
 
 /// The scene a world holds, as a scene file ([`okami_ecs::dump_world`],
 /// with the process's [`ComponentRegistry`]): every entity but the
-/// editor's own ([`EditorOnly`]). To keep the state a bug left the game
-/// in, and load it again.
-pub fn dump_scene(world: &World) -> Dump {
+/// editor's own ([`EditorOnly`]) and those of scenes left out
+/// ([`World::exclude_scenes`]); with `only`, only that scene's (by its
+/// root). To keep the state a bug left the game in, and load it again.
+pub fn dump_scene(world: &World, only: Option<Entity>) -> Dump {
     let registry = ComponentRegistry::global().read().unwrap_or_else(|p| p.into_inner());
     okami_ecs::dump_world(world, &registry, |world, e| {
-        world.get::<EditorOnly>(e).is_none()
+        world.get::<EditorOnly>(e).is_none() && !world.is_excluded(e) && only.is_none_or(|root| world.scene_of(e) == root)
     })
 }
 
@@ -262,12 +265,13 @@ impl AwaitPlay {
         &self.ecs
     }
 
-    /// Everything played away: every entity but the editor's own (the
-    /// editor makes the scene again from its text, its root's globals too);
-    /// the renderer looks through the editor's camera again.
+    /// Everything played away: every entity but the editor's own and
+    /// those of the scenes left out (the editor makes the scene again from
+    /// its text, its root's globals too). They stay left out for the stop's
+    /// step; the editor lets them in again once it has the world back.
     fn clear(&mut self) {
         let mut world = self.ecs.world_mut();
-        let kept = |world: &okami_ecs::World, e: Entity| world.get::<EditorOnly>(e).is_some();
+        let kept = |world: &okami_ecs::World, e: Entity| world.get::<EditorOnly>(e).is_some() || world.is_excluded(e);
         let gone: Vec<Entity> = world.entities().filter(|&e| !kept(&world, e)).collect();
         for entity in gone {
             world.despawn(entity);
@@ -292,13 +296,15 @@ impl okami_block::Block for AwaitPlay {
             }
             for mail in io.receive(self.mail) {
                 match mail {
-                    PlayMail::Start => {
+                    PlayMail::Start { exclude } => {
+                        // Between steps: the world is only the play's.
+                        self.ecs.world_mut().exclude_scenes(exclude);
                         self.clock.restart();
                         *io.write(self.view) = None;
                     }
                     PlayMail::View(view) => *io.write(self.view) = Some(view),
                     // Between steps: the world is still, and only the play's.
-                    PlayMail::Dump => *io.write(self.dump) = Some(dump_scene(&self.ecs.world())),
+                    PlayMail::Dump => *io.write(self.dump) = Some(dump_scene(&self.ecs.world(), None)),
                     PlayMail::Step(delta) => {
                         self.pool.extend(delta);
                         steps += 1;

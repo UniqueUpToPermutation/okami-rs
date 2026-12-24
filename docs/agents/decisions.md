@@ -3686,3 +3686,15 @@ drawing is per scene, so a tab's gizmo and outline show only in its
 picture. The default tab `""` keeps the one-tab protocol working (the
 extension, tests and thumbnails) until the extension shares a helper (3d).
 
+## 2026-12-24: one tab plays; the others' scenes left out (scene forest 3c)
+
+Play runs on the one world every tab is in, so the play must not touch
+the other tabs' scenes. Rather than a filter in every block, the world
+keeps a set of excluded scene roots (`World::exclude_scenes`) that queries,
+`Changed`s and tag look-ups skip at refresh; `get` still reads anything
+(an id is a deliberate reference). It's world state, not a workstream's,
+because the editor and the play share the world but never run at once;
+the editor clears it when the world comes back. Nothing is excluded by
+default and then it costs nothing; with exclusions each candidate walks up
+to its root, which is fine for the editor's few scenes.
+
