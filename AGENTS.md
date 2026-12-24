@@ -1,9 +1,16 @@
 # okami: agent guide
 
-okami is a Rust toolkit for **live musical improvisation with visuals**: the
-player improvises at a MIDI keyboard, often without a strict tempo, and okami
-turns that into sound and graphics in real time. Low latency and never
-crashing mid-performance matter more than anything else.
+okami is a **game engine** in Rust, for 2D and 3D games. A game is a project:
+its own Rust crates, plus content (scenes, prefabs, materials, meshes,
+textures) edited as text files and in okami's VS Code extension (scene
+editor, inspectors, a live view of the running engine). Everything that runs
+is blocks in workstreams, and each workstream that keeps a world has it in an
+ECS. Steady frames, low latency and never crashing while a game runs matter
+more than anything else.
+
+It began as a toolkit for live musical improvisation with visuals. MIDI input
+and real-time audio are still supported parts of the engine, and their
+real-time rules below still hold.
 
 The owner is learning Rust and Cargo through this project. Explain the *why*
 behind Rust/Cargo choices briefly when you make them.
@@ -128,9 +135,9 @@ cargo doc -p okami-visual --no-deps --open           # browse the public API
   `host`, or not at all). The main thread starts the runtime and
   publishes snapshots; a blocking read is a workstream of its own.
   Tests may step and listen by hand.
-- **Platform-agnostic.** (Owner's requirement.) Windows is the dev
-  machine, but nothing may depend on it: use cpal/midir abstractions, and
-  keep OS specifics in docs or behind `cfg`.
+- **Platform-agnostic.** (Owner's requirement.) The owner develops on Windows
+  and macOS, and nothing may depend on either: use cpal/midir abstractions,
+  and keep OS specifics in docs or behind `cfg`.
 - **Never work directly on `main`.** Before changing any file, create a
   branch for the task (`git switch -c <type>/<short-topic>`, e.g.
   `feat/particle-subrenderer`). Don't merge, rebase onto, or push `main`

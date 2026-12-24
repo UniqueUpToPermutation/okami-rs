@@ -1,9 +1,11 @@
-# Okami: A Platform for Creating Visual and Audio Experiences
+# Okami: A Game Engine in Rust
 
-okami is a Rust toolkit for live musical improvisation with visuals: you
-play a MIDI keyboard, and okami turns it into sound and graphics in real
-time. It comes with a VS Code extension for creating okami projects and
-looking inside a running engine (its workstreams and compute graph).
+okami is a game engine for 2D and 3D games, written in Rust. A game is a
+project: its own Rust crates, plus content (scenes, materials, meshes,
+textures) kept as files. okami comes with a VS Code extension for creating
+projects, editing their scenes and content, and looking inside a running
+engine (its workstreams and compute graph). It also supports MIDI input and
+real-time audio: it began as a toolkit for live music with visuals.
 
 ## Installing okami and its VS Code extension
 
