@@ -1,0 +1,803 @@
+//! Constructive solid geometry of boxes and wedges (docs/design/csg.md §3):
+//! convex primitives combined by union, intersection and subtraction into a
+//! solid whose every polygon remembers the primitive face it came from.
+//!
+//! - [`CsgPrimitive`]: a [`PrimitiveShape`] (box, wedge) under a transform,
+//!   its [`CsgOp`] and an id (its entity, as bits).
+//! - [`CsgSolid::build`]: unions first, then intersections, then
+//!   subtractions (decision 7), each in the order given; corners snapped
+//!   to a grid first, so the same edits make the same solid.
+//! - The method is the classic BSP of polygons (Evan Wallace's csg.js): each
+//!   operation clips one solid's polygons by the other's tree. Here in f64,
+//!   the tree's nodes in a `Vec` walked with explicit stacks (a big level
+//!   never overflows a thread's stack), and every split keeps its
+//!   polygon's [`FaceId`].
+//! - The result is closed: T-junctions (a vertex of one polygon in the
+//!   middle of another's edge) are mended, and polygons are triangulated
+//!   without zero-area triangles, so a collider gets a watertight mesh.
+
+use std::collections::{BTreeMap, HashMap};
+
+use glam::{DVec3, Mat4, Vec3};
+
+/// How far from a plane a point still counts as on it (world units).
+pub const PLANE_EPSILON: f64 = 1e-6;
+
+/// How close two vertices are to be one, and a vertex to an edge to be on
+/// it (world units).
+const WELD: f64 = 1e-6;
+
+/// The face of a primitive a polygon came from: the primitive's id and the
+/// face's index in its shape ([`PrimitiveShape::face_names`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct FaceId {
+    pub primitive: u64,
+    pub face: u8,
+}
+
+/// A primitive's shape, centred on its origin.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PrimitiveShape {
+    /// `size` across. Faces `top`, `bottom`, `left`, `right` (−x, +x),
+    /// `front`, `back` (+z, −z).
+    Box { size: Vec3 },
+    /// A box with its top front edge dropped to the bottom: a ramp rising
+    /// towards −z. Faces `bottom`, `back`, `slope`, `left`, `right`.
+    Wedge { size: Vec3 },
+}
+
+const BOX_FACES: [&str; 6] = ["top", "bottom", "left", "right", "front", "back"];
+const WEDGE_FACES: [&str; 5] = ["bottom", "back", "slope", "left", "right"];
+
+impl PrimitiveShape {
+    /// Its faces' names, by index.
+    pub fn face_names(&self) -> &'static [&'static str] {
+        match self {
+            Self::Box { .. } => &BOX_FACES,
+            Self::Wedge { .. } => &WEDGE_FACES,
+        }
+    }
+
+    /// The index of the face named `name`.
+    pub fn face(&self, name: &str) -> Option<u8> {
+        self.face_names().iter().position(|n| *n == name).map(|i| i as u8)
+    }
+
+    /// Its faces in its own space, each a cycle of corners (either way
+    /// round: [`CsgPrimitive::polygons`] orients them).
+    fn faces(&self) -> Vec<Vec<DVec3>> {
+        match *self {
+            Self::Box { size } => {
+                let h = size.as_dvec3() * 0.5;
+                let c = |x: f64, y: f64, z: f64| DVec3::new(x * h.x, y * h.y, z * h.z);
+                vec![
+                    vec![c(-1., 1., -1.), c(1., 1., -1.), c(1., 1., 1.), c(-1., 1., 1.)],
+                    vec![c(-1., -1., -1.), c(1., -1., -1.), c(1., -1., 1.), c(-1., -1., 1.)],
+                    vec![c(-1., -1., -1.), c(-1., 1., -1.), c(-1., 1., 1.), c(-1., -1., 1.)],
+                    vec![c(1., -1., -1.), c(1., 1., -1.), c(1., 1., 1.), c(1., -1., 1.)],
+                    vec![c(-1., -1., 1.), c(1., -1., 1.), c(1., 1., 1.), c(-1., 1., 1.)],
+                    vec![c(-1., -1., -1.), c(1., -1., -1.), c(1., 1., -1.), c(-1., 1., -1.)],
+                ]
+            }
+            Self::Wedge { size } => {
+                let h = size.as_dvec3() * 0.5;
+                let (a, b) = (DVec3::new(-h.x, -h.y, h.z), DVec3::new(h.x, -h.y, h.z));
+                let (c, d) = (DVec3::new(-h.x, -h.y, -h.z), DVec3::new(h.x, -h.y, -h.z));
+                let (e, f) = (DVec3::new(-h.x, h.y, -h.z), DVec3::new(h.x, h.y, -h.z));
+                vec![vec![a, b, d, c], vec![c, d, f, e], vec![a, b, f, e], vec![a, c, e], vec![b, d, f]]
+            }
+        }
+    }
+
+    fn size(&self) -> Vec3 {
+        match *self {
+            Self::Box { size } | Self::Wedge { size } => size,
+        }
+    }
+}
+
+/// How a primitive combines with the others.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CsgOp {
+    #[default]
+    Union,
+    Intersect,
+    Subtract,
+}
+
+/// A primitive of a solid: its shape, placed by `transform` (into the
+/// solid's space), how it combines, and its id (its entity's bits).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CsgPrimitive {
+    pub id: u64,
+    pub shape: PrimitiveShape,
+    pub transform: Mat4,
+    pub op: CsgOp,
+}
+
+impl CsgPrimitive {
+    /// Its faces as polygons in the solid's space, corners snapped to
+    /// `grid` (0: not snapped), each facing out. None if it has no volume
+    /// (a zero size, a flattening transform) or isn't finite.
+    fn polygons(&self, grid: f64) -> Option<Vec<CsgPolygon>> {
+        let size = self.shape.size();
+        if !(size.is_finite() && size.min_element() > 0.0 && self.transform.is_finite()) {
+            return None;
+        }
+        let to_solid = self.transform.as_dmat4();
+        let snap = |v: DVec3| if grid > 0.0 { (v / grid).round() * grid } else { v };
+        let faces: Vec<Vec<DVec3>> =
+            self.shape.faces().into_iter().map(|f| f.into_iter().map(|v| snap(to_solid.transform_point3(v))).collect()).collect();
+        // Convex under any affine transform: each face points away from
+        // the middle (a mirroring transform turns them all inside out).
+        let corners: Vec<DVec3> = faces.iter().flatten().copied().collect();
+        let middle = corners.iter().sum::<DVec3>() / corners.len() as f64;
+        let mut polygons = Vec::new();
+        for (index, mut vertices) in faces.into_iter().enumerate() {
+            vertices.dedup_by(|a, b| a.distance(*b) < WELD);
+            if vertices.len() > 2 && vertices[0].distance(vertices[vertices.len() - 1]) < WELD {
+                vertices.pop();
+            }
+            let Some(mut plane) = Plane::through(&vertices) else { continue };
+            let centre = vertices.iter().sum::<DVec3>() / vertices.len() as f64;
+            if plane.normal.dot(centre - middle) < 0.0 {
+                vertices.reverse();
+                plane = plane.flipped();
+            }
+            polygons.push(CsgPolygon { vertices, plane, face: FaceId { primitive: self.id, face: index as u8 } });
+        }
+        // Flattened onto fewer than four planes: no volume.
+        (polygons.len() >= 4 && solid_volume(&polygons) > PLANE_EPSILON).then_some(polygons)
+    }
+}
+
+/// A plane: the points `p` with `normal · p = w`, `normal` of length 1.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Plane {
+    pub normal: DVec3,
+    pub w: f64,
+}
+
+impl Plane {
+    /// The plane of a polygon's vertices (Newell's method: every vertex
+    /// counts), facing the way they turn anticlockwise. None if they
+    /// enclose no area.
+    fn through(vertices: &[DVec3]) -> Option<Self> {
+        if vertices.len() < 3 {
+            return None;
+        }
+        let mut normal = DVec3::ZERO;
+        for (i, &a) in vertices.iter().enumerate() {
+            let b = vertices[(i + 1) % vertices.len()];
+            normal += DVec3::new((a.y - b.y) * (a.z + b.z), (a.z - b.z) * (a.x + b.x), (a.x - b.x) * (a.y + b.y));
+        }
+        let length = normal.length();
+        // (NaN fails `is_finite`.)
+        if !length.is_finite() || length <= WELD * WELD {
+            return None;
+        }
+        let normal = normal / length;
+        let centre = vertices.iter().sum::<DVec3>() / vertices.len() as f64;
+        Some(Self { normal, w: normal.dot(centre) })
+    }
+
+    fn flipped(self) -> Self {
+        Self { normal: -self.normal, w: -self.w }
+    }
+
+    fn distance(&self, p: DVec3) -> f64 {
+        self.normal.dot(p) - self.w
+    }
+}
+
+/// A convex polygon of a solid, its vertices anticlockwise seen from
+/// outside, and the face it came from.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CsgPolygon {
+    pub vertices: Vec<DVec3>,
+    pub plane: Plane,
+    pub face: FaceId,
+}
+
+impl CsgPolygon {
+    fn flip(&mut self) {
+        self.vertices.reverse();
+        self.plane = self.plane.flipped();
+    }
+
+    /// Its area.
+    pub fn area(&self) -> f64 {
+        let mut twice = DVec3::ZERO;
+        for i in 1..self.vertices.len().saturating_sub(1) {
+            twice += (self.vertices[i] - self.vertices[0]).cross(self.vertices[i + 1] - self.vertices[0]);
+        }
+        twice.dot(self.plane.normal).abs() * 0.5
+    }
+}
+
+/// Where a polygon is from a plane.
+const COPLANAR: u8 = 0;
+const FRONT: u8 = 1;
+const BACK: u8 = 2;
+const SPANNING: u8 = 3;
+
+/// Which list a split puts a polygon in.
+#[derive(Clone, Copy)]
+enum To {
+    /// The node's own polygons.
+    Node,
+    Front,
+    Back,
+}
+
+/// Sorts `polygon` by `plane`: coplanar ones by which way they face
+/// (`coplanar_front`, `coplanar_back`), the others to the front or back,
+/// those across it split in two (each keeping its face).
+fn split(plane: &Plane, polygon: CsgPolygon, coplanar: (To, To), mut put: impl FnMut(To, CsgPolygon)) {
+    let types: Vec<u8> = polygon
+        .vertices
+        .iter()
+        .map(|&v| {
+            let t = plane.distance(v);
+            if t < -PLANE_EPSILON {
+                BACK
+            } else if t > PLANE_EPSILON {
+                FRONT
+            } else {
+                COPLANAR
+            }
+        })
+        .collect();
+    match types.iter().fold(COPLANAR, |all, t| all | t) {
+        COPLANAR => put(if plane.normal.dot(polygon.plane.normal) > 0.0 { coplanar.0 } else { coplanar.1 }, polygon),
+        FRONT => put(To::Front, polygon),
+        BACK => put(To::Back, polygon),
+        _ => {
+            let n = polygon.vertices.len();
+            let (mut front, mut back) = (Vec::with_capacity(n + 1), Vec::with_capacity(n + 1));
+            for i in 0..n {
+                let j = (i + 1) % n;
+                let (ti, tj) = (types[i], types[j]);
+                let (vi, vj) = (polygon.vertices[i], polygon.vertices[j]);
+                if ti != BACK {
+                    front.push(vi);
+                }
+                if ti != FRONT {
+                    back.push(vi);
+                }
+                if ti | tj == SPANNING {
+                    let t = (plane.w - plane.normal.dot(vi)) / plane.normal.dot(vj - vi);
+                    let v = vi.lerp(vj, t);
+                    front.push(v);
+                    back.push(v);
+                }
+            }
+            if front.len() >= 3 {
+                put(To::Front, CsgPolygon { vertices: front, plane: polygon.plane, face: polygon.face });
+            }
+            if back.len() >= 3 {
+                put(To::Back, CsgPolygon { vertices: back, plane: polygon.plane, face: polygon.face });
+            }
+        }
+    }
+}
+
+/// A node of a [`Bsp`]: its plane (none: an empty tree), the polygons on
+/// it, and its children by index.
+#[derive(Default)]
+struct Node {
+    plane: Option<Plane>,
+    polygons: Vec<CsgPolygon>,
+    front: Option<usize>,
+    back: Option<usize>,
+}
+
+/// A solid as a BSP tree of its polygons, the root at index 0.
+struct Bsp {
+    nodes: Vec<Node>,
+}
+
+impl Bsp {
+    fn new(polygons: Vec<CsgPolygon>) -> Self {
+        let mut bsp = Self { nodes: vec![Node::default()] };
+        bsp.build(polygons);
+        bsp
+    }
+
+    /// Inside out: every polygon flipped, and the tree with it.
+    fn invert(&mut self) {
+        for node in &mut self.nodes {
+            node.polygons.iter_mut().for_each(CsgPolygon::flip);
+            node.plane = node.plane.map(Plane::flipped);
+            std::mem::swap(&mut node.front, &mut node.back);
+        }
+    }
+
+    /// The parts of `polygons` outside this solid.
+    fn clip_polygons(&self, polygons: Vec<CsgPolygon>) -> Vec<CsgPolygon> {
+        let mut out = Vec::new();
+        let mut stack = vec![(0usize, polygons)];
+        while let Some((at, polygons)) = stack.pop() {
+            let node = &self.nodes[at];
+            let Some(plane) = node.plane else {
+                out.extend(polygons);
+                continue;
+            };
+            let (mut front, mut back) = (Vec::new(), Vec::new());
+            for polygon in polygons {
+                split(&plane, polygon, (To::Front, To::Back), |to, p| match to {
+                    To::Back => back.push(p),
+                    _ => front.push(p),
+                });
+            }
+            // Behind a leaf's plane is inside: dropped.
+            if let Some(b) = node.back {
+                stack.push((b, back));
+            }
+            match node.front {
+                Some(f) => stack.push((f, front)),
+                None => out.extend(front),
+            }
+        }
+        out
+    }
+
+    /// Every polygon of this tree's parts outside `other`.
+    fn clip_to(&mut self, other: &Bsp) {
+        for i in 0..self.nodes.len() {
+            let polygons = std::mem::take(&mut self.nodes[i].polygons);
+            self.nodes[i].polygons = other.clip_polygons(polygons);
+        }
+    }
+
+    fn all_polygons(&self) -> Vec<CsgPolygon> {
+        self.nodes.iter().flat_map(|n| n.polygons.iter().cloned()).collect()
+    }
+
+    /// Adds `polygons` to the tree.
+    fn build(&mut self, polygons: Vec<CsgPolygon>) {
+        let mut stack = vec![(0usize, polygons)];
+        while let Some((at, polygons)) = stack.pop() {
+            if polygons.is_empty() {
+                continue;
+            }
+            let plane = *self.nodes[at].plane.get_or_insert(polygons[0].plane);
+            let (mut on, mut front, mut back) = (Vec::new(), Vec::new(), Vec::new());
+            for polygon in polygons {
+                split(&plane, polygon, (To::Node, To::Node), |to, p| match to {
+                    To::Node => on.push(p),
+                    To::Front => front.push(p),
+                    To::Back => back.push(p),
+                });
+            }
+            self.nodes[at].polygons.extend(on);
+            for (list, back_side) in [(front, false), (back, true)] {
+                if list.is_empty() {
+                    continue;
+                }
+                let child = if back_side { self.nodes[at].back } else { self.nodes[at].front };
+                let child = child.unwrap_or_else(|| {
+                    self.nodes.push(Node::default());
+                    let made = self.nodes.len() - 1;
+                    if back_side {
+                        self.nodes[at].back = Some(made);
+                    } else {
+                        self.nodes[at].front = Some(made);
+                    }
+                    made
+                });
+                stack.push((child, list));
+            }
+        }
+    }
+
+    fn union(mut a: Bsp, mut b: Bsp) -> Bsp {
+        a.clip_to(&b);
+        b.clip_to(&a);
+        b.invert();
+        b.clip_to(&a);
+        b.invert();
+        a.build(b.all_polygons());
+        a
+    }
+
+    fn subtract(mut a: Bsp, mut b: Bsp) -> Bsp {
+        a.invert();
+        a.clip_to(&b);
+        b.clip_to(&a);
+        b.invert();
+        b.clip_to(&a);
+        b.invert();
+        a.build(b.all_polygons());
+        a.invert();
+        a
+    }
+
+    fn intersect(mut a: Bsp, mut b: Bsp) -> Bsp {
+        a.invert();
+        b.clip_to(&a);
+        b.invert();
+        a.clip_to(&b);
+        b.clip_to(&a);
+        a.build(b.all_polygons());
+        a.invert();
+        a
+    }
+}
+
+/// A triangle of a solid, anticlockwise seen from outside, and the face it
+/// came from.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CsgTriangle {
+    pub corners: [Vec3; 3],
+    /// The face's plane's normal (length 1).
+    pub normal: Vec3,
+    pub face: FaceId,
+}
+
+/// The solid primitives make: its polygons, every one with the face it
+/// came from, closed (no T-junctions).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CsgSolid {
+    pub polygons: Vec<CsgPolygon>,
+}
+
+impl CsgSolid {
+    /// The solid of `primitives`: unions, then intersections, then
+    /// subtractions, each in order; corners snapped to `grid` (0: not
+    /// snapped). Primitives with no volume are left out; with no union,
+    /// the solid is empty.
+    pub fn build(primitives: &[CsgPrimitive], grid: f32) -> Self {
+        let grid = if grid.is_finite() { f64::from(grid.max(0.0)) } else { 0.0 };
+        let of = |op: CsgOp| primitives.iter().filter(move |p| p.op == op).filter_map(|p| p.polygons(grid));
+        let mut solid: Option<Bsp> = None;
+        for polygons in of(CsgOp::Union) {
+            let b = Bsp::new(polygons);
+            solid = Some(match solid {
+                Some(a) => Bsp::union(a, b),
+                None => b,
+            });
+        }
+        let Some(mut solid) = solid else { return Self::default() };
+        for polygons in of(CsgOp::Intersect) {
+            solid = Bsp::intersect(solid, Bsp::new(polygons));
+        }
+        for polygons in of(CsgOp::Subtract) {
+            solid = Bsp::subtract(solid, Bsp::new(polygons));
+        }
+        let mut polygons = solid.all_polygons();
+        polygons.retain(|p| p.area() > WELD * WELD);
+        Self { polygons: close(polygons) }
+    }
+
+    /// Its polygons by the face they came from.
+    pub fn faces(&self) -> BTreeMap<FaceId, Vec<&CsgPolygon>> {
+        let mut faces: BTreeMap<FaceId, Vec<&CsgPolygon>> = BTreeMap::new();
+        for polygon in &self.polygons {
+            faces.entry(polygon.face).or_default().push(polygon);
+        }
+        faces
+    }
+
+    /// Its triangles, polygon by polygon (none of zero area).
+    pub fn triangles(&self) -> Vec<CsgTriangle> {
+        let mut out = Vec::new();
+        for polygon in &self.polygons {
+            let normal = polygon.plane.normal.as_vec3();
+            for [a, b, c] in triangulate(&polygon.vertices, polygon.plane.normal) {
+                out.push(CsgTriangle { corners: [a.as_vec3(), b.as_vec3(), c.as_vec3()], normal, face: polygon.face });
+            }
+        }
+        out
+    }
+
+    /// Its volume (positive for a solid facing out).
+    pub fn volume(&self) -> f64 {
+        solid_volume(&self.polygons)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.polygons.is_empty()
+    }
+}
+
+/// The volume polygons facing out enclose (the divergence theorem: a
+/// tetrahedron from the origin per triangle of a fan).
+fn solid_volume(polygons: &[CsgPolygon]) -> f64 {
+    let mut six = 0.0;
+    for polygon in polygons {
+        let v = &polygon.vertices;
+        for i in 1..v.len().saturating_sub(1) {
+            six += v[0].dot(v[i].cross(v[i + 1]));
+        }
+    }
+    six / 6.0
+}
+
+/// Welds vertices closer than [`WELD`] and puts into every polygon's edges
+/// the vertices of others lying on them, so neighbouring polygons share
+/// their edges' vertices exactly (no cracks; a closed mesh).
+fn close(mut polygons: Vec<CsgPolygon>) -> Vec<CsgPolygon> {
+    // One position per weld cell (the first seen), and every vertex moved
+    // to its cell's.
+    let key = |v: DVec3| ((v.x / WELD).round() as i64, (v.y / WELD).round() as i64, (v.z / WELD).round() as i64);
+    let mut welded: HashMap<(i64, i64, i64), DVec3> = HashMap::new();
+    let mut unique: Vec<DVec3> = Vec::new();
+    for polygon in &mut polygons {
+        for v in &mut polygon.vertices {
+            *v = *welded.entry(key(*v)).or_insert_with(|| {
+                unique.push(*v);
+                *v
+            });
+        }
+        polygon.vertices.dedup();
+        if polygon.vertices.len() > 1 && polygon.vertices.first() == polygon.vertices.last() {
+            polygon.vertices.pop();
+        }
+    }
+    polygons.retain(|p| p.vertices.len() >= 3);
+    for polygon in &mut polygons {
+        let n = polygon.vertices.len();
+        let mut with: Vec<DVec3> = Vec::with_capacity(n);
+        for i in 0..n {
+            let (a, b) = (polygon.vertices[i], polygon.vertices[(i + 1) % n]);
+            with.push(a);
+            let (low, high) = (a.min(b) - DVec3::splat(WELD), a.max(b) + DVec3::splat(WELD));
+            let along = b - a;
+            let length_sq = along.length_squared();
+            if length_sq <= WELD * WELD {
+                continue;
+            }
+            let mut on: Vec<(f64, DVec3)> = unique
+                .iter()
+                .filter(|v| v.cmpge(low).all() && v.cmple(high).all())
+                .filter_map(|&v| {
+                    let t = (v - a).dot(along) / length_sq;
+                    let off = (a + along * t).distance(v);
+                    (t > 0.0 && t < 1.0 && off < WELD && v != a && v != b).then_some((t, v))
+                })
+                .collect();
+            on.sort_by(|x, y| x.0.total_cmp(&y.0));
+            with.extend(on.into_iter().map(|(_, v)| v));
+        }
+        polygon.vertices = with;
+    }
+    polygons
+}
+
+/// A convex polygon (possibly with vertices along its edges) as triangles
+/// with area: ears clipped, never one of zero area, and never a diagonal
+/// with a vertex on it (that vertex's neighbours would meet a T-junction).
+/// If no such ear is left, the rest is fanned from its middle.
+fn triangulate(vertices: &[DVec3], normal: DVec3) -> Vec<[DVec3; 3]> {
+    let mut left: Vec<DVec3> = vertices.to_vec();
+    let mut out = Vec::with_capacity(left.len().saturating_sub(2));
+    let area = |a: DVec3, b: DVec3, c: DVec3| (b - a).cross(c - b).dot(normal);
+    let on_segment = |v: DVec3, a: DVec3, b: DVec3| {
+        let along = b - a;
+        let t = (v - a).dot(along) / along.length_squared();
+        t > 0.0 && t < 1.0 && (a + along * t).distance(v) < WELD
+    };
+    while left.len() > 3 {
+        let n = left.len();
+        let ear = (0..n).find(|&i| {
+            let (a, b, c) = (left[(i + n - 1) % n], left[i], left[(i + 1) % n]);
+            area(a, b, c) > WELD * WELD && !left.iter().any(|&v| v != a && v != c && on_segment(v, a, c))
+        });
+        let Some(i) = ear else {
+            // Fanned from the middle: every vertex used, none of zero area.
+            let middle = left.iter().sum::<DVec3>() / n as f64;
+            for i in 0..n {
+                let (a, b) = (left[i], left[(i + 1) % n]);
+                if area(middle, a, b) > WELD * WELD {
+                    out.push([middle, a, b]);
+                }
+            }
+            return out;
+        };
+        out.push([left[(i + n - 1) % n], left[i], left[(i + 1) % n]]);
+        left.remove(i);
+    }
+    if left.len() == 3 && area(left[0], left[1], left[2]) > WELD * WELD {
+        out.push([left[0], left[1], left[2]]);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use glam::Quat;
+
+    fn prim(id: u64, shape: PrimitiveShape, at: Vec3, op: CsgOp) -> CsgPrimitive {
+        CsgPrimitive { id, shape, transform: Mat4::from_translation(at), op }
+    }
+
+    fn cube(id: u64, size: f32, at: Vec3, op: CsgOp) -> CsgPrimitive {
+        prim(id, PrimitiveShape::Box { size: Vec3::splat(size) }, at, op)
+    }
+
+    fn close_to(a: f64, b: f64) -> bool {
+        (a - b).abs() < 1e-6
+    }
+
+    /// Every directed edge of the triangles meets its reverse exactly once:
+    /// closed, with no cracks or T-junctions.
+    fn watertight(solid: &CsgSolid) -> bool {
+        let key = |v: Vec3| ((v.x * 1e5).round() as i64, (v.y * 1e5).round() as i64, (v.z * 1e5).round() as i64);
+        type Point = (i64, i64, i64);
+        let mut edges: HashMap<(Point, Point), i32> = HashMap::new();
+        for t in solid.triangles() {
+            for i in 0..3 {
+                let (a, b) = (key(t.corners[i]), key(t.corners[(i + 1) % 3]));
+                *edges.entry((a, b)).or_default() += 1;
+            }
+        }
+        edges.iter().all(|(&(a, b), &n)| n == 1 && edges.get(&(b, a)) == Some(&1))
+    }
+
+    #[test]
+    fn a_box_is_its_six_faces() {
+        let solid = CsgSolid::build(&[prim(7, PrimitiveShape::Box { size: Vec3::new(2.0, 3.0, 4.0) }, Vec3::ZERO, CsgOp::Union)], 0.0);
+        assert!(close_to(solid.volume(), 24.0), "{}", solid.volume());
+        let faces = solid.faces();
+        assert_eq!(faces.len(), 6);
+        let top = faces[&FaceId { primitive: 7, face: 0 }][0];
+        assert!(top.plane.normal.abs_diff_eq(DVec3::Y, 1e-9) && close_to(top.area(), 8.0));
+        assert_eq!(solid.triangles().len(), 12);
+        assert!(watertight(&solid));
+    }
+
+    #[test]
+    fn a_wedge_rises_towards_minus_z() {
+        let shape = PrimitiveShape::Wedge { size: Vec3::new(2.0, 1.0, 4.0) };
+        let solid = CsgSolid::build(&[prim(1, shape, Vec3::ZERO, CsgOp::Union)], 0.0);
+        assert!(close_to(solid.volume(), 4.0), "half the box: {}", solid.volume());
+        let slope = solid.faces()[&FaceId { primitive: 1, face: shape.face("slope").unwrap() }][0];
+        let n = slope.plane.normal;
+        assert!(n.y > 0.0 && n.z > 0.0 && n.x.abs() < 1e-9, "up and towards +z: {n}");
+        assert_eq!(solid.faces().len(), 5);
+        assert!(watertight(&solid));
+    }
+
+    /// A rectangle with a vertex in the middle of its top edge: every
+    /// vertex is a corner of some triangle, none has zero area, and no
+    /// triangle's edge runs past the middle vertex.
+    #[test]
+    fn triangles_use_vertices_along_edges() {
+        let v = [
+            DVec3::new(-2.0, -0.5, 0.0),
+            DVec3::new(2.0, -0.5, 0.0),
+            DVec3::new(2.0, 0.5, 0.0),
+            DVec3::new(0.0, 0.5, 0.0),
+            DVec3::new(-2.0, 0.5, 0.0),
+        ];
+        let triangles = triangulate(&v, DVec3::Z);
+        let area: f64 = triangles.iter().map(|[a, b, c]| (b - a).cross(c - a).z * 0.5).sum();
+        assert!(close_to(area, 4.0) && triangles.iter().all(|[a, b, c]| (b - a).cross(c - a).z > 1e-9));
+        assert!(triangles.iter().any(|t| t.contains(&v[3])), "the middle one used");
+        let past = |a: DVec3, b: DVec3| a.y == 0.5 && b.y == 0.5 && (a.x - b.x).abs() > 3.0;
+        assert!(!triangles.iter().any(|t| (0..3).any(|i| past(t[i], t[(i + 1) % 3]))), "{triangles:?}");
+    }
+
+    #[test]
+    fn faces_by_name() {
+        let shape = PrimitiveShape::Box { size: Vec3::ONE };
+        assert_eq!((shape.face("top"), shape.face("back"), shape.face("slope")), (Some(0), Some(5), None));
+    }
+
+    #[test]
+    fn union_subtract_and_intersect_make_the_right_volumes() {
+        let a = cube(1, 2.0, Vec3::ZERO, CsgOp::Union);
+        let b = cube(2, 2.0, Vec3::new(1.0, 0.0, 0.0), CsgOp::Union);
+        let union = CsgSolid::build(&[a, b], 0.0);
+        assert!(close_to(union.volume(), 12.0), "8 + 8 − 4: {}", union.volume());
+        assert!(watertight(&union));
+        let subtract = CsgSolid::build(&[a, CsgPrimitive { op: CsgOp::Subtract, ..b }], 0.0);
+        assert!(close_to(subtract.volume(), 4.0), "{}", subtract.volume());
+        assert!(watertight(&subtract));
+        let intersect = CsgSolid::build(&[a, CsgPrimitive { op: CsgOp::Intersect, ..b }], 0.0);
+        assert!(close_to(intersect.volume(), 4.0), "{}", intersect.volume());
+        assert!(watertight(&intersect));
+    }
+
+    /// A hole cut through a box is finished by the cutter's faces, facing
+    /// into the hole.
+    #[test]
+    fn a_holes_faces_are_the_cutters() {
+        let wall = prim(1, PrimitiveShape::Box { size: Vec3::new(4.0, 4.0, 1.0) }, Vec3::ZERO, CsgOp::Union);
+        let door = prim(2, PrimitiveShape::Box { size: Vec3::new(1.0, 2.0, 3.0) }, Vec3::ZERO, CsgOp::Subtract);
+        let solid = CsgSolid::build(&[wall, door], 0.0);
+        assert!(close_to(solid.volume(), 16.0 - 2.0), "{}", solid.volume());
+        assert!(watertight(&solid));
+        let faces = solid.faces();
+        // The door's left side (−x) finishes the hole's side at x = −0.5,
+        // facing +x: into the hole.
+        let side = &faces[&FaceId { primitive: 2, face: 2 }];
+        assert!(side.iter().all(|p| p.plane.normal.abs_diff_eq(DVec3::X, 1e-9)));
+        assert!(close_to(side.iter().map(|p| p.area()).sum(), 2.0), "the wall's thickness × the door's height");
+        // The door's front and back (z) are outside the wall: none of theirs.
+        assert!(!faces.contains_key(&FaceId { primitive: 2, face: 4 }) && !faces.contains_key(&FaceId { primitive: 2, face: 5 }));
+        // The wall's front is all there but the hole.
+        let front: f64 = faces[&FaceId { primitive: 1, face: 4 }].iter().map(|p| p.area()).sum();
+        assert!(close_to(front, 16.0 - 2.0), "{front}");
+    }
+
+    #[test]
+    fn subtractions_come_after_unions_whatever_the_order() {
+        let a = cube(1, 2.0, Vec3::ZERO, CsgOp::Union);
+        let cut = cube(2, 1.0, Vec3::new(1.0, 0.0, 0.0), CsgOp::Subtract);
+        let b = cube(3, 2.0, Vec3::new(1.5, 0.0, 0.0), CsgOp::Union);
+        let in_order = CsgSolid::build(&[a, b, cut], 0.0);
+        let cut_first = CsgSolid::build(&[cut, a, b], 0.0);
+        assert!(close_to(in_order.volume(), cut_first.volume()));
+        assert!(close_to(in_order.volume(), 14.0 - 1.0), "{}", in_order.volume());
+    }
+
+    /// Two boxes stacked off-centre: the lower's top is split around the
+    /// upper's foot, whose edges meet the lower's in the middle of theirs.
+    #[test]
+    fn t_junctions_are_mended() {
+        let low = prim(1, PrimitiveShape::Box { size: Vec3::new(4.0, 1.0, 4.0) }, Vec3::ZERO, CsgOp::Union);
+        let high = prim(2, PrimitiveShape::Box { size: Vec3::new(2.0, 1.0, 2.0) }, Vec3::new(1.0, 1.0, 1.0), CsgOp::Union);
+        let solid = CsgSolid::build(&[low, high], 0.0);
+        assert!(close_to(solid.volume(), 16.0 + 4.0), "{}", solid.volume());
+        assert!(watertight(&solid), "closed");
+        let ramp = prim(3, PrimitiveShape::Wedge { size: Vec3::new(2.0, 1.0, 2.0) }, Vec3::new(-1.0, 1.0, 1.0), CsgOp::Union);
+        let solid = CsgSolid::build(&[low, high, ramp], 0.0);
+        assert!(close_to(solid.volume(), 16.0 + 4.0 + 2.0), "{}", solid.volume());
+        assert!(watertight(&solid));
+    }
+
+    #[test]
+    fn turned_mirrored_and_snapped() {
+        let turned = CsgPrimitive {
+            id: 1,
+            shape: PrimitiveShape::Box { size: Vec3::splat(2.0) },
+            transform: Mat4::from_rotation_translation(Quat::from_rotation_y(0.7), Vec3::ZERO),
+            op: CsgOp::Union,
+        };
+        assert!(close_to(CsgSolid::build(&[turned], 0.0).volume(), 8.0));
+        let mirrored = CsgPrimitive { transform: Mat4::from_scale(Vec3::new(-1.0, 1.0, 1.0)), ..turned };
+        let solid = CsgSolid::build(&[mirrored], 0.0);
+        assert!(close_to(solid.volume(), 8.0), "faces turned back out: {}", solid.volume());
+        assert!(watertight(&solid));
+        // Snapped: a box a hair off the grid comes out on it.
+        let off = cube(1, 2.0, Vec3::new(0.0001, 0.0, 0.0), CsgOp::Union);
+        let snapped = CsgSolid::build(&[off], 1.0 / 64.0);
+        assert!(snapped.polygons.iter().flat_map(|p| &p.vertices).all(|v| (v.x.abs() - 1.0).abs() < 1e-12));
+    }
+
+    #[test]
+    fn nothing_to_build() {
+        assert!(CsgSolid::build(&[], 0.0).is_empty());
+        assert!(CsgSolid::build(&[cube(1, 1.0, Vec3::ZERO, CsgOp::Subtract)], 0.0).is_empty(), "no union");
+        assert!(CsgSolid::build(&[cube(1, 0.0, Vec3::ZERO, CsgOp::Union)], 0.0).is_empty(), "no volume");
+        let flat = CsgPrimitive { transform: Mat4::from_scale(Vec3::new(1.0, 0.0, 1.0)), ..cube(1, 1.0, Vec3::ZERO, CsgOp::Union) };
+        assert!(CsgSolid::build(&[flat], 0.0).is_empty(), "flattened");
+        let nan = cube(1, f32::NAN, Vec3::ZERO, CsgOp::Union);
+        assert!(CsgSolid::build(&[nan], 0.0).is_empty());
+        // Cut away entirely.
+        let all = CsgSolid::build(&[cube(1, 1.0, Vec3::ZERO, CsgOp::Union), cube(2, 2.0, Vec3::ZERO, CsgOp::Subtract)], 0.0);
+        assert!(all.is_empty() && close_to(all.volume(), 0.0));
+    }
+
+    #[test]
+    fn the_same_primitives_make_the_same_solid() {
+        let prims = [
+            cube(1, 4.0, Vec3::ZERO, CsgOp::Union),
+            prim(2, PrimitiveShape::Wedge { size: Vec3::new(2.0, 2.0, 3.0) }, Vec3::new(2.5, 0.0, 0.0), CsgOp::Union),
+            cube(3, 1.0, Vec3::new(0.0, 1.5, 0.0), CsgOp::Subtract),
+        ];
+        assert_eq!(CsgSolid::build(&prims, 1.0 / 64.0), CsgSolid::build(&prims, 1.0 / 64.0));
+    }
+
+    /// Many boxes in a row, each overlapping the last: the trees stay
+    /// walkable (no recursion) and the result closed.
+    #[test]
+    fn a_long_row_of_boxes() {
+        let prims: Vec<CsgPrimitive> = (0..60).map(|i| cube(i, 1.0, Vec3::new(i as f32 * 0.75, (i % 3) as f32 * 0.25, 0.0), CsgOp::Union)).collect();
+        let solid = CsgSolid::build(&prims, 1.0 / 64.0);
+        assert!(solid.volume() > 40.0 && watertight(&solid));
+    }
+}

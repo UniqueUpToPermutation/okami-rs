@@ -1,6 +1,6 @@
 # CSG objects and face brushes
 
-Draft, 2026-12-24. Level geometry built from simple solids combined
+Decided, 2026-12-24; step 1 built. Level geometry built from simple solids combined
 (union, subtract, intersect), each face of the result finished by a **face
 brush**: at first a material, later anything a brush type makes. Made at
 run time, in the sim, Play and the editor, as voxel grids are.
@@ -202,6 +202,28 @@ Tangents from the projection, for normal maps.
    collector and the spawner.
 5. **The editor**: adding primitives, face mode, dropping materials,
    wireframes for subtract and intersect.
+
+## As built (step 1, okami-geometry `csg.rs`)
+
+- `CsgPrimitive { id, shape: PrimitiveShape::{Box, Wedge} { size },
+  transform, op: CsgOp }`, `PrimitiveShape::face_names()` / `face(name)`;
+  `CsgSolid::build(&primitives, grid)` → `polygons` (`CsgPolygon {
+  vertices, plane, face: FaceId { primitive, face } }`), `faces()` (by
+  face id), `triangles()` (`CsgTriangle`), `volume()`.
+- csg.js's operations on an arena BSP (nodes in a `Vec`, explicit stacks),
+  f64, `PLANE_EPSILON` 1e-6. Faces oriented away from the primitive's
+  middle, so a mirroring transform works; a primitive with no volume or
+  not finite is left out; no union: empty.
+- Closing: vertices welded (1e-6), then every vertex lying on another
+  polygon's edge inserted into it. O(edges × vertices) with a box test:
+  fine for rooms; a spatial hash if levels grow large.
+- Triangulation: ears whose new diagonal has no vertex on it (else a
+  T-junction inside the face), never zero-area; if none is left, a fan
+  from the middle.
+- Tests: volumes of union, subtract, intersect; a wedge's slope; a hole's
+  faces are the cutter's, facing into it; subtractions after unions
+  whatever the order; T-junctions mended (every edge meets its reverse);
+  turned, mirrored, snapped; nothing to build; determinism; 60 boxes.
 
 ## 8. Answered (owner, 2026-12-24)
 

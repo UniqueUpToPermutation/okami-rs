@@ -41,6 +41,7 @@ mod aabb;
 mod collider;
 mod contact;
 mod convex;
+mod csg;
 mod frustum;
 mod gjk;
 mod mesh;
@@ -50,6 +51,7 @@ mod world;
 
 pub use aabb::Aabb;
 pub use collider::{Collider, Flow, Hit, MAX_PART_DEPTH, Part, Placement, QueryContext, QueryFilter};
+pub use csg::{CsgOp, CsgPolygon, CsgPrimitive, CsgSolid, CsgTriangle, FaceId, PLANE_EPSILON, Plane, PrimitiveShape};
 pub use contact::{CAST_TOLERANCE, CastHit, Closest, Contact, closest, contact, intersects, shape_cast};
 pub use convex::{Convex, Placed};
 pub use frustum::{Containment, Frustum};
