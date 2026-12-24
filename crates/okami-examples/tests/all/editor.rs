@@ -408,7 +408,53 @@ fn a_scene_from_text_is_drawn_and_its_entities_moved_turned_and_scaled_with_the_
     assert!(session.has_camera(), "the nested scene's camera");
     session.set_through(true);
     assert!(session.through());
+    session.set_through(false);
+    two_tabs(&mut session);
     session.stop();
+}
+
+/// Two tabs in the one helper: each its own scene in the one world, its
+/// own picture and its own selection; a tab closed takes its scene and
+/// picture away, the other drawn on.
+fn two_tabs(session: &mut Session) {
+    let centre = Vec2::new(WIDTH as f32 / 2.0, HEIGHT as f32 / 2.0);
+    session.use_tab("");
+    assert_eq!(session.scene(SCENE), Ok(2));
+    session.home();
+    session.select(None);
+    let red = pixel(&render_until_drawn(session), centre);
+    assert!(red[0] > red[2], "the default tab's cube is red: {red:?}");
+
+    session.open_tab("b", Some("scenes/main.scene.toml"));
+    assert!(session.tab_entity().is_some(), "b's entity");
+    session.resize(WIDTH, HEIGHT);
+    let blue = SCENE.replace("color = [1, 0, 0, 1]", "color = [0, 0, 1, 1]");
+    assert_eq!(session.scene(&blue), Ok(2));
+    session.home();
+    let shown = pixel(&render_until_drawn(session), centre);
+    assert!(shown[2] > shown[0], "b's cube is blue: {shown:?}");
+    assert_eq!(session.selected(), None, "nothing selected in b");
+    session.select(Some(0));
+    assert_eq!(session.selected(), Some(0));
+    let roots = {
+        let world = session.world();
+        let b = session.entity(1).expect("b's cube");
+        world.scene_of(b)
+    };
+
+    session.use_tab("");
+    assert_eq!(session.selected(), None, "b's selection is its own");
+    let again = pixel(&render_until_drawn(session), centre);
+    assert!(again[0] > again[2], "still red beside b: {again:?}");
+    let a_root = session.world().scene_of(session.entity(1).expect("the cube"));
+    assert_ne!(a_root, roots, "each tab its own scene root");
+
+    session.use_tab("b");
+    session.command(SceneCommand::Close);
+    session.step(false);
+    assert!(session.tab_entity().is_none(), "b's entity gone");
+    session.use_tab("");
+    render_until_drawn(session);
 }
 
 /// What's selected has a box drawn round it (on top): the active one's

@@ -55,7 +55,7 @@ use okami_block::{Engine, MailReceiver, MailSender};
 use okami_ecs::{Ecs, Entity, World};
 use okami_engine::{EngineConfig, ModuleConfig, Project, Registry, Runtime, Settings};
 use okami_preview::network::{ErrorLog, NetworkMail, Threads};
-use okami_protocol::scene::{Pointer, SceneCommand, SceneEvent, ShownLayer, Snap};
+use okami_protocol::scene::{Pointer, SceneCommand, SceneEvent, ShownLayer, Snap, TabCommand, TabEvent};
 use okami_visual::{PlacedCamera, glam::Vec3, runtime::RenderSettings};
 
 pub use blocks::{AwaitEditor, EditorBegin, EditorEnd, EditorParallel, EditorRoot, Pace, PublishFrame};
@@ -522,11 +522,14 @@ pub struct Session {
     runtime: Runtime,
     engine: Arc<Mutex<Engine>>,
     editor: EditorHandles,
-    blocks: Blocks,
     render: okami_block::WorkstreamId,
-    commands: MailSender<SceneCommand>,
+    commands: MailSender<TabCommand>,
     events: MailReceiver<NetworkMail>,
+    /// What the editor sends to be encoded: every tab's frames.
     frames: MailReceiver<Image>,
+    /// The tab commands go to and events are read from (`""`: the
+    /// default, the scene given at the start).
+    tab: String,
     /// What clicks picked, in order (`picked`): taken by the caller.
     pub picks: Vec<Option<usize>>,
     /// What clicks picked that a brush made (`picked { made }`), with its
@@ -570,7 +573,7 @@ impl Session {
         let parts = (|| {
             let mut engine = engine.lock().unwrap_or_else(|p| p.into_inner());
             let viewport = Viewport::new(SIZE)?;
-            let (render, readback) = okami_preview::viewport::add_render(&mut engine, &viewport, &render_settings.settings)?;
+            let (render, _readback) = okami_preview::viewport::add_render(&mut engine, &viewport, &render_settings.settings)?;
             let quit = Arc::new(AtomicBool::new(false));
             let editor = add_editor(&mut engine, viewport, scene, &render_settings.name, EditorLook::editing(clear_color), quit, Pace::ByHand)
                 .map_err(|err| err.to_string())?;
@@ -578,34 +581,29 @@ impl Session {
             let err = |err: okami_block::EngineError| err.to_string();
             let commands = engine.sender(editor.commands).map_err(err)?;
             let events = engine.listen(editor.events, delivery).map_err(err)?;
-            let frames = engine.listen(readback, delivery).map_err(err)?;
-            let root = engine.root::<EditorRoot>(editor.id).map_err(err)?;
-            let parallel = engine.get(engine.get(root.parallel).map_err(err)?.main).map_err(err)?;
-            let parallel = Blocks {
-                scene_text: parallel.scene_text,
-                gizmo: parallel.gizmo,
-                view: parallel.view,
-                selection: parallel.selection,
-            };
+            let ports = okami_preview::viewport::render_ports(&engine, render)?;
+            engine.connect_mail(ports.views, editor.frames).map_err(err)?;
+            engine.connect_mail(editor.targets, ports.targets).map_err(err)?;
+            let frames = engine.listen(editor.drawn, delivery).map_err(err)?;
             for label in [okami_content::runtime::WORKSTREAM, okami_sim::play::WORKSTREAM] {
                 let id = engine.workstreams().find(|(_, l)| *l == label).map(|(id, _)| id);
                 if let Some(id) = id {
                     threads.start(&mut engine, "okami-editor", id, true);
                 }
             }
-            Ok::<_, String>((editor, parallel, render, commands, events, frames))
+            Ok::<_, String>((editor, render, commands, events, frames))
         })();
         match parts {
-            Ok((editor, blocks, render, commands, events, frames)) => Ok(Self {
+            Ok((editor, render, commands, events, frames)) => Ok(Self {
                 project: name,
                 runtime,
                 engine,
                 editor,
-                blocks,
                 render,
                 commands,
                 events,
                 frames,
+                tab: String::new(),
                 picks: Vec::new(),
                 made_picks: Vec::new(),
                 placed: Vec::new(),
@@ -649,13 +647,17 @@ impl Session {
                 ws.step();
             }
         }
+        // The tab's, and every tab's.
+        let tab = self.tab.clone();
         let said: Vec<SceneEvent> = self
             .events
             .drain()
             .filter_map(|mail| match mail {
-                NetworkMail::Send(line) => serde_json::from_str(&line).ok(),
+                NetworkMail::Send(line) => serde_json::from_str::<TabEvent>(&line).ok(),
                 _ => None,
             })
+            .filter(|event| event.tab == tab || event.tab.is_empty())
+            .map(|event| event.event)
             .collect();
         for event in &said {
             match event {
@@ -677,8 +679,40 @@ impl Session {
 
     /// Mail `command` to the editor and take a step: what it said.
     pub fn command(&mut self, command: SceneCommand) -> Vec<SceneEvent> {
-        self.commands.send(command);
+        self.commands.send(TabCommand { tab: self.tab.clone(), command });
         self.step(false)
+    }
+
+    /// Open the tab `tab` for the scene at `path` in the content folder
+    /// (what its `#gen.out` parts are of; no scene in it yet:
+    /// [`scene`](Self::scene) one) and talk to it from now on; two steps,
+    /// its entity made.
+    pub fn open_tab(&mut self, tab: &str, path: Option<&str>) {
+        self.tab = tab.to_owned();
+        self.command(SceneCommand::Open { path: path.map(str::to_owned) });
+        self.step(false);
+    }
+
+    /// Talk to the tab `tab` from now on (`""`: the default).
+    pub fn use_tab(&mut self, tab: &str) {
+        self.tab = tab.to_owned();
+    }
+
+    /// The tab talked to.
+    pub fn tab(&self) -> &str {
+        &self.tab
+    }
+
+    /// The tab's entity (its camera), once it's open.
+    pub fn tab_entity(&self) -> Option<Entity> {
+        let world = self.world();
+        world.storage::<blocks::EditorTab>()?.iter().find(|(_, tab)| tab.id == self.tab).map(|(e, _)| e)
+    }
+
+    /// The tab's `T` (a block's state on its entity), as the world is now.
+    fn tab_state<T: okami_ecs::Component + Clone + Default>(&self) -> T {
+        let Some(tab) = self.tab_entity() else { return T::default() };
+        self.world().get::<T>(tab).cloned().unwrap_or_default()
     }
 
     /// A frame, as the helper's blocks make one: a step of the editor with
@@ -694,7 +728,9 @@ impl Session {
             engine.collect_garbage();
         }
         self.step(false);
-        self.frames.drain().last().ok_or_else(|| "no frame came back (see the log)".to_string())
+        // The tab's: its picture names it (none for the default).
+        let tab = (!self.tab.is_empty()).then(|| self.tab.clone());
+        self.frames.drain().filter(|frame| frame.target == tab).last().ok_or_else(|| "no frame came back (see the log)".to_string())
     }
 
     /// Draw `text` (a scene file): the number of its entities, or why not.
@@ -808,14 +844,9 @@ impl Session {
         self.step(false);
     }
 
-    fn block<B: okami_block::Block, T>(&self, child: okami_block::Child<B>, read: impl FnOnce(&B) -> T) -> T {
-        let engine = self.engine();
-        read(engine.get(child).expect("the editor's block"))
-    }
-
     /// The world entity of the file's entity `index`.
     pub fn entity(&self, index: usize) -> Option<Entity> {
-        let edited = self.block(self.blocks.scene_text, |b| b.edited_now());
+        let edited = self.tab_state::<blocks::SceneTextState>().edited();
         let world = self.world();
         let found = world.storage::<okami_ecs::PrefabIndex>()?.iter().find(|(_, at)| {
             Some(at.instance) == edited.root && at.index as usize == index
@@ -825,7 +856,7 @@ impl Session {
 
     /// How many entities the file has (as last loaded).
     pub fn len(&self) -> usize {
-        self.block(self.blocks.scene_text, |b| b.edited_now().entities)
+        self.tab_state::<blocks::SceneTextState>().edited().entities
     }
 
     pub fn is_empty(&self) -> bool {
@@ -836,47 +867,47 @@ impl Session {
     /// to see it).
     pub fn gizmo(&mut self) -> Option<Gizmo> {
         self.step(false);
-        self.block(self.blocks.gizmo, |b| b.gizmo())
+        self.tab_state::<blocks::GizmoState>().gizmo()
     }
 
     pub fn mode(&self) -> GizmoMode {
-        self.block(self.blocks.gizmo, |b| b.mode())
+        self.tab_state::<blocks::GizmoState>().mode()
     }
 
     pub fn snap(&self) -> Snap {
-        self.block(self.blocks.gizmo, |b| b.snap())
+        self.tab_state::<blocks::GizmoState>().snap()
     }
 
     pub fn orbit(&self) -> OrbitCamera {
-        self.block(self.blocks.view, |b| b.orbit())
+        self.tab_state::<blocks::ViewState>().orbit()
     }
 
     /// The camera drawn through.
     pub fn view(&self) -> PlacedCamera {
-        self.block(self.blocks.view, |b| b.view())
+        self.tab_state::<blocks::ViewState>().view()
     }
 
     pub fn through(&self) -> bool {
-        self.block(self.blocks.view, |b| b.through())
+        self.tab_state::<blocks::ViewState>().through()
     }
 
     pub fn has_camera(&self) -> bool {
-        self.block(self.blocks.view, |b| b.has_camera())
+        self.tab_state::<blocks::ViewState>().has_camera()
     }
 
     /// The active entity: the gizmo's.
     pub fn selected(&self) -> Option<usize> {
-        self.block(self.blocks.selection, |b| b.active())
+        self.tab_state::<blocks::SelectionState>().active()
     }
 
     /// Everything selected, the active one last.
     pub fn selection(&self) -> Vec<usize> {
-        self.block(self.blocks.selection, |b| b.selection().to_vec())
+        self.tab_state::<blocks::SelectionState>().selection().to_vec()
     }
 
-    /// The editor's camera.
+    /// The tab's camera: its entity.
     pub fn camera(&self) -> Entity {
-        self.editor.camera
+        self.tab_entity().expect("the tab is open")
     }
 
     /// Stop its threads and shut the engine down.
@@ -886,14 +917,6 @@ impl Session {
             self.runtime.shut_down();
         }
     }
-}
-
-/// The editor's blocks a [`Session`] reads back.
-struct Blocks {
-    scene_text: okami_block::Child<blocks::SceneText>,
-    gizmo: okami_block::Child<blocks::GizmoBlock>,
-    view: okami_block::Child<blocks::View>,
-    selection: okami_block::Child<blocks::SelectionBlock>,
 }
 
 impl Drop for Session {

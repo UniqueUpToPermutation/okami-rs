@@ -68,6 +68,12 @@ impl Commands for okami_protocol::scene::SceneCommand {
     }
 }
 
+impl Commands for okami_protocol::scene::TabCommand {
+    fn quit() -> Self {
+        Self::default_tab(okami_protocol::scene::SceneCommand::Quit)
+    }
+}
+
 /// What goes through the network workstream.
 #[derive(Debug, Clone)]
 pub enum NetworkMail {

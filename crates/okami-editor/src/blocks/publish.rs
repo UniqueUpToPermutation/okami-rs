@@ -8,7 +8,7 @@ use okami_visual::{
     runtime::{DRAWN, FRAME_DELTA},
 };
 
-use super::{DUMP_PLAY, FRAME_DRAW, FRAME_DUE, PICK_REQUEST, PLAY_PHASE, PLAY_VIEW, PLAYED_FRAMES, PlayPhase, STEP_PLAY};
+use super::{DUMP_PLAY, FRAME_DRAW, FRAME_DUE, PICK_REQUEST, PLAY_PHASE, PLAY_VIEW, PLAYED_FRAMES, Play, PlayPhase, STEP_PLAY};
 use okami_sim::play::EditorView;
 
 /// Emptied deltas kept to be filled again, at most.
@@ -40,7 +40,7 @@ pub struct PublishFrame {
     #[input(requests = FRAME_DUE)]
     pub frame_due: In<bool>,
     #[input(requests = PLAY_PHASE)]
-    pub phase: In<PlayPhase>,
+    pub phase: In<Play>,
     #[input(requests = STEP_PLAY)]
     pub step_play: In<bool>,
     #[input(requests = DUMP_PLAY)]
@@ -50,7 +50,7 @@ pub struct PublishFrame {
     #[input(take, requests = PLAYED_FRAMES)]
     pub played: In<Vec<PlayFrame>>,
     #[input(take, requests = PICK_REQUEST)]
-    pub pick_request: In<Option<PickRequest>>,
+    pub pick_request: In<Vec<PickRequest>>,
     #[input(take, requests = FRAME_DRAW)]
     pub frame_draw: In<DebugDraw>,
     #[inbox(provides = DRAWN)]
@@ -97,7 +97,7 @@ impl PublishFrame {
 #[okami_block::block]
 impl Block for PublishFrame {
     fn process(&mut self, io: &Io) {
-        let phase = *io.read(self.phase);
+        let phase = io.read(self.phase).phase;
         self.pool.extend(io.receive(self.returned));
         // Database store fills an emptied one next step.
         let fill = self.pool.pop().unwrap_or_default();
@@ -135,7 +135,7 @@ impl Block for PublishFrame {
         }
         // Before the delta: the renderer's step this delta wakes takes it
         // if it came before that step began, else the next one does.
-        if let Some(pick) = pick {
+        for pick in pick {
             io.send(self.pick, pick);
         }
         let empty = self.pool.pop().unwrap_or_default();

@@ -11,30 +11,18 @@ use std::{
 use okami_block::{Block, In, Io, Out, Ports};
 use okami_content::Importer;
 use okami_visual::{RenderSceneGlobals, View};
-use okami_ecs::{AssetStore, Despawn, PrefabInstance, Query, Prefab, PrefabBackend, PrefabImporter, Spawn, Store};
-use okami_protocol::scene::{SceneCommand, SceneEvent};
+use okami_ecs::{AssetStore, Despawn, Entity, PrefabInstance, Query, Prefab, PrefabBackend, PrefabImporter, Spawn, Store};
+use okami_protocol::scene::{SceneCommand, SceneEvent, TabCommand, TabEvent};
 use okami_visual::okami_asset::{ContentPort, Resource, import::LoadContext};
 
-use super::{COMMANDS, EDITED, Edited, PLAY_PHASE, PlayPhase};
+use super::{COMMANDS, EDITED, EditorTab, Edited, PLAY_PHASE, PerTab, Play, PlayPhase, commands_for, target_name};
 
 /// A registry hands out a path's first asset: each text its own path.
 static TEXTS: AtomicU64 = AtomicU64::new(0);
 
-/// Makes the scene editor's text (`scene`) a scene asset of its own, read
-/// as the content importer reads the file, and places it in the world with
-/// a [`PrefabInstance`] on a root entity of its own: database store expands it, as
-/// the game's scenes are (nested scenes too, once content has loaded
-/// them), each entity knowing its place in the file (`PrefabIndex`). A new
-/// text makes a new root (the old one despawned the same step); a text that
-/// doesn't load isn't placed (the last good one stays): says `loaded`, or
-/// the error. The same text again changes nothing.
-///
-/// On ▶, and when the play stops, it makes the scene again from the text
-/// (the play's world is thrown away); texts that come while playing wait
-/// until then.
-#[derive(Ports)]
-pub struct SceneText {
-    load: LoadContext,
+/// Each tab's scene text, on the tab ([`EditorTab`]'s entity).
+#[derive(Clone, Default)]
+pub struct SceneTextState {
     /// The scene's path in the content folder: its `#gen.out` names its
     /// own generators' outputs.
     path: Option<String>,
@@ -43,18 +31,54 @@ pub struct SceneText {
     scene: Option<Resource<Prefab>>,
     entities: usize,
     generation: u64,
-    /// The edited scene, as this step left it.
+    /// The edited scene, as the last step left it.
     edited: Edited,
+    /// The tab isn't visible: the edited scene's root is
+    /// [`Disabled`](okami_ecs::Disabled), its view not drawn.
+    hidden: bool,
+}
+
+impl okami_ecs::Component for SceneTextState {}
+
+impl SceneTextState {
+    /// The edited scene, as the last step left it.
+    pub fn edited(&self) -> Edited {
+        self.edited
+    }
+}
+
+/// Makes each tab's text (`scene`) a scene asset of its own, read
+/// as the content importer reads the file, and places it in the world with
+/// a [`PrefabInstance`] on a root entity of its own: database store expands it, as
+/// the game's scenes are (nested scenes too, once content has loaded
+/// them), each entity knowing its place in the file (`PrefabIndex`). A new
+/// text makes a new root (the old one despawned the same step); a text that
+/// doesn't load isn't placed (the last good one stays): says `loaded`, or
+/// the error. The same text again changes nothing. The root gets the
+/// scene's globals, and the tab's camera shows it; while the tab is
+/// hidden (`visible`) the root is `Disabled`. `close` takes it away.
+///
+/// On ▶, and when the play stops, it makes the played tab's scene again
+/// from the text (the play's world is thrown away); texts that come while
+/// playing wait until then.
+#[derive(Ports)]
+pub struct SceneText {
+    load: LoadContext,
+    clear_color: glam::Vec4,
     /// Scenes placed before, their roots despawned (or about to be): their
     /// data in the world goes once the roots have.
     retired: VecDeque<Resource<Prefab>>,
     #[input(requests = COMMANDS)]
-    pub commands: In<Vec<SceneCommand>>,
+    pub commands: In<Vec<TabCommand>>,
     #[input(requests = PLAY_PHASE)]
-    pub phase: In<PlayPhase>,
+    pub phase: In<Play>,
+    #[input]
+    pub tabs: In<Query<(EditorTab, Option<SceneTextState>)>>,
     /// The roots: entities placing a scene.
     #[input]
     pub roots: In<Query<(PrefabInstance,)>>,
+    #[output]
+    pub states: Out<Store<SceneTextState>>,
     #[output]
     pub spawn: Out<Spawn>,
     #[output]
@@ -62,48 +86,37 @@ pub struct SceneText {
     /// The root's globals: it's the edited scene's root (docs/design/scene-forest.md).
     #[output]
     pub globals: Out<Store<RenderSceneGlobals>>,
-    clear_color: glam::Vec4,
-    /// The editor's camera, outside every scene: shown the edited one.
+    /// The tab's camera, outside every scene: shown the edited one.
     #[output]
     pub shows: Out<Store<View>>,
-    camera: okami_ecs::Entity,
-    /// The tab isn't visible: the edited scene's root is
-    /// [`Disabled`](okami_ecs::Disabled), its view not drawn.
     #[output]
     pub disabled: Out<Store<okami_ecs::Disabled>>,
-    hidden: bool,
     #[output]
     pub despawn: Out<Despawn>,
     #[output]
     pub backends: Out<AssetStore<PrefabBackend>>,
     #[output(provides = EDITED)]
-    pub edited_out: Out<Edited>,
+    pub edited_out: Out<PerTab<Edited>>,
     #[output]
-    pub events: Out<Vec<SceneEvent>>,
+    pub events: Out<Vec<TabEvent>>,
 }
 
 impl SceneText {
-    pub fn new(load: LoadContext, path: Option<String>, clear_color: glam::Vec4, camera: okami_ecs::Entity) -> Self {
+    pub fn new(load: LoadContext, clear_color: glam::Vec4) -> Self {
         Self {
             load,
-            path,
-            text: None,
-            scene: None,
-            entities: 0,
-            generation: 0,
-            edited: Edited::default(),
+            clear_color,
             retired: VecDeque::new(),
             commands: In::default(),
             phase: In::default(),
+            tabs: In::default(),
             roots: In::default(),
+            states: Out::default(),
             spawn: Out::default(),
             prefabs: Out::default(),
             globals: Out::default(),
-            clear_color,
             shows: Out::default(),
-            camera,
             disabled: Out::default(),
-            hidden: false,
             despawn: Out::default(),
             backends: Out::default(),
             edited_out: Out::default(),
@@ -111,20 +124,20 @@ impl SceneText {
         }
     }
 
-    /// `text` read as the content importer reads a scene file: its front
-    /// end and its entities' data.
-    fn read(&self, text: &str) -> Result<(Prefab, okami_ecs::DynamicDelta), String> {
+    /// `text` read as the content importer reads a scene file (at `path`):
+    /// its front end and its entities' data.
+    fn read(&self, path: Option<&str>, text: &str) -> Result<(Prefab, okami_ecs::DynamicDelta), String> {
         let load = || PrefabImporter::load(text.as_bytes(), &self.load);
-        let loaded = match &self.path {
+        let loaded = match path {
             Some(path) => self.load.within(path, load),
             None => load(),
         };
         loaded.map_err(|err| err.to_string())
     }
 
-    /// Place `text`'s scene: a new root, the old one away.
-    fn place(&mut self, io: &Io, text: &str) -> Result<usize, String> {
-        let (front, data) = self.read(text)?;
+    /// Place `text`'s scene for the tab `(tab, id)`: a new root, the old one away.
+    fn place(&mut self, io: &Io, (tab, id): (Entity, &str), state: &mut SceneTextState, text: &str) -> Result<usize, String> {
+        let (front, data) = self.read(state.path.as_deref(), text)?;
         let n = TEXTS.fetch_add(1, Ordering::Relaxed);
         let path = format!("editor:scene/{n}");
         let entities = front.entities.len();
@@ -133,86 +146,104 @@ impl SceneText {
         let root = io.write(self.spawn).spawn();
         io.write(self.prefabs).set(root, PrefabInstance::new(scene.clone()));
         io.write(self.globals).set(root, RenderSceneGlobals { time: 0.0, clear_color: self.clear_color });
-        io.write(self.shows).set(self.camera, View::showing(root));
-        if self.hidden {
+        io.write(self.shows).set(tab, View { target: target_name(id), shows: Some(root) });
+        // The tab draws from now on (`Disabled` till it had a scene).
+        io.write(self.disabled).remove(tab);
+        if state.hidden {
             io.write(self.disabled).set(root, okami_ecs::Disabled);
         }
-        if let Some(old) = self.scene.replace(scene) {
+        if let Some(old) = state.scene.replace(scene) {
             self.retired.push_back(old);
         }
-        self.entities = entities;
-        self.generation += 1;
+        state.entities = entities;
+        state.generation += 1;
         Ok(entities)
-    }
-}
-
-impl SceneText {
-    /// The edited scene, as the last step left it.
-    pub fn edited_now(&self) -> Edited {
-        self.edited
     }
 }
 
 #[okami_block::block]
 impl Block for SceneText {
     fn process(&mut self, io: &Io) {
-        let phase = *io.read(self.phase);
+        let play = io.read(self.phase).clone();
+        let (commands, tabs, roots) = (io.read(self.commands), io.read(self.tabs), io.read(self.roots));
+        let roots = roots.view();
+        let mut edited_out = PerTab::new();
         let mut events = Vec::new();
-        for command in io.read(self.commands).iter() {
-            if let SceneCommand::Visible { on } = *command {
-                self.hidden = !on;
-                if let Some(root) = self.edited.root {
-                    match on {
-                        true => io.write(self.disabled).remove(root),
-                        false => io.write(self.disabled).set(root, okami_ecs::Disabled),
+        for (tab, (EditorTab { id }, state)) in tabs.view().iter() {
+            let mut state = state.cloned().unwrap_or_default();
+            let phase = play.of(id);
+            let event = |event| TabEvent::new(id.clone(), event);
+            let mut closed = false;
+            for command in commands_for(&commands, id) {
+                match command {
+                    SceneCommand::Open { path } => state.path = path.clone(),
+                    SceneCommand::Close => closed = true,
+                    SceneCommand::Visible { on } => {
+                        state.hidden = !on;
+                        if let Some(root) = state.edited.root {
+                            match on {
+                                true => io.write(self.disabled).remove(root),
+                                false => io.write(self.disabled).set(root, okami_ecs::Disabled),
+                            }
+                        }
                     }
+                    SceneCommand::Scene { text, path } => {
+                        // Another file: its own generators' outputs, and made anew.
+                        if let Some(path) = path
+                            && state.path.as_ref() != Some(path)
+                        {
+                            state.path = Some(path.clone());
+                            state.text = None;
+                        }
+                        if state.text.as_deref() == Some(text.as_str()) {
+                            events.push(event(SceneEvent::Loaded { entities: state.entities }));
+                            continue;
+                        }
+                        if phase.playing() {
+                            // Kept for when the play stops (edits are locked meanwhile).
+                            match self.read(state.path.as_deref(), text) {
+                                Ok((front, _)) => {
+                                    state.text = Some(text.clone());
+                                    events.push(event(SceneEvent::Loaded { entities: front.entities.len() }));
+                                }
+                                Err(message) => events.push(event(SceneEvent::Error { message })),
+                            }
+                            continue;
+                        }
+                        match self.place(io, (tab, id), &mut state, text) {
+                            Ok(entities) => {
+                                state.text = Some(text.clone());
+                                events.push(event(SceneEvent::Loaded { entities }));
+                            }
+                            Err(message) => events.push(event(SceneEvent::Error { message })),
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            if closed {
+                // Its scene goes with it (its entity: `tabs`').
+                if let Some(old) = state.scene.take() {
+                    self.retired.push_back(old);
                 }
                 continue;
             }
-            let SceneCommand::Scene { text, path } = command else { continue };
-            // Another file: its own generators' outputs, and made anew.
-            if let Some(path) = path
-                && self.path.as_ref() != Some(path)
+            // Made again: on ▶ (what plays is the file's), and once the play stops.
+            if matches!(phase, PlayPhase::Starting | PlayPhase::Stopped)
+                && let Some(text) = state.text.clone()
+                && let Err(message) = self.place(io, (tab, id), &mut state, &text)
             {
-                self.path = Some(path.clone());
-                self.text = None;
+                events.push(event(SceneEvent::Error { message }));
             }
-            if self.text.as_deref() == Some(text.as_str()) {
-                events.push(SceneEvent::Loaded { entities: self.entities });
-                continue;
-            }
-            if phase.playing() {
-                // Kept for when the play stops (edits are locked meanwhile).
-                match self.read(text) {
-                    Ok((front, _)) => {
-                        self.text = Some(text.clone());
-                        events.push(SceneEvent::Loaded { entities: front.entities.len() });
-                    }
-                    Err(message) => events.push(SceneEvent::Error { message }),
-                }
-                continue;
-            }
-            match self.place(io, text) {
-                Ok(entities) => {
-                    self.text = Some(text.clone());
-                    events.push(SceneEvent::Loaded { entities });
-                }
-                Err(message) => events.push(SceneEvent::Error { message }),
-            }
-        }
-        // Made again: on ▶ (what plays is the file's), and once the play stops.
-        if matches!(phase, PlayPhase::Starting | PlayPhase::Stopped)
-            && let Some(text) = self.text.clone()
-            && let Err(message) = self.place(io, &text)
-        {
-            events.push(SceneEvent::Error { message });
+            let root = state.scene.as_ref().and_then(|scene| roots.iter().find(|(_, (p,))| &p.prefab == scene).map(|(e, _)| e));
+            state.edited = Edited { root, entities: state.entities, generation: state.generation };
+            edited_out.insert(tab, state.edited);
+            io.write(self.states).set(tab, state);
         }
         io.write(self.events).extend(events);
+        *io.write(self.edited_out) = edited_out;
 
         // The roots of scenes placed before: despawned, then their data.
-        let roots = io.read(self.roots);
-        let roots = roots.view();
-        let mut root = None;
         let mut despawn = io.write(self.despawn);
         let mut backends = io.write(self.backends);
         let mut kept = VecDeque::new();
@@ -226,10 +257,5 @@ impl Block for SceneText {
             }
         }
         self.retired = kept;
-        if let Some(scene) = &self.scene {
-            root = roots.iter().find(|(_, (p,))| &p.prefab == scene).map(|(e, _)| e);
-        }
-        self.edited = Edited { root, entities: self.entities, generation: self.generation };
-        *io.write(self.edited_out) = self.edited;
     }
 }

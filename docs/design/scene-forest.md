@@ -88,7 +88,7 @@ Status: **draft** (2026-12-23). Decided by the owner; replaces
      mails every drawn target's picture once a step (`views`, each `Image`
      naming its target); a `PickRequest` names its target, the ID pass
      drawing one target's picks a frame (others wait for the next).
-   - **3b, tabs in the helper**: every command and event may carry a `tab`;
+   - **3b, tabs in the helper** (built): every command and event may carry a `tab`;
      `open { path }` and `close`; a tab is an editor-only entity
      (`EditorTab`) that is its camera (a `View` into a target named after
      the tab, showing its root) and **holds the tab's state as components**
@@ -96,7 +96,13 @@ Status: **draft** (2026-12-23). Decided by the owner; replaces
      maps in blocks; `Selected` stays on the selected entities. Each tab's
      frames paced on their own, all visible tabs drawn in one render step.
      `OKAMI_EDITOR=<path>` opens a default tab (`""`) for commands without
-     one: tests, thumbnails.
+     one: tests, thumbnails, and the extension until 3d. As built: a tab
+     is `Disabled` until it shows a scene; each block loops over the tabs,
+     reading its `…State` off the tab's entity and writing it back; a
+     tab's `open` reaches Begin (its picture) and the tabs block (its
+     entity) at once and the Parallel blocks again a step later, once the
+     entity is in the world; debug drawing is per scene (`DebugDraw::scene`),
+     drawn only by views showing that scene.
    - **3c, Play**: one tab plays at a time; the others stay drawn, read
      only, until ■. The ECS keeps the other tabs' scenes out of the play's
      queries (excluded scenes), and ■ clears all but editor-only entities

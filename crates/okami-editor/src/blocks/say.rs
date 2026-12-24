@@ -1,11 +1,13 @@
 //! Small blocks: [`CollectEvents`], [`Say`], [`FrameDrawing`], [`SendFrame`], [`ViewportSize`].
 
+use std::{collections::HashMap, sync::Arc};
+
 use okami_block::{Block, In, Io, Out, Outbox, Ports};
 use okami_preview::{network::NetworkMail, viewport::Viewport};
-use okami_protocol::scene::{SceneCommand, SceneEvent};
-use okami_visual::DebugDraw;
+use okami_protocol::scene::{SceneCommand, TabCommand, TabEvent};
+use okami_visual::{DebugDraw, OffscreenTarget, TARGETS, TargetMail};
 
-use super::{BEGIN_EVENTS, COMMANDS, DRAWN_FRAME, EDIT_EVENTS, FRAME_DRAW, FRAME_DUE, HELLO_EVENTS, PLAY_EVENTS, SIZE};
+use super::{BEGIN_EVENTS, COMMANDS, DRAWN_FRAME, EDIT_EVENTS, FRAME_DRAW, FRAME_DUE, HELLO_EVENTS, PLAY_EVENTS, SIZE, tab_of_target, target_name};
 use crate::{Image, MAX_SIZE};
 
 /// The Parallel blocks' events, in the order they ran, for [`Say`].
@@ -13,9 +15,9 @@ use crate::{Image, MAX_SIZE};
 pub struct CollectEvents {
     /// Every block's (linked by the Parallel phase).
     #[input(merge = Drain)]
-    pub events: In<Vec<SceneEvent>>,
+    pub events: In<Vec<TabEvent>>,
     #[output(provides = EDIT_EVENTS)]
-    pub collected: Out<Vec<SceneEvent>>,
+    pub collected: Out<Vec<TabEvent>>,
 }
 
 #[okami_block::block]
@@ -32,13 +34,13 @@ impl Block for CollectEvents {
 #[derive(Ports, Default)]
 pub struct Say {
     #[input(take, requests = BEGIN_EVENTS)]
-    pub begin: In<Vec<SceneEvent>>,
+    pub begin: In<Vec<TabEvent>>,
     #[input(take, requests = HELLO_EVENTS)]
-    pub hello: In<Vec<SceneEvent>>,
+    pub hello: In<Vec<TabEvent>>,
     #[input(take, requests = PLAY_EVENTS)]
-    pub play: In<Vec<SceneEvent>>,
+    pub play: In<Vec<TabEvent>>,
     #[input(take, requests = EDIT_EVENTS)]
-    pub edit: In<Vec<SceneEvent>>,
+    pub edit: In<Vec<TabEvent>>,
     /// To the network.
     #[outbox]
     pub mail: Outbox<NetworkMail>,
@@ -80,11 +82,12 @@ impl Block for FrameDrawing {
     }
 }
 
-/// Sends each frame the renderer drew to be encoded (in End: during Play too).
+/// Sends each tab's frame the renderer drew to be encoded (in End: during
+/// Play too), naming its tab (the `frame` event's `tab`; none for `""`).
 #[derive(Ports, Default)]
 pub struct SendFrame {
     #[input(take, requests = DRAWN_FRAME)]
-    pub frame: In<Option<Image>>,
+    pub frame: In<Vec<Image>>,
     /// To the encoder.
     #[outbox]
     pub frames: Outbox<Image>,
@@ -93,30 +96,48 @@ pub struct SendFrame {
 #[okami_block::block]
 impl Block for SendFrame {
     fn process(&mut self, io: &Io) {
-        if let Some(frame) = io.take(self.frame) {
+        for mut frame in io.take(self.frame) {
+            let tab = frame.target.as_deref().and_then(tab_of_target).filter(|tab| !tab.is_empty()).map(str::to_owned);
+            frame.target = tab;
             io.send(self.frames, frame);
         }
     }
 }
 
-/// The frames' size: `resize` asks for another, drawn from the next frame
-/// on (a frame being drawn keeps its size).
+/// Each tab's picture: `open` makes it (an offscreen target, added to
+/// the renderer by the tab's name: its camera's `View` draws into it),
+/// `close` takes it away; `resize` asks for another size, drawn from the
+/// next frame on (a frame being drawn keeps its size). In Begin: during
+/// Play too.
 #[derive(Ports)]
 pub struct ViewportSize {
     viewport: Viewport,
-    /// Asked for: the size from the next frame on.
-    resize: Option<(u32, u32)>,
+    /// Each tab's picture, by its id.
+    pictures: HashMap<String, Arc<OffscreenTarget>>,
+    /// Asked for: the size from the next frame on, by tab.
+    resize: HashMap<String, (u32, u32)>,
     #[input(requests = COMMANDS)]
-    pub commands: In<Vec<SceneCommand>>,
+    pub commands: In<Vec<TabCommand>>,
     #[input(requests = FRAME_DUE)]
     pub frame_due: In<bool>,
     #[output(provides = SIZE)]
-    pub size: Out<(u32, u32)>,
+    pub size: Out<HashMap<String, (u32, u32)>>,
+    /// To the renderer's `Target`.
+    #[outbox(requests = TARGETS)]
+    pub targets: Outbox<TargetMail>,
 }
 
 impl ViewportSize {
     pub fn new(viewport: Viewport) -> Self {
-        Self { viewport, resize: None, commands: In::default(), frame_due: In::default(), size: Out::default() }
+        Self {
+            viewport,
+            pictures: HashMap::new(),
+            resize: HashMap::new(),
+            commands: In::default(),
+            frame_due: In::default(),
+            size: Out::default(),
+            targets: Outbox::default(),
+        }
     }
 }
 
@@ -124,15 +145,36 @@ impl ViewportSize {
 impl Block for ViewportSize {
     fn process(&mut self, io: &Io) {
         for command in io.read(self.commands).iter() {
-            if let SceneCommand::Resize { width, height } = *command {
-                self.resize = Some((width.clamp(1, MAX_SIZE), height.clamp(1, MAX_SIZE)));
+            let tab = &command.tab;
+            match command.command {
+                SceneCommand::Open { .. } if !self.pictures.contains_key(tab) => {
+                    let (width, height) = crate::module::SIZE;
+                    let format = self.viewport.offscreen.format();
+                    let texture = Arc::new(OffscreenTarget::new(&self.viewport.gpu, width, height, format));
+                    io.send(self.targets, TargetMail::Add { name: target_name(tab), texture: texture.clone() });
+                    self.pictures.insert(tab.clone(), texture);
+                }
+                SceneCommand::Close => {
+                    if self.pictures.remove(tab).is_some() {
+                        io.send(self.targets, TargetMail::Remove { name: target_name(tab) });
+                    }
+                    self.resize.remove(tab);
+                }
+                SceneCommand::Resize { width, height } => {
+                    self.resize.insert(tab.clone(), (width.clamp(1, MAX_SIZE), height.clamp(1, MAX_SIZE)));
+                }
+                _ => {}
             }
         }
-        if *io.read(self.frame_due)
-            && let Some((width, height)) = self.resize.take()
-        {
-            self.viewport.resize(width, height);
+        if *io.read(self.frame_due) {
+            for (tab, (width, height)) in self.resize.drain() {
+                if let Some(picture) = self.pictures.get(&tab) {
+                    picture.resize(&self.viewport.gpu, width, height);
+                }
+            }
         }
-        *io.write(self.size) = self.viewport.size();
+        let mut size = io.write(self.size);
+        size.clear();
+        size.extend(self.pictures.iter().map(|(tab, picture)| (tab.clone(), picture.size())));
     }
 }

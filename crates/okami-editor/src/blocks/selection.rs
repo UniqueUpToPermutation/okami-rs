@@ -2,47 +2,23 @@
 
 use okami_block::{Block, In, Io, Out, Ports};
 use okami_ecs::{Entity, Query, PrefabIndex, Store};
-use okami_protocol::scene::{ComponentText, MadeRef, SceneCommand, SceneEvent};
+use okami_protocol::scene::{ComponentText, MadeRef, SceneCommand, SceneEvent, TabCommand, TabEvent};
 use okami_sim::voxel::BrushMade;
 
-use super::{COMMANDS, EDITED, Edited, PICKED_FILE, PLAY_PHASE, PickedFile, PlayPhase, Selected};
+use super::{COMMANDS, EDITED, EditorTab, Edited, PICKED_FILE, PLAY_PHASE, PerTab, PickedFile, Play, Selected, commands_for};
 
-/// What's selected: the file's entities (by place in the file), the active
-/// one (the gizmo's) last. `select` says it; a click picks it (a Ctrl/Cmd
-/// click adds what it picked, or takes it out; on nothing, the selection
-/// stays): says `picked`. Marks the selected entities in the world
-/// ([`Selected`], the active one's `active`), for the gizmo and the
-/// outline, again whenever the scene is made again. Nothing is marked
-/// while playing. Or, alone, an entity a brush made (`made`: picked, or
-/// selected by name), found again by its name whenever it's made again;
-/// its picking says its components too.
-#[derive(Ports, Default)]
-pub struct SelectionBlock {
+/// Each tab's selection, on the tab ([`EditorTab`]'s entity).
+#[derive(Clone, Default, PartialEq)]
+pub struct SelectionState {
     selected: Vec<usize>,
     made: Option<MadeRef>,
     /// The active override's components, as last said (`made_components`).
     said_components: Option<(usize, Vec<ComponentText>)>,
-    #[input(requests = COMMANDS)]
-    pub commands: In<Vec<SceneCommand>>,
-    #[input(take, requests = PICKED_FILE)]
-    pub picked: In<Option<PickedFile>>,
-    #[input(requests = EDITED)]
-    pub edited: In<Edited>,
-    #[input(requests = PLAY_PHASE)]
-    pub phase: In<PlayPhase>,
-    #[input]
-    pub entities: In<Query<(PrefabIndex,)>>,
-    #[input]
-    pub marked: In<Query<(Selected,)>>,
-    #[input]
-    pub mades: In<Query<(BrushMade,)>>,
-    #[output]
-    pub marks: Out<Store<Selected>>,
-    #[output]
-    pub events: Out<Vec<SceneEvent>>,
 }
 
-impl SelectionBlock {
+impl okami_ecs::Component for SelectionState {}
+
+impl SelectionState {
     /// The file's `entities` selected, `active` (one of them: else the
     /// last) the gizmo's.
     fn select(&mut self, active: Option<usize>, entities: &[usize]) {
@@ -70,82 +46,124 @@ impl SelectionBlock {
     }
 }
 
+/// What's selected in each tab: the file's entities (by place in the file), the active
+/// one (the gizmo's) last. `select` says it; a click picks it (a Ctrl/Cmd
+/// click adds what it picked, or takes it out; on nothing, the selection
+/// stays): says `picked`. Marks the selected entities in the world
+/// ([`Selected`], the active one's `active`), for the gizmo and the
+/// outline, again whenever the scene is made again. Nothing is marked
+/// while playing. Or, alone, an entity a brush made (`made`: picked, or
+/// selected by name), found again by its name whenever it's made again;
+/// its picking says its components too. Its state a [`SelectionState`] on the tab.
+#[derive(Ports, Default)]
+pub struct SelectionBlock {
+    #[input(requests = COMMANDS)]
+    pub commands: In<Vec<TabCommand>>,
+    #[input(take, requests = PICKED_FILE)]
+    pub picked: In<PerTab<PickedFile>>,
+    #[input(requests = EDITED)]
+    pub edited: In<PerTab<Edited>>,
+    #[input(requests = PLAY_PHASE)]
+    pub phase: In<Play>,
+    #[input]
+    pub tabs: In<Query<(EditorTab, Option<SelectionState>)>>,
+    #[input]
+    pub entities: In<Query<(PrefabIndex,)>>,
+    #[input]
+    pub marked: In<Query<(Selected,)>>,
+    #[input]
+    pub mades: In<Query<(BrushMade,)>>,
+    #[output]
+    pub states: Out<Store<SelectionState>>,
+    #[output]
+    pub marks: Out<Store<Selected>>,
+    #[output]
+    pub events: Out<Vec<TabEvent>>,
+}
+
 #[okami_block::block]
 impl Block for SelectionBlock {
     fn process(&mut self, io: &Io) {
-        let phase = *io.read(self.phase);
-        // Selected by name (the Scene panel): said back with its components, as a pick is.
-        let mut announce = None;
-        for command in io.read(self.commands).iter() {
-            if let SceneCommand::Select { entity, entities, made } = command {
-                self.select(*entity, entities);
-                self.made = made.clone();
-                announce = made.clone();
-                if self.made.is_some() {
-                    self.selected.clear();
-                }
-            }
-        }
-        let edited = *io.read(self.edited);
+        let play = io.read(self.phase).clone();
+        let (commands, tabs, edited_all) = (io.read(self.commands), io.read(self.tabs), io.read(self.edited));
         let (entities, mades) = (io.read(self.entities), io.read(self.mades));
-        let picked = io.take(self.picked);
-        let picked = picked.or_else(|| announce.map(|made| PickedFile { entity: None, toggle: false, made: Some(made) }));
-        if let Some(PickedFile { made: Some(made), .. }) = picked {
-            // A brush's: selected alone (a Ctrl/Cmd click too), said with its components.
-            self.selected.clear();
-            let found = super::made_entity(&edited, &entities, &mades, &made);
-            let view = mades.view();
-            let components = found.zip(view.world()).map(|(e, world)| super::component_texts(world, e)).unwrap_or_default();
-            self.made = Some(made.clone());
-            io.write(self.events).push(SceneEvent::Picked { entity: None, entities: Vec::new(), made: Some(made), components });
-        } else if let Some(PickedFile { entity, toggle, .. }) = picked {
-            self.made = None;
-            match (toggle, entity) {
-                (true, Some(index)) if self.selected.contains(&index) => {
-                    let mut selected = self.selected.clone();
-                    selected.retain(|&i| i != index);
-                    let active = selected.last().copied();
-                    self.select(active, &selected);
+        let mut picks = io.take(self.picked);
+        // Every tab's marks, as their selections say.
+        let mut wanted: Vec<(Entity, Selected)> = Vec::new();
+        for (tab, (EditorTab { id }, state)) in tabs.view().iter() {
+            let mut state = state.cloned().unwrap_or_default();
+            let phase = play.of(id);
+            let mut events = Vec::new();
+            // Selected by name (the Scene panel): said back with its components, as a pick is.
+            let mut announce = None;
+            for command in commands_for(&commands, id) {
+                if let SceneCommand::Select { entity, entities, made } = command {
+                    state.select(*entity, entities);
+                    state.made = made.clone();
+                    announce = made.clone();
+                    if state.made.is_some() {
+                        state.selected.clear();
+                    }
                 }
-                (true, Some(index)) => {
-                    let mut selected = self.selected.clone();
-                    selected.push(index);
-                    self.select(Some(index), &selected);
-                }
-                (true, None) => {}
-                (false, entity) => self.select(entity, entity.as_slice()),
             }
-            io.write(self.events).push(SceneEvent::Picked {
-                entity: self.active(),
-                entities: self.selected.clone(),
-                made: None,
-                components: Vec::new(),
-            });
-        }
+            let edited = edited_all.get(&tab).copied().unwrap_or_default();
+            let picked = picks.remove(&tab);
+            let picked = picked.or_else(|| announce.map(|made| PickedFile { entity: None, toggle: false, made: Some(made) }));
+            if let Some(PickedFile { made: Some(made), .. }) = picked {
+                // A brush's: selected alone (a Ctrl/Cmd click too), said with its components.
+                state.selected.clear();
+                let found = super::made_entity(&edited, &entities, &mades, &made);
+                let view = mades.view();
+                let components = found.zip(view.world()).map(|(e, world)| super::component_texts(world, e)).unwrap_or_default();
+                state.made = Some(made.clone());
+                events.push(SceneEvent::Picked { entity: None, entities: Vec::new(), made: Some(made), components });
+            } else if let Some(PickedFile { entity, toggle, .. }) = picked {
+                state.made = None;
+                match (toggle, entity) {
+                    (true, Some(index)) if state.selected.contains(&index) => {
+                        let mut selected = state.selected.clone();
+                        selected.retain(|&i| i != index);
+                        let active = selected.last().copied();
+                        state.select(active, &selected);
+                    }
+                    (true, Some(index)) => {
+                        let mut selected = state.selected.clone();
+                        selected.push(index);
+                        state.select(Some(index), &selected);
+                    }
+                    (true, None) => {}
+                    (false, entity) => state.select(entity, entity.as_slice()),
+                }
+                events.push(SceneEvent::Picked { entity: state.active(), entities: state.selected.clone(), made: None, components: Vec::new() });
+            }
 
-        // The active entity, if it's an override (the file's, and what a
-        // brush made): its components, said when they change.
-        let active = self.active().filter(|_| self.made.is_none() && !phase.playing());
-        let found = active.and_then(|i| Some((i, edited.entity(&entities, i)?)));
-        let view = mades.view();
-        let now = found
-            .filter(|&(_, e)| view.get(e).is_some())
-            .and_then(|(i, e)| Some((i, super::component_texts(view.world()?, e))));
-        if let Some((entity, components)) = now.clone().filter(|_| now != self.said_components) {
-            io.write(self.events).push(SceneEvent::MadeComponents { entity, components });
-        }
-        self.said_components = now;
+            // The active entity, if it's an override (the file's, and what a
+            // brush made): its components, said when they change.
+            let active = state.active().filter(|_| state.made.is_none() && !phase.playing());
+            let found = active.and_then(|i| Some((i, edited.entity(&entities, i)?)));
+            let view = mades.view();
+            let now = found
+                .filter(|&(_, e)| view.get(e).is_some())
+                .and_then(|(i, e)| Some((i, super::component_texts(view.world()?, e))));
+            if let Some((entity, components)) = now.clone().filter(|_| now != state.said_components) {
+                events.push(SceneEvent::MadeComponents { entity, components });
+            }
+            state.said_components = now;
 
-        // The marks, as the selection says.
-        let wanted: Vec<(Entity, Selected)> = if phase.playing() {
-            Vec::new()
-        } else if let Some(made) = &self.made {
-            super::made_entity(&edited, &entities, &mades, made).map(|e| (e, Selected { active: true })).into_iter().collect()
-        } else {
-            let active = self.active();
-            let found = self.selected.iter().filter_map(|&i| Some((edited.entity(&entities, i)?, Selected { active: Some(i) == active })));
-            found.collect()
-        };
+            // The marks, as the selection says.
+            if !phase.playing() {
+                if let Some(made) = &state.made {
+                    wanted.extend(super::made_entity(&edited, &entities, &mades, made).map(|e| (e, Selected { active: true })));
+                } else {
+                    let active = state.active();
+                    wanted.extend(
+                        state.selected.iter().filter_map(|&i| Some((edited.entity(&entities, i)?, Selected { active: Some(i) == active }))),
+                    );
+                }
+            }
+            io.write(self.events).extend(events.into_iter().map(|event| TabEvent::new(id.clone(), event)));
+            io.write(self.states).set(tab, state);
+        }
         let marked = io.read(self.marked);
         let mut marks = io.write(self.marks);
         for (entity, (now,)) in marked.view().iter() {

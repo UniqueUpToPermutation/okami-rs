@@ -1,6 +1,6 @@
 //! Named targets added to the renderer while it runs (`TargetMail`), each
 //! drawn by the view naming it, its own scene's background, read back
-//! together (`Readback::views`); a disabled scene's view not drawn; a
+//! together (`Readback::views`); a scene's own debug drawing in its view only; a disabled scene's view not drawn; a
 //! target taken away no longer drawn. (A GPU adapter is needed, as for
 //! the golden tests.)
 
@@ -104,6 +104,18 @@ fn named_targets_are_drawn_by_their_views_each_its_own_scene() {
     r.step(RenderDelta::default());
     let answer = picked.drain().last().expect("answered");
     assert_eq!((answer.request.target.as_deref(), answer.region.width), (Some("red"), 0), "outside the red picture");
+
+    // Debug drawing of the blue scene's own: drawn in its view only.
+    let mut draw = okami_visual::DebugDraw::default();
+    let green = Vec4::new(0.0, 1.0, 0.0, 1.0);
+    let corners = [(-10.0, -10.0), (10.0, -10.0), (0.0, 10.0)].map(|(x, y)| okami_visual::glam::Vec3::new(x, y, -2.0));
+    draw.scene(blue).on_top.triangle(corners[0], corners[1], corners[2], green);
+    r.engine.sender_tag(okami_visual::DEBUG_DRAW).unwrap().send(draw);
+    let images = r.step(RenderDelta::default());
+    let [r0, g0, _] = centre(&images[0]);
+    assert!(r0 > 150 && g0 < 50, "not in the red picture: {:?}", centre(&images[0]));
+    let [_, g1, b1] = centre(&images[1]);
+    assert!(g1 > 150 && b1 < 50, "in the blue picture: {:?}", centre(&images[1]));
 
     // Disabled: the blue scene's view isn't drawn.
     let mut delta = RenderDelta::default();

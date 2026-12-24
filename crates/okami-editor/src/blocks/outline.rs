@@ -1,7 +1,7 @@
 //! [`Outline`]: boxes round what's selected.
 
 use okami_block::{Block, In, Io, Out, Ports};
-use okami_ecs::{Children, Entity, Query, WorldTransform};
+use okami_ecs::{Children, Entity, Parent, Query, WorldTransform};
 use okami_visual::{
     CameraQuery, DebugDraw,
     glam::{Mat4, Vec3, Vec4},
@@ -11,7 +11,7 @@ use okami_visual::{
     okami_asset::Mesh,
 };
 
-use super::Selected;
+use super::{EDITED, Edited, PerTab, Selected};
 
 /// The boxes round what's selected: the active entity's, the others'.
 const SELECTED_ACTIVE: Vec4 = Vec4::new(1.0, 0.8, 0.25, 1.0);
@@ -30,7 +30,8 @@ type Drawn = Query<(WorldTransform, Option<MeshDraw>, Option<SkinnedDraw>)>;
 /// one mesh's own (turned with it), the box holding all it draws (a group,
 /// a nested scene), or a small one where it is (nothing drawn), as big as
 /// its icon if it has one (a light, a camera, an `EditorIcon`). Drawn
-/// where things were as the step began (a step behind a drag).
+/// where things were as the step began (a step behind a drag), in the
+/// view of the tab whose scene it's in.
 #[derive(Ports, Default)]
 pub struct Outline {
     #[input]
@@ -41,6 +42,10 @@ pub struct Outline {
     pub children: In<Query<(Children,)>>,
     #[input]
     pub view: In<CameraQuery>,
+    #[input(requests = EDITED)]
+    pub edited: In<PerTab<Edited>>,
+    #[input]
+    pub parents: In<Query<(Parent,)>>,
     #[output]
     pub draw: Out<DebugDraw>,
 }
@@ -79,11 +84,18 @@ impl Outline {
 #[okami_block::block]
 impl Block for Outline {
     fn process(&mut self, io: &Io) {
-        let eye = okami_visual::looked_through(&io.read(self.view)).map_or(Vec3::splat(f32::INFINITY), |v| v.eye);
+        let view = io.read(self.view);
+        // Each tab's scene and eye.
+        let tabs: Vec<(Entity, Vec3)> =
+            io.read(self.edited).iter().filter_map(|(&tab, edited)| Some((edited.root?, super::tab_view(&view, tab).eye))).collect();
+        let parents = io.read(self.parents);
+        let parents = parents.view();
         let selected = io.read(self.selected);
         let mut draw = io.write(self.draw);
-        let layer = &mut draw.on_top;
         for (entity, (selected, world, sprite)) in selected.view().iter() {
+            let root = parents.scene_of(entity);
+            let Some(&(_, eye)) = tabs.iter().find(|(r, _)| *r == root) else { continue };
+            let layer = &mut draw.scene(root).on_top;
             let color = if selected.active { SELECTED_ACTIVE } else { SELECTED };
             let boxes = self.drawn_boxes(io, entity);
             match boxes[..] {

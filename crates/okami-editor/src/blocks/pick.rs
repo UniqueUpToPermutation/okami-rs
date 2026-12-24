@@ -3,40 +3,50 @@
 use std::collections::VecDeque;
 
 use okami_block::{Block, In, Inbox, Io, Out, Ports};
-use okami_ecs::{Entity, Parent, Query, PrefabIndex};
+use okami_ecs::{Entity, Parent, Query, PrefabIndex, Store};
 use okami_sim::voxel::BrushMade;
-use okami_protocol::scene::SceneEvent;
+use okami_protocol::scene::{SceneEvent, TabEvent};
 use okami_visual::{PICKED, PickRequest, Picked};
 
-use super::{EDITED, Edited, FRAME_DUE, PICK_ASK, PICK_REQUEST, PICKED_FILE, PLAY_PHASE, PickAsk, PickedFile, PlayPhase};
+use super::{EDITED, EditorTab, Edited, FRAME_DUE, PICK_ASK, PICK_REQUEST, PICKED_FILE, PLAY_PHASE, PerTab, PickAsk, PickedFile, Play, target_name};
 
 /// How far around a click (pixels) a pick looks: thin things are hard to
 /// hit exactly.
 const PICK_RADIUS: u32 = 3;
 
-/// Asks the renderer what's drawn where the view says (a click, a drop):
+/// Each tab's picks, on the tab ([`EditorTab`]'s entity).
+#[derive(Clone, Default)]
+pub struct PickState {
+    /// Asked, waiting for a frame.
+    asked: Option<PickAsk>,
+    /// Sent, waiting for the answer (in order).
+    sent: VecDeque<PickAsk>,
+}
+
+impl okami_ecs::Component for PickState {}
+
+/// Asks the renderer what's drawn where a tab's view says (a click, a drop):
 /// the request goes with the next frame's delta (the renderer draws only
-/// when one comes, and picks in that frame), the answer comes by mail.
+/// when one comes, and picks in that frame), in the tab's picture (its
+/// target), the answer comes by mail.
 /// A click's answer is the file's entity it is or is part of (an entity of
 /// a nested scene: the file's entity holding it), or an entity a brush
 /// made (the outermost under the file's: what an override names), for
 /// the selection; a
 /// drop's is said (`placed`: where it lands and what's under it). Nothing
-/// is picked while playing.
+/// is picked while playing. Its state a [`PickState`] on the tab.
 #[derive(Ports, Default)]
 pub struct Pick {
-    /// Asked, waiting for a frame.
-    asked: Option<PickAsk>,
-    /// Sent, waiting for the answer (in order).
-    sent: VecDeque<PickAsk>,
     #[input(requests = PICK_ASK)]
-    pub ask: In<Option<PickAsk>>,
+    pub ask: In<PerTab<PickAsk>>,
     #[input(requests = FRAME_DUE)]
     pub frame_due: In<bool>,
     #[input(requests = PLAY_PHASE)]
-    pub phase: In<PlayPhase>,
+    pub phase: In<Play>,
     #[input(requests = EDITED)]
-    pub edited: In<Edited>,
+    pub edited: In<PerTab<Edited>>,
+    #[input]
+    pub tabs: In<Query<(EditorTab, Option<PickState>)>>,
     #[input]
     pub entities: In<Query<(PrefabIndex,)>>,
     #[input]
@@ -46,54 +56,68 @@ pub struct Pick {
     /// What the renderer picked.
     #[inbox(capacity = 8, requests = PICKED)]
     pub picked: Inbox<Picked>,
-    #[output(provides = PICK_REQUEST)]
-    pub request: Out<Option<PickRequest>>,
-    #[output(provides = PICKED_FILE)]
-    pub picked_file: Out<Option<PickedFile>>,
     #[output]
-    pub events: Out<Vec<SceneEvent>>,
+    pub states: Out<Store<PickState>>,
+    #[output(provides = PICK_REQUEST)]
+    pub request: Out<Vec<PickRequest>>,
+    #[output(provides = PICKED_FILE)]
+    pub picked_file: Out<PerTab<PickedFile>>,
+    #[output]
+    pub events: Out<Vec<TabEvent>>,
 }
 
 #[okami_block::block]
 impl Block for Pick {
     fn process(&mut self, io: &Io) {
-        let phase = *io.read(self.phase);
-        let answers: Vec<Picked> = io.receive(self.picked).collect();
-        if phase.playing() {
-            // The play's entities: nothing of the file's (locked).
-            self.asked = None;
-            self.sent.clear();
-            return;
-        }
-        if let Some(ask) = *io.read(self.ask) {
-            self.asked = Some(ask);
-        }
-        if *io.read(self.frame_due)
-            && let Some(ask) = self.asked.take()
-        {
-            let request = match ask {
-                PickAsk::Click { x, y, .. } => PickRequest::at(x, y, PICK_RADIUS),
-                PickAsk::Place { x, y, .. } => PickRequest::at(x, y, 0),
-            };
-            *io.write(self.request) = Some(request);
-            self.sent.push_back(ask);
-        }
-        let edited = *io.read(self.edited);
+        let play = io.read(self.phase).clone();
+        let mut answers: Vec<Picked> = io.receive(self.picked).collect();
+        let (asks, tabs, edited_all) = (io.read(self.ask), io.read(self.tabs), io.read(self.edited));
         let (entities, parents, mades) = (io.read(self.entities), io.read(self.parents), io.read(self.mades));
-        for picked in answers {
-            let Some(ask) = self.sent.pop_front() else { continue };
-            let entity = edited.file_index(&entities, &parents, picked.entity);
-            match ask {
-                PickAsk::Click { toggle, .. } => {
-                    let made = made_under_file(&edited, &entities, &parents, &mades, picked.entity);
-                    let made = made.and_then(|m| super::made_ref(&edited, &entities, mades.view().get(m)?.0));
-                    *io.write(self.picked_file) = Some(PickedFile { entity, toggle, made });
-                }
-                PickAsk::Place { point, .. } => {
-                    io.write(self.events).push(SceneEvent::Placed { point: point.to_array(), entity });
+        let due = *io.read(self.frame_due);
+        let mut requests = Vec::new();
+        let mut picked_files = PerTab::new();
+        for (tab, (EditorTab { id }, state)) in tabs.view().iter() {
+            let mut state = state.cloned().unwrap_or_default();
+            let target = target_name(id);
+            let (ours, others): (Vec<Picked>, Vec<Picked>) =
+                answers.drain(..).partition(|p| p.request.target.as_deref() == Some(target.as_str()));
+            answers = others;
+            if play.of(id).playing() {
+                // The play's entities: nothing of the file's (locked).
+                io.write(self.states).set(tab, PickState::default());
+                continue;
+            }
+            if let Some(ask) = asks.get(&tab) {
+                state.asked = Some(*ask);
+            }
+            if due && let Some(ask) = state.asked.take() {
+                let (x, y, radius) = match ask {
+                    PickAsk::Click { x, y, .. } => (x, y, PICK_RADIUS),
+                    PickAsk::Place { x, y, .. } => (x, y, 0),
+                };
+                requests.push(PickRequest { x, y, radius, target: Some(target.clone()) });
+                state.sent.push_back(ask);
+            }
+            let edited = edited_all.get(&tab).copied().unwrap_or_default();
+            for picked in ours {
+                let Some(ask) = state.sent.pop_front() else { continue };
+                let entity = edited.file_index(&entities, &parents, picked.entity);
+                match ask {
+                    PickAsk::Click { toggle, .. } => {
+                        let made = made_under_file(&edited, &entities, &parents, &mades, picked.entity);
+                        let made = made.and_then(|m| super::made_ref(&edited, &entities, mades.view().get(m)?.0));
+                        picked_files.insert(tab, PickedFile { entity, toggle, made });
+                    }
+                    PickAsk::Place { point, .. } => {
+                        let placed = SceneEvent::Placed { point: point.to_array(), entity };
+                        io.write(self.events).push(TabEvent::new(id.clone(), placed));
+                    }
                 }
             }
+            io.write(self.states).set(tab, state);
         }
+        *io.write(self.request) = requests;
+        *io.write(self.picked_file) = picked_files;
     }
 }
 

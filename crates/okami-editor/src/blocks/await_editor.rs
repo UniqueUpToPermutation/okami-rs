@@ -1,6 +1,7 @@
 //! [`AwaitEditor`]: the editor workstream's Begin.
 
 use std::{
+    collections::{HashMap, HashSet},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -10,12 +11,12 @@ use std::{
 
 use okami_block::{Block, In, Inbox, Io, Out, Ports, RUN_PARALLEL, Waited};
 use okami_ecs::Ecs;
-use okami_protocol::scene::{SceneCommand, SceneEvent};
+use okami_protocol::scene::{SceneCommand, SceneEvent, TabCommand, TabEvent};
 use okami_sim::play::{PLAYED, PlayFrame};
 
 use super::{
-    BEGIN_EVENTS, COMMANDS, DRAWN_FRAME, DUMP_PLAY, FRAME_DUE, PLAY_PHASE, PLAYED_CAMERA, PLAYED_FRAMES, PlayPhase,
-    STEP_PLAY,
+    BEGIN_EVENTS, COMMANDS, DRAWN_FRAME, DUMP_PLAY, FRAME_DUE, PLAY_PHASE, PLAYED_CAMERA, PLAYED_FRAMES, Play, PlayPhase,
+    STEP_PLAY, tab_of_target,
 };
 use crate::Image;
 
@@ -67,6 +68,16 @@ pub enum Pace {
 ///
 /// `quit` (or stdin closing) sets the flag the helper's main thread
 /// watches, and stops the frames.
+///
+/// **Tabs.** Every command names its tab ([`TabCommand`]). Each tab is
+/// paced on its own ([`TabPace`]: busy after its changes, idle every
+/// [`IDLE`], at most [`IN_FLIGHT`] frames not yet shown, none while
+/// hidden); a render step is due when any tab's frame is, and draws every
+/// tab (one step draws every view), but only the due tabs' pictures go
+/// on. A tab's `open` is passed on at once (Begin's `viewport size` makes
+/// its picture, `tabs` its entity) and again with the tab's other commands
+/// of that step on the next, once its entity is in the world. ▶ plays
+/// the tab that sent it, one tab at a time.
 #[derive(Ports)]
 pub struct AwaitEditor {
     quit: Arc<AtomicBool>,
@@ -75,13 +86,15 @@ pub struct AwaitEditor {
     can_play: bool,
     /// From the network (its `ParseCommands`).
     #[inbox]
-    pub commands: Inbox<SceneCommand>,
-    /// From the render workstream (its `Readback`).
+    pub commands: Inbox<TabCommand>,
+    /// From the render workstream (its `Readback`'s `views`: each drawn
+    /// target's picture, named `tab:<id>`).
     #[inbox]
-    pub frames: Inbox<Image>,
-    /// From the encoder: frames it couldn't encode (as good as shown).
+    pub frames: Inbox<Vec<Image>>,
+    /// From the encoder: frames it couldn't encode (as good as shown),
+    /// by their tab.
     #[inbox]
-    pub unsent: Inbox<()>,
+    pub unsent: Inbox<Option<String>>,
     /// The play's steps.
     #[inbox(provides = PLAYED)]
     pub played: Inbox<PlayFrame>,
@@ -89,13 +102,13 @@ pub struct AwaitEditor {
     #[input(take)]
     pub ask_frame: In<bool>,
     #[output(provides = COMMANDS)]
-    pub received: Out<Vec<SceneCommand>>,
+    pub received: Out<Vec<TabCommand>>,
     #[output(provides = FRAME_DUE)]
     pub frame_due: Out<bool>,
     #[output(provides = DRAWN_FRAME)]
-    pub drawn: Out<Option<Image>>,
+    pub drawn: Out<Vec<Image>>,
     #[output(provides = PLAY_PHASE)]
-    pub phase: Out<PlayPhase>,
+    pub phase: Out<Play>,
     #[output(provides = PLAYED_FRAMES)]
     pub played_frames: Out<Vec<PlayFrame>>,
     /// The scene's camera, if the play's steps this step said where it is.
@@ -105,41 +118,74 @@ pub struct AwaitEditor {
     #[output(initial = true, provides = RUN_PARALLEL)]
     pub run_parallel: Out<bool>,
     #[output(provides = BEGIN_EVENTS)]
-    pub events: Out<Vec<SceneEvent>>,
+    pub events: Out<Vec<TabEvent>>,
     /// Ask the play for a step this step.
     #[output(provides = STEP_PLAY)]
     pub step_play: Out<bool>,
     /// Ask the play for a dump of its world this step.
     #[output(provides = DUMP_PLAY)]
     pub dump_play: Out<bool>,
-    next_frame: Instant,
-    busy_until: Instant,
-    /// Frames sent to be shown, not yet shown.
-    in_flight: u32,
+    /// Each open tab's pacing, by its id.
+    tabs: HashMap<String, TabPace>,
+    /// The tabs whose frames the render step being drawn is for.
+    asked: HashSet<String>,
     /// When the frame being drawn was asked for, if one is.
     rendering: Option<Instant>,
     quitting: bool,
     play: PlayPhase,
+    /// The tab that plays.
+    playing: Option<String>,
+    /// Commands for tabs opened last step, for this one (their entities
+    /// are in the world now).
+    next: Vec<TabCommand>,
     /// A step asked of the play, not back yet: the next waits.
     stepping: bool,
     /// The stop's step has come back: the world is the editor's again.
     stop_back: bool,
     /// Commands for the Parallel phase that came while it was skipped.
-    held: Vec<SceneCommand>,
+    held: Vec<TabCommand>,
+}
+
+/// A tab's pacing.
+#[derive(Debug, Clone, Copy)]
+pub struct TabPace {
+    next_frame: Instant,
+    busy_until: Instant,
+    /// Frames sent to be shown, not yet shown.
+    in_flight: u32,
+    /// Shown in VS Code (a hidden tab's frames aren't drawn).
+    visible: bool,
+}
+
+impl TabPace {
+    fn new(now: Instant) -> Self {
+        Self { next_frame: now, busy_until: now + SETTLE, in_flight: 0, visible: true }
+    }
+
+    /// Whether its next frame may be asked for at `now`.
+    fn due(&self, now: Instant) -> bool {
+        self.visible && self.in_flight < IN_FLIGHT && now >= self.next_frame
+    }
+
+    /// When it could next want a frame, if it can.
+    fn wants(&self) -> Option<Instant> {
+        (self.visible && self.in_flight < IN_FLIGHT).then_some(self.next_frame)
+    }
 }
 
 impl AwaitEditor {
     /// `quit`: set when the scene editor says `quit` (or stdin closes).
     /// `ecs`: the world, whose changes start again when the play gives it
-    /// back. `can_play`: there's a play workstream to start.
-    pub fn new(quit: Arc<AtomicBool>, pace: Pace, ecs: Ecs, can_play: bool) -> Self {
-        let now = Instant::now();
+    /// back. `can_play`: there's a play workstream to start. `open`: a
+    /// scene to open in the default tab (`""`) first (`OKAMI_EDITOR`'s).
+    pub fn new(quit: Arc<AtomicBool>, pace: Pace, ecs: Ecs, can_play: bool, open: Option<String>) -> Self {
+        let commands = Inbox::default();
         Self {
             quit,
             pace,
             ecs,
             can_play,
-            commands: Inbox::default(),
+            commands,
             frames: Inbox::default(),
             unsent: Inbox::default(),
             played: Inbox::default(),
@@ -154,16 +200,22 @@ impl AwaitEditor {
             events: Out::default(),
             step_play: Out::default(),
             dump_play: Out::default(),
-            next_frame: now,
-            busy_until: now + SETTLE,
-            in_flight: 0,
+            tabs: HashMap::new(),
+            asked: HashSet::new(),
             rendering: None,
             quitting: false,
             play: PlayPhase::Off,
+            playing: None,
+            next: open.into_iter().map(|path| TabCommand::default_tab(SceneCommand::Open { path: Some(path) })).collect(),
             stepping: false,
             stop_back: false,
             held: Vec::new(),
         }
+    }
+
+    /// Whether the render step for a frame may be asked for at `now`.
+    fn frame_wanted(&self, now: Instant) -> bool {
+        self.rendering.is_none() && !self.quitting && self.tabs.values().any(|tab| tab.due(now))
     }
 
     fn wait(&self, io: &Io) -> Waited {
@@ -175,7 +227,9 @@ impl AwaitEditor {
                 Some(Duration::ZERO)
             }
             (None, PlayPhase::Stopping) if self.stop_back => Some(Duration::ZERO),
-            (None, _) if self.in_flight < IN_FLIGHT && !self.quitting => Some(self.next_frame.saturating_duration_since(now)),
+            // Commands held for this step: at once.
+            (None, _) if !self.next.is_empty() => Some(Duration::ZERO),
+            (None, _) if !self.quitting => self.tabs.values().filter_map(TabPace::wants).min().map(|at| at.saturating_duration_since(now)),
             (None, _) => None, // nothing to do until something comes
         };
         io.wait_any(&[self.commands.into(), self.frames.into(), self.unsent.into(), self.played.into()], timeout)
@@ -189,6 +243,7 @@ impl Block for AwaitEditor {
         *io.write(self.step_play) = false;
         *io.write(self.dump_play) = false;
         io.write(self.received).clear(); // read by many, taken by none
+        io.write(self.drawn).clear();
         if self.pace == Pace::Live && self.wait(io) == Waited::Interrupted {
             return; // shutting down
         }
@@ -205,9 +260,9 @@ impl Block for AwaitEditor {
         }
         self.stop_back |= played.iter().any(|frame| frame.stopped);
         let now = Instant::now();
-        let mut events = io.write(self.events);
+        let mut events: Vec<TabEvent> = Vec::new();
         for dump in played.iter_mut().filter_map(|frame| frame.dump.take()) {
-            events.push(SceneEvent::Dumped { text: dump.text, warnings: dump.warnings });
+            events.push(TabEvent::global(SceneEvent::Dumped { text: dump.text, warnings: dump.warnings }));
         }
         // A phase lasts one step, but for playing and stopping.
         self.play = match self.play {
@@ -223,41 +278,100 @@ impl Block for AwaitEditor {
             if !self.play.away() {
                 received.append(&mut self.held);
             }
-            for command in io.receive(self.commands) {
+            // Last step's new tabs: their commands now. Opened this step:
+            // those after the `open` wait for the next.
+            let mut incoming: Vec<TabCommand> = std::mem::take(&mut self.next);
+            let held_over = incoming.len();
+            incoming.extend(io.receive(self.commands));
+            let mut opened: HashSet<String> = HashSet::new();
+            for (i, TabCommand { tab, command }) in incoming.into_iter().enumerate() {
+                let replayed = i < held_over;
+                if !replayed && opened.contains(&tab) {
+                    self.next.push(TabCommand { tab, command });
+                    continue;
+                }
+                let busy = |tabs: &mut HashMap<String, TabPace>, tab: &str| {
+                    if let Some(pace) = tabs.get_mut(tab) {
+                        pace.busy_until = now + SETTLE;
+                    }
+                };
                 match command {
-                    SceneCommand::Frame => self.in_flight = self.in_flight.saturating_sub(1),
+                    SceneCommand::Frame => {
+                        if let Some(pace) = self.tabs.get_mut(&tab) {
+                            pace.in_flight = pace.in_flight.saturating_sub(1);
+                        }
+                    }
                     SceneCommand::Quit => {
                         self.quitting = true;
                         self.quit.store(true, Ordering::SeqCst);
                     }
                     SceneCommand::Unknown => {}
+                    SceneCommand::Open { path } => {
+                        let command = TabCommand { tab: tab.clone(), command: SceneCommand::Open { path } };
+                        if !self.tabs.contains_key(&tab) {
+                            // Its picture and entity this step; the rest
+                            // (and the `open`, for `scene text`) next.
+                            self.tabs.insert(tab.clone(), TabPace::new(now));
+                            opened.insert(tab);
+                            self.next.push(command.clone());
+                            received.push(command);
+                        } else if self.play.away() {
+                            self.held.push(command);
+                        } else {
+                            busy(&mut self.tabs, &tab);
+                            received.push(command);
+                        }
+                    }
+                    SceneCommand::Close => {
+                        self.tabs.remove(&tab);
+                        self.asked.remove(&tab);
+                        if self.playing.as_deref() == Some(&tab) && self.play == PlayPhase::On {
+                            self.play = PlayPhase::StopAsked;
+                        }
+                        received.push(TabCommand { tab, command: SceneCommand::Close });
+                    }
+                    SceneCommand::Visible { on } => {
+                        if let Some(pace) = self.tabs.get_mut(&tab) {
+                            pace.visible = on;
+                            pace.busy_until = now + SETTLE;
+                            pace.next_frame = now;
+                        }
+                        // `scene text` disables its scene: not while played.
+                        let command = TabCommand { tab, command: SceneCommand::Visible { on } };
+                        match self.play.away() {
+                            true => self.held.push(command),
+                            false => received.push(command),
+                        }
+                    }
                     SceneCommand::Dump => match self.play {
                         // The play's world, as its next step begins.
                         PlayPhase::On => *io.write(self.dump_play) = true,
                         // Stopping: after, the scene made again.
-                        phase if phase.away() => self.held.push(SceneCommand::Dump),
+                        phase if phase.away() => self.held.push(TabCommand { tab, command: SceneCommand::Dump }),
                         // Begin runs alone: the world is still.
                         _ => {
                             let dump = okami_sim::play::dump_scene(&self.ecs.world());
-                            events.push(SceneEvent::Dumped { text: dump.text, warnings: dump.warnings });
+                            events.push(TabEvent::new(tab, SceneEvent::Dumped { text: dump.text, warnings: dump.warnings }));
                         }
                     },
                     SceneCommand::Play { on: true } => {
-                        self.busy_until = now + SETTLE;
+                        busy(&mut self.tabs, &tab);
                         if self.play != PlayPhase::Off {
                             continue;
                         }
                         if self.can_play {
                             self.play = PlayPhase::Starting;
-                            events.push(SceneEvent::Playing { on: true });
+                            self.playing = Some(tab.clone());
+                            events.push(TabEvent::new(tab, SceneEvent::Playing { on: true }));
                         } else {
-                            events.push(SceneEvent::Error { message: "can't play: this program has no game to play".into() });
-                            events.push(SceneEvent::Playing { on: false });
+                            let message = "can't play: this program has no game to play".into();
+                            events.push(TabEvent::new(tab.clone(), SceneEvent::Error { message }));
+                            events.push(TabEvent::new(tab, SceneEvent::Playing { on: false }));
                         }
                     }
                     SceneCommand::Play { on: false } => {
-                        self.busy_until = now + SETTLE;
-                        if self.play == PlayPhase::On {
+                        busy(&mut self.tabs, &tab);
+                        if self.play == PlayPhase::On && self.playing.as_deref() == Some(&tab) {
                             self.play = PlayPhase::StopAsked;
                         }
                     }
@@ -265,16 +379,21 @@ impl Block for AwaitEditor {
                     command @ (SceneCommand::Pointer(_)
                     | SceneCommand::Key { .. }
                     | SceneCommand::Through { .. }
-                    | SceneCommand::Resize { .. }
-                    | SceneCommand::Visualizers { .. }
-                    | SceneCommand::Config { .. }) => {
-                        self.busy_until = now + SETTLE;
-                        received.push(command);
+                    | SceneCommand::Resize { .. }) => {
+                        busy(&mut self.tabs, &tab);
+                        received.push(TabCommand { tab, command });
                     }
-                    command if self.play.away() => self.held.push(command),
+                    // Every tab's.
+                    command @ (SceneCommand::Visualizers { .. } | SceneCommand::Config { .. }) => {
+                        for pace in self.tabs.values_mut() {
+                            pace.busy_until = now + SETTLE;
+                        }
+                        received.push(TabCommand { tab, command });
+                    }
+                    command if self.play.away() => self.held.push(TabCommand { tab, command }),
                     command => {
-                        self.busy_until = now + SETTLE;
-                        received.push(command);
+                        busy(&mut self.tabs, &tab);
+                        received.push(TabCommand { tab, command });
                     }
                 }
             }
@@ -285,19 +404,36 @@ impl Block for AwaitEditor {
             // The world is the editor's again: its blocks see it whole.
             self.ecs.world_mut().restart_changes();
             self.stepping = false;
-            events.push(SceneEvent::Playing { on: false });
+            if let Some(tab) = self.playing.clone() {
+                events.push(TabEvent::new(tab, SceneEvent::Playing { on: false }));
+            }
         }
-        *io.write(self.phase) = self.play;
+        if self.play == PlayPhase::Off {
+            self.playing = None;
+        }
+        *io.write(self.phase) = Play { phase: self.play, tab: self.playing.clone() };
         *io.write(self.run_parallel) = !self.play.away();
+        io.write(self.events).extend(events);
 
-        for () in io.receive(self.unsent) {
-            self.in_flight = self.in_flight.saturating_sub(1);
+        for tab in io.receive(self.unsent) {
+            let tab = tab.unwrap_or_default();
+            if let Some(pace) = self.tabs.get_mut(&tab) {
+                pace.in_flight = pace.in_flight.saturating_sub(1);
+            }
         }
-        for frame in io.receive(self.frames) {
-            // Only the answer to the frame asked for.
-            if self.rendering.take().is_some() || self.pace == Pace::ByHand {
-                self.in_flight += 1;
-                *io.write(self.drawn) = Some(frame);
+        for frames in io.receive(self.frames) {
+            // Only the answer to the frame asked for, the due tabs'.
+            let answer = self.rendering.take().is_some();
+            for frame in frames {
+                let Some(tab) = frame.target.as_deref().and_then(tab_of_target).map(str::to_owned) else { continue };
+                let wanted = match self.pace {
+                    Pace::ByHand => true,
+                    Pace::Live => answer && self.asked.contains(&tab),
+                };
+                if let Some(pace) = self.tabs.get_mut(&tab).filter(|_| wanted) {
+                    pace.in_flight += 1;
+                    io.write(self.drawn).push(frame);
+                }
             }
         }
         let due = match self.pace {
@@ -306,14 +442,18 @@ impl Block for AwaitEditor {
                 if self.rendering.is_some_and(|asked| now >= asked + RENDER_TIMEOUT) {
                     self.rendering = None;
                 }
-                let due =
-                    self.rendering.is_none() && self.in_flight < IN_FLIGHT && !self.quitting && now >= self.next_frame;
+                let due = self.frame_wanted(now);
                 if due {
                     self.rendering = Some(now);
-                    let fast = now < self.busy_until || self.play.playing();
-                    let period = if fast { Duration::from_secs_f64(1.0 / FPS) } else { IDLE };
-                    // A frame behind: from now, not a burst.
-                    self.next_frame = (self.next_frame + period).max(now);
+                    self.asked.clear();
+                    for (tab, pace) in self.tabs.iter_mut().filter(|(_, pace)| pace.due(now)) {
+                        let played = self.play.playing() && self.playing.as_ref() == Some(tab);
+                        let fast = now < pace.busy_until || played;
+                        let period = if fast { Duration::from_secs_f64(1.0 / FPS) } else { IDLE };
+                        // A frame behind: from now, not a burst.
+                        pace.next_frame = (pace.next_frame + period).max(now);
+                        self.asked.insert(tab.clone());
+                    }
                 }
                 due
             }

@@ -26,10 +26,13 @@ use crate::{Image, network::NetworkMail};
 const FRAMES: Tag<Vec<Image>> = Tag::named("okami_preview::frames");
 
 /// `{"type":"frame","width":..,"height":..,"jpeg":..}`: the same in every
-/// program's events.
+/// program's events; `tab` the picture's target, if the image names one
+/// (the scene editor's: its tab).
 #[derive(serde::Serialize)]
 #[serde(tag = "type", rename = "frame")]
 struct FrameEvent {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tab: Option<String>,
     width: u32,
     height: u32,
     jpeg: String,
@@ -71,9 +74,9 @@ pub struct JpegEncoder {
     /// Events for the network workstream.
     #[outbox]
     pub encoded: Outbox<NetworkMail>,
-    /// A frame that won't be sent (it failed to encode).
+    /// A frame that won't be sent (it failed to encode): its target.
     #[outbox]
-    pub unsent: Outbox<()>,
+    pub unsent: Outbox<Option<String>>,
 }
 
 impl JpegEncoder {
@@ -89,12 +92,12 @@ impl Block for JpegEncoder {
             match image.jpeg(self.quality) {
                 Ok(jpeg) => {
                     let jpeg = base64::engine::general_purpose::STANDARD.encode(jpeg);
-                    let frame = FrameEvent { width: image.width, height: image.height, jpeg };
+                    let frame = FrameEvent { tab: image.target.clone(), width: image.width, height: image.height, jpeg };
                     io.send(self.encoded, NetworkMail::event(&frame));
                 }
                 Err(message) => {
                     io.send(self.encoded, NetworkMail::error(format!("encoding a frame: {message}")));
-                    io.send(self.unsent, ());
+                    io.send(self.unsent, image.target.clone());
                 }
             }
         }
@@ -109,7 +112,7 @@ pub struct EncodeHandles {
     pub frames: Inbox<Image>,
     /// What says a frame failed to encode (link it, or
     /// [`listen_unsent`](Self::listen_unsent)).
-    pub unsent: Outbox<()>,
+    pub unsent: Outbox<Option<String>>,
 }
 
 impl EncodeHandles {
@@ -120,7 +123,7 @@ impl EncodeHandles {
     }
 
     /// Frames that failed to encode, outside the engine (tests).
-    pub fn listen_unsent(&self, engine: &mut Engine) -> Result<MailReceiver<()>, String> {
+    pub fn listen_unsent(&self, engine: &mut Engine) -> Result<MailReceiver<Option<String>>, String> {
         engine.listen(self.unsent, okami_block::Delivery::default()).map_err(|err| err.to_string())
     }
 }

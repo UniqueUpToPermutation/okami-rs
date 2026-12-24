@@ -1,7 +1,7 @@
 //! [`Visualize`]: the debug visualizers, of the scene as the file has it.
 
 use okami_block::{Block, In, Io, Out, Ports};
-use okami_ecs::{Query, WorldTransform};
+use okami_ecs::{Parent, Query, WorldTransform};
 use okami_engine::visualizers::{self, Visualizers};
 use okami_sim::{
     Collider, NavGraph,
@@ -9,18 +9,20 @@ use okami_sim::{
 };
 use okami_visual::{DebugDraw, glam::Mat4};
 
-use super::{PLAY_PHASE, PlayPhase, SHOWN_VISUALIZERS};
+use super::{PLAY_PHASE, Play, SHOWN_VISUALIZERS};
 
 /// The visualizers turned on in VS Code's Debugging tab (`visualizers`),
 /// drawn of the scene as the file has it, as the sim draws them when it
 /// runs (the renderer draws its own; what only the game makes isn't here).
-/// While playing, the play draws them.
+/// Each in the views of its own scene. While playing, the play draws them.
 #[derive(Ports, Default)]
 pub struct Visualize {
     #[input(requests = SHOWN_VISUALIZERS)]
     pub shown: In<Visualizers>,
     #[input(requests = PLAY_PHASE)]
-    pub phase: In<PlayPhase>,
+    pub phase: In<Play>,
+    #[input]
+    pub parents: In<Query<(Parent,)>>,
     #[input]
     pub graphs: In<Query<(NavGraph, Option<WorldTransform>)>>,
     #[input]
@@ -37,16 +39,18 @@ impl Block for Visualize {
             return;
         }
         let placed = |world: Option<&WorldTransform>| world.map_or(Mat4::IDENTITY, |w| w.matrix());
+        let parents = io.read(self.parents);
+        let parents = parents.view();
         if shown.has(visualizers::NAVIGATION) {
             let mut draw = io.write(self.draw);
-            for (_, (graph, world)) in io.read(self.graphs).view().iter() {
-                draw_nav_graph(&mut draw, graph, placed(world));
+            for (entity, (graph, world)) in io.read(self.graphs).view().iter() {
+                draw_nav_graph(draw.scene(parents.scene_of(entity)), graph, placed(world));
             }
         }
         if shown.has(visualizers::COLLIDERS) {
             let mut draw = io.write(self.draw);
-            for (_, (collider, world)) in io.read(self.colliders).view().iter() {
-                draw_collider(&mut draw, collider, placed(world));
+            for (entity, (collider, world)) in io.read(self.colliders).view().iter() {
+                draw_collider(draw.scene(parents.scene_of(entity)), collider, placed(world));
             }
         }
     }

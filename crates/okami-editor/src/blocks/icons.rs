@@ -3,12 +3,12 @@
 use std::collections::HashSet;
 
 use okami_block::{Block, In, Io, Out, Ports};
-use okami_ecs::{EditorOnly, Entity, Query, Store, WorldTransform};
+use okami_ecs::{EditorOnly, Entity, Parent, Query, Store, WorldTransform};
 use okami_preview::icons::EditorIcons;
 use okami_sim::voxel::{PixelGrid, VoxelGrid};
 use okami_visual::{Camera, CameraQuery, EditorIcon, Icon, Light, glam::Vec3, sprite::SpriteDraw};
 
-use super::{PLAY_PHASE, PlayPhase};
+use super::{EDITED, Edited, PLAY_PHASE, PerTab, Play};
 
 /// How near the view's eye (world units) a camera's icon isn't drawn: from
 /// Home the view is the camera's, its icon all over it.
@@ -32,7 +32,7 @@ const GRID_ICON: EditorIcon = EditorIcon { icon: Icon::Table, color: okami_visua
 /// Codicons font, camera-facing), and lights one without the component (a
 /// sun, a bulb, in their colour), and voxel and pixel grids one (a grid, at their
 /// corner), and the scene's cameras one (their own `EditorIcon`, else a
-/// camera), but not while the view is where it is.
+/// camera), but not while its tab's view is where it is.
 /// Only what has no sprite of its own; the sprite renderer draws them (and
 /// picks them). Nothing while playing: the scene is made again from its
 /// text on ▶, without them.
@@ -42,7 +42,12 @@ pub struct Icons {
     /// The entities given a sprite here.
     given: HashSet<Entity>,
     #[input(requests = PLAY_PHASE)]
-    pub phase: In<PlayPhase>,
+    pub phase: In<Play>,
+    /// Each tab's scene, to find the eye a scene's camera is seen from.
+    #[input(requests = EDITED)]
+    pub edited: In<PerTab<Edited>>,
+    #[input]
+    pub parents: In<Query<(Parent,)>>,
     #[input]
     pub marked: In<Marked>,
     #[input]
@@ -66,6 +71,8 @@ impl Icons {
             icons,
             given: HashSet::new(),
             phase: In::default(),
+            edited: In::default(),
+            parents: In::default(),
             marked: In::default(),
             lights: In::default(),
             cameras: In::default(),
@@ -80,13 +87,22 @@ impl Icons {
 #[okami_block::block]
 impl Block for Icons {
     fn process(&mut self, io: &Io) {
-        let phase = *io.read(self.phase);
+        let playing = io.read(self.phase).playing();
         let Some(icons) = &mut self.icons else { return };
-        if phase.playing() {
+        if playing {
             self.given.clear();
             return;
         }
-        let eye = okami_visual::looked_through(&io.read(self.view)).map_or(Vec3::splat(f32::INFINITY), |v| v.eye);
+        // Each tab's eye, by its scene's root.
+        let view = io.read(self.view);
+        let eyes: Vec<(Entity, Vec3)> =
+            io.read(self.edited).iter().filter_map(|(&tab, edited)| Some((edited.root?, super::tab_view(&view, tab).eye))).collect();
+        let parents = io.read(self.parents);
+        let parents = parents.view();
+        let eye_of = |entity: Entity| {
+            let root = parents.scene_of(entity);
+            eyes.iter().find(|(r, _)| *r == root).map_or(Vec3::splat(f32::INFINITY), |(_, eye)| *eye)
+        };
         let mut sprites = io.write(self.sprites);
         let mut seen = HashSet::new();
 
@@ -98,7 +114,7 @@ impl Block for Icons {
             }
             seen.insert(entity);
             let at = world.map_or(Vec3::ZERO, |w| w.matrix().w_axis.truncate());
-            let near = at.distance(eye) < CAMERA_ICON_NEAR;
+            let near = at.distance(eye_of(entity)) < CAMERA_ICON_NEAR;
             let given = self.given.contains(&entity);
             if near && given {
                 sprites.remove(entity);

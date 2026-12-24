@@ -3,9 +3,9 @@
 use okami_block::{Block, In, Io, Outbox, Ports};
 use okami_core::{InputEvent, KeyEvent, PointerEvent, WindowEvent};
 use okami_engine::input::{ALL_INPUT, KEY_INPUT, POINTER_INPUT, WINDOW_INPUT};
-use okami_protocol::scene::SceneCommand;
+use okami_protocol::scene::{SceneCommand, TabCommand};
 
-use super::{COMMANDS, GAME_POINTER, GamePointer, PLAY_PHASE, PlayPhase, SIZE};
+use super::{COMMANDS, GAME_POINTER, GamePointer, PLAY_PHASE, Play, PlayPhase, SIZE, commands_for};
 use crate::input::GameInput;
 
 /// While playing, the viewport's input is the game's, by the tags a
@@ -18,13 +18,13 @@ use crate::input::GameInput;
 pub struct ToGame {
     input: GameInput,
     #[input(requests = COMMANDS)]
-    pub commands: In<Vec<SceneCommand>>,
+    pub commands: In<Vec<TabCommand>>,
     #[input(requests = PLAY_PHASE)]
-    pub phase: In<PlayPhase>,
+    pub phase: In<Play>,
     #[input(requests = GAME_POINTER)]
     pub pointer: In<Vec<GamePointer>>,
     #[input(requests = SIZE)]
-    pub size: In<(u32, u32)>,
+    pub size: In<std::collections::HashMap<String, (u32, u32)>>,
     #[outbox(provides = POINTER_INPUT)]
     pub pointer_input: Outbox<PointerEvent>,
     #[outbox(provides = KEY_INPUT)]
@@ -50,8 +50,11 @@ impl ToGame {
 #[okami_block::block]
 impl Block for ToGame {
     fn process(&mut self, io: &Io) {
-        let phase = *io.read(self.phase);
-        let size = *io.read(self.size);
+        // The played tab's: its commands, its picture's size.
+        let play = io.read(self.phase).clone();
+        let phase = play.phase;
+        let tab = play.tab.clone().unwrap_or_default();
+        let size = io.read(self.size).get(&tab).copied().unwrap_or(crate::module::SIZE);
         let mut events = Vec::new();
         match phase {
             // A new game: it hasn't heard the size.
@@ -66,7 +69,7 @@ impl Block for ToGame {
                         GamePointer::Lost => events.extend(self.input.release()),
                     }
                 }
-                for command in io.read(self.commands).iter() {
+                for command in commands_for(&io.read(self.commands), &tab) {
                     if let SceneCommand::Key { key, pressed, repeat } = command {
                         events.extend(self.input.key(key, *pressed, *repeat));
                     }

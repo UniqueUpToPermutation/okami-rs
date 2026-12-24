@@ -2,7 +2,7 @@
 
 use okami_block::{Block, In, Io, Out, Outbox, Ports};
 use okami_engine::visualizers::{VISUALIZERS, Visualizers};
-use okami_protocol::scene::{SceneCommand, SceneEvent};
+use okami_protocol::scene::{SceneCommand, SceneEvent, TabCommand, TabEvent};
 use okami_visual::runtime::{LiveRenderSettings, RENDER_SETTINGS};
 
 use super::{COMMANDS, HELLO_EVENTS, SHOWN_VISUALIZERS};
@@ -24,9 +24,9 @@ pub struct Hello {
     /// The collision layers last told of (`None`: those in `ready`).
     layers: Option<okami_protocol::scene::CollisionLayersInfo>,
     #[input(requests = COMMANDS)]
-    pub commands: In<Vec<SceneCommand>>,
+    pub commands: In<Vec<TabCommand>>,
     #[output(provides = HELLO_EVENTS)]
-    pub events: Out<Vec<SceneEvent>>,
+    pub events: Out<Vec<TabEvent>>,
     /// The visualizers turned on now, for `visualize`.
     #[output(provides = SHOWN_VISUALIZERS)]
     pub shown: Out<Visualizers>,
@@ -58,7 +58,8 @@ impl Hello {
 #[okami_block::block]
 impl Block for Hello {
     fn process(&mut self, io: &Io) {
-        let mut events = io.write(self.events);
+        let mut said = Vec::new();
+        let events = &mut said;
         if !std::mem::replace(&mut self.greeted, true) {
             events.push(SceneEvent::Ready {
                 components: crate::components(),
@@ -77,7 +78,7 @@ impl Block for Hello {
             });
         }
         for command in io.read(self.commands).iter() {
-            match command {
+            match &command.command {
                 // A text that doesn't read (half typed) changes nothing.
                 SceneCommand::Config { text } => {
                     match crate::live_render_settings(text, &self.render_module) {
@@ -102,5 +103,6 @@ impl Block for Hello {
                 _ => {}
             }
         }
+        io.write(self.events).extend(said.into_iter().map(TabEvent::global));
     }
 }

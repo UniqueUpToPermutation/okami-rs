@@ -4,13 +4,13 @@ use okami_block::{Block, In, Io, Out, Ports};
 use okami_ecs::{Entity, Parent, Query, PrefabIndex, Store, WorldTransform};
 use okami_protocol::scene::MadeRef;
 use okami_sim::voxel::BrushMade;
-use okami_protocol::scene::{GizmoMode, Pointer, PointerButton, PointerKind, SceneCommand, SceneEvent, Snap};
+use okami_protocol::scene::{GizmoMode, Pointer, PointerButton, PointerKind, SceneCommand, SceneEvent, Snap, TabCommand, TabEvent};
 use okami_visual::{
     CameraQuery, DebugDraw, PlacedCamera, Transform,
     glam::{EulerRot, Mat4, Quat, Vec2, Vec3},
 };
 
-use super::{COMMANDS, EDITED, Edited, PLAY_PHASE, POINTER_LEFT, PlayPhase, SIZE, Scenes2D, Selected};
+use super::{COMMANDS, EDITED, EditorTab, Edited, PLAY_PHASE, POINTER_LEFT, PerTab, Play, SIZE, Scenes2D, Selected, commands_for};
 use crate::gizmo::{AXES, Gizmo, Handle};
 
 /// A selected entity a gizmo drag moves, as it was when the drag began.
@@ -71,6 +71,8 @@ type SelectedQuery = Query<(Selected, Option<PrefabIndex>, Option<WorldTransform
 /// What the world says, for the gizmo: read at the start of the step.
 struct Scene<'a> {
     selected: &'a SelectedQuery,
+    /// The tab's scene: only what's selected in it is its.
+    root: Option<Entity>,
     edited: Edited,
     indices: &'a Query<(PrefabIndex,)>,
     mades: &'a Query<(BrushMade,)>,
@@ -83,16 +85,9 @@ struct Scene<'a> {
     flat: bool,
 }
 
-/// The gizmo on the selected entity (the active one): what it does
-/// (`gizmo`: move, rotate or scale; W/E/R), how its drags snap (`snap`;
-/// Ctrl/Cmd inverts), the handle under the pointer, a drag moving every
-/// selected entity (by `Transform`s, the active one's place said:
-/// `moving` once, then `moved` per entity when it's let go). Drawn on top,
-/// its handle under the pointer or dragged highlighted. Pointer events it
-/// doesn't take go on to the view. None on what the view is at (there's
-/// no seeing it from inside), and none while playing.
-#[derive(Ports)]
-pub struct GizmoBlock {
+/// Each tab's gizmo, on the tab ([`EditorTab`]'s entity).
+#[derive(Clone)]
+pub struct GizmoState {
     mode: GizmoMode,
     snap: Snap,
     hover: Option<Handle>,
@@ -102,14 +97,37 @@ pub struct GizmoBlock {
     generation: u64,
     /// The gizmo as the step began.
     current: Option<Gizmo>,
+}
+
+impl Default for GizmoState {
+    fn default() -> Self {
+        Self { mode: GizmoMode::Translate, snap: Snap::default(), hover: None, drag: None, pressed: false, generation: 0, current: None }
+    }
+}
+
+impl okami_ecs::Component for GizmoState {}
+
+/// The gizmo on each tab's selected entity (the active one): what it does
+/// (`gizmo`: move, rotate or scale; W/E/R), how its drags snap (`snap`;
+/// Ctrl/Cmd inverts), the handle under the pointer, a drag moving every
+/// selected entity (by `Transform`s, the active one's place said:
+/// `moving` once, then `moved` per entity when it's let go). Drawn on top,
+/// in its tab only, its handle under the pointer or dragged highlighted.
+/// Pointer events it doesn't take go on to the view. None on what the
+/// view is at (there's no seeing it from inside), and none while playing.
+/// Its state a [`GizmoState`] on the tab.
+#[derive(Ports, Default)]
+pub struct GizmoBlock {
     #[input(requests = COMMANDS)]
-    pub commands: In<Vec<SceneCommand>>,
+    pub commands: In<Vec<TabCommand>>,
     #[input(requests = SIZE)]
-    pub size: In<(u32, u32)>,
+    pub size: In<std::collections::HashMap<String, (u32, u32)>>,
     #[input(requests = PLAY_PHASE)]
-    pub phase: In<PlayPhase>,
+    pub phase: In<Play>,
     #[input(requests = EDITED)]
-    pub edited: In<Edited>,
+    pub edited: In<PerTab<Edited>>,
+    #[input]
+    pub tabs: In<Query<(EditorTab, Option<GizmoState>)>>,
     #[input]
     pub selected: In<SelectedQuery>,
     #[input]
@@ -127,46 +145,18 @@ pub struct GizmoBlock {
     #[input]
     pub cameras: In<CameraQuery>,
     #[output]
+    pub states: Out<Store<GizmoState>>,
+    #[output]
     pub moves: Out<Store<Transform>>,
     #[output(provides = POINTER_LEFT)]
-    pub left: Out<Vec<Pointer>>,
+    pub left: Out<PerTab<Vec<Pointer>>>,
     #[output]
     pub draw: Out<DebugDraw>,
     #[output]
-    pub events: Out<Vec<SceneEvent>>,
+    pub events: Out<Vec<TabEvent>>,
 }
 
-impl Default for GizmoBlock {
-    fn default() -> Self {
-        Self {
-            mode: GizmoMode::Translate,
-            snap: Snap::default(),
-            hover: None,
-            drag: None,
-            pressed: false,
-            generation: 0,
-            current: None,
-            commands: In::default(),
-            size: In::default(),
-            phase: In::default(),
-            edited: In::default(),
-            selected: In::default(),
-            indices: In::default(),
-            mades: In::default(),
-            transforms: In::default(),
-            parents: In::default(),
-            scenes_2d: In::default(),
-            worlds: In::default(),
-            cameras: In::default(),
-            moves: Out::default(),
-            left: Out::default(),
-            draw: Out::default(),
-            events: Out::default(),
-        }
-    }
-}
-
-impl GizmoBlock {
+impl GizmoState {
     pub fn mode(&self) -> GizmoMode {
         self.mode
     }
@@ -189,7 +179,9 @@ impl GizmoBlock {
     /// The gizmo on the active entity, if it's placed.
     fn find(&self, scene: &Scene) -> Option<(Entity, usize, Gizmo)> {
         let selected = scene.selected.view();
-        let (entity, (_, _, world)) = selected.iter().find(|(_, (s, _, _))| s.active)?;
+        let parents = scene.parents.view();
+        let (entity, (_, _, world)) =
+            selected.iter().find(|&(e, (s, _, _))| s.active && scene.root.is_some_and(|root| parents.scene_of(e) == root))?;
         let (index, _) = Self::named(scene, entity)?;
         let (_, rotation, origin) = world?.matrix().to_scale_rotation_translation();
         let view = scene.view;
@@ -253,10 +245,11 @@ impl GizmoBlock {
         };
         // The others selected, but those under another selected entity
         // (they go with it); one that can't move stays.
-        let selected = scene.selected.view();
-        let picked: Vec<Entity> = selected.iter().map(|(e, _)| e).collect();
         let parents = scene.parents.view();
-        let others = selected.iter().filter(|&(e, _)| e != entity).filter_map(|(e, _)| {
+        let selected = scene.selected.view();
+        let ours = |e: Entity| scene.root.is_some_and(|root| parents.scene_of(e) == root);
+        let picked: Vec<Entity> = selected.iter().map(|(e, _)| e).filter(|&e| ours(e)).collect();
+        let others = selected.iter().filter(|&(e, _)| e != entity && ours(e)).filter_map(|(e, _)| {
             let mut up = parents.get(e).map(|(p,)| p.get());
             while let Some(parent) = up {
                 if picked.contains(&parent) {
@@ -400,24 +393,8 @@ impl GizmoBlock {
 #[okami_block::block]
 impl Block for GizmoBlock {
     fn process(&mut self, io: &Io) {
-        let phase = *io.read(self.phase);
-        for command in io.read(self.commands).iter() {
-            match *command {
-                SceneCommand::Gizmo { mode } if mode != self.mode => {
-                    self.mode = mode;
-                    self.drag = None;
-                    self.hover = None;
-                }
-                SceneCommand::Snap(snap) => self.snap = snap,
-                _ => {}
-            }
-        }
-        let edited = *io.read(self.edited);
-        if std::mem::replace(&mut self.generation, edited.generation) != edited.generation || phase.playing() {
-            self.drag = None;
-            self.hover = None;
-        }
-        let (width, height) = *io.read(self.size);
+        let play = io.read(self.phase).clone();
+        let (commands, tabs, sizes, edited_all) = (io.read(self.commands), io.read(self.tabs), io.read(self.size), io.read(self.edited));
         let (indices, mades) = (io.read(self.indices), io.read(self.mades));
         let (selected, transforms, parents, worlds, cameras) = (
             io.read(self.selected),
@@ -426,84 +403,114 @@ impl Block for GizmoBlock {
             io.read(self.worlds),
             io.read(self.cameras),
         );
-        let scene = Scene {
-            selected: &selected,
-            edited,
-            indices: &indices,
-            mades: &mades,
-            transforms: &transforms,
-            parents: &parents,
-            worlds: &worlds,
-            view: okami_visual::looked_through(&cameras).unwrap_or_default(),
-            size: Vec2::new(width as f32, height as f32),
-            flat: edited.is_2d(&io.read(self.scenes_2d)),
-        };
-        let found = if phase.playing() { None } else { self.find(&scene) };
-        // Another entity active now (selected anew): the drag is over.
-        if self.drag.as_ref().is_some_and(|d| found.is_none_or(|(e, _, _)| e != d.entity)) {
-            self.drag = None;
-        }
-        self.current = found.map(|(_, _, g)| g);
-
-        let mut left = io.write(self.left);
-        left.clear();
-        let mut moves = io.write(self.moves);
-        let mut events = io.write(self.events);
-        for command in io.read(self.commands).iter() {
-            let SceneCommand::Pointer(pointer) = command else { continue };
-            let pointer = *pointer;
-            let at = Vec2::new(pointer.x, pointer.y);
-            let mut taken = false;
-            match pointer.kind {
-                PointerKind::Down => {
-                    let hit = found.filter(|_| pointer.button == PointerButton::Left).and_then(|f| Some((f, f.2.hit(at)?)));
-                    taken = hit.is_some_and(|(found, handle)| self.start_drag(&scene, found, handle, at));
-                    self.pressed = !taken;
-                }
-                PointerKind::Move => {
-                    if let Some(mut drag) = self.drag.clone() {
-                        drag.ctrl = pointer.ctrl;
-                        events.extend(self.drag_to(drag, at, &mut moves));
-                        taken = true;
-                    } else if !self.pressed {
-                        self.hover = found.and_then(|(_, _, g)| g.hit(at));
+        let scenes_2d = io.read(self.scenes_2d);
+        let mut lefts = PerTab::new();
+        for (tab, (EditorTab { id }, state)) in tabs.view().iter() {
+            let mut state = state.cloned().unwrap_or_default();
+            let phase = play.of(id);
+            for command in commands_for(&commands, id) {
+                match *command {
+                    SceneCommand::Gizmo { mode } if mode != state.mode => {
+                        state.mode = mode;
+                        state.drag = None;
+                        state.hover = None;
                     }
+                    SceneCommand::Snap(snap) => state.snap = snap,
+                    _ => {}
                 }
-                PointerKind::Up | PointerKind::Leave => {
-                    if let Some(drag) = self.drag.take() {
-                        taken = pointer.kind == PointerKind::Up;
-                        if drag.moved {
-                            // One per entity moved, the last without `more`.
-                            let count = drag.held.len();
-                            for (i, held) in drag.held.iter().enumerate() {
-                                let mut said = moved(held.index, drag.gizmo.mode, &held.start, &held.now, i + 1 < count);
-                                if let SceneEvent::Moved { made, .. } = &mut said {
-                                    made.clone_from(&held.made);
-                                }
-                                events.push(said);
-                            }
+            }
+            let edited = edited_all.get(&tab).copied().unwrap_or_default();
+            if std::mem::replace(&mut state.generation, edited.generation) != edited.generation || phase.playing() {
+                state.drag = None;
+                state.hover = None;
+            }
+            let (width, height) = sizes.get(id).copied().unwrap_or(crate::module::SIZE);
+            let scene = Scene {
+                selected: &selected,
+                root: edited.root,
+                edited,
+                indices: &indices,
+                mades: &mades,
+                transforms: &transforms,
+                parents: &parents,
+                worlds: &worlds,
+                view: super::tab_view(&cameras, tab),
+                size: Vec2::new(width as f32, height as f32),
+                flat: edited.is_2d(&scenes_2d),
+            };
+            let found = if phase.playing() { None } else { state.find(&scene) };
+            // Another entity active now (selected anew): the drag is over.
+            if state.drag.as_ref().is_some_and(|d| found.is_none_or(|(e, _, _)| e != d.entity)) {
+                state.drag = None;
+            }
+            state.current = found.map(|(_, _, g)| g);
+
+            let mut left = Vec::new();
+            let mut moves = io.write(self.moves);
+            let mut events = Vec::new();
+            for command in commands_for(&commands, id) {
+                let SceneCommand::Pointer(pointer) = command else { continue };
+                let pointer = *pointer;
+                let at = Vec2::new(pointer.x, pointer.y);
+                let mut taken = false;
+                match pointer.kind {
+                    PointerKind::Down => {
+                        let hit = found.filter(|_| pointer.button == PointerButton::Left).and_then(|f| Some((f, f.2.hit(at)?)));
+                        taken = hit.is_some_and(|(found, handle)| state.start_drag(&scene, found, handle, at));
+                        state.pressed = !taken;
+                    }
+                    PointerKind::Move => {
+                        if let Some(mut drag) = state.drag.clone() {
+                            drag.ctrl = pointer.ctrl;
+                            events.extend(state.drag_to(drag, at, &mut moves));
+                            taken = true;
+                        } else if !state.pressed {
+                            state.hover = found.and_then(|(_, _, g)| g.hit(at));
                         }
                     }
-                    self.pressed = false;
-                    if pointer.kind == PointerKind::Leave {
-                        self.hover = None;
+                    PointerKind::Up | PointerKind::Leave => {
+                        if let Some(drag) = state.drag.take() {
+                            taken = pointer.kind == PointerKind::Up;
+                            if drag.moved {
+                                // One per entity moved, the last without `more`.
+                                let count = drag.held.len();
+                                for (i, held) in drag.held.iter().enumerate() {
+                                    let mut said = moved(held.index, drag.gizmo.mode, &held.start, &held.now, i + 1 < count);
+                                    if let SceneEvent::Moved { made, .. } = &mut said {
+                                        made.clone_from(&held.made);
+                                    }
+                                    events.push(said);
+                                }
+                            }
+                        }
+                        state.pressed = false;
+                        if pointer.kind == PointerKind::Leave {
+                            state.hover = None;
+                        }
                     }
+                    PointerKind::Wheel => {}
                 }
-                PointerKind::Wheel => {}
+                if !taken {
+                    left.push(pointer);
+                }
             }
-            if !taken {
-                left.push(pointer);
-            }
-        }
+            drop(moves);
+            io.write(self.events).extend(events.into_iter().map(|event| TabEvent::new(id.clone(), event)));
+            lefts.insert(tab, left);
 
-        // Drawn where it is now (with what it's moving).
-        let shown = match &self.drag {
-            Some(drag) => Some(Gizmo::new(drag.gizmo.mode, drag.origin, drag.gizmo.axes, &scene.view, scene.size).flat(drag.gizmo.flat)),
-            None => self.current,
-        };
-        if let Some(gizmo) = shown {
-            gizmo.debug(&mut io.write(self.draw).on_top, self.active_handle());
+            // Drawn where it is now (with what it's moving), in the tab's view.
+            let shown = match &state.drag {
+                Some(drag) => {
+                    Some(Gizmo::new(drag.gizmo.mode, drag.origin, drag.gizmo.axes, &scene.view, scene.size).flat(drag.gizmo.flat))
+                }
+                None => state.current,
+            };
+            if let (Some(gizmo), Some(root)) = (shown, edited.root) {
+                gizmo.debug(&mut io.write(self.draw).scene(root).on_top, state.active_handle());
+            }
+            io.write(self.states).set(tab, state);
         }
+        *io.write(self.left) = lefts;
     }
 }
 

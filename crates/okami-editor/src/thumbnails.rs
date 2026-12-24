@@ -43,7 +43,7 @@ use okami_preview::{
     network::NetworkMail,
     thumbnails::{DRAWN, FOLDER, INDEX, Index, Item, Report, VERSION, How, plan, small_png},
 };
-use okami_protocol::scene::{SceneCommand, SceneEvent};
+use okami_protocol::scene::{SceneCommand, SceneEvent, TabCommand};
 
 /// The environment variable: set (to anything), the app draws its scenes'
 /// thumbnails and exits.
@@ -181,7 +181,7 @@ pub struct Shots {
     pub input: In<ShotInput>,
     /// To the editor.
     #[outbox]
-    pub commands: Outbox<SceneCommand>,
+    pub commands: Outbox<TabCommand>,
 }
 
 impl Shots {
@@ -244,7 +244,7 @@ impl Shots {
             let Some(shot) = self.jobs.pop_front() else { return };
             match std::fs::read_to_string(self.run.content.join(&shot.path)) {
                 Ok(text) => {
-                    io.send(self.commands, SceneCommand::Scene { text, path: Some(shot.path.clone()) });
+                    io.send(self.commands, TabCommand::default_tab(SceneCommand::Scene { text, path: Some(shot.path.clone()) }));
                     self.taking = Some(Taking { shot, loaded: false, since: Instant::now(), frames: 0, same: 0, last: None });
                 }
                 Err(err) => self.fail(&shot, err.to_string()),
@@ -282,12 +282,14 @@ impl Block for Shots {
         if !self.planned {
             self.planned = true;
             self.plan();
-            io.send(self.commands, SceneCommand::Resize { width: DRAWN, height: DRAWN });
+            // One tab, the default: its picture, then each scene in turn.
+            io.send(self.commands, TabCommand::default_tab(SceneCommand::Open { path: None }));
+            io.send(self.commands, TabCommand::default_tab(SceneCommand::Resize { width: DRAWN, height: DRAWN }));
         }
         let input = io.read(self.input).clone();
         if input.frame.is_some() {
             // Shown: the next may come.
-            io.send(self.commands, SceneCommand::Frame);
+            io.send(self.commands, TabCommand::default_tab(SceneCommand::Frame));
         }
         let mut done: Option<Result<Option<Image>, String>> = None;
         if let Some(taking) = &mut self.taking {
@@ -297,7 +299,7 @@ impl Block for Shots {
                         taking.loaded = true;
                         taking.since = Instant::now();
                         // Its camera, else all of it in view.
-                        io.send(self.commands, SceneCommand::Home);
+                        io.send(self.commands, TabCommand::default_tab(SceneCommand::Home));
                     }
                     SceneEvent::Error { message } if !taking.loaded => done = Some(Err(message.clone())),
                     _ => {}
@@ -350,7 +352,7 @@ pub struct ShotsHandles {
     /// ◀ the editor's `events`.
     pub events: Inbox<NetworkMail>,
     /// ▶ the editor's `commands`.
-    pub commands: Outbox<SceneCommand>,
+    pub commands: Outbox<TabCommand>,
 }
 
 /// Add the scene thumbnails' driver to `engine`, drawing `run`'s scenes;

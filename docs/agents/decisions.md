@@ -3671,3 +3671,18 @@ project declares, this one is the engine's and must reach the renderer in
 `visible { on }`; `scene text` disables the edited root while hidden.
 Limits accepted for now: a material's values from the first view's scene,
 picks through one view, sprite depth by the first view seeing it.
+
+## 2026-12-24: the scene editor's tabs in one helper (scene forest 3b)
+
+Every scene editor command and event names its tab; a tab is an
+editor-only entity, its camera, holding the tab's state as components
+(`SceneTextState`, `ViewState`, ...) rather than maps in blocks (the
+owner's choice), so blocks keep only what's every tab's (loaded brush
+sets, retired scenes, the renderer's pictures). One render step draws
+every tab's view into its own named target; each tab is paced on its own.
+A tab's `open` is passed to the Parallel blocks again the step after, once
+its entity is in the world (spawns land at the end of a step). Debug
+drawing is per scene, so a tab's gizmo and outline show only in its
+picture. The default tab `""` keeps the one-tab protocol working (the
+extension, tests and thumbnails) until the extension shares a helper (3d).
+

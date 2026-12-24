@@ -54,11 +54,15 @@ pub const LINE_WIDTH: f32 = 2.0;
 const CIRCLE_SEGMENTS: usize = 48;
 
 /// What to draw this step: a depth-tested layer (`draw.line(..)`: through
-/// `Deref`, the usual one) and one drawn over everything (`on_top`).
+/// `Deref`, the usual one) and one drawn over everything (`on_top`), in
+/// every view; and drawing only the views showing one scene draw
+/// ([`scene`](Self::scene): an editor tab's gizmo, in its tab only).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct DebugDraw {
     pub depth_tested: DebugLayer,
     pub on_top: DebugLayer,
+    /// Each scene's own (by its root), drawn by its views only.
+    scenes: Vec<(okami_ecs::Entity, DebugDraw)>,
 }
 
 /// Points, lines and triangles, as the GPU reads them.
@@ -95,14 +99,20 @@ pub(crate) struct VertexRaw {
     pub color: [f32; 4],
 }
 
+
+/// A layer of debug drawing and the scene whose views draw it (`None`:
+/// every view's).
+pub(crate) type ScopedLayer<'a> = (Option<okami_ecs::Entity>, &'a DebugLayer);
+
 impl DebugDraw {
     pub fn is_empty(&self) -> bool {
-        self.depth_tested.is_empty() && self.on_top.is_empty()
+        self.depth_tested.is_empty() && self.on_top.is_empty() && self.scenes.iter().all(|(_, d)| d.is_empty())
     }
 
     pub fn clear(&mut self) {
         self.depth_tested.clear();
         self.on_top.clear();
+        self.scenes.iter_mut().for_each(|(_, d)| d.clear());
     }
 
     /// Move everything in `other` into this (`other` left empty, its memory
@@ -110,6 +120,37 @@ impl DebugDraw {
     pub fn append(&mut self, other: &mut DebugDraw) {
         self.depth_tested.append(&mut other.depth_tested);
         self.on_top.append(&mut other.on_top);
+        for (scene, draw) in &mut other.scenes {
+            let into = self.scene(*scene);
+            into.depth_tested.append(&mut draw.depth_tested);
+            into.on_top.append(&mut draw.on_top);
+        }
+    }
+
+    /// What only the views showing `scene` (a scene's root) draw. (Drawing
+    /// given to a scene's own drawing is that scene's too.)
+    pub fn scene(&mut self, scene: okami_ecs::Entity) -> &mut DebugDraw {
+        let at = match self.scenes.iter().position(|(s, _)| *s == scene) {
+            Some(at) => at,
+            None => {
+                self.scenes.push((scene, DebugDraw::default()));
+                self.scenes.len() - 1
+            }
+        };
+        &mut self.scenes[at].1
+    }
+
+    /// The layers, each with the scene whose views draw it (`None`: every
+    /// view): the depth-tested ones first, then those on top.
+    pub(crate) fn scoped_layers(&self) -> (Vec<ScopedLayer<'_>>, Vec<ScopedLayer<'_>>) {
+        let mut depth = vec![(None, &self.depth_tested)];
+        let mut top = vec![(None, &self.on_top)];
+        for (scene, draw) in &self.scenes {
+            let (d, t) = draw.scoped_layers();
+            depth.extend(d.into_iter().map(|(_, l)| (Some(*scene), l)));
+            top.extend(t.into_iter().map(|(_, l)| (Some(*scene), l)));
+        }
+        (depth, top)
     }
 }
 

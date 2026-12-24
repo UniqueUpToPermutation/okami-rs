@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use okami_block::{Block, In, Io, Out, Ports};
 use okami_ecs::{Entity, Parent, Query, PrefabIndex, Store, WorldTransform};
 use okami_protocol::scene::{
-    GizmoMode, PaintShape, Pointer, PointerButton, PointerKind, SceneCommand, SceneEvent, VoxelIcon, VoxelSet,
+    GizmoMode, PaintShape, Pointer, PointerButton, PointerKind, SceneCommand, SceneEvent, TabCommand, TabEvent, VoxelIcon, VoxelSet,
 };
 use okami_sim::voxel::{BrushOverride, PixelGrid, VoxelGrid, VoxelHit};
 use okami_visual::okami_asset::{Resource, import::{BrushSet, LoadContext}};
@@ -14,7 +14,7 @@ use okami_visual::{
     glam::{IVec3, Mat4, Vec2, Vec3, Vec4},
 };
 
-use super::{COMMANDS, EDITED, Edited, PLAY_PHASE, POINTER_LEFT, PlayPhase, SIZE, Selected};
+use super::{COMMANDS, EDITED, EditorTab, Edited, PLAY_PHASE, POINTER_LEFT, PerTab, Play, SIZE, Selected, commands_for};
 
 /// The grids: their cells, their place in a file, where they are.
 type Grids = Query<(VoxelGrid, Option<PrefabIndex>, Option<WorldTransform>)>;
@@ -292,6 +292,9 @@ impl Drag {
 /// A grid naming brush sets (`VoxelGrid::sets`) is painted only with
 /// theirs (erasing is always allowed); the painted grid's sets are said as
 /// `paint_sets` when they change, for the palette.
+///
+/// Each tab its own tool, stroke and hover (a [`PaintState`] on the tab);
+/// the brush sets loaded are every tab's.
 #[derive(Ports, Default)]
 pub struct Paint {
     /// The game's brush sets, and the content sets loaded.
@@ -300,28 +303,20 @@ pub struct Paint {
     /// `platformer.gen.toml#tiles.brushes`).
     load: Option<LoadContext>,
     /// Content sets named by the painted grids, as loaded or loading, and
-    /// what was last said of each (`brush_sets`).
+    /// what was last said of each (`brush_sets`, to every tab).
     content: Vec<(String, Resource<BrushSet>, Option<VoxelSet>)>,
-    /// The painted grid's sets as last said.
-    said_sets: Option<Vec<String>>,
-    painting: bool,
-    kind: Option<String>,
-    replace: bool,
-    shape: PaintShape,
-    /// Where the pointer is over the viewport, and whether Ctrl/Cmd is held.
-    hover: Option<(Vec2, bool)>,
-    /// The stroke being dragged.
-    drag: Option<Drag>,
     #[input(requests = COMMANDS)]
-    pub commands: In<Vec<SceneCommand>>,
+    pub commands: In<Vec<TabCommand>>,
     #[input(requests = POINTER_LEFT)]
-    pub pointer: In<Vec<Pointer>>,
+    pub pointer: In<PerTab<Vec<Pointer>>>,
     #[input(requests = SIZE)]
-    pub size: In<(u32, u32)>,
+    pub size: In<std::collections::HashMap<String, (u32, u32)>>,
     #[input(requests = PLAY_PHASE)]
-    pub phase: In<PlayPhase>,
+    pub phase: In<Play>,
     #[input(requests = EDITED)]
-    pub edited: In<Edited>,
+    pub edited: In<PerTab<Edited>>,
+    #[input]
+    pub tabs: In<Query<(EditorTab, Option<PaintState>)>>,
     #[input]
     pub grids: In<Grids>,
     #[input]
@@ -337,13 +332,47 @@ pub struct Paint {
     #[input]
     pub overrides: In<Overrides>,
     #[output]
+    pub states: Out<Store<PaintState>>,
+    #[output]
     pub write: Out<Store<VoxelGrid>>,
     #[output]
     pub write_pixels: Out<Store<PixelGrid>>,
     #[output]
     pub draw: Out<DebugDraw>,
     #[output]
-    pub events: Out<Vec<SceneEvent>>,
+    pub events: Out<Vec<TabEvent>>,
+}
+
+/// Each tab's painting tool, on the tab ([`EditorTab`]'s entity).
+#[derive(Clone, Default)]
+pub struct PaintState {
+    /// The painted grid's sets as last said.
+    said_sets: Option<Vec<String>>,
+    painting: bool,
+    kind: Option<String>,
+    replace: bool,
+    shape: PaintShape,
+    /// Where the pointer is over the viewport, and whether Ctrl/Cmd is held.
+    hover: Option<(Vec2, bool)>,
+    /// The stroke being dragged.
+    drag: Option<Drag>,
+}
+
+impl okami_ecs::Component for PaintState {}
+
+impl PaintState {
+    /// Whether it's the tool in use.
+    pub fn painting(&self) -> bool {
+        self.painting
+    }
+
+    /// Whether the kind painted may be painted into `grid`: it names no
+    /// sets, or one the kind is in (of `sets`).
+    fn allowed(&self, sets: &[VoxelSet], grid: &VoxelGrid) -> bool {
+        let Some(kind) = self.kind.as_deref() else { return false };
+        let kind_sets: Vec<String> = sets.iter().filter(|s| s.kinds.iter().any(|k| k == kind)).map(|s| s.name.clone()).collect();
+        grid.allows(&kind_sets)
+    }
 }
 
 impl Paint {
@@ -394,20 +423,6 @@ impl Paint {
         events.push(SceneEvent::BrushSets { sets: said, icons });
     }
 
-    /// Whether the kind painted may be painted into `grid`: it names no
-    /// sets, or one the kind is in.
-    fn allowed(&self, grid: &VoxelGrid) -> bool {
-        let Some(kind) = self.kind.as_deref() else { return false };
-        let kind_sets: Vec<String> =
-            self.sets.iter().filter(|s| s.kinds.iter().any(|k| k == kind)).map(|s| s.name.clone()).collect();
-        grid.allows(&kind_sets)
-    }
-
-    /// Whether it's the tool in use.
-    pub fn painting(&self) -> bool {
-        self.painting
-    }
-
     /// The grid painted (voxel or pixel): the selected one or the one
     /// holding what's selected, else the file's only one. Its world entity
     /// and place in the file.
@@ -448,6 +463,9 @@ impl Paint {
         }
     }
 
+}
+
+impl PaintState {
     /// What a click at `pointer` (`erase`: Ctrl/Cmd held) would do to
     /// `grid` (placed by `world`), seen through `view` on a viewport of
     /// `size`; and the painted cell the pointer is on, if any.
@@ -618,11 +636,13 @@ fn local_ray(world: Mat4, view: &PlacedCamera, size: Vec2, pointer: Vec2) -> Opt
     (origin.is_finite() && direction.is_finite() && direction != Vec3::ZERO).then_some((origin, direction))
 }
 
-impl Paint {
-    /// The stroke a left press at `pointer` begins, if it paints anything.
+impl PaintState {
+    /// The stroke a left press at `pointer` begins, if it paints anything
+    /// (`sets`: every brush set, for which kinds a grid allows).
     #[allow(clippy::too_many_arguments)]
     fn begin(
         &self,
+        sets: &[VoxelSet],
         target: &Target,
         view: &PlacedCamera,
         size: Vec2,
@@ -631,7 +651,7 @@ impl Paint {
     ) -> Option<Drag> {
         let Target { entity, index, ref grid, flat, world } = *target;
         let (stroke, hit) = self.stroke(grid, flat, world, view, size, pointer, erase)?;
-        if !matches!(stroke, Stroke::Erase(_)) && !self.allowed(grid) {
+        if !matches!(stroke, Stroke::Erase(_)) && !self.allowed(sets, grid) {
             return None; // not one of the grid's sets
         }
         let mut grid = grid.clone();
@@ -696,10 +716,25 @@ impl Paint {
 #[okami_block::block]
 impl Block for Paint {
     fn process(&mut self, io: &Io) {
-        let phase = *io.read(self.phase);
-        let mut events = io.write(self.events);
+        let play = io.read(self.phase).clone();
+        let tabs = io.read(self.tabs);
+        for (tab, (EditorTab { id }, state)) in tabs.view().iter() {
+            let mut state = state.cloned().unwrap_or_default();
+            let mut events = Vec::new();
+            self.paint_tab(io, &play, (tab, id), &mut state, &mut events);
+            io.write(self.events).extend(events.into_iter().map(|event| TabEvent::new(id.clone(), event)));
+            io.write(self.states).set(tab, state);
+        }
+    }
+}
+
+impl Paint {
+    /// The tab `(tab, id)`'s step of painting.
+    fn paint_tab(&mut self, io: &Io, play: &Play, (tab, id): (Entity, &str), state: &mut PaintState, events: &mut Vec<SceneEvent>) {
+        let phase = play.of(id);
+        let edited = io.read(self.edited).get(&tab).copied().unwrap_or_default();
         // The edited file's overrides of cells' brushes (few: read each step).
-        let root = io.read(self.edited).root;
+        let root = edited.root;
         let file_overrides: Vec<FileOverride> = io
             .read(self.overrides)
             .view()
@@ -709,18 +744,18 @@ impl Block for Paint {
                 Some(FileOverride { grid: parent.get(), cell, index: index.index as usize })
             })
             .collect();
-        for command in io.read(self.commands).iter() {
+        for command in commands_for(&io.read(self.commands), id) {
             match command {
                 SceneCommand::Gizmo { mode } => {
-                    self.painting = *mode == GizmoMode::Paint;
-                    if !self.painting {
-                        self.finish(&mut events, &file_overrides);
+                    state.painting = *mode == GizmoMode::Paint;
+                    if !state.painting {
+                        state.finish(events, &file_overrides);
                     }
                 }
                 SceneCommand::Paint { kind, replace, shape } => {
-                    self.kind = Some(kind.clone());
-                    self.replace = *replace;
-                    self.shape = *shape;
+                    state.kind = Some(kind.clone());
+                    state.replace = *replace;
+                    state.shape = *shape;
                 }
                 _ => {}
             }
@@ -729,8 +764,8 @@ impl Block for Paint {
         // Not while the edited scene is placed again (after each edit its
         // text comes back, and it has no root for a step or two): that
         // would say "every brush" and then the grid's sets again.
-        if !phase.playing() && io.read(self.edited).root.is_some() {
-            let (edited, grids, pixel_grids) = (io.read(self.edited), io.read(self.grids), io.read(self.pixel_grids));
+        if !phase.playing() && edited.root.is_some() {
+            let (grids, pixel_grids) = (io.read(self.grids), io.read(self.pixel_grids));
             let target = Self::target(&edited, &grids, &pixel_grids, &io.read(self.selected), &io.read(self.parents));
             let sets = target
                 .and_then(|(e, _)| {
@@ -738,29 +773,29 @@ impl Block for Paint {
                     voxels.or_else(|| pixel_grids.view().get(e).map(|(g, ..)| g.sets.clone()))
                 })
                 .unwrap_or_default();
-            self.say_content_sets(&sets, &mut events);
-            if self.said_sets.as_ref() != Some(&sets) {
-                self.said_sets = Some(sets.clone());
+            self.say_content_sets(&sets, events);
+            if state.said_sets.as_ref() != Some(&sets) {
+                state.said_sets = Some(sets.clone());
                 events.push(SceneEvent::PaintSets { sets });
             }
         }
         let pointers = io.read(self.pointer);
-        if !self.painting || phase.playing() {
-            self.finish(&mut events, &file_overrides);
+        let pointers = pointers.get(&tab).map(Vec::as_slice).unwrap_or_default();
+        if !state.painting || phase.playing() {
+            state.finish(events, &file_overrides);
             for pointer in pointers.iter() {
-                self.hover = (pointer.kind != PointerKind::Leave).then_some((Vec2::new(pointer.x, pointer.y), pointer.ctrl));
+                state.hover = (pointer.kind != PointerKind::Leave).then_some((Vec2::new(pointer.x, pointer.y), pointer.ctrl));
             }
             return;
         }
 
-        let edited = *io.read(self.edited);
         let (grids, selected, parents) = (io.read(self.grids), io.read(self.selected), io.read(self.parents));
         let pixel_grids = io.read(self.pixel_grids);
-        let (width, height) = *io.read(self.size);
+        let (width, height) = io.read(self.size).get(id).copied().unwrap_or(crate::module::SIZE);
         let size = Vec2::new(width as f32, height as f32);
-        let view = okami_visual::looked_through(&io.read(self.cameras)).unwrap_or_default();
+        let view = super::tab_view(&io.read(self.cameras), tab);
         // The grid: the stroke's, else the one painted now.
-        let target = match &self.drag {
+        let target = match &state.drag {
             Some(drag) => Some((drag.entity, drag.index)),
             None => Self::target(&edited, &grids, &pixel_grids, &selected, &parents),
         };
@@ -772,7 +807,7 @@ impl Block for Paint {
             Some(Target { entity, index, grid, flat, world: world.map_or(Mat4::IDENTITY, |w| w.matrix()) })
         });
         let Some(target) = placed else {
-            self.finish(&mut events, &file_overrides);
+            state.finish(events, &file_overrides);
             return;
         };
         let (grid, flat, world) = (&target.grid, target.flat, target.world);
@@ -783,14 +818,14 @@ impl Block for Paint {
             let at = Vec2::new(pointer.x, pointer.y);
             match pointer.kind {
                 PointerKind::Down if pointer.button == PointerButton::Left && !pointer.shift => {
-                    self.finish(&mut events, &file_overrides);
-                    self.drag = self.begin(&target, &view, size, at, pointer.ctrl);
-                    if let Some(drag) = self.drag.as_ref().filter(|d| d.changed) {
+                    state.finish(events, &file_overrides);
+                    state.drag = state.begin(&self.sets, &target, &view, size, at, pointer.ctrl);
+                    if let Some(drag) = state.drag.as_ref().filter(|d| d.changed) {
                         written = Some((drag.entity, drag.grid.clone(), drag.flat));
                     }
                 }
                 PointerKind::Move => {
-                    if let Some(drag) = &mut self.drag
+                    if let Some(drag) = &mut state.drag
                         && let Some((origin, direction)) = local_ray(world, &view, size, at)
                     {
                         // A rectangle with Shift held: raised into a box; else
@@ -805,12 +840,12 @@ impl Block for Paint {
                         }
                     }
                 }
-                PointerKind::Up | PointerKind::Leave => self.finish(&mut events, &file_overrides),
+                PointerKind::Up | PointerKind::Leave => state.finish(events, &file_overrides),
                 _ => {}
             }
-            self.hover = match pointer.kind {
+            state.hover = match pointer.kind {
                 PointerKind::Leave => None,
-                PointerKind::Wheel => self.hover,
+                PointerKind::Wheel => state.hover,
                 _ => Some((at, pointer.ctrl)),
             };
         }
@@ -823,14 +858,17 @@ impl Block for Paint {
             None => {}
         }
 
-        // The cell under the pointer: on the stroke's plane while dragging.
-        let Some((pointer, erase)) = self.hover else { return };
-        match &self.drag {
+        // The cell under the pointer: on the stroke's plane while dragging,
+        // drawn in the tab's view.
+        let Some((pointer, erase)) = state.hover else { return };
+        let Some(root) = root else { return };
+        match &state.drag {
             Some(drag) => {
                 if let Some((origin, direction)) = local_ray(world, &view, size, pointer)
                     && let Some(cell) = drag.cell_on_plane(origin, direction)
                 {
-                    let draw = &mut io.write(self.draw);
+                    let mut draw = io.write(self.draw);
+                    let draw = draw.scene(root);
                     match drag.shape {
                         PaintShape::Free if drag.flat => pixel_preview(draw, &drag.grid, world, drag.stroke.at(cell)),
                         PaintShape::Free => preview(draw, &drag.grid, world, drag.stroke.at(cell), None),
@@ -842,13 +880,14 @@ impl Block for Paint {
                 }
             }
             None => {
-                if let Some((stroke, hit)) = self.stroke(grid, flat, world, &view, size, pointer, erase)
-                    && (matches!(stroke, Stroke::Erase(_)) || self.allowed(grid))
+                if let Some((stroke, hit)) = state.stroke(grid, flat, world, &view, size, pointer, erase)
+                    && (matches!(stroke, Stroke::Erase(_)) || state.allowed(&self.sets, grid))
                 {
+                    let mut draw = io.write(self.draw);
                     if flat {
-                        pixel_preview(&mut io.write(self.draw), grid, world, stroke);
+                        pixel_preview(draw.scene(root), grid, world, stroke);
                     } else {
-                        preview(&mut io.write(self.draw), grid, world, stroke, hit);
+                        preview(draw.scene(root), grid, world, stroke, hit);
                     }
                 }
             }

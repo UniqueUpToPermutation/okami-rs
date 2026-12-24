@@ -54,9 +54,21 @@ Design: [design/editor-blocks.md](../design/editor-blocks.md). `add_editor`
 (module.rs) builds it, `Phased<EditorBegin, EcsParallel<EditorParallel>,
 EditorEnd>` (`EditorRoot`), on the **play workstream's `Ecs`** (found by
 its label; none: a world of its own, and ▶ says it can't play), with the
-scene's globals and the **editor's camera** (`EditorOnly`, `View` (into main, showing
-the edited root), `Camera`, `Transform`) made in it; `EditorHandles` are what the module
-and `Session` connect. The module docs of `blocks/mod.rs` draw every
+**tabs** ([scene-forest](../design/scene-forest.md) step 3b): every
+command is a `TabCommand` (`tab`, `""` the default, which `OKAMI_EDITOR`'s
+scene opens), every event a `TabEvent`. `open { path }` makes a tab: `viewport size`
+(Begin) an offscreen picture added to the renderer as target `tab:<id>`
+(`TargetMail`), the `tabs` block an editor-only entity (`EditorTab { id }`)
+that is the tab's camera (`View` into its target, `Disabled` until
+`scene text` gives it a scene); `close` takes both away. **A tab's state
+is components on its entity** (`SceneTextState`, `ViewState`,
+`GizmoState`, `SelectionState`, `PickState`, `PlayheadState`,
+`PaintState`, `MadeListState`): each block loops over the tabs, takes the
+tab's commands (`commands_for`), and writes its state back; per-tab pins
+are maps (`PerTab<T>`, by tab entity; `SIZE` by tab id). Debug drawing
+goes to the tab's scene (`DebugDraw::scene(root)`), drawn only in views
+showing it. `EditorHandles` are what the module and `Session` connect
+(the renderer's `views` into `frames`, `targets` into its `Target`). The module docs of `blocks/mod.rs` draw every
 block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
 `EDITED`, ...); each reads the commands it cares about from `COMMANDS`.
 
@@ -65,7 +77,9 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
 - `await editor` (`AwaitEditor`) sleeps on its inboxes at once
   (`Io::wait_any`: commands, frames back from Readback, frames the encoder
   couldn't send, the play's steps) until the next frame is due, hands the
-  commands on and says whether a frame is due. **Paced by change:** 60 a
+  commands on and says whether a frame is due. **Each tab paced by change**
+  (`TabPace`; one render step draws every tab, only the due tabs' pictures
+  go on, `frame` acknowledging one of its tab's; a hidden tab none): 60 a
   second for 2 s after any command (what a text names may still be
   loading), then 2 a second; never more than two waiting to be shown (the
   scene editor says `frame` for each). **One frame in the renderer at a
@@ -114,7 +128,7 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
   drags → `Store<Transform>`, `moving`/`moved` (below); drawn on top
   (`DebugDraw`); the pointer events it didn't take go to `view`
   (`POINTER_LEFT`).
-- `view` (`View`): the editor's camera (below); clicks and drops → a pick
+- `view` (`View`): each tab's camera (below); clicks and drops → a pick
   to ask (`PICK_ASK`); while painting (`gizmo { mode: paint }`), clicks
   are `paint`'s instead (a left press and its drag; the right button
   still turns the view).
@@ -201,19 +215,20 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
   frame**: the editor's steps' deltas and the play's steps', appended
   (deltas are never skipped; emptied ones come back on `DRAWN` to be
   filled again). Play's mail goes from here (below).
-- `say`: the step's events ──▶ network. `send frame`: the frame that came
-  back ──▶ encode.
+- `say`: the step's events ──▶ network. `send frame`: the frames that came
+  back ──▶ encode, each naming its tab (the `frame` event's `tab`; none for
+  the default).
 
-**The editor's camera** (`view`): the orbit camera (`OrbitCamera`; a drag
+**The tab's camera** (`view`): the orbit camera (`OrbitCamera`; a drag
 turns, Shift or the middle button pans, the wheel zooms: `Looking`, shared
-with `play view`), written to the editor's camera when it changes; the
-renderer draws the editor's camera, the one with a `View`; while the tab
+with `play view`), written to the tab's entity when it changes; the
+renderer draws each tab's camera into its picture; while the tab
 is hidden (`visible { on: false }`) the edited root is `Disabled` and
 nothing is drawn. The
 scene's cameras stay in the world. **Home** (`home`, and the first text):
 the scene's camera (`OrbitCamera::looking`, turning around a point as far
 ahead as the middle of what the scene draws: `distance_ahead`), else every
-entity in view. **Looking through** (`through { on }`): the editor's camera
+entity in view. **Looking through** (`through { on }`): the tab's camera
 follows the scene's (the first in the file, else one in a scene nested in
 it), at the playhead; turning, panning or zooming leaves it for the orbit
 camera from there. The orbit camera takes the scene camera's `exposure`,
@@ -346,7 +361,9 @@ said comes back; `picks`, `made_picks` and `placed` are kept); `render()` steps 
 editor with a frame due, the renderer once, and the editor again, and
 returns the frame; `scene`, `select`, `pointer` (what it says: the gizmo's `moving`/`moved`, the painting tool's `voxels_painted`), `play`, `stop_play`, ...
 wrap the commands (`dump()` steps until the dump comes back); `world()`, `entity(i)`, `gizmo()`, `orbit()`, `view()`,
-`through()`, `selection()` read the world and the blocks back.
+`through()`, `selection()` read the world and the tab's state components
+back. It talks to one tab (`""` first): `open_tab(id, path)` opens another
+and talks to it, `use_tab` switches; events and frames are the tab's.
 
 ## Gizmo (`gizmo.rs`)
 

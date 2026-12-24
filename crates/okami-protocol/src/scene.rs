@@ -123,9 +123,63 @@ pub enum SceneCommand {
     Dump,
     /// Stop (said when stdin closes).
     Quit,
+    /// A tab opens on the scene file at `path` (in the content folder):
+    /// the commands naming it are its from now on, its frames and events
+    /// name it. Its text comes with `scene`.
+    Open {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        path: Option<String>,
+    },
+    /// The tab closes: its scene leaves the world, its frames stop.
+    Close,
     /// Anything this version doesn't know (ignored).
     #[serde(other)]
     Unknown,
+}
+
+/// A command and the tab it's for ([`TabCommand::tab`]: `""`, the tab the
+/// helper was started on; docs/design/scene-forest.md step 3). On the
+/// wire, the command with a `tab` beside its `type`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TabCommand {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub tab: String,
+    #[serde(flatten)]
+    pub command: SceneCommand,
+}
+
+impl TabCommand {
+    /// `command`, for the tab the helper was started on.
+    pub fn default_tab(command: SceneCommand) -> Self {
+        Self { tab: String::new(), command }
+    }
+
+    /// Whether it's for every tab (the project's settings, quitting).
+    pub fn is_global(&self) -> bool {
+        matches!(self.command, SceneCommand::Config { .. } | SceneCommand::Visualizers { .. } | SceneCommand::Quit)
+    }
+}
+
+/// An event and the tab it's of (`""`: the tab the helper was started on,
+/// or every tab: `ready`, the project's settings). On the wire, the event
+/// with a `tab` beside its `type` (left out when empty).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TabEvent {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub tab: String,
+    #[serde(flatten)]
+    pub event: SceneEvent,
+}
+
+impl TabEvent {
+    pub fn new(tab: impl Into<String>, event: SceneEvent) -> Self {
+        Self { tab: tab.into(), event }
+    }
+
+    /// `event`, of every tab.
+    pub fn global(event: SceneEvent) -> Self {
+        Self { tab: String::new(), event }
+    }
 }
 
 /// Gizmo drags in steps: a move in whole `translate`s along each axis, a
@@ -513,6 +567,25 @@ pub struct FieldDefault {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn commands_and_events_name_their_tab() {
+        let tabbed: TabCommand = serde_json::from_str(r#"{"tab":"2","type":"home"}"#).unwrap();
+        assert_eq!(tabbed, TabCommand { tab: "2".into(), command: SceneCommand::Home });
+        let plain: TabCommand = serde_json::from_str(r#"{"type":"pointer","kind":"wheel","x":1,"y":2,"delta":3}"#).unwrap();
+        assert_eq!(plain.tab, "", "no tab: the one the helper was started on");
+        assert!(matches!(plain.command, SceneCommand::Pointer(Pointer { kind: PointerKind::Wheel, .. })));
+        let open: TabCommand = serde_json::from_str(r#"{"tab":"a","type":"open","path":"scenes/b.scene.toml"}"#).unwrap();
+        assert_eq!(open.command, SceneCommand::Open { path: Some("scenes/b.scene.toml".into()) });
+        let unknown: TabCommand = serde_json::from_str(r#"{"tab":"a","type":"later","x":1}"#).unwrap();
+        assert_eq!(unknown.command, SceneCommand::Unknown);
+        let event = TabEvent::new("a", SceneEvent::Loaded { entities: 3 });
+        assert_eq!(serde_json::to_string(&event).unwrap(), r#"{"tab":"a","type":"loaded","entities":3}"#);
+        let global = TabEvent::global(SceneEvent::Loaded { entities: 3 });
+        assert_eq!(serde_json::to_string(&global).unwrap(), r#"{"type":"loaded","entities":3}"#, "no tab: left out");
+        let back: TabEvent = serde_json::from_str(r#"{"tab":"a","type":"loaded","entities":3}"#).unwrap();
+        assert_eq!(back, event);
+    }
 
     #[test]
     fn commands_and_events_read_as_json_lines() {

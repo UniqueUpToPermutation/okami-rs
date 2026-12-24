@@ -7,6 +7,7 @@ use super::{DEBUG_FRAME, DebugDraw, DebugLayer, LineRaw, PointRaw, VertexRaw};
 use crate::{
     RenderContext,
     draws::{DEBUG_DRAWS, DrawList},
+    instancing::ViewRanges,
     frame::{FRAME, FrameInfo},
     shader::{GLOBALS_WGSL, capture_errors},
 };
@@ -81,8 +82,15 @@ impl Block for DebugPrep {
         }
         let pipelines = self.pipelines.as_ref().expect("made above");
 
-        // Depth-tested, then on top: the sim's and the renderer's each.
-        let layers: [&DebugLayer; 4] = [&draw.depth_tested, &bounds.depth_tested, &draw.on_top, &bounds.on_top];
+        // Depth-tested, then on top: the sim's and the renderer's each,
+        // every view's then each scene's (drawn by its views only).
+        let ((draw_depth, draw_top), (bounds_depth, bounds_top)) = (draw.scoped_layers(), bounds.scoped_layers());
+        let layers: Vec<(Option<okami_ecs::Entity>, &DebugLayer, usize)> = draw_depth
+            .into_iter()
+            .chain(bounds_depth)
+            .map(|(s, l)| (s, l, 0))
+            .chain(draw_top.into_iter().chain(bounds_top).map(|(s, l)| (s, l, 1)))
+            .collect();
         let gpu = context.gpu();
         let mut upload = |slot: usize, bytes: Vec<u8>| -> Option<wgpu::Buffer> {
             if bytes.is_empty() {
@@ -104,29 +112,39 @@ impl Block for DebugPrep {
             gpu.queue.write_buffer(buffer, 0, &bytes);
             Some(buffer.clone())
         };
-        let points = upload(0, layers.iter().flat_map(|l| bytemuck::cast_slice::<PointRaw, u8>(&l.points).to_vec()).collect());
-        let lines = upload(1, layers.iter().flat_map(|l| bytemuck::cast_slice::<LineRaw, u8>(&l.lines).to_vec()).collect());
+        let points = upload(0, layers.iter().flat_map(|(_, l, _)| bytemuck::cast_slice::<PointRaw, u8>(&l.points).to_vec()).collect());
+        let lines = upload(1, layers.iter().flat_map(|(_, l, _)| bytemuck::cast_slice::<LineRaw, u8>(&l.lines).to_vec()).collect());
         let vertices =
-            upload(2, layers.iter().flat_map(|l| bytemuck::cast_slice::<VertexRaw, u8>(&l.vertices).to_vec()).collect());
+            upload(2, layers.iter().flat_map(|(_, l, _)| bytemuck::cast_slice::<VertexRaw, u8>(&l.vertices).to_vec()).collect());
 
+        // A layer's instances `range` in the views that draw it: every
+        // view, or those showing its scene.
+        let in_views = |scene: Option<okami_ecs::Entity>, range: std::ops::Range<u32>| -> ViewRanges {
+            let Some(scene) = scene else { return range.into() };
+            let mut ranges = ViewRanges::default();
+            for view in frame.views.iter().filter(|view| view.scene == Some(scene)) {
+                ranges.set(view.frustum, range.clone());
+            }
+            ranges
+        };
         // Each layer's range in each buffer.
         let mut starts = [0u32; 3];
-        for (layer, on_top) in layers.iter().zip([0, 0, 1, 1]) {
+        for &(scene, layer, on_top) in &layers {
             let (p, l, v) = (layer.points.len() as u32, layer.lines.len() as u32, layer.vertices.len() as u32);
             if let Some(buffer) = vertices.as_ref().filter(|_| v > 0) {
                 list.fixed_pipeline(&pipelines.triangles[on_top]);
                 list.vertex_buffer(0, buffer);
-                list.draw(starts[2]..starts[2] + v, 0..1);
+                list.draw(starts[2]..starts[2] + v, in_views(scene, 0..1));
             }
             if let Some(buffer) = lines.as_ref().filter(|_| l > 0) {
                 list.fixed_pipeline(&pipelines.lines[on_top]);
                 list.vertex_buffer(0, buffer);
-                list.draw(0..6, starts[1]..starts[1] + l);
+                list.draw(0..6, in_views(scene, starts[1]..starts[1] + l));
             }
             if let Some(buffer) = points.as_ref().filter(|_| p > 0) {
                 list.fixed_pipeline(&pipelines.points[on_top]);
                 list.vertex_buffer(0, buffer);
-                list.draw(0..6, starts[0]..starts[0] + p);
+                list.draw(0..6, in_views(scene, starts[0]..starts[0] + p));
             }
             starts = [starts[0] + p, starts[1] + l, starts[2] + v];
         }

@@ -28,15 +28,15 @@ use std::{
 };
 
 use okami_block::{Engine, In, Inbox, Outbox, Phase, Phased, Workstream, WorkstreamId};
-use okami_ecs::{Ecs, EcsParallel, EditorOnly, Entity, Prefab};
+use okami_ecs::{Ecs, EcsParallel, Prefab};
 use okami_engine::{Configure, Context, Module, ModuleError, Schedule};
 use okami_preview::{
     encode::add_encoder,
     network::{ReadStdin, Threads, NetworkMail, add_network, add_reader},
 };
-use okami_protocol::scene::SceneCommand;
+use okami_protocol::scene::TabCommand;
 use okami_visual::{
-    Camera, Transform, View,
+
     glam::Vec4,
     okami_asset::{Asset, ContentPort, Font, Material, Mesh, Shader, Skeleton, Texture, import::{BrushSet, LoadContext}},
 };
@@ -53,11 +53,13 @@ pub struct EditorHandles {
     pub id: WorkstreamId,
     /// Its world: the play's, if there's a play.
     pub ecs: Ecs,
-    /// The editor's camera.
-    pub camera: Entity,
-    pub commands: Inbox<SceneCommand>,
-    pub frames: Inbox<Image>,
-    pub unsent: Inbox<()>,
+    pub commands: Inbox<TabCommand>,
+    /// The renderer's pictures of its views (`render_ports`' `views`).
+    pub frames: Inbox<Vec<Image>>,
+    pub unsent: Inbox<Option<String>>,
+    /// The tabs' pictures, added and taken away: to the renderer's
+    /// `Target` (`render_ports`' `targets`).
+    pub targets: Outbox<okami_visual::TargetMail>,
     /// What it says, for the network.
     pub events: Outbox<NetworkMail>,
     /// The frames drawn, for the encoder.
@@ -67,8 +69,9 @@ pub struct EditorHandles {
 }
 
 /// Add the editor workstream to `engine` (its content added already: it
-/// loads through it), drawing into `viewport`, its scene's path in the
-/// content folder `scene` (`None`: none), its scenes' background
+/// loads through it), drawing each tab into a picture of its own (made
+/// with `viewport`'s device), `scene`: a scene to open in the default tab
+/// `""` first (`None`: none, tabs come by `open`), its scenes' background
 /// and whether it shows icons (`look`). It's built on the play workstream's world,
 /// if the engine has one (the sim's, `play`: ▶ hands it the world), else
 /// on a world of its own (nothing to play). `quit`: set when the scene
@@ -108,26 +111,15 @@ pub fn add_editor(
     port::<Prefab>(engine, &load);
     port::<BrushSet>(engine, &load);
 
-    let camera = {
-        let mut world = ecs.world_mut();
-        let camera = world.spawn();
-        world.insert(camera, EditorOnly);
-        world.insert(camera, View::default());
-        world.insert(camera, Camera::default());
-        world.insert(camera, Transform::default());
-        camera
-    };
     let parts = EditorParts {
         load,
-        path: scene.map(str::to_owned),
-        camera,
         sim_blocks,
         voxel_sets: voxel_kinds.sets.clone(),
         icons: look.icons,
         clear_color: { let [r, g, b] = look.clear_color; Vec4::new(r, g, b, 1.0) },
     };
     let root = Phased::new(
-        EditorBegin::new(AwaitEditor::new(quit, pace, ecs.clone(), can_play), viewport, render_module.to_owned(), voxel_kinds),
+        EditorBegin::new(AwaitEditor::new(quit, pace, ecs.clone(), can_play, scene.filter(|s| !s.is_empty()).map(str::to_owned)), viewport, render_module.to_owned(), voxel_kinds),
         EcsParallel::new(&ecs, EditorParallel::new(parts)),
         EditorEnd::new(PublishFrame::new(ecs.clone())),
     )
@@ -137,13 +129,15 @@ pub fn add_editor(
     let id = engine.add("editor", Workstream::build(root)?);
     engine.set_icon(id, "edit")?;
     let root = engine.root::<EditorRoot>(id)?;
-    let begin = engine.get(engine.get(root.begin)?.await_editor)?;
+    let begin_root = engine.get(root.begin)?;
+    let targets = engine.get(begin_root.size)?.targets;
+    let begin = engine.get(begin_root.await_editor)?;
     let (commands, frames, unsent, ask_frame) = (begin.commands, begin.frames, begin.unsent, begin.ask_frame);
     let end = engine.get(root.end)?;
     let (say, send) = (end.say, end.send);
     let events = engine.get(say)?.mail;
     let drawn = engine.get(send)?.frames;
-    Ok(EditorHandles { id, ecs, camera, commands, frames, unsent, events, drawn, ask_frame })
+    Ok(EditorHandles { id, ecs, commands, frames, unsent, targets, events, drawn, ask_frame })
 }
 
 /// How the editor's scenes look: their background, and the editor's icons.
@@ -231,14 +225,16 @@ impl Module for EditorModule {
         let io = self.io.take().ok_or("configured twice")?;
         let viewport = Viewport::new(SIZE)?;
         let mut engine = cx.engine();
-        let (render, readback) = add_render(&mut engine, &viewport, &io.render.settings)?;
+        let (render, _readback) = add_render(&mut engine, &viewport, &io.render.settings)?;
         if let Some(run) = io.thumbnails {
             // The scene thumbnails: the driver in VS Code's place, the
             // scenes as the game draws them (no icons).
             let look = EditorLook { clear_color: io.clear_color, icons: false };
             let editor = add_editor(&mut engine, viewport, None, &io.render.name, look, io.quit.clone(), Pace::Live)?;
             let shots = crate::thumbnails::add_shots(&mut engine, run, io.quit)?;
-            engine.connect_mail(readback, editor.frames)?;
+            let ports = okami_preview::viewport::render_ports(&engine, render)?;
+            engine.connect_mail(ports.views, editor.frames)?;
+            engine.connect_mail(editor.targets, ports.targets)?;
             engine.connect_mail(shots.commands, editor.commands)?;
             engine.connect_mail(editor.drawn, shots.frames)?;
             engine.connect_mail(editor.events, shots.events)?;
@@ -248,7 +244,7 @@ impl Module for EditorModule {
             }
             return Ok(());
         }
-        let network = add_network::<SceneCommand>(&mut engine, io.output, io.app)?;
+        let network = add_network::<TabCommand>(&mut engine, io.output, io.app)?;
         let encoder = add_encoder(&mut engine, JPEG_QUALITY, network.inbox)?;
         if let Some(input) = io.input {
             self.stdin = Some(add_reader(&mut engine, network.inbox, ReadStdin::from(input))?);
@@ -260,7 +256,9 @@ impl Module for EditorModule {
             add_editor(&mut engine, viewport, Some(&io.scene), &io.render.name, EditorLook::editing(io.clear_color), io.quit, Pace::Live)?;
         let id = editor.id;
         engine.connect_mail(network.commands, editor.commands)?;
-        engine.connect_mail(readback, editor.frames)?;
+        let ports = okami_preview::viewport::render_ports(&engine, render)?;
+        engine.connect_mail(ports.views, editor.frames)?;
+        engine.connect_mail(editor.targets, ports.targets)?;
         engine.connect_mail(encoder.unsent, editor.unsent)?;
         engine.connect_mail(editor.events, network.inbox)?;
         engine.connect_mail(editor.drawn, encoder.frames)?;

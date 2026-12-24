@@ -57,6 +57,8 @@
 //! s after any command (what a text names may still be loading), then 2 a
 //! second; never more than two waiting to be shown.
 
+use std::collections::HashMap;
+
 mod await_editor;
 mod gizmo;
 mod hello;
@@ -71,6 +73,7 @@ mod publish;
 mod say;
 mod scene_text;
 mod selection;
+mod tabs;
 mod to_game;
 mod view;
 mod visualize;
@@ -80,60 +83,62 @@ use okami_sim::play::EditorView;
 use okami_visual::PlacedCamera;
 use okami_ecs::{Component, Entity, PropagateTransforms, Query, PrefabIndex, PrefabUploader};
 use okami_preview::viewport::Viewport;
-use okami_protocol::scene::{ComponentText, MadeRef, Pointer, SceneCommand, SceneEvent};
+use okami_protocol::scene::{ComponentText, MadeRef, Pointer, TabCommand, TabEvent};
 use okami_sim::voxel::{BrushMade, MadeKey};
 use okami_sim::play::PlayFrame;
 use okami_visual::{DebugDraw, PickRequest, glam::Vec3, okami_asset::import::LoadContext};
 
-pub use await_editor::{AwaitEditor, Pace};
-pub use gizmo::GizmoBlock;
+pub use await_editor::{AwaitEditor, Pace, TabPace};
+pub use gizmo::{GizmoBlock, GizmoState};
 pub use hello::Hello;
 pub use icons::Icons;
 pub use outline::Outline;
-pub use made_list::MadeList;
-pub use paint::Paint;
-pub use pick::Pick;
+pub use made_list::{MadeList, MadeListState};
+pub use paint::{Paint, PaintState};
+pub use pick::{Pick, PickState};
 pub use play_view::PlayView;
-pub use playhead::Playhead;
+pub use playhead::{Playhead, PlayheadState};
 pub use publish::PublishFrame;
 pub use say::{CollectEvents, FrameDrawing, Say, SendFrame, ViewportSize};
-pub use scene_text::SceneText;
-pub use selection::SelectionBlock;
+pub use scene_text::{SceneText, SceneTextState};
+pub use selection::{SelectionBlock, SelectionState};
+pub use tabs::{EditorTab, PerTab, Play, Tabs, TabsBlock, commands_for, in_scene, tab_of_target, tab_view, target_name};
 pub use to_game::ToGame;
-pub use view::View;
+pub use view::{View, ViewState};
 pub use visualize::Visualize;
 
 use crate::{Image, camera::OrbitCamera};
 
-/// [`AwaitEditor`] → the Parallel blocks: this step's commands (not
-/// `frame` or `quit`).
-pub const COMMANDS: Tag<Vec<SceneCommand>> = Tag::named("okami_editor::commands");
+/// [`AwaitEditor`] → the Parallel blocks: this step's commands, each
+/// with its tab (not `frame` or `quit`).
+pub const COMMANDS: Tag<Vec<TabCommand>> = Tag::named("okami_editor::commands");
 /// A frame is asked of the renderer this step.
 pub const FRAME_DUE: Tag<bool> = Tag::named("okami_editor::frame_due");
-/// The frame that came back, to be sent.
-pub const DRAWN_FRAME: Tag<Option<Image>> = Tag::named("okami_editor::drawn_frame");
-/// Where Play is ([`PlayPhase`]).
-pub const PLAY_PHASE: Tag<PlayPhase> = Tag::named("okami_editor::play_phase");
+/// The tabs' frames that came back, to be sent (each naming its target).
+pub const DRAWN_FRAME: Tag<Vec<Image>> = Tag::named("okami_editor::drawn_frame");
+/// Where Play is, and which tab plays ([`Play`]).
+pub const PLAY_PHASE: Tag<Play> = Tag::named("okami_editor::play_phase");
 /// The play's steps that came back since the last step, for the next frame.
 pub const PLAYED_FRAMES: Tag<Vec<PlayFrame>> = Tag::named("okami_editor::played_frames");
 /// Where the scene's camera looked through was in the play's last step
 /// that said (for `play view`).
 pub const PLAYED_CAMERA: Tag<Option<PlacedCamera>> = Tag::named("okami_editor::played_camera");
 /// [`AwaitEditor`]'s own events (Play's).
-pub const BEGIN_EVENTS: Tag<Vec<SceneEvent>> = Tag::named("okami_editor::begin_events");
-/// The frames' size now (`resize` counts from the next frame).
-pub const SIZE: Tag<(u32, u32)> = Tag::named("okami_editor::size");
-/// The edited scene ([`Edited`]).
-pub const EDITED: Tag<Edited> = Tag::named("okami_editor::edited");
-/// The pointer events the gizmo didn't take, for the view.
-pub const POINTER_LEFT: Tag<Vec<Pointer>> = Tag::named("okami_editor::pointer_left");
-/// A pick to ask of the renderer ([`PickAsk`]), from the view.
-pub const PICK_ASK: Tag<Option<PickAsk>> = Tag::named("okami_editor::pick_ask");
+pub const BEGIN_EVENTS: Tag<Vec<TabEvent>> = Tag::named("okami_editor::begin_events");
+/// Each tab's frames' size now, by its id (`resize` counts from the next frame).
+pub const SIZE: Tag<HashMap<String, (u32, u32)>> = Tag::named("okami_editor::size");
+/// Each tab's edited scene ([`Edited`]).
+pub const EDITED: Tag<PerTab<Edited>> = Tag::named("okami_editor::edited");
+/// The pointer events the gizmo didn't take, for the view, each tab's.
+pub const POINTER_LEFT: Tag<PerTab<Vec<Pointer>>> = Tag::named("okami_editor::pointer_left");
+/// A pick to ask of the renderer ([`PickAsk`]), from the view, each tab's.
+pub const PICK_ASK: Tag<PerTab<PickAsk>> = Tag::named("okami_editor::pick_ask");
 
-/// What a click picked (the file's entity, whether it toggles), for the selection.
-pub const PICKED_FILE: Tag<Option<PickedFile>> = Tag::named("okami_editor::picked_file");
-/// The pick request to mail with this frame's delta.
-pub const PICK_REQUEST: Tag<Option<PickRequest>> = Tag::named("okami_editor::pick_request");
+/// What a click picked (the file's entity, whether it toggles), for the
+/// selection, each tab's.
+pub const PICKED_FILE: Tag<PerTab<PickedFile>> = Tag::named("okami_editor::picked_file");
+/// The pick requests to mail with this frame's delta (each naming its tab's target).
+pub const PICK_REQUEST: Tag<Vec<PickRequest>> = Tag::named("okami_editor::pick_request");
 /// The view, from `view` to `play view` as the play starts (mail).
 pub const VIEW_HANDOVER: Tag<ViewHandover> = Tag::named("okami_editor::view_handover");
 /// Where the view was during Play, for `view` once it has stopped.
@@ -144,13 +149,13 @@ pub const PLAY_VIEW: Tag<Option<EditorView>> = Tag::named("okami_editor::play_vi
 /// where it lost the pointer (the view left the scene's camera).
 pub const GAME_POINTER: Tag<Vec<GamePointer>> = Tag::named("okami_editor::game_pointer");
 /// `play view`'s events.
-pub const PLAY_EVENTS: Tag<Vec<SceneEvent>> = Tag::named("okami_editor::play_events");
+pub const PLAY_EVENTS: Tag<Vec<TabEvent>> = Tag::named("okami_editor::play_events");
 /// `hello`'s events (in Begin).
-pub const HELLO_EVENTS: Tag<Vec<SceneEvent>> = Tag::named("okami_editor::hello_events");
+pub const HELLO_EVENTS: Tag<Vec<TabEvent>> = Tag::named("okami_editor::hello_events");
 /// The debug visualizers turned on now (VS Code's Debugging tab), from `hello`.
 pub const SHOWN_VISUALIZERS: Tag<okami_engine::visualizers::Visualizers> = Tag::named("okami_editor::shown_visualizers");
 /// The Parallel blocks' events, collected.
-pub const EDIT_EVENTS: Tag<Vec<SceneEvent>> = Tag::named("okami_editor::edit_events");
+pub const EDIT_EVENTS: Tag<Vec<TabEvent>> = Tag::named("okami_editor::edit_events");
 /// Ask the play for a step this step (mailed by End).
 pub const STEP_PLAY: Tag<bool> = Tag::named("okami_editor::step_play");
 /// From `await editor` to `publish frame`: mail the play a dump this step.
@@ -346,11 +351,6 @@ impl Component for Selected {}
 /// What the editor's Parallel phase is made with.
 pub struct EditorParts {
     pub load: LoadContext,
-    /// The scene's path in the content folder: its `#gen.out` names its
-    /// own generators' outputs.
-    pub path: Option<String>,
-    /// The editor's camera (made in the world, `EditorOnly`).
-    pub camera: Entity,
     /// The sim blocks that run in the editor too (`Block::in_editor`:
     /// okami's voxel brushes, the game's that show the scene), each made
     /// here as the sim makes its own.
@@ -368,6 +368,7 @@ pub struct EditorParts {
 #[derive(okami_block::BlockDoc)]
 pub struct EditorParallel {
     parts: Option<EditorParts>,
+    pub tabs: Child<TabsBlock>,
     pub scene_uploader: Child<PrefabUploader>,
     pub scene_text: Child<SceneText>,
     pub gizmo: Child<GizmoBlock>,
@@ -389,6 +390,7 @@ impl EditorParallel {
     pub fn new(parts: EditorParts) -> Self {
         Self {
             parts: Some(parts),
+            tabs: Child::default(),
             scene_uploader: Child::default(),
             scene_text: Child::default(),
             gizmo: Child::default(),
@@ -422,10 +424,11 @@ impl Block for EditorParallel {
         // Registered once per build (the parts move into the blocks).
         let Some(parts) = self.parts.take() else { return };
         let icons = if parts.icons { okami_preview::icons::EditorIcons::new(&parts.load) } else { None };
+        self.tabs = r.child("tabs", TabsBlock::default());
         self.scene_uploader = r.child("scene uploader", PrefabUploader::default());
-        self.scene_text = r.child("scene text", SceneText::new(parts.load.clone(), parts.path, parts.clear_color, parts.camera));
+        self.scene_text = r.child("scene text", SceneText::new(parts.load.clone(), parts.clear_color));
         self.gizmo = r.child("gizmo", GizmoBlock::default());
-        self.view = r.child("view", View::new(parts.camera));
+        self.view = r.child("view", View::default());
         self.paint = r.child("paint", Paint::new(parts.voxel_sets.clone(), Some(parts.load.clone())));
         self.made_list = r.child("made list", MadeList::default());
         self.pick = r.child("pick", Pick::default());

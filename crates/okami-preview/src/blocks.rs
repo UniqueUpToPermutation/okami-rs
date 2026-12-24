@@ -75,7 +75,7 @@ pub struct AwaitPreview {
     pub drawn: Inbox<Image>,
     /// From the encoder: frames it couldn't encode (as good as shown).
     #[inbox]
-    pub unsent: Inbox<()>,
+    pub unsent: Inbox<Option<String>>,
     /// This step's commands, for [`PreviewMaterial`] (not `frame` or `quit`).
     #[output(provides = COMMANDS)]
     pub received: Out<Vec<Command>>,
@@ -150,7 +150,7 @@ impl Block for AwaitPreview {
                 }
             }
         }
-        for () in io.receive(self.unsent) {
+        for _ in io.receive(self.unsent) {
             self.in_flight = self.in_flight.saturating_sub(1);
         }
         for frame in io.receive(self.drawn) {

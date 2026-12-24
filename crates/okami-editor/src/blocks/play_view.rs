@@ -1,12 +1,12 @@
 //! [`PlayView`]: the view during Play, in Begin.
 
 use okami_block::{Block, In, Inbox, Io, Out, Ports};
-use okami_protocol::scene::{SceneCommand, SceneEvent};
+use okami_protocol::scene::{SceneCommand, SceneEvent, TabCommand, TabEvent};
 use okami_sim::play::{EditorLook, EditorView};
 use okami_visual::{Camera, PlacedCamera};
 
 use super::{
-    COMMANDS, GAME_POINTER, GamePointer, PLAY_EVENTS, PLAY_PHASE, PLAY_VIEW, PLAYED_CAMERA, PLAYED_VIEW, PlayPhase, PlayedView, SIZE,
+    COMMANDS, GAME_POINTER, GamePointer, PLAY_EVENTS, PLAY_PHASE, PLAY_VIEW, PLAYED_CAMERA, PLAYED_VIEW, Play, PlayPhase, PlayedView, SIZE, commands_for,
     VIEW_HANDOVER, ViewHandover,
 };
 use crate::camera::{Looked, Looking, OrbitCamera};
@@ -33,13 +33,13 @@ pub struct PlayView {
     #[inbox(provides = VIEW_HANDOVER)]
     pub handover: Inbox<ViewHandover>,
     #[input(requests = COMMANDS)]
-    pub commands: In<Vec<SceneCommand>>,
+    pub commands: In<Vec<TabCommand>>,
     #[input(requests = PLAY_PHASE)]
-    pub phase: In<PlayPhase>,
+    pub phase: In<Play>,
     #[input(requests = PLAYED_CAMERA)]
     pub played: In<Option<PlacedCamera>>,
     #[input(requests = SIZE)]
-    pub size: In<(u32, u32)>,
+    pub size: In<std::collections::HashMap<String, (u32, u32)>>,
     /// What to show, if it changed: mailed to the play by End.
     #[output(provides = PLAY_VIEW)]
     pub view: Out<Option<EditorView>>,
@@ -50,7 +50,7 @@ pub struct PlayView {
     #[output(provides = PLAYED_VIEW)]
     pub played_view: Out<Option<PlayedView>>,
     #[output(provides = PLAY_EVENTS)]
-    pub events: Out<Vec<SceneEvent>>,
+    pub events: Out<Vec<TabEvent>>,
 }
 
 impl PlayView {
@@ -77,7 +77,10 @@ impl PlayView {
 #[okami_block::block]
 impl Block for PlayView {
     fn process(&mut self, io: &Io) {
-        let phase = *io.read(self.phase);
+        // The played tab's: its commands, its picture's size.
+        let play = io.read(self.phase).clone();
+        let phase = play.phase;
+        let tab = play.tab.clone().unwrap_or_default();
         *io.write(self.view) = None;
         for handover in io.receive(self.handover) {
             self.scene_camera = handover.scene_camera.map(|(_, c)| c);
@@ -93,7 +96,7 @@ impl Block for PlayView {
             self.scene_camera = Some(camera);
         }
         io.write(self.game_pointer).clear();
-        let (width, height) = *io.read(self.size);
+        let (width, height) = io.read(self.size).get(&tab).copied().unwrap_or(crate::module::SIZE);
         let size = okami_visual::glam::Vec2::new(width as f32, height as f32);
         let scene_camera = self.scene_camera;
         let Some(state) = self.state.as_mut().filter(|_| phase.away()) else {
@@ -113,7 +116,7 @@ impl Block for PlayView {
             state.through = false;
         };
         let mut game = io.write(self.game_pointer);
-        for command in io.read(self.commands).iter() {
+        for command in commands_for(&io.read(self.commands), &tab) {
             match command {
                 SceneCommand::Through { on: true } => state.through = state.scene_camera.is_some(),
                 SceneCommand::Through { on: false } => {
@@ -144,7 +147,7 @@ impl Block for PlayView {
             *io.write(self.view) = Some(view);
         }
         if self.said.replace(state.through) != Some(state.through) {
-            io.write(self.events).push(SceneEvent::Camera { through: state.through, available: state.scene_camera.is_some() });
+            io.write(self.events).push(TabEvent::new(tab.clone(), SceneEvent::Camera { through: state.through, available: state.scene_camera.is_some() }));
         }
         *io.write(self.played_view) = Some(PlayedView { orbit: state.orbit, through: state.through });
     }
