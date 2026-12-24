@@ -759,6 +759,16 @@ fn csg_brush_mode_hides_what_faces_made(session: &mut Session) {
     assert_eq!(crates(session), [true], "hidden while brush mode is on the object");
     assert_eq!(session.paint_bases.last(), Some(&Some(BrushBase::Csg)));
     assert_ne!(pixel(&with, centre), pixel(&without, centre), "the crate isn't drawn");
+    // Edited while brush mode is on (the object made again each time, its
+    // crate anew): never a frame with it shown.
+    for size in 7..=9 {
+        session.queue(SceneCommand::Scene { text: scene.replace("size = [6, 1, 6]", &format!("size = [{size}, 1, {size}]")), path: None });
+        for frame in 0..6 {
+            session.render().unwrap();
+            let shown = crates(session);
+            assert!(shown.iter().all(|&hidden| hidden), "size {size}, frame {frame}: a crate shown {shown:?}");
+        }
+    }
     session.set_brush(false);
     session.render().unwrap();
     assert_eq!(crates(session), [false], "drawn again with brush mode off");

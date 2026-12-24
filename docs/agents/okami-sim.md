@@ -348,7 +348,9 @@ changes. On a rebuild it despawns what it made before (`CsgMade`) and makes
 one `MeshDraw` entity per material under the object, each marked
 `CsgMade { object, by_brush: false }` (its collider's too); what face
 brush types make is `by_brush: true` (what the scene editor's brush mode
-hides, `Hidden`; csg.md §9). Its meshes are
+hides, `Hidden`; csg.md §9: for the objects named by `HIDE_BRUSH_MADE`,
+an input only the editor provides, it sets `Hidden` on them as it makes
+them). Its meshes are
 inserted into the registry through a `ContentPort::from_fn` that queues the
 requests, then sent through the block's `Outbox<LoadRequest<Mesh>>` (which
 requests `Mesh::LOAD`), so content passes them on to the renderer.

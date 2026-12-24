@@ -145,7 +145,11 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
   one, or the one a selected primitive is in), what its face brushes made
   (`CsgMade { by_brush }`) gets `Hidden`; worked out from the world every
   step (made entities are made anew with each rebuild), only the marks
-  that differ change. `paint` says `paint_sets { base: csg }` then (no
+  that differ change; the object found by the selection's file index (the
+  marks lag a step after an edit); the objects provided as
+  `HIDE_BRUSH_MADE` to the `csg keeper`, which hides what it makes for
+  them as it makes it (no frame shown on a rebuild); only a tab's current
+  scene un-hidden (an edit's old one keeps its marks while still shown). `paint` says `paint_sets { base: csg }` then (no
   painting; the gizmo edits the primitives).
 - `paint` (`Paint`): the painting tool (brushes.md, "As built (step
   4)"), on while brush mode is (`brush { on }`, csg.md §9): the grid

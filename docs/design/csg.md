@@ -407,9 +407,14 @@ Tangents from the projection, for normal maps.
 - `CsgMade { object, by_brush }`: `by_brush` on what face brush types
   made, not on the object's meshes or collider.
 - The editor's `hide made` block: brush mode on and a CSG object selected
-  (or a primitive of one), its `by_brush` entities get `Hidden`; off, or
-  the selection elsewhere, they lose it. Worked out each step from the
-  world, so rebuilds (new made entities) are covered.
+  (or a primitive of one, found by its place in the file: the selection
+  marks come a step after an edit's new scene), its `by_brush` entities
+  get `Hidden`; off, or the selection elsewhere, they lose it (only in a
+  tab's current scene: an edit's old one, still shown, keeps them).
+- No flicker on a rebuild (a gizmo drag, an edit): `hide made` names the
+  objects to the `csg keeper` (`HIDE_BRUSH_MADE`, provided only in the
+  editor), which makes their face brushes' entities `Hidden` as it makes
+  them. Marking them a step later showed them for a frame or two.
 - `paint_sets { base: csg }` with a CSG object selected: the page doesn't
   paint (the gizmo edits the primitives, clicks select) and the palette
   says the geometry is being edited.

@@ -39,8 +39,8 @@ use std::{
 use crate::{Collider, ColliderShape, layers::CollisionLayers, voxel::{ContentTypeInfo, MadeEntity}};
 
 use glam::{Mat4, Vec2, Vec3};
-use okami_block::{Block, In, Io, Out, Outbox, Ports};
-use okami_ecs::{Changed, Children, Component, Despawn, DynamicStore, Entity, Parent, Query, Spawn, Store};
+use okami_block::{Block, In, Io, Out, Outbox, Ports, Tag};
+use okami_ecs::{Changed, Children, Component, Despawn, DynamicStore, Entity, Hidden, Parent, Query, Spawn, Store};
 use okami_geometry::{CsgOp, CsgPrimitive, CsgSolid, FaceId, PrimitiveShape};
 use okami_visual::{
     Transform,
@@ -399,6 +399,12 @@ pub(crate) fn note_face_types(types: Vec<ContentTypeInfo>) {
     *REGISTERED_FACES.lock().unwrap_or_else(|p| p.into_inner()) = types;
 }
 
+/// The CSG objects whose face brushes' entities [`CsgKeeper`] makes
+/// [`Hidden`] as it makes them (the scene editor's brush mode, csg.md §9:
+/// provided by its `hide made` block, so a rebuild never shows them for a
+/// frame). Nothing provides it in a game: nothing hidden.
+pub const HIDE_BRUSH_MADE: Tag<Vec<Entity>> = Tag::named("okami_sim::csg::hide_brush_made");
+
 /// On an entity [`CsgKeeper`] made for a CSG object: made again whenever
 /// the object is, never written to a scene file.
 #[derive(Debug, Clone, PartialEq)]
@@ -458,8 +464,13 @@ pub struct CsgKeeper {
     pub shapes: In<ShapeQuery>,
     #[input]
     pub made: In<Query<(CsgMade,)>>,
+    /// Objects whose face brushes' entities are made hidden ([`HIDE_BRUSH_MADE`]).
+    #[input(requests = HIDE_BRUSH_MADE)]
+    pub hide: In<Vec<Entity>>,
     #[output]
     pub spawn: Out<Spawn>,
+    #[output]
+    pub hidden: Out<Store<Hidden>>,
     #[output]
     pub despawn: Out<Despawn>,
     #[output]
@@ -532,7 +543,9 @@ impl CsgKeeper {
             objects: In::default(),
             shapes: In::default(),
             made: In::default(),
+            hide: In::default(),
             spawn: Out::default(),
+            hidden: Out::default(),
             despawn: Out::default(),
             parents: Out::default(),
             transforms: Out::default(),
@@ -660,7 +673,11 @@ impl Block for CsgKeeper {
                         }
                     }
                 };
-                spawn_made(object, made.entities, &mut spawn, &mut parents, &mut marks, &mut transforms, &mut components);
+                let ids = spawn_made(object, made.entities, &mut spawn, &mut parents, &mut marks, &mut transforms, &mut components);
+                if io.read(self.hide).contains(&object) {
+                    let mut hidden = io.write(self.hidden);
+                    ids.into_iter().for_each(|id| hidden.set(id, Hidden));
+                }
                 looks.insert(id, made.look);
             }
 
@@ -726,7 +743,7 @@ fn face_of<'a>(object: Entity, primitive: Entity, name: &'a str, polygons: &[&ok
     Face { object, primitive, name, normal, polygons, area, centre }
 }
 
-/// What a face brush type made, under `object`.
+/// What a face brush type made, under `object`: their ids.
 fn spawn_made(
     object: Entity,
     entities: Vec<MadeEntity>,
@@ -735,12 +752,12 @@ fn spawn_made(
     marks: &mut Store<CsgMade>,
     transforms: &mut Store<Transform>,
     components: &mut DynamicStore,
-) {
+) -> Vec<Entity> {
     let ids: Vec<Entity> = entities.iter().map(|_| spawn.spawn()).collect();
     let named: HashMap<&str, Entity> = entities.iter().zip(&ids).map(|(e, &id)| (e.name.as_str(), id)).collect();
     let parent_of: Vec<Entity> =
         entities.iter().map(|e| e.parent.as_deref().and_then(|p| named.get(p).copied()).unwrap_or(object)).collect();
-    for ((entity, id), parent) in entities.into_iter().zip(ids).zip(parent_of) {
+    for ((entity, &id), parent) in entities.into_iter().zip(&ids).zip(parent_of) {
         parents.set(id, Parent::new(parent));
         marks.set(id, CsgMade { object, by_brush: true });
         for component in entity.components {
@@ -753,6 +770,7 @@ fn spawn_made(
             }
         }
     }
+    ids
 }
 
 /// `triangles` as one indexed mesh, corners at the same place one vertex

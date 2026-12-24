@@ -1,11 +1,11 @@
 //! [`HideMade`]: brush mode on a CSG object hides what its face brushes made.
 
 use okami_block::{Block, In, Io, Out, Ports};
-use okami_ecs::{Entity, Hidden, Parent, Query, Store};
+use okami_ecs::{Entity, Hidden, Parent, PrefabIndex, Query, Store};
 use okami_protocol::scene::{SceneCommand, TabCommand};
-use okami_sim::{Csg, CsgMade};
+use okami_sim::{Csg, CsgMade, HIDE_BRUSH_MADE};
 
-use super::{COMMANDS, EDITED, EditorTab, Edited, PLAY_PHASE, PerTab, Play, Selected, commands_for};
+use super::{COMMANDS, EDITED, EditorTab, Edited, PLAY_PHASE, PerTab, Play, Selected, SelectionState, commands_for};
 
 /// Each tab's brush mode as this block knows it, on the tab ([`EditorTab`]'s entity).
 #[derive(Clone, Default)]
@@ -14,6 +14,9 @@ pub struct HideMadeState {
 }
 
 impl okami_ecs::Component for HideMadeState {}
+
+/// The tabs: each one's brush mode here, and what's selected in it.
+pub type HideTabs = Query<(EditorTab, Option<HideMadeState>, Option<SelectionState>)>;
 
 /// The CSG object brush mode works on in the scene rooted at `root`: the
 /// selected one, or the one the selected primitive is in (docs/design/csg.md
@@ -32,13 +35,33 @@ pub(super) fn brush_csg(root: Option<Entity>, selected: &Query<(Selected,)>, par
     None
 }
 
+/// The CSG object the file's entity `index` is or is in, in the scene
+/// rooted at `root`: found by its place in the file, so as soon as a scene
+/// placed again exists (its selection marks come a step later).
+fn csg_of_index(root: Entity, index: usize, indices: &Query<(PrefabIndex,)>, parents: &Query<(Parent,)>, csgs: &Query<(Csg,)>) -> Option<Entity> {
+    let (parents, csgs) = (parents.view(), csgs.view());
+    let entity = indices.view().iter().find(|(_, (i,))| i.instance == root && i.index as usize == index).map(|(e, _)| e)?;
+    let mut at = Some(entity);
+    while let Some(entity) = at {
+        if csgs.get(entity).is_some() {
+            return Some(entity);
+        }
+        at = parents.get(entity).map(|(p,)| p.get());
+    }
+    None
+}
+
 /// While a tab's brush mode is on (`brush { on }`) and a CSG object is
 /// selected ([`brush_csg`]), what its face brushes made (`CsgMade { by_brush }`:
 /// a lamp's light, grass tufts) gets [`Hidden`], leaving the bare geometry,
 /// its meshes, to edit; it loses it when brush mode goes off or the
 /// selection leaves the object. Worked out again every step from the world
 /// (an object's made entities are made anew with each rebuild), so only
-/// the marks differ from what's wanted change. Not while playing: the
+/// the marks differ from what's wanted change; and the objects are given
+/// to the `csg keeper` ([`HIDE_BRUSH_MADE`]), which hides what it makes for
+/// them as it makes it, so a rebuild (a gizmo drag, an edit) never shows
+/// them for a frame. The object is found by the selection's place in the
+/// file ([`SelectionState`]), at once after the scene is placed again. Not while playing: the
 /// world is the game's then, and made again from the text after.
 #[derive(Ports, Default)]
 pub struct HideMade {
@@ -49,9 +72,9 @@ pub struct HideMade {
     #[input(requests = PLAY_PHASE)]
     pub phase: In<Play>,
     #[input]
-    pub tabs: In<Query<(EditorTab, Option<HideMadeState>)>>,
+    pub tabs: In<HideTabs>,
     #[input]
-    pub selected: In<Query<(Selected,)>>,
+    pub indices: In<Query<(PrefabIndex,)>>,
     #[input]
     pub parents: In<Query<(Parent,)>>,
     #[input]
@@ -62,16 +85,22 @@ pub struct HideMade {
     pub states: Out<Store<HideMadeState>>,
     #[output]
     pub hidden: Out<Store<Hidden>>,
+    #[output(provides = HIDE_BRUSH_MADE)]
+    pub objects: Out<Vec<Entity>>,
 }
 
 #[okami_block::block]
 impl Block for HideMade {
     fn process(&mut self, io: &Io) {
         let (commands, edited, play) = (io.read(self.commands), io.read(self.edited), io.read(self.phase));
-        let (selected, parents, csgs) = (io.read(self.selected), io.read(self.parents), io.read(self.csgs));
+        let (indices, parents, csgs) = (io.read(self.indices), io.read(self.parents), io.read(self.csgs));
         // The objects whose face brushes' entities are hidden now.
         let mut objects = Vec::new();
-        for (tab, (EditorTab { id }, state)) in io.read(self.tabs).view().iter() {
+        // The tabs' scenes now: only what's in them is shown again (an
+        // edit's old scene, still shown while its new one is made, keeps
+        // its marks until it goes).
+        let mut roots = Vec::new();
+        for (tab, (EditorTab { id }, state, selection)) in io.read(self.tabs).view().iter() {
             let mut state = state.cloned().unwrap_or_default();
             for command in commands_for(&commands, id) {
                 if let SceneCommand::Brush { on } = *command {
@@ -79,20 +108,23 @@ impl Block for HideMade {
                 }
             }
             let root = edited.get(&tab).and_then(|e| e.root);
+            roots.extend(root);
             if state.brush
                 && !play.of(id).playing()
-                && let Some(object) = brush_csg(root, &selected, &parents, &csgs)
+                && let (Some(root), Some(index)) = (root, selection.and_then(SelectionState::active))
+                && let Some(object) = csg_of_index(root, index, &indices, &parents, &csgs)
             {
                 objects.push(object);
             }
             io.write(self.states).set(tab, state);
         }
+        io.write(self.objects).clone_from(&objects);
         let mut hidden = io.write(self.hidden);
         for (entity, (made, now)) in io.read(self.made).view().iter() {
             let wanted = made.by_brush && objects.contains(&made.object);
             match (wanted, now.is_some()) {
                 (true, false) => hidden.set(entity, Hidden),
-                (false, true) => hidden.remove(entity),
+                (false, true) if roots.contains(&parents.view().scene_of(entity)) => hidden.remove(entity),
                 _ => {}
             }
         }
