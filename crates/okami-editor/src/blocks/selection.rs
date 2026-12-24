@@ -183,13 +183,18 @@ impl Block for SelectionBlock {
                 state.elements.clear();
                 changed = true;
             }
+            // Brush mode on a CSG object (object mode): primitives whole, no face.
+            if state.brush && state.face.is_some() {
+                state.face = None;
+                changed = true;
+            }
             if changed {
                 events.push(SceneEvent::Picked {
                     entity: state.active(),
                     entities: state.selected.clone(),
                     made: None,
                     components: Vec::new(),
-                    face: None,
+                    face: state.face.clone(),
                     elements: state.elements.clone(),
                 });
             }
@@ -225,7 +230,8 @@ impl Block for SelectionBlock {
                     (true, None) => {}
                     (false, entity) => state.select(entity, entity.as_slice()),
                 }
-                state.face = face.filter(|_| keeps && entity.is_some() && entity == state.active());
+                // In brush mode the primitive whole (object mode), not a face of it.
+                state.face = face.filter(|_| keeps && !state.brush && entity.is_some() && entity == state.active());
                 state.elements.clear();
                 events.push(SceneEvent::Picked {
                     entity: state.active(),

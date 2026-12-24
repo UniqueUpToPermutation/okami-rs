@@ -470,7 +470,9 @@ has `Hidden`. Editor state, never written to the file.
   or **geometry edit**, switched by two toolbar buttons or Tab
   (`csg_edit { geometry }`, kept per tab by the page).
   - **Object mode:** a click selects a whole primitive (the brush), the
-    gizmo moves it.
+    gizmo moves it; only its outline is drawn, no face of it selected or
+    filled (owner, 2026-12-24; outside brush mode a click still selects
+    the face hit too, for Properties' `Face: <name>`).
   - **Geometry edit:** the object selected, not a primitive of it (a
     primitive selected becomes its object, so too one chosen in the Scene
     panel; its box not drawn, its cutters' wireframes are); no gizmo

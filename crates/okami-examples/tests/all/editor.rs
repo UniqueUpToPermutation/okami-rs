@@ -879,6 +879,7 @@ fn csg_geometry_edit_picks_elements(session: &mut Session) {
     session.render().unwrap();
     assert_eq!((session.picks.last(), session.picked_elements.last()), (Some(&Some(0)), Some(&vec![])));
     assert_eq!(click(session, screen(top), false, 1), []);
+    assert_eq!(session.picked_faces.last(), Some(&None), "object mode: the primitive whole, no face of it");
     assert!(session.gizmo_drawn().is_some());
     session.set_brush(false);
     session.select(None);

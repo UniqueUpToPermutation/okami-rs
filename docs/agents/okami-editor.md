@@ -175,7 +175,8 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
   them anew; said in `picked { elements }`, the entities unchanged).
   `selection` follows `brush` and `csg_edit` too: in geometry edit a
   selected primitive becomes its object (`csg_holding`), out of it the
-  elements go, each said with `picked`; `outline` draws no box round the
+  elements go; in brush mode no face is selected (object mode: the
+  primitive whole, its outline), each said with `picked`; `outline` draws no box round the
   object then, only its cutters. What a
   click would pick (`ElementsState::pointer`, from the pointer events) is
   drawn on top (a corner's square, an edge, a face tinted), the elements
