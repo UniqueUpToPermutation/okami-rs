@@ -17,6 +17,7 @@ okami-core.workspace = true
 okami-ecs.workspace = true
 okami-content.workspace = true
 okami-sim.workspace = true
+okami-geometry.workspace = true
 # The renderer, offscreen: a render workstream ending in the editor's Readback.
 okami-visual.workspace = true
 # The scene editor's commands and events.

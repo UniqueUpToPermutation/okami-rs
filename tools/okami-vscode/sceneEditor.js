@@ -68,8 +68,12 @@ const COMMIT_MS = 400;
  *   select: (index: number | null) => void,
  *   selectMade: (ref: import("./sceneText").MadeRef) => void,
  *   showProperties: () => void,
- *   selectMany: (indices: number[], active: number | null, face?: string | null) => void,
+ *   selectMany: (indices: number[], active: number | null, face?: string | null, elements?: CsgElement[]) => void,
  *   face: string | null,
+ *   elements: CsgElement[],
+ *   faceTypeNames: () => string[],
+ *   materialPaths: () => string[],
+ *   applyFaceBrush: (kind: string, remove: boolean) => Promise<void>,
  *   edit: (after: string) => Promise<boolean>,
  *   time: number,
  *   animation: string,
@@ -147,6 +151,22 @@ function notInProject(file) {
 }
 
 /** @param {vscode.TextDocument} document: its text with `\n` line ends. */
+/**
+ * A vertex, edge or face of a CSG primitive selected in brush mode
+ * (Shift-click): the file's entity of the primitive and which part.
+ * @typedef {{ entity: number, vertex?: number, edge?: number[], face?: string }} CsgElement
+ */
+
+/** The elements the helper said, those well formed. @param {unknown} list @returns {CsgElement[]} */
+function validElements(list) {
+  return (Array.isArray(list) ? list : []).filter(
+    (e) =>
+      e &&
+      Number.isInteger(e.entity) &&
+      (typeof e.face === "string" || Number.isInteger(e.vertex) || (Array.isArray(e.edge) && e.edge.length === 2)),
+  );
+}
+
 function textOf(document) {
   return document.getText().replace(/\r\n/g, "\n");
 }
@@ -281,6 +301,8 @@ function attach(context, panel, document, dir, rel, file, log) {
     // The active entity a CSG primitive: its face a click selected too
     // (outlined by the helper; its brush a section of Properties).
     face: null,
+    // The CSG elements selected in brush mode (the helper said them: `picked`).
+    elements: [],
     // Everything brushes made in the file's grids (the helper's `made`):
     // the Scene panel lists them under their grids.
     madeList: [],
@@ -315,6 +337,7 @@ function attach(context, panel, document, dir, rel, file, log) {
       editor.selected = null;
       editor.selection = [];
       editor.face = null;
+      editor.elements = [];
       editor.made = { ref, components: [] };
       if (helper && ready) helper.send({ type: "select", entity: null, entities: [], made: ref });
       showEntity();
@@ -322,17 +345,21 @@ function attach(context, panel, document, dir, rel, file, log) {
     select(index) {
       editor.selectMany(index === null ? [] : [index], index);
     },
-    selectMany(indices, active, face = null) {
+    selectMany(indices, active, face = null, elements = []) {
       const all = [...new Set(indices)];
       const index = active !== null && all.includes(active) ? active : all.length ? all[all.length - 1] : null;
       const same = editor.selected === index && all.length === editor.selection.length && all.every((i) => editor.selection.includes(i));
       const kept = index === null ? null : face;
-      if (same && editor.made === null && editor.face === kept) return;
+      const sameElements = JSON.stringify(elements) === JSON.stringify(editor.elements);
+      if (same && editor.made === null && editor.face === kept && sameElements) return;
       editor.made = null;
       editor.selected = index;
       editor.selection = all;
       editor.face = kept;
-      if (helper && ready) helper.send({ type: "select", entity: index, entities: all, ...(kept ? { face: kept } : {}) });
+      editor.elements = elements;
+      if (helper && ready) helper.send(selectCommand());
+      // The palette tells how many faces it would finish.
+      if (!sameElements && current === editor) changed.fire(undefined);
       showEntity();
       // Picked (in the Scene panel too, which doesn't make this tab
       // active): Properties shows it, whatever it followed before (a
@@ -384,6 +411,34 @@ function attach(context, panel, document, dir, rel, file, log) {
       layered = true;
       if (helper && ready) helper.send({ type: "layers", layers });
     },
+    // The palette's tiles for a CSG object: the game's face brush types,
+    // and every material built (by the content build's thumbnails).
+    faceTypeNames: () =>
+      brushTypes
+        .brushTypes(dir, sceneText.helperRun(dir), () => {
+          if (disposed) return;
+          showEntity();
+          if (current === editor) changed.fire(undefined); // the palette too
+        }, { log: (/** @type {string} */ line) => log.appendLine(line) })
+        .faceTypes.map((t) => t.name),
+    materialPaths: () =>
+      Object.entries(content.readThumbnails(out).items)
+        .filter(([, item]) => item.kind === "material")
+        .map(([asset]) => asset),
+    // A palette tile clicked in brush mode on a CSG object: the faces
+    // selected (Shift-click) finished with its brush, or (`remove`) their
+    // brushes taken away; one edit.
+    async applyFaceBrush(kind, remove) {
+      const faces = editor.elements.filter((e) => typeof e.face === "string");
+      if (!faces.length) {
+        vscode.window.showInformationMessage("Shift-click the faces to finish first, then click the brush.");
+        return;
+      }
+      const brush = remove ? null : palette.faceBrushOf(kind, file);
+      if (!remove && !brush) return;
+      const done = await editor.change((text) => sceneText.setFaceBrushes(text, faces, brush));
+      if (!done) notify.errors().error(`faces ${file}`, `couldn't write the faces' brushes into ${path.basename(file)}.`);
+    },
     // An edit made from the text as it is (Properties' changes written first); false if `make` can't.
     async change(make) {
       await commit();
@@ -398,6 +453,16 @@ function attach(context, panel, document, dir, rel, file, log) {
     signals: null,
     componentFields: {},
   };
+  /** What's selected, as the helper takes it (`select`). */
+  function selectCommand() {
+    return {
+      type: "select",
+      entity: editor.selected,
+      entities: editor.selection,
+      ...(editor.face ? { face: editor.face } : {}),
+      ...(editor.elements.length ? { elements: editor.elements } : {}),
+    };
+  }
   editors.add(editor);
   current = editor;
   changed.fire(undefined);
@@ -575,7 +640,7 @@ function attach(context, panel, document, dir, rel, file, log) {
             handle.send(
               editor.made
                 ? { type: "select", entity: null, made: editor.made.ref }
-                : { type: "select", entity: editor.selected, entities: editor.selection, ...(editor.face ? { face: editor.face } : {}) },
+                : selectCommand(),
             );
             break;
           case "moved":
@@ -653,6 +718,7 @@ function attach(context, panel, document, dir, rel, file, log) {
               editor.selected = null;
               editor.selection = [];
               editor.face = null;
+              editor.elements = [];
               editor.made = { ref: event.made, components: Array.isArray(event.components) ? event.components : [] };
               showEntity();
               properties.follow(source);
@@ -663,7 +729,7 @@ function attach(context, panel, document, dir, rel, file, log) {
             // (a Ctrl/Cmd-click: added to the selection, or taken away).
             const index = Number.isInteger(event.entity) ? event.entity : null;
             const all = Array.isArray(event.entities) ? event.entities.filter(Number.isInteger) : index === null ? [] : [index];
-            editor.selectMany(all, index, typeof event.face === "string" ? event.face : null);
+            editor.selectMany(all, index, typeof event.face === "string" ? event.face : null, validElements(event.elements));
             picked.fire({ editor, index });
             break;
           }
@@ -823,6 +889,7 @@ function attach(context, panel, document, dir, rel, file, log) {
       editor.made = null;
       editor.selected = index;
       editor.selection = [index];
+      editor.elements = [];
       if (helper && ready) helper.send({ type: "scene", text: added.text });
       if (helper && ready) helper.send({ type: "select", entity: index, entities: [index] });
       picked.fire({ editor, index });

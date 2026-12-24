@@ -539,7 +539,7 @@ faces.top = { type = "material", material = "#stone.material" }
    painting tools only for a selected grid, the palette's empty state.
 2. **`Hidden`** (okami-ecs; the renderer's visibility and ID pass;
    inherited), and CSG brush mode hiding what face brushes made.
-3. **Element selection:** Shift-click picking vertices, edges and faces,
+3. **Element selection** (built, 2026-12-24): Shift-click picking vertices, edges and faces,
    hover and selection drawing; face brushes applied from the palette
    (the automatic tiles).
 4. **Push and pull:** faces of boxes and wedges moved along their

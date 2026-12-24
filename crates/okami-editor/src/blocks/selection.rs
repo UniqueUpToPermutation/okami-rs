@@ -2,10 +2,10 @@
 
 use okami_block::{Block, In, Io, Out, Ports};
 use okami_ecs::{Entity, Query, PrefabIndex, Store};
-use okami_protocol::scene::{ComponentText, MadeRef, SceneCommand, SceneEvent, TabCommand, TabEvent};
+use okami_protocol::scene::{ComponentText, CsgElement, MadeRef, SceneCommand, SceneEvent, TabCommand, TabEvent};
 use okami_sim::{CsgShape, voxel::BrushMade};
 
-use super::{COMMANDS, EDITED, EditorTab, Edited, PICKED_FILE, PLAY_PHASE, PerTab, PickedFile, Play, Selected, commands_for};
+use super::{COMMANDS, EDITED, ELEMENT_PICKED, EditorTab, Edited, ElementPick, PICKED_FILE, PLAY_PHASE, PerTab, PickedFile, Play, Selected, commands_for};
 
 /// Each tab's selection, on the tab ([`EditorTab`]'s entity).
 #[derive(Clone, Default, PartialEq)]
@@ -14,6 +14,9 @@ pub struct SelectionState {
     made: Option<MadeRef>,
     /// The active entity's face selected too (a CSG primitive's, by name).
     face: Option<String>,
+    /// The CSG elements selected (brush mode's Shift-clicks), by the
+    /// file's entity of their primitive.
+    elements: Vec<CsgElement>,
     /// The active override's components, as last said (`made_components`).
     said_components: Option<(usize, Vec<ComponentText>)>,
 }
@@ -51,6 +54,27 @@ impl SelectionState {
     pub fn face(&self) -> Option<&str> {
         self.face.as_deref()
     }
+
+    /// The CSG elements selected (vertices, edges, faces of primitives).
+    pub fn elements(&self) -> &[CsgElement] {
+        &self.elements
+    }
+
+    /// `pick`: Shift alone selects just what's picked (or nothing); with
+    /// Ctrl/Cmd it's added, or taken away if it was selected.
+    fn pick_element(&mut self, pick: ElementPick) {
+        match (pick.toggle, pick.element) {
+            (true, Some(element)) => {
+                if let Some(at) = self.elements.iter().position(|e| *e == element) {
+                    self.elements.remove(at);
+                } else {
+                    self.elements.push(element);
+                }
+            }
+            (true, None) => {}
+            (false, element) => self.elements = element.into_iter().collect(),
+        }
+    }
 }
 
 /// What's selected in each tab: the file's entities (by place in the file), the active
@@ -63,13 +87,18 @@ impl SelectionState {
 /// selected by name), found again by its name whenever it's made again;
 /// its picking says its components too. A click on a CSG object selects
 /// the primitive and the face of it hit (said with `picked`; the mark's
-/// `face`). Its state a [`SelectionState`] on the tab.
+/// `face`). In brush mode on a CSG object a Shift-click picks a vertex, edge
+/// or face instead ([`ElementPick`], from `elements`): the entities stay,
+/// the elements selected change, said with `picked` (its `elements`); any
+/// other pick or `select` sets them anew. Its state a [`SelectionState`] on the tab.
 #[derive(Ports, Default)]
 pub struct SelectionBlock {
     #[input(requests = COMMANDS)]
     pub commands: In<Vec<TabCommand>>,
     #[input(take, requests = PICKED_FILE)]
     pub picked: In<PerTab<PickedFile>>,
+    #[input(take, requests = ELEMENT_PICKED)]
+    pub element_picked: In<PerTab<ElementPick>>,
     #[input(requests = EDITED)]
     pub edited: In<PerTab<Edited>>,
     #[input(requests = PLAY_PHASE)]
@@ -100,6 +129,7 @@ impl Block for SelectionBlock {
         let (commands, tabs, edited_all) = (io.read(self.commands), io.read(self.tabs), io.read(self.edited));
         let (entities, mades, shapes) = (io.read(self.entities), io.read(self.mades), io.read(self.shapes));
         let mut picks = io.take(self.picked);
+        let mut element_picks = io.take(self.element_picked);
         // Every tab's marks, as their selections say.
         let mut wanted: Vec<(Entity, Selected)> = Vec::new();
         for (tab, (EditorTab { id }, state)) in tabs.view().iter() {
@@ -109,8 +139,9 @@ impl Block for SelectionBlock {
             // Selected by name (the Scene panel): said back with its components, as a pick is.
             let mut announce = None;
             for command in commands_for(&commands, id) {
-                if let SceneCommand::Select { entity, entities, made, face } = command {
+                if let SceneCommand::Select { entity, entities, made, face, elements } = command {
                     state.select(*entity, entities);
+                    state.elements = elements.clone();
                     state.made = made.clone();
                     state.face = face.clone().filter(|_| made.is_none() && state.active().is_some());
                     announce = made.clone();
@@ -130,7 +161,9 @@ impl Block for SelectionBlock {
                 let components = found.zip(view.world()).map(|(e, world)| super::component_texts(world, e)).unwrap_or_default();
                 state.made = Some(made.clone());
                 state.face = None;
-                events.push(SceneEvent::Picked { entity: None, entities: Vec::new(), made: Some(made), components, face: None });
+                state.elements.clear();
+                let picked = SceneEvent::Picked { entity: None, entities: Vec::new(), made: Some(made), components, face: None, elements: Vec::new() };
+                events.push(picked);
             } else if let Some(PickedFile { entity, toggle, face, .. }) = picked {
                 state.made = None;
                 // Its face only if it's what's active now (not a toggle taking it away).
@@ -151,12 +184,24 @@ impl Block for SelectionBlock {
                     (false, entity) => state.select(entity, entity.as_slice()),
                 }
                 state.face = face.filter(|_| keeps && entity.is_some() && entity == state.active());
+                state.elements.clear();
                 events.push(SceneEvent::Picked {
                     entity: state.active(),
                     entities: state.selected.clone(),
                     made: None,
                     components: Vec::new(),
                     face: state.face.clone(),
+                    elements: Vec::new(),
+                });
+            } else if let Some(pick) = element_picks.remove(&tab) {
+                state.pick_element(pick);
+                events.push(SceneEvent::Picked {
+                    entity: state.active(),
+                    entities: state.selected.clone(),
+                    made: state.made.clone(),
+                    components: Vec::new(),
+                    face: state.face.clone(),
+                    elements: state.elements.clone(),
                 });
             }
 

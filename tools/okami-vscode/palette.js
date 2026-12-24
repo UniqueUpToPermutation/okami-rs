@@ -59,8 +59,14 @@ function allowedKinds(editor) {
  * @returns {string | null}
  */
 function paletteEmpty(editor, groups) {
-  if (!editor.paintBase) return "Select a grid to paint.";
-  if (editor.paintBase === "csg") return "Editing the CSG object's geometry: what its face brushes made is hidden.";
+  if (!editor.paintBase) return "Select a grid or a CSG object.";
+  if (editor.paintBase === "csg") {
+    const faces = (editor.elements || []).filter((e) => typeof e.face === "string").length;
+    if (!groups.length) return "No face brushes: the game has none, and no materials are built.";
+    return faces
+      ? `${faces} face${faces === 1 ? "" : "s"} selected: click a brush to finish ${faces === 1 ? "it" : "them"} with it, Ctrl/Cmd-click to take ${faces === 1 ? "its brush" : "their brushes"} away.`
+      : "Shift-click faces (Shift+Ctrl/Cmd for more), then click a brush.";
+  }
   if (groups.length) return null;
   return (editor.paintSets || []).length ? "No brushes in this grid's sets." : "The game has no brushes.";
 }
@@ -110,6 +116,52 @@ function withBrushSets(editor, sets, icons) {
   const goodIcons = (Array.isArray(icons) ? icons : []).filter((i) => i && typeof i.kind === "string" && typeof i.image === "string");
   for (const icon of goodIcons) voxelIcons = voxelIcons.filter((i) => i.kind !== icon.kind).concat([icon]);
   return { voxelKinds, voxelSets, voxelIcons };
+}
+
+/** A face brush tile's kind: a type of the game's, `type:<name>`. @param {string} name */
+const typeKind = (name) => `type:${name}`;
+/** A face brush tile's kind: a material, `material:<path>`. @param {string} path */
+const materialKind = (path) => `material:${path}`;
+
+/**
+ * The palette for a CSG object in brush mode (csg.md §9), in groups: the
+ * game's face brush types (their defaults; `material` left out: it's the
+ * materials' tiles), then a `material` tile per material built
+ * (`materials`, content paths, each its thumbnail through `iconFile`).
+ * Each tile's `kind` names its brush (`faceBrushOf`), `label` what's shown.
+ * @param {{ faceTypes: string[], materials: string[], iconFile: (image: string) => string | null }} editor
+ * @param {(file: string) => string} toSrc
+ */
+function csgGroups(editor, toSrc) {
+  const types = editor.faceTypes
+    .filter((name) => name !== "material")
+    .map((name) => ({ kind: typeKind(name), label: name, image: null, src: null, part: null, key: null, current: false }));
+  const materials = [...editor.materials].sort().map((path) => {
+    const file = editor.iconFile(path);
+    // `rock.gen.toml#rock.material`: rock; a scene's `#stone.material`: stone.
+    const label = (path.split("#")[1] || path).replace(/\.material$/, "");
+    return { kind: materialKind(path), label, image: path, src: file ? toSrc(file) : null, part: null, key: null, current: false };
+  });
+  return [
+    { set: "face brushes", items: types },
+    { set: "materials", items: materials },
+  ].filter((g) => g.items.length > 0);
+}
+
+/**
+ * The face brush a CSG palette tile's `kind` writes (`type` and
+ * properties; a material by its path, `#gen.out` if it's the scene's own,
+ * `file`), or null if it names none.
+ * @param {string} kind @param {string} file
+ * @returns {Record<string, any> | null}
+ */
+function faceBrushOf(kind, file) {
+  if (kind.startsWith("type:") && kind.length > 5) return { type: kind.slice(5) };
+  if (kind.startsWith("material:") && kind.length > 9) {
+    const path = kind.slice(9);
+    return { type: "material", material: path.startsWith(`${file}#`) ? path.slice(file.length) : path };
+  }
+  return null;
 }
 
 /** A part as four fractions (left, top, width, height), or null. @param {unknown} part */
@@ -189,6 +241,15 @@ function rustBrushPattern(kind) {
 }
 
 /**
+ * A pattern finding where Rust registers the face brush type `name`:
+ * `face_brush_type::<Lamp>("name"`, `face_brush_type("name"`.
+ * @param {string} name
+ */
+function rustFaceTypePattern(name) {
+  return new RegExp(`\\bface_brush_type\\s*(?:::<[^>]*>)?\\(\\s*"${escapeRegExp(name)}"`);
+}
+
+/**
  * Where to look for the Rust brush type `kind`, best first: registered
  * with its name written out; a match arm on it (`"kind" =>`: what it
  * makes, when a loop registers several); a constant naming it; any other
@@ -233,6 +294,8 @@ module.exports = {
   paletteGroups,
   allowedKinds,
   paletteEmpty,
+  csgGroups,
+  faceBrushOf,
   assignKey,
   partStyle,
   validPart,
@@ -241,5 +304,6 @@ module.exports = {
   brushTile,
   rustBrushPattern,
   rustBrushPatterns,
+  rustFaceTypePattern,
   contentSet,
 };

@@ -168,9 +168,42 @@ test("a Rust brush registered by a loop or a constant is found where its name is
 });
 
 test("the palette asks for a grid until brush mode has one to paint", () => {
-  assert.strictEqual(palette.paletteEmpty({ paintBase: null }, [{}]), "Select a grid to paint.", "nothing selected: no brushes shown");
+  assert.strictEqual(palette.paletteEmpty({ paintBase: null }, [{}]), "Select a grid or a CSG object.", "nothing selected: no brushes shown");
   assert.strictEqual(palette.paletteEmpty({ paintBase: "voxels" }, [{}]), null);
-  assert.match(palette.paletteEmpty({ paintBase: "csg" }, []), /CSG object's geometry/);
+  assert.match(palette.paletteEmpty({ paintBase: "csg" }, []), /No face brushes/);
+  assert.match(palette.paletteEmpty({ paintBase: "csg", elements: [] }, [{}]), /^Shift-click faces/);
+  const two = [{ entity: 1, face: "top" }, { entity: 1, vertex: 3 }, { entity: 2, face: "left" }];
+  assert.match(palette.paletteEmpty({ paintBase: "csg", elements: two }, [{}]), /^2 faces selected/, "only faces count");
   assert.strictEqual(palette.paletteEmpty({ paintBase: "pixels", paintSets: ["walls"] }, []), "No brushes in this grid's sets.");
   assert.strictEqual(palette.paletteEmpty({ paintBase: "voxels", paintSets: [] }, []), "The game has no brushes.");
+});
+
+test("a CSG object's palette: the game's face brush types, then the materials built", () => {
+  const editor = {
+    faceTypes: ["material", "lamp"],
+    materials: ["rock.gen.toml#rock.material", "scenes/court.scene.toml#stone.material"],
+    iconFile: (/** @type {string} */ image) => (image.startsWith("rock") ? "/thumbs/rock.png" : null),
+  };
+  const groups = palette.csgGroups(editor, (file) => `src:${file}`);
+  assert.deepStrictEqual(groups.map((g) => g.set), ["face brushes", "materials"]);
+  assert.deepStrictEqual(groups[0].items.map((i) => [i.kind, i.label]), [["type:lamp", "lamp"]], "material is the materials' tiles");
+  assert.deepStrictEqual(
+    groups[1].items.map((i) => [i.label, i.src]),
+    [["rock", "src:/thumbs/rock.png"], ["stone", null]],
+  );
+  assert.deepStrictEqual(palette.csgGroups({ ...editor, faceTypes: [], materials: [] }, String), [], "nothing to show");
+  // What each tile writes: a scene's own material as `#gen.out`.
+  const file = "scenes/court.scene.toml";
+  assert.deepStrictEqual(palette.faceBrushOf("type:lamp", file), { type: "lamp" });
+  assert.deepStrictEqual(palette.faceBrushOf("material:rock.gen.toml#rock.material", file), { type: "material", material: "rock.gen.toml#rock.material" });
+  assert.deepStrictEqual(palette.faceBrushOf(`material:${file}#stone.material`, file), { type: "material", material: "#stone.material" });
+  assert.strictEqual(palette.faceBrushOf("crate", file), null, "a grid's brush names no face brush");
+});
+
+test("a face brush type is found where the game's Rust registers it", () => {
+  const pattern = palette.rustFaceTypePattern("lamp");
+  assert.ok(pattern.test('game.face_brush_type::<Lamp>("lamp", |p, face| {'));
+  assert.ok(pattern.test('face_brush_type( "lamp", make)'));
+  assert.ok(!pattern.test('game.pixel_brush_type::<Lamp>("lamp")'), "a content brush's isn't");
+  assert.ok(!pattern.test('face_brush_type::<Lamp>("lamppost")'));
 });

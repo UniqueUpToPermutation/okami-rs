@@ -1654,6 +1654,30 @@ function inlineTable(table) {
 }
 
 /**
+ * `text` with each face of `faces` (`{ entity, face }`: the file's entity
+ * of a CSG primitive and its face's name; other elements left out)
+ * finished by `brush` (null: their brushes taken away, the object's
+ * then). A material brush keeps the rest of a face's material brush (its
+ * `uv`). Null if there's no face, or one can't be written
+ * (`setFaceBrush`).
+ * @param {string} text @param {{ entity: number, face?: string }[]} faces @param {Record<string, any> | null} brush
+ * @returns {string | null}
+ */
+function setFaceBrushes(text, faces, brush) {
+  const named = faces.filter((f) => Number.isInteger(f.entity) && typeof f.face === "string");
+  if (!named.length) return null;
+  /** @type {string | null} */
+  let next = text;
+  for (const { entity, face } of named) {
+    if (next === null) return null;
+    const before = faceBrushes(next, entity)[/** @type {string} */ (face)];
+    const kept = brush && brush.type === "material" && before && before.type === "material" ? { ...before, ...brush } : brush;
+    next = setFaceBrush(next, entity, /** @type {string} */ (face), kept);
+  }
+  return next;
+}
+
+/**
  * Entity `index`'s face brushes as written: `faces.<name> = { ... }` lines
  * of its `[entity.CsgShape]`, by face name (each brush an object, `type`
  * and its properties). Faces written otherwise (`faces = { ... }`) aren't
@@ -2285,6 +2309,7 @@ module.exports = {
   csgObjectOf,
   faceBrushes,
   setFaceBrush,
+  setFaceBrushes,
   faceModel,
   setFaceField,
   FACE_SECTION,

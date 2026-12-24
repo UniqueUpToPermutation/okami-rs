@@ -100,3 +100,21 @@ test("a face's fields edited: a brush made, its properties set inside tables, it
   text = sceneText.setFaceField(text, 1, "top", "type", "object");
   assert.ok(!("top" in brushes(text)), "the object's brush");
 });
+
+test("the palette finishes every selected face in one edit, or takes their brushes away", () => {
+  const faces = [{ entity: 1, face: "top" }, { entity: 1, vertex: 3 }, { entity: 1, face: "front" }];
+  const stone = sceneText.setFaceBrushes(SCENE, faces, { type: "material", material: "#stone.material" });
+  assert.ok(stone);
+  assert.deepStrictEqual(sceneText.faceBrushes(stone, 1), {
+    top: { type: "material", material: "#stone.material", uv: { scale: 2.0 } }, // its uv kept
+    left: { type: "lamp", color: [1, 0.5, 0.2] },
+    front: { type: "material", material: "#stone.material" },
+  });
+  // Another type replaces the brush whole; null takes it away.
+  const lamp = sceneText.setFaceBrushes(stone, [{ entity: 1, face: "top" }], { type: "lamp" });
+  assert.deepStrictEqual(sceneText.faceBrushes(/** @type {string} */ (lamp), 1).top, { type: "lamp" });
+  const bare = sceneText.setFaceBrushes(stone, faces, null);
+  assert.deepStrictEqual(Object.keys(sceneText.faceBrushes(/** @type {string} */ (bare), 1)), ["left"]);
+  assert.strictEqual(sceneText.setFaceBrushes(SCENE, [{ entity: 1, vertex: 2 }], null), null, "no face: nothing to write");
+  assert.strictEqual(sceneText.setFaceBrushes(SCENE, [{ entity: 0, face: "top" }], { type: "lamp" }), null, "not a primitive");
+});

@@ -405,6 +405,7 @@ fn a_scene_from_text_is_drawn_and_its_entities_moved_turned_and_scaled_with_the_
     drops_place(&mut session);
     csg_faces_picked(&mut session);
     csg_brush_mode_hides_what_faces_made(&mut session);
+    csg_shift_clicks_pick_elements(&mut session);
     default_material(&mut session);
     icons_show(&mut session);
     visualizers_in_play(&mut session);
@@ -798,6 +799,83 @@ fn csg_brush_mode_hides_what_faces_made(session: &mut Session) {
     session.select(None);
 }
 
+/// Brush mode on a CSG object: a Shift-click picks the vertex, edge or
+/// face of a primitive under the pointer (Shift+Ctrl adds or takes away),
+/// Shift held draws what's under it, and a plain click selects anew,
+/// the elements gone (csg.md §9 step 3).
+fn csg_shift_clicks_pick_elements(session: &mut Session) {
+    use okami_protocol::scene::{CsgElement, ElementPart};
+    use okami_visual::glam::Vec3;
+    let scene = "[[entity]]\nname = \"room\"\n[entity.Transform]\n[entity.Csg]\n\n\
+                 [[entity]]\nname = \"floor\"\nparent = \"room\"\n[entity.Transform]\ntranslation = [0, -0.5, 0]\n\
+                 [entity.CsgShape]\nshape = { box = { size = [6, 1, 6] } }\n\n\
+                 [[entity]]\nname = \"camera\"\n[entity.Transform]\ntranslation = [0, 7, 9]\nrotation_degrees = [-38, 0, 0]\n[entity.Camera]\n";
+    assert_eq!(session.scene(scene), Ok(3));
+    session.select(None);
+    session.home(); // from the scene's camera: the floor in view
+    render_until_drawn(session);
+    session.set_brush(true);
+    session.select(Some(1));
+    for _ in 0..3 {
+        session.render().unwrap();
+    }
+    // Where the floor's top's points are drawn (its top at y = 0).
+    let size = Vec2::new(WIDTH as f32, HEIGHT as f32);
+    let view_proj = session.view().view_proj(size.x / size.y);
+    let screen = |p: Vec3| {
+        let clip = view_proj * p.extend(1.0);
+        let ndc = clip.truncate() / clip.w;
+        Vec2::new((ndc.x + 1.0) * 0.5 * size.x, (1.0 - ndc.y) * 0.5 * size.y)
+    };
+    let click = |session: &mut Session, at: Vec2, shift: bool, ctrl: bool| -> Vec<CsgElement> {
+        let press = |kind| Pointer { shift, ctrl, ..pointer(kind, at) };
+        let picks = session.picks.len();
+        session.pointer(press(PointerKind::Down));
+        session.pointer(press(PointerKind::Up));
+        for _ in 0..4 {
+            if session.picks.len() > picks {
+                break;
+            }
+            session.render().unwrap();
+        }
+        assert!(session.picks.len() > picks, "a click at {at} said nothing");
+        assert_eq!(session.picks.last(), Some(&Some(1)), "the floor stays selected");
+        session.picked_elements.last().cloned().unwrap_or_default()
+    };
+    let element = |part| CsgElement { entity: 1, part };
+    // The front left corner of the top (a box's corner 6: −x, +y, +z), an
+    // edge's middle along the front, the top away from the gizmo.
+    let (corner, edge, top) = (Vec3::new(-3.0, 0.0, 3.0), Vec3::new(-1.5, 0.0, 3.0), Vec3::new(-1.5, 0.0, -1.0));
+    assert_eq!(click(session, screen(corner) + Vec2::new(3.0, -2.0), true, false), [element(ElementPart::Vertex(6))]);
+    assert_eq!(click(session, screen(edge) + Vec2::new(0.0, -2.0), true, false), [element(ElementPart::Edge([6, 7]))]);
+    let face = element(ElementPart::Face("top".into()));
+    assert_eq!(click(session, screen(top), true, false), std::slice::from_ref(&face), "Shift alone: just what's picked");
+    // Shift+Ctrl: added, then taken away.
+    let both = click(session, screen(corner) + Vec2::new(3.0, -2.0), true, true);
+    assert_eq!(both, [face.clone(), element(ElementPart::Vertex(6))]);
+    assert_eq!(click(session, screen(corner) + Vec2::new(3.0, -2.0), true, true), std::slice::from_ref(&face));
+
+    // Shift held over the top: it's drawn tinted.
+    let at = screen(top) + Vec2::new(0.0, 20.0);
+    session.pointer(pointer(PointerKind::Move, at));
+    let plain = session.render().unwrap();
+    session.pointer(Pointer { shift: true, ..pointer(PointerKind::Move, at) });
+    let mut hovered = session.render().unwrap();
+    for _ in 0..2 {
+        hovered = session.render().unwrap();
+    }
+    assert_ne!(pixel(&plain, at), pixel(&hovered, at), "what Shift is over is drawn");
+    session.pointer(pointer(PointerKind::Move, at));
+
+    // A plain click: the floor again, no elements.
+    assert_eq!(click(session, screen(top), false, false), []);
+    session.set_brush(false);
+    session.select(None);
+    session.picks.clear();
+    session.picked_faces.clear();
+    session.picked_elements.clear();
+}
+
 /// A mesh dropped without a material wears the engine's default one
 /// (`engine:materials/default.gen.toml`): a purple and orange checker,
 /// both colours somewhere on the cube.
@@ -1051,7 +1129,7 @@ fn voxels_in_the_editor_and_play(session: &mut Session) {
     assert_eq!(raised(session), 3.0);
     // The override selected: its components as the world has them, its
     // own Transform and the brush's MeshDraw, said once.
-    let said = session.command(okami_protocol::scene::SceneCommand::Select { entity: Some(1), entities: vec![1], made: None, face: None });
+    let said = session.command(okami_protocol::scene::SceneCommand::Select { entity: Some(1), entities: vec![1], made: None, face: None, elements: vec![] });
     let found: Vec<_> = said.iter().filter(|e| matches!(e, SceneEvent::MadeComponents { .. })).collect();
     let [SceneEvent::MadeComponents { entity: 1, components }] = &found[..] else { panic!("{said:?}") };
     let names: Vec<&str> = components.iter().map(|c| c.name.as_str()).collect();
@@ -1134,7 +1212,7 @@ fn made_entities_are_picked_and_moved(session: &mut Session) {
     // (`select { made }`), said back with its components as a pick is.
     let listed = session.made.clone().expect("made said");
     assert_eq!(listed, [okami_protocol::scene::MadeItem { made: made.clone(), parent: None }]);
-    session.command(SceneCommand::Select { entity: None, entities: vec![], made: Some(made.clone()), face: None });
+    session.command(SceneCommand::Select { entity: None, entities: vec![], made: Some(made.clone()), face: None, elements: vec![] });
     let [(selected, components)] = &std::mem::take(&mut session.made_picks)[..] else { panic!("said back once") };
     assert_eq!(*selected, made);
     assert!(components.iter().any(|c| c.name == "MeshDraw"), "{components:?}");

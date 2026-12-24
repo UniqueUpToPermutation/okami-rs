@@ -1447,7 +1447,20 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   a `crates/app`.
 - **The Brush Palette view** (`paletteView.js`, webview view `okami.palette`
   in the okami sidebar; its logic in `palette.js`, its page
-  `media/palette.js`): every brush type of the active scene editor
+  `media/palette.js`). **A CSG object** (`paint_sets { base: csg }`, csg.md
+  §9 step 3): its face brushes (`csgGroups`): the game's face brush types
+  (`editor.faceTypeNames`, from `OKAMI_DESCRIBE=brush_types`'s
+  `face_types`, `material` left out) as `type:<name>` tiles, then a
+  `material:<path>` tile per material built (`editor.materialPaths`: the
+  thumbnails index's materials, their pictures); a click is
+  `editor.applyFaceBrush`: every face of `editor.elements` (the helper's
+  `picked { elements }`, sent back with `select`) gets its brush
+  (`faceBrushOf`: `{ type }`, or `{ type = "material", material }`, the
+  scene's own as `#gen.out`; `sceneText.setFaceBrushes`, one edit, a
+  material brush keeping a face's `uv`), Ctrl/Cmd-click takes theirs
+  away; the message under the tiles says how many faces are selected
+  (`paletteEmpty`); a double-click opens a material's generator, or where
+  the Rust registers a type (`rustFaceTypePattern`). **A grid:** every brush type of the active scene editor
   (`editor.voxelKinds`, from `ready { voxel_kinds }`), each with its icon
   if it has one (`editor.voxelIcons`, from `ready { voxel_icons }`), else
   a plain paintbrush (an SVG, also while its picture isn't built), as

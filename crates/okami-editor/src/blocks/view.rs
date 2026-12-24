@@ -12,7 +12,7 @@ use okami_visual::{
 };
 
 use super::{
-    COMMANDS, EDITED, EditorTab, Edited, PICK_ASK, PLAY_PHASE, PLAYED_VIEW, POINTER_LEFT, PerTab, PickAsk, Play, PlayPhase, PlayedView,
+    COMMANDS, EDITED, ELEMENT_ASK, ElementAsk, EditorTab, Edited, PICK_ASK, PLAY_PHASE, PLAYED_VIEW, POINTER_LEFT, PerTab, PickAsk, Play, PlayPhase, PlayedView,
     SIZE, Scenes2D, VIEW_HANDOVER, ViewHandover, commands_for,
 };
 use crate::camera::{Looked, Looking, OrbitCamera};
@@ -144,6 +144,10 @@ pub struct View {
     pub pixel_grids: In<super::paint::PixelGrids>,
     #[input]
     pub selected: In<Query<(super::Selected,)>>,
+    /// CSG objects: brush mode on one ([`super::hide_made::brush_csg`]),
+    /// a Shift-click picks a vertex, edge or face of it.
+    #[input]
+    pub csgs: In<Query<(okami_sim::Csg,)>>,
     #[output]
     pub states: Out<Store<ViewState>>,
     #[output]
@@ -152,6 +156,8 @@ pub struct View {
     pub transform: Out<Store<Transform>>,
     #[output(provides = PICK_ASK)]
     pub ask: Out<PerTab<PickAsk>>,
+    #[output(provides = ELEMENT_ASK)]
+    pub element_ask: Out<PerTab<ElementAsk>>,
     /// The played tab's view, to Play's view in Begin (as the play starts).
     #[outbox(requests = VIEW_HANDOVER)]
     pub handover: Outbox<ViewHandover>,
@@ -160,6 +166,11 @@ pub struct View {
 }
 
 impl ViewState {
+    /// Brush mode is on (`brush { on }`).
+    pub fn painting(&self) -> bool {
+        self.painting
+    }
+
     pub fn orbit(&self) -> OrbitCamera {
         self.orbit
     }
@@ -310,6 +321,7 @@ impl Block for View {
         let (cameras, placed, entities, parents) = (io.read(self.cameras), io.read(self.placed), io.read(self.entities), io.read(self.parents));
         let (pointers, scenes_2d) = (io.read(self.pointer_left), io.read(self.scenes_2d));
         let mut asks = PerTab::new();
+        let mut element_asks = PerTab::new();
         for (tab, (EditorTab { id }, state)) in tabs.view().iter() {
             let mut state = state.cloned().unwrap_or_default();
             let phase = play.of(id);
@@ -384,6 +396,11 @@ impl Block for View {
                 && !phase.playing()
                 && super::paint::brush_grid(&edited, &io.read(self.grids), &io.read(self.pixel_grids), &io.read(self.selected), &io.read(self.parents))
                     .is_some();
+            // Brush mode on a CSG object: Shift-clicks pick its elements.
+            let elements = state.painting
+                && !phase.playing()
+                && super::hide_made::brush_csg(edited.root, &io.read(self.selected), &io.read(self.parents), &io.read(self.csgs)).is_some();
+            state.looking.shift_clicks = elements;
             for pointer in pointers.get(&tab).into_iter().flatten() {
                 // Painting: a left press, its drag and its release are `paint`'s.
                 if pointer.kind == PointerKind::Down && pointer.button == PointerButton::Left && !pointer.shift && painting {
@@ -398,7 +415,10 @@ impl Block for View {
                     }
                 }
                 match state.looking.pointer(pointer) {
-                    Looked::Click { x, y, toggle } if !phase.playing() => {
+                    Looked::Click { x, y, toggle, shift: true } if elements => {
+                        element_asks.insert(tab, ElementAsk { x: x as f32, y: y as f32, toggle });
+                    }
+                    Looked::Click { x, y, toggle, .. } if !phase.playing() => {
                         let ray = world_ray(&state.view, size, Vec2::new(x as f32, y as f32));
                         ask = Some(PickAsk::Click { x, y, toggle, ray });
                     }
@@ -443,12 +463,13 @@ impl Block for View {
             io.write(self.states).set(tab, state);
         }
         *io.write(self.ask) = asks;
+        *io.write(self.element_ask) = element_asks;
     }
 }
 
 /// The world ray through pixel `pointer` of a viewport of `size` seen
 /// through `view`: its origin (on the near plane) and direction.
-fn world_ray(view: &PlacedCamera, size: Vec2, pointer: Vec2) -> Option<(Vec3, Vec3)> {
+pub(super) fn world_ray(view: &PlacedCamera, size: Vec2, pointer: Vec2) -> Option<(Vec3, Vec3)> {
     let inverse = view.view_proj(size.x / size.y.max(1.0)).inverse();
     let ndc = Vec2::new(pointer.x / size.x.max(1.0) * 2.0 - 1.0, 1.0 - pointer.y / size.y.max(1.0) * 2.0);
     let near = inverse.project_point3(ndc.extend(0.0));

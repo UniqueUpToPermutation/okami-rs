@@ -536,6 +536,8 @@ pub struct Session {
     pub picks: Vec<Option<usize>>,
     /// The face each of `picks` selected too (a CSG primitive's), in order.
     pub picked_faces: Vec<Option<String>>,
+    /// The CSG elements selected after each of `picks`, in order.
+    pub picked_elements: Vec<Vec<okami_protocol::scene::CsgElement>>,
     /// What clicks picked that a brush made (`picked { made }`), with its
     /// components: taken by the caller.
     pub made_picks: Vec<(okami_protocol::scene::MadeRef, Vec<okami_protocol::scene::ComponentText>)>,
@@ -612,6 +614,7 @@ impl Session {
                 tab: String::new(),
                 picks: Vec::new(),
                 picked_faces: Vec::new(),
+                picked_elements: Vec::new(),
                 made_picks: Vec::new(),
                 placed: Vec::new(),
                 made: None,
@@ -670,9 +673,10 @@ impl Session {
         for event in &said {
             match event {
                 SceneEvent::Picked { made: Some(made), components, .. } => self.made_picks.push((made.clone(), components.clone())),
-                SceneEvent::Picked { entity, face, .. } => {
+                SceneEvent::Picked { entity, face, elements, .. } => {
                     self.picks.push(*entity);
                     self.picked_faces.push(face.clone());
+                    self.picked_elements.push(elements.clone());
                 }
                 SceneEvent::Placed { point, entity, face } => self.placed.push((Vec3::from(*point), *entity, face.clone())),
                 SceneEvent::Made { entities } => self.made = Some(entities.clone()),
@@ -781,7 +785,7 @@ impl Session {
 
     /// Select the file's `entities`, the gizmo on `active`.
     pub fn select_many(&mut self, active: Option<usize>, entities: &[usize]) {
-        self.command(SceneCommand::Select { entity: active, entities: entities.to_vec(), made: None, face: None });
+        self.command(SceneCommand::Select { entity: active, entities: entities.to_vec(), made: None, face: None, elements: Vec::new() });
         self.step(false); // marked: the gizmo and the outline see it next
     }
 

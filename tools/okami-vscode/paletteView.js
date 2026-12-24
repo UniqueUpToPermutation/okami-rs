@@ -50,9 +50,18 @@ function register(context, log) {
       post({ type: "palette", groups: [], empty: "Open a scene." });
       return;
     }
-    const groups = !editor.paintBase || editor.paintBase === "csg" ? [] : palette
-      .paletteGroups(editor, keys, (file) => webview.asWebviewUri(vscode.Uri.file(file)).toString())
-      .map((g) => ({ set: g.set, items: g.items.map((item) => ({ ...item, set: g.set, style: palette.partStyle(item.part) })) }));
+    const toSrc = (/** @type {string} */ file) => webview.asWebviewUri(vscode.Uri.file(file)).toString();
+    // A CSG object: its face brushes (the game's types, the materials);
+    // a grid: its brush types.
+    const found = !editor.paintBase
+      ? []
+      : editor.paintBase === "csg"
+        ? palette.csgGroups({ faceTypes: editor.faceTypeNames(), materials: editor.materialPaths(), iconFile: editor.iconFile }, toSrc)
+        : palette.paletteGroups(editor, keys, toSrc);
+    const groups = found.map((g) => ({
+      set: g.set,
+      items: g.items.map((item) => ({ ...item, set: g.set, style: palette.partStyle(item.part) })),
+    }));
     const empty = palette.paletteEmpty(editor, groups);
     post({ type: "palette", groups, empty });
   };
@@ -80,10 +89,19 @@ function register(context, log) {
               send();
               return;
             case "pick":
-              if (editor && typeof message.kind === "string") editor.pickKind(message.kind);
+              if (!editor || typeof message.kind !== "string") return;
+              if (editor.paintBase === "csg") await editor.applyFaceBrush(message.kind, !!message.remove);
+              else editor.pickKind(message.kind);
               return;
             case "open":
-              if (editor && typeof message.kind === "string") {
+              if (editor && typeof message.kind === "string" && message.kind.startsWith("material:")) {
+                // A CSG palette's material: its generator in the inspector.
+                const output = message.kind.slice("material:".length);
+                await inspector.goToTile(editor.projectDir, editor.contentRel, output, null).catch((err) => log.appendLine(`palette: ${err}`));
+              } else if (editor && typeof message.kind === "string" && message.kind.startsWith("type:")) {
+                // A face brush type of the game's: where its Rust registers it.
+                await openFaceType(editor, message.kind.slice("type:".length), log);
+              } else if (editor && typeof message.kind === "string") {
                 await openDefinition(editor, message.kind, typeof message.set === "string" ? message.set : null, log);
               }
               return;
@@ -150,6 +168,31 @@ async function openDefinition(editor, kind, set, log) {
     }
   }
   vscode.window.showInformationMessage(`Brush \`${kind}\`: no definition found in the project's Rust.`);
+}
+
+/**
+ * Open where the game registers face brush type `name`
+ * (`face_brush_type::<..>("name"`), searching the project's Rust.
+ * @param {{ projectDir: string }} editor @param {string} name @param {vscode.OutputChannel} log
+ */
+async function openFaceType(editor, name, log) {
+  const base = vscode.Uri.file(editor.projectDir);
+  const files = await vscode.workspace.findFiles(
+    new vscode.RelativePattern(base, "**/*.rs"),
+    new vscode.RelativePattern(base, "{.okami,target,**/target,**/node_modules}/**"),
+  );
+  const pattern = palette.rustFaceTypePattern(name);
+  for (const uri of files.sort((a, b) => a.fsPath.localeCompare(b.fsPath))) {
+    const text = (await vscode.workspace.fs.readFile(uri)).toString();
+    const match = pattern.exec(text);
+    if (!match) continue;
+    const before = text.slice(0, match.index + match[0].indexOf(`"${name}"`)).split("\n");
+    const position = new vscode.Position(before.length - 1, before[before.length - 1].length);
+    await vscode.window.showTextDocument(uri, { selection: new vscode.Range(position, position), preview: false });
+    return;
+  }
+  log.appendLine(`palette: face brush type ${name}: not found in the project's Rust`);
+  vscode.window.showInformationMessage(`Face brush \`${name}\`: no definition found in the project's Rust.`);
 }
 
 /** @param {vscode.Webview} webview @param {vscode.Uri} media */

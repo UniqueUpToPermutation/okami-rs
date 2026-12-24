@@ -63,30 +63,64 @@ impl PrimitiveShape {
         self.face_names().iter().position(|n| *n == name).map(|i| i as u8)
     }
 
+    /// Its corners in its own space, by index: the vertices its faces,
+    /// edges and the editor's element selection name. A box's corner `i`
+    /// is at −/+ half its size in x, y, z by bits 0, 1, 2 of `i`; a
+    /// wedge's are the bottom front left and right, bottom back left and
+    /// right, top back left and right.
+    pub fn corners(&self) -> Vec<Vec3> {
+        self.corners_f64().into_iter().map(|c| c.as_vec3()).collect()
+    }
+
+    fn corners_f64(&self) -> Vec<DVec3> {
+        let h = self.size().as_dvec3() * 0.5;
+        match *self {
+            Self::Box { .. } => (0..8)
+                .map(|i| {
+                    let sign = |bit: usize| if i & (1 << bit) == 0 { -1.0 } else { 1.0 };
+                    DVec3::new(sign(0) * h.x, sign(1) * h.y, sign(2) * h.z)
+                })
+                .collect(),
+            Self::Wedge { .. } => vec![
+                DVec3::new(-h.x, -h.y, h.z),
+                DVec3::new(h.x, -h.y, h.z),
+                DVec3::new(-h.x, -h.y, -h.z),
+                DVec3::new(h.x, -h.y, -h.z),
+                DVec3::new(-h.x, h.y, -h.z),
+                DVec3::new(h.x, h.y, -h.z),
+            ],
+        }
+    }
+
+    /// Its faces (by index, as [`face_names`](Self::face_names)), each a
+    /// cycle of [`corners`](Self::corners) (either way round).
+    pub fn face_loops(&self) -> &'static [&'static [usize]] {
+        match self {
+            Self::Box { .. } => &[&[2, 3, 7, 6], &[0, 1, 5, 4], &[0, 2, 6, 4], &[1, 3, 7, 5], &[4, 5, 7, 6], &[0, 1, 3, 2]],
+            Self::Wedge { .. } => &[&[0, 1, 3, 2], &[2, 3, 5, 4], &[0, 1, 5, 4], &[0, 2, 4], &[1, 3, 5]],
+        }
+    }
+
+    /// Its edges, each a pair of corners (the smaller first), once each.
+    pub fn edges(&self) -> Vec<[usize; 2]> {
+        let mut edges: Vec<[usize; 2]> = Vec::new();
+        for face in self.face_loops() {
+            for (i, &a) in face.iter().enumerate() {
+                let b = face[(i + 1) % face.len()];
+                let edge = [a.min(b), a.max(b)];
+                if !edges.contains(&edge) {
+                    edges.push(edge);
+                }
+            }
+        }
+        edges
+    }
+
     /// Its faces in its own space, each a cycle of corners (either way
     /// round: [`CsgPrimitive::polygons`] orients them).
     fn faces(&self) -> Vec<Vec<DVec3>> {
-        match *self {
-            Self::Box { size } => {
-                let h = size.as_dvec3() * 0.5;
-                let c = |x: f64, y: f64, z: f64| DVec3::new(x * h.x, y * h.y, z * h.z);
-                vec![
-                    vec![c(-1., 1., -1.), c(1., 1., -1.), c(1., 1., 1.), c(-1., 1., 1.)],
-                    vec![c(-1., -1., -1.), c(1., -1., -1.), c(1., -1., 1.), c(-1., -1., 1.)],
-                    vec![c(-1., -1., -1.), c(-1., 1., -1.), c(-1., 1., 1.), c(-1., -1., 1.)],
-                    vec![c(1., -1., -1.), c(1., 1., -1.), c(1., 1., 1.), c(1., -1., 1.)],
-                    vec![c(-1., -1., 1.), c(1., -1., 1.), c(1., 1., 1.), c(-1., 1., 1.)],
-                    vec![c(-1., -1., -1.), c(1., -1., -1.), c(1., 1., -1.), c(-1., 1., -1.)],
-                ]
-            }
-            Self::Wedge { size } => {
-                let h = size.as_dvec3() * 0.5;
-                let (a, b) = (DVec3::new(-h.x, -h.y, h.z), DVec3::new(h.x, -h.y, h.z));
-                let (c, d) = (DVec3::new(-h.x, -h.y, -h.z), DVec3::new(h.x, -h.y, -h.z));
-                let (e, f) = (DVec3::new(-h.x, h.y, -h.z), DVec3::new(h.x, h.y, -h.z));
-                vec![vec![a, b, d, c], vec![c, d, f, e], vec![a, b, f, e], vec![a, c, e], vec![b, d, f]]
-            }
-        }
+        let corners = self.corners_f64();
+        self.face_loops().iter().map(|face| face.iter().map(|&i| corners[i]).collect()).collect()
     }
 
     fn size(&self) -> Vec3 {
@@ -638,6 +672,36 @@ fn triangulate(vertices: &[DVec3], normal: DVec3) -> Vec<[DVec3; 3]> {
 mod tests {
     use super::*;
     use glam::Quat;
+
+    #[test]
+    fn corners_edges_and_faces_agree() {
+        let size = Vec3::new(2.0, 4.0, 6.0);
+        for (shape, corners, edges) in
+            [(PrimitiveShape::Box { size }, 8, 12), (PrimitiveShape::Wedge { size }, 6, 9)]
+        {
+            let points = shape.corners();
+            assert_eq!(points.len(), corners);
+            assert_eq!(shape.face_loops().len(), shape.face_names().len());
+            let all = shape.edges();
+            assert_eq!(all.len(), edges, "{shape:?}");
+            // A closed solid: every edge on exactly two faces.
+            for &[a, b] in &all {
+                let on = shape
+                    .face_loops()
+                    .iter()
+                    .filter(|f| (0..f.len()).any(|i| [f[i], f[(i + 1) % f.len()]] == [a, b] || [f[i], f[(i + 1) % f.len()]] == [b, a]))
+                    .count();
+                assert_eq!(on, 2, "{shape:?} edge {a}-{b}");
+            }
+            // Every corner within the box of its size.
+            assert!(points.iter().all(|p| p.abs().cmple(size * 0.5).all()));
+        }
+        // A box's corner 7 is the +x +y +z one; its top is its y = +h face.
+        let cube = PrimitiveShape::Box { size };
+        assert_eq!(cube.corners()[7], size * 0.5);
+        let top = cube.face_loops()[usize::from(cube.face("top").unwrap())];
+        assert!(top.iter().all(|&i| cube.corners()[i].y == 2.0));
+    }
 
     #[test]
     fn rays_find_the_face_they_enter() {

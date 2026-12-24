@@ -49,6 +49,10 @@ pub enum SceneCommand {
         /// selected too (outlined; its brush shown in Properties).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         face: Option<String>,
+        /// In brush mode on a CSG object: the vertices, edges and faces of
+        /// its primitives selected (Shift-click), as `picked` said them.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        elements: Vec<CsgElement>,
     },
     /// What the gizmo does: move, rotate or scale (`translate` to start),
     /// or no gizmo but the painting tool (`paint`).
@@ -429,6 +433,11 @@ pub enum SceneEvent {
         /// face's name.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         face: Option<String>,
+        /// The CSG elements selected (brush mode's Shift-click: Shift alone
+        /// selects the one under the pointer, Shift+Ctrl/Cmd adds or takes
+        /// away); the entities stay as they were.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        elements: Vec<CsgElement>,
     },
     /// The selected (active) `entity` is an override of what a brush made:
     /// its components as the world has them, the brush's as well as the
@@ -569,6 +578,26 @@ pub struct BehaviourChoice {
 }
 
 /// An entity a brush made, which the file doesn't have (design/brushes.md
+/// A vertex, edge or face of a CSG primitive (csg.md §9): the file's
+/// entity of the primitive (`entity`) and which of its parts, a corner by
+/// index (`vertex`), an edge by its two corners (`edge`, the smaller
+/// first), or a face by name (`face`). JSON: `{"entity":3,"face":"top"}`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct CsgElement {
+    pub entity: usize,
+    #[serde(flatten)]
+    pub part: ElementPart,
+}
+
+/// Which part of a primitive a [`CsgElement`] is.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ElementPart {
+    Vertex(u32),
+    Edge([u32; 2]),
+    Face(String),
+}
+
 /// §7): the file's entity of its grid (`grid`), and what an override of it
 /// names: its cell (a brush's) or its chunk and generator (a chunk
 /// generator's), and the name its maker gave it.
@@ -605,6 +634,19 @@ pub struct FieldDefault {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn csg_elements_read_flat() {
+        let face = CsgElement { entity: 3, part: ElementPart::Face("top".into()) };
+        assert_eq!(serde_json::to_string(&face).unwrap(), r#"{"entity":3,"face":"top"}"#);
+        let select: SceneCommand =
+            serde_json::from_str(r#"{"type":"select","entity":3,"elements":[{"entity":3,"vertex":7},{"entity":4,"edge":[0,1]}]}"#).unwrap();
+        let SceneCommand::Select { elements, .. } = select else { panic!() };
+        assert_eq!(
+            elements,
+            [CsgElement { entity: 3, part: ElementPart::Vertex(7) }, CsgElement { entity: 4, part: ElementPart::Edge([0, 1]) }]
+        );
+    }
 
     #[test]
     fn commands_and_events_name_their_tab() {
@@ -645,9 +687,9 @@ mod tests {
         let space: SceneCommand = serde_json::from_str(r#"{"type":"pointer","kind":"down","x":3,"y":4,"space":true}"#).unwrap();
         assert!(matches!(space, SceneCommand::Pointer(Pointer { space: true, .. })), "Space held, as the webview says it");
         let select: SceneCommand = serde_json::from_str(r#"{"type":"select"}"#).unwrap();
-        assert_eq!(select, SceneCommand::Select { entity: None, entities: vec![], made: None, face: None });
+        assert_eq!(select, SceneCommand::Select { entity: None, entities: vec![], made: None, face: None, elements: vec![] });
         let several: SceneCommand = serde_json::from_str(r#"{"type":"select","entity":2,"entities":[0,2]}"#).unwrap();
-        assert_eq!(several, SceneCommand::Select { entity: Some(2), entities: vec![0, 2], made: None, face: None });
+        assert_eq!(several, SceneCommand::Select { entity: Some(2), entities: vec![0, 2], made: None, face: None, elements: vec![] });
         let unknown: SceneCommand = serde_json::from_str(r#"{"type":"later"}"#).unwrap();
         assert_eq!(unknown, SceneCommand::Unknown);
         let moved =
@@ -655,7 +697,7 @@ mod tests {
         assert_eq!(serde_json::to_string(&moved).unwrap(), r#"{"type":"moved","entity":2,"translation":[1.0,0.0,0.5]}"#);
         let first = SceneEvent::Moved { entity: 0, translation: None, rotation_degrees: None, scale: Some([2.0; 3]), more: true, made: None };
         assert_eq!(serde_json::to_string(&first).unwrap(), r#"{"type":"moved","entity":0,"scale":[2.0,2.0,2.0],"more":true}"#);
-        let picked = SceneEvent::Picked { entity: Some(1), entities: vec![3, 1], made: None, components: vec![], face: None };
+        let picked = SceneEvent::Picked { entity: Some(1), entities: vec![3, 1], made: None, components: vec![], face: None, elements: vec![] };
         assert_eq!(serde_json::to_string(&picked).unwrap(), r#"{"type":"picked","entity":1,"entities":[3,1]}"#);
         let time: SceneCommand = serde_json::from_str(r#"{"type":"time","seconds":1.5}"#).unwrap();
         assert_eq!(time, SceneCommand::Time { seconds: 1.5, animation: None });

@@ -60,6 +60,7 @@
 use std::collections::HashMap;
 
 mod await_editor;
+mod elements;
 mod gizmo;
 mod hello;
 mod hide_made;
@@ -90,6 +91,7 @@ use okami_sim::play::PlayFrame;
 use okami_visual::{DebugDraw, PickRequest, glam::Vec3, okami_asset::import::LoadContext};
 
 pub use await_editor::{AwaitEditor, Pace, TabPace};
+pub use elements::{Elements, ElementsState};
 pub use gizmo::{GizmoBlock, GizmoState};
 pub use hello::Hello;
 pub use hide_made::{HideMade, HideMadeState};
@@ -135,6 +137,13 @@ pub const EDITED: Tag<PerTab<Edited>> = Tag::named("okami_editor::edited");
 pub const POINTER_LEFT: Tag<PerTab<Vec<Pointer>>> = Tag::named("okami_editor::pointer_left");
 /// A pick to ask of the renderer ([`PickAsk`]), from the view, each tab's.
 pub const PICK_ASK: Tag<PerTab<PickAsk>> = Tag::named("okami_editor::pick_ask");
+
+/// A Shift-click in brush mode on a CSG object ([`ElementAsk`]), from the
+/// view, for `elements`, each tab's.
+pub const ELEMENT_ASK: Tag<PerTab<ElementAsk>> = Tag::named("okami_editor::element_ask");
+/// The CSG element a Shift-click picked ([`ElementPick`]), for the
+/// selection, each tab's.
+pub const ELEMENT_PICKED: Tag<PerTab<ElementPick>> = Tag::named("okami_editor::element_picked");
 
 /// What a click picked (the file's entity, whether it toggles), for the
 /// selection, each tab's.
@@ -280,6 +289,23 @@ pub enum PickAsk {
     Place { x: u32, y: u32, point: Vec3, ray: Option<(Vec3, Vec3)> },
 }
 
+/// A Shift-click in brush mode on a CSG object: at this pixel (`toggle`:
+/// Ctrl/Cmd held too, added to the elements selected or taken out).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ElementAsk {
+    pub x: f32,
+    pub y: f32,
+    pub toggle: bool,
+}
+
+/// What an [`ElementAsk`] picked: the vertex, edge or face there (none:
+/// nothing of the object), and whether it toggles.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ElementPick {
+    pub element: Option<okami_protocol::scene::CsgElement>,
+    pub toggle: bool,
+}
+
 /// The view as `view` hands it to `play view` when the play starts.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ViewHandover {
@@ -400,6 +426,7 @@ pub struct EditorParallel {
     pub made_list: Child<MadeList>,
     pub pick: Child<Pick>,
     pub selection: Child<SelectionBlock>,
+    pub elements: Child<Elements>,
     pub playhead: Child<Playhead>,
     pub icons: Child<Icons>,
     pub outline: Child<Outline>,
@@ -423,6 +450,7 @@ impl EditorParallel {
             made_list: Child::default(),
             pick: Child::default(),
             selection: Child::default(),
+            elements: Child::default(),
             playhead: Child::default(),
             icons: Child::default(),
             outline: Child::default(),
@@ -457,6 +485,7 @@ impl Block for EditorParallel {
         self.hide_made = r.child("hide made", HideMade::default());
         self.made_list = r.child("made list", MadeList::default());
         self.pick = r.child("pick", Pick::default());
+        self.elements = r.child("elements", Elements::default());
         self.selection = r.child("selection", SelectionBlock::default());
         self.playhead = r.child("playhead", Playhead::default());
         self.icons = r.child("icons", Icons::new(icons));

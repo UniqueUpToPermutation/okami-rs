@@ -3243,6 +3243,7 @@ dependencies = [
  "okami-core",
  "okami-ecs",
  "okami-engine",
+ "okami-geometry",
  "okami-preview",
  "okami-protocol",
  "okami-sim",

@@ -13,7 +13,7 @@ let hovered = null;
 const BRUSH = `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M20.5 3.5 11 13"/><path d="M14.5 3.5c1.5-.8 4.6 2.6 3.9 3.9L12.6 14l-2.6-2.6z" fill="currentColor" fill-opacity=".25"/><path d="M9.6 12.6c-2.4-.2-4.1 1.4-4.3 3.6-.2 1.7-.9 2.6-2.3 3.3 3.3 1.3 7.4.6 8.6-2.1.6-1.5.3-3.1-.6-3.9z" fill="currentColor" fill-opacity=".55"/></svg>`;
 
 /**
- * @typedef {{ kind: string, image: string | null, src: string | null, key: string | null, current: boolean, style: { size: string, position: string } }} Tile
+ * @typedef {{ kind: string, label?: string, image: string | null, src: string | null, key: string | null, current: boolean, style: { size: string, position: string } }} Tile
  * @param {{ set: string | null, items: Tile[] }[]} groups @param {string | null} message
  */
 function show(groups, message) {
@@ -55,7 +55,11 @@ vscode.postMessage({ type: "ready" });
 function tile(item) {
   const button = document.createElement("button");
   button.className = item.current ? "tile current" : "tile";
-  button.title = `${item.kind}${item.image && !item.src ? " (picture not built)" : ""}\nHover and press 1–9 to bind a key; Backspace unbinds\nDouble-click to open its definition`;
+  const face = /^(type|material):/.test(item.kind);
+  const how = face
+    ? "Click: the selected faces get it; Ctrl/Cmd-click: their brushes taken away\nDouble-click to open its definition"
+    : "Hover and press 1–9 to bind a key; Backspace unbinds\nDouble-click to open its definition";
+  button.title = `${item.label ?? item.kind}${item.image && !item.src ? " (picture not built)" : ""}\n${how}`;
   const picture = document.createElement("div");
   picture.className = "picture";
   if (item.src) {
@@ -70,7 +74,7 @@ function tile(item) {
   if (item.kind) {
     const name = document.createElement("div");
     name.className = "name";
-    name.textContent = item.kind;
+    name.textContent = item.label ?? item.kind;
     button.append(name);
   }
   if (item.key) {
@@ -79,7 +83,7 @@ function tile(item) {
     key.textContent = item.key;
     button.append(key);
   }
-  button.addEventListener("click", () => vscode.postMessage({ type: "pick", kind: item.kind }));
+  button.addEventListener("click", (e) => vscode.postMessage({ type: "pick", kind: item.kind, remove: e.ctrlKey || e.metaKey }));
   button.addEventListener("dblclick", () => vscode.postMessage({ type: "open", kind: item.kind, set: item.set }));
   const enter = () => (hovered = item.kind);
   const leave = () => {
