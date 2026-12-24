@@ -27,6 +27,14 @@ const VERTEX_PX: (f32, f32) = (14.0, 36.0);
 /// How near an edge, if no corner is (at its point nearest the pointer).
 const EDGE_WORLD: f32 = 0.15;
 const EDGE_PX: (f32, f32) = (10.0, 24.0);
+/// How near the pointer a corner (an edge) hidden behind the solid must be,
+/// at most: little, as it lies over a face seen, which it would take clicks
+/// from.
+const HIDDEN_VERTEX_PX: f32 = 8.0;
+const HIDDEN_EDGE_PX: f32 = 5.0;
+/// How many pixels nearer a corner or edge in sight counts than one hidden
+/// behind the solid: enough to win where they fall on one another.
+const IN_SIGHT_PX: f32 = 3.0;
 /// An element near the pointer: its pixels from it, its primitive, itself.
 type Candidate = (f32, Entity, ElementPart);
 /// What a click would pick.
@@ -71,8 +79,10 @@ type SolidKey = (u32, Vec<(Entity, CsgShape, Option<Transform>)>);
 /// the object's solid and at its cutters' own shapes (they have no
 /// surface where they don't cut) for the face under the pointer; the
 /// nearest corner of any primitive within reach of the pointer wins (on the
-/// object or past its outline; one hidden behind the solid doesn't count,
-/// a cutter's always does: its wireframe is drawn on top), else the nearest
+/// object or past its outline, hidden behind the solid or not, those in
+/// sight winning a near tie: [`IN_SIGHT_PX`]; a hidden one within a few
+/// pixels only, [`HIDDEN_VERTEX_PX`], not to take a face's clicks), else
+/// the nearest
 /// edge within reach, else the face hit. Reach is a distance in world units
 /// at the corner's (the edge's nearest point's) depth, so nearer ones are
 /// easier to hit, but at least [`VERTEX_PX`]'s (and [`EDGE_PX`]'s) fewest
@@ -230,8 +240,10 @@ impl Elements {
         let hit = best.map(|(_, primitive, face)| (primitive, face));
 
         // Every primitive's corners and edges on screen, the pointer near
-        // them (on the object or off it, past its outline), those of the
-        // solid's not hidden behind it (a cutter's: drawn on top, always).
+        // them (on the object or off it, past its outline), hidden behind
+        // the solid or not: those in sight win a near tie (a cutter's are,
+        // drawn on top), as a corner behind another one does in a view
+        // straight down an axis. Faces only as seen: the one hit.
         let view_proj = camera.view_proj(size.x / size.y.max(1.0));
         let right = camera.rotation * Vec3::X;
         let reach = |p: Vec3, world: f32, bounds: (f32, f32)| reach(view_proj, size, right, p, world, bounds);
@@ -243,7 +255,8 @@ impl Elements {
             solid.raycast(origin, direction).is_none_or(|(_, t)| t >= along * (1.0 - 1e-3) - 1e-4)
         };
         // (pixels from the pointer, less a little for the primitive under
-        // it: of corners two primitives share, its), the element
+        // it (of corners two primitives share, its) and for being in sight),
+        // the element
         let (mut corner, mut edge): (Option<Candidate>, Option<Candidate>) = (None, None);
         let better = |found: &Option<Candidate>, d: f32| found.as_ref().is_none_or(|(best, ..)| d < *best);
         for &child in children {
@@ -256,17 +269,32 @@ impl Elements {
             let bias = if hit.is_some_and(|(p, _)| p == child) { 0.5 } else { 0.0 };
             for (i, &at) in on_screen.iter().enumerate() {
                 let Some(at) = at else { continue };
-                let d = at.distance(pointer) - bias;
-                if better(&corner, d) && d <= reach(corners[i], VERTEX_WORLD, VERTEX_PX) && (cutter || seen(corners[i])) {
+                let d = at.distance(pointer);
+                if d > reach(corners[i], VERTEX_WORLD, VERTEX_PX) {
+                    continue;
+                }
+                let in_sight = cutter || seen(corners[i]);
+                if !in_sight && d > HIDDEN_VERTEX_PX {
+                    continue;
+                }
+                let d = d - bias - if in_sight { IN_SIGHT_PX } else { 0.0 };
+                if better(&corner, d) {
                     corner = Some((d, child, ElementPart::Vertex(i as u32)));
                 }
             }
             for [a, b] in kind.edges() {
                 let (Some(sa), Some(sb)) = (on_screen[a], on_screen[b]) else { continue };
                 let (d, t) = segment_closest(pointer, sa, sb);
-                let d = d - bias;
                 let near = corners[a].lerp(corners[b], t);
-                if better(&edge, d) && d <= reach(near, EDGE_WORLD, EDGE_PX) && (cutter || seen(near)) {
+                if d > reach(near, EDGE_WORLD, EDGE_PX) {
+                    continue;
+                }
+                let in_sight = cutter || seen(near);
+                if !in_sight && d > HIDDEN_EDGE_PX {
+                    continue;
+                }
+                let d = d - bias - if in_sight { IN_SIGHT_PX } else { 0.0 };
+                if better(&edge, d) {
                     edge = Some((d, child, ElementPart::Edge([a as u32, b as u32])));
                 }
             }
