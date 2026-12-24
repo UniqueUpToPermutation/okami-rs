@@ -123,7 +123,7 @@ pub use skinned_mesh::{
 pub use sky::{SKY_COLOR, SkyColorPass, SkyPrep, SkyRenderer};
 pub use sprite::{SPRITE_COLOR, SPRITE_ID, SpriteColorPass, SpriteIdPass, SpritePrep, SpriteRenderer};
 pub use static_mesh::{MESH_COLOR, MESH_ID, MESH_SHADOW, MeshColorPass, MeshIdPass, MeshPrep, MeshRenderer, MeshShadow};
-pub use target::{CONTEXT, FrameTarget, FrameTargets, OffscreenTarget, SURFACE, TARGET, Target, WindowSurface};
+pub use target::{CONTEXT, FrameTarget, FrameTargets, OffscreenTarget, SURFACE, TARGET, TARGETS, Target, TargetMail, WindowSurface};
 pub use text::{TEXT_COLOR, TEXT_ID, TextColorPass, TextIdPass, TextPrep, TextRenderer};
 
 /// Make the `render` module available to `config/engine.toml` (see

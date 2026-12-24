@@ -5,9 +5,9 @@
 
 use std::sync::Arc;
 
-use okami_block::{Block, Engine, Io, Out, Outbox, Ports, SHOULD_LOOP, Workstream, WorkstreamId};
+use okami_block::{Block, Engine, In, Io, Out, Outbox, Ports, SHOULD_LOOP, Workstream, WorkstreamId};
 use okami_visual::{
-    Gpu, OffscreenTarget, Passes, Target,
+    FRAME, FrameInfo, FrameTargets, Gpu, OffscreenTarget, Passes, TARGET, Target,
     runtime::{RenderSettings, root_with_end},
     wgpu,
 };
@@ -55,18 +55,37 @@ impl Viewport {
 /// editor's `AwaitEditor`). Keeps the workstream looping, as `Repeat`
 /// would. A frame that can't be read is logged (said as an error) and
 /// not sent.
+///
+/// Every step it also mails `views`: the picture of every target a view
+/// was drawn into this step, named (the scene editor's tabs, each a named
+/// target: `TargetMail`); empty when none was drawn.
 #[derive(Ports)]
 pub struct Readback {
     viewport: Viewport,
+    #[input(requests = FRAME)]
+    pub frame: In<Option<FrameInfo>>,
+    #[input(requests = TARGET)]
+    pub targets: In<FrameTargets>,
+    /// The main target's picture, every step.
     #[outbox]
     pub frames: Outbox<Image>,
+    /// Every drawn target's picture, once a step.
+    #[outbox]
+    pub views: Outbox<Vec<Image>>,
     #[output(provides = SHOULD_LOOP)]
     pub again: Out<bool>,
 }
 
 impl Readback {
     pub fn new(viewport: Viewport) -> Self {
-        Self { viewport, frames: Outbox::default(), again: Out::default() }
+        Self {
+            viewport,
+            frame: In::default(),
+            targets: In::default(),
+            frames: Outbox::default(),
+            views: Outbox::default(),
+            again: Out::default(),
+        }
     }
 }
 
@@ -75,10 +94,34 @@ impl Block for Readback {
     fn process(&mut self, io: &Io) {
         *io.write(self.again) = true;
         let (width, height) = self.viewport.size();
-        match self.viewport.offscreen.read_pixels(&self.viewport.gpu) {
-            Ok(pixels) => io.send(self.frames, Image { width, height, pixels }),
-            Err(err) => log::error!("reading the frame back: {err}"),
+        let main = match self.viewport.offscreen.read_pixels(&self.viewport.gpu) {
+            Ok(pixels) => Some(Image { width, height, pixels, target: None }),
+            Err(err) => {
+                log::error!("reading the frame back: {err}");
+                None
+            }
+        };
+        let (frame, targets) = (io.read(self.frame), io.read(self.targets));
+        let mut views = Vec::new();
+        for view in frame.iter().flat_map(|frame| &frame.views) {
+            if views.iter().any(|image: &Image| image.target.as_deref() == Some(view.target.as_str())) {
+                continue;
+            }
+            if view.target == okami_visual::MAIN_TARGET {
+                views.extend(main.clone().map(|image| Image { target: Some(view.target.clone()), ..image }));
+                continue;
+            }
+            let Some(texture) = targets.get(&view.target).and_then(|target| target.offscreen.clone()) else { continue };
+            let (width, height) = texture.size();
+            match texture.read_pixels(&self.viewport.gpu) {
+                Ok(pixels) => views.push(Image { width, height, pixels, target: Some(view.target.clone()) }),
+                Err(err) => log::error!("reading the frame of {} back: {err}", view.target),
+            }
         }
+        if let Some(main) = main {
+            io.send(self.frames, main);
+        }
+        io.send(self.views, views);
     }
 }
 
@@ -105,4 +148,21 @@ pub fn add_render(
     engine.set_icon(id, "device-camera").map_err(|err| err.to_string())?;
     let frames = engine.get(engine.root::<RenderRoot>(id).map_err(|err| err.to_string())?.end).map_err(|err| err.to_string())?.frames;
     Ok((id, frames))
+}
+
+/// What else of a `render` workstream [`add_render`] made is connected
+/// from outside: every drawn target's picture ([`Readback::views`]), and
+/// the inbox named targets are added to and taken from ([`TargetMail`](okami_visual::TargetMail)).
+pub struct RenderPorts {
+    pub views: Outbox<Vec<Image>>,
+    pub targets: okami_block::Inbox<okami_visual::TargetMail>,
+}
+
+/// The [`RenderPorts`] of the render workstream `id` (made by [`add_render`]).
+pub fn render_ports(engine: &Engine, id: WorkstreamId) -> Result<RenderPorts, String> {
+    let root = engine.root::<RenderRoot>(id).map_err(|err| err.to_string())?;
+    let views = engine.get(root.end).map_err(|err| err.to_string())?.views;
+    let begin = engine.get(root.begin).map_err(|err| err.to_string())?;
+    let targets = engine.get(begin.target).map_err(|err| err.to_string())?.targets;
+    Ok(RenderPorts { views, targets })
 }

@@ -81,8 +81,28 @@ Status: **draft** (2026-12-23). Decided by the owner; replaces
      cascades) are skipped with a warning. Play's look-through copies the
      scene camera's lens and placement onto the editor's camera (the View
      stays there), a step behind the game.
-3. **The editor serves several tabs** from one helper: a root per tab, its
-   view and selection on the root.
+3. **The editor serves several tabs** from one helper (owner, 2026-12-23:
+   one helper per VS Code window, shared by its scene tabs):
+   - **3a, the renderer** (built): named targets added and taken away while
+     it runs (`TargetMail` to `Target`'s inbox, tag `TARGETS`); `Readback`
+     mails every drawn target's picture once a step (`views`, each `Image`
+     naming its target); a `PickRequest` names its target, the ID pass
+     drawing one target's picks a frame (others wait for the next).
+   - **3b, tabs in the helper**: every command and event may carry a `tab`;
+     `open { path }` and `close`; a tab is an editor-only entity
+     (`EditorTab`) that is its camera (a `View` into a target named after
+     the tab, showing its root) and **holds the tab's state as components**
+     (its scene, orbit view, gizmo, snap, painting tool, playhead), not
+     maps in blocks; `Selected` stays on the selected entities. Each tab's
+     frames paced on their own, all visible tabs drawn in one render step.
+     `OKAMI_EDITOR=<path>` opens a default tab (`""`) for commands without
+     one: tests, thumbnails.
+   - **3c, Play**: one tab plays at a time; the others stay drawn, read
+     only, until ■. The ECS keeps the other tabs' scenes out of the play's
+     queries (excluded scenes), and ■ clears all but editor-only entities
+     and those scenes.
+   - **3d, the extension**: one helper per window, started with the first
+     scene tab, kept a little after the last closes; lines routed by tab.
 4. **Scenes kept apart**: behaviours' entities by name, tags, `child { tag
    }` within their own scene.
 

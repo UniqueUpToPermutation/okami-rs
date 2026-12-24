@@ -391,7 +391,7 @@ mod tests {
 
     #[test]
     fn a_frame_of_one_colour_is_blank() {
-        let image = |pixels: Vec<u8>| Image { width: 2, height: 1, pixels };
+        let image = |pixels: Vec<u8>| Image { width: 2, height: 1, pixels, target: None };
         assert!(blank(&image(vec![1, 2, 3, 255, 1, 2, 3, 255])));
         assert!(!blank(&image(vec![1, 2, 3, 255, 1, 2, 4, 255])));
     }

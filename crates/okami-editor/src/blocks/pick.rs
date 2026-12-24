@@ -72,8 +72,8 @@ impl Block for Pick {
             && let Some(ask) = self.asked.take()
         {
             let request = match ask {
-                PickAsk::Click { x, y, .. } => PickRequest { x, y, radius: PICK_RADIUS },
-                PickAsk::Place { x, y, .. } => PickRequest { x, y, radius: 0 },
+                PickAsk::Click { x, y, .. } => PickRequest::at(x, y, PICK_RADIUS),
+                PickAsk::Place { x, y, .. } => PickRequest::at(x, y, 0),
             };
             *io.write(self.request) = Some(request);
             self.sent.push_back(ask);

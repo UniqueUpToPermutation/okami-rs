@@ -72,10 +72,11 @@ macro_rules! id_pass {
         impl okami_block::Block for $name {
             fn process(&mut self, io: &okami_block::Io) {
                 let frame = io.read(self.frame);
-                let bundle = frame.as_ref().filter(|_| !io.read(self.picks).is_empty()).map(|frame| {
+                let picks = io.read(self.picks);
+                let bundle = frame.as_ref().and_then(|frame| {
+                    let view = $crate::id_pass::picked_view(frame, &picks)?;
                     let label = concat!("okami ", $kind, " ids");
-                    let view = $crate::id_pass::picked_view(frame);
-                    $crate::draws::record(frame, &io.read(self.list), $crate::Variant::Id, $crate::ID_FORMAT, label, Some(view))
+                    Some($crate::draws::record(frame, &io.read(self.list), $crate::Variant::Id, $crate::ID_FORMAT, label, Some(view)))
                 });
                 *io.write(self.bundle) = bundle.unwrap_or_default();
             }

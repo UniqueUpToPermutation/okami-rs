@@ -1,0 +1,118 @@
+//! Named targets added to the renderer while it runs (`TargetMail`), each
+//! drawn by the view naming it, its own scene's background, read back
+//! together (`Readback::views`); a disabled scene's view not drawn; a
+//! target taken away no longer drawn. (A GPU adapter is needed, as for
+//! the golden tests.)
+
+use std::sync::Arc;
+
+use okami_block::{Delivery, Engine, MailReceiver, MailSender, WorkstreamId};
+use okami_ecs::{Disabled, Ecs, Entity, Parent};
+use okami_preview::{
+    Image,
+    viewport::{Viewport, add_render, render_ports},
+};
+use okami_visual::{
+    Camera, OffscreenTarget, RenderDelta, RenderSceneGlobals, TargetMail, View,
+    glam::Vec4,
+    runtime::{FRAME_DELTA, RenderSettings},
+    wgpu,
+};
+
+struct Rendering {
+    engine: Engine,
+    render: WorkstreamId,
+    deltas: MailSender<RenderDelta>,
+    views: MailReceiver<Vec<Image>>,
+    targets: MailSender<TargetMail>,
+    gpu: okami_visual::Gpu,
+}
+
+impl Rendering {
+    fn new() -> Self {
+        let mut engine = Engine::new();
+        let viewport = Viewport::new((64, 64)).expect("a GPU");
+        let (render, _) = add_render(&mut engine, &viewport, &RenderSettings::default()).unwrap();
+        let ports = render_ports(&engine, render).unwrap();
+        let views = engine.listen(ports.views, Delivery::default()).unwrap();
+        let targets = engine.sender(ports.targets).unwrap();
+        let deltas = engine.sender_tag(FRAME_DELTA).unwrap();
+        Self { engine, render, deltas, views, targets, gpu: viewport.gpu }
+    }
+
+    /// One render step with `delta`: the pictures drawn, by target.
+    fn step(&mut self, delta: RenderDelta) -> Vec<Image> {
+        self.deltas.send(delta);
+        self.engine.workstream_mut(self.render).unwrap().step();
+        self.views.drain().last().expect("the views read back")
+    }
+
+    fn add(&self, name: &str, size: u32) {
+        let texture = Arc::new(OffscreenTarget::new(&self.gpu, size, size, wgpu::TextureFormat::Rgba8UnormSrgb));
+        self.targets.send(TargetMail::Add { name: name.into(), texture });
+    }
+}
+
+/// A scene: a root with its background, and a camera in it drawn into `target`.
+fn scene(delta: &mut RenderDelta, spawn: &mut impl FnMut() -> Entity, colour: Vec4, target: &str) -> Entity {
+    let (root, camera) = (spawn(), spawn());
+    delta.set(root, RenderSceneGlobals { time: 0.0, clear_color: colour });
+    delta.set(camera, Parent::new(root));
+    delta.set(camera, Camera::default());
+    delta.set(camera, View { target: target.into(), shows: None });
+    root
+}
+
+fn centre(image: &Image) -> [u8; 3] {
+    let i = (((image.height / 2) * image.width + image.width / 2) * 4) as usize;
+    [image.pixels[i], image.pixels[i + 1], image.pixels[i + 2]]
+}
+
+fn targets(images: &[Image]) -> Vec<&str> {
+    images.iter().filter_map(|image| image.target.as_deref()).collect()
+}
+
+#[test]
+fn named_targets_are_drawn_by_their_views_each_its_own_scene() {
+    let mut r = Rendering::new();
+    r.add("red", 16);
+    r.add("blue", 24);
+    let ecs = Ecs::new();
+    let mut spawn = || ecs.world_mut().spawn();
+    let mut delta = RenderDelta::default();
+    scene(&mut delta, &mut spawn, Vec4::new(1.0, 0.0, 0.0, 1.0), "red");
+    let blue = scene(&mut delta, &mut spawn, Vec4::new(0.0, 0.0, 1.0, 1.0), "blue");
+
+    let images = r.step(delta);
+    assert_eq!(targets(&images), ["red", "blue"], "both views drawn, in their targets");
+    let (red, blue_image) = (&images[0], &images[1]);
+    assert_eq!((red.width, blue_image.width), (16, 24), "each its target's size");
+    let [r0, _, b0] = centre(red);
+    assert!(r0 > 150 && b0 < 50, "the red scene's background: {:?}", centre(red));
+    let [r1, _, b1] = centre(blue_image);
+    assert!(b1 > 150 && r1 < 50, "the blue scene's background: {:?}", centre(blue_image));
+
+    // A pick in the blue target's picture (24 px): (20, 20) is in it; in
+    // the red one's (16 px) it wouldn't be.
+    let picked = r.engine.listen_tag(okami_visual::PICKED, Delivery::default()).unwrap();
+    let pick = |target: &str| okami_visual::PickRequest { x: 20, y: 20, radius: 0, target: Some(target.into()) };
+    r.engine.sender_tag(okami_visual::PICK).unwrap().send(pick("blue"));
+    r.step(RenderDelta::default());
+    let answer = picked.drain().last().expect("answered");
+    assert_eq!((answer.request.target.as_deref(), answer.region.width), (Some("blue"), 1), "in the blue picture");
+    r.engine.sender_tag(okami_visual::PICK).unwrap().send(pick("red"));
+    r.step(RenderDelta::default());
+    let answer = picked.drain().last().expect("answered");
+    assert_eq!((answer.request.target.as_deref(), answer.region.width), (Some("red"), 0), "outside the red picture");
+
+    // Disabled: the blue scene's view isn't drawn.
+    let mut delta = RenderDelta::default();
+    delta.set(blue, Disabled);
+    assert_eq!(targets(&r.step(delta)), ["red"], "a disabled scene isn't drawn");
+
+    // Taken away: nothing draws into it.
+    r.targets.send(TargetMail::Remove { name: "red".into() });
+    let mut delta = RenderDelta::default();
+    delta.remove::<Disabled>(blue);
+    assert_eq!(targets(&r.step(delta)), ["blue"], "a removed target isn't drawn; the enabled one is");
+}

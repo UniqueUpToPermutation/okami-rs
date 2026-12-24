@@ -20,12 +20,21 @@ pub const PICKED: Tag<Picked> = Tag::named("okami_visual::render::picked");
 
 /// "What's drawn at (`x`, `y`)?": a pixel of the target (from its top
 /// left), and how far around it to look (a square `radius` pixels each
-/// way: thin things are hard to hit exactly).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// way: thin things are hard to hit exactly), in the picture of the view
+/// whose target is `target` (`None`: the main one's, else the first).
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct PickRequest {
     pub x: u32,
     pub y: u32,
     pub radius: u32,
+    pub target: Option<String>,
+}
+
+impl PickRequest {
+    /// At (`x`, `y`) of the main target's picture, `radius` pixels round.
+    pub fn at(x: u32, y: u32, radius: u32) -> Self {
+        Self { x, y, radius, target: None }
+    }
 }
 
 /// The answer to a [`PickRequest`].
@@ -66,8 +75,12 @@ pub(crate) const PICKS: Tag<Vec<PickRequest>> = Tag::named("okami_visual::render
 
 /// The view picks are answered through: the one drawing into
 /// [`MAIN_TARGET`](crate::MAIN_TARGET), else the first.
-pub(crate) fn picked_view(frame: &FrameInfo) -> usize {
-    frame.views.iter().position(|view| view.target == crate::MAIN_TARGET).unwrap_or(0)
+/// The view the frame's picks are in (they all name one target: [`Picks`]).
+pub(crate) fn picked_view(frame: &FrameInfo, picks: &[PickRequest]) -> Option<usize> {
+    match picks.first()?.target.as_deref() {
+        Some(target) => frame.views.iter().position(|view| view.target == target),
+        None => Some(frame.views.iter().position(|view| view.target == crate::MAIN_TARGET).unwrap_or(0)),
+    }
 }
 
 /// Takes the clicks to answer this frame: the [`PickRequest`]s mailed
@@ -84,17 +97,34 @@ pub struct Picks {
     pub requests: Inbox<PickRequest>,
     #[output(provides = PICKS)]
     pub picks: Out<Vec<PickRequest>>,
+    /// Requests for another target than this frame's picks', for the next.
+    #[state]
+    waiting: std::collections::VecDeque<PickRequest>,
 }
 
 #[okami_block::block]
 impl Block for Picks {
     fn process(&mut self, io: &Io) {
-        let ready = io.read(self.frame).as_ref().is_some_and(|f| !f.views.is_empty()) && !io.read(self.target).is_empty();
+        let frame = io.read(self.frame);
+        let ready = frame.as_ref().is_some_and(|f| !f.views.is_empty()) && !io.read(self.target).is_empty();
         let mut picks = io.write(self.picks);
         picks.clear();
-        if ready {
-            picks.extend(io.receive(self.requests));
+        if !ready {
+            return;
         }
+        self.waiting.extend(io.receive(self.requests));
+        // One target a frame (the ID pass draws one view); a pick for a
+        // target no view draws now is dropped.
+        let views = &frame.as_ref().expect("ready").views;
+        let drawn = |pick: &PickRequest| match pick.target.as_deref() {
+            Some(target) => views.iter().any(|view| view.target == target),
+            None => true,
+        };
+        self.waiting.retain(|pick| drawn(pick));
+        let Some(first) = self.waiting.front().map(|pick| pick.target.clone()) else { return };
+        let (now, later): (Vec<_>, Vec<_>) = self.waiting.drain(..).partition(|pick| pick.target == first);
+        picks.extend(now);
+        self.waiting.extend(later);
     }
 }
 
@@ -161,12 +191,9 @@ impl Block for IdPass {
         let (frame, targets) = (io.read(self.frame), io.read(self.target));
         // No frame (no window yet, minimised): requests wait for one.
         let Some(frame) = &*frame else { return };
-        let picked = picked_view(frame);
-        let Some(target) = frame.views.get(picked).and_then(|view| targets.get(&view.target)) else { return };
         let requests: Vec<PickRequest> = io.read(self.picks).clone();
-        if requests.is_empty() {
-            return;
-        }
+        let Some(picked) = picked_view(frame, &requests) else { return };
+        let Some(target) = frame.views.get(picked).and_then(|view| targets.get(&view.target)) else { return };
         let gpu = frame.context.gpu();
         let size = (target.width.max(1), target.height.max(1));
         if self.images.as_ref().is_none_or(|i| i.size != size) {
@@ -202,7 +229,7 @@ impl Block for IdPass {
         let reads: Vec<Read> = requests
             .into_iter()
             .map(|request| {
-                let region = square(request, size);
+                let region = square(&request, size);
                 let buffer = (region.width > 0 && region.height > 0).then(|| copy(&gpu.device, &mut encoder, images, &region));
                 (request, region, buffer)
             })
@@ -239,7 +266,7 @@ impl Block for IdPass {
             if let Some((buffer, padded_row)) = buffer.filter(|_| mapped.contains(&i)) {
                 region.ids = read(&buffer, &region, padded_row);
             }
-            let entity = nearest(&region, request).and_then(entity);
+            let entity = nearest(&region, &request).and_then(entity);
             io.send(self.picked, Picked { request, entity, region });
         }
     }
@@ -276,7 +303,7 @@ impl Images {
 
 /// The square `request` asks about, clipped to a target of `size` (empty,
 /// at the pixel, if the pixel is outside).
-fn square(request: PickRequest, (width, height): (u32, u32)) -> IdRegion {
+fn square(request: &PickRequest, (width, height): (u32, u32)) -> IdRegion {
     let (x0, y0) = (request.x.saturating_sub(request.radius), request.y.saturating_sub(request.radius));
     let x1 = request.x.saturating_add(request.radius).saturating_add(1).min(width);
     let y1 = request.y.saturating_add(request.radius).saturating_add(1).min(height);
@@ -343,7 +370,7 @@ fn read(buffer: &wgpu::Buffer, region: &IdRegion, padded_row: u32) -> Arc<[u32]>
 
 /// The ID nearest the request's pixel in `region` (0s are nothing), the
 /// first in reading order on a tie.
-fn nearest(region: &IdRegion, request: PickRequest) -> Option<u32> {
+fn nearest(region: &IdRegion, request: &PickRequest) -> Option<u32> {
     if region.ids.is_empty() {
         return None;
     }
@@ -374,9 +401,9 @@ mod tests {
 
     #[test]
     fn a_square_is_clipped_to_the_target() {
-        let r = square(PickRequest { x: 1, y: 98, radius: 3 }, (100, 100));
+        let r = square(&PickRequest::at(1, 98, 3), (100, 100));
         assert_eq!((r.x, r.y, r.width, r.height), (0, 95, 5, 5));
-        let outside = square(PickRequest { x: 150, y: 10, radius: 2 }, (100, 100));
+        let outside = square(&PickRequest::at(150, 10, 2), (100, 100));
         assert_eq!(outside.width, 0);
     }
 
@@ -384,9 +411,9 @@ mod tests {
     fn the_nearest_id_wins() {
         // 3x3 around (11, 11): 7 in a corner, 5 beside the centre.
         let r = region(10, 10, 3, &[7, 0, 0, 0, 0, 5, 0, 0, 0]);
-        let request = PickRequest { x: 11, y: 11, radius: 1 };
-        assert_eq!(nearest(&r, request), Some(5));
-        assert_eq!(nearest(&region(10, 10, 3, &[0; 9]), request), None);
+        let request = PickRequest::at(11, 11, 1);
+        assert_eq!(nearest(&r, &request), Some(5));
+        assert_eq!(nearest(&region(10, 10, 3, &[0; 9]), &request), None);
         assert_eq!(r.at(10, 10), 7);
         assert_eq!(r.at(9, 10), 0);
     }

@@ -120,7 +120,7 @@ impl<E: Example> Headless<E> {
     /// unchanged: an empty delta, since the render workstream steps only
     /// when one arrives), answered in it.
     pub fn pick(&mut self, x: u32, y: u32, radius: u32) -> Picked {
-        self.pick.send(PickRequest { x, y, radius });
+        self.pick.send(PickRequest::at(x, y, radius));
         self.sim.frames.send(okami_visual::RenderDelta::default());
         self.sim.draw();
         self.picked.try_recv().expect("the id pass answers in the step that drew it")

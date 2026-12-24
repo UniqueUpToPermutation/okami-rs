@@ -127,12 +127,14 @@ pub enum Event {
     Done,
 }
 
-/// Rendered pixels: RGBA8, sRGB, rows top-down.
-#[derive(Debug, Clone)]
+/// Rendered pixels: RGBA8, sRGB, rows top-down; the target they were
+/// drawn into (`None`: the main one).
+#[derive(Debug, Clone, Default)]
 pub struct Image {
     pub width: u32,
     pub height: u32,
     pub pixels: Vec<u8>,
+    pub target: Option<String>,
 }
 
 impl Image {

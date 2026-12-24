@@ -17,6 +17,21 @@ pub const CONTEXT: Tag<Option<RenderContext>> = Tag::named("okami_visual::render
 /// [`Frame`](crate::Frame) and [`ColorPass`](crate::ColorPass).
 pub const TARGET: Tag<FrameTargets> = Tag::named("okami_visual::render::target");
 
+/// The tag of [`Target`]'s inbox for named targets added and taken away
+/// while it runs ([`TargetMail`]).
+pub const TARGETS: Tag<TargetMail> = Tag::named("okami_visual::render::targets");
+
+/// A named target added to the renderer, or taken away, while it runs:
+/// an editor tab's picture as the tab opens and closes.
+#[derive(Clone)]
+pub enum TargetMail {
+    /// Draw the views whose target is `name` into `texture` (the main
+    /// target's format) from the next frame on; replaces one of that name.
+    Add { name: String, texture: Arc<OffscreenTarget> },
+    /// No longer: views naming it are skipped.
+    Remove { name: String },
+}
+
 /// The tag of the render workstream's inbox for [`WindowSurface`]s.
 pub const SURFACE: Tag<WindowSurface> = Tag::named("okami_visual::render::surface");
 
@@ -66,6 +81,8 @@ pub struct FrameTarget {
     pub height: u32,
     /// Taken (and presented) by TonemapPass.
     pub(crate) present: Mutex<Option<wgpu::SurfaceTexture>>,
+    /// An offscreen target's texture, to read the frame back from.
+    pub offscreen: Option<Arc<OffscreenTarget>>,
 }
 
 /// This frame's targets by name: [`MAIN_TARGET`](crate::MAIN_TARGET) (the
@@ -106,6 +123,9 @@ pub struct Target {
     /// A window to draw into, from the startup workstream.
     #[inbox(capacity = 2, provides = SURFACE)]
     pub surface: Inbox<WindowSurface>,
+    /// Named targets added and taken away ([`TARGETS`]).
+    #[inbox(provides = TARGETS)]
+    pub targets: Inbox<TargetMail>,
     #[output(provides = CONTEXT)]
     pub context: Out<Option<RenderContext>>,
     #[output(provides = TARGET)]
@@ -117,6 +137,7 @@ pub struct Target {
     #[state]
     pending: Option<RenderContext>,
     /// Images drawn into by views naming them.
+    #[state]
     named: Vec<(String, Arc<OffscreenTarget>)>,
 }
 
@@ -145,8 +166,15 @@ impl Target {
     /// ([`View::target`](crate::View::target)): another editor tab's
     /// picture, say. It must have the main target's format.
     pub fn with_named(mut self, name: impl Into<String>, texture: Arc<OffscreenTarget>) -> Self {
-        self.named.push((name.into(), texture));
+        self.add(name.into(), texture);
         self
+    }
+
+    fn add(&mut self, name: String, texture: Arc<OffscreenTarget>) {
+        match self.named.iter_mut().find(|(n, _)| *n == name) {
+            Some((_, old)) => *old = texture,
+            None => self.named.push((name, texture)),
+        }
     }
 }
 
@@ -161,9 +189,15 @@ impl Block for Target {
         if let Some(context) = self.pending.take() {
             *io.write(self.context) = Some(context);
         }
-        let offscreen = |texture: &OffscreenTarget| {
+        for mail in io.receive(self.targets) {
+            match mail {
+                TargetMail::Add { name, texture } => self.add(name, texture),
+                TargetMail::Remove { name } => self.named.retain(|(n, _)| *n != name),
+            }
+        }
+        let offscreen = |texture: &Arc<OffscreenTarget>| {
             let (view, width, height) = texture.current();
-            FrameTarget { view, width, height, present: Mutex::new(None) }
+            FrameTarget { view, width, height, present: Mutex::new(None), offscreen: Some(texture.clone()) }
         };
         let main = match &mut self.output {
             None => None,
@@ -212,7 +246,7 @@ fn next_surface_texture(
         _ => return None,
     };
     let view = texture.texture.create_view(&Default::default());
-    Some(FrameTarget { view, width, height, present: Mutex::new(Some(texture)) })
+    Some(FrameTarget { view, width, height, present: Mutex::new(Some(texture)), offscreen: None })
 }
 
 /// A texture to render into instead of a window surface: give it to

@@ -151,7 +151,7 @@ mod tests {
         let network = add_network::<crate::Command>(&mut engine, Box::new(out.clone()), "test").unwrap();
         let encoder = add_encoder(&mut engine, 85, network.inbox).unwrap();
         let (frames, unsent) = (encoder.sender(&engine).unwrap(), encoder.listen_unsent(&mut engine).unwrap());
-        let image = || Image { width: 4, height: 4, pixels: vec![200; 4 * 4 * 4] };
+        let image = || Image { width: 4, height: 4, pixels: vec![200; 4 * 4 * 4], target: None };
         frames.send(image());
         frames.send(image());
         // Each stepped once it has mail (Begin waits for it, with no time
