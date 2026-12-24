@@ -756,8 +756,15 @@ impl Session {
     /// Draw `text` (a scene file): the number of its entities, or why not.
     pub fn scene(&mut self, text: &str) -> Result<usize, String> {
         let said = self.command(SceneCommand::Scene { text: text.to_owned(), path: None });
-        // Placed: the scene's entities are in the world from the next step.
+        // Placed: the scene's entities are in the world from the next step,
+        // an edit's shown (swapped in) a step after they are.
         self.step(false);
+        for _ in 0..10 {
+            if !self.tab_state::<blocks::SceneTextState>().swapping() {
+                break;
+            }
+            self.step(false);
+        }
         said.into_iter()
             .find_map(|event| match event {
                 SceneEvent::Loaded { entities } => Some(Ok(entities)),
@@ -892,6 +899,11 @@ impl Session {
     /// to see it).
     pub fn gizmo(&mut self) -> Option<Gizmo> {
         self.step(false);
+        self.tab_state::<blocks::GizmoState>().gizmo()
+    }
+
+    /// The gizmo as the last step left it (no step taken).
+    pub fn gizmo_drawn(&self) -> Option<Gizmo> {
         self.tab_state::<blocks::GizmoState>().gizmo()
     }
 

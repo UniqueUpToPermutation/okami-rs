@@ -202,18 +202,32 @@ impl PlayPhase {
 
 /// The edited scene: its root (the entity whose `PrefabInstance` places it, once
 /// it's in the world), how many entities its file has, and which text it
-/// is (a count of texts loaded).
+/// is (a count of texts loaded). Always the scene on screen: while an
+/// edit's new scene is made (hidden, a step or two), this is still the old
+/// one, and the new one is [`pending`](Self::pending): what looks or is
+/// drawn (the view's camera, the gizmo, the outline, picks) agrees with
+/// the picture, and what readies the new one (selection marks, hiding)
+/// can see it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Edited {
     pub root: Option<Entity>,
     pub entities: usize,
     pub generation: u64,
+    /// An edit's new scene, made but not shown yet: its root and its file's
+    /// entity count.
+    pub pending: Option<(Entity, usize)>,
 }
 
 /// The file's entities that are [`Scene2D`](okami_sim::Scene2D)s.
 pub type Scenes2D = Query<(okami_sim::Scene2D, PrefabIndex)>;
 
 impl Edited {
+    /// The scene an edit is making, as an `Edited` of its own (none: none is).
+    pub fn pending(&self) -> Option<Edited> {
+        let (root, entities) = self.pending?;
+        Some(Edited { root: Some(root), entities, generation: self.generation, pending: None })
+    }
+
     /// Whether the file is a 2D scene: one of its own entities has a
     /// [`Scene2D`](okami_sim::Scene2D) (its top one, as written; a scene
     /// nested in it doesn't make it 2D). The view is flat, the gizmo too.

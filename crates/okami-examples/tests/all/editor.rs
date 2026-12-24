@@ -396,6 +396,7 @@ fn a_scene_from_text_is_drawn_and_its_entities_moved_turned_and_scaled_with_the_
     session.set_through(true);
     assert!(!session.through());
 
+    edits_keep_the_picture(&mut session);
     selection_outlined(&mut session);
     hidden_tab_is_disabled(&mut session);
     several_move(&mut session);
@@ -509,6 +510,31 @@ fn two_tabs(session: &mut Session) {
 /// brighter; none when nothing is.
 /// A tab that isn't visible switches its scene off: the edited root
 /// `Disabled` (not drawn), on again when it's shown.
+/// While an edit's new scene is made (hidden, the old one still shown),
+/// the editor goes on with the scene on screen: every frame through the
+/// scene camera's exposure (not the orbit camera's own: the whole picture
+/// changed for a frame), the gizmo on the selected entity throughout.
+fn edits_keep_the_picture(session: &mut Session) {
+    let scene = SCENE.replace("[entity.Camera]\n", "[entity.Camera]\nexposure = 2.5\n");
+    assert_eq!(session.scene(&scene), Ok(2));
+    session.select(Some(1));
+    for _ in 0..3 {
+        session.render().unwrap();
+    }
+    assert_eq!(session.view().camera.exposure, 2.5, "the scene camera's exposure");
+    assert!(session.gizmo_drawn().is_some());
+    for n in 1..=4 {
+        let edited = scene.replace("translation = [0, 0, 0]", &format!("translation = [0.{n}, 0, 0]"));
+        session.queue(SceneCommand::Scene { text: edited, path: None });
+        for frame in 0..5 {
+            session.render().unwrap();
+            assert_eq!(session.view().camera.exposure, 2.5, "edit {n}, frame {frame}: the scene camera's exposure");
+            assert!(session.gizmo_drawn().is_some(), "edit {n}, frame {frame}: the gizmo on the cube");
+        }
+    }
+    session.select(None);
+}
+
 fn hidden_tab_is_disabled(session: &mut Session) {
     let disabled = |session: &Session| {
         let world = session.world();
@@ -721,9 +747,6 @@ fn csg_faces_picked(session: &mut Session) {
     }
 }
 
-/// A mesh dropped without a material wears the engine's default one
-/// (`engine:materials/default.gen.toml`): a purple and orange checker,
-/// both colours somewhere on the cube.
 /// Brush mode on a CSG object (csg.md §9): what its face brushes made is
 /// `Hidden` (not drawn, not picked), its meshes still drawn; back when
 /// brush mode goes off.
@@ -775,6 +798,9 @@ fn csg_brush_mode_hides_what_faces_made(session: &mut Session) {
     session.select(None);
 }
 
+/// A mesh dropped without a material wears the engine's default one
+/// (`engine:materials/default.gen.toml`): a purple and orange checker,
+/// both colours somewhere on the cube.
 fn default_material(session: &mut Session) {
     let plain = SCENE.replace("material = \"#cube.material\"\n", "").replace("color = [1, 0, 0, 1]\n", "");
     assert!(!plain.contains("material ="));

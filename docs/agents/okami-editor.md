@@ -124,13 +124,21 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
   once nothing is placed from it. **An edit's scene is swapped in
   without a blank frame** (`SceneTextState::showing`): the new root is
   `Disabled` and the tab's `View` stays on the old one until the new
-  root has its entities (a step or two: its data is set in the asset
-  section, then database store expands it). That step, when what's made
-  of its entities is made too (the CSG keeper's meshes), the view moves
-  to it and the old root goes. Not on ▶, ■ or `close`: those swap at
+  root has had its entities a step (they come a step or two after: its
+  data is set in the asset section, then database store expands it; the
+  step they're there, what's made of them is made: the CSG keeper's
+  meshes, the selection's marks, the playhead's poses). Then the view
+  moves to it and the old root goes. Not on ▶, ■ or `close`: those swap at
   once (two scenes must never play). A text that doesn't load is an `error`;
   the last stays. Says `loaded { entities }`. `EDITED` is the edited scene
-  for the others (its root, its count, a generation per text). Made again
+  for the others (its root, its count, a generation per text): **always
+  the scene on screen**, an edit's coming one its `pending` meanwhile.
+  What looks or draws (the view's scene camera and its exposure, the
+  gizmo, the outline, picks) goes on with the old; what readies the new
+  (`selection`'s marks, `playhead`, `hide made`) does both. When the
+  blocks were told the new root at once, the view lost the scene camera
+  for a frame (the orbit camera's own exposure and tone mapping: the
+  whole picture flickered) and the gizmo and outline went. Made again
   from the text on ▶ and after ■; texts that come meanwhile wait.
 - `gizmo` (`GizmoBlock`): the mode, snapping, the pointer on the gizmo:
   drags → `Store<Transform>`, `moving`/`moved` (below); drawn on top

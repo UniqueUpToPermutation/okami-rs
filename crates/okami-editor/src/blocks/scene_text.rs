@@ -37,10 +37,16 @@ pub struct SceneTextState {
     /// [`Disabled`](okami_ecs::Disabled), its view not drawn.
     hidden: bool,
     /// An edit's new scene, placed but not yet shown: `Disabled` until its
-    /// entities are in the world (its root has children), the view still on
-    /// the old scene. Shown that step, when what's made of its entities
-    /// (CSG meshes) is made too; the old one goes the same step.
+    /// entities have been in the world a step (its root has children, and
+    /// had them the step before: what's made of them then, CSG meshes and
+    /// the selection's marks, is there too), the view still on the old
+    /// scene; then shown, and the old one goes the same step.
     showing: bool,
+    /// The new scene's entities were there last step: shown this one.
+    ready: bool,
+    /// The scene on screen while `showing`: what the blocks are told is
+    /// edited ([`Edited`]'s `pending` the new one).
+    shown: Edited,
 }
 
 impl okami_ecs::Component for SceneTextState {}
@@ -49,6 +55,11 @@ impl SceneTextState {
     /// The edited scene, as the last step left it.
     pub fn edited(&self) -> Edited {
         self.edited
+    }
+
+    /// Whether an edit's new scene is being made, the old one still shown.
+    pub fn swapping(&self) -> bool {
+        self.showing
     }
 }
 
@@ -160,7 +171,11 @@ impl SceneText {
         io.write(self.globals).set(root, RenderSceneGlobals { time: 0.0, clear_color: self.clear_color });
         // An edit's, over one shown: hidden a step, the old shown meanwhile.
         let swap = edit && !state.hidden && (state.edited.root.is_some() || state.showing);
+        if swap && !state.showing {
+            state.shown = state.edited; // the one on screen, till the new one is
+        }
         state.showing = swap;
+        state.ready = false;
         if swap {
             io.write(self.disabled).set(root, okami_ecs::Disabled);
         } else {
@@ -259,8 +274,11 @@ impl Block for SceneText {
             let root = state.scene.as_ref().and_then(|scene| roots.iter().find(|(_, (p,))| &p.prefab == scene).map(|(e, _)| e));
             // An edit's scene, a step on: shown, and the old ones go (below).
             let expanded = |root: Entity| state.entities == 0 || io.read(self.children).view().get(root).is_some();
-            if state.showing
-                && let Some(root) = root.filter(|&r| expanded(r))
+            let built = root.filter(|&r| expanded(r));
+            if state.showing && built.is_some() && !state.ready {
+                state.ready = true; // shown next step, its marks and meshes made
+            } else if state.showing
+                && let Some(root) = built
             {
                 state.showing = false;
                 io.write(self.shows).set(tab, View { target: target_name(id), shows: Some(root) });
@@ -271,8 +289,13 @@ impl Block for SceneText {
             if state.showing {
                 showing.push(tab);
             }
-            state.edited = Edited { root, entities: state.entities, generation: state.generation };
-            edited_out.insert(tab, state.edited);
+            state.edited = Edited { root, entities: state.entities, generation: state.generation, pending: None };
+            // The blocks are told the scene on screen (and the one coming).
+            let told = match state.showing {
+                true => Edited { pending: root.map(|r| (r, state.entities)), ..state.shown },
+                false => state.edited,
+            };
+            edited_out.insert(tab, told);
             io.write(self.states).set(tab, state);
         }
         io.write(self.events).extend(events);

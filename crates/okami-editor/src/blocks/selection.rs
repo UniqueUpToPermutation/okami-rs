@@ -181,12 +181,16 @@ impl Block for SelectionBlock {
                 } else {
                     let active = state.active();
                     let shapes = shapes.view();
-                    wanted.extend(state.selected.iter().filter_map(|&i| {
-                        let entity = edited.entity(&entities, i)?;
-                        let face = state.face.as_deref().filter(|_| Some(i) == active);
-                        let face = face.and_then(|name| shapes.get(entity)?.0.face_index(name));
-                        Some((entity, Selected { active: Some(i) == active, face }))
-                    }));
+                    // In the scene on screen, and in an edit's coming one
+                    // (marked before it's shown: the gizmo on it from its first frame).
+                    for scene in [Some(edited), edited.pending()].into_iter().flatten() {
+                        wanted.extend(state.selected.iter().filter_map(|&i| {
+                            let entity = scene.entity(&entities, i)?;
+                            let face = state.face.as_deref().filter(|_| Some(i) == active);
+                            let face = face.and_then(|name| shapes.get(entity)?.0.face_index(name));
+                            Some((entity, Selected { active: Some(i) == active, face }))
+                        }));
+                    }
                 }
             }
             io.write(self.events).extend(events.into_iter().map(|event| TabEvent::new(id.clone(), event)));

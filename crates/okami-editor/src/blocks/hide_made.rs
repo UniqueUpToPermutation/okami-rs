@@ -107,14 +107,16 @@ impl Block for HideMade {
                     state.brush = on;
                 }
             }
-            let root = edited.get(&tab).and_then(|e| e.root);
-            roots.extend(root);
+            let edited = edited.get(&tab).copied().unwrap_or_default();
+            // The scene on screen, and an edit's coming one (its object
+            // hidden as it's made, before it's shown).
+            let scenes: Vec<Entity> = [edited.root, edited.pending.map(|(r, _)| r)].into_iter().flatten().collect();
+            roots.extend(&scenes);
             if state.brush
                 && !play.of(id).playing()
-                && let (Some(root), Some(index)) = (root, selection.and_then(SelectionState::active))
-                && let Some(object) = csg_of_index(root, index, &indices, &parents, &csgs)
+                && let Some(index) = selection.and_then(SelectionState::active)
             {
-                objects.push(object);
+                objects.extend(scenes.iter().filter_map(|&root| csg_of_index(root, index, &indices, &parents, &csgs)));
             }
             io.write(self.states).set(tab, state);
         }

@@ -50,14 +50,18 @@ pub(super) fn brush_grid(
         }
     };
     let (selected, parents) = (selected.view(), parents.view());
-    let mut at = selected.iter().find(|(_, (s,))| s.active).map(|(e, _)| e);
-    while let Some(entity) = at {
-        if let Some(found) = in_file(entity) {
-            return Some(found);
+    // The active marks (an edit's coming scene is marked too): the one in
+    // the scene on screen.
+    selected.iter().filter(|(_, (s,))| s.active).find_map(|(active, _)| {
+        let mut at = Some(active);
+        while let Some(entity) = at {
+            if let Some(found) = in_file(entity) {
+                return Some(found);
+            }
+            at = parents.get(entity).map(|(p,)| p.get());
         }
-        at = parents.get(entity).map(|(p,)| p.get());
-    }
-    None
+        None
+    })
 }
 
 /// A pixel grid as the tool paints it: a voxel grid one layer deep (its

@@ -70,8 +70,10 @@ impl Block for Playhead {
         for (tab, (EditorTab { id }, state)) in tabs.view().iter() {
             let mut state = state.cloned().unwrap_or_default();
             let phase = play.of(id);
-            let root = edited_all.get(&tab).and_then(|e| e.root);
-            let ours = |e| in_scene(&parents, e, root);
+            let edited = edited_all.get(&tab).copied().unwrap_or_default();
+            // The scene on screen, and an edit's coming one (posed before it's shown).
+            let pending = edited.pending.map(|(r, _)| r);
+            let ours = |e| in_scene(&parents, e, edited.root) || (pending.is_some() && in_scene(&parents, e, pending));
             let mut due = false;
             for command in commands_for(&commands, id) {
                 match command {
