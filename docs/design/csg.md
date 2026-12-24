@@ -25,6 +25,12 @@ face and what material to use."
    editor); nothing baked into content.
 4. **A collider by default**, from the solid's triangles. Opting faces out
    can come later.
+5. **Face brushes inline** in the scene file to start; named sets in
+   content later.
+6. **No nesting**: a primitive is a box or a wedge, never a CSG object.
+7. **Subtractions always after unions**, whatever the children's order
+   (as Hammer's carving). Intersections come between the two: unions,
+   then intersections, then subtractions, each in child order.
 
 ## 1. Words
 
@@ -78,8 +84,9 @@ faces.slope = { type = "material", material = "materials/planks.gen.toml#planks.
   none; `grid` (snap, default 1/64): what positions are rounded to before
   CSG, so edits come out the same each time.
 - **`CsgShape`** (a primitive): `shape`, `op` (`union`, the default;
-  `subtract`; `intersect`), `faces` (a face brush by face name). Applied in
-  child order: each primitive combines with what the ones before it made.
+  `subtract`; `intersect`), `faces` (a face brush by face name). Applied
+  unions first, then intersections, then subtractions (decision 7), each
+  in child order.
   A subtracted primitive's faces finish the hole it cuts (turned inside
   out): `faces` on a subtract are the hole's.
 - **Shapes**, centred on their entity:
@@ -88,9 +95,8 @@ faces.slope = { type = "material", material = "materials/planks.gen.toml#planks.
   - `wedge { size }`: a box with its top edge at the front dropped to the
     bottom, a ramp up towards −z. Faces `bottom`, `back`, `slope`,
     `left`, `right`.
-- **Face brushes inline**, as above, to start. Named sets (a generator's
-  `face_brushes` output, as content brushes' `brushes`) are §8's open
-  question 1.
+- **Face brushes inline**, as above (decision 5). Named sets (a
+  generator's `face_brushes` output, as content brushes' `brushes`) later.
 
 ## 3. The geometry
 
@@ -171,7 +177,7 @@ Tangents from the projection, for normal maps.
 
 - A CSG object's primitives in the Scene panel like any children: add a
   box or wedge (right-click ▸ Add Entity ▸ CSG ▸ Box / Wedge, under the
-  object), reorder (= the order of operations), the gizmo moves, turns and
+  object), reorder (the order within each kind of operation), the gizmo moves, turns and
   scales them; a subtract or intersect primitive drawn as a wireframe
   (debug drawing) when selected, since it has no faces of its own.
 - **Face mode** (a key, like B for painting): a click picks a face: the
@@ -197,13 +203,7 @@ Tangents from the projection, for normal maps.
 5. **The editor**: adding primitives, face mode, dropping materials,
    wireframes for subtract and intersect.
 
-## 8. Open
+## 8. Answered (owner, 2026-12-24)
 
-1. Face brushes inline (as §2) or named in sets in content (a generator's
-   `face_brushes` output, the palette showing them, one `stone` changed
-   everywhere)? Inline first, sets later?
-2. Should a primitive be able to be a CSG object itself (nesting), or is
-   one level enough for now?
-3. Is the order of children the order of operations, or should
-   subtractions always come after unions (as Hammer's carve), whatever
-   their order?
+Inline face brushes first (decision 5); no nesting (decision 6);
+subtractions after unions (decision 7).
