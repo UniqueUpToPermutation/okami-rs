@@ -455,7 +455,8 @@ Where the code differs from the plan above, and why:
 ## As built (step 4: the painting tool)
 
 - **The toolbar's brush (B)**: a fourth mode beside move, rotate and scale
-  (`GizmoMode::Paint`: no gizmo), shown only when the game registered
+  (`GizmoMode::Paint`: no gizmo; since csg.md §9 step 1, brush mode: a
+  toggle, `brush { on }`, painting only a selected grid), shown only when the game registered
   brush types (`ready { voxel_kinds }`: `VoxelTypes::kinds`, carried by
   the play's `AwaitPlay::voxel_kinds` as its editor blocks are). While
   painting, the toolbar shows a replace toggle; the kind is picked in the

@@ -1350,8 +1350,13 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   W / E / R with no modifier; the mode kept in
   the webview's state and sent as `gizmo { mode }` again when a helper is
   `ready`, and remembered by the extension for a restart); **the
-  painting tool** (a fourth mode, the brush, B; shown only when `ready {
-  voxel_kinds }` names some: the kind is picked in the Brush Palette
+  painting tool** (**brush mode**: B or the brush button, a toggle apart
+  from W/E/R (csg.md §9), sent as `brush { on }`, kept in the webview's
+  state and remembered by the extension; it paints only while the
+  helper's `paint_sets` names a `base` (a grid selected; through
+  `paint-allowed`), the tools and badge shown only then, the Brush
+  Palette saying "Select a grid to paint." otherwise (`paletteEmpty`);
+  the button shown only when `ready { voxel_kinds }` names some: the kind is picked in the Brush Palette
   view (no dropdown; the first kind until then), a replace toggle and a
   rectangle toggle (`shape`; Shift while dragging raises it into a box,
   the badge says so) beside the

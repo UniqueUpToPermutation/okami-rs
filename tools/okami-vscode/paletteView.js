@@ -50,10 +50,10 @@ function register(context, log) {
       post({ type: "palette", groups: [], empty: "Open a scene." });
       return;
     }
-    const groups = palette
+    const groups = !editor.paintBase ? [] : palette
       .paletteGroups(editor, keys, (file) => webview.asWebviewUri(vscode.Uri.file(file)).toString())
       .map((g) => ({ set: g.set, items: g.items.map((item) => ({ ...item, set: g.set, style: palette.partStyle(item.part) })) }));
-    const empty = groups.length ? null : (editor.paintSets || []).length ? "No brushes in this grid's sets." : "The game has no brushes.";
+    const empty = palette.paletteEmpty(editor, groups);
     post({ type: "palette", groups, empty });
   };
 

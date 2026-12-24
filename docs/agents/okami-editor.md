@@ -141,8 +141,12 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
   are `paint`'s instead (a left press and its drag; the right button
   still turns the view).
 - `paint` (`Paint`): the painting tool (brushes.md, "As built (step
-  4)"): the grid painted (the selected one, the one holding what's
-  selected, else the file's only one), the ray through its cells
+  4)"), on while brush mode is (`brush { on }`, csg.md §9): the grid
+  painted is `brush_grid`'s (the selected one, or the one holding what's
+  selected; nothing else: nothing painted, clicks select, the view and
+  the gizmo asking the same function), said with its sets as
+  `paint_sets { sets, base }` (`base`: `voxels`, `pixels`, none; held
+  while the selection is marked again after an edit), the ray through its cells
   (`VoxelGrid::raycast`), the cell a click would change drawn as a ghost
   with the face it grows from, its layer's grid and a line to the floor;
   a press and its drag → a stroke on one plane, the grid written as it

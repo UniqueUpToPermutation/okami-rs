@@ -2,7 +2,7 @@
 
 use okami_block::{Block, In, Io, Out, Outbox, Ports};
 use okami_ecs::{EditorOnly, Entity, Parent, Query, PrefabIndex, Store, WorldTransform};
-use okami_protocol::scene::{GizmoMode, PointerButton, PointerKind, SceneCommand, SceneEvent, TabCommand, TabEvent};
+use okami_protocol::scene::{PointerButton, PointerKind, SceneCommand, SceneEvent, TabCommand, TabEvent};
 use okami_visual::{
     Camera, PlacedCamera, Transform,
     glam::{Mat4, Vec2, Vec3},
@@ -38,7 +38,8 @@ pub struct ViewState {
     /// Home once the scene is placed (it was loaded, or Home asked).
     home_pending: bool,
     looking: Looking,
-    /// The painting tool's in use: left presses are its.
+    /// Brush mode is on: left presses are the painting tool's while a grid
+    /// is selected.
     painting: bool,
     /// A left press of the painting tool's is held: its moves aren't the view's.
     paint_press: bool,
@@ -135,6 +136,14 @@ pub struct View {
     pub parents: In<Query<(Parent,)>>,
     #[input]
     pub scenes_2d: In<Scenes2D>,
+    /// What brush mode paints ([`super::paint::brush_grid`]): left presses
+    /// are the painting tool's only with a grid selected.
+    #[input]
+    pub grids: In<super::paint::Grids>,
+    #[input]
+    pub pixel_grids: In<super::paint::PixelGrids>,
+    #[input]
+    pub selected: In<Query<(super::Selected,)>>,
     #[output]
     pub states: Out<Store<ViewState>>,
     #[output]
@@ -359,7 +368,7 @@ impl Block for View {
             for command in commands_for(&commands, id) {
                 match *command {
                     SceneCommand::Home => state.home_pending = true,
-                    SceneCommand::Gizmo { mode } => state.painting = mode == GizmoMode::Paint,
+                    SceneCommand::Brush { on } => state.painting = on,
                     SceneCommand::Through { on } => state.set_through(on, &placed, &scene),
                     SceneCommand::Place { x, y } if !phase.playing() => {
                         let point = state.drop_point(x, y, size, &placed, &scene);
@@ -370,9 +379,13 @@ impl Block for View {
                 }
             }
 
+            // Painting: brush mode on and a grid selected.
+            let painting = state.painting
+                && !phase.playing()
+                && super::paint::brush_grid(&edited, &io.read(self.grids), &io.read(self.pixel_grids), &io.read(self.selected), &io.read(self.parents))
+                    .is_some();
             for pointer in pointers.get(&tab).into_iter().flatten() {
                 // Painting: a left press, its drag and its release are `paint`'s.
-                let painting = state.painting && !phase.playing();
                 if pointer.kind == PointerKind::Down && pointer.button == PointerButton::Left && !pointer.shift && painting {
                     state.paint_press = true;
                 }

@@ -84,6 +84,11 @@ test("Ctrl or Cmd pressed and let go with the pointer still: the pointer said ag
   await import(pathToFileURL(path.join(__dirname, "..", "media", "sceneView.js")).href);
   page.fire("window", "message", { data: { type: "event", event: { type: "ready", voxel_kinds: ["wall"] } } });
   page.fire("window", "message", { data: { type: "event", event: { type: "frame", width: 200, height: 100, jpeg: "" } } });
+  // Brush mode on (as the page was left), but no grid selected: nothing painted, no badge.
+  assert.strictEqual(page.byId("paint-mode").className, "", "no grid selected: no painting");
+  assert.ok(!page.byId("paint-tools").classList.contains("on"));
+  page.fire("window", "message", { data: { type: "paint-allowed", kinds: null, base: "voxels" } });
+  assert.ok(page.byId("paint-tools").classList.contains("on"), "a grid selected: its tools");
   const still = { clientX: 50, clientY: 40, button: 0, pointerId: 1, ctrlKey: false, metaKey: false, shiftKey: false };
   page.fire("viewport", "pointermove", still);
   await new Promise((resolve) => setTimeout(resolve, 5));
@@ -175,7 +180,12 @@ test("Ctrl or Cmd pressed and let go with the pointer still: the pointer said ag
   page.sent.length = 0;
   page.fire("viewport", "dblclick", still);
   assert.deepStrictEqual(page.sent.filter((m) => m.type === "show_properties"), [], "not painting");
+  // W changes the gizmo's mode, not brush mode: B turns it off.
   page.fire("window", "keydown", { key: "w", repeat: false, ctrlKey: false, metaKey: false, altKey: false, target: {}, preventDefault() {} });
+  page.fire("viewport", "dblclick", still);
+  assert.deepStrictEqual(page.sent.filter((m) => m.type === "show_properties"), [], "still painting after W");
+  assert.deepStrictEqual(page.sent.map((m) => m.command).filter((c) => c && c.type === "brush"), [], "W leaves brush mode alone");
+  page.fire("window", "keydown", { key: "b", repeat: false, ctrlKey: false, metaKey: false, altKey: false, target: {}, preventDefault() {} });
   page.fire("viewport", "dblclick", still);
   assert.deepStrictEqual(page.sent.filter((m) => m.type === "show_properties").length, 1, "a double-click opens Properties");
   // Not while playing: the keys are the game's.

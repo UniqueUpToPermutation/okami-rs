@@ -551,6 +551,8 @@ pub struct Session {
     /// The painted grid's brush sets, every time they're said
     /// (`paint_sets`), in order.
     pub paint_sets: Vec<Vec<String>>,
+    /// The brush base said with each (`paint_sets`' `base`).
+    pub paint_bases: Vec<Option<okami_protocol::scene::BrushBase>>,
     /// The content brush sets it said, with their tiles' icons
     /// (`brush_sets`), in order.
     pub brush_sets: Vec<(Vec<okami_protocol::scene::VoxelSet>, Vec<okami_protocol::scene::VoxelIcon>)>,
@@ -616,6 +618,7 @@ impl Session {
                 voxel_icons: Vec::new(),
                 voxel_sets: Vec::new(),
                 paint_sets: Vec::new(),
+                paint_bases: Vec::new(),
                 brush_sets: Vec::new(),
                 threads,
                 stopped: false,
@@ -677,7 +680,10 @@ impl Session {
                     self.voxel_icons = voxel_icons.clone();
                     self.voxel_sets = voxel_sets.clone();
                 }
-                SceneEvent::PaintSets { sets } => self.paint_sets.push(sets.clone()),
+                SceneEvent::PaintSets { sets, base } => {
+                    self.paint_sets.push(sets.clone());
+                    self.paint_bases.push(*base);
+                }
                 SceneEvent::BrushSets { sets, icons } => self.brush_sets.push((sets.clone(), icons.clone())),
                 _ => {}
             }
@@ -774,6 +780,11 @@ impl Session {
 
     pub fn set_mode(&mut self, mode: GizmoMode) {
         self.command(SceneCommand::Gizmo { mode });
+    }
+
+    /// Brush mode on or off (B).
+    pub fn set_brush(&mut self, on: bool) {
+        self.command(SceneCommand::Brush { on });
     }
 
     pub fn set_snap(&mut self, snap: Snap) {

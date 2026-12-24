@@ -57,6 +57,7 @@ const COMMIT_MS = 400;
  *   voxelIcons: { kind: string, image: string, part?: number[] }[],
  *   voxelSets: { name: string, kinds: string[] }[],
  *   paintSets: string[],
+ *   paintBase: string | null,
  *   paintKind: string | null,
  *   pickKind: (kind: string) => void,
  *   iconFile: (image: string) => string | null,
@@ -184,6 +185,9 @@ function attach(context, panel, document, dir, rel, file, log) {
   /** The gizmo's mode the viewport last chose (`gizmo` command), likewise. */
   /** @type {any} */
   let gizmo;
+  /** Brush mode on or off (`brush` command), likewise. */
+  /** @type {any} */
+  let brush;
   /** What the painting tool paints (`paint` command), likewise. */
   /** @type {any} */
   let paint;
@@ -282,6 +286,9 @@ function attach(context, panel, document, dir, rel, file, log) {
     voxelSets: [],
     // The painted grid's sets (the helper's `paint_sets`; none: every brush).
     paintSets: [],
+    // What brush mode works on (the helper's `paint_sets`' `base`: the
+    // selected grid's `voxels` or `pixels`; null: nothing to paint).
+    paintBase: null,
     // The brush type the painting tool paints now (the page's `paint`).
     paintKind: null,
     // Chosen in the palette: the page paints with it (and turns to painting).
@@ -512,6 +519,7 @@ function attach(context, panel, document, dir, rel, file, log) {
                   .map((s) => ({ name: s.name, kinds: s.kinds.filter((k) => typeof k === "string") }))
               : [];
             editor.paintSets = [];
+            editor.paintBase = null;
             editor.voxelIcons = Array.isArray(event.voxel_icons)
               ? event.voxel_icons.filter((i) => i && typeof i.kind === "string" && typeof i.image === "string")
               : [];
@@ -549,6 +557,7 @@ function attach(context, panel, document, dir, rel, file, log) {
             showEntity();
             if (size) handle.send(size);
             if (gizmo) handle.send(gizmo);
+            if (brush) handle.send(brush);
             if (paint) handle.send(paint);
             if (!panel.visible) handle.send({ type: "visible", on: false });
             sendScene();
@@ -616,13 +625,14 @@ function attach(context, panel, document, dir, rel, file, log) {
             editor.voxelKinds = merged.voxelKinds;
             editor.voxelSets = merged.voxelSets;
             editor.voxelIcons = merged.voxelIcons;
-            panel.webview.postMessage({ type: "paint-allowed", kinds: palette.allowedKinds(editor) });
+            panel.webview.postMessage({ type: "paint-allowed", kinds: palette.allowedKinds(editor), base: editor.paintBase });
             if (current === editor) changed.fire(undefined);
             break;
           }
           case "paint_sets":
             editor.paintSets = Array.isArray(event.sets) ? event.sets.filter((s) => typeof s === "string") : [];
-            panel.webview.postMessage({ type: "paint-allowed", kinds: palette.allowedKinds(editor) });
+            editor.paintBase = typeof event.base === "string" ? event.base : null;
+            panel.webview.postMessage({ type: "paint-allowed", kinds: palette.allowedKinds(editor), base: editor.paintBase });
             if (current === editor) changed.fire(undefined);
             break;
           case "made":
@@ -968,7 +978,7 @@ function attach(context, panel, document, dir, rel, file, log) {
     switch (message && message.type) {
       case "ready":
         panel.webview.postMessage({ type: "palette-keys", keys: paletteKeys });
-        panel.webview.postMessage({ type: "paint-allowed", kinds: palette.allowedKinds(editor) });
+        panel.webview.postMessage({ type: "paint-allowed", kinds: palette.allowedKinds(editor), base: editor.paintBase });
         start();
         return;
       case "restart":
@@ -1058,6 +1068,7 @@ function attach(context, panel, document, dir, rel, file, log) {
           properties.noteEditorSize(command.width, command.height);
         }
         if (command.type === "gizmo") gizmo = command;
+        if (command.type === "brush") brush = command;
         if (command.type === "paint") {
           paint = command;
           editor.paintKind = typeof command.kind === "string" ? command.kind : null;
@@ -1120,7 +1131,7 @@ const ICONS = [
   ],
   [
     "paint",
-    "Paint a voxel grid's cells with the kind chosen: click or drag against a face to add, Ctrl/Cmd to erase; right-drag turns the view (B)",
+    "Brush mode (B): on the selected grid, paint its cells with the kind chosen (click or drag against a face to add, Ctrl/Cmd to erase; right-drag turns the view); nothing selected, clicks select",
     // A paintbrush: a handle, its ferrule, the bristles' tip.
     `<svg viewBox="0 0 16 16"><path d="M14.5 1.5L8 8M9.5 9.5l-3-3M6.5 6.5c-2 0-3 1.2-3 3 0 1.6-.7 2.8-2 3.5 2.6.8 6.3.6 7.6-1.7.6-1.1.5-2.4-.1-3.3"/></svg>`,
   ],

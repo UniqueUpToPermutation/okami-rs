@@ -89,6 +89,8 @@ struct Scene<'a> {
 #[derive(Clone)]
 pub struct GizmoState {
     mode: GizmoMode,
+    /// Brush mode is on (B): no gizmo while it paints a selected grid.
+    brush: bool,
     snap: Snap,
     hover: Option<Handle>,
     drag: Option<Drag>,
@@ -101,7 +103,7 @@ pub struct GizmoState {
 
 impl Default for GizmoState {
     fn default() -> Self {
-        Self { mode: GizmoMode::Translate, snap: Snap::default(), hover: None, drag: None, pressed: false, generation: 0, current: None }
+        Self { mode: GizmoMode::Translate, brush: false, snap: Snap::default(), hover: None, drag: None, pressed: false, generation: 0, current: None }
     }
 }
 
@@ -140,6 +142,14 @@ pub struct GizmoBlock {
     pub parents: In<Query<(Parent,)>>,
     #[input]
     pub scenes_2d: In<Scenes2D>,
+    /// What brush mode paints ([`super::paint::brush_grid`]): no gizmo
+    /// while it paints.
+    #[input]
+    pub grids: In<super::paint::Grids>,
+    #[input]
+    pub pixel_grids: In<super::paint::PixelGrids>,
+    #[input]
+    pub marks: In<Query<(Selected,)>>,
     #[input]
     pub worlds: In<Query<(WorldTransform,)>>,
     #[input]
@@ -192,8 +202,6 @@ impl GizmoState {
         let axes = match self.mode {
             GizmoMode::Scale => AXES.map(|axis| (rotation * axis).normalize_or(axis)),
             GizmoMode::Translate | GizmoMode::Rotate => AXES,
-            // Painting: no gizmo, every pointer event the view's.
-            GizmoMode::Paint => return None,
         };
         Some((entity, index, Gizmo::new(self.mode, origin, axes, &view, scene.size).flat(scene.flat)))
     }
@@ -415,6 +423,11 @@ impl Block for GizmoBlock {
                         state.drag = None;
                         state.hover = None;
                     }
+                    SceneCommand::Brush { on } if on != state.brush => {
+                        state.brush = on;
+                        state.drag = None;
+                        state.hover = None;
+                    }
                     SceneCommand::Snap(snap) => state.snap = snap,
                     _ => {}
                 }
@@ -438,7 +451,11 @@ impl Block for GizmoBlock {
                 size: Vec2::new(width as f32, height as f32),
                 flat: edited.is_2d(&scenes_2d),
             };
-            let found = if phase.playing() { None } else { state.find(&scene) };
+            // Painting a grid (brush mode on, a grid selected): no gizmo,
+            // every pointer event the view's and the painting tool's.
+            let painting = state.brush
+                && super::paint::brush_grid(&edited, &io.read(self.grids), &io.read(self.pixel_grids), &io.read(self.marks), &parents).is_some();
+            let found = if phase.playing() || painting { None } else { state.find(&scene) };
             // Another entity active now (selected anew): the drag is over.
             if state.drag.as_ref().is_some_and(|d| found.is_none_or(|(e, _, _)| e != d.entity)) {
                 state.drag = None;
@@ -539,7 +556,6 @@ fn moved(entity: usize, mode: GizmoMode, start: &Transform, now: &Transform, mor
             rotation_degrees = Some([x.to_degrees(), y.to_degrees(), z.to_degrees()]);
         }
         GizmoMode::Scale => scale = Some(now.scale.to_array()),
-        GizmoMode::Paint => {}
     }
     if translation.is_none() && now.translation.distance(start.translation) > 1e-5 {
         translation = Some(now.translation.to_array());

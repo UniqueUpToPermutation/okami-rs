@@ -27,7 +27,7 @@ function showPlaying(/** @type {boolean} */ on) {
   play.title = on ? "Stop: the scene as the file has it again, to edit" : "Play the scene as the game would (its behaviours, animations and the game's blocks); edits wait until it stops";
   play.setAttribute("aria-label", on ? "Stop" : "Play");
   for (const bar of [modes, snapBar]) bar.classList.toggle("locked", on);
-  showPaintMode();
+  showBrushTools();
 }
 
 /** @param {any} command */
@@ -166,7 +166,7 @@ const FOCUS_CLICK_MS = 150;
 viewport.addEventListener("pointerdown", (e) => {
   viewport.setPointerCapture(e.pointerId);
   const gettingFocus = !document.hasFocus() || performance.now() - focusedAt < FOCUS_CLICK_MS;
-  if (mode === "paint" && e.button === 0 && gettingFocus && !play.classList.contains("on")) {
+  if (paintingNow() && e.button === 0 && gettingFocus) {
     focusPress = true;
     return;
   }
@@ -176,7 +176,7 @@ viewport.addEventListener("pointerdown", (e) => {
 // click picked it); a click alone doesn't. Not while playing (the game's),
 // nor painting (clicks paint).
 viewport.addEventListener("dblclick", (e) => {
-  if (e.button !== 0 || mode === "paint" || play.classList.contains("on")) return;
+  if (e.button !== 0 || paintingNow() || play.classList.contains("on")) return;
   vscode.postMessage({ type: "show_properties" });
 });
 /**
@@ -184,7 +184,7 @@ viewport.addEventListener("dblclick", (e) => {
  * preview, as the keys that change it (Ctrl/Cmd) don't reach the page. The
  * pointer said to have left, once; it comes back with focus.
  */
-const unfocused = () => mode === "paint" && !document.hasFocus();
+const unfocused = () => paintingNow() && !document.hasFocus();
 let leftUnfocused = false;
 viewport.addEventListener("pointermove", (e) => {
   if (focusPress) return;
@@ -251,7 +251,7 @@ for (const type of ["keydown", "keyup"]) {
 }
 window.addEventListener("blur", () => {
   spaceHeld = false;
-  if (mode === "paint" && over && !play.classList.contains("on")) {
+  if (paintingNow() && over) {
     showPaintMode(false);
     pointer("leave", /** @type {any} */ ({ ...over, button: 0, ctrlKey: false, metaKey: false, shiftKey: false }));
     leftUnfocused = true;
@@ -314,22 +314,52 @@ view.addEventListener("dragstart", (e) => e.preventDefault());
 
 // ---- the gizmo's mode -----------------------------------------------------------------
 
-const MODES = ["translate", "rotate", "scale", "paint"];
-/** What the gizmo does (or `paint`: the painting tool): kept across the page's reloads. */
+const MODES = ["translate", "rotate", "scale"];
+/** What the gizmo does: kept across the page's reloads. */
 let mode = (vscode.getState() || {}).mode || "translate";
+if (!MODES.includes(mode)) mode = "translate"; // `paint`, from before brush mode
 /** @param {string} next */
 function setMode(next) {
   if (!MODES.includes(next)) return;
-  if (next === "paint" && kinds.length === 0) return; // the game has no brush types
   mode = next;
   vscode.setState({ ...(vscode.getState() || {}), mode });
   for (const button of document.querySelectorAll("#modes button")) {
-    button.classList.toggle("on", /** @type {HTMLElement} */ (button).dataset.mode === mode);
+    const m = /** @type {HTMLElement} */ (button).dataset.mode;
+    if (m !== "paint") button.classList.toggle("on", m === mode);
   }
-  paintTools.classList.toggle("on", mode === "paint");
-  showPaintMode();
   send({ type: "gizmo", mode });
-  if (mode === "paint") sendPaint();
+}
+
+// ---- brush mode -------------------------------------------------------------------------
+//
+// B, or the brush button: on or off, apart from the gizmo's mode. It works on
+// the selected brush base (the helper's `paint_sets`' `base`, through
+// `paint-allowed`): a grid selected, the painting tool; nothing, clicks select.
+
+/** Brush mode on: kept across the page's reloads. */
+let brush = !!(vscode.getState() || {}).brush || (vscode.getState() || {}).mode === "paint";
+/** What brush mode works on (`voxels`, `pixels`; null: nothing selected to paint). @type {string | null} */
+let brushBase = null;
+/** Whether clicks paint now: brush mode on, a grid selected, not playing. */
+const paintingNow = () => brush && brushBase !== null && !play.classList.contains("on");
+/** @param {boolean} on */
+function setBrush(on) {
+  brush = on;
+  vscode.setState({ ...(vscode.getState() || {}), brush });
+  const button = document.querySelector('#modes button[data-mode="paint"]');
+  if (button) button.classList.toggle("on", brush);
+  send({ type: "brush", on: brush });
+  if (brush) sendPaint();
+  showBrushTools();
+}
+/** B or the brush button: brush mode on or off (on only if the game has brush types). */
+function toggleBrush() {
+  setBrush(!brush && kinds.length > 0);
+}
+/** The painting tools and the badge: only while clicks paint. */
+function showBrushTools() {
+  paintTools.classList.toggle("on", paintingNow());
+  showPaintMode();
 }
 
 // ---- the painting tool -----------------------------------------------------------------
@@ -350,7 +380,7 @@ let erasing = false;
 /** The badge saying what a click does while painting: add, replace, or (Ctrl/Cmd) erase. @param {boolean} [held] */
 function showPaintMode(held = erasing) {
   erasing = held;
-  const on = mode === "paint" && !play.classList.contains("on");
+  const on = paintingNow();
   const what = erasing ? "erase" : painting.replace ? "replace" : "add";
   paintMode.className = on ? `on ${what}` : "";
   const names = { add: "Add", replace: "Replace", erase: "Erase" };
@@ -373,7 +403,7 @@ function setKinds(list) {
   kinds = Array.isArray(list) ? list.filter((k) => typeof k === "string") : [];
   const button = document.querySelector('#modes button[data-mode="paint"]');
   if (button) button.classList.toggle("none", kinds.length === 0);
-  if (mode === "paint" && kinds.length === 0) mode = "translate";
+  if (brush && kinds.length === 0) setBrush(false);
 }
 paintRect.addEventListener("click", () => {
   painting = { ...painting, shape: painting.shape === "rect" ? "free" : "rect" };
@@ -384,7 +414,11 @@ paintReplace.addEventListener("click", () => {
   sendPaint();
 });
 for (const button of document.querySelectorAll("#modes button")) {
-  button.addEventListener("click", () => setMode(/** @type {HTMLElement} */ (button).dataset.mode || ""));
+  button.addEventListener("click", () => {
+    const m = /** @type {HTMLElement} */ (button).dataset.mode || "";
+    if (m === "paint") toggleBrush();
+    else setMode(m);
+  });
 }
 /**
  * While the scene plays, its keys are the game's: those with no Ctrl, Cmd or
@@ -403,7 +437,7 @@ function gameKey(e) {
 window.addEventListener("keydown", gameKey, true);
 window.addEventListener("keyup", gameKey, true);
 
-// W, E, R as in most 3D editors, B the brush (with no modifier: Ctrl/Cmd ones are VS Code's).
+// W, E, R as in most 3D editors, B brush mode on and off (with no modifier: Ctrl/Cmd ones are VS Code's).
 const KEYS = /** @type {Record<string, string>} */ ({ w: "translate", e: "rotate", r: "scale", b: "paint" });
 window.addEventListener("keydown", (e) => {
   if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
@@ -411,10 +445,12 @@ window.addEventListener("keydown", (e) => {
   const next = KEYS[e.key.toLowerCase()];
   if (next) {
     e.preventDefault();
-    setMode(next);
+    if (next === "paint") toggleBrush();
+    else setMode(next);
   }
 });
 setMode(mode);
+setBrush(brush);
 
 // ---- the palette ------------------------------------------------------------------------
 //
@@ -431,7 +467,7 @@ function allowed(kind) {
 function pickKind(kind) {
   if (!kinds.includes(kind)) return;
   painting = { ...painting, kind };
-  if (mode !== "paint") setMode("paint");
+  if (!brush) setBrush(true);
   sendPaint();
 }
 window.addEventListener("message", (e) => {
@@ -440,7 +476,8 @@ window.addEventListener("message", (e) => {
   if (m && m.type === "palette-keys" && m.keys && typeof m.keys === "object") paletteKeys = { ...m.keys };
   if (m && m.type === "paint-allowed") {
     allowedKinds = Array.isArray(m.kinds) ? m.kinds.filter((k) => typeof k === "string") : null;
-    showPaintMode();
+    brushBase = typeof m.base === "string" ? m.base : null;
+    showBrushTools();
   }
 });
 window.addEventListener("keydown", (e) => {

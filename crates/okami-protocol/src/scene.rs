@@ -53,6 +53,15 @@ pub enum SceneCommand {
     /// What the gizmo does: move, rotate or scale (`translate` to start),
     /// or no gizmo but the painting tool (`paint`).
     Gizmo { mode: GizmoMode },
+    /// Brush mode on or off (B), apart from the gizmo's mode. It works on
+    /// the selected brush base only ([`SceneEvent::PaintSets`]'s `base`):
+    /// a grid selected (or what one of its brushes made), the painting
+    /// tool replaces the gizmo: a click paints its cells with
+    /// [`SceneCommand::Paint`]'s kind (against the face under the pointer,
+    /// or the cell under it with `replace`), Ctrl/Cmd-click erases,
+    /// answered by [`SceneEvent::VoxelsPainted`]. Nothing selected, or
+    /// something else: nothing changes, clicks select.
+    Brush { on: bool },
     /// What the painting tool paints: `kind`, one of [`SceneEvent::Ready`]'s
     /// `voxel_kinds`; `replace`: the cell under the pointer is repainted
     /// instead of one added against its face; `shape`: what a drag paints.
@@ -216,11 +225,17 @@ pub enum GizmoMode {
     /// Handles along the entity's own axes (drag one to stretch along it),
     /// and a box in the middle (drag it to scale evenly).
     Scale,
-    /// No gizmo: the painting tool. A click paints a voxel grid's cells
-    /// with [`SceneCommand::Paint`]'s kind (against the face under the
-    /// pointer, or the cell under it with `replace`); Ctrl/Cmd-click
-    /// erases the cell under it. Answered by [`SceneEvent::VoxelsPainted`].
-    Paint,
+}
+
+/// What brush mode ([`SceneCommand::Brush`]) works on: the selected brush
+/// base (docs/design/csg.md §9).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BrushBase {
+    /// A voxel grid: painted.
+    Voxels,
+    /// A pixel grid: painted.
+    Pixels,
 }
 
 /// What a drag of the painting tool paints, on the plane it began on.
@@ -437,10 +452,15 @@ pub enum SceneEvent {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         warnings: Vec<String>,
     },
-    /// The brush sets of the grid the painting tool paints now (none, or
-    /// no grid: every brush), said when they change: the palette shows
+    /// What brush mode works on now, said when it changes: the selected
+    /// brush base (`base`; none: nothing to paint, the palette says so)
+    /// and its brush sets (`sets`; none: every brush). The palette shows
     /// theirs, and other brushes aren't painted.
-    PaintSets { sets: Vec<String> },
+    PaintSets {
+        sets: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        base: Option<BrushBase>,
+    },
     /// Content brush sets the painted grid names (a generator's `brushes`
     /// output, docs/design/content-brushes.md), loaded: each its brushes'
     /// names (painted as kinds), and their tiles as icons. Said once each

@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use okami_block::{Block, In, Io, Out, Ports};
 use okami_ecs::{Entity, Parent, Query, PrefabIndex, Store, WorldTransform};
 use okami_protocol::scene::{
-    GizmoMode, PaintShape, Pointer, PointerButton, PointerKind, SceneCommand, SceneEvent, TabCommand, TabEvent, VoxelIcon, VoxelSet,
+    BrushBase, PaintShape, Pointer, PointerButton, PointerKind, SceneCommand, SceneEvent, TabCommand, TabEvent, VoxelIcon, VoxelSet,
 };
 use okami_sim::voxel::{BrushOverride, PixelGrid, VoxelGrid, VoxelHit};
 use okami_visual::okami_asset::{Resource, import::{BrushSet, LoadContext}};
@@ -17,9 +17,48 @@ use okami_visual::{
 use super::{COMMANDS, EDITED, EditorTab, Edited, PLAY_PHASE, POINTER_LEFT, PerTab, Play, SIZE, Selected, commands_for};
 
 /// The grids: their cells, their place in a file, where they are.
-type Grids = Query<(VoxelGrid, Option<PrefabIndex>, Option<WorldTransform>)>;
+pub(super) type Grids = Query<(VoxelGrid, Option<PrefabIndex>, Option<WorldTransform>)>;
 /// The pixel grids, the same.
-type PixelGrids = Query<(PixelGrid, Option<PrefabIndex>, Option<WorldTransform>)>;
+pub(super) type PixelGrids = Query<(PixelGrid, Option<PrefabIndex>, Option<WorldTransform>)>;
+
+/// The tabs: each one's painting tool, and what's selected in it.
+pub type PaintTabs = Query<(EditorTab, Option<PaintState>, Option<super::SelectionState>)>;
+
+/// The grid brush mode works on (voxel or pixel; docs/design/csg.md §9):
+/// the selected one, or the one holding what's selected (what one of its
+/// brushes made, an override). Nothing else: no grid selected, nothing to
+/// paint. Its world entity and place in the edited file. The painting
+/// tool, the view and the gizmo all ask it, of the same start-of-step
+/// world, so they agree.
+pub(super) fn brush_grid(
+    edited: &Edited,
+    grids: &Grids,
+    pixel_grids: &PixelGrids,
+    selected: &Query<(Selected,)>,
+    parents: &Query<(Parent,)>,
+) -> Option<(Entity, usize)> {
+    let root = edited.root?;
+    let (grids, pixel_grids) = (grids.view(), pixel_grids.view());
+    let in_file = |entity: Entity| {
+        let index = match grids.get(entity) {
+            Some((_, index, _)) => index,
+            None => pixel_grids.get(entity)?.1,
+        };
+        match index {
+            Some(index) if index.instance == root && (index.index as usize) < edited.entities => Some((entity, index.index as usize)),
+            _ => None,
+        }
+    };
+    let (selected, parents) = (selected.view(), parents.view());
+    let mut at = selected.iter().find(|(_, (s,))| s.active).map(|(e, _)| e);
+    while let Some(entity) = at {
+        if let Some(found) = in_file(entity) {
+            return Some(found);
+        }
+        at = parents.get(entity).map(|(p,)| p.get());
+    }
+    None
+}
 
 /// A pixel grid as the tool paints it: a voxel grid one layer deep (its
 /// cells at z = 0, as it keeps them).
@@ -270,7 +309,7 @@ impl Drag {
     }
 }
 
-/// The painting tool (the gizmo's `paint` mode, B): paints a voxel grid's
+/// The painting tool (brush mode, B, with a grid selected): paints a voxel grid's
 /// cells with the kind chosen (`paint { kind, replace }`) where the
 /// pointer clicks: against the face of the painted cell under it (or on
 /// the grid's floor, layer 0, where there's none), or over that cell
@@ -282,8 +321,9 @@ impl Drag {
 /// pointer, cyan to add, amber to repaint, red to erase.
 ///
 /// The grid painted is the selected one, or the grid holding what's
-/// selected (what one of its brushes made, an override), else the file's
-/// only grid. A new kind gets the palette's next number. The grid is
+/// selected (what one of its brushes made, an override): [`brush_grid`].
+/// Nothing selected, or no grid: brush mode paints nothing (clicks select),
+/// and `paint_sets` says there's no brush base. A new kind gets the palette's next number. The grid is
 /// written in the world as the stroke goes (its brushes make what it now
 /// holds) and said once it's let go as `voxels_painted` (its palette and
 /// cells), for the extension to write into the file: one edit a stroke.
@@ -316,7 +356,7 @@ pub struct Paint {
     #[input(requests = EDITED)]
     pub edited: In<PerTab<Edited>>,
     #[input]
-    pub tabs: In<Query<(EditorTab, Option<PaintState>)>>,
+    pub tabs: In<PaintTabs>,
     #[input]
     pub grids: In<Grids>,
     #[input]
@@ -346,9 +386,10 @@ pub struct Paint {
 /// Each tab's painting tool, on the tab ([`EditorTab`]'s entity).
 #[derive(Clone, Default)]
 pub struct PaintState {
-    /// The painted grid's sets as last said.
-    said_sets: Option<Vec<String>>,
-    painting: bool,
+    /// What brush mode works on, and its sets, as last said.
+    said_sets: Option<(Option<BrushBase>, Vec<String>)>,
+    /// Brush mode is on (B): the tool paints whenever a grid is selected.
+    brush: bool,
     kind: Option<String>,
     replace: bool,
     shape: PaintShape,
@@ -361,9 +402,9 @@ pub struct PaintState {
 impl okami_ecs::Component for PaintState {}
 
 impl PaintState {
-    /// Whether it's the tool in use.
-    pub fn painting(&self) -> bool {
-        self.painting
+    /// Whether brush mode is on (painting only with a grid selected).
+    pub fn brush(&self) -> bool {
+        self.brush
     }
 
     /// Whether the kind painted may be painted into `grid`: it names no
@@ -422,47 +463,6 @@ impl Paint {
         }
         events.push(SceneEvent::BrushSets { sets: said, icons });
     }
-
-    /// The grid painted (voxel or pixel): the selected one or the one
-    /// holding what's selected, else the file's only one. Its world entity
-    /// and place in the file.
-    fn target(
-        edited: &Edited,
-        grids: &Grids,
-        pixel_grids: &PixelGrids,
-        selected: &Query<(Selected,)>,
-        parents: &Query<(Parent,)>,
-    ) -> Option<(Entity, usize)> {
-        let root = edited.root?;
-        let (grids, pixel_grids) = (grids.view(), pixel_grids.view());
-        let in_file = |entity: Entity| {
-            let index = match grids.get(entity) {
-                Some((_, index, _)) => index,
-                None => pixel_grids.get(entity)?.1,
-            };
-            match index {
-                Some(index) if index.instance == root && (index.index as usize) < edited.entities => {
-                    Some((entity, index.index as usize))
-                }
-                _ => None,
-            }
-        };
-        let (selected, parents) = (selected.view(), parents.view());
-        let active = selected.iter().find(|(_, (s,))| s.active).map(|(e, _)| e);
-        let mut at = active;
-        while let Some(entity) = at {
-            if let Some(found) = in_file(entity) {
-                return Some(found);
-            }
-            at = parents.get(entity).map(|(p,)| p.get());
-        }
-        let mut all = grids.iter().map(|(e, _)| e).chain(pixel_grids.iter().map(|(e, _)| e)).filter_map(in_file);
-        match (all.next(), all.next()) {
-            (Some(only), None) => Some(only),
-            _ => None,
-        }
-    }
-
 }
 
 impl PaintState {
@@ -718,10 +718,11 @@ impl Block for Paint {
     fn process(&mut self, io: &Io) {
         let play = io.read(self.phase).clone();
         let tabs = io.read(self.tabs);
-        for (tab, (EditorTab { id }, state)) in tabs.view().iter() {
+        for (tab, (EditorTab { id }, state, selection)) in tabs.view().iter() {
             let mut state = state.cloned().unwrap_or_default();
             let mut events = Vec::new();
-            self.paint_tab(io, &play, (tab, id), &mut state, &mut events);
+            let chosen = selection.is_some_and(|s| s.active().is_some());
+            self.paint_tab(io, &play, (tab, id, chosen), &mut state, &mut events);
             io.write(self.events).extend(events.into_iter().map(|event| TabEvent::new(id.clone(), event)));
             io.write(self.states).set(tab, state);
         }
@@ -730,7 +731,9 @@ impl Block for Paint {
 
 impl Paint {
     /// The tab `(tab, id)`'s step of painting.
-    fn paint_tab(&mut self, io: &Io, play: &Play, (tab, id): (Entity, &str), state: &mut PaintState, events: &mut Vec<SceneEvent>) {
+    /// `chosen`: the tab has an entity of its file selected (marked in the
+    /// world a step or two after the scene is placed again).
+    fn paint_tab(&mut self, io: &Io, play: &Play, (tab, id, chosen): (Entity, &str, bool), state: &mut PaintState, events: &mut Vec<SceneEvent>) {
         let phase = play.of(id);
         let edited = io.read(self.edited).get(&tab).copied().unwrap_or_default();
         // The edited file's overrides of cells' brushes (few: read each step).
@@ -746,9 +749,9 @@ impl Paint {
             .collect();
         for command in commands_for(&io.read(self.commands), id) {
             match command {
-                SceneCommand::Gizmo { mode } => {
-                    state.painting = *mode == GizmoMode::Paint;
-                    if !state.painting {
+                SceneCommand::Brush { on } => {
+                    state.brush = *on;
+                    if !state.brush {
                         state.finish(events, &file_overrides);
                     }
                 }
@@ -766,22 +769,27 @@ impl Paint {
         // would say "every brush" and then the grid's sets again.
         if !phase.playing() && edited.root.is_some() {
             let (grids, pixel_grids) = (io.read(self.grids), io.read(self.pixel_grids));
-            let target = Self::target(&edited, &grids, &pixel_grids, &io.read(self.selected), &io.read(self.parents));
-            let sets = target
-                .and_then(|(e, _)| {
-                    let voxels = grids.view().get(e).map(|(g, ..)| g.sets.clone());
-                    voxels.or_else(|| pixel_grids.view().get(e).map(|(g, ..)| g.sets.clone()))
-                })
-                .unwrap_or_default();
+            let target = brush_grid(&edited, &grids, &pixel_grids, &io.read(self.selected), &io.read(self.parents));
+            let (base, sets) = match target {
+                Some((e, _)) => match grids.view().get(e) {
+                    Some((g, ..)) => (Some(BrushBase::Voxels), g.sets.clone()),
+                    None => (Some(BrushBase::Pixels), pixel_grids.view().get(e).map(|(g, ..)| g.sets.clone()).unwrap_or_default()),
+                },
+                None => (None, Vec::new()),
+            };
+            // Something chosen but not marked yet (the scene placed again
+            // after an edit): what's said stays until the marks catch up.
+            let marked = io.read(self.selected).view().iter().any(|(_, (s,))| s.active);
+            let catching_up = target.is_none() && chosen && !marked;
             self.say_content_sets(&sets, events);
-            if state.said_sets.as_ref() != Some(&sets) {
-                state.said_sets = Some(sets.clone());
-                events.push(SceneEvent::PaintSets { sets });
+            if !catching_up && state.said_sets.as_ref() != Some(&(base, sets.clone())) {
+                state.said_sets = Some((base, sets.clone()));
+                events.push(SceneEvent::PaintSets { sets, base });
             }
         }
         let pointers = io.read(self.pointer);
         let pointers = pointers.get(&tab).map(Vec::as_slice).unwrap_or_default();
-        if !state.painting || phase.playing() {
+        if !state.brush || phase.playing() {
             state.finish(events, &file_overrides);
             for pointer in pointers.iter() {
                 state.hover = (pointer.kind != PointerKind::Leave).then_some((Vec2::new(pointer.x, pointer.y), pointer.ctrl));
@@ -797,7 +805,7 @@ impl Paint {
         // The grid: the stroke's, else the one painted now.
         let target = match &state.drag {
             Some(drag) => Some((drag.entity, drag.index)),
-            None => Self::target(&edited, &grids, &pixel_grids, &selected, &parents),
+            None => brush_grid(&edited, &grids, &pixel_grids, &selected, &parents),
         };
         let placed = target.and_then(|(entity, index)| {
             let (grid, flat, world) = match grids.view().get(entity) {

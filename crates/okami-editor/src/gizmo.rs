@@ -183,7 +183,7 @@ impl Gizmo {
         let centre_box = match self.mode {
             GizmoMode::Scale => Some(CENTRE_BOX),
             GizmoMode::Translate => Some(MOVE_BOX),
-            GizmoMode::Rotate | GizmoMode::Paint => None,
+            GizmoMode::Rotate => None,
         };
         if let Some(half) = centre_box
             && let Some(centre) = self.screen(self.origin)
@@ -305,14 +305,13 @@ impl Gizmo {
                         layer.line_width(at(i), at(i + 1), width(axis), color(axis));
                     }
                 }
-                GizmoMode::Paint => {}
             }
         }
         let fill = linear(if active == Some(Handle::Centre) { ACTIVE } else { CENTRE }, 1.0);
         let half = match self.mode {
             GizmoMode::Scale => CENTRE_BOX,
             GizmoMode::Translate => MOVE_BOX,
-            GizmoMode::Rotate | GizmoMode::Paint => CENTRE_DOT,
+            GizmoMode::Rotate => CENTRE_DOT,
         };
         let fill = if self.mode == GizmoMode::Rotate { linear(CENTRE, 1.0) } else { fill };
         layer.square(self.origin, (2 * half + 1) as f32, fill);

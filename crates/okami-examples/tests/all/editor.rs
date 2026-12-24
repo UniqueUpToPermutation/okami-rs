@@ -7,7 +7,7 @@
 use std::{path::PathBuf, thread, time::Duration};
 
 use okami_editor::{GizmoMode, Handle, Image, Session};
-use okami_protocol::scene::{PaintShape, Pointer, PointerButton, PointerKind, SceneCommand, SceneEvent, Snap};
+use okami_protocol::scene::{BrushBase, PaintShape, Pointer, PointerButton, PointerKind, SceneCommand, SceneEvent, Snap};
 use okami_visual::{Camera, Transform, glam::Vec2};
 
 const WIDTH: u32 = 200;
@@ -1160,8 +1160,10 @@ fn pixel_painting(session: &mut Session) {
     session.select(None);
     session.home();
     session.render().unwrap();
-    session.set_mode(GizmoMode::Paint);
+    session.set_brush(true);
+    session.select(Some(1));
     session.render().unwrap();
+    assert_eq!(session.paint_bases.last(), Some(&Some(BrushBase::Pixels)), "the pixel grid is what brush mode works on");
     assert_eq!(session.paint_sets.last().map(|s| &s[..]), Some(&["tiles".to_owned()][..]), "the pixel grid's sets said");
     session.command(SceneCommand::Paint { kind: "tile".into(), replace: false, shape: PaintShape::Free });
     // Where the view's middle ray meets the plane z = 0, in the grid's cells.
@@ -1217,7 +1219,7 @@ fn pixel_painting(session: &mut Session) {
     // A brush outside the grid's sets: refused.
     session.command(SceneCommand::Paint { kind: "crate".into(), replace: false, shape: PaintShape::Free });
     assert!(click(session, centre, false).is_none(), "crate isn't in the tiles set");
-    session.set_mode(GizmoMode::Translate);
+    session.set_brush(false);
     session.render().unwrap();
 }
 
@@ -1234,10 +1236,26 @@ fn painting(session: &mut Session) {
     session.select(None);
     session.home();
     session.render().unwrap();
-    session.set_mode(GizmoMode::Paint);
-    assert!(session.gizmo().is_none(), "no gizmo while painting");
+    session.set_brush(true);
     session.command(SceneCommand::Paint { kind: "crate".into(), replace: false, shape: PaintShape::Free });
     let centre = Vec2::new(WIDTH as f32 / 2.0, HEIGHT as f32 / 2.0);
+    // Brush mode with nothing selected: nothing to paint, a click selects.
+    session.render().unwrap();
+    assert_eq!(session.paint_bases.last(), Some(&None), "nothing selected: no brush base");
+    session.pointer(pointer(PointerKind::Down, centre));
+    let events = session.pointer(pointer(PointerKind::Up, centre));
+    assert!(!events.iter().any(|e| matches!(e, SceneEvent::VoxelsPainted { .. })), "nothing painted without a grid selected");
+    for _ in 0..2 {
+        session.render().unwrap(); // the click's pick answered (nothing there)
+    }
+    assert!(!session.picks.is_empty(), "the click picked instead");
+    session.picks.clear();
+    session.made_picks.clear();
+    // The grid selected: it's painted, and the gizmo makes way.
+    session.select(Some(1));
+    session.render().unwrap();
+    assert_eq!(session.paint_bases.last(), Some(&Some(BrushBase::Voxels)), "the selected grid is what brush mode works on");
+    assert!(session.gizmo().is_none(), "no gizmo while painting");
     let click = |session: &mut Session, ctrl: bool| -> (String, VoxelGrid) {
         session.pointer(Pointer { ctrl, ..pointer(PointerKind::Down, centre) });
         let events = session.pointer(Pointer { ctrl, ..pointer(PointerKind::Up, centre) });
@@ -1437,7 +1455,7 @@ fn painting(session: &mut Session) {
         session.render().unwrap();
     }
     assert!(session.paint_sets[said..].iter().all(|s| s.len() == 2), "never none while reloading: {:?}", &session.paint_sets[said..]);
-    session.set_mode(GizmoMode::Translate);
+    session.set_brush(false);
 }
 
 fn dumps(session: &mut Session) {

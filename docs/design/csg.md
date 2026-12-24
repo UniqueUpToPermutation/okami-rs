@@ -374,6 +374,25 @@ Tangents from the projection, for normal maps.
     drop) and `sceneMenu.test.js`.
 - Not yet: the Brush Palette showing face brushes (§8 question 1).
 
+
+## As built (§9 step 1: brush mode follows the selection)
+
+- `brush { on }` (okami-protocol), apart from `gizmo { mode }`;
+  `GizmoMode::Paint` is gone. The page's B and brush button toggle it (W,
+  E, R leave it alone), kept in its state (an old `mode = "paint"` read
+  as brush on).
+- The helper's `paint::brush_grid`: the selected grid, or the grid
+  holding what's selected; no fallback to the file's only grid. `paint`,
+  `view` (whose left presses are paint's) and `gizmo` (none while
+  painting) ask it of the same world.
+- `paint_sets { sets, base }`: `base` `voxels`, `pixels` or none. Held
+  while the selection is chosen but not yet marked (the scene placed
+  again after an edit), so the palette doesn't flash empty.
+- The page paints, shows the tools and the badge only with a base; the
+  Brush Palette reads "Select a grid to paint." without one. Picking a
+  brush there turns brush mode on.
+- Not yet: the CSG base (steps 2–3).
+
 ## 8. Answered (owner, 2026-12-24)
 
 Inline face brushes first (decision 5); no nesting (decision 6);

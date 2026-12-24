@@ -51,6 +51,20 @@ function allowedKinds(editor) {
 }
 
 /**
+ * What the palette shows instead of brushes, if anything: nothing
+ * selected that brush mode works on (`paintBase`, from the helper's
+ * `paint_sets`), or no brushes for it (`groups` empty).
+ * @param {{ paintBase?: string | null, paintSets?: string[] }} editor
+ * @param {unknown[]} groups
+ * @returns {string | null}
+ */
+function paletteEmpty(editor, groups) {
+  if (!editor.paintBase) return "Select a grid to paint.";
+  if (groups.length) return null;
+  return (editor.paintSets || []).length ? "No brushes in this grid's sets." : "The game has no brushes.";
+}
+
+/**
  * The palette in groups: one per brush set, under its name, each its
  * types (`paletteItems`'). The painted grid naming sets: only theirs, in
  * its order; else every set, then the types in none (name null). A type
@@ -217,6 +231,7 @@ module.exports = {
   paletteItems,
   paletteGroups,
   allowedKinds,
+  paletteEmpty,
   assignKey,
   partStyle,
   validPart,
