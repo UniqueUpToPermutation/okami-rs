@@ -96,7 +96,7 @@ pub use context::{DEPTH_FORMAT, HDR_FORMAT, MAX_TEXTURES, RenderContext};
 pub use okami_asset::{BlendMode, Transform};
 pub use editor_icon::{EditorIcon, Icon};
 pub use error::RenderError;
-pub use debug::{DEBUG_DRAW, DebugDraw, DebugLayer};
+pub use debug::{DEBUG_DRAW, DebugDraw, DebugLayer, SceneDraw};
 pub use draws::{DEBUG_DRAWS, DrawList, MESH_DRAWS, PassBundle, SKINNED_DRAWS, SKY_DRAWS, SPRITE_DRAWS, TEXT_DRAWS};
 pub use debug::{DEBUG_COLOR, DebugColorPass, DebugRenderer};
 pub use frame::{FRAME, Frame, FrameInfo};

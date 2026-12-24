@@ -20,7 +20,7 @@ use std::f32::consts::TAU;
 use common::{Example, Setup, Sim};
 use okami_ecs::Entity;
 use okami_visual::{
-    Camera, DebugDraw, Passes, Transform,
+    Camera, Passes, SceneDraw, Transform,
     glam::{Mat4, Quat, Vec3, Vec4},
     static_mesh::{MeshData, MeshDraw},
 };
@@ -67,7 +67,7 @@ impl Example for DebugDrawExample {
         sim.set(self.cube, cube_transform(time));
     }
 
-    fn debug(&mut self, time: f64, draw: &mut DebugDraw) {
+    fn debug(&mut self, time: f64, draw: &mut SceneDraw) {
         let t = time as f32;
         let grey = Vec4::new(0.45, 0.45, 0.5, 1.0);
         draw.grid(Vec3::ZERO, 8, 0.5, grey).axes(Mat4::IDENTITY, 1.5);

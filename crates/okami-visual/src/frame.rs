@@ -93,9 +93,10 @@ pub struct FrameView {
     pub shadow: Option<ShadowTarget>,
     /// Its camera's frustum ([`FrameInfo::frustums`]).
     pub frustum: usize,
-    /// When its scene has a [`CullCamera`](crate::CullCamera): its
-    /// `view_proj`, which the camera's frustum is instead of the camera's.
-    pub cull_camera: Option<glam::Mat4>,
+    /// When its scene has a [`CullCamera`](crate::CullCamera): its entity
+    /// and `view_proj`, which the camera's frustum is instead of the
+    /// camera's.
+    pub cull_camera: Option<(okami_ecs::Entity, glam::Mat4)>,
 }
 
 /// Prepares what every block of this frame shares: where the camera is, the
@@ -385,11 +386,11 @@ impl Block for Frame {
             // the camera's view: the shadow pass draws through them, shaders
             // read the maps through them.
             let cull_camera =
-                cull_cameras.iter().find(|&(e, _)| in_scene(e)).map(|(_, (c, world))| placed(&c.0, world).view_proj(aspect));
+                cull_cameras.iter().find(|&(e, _)| in_scene(e)).map(|(e, (c, world))| (e, placed(&c.0, world).view_proj(aspect)));
             let index = views.len();
             let frustum = frustums.len();
             frustums.push(FrustumInfo {
-                frustum: okami_geometry::Frustum::from_view_proj(cull_camera.unwrap_or(view_proj)),
+                frustum: okami_geometry::Frustum::from_view_proj(cull_camera.map_or(view_proj, |(_, v)| v)),
                 view: index,
                 cascade: None,
             });

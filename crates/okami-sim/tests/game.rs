@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use okami_block::{Block, Delivery, Engine, In, Io, Out, Ports, Workstream};
-use okami_ecs::{DynamicDelta, Ecs, Name, Query, Prefab, PrefabBackend, Store, WorldTransform};
+use okami_ecs::{DynamicDelta, Ecs, Entity, Name, Query, Prefab, PrefabBackend, Store, WorldTransform};
 use okami_sim::{GameBlock, SIM_STEP, SimParallel, SimRoot, SimSettings, SimStep};
 use okami_visual::{
     DebugDraw, RenderSceneGlobals, Transform,
@@ -136,7 +136,8 @@ fn settings_are_checked() {
     assert!(check(parsed).is_ok());
 }
 
-/// Draws a point at x = its number, a line on top too when asked.
+/// Draws a point at x = its number, a line on top too when asked, in the
+/// scene whose root is entity 1.
 #[derive(Ports, Default)]
 struct Draws {
     number: f32,
@@ -149,6 +150,7 @@ struct Draws {
 impl Block for Draws {
     fn process(&mut self, io: &Io) {
         let mut draw = io.write(self.draw);
+        let draw = draw.scene(Entity::from_bits(1));
         draw.point(Vec3::X * self.number, 4.0, Vec4::ONE);
         if self.on_top {
             draw.on_top.line(Vec3::ZERO, Vec3::Y, Vec4::ONE);
@@ -176,6 +178,10 @@ fn every_blocks_debug_drawing_is_collected_and_mailed_each_step() {
     let got: Vec<DebugDraw> = std::iter::from_fn(|| drawings.try_recv()).collect();
     assert_eq!(got.len(), 3, "one drawing a step");
     for draw in &got {
+        let scenes: Vec<_> = draw.scenes().collect();
+        assert_eq!(scenes.len(), 1, "both in the one scene");
+        let (scene, draw) = scenes[0];
+        assert_eq!(scene, Entity::from_bits(1));
         let mut xs: Vec<f32> = draw.point_positions().map(|p| p.x).collect();
         xs.sort_by(f32::total_cmp);
         assert_eq!(xs, [1.0, 2.0], "both blocks' points, not the steps before's too");

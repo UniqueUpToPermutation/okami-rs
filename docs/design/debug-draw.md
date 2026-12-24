@@ -16,6 +16,8 @@ a fresh one every step.
 ```rust
 #[derive(Ports, Default)]
 struct ShowBounds {
+    #[input]
+    parents: In<ParentQuery>, // which scene the entity is in
     #[output]
     debug: Out<DebugDraw>,    // untagged: linked to the aggregator for you
 }
@@ -23,14 +25,24 @@ struct ShowBounds {
 impl Block for ShowBounds {
     fn process(&mut self, io: &Io) {
         let mut draw = io.write(self.debug);
+        let draw = draw.scene(io.read(self.parents).view().scene_of(entity));
         draw.sphere(Vec3::ZERO, 1.0, Vec4::ONE);           // depth-tested
         draw.on_top.aabb(min, max, Vec4::new(1.0, 0.3, 0.8, 1.0));  // over everything
     }
 }
 ```
 
-- **`DebugDraw`**: two `DebugLayer`s: `depth_tested` (hidden behind the
-  scene; `DebugDraw` derefs to it) and `on_top` (always seen).
+- **`DebugDraw`**: drawing is always a scene's (2026-12-24): there is no
+  drawing for no scene. `draw.scene(root)` (a scene's root,
+  [scene-forest](scene-forest.md)) is a **`SceneDraw`**, drawn only by the
+  views showing that scene, and by a view showing the whole world (a
+  camera with no `View::shows` at the top of the forest: a game's), which
+  draws every scene's. So an editor tab shows only its own scene's
+  drawing, and a game played in one tab doesn't draw into the others; a
+  block drawing about an entity draws into `scene_of(entity)`'s.
+- **`SceneDraw`**: two `DebugLayer`s: `depth_tested` (hidden behind the
+  scene; `SceneDraw` derefs to it) and `on_top` (always seen). Helpers
+  that draw take a `&mut SceneDraw`.
 - **`DebugLayer`**: the primitives, like im3d's:
   - `point(at, size_px, color)`: a round point, its size in pixels;
     `square(at, size_px, color)`: a square one (a negative size to the

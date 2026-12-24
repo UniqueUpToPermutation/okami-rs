@@ -10,7 +10,7 @@ use okami_protocol::scene::{
 use okami_sim::voxel::{BrushOverride, PixelGrid, VoxelGrid, VoxelHit};
 use okami_visual::okami_asset::{Resource, import::{BrushSet, LoadContext}};
 use okami_visual::{
-    CameraQuery, DebugDraw, DebugLayer, PlacedCamera,
+    CameraQuery, DebugDraw, DebugLayer, PlacedCamera, SceneDraw,
     glam::{IVec3, Mat4, Vec2, Vec3, Vec4},
 };
 
@@ -537,7 +537,7 @@ const FACES: [IVec3; 6] = [IVec3::X, IVec3::NEG_X, IVec3::Y, IVec3::NEG_Y, IVec3
 /// outlined on top; the face it grows from filled; its layer's grid round
 /// it, fading out; and a line down to the grid's floor with its footprint
 /// there, when it's above or below layer 0.
-fn preview(draw: &mut DebugDraw, grid: &VoxelGrid, world: Mat4, stroke: Stroke, hit: Option<VoxelHit>) {
+fn preview(draw: &mut SceneDraw, grid: &VoxelGrid, world: Mat4, stroke: Stroke, hit: Option<VoxelHit>) {
     let (cell, color) = (stroke.cell(), stroke.color());
     let tint = |alpha: f32| color.truncate().extend(alpha);
     for normal in FACES {
@@ -580,7 +580,7 @@ fn preview(draw: &mut DebugDraw, grid: &VoxelGrid, world: Mat4, stroke: Stroke, 
 /// Where a click would paint a pixel grid: the cell's square on the grid's
 /// plane, see-through and outlined on top, and the plane's grid round it,
 /// fading out.
-fn pixel_preview(draw: &mut DebugDraw, grid: &VoxelGrid, world: Mat4, stroke: Stroke) {
+fn pixel_preview(draw: &mut SceneDraw, grid: &VoxelGrid, world: Mat4, stroke: Stroke) {
     let (cell, color) = (stroke.cell(), stroke.color());
     let tint = |alpha: f32| color.truncate().extend(alpha);
     let point = |x: f32, y: f32| world.transform_point3(Vec3::new(x * grid.cell.x, y * grid.cell.y, 0.0));
@@ -605,7 +605,7 @@ fn pixel_preview(draw: &mut DebugDraw, grid: &VoxelGrid, world: Mat4, stroke: St
 
 /// A rectangle being dragged, from cell `low` to `high`: a see-through
 /// slab over its cells, outlined on top (a pixel grid's flat, on its plane).
-fn rect_preview(draw: &mut DebugDraw, grid: &VoxelGrid, flat: bool, world: Mat4, low: IVec3, high: IVec3, color: Vec4) {
+fn rect_preview(draw: &mut SceneDraw, grid: &VoxelGrid, flat: bool, world: Mat4, low: IVec3, high: IVec3, color: Vec4) {
     let tint = |alpha: f32| color.truncate().extend(alpha);
     let (from, mut to) = (grid.corner(low), grid.corner(high + IVec3::ONE));
     if flat {

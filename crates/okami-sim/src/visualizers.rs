@@ -3,10 +3,10 @@
 
 use glam::{Mat4, Vec3, Vec4};
 use okami_block::{Block, In, Inbox, Io, Out, Ports};
-use okami_ecs::{Query, WorldTransform};
+use okami_ecs::{Entity, ParentQuery, Query, WorldTransform};
 use okami_engine::visualizers::{self, VISUALIZERS, Visualizers};
 use okami_geometry::CollisionWorld;
-use okami_visual::DebugDraw;
+use okami_visual::{DebugDraw, SceneDraw};
 
 use crate::{COLLISION_WORLD, Collider, Collider2D, ColliderShape, Collision, NavGraph, effective_collider, flattened};
 
@@ -16,11 +16,15 @@ type Colliders = Query<(Option<Collider>, Option<Collider2D>, Option<WorldTransf
 /// Draws the visualizers that are on ([`Visualizers`]): the entities'
 /// navigation graphs ([`draw_nav_graph`]), colliders
 /// ([`draw_collider`]) and the collision world's trees
-/// ([`draw_collision_trees`]), as the step began.
+/// ([`draw_collision_trees`]), as the step began, each in its own scene's
+/// views.
 #[derive(Ports, Default)]
 pub struct DrawVisualizers {
     #[inbox(requests = VISUALIZERS)]
     pub chosen: Inbox<Visualizers>,
+    /// Which scene each entity is in: its drawing is that scene's.
+    #[input]
+    pub parents: In<ParentQuery>,
     #[input]
     pub graphs: In<Query<(NavGraph, Option<WorldTransform>)>>,
     #[input]
@@ -39,30 +43,33 @@ impl Block for DrawVisualizers {
         if let Some(newest) = io.receive(self.chosen).last() {
             self.shown = newest;
         }
+        let parents = io.read(self.parents);
+        let parents = parents.view();
         if self.shown.has(visualizers::NAVIGATION) {
             let mut draw = io.write(self.draw);
-            for (_, (graph, placed)) in io.read(self.graphs).view().iter() {
-                draw_nav_graph(&mut draw, graph, placed.map_or(Mat4::IDENTITY, |w| w.matrix()));
+            for (entity, (graph, placed)) in io.read(self.graphs).view().iter() {
+                draw_nav_graph(draw.scene(parents.scene_of(entity)), graph, placed.map_or(Mat4::IDENTITY, |w| w.matrix()));
             }
         }
         if self.shown.has(visualizers::COLLIDERS) {
             let mut draw = io.write(self.draw);
-            for (_, (collider, flat, placed)) in io.read(self.colliders).view().iter() {
+            for (entity, (collider, flat, placed)) in io.read(self.colliders).view().iter() {
                 let Some((collider, is_flat)) = effective_collider(collider, flat) else { continue };
                 let placed = placed.map_or(Mat4::IDENTITY, |w| w.matrix());
                 // A 2D collider where the collision world has it: on z = 0.
-                draw_collider(&mut draw, &collider, if is_flat { flattened(placed) } else { placed });
+                let scene = draw.scene(parents.scene_of(entity));
+                draw_collider(scene, &collider, if is_flat { flattened(placed) } else { placed });
             }
         }
         if self.shown.has(visualizers::COLLISION_TREES) {
-            draw_collision_trees(&mut io.write(self.draw), io.read(self.collision).world());
+            draw_collision_trees(&mut io.write(self.draw), io.read(self.collision).world(), |e| parents.scene_of(e));
         }
     }
 }
 
 /// A navigation graph, its entity at `placed`: a point per node, a line per
 /// edge; what the scene hides shows faintly through it.
-pub fn draw_nav_graph(draw: &mut DebugDraw, graph: &NavGraph, placed: Mat4) {
+pub fn draw_nav_graph(draw: &mut SceneDraw, graph: &NavGraph, placed: Mat4) {
     let at = |node: u32| placed.transform_point3(graph.nodes()[node as usize]);
     let color = |alpha: f32| Vec4::new(0.1, 0.9, 1.0, alpha);
     for edge in graph.edges() {
@@ -79,7 +86,7 @@ pub fn draw_nav_graph(draw: &mut DebugDraw, graph: &NavGraph, placed: Mat4) {
 /// A collider's shape, its entity at `placed`: a box's edges; a sphere's
 /// three great circles; a capsule's rings and sides (circles at its ends,
 /// lines between, half circles over its caps).
-pub fn draw_collider(draw: &mut DebugDraw, collider: &Collider, placed: Mat4) {
+pub fn draw_collider(draw: &mut SceneDraw, collider: &Collider, placed: Mat4) {
     let color = Vec4::new(0.3, 1.0, 0.4, 0.9);
     let at = placed * collider.local();
     match collider.shape {
@@ -111,9 +118,12 @@ pub fn draw_collider(draw: &mut DebugDraw, collider: &Collider, placed: Mat4) {
 /// from magenta near the leaves to blue at the root), carried from its
 /// scene's space into the world's, so a placed scene's boxes turn with it.
 /// A placed scene is a leaf of the scene above: its box holds its tree.
-pub fn draw_collision_trees(draw: &mut DebugDraw, world: &CollisionWorld) {
+/// Each tree drawn in the scene its root entity is in (`scene_of`: a
+/// placed scene's is the scene it's placed in).
+pub fn draw_collision_trees(draw: &mut DebugDraw, world: &CollisionWorld, scene_of: impl Fn(Entity) -> Entity) {
     for root in world.scenes() {
         let (Some(set), Some(to_world)) = (world.scene_set(root), world.scene_to_world(root)) else { continue };
+        let draw = draw.scene(scene_of(Entity::from_bits(root)));
         let tree = set.tree();
         let tallest = tree.height().max(1) as f32;
         tree.for_each_node(|aabb, height| {
@@ -150,7 +160,7 @@ mod tests {
     fn a_graph_is_drawn_where_its_entity_is() {
         let edges = vec![NavEdge { a: 0, b: 1, cost: None }];
         let graph = NavGraph::new(vec![Vec3::ZERO, Vec3::X], edges).unwrap();
-        let mut draw = DebugDraw::default();
+        let mut draw = SceneDraw::default();
         draw_nav_graph(&mut draw, &graph, Mat4::from_translation(Vec3::Y));
         assert_eq!(draw.point_positions().collect::<Vec<_>>(), [Vec3::Y, Vec3::new(1.0, 1.0, 0.0)]);
         let lines: Vec<_> = draw.line_segments().map(|(a, b, ..)| (a, b)).collect();
@@ -168,8 +178,10 @@ mod tests {
         delta.move_to(1, Mat4::from_translation(Vec3::new(0.0, 0.0, 10.0)));
         delta.set(1, 2, cube.clone(), Mat4::IDENTITY, 1, 1, Owner::Sim);
         world.apply(&delta, |r| panic!("{r:?}"));
-        let mut draw = DebugDraw::default();
-        draw_collision_trees(&mut draw, &world);
+        let mut all = DebugDraw::default();
+        draw_collision_trees(&mut all, &world, |e| e);
+        assert_eq!(all.scenes().count(), 1, "in its scene only");
+        let draw = all.scene(Entity::from_bits(1));
         let ends: Vec<Vec3> = draw.on_top.line_segments().flat_map(|(a, b, ..)| [a, b]).collect();
         assert_eq!(ends.len(), 24, "one leaf: a box's 12 edges");
         let (min, max) = ends.iter().fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(lo, hi), &p| (lo.min(p), hi.max(p)));
@@ -180,14 +192,14 @@ mod tests {
 
     #[test]
     fn a_collider_is_drawn_as_its_shape() {
-        let mut draw = DebugDraw::default();
+        let mut draw = SceneDraw::default();
         let collider = Collider { offset: Vec3::new(1.0, 0.5, 0.5), ..Collider::cuboid(Vec3::new(2.0, 1.0, 1.0)) };
         draw_collider(&mut draw, &collider, Mat4::from_translation(Vec3::Z));
         let ends: Vec<Vec3> = draw.on_top.line_segments().flat_map(|(a, b, ..)| [a, b]).collect();
         let (min, max) = ends.iter().fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(lo, hi), &p| (lo.min(p), hi.max(p)));
         assert!(min.abs_diff_eq(Vec3::Z, 1e-5) && max.abs_diff_eq(Vec3::new(2.0, 1.0, 2.0), 1e-5), "{min} {max}");
         // A capsule 2 tall in all, standing at the origin.
-        let mut draw = DebugDraw::default();
+        let mut draw = SceneDraw::default();
         let capsule = Collider { shape: ColliderShape::Capsule { radius: 0.5, half_height: 0.5 }, ..Collider::default() };
         draw_collider(&mut draw, &capsule, Mat4::IDENTITY);
         let ends: Vec<Vec3> = draw.on_top.line_segments().flat_map(|(a, b, ..)| [a, b]).collect();

@@ -101,8 +101,9 @@ Status: **draft** (2026-12-23). Decided by the owner; replaces
      reading its `…State` off the tab's entity and writing it back; a
      tab's `open` reaches Begin (its picture) and the tabs block (its
      entity) at once and the Parallel blocks again a step later, once the
-     entity is in the world; debug drawing is per scene (`DebugDraw::scene`),
-     drawn only by views showing that scene.
+     entity is in the world; debug drawing is per scene (`DebugDraw::scene`, the only
+     way to draw: every block says which scene), drawn only by views
+     showing that scene or the whole world.
    - **3c, Play** (built): one tab plays at a time; the others stay drawn, read
      only, until ■. The ECS keeps the other tabs' scenes out of the play's
      queries (excluded scenes), and ■ clears all but editor-only entities

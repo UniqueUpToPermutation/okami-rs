@@ -32,7 +32,7 @@ use std::{
 use okami_block::{Engine, MailSender, Workstream};
 use okami_ecs::{Component, Ecs, Entity, World, WorldTransform};
 use okami_visual::{
-    Camera, DEBUG_DRAW, DebugDraw, MaterialValues, Passes, RenderDelta, RenderSceneGlobals, Sky, Target, Transform,
+    Camera, DEBUG_DRAW, DebugDraw, MaterialValues, Passes, RenderDelta, RenderSceneGlobals, SceneDraw, Sky, Target, Transform,
     okami_asset::{
         Asset, Contents, ContentPort, Font, Loaded, Material, Mesh, Registry, Release, Resource, Shader, Skeleton,
         Texture, TextureData, TextureFormat,
@@ -78,8 +78,9 @@ pub trait Example: 'static {
     fn simulate(&mut self, time: f64, sim: &mut Sim<'_>);
 
     /// This frame's debug drawing (design/debug-draw.md): drawn for one
-    /// frame only, so drawn again every frame. Called after `simulate`.
-    fn debug(&mut self, _time: f64, _draw: &mut DebugDraw) {}
+    /// frame only, so drawn again every frame. Called after `simulate`,
+    /// with the example scene's drawing.
+    fn debug(&mut self, _time: f64, _draw: &mut SceneDraw) {}
 }
 
 /// Handed to [`Example::init`].
@@ -406,7 +407,7 @@ impl<E: Example> Simulation<E> {
         // As a sim does: the drawing first, so it's there when the delta
         // wakes the renderer.
         let mut draw = DebugDraw::default();
-        self.example.debug(time, &mut draw);
+        self.example.debug(time, draw.scene(self.scene));
         self.debug.send(draw);
         self.frames.send(delta);
         self.assets.release_dropped();

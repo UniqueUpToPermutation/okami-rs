@@ -53,16 +53,23 @@ pub const LINE_WIDTH: f32 = 2.0;
 /// Segments of a circle.
 const CIRCLE_SEGMENTS: usize = 48;
 
-/// What to draw this step: a depth-tested layer (`draw.line(..)`: through
-/// `Deref`, the usual one) and one drawn over everything (`on_top`), in
-/// every view; and drawing only the views showing one scene draw
-/// ([`scene`](Self::scene): an editor tab's gizmo, in its tab only).
+/// What to draw this step, always for a scene: `draw.scene(root)` is what
+/// the views showing the scene whose root is `root` draw (an editor tab's
+/// gizmo in its tab only, a game's path in its own scene), and a view
+/// showing the whole world (a game's top-level camera) draws every
+/// scene's. There is no drawing for no scene: whoever draws says which.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct DebugDraw {
+    /// Each scene's (by its root).
+    scenes: Vec<(okami_ecs::Entity, SceneDraw)>,
+}
+
+/// One scene's drawing: a depth-tested layer (`draw.line(..)`: through
+/// `Deref`, the usual one) and one drawn over everything (`on_top`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SceneDraw {
     pub depth_tested: DebugLayer,
     pub on_top: DebugLayer,
-    /// Each scene's own (by its root), drawn by its views only.
-    scenes: Vec<(okami_ecs::Entity, DebugDraw)>,
 }
 
 /// Points, lines and triangles, as the GPU reads them.
@@ -100,26 +107,22 @@ pub(crate) struct VertexRaw {
 }
 
 
-/// A layer of debug drawing and the scene whose views draw it (`None`:
-/// every view's).
-pub(crate) type ScopedLayer<'a> = (Option<okami_ecs::Entity>, &'a DebugLayer);
+/// A layer of debug drawing and the scene whose views draw it.
+pub(crate) type ScopedLayer<'a> = (okami_ecs::Entity, &'a DebugLayer);
 
 impl DebugDraw {
     pub fn is_empty(&self) -> bool {
-        self.depth_tested.is_empty() && self.on_top.is_empty() && self.scenes.iter().all(|(_, d)| d.is_empty())
+        self.scenes.iter().all(|(_, d)| d.is_empty())
     }
 
+    /// Empty every scene's drawing (their memory kept).
     pub fn clear(&mut self) {
-        self.depth_tested.clear();
-        self.on_top.clear();
         self.scenes.iter_mut().for_each(|(_, d)| d.clear());
     }
 
     /// Move everything in `other` into this (`other` left empty, its memory
     /// kept).
     pub fn append(&mut self, other: &mut DebugDraw) {
-        self.depth_tested.append(&mut other.depth_tested);
-        self.on_top.append(&mut other.on_top);
         for (scene, draw) in &mut other.scenes {
             let into = self.scene(*scene);
             into.depth_tested.append(&mut draw.depth_tested);
@@ -127,42 +130,53 @@ impl DebugDraw {
         }
     }
 
-    /// What only the views showing `scene` (a scene's root) draw. (Drawing
-    /// given to a scene's own drawing is that scene's too.)
-    pub fn scene(&mut self, scene: okami_ecs::Entity) -> &mut DebugDraw {
+    /// The drawing of the scene whose root is `scene`: the views showing it
+    /// (or the whole world) draw it.
+    pub fn scene(&mut self, scene: okami_ecs::Entity) -> &mut SceneDraw {
         let at = match self.scenes.iter().position(|(s, _)| *s == scene) {
             Some(at) => at,
             None => {
-                self.scenes.push((scene, DebugDraw::default()));
+                self.scenes.push((scene, SceneDraw::default()));
                 self.scenes.len() - 1
             }
         };
         &mut self.scenes[at].1
     }
 
-    /// The layers, each with the scene whose views draw it (`None`: every
-    /// view): the depth-tested ones first, then those on top.
+    /// Each scene's drawing, by its root.
+    pub fn scenes(&self) -> impl Iterator<Item = (okami_ecs::Entity, &SceneDraw)> {
+        self.scenes.iter().map(|(s, d)| (*s, d))
+    }
+
+    /// The layers, each with the scene whose views draw it: the
+    /// depth-tested ones first, then those on top.
     pub(crate) fn scoped_layers(&self) -> (Vec<ScopedLayer<'_>>, Vec<ScopedLayer<'_>>) {
-        let mut depth = vec![(None, &self.depth_tested)];
-        let mut top = vec![(None, &self.on_top)];
-        for (scene, draw) in &self.scenes {
-            let (d, t) = draw.scoped_layers();
-            depth.extend(d.into_iter().map(|(_, l)| (Some(*scene), l)));
-            top.extend(t.into_iter().map(|(_, l)| (Some(*scene), l)));
-        }
+        let depth = self.scenes.iter().map(|(s, d)| (*s, &d.depth_tested)).collect();
+        let top = self.scenes.iter().map(|(s, d)| (*s, &d.on_top)).collect();
         (depth, top)
     }
 }
 
+impl SceneDraw {
+    pub fn is_empty(&self) -> bool {
+        self.depth_tested.is_empty() && self.on_top.is_empty()
+    }
+
+    pub fn clear(&mut self) {
+        self.depth_tested.clear();
+        self.on_top.clear();
+    }
+}
+
 /// `draw.line(..)` is `draw.depth_tested.line(..)`.
-impl Deref for DebugDraw {
+impl Deref for SceneDraw {
     type Target = DebugLayer;
     fn deref(&self) -> &DebugLayer {
         &self.depth_tested
     }
 }
 
-impl DerefMut for DebugDraw {
+impl DerefMut for SceneDraw {
     fn deref_mut(&mut self) -> &mut DebugLayer {
         &mut self.depth_tested
     }
@@ -442,7 +456,8 @@ mod tests {
 
     #[test]
     fn shapes_are_points_lines_and_triangles() {
-        let mut draw = DebugDraw::default();
+        let mut all = DebugDraw::default();
+        let draw = all.scene(okami_ecs::Entity::from_bits(1));
         draw.point(Vec3::ZERO, 6.0, Vec4::ONE).line(Vec3::ZERO, Vec3::X, Vec4::ONE).triangle(Vec3::ZERO, Vec3::X, Vec3::Y, Vec4::ONE);
         draw.on_top.aabb(Vec3::ZERO, Vec3::ONE, Vec4::ONE);
         assert_eq!(draw.counts(), (1, 1, 1));
@@ -455,11 +470,15 @@ mod tests {
 
     #[test]
     fn draining_moves_everything() {
+        let (a, b) = (okami_ecs::Entity::from_bits(1), okami_ecs::Entity::from_bits(2));
         let (mut all, mut one) = (DebugDraw::default(), DebugDraw::default());
-        one.line(Vec3::ZERO, Vec3::X, Vec4::ONE);
-        one.on_top.point(Vec3::Y, 4.0, Vec4::ONE);
+        all.scene(b).point(Vec3::Z, 4.0, Vec4::ONE);
+        one.scene(a).line(Vec3::ZERO, Vec3::X, Vec4::ONE);
+        one.scene(a).on_top.point(Vec3::Y, 4.0, Vec4::ONE);
         Merge::drain(&mut all, &mut one);
         assert!(one.is_empty());
-        assert_eq!((all.counts(), all.on_top.counts()), ((0, 1, 0), (1, 0, 0)));
+        let a_draw = all.scene(a);
+        assert_eq!((a_draw.counts(), a_draw.on_top.counts()), ((0, 1, 0), (1, 0, 0)));
+        assert_eq!(all.scene(b).counts(), (1, 0, 0), "each scene's kept apart");
     }
 }

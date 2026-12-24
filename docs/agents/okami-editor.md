@@ -66,8 +66,9 @@ is components on its entity** (`SceneTextState`, `ViewState`,
 `PaintState`, `MadeListState`): each block loops over the tabs, takes the
 tab's commands (`commands_for`), and writes its state back; per-tab pins
 are maps (`PerTab<T>`, by tab entity; `SIZE` by tab id). Debug drawing
-goes to the tab's scene (`DebugDraw::scene(root)`), drawn only in views
-showing it. `EditorHandles` are what the module and `Session` connect
+is always a scene's (`DebugDraw::scene(root)`), drawn only in views
+showing it (or the whole world), so the played game's drawing stays in
+its tab. `EditorHandles` are what the module and `Session` connect
 (the renderer's `views` into `frames`, `targets` into its `Target`). The module docs of `blocks/mod.rs` draw every
 block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
 `EDITED`, ...); each reads the commands it cares about from `COMMANDS`.

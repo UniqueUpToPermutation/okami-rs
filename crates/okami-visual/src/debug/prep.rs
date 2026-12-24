@@ -83,9 +83,9 @@ impl Block for DebugPrep {
         let pipelines = self.pipelines.as_ref().expect("made above");
 
         // Depth-tested, then on top: the sim's and the renderer's each,
-        // every view's then each scene's (drawn by its views only).
+        // each scene's (drawn by its views, and those of the whole world).
         let ((draw_depth, draw_top), (bounds_depth, bounds_top)) = (draw.scoped_layers(), bounds.scoped_layers());
-        let layers: Vec<(Option<okami_ecs::Entity>, &DebugLayer, usize)> = draw_depth
+        let layers: Vec<(okami_ecs::Entity, &DebugLayer, usize)> = draw_depth
             .into_iter()
             .chain(bounds_depth)
             .map(|(s, l)| (s, l, 0))
@@ -117,12 +117,11 @@ impl Block for DebugPrep {
         let vertices =
             upload(2, layers.iter().flat_map(|(_, l, _)| bytemuck::cast_slice::<VertexRaw, u8>(&l.vertices).to_vec()).collect());
 
-        // A layer's instances `range` in the views that draw it: every
-        // view, or those showing its scene.
-        let in_views = |scene: Option<okami_ecs::Entity>, range: std::ops::Range<u32>| -> ViewRanges {
-            let Some(scene) = scene else { return range.into() };
+        // A layer's instances `range` in the views that draw it: those
+        // showing its scene, or the whole world.
+        let in_views = |scene: okami_ecs::Entity, range: std::ops::Range<u32>| -> ViewRanges {
             let mut ranges = ViewRanges::default();
-            for view in frame.views.iter().filter(|view| view.scene == Some(scene)) {
+            for view in frame.views.iter().filter(|view| view.scene.is_none_or(|s| s == scene)) {
                 ranges.set(view.frustum, range.clone());
             }
             ranges

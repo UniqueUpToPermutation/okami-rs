@@ -609,24 +609,56 @@ impl Block for ShowBounds {
         *draw = DebugDraw::default();
         let frame = io.read(self.frame);
         let Some(frame) = &*frame else { return };
-        for view_proj in frame.views.iter().filter_map(|v| v.cull_camera) {
-            draw.frustum(view_proj, glam::Vec4::new(1.0, 0.55, 0.1, 1.0));
+        // Each cull camera's frustum in its view's scene (or, in a view of
+        // the whole world, the camera's own: every such view draws it).
+        for view in &frame.views {
+            if let Some((camera, view_proj)) = view.cull_camera {
+                draw.scene(view.scene.unwrap_or(camera)).frustum(view_proj, glam::Vec4::new(1.0, 0.55, 0.1, 1.0));
+            }
         }
         if !frame.visibility.show_bounds && !self.shown.has(visualizers::BOUNDS) {
             return;
         }
         let bounds = io.read(self.bounds);
-        for (_, tree) in bounds.trees() {
+        let leaf = glam::Vec4::new(0.2, 1.0, 0.3, 1.0);
+        let branch = |height: u32, tallest: f32| {
+            let t = height as f32 / tallest;
+            glam::Vec4::new(0.3 + 0.7 * t, 0.4 * (1.0 - t), 1.0, 0.35 + 0.4 * t)
+        };
+        for (root, tree) in bounds.trees() {
             let tallest = tree.height().max(1) as f32;
-            tree.for_each_node(|aabb, height| {
-                let color = if height == 0 {
-                    glam::Vec4::new(0.2, 1.0, 0.3, 1.0)
-                } else {
-                    let t = height as f32 / tallest;
-                    glam::Vec4::new(0.3 + 0.7 * t, 0.4 * (1.0 - t), 1.0, 0.35 + 0.4 * t)
-                };
-                draw.aabb(aabb.min, aabb.max, color);
-            });
+            match root {
+                // A scene's tree, whole, in its scene.
+                Some(root) => {
+                    let scene = draw.scene(root);
+                    tree.for_each_node(|aabb, height| {
+                        scene.aabb(aabb.min, aabb.max, if height == 0 { leaf } else { branch(height, tallest) });
+                    });
+                }
+                // The top-level entities' shared tree: each leaf a scene of
+                // its own, drawn in it; the branches span those scenes, so
+                // they go with the last leaf's (a view of the whole world,
+                // where they mean something, draws every scene's).
+                None => {
+                    let Some(all) = tree.root_bounds() else { continue };
+                    let mut leaves = Vec::new();
+                    tree.query_aabb(all, &mut okami_geometry::QueryStack::default(), |id, entity| {
+                        leaves.extend(tree.fat_aabb(id).map(|aabb| (entity, aabb)));
+                    });
+                    let Some(&(last, _)) = leaves.last() else { continue };
+                    for &(entity, aabb) in &leaves {
+                        draw.scene(entity).aabb(aabb.min, aabb.max, leaf);
+                    }
+                    // Then the branches, over the leaves (scenes' drawing is
+                    // drawn in the order they were first drawn into).
+                    let scene = draw.scene(last);
+                    tree.for_each_node(|aabb, height| {
+                        if height > 0 {
+                            scene.aabb(aabb.min, aabb.max, branch(height, tallest));
+                        }
+                    });
+                }
+            }
         }
     }
 }

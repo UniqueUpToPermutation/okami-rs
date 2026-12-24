@@ -3710,3 +3710,17 @@ closes, so closing and reopening a scene doesn't rebuild and reload.
 Restart is for every tab at once (they share the process). The default tab
 `""` stays for tests, thumbnails and anyone running the helper by hand.
 
+
+## 2026-12-24: debug drawing is always a scene's
+
+Owner: debug draw calls must specify a scene. Drawing that wasn't scoped
+used to be drawn in every view, so once scene tabs shared one helper, a
+game played in one tab (the blocks level's path) showed in another (the
+maze). Now `DebugDraw` holds only per-scene drawing: `draw.scene(root)` is
+a `SceneDraw` (the two layers), drawn by the views showing that scene and
+by views of the whole world (a top-level camera without `View::shows`,
+i.e. a game), which draw every scene's. Making it the only way in means
+the compiler finds every block that forgot, instead of a leak someone
+notices in another tab. The renderer's bounds view keeps the top-level
+entities' shared tree: each leaf in its own scene, the branches with the
+last leaf's (they mean something only in a view of the whole world).
