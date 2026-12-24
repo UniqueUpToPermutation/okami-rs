@@ -19,10 +19,14 @@ use super::{
     Selected, SelectionState, ViewState,
 };
 
-/// How near the pointer (pixels) a corner must be to be picked.
-const VERTEX_PX: f32 = 8.0;
-/// How near an edge, if no corner is.
-const EDGE_PX: f32 = 6.0;
+/// How near the pointer a corner must be to be picked: so far in world
+/// units at its depth (nearer the eye, more pixels), but never fewer
+/// pixels than the least nor more than the most.
+const VERTEX_WORLD: f32 = 0.12;
+const VERTEX_PX: (f32, f32) = (8.0, 24.0);
+/// How near an edge, if no corner is (at its point nearest the pointer).
+const EDGE_WORLD: f32 = 0.08;
+const EDGE_PX: (f32, f32) = (6.0, 16.0);
 /// What a click would pick.
 const HOVER: Vec4 = Vec4::new(0.45, 0.85, 1.0, 1.0);
 const HOVER_FILL: Vec4 = Vec4::new(0.45, 0.85, 1.0, 0.25);
@@ -64,8 +68,11 @@ type SolidKey = (u32, Vec<(Entity, CsgShape, Option<Transform>)>);
 /// matters, and hovering needs an answer every step): the ray is cast at
 /// the object's solid and at its cutters' own shapes (they have no
 /// surface where they don't cut), the nearest wins; on its primitive, the
-/// face hit's nearest corner within [`VERTEX_PX`] of the pointer, else its
-/// nearest edge within [`EDGE_PX`], else the face. The solid is kept, built
+/// face hit's nearest corner within reach of the pointer, else its nearest
+/// edge within reach, else the face; reach is a distance in world units at
+/// the corner's (the edge's) depth, so nearer ones are easier to hit, but
+/// at least [`VERTEX_PX`]'s (and [`EDGE_PX`]'s) fewest pixels and at most
+/// their most. The solid is kept, built
 /// again when a primitive changes.
 #[derive(Ports, Default)]
 pub struct Elements {
@@ -221,12 +228,15 @@ impl Elements {
         let to_world = world * transform.map_or(Mat4::IDENTITY, Transform::to_matrix);
         let kind = shape.primitive();
         let view_proj = camera.view_proj(size.x / size.y.max(1.0));
-        let on_screen: Vec<Option<Vec2>> = kind.corners().into_iter().map(|c| screen(view_proj, size, to_world.transform_point3(c))).collect();
+        let corners: Vec<Vec3> = kind.corners().into_iter().map(|c| to_world.transform_point3(c)).collect();
+        let on_screen: Vec<Option<Vec2>> = corners.iter().map(|&c| screen(view_proj, size, c)).collect();
         let face_loop = *kind.face_loops().get(face)?;
+        let right = camera.rotation * Vec3::X;
+        let reach = |p: Vec3, world: f32, bounds: (f32, f32)| reach(view_proj, size, right, p, world, bounds);
         let corner = face_loop
             .iter()
             .filter_map(|&i| Some((on_screen[i]?.distance(pointer), i)))
-            .filter(|&(d, _)| d <= VERTEX_PX)
+            .filter(|&(d, i)| d <= reach(corners[i], VERTEX_WORLD, VERTEX_PX))
             .min_by(|a, b| a.0.total_cmp(&b.0));
         if let Some((_, i)) = corner {
             return Some((primitive, ElementPart::Vertex(i as u32)));
@@ -234,8 +244,9 @@ impl Elements {
         let edge = (0..face_loop.len())
             .filter_map(|k| {
                 let (a, b) = (face_loop[k], face_loop[(k + 1) % face_loop.len()]);
-                let d = segment_distance(pointer, on_screen[a]?, on_screen[b]?);
-                (d <= EDGE_PX).then_some((d, [a.min(b) as u32, a.max(b) as u32]))
+                let (d, t) = segment_closest(pointer, on_screen[a]?, on_screen[b]?);
+                let near = corners[a].lerp(corners[b], t);
+                (d <= reach(near, EDGE_WORLD, EDGE_PX)).then_some((d, [a.min(b) as u32, a.max(b) as u32]))
             })
             .min_by(|a, b| a.0.total_cmp(&b.0));
         if let Some((_, edge)) = edge {
@@ -287,11 +298,20 @@ fn screen(view_proj: Mat4, size: Vec2, p: Vec3) -> Option<Vec2> {
     Some(Vec2::new((ndc.x + 1.0) * 0.5 * size.x, (1.0 - ndc.y) * 0.5 * size.y))
 }
 
-/// How far `p` is from the segment `a`–`b`.
-fn segment_distance(p: Vec2, a: Vec2, b: Vec2) -> f32 {
+/// How many pixels `world` units span at point `p`'s depth in a view of
+/// `size` by `view_proj` whose right is `right` (more nearer the eye),
+/// within `(least, most)`.
+fn reach(view_proj: Mat4, size: Vec2, right: Vec3, p: Vec3, world: f32, (least, most): (f32, f32)) -> f32 {
+    let span = screen(view_proj, size, p).zip(screen(view_proj, size, p + right)).map_or(0.0, |(a, b)| a.distance(b));
+    (span * world).clamp(least, most)
+}
+
+/// How far `p` is from the segment `a`–`b`, and where along it (0 at `a`,
+/// 1 at `b`) its nearest point is.
+fn segment_closest(p: Vec2, a: Vec2, b: Vec2) -> (f32, f32) {
     let ab = b - a;
     let t = if ab.length_squared() > 0.0 { ((p - a).dot(ab) / ab.length_squared()).clamp(0.0, 1.0) } else { 0.0 };
-    p.distance(a + ab * t)
+    (p.distance(a + ab * t), t)
 }
 
 /// Where the ray from `origin` along `direction` enters the convex solid
@@ -357,10 +377,24 @@ mod tests {
     }
 
     #[test]
+    fn nearer_points_reach_further() {
+        let camera = PlacedCamera::looking_at(okami_visual::Camera::default(), Vec3::new(0.0, 0.0, 10.0), Vec3::ZERO);
+        let size = Vec2::new(800.0, 600.0);
+        let view_proj = camera.view_proj(size.x / size.y);
+        let right = camera.rotation * Vec3::X;
+        let at = |z: f32| reach(view_proj, size, right, Vec3::new(0.0, 0.0, z), VERTEX_WORLD, (0.0, f32::INFINITY));
+        assert!(at(8.0) > at(0.0) && at(0.0) > at(-20.0), "nearer, more pixels: {} {} {}", at(8.0), at(0.0), at(-20.0));
+        // Within the bounds: far ones keep the fewest, near ones the most.
+        let bounded = |z: f32| reach(view_proj, size, right, Vec3::new(0.0, 0.0, z), VERTEX_WORLD, VERTEX_PX);
+        assert_eq!(bounded(-500.0), VERTEX_PX.0);
+        assert_eq!(bounded(9.9), VERTEX_PX.1);
+    }
+
+    #[test]
     fn segments_are_measured_to_their_nearest_point() {
         let (a, b) = (Vec2::ZERO, Vec2::new(10.0, 0.0));
-        assert_eq!(segment_distance(Vec2::new(5.0, 3.0), a, b), 3.0);
-        assert_eq!(segment_distance(Vec2::new(-4.0, 3.0), a, b), 5.0);
-        assert_eq!(segment_distance(Vec2::new(1.0, 1.0), a, a), 2f32.sqrt());
+        assert_eq!(segment_closest(Vec2::new(5.0, 3.0), a, b), (3.0, 0.5));
+        assert_eq!(segment_closest(Vec2::new(-4.0, 3.0), a, b), (5.0, 0.0));
+        assert_eq!(segment_closest(Vec2::new(1.0, 1.0), a, a), (2f32.sqrt(), 0.0));
     }
 }

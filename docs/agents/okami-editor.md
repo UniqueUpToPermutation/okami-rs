@@ -167,8 +167,10 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
   the block, built again when a primitive or the grid changes) and at its
   cutters' own shapes (`ray_into_convex`: they have no surface where they
   don't cut), the nearest wins; on its primitive, the face hit's nearest
-  corner within 8 px on screen, else its nearest edge within 6 px, else the
-  face (`ElementPart::{Vertex, Edge, Face}`: okami-geometry's
+  corner within reach, else its nearest edge within reach, else the face
+  (reach a distance in world units at the corner's depth, the edge's
+  nearest point's: `reach`, nearer the eye more pixels, 8–24 px for
+  corners, 6–16 px for edges) (`ElementPart::{Vertex, Edge, Face}`: okami-geometry's
   `PrimitiveShape::corners`/`face_loops`/`edges` number them), as
   `ELEMENT_PICKED` to `selection` (its `elements`: a click selects just
   that, Ctrl/Cmd adds or takes away; any other pick or `select` sets

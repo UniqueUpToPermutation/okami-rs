@@ -481,9 +481,11 @@ has `Hidden`. Editor state, never written to the file.
     Ctrl/Cmd-click adds to (or takes from) the selection, a click on
     nothing clears it. The ray is cast at the object's solid to find the
     primitive (and tested against cutters' own shapes, which the solid
-    has no surface of); on that primitive, the nearest vertex within a
-    few pixels of the pointer wins, then the nearest edge, else the face
-    hit. What a click would pick is always highlighted under the pointer
+    has no surface of); on that primitive, the nearest vertex within
+    reach of the pointer wins, then the nearest edge, else the face hit;
+    reach is a distance in world units at the vertex's (edge's) depth, so
+    nearer ones are easier to hit (owner, 2026-12-24), within a few pixels
+    at least and a few dozen at most. What a click would pick is always highlighted under the pointer
     (vertex dots, edge lines, a face tint); selected ones are drawn in
     yellow. Shift pans, as everywhere. Leaving geometry edit clears the
     elements.
