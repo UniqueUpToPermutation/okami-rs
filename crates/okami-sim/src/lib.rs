@@ -57,6 +57,7 @@ mod behaviours;
 mod blocks;
 pub mod clicks;
 pub mod collision;
+pub mod csg;
 pub mod kinematic;
 pub mod layers;
 mod module;
@@ -83,6 +84,7 @@ pub use layers::{
 };
 pub use kinematic::{BodyInput, KinematicBody, KinematicContact, KinematicMotion, MoveKinematicBodies, move_bodies, BodyCommand, BodyCommandLinks, BodyCommands};
 pub use module::{Game, GameFn, SimModule, SimSettings};
+pub use csg::{Csg, CsgKeeper, CsgMade, CsgShape, FaceBrush, FaceUv, MaterialBrush};
 pub use navigation::{NavEdge, NavGraph, NavPath};
 pub use scene2d::Scene2D;
 /// What a game's behaviour blocks are described and given with.
@@ -165,6 +167,12 @@ pub fn register_components() {
     }
     if let Err(err) = registry.add_with_defaults::<Scene2D>("Scene2D") {
         log::warn!("Scene2D: {err}");
+    }
+    if let Err(err) = registry.add_with_defaults::<Csg>("Csg") {
+        log::warn!("Csg: {err}");
+    }
+    if let Err(err) = registry.add_with_defaults::<CsgShape>("CsgShape") {
+        log::warn!("CsgShape: {err}");
     }
     if let Err(err) = registry.add::<voxel::BrushOverride>("BrushOverride") {
         log::warn!("BrushOverride: {err}");

@@ -220,11 +220,14 @@ impl std::fmt::Debug for BlockFactory {
 
 /// The sim blocks that run in the scene editor too, okami's and the
 /// game's: every one of `game` and of okami's own that can be made apart
-/// (now: the voxel brushes, `voxels`) whose block says so
+/// (now: the voxel brushes, `voxels`, and CSG objects, `csg keeper`) whose block says so
 /// ([`Block::in_editor`]), asked of one made to see.
 pub fn editor_blocks(game: &[BlockFactory], voxels: &crate::voxel::VoxelTypes) -> Vec<BlockFactory> {
     let types = voxels.clone();
-    let okami = [BlockFactory::new("voxels", move || crate::voxel::VoxelBlocks::new(types.clone()))];
+    let okami = [
+        BlockFactory::new("voxels", move || crate::voxel::VoxelBlocks::new(types.clone())),
+        BlockFactory::new("csg keeper", crate::CsgKeeper::default),
+    ];
     okami.into_iter().chain(game.iter().cloned()).filter(|f| f.make().in_editor()).collect()
 }
 
@@ -299,6 +302,8 @@ impl Block for SimParallel {
         r.late_child("body command links", crate::BodyCommandLinks, LateScope::Parallel);
         // Voxel brushes: the grids, the game's brush types and chunk generators.
         r.child("voxels", crate::voxel::VoxelBlocks::new(self.voxels.clone()));
+        // CSG objects: their meshes, made again when they change.
+        r.child("csg keeper", crate::CsgKeeper::default());
         // Late: links the game's track control to `animate` (see `TrackControlLinks`).
         r.late_child("track control links", okami_ecs::TrackControlLinks, LateScope::Parallel);
         // What's turned on in VS Code's Debugging tab.

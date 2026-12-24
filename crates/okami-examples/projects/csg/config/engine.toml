@@ -1,0 +1,22 @@
+# A room made of boxes and a wedge (CSG): walls, a doorway and a window cut
+# out, a ramp, each face finished by its brush (docs/design/csg.md).
+# cargo run -p okami-examples -- csg
+
+[engine]
+modules = ["winit", "content", "render", "sim"]
+
+[modules.winit]
+title = "csg"
+width = 1280
+height = 720
+
+[modules.content]
+out = "target/content"
+
+[modules.sim]
+clear_color = [0.35, 0.45, 0.6]
+scene = "scenes/main.scene.toml"
+
+[modules.render.shadows]
+distance = 25.0
+cascades = 2

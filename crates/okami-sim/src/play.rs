@@ -61,13 +61,16 @@ pub enum PlayMail {
 
 /// The scene a world holds, as a scene file ([`okami_ecs::dump_world`],
 /// with the process's [`ComponentRegistry`]): every entity but the
-/// editor's own ([`EditorOnly`]) and those of scenes left out
+/// editor's own ([`EditorOnly`]), what CSG objects made ([`CsgMade`](crate::CsgMade):
+/// made again from the objects) and those of scenes left out
 /// ([`World::exclude_scenes`]); with `only`, only that scene's (by its
 /// root). To keep the state a bug left the game in, and load it again.
 pub fn dump_scene(world: &World, only: Option<Entity>) -> Dump {
     let registry = ComponentRegistry::global().read().unwrap_or_else(|p| p.into_inner());
     okami_ecs::dump_world(world, &registry, |world, e| {
-        world.get::<EditorOnly>(e).is_none() && !world.is_excluded(e) && only.is_none_or(|root| world.scene_of(e) == root)
+        world.get::<EditorOnly>(e).is_none()
+            && world.get::<crate::CsgMade>(e).is_none()
+            && !world.is_excluded(e) && only.is_none_or(|root| world.scene_of(e) == root)
     })
 }
 

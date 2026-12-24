@@ -334,6 +334,28 @@ Parallel phase is skipped, `RUN_PARALLEL`).
   `play_steps_as_the_game_does`: one scene in the sim and in Play, the
   same world step for step; the editor's view followed, given back on stop).
 
+## CSG objects (`csg.rs`)
+
+`csg keeper` (`CsgKeeper`, one leaf block, `in_editor`) sits in
+`SimParallel` and in `editor_blocks`. It rebuilds an object whenever its
+`Csg`, or one of its primitives' `CsgShape`, `Transform` or `Parent`,
+changes. On a rebuild it despawns what it made before (`CsgMade`) and makes
+one `MeshDraw` entity per material under the object. Its meshes are
+inserted into the registry through a `ContentPort::from_fn` that queues the
+requests, then sent through the block's `Outbox<LoadRequest<Mesh>>` (which
+requests `Mesh::LOAD`), so content passes them on to the renderer.
+
+Gotchas:
+
+- A mesh path is new for every build (`csg:<object>/<build>/<n>`):
+  `Registry::insert` returns the live resource when the path is taken.
+- Without content (sim tests), those outboxes go unanswered: `tests/sim.rs`
+  expects `csg keeper/` among the unresolved tags.
+- `dump_scene` leaves out `CsgMade` entities.
+
+Tests: `tests/csg.rs`. The `csg` example in okami-examples has a golden
+image. Design: docs/design/csg.md.
+
 ## Voxel brushes (`voxel/`)
 
 design/brushes.md (§8 step 1 built, 2026-12-22). `VoxelBlocks` (a

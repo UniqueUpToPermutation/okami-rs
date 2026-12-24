@@ -3741,3 +3741,15 @@ reparenting would have to move. Collision gets one scoped view
 (`CollisionWorld::within`) rather than a scoped copy of each query, so the
 kinematic solver's helpers only change type. Input stays the window's,
 handed to every scene.
+
+## 2026-12-24: CSG objects' meshes are made in the sim, aligned to the object
+
+CSG objects (design/csg.md step 2) are built by one sim block, `csg
+keeper`. It rebuilds the whole object whenever anything about it changes,
+since CSG isn't local, and makes one mesh per material. Those meshes are
+inserted into the registry and reach content through the block's own
+outbox (requesting `Mesh::LOAD`), not through a `MailSender`, so the link
+shows in the graph. Face UVs are projected along the **object's** axes,
+not the world's: moving an object then carries its textures with it,
+which suits prefabs placed many times. Made entities are left out of
+dumps because the object makes them again.

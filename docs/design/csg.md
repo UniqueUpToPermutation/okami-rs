@@ -1,6 +1,6 @@
 # CSG objects and face brushes
 
-Decided, 2026-12-24; step 1 built. Level geometry built from simple solids combined
+Decided, 2026-12-24; steps 1–2 built. Level geometry built from simple solids combined
 (union, subtract, intersect), each face of the result finished by a **face
 brush**: at first a material, later anything a brush type makes. Made at
 run time, in the sim, Play and the editor, as voxel grids are.
@@ -224,6 +224,54 @@ Tangents from the projection, for normal maps.
   faces are the cutter's, facing into it; subtractions after unions
   whatever the order; T-junctions mended (every edge meets its reverse);
   turned, mirrored, snapped; nothing to build; determinism; 60 boxes.
+
+## As built (step 2, okami-sim `csg.rs`)
+
+- Components `Csg { brush, grid }` and `CsgShape { shape, op, faces }`
+  (registered; `shape = { box = { size } }` or `{ wedge = { size } }`,
+  `op` `union`/`intersect`/`subtract`). Face brushes are
+  `FaceBrush::Material(MaterialBrush { material, emit, uv: FaceUv {
+  scale, offset, rotation } })`, written `{ type = "material", ... }`.
+- **One block, `csg keeper`** (`CsgKeeper`), not yet a `CsgBlocks`
+  composite: game face brush types (step 4) will add the collector and a
+  block per type beside it. It's in `SimParallel` and in
+  `editor_blocks` (`in_editor`), so the sim, Play and the editor all make
+  CSG objects.
+- When it rebuilds: an object's `Csg` set or removed, or one of its
+  primitives' `CsgShape`, `Transform` or `Parent` changes. It remembers
+  which object each primitive went into, so a primitive removed or moved
+  to another parent rebuilds the old object as well. A primitive is a
+  **direct** child with a `CsgShape` (decision 6: no nesting).
+- What it makes: per object, the triangles grouped by material (by path;
+  no brush or no material means the engine's default checker). Each group
+  becomes a `Mesh` inserted into the registry under
+  `csg:<object>/<build>/<n>` (a new path every build, since `insert`
+  keeps the first) and drawn by an entity under the object:
+  `Transform::IDENTITY`, `MeshDraw`, `CsgMade { object }`. A rebuild
+  despawns those entities and makes new ones; the old meshes are released
+  once their `MeshDraw`s go. Flat shading: three vertices per triangle.
+  Tangents come from the UVs.
+- **UVs are object-aligned**, not world-aligned as §4 said. They are
+  projected along the object's axis nearest the face's normal, so moving
+  or turning the object carries its textures with it, and moving a
+  primitive keeps them continuous. `uv.scale` is object units per
+  repeat; v runs down.
+- **Assets reach content through the keeper's outboxes**: a
+  `ContentPort::from_fn` queues the registry's requests, and the keeper
+  sends them through `Outbox<LoadRequest<Mesh>>` (requests
+  `Mesh::LOAD`) and `Outbox<LoadRequest<Material>>` (the default
+  material). Content's mesh loader passes inserts on to the renderer as
+  `Loaded<Mesh>`. These are links in the graph, not a `MailSender`, and
+  no `Inserts<Mesh>` was needed, since the mesh importer's `Load`
+  already passes inserts on.
+- Dumps (`dump_scene`) leave out `CsgMade` entities: loading the dump
+  makes them again from the object, and their meshes' `csg:` paths can't
+  be loaded from a file.
+- The `csg` example (okami-examples) is a room: a floor, two walls, a
+  doorway with a plank sill and a window cut out, and a ramp up to a
+  landing. It has a golden image. `tests/csg.rs` checks that the mesh is
+  made, made again only when a primitive moves, and gone once the
+  object's `Csg` is removed.
 
 ## 8. Answered (owner, 2026-12-24)
 

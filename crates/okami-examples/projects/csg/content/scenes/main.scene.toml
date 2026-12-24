@@ -1,0 +1,138 @@
+# A room as a CSG object (docs/design/csg.md): `room` is the object, its
+# children with a CsgShape its primitives, combined unions first, then
+# subtractions. The meshes are made when the game starts, one per
+# material: the object's brush (stone) wherever a face names none.
+
+[[entity]]
+name = "camera"
+[entity.Transform]
+translation = [-2.5, 5.5, 9]
+rotation_degrees = [-28, -12, 0]
+[entity.Camera]
+
+[[entity]]
+name = "sun"
+[entity.Transform]
+rotation_degrees = [-50.0, -30.0, 0.0]
+[entity.Light]
+kind = "directional"
+color = [1.0, 0.95, 0.85]
+intensity = 1.2
+shadows = true
+[entity.Ambient]
+color = [0.7, 0.8, 1.0]
+intensity = 0.15
+
+[[entity]]
+name = "room"
+[entity.Transform]
+[entity.Csg]
+brush = { type = "material", material = "#stone.material", uv = { scale = 2.0 } }
+
+[[entity]]
+name = "floor"
+parent = "room"
+[entity.Transform]
+translation = [0, -0.25, 0]
+[entity.CsgShape]
+shape = { box = { size = [8, 0.5, 8] } }
+faces.top = { type = "material", material = "#tiles.material", uv = { scale = 2.0 } }
+
+[[entity]]
+name = "back wall"
+parent = "room"
+[entity.Transform]
+translation = [0, 1.5, -3.8]
+[entity.CsgShape]
+shape = { box = { size = [8, 3, 0.4] } }
+
+[[entity]]
+name = "left wall"
+parent = "room"
+[entity.Transform]
+translation = [-3.8, 1.5, 0]
+[entity.CsgShape]
+shape = { box = { size = [0.4, 3, 8] } }
+
+# The door, a step above the floor: the hole's faces are the cutter's, so
+# its sill is planks.
+[[entity]]
+name = "doorway"
+parent = "room"
+[entity.Transform]
+translation = [0.5, 1.2, -3.8]
+[entity.CsgShape]
+shape = { box = { size = [1.2, 2.2, 1] } }
+op = "subtract"
+faces.bottom = { type = "material", material = "#planks.material" }
+
+[[entity]]
+name = "window"
+parent = "room"
+[entity.Transform]
+translation = [-3.8, 1.7, -0.5]
+[entity.CsgShape]
+shape = { box = { size = [1, 1, 1.6] } }
+op = "subtract"
+
+# A ramp up towards the back wall, its slope planks.
+[[entity]]
+name = "ramp"
+parent = "room"
+[entity.Transform]
+translation = [2.4, 0.6, 0.6]
+[entity.CsgShape]
+shape = { wedge = { size = [1.6, 1.2, 3] } }
+faces.slope = { type = "material", material = "#planks.material", uv = { scale = 2.0, rotation = 90 } }
+
+# A platform the ramp leads up to.
+[[entity]]
+name = "landing"
+parent = "room"
+[entity.Transform]
+translation = [2.4, 0.6, -2.6]
+[entity.CsgShape]
+shape = { box = { size = [1.6, 1.2, 2] } }
+faces.top = { type = "material", material = "#planks.material", uv = { scale = 2.0, rotation = 90 } }
+
+# ------------------------------------------------------------------------
+[generators.stone]
+# Grey stone blocks.
+
+[generators.stone.nodes]
+bricks = { op = "engine:functions/bricks", count = [2.0, 4.0], mortar = 0.015 }
+base   = { op = "mix", a = [0.25, 0.24, 0.22], b = [0.62, 0.6, 0.56], t = "bricks.brick" }
+lit    = { op = "engine:functions/lambert", base_color = "base" }
+
+[generators.stone.outputs.material]
+kind = "material"
+domain = "mesh"
+color = { op = "add", a = "lit.color", b = { op = "mul", a = "base", b = 0.15 } }
+
+# ------------------------------------------------------------------------
+[generators.tiles]
+# Floor tiles, light and dark.
+
+[generators.tiles.nodes]
+squares = { op = "engine:functions/checker", cells = [4.0, 4.0] }
+base    = { op = "mix", a = [0.55, 0.5, 0.42], b = [0.78, 0.74, 0.66], t = "squares.value" }
+lit     = { op = "engine:functions/lambert", base_color = "base" }
+
+[generators.tiles.outputs.material]
+kind = "material"
+domain = "mesh"
+color = { op = "add", a = "lit.color", b = { op = "mul", a = "base", b = 0.15 } }
+
+# ------------------------------------------------------------------------
+[generators.planks]
+# Wooden planks.
+
+[generators.planks.nodes]
+boards = { op = "engine:functions/bricks", count = [1.0, 6.0], mortar = 0.01, offset = 0.37 }
+base   = { op = "mix", a = [0.25, 0.14, 0.07], b = [0.6, 0.38, 0.2], t = "boards.brick" }
+lit    = { op = "engine:functions/lambert", base_color = "base" }
+
+[generators.planks.outputs.material]
+kind = "material"
+domain = "mesh"
+color = { op = "add", a = "lit.color", b = { op = "mul", a = "base", b = 0.15 } }

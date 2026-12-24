@@ -90,6 +90,11 @@ fn chess() {
 }
 
 #[test]
+fn csg() {
+    assert_golden("csg", okami_examples::csg::game);
+}
+
+#[test]
 fn lights() {
     assert_golden("lights", okami_examples::lights::game);
 }
