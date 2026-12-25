@@ -78,9 +78,11 @@ struct FaceDrag {
     pixels_per_unit: f32,
     /// Past [`CLICK_SLOP`]: pushing (`moving` said).
     moved: bool,
-    /// As the drag has made it.
+    /// As the drag has made it, and the faces its splits made (a mesh's:
+    /// `[new, from]`).
     now_shape: CsgShape,
     now: Transform,
+    made: Vec<(String, String)>,
 }
 
 impl FaceDrag {
@@ -121,6 +123,7 @@ impl FaceDrag {
             moved: false,
             now_shape: shape.clone(),
             now: start,
+            made: Vec::new(),
         })
     }
 
@@ -139,10 +142,11 @@ impl FaceDrag {
         if snapping && step.is_finite() && step > 0.0 {
             distance = (distance / step).round() * step;
         }
-        let Some((shape, shift)) = self.start_shape.primitive().push(self.face, distance / self.per_unit, LEAST_SIDE) else {
+        let Some((shape, shift, made)) = self.start_shape.primitive().push(self.face, distance / self.per_unit, LEAST_SIDE) else {
             return false;
         };
         self.now_shape = CsgShape { shape: ShapeKind::from(shape), ..self.start_shape.clone() };
+        self.made = made;
         self.now = self.start;
         self.now.translation = self.start.translation + self.start.rotation * (self.start.scale * shift);
         self.moved = true;
@@ -151,17 +155,7 @@ impl FaceDrag {
 
     /// What it made, as the file is told it.
     fn resized(&self) -> SceneEvent {
-        let shape = match self.now_shape.shape {
-            ShapeKind::Box { .. } => "box",
-            ShapeKind::Wedge { .. } => "wedge",
-        };
-        SceneEvent::Resized {
-            entity: self.index,
-            shape: shape.into(),
-            size: self.now_shape.primitive().size().to_array(),
-            translation: self.now.translation.to_array(),
-            more: false,
-        }
+        super::shape_said(self.index, &self.now_shape, self.now.translation, &self.made, false)
     }
 }
 
@@ -616,7 +610,8 @@ fn draw_element(layer: &mut DebugLayer, shape: &CsgShape, to_world: Mat4, part: 
         }
         ElementPart::Face(name) => {
             let Some(face) = shape.face_index(name) else { return };
-            let Some(face_loop) = kind.face_loops().get(usize::from(face)) else { return };
+            let loops = kind.face_loops();
+            let Some(face_loop) = loops.get(usize::from(face)) else { return };
             let points: Vec<Vec3> = face_loop.iter().map(|&i| corners[i]).collect();
             for i in 1..points.len().saturating_sub(1) {
                 layer.triangle(points[0], points[i], points[i + 1], fill);

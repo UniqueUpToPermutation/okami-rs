@@ -4,13 +4,17 @@ use okami_block::{Block, In, Io, Out, Ports};
 use okami_ecs::{Entity, Parent, Query, PrefabIndex, Store, WorldTransform};
 use okami_protocol::scene::MadeRef;
 use okami_sim::voxel::BrushMade;
-use okami_protocol::scene::{GizmoMode, Pointer, PointerButton, PointerKind, SceneCommand, SceneEvent, Snap, TabCommand, TabEvent};
+use okami_geometry::MeshShape;
+use okami_protocol::scene::{
+    CsgElement, ElementPart, GizmoMode, Pointer, PointerButton, PointerKind, SceneCommand, SceneEvent, Snap, TabCommand, TabEvent,
+};
+use okami_sim::{CsgShape, csg::ShapeKind};
 use okami_visual::{
     CameraQuery, DebugDraw, PlacedCamera, Transform,
     glam::{EulerRot, Mat4, Quat, Vec2, Vec3},
 };
 
-use super::{COMMANDS, EDITED, EditorTab, Edited, PLAY_PHASE, POINTER_LEFT, PerTab, Play, SIZE, Scenes2D, Selected, commands_for};
+use super::{COMMANDS, EDITED, EditorTab, Edited, PLAY_PHASE, POINTER_LEFT, PerTab, Play, SIZE, Scenes2D, Selected, SelectionState, commands_for};
 use crate::gizmo::{AXES, Gizmo, Handle};
 
 /// A selected entity a gizmo drag moves, as it was when the drag began.
@@ -31,6 +35,30 @@ struct Held {
     now: Transform,
 }
 
+/// A CSG primitive whose vertices a geometry-edit drag moves (csg.md §9),
+/// as it was when the drag began.
+#[derive(Debug, Clone)]
+struct HeldPoints {
+    entity: Entity,
+    /// Its place in the file.
+    index: usize,
+    start_shape: CsgShape,
+    /// Its shape then as a mesh (a box's or wedge's corners keep their
+    /// numbers), and its own space → the world and back.
+    start_mesh: MeshShape,
+    to_world: Mat4,
+    to_local: Mat4,
+    /// The vertices moved (the selected ones, an edge's two ends).
+    vertices: Vec<usize>,
+    /// As the drag has made it, and the faces its bent faces split into
+    /// (`[new, from]`).
+    now_shape: CsgShape,
+    made: Vec<(String, String)>,
+}
+
+/// CSG primitives: their shape, where they are in their object, their object.
+type CsgShapes = Query<(CsgShape, Option<Transform>, Option<Parent>)>;
+
 /// A gizmo handle being dragged.
 #[derive(Debug, Clone)]
 struct Drag {
@@ -47,6 +75,9 @@ struct Drag {
     /// Every selected entity it moves (the active one first), but those
     /// under another selected one: they go with it.
     held: Vec<Held>,
+    /// Geometry edit: the selected vertices it moves instead (`held`
+    /// empty), turned and scaled about their centre.
+    points: Option<Vec<HeldPoints>>,
     /// Where the pointer was then.
     pointer: Vec2,
     /// Where along the handle's axis the pointer was then (move, scale).
@@ -152,10 +183,14 @@ pub struct GizmoBlock {
     pub pixel_grids: In<super::paint::PixelGrids>,
     #[input]
     pub marks: In<Query<(Selected,)>>,
-    /// CSG objects: no gizmo in geometry edit on one (`elements` drags
-    /// its faces).
+    /// CSG objects: in geometry edit on one the gizmo is on the selected
+    /// vertices and edges (`elements` drags its faces).
     #[input]
     pub csgs: In<Query<(okami_sim::Csg,)>>,
+    #[input]
+    pub shapes: In<CsgShapes>,
+    #[input]
+    pub selections: In<Query<(EditorTab, Option<SelectionState>)>>,
     #[input]
     pub worlds: In<Query<(WorldTransform,)>>,
     #[input]
@@ -164,6 +199,9 @@ pub struct GizmoBlock {
     pub states: Out<Store<GizmoState>>,
     #[output]
     pub moves: Out<Store<Transform>>,
+    /// CSG primitives whose vertices it moved.
+    #[output]
+    pub reshaped: Out<Store<CsgShape>>,
     #[output(provides = POINTER_LEFT)]
     pub left: Out<PerTab<Vec<Pointer>>>,
     #[output]
@@ -212,6 +250,101 @@ impl GizmoState {
         Some((entity, index, Gizmo::new(self.mode, origin, axes, &view, scene.size).flat(scene.flat)))
     }
 
+    /// Geometry edit's gizmo: on the selected vertices (an edge's two ends)
+    /// at their centre in the world, along the world's axes; and the
+    /// primitives they're of.
+    fn points(&self, scene: &Scene, elements: &[CsgElement], shapes: &CsgShapes) -> Option<(Gizmo, Vec<HeldPoints>)> {
+        let (shapes, worlds) = (shapes.view(), scene.worlds.view());
+        let mut held: Vec<HeldPoints> = Vec::new();
+        for element in elements {
+            let vertices: Vec<usize> = match &element.part {
+                ElementPart::Vertex(v) => vec![*v as usize],
+                ElementPart::Edge([a, b]) => vec![*a as usize, *b as usize],
+                ElementPart::Face(_) => continue,
+            };
+            let Some(entity) = scene.edited.entity(scene.indices, element.entity) else { continue };
+            let Some((shape, transform, parent)) = shapes.get(entity) else { continue };
+            let held = match held.iter_mut().position(|h| h.entity == entity) {
+                Some(at) => &mut held[at],
+                None => {
+                    let object = parent.and_then(|p| worlds.get(p.get())).map_or(Mat4::IDENTITY, |(w,)| w.matrix());
+                    let to_world = object * transform.map_or(Mat4::IDENTITY, Transform::to_matrix);
+                    let to_local = to_world.inverse();
+                    if !to_local.is_finite() {
+                        continue;
+                    }
+                    held.push(HeldPoints {
+                        entity,
+                        index: element.entity,
+                        start_shape: shape.clone(),
+                        start_mesh: shape.primitive().to_mesh(),
+                        to_world,
+                        to_local,
+                        vertices: Vec::new(),
+                        now_shape: shape.clone(),
+                        made: Vec::new(),
+                    });
+                    held.last_mut()?
+                }
+            };
+            for v in vertices {
+                if v < held.start_mesh.vertices.len() && !held.vertices.contains(&v) {
+                    held.vertices.push(v);
+                }
+            }
+        }
+        let points: Vec<Vec3> =
+            held.iter().flat_map(|h| h.vertices.iter().map(|&v| h.to_world.transform_point3(h.start_mesh.vertices[v]))).collect();
+        if points.is_empty() {
+            return None;
+        }
+        let centre = points.iter().sum::<Vec3>() / points.len() as f32;
+        if centre.distance(scene.view.eye) < scene.view.camera.near {
+            return None;
+        }
+        held.sort_by_key(|h| h.index);
+        Some((Gizmo::new(self.mode, centre, AXES, &scene.view, scene.size).flat(scene.flat), held))
+    }
+
+    /// Where a drag of `handle` takes hold at `at`: along its axis (move,
+    /// scale), and on its plane (move in a plane); `None` if it can't (seen
+    /// along it, or edge on).
+    fn grip(gizmo: &Gizmo, handle: Handle, at: Vec2) -> Option<(f32, Vec3)> {
+        let along = match (gizmo.mode, handle) {
+            (GizmoMode::Translate | GizmoMode::Scale, Handle::Axis(axis)) => gizmo.along(gizmo.axes[axis], at)?,
+            _ => 0.0,
+        };
+        let grab = match plane_normal(gizmo, handle) {
+            Some(normal) => gizmo.on_plane(normal, at)?,
+            None => Vec3::ZERO,
+        };
+        Some((along, grab))
+    }
+
+    /// A drag of the gizmo on selected vertices begins.
+    fn start_points(&mut self, gizmo: Gizmo, held: Vec<HeldPoints>, handle: Handle, at: Vec2) -> bool {
+        let (Some((along, grab)), Some(first)) = (Self::grip(&gizmo, handle, at), held.first()) else { return false };
+        let centre = gizmo.screen(gizmo.origin).unwrap_or(at);
+        self.drag = Some(Drag {
+            entity: first.entity,
+            index: first.index,
+            handle,
+            gizmo,
+            origin: gizmo.origin,
+            start: Transform::IDENTITY,
+            held: Vec::new(),
+            points: Some(held),
+            pointer: at,
+            along,
+            grab,
+            last: at - centre,
+            turned: 0.0,
+            moved: false,
+            ctrl: false,
+        });
+        true
+    }
+
     /// How `entity` is named to the editor: its place in the file, or (one
     /// a brush made) its grid's and which.
     fn named(scene: &Scene, entity: Entity) -> Option<(usize, Option<MadeRef>)> {
@@ -240,19 +373,8 @@ impl GizmoState {
     }
 
     fn start_drag(&mut self, scene: &Scene, (entity, index, gizmo): (Entity, usize, Gizmo), handle: Handle, at: Vec2) -> bool {
-        let along = match (gizmo.mode, handle) {
-            (GizmoMode::Translate | GizmoMode::Scale, Handle::Axis(axis)) => match gizmo.along(gizmo.axes[axis], at) {
-                Some(along) => along,
-                None => return false,
-            },
-            _ => 0.0,
-        };
-        let grab = match plane_normal(&gizmo, handle) {
-            Some(normal) => match gizmo.on_plane(normal, at) {
-                Some(grab) => grab,
-                None => return false, // seen edge on: nowhere on it to hold
-            },
-            None => Vec3::ZERO,
+        let Some((along, grab)) = Self::grip(&gizmo, handle, at) else {
+            return false; // seen along it, or edge on: nowhere on it to hold
         };
         let Some(active) = Self::held(scene, entity) else {
             return false; // a parent scaled to nothing: nowhere to move to
@@ -286,6 +408,7 @@ impl GizmoState {
             origin: gizmo.origin,
             start,
             held,
+            points: None,
             pointer: at,
             along,
             grab,
@@ -300,7 +423,7 @@ impl GizmoState {
     /// The dragged entities as the pointer at `at` makes them: moved along
     /// the arrow (all by as much), turned around the ring's axis (all
     /// around the gizmo), or scaled (each in place, by as much).
-    fn drag_to(&mut self, mut drag: Drag, at: Vec2, moves: &mut Store<Transform>) -> Option<SceneEvent> {
+    fn drag_to(&mut self, mut drag: Drag, at: Vec2, moves: &mut Store<Transform>, reshaped: &mut Store<CsgShape>) -> Option<SceneEvent> {
         let gizmo = drag.gizmo;
         /// What the drag does to each held entity.
         enum Change {
@@ -370,6 +493,43 @@ impl GizmoState {
             }
             _ => return None,
         };
+        // Vertices: each moved in the world (turned and scaled about the
+        // gizmo, their centre), then as its primitive's mesh made right; if
+        // any isn't a solid, all stay where they last were.
+        if let Some(points) = &mut drag.points {
+            let pivot = gizmo.origin;
+            let apply = |w: Vec3| match change {
+                Change::Move(offset) => w + offset,
+                Change::Turn(turn) => pivot + turn * (w - pivot),
+                Change::Scale(factor) => pivot + factor * (w - pivot),
+            };
+            let mut made = Vec::with_capacity(points.len());
+            for held in points.iter() {
+                let moves = held.vertices.iter().map(|&v| {
+                    let world = held.to_world.transform_point3(held.start_mesh.vertices[v]);
+                    (v, held.to_local.transform_point3(apply(world)))
+                });
+                let Ok(settled) = held.start_mesh.moved(moves).settled() else {
+                    self.drag = Some(drag);
+                    return None;
+                };
+                made.push(settled);
+            }
+            for (held, (mesh, split)) in points.iter_mut().zip(made) {
+                let MeshShape { vertices, faces, names } = mesh;
+                held.now_shape = CsgShape { shape: ShapeKind::Mesh { vertices, faces, names }, ..held.start_shape.clone() };
+                held.made = split;
+                reshaped.set(held.entity, held.now_shape.clone());
+            }
+            if let Change::Move(offset) = change {
+                drag.origin = gizmo.origin + offset;
+            }
+            let first = !drag.moved;
+            drag.moved = true;
+            let entity = drag.index;
+            self.drag = Some(drag);
+            return first.then_some(SceneEvent::Moving { entity });
+        }
         // Turning: around the active entity (held first), where it was.
         let pivot = drag.held.first().map_or(gizmo.origin, |h| h.start_world);
         if let Change::Move(offset) = change {
@@ -418,6 +578,7 @@ impl Block for GizmoBlock {
             io.read(self.cameras),
         );
         let scenes_2d = io.read(self.scenes_2d);
+        let (shapes, selections) = (io.read(self.shapes), io.read(self.selections));
         let mut lefts = PerTab::new();
         for (tab, (EditorTab { id }, state)) in tabs.view().iter() {
             let mut state = state.cloned().unwrap_or_default();
@@ -464,8 +625,8 @@ impl Block for GizmoBlock {
             };
             // Painting a grid (brush mode on, a grid selected): no gizmo,
             // every pointer event the view's and the painting tool's.
-            // Geometry edit on a CSG object: none (its clicks pick elements,
-            // its faces are dragged).
+            // Geometry edit on a CSG object: on the selected vertices and
+            // edges (its clicks pick elements, its faces are dragged).
             let geometry = state.brush
                 && state.geometry
                 && super::hide_made::brush_csg(edited.root, &io.read(self.marks), &parents, &io.read(self.csgs)).is_some();
@@ -473,14 +634,21 @@ impl Block for GizmoBlock {
                 || state.brush
                     && super::paint::brush_grid(&edited, &io.read(self.grids), &io.read(self.pixel_grids), &io.read(self.marks), &parents).is_some();
             let found = if phase.playing() || painting { None } else { state.find(&scene) };
-            // Another entity active now (selected anew): the drag is over.
-            if state.drag.as_ref().is_some_and(|d| found.is_none_or(|(e, _, _)| e != d.entity)) {
+            let elements = selections.view().get(tab).and_then(|(_, s)| s.map(|s| s.elements().to_vec())).unwrap_or_default();
+            let points = if geometry && !phase.playing() { state.points(&scene, &elements, &shapes) } else { None };
+            // A drag of vertices goes on only while they're what's selected.
+            if state.drag.as_ref().is_some_and(|d| d.points.is_some()) && points.is_none() {
                 state.drag = None;
             }
-            state.current = found.map(|(_, _, g)| g);
+            // Another entity active now (selected anew): the drag is over.
+            if state.drag.as_ref().is_some_and(|d| d.points.is_none() && found.is_none_or(|(e, _, _)| e != d.entity)) {
+                state.drag = None;
+            }
+            state.current = found.map(|(_, _, g)| g).or(points.as_ref().map(|(g, _)| *g));
 
             let mut left = Vec::new();
             let mut moves = io.write(self.moves);
+            let mut reshaped = io.write(self.reshaped);
             let mut events = Vec::new();
             for command in commands_for(&commands, id) {
                 let SceneCommand::Pointer(pointer) = command else { continue };
@@ -491,21 +659,36 @@ impl Block for GizmoBlock {
                     PointerKind::Down => {
                         let hit = found.filter(|_| pointer.button == PointerButton::Left).and_then(|f| Some((f, f.2.hit(at)?)));
                         taken = hit.is_some_and(|(found, handle)| state.start_drag(&scene, found, handle, at));
+                        // Geometry edit: the gizmo on the selected vertices.
+                        if let Some((gizmo, held)) = points.clone().filter(|_| !taken && pointer.button == PointerButton::Left)
+                            && let Some(handle) = gizmo.hit(at)
+                        {
+                            taken = state.start_points(gizmo, held, handle, at);
+                        }
                         state.pressed = !taken;
                     }
                     PointerKind::Move => {
                         if let Some(mut drag) = state.drag.clone() {
                             drag.ctrl = pointer.ctrl;
-                            events.extend(state.drag_to(drag, at, &mut moves));
+                            events.extend(state.drag_to(drag, at, &mut moves, &mut reshaped));
                             taken = true;
                         } else if !state.pressed {
-                            state.hover = found.map(|(_, _, g)| g).and_then(|g| g.hit(at));
+                            state.hover = state.current.and_then(|g| g.hit(at));
                         }
                     }
                     PointerKind::Up | PointerKind::Leave => {
                         if let Some(drag) = state.drag.take() {
                             taken = pointer.kind == PointerKind::Up;
-                            if drag.moved {
+                            if drag.moved
+                                && let Some(points) = &drag.points
+                            {
+                                // One per primitive reshaped, the last without `more`.
+                                let count = points.len();
+                                for (i, held) in points.iter().enumerate() {
+                                    // Always a mesh now: its transform stays as it was.
+                                    events.push(super::shape_said(held.index, &held.now_shape, Vec3::ZERO, &held.made, i + 1 < count));
+                                }
+                            } else if drag.moved {
                                 // One per entity moved, the last without `more`.
                                 let count = drag.held.len();
                                 for (i, held) in drag.held.iter().enumerate() {
@@ -529,6 +712,7 @@ impl Block for GizmoBlock {
                 }
             }
             drop(moves);
+            drop(reshaped);
             io.write(self.events).extend(events.into_iter().map(|event| TabEvent::new(id.clone(), event)));
             lefts.insert(tab, left);
 

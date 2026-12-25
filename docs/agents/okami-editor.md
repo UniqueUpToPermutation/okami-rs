@@ -354,7 +354,25 @@ out): moved by the same world offset, turned around the active one's start
 position, or scaled each in place; a `moved` each, all but the last `more`.
 No gizmo on a camera the view is at.
 
-No gizmo in geometry edit: its faces are dragged by `elements` (above).
+**Geometry edit's gizmo** (csg.md §9 step 5): with vertices or edges
+selected (`SelectionState::elements`; an edge its two ends; faces are
+dragged by `elements`, above), `GizmoState::points` puts the gizmo of
+the mode (W/E/R) on their centre in the world, along the world's axes,
+and holds each primitive they're of (`HeldPoints`: its shape as a mesh,
+`PrimitiveShape::to_mesh`, a box's or wedge's corners keeping their
+numbers so the selection stays; its own space to the world and back). A
+drag is the same `Drag` (`points` set, `held` empty, `start` the
+identity: its scale the snapping base), its `Change` (move, turn, scale,
+snapped as any) applied to each vertex in the world about the gizmo,
+then back in the primitive's space; each mesh `settled` (okami-geometry:
+bent faces split, `SplitFaces`; checked a solid); if any isn't, all stay
+where they last were. Written into the world as it goes (`reshaped`, a
+`Store<CsgShape>`; a mesh now, its `Transform` untouched); let go:
+`reshaped { entity, vertices, faces, names, made }` per primitive, all
+but the last `more` (`shape_said`, shared with `elements`' push, which
+says `reshaped` for a mesh's face and `resized` for a box's or wedge's).
+A press on the gizmo takes it, so a click right beside a selected vertex
+grabs the gizmo rather than picking.
 
 - **Gizmo mode** (`gizmo { mode }`; a drag in progress ends):
   - *translate*: the world point on the axis nearest the pointer's ray,

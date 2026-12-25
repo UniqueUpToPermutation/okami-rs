@@ -516,11 +516,18 @@ has `Hidden`. Editor state, never written to the file.
   primitive's `CsgShape` and `Transform` in the editor's world); let go,
   `resized { entity, shape, size, translation }`: one edit. A side pulled
   in below 0.01 stops the drag where it last was.
-- **Transforming:** W/E/R act on the selected elements, about their
-  centre (a face or an edge is its vertices). Moving snaps to the
-  object's `grid`. **Rotating a face tilts it** (about its centre, its
-  neighbours following), scaling scales the selection's vertices about
-  their centre. A whole primitive selected moves as an entity, as now.
+- **Transforming** (vertices and edges built in step 5, 2026-12-24):
+  with vertices or edges selected (an edge is its two vertices) the
+  gizmo is on their centre, along the world's axes; W moves them, E
+  turns them about the centre, R scales them about it, snapped to the
+  magnet's steps like any gizmo drag (the object's `grid` is a rounding
+  before CSG, too fine to drag by). The first such edit turns a box or
+  wedge into a mesh (its corners keep their numbers, so the selection
+  stays); every move is settled (bent faces split) and checked, and one
+  that would leave no solid keeps the last valid place. Let go:
+  `reshaped`. Faces are pushed by dragging them (step 4); **rotating a
+  face to tilt it** is still to come. A whole primitive selected moves as
+  an entity, as now.
 - **Face brushes:** in geometry edit select faces, then click a tile in the Brush
   Palette: each selected face gets that brush (its `faces.<name>`), one
   edit. Ctrl/Cmd-click on a tile takes their brushes away (back to the
@@ -553,7 +560,10 @@ faces.top = { type = "material", material = "#stone.material" }
   vertex indices (counter-clockwise from outside), and each face's name
   (box and wedge faces keep theirs; new ones are `f<n>`). The half-edge
   structure (twins, next, the faces round a vertex) is built from these
-  when editing and in okami-geometry; the file stays plain.
+  when editing and in okami-geometry; the file stays plain. (As built:
+  okami-geometry's `MeshShape` is the file's form; the checks pair each
+  directed edge with its reverse, the half-edges' twins, without keeping
+  a half-edge structure: nothing has needed one yet.)
 - **A box or wedge turns into a mesh** the first time an edit can't keep
   it one (an edge or vertex moved, a face tilted). Its face names carry
   over, so its face brushes stay.
@@ -584,9 +594,15 @@ faces.top = { type = "material", material = "#stone.material" }
    (the automatic tiles).
 4. **Push and pull** (built, 2026-12-24): faces of boxes and wedges moved
    along their normals (resizes).
-5. **Mesh primitives:** the `mesh` shape, the half-edge structure,
-   validity checks; vertices and edges moved, faces tilted; boxes and
-   wedges turned into meshes on the first such edit.
+5. **Mesh primitives** (built, 2026-12-24, but tilting faces): the
+   `mesh` shape (okami-geometry `PrimitiveShape::Mesh(MeshShape)`,
+   okami-sim `ShapeKind::Mesh`), non-convex faces triangulated for the
+   BSP, validity checks (`MeshShape::check`: closed and facing one way,
+   some volume, no faces crossing), bent faces split (`split_bent`);
+   vertices and edges moved, turned and scaled by the gizmo, a mesh's
+   faces pushed; boxes and wedges turned into meshes on the first such
+   edit; `reshaped` written by the extension (`sceneText.setCsgMesh`,
+   split faces given their face's brush). Faces tilted: not yet.
 6. **Face brush sets in content:** the `face_brushes` output and
    `Csg.sets`.
 

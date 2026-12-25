@@ -341,6 +341,15 @@ Parallel phase is skipped, `RUN_PARALLEL`).
 
 ## CSG objects (`csg.rs`)
 
+A primitive's `CsgShape.shape` is a `box`, a `wedge`, or (csg.md §9 step
+5) a `mesh { vertices, faces, names }`: faces loops of vertices,
+anticlockwise from outside, each named (`face_names`, `face_name`,
+`face_index` work on all three; `primitive()` gives okami-geometry's
+`PrimitiveShape`, `MeshShape` for a mesh). The CSG build takes a mesh's
+faces as they turn (all reversed under a mirroring transform) and
+triangulates any face not flat and convex, each piece keeping its
+`FaceId`.
+
 `csg keeper` (`CsgKeeper`, one leaf block, `in_editor`) sits in
 `SimParallel` and in `editor_blocks`. It rebuilds an object whenever its
 `Csg`, or one of its primitives' `CsgShape`, `Transform` or `Parent`,

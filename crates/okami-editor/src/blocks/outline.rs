@@ -2,7 +2,7 @@
 
 use okami_block::{Block, In, Io, Out, Ports};
 use okami_ecs::{Children, Entity, Parent, Query, WorldTransform};
-use okami_sim::{Csg, CsgShape, csg::{Operation, ShapeKind}, object_solid};
+use okami_sim::{Csg, CsgShape, csg::Operation, object_solid};
 use okami_visual::{
     CameraQuery, DebugDraw, Transform,
     glam::{Mat4, Vec3, Vec4},
@@ -222,33 +222,10 @@ impl Block for Outline {
     }
 }
 
-/// A CSG primitive's edges, placed by `world`: a box's twelve; a wedge's
-/// nine (its bottom, its back's sides and top, its slope's sides).
+/// A CSG primitive's edges, placed by `world`: a box's twelve, a wedge's
+/// nine, a mesh's every one.
 fn shape_edges(shape: &CsgShape, world: Mat4) -> Vec<(Vec3, Vec3)> {
-    let (size, wedge) = match shape.shape {
-        ShapeKind::Box { size } => (size, false),
-        ShapeKind::Wedge { size } => (size, true),
-    };
-    let h = size * 0.5;
-    let p = |x: f32, y: f32, z: f32| world.transform_point3(Vec3::new(x * h.x, y * h.y, z * h.z));
-    let mut edges = Vec::new();
-    // The bottom.
-    for (a, b) in [((-1., -1.), (1., -1.)), ((1., -1.), (1., 1.)), ((1., 1.), (-1., 1.)), ((-1., 1.), (-1., -1.))] {
-        edges.push((p(a.0, -1.0, a.1), p(b.0, -1.0, b.1)));
-    }
-    if wedge {
-        for x in [-1.0, 1.0] {
-            edges.push((p(x, -1.0, -1.0), p(x, 1.0, -1.0))); // the back's side
-            edges.push((p(x, 1.0, -1.0), p(x, -1.0, 1.0))); // the slope's side
-        }
-        edges.push((p(-1.0, 1.0, -1.0), p(1.0, 1.0, -1.0)));
-    } else {
-        for (a, b) in [((-1., -1.), (1., -1.)), ((1., -1.), (1., 1.)), ((1., 1.), (-1., 1.)), ((-1., 1.), (-1., -1.))] {
-            edges.push((p(a.0, 1.0, a.1), p(b.0, 1.0, b.1)));
-        }
-        for (x, z) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
-            edges.push((p(x, -1.0, z), p(x, 1.0, z)));
-        }
-    }
-    edges
+    let primitive = shape.primitive();
+    let corners: Vec<Vec3> = primitive.corners().into_iter().map(|c| world.transform_point3(c)).collect();
+    primitive.edges().into_iter().filter_map(|[a, b]| Some((*corners.get(a)?, *corners.get(b)?))).collect()
 }

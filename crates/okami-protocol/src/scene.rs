@@ -433,6 +433,22 @@ pub enum SceneEvent {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         more: bool,
     },
+    /// Geometry edit reshaped a CSG primitive (`entity`) into a mesh, or a
+    /// mesh anew (csg.md §9: its vertices or edges moved, a face of it
+    /// pushed): its shape now `{ mesh = { vertices, faces, names } }`, for
+    /// the editor to write. `made`: faces a bent face split into, each
+    /// `[new, from]`, to be given `from`'s brush. One per primitive, all but
+    /// the last `more`: one edit.
+    Reshaped {
+        entity: usize,
+        vertices: Vec<[f32; 3]>,
+        faces: Vec<Vec<u32>>,
+        names: Vec<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        made: Vec<[String; 2]>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        more: bool,
+    },
     /// What the view looks through, said when it changes: the scene's
     /// camera (`through`) or the orbit camera, and whether the scene has
     /// a camera at all (`available`).
@@ -754,6 +770,18 @@ mod tests {
         assert_eq!(
             serde_json::to_string(&resized).unwrap(),
             r#"{"type":"resized","entity":3,"shape":"box","size":[2.0,1.5,2.0],"translation":[0.0,0.25,0.0]}"#
+        );
+        let reshaped = SceneEvent::Reshaped {
+            entity: 1,
+            vertices: vec![[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+            faces: vec![vec![0, 2, 1], vec![0, 1, 3], vec![0, 3, 2], vec![1, 2, 3]],
+            names: vec!["a".into(), "b".into(), "c".into(), "f0".into()],
+            made: vec![["f0".into(), "c".into()]],
+            more: false,
+        };
+        assert_eq!(
+            serde_json::to_string(&reshaped).unwrap(),
+            r#"{"type":"reshaped","entity":1,"vertices":[[0.0,0.0,0.0],[1.0,0.0,0.0],[0.0,1.0,0.0],[0.0,0.0,1.0]],"faces":[[0,2,1],[0,1,3],[0,3,2],[1,2,3]],"names":["a","b","c","f0"],"made":[["f0","c"]]}"#
         );
         let first = SceneEvent::Moved { entity: 0, translation: None, rotation_degrees: None, scale: Some([2.0; 3]), more: true, made: None };
         assert_eq!(serde_json::to_string(&first).unwrap(), r#"{"type":"moved","entity":0,"scale":[2.0,2.0,2.0],"more":true}"#);

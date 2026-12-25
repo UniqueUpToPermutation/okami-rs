@@ -20,6 +20,8 @@ use std::collections::{BTreeMap, HashMap};
 
 use glam::{DVec3, Mat4, Vec3};
 
+use crate::csg_mesh::{MeshShape, SplitFaces};
+
 /// How far from a plane a point still counts as on it (world units).
 pub const PLANE_EPSILON: f64 = 1e-6;
 
@@ -35,8 +37,9 @@ pub struct FaceId {
     pub face: u8,
 }
 
-/// A primitive's shape, centred on its origin.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// A primitive's shape, centred on its origin (a mesh's: wherever its
+/// vertices are).
+#[derive(Clone, Debug, PartialEq)]
 pub enum PrimitiveShape {
     /// `size` across. Faces `top`, `bottom`, `left`, `right` (−x, +x),
     /// `front`, `back` (+z, −z).
@@ -44,6 +47,9 @@ pub enum PrimitiveShape {
     /// A box with its top front edge dropped to the bottom: a ramp rising
     /// towards −z. Faces `bottom`, `back`, `slope`, `left`, `right`.
     Wedge { size: Vec3 },
+    /// A closed polygon mesh, convex or not (csg.md §9): what a box or
+    /// wedge becomes when an edit can't keep it one.
+    Mesh(MeshShape),
 }
 
 const BOX_FACES: [&str; 6] = ["top", "bottom", "left", "right", "front", "back"];
@@ -51,10 +57,11 @@ const WEDGE_FACES: [&str; 5] = ["bottom", "back", "slope", "left", "right"];
 
 impl PrimitiveShape {
     /// Its faces' names, by index.
-    pub fn face_names(&self) -> &'static [&'static str] {
+    pub fn face_names(&self) -> Vec<&str> {
         match self {
-            Self::Box { .. } => &BOX_FACES,
-            Self::Wedge { .. } => &WEDGE_FACES,
+            Self::Box { .. } => BOX_FACES.to_vec(),
+            Self::Wedge { .. } => WEDGE_FACES.to_vec(),
+            Self::Mesh(mesh) => mesh.names.iter().map(String::as_str).collect(),
         }
     }
 
@@ -67,14 +74,18 @@ impl PrimitiveShape {
     /// edges and the editor's element selection name. A box's corner `i`
     /// is at −/+ half its size in x, y, z by bits 0, 1, 2 of `i`; a
     /// wedge's are the bottom front left and right, bottom back left and
-    /// right, top back left and right.
+    /// right, top back left and right; a mesh's are its vertices.
     pub fn corners(&self) -> Vec<Vec3> {
+        if let Self::Mesh(mesh) = self {
+            return mesh.vertices.clone();
+        }
         self.corners_f64().into_iter().map(|c| c.as_vec3()).collect()
     }
 
     fn corners_f64(&self) -> Vec<DVec3> {
         let h = self.size().as_dvec3() * 0.5;
-        match *self {
+        match self {
+            Self::Mesh(mesh) => mesh.vertices.iter().map(|v| v.as_dvec3()).collect(),
             Self::Box { .. } => (0..8)
                 .map(|i| {
                     let sign = |bit: usize| if i & (1 << bit) == 0 { -1.0 } else { 1.0 };
@@ -93,18 +104,21 @@ impl PrimitiveShape {
     }
 
     /// Its faces (by index, as [`face_names`](Self::face_names)), each a
-    /// cycle of [`corners`](Self::corners) (either way round).
-    pub fn face_loops(&self) -> &'static [&'static [usize]] {
-        match self {
+    /// cycle of [`corners`](Self::corners) (a box's and a wedge's either
+    /// way round; a mesh's anticlockwise from outside).
+    pub fn face_loops(&self) -> Vec<Vec<usize>> {
+        let fixed: &[&[usize]] = match self {
             Self::Box { .. } => &[&[2, 3, 7, 6], &[0, 1, 5, 4], &[0, 2, 6, 4], &[1, 3, 7, 5], &[4, 5, 7, 6], &[0, 1, 3, 2]],
             Self::Wedge { .. } => &[&[0, 1, 3, 2], &[2, 3, 5, 4], &[0, 1, 5, 4], &[0, 2, 4], &[1, 3, 5]],
-        }
+            Self::Mesh(mesh) => return mesh.faces.iter().map(|f| f.iter().map(|&i| i as usize).collect()).collect(),
+        };
+        fixed.iter().map(|f| f.to_vec()).collect()
     }
 
     /// Its edges, each a pair of corners (the smaller first), once each.
     pub fn edges(&self) -> Vec<[usize; 2]> {
         let mut edges: Vec<[usize; 2]> = Vec::new();
-        for face in self.face_loops() {
+        for face in &self.face_loops() {
             for (i, &a) in face.iter().enumerate() {
                 let b = face[(i + 1) % face.len()];
                 let edge = [a.min(b), a.max(b)];
@@ -123,17 +137,51 @@ impl PrimitiveShape {
         self.face_loops().iter().map(|face| face.iter().map(|&i| corners[i]).collect()).collect()
     }
 
-    /// Its size: a box's, or the box a wedge is cut from.
+    /// Its size: a box's, the box a wedge is cut from, or the box round a
+    /// mesh.
     pub fn size(&self) -> Vec3 {
-        match *self {
-            Self::Box { size } | Self::Wedge { size } => size,
+        match self {
+            Self::Box { size } | Self::Wedge { size } => *size,
+            Self::Mesh(mesh) => {
+                let (low, high) = mesh.bounds();
+                high - low
+            }
         }
+    }
+
+    /// As a mesh: a box's or wedge's corners and faces (faces turned
+    /// anticlockwise from outside, named as they were); a mesh as it is.
+    pub fn to_mesh(&self) -> MeshShape {
+        if let Self::Mesh(mesh) = self {
+            return mesh.clone();
+        }
+        let vertices = self.corners();
+        let faces = self
+            .face_loops()
+            .into_iter()
+            .enumerate()
+            .map(|(index, face)| {
+                let mut face: Vec<u32> = face.into_iter().map(|i| i as u32).collect();
+                let (_, outward) = self.face_frame(index as u8).unwrap_or_default();
+                let p: Vec<Vec3> = face.iter().map(|&i| vertices[i as usize]).collect();
+                if (p[1] - p[0]).cross(p[2] - p[0]).dot(outward) < 0.0 {
+                    face.reverse();
+                }
+                face
+            })
+            .collect();
+        let names = self.face_names().into_iter().map(String::from).collect();
+        MeshShape { vertices, faces, names }
     }
 
     /// Face `face`'s centre and outward normal (unit) in its own space.
     pub fn face_frame(&self, face: u8) -> Option<(Vec3, Vec3)> {
+        if let Self::Mesh(mesh) = self {
+            return mesh.face_frame(usize::from(face));
+        }
         let corners = self.corners();
-        let face = self.face_loops().get(usize::from(face))?;
+        let loops = self.face_loops();
+        let face = loops.get(usize::from(face))?;
         let points: Vec<Vec3> = face.iter().map(|&i| corners[i]).collect();
         let centre = points.iter().sum::<Vec3>() / points.len() as f32;
         let normal = (points[1] - points[0]).cross(points[2] - points[0]).normalize_or_zero();
@@ -145,15 +193,25 @@ impl PrimitiveShape {
     }
 
     /// Face `face` pushed `distance` along its outward normal (pulled in if
-    /// negative): the shape it makes and how far its middle moves (its own
-    /// space). A box's face or a wedge's flat side moves its corners alone
-    /// (a wedge's slope tilting with its bottom or back); a wedge's slope
-    /// grows the wedge evenly about the edge where its bottom meets its
-    /// back (the slope moving parallel to itself). None if that would
-    /// leave a side shorter than `least`.
-    pub fn push(&self, face: u8, distance: f32, least: f32) -> Option<(Self, Vec3)> {
+    /// negative): the shape it makes, how far its middle moves (its own
+    /// space), and the faces a mesh's split (each with the face it came
+    /// from: [`MeshShape::settled`]). A box's face or a wedge's flat side
+    /// moves its corners alone (a wedge's slope tilting with its bottom or
+    /// back); a wedge's slope grows the wedge evenly about the edge where
+    /// its bottom meets its back (the slope moving parallel to itself); a
+    /// mesh's face moves its vertices. None if that would leave a side
+    /// shorter than `least`, or a mesh no solid.
+    pub fn push(&self, face: u8, distance: f32, least: f32) -> Option<(Self, Vec3, SplitFaces)> {
+        if let Self::Mesh(mesh) = self {
+            let (_, normal) = mesh.face_frame(usize::from(face))?;
+            let loop_ = mesh.faces.get(usize::from(face))?;
+            let moved = mesh.moved(loop_.iter().map(|&i| (i as usize, mesh.vertices[i as usize] + normal * distance)));
+            let (mesh, made) = moved.settled().ok()?;
+            return Some((Self::Mesh(mesh), Vec3::ZERO, made));
+        }
         let size = self.size();
-        let name = *self.face_names().get(usize::from(face))?;
+        let names = self.face_names();
+        let name = *names.get(usize::from(face))?;
         // (axis, outward sign) of a face across an axis.
         let across = match (self, name) {
             (_, "top") => Some((1, 1.0)),
@@ -190,9 +248,9 @@ impl PrimitiveShape {
         }
         let shape = match self {
             Self::Box { .. } => Self::Box { size },
-            Self::Wedge { .. } => Self::Wedge { size },
+            _ => Self::Wedge { size },
         };
-        Some((shape, shift))
+        Some((shape, shift, Vec::new()))
     }
 }
 
@@ -207,7 +265,7 @@ pub enum CsgOp {
 
 /// A primitive of a solid: its shape, placed by `transform` (into the
 /// solid's space), how it combines, and its id (its entity's bits).
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct CsgPrimitive {
     pub id: u64,
     pub shape: PrimitiveShape,
@@ -226,6 +284,9 @@ impl CsgPrimitive {
         }
         let to_solid = self.transform.as_dmat4();
         let snap = |v: DVec3| if grid > 0.0 { (v / grid).round() * grid } else { v };
+        if let PrimitiveShape::Mesh(mesh) = &self.shape {
+            return self.mesh_polygons(mesh, to_solid, snap);
+        }
         let faces: Vec<Vec<DVec3>> =
             self.shape.faces().into_iter().map(|f| f.into_iter().map(|v| snap(to_solid.transform_point3(v))).collect()).collect();
         // Convex under any affine transform: each face points away from
@@ -247,6 +308,37 @@ impl CsgPrimitive {
             polygons.push(CsgPolygon { vertices, plane, face: FaceId { primitive: self.id, face: index as u8 } });
         }
         // Flattened onto fewer than four planes: no volume.
+        (polygons.len() >= 4 && solid_volume(&polygons) > PLANE_EPSILON).then_some(polygons)
+    }
+}
+
+impl CsgPrimitive {
+    /// A mesh's faces as polygons: facing as their loops turn (all turned
+    /// round under a mirroring transform), a face not flat and convex as
+    /// its triangles (the BSP splits convex polygons), each keeping its face.
+    fn mesh_polygons(&self, mesh: &MeshShape, to_solid: glam::DMat4, snap: impl Fn(DVec3) -> DVec3) -> Option<Vec<CsgPolygon>> {
+        let mirrored = to_solid.determinant() < 0.0;
+        let place = |v: Vec3| snap(to_solid.transform_point3(v.as_dvec3()));
+        let mut polygons = Vec::new();
+        for (index, face) in mesh.faces.iter().enumerate() {
+            let points: Vec<DVec3> = face.iter().filter_map(|&i| mesh.vertices.get(i as usize)).map(|&v| place(v)).collect();
+            let pieces: Vec<Vec<DVec3>> = if mesh.face_is_convex(index) {
+                vec![points]
+            } else {
+                mesh.face_triangles(index)?.into_iter().map(|t| t.iter().map(|&k| points[k]).collect()).collect()
+            };
+            for mut vertices in pieces {
+                if mirrored {
+                    vertices.reverse();
+                }
+                vertices.dedup_by(|a, b| a.distance(*b) < WELD);
+                if vertices.len() > 2 && vertices[0].distance(vertices[vertices.len() - 1]) < WELD {
+                    vertices.pop();
+                }
+                let Some(plane) = Plane::through(&vertices) else { continue };
+                polygons.push(CsgPolygon { vertices, plane, face: FaceId { primitive: self.id, face: index as u8 } });
+            }
+        }
         (polygons.len() >= 4 && solid_volume(&polygons) > PLANE_EPSILON).then_some(polygons)
     }
 }
@@ -750,8 +842,8 @@ mod tests {
                     continue;
                 }
                 let (_, normal) = shape.face_frame(face as u8).unwrap();
-                let (pushed, shift) = shape.push(face as u8, 0.5, 0.01).unwrap();
-                let on_face = shape.face_loops()[face];
+                let (pushed, shift, _) = shape.push(face as u8, 0.5, 0.01).unwrap();
+                let on_face = shape.face_loops()[face].clone();
                 for (i, (before, after)) in shape.corners().into_iter().zip(pushed.corners()).enumerate() {
                     let moved = after + shift - before;
                     let expected = if on_face.contains(&i) { normal * 0.5 } else { Vec3::ZERO };
@@ -763,7 +855,7 @@ mod tests {
         // sides stay put.
         let wedge = PrimitiveShape::Wedge { size: Vec3::new(2.0, 1.0, 3.0) };
         let slope = wedge.face("slope").unwrap();
-        let (pushed, shift) = wedge.push(slope, 0.5, 0.01).unwrap();
+        let (pushed, shift, _) = wedge.push(slope, 0.5, 0.01).unwrap();
         let plane = |s: &PrimitiveShape, f: u8, moved: Vec3| {
             let (c, n) = s.face_frame(f).unwrap();
             (n, n.dot(c + moved))
@@ -779,6 +871,77 @@ mod tests {
         let cube = PrimitiveShape::Box { size: Vec3::ONE };
         assert!(cube.push(cube.face("top").unwrap(), -1.0, 0.01).is_none());
         assert!(cube.push(cube.face("top").unwrap(), -0.5, 0.01).is_some());
+    }
+
+    #[test]
+    fn meshes_build_as_solids() {
+        // A box and a wedge as meshes: solids, the same volume built.
+        for shape in [PrimitiveShape::Box { size: Vec3::new(2.0, 1.0, 3.0) }, PrimitiveShape::Wedge { size: Vec3::new(2.0, 1.0, 3.0) }] {
+            let mesh = shape.to_mesh();
+            assert_eq!(mesh.check(), Ok(()), "{shape:?} as a mesh");
+            assert_eq!(mesh.names, shape.face_names(), "names kept");
+            let built = |s: PrimitiveShape| CsgSolid::build(&[prim(1, s, Vec3::ZERO, CsgOp::Union)], 0.0).volume();
+            assert!(close_to(built(PrimitiveShape::Mesh(mesh.clone())), built(shape.clone())), "{shape:?}: the same volume");
+            // Mirrored: still facing out.
+            let mirrored = CsgPrimitive {
+                id: 1,
+                shape: PrimitiveShape::Mesh(mesh),
+                transform: Mat4::from_scale(Vec3::new(-1.0, 1.0, 1.0)),
+                op: CsgOp::Union,
+            };
+            assert!(close_to(CsgSolid::build(&[mirrored], 0.0).volume(), built(shape)), "mirrored");
+        }
+        // An L-shaped prism (not convex): its volume, watertight, every
+        // polygon keeping its face.
+        let PrimitiveShape::Mesh(mesh) = solid_mesh_l() else { unreachable!() };
+        assert_eq!(mesh.check(), Ok(()));
+        let solid = CsgSolid::build(&[prim(7, PrimitiveShape::Mesh(mesh), Vec3::ZERO, CsgOp::Union)], 0.0);
+        assert!(close_to(solid.volume(), 3.0), "the L's volume: {}", solid.volume());
+        assert!(watertight(&solid));
+        assert!(solid.polygons.iter().all(|p| p.face.primitive == 7 && p.face.face < 8));
+        // Cut by a box: the L less its corner.
+        let cut = CsgSolid::build(
+            &[
+                prim(7, solid_mesh_l(), Vec3::ZERO, CsgOp::Union),
+                prim(8, PrimitiveShape::Box { size: Vec3::splat(1.0) }, Vec3::new(0.5, 0.5, 0.5), CsgOp::Subtract),
+            ],
+            0.0,
+        );
+        assert!(close_to(cut.volume(), 2.0), "less a unit: {}", cut.volume());
+    }
+
+    #[test]
+    fn a_meshs_face_pushed_moves_its_vertices() {
+        // A box made a mesh, its top pushed up half a unit: its vertices
+        // move, nothing else (no shift: a mesh's transform stays).
+        let mesh = PrimitiveShape::Mesh(PrimitiveShape::Box { size: Vec3::ONE }.to_mesh());
+        let top = mesh.face("top").unwrap();
+        let (pushed, shift, made) = mesh.push(top, 0.5, 0.01).unwrap();
+        assert_eq!((shift, made.len()), (Vec3::ZERO, 0));
+        assert!(pushed.size().abs_diff_eq(Vec3::new(1.0, 1.5, 1.0), 1e-6), "{}", pushed.size());
+        // Its corner raised first (the top bent, split): pushing the top
+        // moves only its triangle's corners, the solid still a solid.
+        let PrimitiveShape::Mesh(cube) = &mesh else { unreachable!() };
+        let (bent, made) = cube.moved([(7, Vec3::new(0.8, 1.0, 0.8))]).settled().unwrap();
+        assert_eq!(made.len(), 3);
+        let bent = PrimitiveShape::Mesh(bent);
+        assert!(bent.push(bent.face("top").unwrap(), 0.25, 0.01).is_some());
+        // Pulled down through the bottom: no solid.
+        assert!(mesh.push(top, -1.5, 0.01).is_none());
+    }
+
+    /// The L-shaped prism of [`meshes_build_as_solids`].
+    fn solid_mesh_l() -> PrimitiveShape {
+        let l = [(0.0, 0.0), (2.0, 0.0), (2.0, 1.0), (1.0, 1.0), (1.0, 2.0), (0.0, 2.0)];
+        let mut vertices: Vec<Vec3> = l.iter().map(|&(x, y)| Vec3::new(x, y, 0.0)).collect();
+        vertices.extend(l.iter().map(|&(x, y)| Vec3::new(x, y, 1.0)));
+        let mut faces: Vec<Vec<u32>> = vec![(0..6).rev().collect(), (6..12).collect()];
+        for i in 0..6u32 {
+            let j = (i + 1) % 6;
+            faces.push(vec![i, j, j + 6, i + 6]);
+        }
+        let names = (0..faces.len()).map(|i| format!("f{i}")).collect();
+        PrimitiveShape::Mesh(MeshShape { vertices, faces, names })
     }
 
     #[test]
@@ -807,7 +970,7 @@ mod tests {
         // A box's corner 7 is the +x +y +z one; its top is its y = +h face.
         let cube = PrimitiveShape::Box { size };
         assert_eq!(cube.corners()[7], size * 0.5);
-        let top = cube.face_loops()[usize::from(cube.face("top").unwrap())];
+        let top = cube.face_loops()[usize::from(cube.face("top").unwrap())].clone();
         assert!(top.iter().all(|&i| cube.corners()[i].y == 2.0));
     }
 
@@ -815,7 +978,7 @@ mod tests {
     fn rays_find_the_face_they_enter() {
         let cube = PrimitiveShape::Box { size: Vec3::splat(2.0) };
         let solid = CsgSolid::build(
-            &[prim(1, cube, Vec3::ZERO, CsgOp::Union), prim(2, cube, Vec3::new(1.0, 1.0, 0.0), CsgOp::Subtract)],
+            &[prim(1, cube.clone(), Vec3::ZERO, CsgOp::Union), prim(2, cube.clone(), Vec3::new(1.0, 1.0, 0.0), CsgOp::Subtract)],
             0.0,
         );
         // Straight down at x = -0.5: the first box's top, 1 down from y = 2.
@@ -871,7 +1034,7 @@ mod tests {
     #[test]
     fn a_wedge_rises_towards_minus_z() {
         let shape = PrimitiveShape::Wedge { size: Vec3::new(2.0, 1.0, 4.0) };
-        let solid = CsgSolid::build(&[prim(1, shape, Vec3::ZERO, CsgOp::Union)], 0.0);
+        let solid = CsgSolid::build(&[prim(1, shape.clone(), Vec3::ZERO, CsgOp::Union)], 0.0);
         assert!(close_to(solid.volume(), 4.0), "half the box: {}", solid.volume());
         let slope = solid.faces()[&FaceId { primitive: 1, face: shape.face("slope").unwrap() }][0];
         let n = slope.plane.normal;
@@ -910,10 +1073,10 @@ mod tests {
     fn union_subtract_and_intersect_make_the_right_volumes() {
         let a = cube(1, 2.0, Vec3::ZERO, CsgOp::Union);
         let b = cube(2, 2.0, Vec3::new(1.0, 0.0, 0.0), CsgOp::Union);
-        let union = CsgSolid::build(&[a, b], 0.0);
+        let union = CsgSolid::build(&[a.clone(), b.clone()], 0.0);
         assert!(close_to(union.volume(), 12.0), "8 + 8 − 4: {}", union.volume());
         assert!(watertight(&union));
-        let subtract = CsgSolid::build(&[a, CsgPrimitive { op: CsgOp::Subtract, ..b }], 0.0);
+        let subtract = CsgSolid::build(&[a.clone(), CsgPrimitive { op: CsgOp::Subtract, ..b.clone() }], 0.0);
         assert!(close_to(subtract.volume(), 4.0), "{}", subtract.volume());
         assert!(watertight(&subtract));
         let intersect = CsgSolid::build(&[a, CsgPrimitive { op: CsgOp::Intersect, ..b }], 0.0);
@@ -948,7 +1111,7 @@ mod tests {
         let a = cube(1, 2.0, Vec3::ZERO, CsgOp::Union);
         let cut = cube(2, 1.0, Vec3::new(1.0, 0.0, 0.0), CsgOp::Subtract);
         let b = cube(3, 2.0, Vec3::new(1.5, 0.0, 0.0), CsgOp::Union);
-        let in_order = CsgSolid::build(&[a, b, cut], 0.0);
+        let in_order = CsgSolid::build(&[a.clone(), b.clone(), cut.clone()], 0.0);
         let cut_first = CsgSolid::build(&[cut, a, b], 0.0);
         assert!(close_to(in_order.volume(), cut_first.volume()));
         assert!(close_to(in_order.volume(), 14.0 - 1.0), "{}", in_order.volume());
@@ -960,7 +1123,7 @@ mod tests {
     fn t_junctions_are_mended() {
         let low = prim(1, PrimitiveShape::Box { size: Vec3::new(4.0, 1.0, 4.0) }, Vec3::ZERO, CsgOp::Union);
         let high = prim(2, PrimitiveShape::Box { size: Vec3::new(2.0, 1.0, 2.0) }, Vec3::new(1.0, 1.0, 1.0), CsgOp::Union);
-        let solid = CsgSolid::build(&[low, high], 0.0);
+        let solid = CsgSolid::build(&[low.clone(), high.clone()], 0.0);
         assert!(close_to(solid.volume(), 16.0 + 4.0), "{}", solid.volume());
         assert!(watertight(&solid), "closed");
         let ramp = prim(3, PrimitiveShape::Wedge { size: Vec3::new(2.0, 1.0, 2.0) }, Vec3::new(-1.0, 1.0, 1.0), CsgOp::Union);
@@ -977,7 +1140,7 @@ mod tests {
             transform: Mat4::from_rotation_translation(Quat::from_rotation_y(0.7), Vec3::ZERO),
             op: CsgOp::Union,
         };
-        assert!(close_to(CsgSolid::build(&[turned], 0.0).volume(), 8.0));
+        assert!(close_to(CsgSolid::build(std::slice::from_ref(&turned), 0.0).volume(), 8.0));
         let mirrored = CsgPrimitive { transform: Mat4::from_scale(Vec3::new(-1.0, 1.0, 1.0)), ..turned };
         let solid = CsgSolid::build(&[mirrored], 0.0);
         assert!(close_to(solid.volume(), 8.0), "faces turned back out: {}", solid.volume());

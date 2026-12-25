@@ -118,6 +118,60 @@ function setCsgSize(text, index, kind, size, translation) {
   return shaped === null ? null : setTransform(shaped, index, { translation });
 }
 
+/**
+ * `text` with CSG primitive `index` a mesh (geometry edit reshaped it,
+ * csg.md §9: the helper's `reshaped`): its `shape` set to
+ * `{ mesh = { vertices, faces, names } }` on one line, and for each
+ * `[new, from]` of `made` (faces a bent face split into) a
+ * `faces.<new>` line with `faces.<from>`'s brush, if it has one. Null if
+ * the mesh doesn't look like one or there's no such entity.
+ * @param {string} text @param {number} index @param {number[][]} vertices @param {number[][]} faces
+ * @param {string[]} names @param {string[][]} [made] @returns {string | null}
+ */
+function setCsgMesh(text, index, vertices, faces, names, made = []) {
+  const point = (/** @type {any} */ v) => Array.isArray(v) && v.length === 3 && v.every(Number.isFinite);
+  const loop = (/** @type {any} */ f) =>
+    Array.isArray(f) && f.length >= 3 && f.every((/** @type {any} */ i) => Number.isInteger(i) && i >= 0 && i < vertices.length);
+  if (!Array.isArray(vertices) || !vertices.every(point)) return null;
+  if (!Array.isArray(faces) || faces.length < 4 || !faces.every(loop)) return null;
+  if (!Array.isArray(names) || names.length !== faces.length || !names.every((n) => typeof n === "string" && /^[A-Za-z0-9_-]+$/.test(n))) {
+    return null;
+  }
+  const list = (/** @type {string[]} */ xs) => `[${xs.join(", ")}]`;
+  const mesh =
+    `{ mesh = { vertices = ${list(vertices.map((v) => list(v.map(number))))}, ` +
+    `faces = ${list(faces.map((f) => list(f.map(String))))}, names = ${list(names.map((n) => JSON.stringify(n)))} } }`;
+  let out = setComponentKey(text, index, "CsgShape", "shape", mesh);
+  if (out === null) return null;
+  for (const pair of Array.isArray(made) ? made : []) {
+    const [fresh, from] = Array.isArray(pair) ? pair : [];
+    if (typeof fresh !== "string" || !/^[A-Za-z0-9_-]+$/.test(fresh) || typeof from !== "string") continue;
+    const brush = faceBrush(out, index, from);
+    if (brush === null || faceBrush(out, index, fresh) !== null) continue;
+    out = setComponentKey(out, index, "CsgShape", `faces.${fresh}`, brush) ?? out;
+  }
+  return out;
+}
+
+/**
+ * The brush (its TOML text, comment left off) entity `index`'s
+ * `[entity.CsgShape]` gives face `name` (`faces.<name> = ...`), else null.
+ * @param {string} text @param {number} index @param {string} name @returns {string | null}
+ */
+function faceBrush(text, index, name) {
+  const lines = text.split("\n");
+  const range = entityRanges(lines)[index];
+  const found = range && tableRange(lines, range, "CsgShape");
+  if (!found) return null;
+  for (let i = found[0] + 1; i < found[1]; i++) {
+    const line = lines[i].match(/^\s*faces\s*\.\s*(?:"([^"]*)"|([A-Za-z0-9_-]+))\s*=/);
+    if (!line || (line[1] ?? line[2]) !== name) continue;
+    const written = lines.slice(i, i + valueLines(lines.slice(i, found[1]))).join("\n");
+    return stripComment(written.slice(written.indexOf("=") + 1)).trim();
+  }
+  return null;
+}
+
 /** {@link setTransform} for a translation alone. */
 function setTranslation(/** @type {string} */ text, /** @type {number} */ index, /** @type {number[]} */ xyz) {
   return setTransform(text, index, { translation: xyz });
@@ -2339,6 +2393,7 @@ module.exports = {
   setTranslation,
   setTransform,
   setCsgSize,
+  setCsgMesh,
   entityModel,
   behaviourNames,
   behaviourInfo,

@@ -118,10 +118,10 @@ impl Block for Pick {
                     PickAsk::Click { ray, .. } | PickAsk::Place { ray, .. } => ray,
                 };
                 let face = self.csg_face(io, picked.entity, ray);
-                let entity = edited.file_index(&entities, &parents, face.map(|(p, _)| p).or(picked.entity));
+                let entity = edited.file_index(&entities, &parents, face.as_ref().map(|(p, _)| *p).or(picked.entity));
                 match ask {
                     PickAsk::Click { toggle, .. } if face.is_some() => {
-                        let face = face.map(|(_, name)| name.to_owned());
+                        let face = face.map(|(_, name)| name);
                         picked_files.insert(tab, PickedFile { entity, toggle, made: None, face });
                     }
                     PickAsk::Click { toggle, .. } => {
@@ -150,7 +150,7 @@ impl Pick {
     /// If `picked` is a mesh a CSG object made: the primitive whose face
     /// `ray` (world) enters first, and the face's name. The object's solid
     /// is built again for it (a click is rare; the keeper keeps no solid).
-    fn csg_face(&self, io: &Io, picked: Option<Entity>, ray: Option<(Vec3, Vec3)>) -> Option<(Entity, &'static str)> {
+    fn csg_face(&self, io: &Io, picked: Option<Entity>, ray: Option<(Vec3, Vec3)>) -> Option<(Entity, String)> {
         let (made, objects, shapes) = (io.read(self.csg_made), io.read(self.csg_objects), io.read(self.csg_shapes));
         let (shapes, objects) = (shapes.view(), objects.view());
         let object = made.view().get(picked?)?.0.object;
@@ -162,7 +162,7 @@ impl Pick {
         let (face, _) = solid.raycast(to_local.transform_point3(origin), to_local.transform_vector3(direction))?;
         let primitive = Entity::from_bits(face.primitive);
         let (shape, _) = shapes.get(primitive)?;
-        Some((primitive, shape.face_name(face.face)))
+        Some((primitive, shape.face_name(face.face).to_owned()))
     }
 }
 

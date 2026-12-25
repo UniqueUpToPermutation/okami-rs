@@ -548,6 +548,32 @@ impl Block for EditorParallel {
     }
 }
 
+/// What geometry edit made of a CSG primitive (its place in the file
+/// `index`), as the extension is told it: a box or wedge `resized` (its
+/// size, its `Transform`'s `translation`), or a mesh `reshaped` (its
+/// vertices, faces and names; `made`: faces split off, each with the face
+/// whose brush it takes).
+pub(crate) fn shape_said(index: usize, shape: &okami_sim::CsgShape, translation: okami_visual::glam::Vec3, made: &[(String, String)], more: bool) -> okami_protocol::scene::SceneEvent {
+    use okami_protocol::scene::SceneEvent;
+    use okami_sim::csg::ShapeKind;
+    match &shape.shape {
+        ShapeKind::Box { size } => {
+            SceneEvent::Resized { entity: index, shape: "box".into(), size: size.to_array(), translation: translation.to_array(), more }
+        }
+        ShapeKind::Wedge { size } => {
+            SceneEvent::Resized { entity: index, shape: "wedge".into(), size: size.to_array(), translation: translation.to_array(), more }
+        }
+        ShapeKind::Mesh { vertices, faces, names } => SceneEvent::Reshaped {
+            entity: index,
+            vertices: vertices.iter().map(|v| v.to_array()).collect(),
+            faces: faces.clone(),
+            names: names.clone(),
+            made: made.iter().map(|(new, from)| [new.clone(), from.clone()]).collect(),
+            more,
+        },
+    }
+}
+
 /// The editor workstream's Begin: see the [module docs](self). None of it
 /// touches the world (it runs during Play).
 #[derive(okami_block::BlockDoc)]

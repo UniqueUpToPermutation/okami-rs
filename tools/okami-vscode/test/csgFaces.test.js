@@ -31,6 +31,26 @@ test("a primitive resized: its shape's size and its translation written, its fac
   assert.strictEqual(sceneText.setCsgSize(SCENE, 9, "box", [1, 1, 1], [0, 0, 0]), null, "no such entity");
 });
 
+test("a primitive reshaped: its shape a mesh on one line, split faces taking their face's brush", () => {
+  const vertices = [[-3, -0.5, -3], [3, -0.5, -3], [-3, 0.5, -3], [3, 0.5, -3], [-3, -0.5, 3], [3, -0.5, 3], [-3, 0.5, 3], [3, 1.5, 3]];
+  const faces = [[2, 6, 7], [2, 7, 3], [0, 1, 5, 4], [0, 4, 6, 2], [1, 3, 7, 5], [4, 5, 7, 6], [0, 2, 3, 1]];
+  const names = ["top", "f0", "bottom", "left", "right", "front", "back"];
+  const text = sceneText.setCsgMesh(SCENE, 1, vertices, faces, names, [["f0", "top"], ["f1", "front"]]);
+  const shape = text.split("\n").find((line) => line.startsWith("shape = "));
+  assert.ok(shape.startsWith("shape = { mesh = { vertices = [[-3, -0.5, -3], [3, -0.5, -3]"), shape);
+  assert.ok(shape.endsWith('faces = [[2, 6, 7], [2, 7, 3], [0, 1, 5, 4], [0, 4, 6, 2], [1, 3, 7, 5], [4, 5, 7, 6], [0, 2, 3, 1]], names = ["top", "f0", "bottom", "left", "right", "front", "back"] } }'), shape);
+  assert.ok(!text.includes("box = "), "the box is gone");
+  assert.deepStrictEqual(sceneText.faceBrushes(text, 1).f0, sceneText.faceBrushes(SCENE, 1).top, "f0 takes the top's brush");
+  assert.strictEqual(sceneText.faceBrushes(text, 1).f1, undefined, "the front had none: nothing to copy");
+  assert.deepStrictEqual(sceneText.faceBrushes(text, 1).left, { type: "lamp", color: [1, 0.5, 0.2] }, "the others kept");
+  // Again, f0 already brushed: not written twice.
+  const again = sceneText.setCsgMesh(text, 1, vertices, faces, names, [["f0", "top"]]);
+  assert.strictEqual(again.split("\n").filter((line) => line.startsWith("faces.f0")).length, 1);
+  assert.strictEqual(sceneText.setCsgMesh(SCENE, 1, vertices, faces.slice(0, 3), names.slice(0, 3)), null, "too few faces");
+  assert.strictEqual(sceneText.setCsgMesh(SCENE, 1, vertices, [[0, 1, 99], ...faces.slice(1)], names), null, "past the vertices");
+  assert.strictEqual(sceneText.setCsgMesh(SCENE, 9, vertices, faces, names), null, "no such entity");
+});
+
 test("a primitive's face brushes are read from its faces.<name> lines", () => {
   assert.deepStrictEqual(sceneText.faceBrushes(SCENE, 1), {
     top: { type: "material", material: "#tiles.material", uv: { scale: 2.0 } },

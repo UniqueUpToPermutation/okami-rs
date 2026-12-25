@@ -1556,7 +1556,12 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   each bobbing, wouldn't move). A drag of several says
   `moved` per entity, all but the last `more`: one edit; geometry edit's
   face pushes say `resized` per CSG primitive likewise (`resized`:
-  `sceneText.setCsgSize`, its `shape` and `translation`). Commands: Add Entity (title
+  `sceneText.setCsgSize`, its `shape` and `translation`), and its vertex
+  drags (and a mesh's face pushes) `reshaped` (`sceneText.setCsgMesh`:
+  `shape = { mesh = { vertices, faces, names } }` on one line, TOML 1.0's
+  inline tables being one line; for each `[new, from]` of `made` a
+  `faces.<new>` line copying `faces.<from>`'s brush, if any), in the same
+  batch: one edit. Commands: Add Entity (title
   bar), Add Child (inline, menu), Rename… (F2, Enter on macOS: refuses a
   taken or empty name, renames the `parent =` lines naming it), Delete
   (inline, Delete / Cmd+Backspace; asks when it has children, which go

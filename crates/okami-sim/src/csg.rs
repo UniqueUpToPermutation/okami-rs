@@ -41,7 +41,7 @@ use crate::{Collider, ColliderShape, layers::CollisionLayers, voxel::{ContentTyp
 use glam::{Mat4, Vec2, Vec3};
 use okami_block::{Block, In, Io, Out, Outbox, Ports, Tag};
 use okami_ecs::{Changed, Children, Component, Despawn, DynamicStore, Entity, Hidden, Parent, Query, Spawn, Store};
-use okami_geometry::{CsgOp, CsgPrimitive, CsgSolid, FaceId, PrimitiveShape};
+use okami_geometry::{CsgOp, CsgPrimitive, CsgSolid, FaceId, MeshShape, PrimitiveShape};
 use okami_visual::{
     Transform,
     okami_asset::{
@@ -104,20 +104,32 @@ impl Component for CsgShape {}
 impl CsgShape {
     /// Its shape as okami-geometry's.
     pub fn primitive(&self) -> PrimitiveShape {
-        match self.shape {
-            ShapeKind::Box { size } => PrimitiveShape::Box { size },
-            ShapeKind::Wedge { size } => PrimitiveShape::Wedge { size },
+        match &self.shape {
+            ShapeKind::Box { size } => PrimitiveShape::Box { size: *size },
+            ShapeKind::Wedge { size } => PrimitiveShape::Wedge { size: *size },
+            ShapeKind::Mesh { vertices, faces, names } => {
+                PrimitiveShape::Mesh(MeshShape { vertices: vertices.clone(), faces: faces.clone(), names: names.clone() })
+            }
+        }
+    }
+
+    /// Its faces' names, by number.
+    pub fn face_names(&self) -> Vec<&str> {
+        match &self.shape {
+            ShapeKind::Mesh { names, .. } => names.iter().map(String::as_str).collect(),
+            ShapeKind::Box { .. } => PrimitiveShape::Box { size: Vec3::ONE }.face_names(),
+            ShapeKind::Wedge { .. } => PrimitiveShape::Wedge { size: Vec3::ONE }.face_names(),
         }
     }
 
     /// The name of its face number `face` (`""`: no such face).
-    pub fn face_name(&self, face: u8) -> &'static str {
-        self.primitive().face_names().get(usize::from(face)).copied().unwrap_or("")
+    pub fn face_name(&self, face: u8) -> &str {
+        self.face_names().get(usize::from(face)).copied().unwrap_or("")
     }
 
     /// The number of its face named `name` (none: no such face).
     pub fn face_index(&self, name: &str) -> Option<u8> {
-        self.primitive().face_names().iter().position(|n| *n == name).and_then(|i| u8::try_from(i).ok())
+        self.face_names().iter().position(|n| *n == name).and_then(|i| u8::try_from(i).ok())
     }
 
     /// As okami-geometry's primitive, numbered `id`, placed by `transform`
@@ -148,14 +160,21 @@ pub fn object_solid<'a>(
     CsgSolid::build(&primitives, csg.grid)
 }
 
-/// A primitive's shape, centred on its entity.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+/// A primitive's shape, centred on its entity (a mesh's: where its
+/// vertices are, in its entity's space).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase", deny_unknown_fields)]
 pub enum ShapeKind {
     Box { size: Vec3 },
     /// A box whose top front edge dropped to the bottom: a ramp up
     /// towards −z.
     Wedge { size: Vec3 },
+    /// A closed polygon mesh, convex or not (csg.md §9): what a box or
+    /// wedge becomes when the editor moves one of its vertices or edges.
+    /// `faces` are loops of `vertices`, anticlockwise seen from outside;
+    /// `names` each face's name (a box's and wedge's keep theirs, new ones
+    /// are `f<n>`), what `faces.<name>` brushes it.
+    Mesh { vertices: Vec<Vec3>, faces: Vec<Vec<u32>>, names: Vec<String> },
 }
 
 impl From<PrimitiveShape> for ShapeKind {
@@ -165,6 +184,7 @@ impl From<PrimitiveShape> for ShapeKind {
         match shape {
             PrimitiveShape::Box { size } => ShapeKind::Box { size },
             PrimitiveShape::Wedge { size } => ShapeKind::Wedge { size },
+            PrimitiveShape::Mesh(MeshShape { vertices, faces, names }) => ShapeKind::Mesh { vertices, faces, names },
         }
     }
 }
@@ -829,6 +849,27 @@ mod tests {
         assert_eq!(slope.uv, FaceUv { scale: 0.5, offset: Vec2::ZERO, rotation: 90.0 });
         let object: Csg = toml::from_str("").unwrap();
         assert_eq!(object, Csg::default());
+    }
+
+    #[test]
+    fn mesh_shapes_read_from_toml() {
+        // A tetrahedron, its faces named as the file names them.
+        let shape: CsgShape = toml::from_str(
+            r##"
+            shape = { mesh = { vertices = [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]], faces = [[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]], names = ["bottom", "back", "left", "f0"] } }
+            faces.f0 = { type = "material", uv = { scale = 2.0 } }
+            "##,
+        )
+        .unwrap();
+        assert_eq!(shape.face_names(), ["bottom", "back", "left", "f0"]);
+        assert_eq!((shape.face_index("f0"), shape.face_name(1)), (Some(3), "back"));
+        let PrimitiveShape::Mesh(mesh) = shape.primitive() else { panic!("a mesh") };
+        assert_eq!(mesh.check(), Ok(()));
+        let solid = shape.as_primitive(1, None);
+        assert!((CsgSolid::build(&[solid], 0.0).volume() - 1.0 / 6.0).abs() < 1e-6);
+        // Written back as it was read.
+        let written = toml::to_string(&shape).unwrap();
+        assert_eq!(toml::from_str::<CsgShape>(&written).unwrap(), shape);
     }
 
     #[test]

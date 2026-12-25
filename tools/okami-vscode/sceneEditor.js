@@ -657,8 +657,9 @@ function attach(context, panel, document, dir, rel, file, log) {
             movedBatch.push(event);
             if (!event.more) moved(movedBatch.splice(0));
             break;
+          case "reshaped":
           case "resized":
-            // Geometry edit pushed faces: one per primitive, all but the last `more`: one edit.
+            // Geometry edit pushed a face or moved vertices: one per primitive, all but the last `more`: one edit.
             resizedBatch.push(event);
             if (!event.more) resized(resizedBatch.splice(0));
             break;
@@ -813,8 +814,9 @@ function attach(context, panel, document, dir, rel, file, log) {
   const resizedBatch = [];
 
   /**
-   * Geometry edit's gizmo let go of faces it pushed: each primitive's new
-   * shape and translation into the text, as one edit (one Ctrl+Z).
+   * Geometry edit let go of a face it pushed or vertices it moved: each
+   * primitive's new shape (a box's or wedge's size and translation, or a
+   * mesh) into the text, as one edit (one Ctrl+Z).
    * @param {any[]} events
    */
   const resized = async (events) => {
@@ -822,7 +824,14 @@ function attach(context, panel, document, dir, rel, file, log) {
     await commit(); // values from the Properties tab first
     let text = textOf(document);
     for (const event of events) {
-      if (!Number.isInteger(event.entity) || !vector(event.size) || !vector(event.translation)) continue;
+      if (!Number.isInteger(event.entity)) continue;
+      if (event.type === "reshaped") {
+        const after = sceneText.setCsgMesh(text, event.entity, event.vertices, event.faces, event.names, event.made);
+        if (after === null) log.appendLine(`scene editor: ${file}: primitive ${event.entity} not reshaped`);
+        else text = after;
+        continue;
+      }
+      if (!vector(event.size) || !vector(event.translation)) continue;
       const after = sceneText.setCsgSize(text, event.entity, event.shape, event.size, event.translation);
       if (after === null) {
         log.appendLine(`scene editor: ${file}: no primitive ${event.entity} to resize`);

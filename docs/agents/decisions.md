@@ -3871,3 +3871,20 @@ already keeps the object's solid to find the face pressed and where;
 `Gizmo::single` went with it. The pointer follows the normal's line
 through the point pressed, except a face seen nearly head-on, where that
 line hardly moves on screen: there dragging up pushes out.
+
+## 2026-12-24: CSG vertices and edges moved by the gizmo
+
+Step 5 of csg.md §9, without tilting faces. With vertices or edges
+selected, the W/E/R gizmo is on their centre, along the world's axes (the
+selection can span several primitives, each its own axes), snapped to
+the magnet's steps like every gizmo drag. It reuses the entity gizmo's
+`Drag` and its change math, applied to points in the world and mapped
+back into each primitive's space, so the three modes behave as they do
+for entities. A box or wedge becomes a mesh on the first move; its
+corners keep their numbers, so the selection stays. The file holds only
+the loops (`MeshShape`); the checks pair each directed edge with its
+reverse, which is what a half-edge structure's twins give, so none is
+kept until an edit needs walking round vertices. The crossing check is
+pairwise over triangles with a box test, fine for brushes of tens of
+faces. A press on the gizmo takes it, so in the small test view clicks
+beside a selected vertex had to move.
