@@ -514,7 +514,7 @@ has `Hidden`. Editor state, never written to the file.
     the right button then, as while painting): the vertices inside it,
     in sight, Ctrl/Cmd adding, Ctrl/Cmd+Alt taking away; drawn while it's
     dragged. **X-ray** (owner, 2026-12-24; a toolbar toggle in vertex
-    mode, or X): every primitive's vertices and edges drawn faintly, and picked
+    mode, or X; on by default, owner, 2026-12-24): every primitive's vertices and edges drawn faintly, and picked
     by clicks and boxes whether seen or not. Switching mode keeps only
     the new mode's elements. A face is the one seen under the pointer (the ray cast at
     the object's solid; a cutter's only where it cuts); a vertex the nearest

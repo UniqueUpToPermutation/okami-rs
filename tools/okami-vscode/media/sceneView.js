@@ -365,9 +365,9 @@ function showBrushTools() {
 
 const csgTools = /** @type {HTMLElement} */ (document.getElementById("csg-tools"));
 const CSG_MODES = ["object", "face", "vertex"];
-/** The mode, and vertex mode's X-ray: kept across the page's reloads. */
+/** The mode, and vertex mode's X-ray (on unless turned off): kept across the page's reloads. */
 let csgMode = CSG_MODES.includes((vscode.getState() || {}).csgMode) ? (vscode.getState() || {}).csgMode : "object";
-let csgXray = !!(vscode.getState() || {}).csgXray;
+let csgXray = (vscode.getState() || {}).csgXray !== false;
 /** Whether brush mode is on a CSG object now (not playing). */
 const csgNow = () => brush && brushBase === "csg" && !play.classList.contains("on");
 /** @param {string} mode @param {boolean} xray */

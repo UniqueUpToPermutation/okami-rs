@@ -72,7 +72,7 @@ impl Default for ViewState {
             looking: Looking::default(),
             painting: false,
             csg_mode: CsgMode::Object,
-            xray: false,
+            xray: true,
             element_press: None,
             paint_press: false,
             scene_camera: None,

@@ -95,7 +95,7 @@ test("Ctrl or Cmd pressed and let go with the pointer still: the pointer said ag
   page.sent.length = 0;
   page.fire("window", "keydown", tab);
   const csgEdits = () => page.sent.filter((m) => m.command && m.command.type === "csg_edit").map((m) => m.command);
-  assert.deepStrictEqual(csgEdits(), [{ type: "csg_edit", mode: "face", xray: false }], "Tab: face mode");
+  assert.deepStrictEqual(csgEdits(), [{ type: "csg_edit", mode: "face", xray: true }], "Tab: face mode (X-ray on to start)");
   assert.ok(page.byId("csg-face").classList.contains("on"));
   assert.ok(page.byId("csg-xray").classList.contains("none"), "face mode: no X-ray");
   // Face mode: a number key asks for the palette's brush of that number.
@@ -104,8 +104,11 @@ test("Ctrl or Cmd pressed and let go with the pointer still: the pointer said ag
   assert.deepStrictEqual(page.sent.filter((m) => m.type === "face-brush-key"), [{ type: "face-brush-key", digit: "2" }], "2: face brush 2");
   page.sent.length = 0;
   page.fire("window", "keydown", tab);
-  assert.deepStrictEqual(csgEdits(), [{ type: "csg_edit", mode: "vertex", xray: false }], "Tab again: vertex mode");
+  assert.deepStrictEqual(csgEdits(), [{ type: "csg_edit", mode: "vertex", xray: true }], "Tab again: vertex mode, X-ray on");
   assert.ok(!page.byId("csg-xray").classList.contains("none"), "vertex mode: X-ray");
+  assert.ok(page.byId("csg-xray").classList.contains("on"), "X-ray on to start");
+  page.fire("csg-xray", "click", {});
+  assert.deepStrictEqual(csgEdits().at(-1), { type: "csg_edit", mode: "vertex", xray: false }, "X-ray off");
   page.fire("csg-xray", "click", {});
   assert.deepStrictEqual(csgEdits().at(-1), { type: "csg_edit", mode: "vertex", xray: true }, "X-ray on");
   page.fire("window", "keydown", { ...tab, key: "x" });

@@ -74,13 +74,13 @@ pub enum SceneCommand {
     /// picks a vertex under the pointer, else an edge; Ctrl/Cmd adds or
     /// takes away; a left drag a box selecting the vertices inside it,
     /// Ctrl/Cmd adding, Ctrl/Cmd+Alt taking away). Said in `picked {
-    /// elements }`; what a click would pick drawn. `xray`, in vertex mode:
-    /// every vertex drawn and picked, seen or not (else only those in
-    /// sight).
+    /// elements }`; what a click would pick drawn. `xray`, in vertex mode
+    /// (on unless said otherwise): every vertex drawn and picked, seen or
+    /// not (else only those in sight).
     CsgEdit {
         #[serde(default)]
         mode: CsgMode,
-        #[serde(default)]
+        #[serde(default = "yes")]
         xray: bool,
     },
     /// What the painting tool paints: `kind`, one of [`SceneEvent::Ready`]'s
@@ -647,6 +647,11 @@ pub enum ElementPart {
     Face(String),
 }
 
+/// `true`, for serde defaults.
+fn yes() -> bool {
+    true
+}
+
 /// Brush mode on a CSG object's modes ([`SceneCommand::CsgEdit`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -727,7 +732,7 @@ mod tests {
         let edit: SceneCommand = serde_json::from_str(r#"{"type":"csg_edit","mode":"vertex","xray":true}"#).unwrap();
         assert_eq!(edit, SceneCommand::CsgEdit { mode: CsgMode::Vertex, xray: true });
         let edit: SceneCommand = serde_json::from_str(r#"{"type":"csg_edit","mode":"face"}"#).unwrap();
-        assert_eq!(edit, SceneCommand::CsgEdit { mode: CsgMode::Face, xray: false });
+        assert_eq!(edit, SceneCommand::CsgEdit { mode: CsgMode::Face, xray: true }, "X-ray on unless said");
     }
 
     #[test]

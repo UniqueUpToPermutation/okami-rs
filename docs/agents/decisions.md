@@ -3965,3 +3965,5 @@ counts as seen). Face brushes are applied in face mode, by a palette tile
 or by the number the user gave it. That number was stored before, but
 CSG tiles never showed it and the viewport ignored digits on a CSG
 object.
+
+X-ray is on by default (owner, the same day): the page starts with it on unless it was turned off, and so do `csg_edit` without `xray` and the helper's `ViewState`.
