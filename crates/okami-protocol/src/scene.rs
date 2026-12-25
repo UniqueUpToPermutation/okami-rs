@@ -714,6 +714,27 @@ pub struct FieldDefault {
     pub value: String,
 }
 
+/// A table of a module's settings that can change while the program runs
+/// (a project "global", edited in VS Code's Properties): in
+/// `config/engine.toml` at `[modules.<module>.<path...>]`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SettingsSection {
+    /// The module's name in the config (`render`).
+    pub module: String,
+    /// The table under the module's (`["shadows"]`); empty: the module's own.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub path: Vec<String>,
+    /// A heading: `Shadows`.
+    pub title: String,
+    /// Its settings, with their defaults (what a key the file leaves out is).
+    pub properties: Vec<crate::content::PropertySchema>,
+}
+
+/// [`SceneEvent::VoxelsPainted`]'s component when it says none.
+fn voxel_grid() -> String {
+    "VoxelGrid".to_owned()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -825,25 +846,4 @@ mod tests {
         let camera = SceneEvent::Camera { through: false, available: true };
         assert_eq!(serde_json::to_string(&camera).unwrap(), r#"{"type":"camera","through":false,"available":true}"#);
     }
-}
-
-/// A table of a module's settings that can change while the program runs
-/// (a project "global", edited in VS Code's Properties): in
-/// `config/engine.toml` at `[modules.<module>.<path...>]`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct SettingsSection {
-    /// The module's name in the config (`render`).
-    pub module: String,
-    /// The table under the module's (`["shadows"]`); empty: the module's own.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub path: Vec<String>,
-    /// A heading: `Shadows`.
-    pub title: String,
-    /// Its settings, with their defaults (what a key the file leaves out is).
-    pub properties: Vec<crate::content::PropertySchema>,
-}
-
-/// [`SceneEvent::VoxelsPainted`]'s component when it says none.
-fn voxel_grid() -> String {
-    "VoxelGrid".to_owned()
 }

@@ -169,66 +169,6 @@ impl OrbitCamera {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn looking_through_a_camera_keeps_where_it_is() {
-        let target = Vec3::new(0.0, 0.5, 0.0);
-        let camera = PlacedCamera::looking_at(Camera::default(), Vec3::new(3.0, 2.0, 5.0), target);
-        let orbit = OrbitCamera::looking(&camera, camera.eye.distance(target));
-        assert!(orbit.eye().distance(camera.eye) < 1e-4, "{:?}", orbit.eye());
-        assert!(orbit.target.distance(target) < 1e-4);
-        assert!(orbit.camera().view().abs_diff_eq(camera.view(), 1e-4));
-    }
-
-    /// Flat: straight down −Z, orthographic, never turned; panning moves
-    /// in X and Y; zooming keeps the point under the pointer.
-    #[test]
-    fn a_flat_view_pans_and_zooms_about_the_pointer() {
-        let mut orbit = OrbitCamera::framing(Vec3::new(3.0, 2.0, 0.0), 4.0, true);
-        let camera = orbit.camera();
-        assert_eq!(camera.camera.projection, Projection::Orthographic);
-        assert!(camera.forward().abs_diff_eq(Vec3::NEG_Z, 1e-5), "{}", camera.forward());
-        let size = Vec2::new(400.0, 200.0);
-        // Where pixel `at` lands on the plane z = 0.
-        let on_plane = |orbit: &OrbitCamera, at: Vec2| {
-            let inverse = orbit.view_proj(size).inverse();
-            let ndc = Vec2::new(at.x / size.x * 2.0 - 1.0, 1.0 - at.y / size.y * 2.0);
-            inverse.project_point3(ndc.extend(0.5)).truncate()
-        };
-        let at = Vec2::new(300.0, 40.0);
-        let under = on_plane(&orbit, at);
-        orbit.zoom_at(-3.0, at, size);
-        assert!(on_plane(&orbit, at).distance(under) < 1e-3, "still under the pointer");
-        let (target, eye) = (orbit.target, orbit.eye());
-        orbit.turn(Vec2::new(40.0, 30.0));
-        assert_eq!(orbit.eye(), eye, "never turned");
-        orbit.pan(Vec2::new(10.0, -5.0), size.y);
-        let moved = orbit.target - target;
-        assert!(moved.x < 0.0 && moved.y < 0.0 && moved.z == 0.0, "{moved}");
-        // From an orthographic camera: as tall as it sees.
-        let lens = Camera { projection: Projection::Orthographic, height: 12.0, ..Camera::default() };
-        let scene = PlacedCamera::looking_at(lens, Vec3::new(5.0, 4.0, 10.0), Vec3::new(5.0, 4.0, 0.0));
-        let flat = OrbitCamera::looking_flat(&scene, 10.0);
-        assert!((flat.half_height() - 6.0).abs() < 1e-4 && flat.target.truncate().distance(Vec2::new(5.0, 4.0)) < 1e-4);
-    }
-
-    #[test]
-    fn turning_keeps_the_distance_and_zooming_changes_it() {
-        let mut orbit = OrbitCamera::default();
-        let distance = orbit.eye().distance(orbit.target);
-        orbit.turn(Vec2::new(40.0, -25.0));
-        assert!((orbit.eye().distance(orbit.target) - distance).abs() < 1e-4);
-        orbit.zoom(1.0);
-        assert!(orbit.distance > distance);
-        let target = orbit.target;
-        orbit.pan(Vec2::new(10.0, 0.0), 100.0);
-        assert_ne!(orbit.target, target);
-    }
-}
-
 /// A left press that moves less than this (pixels) before it's let go is
 /// a click (it picks); further, a drag (it turns the view).
 pub(crate) const CLICK_SLOP: f32 = 4.0;
@@ -341,5 +281,65 @@ impl OrbitCamera {
             Looked::Nothing | Looked::Click { .. } => return false,
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn looking_through_a_camera_keeps_where_it_is() {
+        let target = Vec3::new(0.0, 0.5, 0.0);
+        let camera = PlacedCamera::looking_at(Camera::default(), Vec3::new(3.0, 2.0, 5.0), target);
+        let orbit = OrbitCamera::looking(&camera, camera.eye.distance(target));
+        assert!(orbit.eye().distance(camera.eye) < 1e-4, "{:?}", orbit.eye());
+        assert!(orbit.target.distance(target) < 1e-4);
+        assert!(orbit.camera().view().abs_diff_eq(camera.view(), 1e-4));
+    }
+
+    /// Flat: straight down −Z, orthographic, never turned; panning moves
+    /// in X and Y; zooming keeps the point under the pointer.
+    #[test]
+    fn a_flat_view_pans_and_zooms_about_the_pointer() {
+        let mut orbit = OrbitCamera::framing(Vec3::new(3.0, 2.0, 0.0), 4.0, true);
+        let camera = orbit.camera();
+        assert_eq!(camera.camera.projection, Projection::Orthographic);
+        assert!(camera.forward().abs_diff_eq(Vec3::NEG_Z, 1e-5), "{}", camera.forward());
+        let size = Vec2::new(400.0, 200.0);
+        // Where pixel `at` lands on the plane z = 0.
+        let on_plane = |orbit: &OrbitCamera, at: Vec2| {
+            let inverse = orbit.view_proj(size).inverse();
+            let ndc = Vec2::new(at.x / size.x * 2.0 - 1.0, 1.0 - at.y / size.y * 2.0);
+            inverse.project_point3(ndc.extend(0.5)).truncate()
+        };
+        let at = Vec2::new(300.0, 40.0);
+        let under = on_plane(&orbit, at);
+        orbit.zoom_at(-3.0, at, size);
+        assert!(on_plane(&orbit, at).distance(under) < 1e-3, "still under the pointer");
+        let (target, eye) = (orbit.target, orbit.eye());
+        orbit.turn(Vec2::new(40.0, 30.0));
+        assert_eq!(orbit.eye(), eye, "never turned");
+        orbit.pan(Vec2::new(10.0, -5.0), size.y);
+        let moved = orbit.target - target;
+        assert!(moved.x < 0.0 && moved.y < 0.0 && moved.z == 0.0, "{moved}");
+        // From an orthographic camera: as tall as it sees.
+        let lens = Camera { projection: Projection::Orthographic, height: 12.0, ..Camera::default() };
+        let scene = PlacedCamera::looking_at(lens, Vec3::new(5.0, 4.0, 10.0), Vec3::new(5.0, 4.0, 0.0));
+        let flat = OrbitCamera::looking_flat(&scene, 10.0);
+        assert!((flat.half_height() - 6.0).abs() < 1e-4 && flat.target.truncate().distance(Vec2::new(5.0, 4.0)) < 1e-4);
+    }
+
+    #[test]
+    fn turning_keeps_the_distance_and_zooming_changes_it() {
+        let mut orbit = OrbitCamera::default();
+        let distance = orbit.eye().distance(orbit.target);
+        orbit.turn(Vec2::new(40.0, -25.0));
+        assert!((orbit.eye().distance(orbit.target) - distance).abs() < 1e-4);
+        orbit.zoom(1.0);
+        assert!(orbit.distance > distance);
+        let target = orbit.target;
+        orbit.pan(Vec2::new(10.0, 0.0), 100.0);
+        assert_ne!(orbit.target, target);
     }
 }

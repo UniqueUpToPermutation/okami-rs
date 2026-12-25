@@ -169,7 +169,7 @@ fn line_along(camera: &PlacedCamera, size: Vec2, origin: Vec3, direction: Vec3, 
     let (a, b, c) = (direction.dot(direction), direction.dot(ray), ray.dot(ray));
     let (d, e) = (direction.dot(w), ray.dot(w));
     let denominator = a * c - b * b;
-    (denominator.abs() > 1e-6 * a * c).then(|| (b * e - c * d) / denominator)
+    (denominator.abs() > 1e-6 * a * c).then_some((b * e - c * d) / denominator)
 }
 
 /// Each tab's elements as this block knows them, on the tab ([`EditorTab`]'s entity).
