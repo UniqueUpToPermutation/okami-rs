@@ -58,7 +58,7 @@ use std::{
         Arc, OnceLock,
         atomic::{AtomicU64, Ordering},
     },
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use ::winit::{
@@ -73,7 +73,7 @@ use okami_block::{
     Block, Child, Engine, Inbox, Io, MailSender, Out, Outbox, Ports, SHOULD_LOOP, Workstream, WorkstreamId,
 };
 use okami_core::{
-    Clock, InputEvent, Key, KeyEvent, Modifiers, MouseButton, PointerEvent, PointerEventKind, ScrollDelta, TextEvent,
+    Clock, InputEvent, Instant, Key, KeyEvent, Modifiers, MouseButton, PointerEvent, PointerEventKind, ScrollDelta, TextEvent,
     Timestamp, WindowEvent, WindowEventKind,
 };
 use serde::Deserialize;

@@ -9,13 +9,14 @@
 //! only = ""   # only MIDI inputs whose names contain this ("": all)
 //! ```
 //!
-//! [`MIDI_IN`]: okami_io::devices::MIDI_IN
+//! In the browser there are no MIDI inputs (docs/design/web.md): the module
+//! adds nothing and says so in the log, so a project's config needn't change.
+//!
+//! [`MIDI_IN`]: okami_io::MIDI_IN
 
-use okami_block::Workstream;
-use okami_io::devices::MidiDevices;
 use serde::Deserialize;
 
-use crate::{Configure, Module, ModuleError, Schedule};
+use crate::{Configure, Module, ModuleError};
 
 /// `[modules.midi]`.
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -25,6 +26,7 @@ pub struct MidiSettings {
 }
 
 pub struct MidiModule {
+    #[cfg_attr(target_arch = "wasm32", expect(dead_code, reason = "no inputs to choose from"))]
     settings: MidiSettings,
 }
 
@@ -35,7 +37,18 @@ impl MidiModule {
 }
 
 impl Module for MidiModule {
+    #[cfg(target_arch = "wasm32")]
+    fn configure(&mut self, _: &mut Configure<'_>) -> Result<(), ModuleError> {
+        log::info!("midi: no MIDI inputs in the browser");
+        Ok(())
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     fn configure(&mut self, cx: &mut Configure<'_>) -> Result<(), ModuleError> {
+        use crate::Schedule;
+        use okami_block::Workstream;
+        use okami_io::devices::MidiDevices;
+
         let devices = MidiDevices::new(cx.clock()).only(&self.settings.only);
         let id = cx.add_workstream(cx.name(), Workstream::build(devices)?, Schedule::Thread)?;
         cx.engine().set_icon(id, "piano")?;

@@ -31,6 +31,14 @@ serde.workspace = true
 toml.workspace = true
 thiserror.workspace = true
 wgpu.workspace = true
+naga.workspace = true
+
+# In the browser, wgpu's handles are JavaScript objects, which can't leave their
+# thread. This feature makes them `Send` and `Sync` (as blocks must be) for
+# as long as the program has one thread: it does nothing in a build with
+# WebAssembly threads (docs/design/web.md).
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wgpu = { workspace = true, features = ["fragile-send-sync-non-atomic-wasm"] }
 
 [dev-dependencies]
 # Examples only (`text_pass` builds its font atlas with okami-content). The

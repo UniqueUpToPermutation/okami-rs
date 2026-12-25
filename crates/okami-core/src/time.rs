@@ -8,8 +8,16 @@
 use std::{
     fmt,
     ops::{Add, Sub},
-    time::{Duration, Instant},
+    time::Duration,
 };
+
+/// The OS clock's instant: `std::time::Instant`, except in the browser,
+/// where std's panics and this is `web_time`'s, with the same methods. Use
+/// this one in anything a game runs.
+#[cfg(not(target_arch = "wasm32"))]
+pub use std::time::Instant;
+#[cfg(target_arch = "wasm32")]
+pub use web_time::Instant;
 
 /// A point in time: nanoseconds since a [`Clock`]'s epoch.
 ///

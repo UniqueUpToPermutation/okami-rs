@@ -1,10 +1,11 @@
 //! The sim workstream's phases: [`SimBegin`], [`SceneClock`], [`Publish`].
 
-use std::{collections::HashMap, sync::Arc, time::Instant};
+use std::{collections::HashMap, sync::Arc};
 
 use okami_block::{
     Phase, Block, Child, In, Inbox, Io, LateScope, Out, Outbox, Phased, Ports, Registrar, SHOULD_LOOP, Waited, Workstream,
 };
+use okami_core::Instant;
 use okami_ecs::{
     Assets, Ecs, EcsParallel, Entity, Instantiate, Parent, PrefabInstance, PropagateTransforms, Query, Prefab,
     PrefabBackend, PrefabUploader, Store, Without,

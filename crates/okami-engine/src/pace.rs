@@ -2,10 +2,10 @@
 //! waits for the next tick and provides it as a [`Tick`], tagged [`TICK`],
 //! for any block of the workstream to request.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use okami_block::{Block, BlockDoc, Io, Out, Ports, Registrar, Tag, Waited};
-use okami_core::{Clock, Timestamp};
+use okami_core::{Clock, Instant, Timestamp};
 
 /// One step of a paced workstream: what [`Every`] provides.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]

@@ -20,4 +20,4 @@ pub use input::{
     WindowEventKind,
 };
 pub use midi::{Channel, MidiEvent, MidiMessage, PortId};
-pub use time::{Clock, Timestamp};
+pub use time::{Clock, Instant, Timestamp};

@@ -16,8 +16,9 @@ use std::{
         atomic::{AtomicBool, Ordering::SeqCst, fence},
     },
     thread::{self, Thread},
-    time::Instant,
 };
+
+use okami_core::Instant;
 
 #[derive(Default)]
 pub(crate) struct Waiter {

@@ -47,6 +47,7 @@ behind Rust/Cargo choices briefly when you make them.
 cargo check --workspace                             # fast type-check, use constantly
 cargo clippy --workspace --all-targets              # keep it warning-free
 cargo test --workspace                              # unit tests + headless golden-image test per example
+cargo check --workspace --target wasm32-unknown-unknown   # it compiles for the browser (CI checks it)
 cargo xtask golden                                  # review golden-image failures, accept new images
 cargo run -p okami-examples -- static_mesh   # an engine project in a window (also: sky, tentacles, text, sprites, notes, lights, signals, chess, csg)
 cargo xtask models                                  # download the models not in the repository (chess's glTF set)
@@ -272,6 +273,10 @@ cargo doc -p okami-visual --no-deps --open           # browse the public API
   2026-12-11): a new project is a git repository with okami at `.okami` as a submodule, pinned,
   edited in place (`submodule.recurse`, `push.recurseSubmodules=on-demand`); one project per VS Code
   window; no more `.okami` links
+- [design/web.md](docs/design/web.md): **okami in the browser** (decided, 2026-12-25; step 1
+  built: it compiles, nothing runs yet): WebGPU, one thread, every workstream stepped in turn
+  each animation frame, content downloaded as one bundle; time in game code is
+  `okami_core::Instant` (std's panics there)
 - [design/ambient.md](docs/design/ambient.md): **ambient light** (built, 2026-12-11): a scene's
   `Ambient` (light from every direction alike), shaded correctly by `cook_torrance` through the
   environment BRDF table (Karis's split sum, `F0·a + b`; the diffuse weighed by `1 − E`), baked once

@@ -840,7 +840,7 @@ impl Io<'_> {
         let mailbox = self.mailbox[port].as_deref().and_then(|m| m.downcast_ref::<Mailbox<M>>());
         let Some(mailbox) = mailbox else { return Waited::TimedOut };
         let budget = &self.budget[port];
-        let deadline = timeout.map(|t| std::time::Instant::now() + t);
+        let deadline = timeout.map(|t| okami_core::Instant::now() + t);
         loop {
             if budget.load(Ordering::Relaxed) > 0 {
                 return Waited::Ready;
@@ -854,7 +854,7 @@ impl Io<'_> {
             if self.interrupt.is_set() {
                 return Waited::Interrupted;
             }
-            if deadline.is_some_and(|d| std::time::Instant::now() >= d) {
+            if deadline.is_some_and(|d| okami_core::Instant::now() >= d) {
                 return Waited::TimedOut;
             }
             mailbox.waiter.register();
@@ -885,7 +885,7 @@ impl Io<'_> {
                 Some((mailbox, &self.budget[port]))
             })
             .collect();
-        let deadline = timeout.map(|t| std::time::Instant::now() + t);
+        let deadline = timeout.map(|t| okami_core::Instant::now() + t);
         loop {
             let mut ready = false;
             for (mailbox, budget) in &boxes {
@@ -906,7 +906,7 @@ impl Io<'_> {
             if self.interrupt.is_set() {
                 return Waited::Interrupted;
             }
-            if deadline.is_some_and(|d| std::time::Instant::now() >= d) {
+            if deadline.is_some_and(|d| okami_core::Instant::now() >= d) {
                 return Waited::TimedOut;
             }
             for (mailbox, _) in &boxes {
@@ -930,12 +930,12 @@ impl Io<'_> {
     /// [`wait`](Self::wait)).
     pub fn sleep(&self, duration: std::time::Duration) -> Waited {
         self.may_block("sleep");
-        let deadline = std::time::Instant::now() + duration;
+        let deadline = okami_core::Instant::now() + duration;
         loop {
             if self.interrupt.is_set() {
                 return Waited::Interrupted;
             }
-            if std::time::Instant::now() >= deadline {
+            if okami_core::Instant::now() >= deadline {
                 return Waited::Ready;
             }
             self.interrupt.waiter.register();

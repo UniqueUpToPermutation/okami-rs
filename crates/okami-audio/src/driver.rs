@@ -5,11 +5,11 @@ use std::{
         Arc,
         atomic::{AtomicU32, AtomicU64, Ordering::Relaxed},
     },
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use okami_block::{In, Workstream};
-use okami_core::Timestamp;
+use okami_core::{Instant, Timestamp};
 
 use crate::{AudioBuf, AudioConfig, AudioContext, CHANNELS};
 

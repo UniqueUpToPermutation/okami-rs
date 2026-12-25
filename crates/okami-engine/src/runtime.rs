@@ -30,11 +30,11 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
     thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use okami_block::{Block, Engine, Key, Ports, Registrar, Spec, Workstream, WorkstreamThread};
-use okami_core::Clock;
+use okami_core::{Clock, Instant};
 use okami_vscode::{ClientOptions, Inspection};
 
 use crate::{

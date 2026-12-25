@@ -4019,3 +4019,15 @@ and okami-rs is the owner's own. So CI runs on pull requests after all
 (newer pushes cancelling older runs), and `main`'s ruleset requires
 `CI result` before merging, the branch up to date with `main`: for one
 developer, what the queue would have given.
+
+## 2026-12-25: okami in the browser, compiling first
+
+The owner asked what the web would take, then for the design and the compile
+fixes ([web](../design/web.md)). Decided: WebGPU on one thread for
+now, since WebAssembly threads need nightly Rust, special hosting headers and a renderer
+that keeps its GPU handles on one thread. The fixes are per target, so native
+builds keep the same features. `okami_core::Instant` replaces std's in what a
+game runs, because std's compiles for the web and then panics; okami-core
+stays without dependencies natively. CI checks that the workspace compiles for
+the web, at the owner's asking, so a native-only dependency can't break it
+unnoticed.

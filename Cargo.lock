@@ -3224,6 +3224,9 @@ dependencies = [
 [[package]]
 name = "okami-core"
 version = "0.1.0"
+dependencies = [
+ "web-time",
+]
 
 [[package]]
 name = "okami-ecs"
@@ -3402,6 +3405,7 @@ dependencies = [
  "glam 0.34.2",
  "image",
  "log",
+ "naga",
  "okami-asset",
  "okami-block",
  "okami-content",

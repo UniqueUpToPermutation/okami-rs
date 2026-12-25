@@ -63,8 +63,10 @@ its runners cost nothing):
 
 - **Jobs:** `Rust (ubuntu-latest)`, `Rust (windows-latest)` and
   `Rust (macos-latest)` (clippy with
-  `-D warnings`, then the tests, always `--workspace`) and `VS Code
-  extension` (`npm test` in `tools/okami-vscode`).
+  `-D warnings`, then the tests, always `--workspace`), `Web (compiles)`
+  (`cargo check --workspace --target wasm32-unknown-unknown`, on Linux;
+  [web](../design/web.md)) and `VS Code extension` (`npm test` in
+  `tools/okami-vscode`).
 - **Tests run under cargo-nextest** (`cargo nextest run --workspace
   --profile ci`, settings in `.config/nextest.toml`), then `cargo test
   --workspace --doc` (nextest skips doc tests). nextest runs every test in

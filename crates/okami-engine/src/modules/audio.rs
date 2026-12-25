@@ -1,6 +1,6 @@
 //! The `audio` module: a [`BlockAudioEngine`] in the shared block engine,
 //! playing on a sound card. Its MIDI comes from the `midi` module: the
-//! patch's MIDI source provides `okami_io::devices::MIDI_IN`, so the `midi`
+//! patch's MIDI source provides `okami_io::MIDI_IN`, so the `midi`
 //! workstream is linked to it by tag.
 //!
 //! ```toml
