@@ -1,0 +1,114 @@
+# okami's CI: clippy and every test on Linux, Windows and macOS, and the VS Code
+# extension's tests. Run only by the merge queue, on what would be merged
+# (`merge_group`: main is only changed through the queue), and by hand
+# (Actions ▸ CI ▸ Run workflow, on any branch). See docs/agents/workflow.md,
+# "CI".
+#
+# Pull requests start it too, but every job is skipped there: the queue
+# takes a pull request only once its required check has passed on it, and
+# a skipped job counts as passed. The one required check is `CI result`,
+# which waits for the others (a skipped matrix job never gets its
+# per-system names, so those can't be required).
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  merge_group:
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+  # Smaller, faster debug builds: no debug info, no incremental state.
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+  # The golden images' looser check (the runners render in software).
+  OKAMI_CI: 1
+
+jobs:
+  rust:
+    name: Rust (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    if: github.event_name != 'pull_request'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      # Linux: ALSA's headers (cpal, midir) and Mesa's Vulkan drivers, whose
+      # lavapipe renders on the CPU (no GPU on the runners). Windows renders
+      # with WARP, its built-in software Direct3D 12. macOS (Apple silicon)
+      # renders with Metal on the host's GPU, through its VM's paravirtual
+      # device: nothing to install.
+      - name: Linux packages
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libasound2-dev libudev-dev pkg-config mesa-vulkan-drivers
+
+      - uses: Swatinem/rust-cache@v2
+
+      # Every test in a process of its own (.config/nextest.toml): a crash
+      # in a GPU driver fails one test, named, not the file's whole run.
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
+
+      # Always --workspace (AGENTS.md: -p builds other copies of everything).
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Test
+        run: cargo nextest run --workspace --profile ci
+
+      # nextest doesn't run doc tests.
+      - name: Doc tests
+        run: cargo test --workspace --doc
+
+      # A golden image that differs leaves <name>.actual.png and
+      # <name>.diff.png beside it: kept to look at.
+      - name: Golden-image failures
+        if: failure()
+        uses: actions/upload-artifact@v5
+        with:
+          name: golden-failures-${{ matrix.os }}
+          path: |
+            crates/*/examples/golden/*.actual.png
+            crates/*/examples/golden/*.diff.png
+          if-no-files-found: ignore
+
+  extension:
+    name: VS Code extension
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - name: Test
+        working-directory: tools/okami-vscode
+        run: npm test
+
+  # The merge queue's one required check: passed only if every job above
+  # passed. Skipped on pull requests (counted as passed there).
+  result:
+    name: CI result
+    needs: [rust, extension]
+    if: always() && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every job passed
+        run: |
+          echo 'rust: ${{ needs.rust.result }}, extension: ${{ needs.extension.result }}'
+          test '${{ needs.rust.result }}' = success
+          test '${{ needs.extension.result }}' = success

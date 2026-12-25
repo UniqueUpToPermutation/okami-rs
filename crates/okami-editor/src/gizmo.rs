@@ -216,7 +216,7 @@ impl Gizmo {
         let (a, b, c) = (direction.dot(direction), direction.dot(ray), ray.dot(ray));
         let (d, e) = (direction.dot(w), ray.dot(w));
         let denominator = a * c - b * b;
-        (denominator.abs() > 1e-6 * a * c).then(|| (b * e - c * d) / denominator)
+        (denominator.abs() > 1e-6 * a * c).then_some((b * e - c * d) / denominator)
     }
 
     /// Where the pointer's ray meets the plane through the origin across

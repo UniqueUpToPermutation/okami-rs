@@ -56,6 +56,53 @@ available.
    after, and compare the bytes: GraphView's move onto the canvas was
    checked so.
 
+## CI
+
+`.github/workflows/ci.yml` (GitHub Actions; the repository is public, so
+its runners cost nothing):
+
+- **Jobs:** `Rust (ubuntu-latest)`, `Rust (windows-latest)` and
+  `Rust (macos-latest)` (clippy with
+  `-D warnings`, then the tests, always `--workspace`) and `VS Code
+  extension` (`npm test` in `tools/okami-vscode`).
+- **Tests run under cargo-nextest** (`cargo nextest run --workspace
+  --profile ci`, settings in `.config/nextest.toml`), then `cargo test
+  --workspace --doc` (nextest skips doc tests). nextest runs every test in
+  a process of its own: lavapipe segfaulted with a test file's GPU tests
+  running side by side in one process (okami-preview's, 2026-12-25), and a
+  segfault kills the whole process without naming the test. Each test
+  alone, a crash fails one test by name. Locally `cargo test --workspace`
+  stays the way (nextest optional: `cargo install cargo-nextest`).
+- **When:** only in the **merge queue** (`merge_group`: the owner's `main`
+  changes only through the queue, which runs CI on what would be merged)
+  and by hand (`workflow_dispatch`: Actions ▸ CI ▸ Run workflow, on any
+  branch, to see a branch's results before queueing it). Not before merging
+  (the owner: overkill), nor on `main` after (the queue tested that
+  commit). So an agent can't push to `main`: finished work goes on a
+  branch, pushed, and into a pull request the queue merges.
+- **The required check is `CI result`** alone: a last job that needs the
+  others and fails unless each passed. Pull requests still start the
+  workflow, but every job is skipped there: the queue takes a pull request
+  only once its required checks have passed on it, and a skipped job
+  counts as passed. (A matrix job skipped by its `if` never gets its
+  per-system names, `Rust (ubuntu-latest)` and so on, so those can't be the
+  required checks: they'd wait forever.)
+- **Rendering on the runners:** Linux and Windows runners have no GPU:
+  Linux renders with Mesa's lavapipe (Vulkan on the CPU,
+  `mesa-vulkan-drivers`), Windows with WARP (software Direct3D 12). macOS
+  runners (Apple silicon VMs) render with Metal on the host's GPU through
+  a paravirtual device (wgpu's own CI renders there too).
+- **Golden images:** `OKAMI_CI` set makes the comparison looser
+  (`CI_CHANNEL_TOLERANCE`, `CI_MAX_DIFFERENT_FRACTION` in both golden
+  helpers): a software renderer's sampling and filtering differ from a
+  GPU's. Locally the strict check stays. A failure uploads the
+  `.actual.png` and `.diff.png` images as the run's artifact
+  `golden-failures-<os>`.
+- **Linux packages:** `libasound2-dev` (cpal, midir), `libudev-dev`,
+  `pkg-config`.
+- Debug info and incremental builds are off in CI (smaller, faster), and
+  `Swatinem/rust-cache` keeps the build between runs.
+
 ## Shell quirks
 
 - Multi-line commit messages: write the message to a file in the scratchpad

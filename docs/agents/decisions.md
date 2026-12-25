@@ -3981,3 +3981,35 @@ of it is decided without the tree. Second, islands of touching
 primitives are built alone and cached, so an edit rebuilds only its
 island. The results are the same as before (the tests compare them).
 Chunks come next if a level joined to one floor gets slow.
+
+## 2026-12-25: CI on GitHub Actions, through a merge queue
+
+The owner asked for CI on GitHub, and is turning on a merge queue: `main`
+is only changed through the queue, and the queue runs CI. Asked to
+choose, the owner took Linux and Windows (macOS runners can't render),
+pull requests plus the merge queue plus pushes to `main` as the triggers,
+and a looser golden-image check in CI. The runners have no GPU, so they
+render in software (lavapipe, WARP), and those differ from a GPU by more
+than the strict check allows (3/255 on 0.1% of pixels). `OKAMI_CI`
+selects 16/255 on 2% instead, a first guess to tighten once CI's real
+differences are known. No `cargo fmt` check: okami isn't formatted by
+rustfmt.
+
+macOS was added the same day at the owner's asking. Its Apple-silicon
+runners render with Metal on the host's GPU through the VM's paravirtual
+device; the old Intel runners had none, which is why it was first left
+out. It also gets the looser golden check until its numbers are known.
+
+On the first run, okami-preview's tests segfaulted on Linux (lavapipe:
+twelve engines, each with its GPU device, created side by side in one test
+process). CI's tests therefore run under cargo-nextest, a process per test,
+as wgpu's own CI does: a driver crash fails one test, named, and the
+registries' global state is never shared between tests. Doc tests run apart
+(`cargo test --doc`), since nextest skips them.
+
+Then CI was made to run only in the merge queue (and by hand), the owner
+finding a run before merging overkill. Pull requests start the workflow
+with every job skipped, since the queue takes a pull request only once its
+required check passed on it; that check is one `CI result` job needing the
+others, because skipped matrix jobs never get their per-system names.
+Pushes to `main` no longer run it: the queue tested that very commit.

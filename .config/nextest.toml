@@ -1,0 +1,12 @@
+# cargo-nextest's settings (CI's test runner: docs/agents/workflow.md, "CI").
+# nextest runs every test in a process of its own: a test that crashes the
+# process (a segfault in a GPU driver) fails alone, by name, and global
+# state (the asset and component registries) is never shared.
+
+[profile.ci]
+# Every failure, not only the first.
+fail-fast = false
+# A test's output when it fails, again at the end where it's easy to find.
+failure-output = "immediate-final"
+# Warn of a test that takes over 2 minutes; kill it at 10 (a hang).
+slow-timeout = { period = "120s", terminate-after = 5 }
