@@ -33,6 +33,9 @@ pub const PLANE_EPSILON: f64 = 1e-6;
 /// How close two vertices are to be one, and a vertex to an edge to be on
 /// it (world units).
 const WELD: f64 = 1e-6;
+/// How far apart two boxes must be for what's in one to be wholly outside
+/// the other's solid (a polygon touching a solid goes through its tree).
+const BOX_MARGIN: f64 = 1e-4;
 
 /// The face of a primitive a polygon came from: the primitive's id and the
 /// face's index in its shape ([`PrimitiveShape::face_names`]).
@@ -507,14 +510,39 @@ struct Node {
     back: Option<usize>,
 }
 
-/// A solid as a BSP tree of its polygons, the root at index 0.
+/// An axis-aligned box, lowest and highest corner (empty: low above high).
+type Bounds = (DVec3, DVec3);
+
+const EMPTY: Bounds = (DVec3::INFINITY, DVec3::NEG_INFINITY);
+
+/// The box round `points`.
+fn bounds_of<'a>(points: impl IntoIterator<Item = &'a DVec3>) -> Bounds {
+    points.into_iter().fold(EMPTY, |(low, high), &p| (low.min(p), high.max(p)))
+}
+
+/// Whether `a` and `b` overlap, or come within [`BOX_MARGIN`].
+fn near(a: Bounds, b: Bounds) -> bool {
+    (a.0 - BOX_MARGIN).cmple(b.1).all() && (b.0 - BOX_MARGIN).cmple(a.1).all()
+}
+
+/// A solid as a BSP tree of its polygons, the root at index 0, with a box
+/// the solid is wholly inside (`bounds`, of the solid right side out) and
+/// whether it's inside out now (`inverted`).
+///
+/// Clipping skips what's clear of the box: a polygon there is wholly
+/// outside the solid (inside it, inverted) without going through the
+/// tree, so a primitive's planes split only polygons near it, not every
+/// polygon of a big solid one of its planes happens to cross (csg.md §3).
 struct Bsp {
     nodes: Vec<Node>,
+    bounds: Bounds,
+    inverted: bool,
 }
 
 impl Bsp {
     fn new(polygons: Vec<CsgPolygon>) -> Self {
-        let mut bsp = Self { nodes: vec![Node::default()] };
+        let bounds = bounds_of(polygons.iter().flat_map(|p| &p.vertices));
+        let mut bsp = Self { nodes: vec![Node::default()], bounds, inverted: false };
         bsp.build(polygons);
         bsp
     }
@@ -526,11 +554,19 @@ impl Bsp {
             node.plane = node.plane.map(Plane::flipped);
             std::mem::swap(&mut node.front, &mut node.back);
         }
+        self.inverted = !self.inverted;
     }
 
     /// The parts of `polygons` outside this solid.
     fn clip_polygons(&self, polygons: Vec<CsgPolygon>) -> Vec<CsgPolygon> {
         let mut out = Vec::new();
+        // Clear of the box: wholly outside (kept), or, inverted, wholly
+        // inside (dropped), whole.
+        let (polygons, clear): (Vec<_>, Vec<_>) =
+            polygons.into_iter().partition(|p| near(bounds_of(&p.vertices), self.bounds));
+        if !self.inverted {
+            out.extend(clear);
+        }
         let mut stack = vec![(0usize, polygons)];
         while let Some((at, polygons)) = stack.pop() {
             let node = &self.nodes[at];
@@ -613,6 +649,7 @@ impl Bsp {
         b.clip_to(&a);
         b.invert();
         a.build(b.all_polygons());
+        a.bounds = (a.bounds.0.min(b.bounds.0), a.bounds.1.max(b.bounds.1));
         a
     }
 
@@ -625,6 +662,7 @@ impl Bsp {
         b.invert();
         a.build(b.all_polygons());
         a.invert();
+        // What's left is within A's box still.
         a
     }
 
@@ -636,8 +674,94 @@ impl Bsp {
         b.clip_to(&a);
         a.build(b.all_polygons());
         a.invert();
+        a.bounds = (a.bounds.0.max(b.bounds.0), a.bounds.1.min(b.bounds.1));
         a
     }
+}
+
+/// The solids of a CSG object's islands, kept between builds
+/// ([`CsgSolid::build_cached`]): each island's primitives, the grid (its
+/// bits) and its polygons.
+#[derive(Clone, Debug, Default)]
+pub struct CsgCache {
+    islands: Vec<(Vec<CsgPrimitive>, u64, Vec<CsgPolygon>)>,
+    built: usize,
+}
+
+impl CsgCache {
+    /// How many islands the last build made (the rest came from the cache).
+    pub fn built(&self) -> usize {
+        self.built
+    }
+
+    /// How many islands the last build had.
+    pub fn islands(&self) -> usize {
+        self.islands.len()
+    }
+}
+
+/// `made`'s primitives in islands (indices, in order; islands by their
+/// first): primitives whose boxes touch are in one; all in one if any
+/// intersects.
+fn islands(made: &[(&CsgPrimitive, Vec<CsgPolygon>, Bounds)]) -> Vec<Vec<usize>> {
+    if made.is_empty() {
+        return Vec::new();
+    }
+    if made.iter().any(|(p, ..)| p.op == CsgOp::Intersect) {
+        return vec![(0..made.len()).collect()];
+    }
+    // Union-find over the pairs whose boxes touch.
+    let mut parent: Vec<usize> = (0..made.len()).collect();
+    fn root(parent: &mut [usize], mut i: usize) -> usize {
+        while parent[i] != i {
+            parent[i] = parent[parent[i]];
+            i = parent[i];
+        }
+        i
+    }
+    for i in 0..made.len() {
+        for j in i + 1..made.len() {
+            if near(made[i].2, made[j].2) {
+                let (a, b) = (root(&mut parent, i), root(&mut parent, j));
+                parent[a.max(b)] = a.min(b);
+            }
+        }
+    }
+    let mut islands: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    for i in 0..made.len() {
+        let at = root(&mut parent, i);
+        islands.entry(at).or_default().push(i);
+    }
+    islands.into_values().collect()
+}
+
+/// One island's solid: its unions, then intersections, then subtractions,
+/// each in order; each face's pieces merged, T-junctions mended. None
+/// without a union.
+fn island_solid(primitives: impl Iterator<Item = (CsgOp, Vec<CsgPolygon>)> + Clone) -> Vec<CsgPolygon> {
+    let of = |op: CsgOp| primitives.clone().filter(move |(o, _)| *o == op).map(|(_, p)| p);
+    let mut solid: Option<Bsp> = None;
+    for polygons in of(CsgOp::Union) {
+        let b = Bsp::new(polygons);
+        solid = Some(match solid {
+            Some(a) => Bsp::union(a, b),
+            None => b,
+        });
+    }
+    let Some(mut solid) = solid else { return Vec::new() };
+    for polygons in of(CsgOp::Intersect) {
+        solid = Bsp::intersect(solid, Bsp::new(polygons));
+    }
+    for polygons in of(CsgOp::Subtract) {
+        solid = Bsp::subtract(solid, Bsp::new(polygons));
+    }
+    let mut polygons = solid.all_polygons();
+    polygons.retain(|p| p.area() > WELD * WELD);
+    // Each face's pieces made one again, then the T-junctions their
+    // corners make in neighbours' edges mended.
+    let mut polygons = csg_faces::merge_faces(close(polygons));
+    csg_faces::mend(&mut polygons);
+    polygons
 }
 
 /// A triangle of a solid, anticlockwise seen from outside, and the face it
@@ -663,29 +787,45 @@ impl CsgSolid {
     /// snapped). Primitives with no volume are left out; with no union,
     /// the solid is empty.
     pub fn build(primitives: &[CsgPrimitive], grid: f32) -> Self {
+        Self::build_cached(primitives, grid, &mut CsgCache::default())
+    }
+
+    /// As [`build`](Self::build), the solid made island by island and each
+    /// island kept in `cache`: primitives whose boxes touch (directly or
+    /// through others) make an island, and islands never meet, so each is
+    /// built alone; one the cache has as it is now (the same primitives in
+    /// the same order, the same grid) isn't built again. An object with an
+    /// intersecting primitive is one island (an intersection takes away
+    /// everything outside it).
+    pub fn build_cached(primitives: &[CsgPrimitive], grid: f32, cache: &mut CsgCache) -> Self {
         let grid = if grid.is_finite() { f64::from(grid.max(0.0)) } else { 0.0 };
-        let of = |op: CsgOp| primitives.iter().filter(move |p| p.op == op).filter_map(|p| p.polygons(grid));
-        let mut solid: Option<Bsp> = None;
-        for polygons in of(CsgOp::Union) {
-            let b = Bsp::new(polygons);
-            solid = Some(match solid {
-                Some(a) => Bsp::union(a, b),
-                None => b,
-            });
+        let made: Vec<(&CsgPrimitive, Vec<CsgPolygon>, Bounds)> = primitives
+            .iter()
+            .filter_map(|p| {
+                let polygons = p.polygons(grid)?;
+                let bounds = bounds_of(polygons.iter().flat_map(|p| &p.vertices));
+                Some((p, polygons, bounds))
+            })
+            .collect();
+        let islands = islands(&made);
+        let mut kept = Vec::with_capacity(islands.len());
+        let mut polygons = Vec::new();
+        cache.built = 0;
+        for island in islands {
+            let key: Vec<CsgPrimitive> = island.iter().map(|&i| made[i].0.clone()).collect();
+            let found = cache.islands.iter().position(|(k, g, _)| *g == grid.to_bits() && *k == key);
+            let solid = match found {
+                Some(at) => cache.islands.swap_remove(at).2,
+                None => {
+                    cache.built += 1;
+                    island_solid(island.iter().map(|&i| (made[i].0.op, made[i].1.clone())))
+                }
+            };
+            polygons.extend(solid.iter().cloned());
+            kept.push((key, grid.to_bits(), solid));
         }
-        let Some(mut solid) = solid else { return Self::default() };
-        for polygons in of(CsgOp::Intersect) {
-            solid = Bsp::intersect(solid, Bsp::new(polygons));
-        }
-        for polygons in of(CsgOp::Subtract) {
-            solid = Bsp::subtract(solid, Bsp::new(polygons));
-        }
-        let mut polygons = solid.all_polygons();
-        polygons.retain(|p| p.area() > WELD * WELD);
-        // Each face's pieces made one again, then the T-junctions their
-        // corners make in neighbours' edges mended.
-        let mut polygons = csg_faces::merge_faces(close(polygons));
-        csg_faces::mend(&mut polygons);
+        // Islands not made now go.
+        cache.islands = kept;
         Self { polygons }
     }
 
@@ -983,6 +1123,59 @@ mod tests {
 
     fn close_to(a: f64, b: f64) -> bool {
         (a - b).abs() < 1e-6
+    }
+
+    #[test]
+    fn a_primitive_splits_only_polygons_near_it() {
+        // A post on a corner of a wide floor: its planes cross the floor's
+        // bottom and sides, which are clear of its box, so stay whole.
+        let floor = prim(1, PrimitiveShape::Box { size: Vec3::new(20.0, 1.0, 20.0) }, Vec3::new(0.0, -0.5, 0.0), CsgOp::Union);
+        let post = prim(2, PrimitiveShape::Box { size: Vec3::new(1.0, 2.0, 1.0) }, Vec3::new(8.0, 1.0, 8.0), CsgOp::Union);
+        let solid = Bsp::union(Bsp::new(floor.polygons(0.0).unwrap()), Bsp::new(post.polygons(0.0).unwrap()));
+        let pieces = |normal: DVec3| {
+            solid.all_polygons().iter().filter(|p| p.face.primitive == 1 && p.plane.normal.dot(normal) > 0.99).count()
+        };
+        assert_eq!(pieces(DVec3::NEG_Y), 1, "the bottom, far below the post, whole");
+        assert_eq!(pieces(DVec3::X), 1, "the side the post is beside, clear of its box, whole");
+        // Subtracting and intersecting decide what's clear of a box too.
+        let hole = CsgPrimitive { op: CsgOp::Subtract, ..cube(3, 1.0, Vec3::new(-8.0, 0.0, -8.0), CsgOp::Subtract) };
+        let all = CsgSolid::build(&[floor.clone(), post.clone(), hole], 0.0);
+        assert!(close_to(all.volume(), 400.0 + 2.0 - 0.5), "{}", all.volume());
+        assert!(watertight(&all));
+        let middle = cube(4, 4.0, Vec3::ZERO, CsgOp::Intersect);
+        let cut = CsgSolid::build(&[floor, post, middle], 0.0);
+        assert!(close_to(cut.volume(), 16.0), "only the floor under the middle: {}", cut.volume());
+    }
+
+    #[test]
+    fn islands_are_built_alone_and_kept() {
+        let a = cube(1, 1.0, Vec3::ZERO, CsgOp::Union);
+        let b = cube(2, 1.0, Vec3::new(0.5, 0.5, 0.0), CsgOp::Union);
+        let far = cube(3, 1.0, Vec3::new(10.0, 0.0, 0.0), CsgOp::Union);
+        let hole = cube(4, 0.5, Vec3::new(10.0, 0.5, 0.0), CsgOp::Subtract);
+        let lone_cut = cube(5, 1.0, Vec3::new(-10.0, 0.0, 0.0), CsgOp::Subtract);
+        let all = vec![a.clone(), b.clone(), far.clone(), hole.clone(), lone_cut.clone()];
+        let mut cache = CsgCache::default();
+        let solid = CsgSolid::build_cached(&all, 0.0, &mut cache);
+        assert_eq!((cache.islands(), cache.built()), (3, 3), "a and b; far and its hole; a cut alone");
+        assert_eq!(solid, CsgSolid::build(&all, 0.0), "the same as built whole");
+        assert!(close_to(solid.volume(), 1.75 + 1.0 - 0.0625), "{}", solid.volume());
+        assert!(watertight(&solid));
+        // Nothing changed: nothing built. The far one moved: only its island.
+        CsgSolid::build_cached(&all, 0.0, &mut cache);
+        assert_eq!(cache.built(), 0);
+        let moved = CsgPrimitive { transform: Mat4::from_translation(Vec3::new(10.0, 0.25, 0.0)), ..far };
+        let all = vec![a.clone(), b.clone(), moved, hole, lone_cut];
+        let solid = CsgSolid::build_cached(&all, 0.0, &mut cache);
+        assert_eq!(cache.built(), 1);
+        assert_eq!(solid, CsgSolid::build(&all, 0.0));
+        // Another grid builds them all again; an intersection makes one island.
+        CsgSolid::build_cached(&all, 0.5, &mut cache);
+        assert_eq!(cache.built(), 3);
+        let within = cube(6, 3.0, Vec3::ZERO, CsgOp::Intersect);
+        let solid = CsgSolid::build_cached(&[a, b, within, cube(3, 1.0, Vec3::new(10.0, 0.0, 0.0), CsgOp::Union)], 0.0, &mut cache);
+        assert_eq!(cache.islands(), 1);
+        assert!(close_to(solid.volume(), 1.75), "the far cube outside the intersection goes: {}", solid.volume());
     }
 
     /// Every directed edge of the triangles meets its reverse exactly once:

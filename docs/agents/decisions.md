@@ -3967,3 +3967,17 @@ CSG tiles never showed it and the viewport ignored digits on a CSG
 object.
 
 X-ray is on by default (owner, the same day): the page starts with it on unless it was turned off, and so do `csg_edit` without `xray` and the helper's `ViewState`.
+
+## 2026-12-24: CSG splits only what's near, and builds by islands
+
+The owner worried that with many surfaces the BSP pollutes the CSG far
+away: a plane is infinite, so csg.js splits every polygon one crosses,
+and every edit rebuilt the whole object. Chunks were weighed and put off.
+They are exact, because CSG is local, and they'd help culling, but they
+cut faces at the seams, which the editor's whole-face selection and
+pushing would have to undo. Asked to choose, the owner took the two
+cheaper steps. First, each BSP keeps its solid's box, so a polygon clear
+of it is decided without the tree. Second, islands of touching
+primitives are built alone and cached, so an edit rebuilds only its
+island. The results are the same as before (the tests compare them).
+Chunks come next if a level joined to one floor gets slow.

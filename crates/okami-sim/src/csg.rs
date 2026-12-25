@@ -41,7 +41,7 @@ use crate::{Collider, ColliderShape, layers::CollisionLayers, voxel::{ContentTyp
 use glam::{Mat4, Vec2, Vec3};
 use okami_block::{Block, In, Io, Out, Outbox, Ports, Tag};
 use okami_ecs::{Changed, Children, Component, Despawn, DynamicStore, Entity, Hidden, Parent, Query, Spawn, Store};
-use okami_geometry::{CsgOp, CsgPrimitive, CsgSolid, FaceId, MeshShape, PrimitiveShape};
+use okami_geometry::{CsgCache, CsgOp, CsgPrimitive, CsgSolid, FaceId, MeshShape, PrimitiveShape};
 use okami_visual::{
     Transform,
     okami_asset::{
@@ -153,11 +153,23 @@ pub fn object_solid<'a>(
     children: &[Entity],
     shape_of: impl Fn(Entity) -> Option<(&'a CsgShape, Option<&'a Transform>)>,
 ) -> CsgSolid {
+    object_solid_cached(csg, children, shape_of, &mut CsgCache::default())
+}
+
+/// As [`object_solid`], its islands kept in `cache` (the object's own):
+/// only islands whose primitives changed since are built again
+/// ([`CsgSolid::build_cached`]).
+pub fn object_solid_cached<'a>(
+    csg: &Csg,
+    children: &[Entity],
+    shape_of: impl Fn(Entity) -> Option<(&'a CsgShape, Option<&'a Transform>)>,
+    cache: &mut CsgCache,
+) -> CsgSolid {
     let primitives: Vec<CsgPrimitive> = children
         .iter()
         .filter_map(|&child| shape_of(child).map(|(shape, transform)| shape.as_primitive(child.to_bits(), transform)))
         .collect();
-    CsgSolid::build(&primitives, csg.grid)
+    CsgSolid::build_cached(&primitives, csg.grid, cache)
 }
 
 /// A primitive's shape, centred on its entity (a mesh's: where its
@@ -540,6 +552,9 @@ pub struct CsgKeeper {
     /// Builds so far: each build's meshes have paths of their own.
     #[state]
     builds: u64,
+    /// Each object's islands as last built: only those changed are built again.
+    #[state]
+    caches: HashMap<Entity, CsgCache>,
     #[state]
     default_material: Option<Resource<Material>>,
     /// The registry's requests, sent through the outboxes.
@@ -591,6 +606,7 @@ impl CsgKeeper {
             owners: HashMap::new(),
             warned: Default::default(),
             builds: 0,
+            caches: HashMap::new(),
             default_material: None,
             mesh_port: queued(),
             material_port: queued(),
@@ -648,6 +664,8 @@ impl Block for CsgKeeper {
         let mut draws = io.write(self.draws);
         let mut colliders = io.write(self.colliders);
         let mut components = io.write(self.components);
+        // Objects gone: their islands too.
+        self.caches.retain(|object, _| objects.get(*object).is_some());
         for object in dirty {
             let Some((csg, children)) = objects.get(object) else { continue };
             let children = children.map(|c| c.as_slice()).unwrap_or_default();
@@ -657,7 +675,8 @@ impl Block for CsgKeeper {
                 self.owners.insert(*child, object);
                 shape_of.insert(child.to_bits(), shape);
             }
-            let solid = object_solid(csg, children, |e| shapes.get(e).map(|(s, t, _)| (s, t)));
+            let cache = self.caches.entry(object).or_default();
+            let solid = object_solid_cached(csg, children, |e| shapes.get(e).map(|(s, t, _)| (s, t)), cache);
 
             let triangles = solid.triangles();
             self.builds += 1;

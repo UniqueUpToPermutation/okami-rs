@@ -6,9 +6,9 @@ use std::collections::HashMap;
 
 use okami_block::{Block, In, Io, Out, Ports};
 use okami_ecs::{Children, Entity, Parent, PrefabIndex, Query, Store, WorldTransform};
-use okami_geometry::{CsgSolid, PrimitiveShape};
+use okami_geometry::{CsgCache, CsgSolid, PrimitiveShape};
 use okami_protocol::scene::{CsgElement, CsgMode, ElementPart, Pointer, PointerButton, PointerKind, SceneEvent, TabEvent};
-use okami_sim::{Csg, CsgShape, csg::ShapeKind, object_solid};
+use okami_sim::{Csg, CsgShape, csg::ShapeKind, object_solid_cached};
 use okami_visual::{
     DebugDraw, PlacedCamera, Transform,
     debug::DebugLayer,
@@ -262,8 +262,9 @@ pub struct Elements {
     pub moves: Out<Store<Transform>>,
     #[output]
     pub events: Out<Vec<TabEvent>>,
-    /// Each object's solid, as last built, and what from.
-    solids: HashMap<Entity, (SolidKey, CsgSolid)>,
+    /// Each object's solid, as last built, and what from; its islands
+    /// (only those changed built again, as a primitive is dragged).
+    solids: HashMap<Entity, (SolidKey, CsgSolid, CsgCache)>,
 }
 
 #[okami_block::block]
@@ -432,7 +433,7 @@ struct Sight<'a> {
 /// `object` as seen through `camera` in a view of `size`; its solid kept in
 /// `solids`, built again only if a primitive changed.
 fn sight<'a>(
-    solids: &'a mut HashMap<Entity, (SolidKey, CsgSolid)>,
+    solids: &'a mut HashMap<Entity, (SolidKey, CsgSolid, CsgCache)>,
     object: Entity,
     objects: &CsgObjects,
     shapes: &CsgShapes,
@@ -448,9 +449,10 @@ fn sight<'a>(
         csg.grid.to_bits(),
         children.iter().filter_map(|&c| shapes.get(c).map(|(s, t)| (c, s.clone(), t.copied()))).collect(),
     );
-    if solids.get(&object).is_none_or(|(k, _)| *k != key) {
-        let solid = object_solid(csg, children, |e| shapes.get(e));
-        solids.insert(object, (key.clone(), solid));
+    let held = solids.entry(object).or_insert_with(|| ((u32::MAX, Vec::new()), CsgSolid::default(), CsgCache::default()));
+    if held.0 != key {
+        held.1 = object_solid_cached(csg, children, |e| shapes.get(e), &mut held.2);
+        held.0 = key.clone();
     }
     let primitives = key.1.into_iter().map(|(e, shape, t)| (e, shape, world * t.map_or(Mat4::IDENTITY, |t| t.to_matrix()))).collect();
     Some(Sight {

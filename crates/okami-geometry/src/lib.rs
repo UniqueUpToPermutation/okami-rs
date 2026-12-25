@@ -53,7 +53,7 @@ mod world;
 
 pub use aabb::Aabb;
 pub use collider::{Collider, Flow, Hit, MAX_PART_DEPTH, Part, Placement, QueryContext, QueryFilter};
-pub use csg::{CsgOp, CsgPolygon, CsgPrimitive, CsgSolid, CsgTriangle, FaceId, PLANE_EPSILON, Plane, PrimitiveShape};
+pub use csg::{CsgCache, CsgOp, CsgPolygon, CsgPrimitive, CsgSolid, CsgTriangle, FaceId, PLANE_EPSILON, Plane, PrimitiveShape};
 pub use csg_mesh::{MeshProblem, MeshShape, SplitFaces};
 pub use contact::{CAST_TOLERANCE, CastHit, Closest, Contact, closest, contact, intersects, shape_cast};
 pub use convex::{Convex, Placed};

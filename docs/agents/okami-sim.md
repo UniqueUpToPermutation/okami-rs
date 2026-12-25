@@ -353,7 +353,10 @@ triangulates any face not flat and convex, each piece keeping its
 `csg keeper` (`CsgKeeper`, one leaf block, `in_editor`) sits in
 `SimParallel` and in `editor_blocks`. It rebuilds an object whenever its
 `Csg`, or one of its primitives' `CsgShape`, `Transform` or `Parent`,
-changes. On a rebuild it despawns what it made before (`CsgMade`) and makes
+changes; the solid's islands are kept per object (`caches`, a
+`CsgCache`, `#[state]`), so only those whose primitives changed are
+built again (csg.md §3, "Islands"); its meshes and collider are still
+made again whole. On a rebuild it despawns what it made before (`CsgMade`) and makes
 one `MeshDraw` entity per material under the object, each marked
 `CsgMade { object, by_brush: false }` (its collider's too); what face
 brush types make is `by_brush: true` (what the scene editor's brush mode
