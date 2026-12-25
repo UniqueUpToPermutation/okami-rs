@@ -3994,3 +3994,8 @@ than the strict check allows (3/255 on 0.1% of pixels). `OKAMI_CI`
 selects 16/255 on 2% instead, a first guess to tighten once CI's real
 differences are known. No `cargo fmt` check: okami isn't formatted by
 rustfmt.
+
+macOS was added the same day at the owner's asking. Its Apple-silicon
+runners render with Metal on the host's GPU through the VM's paravirtual
+device; the old Intel runners had none, which is why it was first left
+out. It also gets the looser golden check until its numbers are known.

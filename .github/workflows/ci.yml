@@ -1,4 +1,4 @@
-# okami's CI: clippy and every test on Linux and Windows, and the VS Code
+# okami's CI: clippy and every test on Linux, Windows and macOS, and the VS Code
 # extension's tests. Run for pull requests into main, by the merge queue on
 # what would be merged (`merge_group`: main is only changed through the
 # queue), and on main after a merge. See docs/agents/workflow.md, "CI".
@@ -33,7 +33,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     steps:
@@ -45,7 +45,9 @@ jobs:
 
       # Linux: ALSA's headers (cpal, midir) and Mesa's Vulkan drivers, whose
       # lavapipe renders on the CPU (no GPU on the runners). Windows renders
-      # with WARP, its built-in software Direct3D 12.
+      # with WARP, its built-in software Direct3D 12. macOS (Apple silicon)
+      # renders with Metal on the host's GPU, through its VM's paravirtual
+      # device: nothing to install.
       - name: Linux packages
         if: runner.os == 'Linux'
         run: |

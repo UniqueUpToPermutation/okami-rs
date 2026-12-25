@@ -61,7 +61,8 @@ available.
 `.github/workflows/ci.yml` (GitHub Actions; the repository is public, so
 its runners cost nothing):
 
-- **Jobs:** `Rust (ubuntu-latest)` and `Rust (windows-latest)` (clippy with
+- **Jobs:** `Rust (ubuntu-latest)`, `Rust (windows-latest)` and
+  `Rust (macos-latest)` (clippy with
   `-D warnings`, then `cargo test --workspace`, both always `--workspace`)
   and `VS Code extension` (`npm test` in `tools/okami-vscode`).
 - **When:** pull requests into `main`, the **merge queue** (`merge_group`:
@@ -69,9 +70,11 @@ its runners cost nothing):
   would be merged), pushes to `main`, and by hand (`workflow_dispatch`).
   So an agent can't push to `main`: finished work goes on a branch, pushed,
   and into a pull request the queue merges.
-- **No GPU on the runners:** Linux renders with Mesa's lavapipe (Vulkan on
-  the CPU, `mesa-vulkan-drivers`), Windows with WARP (software Direct3D
-  12). macOS runners can't render, so there's no macOS job.
+- **Rendering on the runners:** Linux and Windows runners have no GPU:
+  Linux renders with Mesa's lavapipe (Vulkan on the CPU,
+  `mesa-vulkan-drivers`), Windows with WARP (software Direct3D 12). macOS
+  runners (Apple silicon VMs) render with Metal on the host's GPU through
+  a paravirtual device (wgpu's own CI renders there too).
 - **Golden images:** `OKAMI_CI` set makes the comparison looser
   (`CI_CHANNEL_TOLERANCE`, `CI_MAX_DIFFERENT_FRACTION` in both golden
   helpers): a software renderer's sampling and filtering differ from a
