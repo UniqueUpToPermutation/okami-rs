@@ -3999,3 +3999,10 @@ macOS was added the same day at the owner's asking. Its Apple-silicon
 runners render with Metal on the host's GPU through the VM's paravirtual
 device; the old Intel runners had none, which is why it was first left
 out. It also gets the looser golden check until its numbers are known.
+
+On the first run, okami-preview's tests segfaulted on Linux (lavapipe:
+twelve engines, each with its GPU device, created side by side in one test
+process). CI's tests therefore run under cargo-nextest, a process per test,
+as wgpu's own CI does: a driver crash fails one test, named, and the
+registries' global state is never shared between tests. Doc tests run apart
+(`cargo test --doc`), since nextest skips them.

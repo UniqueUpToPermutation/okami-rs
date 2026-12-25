@@ -56,12 +56,22 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
+      # Every test in a process of its own (.config/nextest.toml): a crash
+      # in a GPU driver fails one test, named, not the file's whole run.
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
+
       # Always --workspace (AGENTS.md: -p builds other copies of everything).
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
 
       - name: Test
-        run: cargo test --workspace
+        run: cargo nextest run --workspace --profile ci
+
+      # nextest doesn't run doc tests.
+      - name: Doc tests
+        run: cargo test --workspace --doc
 
       # A golden image that differs leaves <name>.actual.png and
       # <name>.diff.png beside it: kept to look at.

@@ -63,8 +63,16 @@ its runners cost nothing):
 
 - **Jobs:** `Rust (ubuntu-latest)`, `Rust (windows-latest)` and
   `Rust (macos-latest)` (clippy with
-  `-D warnings`, then `cargo test --workspace`, both always `--workspace`)
-  and `VS Code extension` (`npm test` in `tools/okami-vscode`).
+  `-D warnings`, then the tests, always `--workspace`) and `VS Code
+  extension` (`npm test` in `tools/okami-vscode`).
+- **Tests run under cargo-nextest** (`cargo nextest run --workspace
+  --profile ci`, settings in `.config/nextest.toml`), then `cargo test
+  --workspace --doc` (nextest skips doc tests). nextest runs every test in
+  a process of its own: lavapipe segfaulted with a test file's GPU tests
+  running side by side in one process (okami-preview's, 2026-12-25), and a
+  segfault kills the whole process without naming the test. Each test
+  alone, a crash fails one test by name. Locally `cargo test --workspace`
+  stays the way (nextest optional: `cargo install cargo-nextest`).
 - **When:** pull requests into `main`, the **merge queue** (`merge_group`:
   the owner's `main` changes only through the queue, which runs CI on what
   would be merged), pushes to `main`, and by hand (`workflow_dispatch`).
