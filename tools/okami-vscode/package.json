@@ -186,6 +186,12 @@
         "icon": "$(play)"
       },
       {
+        "command": "okami.sceneRunWeb",
+        "title": "Run Scene in Web Browser",
+        "category": "okami",
+        "icon": "$(globe)"
+      },
+      {
         "command": "okami.sceneDebug",
         "title": "Debug Scene",
         "category": "okami",
@@ -380,7 +386,7 @@
           "group": "navigation@2"
         },
         {
-          "command": "okami.visualizers",
+          "command": "okami.sceneRunWeb",
           "when": "view == okami.scene",
           "group": "navigation@4"
         },

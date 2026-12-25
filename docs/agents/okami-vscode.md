@@ -145,7 +145,7 @@ snapshot so a block added since hears it. The scene editor's helper, whose
 session is its pipes, reads the same line as a `SceneCommand`. The **okami
 Debugging** activity-bar tab holds the Workstreams view (`okami.sessions`)
 and the Visualizers view (`okami.visualizers`, a checkbox each; also the
-command of that name, a button on the Scene view). What draws them:
+command of that name). What draws them:
 [debug-draw](../design/debug-draw.md) §4.
 
 The webview speaks the same messages (the extension forwards `hello` and
@@ -1437,6 +1437,10 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   defaults), or a prefab as a dropped scene; selected. The menu is plain
   HTML in VS Code's menu colours (`#context-menu`), closed by Escape, a
   click elsewhere, the wheel or the page losing focus.
+- **Run Scene in Web Browser** (`okami.sceneRunWeb`, the globe in the Scene
+  panel's title bar, where the visualizers' eye was; owner, 2026-12-25): only
+  says it can't yet, until [web](../design/web.md) step 5. The visualizers
+  keep their view in the Debugging tab and their command.
 - **Run and debug a scene** (`sceneRun.js`, 2026-12-11): the Scene
   panel's title bar has ▶ *Run Scene* (`okami.sceneRun`: `cargo run -p
   app` in a terminal) and *Debug Scene* (`okami.sceneDebug`: CodeLLDB's

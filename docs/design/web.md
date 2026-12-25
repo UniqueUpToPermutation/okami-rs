@@ -117,6 +117,9 @@ folder any static server can serve. `cargo xtask webview` already does the
 middle part for the extension. It says so plainly if the browser has no
 WebGPU.
 
+The Scene panel's *Run Scene in Web Browser* (the globe) then runs it for the
+scene shown and opens the page. Until then the button says it can't yet.
+
 ## What's different there
 
 - **A panic ends the game.** Natively a block that panics is switched off and
