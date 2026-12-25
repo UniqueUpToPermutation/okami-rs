@@ -901,11 +901,16 @@ fn csg_geometry_edit_picks_elements(session: &mut Session) {
     session.set_csg_select(true, ElementKind::Edge);
     session.render().unwrap();
     assert_eq!(click(session, screen(edge) + Vec2::new(0.0, -2.0), false, 0), [element(ElementPart::Edge([6, 7]))]);
+    // A box round the front top edge: it alone (the edges from its ends
+    // have only one end in it).
+    let (front_left, front_right) = (screen(corner), screen(right));
+    let (from, to) = (front_left.min(front_right) - Vec2::splat(3.0), front_left.max(front_right) + Vec2::splat(3.0));
+    assert_eq!(drag(session, to, from, false, false), [element(ElementPart::Edge([6, 7]))], "an edge wholly inside the box");
     let (from, to) = round(edge, 2.0);
-    assert_eq!(drag(session, to, from, false, false), [element(ElementPart::Edge([6, 7]))], "an edge crossing the box");
+    assert_eq!(drag(session, from, to, false, false), [], "an edge only crossing the box: not");
     // Faces: a click; a box over everything, the faces seen (the top and
-    // the front; not the bottom, the back or the sides); Ctrl+Alt takes
-    // one away, Ctrl adds it again.
+    // the front; not the bottom, the back or the sides); a box round the
+    // front (not the top): Ctrl+Alt takes it away, Ctrl adds it again.
     session.set_csg_select(true, ElementKind::Face);
     session.render().unwrap();
     assert_eq!(click(session, screen(top), false, 0), std::slice::from_ref(&face), "a click: just what's picked");
@@ -914,8 +919,14 @@ fn csg_geometry_edit_picks_elements(session: &mut Session) {
     assert_eq!(all.len(), 2, "the faces seen: {all:?}");
     assert!(all.contains(&face) && all.contains(&front), "the faces seen: {all:?}");
     let (from, to) = round(top, 3.0);
-    assert_eq!(drag(session, from, to, true, true), std::slice::from_ref(&front), "Ctrl+Alt: taken away");
-    assert_eq!(drag(session, from, to, true, false), [front.clone(), face.clone()], "Ctrl: added");
+    assert_eq!(drag(session, from, to, false, false), [], "a face only partly inside the box: not");
+    let below = screen(Vec3::new(3.0, -1.0, 3.0));
+    let (from, to) = (front_left.min(below) - Vec2::splat(3.0), front_left.max(below) + Vec2::splat(3.0));
+    assert_eq!(drag(session, from, to, false, false), std::slice::from_ref(&front), "the front wholly inside");
+    let all = drag(session, Vec2::new(1.0, 1.0), Vec2::new(WIDTH as f32 - 1.0, HEIGHT as f32 - 1.0), false, false);
+    assert_eq!(all.len(), 2);
+    assert_eq!(drag(session, from, to, true, true), std::slice::from_ref(&face), "Ctrl+Alt: taken away");
+    assert_eq!(drag(session, from, to, true, false), [face.clone(), front.clone()], "Ctrl: added");
     // While it's dragged, the box is drawn.
     let (from, to) = (Vec2::new(20.0, 20.0), Vec2::new(60.0, 50.0));
     let edge_at = Vec2::new(40.0, 20.0);

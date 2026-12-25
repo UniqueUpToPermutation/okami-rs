@@ -166,10 +166,11 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
   (`ElementAsk::Click`) or past `CLICK_SLOP` a box (`ElementAsk::Box`,
   drawn while dragged, `done` once released; `Cancel` if the pointer
   leaves), picking only the kind `csg_edit { select }` names
-  (`ViewState::select`); a box takes what it touches, in sight
-  (`box_pick`: corners inside it, edges crossing it a point of theirs
-  inside seen (`clip_segment`, perspective-correct along the edge),
-  faces by rays cast over it, `BOX_STEP` apart at least); not a pick:
+  (`ViewState::select`); a box takes what's wholly inside it, in sight
+  (`box_pick`: corners inside it; edges both ends inside, a point of
+  theirs seen; faces seen by rays cast over it, `BOX_STEP` apart at
+  least, every vertex of the solid's polygons of that face inside it);
+  not a pick:
   picked on the CPU, no ID pass (only the object matters, and hovering
   needs an answer every step): the ray cast at the object's solid (kept in
   the block, built again when a primitive or the grid changes) for the

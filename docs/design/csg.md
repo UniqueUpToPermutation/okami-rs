@@ -484,9 +484,10 @@ has `Hidden`. Editor state, never written to the file.
     Ctrl/Cmd-click adds to (or takes from) the selection, a click on
     nothing clears it. **A left drag is a box** (owner, 2026-12-24; the
     view turns with the right button then, as while painting): it selects
-    the elements of the kind it touches, in sight (a corner inside it; an
-    edge crossing it, a point of it inside it seen; a face seen anywhere
-    inside it), Ctrl/Cmd adding, Ctrl/Cmd+Alt taking away; drawn while
+    the elements of the kind **wholly inside it**, in sight (owner,
+    2026-12-24: a corner inside it; an edge with both ends inside it, a
+    point of it seen; a face seen inside it, every corner of it as the
+    solid has it inside it: a floor's top round a pit), Ctrl/Cmd adding, Ctrl/Cmd+Alt taking away; drawn while
     it's dragged. A face is the one seen under the pointer (the ray cast at
     the object's solid; a cutter's only where it cuts); a vertex the nearest
     of any primitive within reach of the pointer, on the object or just

@@ -1,5 +1,5 @@
 //! [`Elements`]: geometry edit on a CSG object: a click picks a vertex, an
-//! edge or a face of a primitive, a box those it touches (docs/design/csg.md §9).
+//! edge or a face of a primitive, a box those wholly inside it (docs/design/csg.md §9).
 
 use std::collections::HashMap;
 
@@ -31,8 +31,8 @@ const EDGE_PX: (f32, f32) = (10.0, 24.0);
 /// least, and about this many at most (a bigger box, further apart).
 const BOX_STEP: f32 = 3.0;
 const BOX_RAYS: f32 = 4096.0;
-/// How many points along an edge's part inside a box are tested for
-/// being in sight (and one more).
+/// How many points along an edge inside a box are tested for being in
+/// sight (and one more).
 const EDGE_SAMPLES: usize = 8;
 /// The box's outline.
 const BOX_COLOR: Vec4 = Vec4::new(1.0, 1.0, 1.0, 0.9);
@@ -75,7 +75,7 @@ type SolidKey = (u32, Vec<(Entity, CsgShape, Option<Transform>)>);
 /// with `csg_edit { geometry }`, selecting the kind of element its
 /// `select` names (vertices, edges or faces). A click ([`ElementAsk`],
 /// from the view) picks the element of that kind under the pointer, a
-/// box (a left drag) those it touches, sent to the selection
+/// box (a left drag) those wholly inside it, sent to the selection
 /// ([`ElementPick`]); what a click would pick is drawn (a corner's square,
 /// an edge, a face tinted), the box while it's dragged, and the elements
 /// selected in yellow.
@@ -89,9 +89,8 @@ type SolidKey = (u32, Vec<(Entity, CsgShape, Option<Transform>)>);
 /// in front of it, a cutter's too), an edge likewise. Reach is a distance
 /// in world units at the corner's (the edge's nearest point's) depth, so
 /// nearer ones are easier to hit, but at least [`VERTEX_PX`]'s (and
-/// [`EDGE_PX`]'s) fewest pixels and at most their most. A box takes the
-/// corners inside it seen, the edges crossing it with a point seen inside
-/// it, and the faces seen anywhere inside it (see [`box_pick`]). The solid
+/// [`EDGE_PX`]'s) fewest pixels and at most their most. A box takes what's
+/// wholly inside it and seen (see [`box_pick`]). The solid
 /// is kept, built again when a primitive changes.
 #[derive(Ports, Default)]
 pub struct Elements {
@@ -231,6 +230,7 @@ struct Sight<'a> {
     camera: &'a PlacedCamera,
     size: Vec2,
     view_proj: Mat4,
+    world: Mat4,
     to_local: Mat4,
 }
 
@@ -263,6 +263,7 @@ fn sight<'a>(
         camera,
         size,
         view_proj: camera.view_proj(size.x / size.y.max(1.0)),
+        world,
         to_local: world.inverse(),
     })
 }
@@ -354,10 +355,11 @@ fn pick(sight: &Sight, pointer: Vec2, kind: ElementKind) -> Option<(Entity, Elem
     best.map(|(_, primitive, part)| (primitive, part))
 }
 
-/// The elements of kind `kind` of `sight`'s object a box from pixel `from`
-/// to `to` touches, in sight: a vertex inside it; an edge crossing it, a
-/// point of it inside it seen; a face seen somewhere inside it (rays cast
-/// over the box, [`BOX_STEP`] apart at most).
+/// The elements of kind `kind` of `sight`'s object wholly inside a box from
+/// pixel `from` to `to`, in sight: a vertex inside it seen; an edge both
+/// its ends inside it, a point of it seen; a face seen somewhere inside it
+/// (rays cast over the box, [`BOX_STEP`] apart at most) and every corner
+/// of it as the solid has it inside it.
 fn box_pick(sight: &Sight, from: Vec2, to: Vec2, kind: ElementKind) -> Vec<(Entity, ElementPart)> {
     let (low, high) = (from.min(to), from.max(to));
     let inside = |p: Vec2| p.cmpge(low).all() && p.cmple(high).all();
@@ -375,17 +377,10 @@ fn box_pick(sight: &Sight, from: Vec2, to: Vec2, kind: ElementKind) -> Vec<(Enti
         ElementKind::Edge => {
             for (child, shape, corners, on_screen) in sight.corners() {
                 for [a, b] in shape.edges() {
-                    let (Some(sa), Some(sb)) = (on_screen[a], on_screen[b]) else { continue };
-                    let Some((s0, s1)) = clip_segment(sa, sb, low, high) else { continue };
-                    // Points along the part inside, from the screen's
-                    // fraction to the edge's (perspective: by clip w).
-                    let w = |p: Vec3| (sight.view_proj * p.extend(1.0)).w;
-                    let (wa, wb) = (w(corners[a]), w(corners[b]));
-                    let seen = (0..=EDGE_SAMPLES).any(|k| {
-                        let s = s0 + (s1 - s0) * k as f32 / EDGE_SAMPLES as f32;
-                        let t = s * wa / ((1.0 - s) * wb + s * wa);
-                        sight.seen(corners[a].lerp(corners[b], t))
-                    });
+                    if !(on_screen[a].is_some_and(inside) && on_screen[b].is_some_and(inside)) {
+                        continue;
+                    }
+                    let seen = (0..=EDGE_SAMPLES).any(|k| sight.seen(corners[a].lerp(corners[b], k as f32 / EDGE_SAMPLES as f32)));
                     if seen {
                         found.push((child, ElementPart::Edge([a as u32, b as u32])));
                     }
@@ -407,33 +402,22 @@ fn box_pick(sight: &Sight, from: Vec2, to: Vec2, kind: ElementKind) -> Vec<(Enti
                     }
                 }
             }
+            // Only those wholly inside: every corner of the face as the
+            // solid has it (what's seen of it: a floor's top round a pit).
+            faces.retain(|&(primitive, face)| {
+                sight
+                    .solid
+                    .polygons
+                    .iter()
+                    .filter(|p| p.face.primitive == primitive.to_bits() && usize::from(p.face.face) == face)
+                    .flat_map(|p| &p.vertices)
+                    .all(|v| sight.screen(sight.world.transform_point3(v.as_vec3())).is_some_and(inside))
+            });
             faces.sort_by_key(|&(primitive, face)| (sight.primitives.iter().position(|(e, ..)| *e == primitive), face));
             found.extend(faces.into_iter().filter_map(|(primitive, face)| sight.face(primitive, face)));
         }
     }
     found
-}
-
-/// The part of the segment from `a` to `b` inside the box from `low` to
-/// `high`, as fractions along it (Liang and Barsky); none if it misses.
-fn clip_segment(a: Vec2, b: Vec2, low: Vec2, high: Vec2) -> Option<(f32, f32)> {
-    let d = b - a;
-    let (mut enter, mut exit) = (0.0f32, 1.0f32);
-    for (p, q) in [(-d.x, a.x - low.x), (d.x, high.x - a.x), (-d.y, a.y - low.y), (d.y, high.y - a.y)] {
-        if p == 0.0 {
-            if q < 0.0 {
-                return None;
-            }
-        } else {
-            let t = q / p;
-            if p < 0.0 {
-                enter = enter.max(t);
-            } else {
-                exit = exit.min(t);
-            }
-        }
-    }
-    (enter <= exit).then_some((enter, exit))
 }
 
 /// Draws the box dragged from pixel `from` to `to`: its outline just past
@@ -511,18 +495,6 @@ fn segment_closest(p: Vec2, a: Vec2, b: Vec2) -> (f32, f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn segments_are_clipped_to_a_box() {
-        let (low, high) = (Vec2::new(0.0, 0.0), Vec2::new(10.0, 10.0));
-        // Across it, from the left to the right: its middle half.
-        assert_eq!(clip_segment(Vec2::new(-10.0, 5.0), Vec2::new(30.0, 5.0), low, high), Some((0.25, 0.5)));
-        // Wholly inside, and beside it.
-        assert_eq!(clip_segment(Vec2::new(2.0, 2.0), Vec2::new(8.0, 3.0), low, high), Some((0.0, 1.0)));
-        assert_eq!(clip_segment(Vec2::new(12.0, 0.0), Vec2::new(12.0, 10.0), low, high), None);
-        // Past a corner, diagonally: misses.
-        assert_eq!(clip_segment(Vec2::new(8.0, -5.0), Vec2::new(16.0, 3.0), low, high), None);
-    }
 
     #[test]
     fn nearer_points_reach_further() {

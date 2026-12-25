@@ -3836,8 +3836,9 @@ The owner asked for box selection, with vertex, edge and face modes. The
 mode governs clicks as well as boxes (Blender's select modes): a click
 can't pick a vertex when a face was meant. A left drag is the box (the
 view turns with the right button then, as while the painting tool is
-on); it selects the visible elements it touches (the owner's choice over
-"wholly inside"), Ctrl/Cmd adding, Ctrl/Cmd+Alt taking away. Keys 1, 2, 3
+on); it selects the visible elements wholly inside it (the owner first
+chose those it touches, then asked for wholly inside: a face is wholly
+inside when every corner of it as the solid has it is), Ctrl/Cmd adding, Ctrl/Cmd+Alt taking away. Keys 1, 2, 3
 switch kinds, taken from the palette's number keys while brush mode is on
 a CSG object (the palette has no number keys for face brushes yet).
 Faces are found by rays cast over the box rather than by polygon
