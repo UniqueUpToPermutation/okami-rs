@@ -79,7 +79,16 @@ pub trait Module {
 /// [`Host::is_stopped`](crate::Host::is_stopped) turns true. Returning
 /// (e.g. the window was closed) shuts the engine down.
 pub trait HostLoop {
-    fn run(self: Box<Self>, host: &mut crate::Host<'_>);
+    fn run(self: Box<Self>, host: &mut crate::Host);
+
+    /// In the browser, in place of [`run`](Self::run): start the loop and
+    /// **return at once**. The page's own loop goes on calling it, so the
+    /// loop owns the engine from here on.
+    #[cfg(target_arch = "wasm32")]
+    fn spawn(self: Box<Self>, host: crate::Host) {
+        drop(host);
+        log::error!("this module's loop can't run in the browser (HostLoop::spawn)");
+    }
 }
 
 /// How a workstream added with [`Configure::add_workstream`] is stepped.

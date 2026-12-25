@@ -48,13 +48,17 @@ pub struct WindowSurface {
 }
 
 impl WindowSurface {
-    /// Make `window`'s surface, open a GPU that can present to it (blocks:
-    /// once, at startup) and configure the surface: sRGB if it can be,
-    /// waiting for the display if `vsync`.
-    pub fn open(window: Arc<dyn NativeWindow>, vsync: bool) -> Result<Self, String> {
+    /// Make `window`'s surface, open a GPU that can present to it and
+    /// configure the surface: sRGB if it can be, waiting for the display if
+    /// `vsync`. Awaits the GPU: natively `pollster::block_on` it.
+    pub async fn open(window: Arc<dyn NativeWindow>, vsync: bool) -> Result<Self, String> {
+        #[cfg(target_arch = "wasm32")]
+        if !wgpu::util::is_browser_webgpu_supported().await {
+            return Err("this browser can't draw okami's scenes: it has no WebGPU (or it's turned off)".into());
+        }
         let instance = Gpu::create_instance();
         let surface = instance.create_surface(window.clone()).map_err(|e| format!("can't make a surface for the window: {e}"))?;
-        let gpu = Gpu::new_blocking(instance, Some(&surface)).map_err(|e| e.to_string())?;
+        let gpu = Gpu::new(instance, Some(&surface)).await.map_err(|e| e.to_string())?;
         gpu.device.on_uncaptured_error(Arc::new(|err| log::error!("render: GPU error: {err}")));
 
         let (width, height) = window.size();

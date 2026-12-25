@@ -229,7 +229,7 @@ struct CountingLoop {
 }
 
 impl okami_engine::HostLoop for CountingLoop {
-    fn run(self: Box<Self>, host: &mut okami_engine::Host<'_>) {
+    fn run(self: Box<Self>, host: &mut okami_engine::Host) {
         // The loop starts the engine once it's ready.
         if !host.startup() {
             return;

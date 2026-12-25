@@ -30,7 +30,9 @@ The patch editor (egui-snarl) and the `okami` desktop app were removed on
   calls `host.startup()`, which runs the startup block `OpenWindow` (it
   outputs the window, tag `okami_engine::window::WINDOW`, or fails if
   there's none); `false` → stop and exit the loop. `exiting` calls
-  `host.shut_down()`, so the window exists during shutdown.
+  `host.shut_down()`, so the window exists during shutdown. In the browser
+  the loop is started by `spawn_app` and the window is the page's
+  `<canvas id="okami">`, or a new canvas if it has none (`in_page`).
   `SharedWindow` keeps the size in one `AtomicU64`, updated on
   `Resized`, so the render thread never asks winit. Example: `cargo run -p okami-ui --example
   input_monitor`. `KeyEvent` can't be built outside winit, so the

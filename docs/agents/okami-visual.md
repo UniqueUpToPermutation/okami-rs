@@ -135,9 +135,13 @@ see [okami-sim.md](okami-sim.md)), like everything in the scene.
   it). `None` → `io.fail("no window to draw into ...")`. Otherwise
   `WindowSurface::open`: makes the surface from the window's raw handles
   (on the main thread, which macOS requires), opens the GPU
-  (`Gpu::new_blocking`; no GPU → `io.fail`), sets `on_uncaptured_error`
+  (`open` is async, waited for with `pollster`; no GPU → `io.fail`), sets `on_uncaptured_error`
   to log (wgpu's default panics), configures the surface (sRGB
-  preferred), and mails it through an outbox requesting `SURFACE`.
+  preferred), and mails it through an outbox requesting `SURFACE`. In the
+  browser nothing may wait, so a future mails it (`Io::forward`) after
+  startup; until then `Target` has no surface and nothing is drawn. No GPU is
+  only logged there. Shaders are checked by naga first (`check_source` in
+  `shader.rs`), as `capture_errors` can't wait for the browser's answer.
 - **The workstream** (`runtime::workstream()`, `workstream_with(&ecs)`,
   or `root(&ecs, target, passes)` for examples and tests;
   `root_with_end(.., end)` with another End block than `Repeat`: the

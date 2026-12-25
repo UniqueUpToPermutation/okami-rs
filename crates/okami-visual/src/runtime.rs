@@ -168,6 +168,10 @@ pub struct LiveRenderSettings {
 /// configures it (size, format, vsync), then mails it all to the render
 /// workstream (tag [`SURFACE`]). Without a window or a usable GPU it fails,
 /// and the engine says why instead of running.
+///
+/// In the browser the GPU opens while the engine already runs (nothing may
+/// wait for it there): the mail goes out once it's open, and until then
+/// nothing is drawn. If it doesn't open, the log says why.
 #[derive(Ports)]
 pub struct OpenGpu {
     vsync: bool,
@@ -190,9 +194,21 @@ impl Block for OpenGpu {
             io.fail("no window to draw into: add a window module (winit) to engine.modules");
             return;
         };
-        match WindowSurface::open(window, self.vsync) {
+        let opening = WindowSurface::open(window, self.vsync);
+        #[cfg(not(target_arch = "wasm32"))]
+        match pollster::block_on(opening) {
             Ok(surface) => io.send(self.surface, surface),
             Err(err) => io.fail(err),
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let surface = io.forward(self.surface);
+            wasm_bindgen_futures::spawn_local(async move {
+                match opening.await {
+                    Ok(open) => surface.send(open),
+                    Err(err) => log::error!("render: {err}"),
+                }
+            });
         }
     }
 }

@@ -92,7 +92,10 @@ runtime and its threads, the project template.
   `is_stopped`, `stop`, `shut_down`). It must call `startup()` once it's
   ready, and return if that says `false`. One per runtime: a second module
   asking is a failure. okami-ui's `winit` module uses it (winit's event
-  loop must own the main thread on some platforms).
+  loop must own the main thread on some platforms). `Host` owns the
+  `Runtime`, because a browser's loop outlives the call that starts it: there
+  `Runtime::spawn` hands the `Host` to `HostLoop::spawn` and returns
+  (design/web.md, step 3).
 - `modules/audio.rs`: `AudioModule` (`device`, `patch`, `gain_db`):
   `BlockAudioEngine::in_engine` with the shared engine; opens the device
   in `configure` (for its sample rate) and plays in `start`. No device →

@@ -94,7 +94,7 @@ impl<E: Example> State<E> {
         let window = event_loop.create_window(Window::default_attributes()).expect("failed to create window");
         window.set_title(&format!("okami · {}", E::TITLE));
         let window = Arc::new(ExampleWindow(window));
-        let surface = WindowSurface::open(window.clone(), true).expect("failed to open the GPU");
+        let surface = pollster::block_on(WindowSurface::open(window.clone(), true)).expect("failed to open the GPU");
 
         // The window reaches the render workstream as an engine's startup
         // would mail it.

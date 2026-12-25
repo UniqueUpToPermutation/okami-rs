@@ -3283,6 +3283,8 @@ dependencies = [
  "serde",
  "thiserror 2.0.21",
  "toml",
+ "wasm-bindgen",
+ "web-sys",
 ]
 
 [[package]]
@@ -3393,6 +3395,7 @@ dependencies = [
  "okami-protocol",
  "serde",
  "toml",
+ "web-sys",
  "winit",
 ]
 
@@ -3418,6 +3421,7 @@ dependencies = [
  "serde",
  "thiserror 2.0.21",
  "toml",
+ "wasm-bindgen-futures",
  "wgpu",
  "winit",
 ]

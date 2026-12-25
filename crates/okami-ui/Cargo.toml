@@ -22,6 +22,10 @@ log.workspace = true
 serde = { workspace = true, optional = true }
 winit = { workspace = true, optional = true }
 
+# The page's canvas (`winit` module).
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+web-sys = { workspace = true, features = ["Document", "Element", "HtmlCanvasElement", "Window"] }
+
 [dev-dependencies]
 env_logger.workspace = true
 toml.workspace = true

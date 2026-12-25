@@ -1,8 +1,10 @@
 # okami in the browser
 
-**Status: decided (2026-12-25): WebGPU, one thread for now.** Steps 1 (it compiles) and 2 (one thread, natively) are built. Nothing has
-run in a browser yet: what follows about running comes from reading the code
-and the dependencies' sources.
+**Status: decided (2026-12-25): WebGPU, one thread for now.** Steps 1 (it
+compiles), 2 (one thread) and 3 (starting up) are built:
+the `browser` example, which has no content, runs in a page. No project does
+yet; what steps 4 and 5 say comes from reading the code and the dependencies'
+sources.
 
 > What would be required to compile okami and the okami-demos to web?
 > (Owner, 2026-12-25)
@@ -33,7 +35,7 @@ block, whatever other threads there are.
 ```sh
 rustup target add wasm32-unknown-unknown
 cargo check -p app --target wasm32-unknown-unknown      # in a project
-cargo check --workspace --target wasm32-unknown-unknown # in okami
+cargo check --workspace --lib --bins --example browser --target wasm32-unknown-unknown # in okami
 ```
 
 CI runs the second on every pull request (`Web (compiles)`). It can't catch a
@@ -173,20 +175,44 @@ does. Its `turns` tests check that each round draws a new step with 2 and 3
 deltas, and that a mesh made in code is drawn in the round that makes it (it
 fails with content before the sim).
 
-## Step 3: starting up
+## Step 3: starting up (built, 2026-12-25)
 
-- **The GPU opens asynchronously.** `Gpu::new_blocking` can't work in the
-  browser: the window opens, the GPU is awaited, and only then does the
-  startup workstream run, with the GPU ready to hand over.
-- **The event loop isn't ours to block.** winit's web loop is started with
-  `spawn_app` and returns at once, so it must own the `Runtime`; `HostLoop`
-  borrows it now (`&mut Host`).
-- **Shader errors arrive later.** `capture_errors` blocks on wgpu's error
-  scope. On the web it returns the pipeline at once and reports the error
-  when it comes; until then drawing with it must be harmless.
-- **An entry point** without okami-editor, which every project's `main` goes
-  through now. It takes the project from memory instead of a folder, and has
-  no environment variables or `ExitCode` to go by.
+- **The GPU opens while the engine already runs.** `OpenGpu` (the `render`
+  module's startup block) can't wait for it, so there it gives its outbox to a
+  future (`Io::forward`), which mails the surface once it's open. The
+  renderer already does without one until it comes: asset mail waits in its
+  inboxes and nothing is drawn. No new stage in starting up. If it doesn't
+  open (no WebGPU), the log says why.
+- **The page owns the loop.** `Runtime::spawn` (in place of `run`) hands the
+  engine to the window module's `HostLoop::spawn`, which starts winit's loop
+  (`spawn_app`) and returns. `Host` owns the `Runtime` for this, natively too.
+- **The canvas** is the page's `<canvas id="okami">`, as large as the page lays
+  it out; without one, a canvas of the configured size is added to the page.
+- **Shader errors** come too late to be waited for. So the whole source is
+  checked first by naga (`check_source`), as wgpu does natively, and a broken
+  shader isn't used. What only the browser objects to is logged when it
+  answers; drawing with it can cost the frame.
+- **The console** gets the log (`info` and up) and panics
+  (`okami-engine/src/web.rs`).
+- **The entry point is the project's own `main`**, unchanged:
+  `okami_editor::main` finds no environment and runs the project. That needs
+  the files of step 4; until then it logs that there's no project.
+  `okami_engine::run(project, &registry)` runs one made in memory.
+
+It's tried with `crates/okami-examples/examples/browser.rs`: a turning box, no
+content. By hand, until step 5:
+
+```sh
+cargo build -p okami-examples --example browser --target wasm32-unknown-unknown
+wasm-bindgen target/wasm32-unknown-unknown/debug/examples/browser.wasm --target web --no-typescript --out-dir <site>
+# <site>/index.html: <canvas id="okami"></canvas>
+#   <script type="module">import init from "./browser.js"; init();</script>
+python3 -m http.server -d <site>
+```
+
+Seen working in WebKit (macOS 27.3): 60 frames a second, the mouse, the canvas
+resized, the right colours, the message without WebGPU. Not tried in Chrome or
+Firefox yet.
 
 ## Step 4: files
 

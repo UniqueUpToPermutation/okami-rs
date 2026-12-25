@@ -38,6 +38,8 @@ pub mod modules;
 mod project;
 mod runtime;
 mod template;
+#[cfg(target_arch = "wasm32")]
+mod web;
 pub mod window;
 /// The debug visualizers turned on in VS Code, by tag.
 pub use okami_vscode::visualizers;
@@ -82,8 +84,7 @@ pub fn main(registry: Registry) -> ExitCode {
 /// [`main`] does once it knows where. For programs that know their
 /// project (examples).
 pub fn run_project(start: &std::path::Path, registry: Registry) -> ExitCode {
-    // Already set up (a second run in one process): keep it.
-    let _ = env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).try_init();
+    start_logging();
     let project = match Project::find(start) {
         Ok(project) => match std::env::var_os(SCENE_VAR).filter(|s| !s.is_empty()) {
             Some(scene) => project.with_scene(std::path::Path::new(&scene)),
@@ -94,6 +95,8 @@ pub fn run_project(start: &std::path::Path, registry: Registry) -> ExitCode {
     let project = match project {
         Ok(project) => project,
         Err(err) => {
+            #[cfg(target_arch = "wasm32")]
+            log::error!("{err}");
             eprintln!("error: {err}");
             return ExitCode::FAILURE;
         }
@@ -102,7 +105,37 @@ pub fn run_project(start: &std::path::Path, registry: Registry) -> ExitCode {
     if let Some(scene) = std::env::var_os(SCENE_VAR).filter(|s| !s.is_empty()) {
         log::info!("{SCENE_VAR}: starting {}", scene.to_string_lossy());
     }
-    let failures = Runtime::start(project, &registry).run();
+    run(project, &registry)
+}
+
+/// Log to stderr (`RUST_LOG`; `info` unless it says), or in the browser to
+/// its console, panics too. Set up already (a second run in one process): kept.
+fn start_logging() {
+    #[cfg(target_arch = "wasm32")]
+    web::log_to_console();
+    #[cfg(not(target_arch = "wasm32"))]
+    let _ = env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).try_init();
+}
+
+/// Run `project` until it stops: [`run_project`] once it's loaded, for a
+/// project that doesn't come from a folder ([`Project::in_memory`]).
+///
+/// In the browser it returns at once, with the engine running: the page's
+/// own loop steps it from then on (docs/design/web.md).
+pub fn run(project: Project, registry: &Registry) -> ExitCode {
+    start_logging();
+    let runtime = Runtime::start(project, registry);
+    #[cfg(target_arch = "wasm32")]
+    {
+        runtime.spawn();
+        ExitCode::SUCCESS
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    report(runtime.run())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn report(failures: Vec<ModuleFailure>) -> ExitCode {
     if failures.is_empty() {
         return ExitCode::SUCCESS;
     }

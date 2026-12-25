@@ -39,6 +39,8 @@ naga.workspace = true
 # WebAssembly threads (docs/design/web.md).
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wgpu = { workspace = true, features = ["fragile-send-sync-non-atomic-wasm"] }
+# Awaiting the GPU without blocking the page.
+wasm-bindgen-futures.workspace = true
 
 [dev-dependencies]
 # Examples only (`text_pass` builds its font atlas with okami-content). The

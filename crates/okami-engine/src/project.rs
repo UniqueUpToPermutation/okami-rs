@@ -252,7 +252,8 @@ impl Project {
     /// in `config/engine.toml`. `None`: don't connect (always, made
     /// [`without_vscode`](Self::without_vscode)).
     pub fn vscode_address(&self) -> Option<String> {
-        if self.no_vscode {
+        // The browser can't open the socket.
+        if self.no_vscode || cfg!(target_arch = "wasm32") {
             return None;
         }
         match std::env::var_os(okami_vscode::ADDRESS_VAR) {

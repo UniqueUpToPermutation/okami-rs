@@ -4038,3 +4038,7 @@ workstream's `Stage`. The owner questioned a proposed `ready()` on `Block`
 ("can't we do all initialization in the init workstream?"): it was about
 waits each frame, not initialization, but turned out not to be needed, since
 the order puts the mail there and `RUN_PARALLEL` leaves a step safely.
+
+Then starting up in a browser (step 3). Planned with the GPU awaited before the
+startup workstream; built without that, because the renderer already does
+without a surface until one is mailed to it.

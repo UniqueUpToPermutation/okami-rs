@@ -315,8 +315,12 @@ impl Module for WinitModule {
         }
         let event_loop = create_event_loop()?;
         let title = if s.title.trim().is_empty() { cx.project().name().to_owned() } else { s.title.clone() };
-        let mut attributes =
-            Window::default_attributes().with_title(title).with_inner_size(LogicalSize::new(s.width, s.height));
+        let size = LogicalSize::new(s.width, s.height);
+        let attributes = Window::default_attributes().with_title(title);
+        #[cfg(not(target_arch = "wasm32"))]
+        let mut attributes = attributes.with_inner_size(size);
+        #[cfg(target_arch = "wasm32")]
+        let mut attributes = in_page(attributes, size);
         if s.fullscreen {
             attributes = attributes.with_fullscreen(Some(Fullscreen::Borderless(None)));
         }
@@ -384,12 +388,72 @@ struct WinitLoop {
 }
 
 impl HostLoop for WinitLoop {
-    fn run(self: Box<Self>, host: &mut Host<'_>) {
+    fn run(self: Box<Self>, host: &mut Host) {
         let WinitLoop { event_loop, mut app } = *self;
         app.next_update = Instant::now();
         if let Err(err) = event_loop.run_app(&mut Handler { app: &mut app, host }) {
             log::error!("winit: the event loop failed: {err}");
         }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn spawn(self: Box<Self>, host: Host) {
+        use ::winit::platform::web::EventLoopExtWebSys;
+        let WinitLoop { event_loop, mut app } = *self;
+        app.next_update = Instant::now();
+        event_loop.spawn_app(Spawned { app, host });
+    }
+}
+
+/// The loop in the browser: [`Handler`], owning what it handles (the page
+/// calls it long after [`HostLoop::spawn`] returned).
+#[cfg(target_arch = "wasm32")]
+struct Spawned {
+    app: App,
+    host: Host,
+}
+
+#[cfg(target_arch = "wasm32")]
+impl Spawned {
+    fn handler(&mut self) -> Handler<'_> {
+        Handler { app: &mut self.app, host: &mut self.host }
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+impl ApplicationHandler for Spawned {
+    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        self.handler().resumed(event_loop);
+    }
+
+    fn exiting(&mut self, event_loop: &ActiveEventLoop) {
+        self.handler().exiting(event_loop);
+    }
+
+    fn window_event(&mut self, event_loop: &ActiveEventLoop, window: WindowId, event: WinitEvent) {
+        self.handler().window_event(event_loop, window, event);
+    }
+
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        self.handler().about_to_wait(event_loop);
+    }
+}
+
+/// The id of the page's canvas to draw into ([`in_page`]).
+#[cfg(target_arch = "wasm32")]
+const CANVAS: &str = "okami";
+
+/// The window in the browser: the page's `<canvas id="okami">`, as large as
+/// the page lays it out, or a new canvas of the configured size added to
+/// the page.
+#[cfg(target_arch = "wasm32")]
+fn in_page(attributes: WindowAttributes, size: LogicalSize<u32>) -> WindowAttributes {
+    use ::winit::platform::web::WindowAttributesExtWebSys;
+    use web_sys::{HtmlCanvasElement, wasm_bindgen::JsCast};
+    let element = web_sys::window().and_then(|w| w.document()).and_then(|d| d.get_element_by_id(CANVAS));
+    match element.and_then(|e| e.dyn_into::<HtmlCanvasElement>().ok()) {
+        Some(canvas) => attributes.with_canvas(Some(canvas)),
+        None => attributes.with_append(true).with_inner_size(size),
     }
 }
 
@@ -432,12 +496,12 @@ impl App {
     }
 }
 
-struct Handler<'a, 'h> {
+struct Handler<'a> {
     app: &'a mut App,
-    host: &'a mut Host<'h>,
+    host: &'a mut Host,
 }
 
-impl ApplicationHandler for Handler<'_, '_> {
+impl ApplicationHandler for Handler<'_> {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.app.started {
             return;

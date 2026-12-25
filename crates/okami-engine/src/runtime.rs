@@ -432,7 +432,9 @@ impl Runtime {
     pub fn run(mut self) -> Vec<ModuleFailure> {
         if self.stage == RunStage::Ready {
             if let Some(main) = self.host_loop.take() {
-                main.run(&mut Host { runtime: &mut self });
+                let mut host = Host { runtime: self };
+                main.run(&mut host);
+                self = host.runtime;
             } else if self.startup() {
                 let update = self.update_period();
                 let turns = !self.turns.is_empty();
@@ -453,6 +455,20 @@ impl Runtime {
         }
         self.shut_down();
         std::mem::take(&mut self.failed)
+    }
+
+    /// [`run`](Self::run) in the browser, where nothing may keep the page's
+    /// thread: starts the window module's loop, which owns the engine from
+    /// then on, and returns. What fails is logged.
+    #[cfg(target_arch = "wasm32")]
+    pub fn spawn(mut self) {
+        if self.stage != RunStage::Ready {
+            return; // failed, and said so
+        }
+        match self.host_loop.take() {
+            Some(main) => main.spawn(Host { runtime: self }),
+            None => log::error!("the engine needs a window module (winit) in the browser: its loop starts the frames"),
+        }
     }
 
     /// Stop the workstream threads (each is interrupted, finishes its
@@ -566,11 +582,11 @@ impl Runtime {
 
 /// What a module's [`HostLoop`] gets: the runtime's host-side work, to do
 /// between its own.
-pub struct Host<'a> {
-    runtime: &'a mut Runtime,
+pub struct Host {
+    runtime: Runtime,
 }
 
-impl Host<'_> {
+impl Host {
     /// Start the engine: run the startup workstream here, then start the
     /// workstream threads (see [`Runtime::startup`]). Call it once the
     /// loop is ready (a window loop: once the window is open, or failed to
