@@ -4019,3 +4019,10 @@ and okami-rs is the owner's own. So CI runs on pull requests after all
 (newer pushes cancelling older runs), and `main`'s ruleset requires
 `CI result` before merging, the branch up to date with `main`: for one
 developer, what the queue would have given.
+
+`MESH_WAIT` (the renderer's wait for the meshes a step's deltas name) went
+from 100 ms to 1 s: on CI's macOS runner (3 cores, tests under nextest
+each an engine of its own, side by side) a CSG mesh's mail took longer, and
+the editor test caught the floor missing for a frame. The meshes waited
+for exist already (made in code), so the wait is only their mail's trip;
+the limit matters only on a machine so overloaded a slow frame beats a hole.

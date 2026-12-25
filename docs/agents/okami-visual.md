@@ -166,7 +166,8 @@ see [okami-sim.md](okami-sim.md)), like everything in the scene.
       on their way:** `AwaitDeltas` says the loaded meshes its deltas name
       (`NAMED_MESHES`: `MeshDraw`s and `SkinnedDraw`s whose mesh
       `is_loaded()`); any the uploader hasn't had (`Known::meshes`) are
-      waited for on its own `meshes` inbox, at most `MESH_WAIT` (100 ms).
+      waited for on its own `meshes` inbox, at most `MESH_WAIT` (1 s: only reached on an overloaded machine;
+      it was 100 ms, too short on CI's macOS runners).
       A mesh made in code is loaded in the registry at once, but its data
       comes through content, often after the sim's delta. Without the
       wait, a CSG object built again would draw nothing for a frame: the
