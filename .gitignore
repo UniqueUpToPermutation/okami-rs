@@ -10,3 +10,6 @@
 
 # Downloaded by `cargo xtask models` (too big, or not ours to redistribute)
 /crates/okami-examples/projects/chess/content/models/*.glb
+
+# macOS Finder files
+.DS_Store
