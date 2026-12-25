@@ -16,7 +16,7 @@
   ],
   "main": "./extension.js",
   "scripts": {
-    "test": "node --test test/",
+    "test": "node --test \"test/*.test.js\"",
     "package": "npx --yes @vscode/vsce@3.2.2 package --allow-missing-repository --skip-license --out okami-vscode.vsix"
   },
   "activationEvents": [
