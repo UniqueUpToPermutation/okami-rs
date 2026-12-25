@@ -110,8 +110,8 @@ impl SelectionState {
 /// while playing. Or, alone, an entity a brush made (`made`: picked, or
 /// selected by name), found again by its name whenever it's made again;
 /// its picking says its components too. A click on a CSG object selects
-/// the primitive and the face of it hit (said with `picked`; the mark's
-/// `face`). In geometry edit (brush mode on a CSG object, `csg_edit`) a click
+/// the primitive whole, brush mode or not (object mode); a face is
+/// selected only in geometry edit. In geometry edit (brush mode on a CSG object, `csg_edit`) a click
 /// picks a vertex, edge or face instead ([`ElementPick`], from `elements`): the entities stay,
 /// the elements selected change, said with `picked` (its `elements`); any
 /// other pick or `select` sets them anew. Its state a [`SelectionState`] on the tab.
@@ -174,11 +174,12 @@ impl Block for SelectionBlock {
                     SceneCommand::CsgEdit { geometry, select } => (state.geometry, state.select) = (geometry, select),
                     _ => {}
                 }
-                if let SceneCommand::Select { entity, entities, made, face, elements } = command {
+                if let SceneCommand::Select { entity, entities, made, elements, .. } = command {
                     state.select(*entity, entities);
                     state.elements = elements.clone();
                     state.made = made.clone();
-                    state.face = face.clone().filter(|_| made.is_none() && state.active().is_some());
+                    // A face is selected only in geometry edit (an element).
+                    state.face = None;
                     announce = made.clone();
                     if state.made.is_some() {
                         state.selected.clear();
@@ -209,11 +210,6 @@ impl Block for SelectionBlock {
                 state.elements.retain(|e| e.part.kind() == kind);
                 changed = true;
             }
-            // Brush mode on a CSG object (object mode): primitives whole, no face.
-            if state.brush && state.face.is_some() {
-                state.face = None;
-                changed = true;
-            }
             if changed {
                 events.push(SceneEvent::Picked {
                     entity: state.active(),
@@ -237,10 +233,8 @@ impl Block for SelectionBlock {
                 state.elements.clear();
                 let picked = SceneEvent::Picked { entity: None, entities: Vec::new(), made: Some(made), components, face: None, elements: Vec::new() };
                 events.push(picked);
-            } else if let Some(PickedFile { entity, toggle, face, .. }) = picked {
+            } else if let Some(PickedFile { entity, toggle, .. }) = picked {
                 state.made = None;
-                // Its face only if it's what's active now (not a toggle taking it away).
-                let keeps = !toggle || entity.is_some_and(|i| !state.selected.contains(&i));
                 match (toggle, entity) {
                     (true, Some(index)) if state.selected.contains(&index) => {
                         let mut selected = state.selected.clone();
@@ -256,8 +250,9 @@ impl Block for SelectionBlock {
                     (true, None) => {}
                     (false, entity) => state.select(entity, entity.as_slice()),
                 }
-                // In brush mode the primitive whole (object mode), not a face of it.
-                state.face = face.filter(|_| keeps && !state.brush && entity.is_some() && entity == state.active());
+                // The primitive whole, brush mode or not (object mode): a face
+                // is selected only in geometry edit.
+                state.face = None;
                 state.elements.clear();
                 events.push(SceneEvent::Picked {
                     entity: state.active(),

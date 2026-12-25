@@ -537,12 +537,24 @@ function attach(context, panel, document, dir, rel, file, log) {
     }
   });
 
+  /**
+   * The face whose brush Properties shows: the one face selected in
+   * geometry edit (an element: its primitive and name), or null.
+   * @returns {{ entity: number, face: string } | null}
+   */
+  const selectedFace = () => {
+    const faces = editor.elements.filter((e) => typeof e.face === "string");
+    if (faces.length !== 1 || editor.elements.length !== 1) return null;
+    return { entity: faces[0].entity, face: /** @type {string} */ (faces[0].face) };
+  };
+
   /** The selected entity, as the text has it (changes not yet written included), to the Properties tab. */
   const showEntity = () => {
     const text = pending ?? textOf(document);
     let own = editor.selected === null ? null : sceneText.entityModel(text, editor.selected, editor.animation, defaults);
-    // A selected face of a CSG primitive: its brush, first.
-    const face = own && editor.face && editor.selected !== null ? sceneText.faceModel(text, editor.selected, editor.face, faceTypes()) : null;
+    // A face selected in geometry edit: its brush, first.
+    const at = selectedFace();
+    const face = own && at ? sceneText.faceModel(text, at.entity, at.face, faceTypes()) : null;
     if (own && face) own = { ...own, components: [face, ...own.components] };
     const model = editor.made
       ? sceneText.madeModel(
@@ -944,6 +956,9 @@ function attach(context, panel, document, dir, rel, file, log) {
     // The selected face's section: its brush, a line of the primitive's CsgShape.
     if (typeof change.component === "string" && change.component.startsWith(sceneText.FACE_SECTION)) {
       const face = change.component.slice(sceneText.FACE_SECTION.length);
+      // Written into the face's primitive (geometry edit selects its object).
+      const at = selectedFace();
+      if (at && at.face === face) index = at.entity;
       const after =
         change.kind === "set" && typeof change.key === "string"
           ? sceneText.setFaceField(text, index, face, change.key, change.value)

@@ -372,13 +372,15 @@ impl Block for Elements {
             for element in selection.map(SelectionState::elements).unwrap_or_default() {
                 let Some(primitive) = edited.entity(&entities, element.entity) else { continue };
                 if let Some((shape, to_world)) = to_world(primitive) {
-                    draw_element(layer, shape, to_world, &element.part, SELECTED, SELECTED_FILL);
+                    let made = Made { solid: sight.solid, world, primitive };
+                    draw_element(layer, shape, to_world, made, &element.part, SELECTED, SELECTED_FILL);
                 }
             }
             if let Some((primitive, part)) = hover
                 && let Some((shape, to_world)) = to_world(primitive)
             {
-                draw_element(layer, shape, to_world, &part, HOVER, HOVER_FILL);
+                let made = Made { solid: sight.solid, world, primitive };
+                draw_element(layer, shape, to_world, made, &part, HOVER, HOVER_FILL);
             }
             if let Some((from, to)) = state.rect {
                 draw_box(layer, &camera, size, from, to);
@@ -592,9 +594,20 @@ fn draw_box(layer: &mut DebugLayer, camera: &PlacedCamera, size: Vec2, from: Vec
     }
 }
 
+/// The object's solid a face is drawn from: placed by `world`, the face
+/// `primitive`'s.
+#[derive(Clone, Copy)]
+struct Made<'a> {
+    solid: &'a CsgSolid,
+    world: Mat4,
+    primitive: Entity,
+}
+
 /// Draws `part` of a primitive of shape `shape` placed by `to_world`: a
-/// corner's square, an edge, or a face filled with `fill` and its edges.
-fn draw_element(layer: &mut DebugLayer, shape: &CsgShape, to_world: Mat4, part: &ElementPart, color: Vec4, fill: Vec4) {
+/// corner's square, an edge, or a face: what's left of it in the solid
+/// (`made`), filled with `fill`, its outline and holes; the primitive's
+/// whole face only if none of it is left.
+fn draw_element(layer: &mut DebugLayer, shape: &CsgShape, to_world: Mat4, made: Made, part: &ElementPart, color: Vec4, fill: Vec4) {
     let kind: PrimitiveShape = shape.primitive();
     let corners: Vec<Vec3> = kind.corners().into_iter().map(|c| to_world.transform_point3(c)).collect();
     match part {
@@ -610,6 +623,23 @@ fn draw_element(layer: &mut DebugLayer, shape: &CsgShape, to_world: Mat4, part: 
         }
         ElementPart::Face(name) => {
             let Some(face) = shape.face_index(name) else { return };
+            let id = okami_geometry::FaceId { primitive: made.primitive.to_bits(), face };
+            let mut drawn = false;
+            for polygon in made.solid.polygons.iter().filter(|p| p.face == id) {
+                let place = |v: okami_visual::glam::DVec3| made.world.transform_point3(v.as_vec3());
+                for [a, b, c] in polygon.triangles() {
+                    layer.triangle(place(a), place(b), place(c), fill);
+                }
+                for ring in polygon.rings() {
+                    for (i, &a) in ring.iter().enumerate() {
+                        layer.line_width(place(a), place(ring[(i + 1) % ring.len()]), FACE_EDGE_WIDTH, color);
+                    }
+                }
+                drawn = true;
+            }
+            if drawn {
+                return;
+            }
             let loops = kind.face_loops();
             let Some(face_loop) = loops.get(usize::from(face)) else { return };
             let points: Vec<Vec3> = face_loop.iter().map(|&i| corners[i]).collect();

@@ -3908,3 +3908,28 @@ traced in a fixed order (`BTreeMap`s), as the same edits must make the
 same solid. `Face.polygons` became `Face.triangles` for game brush types,
 as the polygons are no longer convex. The courtyard: 1009 polygons and
 2278 triangles became 85 and 288.
+
+## 2026-12-24: a click on a CSG object selects the primitive whole
+
+The owner: with brush mode off, selecting a brush does exactly what
+brush mode's object mode does; brush mode differs only in hiding what
+the faces' brushes made. So clicks no longer select a face (the
+`selection` block keeps none). A face's brush is edited in Properties
+when geometry edit selects that one face; its edits go to the face's
+primitive, as geometry edit selects the object. A selected or hovered
+face in geometry edit is drawn as what's left of it in the solid (its
+merged polygons, holes and all), not the primitive's whole face, which
+showed parts cut away or covered. The `face` fields of `picked`/`select`
+and `Selected` stay, unused by clicks, until something needs them or
+they're cleaned away.
+
+## 2026-12-24: a selected CSG face has the gizmo too
+
+The owner: in face mode the W/E/R gizmo is shown on the selected face,
+and using it is the same as selecting the face's corners; a drag on the
+face that doesn't touch the gizmo still pushes it along its normal. The
+gizmo block's `points` takes a face's corners (its loop, numbered as
+the primitive's mesh has them), so everything else is the vertex
+gizmo's. The gizmo takes a press on its handles before the view sees
+it, so the push starts only off the gizmo; its handles sit on the
+face's middle, so there the gizmo wins.

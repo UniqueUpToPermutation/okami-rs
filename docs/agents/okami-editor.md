@@ -171,7 +171,9 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
   theirs seen). In face mode (`ElementPress::face`) the press is the
   click at once (never Ctrl's toggle: one face at a time, `selection`
   keeping only the last face whatever it's told) and no box: its drag is
-  `elements`' own push (below);
+  `elements`' own push (below), unless the press is on the selected
+  face's gizmo (`gizmo`'s `points` takes a face's corners), which the
+  gizmo takes before the view sees it;
   not a pick:
   picked on the CPU, no ID pass (only the object matters, and hovering
   needs an answer every step): the ray cast at the object's solid (kept in
@@ -282,7 +284,9 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
   the world as the step began: a step behind a drag.
   A CSG primitive is drawn as its shape's edges instead, and its object's
   subtract and intersect primitives as red and blue wireframes. A selected
-  face (`Selected { face }`, from a click: `pick` casts the click's ray at
+  face (`Selected { face }`; clicks no longer set it: a click selects the
+  primitive whole, and geometry edit selects faces, drawn by `elements`
+  from the solid's merged polygons; from a click: `pick` casts the click's ray at
   the object's solid, built again by `okami_sim::object_solid`) is drawn
   filled and edged: the solid's polygons carrying its `FaceId`, rebuilt
   each frame only while a face is selected. The selection keeps the face

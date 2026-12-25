@@ -346,7 +346,10 @@ Tangents from the projection, for normal maps.
   click selects the primitive whose face it hit (the ID pass picks the
   object's mesh, `CsgMade`; the pick block builds the object's solid again
   and casts the click's world ray at it, `CsgSolid::raycast`: the nearest
-  front-facing polygon) and **that face** too.
+  front-facing polygon) and **that face** too. (Since 2026-12-24 the
+  face isn't kept: a click selects the primitive whole, as object mode
+  does; geometry edit selects faces. The plumbing below is still there,
+  unused by clicks.)
   - The face travels on `PickedFile { face }`, the tab's `SelectionState`
     (`face()`), `picked { face }` and `select { face }` (so the extension
     gives it back when it reconnects).
@@ -486,12 +489,18 @@ has `Hidden`. Editor state, never written to the file.
   (`csg_edit { geometry }`, kept per tab by the page).
   - **Object mode:** a click selects a whole primitive (the brush), the
     gizmo moves it; only its outline is drawn, no face of it selected or
-    filled (owner, 2026-12-24; outside brush mode a click still selects
-    the face hit too, for Properties' `Face: <name>`).
+    filled (owner, 2026-12-24). Outside brush mode a click does exactly
+    the same (owner, 2026-12-24); brush mode only hides what the faces'
+    brushes made. A face's brush is shown in Properties (`Face: <name>`)
+    when geometry edit selects that one face, and a selected or hovered
+    face is drawn as what's left of it in the solid (its merged polygons,
+    outline and holes), not the primitive's whole face.
   - **Geometry edit:** the object selected, not a primitive of it (a
     primitive selected becomes its object, so too one chosen in the Scene
-    panel; its box not drawn, its cutters' wireframes are); no gizmo
-    (faces are dragged, below; vertices and edges move in step 5). It selects **one kind at a time**,
+    panel; its box not drawn, its cutters' wireframes are); the gizmo
+    on the selected vertices, edges or face (step 5; a face's gizmo moves
+    its corners as if they were selected, owner, 2026-12-24, while a drag
+    on the face off the gizmo pushes it, below). It selects **one kind at a time**,
     vertices, edges or faces (owner, 2026-12-24: like Blender's select
     modes; keys 1, 2, 3 and three toolbar buttons, `csg_edit { select }`,
     faces to start; switching keeps only the new kind's). A plain

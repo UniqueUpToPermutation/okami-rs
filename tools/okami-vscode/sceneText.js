@@ -1843,7 +1843,7 @@ function setPath(table, key, value) {
 
 /**
  * Entity `index`'s face `face` as a section of Properties (`Face: <face>`,
- * shown when a click selects a face of a CSG primitive): its brush's
+ * shown when geometry edit selects one face of a CSG primitive): its brush's
  * `type` (a drop-down: `object`, its object's brush; `material`; the game's
  * face brush types, `faceTypes`) and its properties (unwritten ones
  * dimmed, at their defaults: the material brush's, else the type's). Null

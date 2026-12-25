@@ -250,20 +250,26 @@ impl GizmoState {
         Some((entity, index, Gizmo::new(self.mode, origin, axes, &view, scene.size).flat(scene.flat)))
     }
 
-    /// Geometry edit's gizmo: on the selected vertices (an edge's two ends)
-    /// at their centre in the world, along the world's axes; and the
-    /// primitives they're of.
+    /// Geometry edit's gizmo: on the selected vertices (an edge's two ends,
+    /// a face's corners) at their centre in the world, along the world's
+    /// axes; and the primitives they're of. A face's gizmo moves its
+    /// corners as if they were selected; a press on the face itself, off
+    /// the gizmo, is still `elements`' push along its normal.
     fn points(&self, scene: &Scene, elements: &[CsgElement], shapes: &CsgShapes) -> Option<(Gizmo, Vec<HeldPoints>)> {
         let (shapes, worlds) = (shapes.view(), scene.worlds.view());
         let mut held: Vec<HeldPoints> = Vec::new();
         for element in elements {
+            let Some(entity) = scene.edited.entity(scene.indices, element.entity) else { continue };
+            let Some((shape, transform, parent)) = shapes.get(entity) else { continue };
             let vertices: Vec<usize> = match &element.part {
                 ElementPart::Vertex(v) => vec![*v as usize],
                 ElementPart::Edge([a, b]) => vec![*a as usize, *b as usize],
-                ElementPart::Face(_) => continue,
+                // Its corners, numbered as the primitive's mesh has them.
+                ElementPart::Face(name) => {
+                    let Some(face) = shape.face_index(name) else { continue };
+                    shape.primitive().face_loops().get(usize::from(face)).cloned().unwrap_or_default()
+                }
             };
-            let Some(entity) = scene.edited.entity(scene.indices, element.entity) else { continue };
-            let Some((shape, transform, parent)) = shapes.get(entity) else { continue };
             let held = match held.iter_mut().position(|h| h.entity == entity) {
                 Some(at) => &mut held[at],
                 None => {

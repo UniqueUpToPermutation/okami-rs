@@ -703,7 +703,8 @@ fn drops_place(session: &mut Session) {
 }
 
 /// A click on a CSG object selects the primitive whose face is there (not
-/// the object, nor the mesh it made); a drop there says the face too.
+/// the object, nor the mesh it made), whole: a face only in geometry edit;
+/// a drop there says the face.
 fn csg_faces_picked(session: &mut Session) {
     let scene = "[[entity]]\nname = \"room\"\n[entity.Transform]\n[entity.Csg]\n\n\
                  [[entity]]\nname = \"floor\"\nparent = \"room\"\n[entity.Transform]\ntranslation = [0, -0.5, 0]\n\
@@ -721,8 +722,8 @@ fn csg_faces_picked(session: &mut Session) {
     session.render().unwrap();
     assert_eq!(std::mem::take(&mut session.picks), [Some(2)], "the pit, whose face is there");
     assert_eq!(session.selected(), Some(2));
+    assert_eq!(std::mem::take(&mut session.picked_faces), [None], "the primitive whole, as in brush mode's object mode");
     // The view looks down from +z at a slant: the pit's far wall, the cutter's back face.
-    assert_eq!(std::mem::take(&mut session.picked_faces), [Some("back".to_owned())], "and the face clicked");
     session.place(centre.x, centre.y);
     session.render().unwrap();
     let placed = std::mem::take(&mut session.placed);
@@ -940,9 +941,9 @@ fn csg_geometry_edit_picks_elements(session: &mut Session) {
     session.set_csg_select(true, ElementKind::Face);
     session.render().unwrap();
     let front = element(ElementPart::Face("front".into()));
-    let below = screen(Vec3::new(3.0, -1.0, 3.0));
-    let on_front = front_left.lerp(below, 0.5);
     assert_eq!(click(session, screen(top), false, 0), std::slice::from_ref(&face), "a click: just what's picked");
+    // (Left on the front: the selected top's gizmo reaches over its middle.)
+    let on_front = screen(Vec3::new(-2.5, -0.5, 3.0));
     assert_eq!(click(session, on_front, true, 0), std::slice::from_ref(&front), "Ctrl: still one face");
     assert_eq!(drag(session, Vec2::new(2.0, 2.0), Vec2::new(30.0, 30.0), false, false), [], "no box of faces");
     let before = session.render().unwrap();
@@ -1050,6 +1051,44 @@ fn csg_geometry_edit_picks_elements(session: &mut Session) {
     // The world has it so already: the gizmo where the corner went.
     let raised = session.gizmo().expect("the gizmo still on the corner");
     assert!((raised.origin.y - (vertices[7][1] - 0.5)).abs() < 1e-3, "the corner raised in the world: {}", raised.origin);
+
+    // A face selected has the gizmo too (on its middle): dragged, its
+    // corners move as if they were selected. The top up its Y arrow: its
+    // four corners (those with bit 1) raised alike, still one flat face.
+    assert_eq!(session.scene(&format!("{scene}# afresh again\n")), Ok(3));
+    session.select(Some(1));
+    session.set_csg_select(true, ElementKind::Face);
+    for _ in 0..3 {
+        session.render().unwrap();
+    }
+    assert_eq!(click(session, screen(Vec3::new(-2.0, 0.0, 2.0)), false, 0), std::slice::from_ref(&face));
+    let gizmo = session.gizmo().expect("a face selected: the gizmo on it");
+    assert!(gizmo.origin.abs_diff_eq(Vec3::ZERO, 1e-4), "on the top's middle: {}", gizmo.origin);
+    let (centre, tip) = gizmo.line(1).expect("the Y arrow on screen");
+    let grab = centre.lerp(tip, 0.7);
+    let up = (tip - centre).normalize() * 30.0;
+    assert!(session.pointer(pointer(PointerKind::Down, grab)).is_empty());
+    session.pointer(pointer(PointerKind::Move, grab + up * 0.5));
+    session.pointer(pointer(PointerKind::Move, grab + up));
+    let said = session.pointer(pointer(PointerKind::Up, grab + up));
+    let [SceneEvent::Reshaped { entity: 1, vertices, faces, made, more: false, .. }] = said.as_slice() else {
+        panic!("let go: {said:?}");
+    };
+    let raised = vertices[2][1];
+    assert!(raised > 0.7, "raised: {vertices:?}");
+    for (i, (v, c)) in vertices.iter().zip(&corners).enumerate() {
+        let want = if i & 2 != 0 { Vec3::new(c.x, raised, c.z) } else { *c };
+        assert!(Vec3::from(*v).abs_diff_eq(want, 1e-5), "corner {i}: {v:?}");
+    }
+    assert_eq!((faces.len(), made.len()), (6, 0), "the top moved flat: still six faces");
+    // Off the gizmo, the selected face is still pushed by dragging it.
+    session.render().unwrap();
+    let on_top = screen(Vec3::new(-2.0, raised - 0.5, 2.0));
+    assert!(session.pointer(pointer(PointerKind::Down, on_top)).is_empty());
+    session.pointer(pointer(PointerKind::Move, on_top + up * 0.5));
+    session.pointer(pointer(PointerKind::Move, on_top + up));
+    let said = session.pointer(pointer(PointerKind::Up, on_top + up));
+    assert!(matches!(said.as_slice(), [SceneEvent::Reshaped { entity: 1, more: false, .. }]), "pushed: {said:?}");
 
     // Only faces seen: a pit cut into the floor, its box's top in the
     // floor's plane. Into it, its floor (the pit's bottom), not that lid,

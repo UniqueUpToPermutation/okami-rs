@@ -1594,10 +1594,10 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   and written, component values set, components added and removed).
   `sceneTree.js` and the Properties source were exercised against a
   stand-in `vscode` module (not kept: no harness for it in the repo yet).
-- **A CSG face** (design/csg.md, "As built (step 5)"): a click on a CSG
-  object's mesh selects the primitive and the face hit (`picked { face }`
-  → `editor.face`; `selectMany(..., face)` and the reconnect `select` give
-  it back; anything else drops it). `showEntity` puts the face's section
+- **A CSG face** (design/csg.md, "As built (step 5)"): the one face
+  selected in geometry edit (`editor.elements`, `selectedFace()`; a click
+  outside geometry edit selects the primitive whole, so `editor.face`
+  stays null). `showEntity` puts the face's section
   first (`sceneText.faceModel`: `Face: <name>`, its `type` a drop-down of
   `object`, `material` and the game's face types from `brushTypes.js`, then
   the brush's fields, defaults dimmed). Its edits (component starting
