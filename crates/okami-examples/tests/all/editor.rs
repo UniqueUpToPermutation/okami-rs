@@ -802,7 +802,9 @@ fn csg_brush_mode_hides_what_faces_made(session: &mut Session) {
 /// Brush mode on a CSG object: in object mode a click selects primitives
 /// and the gizmo is there; in geometry edit there's no gizmo, a click picks
 /// the vertex, edge or face of a primitive under the pointer (Ctrl/Cmd adds
-/// or takes away), and what a click would pick is drawn (csg.md §9 step 3).
+/// or takes away vertices and edges; one face at a time), a box the
+/// vertices or edges in it, what a click would pick is drawn, and a face
+/// dragged is pushed (csg.md §9 steps 3 and 4).
 fn csg_geometry_edit_picks_elements(session: &mut Session) {
     use okami_protocol::scene::{CsgElement, ElementKind, ElementPart};
     use okami_visual::glam::Vec3;
@@ -908,25 +910,6 @@ fn csg_geometry_edit_picks_elements(session: &mut Session) {
     assert_eq!(drag(session, to, from, false, false), [element(ElementPart::Edge([6, 7]))], "an edge wholly inside the box");
     let (from, to) = round(edge, 2.0);
     assert_eq!(drag(session, from, to, false, false), [], "an edge only crossing the box: not");
-    // Faces: a click; a box over everything, the faces seen (the top and
-    // the front; not the bottom, the back or the sides); a box round the
-    // front (not the top): Ctrl+Alt takes it away, Ctrl adds it again.
-    session.set_csg_select(true, ElementKind::Face);
-    session.render().unwrap();
-    assert_eq!(click(session, screen(top), false, 0), std::slice::from_ref(&face), "a click: just what's picked");
-    let all = drag(session, Vec2::new(1.0, 1.0), Vec2::new(WIDTH as f32 - 1.0, HEIGHT as f32 - 1.0), false, false);
-    let front = element(ElementPart::Face("front".into()));
-    assert_eq!(all.len(), 2, "the faces seen: {all:?}");
-    assert!(all.contains(&face) && all.contains(&front), "the faces seen: {all:?}");
-    let (from, to) = round(top, 3.0);
-    assert_eq!(drag(session, from, to, false, false), [], "a face only partly inside the box: not");
-    let below = screen(Vec3::new(3.0, -1.0, 3.0));
-    let (from, to) = (front_left.min(below) - Vec2::splat(3.0), front_left.max(below) + Vec2::splat(3.0));
-    assert_eq!(drag(session, from, to, false, false), std::slice::from_ref(&front), "the front wholly inside");
-    let all = drag(session, Vec2::new(1.0, 1.0), Vec2::new(WIDTH as f32 - 1.0, HEIGHT as f32 - 1.0), false, false);
-    assert_eq!(all.len(), 2);
-    assert_eq!(drag(session, from, to, true, true), std::slice::from_ref(&face), "Ctrl+Alt: taken away");
-    assert_eq!(drag(session, from, to, true, false), [face.clone(), front.clone()], "Ctrl: added");
     // While it's dragged, the box is drawn.
     let (from, to) = (Vec2::new(20.0, 20.0), Vec2::new(60.0, 50.0));
     let edge_at = Vec2::new(40.0, 20.0);
@@ -943,6 +926,26 @@ fn csg_geometry_edit_picks_elements(session: &mut Session) {
     let picks = session.picks.len();
     session.render().unwrap();
     assert_eq!(session.picks.len(), picks, "a box that left the viewport selects nothing");
+    // Faces: one at a time, Ctrl/Cmd or not; no box (a drag on nothing
+    // picks nothing).
+    session.set_csg_select(true, ElementKind::Face);
+    session.render().unwrap();
+    let front = element(ElementPart::Face("front".into()));
+    let below = screen(Vec3::new(3.0, -1.0, 3.0));
+    let on_front = front_left.lerp(below, 0.5);
+    assert_eq!(click(session, screen(top), false, 0), std::slice::from_ref(&face), "a click: just what's picked");
+    assert_eq!(click(session, on_front, true, 0), std::slice::from_ref(&front), "Ctrl: still one face");
+    assert_eq!(drag(session, Vec2::new(2.0, 2.0), Vec2::new(30.0, 30.0), false, false), [], "no box of faces");
+    let before = session.render().unwrap();
+    session.pointer(pointer(PointerKind::Down, Vec2::new(2.0, 2.0)));
+    session.pointer(pointer(PointerKind::Move, Vec2::new(40.0, 40.0)));
+    let mut dragged = session.render().unwrap();
+    for _ in 0..2 {
+        dragged = session.render().unwrap();
+    }
+    assert_eq!(pixel(&before, Vec2::new(20.0, 2.0)), pixel(&dragged, Vec2::new(20.0, 2.0)), "no box drawn");
+    session.pointer(pointer(PointerKind::Up, Vec2::new(40.0, 40.0)));
+    session.render().unwrap();
 
     // What a click would pick is drawn: the top, tinted, under the pointer.
     let at = screen(top);
@@ -965,20 +968,16 @@ fn csg_geometry_edit_picks_elements(session: &mut Session) {
     assert_eq!(session.picked_faces.last(), Some(&None), "object mode: the primitive whole, no face of it");
     assert!(session.gizmo_drawn().is_some());
 
-    // Push and pull: in geometry edit the top selected, the gizmo's one
-    // arrow on it, along its normal (up); dragged up, the floor grows
-    // taller, its bottom staying put, said as `resized` when let go.
+    // Push and pull: in face mode the top dragged up (no gizmo, not
+    // selected first), the floor grows taller, its bottom staying put, said
+    // as `resized` when let go; the top selected by the press.
     session.set_csg_select(true, ElementKind::Face);
     session.render().unwrap();
-    assert!(session.gizmo().is_none(), "no face selected: no gizmo");
-    assert_eq!(click(session, screen(top), false, 0), std::slice::from_ref(&face));
-    let gizmo = session.gizmo().expect("a face selected: the gizmo on it");
-    assert!(gizmo.origin.abs_diff_eq(Vec3::new(0.0, 0.0, 0.0), 1e-4), "on the top's centre: {}", gizmo.origin);
-    assert!(gizmo.axes[2].abs_diff_eq(Vec3::Y, 1e-4), "along its normal");
-    let (centre, tip) = gizmo.line(2).expect("the arrow on screen");
-    let grab = centre.lerp(tip, 0.6);
-    let up = (tip - centre).normalize() * 30.0;
+    assert!(session.gizmo().is_none(), "face mode: no gizmo");
+    let grab = screen(top);
+    let up = Vec2::new(0.0, -30.0);
     assert!(session.pointer(pointer(PointerKind::Down, grab)).is_empty());
+    assert!(session.pointer(pointer(PointerKind::Move, grab + Vec2::new(0.0, -2.0))).is_empty(), "not past the slop yet");
     let moving = session.pointer(pointer(PointerKind::Move, grab + up * 0.5));
     assert!(matches!(moving.as_slice(), [SceneEvent::Moving { entity: 1 }]), "moving: {moving:?}");
     session.pointer(pointer(PointerKind::Move, grab + up));
@@ -989,10 +988,13 @@ fn csg_geometry_edit_picks_elements(session: &mut Session) {
     assert_eq!(shape, "box");
     assert!(size[1] > 1.2 && size[0] == 6.0 && size[2] == 6.0, "taller only: {size:?}");
     assert!((translation[1] - (-1.0 + size[1] * 0.5)).abs() < 1e-4 && translation[0] == 0.0 && translation[2] == 0.0, "its bottom put: {translation:?}");
+    session.render().unwrap();
+    assert_eq!(session.picked_elements.last(), Some(&vec![face.clone()]), "the face pressed is selected");
     // The world shows it so already (the file is the editor's to write):
-    // the gizmo on the top where it went.
-    let raised = session.gizmo().expect("the gizmo still on the top");
-    assert!((raised.origin.y - (size[1] - 1.0)).abs() < 1e-3, "the top raised in the world: {}", raised.origin);
+    // just under the raised top's front edge, where the top was seen, the
+    // front now.
+    let raised = screen(Vec3::new(-1.5, size[1] - 1.0 - 0.1, 3.0));
+    assert_eq!(click(session, raised, false, 0), std::slice::from_ref(&front), "the top raised in the world");
 
     // Only faces seen: a pit cut into the floor, its box's top in the
     // floor's plane. Into it, its floor (the pit's bottom), not that lid,

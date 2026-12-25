@@ -161,15 +161,17 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
   painting; the gizmo edits the primitives).
 - `elements` (`Elements`, csg.md §9 step 3): geometry edit (brush mode on
   a CSG object, `brush_csg`, with `csg_edit { geometry }`: `ViewState::geometry`;
-  `gizmo` shows only the face arrow then, below), a left press is the view's, as painting's is
+  no gizmo then), a left press is the view's, as painting's is
   (`ElementPress`: the right button turns the view): a click
   (`ElementAsk::Click`) or past `CLICK_SLOP` a box (`ElementAsk::Box`,
   drawn while dragged, `done` once released; `Cancel` if the pointer
   leaves), picking only the kind `csg_edit { select }` names
   (`ViewState::select`); a box takes what's wholly inside it, in sight
   (`box_pick`: corners inside it; edges both ends inside, a point of
-  theirs seen; faces seen by rays cast over it, `BOX_STEP` apart at
-  least, every vertex of the solid's polygons of that face inside it);
+  theirs seen). In face mode (`ElementPress::face`) the press is the
+  click at once (never Ctrl's toggle: one face at a time, `selection`
+  keeping only the last face whatever it's told) and no box: its drag is
+  `elements`' own push (below);
   not a pick:
   picked on the CPU, no ID pass (only the object matters, and hovering
   needs an answer every step): the ray cast at the object's solid (kept in
@@ -196,6 +198,22 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
   click would pick (`ElementsState::pointer`, from the pointer events) is
   drawn on top (a corner's square, an edge, a face tinted), the elements
   selected in yellow.
+  **Push and pull** (csg.md §9 step 4): in face mode `elements` takes the
+  pointer events too (`POINTER_LEFT`, as the view does): a left press on
+  a face (`Sight::face_hit`: the ray at the solid, where it hits) starts a
+  `FaceDrag` (the primitive's shape and `Transform` then, its world
+  normal by the inverse transpose, `per_unit`: how far one of its own
+  units goes along it, for a scaled primitive); past `CLICK_SLOP`
+  (`moving` once) the pointer's place along the normal's line through
+  the hit (`line_along`), or, the face seen nearly head-on (`HEAD_ON`, by
+  the press's ray), how far it went up in pixels over the pixels a unit
+  across the normal there; snapped to the move step (the tab's
+  `GizmoState::snap`, Ctrl/Cmd inverting), through okami-geometry's
+  `PrimitiveShape::push`, the primitive's `CsgShape` (`resized`) and
+  `Transform` (`moves`) written as it goes; a push leaving a side under
+  `LEAST_SIDE` keeps the last valid place. Let go (or the pointer gone):
+  `resized { entity, shape, size, translation }`, written by the
+  extension (`sceneText.setCsgSize`). Nothing hovered meanwhile.
 - `paint` (`Paint`): the painting tool (brushes.md, "As built (step
   4)"), on while brush mode is (`brush { on }`, csg.md §9): the grid
   painted is `brush_grid`'s (the selected one, or the one holding what's
@@ -336,18 +354,7 @@ out): moved by the same world offset, turned around the active one's start
 position, or scaled each in place; a `moved` each, all but the last `more`.
 No gizmo on a camera the view is at.
 
-**Geometry edit's gizmo** (csg.md §9 step 4): with faces selected
-(`SelectionState::elements`), `GizmoState::faces` puts a one-arrow gizmo
-(`Gizmo::single(2)`: no other axes, squares or middle box) on the active
-face's centre along its world normal (by the inverse transpose; each face
-keeping how far its own unit goes along it, `per_unit`, for a scaled
-primitive). A drag (`FaceDrag`) pushes every selected face by as much,
-snapped to `snap.translate`, through okami-geometry's
-`PrimitiveShape::push` (`push_to`), writing each primitive's `CsgShape`
-(`resized`) and `Transform` into the world as it goes; a push that would
-leave a side under `LEAST_SIDE` keeps the last valid place. Let go:
-`resized { entity, shape, size, translation }` per primitive, all but the
-last `more`, written by the extension (`sceneText.setCsgSize`) as one edit.
+No gizmo in geometry edit: its faces are dragged by `elements` (above).
 
 - **Gizmo mode** (`gizmo { mode }`; a drag in progress ends):
   - *translate*: the world point on the axis nearest the pointer's ray,

@@ -2,7 +2,7 @@
 
 use okami_block::{Block, In, Io, Out, Ports};
 use okami_ecs::{Entity, Parent, Query, PrefabIndex, Store};
-use okami_protocol::scene::{ComponentText, CsgElement, ElementKind, MadeRef, SceneCommand, SceneEvent, TabCommand, TabEvent};
+use okami_protocol::scene::{ComponentText, CsgElement, ElementKind, ElementPart, MadeRef, SceneCommand, SceneEvent, TabCommand, TabEvent};
 use okami_sim::{Csg, CsgShape, voxel::BrushMade};
 
 use super::{COMMANDS, EDITED, ELEMENT_PICKED, EditorTab, Edited, ElementHow, ElementPick, PICKED_FILE, PLAY_PHASE, PerTab, PickedFile, Play, Selected, commands_for};
@@ -89,6 +89,14 @@ impl SelectionState {
                 }
             }
             ElementHow::Remove => self.elements.retain(|e| !pick.elements.contains(e)),
+        }
+        // One face at a time: the last.
+        if let Some(last) = self.elements.iter().rposition(|e| matches!(e.part, ElementPart::Face(_))) {
+            let mut at = 0;
+            self.elements.retain(|e| {
+                at += 1;
+                at - 1 == last || !matches!(e.part, ElementPart::Face(_))
+            });
         }
     }
 }

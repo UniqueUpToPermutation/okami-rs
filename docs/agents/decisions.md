@@ -3858,3 +3858,16 @@ snap step, not the object's `grid` (csg.md said `grid`, but it is a
 rounding before CSG, 0.001-ish, too fine to drag by). The arrow shows in
 any of W/E/R until rotating and scaling elements come.
 
+
+## 2026-12-24: CSG faces are dragged, one at a time
+
+The owner, after trying step 4: a face is pushed by dragging the face
+itself, not a one-arrow gizmo on the selected faces, and only one face is
+selected at a time. In face mode a press selects the face under it and
+its drag pushes it, so nothing has to be selected first; faces have no
+box and Ctrl/Cmd doesn't add (`selection` keeps only the last face
+whatever it's told). The drag moved from `gizmo` to `elements`, which
+already keeps the object's solid to find the face pressed and where;
+`Gizmo::single` went with it. The pointer follows the normal's line
+through the point pressed, except a face seen nearly head-on, where that
+line hardly moves on screen: there dragging up pushes out.

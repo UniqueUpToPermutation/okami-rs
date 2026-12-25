@@ -46,7 +46,8 @@ pub struct ViewState {
     geometry: bool,
     select: ElementKind,
     /// A left press of geometry edit's is held: a click, or past
-    /// [`CLICK_SLOP`] a box.
+    /// [`CLICK_SLOP`] a box (in face mode: the face picked as it's
+    /// pressed, its drag `elements`' push).
     element_press: Option<ElementPress>,
     /// A left press of the painting tool's is held: its moves aren't the view's.
     paint_press: bool,
@@ -86,13 +87,14 @@ impl Default for ViewState {
 impl okami_ecs::Component for ViewState {}
 
 /// Geometry edit's left press, held: where it began, Ctrl/Cmd and Alt
-/// then, and whether it's become a box.
+/// then, and whether it's become a box; or face mode's, which never does.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct ElementPress {
     start: Vec2,
     ctrl: bool,
     alt: bool,
     boxing: bool,
+    face: bool,
 }
 
 impl ElementPress {
@@ -451,9 +453,23 @@ impl Block for View {
             for pointer in pointers.get(&tab).into_iter().flatten() {
                 // Geometry edit: a left press is a click, or dragged a box.
                 let at = Vec2::new(pointer.x, pointer.y);
+                // Face mode: the face is picked as it's pressed (one at a
+                // time), and its drag is `elements`' push, not a box.
                 if elements && pointer.kind == PointerKind::Down && pointer.button == PointerButton::Left && !pointer.shift && !pointer.space {
-                    state.element_press = Some(ElementPress { start: at, ctrl: pointer.ctrl, alt: pointer.alt, boxing: false });
+                    let face = state.select == ElementKind::Face;
+                    state.element_press = Some(ElementPress { start: at, ctrl: pointer.ctrl, alt: pointer.alt, boxing: false, face });
+                    if face {
+                        element_asks.insert(tab, ElementAsk::Click { x: at.x, y: at.y, toggle: false });
+                    }
                     continue;
+                }
+                if state.element_press.is_some_and(|p| p.face) {
+                    if matches!(pointer.kind, PointerKind::Up | PointerKind::Leave) {
+                        state.element_press = None;
+                    }
+                    if pointer.kind != PointerKind::Wheel {
+                        continue;
+                    }
                 }
                 if let Some(press) = &mut state.element_press {
                     match pointer.kind {

@@ -536,6 +536,7 @@ impl Block for EditorParallel {
             l[self.made_list].events,
             l[self.pick].events,
             l[self.selection].events,
+            l[self.elements].events,
         ] {
             l.connect(events, say)?;
         }

@@ -475,20 +475,20 @@ has `Hidden`. Editor state, never written to the file.
     the face hit too, for Properties' `Face: <name>`).
   - **Geometry edit:** the object selected, not a primitive of it (a
     primitive selected becomes its object, so too one chosen in the Scene
-    panel; its box not drawn, its cutters' wireframes are); the gizmo
-    only on selected faces (push and pull, below; vertices and edges move
-    in step 5). It selects **one kind at a time**,
+    panel; its box not drawn, its cutters' wireframes are); no gizmo
+    (faces are dragged, below; vertices and edges move in step 5). It selects **one kind at a time**,
     vertices, edges or faces (owner, 2026-12-24: like Blender's select
     modes; keys 1, 2, 3 and three toolbar buttons, `csg_edit { select }`,
     faces to start; switching keeps only the new kind's). A plain
     click selects the element of that kind under the pointer,
     Ctrl/Cmd-click adds to (or takes from) the selection, a click on
-    nothing clears it. **A left drag is a box** (owner, 2026-12-24; the
+    nothing clears it. **Faces one at a time** (owner, 2026-12-24): a
+    press selects the face under it, Ctrl/Cmd or not, and its drag pushes
+    it (below). For vertices and edges **a left drag is a box** (owner, 2026-12-24; the
     view turns with the right button then, as while painting): it selects
     the elements of the kind **wholly inside it**, in sight (owner,
     2026-12-24: a corner inside it; an edge with both ends inside it, a
-    point of it seen; a face seen inside it, every corner of it as the
-    solid has it inside it: a floor's top round a pit), Ctrl/Cmd adding, Ctrl/Cmd+Alt taking away; drawn while
+    point of it seen), Ctrl/Cmd adding, Ctrl/Cmd+Alt taking away; drawn while
     it's dragged. A face is the one seen under the pointer (the ray cast at
     the object's solid; a cutter's only where it cuts); a vertex the nearest
     of any primitive within reach of the pointer, on the object or just
@@ -501,20 +501,21 @@ has `Hidden`. Editor state, never written to the file.
     (vertex dots, edge lines, a face tint); selected ones are drawn in
     yellow. Shift pans, as everywhere. Leaving geometry edit clears the
     elements.
-- **Push and pull** (step 4, built 2026-12-24): faces selected, the gizmo
-  is one arrow on the active face (the last selected), along its normal,
-  in any of W/E/R for now. Dragging it moves every selected face along
-  its own normal by as much (snapped to the move snap step, the magnet's:
-  the object's `grid` is a rounding before CSG, too fine to drag by),
-  resizing its box or wedge: a box's face, or a wedge's bottom, back or
+- **Push and pull** (step 4, built 2026-12-24; by dragging the face
+  itself, owner, 2026-12-24, at first a one-arrow gizmo on the selected
+  faces): in face mode a left press on a face and a drag past a few
+  pixels moves it along its normal, following the pointer along the
+  normal's line (a face seen nearly head-on, where that line hardly moves
+  on screen, by dragging up and down instead), snapped to the move snap
+  step (the magnet's: the object's `grid` is a rounding before CSG, too
+  fine to drag by), resizing its box or wedge: a box's face, or a wedge's bottom, back or
   side, moves its own corners and no others (a wedge's slope tilts with
   its bottom or back, sharing their edges); a wedge's slope grows the
   wedge evenly about its bottom back edge, the slope moving parallel to
   itself (okami-geometry `PrimitiveShape::push`). Drawn live (the
-  primitives' `CsgShape` and `Transform` in the editor's world); let go,
-  `resized { entity, shape, size, translation }` per primitive, all but
-  the last `more`: one edit. A side pulled in below 0.01 stops the drag
-  where it last was.
+  primitive's `CsgShape` and `Transform` in the editor's world); let go,
+  `resized { entity, shape, size, translation }`: one edit. A side pulled
+  in below 0.01 stops the drag where it last was.
 - **Transforming:** W/E/R act on the selected elements, about their
   centre (a face or an edge is its vertices). Moving snaps to the
   object's `grid`. **Rotating a face tilts it** (about its centre, its
