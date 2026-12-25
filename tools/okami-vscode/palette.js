@@ -62,7 +62,7 @@ function paletteEmpty(editor, groups) {
   if (!editor.paintBase) return "Select a grid or a CSG object.";
   if (editor.paintBase === "csg") {
     const faces = (editor.elements || []).filter((e) => typeof e.face === "string").length;
-    if (!groups.length) return "No face brushes: the game has none, and no materials are built.";
+    if (!groups.length) return "No face brushes: the game has none, and the object uses no materials yet (drop one on a face).";
     if (!editor.csgGeometry) return "Object mode. Switch to geometry edit (Tab) to choose the faces a brush finishes.";
     return faces
       ? `${faces} face${faces === 1 ? "" : "s"} selected: click a brush to finish ${faces === 1 ? "it" : "them"} with it, Ctrl/Cmd-click to take ${faces === 1 ? "its brush" : "their brushes"} away.`
@@ -127,8 +127,9 @@ const materialKind = (path) => `material:${path}`;
 /**
  * The palette for a CSG object in brush mode (csg.md §9), in groups: the
  * game's face brush types (their defaults; `material` left out: it's the
- * materials' tiles), then a `material` tile per material built
- * (`materials`, content paths, each its thumbnail through `iconFile`).
+ * materials' tiles), then a `material` tile per material the object is
+ * finished with (`materials`, content paths, each its thumbnail through
+ * `iconFile`; `sceneText.csgMaterials`).
  * Each tile's `kind` names its brush (`faceBrushOf`), `label` what's shown.
  * @param {{ faceTypes: string[], materials: string[], iconFile: (image: string) => string | null }} editor
  * @param {(file: string) => string} toSrc

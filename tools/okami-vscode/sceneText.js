@@ -1773,6 +1773,54 @@ function faceBrushes(text, index) {
 }
 
 /**
+ * The materials CSG object `index` (or the object holding primitive
+ * `index`) is finished with: its own `brush`'s and its primitives' face
+ * brushes', each once, in the order met. A scene's own material
+ * (`#stone.material`) as the content path the palette uses,
+ * `<file>#stone.material`.
+ * @param {string} text @param {number | null} index @param {string} file
+ * @returns {string[]}
+ */
+function csgMaterials(text, index, file) {
+  if (index === null) return [];
+  const list = entities(text);
+  /** @type {SceneEntity | undefined} */
+  let object = list[index];
+  for (let hops = 0; object && !object.components.includes("Csg") && hops < list.length; hops++) {
+    const parent = object.parent;
+    object = parent === null ? undefined : list.find((e) => e.name === parent);
+  }
+  if (!object) return [];
+  /** @type {string[]} */
+  const found = [];
+  /** @param {any} brush */
+  const add = (brush) => {
+    if (!brush || typeof brush !== "object" || typeof brush.material !== "string") return;
+    if (brush.type !== undefined && brush.type !== "material") return;
+    const path = brush.material.startsWith("#") ? `${file}${brush.material}` : brush.material;
+    if (!found.includes(path)) found.push(path);
+  };
+  const lines = text.split("\n");
+  const range = entityRanges(lines)[object.index];
+  const table = range && tableRange(lines, range, "Csg");
+  if (table) {
+    for (let i = table[0] + 1; i < table[1]; ) {
+      const count = Math.max(1, valueLines(lines.slice(i, table[1])));
+      if (/^\s*brush\s*=/.test(lines[i])) {
+        const source = lines.slice(i, i + count).join("\n");
+        add(parseValue(source.slice(source.indexOf("=") + 1), true));
+      }
+      i += count;
+    }
+  }
+  const name = object.name;
+  for (const child of list.filter((e) => e.parent === name && e.components.includes("CsgShape"))) {
+    for (const brush of Object.values(faceBrushes(text, child.index))) add(brush);
+  }
+  return found;
+}
+
+/**
  * `text` with entity `index`'s face `face` finished by `brush` (`type` and
  * properties; null: its brush taken away, the object's then), as a
  * `faces.<face> = { ... }` line of its `[entity.CsgShape]`. Null if it has
@@ -2376,6 +2424,7 @@ module.exports = {
   removeComponentKey,
   csgObjectOf,
   faceBrushes,
+  csgMaterials,
   setFaceBrush,
   setFaceBrushes,
   faceModel,

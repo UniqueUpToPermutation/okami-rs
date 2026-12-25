@@ -1458,8 +1458,12 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   edit clears the elements): its face brushes (`csgGroups`): the game's face brush types
   (`editor.faceTypeNames`, from `OKAMI_DESCRIBE=brush_types`'s
   `face_types`, `material` left out) as `type:<name>` tiles, then a
-  `material:<path>` tile per material built (`editor.materialPaths`: the
-  thumbnails index's materials, their pictures); a click is
+  `material:<path>` tile per material the selected object already uses
+  (`editor.materialPaths` → `sceneText.csgMaterials`: its `Csg.brush`'s
+  and its primitives' `faces.*`, a scene's own `#x.material` as
+  `<file>#x.material`; their pictures from the thumbnails index; owner,
+  2026-12-24: not every material built; another reaches the object by a
+  drop on a face); a click is
   `editor.applyFaceBrush`: every face of `editor.elements` (the helper's
   `picked { elements }`, sent back with `select`) gets its brush
   (`faceBrushOf`: `{ type }`, or `{ type = "material", material }`, the

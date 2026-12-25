@@ -149,3 +149,18 @@ test("the palette finishes every selected face in one edit, or takes their brush
   assert.strictEqual(sceneText.setFaceBrushes(SCENE, [{ entity: 1, vertex: 2 }], null), null, "no face: nothing to write");
   assert.strictEqual(sceneText.setFaceBrushes(SCENE, [{ entity: 0, face: "top" }], { type: "lamp" }), null, "not a primitive");
 });
+
+test("the palette's materials are the object's own: its brush's and its faces'", () => {
+  const scene = [
+    '[[entity]]\nname = "room"\n[entity.Csg]\nbrush = { type = "material", material = "#stone.material" }\n',
+    '[[entity]]\nname = "floor"\nparent = "room"\n[entity.CsgShape]\nshape = { box = { size = [1, 1, 1] } }\n' +
+      'faces.top = { type = "material", material = "materials/tiles.gen.toml#tiles.material" }\n' +
+      'faces.left = { type = "lamp" }\nfaces.right = { material = "#stone.material" }\n',
+    '[[entity]]\nname = "lamp"\n[entity.Light]\n',
+  ].join("\n");
+  const want = ["scenes/a.scene.toml#stone.material", "materials/tiles.gen.toml#tiles.material"];
+  assert.deepStrictEqual(sceneText.csgMaterials(scene, 0, "scenes/a.scene.toml"), want, "the object");
+  assert.deepStrictEqual(sceneText.csgMaterials(scene, 1, "scenes/a.scene.toml"), want, "a primitive: its object's");
+  assert.deepStrictEqual(sceneText.csgMaterials(scene, 2, "scenes/a.scene.toml"), [], "not a CSG object");
+  assert.deepStrictEqual(sceneText.csgMaterials(scene, null, "scenes/a.scene.toml"), []);
+});

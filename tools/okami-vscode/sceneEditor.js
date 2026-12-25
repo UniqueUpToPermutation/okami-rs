@@ -418,7 +418,8 @@ function attach(context, panel, document, dir, rel, file, log) {
       if (helper && ready) helper.send({ type: "layers", layers });
     },
     // The palette's tiles for a CSG object: the game's face brush types,
-    // and every material built (by the content build's thumbnails).
+    // and the materials the object is finished with (its own brush's and
+    // its faces'; another reaches it by a drop on a face).
     faceTypeNames: () =>
       brushTypes
         .brushTypes(dir, sceneText.helperRun(dir), () => {
@@ -427,10 +428,7 @@ function attach(context, panel, document, dir, rel, file, log) {
           if (current === editor) changed.fire(undefined); // the palette too
         }, { log: (/** @type {string} */ line) => log.appendLine(line) })
         .faceTypes.map((t) => t.name),
-    materialPaths: () =>
-      Object.entries(content.readThumbnails(out).items)
-        .filter(([, item]) => item.kind === "material")
-        .map(([asset]) => asset),
+    materialPaths: () => sceneText.csgMaterials(pending ?? textOf(document), editor.selected, file),
     // A palette tile clicked in brush mode on a CSG object: the faces
     // selected (Shift-click) finished with its brush, or (`remove`) their
     // brushes taken away; one edit.
