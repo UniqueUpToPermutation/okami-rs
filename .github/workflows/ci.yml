@@ -1,22 +1,21 @@
 # okami's CI: clippy and every test on Linux, Windows and macOS, and the VS Code
-# extension's tests. Run for pull requests into main, by the merge queue on
-# what would be merged (`merge_group`: main is only changed through the
-# queue), and on main after a merge. See docs/agents/workflow.md, "CI".
+# extension's tests. Run only by the merge queue, on what would be merged
+# (`merge_group`: main is only changed through the queue), and by hand
+# (Actions ▸ CI ▸ Run workflow, on any branch). See docs/agents/workflow.md,
+# "CI".
+#
+# Pull requests start it too, but every job is skipped there: the queue
+# takes a pull request only once its required check has passed on it, and
+# a skipped job counts as passed. The one required check is `CI result`,
+# which waits for the others (a skipped matrix job never gets its
+# per-system names, so those can't be required).
 name: CI
 
 on:
   pull_request:
     branches: [main]
   merge_group:
-  push:
-    branches: [main]
   workflow_dispatch:
-
-# A newer push to a pull request cancels its older run; the queue's and
-# main's runs always finish.
-concurrency:
-  group: ci-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -34,6 +33,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
+    if: github.event_name != 'pull_request'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     steps:
@@ -87,6 +87,7 @@ jobs:
 
   extension:
     name: VS Code extension
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -97,3 +98,17 @@ jobs:
       - name: Test
         working-directory: tools/okami-vscode
         run: npm test
+
+  # The merge queue's one required check: passed only if every job above
+  # passed. Skipped on pull requests (counted as passed there).
+  result:
+    name: CI result
+    needs: [rust, extension]
+    if: always() && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every job passed
+        run: |
+          echo 'rust: ${{ needs.rust.result }}, extension: ${{ needs.extension.result }}'
+          test '${{ needs.rust.result }}' = success
+          test '${{ needs.extension.result }}' = success

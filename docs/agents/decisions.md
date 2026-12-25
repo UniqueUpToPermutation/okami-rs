@@ -4006,3 +4006,10 @@ process). CI's tests therefore run under cargo-nextest, a process per test,
 as wgpu's own CI does: a driver crash fails one test, named, and the
 registries' global state is never shared between tests. Doc tests run apart
 (`cargo test --doc`), since nextest skips them.
+
+Then CI was made to run only in the merge queue (and by hand), the owner
+finding a run before merging overkill. Pull requests start the workflow
+with every job skipped, since the queue takes a pull request only once its
+required check passed on it; that check is one `CI result` job needing the
+others, because skipped matrix jobs never get their per-system names.
+Pushes to `main` no longer run it: the queue tested that very commit.
