@@ -317,9 +317,9 @@ pub struct Face<'a> {
     pub name: &'a str,
     /// Which way it faces, unit length.
     pub normal: Vec3,
-    /// What's left of it after CSG: convex polygons, counter-clockwise
-    /// seen from the front. Several where cuts split it.
-    pub polygons: Vec<Vec<Vec3>>,
+    /// What's left of it after CSG, as triangles counter-clockwise seen
+    /// from the front (its outline and holes: `CsgPolygon`).
+    pub triangles: Vec<[Vec3; 3]>,
     pub area: f32,
     /// Its middle (by area).
     pub centre: Vec3,
@@ -762,16 +762,16 @@ impl Block for CsgKeeper {
 /// `polygons` (a face's, after CSG) as a face brush type sees them.
 fn face_of<'a>(object: Entity, primitive: Entity, name: &'a str, polygons: &[&okami_geometry::CsgPolygon]) -> Face<'a> {
     let normal = polygons.first().map_or(Vec3::Y, |p| p.plane.normal.as_vec3());
+    let triangles: Vec<[Vec3; 3]> =
+        polygons.iter().flat_map(|p| p.triangles()).map(|t| t.map(|v| v.as_vec3())).collect();
     let (mut area, mut weighted) = (0.0, Vec3::ZERO);
-    for p in polygons {
-        let a = p.area() as f32;
-        let middle = p.vertices.iter().map(|v| v.as_vec3()).sum::<Vec3>() / p.vertices.len().max(1) as f32;
-        area += a;
-        weighted += middle * a;
+    for &[a, b, c] in &triangles {
+        let size = (b - a).cross(c - a).length() * 0.5;
+        area += size;
+        weighted += (a + b + c) / 3.0 * size;
     }
     let centre = if area > 0.0 { weighted / area } else { Vec3::ZERO };
-    let polygons = polygons.iter().map(|p| p.vertices.iter().map(|v| v.as_vec3()).collect()).collect();
-    Face { object, primitive, name, normal, polygons, area, centre }
+    Face { object, primitive, name, normal, triangles, area, centre }
 }
 
 /// What a face brush type made, under `object`: their ids.

@@ -3888,3 +3888,23 @@ kept until an edit needs walking round vertices. The crossing check is
 pairwise over triangles with a box test, fine for brushes of tens of
 faces. A press on the gizmo takes it, so in the small test view clicks
 beside a selected vertex had to move.
+
+## 2026-12-24: a CSG face is one polygon again after the BSP
+
+The owner saw many needless lines on the courtyard's floor. The csg.js
+BSP splits a polygon along every node plane it spans, across its whole
+width, and never joins the pieces: the floor's top was 54 pieces and 159
+triangles. Kept the BSP (robust, already tested) and merged each face's
+pieces after it instead of choosing split planes better (helps a little)
+or a new boolean method (cuts only where surfaces meet, but a rewrite
+needing exact arithmetic). Shared edges cancel, the boundary is traced
+into outlines and holes, then T-junctions are mended once more, so only
+neighbours' real corners stay in edges. Triangulated by `earcut` (the
+Mapbox algorithm; holes handled, no panics on bad geometry, only on bad
+hole indices, which we make), its triangles split where a ring vertex
+lies on an edge, since earcut drops vertices on straight stretches. A
+merge that doesn't cover the pieces' area keeps the pieces. Loops are
+traced in a fixed order (`BTreeMap`s), as the same edits must make the
+same solid. `Face.polygons` became `Face.triangles` for game brush types,
+as the polygons are no longer convex. The courtyard: 1009 polygons and
+2278 triangles became 85 and 288.

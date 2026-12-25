@@ -52,6 +52,8 @@ winit = "0.30"
 # other (okami_engine::window). Same major version as winit's and wgpu's.
 raw-window-handle = { version = "0.6", features = ["std"] }
 glam = { version = "0.34", features = ["bytemuck", "serde"] }
+# Polygons with holes into triangles (the CSG's faces once merged).
+earcut = "0.4"
 bytemuck = { version = "1.25", features = ["derive"] }
 pollster = "1.0"
 thiserror = "2"

@@ -42,6 +42,7 @@ mod collider;
 mod contact;
 mod convex;
 mod csg;
+mod csg_faces;
 mod csg_mesh;
 mod frustum;
 mod gjk;

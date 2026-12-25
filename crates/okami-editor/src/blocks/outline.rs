@@ -89,12 +89,15 @@ impl Outline {
         let children = children.map(|c| c.as_slice()).unwrap_or_default();
         let solid = object_solid(csg, children, |e| placed.get(e));
         for polygon in solid.polygons.iter().filter(|p| p.face.primitive == primitive.to_bits() && p.face.face == face) {
-            let points: Vec<Vec3> = polygon.vertices.iter().map(|v| world.transform_point3(v.as_vec3())).collect();
-            for i in 1..points.len().saturating_sub(1) {
-                layer.triangle(points[0], points[i], points[i + 1], FACE_FILL);
+            let place = |v: glam::DVec3| world.transform_point3(v.as_vec3());
+            for [a, b, c] in polygon.triangles() {
+                layer.triangle(place(a), place(b), place(c), FACE_FILL);
             }
-            for (i, &a) in points.iter().enumerate() {
-                layer.line_width(a, points[(i + 1) % points.len()], OUTLINE_WIDTH, FACE_EDGE);
+            // Its outline and holes: the face's own edges, not its triangles'.
+            for ring in polygon.rings() {
+                for (i, &a) in ring.iter().enumerate() {
+                    layer.line_width(place(a), place(ring[(i + 1) % ring.len()]), OUTLINE_WIDTH, FACE_EDGE);
+                }
             }
         }
     }

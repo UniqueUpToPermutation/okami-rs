@@ -12,6 +12,10 @@
 //!   the tree's nodes in a `Vec` walked with explicit stacks (a big level
 //!   never overflows a thread's stack), and every split keeps its
 //!   polygon's [`FaceId`].
+//! - The BSP leaves a face in many pieces, cut along the planes of
+//!   everything near it; once built, each face's pieces are merged back
+//!   into one polygon per region, holes and all (`csg_faces`), so a face
+//!   is its own outline, triangulated once.
 //! - The result is closed: T-junctions (a vertex of one polygon in the
 //!   middle of another's edge) are mended, and polygons are triangulated
 //!   without zero-area triangles, so a collider gets a watertight mesh.
@@ -20,6 +24,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use glam::{DVec3, Mat4, Vec3};
 
+use crate::csg_faces;
 use crate::csg_mesh::{MeshShape, SplitFaces};
 
 /// How far from a plane a point still counts as on it (world units).
@@ -305,7 +310,7 @@ impl CsgPrimitive {
                 vertices.reverse();
                 plane = plane.flipped();
             }
-            polygons.push(CsgPolygon { vertices, plane, face: FaceId { primitive: self.id, face: index as u8 } });
+            polygons.push(CsgPolygon { vertices, holes: Vec::new(), plane, face: FaceId { primitive: self.id, face: index as u8 } });
         }
         // Flattened onto fewer than four planes: no volume.
         (polygons.len() >= 4 && solid_volume(&polygons) > PLANE_EPSILON).then_some(polygons)
@@ -336,7 +341,7 @@ impl CsgPrimitive {
                     vertices.pop();
                 }
                 let Some(plane) = Plane::through(&vertices) else { continue };
-                polygons.push(CsgPolygon { vertices, plane, face: FaceId { primitive: self.id, face: index as u8 } });
+                polygons.push(CsgPolygon { vertices, holes: Vec::new(), plane, face: FaceId { primitive: self.id, face: index as u8 } });
             }
         }
         (polygons.len() >= 4 && solid_volume(&polygons) > PLANE_EPSILON).then_some(polygons)
@@ -382,11 +387,16 @@ impl Plane {
     }
 }
 
-/// A convex polygon of a solid, its vertices anticlockwise seen from
-/// outside, and the face it came from.
+/// A polygon of a solid and the face it came from. While the BSP works,
+/// convex and without holes; in a built [`CsgSolid`], one region of a face
+/// (its pieces merged, `csg_faces`): its outline anticlockwise seen from
+/// outside, convex or not, and its holes clockwise. Either ring may have
+/// vertices along a straight edge (where a neighbour has a corner).
 #[derive(Clone, Debug, PartialEq)]
 pub struct CsgPolygon {
     pub vertices: Vec<DVec3>,
+    /// Holes in it (where something stands on it, or was cut through it).
+    pub holes: Vec<Vec<DVec3>>,
     pub plane: Plane,
     pub face: FaceId,
 }
@@ -394,16 +404,29 @@ pub struct CsgPolygon {
 impl CsgPolygon {
     fn flip(&mut self) {
         self.vertices.reverse();
+        self.holes.iter_mut().for_each(|h| h.reverse());
         self.plane = self.plane.flipped();
     }
 
-    /// Its area.
+    /// Its outline, then its holes.
+    pub fn rings(&self) -> impl Iterator<Item = &Vec<DVec3>> {
+        std::iter::once(&self.vertices).chain(&self.holes)
+    }
+
+    /// Its area (the holes' taken away).
     pub fn area(&self) -> f64 {
-        let mut twice = DVec3::ZERO;
-        for i in 1..self.vertices.len().saturating_sub(1) {
-            twice += (self.vertices[i] - self.vertices[0]).cross(self.vertices[i + 1] - self.vertices[0]);
-        }
-        twice.dot(self.plane.normal).abs() * 0.5
+        (self.rings().map(|r| csg_faces::loop_area(r, self.plane.normal)).sum::<f64>() * 0.5).abs()
+    }
+
+    /// Whether `point` (on its plane) is inside it, and not in a hole.
+    pub fn contains(&self, point: DVec3) -> bool {
+        self.rings().filter(|r| csg_faces::ring_contains(r, self.plane.normal, point)).count() % 2 == 1
+    }
+
+    /// Its triangles, anticlockwise seen from outside, none of zero area,
+    /// every vertex of its rings used (so neighbours meet without cracks).
+    pub fn triangles(&self) -> Vec<[DVec3; 3]> {
+        csg_faces::face_triangles(self)
     }
 }
 
@@ -465,10 +488,10 @@ fn split(plane: &Plane, polygon: CsgPolygon, coplanar: (To, To), mut put: impl F
                 }
             }
             if front.len() >= 3 {
-                put(To::Front, CsgPolygon { vertices: front, plane: polygon.plane, face: polygon.face });
+                put(To::Front, CsgPolygon { vertices: front, holes: Vec::new(), plane: polygon.plane, face: polygon.face });
             }
             if back.len() >= 3 {
-                put(To::Back, CsgPolygon { vertices: back, plane: polygon.plane, face: polygon.face });
+                put(To::Back, CsgPolygon { vertices: back, holes: Vec::new(), plane: polygon.plane, face: polygon.face });
             }
         }
     }
@@ -659,7 +682,11 @@ impl CsgSolid {
         }
         let mut polygons = solid.all_polygons();
         polygons.retain(|p| p.area() > WELD * WELD);
-        Self { polygons: close(polygons) }
+        // Each face's pieces made one again, then the T-junctions their
+        // corners make in neighbours' edges mended.
+        let mut polygons = csg_faces::merge_faces(close(polygons));
+        csg_faces::mend(&mut polygons);
+        Self { polygons }
     }
 
     /// Its polygons by the face they came from.
@@ -676,7 +703,7 @@ impl CsgSolid {
         let mut out = Vec::new();
         for polygon in &self.polygons {
             let normal = polygon.plane.normal.as_vec3();
-            for [a, b, c] in triangulate(&polygon.vertices, polygon.plane.normal) {
+            for [a, b, c] in polygon.triangles() {
                 out.push(CsgTriangle { corners: [a.as_vec3(), b.as_vec3(), c.as_vec3()], normal, face: polygon.face });
             }
         }
@@ -709,13 +736,7 @@ impl CsgSolid {
             if t < 0.0 || best.is_some_and(|(_, b)| t >= b) {
                 continue;
             }
-            let point = origin + direction * t;
-            let n = polygon.vertices.len();
-            let inside = (0..n).all(|i| {
-                let (a, b) = (polygon.vertices[i], polygon.vertices[(i + 1) % n]);
-                (b - a).cross(point - a).dot(normal) >= -PLANE_EPSILON
-            });
-            if inside {
+            if polygon.contains(origin + direction * t) {
                 best = Some((polygon.face, t));
             }
         }
@@ -727,8 +748,7 @@ impl CsgSolid {
 /// tetrahedron from the origin per triangle of a fan).
 fn solid_volume(polygons: &[CsgPolygon]) -> f64 {
     let mut six = 0.0;
-    for polygon in polygons {
-        let v = &polygon.vertices;
+    for v in polygons.iter().flat_map(CsgPolygon::rings) {
         for i in 1..v.len().saturating_sub(1) {
             six += v[0].dot(v[i].cross(v[i + 1]));
         }
@@ -785,45 +805,6 @@ fn close(mut polygons: Vec<CsgPolygon>) -> Vec<CsgPolygon> {
         polygon.vertices = with;
     }
     polygons
-}
-
-/// A convex polygon (possibly with vertices along its edges) as triangles
-/// with area: ears clipped, never one of zero area, and never a diagonal
-/// with a vertex on it (that vertex's neighbours would meet a T-junction).
-/// If no such ear is left, the rest is fanned from its middle.
-fn triangulate(vertices: &[DVec3], normal: DVec3) -> Vec<[DVec3; 3]> {
-    let mut left: Vec<DVec3> = vertices.to_vec();
-    let mut out = Vec::with_capacity(left.len().saturating_sub(2));
-    let area = |a: DVec3, b: DVec3, c: DVec3| (b - a).cross(c - b).dot(normal);
-    let on_segment = |v: DVec3, a: DVec3, b: DVec3| {
-        let along = b - a;
-        let t = (v - a).dot(along) / along.length_squared();
-        t > 0.0 && t < 1.0 && (a + along * t).distance(v) < WELD
-    };
-    while left.len() > 3 {
-        let n = left.len();
-        let ear = (0..n).find(|&i| {
-            let (a, b, c) = (left[(i + n - 1) % n], left[i], left[(i + 1) % n]);
-            area(a, b, c) > WELD * WELD && !left.iter().any(|&v| v != a && v != c && on_segment(v, a, c))
-        });
-        let Some(i) = ear else {
-            // Fanned from the middle: every vertex used, none of zero area.
-            let middle = left.iter().sum::<DVec3>() / n as f64;
-            for i in 0..n {
-                let (a, b) = (left[i], left[(i + 1) % n]);
-                if area(middle, a, b) > WELD * WELD {
-                    out.push([middle, a, b]);
-                }
-            }
-            return out;
-        };
-        out.push([left[(i + n - 1) % n], left[i], left[(i + 1) % n]]);
-        left.remove(i);
-    }
-    if left.len() == 3 && area(left[0], left[1], left[2]) > WELD * WELD {
-        out.push([left[0], left[1], left[2]]);
-    }
-    out
 }
 
 #[cfg(test)]
@@ -1055,7 +1036,8 @@ mod tests {
             DVec3::new(0.0, 0.5, 0.0),
             DVec3::new(-2.0, 0.5, 0.0),
         ];
-        let triangles = triangulate(&v, DVec3::Z);
+        let polygon = CsgPolygon { vertices: v.to_vec(), holes: Vec::new(), plane: Plane::through(&v).unwrap(), face: FaceId { primitive: 1, face: 0 } };
+        let triangles = polygon.triangles();
         let area: f64 = triangles.iter().map(|[a, b, c]| (b - a).cross(c - a).z * 0.5).sum();
         assert!(close_to(area, 4.0) && triangles.iter().all(|[a, b, c]| (b - a).cross(c - a).z > 1e-9));
         assert!(triangles.iter().any(|t| t.contains(&v[3])), "the middle one used");

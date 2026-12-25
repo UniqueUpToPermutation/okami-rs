@@ -8,3 +8,5 @@ license.workspace = true
 [dependencies]
 # Vectors and matrices: the workspace's math (WorldTransform is a glam Mat4).
 glam.workspace = true
+# Triangulates a CSG face (outline and holes) once its pieces are merged.
+earcut.workspace = true

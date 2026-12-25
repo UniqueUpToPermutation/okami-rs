@@ -219,9 +219,24 @@ Tangents from the projection, for normal maps.
 - Closing: vertices welded (1e-6), then every vertex lying on another
   polygon's edge inserted into it. O(edges × vertices) with a box test:
   fine for rooms; a spatial hash if levels grow large.
-- Triangulation: ears whose new diagonal has no vertex on it (else a
-  T-junction inside the face), never zero-area; if none is left, a fan
-  from the middle.
+- **One polygon per face** (`csg_faces`, 2026-12-24): the BSP cuts a face
+  along the planes of everything near it, wherever they reach, and never
+  joins the pieces again (the courtyard's floor top was 54 pieces, the
+  whole object 1009 polygons and 2278 triangles). Once closed, each
+  face's pieces are merged: the edges two pieces share appear once each
+  way and cancel; what's left is traced into loops (the face on the left,
+  turning furthest left where loops touch at a point), vertices along
+  straight stretches dropped, loops sorted into outlines (anticlockwise)
+  and holes (clockwise, each in the smallest outline around it). Then
+  T-junctions are mended again against what's left, so only real corners
+  of neighbours go back into edges. A `CsgPolygon` is then a region of
+  a face, convex or not, with `holes`. A merge whose triangles don't
+  cover the pieces' area keeps the pieces. The courtyard: 85 polygons,
+  288 triangles, the floor's top one polygon with 5 holes.
+- Triangulation: the `earcut` crate (Mapbox's, outlines with holes),
+  then any triangle with a ring's vertex along an edge split there (earcut
+  drops vertices on straight stretches; neighbours need them: no cracks),
+  none of zero area.
 - Tests: volumes of union, subtract, intersect; a wedge's slope; a hole's
   faces are the cutter's, facing into it; subtractions after unions
   whatever the order; T-junctions mended (every edge meets its reverse);
@@ -299,8 +314,8 @@ Tangents from the projection, for normal maps.
 - `Game::face_brush_type::<P>(name, make)`, `make(&P, &Face) -> FaceMade`.
   `P` is read from the brush's fields (other than `type`), missing ones
   from `P::default()`. `Face { object, primitive, name, normal,
-  polygons, area, centre }` is in the object's space (convex polygons,
-  counter-clockwise from the front; several where cuts split the face).
+  triangles, area, centre }` is in the object's space (its triangles,
+  counter-clockwise from the front; once a face's polygons, convex).
   `FaceMade { look: Option<MaterialBrush>, entities: Vec<MadeEntity> }`:
   `FaceMade::drawn(brush)`, `hidden()` (not drawn, still collides),
   `default()` (the checker), `.with(entity)`. Its entities go under the
@@ -580,7 +595,8 @@ faces.top = { type = "material", material = "#stone.material" }
   new faces (`f<n>`) given the same brush, written as their own
   `faces.f<n>` lines.
 - **Coplanar faces aren't merged** (owner, 2026-12-24): faces that end
-  up in one plane stay separate faces. A line eraser tool, removing the
+  up in one plane stay separate faces (the pieces the BSP cuts one face
+  into are merged: §3, "One polygon per face"; different faces never). A line eraser tool, removing the
   edge between two faces, can come later.
 
 ### Steps
