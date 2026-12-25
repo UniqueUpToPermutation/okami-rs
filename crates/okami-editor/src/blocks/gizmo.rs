@@ -4,13 +4,15 @@ use okami_block::{Block, In, Io, Out, Ports};
 use okami_ecs::{Entity, Parent, Query, PrefabIndex, Store, WorldTransform};
 use okami_protocol::scene::MadeRef;
 use okami_sim::voxel::BrushMade;
-use okami_protocol::scene::{GizmoMode, Pointer, PointerButton, PointerKind, SceneCommand, SceneEvent, Snap, TabCommand, TabEvent};
+use okami_protocol::scene::{CsgElement, ElementPart, GizmoMode, Pointer, PointerButton, PointerKind, SceneCommand, SceneEvent, Snap, TabCommand, TabEvent};
+use okami_geometry::PrimitiveShape;
+use okami_sim::{CsgShape, csg::ShapeKind};
 use okami_visual::{
     CameraQuery, DebugDraw, PlacedCamera, Transform,
     glam::{EulerRot, Mat4, Quat, Vec2, Vec3},
 };
 
-use super::{COMMANDS, EDITED, EditorTab, Edited, PLAY_PHASE, POINTER_LEFT, PerTab, Play, SIZE, Scenes2D, Selected, commands_for};
+use super::{COMMANDS, EDITED, EditorTab, Edited, PLAY_PHASE, POINTER_LEFT, PerTab, Play, SIZE, Scenes2D, Selected, SelectionState, commands_for};
 use crate::gizmo::{AXES, Gizmo, Handle};
 
 /// A selected entity a gizmo drag moves, as it was when the drag began.
@@ -64,6 +66,45 @@ struct Drag {
     ctrl: bool,
 }
 
+/// A CSG primitive whose faces a geometry-edit drag pushes, as it was when
+/// the drag began.
+#[derive(Debug, Clone)]
+struct Pushed {
+    entity: Entity,
+    /// Its place in the file.
+    index: usize,
+    start_shape: CsgShape,
+    start: Transform,
+    /// Its faces pushed, each with how many world units along its normal
+    /// one of its own units is (a scaled primitive's differ).
+    faces: Vec<(u8, f32)>,
+    /// As the drag has made it.
+    now_shape: CsgShape,
+    now: Transform,
+}
+
+/// Geometry edit's gizmo being dragged: the selected faces pushed along
+/// their normals, all by as much.
+#[derive(Debug, Clone)]
+struct FaceDrag {
+    /// The gizmo when the drag began: on the active face, along its normal
+    /// (its axis 2).
+    gizmo: Gizmo,
+    /// Where along the normal the pointer was then.
+    along: f32,
+    pushed: Vec<Pushed>,
+    /// How far the faces have gone (world units).
+    distance: f32,
+    moved: bool,
+    ctrl: bool,
+}
+
+/// The least a primitive's side may be pulled in to.
+const LEAST_SIDE: f32 = 0.01;
+
+/// CSG primitives: their shape, where they are in their object, their object.
+type CsgShapes = Query<(CsgShape, Option<Transform>, Option<Parent>)>;
+
 /// The selected entities, their place in the file (none: a brush made
 /// it) and where they are.
 type SelectedQuery = Query<(Selected, Option<PrefabIndex>, Option<WorldTransform>)>;
@@ -96,6 +137,7 @@ pub struct GizmoState {
     snap: Snap,
     hover: Option<Handle>,
     drag: Option<Drag>,
+    face_drag: Option<FaceDrag>,
     /// A press that isn't the gizmo's is held: no hovering meanwhile.
     pressed: bool,
     generation: u64,
@@ -105,7 +147,7 @@ pub struct GizmoState {
 
 impl Default for GizmoState {
     fn default() -> Self {
-        Self { mode: GizmoMode::Translate, brush: false, geometry: false, snap: Snap::default(), hover: None, drag: None, pressed: false, generation: 0, current: None }
+        Self { mode: GizmoMode::Translate, brush: false, geometry: false, snap: Snap::default(), hover: None, drag: None, face_drag: None, pressed: false, generation: 0, current: None }
     }
 }
 
@@ -152,9 +194,14 @@ pub struct GizmoBlock {
     pub pixel_grids: In<super::paint::PixelGrids>,
     #[input]
     pub marks: In<Query<(Selected,)>>,
-    /// CSG objects: geometry edit on one hides the gizmo.
+    /// CSG objects: geometry edit on one puts the gizmo on its selected
+    /// faces (pushing them), else none.
     #[input]
     pub csgs: In<Query<(okami_sim::Csg,)>>,
+    #[input]
+    pub shapes: In<CsgShapes>,
+    #[input]
+    pub selections: In<Query<(EditorTab, Option<SelectionState>)>>,
     #[input]
     pub worlds: In<Query<(WorldTransform,)>>,
     #[input]
@@ -163,6 +210,9 @@ pub struct GizmoBlock {
     pub states: Out<Store<GizmoState>>,
     #[output]
     pub moves: Out<Store<Transform>>,
+    /// Primitives resized by pushing their faces.
+    #[output]
+    pub resized: Out<Store<CsgShape>>,
     #[output(provides = POINTER_LEFT)]
     pub left: Out<PerTab<Vec<Pointer>>>,
     #[output]
@@ -188,7 +238,96 @@ impl GizmoState {
 
     /// The gizmo handle under the pointer, or being dragged.
     pub fn active_handle(&self) -> Option<Handle> {
-        self.drag.as_ref().map(|d| d.handle).or(self.hover)
+        self.face_drag.as_ref().map(|_| Handle::Axis(2)).or(self.drag.as_ref().map(|d| d.handle)).or(self.hover)
+    }
+
+    /// Geometry edit's gizmo: on the selected faces' active one (the last
+    /// selected), along its normal; and the primitives they're faces of.
+    fn faces(scene: &Scene, elements: &[CsgElement], shapes: &CsgShapes) -> Option<(Gizmo, Vec<Pushed>)> {
+        let (shapes, worlds) = (shapes.view(), scene.worlds.view());
+        let mut pushed: Vec<Pushed> = Vec::new();
+        let mut active = None;
+        for element in elements {
+            let ElementPart::Face(name) = &element.part else { continue };
+            let Some(entity) = scene.edited.entity(scene.indices, element.entity) else { continue };
+            let Some((shape, transform, parent)) = shapes.get(entity) else { continue };
+            let start = transform.copied().unwrap_or_default();
+            let object = parent.and_then(|p| worlds.get(p.get())).map_or(Mat4::IDENTITY, |(w,)| w.matrix());
+            let to_world = object * start.to_matrix();
+            let primitive = shape.primitive();
+            let Some(face) = primitive.face(name) else { continue };
+            let Some((centre, normal)) = primitive.face_frame(face) else { continue };
+            // The normal in the world (normals go by the inverse transpose),
+            // and how far a unit along the face's own normal goes along it.
+            let world_normal = to_world.inverse().transpose().transform_vector3(normal).normalize_or_zero();
+            let per_unit = to_world.transform_vector3(normal).dot(world_normal);
+            if world_normal == Vec3::ZERO || per_unit.is_nan() || per_unit <= 1e-6 {
+                continue;
+            }
+            active = Some((to_world.transform_point3(centre), world_normal));
+            match pushed.iter_mut().find(|p| p.entity == entity) {
+                Some(p) => p.faces.push((face, per_unit)),
+                None => pushed.push(Pushed {
+                    entity,
+                    index: element.entity,
+                    start_shape: shape.clone(),
+                    start,
+                    faces: vec![(face, per_unit)],
+                    now_shape: shape.clone(),
+                    now: start,
+                }),
+            }
+        }
+        let (origin, normal) = active?;
+        if origin.distance(scene.view.eye) < scene.view.camera.near {
+            return None;
+        }
+        let (u, v) = normal.any_orthonormal_pair();
+        let gizmo = Gizmo::new(GizmoMode::Translate, origin, [u, v, normal], &scene.view, scene.size).single(2);
+        pushed.sort_by_key(|p| p.index);
+        Some((gizmo, pushed))
+    }
+
+    /// The faces pushed as the pointer at `at` makes them: each along its
+    /// own normal by as much as the pointer went along the active one's
+    /// (snapped); none if any primitive would be pulled in to nothing (it
+    /// stays where it last was).
+    fn push_to(&mut self, mut drag: FaceDrag, at: Vec2, resized: &mut Store<CsgShape>, moves: &mut Store<Transform>) -> Option<SceneEvent> {
+        let snapping = self.snap.on != drag.ctrl;
+        let step = self.snap.translate;
+        let along = drag.gizmo.along(drag.gizmo.axes[2], at);
+        let distance = along.map(|along| {
+            let d = along - drag.along;
+            if snapping && step.is_finite() && step > 0.0 { (d / step).round() * step } else { d }
+        });
+        let made: Option<Vec<(PrimitiveShape, Vec3)>> = distance.and_then(|distance| {
+            drag.pushed
+                .iter()
+                .map(|p| {
+                    p.faces.iter().try_fold((p.start_shape.primitive(), Vec3::ZERO), |(shape, shift), &(face, per_unit)| {
+                        let (shape, moved) = shape.push(face, distance / per_unit, LEAST_SIDE)?;
+                        Some((shape, shift + moved))
+                    })
+                })
+                .collect()
+        });
+        let (Some(distance), Some(made)) = (distance, made) else {
+            self.face_drag = Some(drag);
+            return None;
+        };
+        for (pushed, (shape, shift)) in drag.pushed.iter_mut().zip(made) {
+            pushed.now_shape = CsgShape { shape: ShapeKind::from(shape), ..pushed.start_shape.clone() };
+            pushed.now = pushed.start;
+            pushed.now.translation = pushed.start.translation + pushed.start.rotation * (pushed.start.scale * shift);
+            resized.set(pushed.entity, pushed.now_shape.clone());
+            moves.set(pushed.entity, pushed.now);
+        }
+        drag.distance = distance;
+        let first = !drag.moved;
+        drag.moved = true;
+        let entity = drag.pushed.first().map(|p| p.index);
+        self.face_drag = Some(drag);
+        entity.filter(|_| first).map(|entity| SceneEvent::Moving { entity })
     }
 
     /// The gizmo on the active entity, if it's placed.
@@ -417,6 +556,7 @@ impl Block for GizmoBlock {
             io.read(self.cameras),
         );
         let scenes_2d = io.read(self.scenes_2d);
+        let (shapes, selections) = (io.read(self.shapes), io.read(self.selections));
         let mut lefts = PerTab::new();
         for (tab, (EditorTab { id }, state)) in tabs.view().iter() {
             let mut state = state.cloned().unwrap_or_default();
@@ -426,16 +566,19 @@ impl Block for GizmoBlock {
                     SceneCommand::Gizmo { mode } if mode != state.mode => {
                         state.mode = mode;
                         state.drag = None;
+                        state.face_drag = None;
                         state.hover = None;
                     }
                     SceneCommand::Brush { on } if on != state.brush => {
                         state.brush = on;
                         state.drag = None;
+                        state.face_drag = None;
                         state.hover = None;
                     }
                     SceneCommand::CsgEdit { geometry, .. } if geometry != state.geometry => {
                         state.geometry = geometry;
                         state.drag = None;
+                        state.face_drag = None;
                         state.hover = None;
                     }
                     SceneCommand::Snap(snap) => state.snap = snap,
@@ -445,6 +588,7 @@ impl Block for GizmoBlock {
             let edited = edited_all.get(&tab).copied().unwrap_or_default();
             if std::mem::replace(&mut state.generation, edited.generation) != edited.generation || phase.playing() {
                 state.drag = None;
+                state.face_drag = None;
                 state.hover = None;
             }
             let (width, height) = sizes.get(id).copied().unwrap_or(crate::module::SIZE);
@@ -463,19 +607,29 @@ impl Block for GizmoBlock {
             };
             // Painting a grid (brush mode on, a grid selected): no gizmo,
             // every pointer event the view's and the painting tool's.
-            // Geometry edit on a CSG object: none either (its clicks pick elements).
-            let painting = state.brush
-                && (super::paint::brush_grid(&edited, &io.read(self.grids), &io.read(self.pixel_grids), &io.read(self.marks), &parents).is_some()
-                    || state.geometry && super::hide_made::brush_csg(edited.root, &io.read(self.marks), &parents, &io.read(self.csgs)).is_some());
+            // Geometry edit on a CSG object: the gizmo on its selected faces
+            // (pushing them), else none (its clicks pick elements).
+            let geometry = state.brush
+                && state.geometry
+                && super::hide_made::brush_csg(edited.root, &io.read(self.marks), &parents, &io.read(self.csgs)).is_some();
+            let painting = geometry
+                || state.brush
+                    && super::paint::brush_grid(&edited, &io.read(self.grids), &io.read(self.pixel_grids), &io.read(self.marks), &parents).is_some();
             let found = if phase.playing() || painting { None } else { state.find(&scene) };
+            let elements = selections.view().get(tab).and_then(|(_, s)| s.map(|s| s.elements().to_vec())).unwrap_or_default();
+            let faces = if geometry && !phase.playing() { GizmoState::faces(&scene, &elements, &shapes) } else { None };
+            if faces.is_none() {
+                state.face_drag = None;
+            }
             // Another entity active now (selected anew): the drag is over.
             if state.drag.as_ref().is_some_and(|d| found.is_none_or(|(e, _, _)| e != d.entity)) {
                 state.drag = None;
             }
-            state.current = found.map(|(_, _, g)| g);
+            state.current = found.map(|(_, _, g)| g).or(faces.as_ref().map(|(g, _)| *g));
 
             let mut left = Vec::new();
             let mut moves = io.write(self.moves);
+            let mut resized = io.write(self.resized);
             let mut events = Vec::new();
             for command in commands_for(&commands, id) {
                 let SceneCommand::Pointer(pointer) = command else { continue };
@@ -486,18 +640,49 @@ impl Block for GizmoBlock {
                     PointerKind::Down => {
                         let hit = found.filter(|_| pointer.button == PointerButton::Left).and_then(|f| Some((f, f.2.hit(at)?)));
                         taken = hit.is_some_and(|(found, handle)| state.start_drag(&scene, found, handle, at));
+                        // Geometry edit: the arrow on the selected faces.
+                        if let Some((gizmo, pushed)) = faces.clone().filter(|(g, _)| pointer.button == PointerButton::Left && g.hit(at).is_some())
+                            && let Some(along) = gizmo.along(gizmo.axes[2], at)
+                        {
+                            state.face_drag = Some(FaceDrag { gizmo, along, pushed, distance: 0.0, moved: false, ctrl: false });
+                            taken = true;
+                        }
                         state.pressed = !taken;
                     }
                     PointerKind::Move => {
-                        if let Some(mut drag) = state.drag.clone() {
+                        if let Some(mut drag) = state.face_drag.clone() {
+                            drag.ctrl = pointer.ctrl;
+                            events.extend(state.push_to(drag, at, &mut resized, &mut moves));
+                            taken = true;
+                        } else if let Some(mut drag) = state.drag.clone() {
                             drag.ctrl = pointer.ctrl;
                             events.extend(state.drag_to(drag, at, &mut moves));
                             taken = true;
                         } else if !state.pressed {
-                            state.hover = found.and_then(|(_, _, g)| g.hit(at));
+                            state.hover = found.map(|(_, _, g)| g).or(faces.as_ref().map(|(g, _)| *g)).and_then(|g| g.hit(at));
                         }
                     }
                     PointerKind::Up | PointerKind::Leave => {
+                        if let Some(drag) = state.face_drag.take() {
+                            taken = pointer.kind == PointerKind::Up;
+                            if drag.moved {
+                                // One per primitive resized, the last without `more`.
+                                let count = drag.pushed.len();
+                                for (i, pushed) in drag.pushed.iter().enumerate() {
+                                    let shape = match pushed.now_shape.shape {
+                                        ShapeKind::Box { .. } => "box",
+                                        ShapeKind::Wedge { .. } => "wedge",
+                                    };
+                                    events.push(SceneEvent::Resized {
+                                        entity: pushed.index,
+                                        shape: shape.into(),
+                                        size: pushed.now_shape.primitive().size().to_array(),
+                                        translation: pushed.now.translation.to_array(),
+                                        more: i + 1 < count,
+                                    });
+                                }
+                            }
+                        }
                         if let Some(drag) = state.drag.take() {
                             taken = pointer.kind == PointerKind::Up;
                             if drag.moved {
@@ -524,15 +709,20 @@ impl Block for GizmoBlock {
                 }
             }
             drop(moves);
+            drop(resized);
             io.write(self.events).extend(events.into_iter().map(|event| TabEvent::new(id.clone(), event)));
             lefts.insert(tab, left);
 
             // Drawn where it is now (with what it's moving), in the tab's view.
-            let shown = match &state.drag {
-                Some(drag) => {
+            let shown = match (&state.drag, &state.face_drag) {
+                (_, Some(drag)) => {
+                    let origin = drag.gizmo.origin + drag.gizmo.axes[2] * drag.distance;
+                    Some(Gizmo::new(GizmoMode::Translate, origin, drag.gizmo.axes, &scene.view, scene.size).single(2))
+                }
+                (Some(drag), None) => {
                     Some(Gizmo::new(drag.gizmo.mode, drag.origin, drag.gizmo.axes, &scene.view, scene.size).flat(drag.gizmo.flat))
                 }
-                None => state.current,
+                (None, None) => state.current,
             };
             if let (Some(gizmo), Some(root)) = (shown, edited.root) {
                 gizmo.debug(&mut io.write(self.draw).scene(root).on_top, state.active_handle());

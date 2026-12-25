@@ -3845,3 +3845,16 @@ Faces are found by rays cast over the box rather than by polygon
 overlap: only faces seen count, and the solid's raycast already says
 which face is seen at a pixel.
 
+## 2026-12-24: CSG push and pull: a face moves its own corners
+
+Step 4 of csg.md §9. A box's face, or a wedge's bottom, back or side,
+moves its own corners and no others, so a wedge's slope tilts when its
+bottom or back moves (the slope shares their edges). That is what moving a
+face's vertices does, which is how step 5 will move faces of mesh
+primitives, so the two agree. A wedge's slope can't move its corners
+alone and stay a wedge, so it grows the wedge evenly about the bottom
+back edge, the slope moving parallel to itself. Drags snap to the move
+snap step, not the object's `grid` (csg.md said `grid`, but it is a
+rounding before CSG, 0.001-ish, too fine to drag by). The arrow shows in
+any of W/E/R until rotating and scaling elements come.
+

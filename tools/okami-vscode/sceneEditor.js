@@ -657,6 +657,11 @@ function attach(context, panel, document, dir, rel, file, log) {
             movedBatch.push(event);
             if (!event.more) moved(movedBatch.splice(0));
             break;
+          case "resized":
+            // Geometry edit pushed faces: one per primitive, all but the last `more`: one edit.
+            resizedBatch.push(event);
+            if (!event.more) resized(resizedBatch.splice(0));
+            break;
           case "made_components":
             // The selected override's components (the brush's too), for Properties.
             if (Number.isInteger(event.entity) && Array.isArray(event.components)) {
@@ -804,6 +809,29 @@ function attach(context, panel, document, dir, rel, file, log) {
 
   /** `moved` events of a drag still coming (`more`). @type {any[]} */
   const movedBatch = [];
+  /** `resized` events of a drag still coming (`more`). @type {any[]} */
+  const resizedBatch = [];
+
+  /**
+   * Geometry edit's gizmo let go of faces it pushed: each primitive's new
+   * shape and translation into the text, as one edit (one Ctrl+Z).
+   * @param {any[]} events
+   */
+  const resized = async (events) => {
+    const vector = (/** @type {any} */ v) => Array.isArray(v) && v.length === 3 && v.every(Number.isFinite);
+    await commit(); // values from the Properties tab first
+    let text = textOf(document);
+    for (const event of events) {
+      if (!Number.isInteger(event.entity) || !vector(event.size) || !vector(event.translation)) continue;
+      const after = sceneText.setCsgSize(text, event.entity, event.shape, event.size, event.translation);
+      if (after === null) {
+        log.appendLine(`scene editor: ${file}: no primitive ${event.entity} to resize`);
+        continue;
+      }
+      text = after;
+    }
+    await editor.edit(text);
+  };
 
   /**
    * The gizmo let go: what it changed of each entity it moved

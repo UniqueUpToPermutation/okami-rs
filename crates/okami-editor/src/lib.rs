@@ -840,11 +840,11 @@ impl Session {
     }
 
     /// The pointer did something over the viewport: what the gizmo said of
-    /// it (`moving`, `moved`), or the painting tool (`voxels_painted`).
+    /// it (`moving`, `moved`, `resized`), or the painting tool (`voxels_painted`).
     pub fn pointer(&mut self, pointer: Pointer) -> Vec<SceneEvent> {
         let said = self.command(SceneCommand::Pointer(pointer));
         said.into_iter()
-            .filter(|e| matches!(e, SceneEvent::Moving { .. } | SceneEvent::Moved { .. } | SceneEvent::VoxelsPainted { .. }))
+            .filter(|e| matches!(e, SceneEvent::Moving { .. } | SceneEvent::Moved { .. } | SceneEvent::Resized { .. } | SceneEvent::VoxelsPainted { .. }))
             .collect()
     }
 

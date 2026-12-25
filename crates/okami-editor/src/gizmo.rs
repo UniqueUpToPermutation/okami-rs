@@ -97,6 +97,9 @@ pub struct Gizmo {
     unit: f32,
     /// A 2D scene's: nothing that would change Z (see the module's docs).
     pub flat: bool,
+    /// Only this axis's arrow (geometry edit's, pushing faces): no others,
+    /// no squares, no middle box.
+    pub single: Option<usize>,
 }
 
 impl Gizmo {
@@ -105,7 +108,12 @@ impl Gizmo {
         let depth = (origin - camera.eye).dot(forward).max(1e-4);
         let unit = camera.camera.world_per_pixel(depth, size.y);
         let view_proj = camera.view_proj(size.x / size.y.max(1.0));
-        Self { mode, origin, axes, eye: camera.eye, forward, view_proj, size, unit, flat: false }
+        Self { mode, origin, axes, eye: camera.eye, forward, view_proj, size, unit, flat: false, single: None }
+    }
+
+    /// Only axis `axis`'s arrow (see [`single`](Self::single)).
+    pub fn single(self, axis: usize) -> Self {
+        Self { single: Some(axis), ..self }
     }
 
     /// Flat (a 2D scene's), or not.
@@ -116,6 +124,9 @@ impl Gizmo {
     /// Whether axis `axis`'s arrow, ring or handle is there: all of them,
     /// but flat only X's and Y's arrows and handles, and Z's ring.
     pub fn shows(&self, axis: usize) -> bool {
+        if let Some(single) = self.single {
+            return axis == single;
+        }
         !self.flat || (self.mode == GizmoMode::Rotate) == (axis == 2)
     }
 
@@ -166,7 +177,7 @@ impl Gizmo {
     /// screen: its four corners in order (`None`: seen edge on, behind
     /// the camera, or not moving).
     pub fn plane(&self, axis: usize) -> Option<[Vec2; 4]> {
-        if self.mode != GizmoMode::Translate || (self.flat && axis != 2) {
+        if self.mode != GizmoMode::Translate || (self.flat && axis != 2) || self.single.is_some() {
             return None;
         }
         let (u, v) = (self.axes[(axis + 1) % 3], self.axes[(axis + 2) % 3]);
@@ -185,7 +196,7 @@ impl Gizmo {
             GizmoMode::Translate => Some(MOVE_BOX),
             GizmoMode::Rotate => None,
         };
-        if let Some(half) = centre_box
+        if let Some(half) = centre_box.filter(|_| self.single.is_none())
             && let Some(centre) = self.screen(self.origin)
             && (pointer - centre).abs().max_element() <= half as f32 + 2.0
         {
@@ -314,6 +325,7 @@ impl Gizmo {
             GizmoMode::Rotate => CENTRE_DOT,
         };
         let fill = if self.mode == GizmoMode::Rotate { linear(CENTRE, 1.0) } else { fill };
+        let half = if self.single.is_some() { CENTRE_DOT } else { half };
         layer.square(self.origin, (2 * half + 1) as f32, fill);
     }
 }

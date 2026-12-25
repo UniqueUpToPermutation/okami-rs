@@ -123,10 +123,76 @@ impl PrimitiveShape {
         self.face_loops().iter().map(|face| face.iter().map(|&i| corners[i]).collect()).collect()
     }
 
-    fn size(&self) -> Vec3 {
+    /// Its size: a box's, or the box a wedge is cut from.
+    pub fn size(&self) -> Vec3 {
         match *self {
             Self::Box { size } | Self::Wedge { size } => size,
         }
+    }
+
+    /// Face `face`'s centre and outward normal (unit) in its own space.
+    pub fn face_frame(&self, face: u8) -> Option<(Vec3, Vec3)> {
+        let corners = self.corners();
+        let face = self.face_loops().get(usize::from(face))?;
+        let points: Vec<Vec3> = face.iter().map(|&i| corners[i]).collect();
+        let centre = points.iter().sum::<Vec3>() / points.len() as f32;
+        let normal = (points[1] - points[0]).cross(points[2] - points[0]).normalize_or_zero();
+        // Outwards: away from the middle (the origin for a box; a wedge's
+        // middle is behind its slope).
+        let middle = corners.iter().sum::<Vec3>() / corners.len() as f32;
+        let normal = if normal.dot(centre - middle) < 0.0 { -normal } else { normal };
+        (normal != Vec3::ZERO).then_some((centre, normal))
+    }
+
+    /// Face `face` pushed `distance` along its outward normal (pulled in if
+    /// negative): the shape it makes and how far its middle moves (its own
+    /// space). A box's face or a wedge's flat side moves its corners alone
+    /// (a wedge's slope tilting with its bottom or back); a wedge's slope
+    /// grows the wedge evenly about the edge where its bottom meets its
+    /// back (the slope moving parallel to itself). None if that would
+    /// leave a side shorter than `least`.
+    pub fn push(&self, face: u8, distance: f32, least: f32) -> Option<(Self, Vec3)> {
+        let size = self.size();
+        let name = *self.face_names().get(usize::from(face))?;
+        // (axis, outward sign) of a face across an axis.
+        let across = match (self, name) {
+            (_, "top") => Some((1, 1.0)),
+            (_, "bottom") => Some((1, -1.0)),
+            (_, "left") => Some((0, -1.0)),
+            (_, "right") => Some((0, 1.0)),
+            (_, "front") => Some((2, 1.0)),
+            (_, "back") => Some((2, -1.0)),
+            _ => None,
+        };
+        let (size, shift) = match across {
+            Some((axis, sign)) => {
+                let mut grown = size;
+                grown[axis] += distance;
+                let mut shift = Vec3::ZERO;
+                shift[axis] = sign * distance * 0.5;
+                (grown, shift)
+            }
+            None => {
+                // The slope: its distance from the bottom back edge is
+                // y·z / √(y² + z²); grown by `distance`, every side by as much.
+                let (y, z) = (size.y, size.z);
+                let from_edge = y * z / (y * y + z * z).sqrt();
+                if from_edge.is_nan() || from_edge <= 0.0 {
+                    return None;
+                }
+                let factor = (from_edge + distance) / from_edge;
+                let grown = Vec3::new(size.x, y * factor, z * factor);
+                (grown, Vec3::new(0.0, (grown.y - y) * 0.5, (grown.z - z) * 0.5))
+            }
+        };
+        if !size.is_finite() || size.min_element() < least {
+            return None;
+        }
+        let shape = match self {
+            Self::Box { .. } => Self::Box { size },
+            Self::Wedge { .. } => Self::Wedge { size },
+        };
+        Some((shape, shift))
     }
 }
 
@@ -672,6 +738,48 @@ fn triangulate(vertices: &[DVec3], normal: DVec3) -> Vec<[DVec3; 3]> {
 mod tests {
     use super::*;
     use glam::Quat;
+
+    #[test]
+    fn faces_pushed_move_their_corners() {
+        // A face pushed out 0.5: its corners move half a unit along its
+        // normal, no other corner moves (a wedge's slope tilting when its
+        // bottom or back moves, as it shares their edges).
+        for shape in [PrimitiveShape::Box { size: Vec3::new(2.0, 1.0, 3.0) }, PrimitiveShape::Wedge { size: Vec3::new(2.0, 1.0, 3.0) }] {
+            for (face, name) in shape.face_names().iter().enumerate() {
+                if *name == "slope" {
+                    continue;
+                }
+                let (_, normal) = shape.face_frame(face as u8).unwrap();
+                let (pushed, shift) = shape.push(face as u8, 0.5, 0.01).unwrap();
+                let on_face = shape.face_loops()[face];
+                for (i, (before, after)) in shape.corners().into_iter().zip(pushed.corners()).enumerate() {
+                    let moved = after + shift - before;
+                    let expected = if on_face.contains(&i) { normal * 0.5 } else { Vec3::ZERO };
+                    assert!(moved.abs_diff_eq(expected, 1e-5), "{name}: corner {i} moved {moved}");
+                }
+            }
+        }
+        // A wedge's slope: out half a unit, parallel; the bottom, back and
+        // sides stay put.
+        let wedge = PrimitiveShape::Wedge { size: Vec3::new(2.0, 1.0, 3.0) };
+        let slope = wedge.face("slope").unwrap();
+        let (pushed, shift) = wedge.push(slope, 0.5, 0.01).unwrap();
+        let plane = |s: &PrimitiveShape, f: u8, moved: Vec3| {
+            let (c, n) = s.face_frame(f).unwrap();
+            (n, n.dot(c + moved))
+        };
+        let ((n0, d0), (n1, d1)) = (plane(&wedge, slope, Vec3::ZERO), plane(&pushed, slope, shift));
+        assert!(n0.abs_diff_eq(n1, 1e-5) && (d1 - d0 - 0.5).abs() < 1e-5, "the slope: half a unit out, parallel");
+        for name in ["bottom", "back", "left", "right"] {
+            let face = wedge.face(name).unwrap();
+            let ((n0, d0), (n1, d1)) = (plane(&wedge, face, Vec3::ZERO), plane(&pushed, face, shift));
+            assert!(n0.abs_diff_eq(n1, 1e-5) && (d1 - d0).abs() < 1e-5, "the slope pushed: {name} stays put");
+        }
+        // Pulled in past nothing: refused.
+        let cube = PrimitiveShape::Box { size: Vec3::ONE };
+        assert!(cube.push(cube.face("top").unwrap(), -1.0, 0.01).is_none());
+        assert!(cube.push(cube.face("top").unwrap(), -0.5, 0.01).is_some());
+    }
 
     #[test]
     fn corners_edges_and_faces_agree() {

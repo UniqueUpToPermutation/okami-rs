@@ -475,8 +475,9 @@ has `Hidden`. Editor state, never written to the file.
     the face hit too, for Properties' `Face: <name>`).
   - **Geometry edit:** the object selected, not a primitive of it (a
     primitive selected becomes its object, so too one chosen in the Scene
-    panel; its box not drawn, its cutters' wireframes are); no gizmo
-    (until elements move, steps 4–5). It selects **one kind at a time**,
+    panel; its box not drawn, its cutters' wireframes are); the gizmo
+    only on selected faces (push and pull, below; vertices and edges move
+    in step 5). It selects **one kind at a time**,
     vertices, edges or faces (owner, 2026-12-24: like Blender's select
     modes; keys 1, 2, 3 and three toolbar buttons, `csg_edit { select }`,
     faces to start; switching keeps only the new kind's). A plain
@@ -500,6 +501,20 @@ has `Hidden`. Editor state, never written to the file.
     (vertex dots, edge lines, a face tint); selected ones are drawn in
     yellow. Shift pans, as everywhere. Leaving geometry edit clears the
     elements.
+- **Push and pull** (step 4, built 2026-12-24): faces selected, the gizmo
+  is one arrow on the active face (the last selected), along its normal,
+  in any of W/E/R for now. Dragging it moves every selected face along
+  its own normal by as much (snapped to the move snap step, the magnet's:
+  the object's `grid` is a rounding before CSG, too fine to drag by),
+  resizing its box or wedge: a box's face, or a wedge's bottom, back or
+  side, moves its own corners and no others (a wedge's slope tilts with
+  its bottom or back, sharing their edges); a wedge's slope grows the
+  wedge evenly about its bottom back edge, the slope moving parallel to
+  itself (okami-geometry `PrimitiveShape::push`). Drawn live (the
+  primitives' `CsgShape` and `Transform` in the editor's world); let go,
+  `resized { entity, shape, size, translation }` per primitive, all but
+  the last `more`: one edit. A side pulled in below 0.01 stops the drag
+  where it last was.
 - **Transforming:** W/E/R act on the selected elements, about their
   centre (a face or an edge is its vertices). Moving snaps to the
   object's `grid`. **Rotating a face tilts it** (about its centre, its
@@ -566,8 +581,8 @@ faces.top = { type = "material", material = "#stone.material" }
 3. **Element selection** (built, 2026-12-24): geometry edit's clicks and boxes picking vertices, edges or faces (one kind at a time),
    hover and selection drawing; face brushes applied from the palette
    (the automatic tiles).
-4. **Push and pull:** faces of boxes and wedges moved along their
-   normals (resizes).
+4. **Push and pull** (built, 2026-12-24): faces of boxes and wedges moved
+   along their normals (resizes).
 5. **Mesh primitives:** the `mesh` shape, the half-edge structure,
    validity checks; vertices and edges moved, faces tilted; boxes and
    wedges turned into meshes on the first such edit.

@@ -20,6 +20,17 @@ faces.top = { type = "material", material = "#tiles.material", uv = { scale = 2.
 faces.left = { type = "lamp", color = [1, 0.5, 0.2] }
 `;
 
+test("a primitive resized: its shape's size and its translation written, its faces kept", () => {
+  const text = sceneText.setCsgSize(SCENE, 1, "box", [6, 1.5, 6], [0, 0.25, 0]);
+  assert.ok(text.includes("shape = { box = { size = [6, 1.5, 6] } }"), text);
+  assert.ok(text.includes("faces.top = { type = \"material\""), "faces kept");
+  assert.ok(/\[entity\.Transform\]\ntranslation = \[0, 0\.25, 0\]/.test(text), text);
+  const wedge = sceneText.setCsgSize(text, 1, "wedge", [2, 3, 4], [1, 2, 3]);
+  assert.ok(wedge.includes("shape = { wedge = { size = [2, 3, 4] } }") && wedge.includes("translation = [1, 2, 3]"), wedge);
+  assert.strictEqual(sceneText.setCsgSize(SCENE, 1, "sphere", [1, 1, 1], [0, 0, 0]), null, "not a kind");
+  assert.strictEqual(sceneText.setCsgSize(SCENE, 9, "box", [1, 1, 1], [0, 0, 0]), null, "no such entity");
+});
+
 test("a primitive's face brushes are read from its faces.<name> lines", () => {
   assert.deepStrictEqual(sceneText.faceBrushes(SCENE, 1), {
     top: { type: "material", material: "#tiles.material", uv: { scale: 2.0 } },

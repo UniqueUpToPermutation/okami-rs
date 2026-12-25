@@ -1554,7 +1554,9 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   into the Timeline's (else written as the entity's own value, which
   another animation's track then puts back: the lights example's lamps,
   each bobbing, wouldn't move). A drag of several says
-  `moved` per entity, all but the last `more`: one edit. Commands: Add Entity (title
+  `moved` per entity, all but the last `more`: one edit; geometry edit's
+  face pushes say `resized` per CSG primitive likewise (`resized`:
+  `sceneText.setCsgSize`, its `shape` and `translation`). Commands: Add Entity (title
   bar), Add Child (inline, menu), Rename… (F2, Enter on macOS: refuses a
   taken or empty name, renames the `parent =` lines naming it), Delete
   (inline, Delete / Cmd+Backspace; asks when it has children, which go

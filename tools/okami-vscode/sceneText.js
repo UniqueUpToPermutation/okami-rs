@@ -104,6 +104,20 @@ function setTransform(text, index, change) {
   return lines.join("\n");
 }
 
+/**
+ * `text` with CSG primitive `index` resized (geometry edit's `resized`):
+ * its `CsgShape`'s `shape` a `kind` (`box` or `wedge`) of `size`, its
+ * `Transform`'s `translation` (its faces and the rest kept). Null if
+ * there's no such entity or the kind isn't one.
+ * @param {string} text @param {number} index @param {string} kind @param {number[]} size @param {number[]} translation
+ * @returns {string | null}
+ */
+function setCsgSize(text, index, kind, size, translation) {
+  if (kind !== "box" && kind !== "wedge") return null;
+  const shaped = setComponentKey(text, index, "CsgShape", "shape", `{ ${kind} = { size = [${size.map(number).join(", ")}] } }`);
+  return shaped === null ? null : setTransform(shaped, index, { translation });
+}
+
 /** {@link setTransform} for a translation alone. */
 function setTranslation(/** @type {string} */ text, /** @type {number} */ index, /** @type {number[]} */ xyz) {
   return setTransform(text, index, { translation: xyz });
@@ -2324,6 +2338,7 @@ module.exports = {
   helperRun,
   setTranslation,
   setTransform,
+  setCsgSize,
   entityModel,
   behaviourNames,
   behaviourInfo,

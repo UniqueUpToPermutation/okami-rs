@@ -161,7 +161,7 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
   painting; the gizmo edits the primitives).
 - `elements` (`Elements`, csg.md §9 step 3): geometry edit (brush mode on
   a CSG object, `brush_csg`, with `csg_edit { geometry }`: `ViewState::geometry`;
-  `gizmo` shows none then), a left press is the view's, as painting's is
+  `gizmo` shows only the face arrow then, below), a left press is the view's, as painting's is
   (`ElementPress`: the right button turns the view): a click
   (`ElementAsk::Click`) or past `CLICK_SLOP` a box (`ElementAsk::Box`,
   drawn while dragged, `done` once released; `Cancel` if the pointer
@@ -335,6 +335,19 @@ one and a drag holds them all (those under another selected entity left
 out): moved by the same world offset, turned around the active one's start
 position, or scaled each in place; a `moved` each, all but the last `more`.
 No gizmo on a camera the view is at.
+
+**Geometry edit's gizmo** (csg.md §9 step 4): with faces selected
+(`SelectionState::elements`), `GizmoState::faces` puts a one-arrow gizmo
+(`Gizmo::single(2)`: no other axes, squares or middle box) on the active
+face's centre along its world normal (by the inverse transpose; each face
+keeping how far its own unit goes along it, `per_unit`, for a scaled
+primitive). A drag (`FaceDrag`) pushes every selected face by as much,
+snapped to `snap.translate`, through okami-geometry's
+`PrimitiveShape::push` (`push_to`), writing each primitive's `CsgShape`
+(`resized`) and `Transform` into the world as it goes; a push that would
+leave a side under `LEAST_SIDE` keeps the last valid place. Let go:
+`resized { entity, shape, size, translation }` per primitive, all but the
+last `more`, written by the extension (`sceneText.setCsgSize`) as one edit.
 
 - **Gizmo mode** (`gizmo { mode }`; a drag in progress ends):
   - *translate*: the world point on the axis nearest the pointer's ray,

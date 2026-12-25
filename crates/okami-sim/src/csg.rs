@@ -158,6 +158,17 @@ pub enum ShapeKind {
     Wedge { size: Vec3 },
 }
 
+impl From<PrimitiveShape> for ShapeKind {
+    /// okami-geometry's shape as the component's (the other way:
+    /// [`CsgShape::primitive`]).
+    fn from(shape: PrimitiveShape) -> Self {
+        match shape {
+            PrimitiveShape::Box { size } => ShapeKind::Box { size },
+            PrimitiveShape::Wedge { size } => ShapeKind::Wedge { size },
+        }
+    }
+}
+
 /// How a primitive joins the solid.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]

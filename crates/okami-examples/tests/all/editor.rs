@@ -965,6 +965,35 @@ fn csg_geometry_edit_picks_elements(session: &mut Session) {
     assert_eq!(session.picked_faces.last(), Some(&None), "object mode: the primitive whole, no face of it");
     assert!(session.gizmo_drawn().is_some());
 
+    // Push and pull: in geometry edit the top selected, the gizmo's one
+    // arrow on it, along its normal (up); dragged up, the floor grows
+    // taller, its bottom staying put, said as `resized` when let go.
+    session.set_csg_select(true, ElementKind::Face);
+    session.render().unwrap();
+    assert!(session.gizmo().is_none(), "no face selected: no gizmo");
+    assert_eq!(click(session, screen(top), false, 0), std::slice::from_ref(&face));
+    let gizmo = session.gizmo().expect("a face selected: the gizmo on it");
+    assert!(gizmo.origin.abs_diff_eq(Vec3::new(0.0, 0.0, 0.0), 1e-4), "on the top's centre: {}", gizmo.origin);
+    assert!(gizmo.axes[2].abs_diff_eq(Vec3::Y, 1e-4), "along its normal");
+    let (centre, tip) = gizmo.line(2).expect("the arrow on screen");
+    let grab = centre.lerp(tip, 0.6);
+    let up = (tip - centre).normalize() * 30.0;
+    assert!(session.pointer(pointer(PointerKind::Down, grab)).is_empty());
+    let moving = session.pointer(pointer(PointerKind::Move, grab + up * 0.5));
+    assert!(matches!(moving.as_slice(), [SceneEvent::Moving { entity: 1 }]), "moving: {moving:?}");
+    session.pointer(pointer(PointerKind::Move, grab + up));
+    let said = session.pointer(pointer(PointerKind::Up, grab + up));
+    let [SceneEvent::Resized { entity: 1, shape, size, translation, more: false }] = said.as_slice() else {
+        panic!("let go: {said:?}");
+    };
+    assert_eq!(shape, "box");
+    assert!(size[1] > 1.2 && size[0] == 6.0 && size[2] == 6.0, "taller only: {size:?}");
+    assert!((translation[1] - (-1.0 + size[1] * 0.5)).abs() < 1e-4 && translation[0] == 0.0 && translation[2] == 0.0, "its bottom put: {translation:?}");
+    // The world shows it so already (the file is the editor's to write):
+    // the gizmo on the top where it went.
+    let raised = session.gizmo().expect("the gizmo still on the top");
+    assert!((raised.origin.y - (size[1] - 1.0)).abs() < 1e-3, "the top raised in the world: {}", raised.origin);
+
     // Only faces seen: a pit cut into the floor, its box's top in the
     // floor's plane. Into it, its floor (the pit's bottom), not that lid,
     // where there's nothing to see.

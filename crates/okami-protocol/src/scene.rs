@@ -420,6 +420,19 @@ pub enum SceneEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         made: Option<MadeRef>,
     },
+    /// Geometry edit's gizmo let go of faces it pushed or pulled (csg.md
+    /// §9): a CSG primitive (`entity`) resized, its shape now `shape`
+    /// (`box` or `wedge`) of `size`, its `Transform`'s translation
+    /// `translation` (relative to its object), for the editor to write.
+    /// One per primitive, all but the last `more`: one edit.
+    Resized {
+        entity: usize,
+        shape: String,
+        size: [f32; 3],
+        translation: [f32; 3],
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        more: bool,
+    },
     /// What the view looks through, said when it changes: the scene's
     /// camera (`through`) or the orbit camera, and whether the scene has
     /// a camera at all (`available`).
@@ -737,6 +750,11 @@ mod tests {
         let moved =
             SceneEvent::Moved { entity: 2, translation: Some([1.0, 0.0, 0.5]), rotation_degrees: None, scale: None, more: false, made: None };
         assert_eq!(serde_json::to_string(&moved).unwrap(), r#"{"type":"moved","entity":2,"translation":[1.0,0.0,0.5]}"#);
+        let resized = SceneEvent::Resized { entity: 3, shape: "box".into(), size: [2.0, 1.5, 2.0], translation: [0.0, 0.25, 0.0], more: false };
+        assert_eq!(
+            serde_json::to_string(&resized).unwrap(),
+            r#"{"type":"resized","entity":3,"shape":"box","size":[2.0,1.5,2.0],"translation":[0.0,0.25,0.0]}"#
+        );
         let first = SceneEvent::Moved { entity: 0, translation: None, rotation_degrees: None, scale: Some([2.0; 3]), more: true, made: None };
         assert_eq!(serde_json::to_string(&first).unwrap(), r#"{"type":"moved","entity":0,"scale":[2.0,2.0,2.0],"more":true}"#);
         let picked = SceneEvent::Picked { entity: Some(1), entities: vec![3, 1], made: None, components: vec![], face: None, elements: vec![] };
