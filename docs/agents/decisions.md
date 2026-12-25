@@ -4013,3 +4013,9 @@ with every job skipped, since the queue takes a pull request only once its
 required check passed on it; that check is one `CI result` job needing the
 others, because skipped matrix jobs never get their per-system names.
 Pushes to `main` no longer run it: the queue tested that very commit.
+
+The merge queue turned out to need a repository owned by an organization,
+and okami-rs is the owner's own. So CI runs on pull requests after all
+(newer pushes cancelling older runs), and `main`'s ruleset requires
+`CI result` before merging, the branch up to date with `main`: for one
+developer, what the queue would have given.

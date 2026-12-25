@@ -73,20 +73,16 @@ its runners cost nothing):
   segfault kills the whole process without naming the test. Each test
   alone, a crash fails one test by name. Locally `cargo test --workspace`
   stays the way (nextest optional: `cargo install cargo-nextest`).
-- **When:** only in the **merge queue** (`merge_group`: the owner's `main`
-  changes only through the queue, which runs CI on what would be merged)
-  and by hand (`workflow_dispatch`: Actions ▸ CI ▸ Run workflow, on any
-  branch, to see a branch's results before queueing it). Not before merging
-  (the owner: overkill), nor on `main` after (the queue tested that
-  commit). So an agent can't push to `main`: finished work goes on a
-  branch, pushed, and into a pull request the queue merges.
+- **When:** pull requests into `main`, and by hand (`workflow_dispatch`:
+  Actions ▸ CI ▸ Run workflow, on any branch). A newer push to a pull
+  request cancels its older run. `main`'s ruleset requires the check
+  `CI result` to pass, and the branch to be up to date with `main`, before
+  a pull request merges, so what was tested is what lands; `main` itself
+  takes no pushes. So an agent can't push to `main`: finished work goes on
+  a branch, pushed, and into a pull request the owner merges.
 - **The required check is `CI result`** alone: a last job that needs the
-  others and fails unless each passed. Pull requests still start the
-  workflow, but every job is skipped there: the queue takes a pull request
-  only once its required checks have passed on it, and a skipped job
-  counts as passed. (A matrix job skipped by its `if` never gets its
-  per-system names, `Rust (ubuntu-latest)` and so on, so those can't be the
-  required checks: they'd wait forever.)
+  others and fails unless each passed, one name to require however the
+  matrix changes.
 - **Rendering on the runners:** Linux and Windows runners have no GPU:
   Linux renders with Mesa's lavapipe (Vulkan on the CPU,
   `mesa-vulkan-drivers`), Windows with WARP (software Direct3D 12). macOS
