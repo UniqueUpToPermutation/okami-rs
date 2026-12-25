@@ -361,7 +361,7 @@ function showBrushTools() {
 // gizmo moves them), face mode (a press picks a face, its drag pushes it;
 // 1–9 finish it with the palette's brush of that number) or vertex mode
 // (a click picks a vertex, else an edge; a left drag a box of vertices;
-// X-ray: every vertex, seen or not); the toolbar's buttons, or Tab, cycle.
+// X-ray, X: every vertex, seen or not); the toolbar's buttons, or Tab, cycle.
 
 const csgTools = /** @type {HTMLElement} */ (document.getElementById("csg-tools"));
 const CSG_MODES = ["object", "face", "vertex"];
@@ -383,6 +383,13 @@ function setCsgEdit(mode, xray = csgXray) {
 }
 for (const m of CSG_MODES) document.getElementById(`csg-${m}`)?.addEventListener("click", () => setCsgEdit(m));
 document.getElementById("csg-xray")?.addEventListener("click", () => setCsgEdit(csgMode, !csgXray));
+// X: X-ray on and off, in vertex mode (where its button shows).
+window.addEventListener("keydown", (e) => {
+  if (e.key.toLowerCase() !== "x" || e.ctrlKey || e.metaKey || e.altKey || e.repeat || !csgNow() || csgMode !== "vertex") return;
+  if (e.target instanceof HTMLInputElement) return;
+  e.preventDefault();
+  setCsgEdit(csgMode, !csgXray);
+});
 window.addEventListener("keydown", (e) => {
   if (e.key !== "Tab" || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || !csgNow()) return;
   if (e.target instanceof HTMLInputElement) return;

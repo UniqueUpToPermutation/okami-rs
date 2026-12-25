@@ -1450,7 +1450,7 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   `media/palette.js`). **A CSG object** (`paint_sets { base: csg }`, csg.md
   §9 step 3; the scene editor's toolbar then shows object, face and
   vertex mode (`#csg-object`, `#csg-face`, `#csg-vertex`; Tab cycles
-  them) and in vertex mode the X-ray toggle (`#csg-xray`),
+  them) and in vertex mode the X-ray toggle (`#csg-xray`, or X),
   `csg_edit { mode, xray }` kept in the page's state, resent to a
   new helper; pointer messages carry `alt` (a Ctrl/Cmd+Alt box takes
   away); `editor.csgMode`, `editor.csgGeometry` (face or vertex);

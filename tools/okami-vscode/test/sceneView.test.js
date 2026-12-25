@@ -108,6 +108,10 @@ test("Ctrl or Cmd pressed and let go with the pointer still: the pointer said ag
   assert.ok(!page.byId("csg-xray").classList.contains("none"), "vertex mode: X-ray");
   page.fire("csg-xray", "click", {});
   assert.deepStrictEqual(csgEdits().at(-1), { type: "csg_edit", mode: "vertex", xray: true }, "X-ray on");
+  page.fire("window", "keydown", { ...tab, key: "x" });
+  assert.deepStrictEqual(csgEdits().at(-1), { type: "csg_edit", mode: "vertex", xray: false }, "X: X-ray off");
+  page.fire("window", "keydown", { ...tab, key: "x" });
+  assert.deepStrictEqual(csgEdits().at(-1), { type: "csg_edit", mode: "vertex", xray: true }, "X: X-ray on again");
   page.sent.length = 0;
   page.fire("window", "keydown", { ...tab, key: "2" });
   assert.deepStrictEqual(page.sent.filter((m) => m.type === "face-brush-key"), [], "vertex mode: no face brush keys");
