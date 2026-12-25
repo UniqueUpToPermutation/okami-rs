@@ -22,6 +22,24 @@ const CHANNEL_TOLERANCE: u8 = 3;
 /// The test fails if more than this fraction of pixels differ.
 const MAX_DIFFERENT_FRACTION: f64 = 0.001;
 
+/// On CI (`OKAMI_CI` set: GitHub's runners have no GPU) the images come
+/// from a software renderer (Mesa's lavapipe, Windows' WARP), whose
+/// sampling, filtering and anti-aliasing differ from a GPU's by more than
+/// GPUs differ from each other: a looser check there, which still catches
+/// what's missing, moved or the wrong colour.
+const CI_CHANNEL_TOLERANCE: u8 = 16;
+const CI_MAX_DIFFERENT_FRACTION: f64 = 0.02;
+
+/// The channel tolerance and the fraction of pixels allowed beyond it:
+/// strict, or on CI looser.
+fn tolerance() -> (u8, f64) {
+    if std::env::var_os("OKAMI_CI").is_some() {
+        (CI_CHANNEL_TOLERANCE, CI_MAX_DIFFERENT_FRACTION)
+    } else {
+        (CHANNEL_TOLERANCE, MAX_DIFFERENT_FRACTION)
+    }
+}
+
 /// Render `E` headless and compare it with its golden image.
 pub fn assert_golden<E: Example>() {
     // The example binary's crate name, e.g. "mesh_pass".
@@ -201,20 +219,21 @@ pub fn assert_golden_image(name: &str, actual: &RgbaImage) {
         );
     }
 
-    let comparison = compare(&golden, actual);
+    let (channel_tolerance, max_fraction) = tolerance();
+    let comparison = compare(&golden, actual, channel_tolerance);
     let total = u64::from(WIDTH) * u64::from(HEIGHT);
     let fraction = comparison.different_pixels as f64 / total as f64;
-    if fraction > MAX_DIFFERENT_FRACTION {
+    if fraction > max_fraction {
         actual.save(&actual_path).expect("failed to save actual image");
         comparison.diff.save(&diff_path).expect("failed to save diff image");
         panic!(
             "`{name}` differs from its golden image: {} of {total} pixels ({:.3}%) differ, \
-             max channel difference {} (allowed: {:.3}% of pixels beyond ±{CHANNEL_TOLERANCE}).\n  \
+             max channel difference {} (allowed: {:.3}% of pixels beyond ±{channel_tolerance}).\n  \
              rendered: {}\n  diff:     {}\n  {review}",
             comparison.different_pixels,
             fraction * 100.0,
             comparison.max_channel_difference,
-            MAX_DIFFERENT_FRACTION * 100.0,
+            max_fraction * 100.0,
             actual_path.display(),
             diff_path.display()
         );
@@ -228,7 +247,7 @@ struct Comparison {
     diff: RgbaImage,
 }
 
-fn compare(golden: &RgbaImage, actual: &RgbaImage) -> Comparison {
+fn compare(golden: &RgbaImage, actual: &RgbaImage, channel_tolerance: u8) -> Comparison {
     let mut different_pixels = 0;
     let mut max_channel_difference = 0;
     let mut diff = RgbaImage::new(golden.width(), golden.height());
@@ -237,7 +256,7 @@ fn compare(golden: &RgbaImage, actual: &RgbaImage) -> Comparison {
         let channel_difference = g.0.iter().zip(a.0).map(|(x, y)| x.abs_diff(y)).max().unwrap_or(0);
         max_channel_difference = max_channel_difference.max(channel_difference);
 
-        *d = if channel_difference > CHANNEL_TOLERANCE {
+        *d = if channel_difference > channel_tolerance {
             different_pixels += 1;
             Rgba([255, 0, 0, 255])
         } else {

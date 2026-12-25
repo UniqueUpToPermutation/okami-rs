@@ -20,6 +20,24 @@ const CHANNEL_TOLERANCE: u8 = 3;
 /// The test fails if more than this fraction of pixels differ.
 const MAX_DIFFERENT_FRACTION: f64 = 0.001;
 
+/// On CI (`OKAMI_CI` set: GitHub's runners have no GPU) the images come
+/// from a software renderer (Mesa's lavapipe, Windows' WARP), whose
+/// sampling, filtering and anti-aliasing differ from a GPU's by more than
+/// GPUs differ from each other: a looser check there, which still catches
+/// what's missing, moved or the wrong colour.
+const CI_CHANNEL_TOLERANCE: u8 = 16;
+const CI_MAX_DIFFERENT_FRACTION: f64 = 0.02;
+
+/// The channel tolerance and the fraction of pixels allowed beyond it:
+/// strict, or on CI looser.
+fn tolerance() -> (u8, f64) {
+    if std::env::var_os("OKAMI_CI").is_some() {
+        (CI_CHANNEL_TOLERANCE, CI_MAX_DIFFERENT_FRACTION)
+    } else {
+        (CHANNEL_TOLERANCE, MAX_DIFFERENT_FRACTION)
+    }
+}
+
 fn assert_golden(name: &str, game: GameFn) {
     let _alone = crate::alone();
     // What went wrong loading (content's errors): seen with --nocapture.
@@ -47,13 +65,14 @@ fn assert_golden(name: &str, game: GameFn) {
         panic!("`{name}` is {:?}, its golden image {:?}.\n  {review}", actual.dimensions(), golden.dimensions());
     }
 
+    let (channel_tolerance, max_fraction) = tolerance();
     let mut different = 0u64;
     let mut max_difference = 0u8;
     let mut diff = RgbaImage::new(WIDTH, HEIGHT);
     for ((g, a), d) in golden.pixels().zip(actual.pixels()).zip(diff.pixels_mut()) {
         let difference = g.0.iter().zip(a.0).map(|(x, y)| x.abs_diff(y)).max().unwrap_or(0);
         max_difference = max_difference.max(difference);
-        *d = if difference > CHANNEL_TOLERANCE {
+        *d = if difference > channel_tolerance {
             different += 1;
             Rgba([255, 0, 0, 255])
         } else {
@@ -64,7 +83,7 @@ fn assert_golden(name: &str, game: GameFn) {
     }
     let total = u64::from(WIDTH) * u64::from(HEIGHT);
     let fraction = different as f64 / total as f64;
-    if fraction > MAX_DIFFERENT_FRACTION {
+    if fraction > max_fraction {
         actual.save(&actual_path).unwrap();
         diff.save(&diff_path).unwrap();
         panic!(

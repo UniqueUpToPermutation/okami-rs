@@ -56,6 +56,33 @@ available.
    after, and compare the bytes: GraphView's move onto the canvas was
    checked so.
 
+## CI
+
+`.github/workflows/ci.yml` (GitHub Actions; the repository is public, so
+its runners cost nothing):
+
+- **Jobs:** `Rust (ubuntu-latest)` and `Rust (windows-latest)` (clippy with
+  `-D warnings`, then `cargo test --workspace`, both always `--workspace`)
+  and `VS Code extension` (`npm test` in `tools/okami-vscode`).
+- **When:** pull requests into `main`, the **merge queue** (`merge_group`:
+  the owner's `main` changes only through the queue, which runs CI on what
+  would be merged), pushes to `main`, and by hand (`workflow_dispatch`).
+  So an agent can't push to `main`: finished work goes on a branch, pushed,
+  and into a pull request the queue merges.
+- **No GPU on the runners:** Linux renders with Mesa's lavapipe (Vulkan on
+  the CPU, `mesa-vulkan-drivers`), Windows with WARP (software Direct3D
+  12). macOS runners can't render, so there's no macOS job.
+- **Golden images:** `OKAMI_CI` set makes the comparison looser
+  (`CI_CHANNEL_TOLERANCE`, `CI_MAX_DIFFERENT_FRACTION` in both golden
+  helpers): a software renderer's sampling and filtering differ from a
+  GPU's. Locally the strict check stays. A failure uploads the
+  `.actual.png` and `.diff.png` images as the run's artifact
+  `golden-failures-<os>`.
+- **Linux packages:** `libasound2-dev` (cpal, midir), `libudev-dev`,
+  `pkg-config`.
+- Debug info and incremental builds are off in CI (smaller, faster), and
+  `Swatinem/rust-cache` keeps the build between runs.
+
 ## Shell quirks
 
 - Multi-line commit messages: write the message to a file in the scratchpad

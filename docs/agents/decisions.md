@@ -3981,3 +3981,16 @@ of it is decided without the tree. Second, islands of touching
 primitives are built alone and cached, so an edit rebuilds only its
 island. The results are the same as before (the tests compare them).
 Chunks come next if a level joined to one floor gets slow.
+
+## 2026-12-25: CI on GitHub Actions, through a merge queue
+
+The owner asked for CI on GitHub, and is turning on a merge queue: `main`
+is only changed through the queue, and the queue runs CI. Asked to
+choose, the owner took Linux and Windows (macOS runners can't render),
+pull requests plus the merge queue plus pushes to `main` as the triggers,
+and a looser golden-image check in CI. The runners have no GPU, so they
+render in software (lavapipe, WARP), and those differ from a GPU by more
+than the strict check allows (3/255 on 0.1% of pixels). `OKAMI_CI`
+selects 16/255 on 2% instead, a first guess to tighten once CI's real
+differences are known. No `cargo fmt` check: okami isn't formatted by
+rustfmt.
