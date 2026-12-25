@@ -1448,12 +1448,16 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
 - **The Brush Palette view** (`paletteView.js`, webview view `okami.palette`
   in the okami sidebar; its logic in `palette.js`, its page
   `media/palette.js`). **A CSG object** (`paint_sets { base: csg }`, csg.md
-  §9 step 3; the scene editor's toolbar then shows object mode and
-  geometry edit, Tab switching (no select modes since 2026-12-24),
-  `csg_edit { geometry }` kept in the page's state, resent to a
+  §9 step 3; the scene editor's toolbar then shows object, face and
+  vertex mode (`#csg-object`, `#csg-face`, `#csg-vertex`; Tab cycles
+  them) and in vertex mode the X-ray toggle (`#csg-xray`),
+  `csg_edit { mode, xray }` kept in the page's state, resent to a
   new helper; pointer messages carry `alt` (a Ctrl/Cmd+Alt box takes
-  away); `editor.csgGeometry`; leaving geometry
-  edit clears the elements): its face brushes (`csgGroups`): the game's face brush types
+  away); `editor.csgMode`, `editor.csgGeometry` (face or vertex);
+  leaving them clears the elements; in face mode 1–9 in the viewport
+  post `face-brush-key`, the extension applying the brush with that
+  number (`paletteKeys`) to the selected face): its face brushes
+  (`csgGroups`, each tile showing the number the user gave it): the game's face brush types
   (`editor.faceTypeNames`, from `OKAMI_DESCRIBE=brush_types`'s
   `face_types`, `material` left out) as `type:<name>` tiles, then a
   `material:<path>` tile per material the selected object already uses

@@ -56,7 +56,7 @@ function register(context, log) {
     const found = !editor.paintBase
       ? []
       : editor.paintBase === "csg"
-        ? palette.csgGroups({ faceTypes: editor.faceTypeNames(), materials: editor.materialPaths(), iconFile: editor.iconFile }, toSrc)
+        ? palette.csgGroups({ faceTypes: editor.faceTypeNames(), materials: editor.materialPaths(), iconFile: editor.iconFile }, keys, toSrc)
         : palette.paletteGroups(editor, keys, toSrc);
     const groups = found.map((g) => ({
       set: g.set,

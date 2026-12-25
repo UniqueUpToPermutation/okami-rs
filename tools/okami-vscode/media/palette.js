@@ -57,7 +57,7 @@ function tile(item) {
   button.className = item.current ? "tile current" : "tile";
   const face = /^(type|material):/.test(item.kind);
   const how = face
-    ? "Click: the selected faces get it; Ctrl/Cmd-click: their brushes taken away\nDouble-click to open its definition"
+    ? "Click: the selected face gets it; Ctrl/Cmd-click: its brush taken away\nHover and press 1–9 to bind a key (face mode); Backspace unbinds\nDouble-click to open its definition"
     : "Hover and press 1–9 to bind a key; Backspace unbinds\nDouble-click to open its definition";
   button.title = `${item.label ?? item.kind}${item.image && !item.src ? " (picture not built)" : ""}\n${how}`;
   const picture = document.createElement("div");

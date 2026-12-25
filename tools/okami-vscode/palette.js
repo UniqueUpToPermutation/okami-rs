@@ -54,7 +54,7 @@ function allowedKinds(editor) {
  * What the palette shows instead of brushes, if anything: nothing
  * selected that brush mode works on (`paintBase`, from the helper's
  * `paint_sets`), or no brushes for it (`groups` empty).
- * @param {{ paintBase?: string | null, paintSets?: string[], csgGeometry?: boolean, elements?: { face?: string }[] }} editor
+ * @param {{ paintBase?: string | null, paintSets?: string[], csgMode?: string, elements?: { face?: string }[] }} editor
  * @param {unknown[]} groups
  * @returns {string | null}
  */
@@ -63,10 +63,10 @@ function paletteEmpty(editor, groups) {
   if (editor.paintBase === "csg") {
     const faces = (editor.elements || []).filter((e) => typeof e.face === "string").length;
     if (!groups.length) return "No face brushes: the game has none, and the object uses no materials yet (drop one on a face).";
-    if (!editor.csgGeometry) return "Object mode. Switch to geometry edit (Tab) to choose the faces a brush finishes.";
+    if (editor.csgMode !== "face") return `${editor.csgMode === "vertex" ? "Vertex" : "Object"} mode. Switch to face mode (Tab) to choose the face a brush finishes. Hover a tile and press 1–9 to give it a number.`;
     return faces
-      ? `${faces} face${faces === 1 ? "" : "s"} selected: click a brush to finish ${faces === 1 ? "it" : "them"} with it, Ctrl/Cmd-click to take ${faces === 1 ? "its brush" : "their brushes"} away.`
-      : "Click faces (Ctrl/Cmd-click for more), then click a brush.";
+      ? "A face selected: click a brush (or press its number) to finish it with it, Ctrl/Cmd-click to take its brush away."
+      : "Click a face, then a brush or its number. Hover a tile and press 1–9 to give it a number.";
   }
   if (groups.length) return null;
   return (editor.paintSets || []).length ? "No brushes in this grid's sets." : "The game has no brushes.";
@@ -132,17 +132,19 @@ const materialKind = (path) => `material:${path}`;
  * `iconFile`; `sceneText.csgMaterials`).
  * Each tile's `kind` names its brush (`faceBrushOf`), `label` what's shown.
  * @param {{ faceTypes: string[], materials: string[], iconFile: (image: string) => string | null }} editor
+ * @param {Record<string, string>} keys digit → tile kind (the user's numbers, face mode's keys)
  * @param {(file: string) => string} toSrc
  */
-function csgGroups(editor, toSrc) {
+function csgGroups(editor, keys, toSrc) {
+  const keyOf = (/** @type {string} */ kind) => Object.keys(keys).find((digit) => keys[digit] === kind) ?? null;
   const types = editor.faceTypes
     .filter((name) => name !== "material")
-    .map((name) => ({ kind: typeKind(name), label: name, image: null, src: null, part: null, key: null, current: false }));
+    .map((name) => ({ kind: typeKind(name), label: name, image: null, src: null, part: null, key: keyOf(typeKind(name)), current: false }));
   const materials = [...editor.materials].sort().map((path) => {
     const file = editor.iconFile(path);
     // `rock.gen.toml#rock.material`: rock; a scene's `#stone.material`: stone.
     const label = (path.split("#")[1] || path).replace(/\.material$/, "");
-    return { kind: materialKind(path), label, image: path, src: file ? toSrc(file) : null, part: null, key: null, current: false };
+    return { kind: materialKind(path), label, image: path, src: file ? toSrc(file) : null, part: null, key: keyOf(materialKind(path)), current: false };
   });
   return [
     { set: "face brushes", items: types },

@@ -159,18 +159,20 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
   them as it makes it (no frame shown on a rebuild); only a tab's current
   scene un-hidden (an edit's old one keeps its marks while still shown). `paint` says `paint_sets { base: csg }` then (no
   painting; the gizmo edits the primitives).
-- `elements` (`Elements`, csg.md §9 step 3): geometry edit (brush mode on
-  a CSG object, `brush_csg`, with `csg_edit { geometry }`: `ViewState::geometry`;
-  no gizmo then), a left press is the view's, as painting's is
-  (`ElementPress`: the right button turns the view): a click
-  (`ElementAsk::Click`) or past `CLICK_SLOP` a box (`ElementAsk::Box`,
-  drawn while dragged, `done` once released; `Cancel` if the pointer
-  leaves); a click picks a vertex first, then an edge, then a face
-  (`pick`: `nearest` vertex, `nearest` edge, the face seen); a box takes
-  the vertices inside it, in sight (`box_pick`); the selection mixes
-  kinds. A press on the selected face starts `elements`' own push
-  (below); the view can't tell (it asks before `elements` runs), so it
-  still asks for a box, which `elements` ignores while pushing. A press
+- `elements` (`Elements`, csg.md §9 step 3): face and vertex mode (brush
+  mode on a CSG object, `brush_csg`, with `csg_edit { mode, xray }`:
+  `ViewState::csg_mode`, `geometry()`, `xray()`), a left press is the
+  view's, as painting's is (`ElementPress`: the right button turns the
+  view). Vertex mode: a click (`ElementAsk::Click`) or past `CLICK_SLOP`
+  a box (`ElementAsk::Box`, drawn while dragged, `done` once released;
+  `Cancel` if the pointer leaves); a click picks a vertex, else an edge
+  (`pick`: `nearest` vertex, `nearest` edge), a box the vertices inside
+  it, in sight (`box_pick`); X-ray (`Sight::xray`) makes everything on
+  screen in sight and draws every corner and edge faintly. Face mode
+  (`ElementPress::face`): the press is the click at once (never a
+  toggle) and no box; `elements` starts its push on the face pressed
+  (below). `selection` keeps only the mode's elements (`CsgMode::selects`;
+  face mode's last face). A press
   on a selected element's gizmo (`gizmo`'s `points` takes a face's
   corners too) is the gizmo's before the view sees it;
   not a pick:

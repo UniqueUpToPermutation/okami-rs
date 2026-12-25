@@ -2,7 +2,7 @@
 
 use okami_block::{Block, In, Io, Out, Ports};
 use okami_ecs::{Entity, Parent, Query, PrefabIndex, Store};
-use okami_protocol::scene::{ComponentText, CsgElement, MadeRef, SceneCommand, SceneEvent, TabCommand, TabEvent};
+use okami_protocol::scene::{ComponentText, CsgElement, CsgMode, MadeRef, SceneCommand, SceneEvent, TabCommand, TabEvent};
 use okami_sim::{Csg, CsgShape, voxel::BrushMade};
 
 use super::{COMMANDS, EDITED, ELEMENT_PICKED, EditorTab, Edited, ElementHow, ElementPick, PICKED_FILE, PLAY_PHASE, PerTab, PickedFile, Play, Selected, commands_for};
@@ -20,7 +20,7 @@ pub struct SelectionState {
     /// Brush mode on (`brush`), and on a CSG object editing its geometry
     /// (`csg_edit`): the object selected, not its primitives.
     brush: bool,
-    geometry: bool,
+    mode: CsgMode,
     /// The active override's components, as last said (`made_components`).
     said_components: Option<(usize, Vec<ComponentText>)>,
 }
@@ -161,7 +161,7 @@ impl Block for SelectionBlock {
             for command in commands_for(&commands, id) {
                 match *command {
                     SceneCommand::Brush { on } => state.brush = on,
-                    SceneCommand::CsgEdit { geometry } => state.geometry = geometry,
+                    SceneCommand::CsgEdit { mode, .. } => state.mode = mode,
                     _ => {}
                 }
                 if let SceneCommand::Select { entity, entities, made, elements, .. } = command {
@@ -179,7 +179,7 @@ impl Block for SelectionBlock {
             let edited = edited_all.get(&tab).copied().unwrap_or_default();
             // Geometry edit: the CSG object selected, not a primitive of it
             // (what a click picks there is its elements); out of it, no elements.
-            let editing = state.brush && state.geometry && state.made.is_none() && !phase.playing();
+            let editing = state.brush && state.mode.geometry() && state.made.is_none() && !phase.playing();
             let mut changed = false;
             if editing
                 && let Some(entity) = state.active().and_then(|i| edited.entity(&entities, i))
@@ -194,6 +194,15 @@ impl Block for SelectionBlock {
                 state.elements.clear();
                 changed = true;
             }
+            // Only the mode's elements stay: face mode's one face (the
+            // last), vertex mode's vertices and edges.
+            let mode = state.mode;
+            let before = state.elements.len();
+            state.elements.retain(|e| mode.selects(&e.part));
+            if mode == CsgMode::Face && state.elements.len() > 1 {
+                state.elements.drain(..state.elements.len() - 1);
+            }
+            changed |= state.elements.len() != before;
             if changed {
                 events.push(SceneEvent::Picked {
                     entity: state.active(),

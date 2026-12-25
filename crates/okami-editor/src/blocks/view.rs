@@ -2,7 +2,7 @@
 
 use okami_block::{Block, In, Io, Out, Outbox, Ports};
 use okami_ecs::{EditorOnly, Entity, Parent, Query, PrefabIndex, Store, WorldTransform};
-use okami_protocol::scene::{PointerButton, PointerKind, SceneCommand, SceneEvent, TabCommand, TabEvent};
+use okami_protocol::scene::{CsgMode, PointerButton, PointerKind, SceneCommand, SceneEvent, TabCommand, TabEvent};
 use okami_visual::{
     Camera, PlacedCamera, Transform,
     glam::{Mat4, Vec2, Vec3},
@@ -41,11 +41,13 @@ pub struct ViewState {
     /// Brush mode is on: left presses are the painting tool's while a grid
     /// is selected.
     painting: bool,
-    /// Brush mode on a CSG object edits its geometry (`csg_edit`).
-    geometry: bool,
-    /// A left press of geometry edit's is held: a click, or past
-    /// [`CLICK_SLOP`] a box (begun on the selected face, `elements`
-    /// pushes it instead and ignores the box).
+    /// Brush mode on a CSG object's mode (`csg_edit`), and vertex mode's
+    /// X-ray.
+    csg_mode: CsgMode,
+    xray: bool,
+    /// A left press of face or vertex mode's is held: vertex mode's a
+    /// click, or past [`CLICK_SLOP`] a box; face mode's the face picked as
+    /// it's pressed, its drag `elements`' push.
     element_press: Option<ElementPress>,
     /// A left press of the painting tool's is held: its moves aren't the view's.
     paint_press: bool,
@@ -69,7 +71,8 @@ impl Default for ViewState {
             home_pending: true,
             looking: Looking::default(),
             painting: false,
-            geometry: false,
+            csg_mode: CsgMode::Object,
+            xray: false,
             element_press: None,
             paint_press: false,
             scene_camera: None,
@@ -83,15 +86,16 @@ impl Default for ViewState {
 
 impl okami_ecs::Component for ViewState {}
 
-/// Geometry edit's left press, held: where it began, Ctrl/Cmd and Alt
-/// then, and whether it's become a box (unless `elements` pushes the
-/// selected face it began on: it ignores the box then).
+/// Face or vertex mode's left press, held: where it began, Ctrl/Cmd and
+/// Alt then, and whether it's become a box; or face mode's, which never
+/// does (`face`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct ElementPress {
     start: Vec2,
     ctrl: bool,
     alt: bool,
     boxing: bool,
+    face: bool,
 }
 
 impl ElementPress {
@@ -203,7 +207,17 @@ impl ViewState {
 
     /// Brush mode on a CSG object edits its geometry (`csg_edit { geometry }`).
     pub fn geometry(&self) -> bool {
-        self.geometry
+        self.csg_mode.geometry()
+    }
+
+    /// Brush mode on a CSG object's mode (`csg_edit { mode }`).
+    pub fn csg_mode(&self) -> CsgMode {
+        self.csg_mode
+    }
+
+    /// Vertex mode reaches every vertex, seen or not (`csg_edit { xray }`).
+    pub fn xray(&self) -> bool {
+        self.xray
     }
 
 
@@ -417,7 +431,7 @@ impl Block for View {
                 match *command {
                     SceneCommand::Home => state.home_pending = true,
                     SceneCommand::Brush { on } => state.painting = on,
-                    SceneCommand::CsgEdit { geometry } => state.geometry = geometry,
+                    SceneCommand::CsgEdit { mode, xray } => (state.csg_mode, state.xray) = (mode, xray),
                     SceneCommand::Through { on } => state.set_through(on, &placed, &scene),
                     SceneCommand::Place { x, y } if !phase.playing() => {
                         let point = state.drop_point(x, y, size, &placed, &scene);
@@ -433,9 +447,9 @@ impl Block for View {
                 && !phase.playing()
                 && super::paint::brush_grid(&edited, &io.read(self.grids), &io.read(self.pixel_grids), &io.read(self.selected), &io.read(self.parents))
                     .is_some();
-            // Geometry edit (brush mode on a CSG object): clicks pick its elements.
+            // Face or vertex mode (brush mode on a CSG object): clicks pick its elements.
             let elements = state.painting
-                && state.geometry
+                && state.csg_mode.geometry()
                 && !phase.playing()
                 && super::hide_made::brush_csg(edited.root, &io.read(self.selected), &io.read(self.parents), &io.read(self.csgs)).is_some();
             if !elements && let Some(press) = state.element_press.take()
@@ -444,11 +458,25 @@ impl Block for View {
                 element_asks.insert(tab, ElementAsk::Cancel);
             }
             for pointer in pointers.get(&tab).into_iter().flatten() {
-                // Geometry edit: a left press is a click, or dragged a box.
+                // Vertex mode: a left press is a click, or dragged a box.
+                // Face mode: the face is picked as it's pressed (one at a
+                // time), and its drag is `elements`' push, not a box.
                 let at = Vec2::new(pointer.x, pointer.y);
                 if elements && pointer.kind == PointerKind::Down && pointer.button == PointerButton::Left && !pointer.shift && !pointer.space {
-                    state.element_press = Some(ElementPress { start: at, ctrl: pointer.ctrl, alt: pointer.alt, boxing: false });
+                    let face = state.csg_mode == CsgMode::Face;
+                    state.element_press = Some(ElementPress { start: at, ctrl: pointer.ctrl, alt: pointer.alt, boxing: false, face });
+                    if face {
+                        element_asks.insert(tab, ElementAsk::Click { x: at.x, y: at.y, toggle: false });
+                    }
                     continue;
+                }
+                if state.element_press.is_some_and(|p| p.face) {
+                    if matches!(pointer.kind, PointerKind::Up | PointerKind::Leave) {
+                        state.element_press = None;
+                    }
+                    if pointer.kind != PointerKind::Wheel {
+                        continue;
+                    }
                 }
                 if let Some(press) = &mut state.element_press {
                     match pointer.kind {

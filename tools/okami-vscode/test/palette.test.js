@@ -171,10 +171,10 @@ test("the palette asks for a grid until brush mode has one to paint", () => {
   assert.strictEqual(palette.paletteEmpty({ paintBase: null }, [{}]), "Select a grid or a CSG object.", "nothing selected: no brushes shown");
   assert.strictEqual(palette.paletteEmpty({ paintBase: "voxels" }, [{}]), null);
   assert.match(palette.paletteEmpty({ paintBase: "csg" }, []), /No face brushes/);
-  assert.match(palette.paletteEmpty({ paintBase: "csg", csgGeometry: false }, [{}]), /^Object mode/);
-  assert.match(palette.paletteEmpty({ paintBase: "csg", csgGeometry: true, elements: [] }, [{}]), /^Click faces/);
-  const two = [{ entity: 1, face: "top" }, { entity: 1, vertex: 3 }, { entity: 2, face: "left" }];
-  assert.match(palette.paletteEmpty({ paintBase: "csg", csgGeometry: true, elements: two }, [{}]), /^2 faces selected/, "only faces count");
+  assert.match(palette.paletteEmpty({ paintBase: "csg", csgMode: "object" }, [{}]), /^Object mode/);
+  assert.match(palette.paletteEmpty({ paintBase: "csg", csgMode: "vertex" }, [{}]), /^Vertex mode/);
+  assert.match(palette.paletteEmpty({ paintBase: "csg", csgMode: "face", elements: [] }, [{}]), /^Click a face/);
+  assert.match(palette.paletteEmpty({ paintBase: "csg", csgMode: "face", elements: [{ entity: 1, face: "top" }] }, [{}]), /^A face selected/);
   assert.strictEqual(palette.paletteEmpty({ paintBase: "pixels", paintSets: ["walls"] }, []), "No brushes in this grid's sets.");
   assert.strictEqual(palette.paletteEmpty({ paintBase: "voxels", paintSets: [] }, []), "The game has no brushes.");
 });
@@ -185,14 +185,15 @@ test("a CSG object's palette: the game's face brush types, then the materials bu
     materials: ["rock.gen.toml#rock.material", "scenes/court.scene.toml#stone.material"],
     iconFile: (/** @type {string} */ image) => (image.startsWith("rock") ? "/thumbs/rock.png" : null),
   };
-  const groups = palette.csgGroups(editor, (file) => `src:${file}`);
+  const groups = palette.csgGroups(editor, { 3: "type:lamp", 5: "material:rock.gen.toml#rock.material" }, (file) => `src:${file}`);
   assert.deepStrictEqual(groups.map((g) => g.set), ["face brushes", "materials"]);
   assert.deepStrictEqual(groups[0].items.map((i) => [i.kind, i.label]), [["type:lamp", "lamp"]], "material is the materials' tiles");
   assert.deepStrictEqual(
     groups[1].items.map((i) => [i.label, i.src]),
     [["rock", "src:/thumbs/rock.png"], ["stone", null]],
   );
-  assert.deepStrictEqual(palette.csgGroups({ ...editor, faceTypes: [], materials: [] }, String), [], "nothing to show");
+  assert.deepStrictEqual([...groups[0].items, ...groups[1].items].map((i) => i.key), ["3", "5", null], "the user's numbers shown");
+  assert.deepStrictEqual(palette.csgGroups({ ...editor, faceTypes: [], materials: [] }, {}, String), [], "nothing to show");
   // What each tile writes: a scene's own material as `#gen.out`.
   const file = "scenes/court.scene.toml";
   assert.deepStrictEqual(palette.faceBrushOf("type:lamp", file), { type: "lamp" });

@@ -55,7 +55,7 @@ use okami_block::{Engine, MailReceiver, MailSender};
 use okami_ecs::{Ecs, Entity, World};
 use okami_engine::{EngineConfig, ModuleConfig, Project, Registry, Runtime, Settings};
 use okami_preview::network::{ErrorLog, NetworkMail, Threads};
-use okami_protocol::scene::{Pointer, SceneCommand, SceneEvent, ShownLayer, Snap, TabCommand, TabEvent};
+use okami_protocol::scene::{CsgMode, Pointer, SceneCommand, SceneEvent, ShownLayer, Snap, TabCommand, TabEvent};
 use okami_visual::{PlacedCamera, glam::Vec3, runtime::RenderSettings};
 
 pub use blocks::{AwaitEditor, EditorBegin, EditorEnd, EditorParallel, EditorRoot, Pace, PublishFrame};
@@ -798,9 +798,9 @@ impl Session {
         self.command(SceneCommand::Brush { on });
     }
 
-    /// Brush mode on a CSG object: geometry edit (`true`) or object mode.
-    pub fn set_csg_edit(&mut self, geometry: bool) {
-        self.command(SceneCommand::CsgEdit { geometry });
+    /// Brush mode on a CSG object's mode, and vertex mode's X-ray.
+    pub fn set_csg_edit(&mut self, mode: CsgMode, xray: bool) {
+        self.command(SceneCommand::CsgEdit { mode, xray });
     }
 
     pub fn set_snap(&mut self, snap: Snap) {

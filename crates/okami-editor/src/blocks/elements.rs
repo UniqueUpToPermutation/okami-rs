@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use okami_block::{Block, In, Io, Out, Ports};
 use okami_ecs::{Children, Entity, Parent, PrefabIndex, Query, Store, WorldTransform};
 use okami_geometry::{CsgSolid, PrimitiveShape};
-use okami_protocol::scene::{CsgElement, ElementPart, Pointer, PointerButton, PointerKind, SceneEvent, TabEvent};
+use okami_protocol::scene::{CsgElement, CsgMode, ElementPart, Pointer, PointerButton, PointerKind, SceneEvent, TabEvent};
 use okami_sim::{Csg, CsgShape, csg::ShapeKind, object_solid};
 use okami_visual::{
     DebugDraw, PlacedCamera, Transform,
@@ -40,6 +40,9 @@ const HOVER_FILL: Vec4 = Vec4::new(0.45, 0.85, 1.0, 0.25);
 /// What's selected (yellow, as a selected face is).
 const SELECTED: Vec4 = Vec4::new(1.0, 0.85, 0.2, 1.0);
 const SELECTED_FILL: Vec4 = Vec4::new(1.0, 0.85, 0.2, 0.35);
+/// X-ray: every vertex and edge, faint.
+const XRAY: Vec4 = Vec4::new(1.0, 1.0, 1.0, 0.55);
+const XRAY_EDGE: f32 = 1.0;
 /// A corner's square, an edge's and a face's lines (pixels).
 const VERTEX_SIZE: f32 = 11.0;
 const EDGE_WIDTH: f32 = 4.0;
@@ -52,7 +55,7 @@ const LEAST_SIDE: f32 = 0.01;
 /// along its normal the pointer would hardly move.
 const HEAD_ON: f32 = 0.97;
 
-/// The selected face pressed, as it was then: dragged past
+/// A face pressed in face mode, as it was then: dragged past
 /// [`CLICK_SLOP`], it's pushed along its normal, its primitive resized.
 #[derive(Debug, Clone, PartialEq)]
 struct FaceDrag {
@@ -176,7 +179,7 @@ pub struct ElementsState {
     pointer: Option<Vec2>,
     /// A box being dragged, from corner to corner (pixels): drawn.
     rect: Option<(Vec2, Vec2)>,
-    /// The selected face pressed: dragged, it's pushed.
+    /// A face pressed in face mode: dragged, it's pushed.
     drag: Option<FaceDrag>,
 }
 
@@ -192,15 +195,16 @@ type CsgShapes = Query<(CsgShape, Option<Transform>)>;
 /// What a solid was built from: the object's grid, each primitive as it was.
 type SolidKey = (u32, Vec<(Entity, CsgShape, Option<Transform>)>);
 
-/// Geometry edit: brush mode on a CSG object ([`super::hide_made::brush_csg`])
-/// with `csg_edit { geometry }`. A click ([`ElementAsk`], from the view)
-/// picks the element under the pointer (a vertex first, then an edge,
-/// then a face), a box (a left drag) the vertices inside it, sent to the
-/// selection ([`ElementPick`]), which mixes them freely; what a click
-/// would pick is drawn (a corner's square, an edge, a face tinted), the
-/// box while it's dragged, and the elements selected in yellow. A left
-/// drag begun on the selected face pushes it along its normal instead
-/// of drawing a box (the view's box asks ignored meanwhile): its
+/// Face and vertex mode: brush mode on a CSG object
+/// ([`super::hide_made::brush_csg`]) with `csg_edit { mode }`. A click
+/// ([`ElementAsk`], from the view) picks the element under the pointer:
+/// in vertex mode a vertex, else an edge, and a box (a left drag) the
+/// vertices inside it; in face mode the face, as it's pressed. Sent to
+/// the selection ([`ElementPick`]), which keeps the mode's (face mode's
+/// one face); what a click would pick is drawn (a corner's square, an
+/// edge, a face tinted), the box while it's dragged, and the elements
+/// selected in yellow. In face mode a left drag from a face pushes it
+/// along its normal: its
 /// primitive resized and moved so the opposite side stays, snapped to the
 /// move step (`snap`, Ctrl/Cmd inverts), `moving` said once and `resized`
 /// when it's let go. A face seen head-on is pushed by dragging up.
@@ -215,7 +219,9 @@ type SolidKey = (u32, Vec<(Entity, CsgShape, Option<Transform>)>);
 /// in world units at the corner's (the edge's nearest point's) depth, so
 /// nearer ones are easier to hit, but at least [`VERTEX_PX`]'s (and
 /// [`EDGE_PX`]'s) fewest pixels and at most their most. A box takes the
-/// vertices inside it and seen (see [`box_pick`]). The solid
+/// vertices inside it and seen (see [`box_pick`]). With X-ray
+/// (`csg_edit { xray }`, vertex mode) every vertex and edge is drawn
+/// faintly and picked, seen or not. The solid
 /// is kept, built again when a primitive changes.
 #[derive(Ports, Default)]
 pub struct Elements {
@@ -294,7 +300,12 @@ impl Block for Elements {
             let (width, height) = sizes.get(id).copied().unwrap_or(crate::module::SIZE);
             let size = Vec2::new(width as f32, height as f32);
             let camera = view.view();
-            let Some(sight) = sight(&mut self.solids, object, &objects, &shapes, &camera, size) else {
+            let mode = view.csg_mode();
+            if mode != CsgMode::Face {
+                state.drag = None;
+            }
+            let xray = mode == CsgMode::Vertex && view.xray();
+            let Some(sight) = sight(&mut self.solids, object, &objects, &shapes, &camera, size, xray) else {
                 state.drag = None;
                 io.write(self.states).set(tab, state);
                 continue;
@@ -305,13 +316,10 @@ impl Block for Elements {
                     .filter_map(|(primitive, part)| Some(CsgElement { entity: edited.file_index(&entities, &parents, Some(primitive))?, part }))
                     .collect()
             };
-            // A press on the selected face pushes it: the view's box for
-            // that drag is ignored (it can't tell; it asks before this runs).
-            let pushing = state.drag.is_some();
             match asks.get(&tab).copied() {
-                Some(ElementAsk::Box { .. }) if pushing => state.rect = None,
+                Some(ElementAsk::Box { .. }) if mode != CsgMode::Vertex => state.rect = None,
                 Some(ElementAsk::Click { x, y, toggle }) => {
-                    let elements = in_file(pick(&sight, Vec2::new(x, y)).into_iter().collect());
+                    let elements = in_file(pick(&sight, Vec2::new(x, y), mode).into_iter().collect());
                     picks.insert(tab, ElementPick { elements, how: if toggle { ElementHow::Toggle } else { ElementHow::Replace } });
                 }
                 Some(ElementAsk::Box { from, to, how, done: true }) => {
@@ -322,18 +330,16 @@ impl Block for Elements {
                 Some(ElementAsk::Cancel) => state.rect = None,
                 None => {}
             }
-            // A left press on the selected face, dragged, pushes it (a press
-            // elsewhere is a click or the view's box).
+            // Face mode: a left press on a face, dragged, pushes it.
             let snap = gizmo.map(GizmoState::snap).unwrap_or_default();
-            let chosen = selection.map(SelectionState::elements).unwrap_or_default();
             for pointer in tab_pointers {
                 let at = Vec2::new(pointer.x, pointer.y);
                 match pointer.kind {
-                    PointerKind::Down if pointer.button == PointerButton::Left && !pointer.shift && !pointer.space => {
+                    PointerKind::Down
+                        if mode == CsgMode::Face && pointer.button == PointerButton::Left && !pointer.shift && !pointer.space =>
+                    {
                         state.drag = sight.face_hit(at).and_then(|(primitive, face, point)| {
                             let index = edited.file_index(&entities, &parents, Some(primitive))?;
-                            let (_, part) = sight.face(primitive, face)?;
-                            chosen.contains(&CsgElement { entity: index, part }).then_some(())?;
                             FaceDrag::start(&sight, &shapes, primitive, index, u8::try_from(face).ok()?, point, at)
                         });
                     }
@@ -358,7 +364,7 @@ impl Block for Elements {
                 }
             }
             // While a box or a face is dragged nothing is hovered.
-            let hover = state.pointer.filter(|_| state.rect.is_none() && state.drag.is_none()).and_then(|at| pick(&sight, at));
+            let hover = state.pointer.filter(|_| state.rect.is_none() && state.drag.is_none()).and_then(|at| pick(&sight, at, mode));
 
             let (shapes, objects) = (shapes.view(), objects.view());
             let world = objects.get(object).and_then(|(_, _, w)| w.copied()).map_or(Mat4::IDENTITY, |w| w.matrix());
@@ -368,6 +374,16 @@ impl Block for Elements {
                 let (shape, transform) = shapes.get(primitive)?;
                 Some((shape, world * transform.map_or(Mat4::IDENTITY, Transform::to_matrix)))
             };
+            if xray {
+                for (_, shape, corners, _) in sight.corners() {
+                    for [a, b] in shape.edges() {
+                        layer.line_width(corners[a], corners[b], XRAY_EDGE, XRAY);
+                    }
+                    for &at in &corners {
+                        layer.square(at, VERTEX_SIZE * 0.75, XRAY);
+                    }
+                }
+            }
             for element in selection.map(SelectionState::elements).unwrap_or_default() {
                 let Some(primitive) = edited.entity(&entities, element.entity) else { continue };
                 if let Some((shape, to_world)) = to_world(primitive) {
@@ -394,7 +410,7 @@ impl Block for Elements {
 }
 
 /// Whether geometry edit is on in a tab with view `view`: brush mode and
-/// `csg_edit { geometry }`, not playing.
+/// `csg_edit` in face or vertex mode, not playing.
 fn on_now(view: Option<&ViewState>, play: &Play, id: &str) -> bool {
     view.is_some_and(|v| v.painting() && v.geometry()) && !play.of(id).playing()
 }
@@ -409,6 +425,8 @@ struct Sight<'a> {
     view_proj: Mat4,
     world: Mat4,
     to_local: Mat4,
+    /// Every vertex and edge in sight (vertex mode's X-ray).
+    xray: bool,
 }
 
 /// `object` as seen through `camera` in a view of `size`; its solid kept in
@@ -420,6 +438,7 @@ fn sight<'a>(
     shapes: &CsgShapes,
     camera: &'a PlacedCamera,
     size: Vec2,
+    xray: bool,
 ) -> Option<Sight<'a>> {
     let (objects, shapes) = (objects.view(), shapes.view());
     let (csg, children, world) = objects.get(object)?;
@@ -442,6 +461,7 @@ fn sight<'a>(
         view_proj: camera.view_proj(size.x / size.y.max(1.0)),
         world,
         to_local: world.inverse(),
+        xray,
     })
 }
 
@@ -468,8 +488,11 @@ impl Sight<'_> {
     }
 
     /// Whether `p` (world) is in sight: nothing of the solid in front of it
-    /// along the ray through its own pixel.
+    /// along the ray through its own pixel. With X-ray anything on screen is.
     fn seen(&self, p: Vec3) -> bool {
+        if self.xray {
+            return self.screen(p).is_some();
+        }
         let Some(at) = self.screen(p) else { return false };
         let Some((origin, direction)) = super::view::world_ray(self.camera, self.size, at) else { return false };
         let along = (p - origin).dot(direction) / direction.length_squared();
@@ -496,16 +519,20 @@ impl Sight<'_> {
     }
 }
 
-/// The element of `sight`'s object under pixel `pointer` (see
-/// [`Elements`]): the nearest vertex within reach of the pointer, in
-/// sight; else the nearest such edge; else the face seen there.
-fn pick(sight: &Sight, pointer: Vec2) -> Option<(Entity, ElementPart)> {
+/// The element of `sight`'s object under pixel `pointer` that `mode`
+/// picks (see [`Elements`]): in vertex mode the nearest vertex within
+/// reach of the pointer, in sight, else the nearest such edge; in face
+/// mode the face seen there.
+fn pick(sight: &Sight, pointer: Vec2, mode: CsgMode) -> Option<(Entity, ElementPart)> {
     let hit = sight.face_at(pointer);
-    let near = [true, false].into_iter().find_map(|vertices| nearest(sight, pointer, hit, vertices));
-    near.or_else(|| {
-        let (primitive, face) = hit?;
-        sight.face(primitive, face)
-    })
+    match mode {
+        CsgMode::Object => None,
+        CsgMode::Vertex => [true, false].into_iter().find_map(|vertices| nearest(sight, pointer, hit, vertices)),
+        CsgMode::Face => {
+            let (primitive, face) = hit?;
+            sight.face(primitive, face)
+        }
+    }
 }
 
 /// The nearest vertex (`vertices`) or edge within reach of `pointer`, in

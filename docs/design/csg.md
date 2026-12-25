@@ -483,16 +483,20 @@ has `Hidden`. Editor state, never written to the file.
   the object's meshes (a lamp's light, grass tufts) gets `Hidden` while
   brush mode is on, and loses it when it's turned off or the selection
   leaves the object. The meshes (the geometry) stay drawn.
-- **Two modes** (owner, 2026-12-24, replacing Shift-click: "kinda
-  janky"): brush mode on a CSG object is in **object mode** (its start)
-  or **geometry edit**, switched by two toolbar buttons or Tab
-  (`csg_edit { geometry }`, kept per tab by the page).
+- **Three modes** (owner, 2026-12-24, replacing Shift-click: "kinda
+  janky"; at first object mode and one geometry edit, then face and
+  vertex mode, owner, 2026-12-24: "I liked the ability to simply drag a
+  face without clicking twice"): brush mode on a CSG object is in
+  **object mode** (its start), **face mode** or **vertex mode**, chosen
+  by three toolbar buttons or cycled by Tab (`csg_edit { mode, xray }`,
+  kept per tab by the page). Face and vertex mode are **geometry edit**
+  below.
   - **Object mode:** a click selects a whole primitive (the brush), the
     gizmo moves it; only its outline is drawn, no face of it selected or
     filled (owner, 2026-12-24). Outside brush mode a click does exactly
     the same (owner, 2026-12-24); brush mode only hides what the faces'
     brushes made. A face's brush is shown in Properties (`Face: <name>`)
-    when geometry edit selects that one face, and a selected or hovered
+    when face mode selects it, and a selected or hovered
     face is drawn as what's left of it in the solid (its merged polygons,
     outline and holes), not the primitive's whole face.
   - **Geometry edit:** the object selected, not a primitive of it (a
@@ -500,16 +504,19 @@ has `Hidden`. Editor state, never written to the file.
     panel; its box not drawn, its cutters' wireframes are); the gizmo
     on the selected vertices, edges or face (step 5; a face's gizmo moves
     its corners as if they were selected, owner, 2026-12-24, while a drag
-    on the face off the gizmo pushes it, below). **No select modes**
-    (owner, 2026-12-24, after trying vertex, edge and face modes like
-    Blender's): a plain click selects what's under the pointer, **a vertex
-    first, then an edge, then a face** (so a face only where no corner or
-    edge is within reach); Ctrl/Cmd-click adds to (or takes from) the
-    selection, kinds mixing freely; a click on nothing clears it. **A left
-    drag is a box of vertices** (the view turns with the right button
-    then, as while painting): the vertices inside it, in sight, Ctrl/Cmd
-    adding, Ctrl/Cmd+Alt taking away; drawn while it's dragged; **unless
-    it begins on the selected face**, which it pushes (below). A face is the one seen under the pointer (the ray cast at
+    on the face off the gizmo pushes it, below). **Face mode:** a press
+    selects the face seen under it, **one face at a time** (Ctrl/Cmd or
+    not), and its drag pushes it (below): no box; a click on nothing
+    clears it. **Vertex mode** (vertices and edges): a plain click selects
+    **a vertex, else an edge** under the pointer; Ctrl/Cmd-click adds to
+    (or takes from) the selection, the two mixing; a click on nothing
+    clears it. **A left drag is a box of vertices** (the view turns with
+    the right button then, as while painting): the vertices inside it,
+    in sight, Ctrl/Cmd adding, Ctrl/Cmd+Alt taking away; drawn while it's
+    dragged. **X-ray** (owner, 2026-12-24; a toolbar toggle in vertex
+    mode): every primitive's vertices and edges drawn faintly, and picked
+    by clicks and boxes whether seen or not. Switching mode keeps only
+    the new mode's elements. A face is the one seen under the pointer (the ray cast at
     the object's solid; a cutter's only where it cuts); a vertex the nearest
     of any primitive within reach of the pointer, on the object or just
     past its outline, only one in sight (owner, 2026-12-24: faces, vertices
@@ -517,15 +524,14 @@ has `Hidden`. Editor state, never written to the file.
     edge likewise;
     reach is a distance in world units at the vertex's (edge's) depth, so
     nearer ones are easier to hit (owner, 2026-12-24), within a few pixels
-    at least and a few dozen at most. What a click would pick is always highlighted under the pointer
+    at least and a few dozen at most (X-ray: in sight or not). What a click would pick is always highlighted under the pointer
     (vertex dots, edge lines, a face tint); selected ones are drawn in
     yellow. Shift pans, as everywhere. Leaving geometry edit clears the
     elements.
 - **Push and pull** (step 4, built 2026-12-24; by dragging the face
   itself, owner, 2026-12-24, at first a one-arrow gizmo on the selected
-  faces; owner, 2026-12-24, without modes: from the selected face): a
-  left press on the selected face and a drag past a few pixels moves it
-  along its normal, following the pointer along the
+  faces): in face mode a left press on a face (selecting it) and a drag
+  past a few pixels moves it along its normal, following the pointer along the
   normal's line (a face seen nearly head-on, where that line hardly moves
   on screen, by dragging up and down instead), snapped to the move snap
   step (the magnet's: the object's `grid` is a rounding before CSG, too
@@ -549,10 +555,11 @@ has `Hidden`. Editor state, never written to the file.
   `reshaped`. Faces are pushed by dragging them (step 4); **rotating a
   face to tilt it** is still to come. A whole primitive selected moves as
   an entity, as now.
-- **Face brushes:** in geometry edit select faces, then click a tile in the Brush
-  Palette: each selected face gets that brush (its `faces.<name>`), one
-  edit. Ctrl/Cmd-click on a tile takes their brushes away (back to the
-  object's). Dropping a material on a face still sets it. The selected
+- **Face brushes:** in face mode select a face, then click a tile in the Brush
+  Palette, or press the number the user gave it (hovering a tile and
+  pressing 1–9, as for grids' brushes; owner, 2026-12-24): the face gets
+  that brush (its `faces.<name>`), one edit. Ctrl/Cmd-click on a tile
+  takes its brush away (back to the object's). Dropping a material on a face still sets it. The selected
   face's brush is also edited in Properties (`Face: <name>`, step 5).
 - **The palette's tiles** for a CSG: the presets of the face brush sets
   the object names (`Csg { sets = [...] }`, made in content: a
@@ -611,7 +618,7 @@ faces.top = { type = "material", material = "#stone.material" }
    painting tools only for a selected grid, the palette's empty state.
 2. **`Hidden`** (okami-ecs; the renderer's visibility and ID pass;
    inherited), and CSG brush mode hiding what face brushes made.
-3. **Element selection** (built, 2026-12-24): geometry edit's clicks picking vertices, edges or faces (in that order, no modes) and boxes picking vertices,
+3. **Element selection** (built, 2026-12-24): face mode's presses picking faces, vertex mode's clicks picking vertices or edges and boxes picking vertices (X-ray: hidden ones too),
    hover and selection drawing; face brushes applied from the palette
    (the automatic tiles).
 4. **Push and pull** (built, 2026-12-24): faces of boxes and wedges moved

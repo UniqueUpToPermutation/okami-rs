@@ -601,8 +601,8 @@ impl Block for GizmoBlock {
                         state.drag = None;
                         state.hover = None;
                     }
-                    SceneCommand::CsgEdit { geometry, .. } if geometry != state.geometry => {
-                        state.geometry = geometry;
+                    SceneCommand::CsgEdit { mode, .. } if mode.geometry() != state.geometry => {
+                        state.geometry = mode.geometry();
                         state.drag = None;
                         state.hover = None;
                     }

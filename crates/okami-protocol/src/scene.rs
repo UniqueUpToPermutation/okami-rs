@@ -66,15 +66,23 @@ pub enum SceneCommand {
     /// answered by [`SceneEvent::VoxelsPainted`]. Nothing selected, or
     /// something else: nothing changes, clicks select.
     Brush { on: bool },
-    /// Brush mode on a CSG object (csg.md §9): `geometry` false is object
-    /// mode (clicks select whole primitives, the gizmo moves them), true
-    /// geometry edit (a click picks the vertex, edge or face of a
-    /// primitive under the pointer, a vertex first, then an edge, then a
-    /// face; Ctrl/Cmd adds or takes away; a left drag a box selecting the
-    /// vertices inside it, Ctrl/Cmd adding, Ctrl/Cmd+Alt taking away, or,
-    /// begun on the selected face, pushing it; said in `picked { elements }`;
-    /// what a click would pick drawn).
-    CsgEdit { geometry: bool },
+    /// Brush mode on a CSG object (csg.md §9): its [`CsgMode`] (Tab cycles
+    /// them in the page): object mode (clicks select whole primitives, the
+    /// gizmo moves them), face mode (a press picks the face seen under the
+    /// pointer, one at a time, and a drag from it pushes it along its
+    /// normal; the gizmo on it moves its corners) or vertex mode (a click
+    /// picks a vertex under the pointer, else an edge; Ctrl/Cmd adds or
+    /// takes away; a left drag a box selecting the vertices inside it,
+    /// Ctrl/Cmd adding, Ctrl/Cmd+Alt taking away). Said in `picked {
+    /// elements }`; what a click would pick drawn. `xray`, in vertex mode:
+    /// every vertex drawn and picked, seen or not (else only those in
+    /// sight).
+    CsgEdit {
+        #[serde(default)]
+        mode: CsgMode,
+        #[serde(default)]
+        xray: bool,
+    },
     /// What the painting tool paints: `kind`, one of [`SceneEvent::Ready`]'s
     /// `voxel_kinds`; `replace`: the cell under the pointer is repainted
     /// instead of one added against its face; `shape`: what a drag paints.
@@ -639,7 +647,36 @@ pub enum ElementPart {
     Face(String),
 }
 
-/// §7): the file's entity of its grid (`grid`), and what an override of it
+/// Brush mode on a CSG object's modes ([`SceneCommand::CsgEdit`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CsgMode {
+    /// Whole primitives selected and moved.
+    #[default]
+    Object,
+    /// Faces, one at a time: pressed, pushed.
+    Face,
+    /// Vertices and edges.
+    Vertex,
+}
+
+impl CsgMode {
+    /// Elements selected (face or vertex mode), not primitives.
+    pub fn geometry(self) -> bool {
+        self != CsgMode::Object
+    }
+
+    /// Whether this mode selects `part`.
+    pub fn selects(self, part: &ElementPart) -> bool {
+        match self {
+            CsgMode::Object => false,
+            CsgMode::Face => matches!(part, ElementPart::Face(_)),
+            CsgMode::Vertex => !matches!(part, ElementPart::Face(_)),
+        }
+    }
+}
+
+/// What a brush made (brushes.md §7): the file's entity of its grid (`grid`), and what an override of it
 /// names: its cell (a brush's) or its chunk and generator (a chunk
 /// generator's), and the name its maker gave it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -687,8 +724,10 @@ mod tests {
             elements,
             [CsgElement { entity: 3, part: ElementPart::Vertex(7) }, CsgElement { entity: 4, part: ElementPart::Edge([0, 1]) }]
         );
-        let edit: SceneCommand = serde_json::from_str(r#"{"type":"csg_edit","geometry":true}"#).unwrap();
-        assert_eq!(edit, SceneCommand::CsgEdit { geometry: true });
+        let edit: SceneCommand = serde_json::from_str(r#"{"type":"csg_edit","mode":"vertex","xray":true}"#).unwrap();
+        assert_eq!(edit, SceneCommand::CsgEdit { mode: CsgMode::Vertex, xray: true });
+        let edit: SceneCommand = serde_json::from_str(r#"{"type":"csg_edit","mode":"face"}"#).unwrap();
+        assert_eq!(edit, SceneCommand::CsgEdit { mode: CsgMode::Face, xray: false });
     }
 
     #[test]

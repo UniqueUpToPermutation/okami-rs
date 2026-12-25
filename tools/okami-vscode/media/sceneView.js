@@ -358,30 +358,44 @@ function showBrushTools() {
 // ---- a CSG object's modes ---------------------------------------------------------------
 //
 // Brush mode on a CSG object: object mode (clicks select primitives, the
-// gizmo moves them) or geometry edit (a click picks a vertex, an edge or
-// a face, in that order; a left drag a box of vertices, or begun on the
-// selected face, pushes it); the toolbar's two buttons, or Tab, switch.
+// gizmo moves them), face mode (a press picks a face, its drag pushes it;
+// 1–9 finish it with the palette's brush of that number) or vertex mode
+// (a click picks a vertex, else an edge; a left drag a box of vertices;
+// X-ray: every vertex, seen or not); the toolbar's buttons, or Tab, cycle.
 
 const csgTools = /** @type {HTMLElement} */ (document.getElementById("csg-tools"));
-/** Geometry edit (else object mode): kept across the page's reloads. */
-let csgGeometry = !!(vscode.getState() || {}).csgGeometry;
+const CSG_MODES = ["object", "face", "vertex"];
+/** The mode, and vertex mode's X-ray: kept across the page's reloads. */
+let csgMode = CSG_MODES.includes((vscode.getState() || {}).csgMode) ? (vscode.getState() || {}).csgMode : "object";
+let csgXray = !!(vscode.getState() || {}).csgXray;
 /** Whether brush mode is on a CSG object now (not playing). */
 const csgNow = () => brush && brushBase === "csg" && !play.classList.contains("on");
-/** @param {boolean} geometry */
-function setCsgEdit(geometry) {
-  csgGeometry = geometry;
-  vscode.setState({ ...(vscode.getState() || {}), csgGeometry });
-  document.getElementById("csg-object")?.classList.toggle("on", !geometry);
-  document.getElementById("csg-geometry")?.classList.toggle("on", geometry);
-  send({ type: "csg_edit", geometry });
+/** @param {string} mode @param {boolean} xray */
+function setCsgEdit(mode, xray = csgXray) {
+  csgMode = mode;
+  csgXray = xray;
+  vscode.setState({ ...(vscode.getState() || {}), csgMode, csgXray });
+  for (const m of CSG_MODES) document.getElementById(`csg-${m}`)?.classList.toggle("on", m === mode);
+  const xrayButton = document.getElementById("csg-xray");
+  xrayButton?.classList.toggle("on", xray);
+  xrayButton?.classList.toggle("none", mode !== "vertex");
+  send({ type: "csg_edit", mode, xray });
 }
-document.getElementById("csg-object")?.addEventListener("click", () => setCsgEdit(false));
-document.getElementById("csg-geometry")?.addEventListener("click", () => setCsgEdit(true));
+for (const m of CSG_MODES) document.getElementById(`csg-${m}`)?.addEventListener("click", () => setCsgEdit(m));
+document.getElementById("csg-xray")?.addEventListener("click", () => setCsgEdit(csgMode, !csgXray));
 window.addEventListener("keydown", (e) => {
   if (e.key !== "Tab" || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || !csgNow()) return;
   if (e.target instanceof HTMLInputElement) return;
   e.preventDefault();
-  if (!e.repeat) setCsgEdit(!csgGeometry);
+  if (!e.repeat) setCsgEdit(CSG_MODES[(CSG_MODES.indexOf(csgMode) + 1) % CSG_MODES.length]);
+});
+// Face mode: a number key finishes the selected face with the palette's
+// brush of that number (the extension knows which).
+window.addEventListener("keydown", (e) => {
+  if (!/^[1-9]$/.test(e.key) || e.ctrlKey || e.metaKey || e.altKey || e.repeat || !csgNow() || csgMode !== "face") return;
+  if (e.target instanceof HTMLInputElement) return;
+  e.preventDefault();
+  vscode.postMessage({ type: "face-brush-key", digit: e.key });
 });
 
 // ---- the painting tool -----------------------------------------------------------------
@@ -473,7 +487,7 @@ window.addEventListener("keydown", (e) => {
 });
 setMode(mode);
 setBrush(brush);
-setCsgEdit(csgGeometry);
+setCsgEdit(csgMode, csgXray);
 
 // ---- the palette ------------------------------------------------------------------------
 //

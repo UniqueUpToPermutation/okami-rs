@@ -3949,3 +3949,19 @@ still asks for a box, which `elements` ignores while it pushes. Faces
 few pixels across (the front of a floor seen from above, in a small
 view) are all within their edges' reach and so can't be clicked: zoom
 in, or click the edges and vertices instead.
+
+## 2026-12-24: CSG face mode and vertex mode, X-ray
+
+Without select modes, pushing a face took two steps (click it, then
+drag it). The owner liked dragging a face straight away, so brush mode
+on a CSG object has three modes, cycled by Tab: object, face and vertex
+(`csg_edit { mode, xray }`, `CsgMode`). Face mode is the old face mode: a
+press selects the face seen and its drag pushes it, one face at a time,
+no box. Vertex mode takes vertices and edges: a click picks a vertex,
+else an edge, and a drag boxes vertices. X-ray, the owner's, is a toggle
+in vertex mode that draws every vertex and edge and lets clicks and
+boxes pick them whether seen or not (`Sight::xray`: anything on screen
+counts as seen). Face brushes are applied in face mode, by a palette tile
+or by the number the user gave it. That number was stored before, but
+CSG tiles never showed it and the viewport ignored digits on a CSG
+object.
