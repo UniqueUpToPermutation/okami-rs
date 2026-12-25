@@ -1449,8 +1449,12 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   in the okami sidebar; its logic in `palette.js`, its page
   `media/palette.js`). **A CSG object** (`paint_sets { base: csg }`, csg.md
   §9 step 3; the scene editor's toolbar then shows object mode and
-  geometry edit, Tab switching, `csg_edit { geometry }` kept in the page's
-  state, resent to a new helper; `editor.csgGeometry`; leaving geometry
+  geometry edit, Tab switching, and in geometry edit the kind it selects
+  (`#csg-select`: vertices, edges, faces; keys 1, 2, 3, taken from the
+  palette's number keys while brush mode is on a CSG object),
+  `csg_edit { geometry, select }` kept in the page's state, resent to a
+  new helper; pointer messages carry `alt` (a Ctrl/Cmd+Alt box takes
+  away); `editor.csgGeometry`; leaving geometry
   edit clears the elements): its face brushes (`csgGroups`): the game's face brush types
   (`editor.faceTypeNames`, from `OKAMI_DESCRIBE=brush_types`'s
   `face_types`, `material` left out) as `type:<name>` tiles, then a

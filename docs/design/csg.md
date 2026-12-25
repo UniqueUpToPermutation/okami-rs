@@ -476,15 +476,23 @@ has `Hidden`. Editor state, never written to the file.
   - **Geometry edit:** the object selected, not a primitive of it (a
     primitive selected becomes its object, so too one chosen in the Scene
     panel; its box not drawn, its cutters' wireframes are); no gizmo
-    (until elements move, steps 4–5); a plain
-    click selects a **vertex, edge or face** of a primitive,
+    (until elements move, steps 4–5). It selects **one kind at a time**,
+    vertices, edges or faces (owner, 2026-12-24: like Blender's select
+    modes; keys 1, 2, 3 and three toolbar buttons, `csg_edit { select }`,
+    faces to start; switching keeps only the new kind's). A plain
+    click selects the element of that kind under the pointer,
     Ctrl/Cmd-click adds to (or takes from) the selection, a click on
-    nothing clears it. The ray is cast at the object's solid to find the
-    face seen (a cutter's only where it cuts); but first the nearest vertex of any primitive within
-    reach of the pointer wins, on the object or just past its outline,
-    only those in sight (owner, 2026-12-24: faces, vertices and edges
-    alike only as seen, a cutter's too, where it can be seen), then the
-    nearest edge, else the face hit;
+    nothing clears it. **A left drag is a box** (owner, 2026-12-24; the
+    view turns with the right button then, as while painting): it selects
+    the elements of the kind it touches, in sight (a corner inside it; an
+    edge crossing it, a point of it inside it seen; a face seen anywhere
+    inside it), Ctrl/Cmd adding, Ctrl/Cmd+Alt taking away; drawn while
+    it's dragged. A face is the one seen under the pointer (the ray cast at
+    the object's solid; a cutter's only where it cuts); a vertex the nearest
+    of any primitive within reach of the pointer, on the object or just
+    past its outline, only one in sight (owner, 2026-12-24: faces, vertices
+    and edges alike only as seen, a cutter's too, where it can be seen); an
+    edge likewise;
     reach is a distance in world units at the vertex's (edge's) depth, so
     nearer ones are easier to hit (owner, 2026-12-24), within a few pixels
     at least and a few dozen at most. What a click would pick is always highlighted under the pointer
@@ -554,7 +562,7 @@ faces.top = { type = "material", material = "#stone.material" }
    painting tools only for a selected grid, the palette's empty state.
 2. **`Hidden`** (okami-ecs; the renderer's visibility and ID pass;
    inherited), and CSG brush mode hiding what face brushes made.
-3. **Element selection** (built, 2026-12-24): geometry edit's clicks picking vertices, edges and faces,
+3. **Element selection** (built, 2026-12-24): geometry edit's clicks and boxes picking vertices, edges or faces (one kind at a time),
    hover and selection drawing; face brushes applied from the palette
    (the automatic tiles).
 4. **Push and pull:** faces of boxes and wedges moved along their

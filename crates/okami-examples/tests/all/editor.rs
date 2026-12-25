@@ -173,7 +173,7 @@ fn render_until_drawn(session: &mut Session) -> Image {
 }
 
 fn pointer(kind: PointerKind, at: Vec2) -> Pointer {
-    Pointer { kind, x: at.x, y: at.y, button: PointerButton::Left, shift: false, ctrl: false, space: false, delta: 0.0 }
+    Pointer { kind, x: at.x, y: at.y, button: PointerButton::Left, shift: false, ctrl: false, space: false, alt: false, delta: 0.0 }
 }
 
 /// A gizmo drag from `from` to `to`: moving, then what it changed.
@@ -804,7 +804,7 @@ fn csg_brush_mode_hides_what_faces_made(session: &mut Session) {
 /// the vertex, edge or face of a primitive under the pointer (Ctrl/Cmd adds
 /// or takes away), and what a click would pick is drawn (csg.md §9 step 3).
 fn csg_geometry_edit_picks_elements(session: &mut Session) {
-    use okami_protocol::scene::{CsgElement, ElementPart};
+    use okami_protocol::scene::{CsgElement, ElementKind, ElementPart};
     use okami_visual::glam::Vec3;
     let scene = "[[entity]]\nname = \"room\"\n[entity.Transform]\n[entity.Csg]\n\n\
                  [[entity]]\nname = \"floor\"\nparent = \"room\"\n[entity.Transform]\ntranslation = [0, -0.5, 0]\n\
@@ -854,6 +854,32 @@ fn csg_geometry_edit_picks_elements(session: &mut Session) {
     // edge's middle along the front, the top's middle (away from every
     // edge, the hidden ones under it too).
     let (corner, edge, top) = (Vec3::new(-3.0, 0.0, 3.0), Vec3::new(-1.5, 0.0, 3.0), Vec3::new(0.5, 0.0, 0.5));
+    // A box dragged from one pixel to another (Ctrl/Cmd, Alt held), its
+    // elements once released; drawn while it's dragged.
+    let drag = |session: &mut Session, from: Vec2, to: Vec2, ctrl: bool, alt: bool| -> Vec<CsgElement> {
+        let press = |kind, at: Vec2| Pointer { ctrl, alt, ..pointer(kind, at) };
+        let picks = session.picks.len();
+        session.pointer(press(PointerKind::Down, from));
+        session.pointer(press(PointerKind::Move, from.lerp(to, 0.5)));
+        session.pointer(press(PointerKind::Move, to));
+        session.pointer(press(PointerKind::Up, to));
+        for _ in 0..4 {
+            if session.picks.len() > picks {
+                break;
+            }
+            session.render().unwrap();
+        }
+        assert!(session.picks.len() > picks, "a box from {from} to {to} said nothing");
+        session.picked_elements.last().cloned().unwrap_or_default()
+    };
+    // Faces (geometry edit's start): a click on a corner picks the top.
+    let face = element(ElementPart::Face("top".into()));
+    assert_eq!(click(session, screen(corner) + Vec2::new(3.0, -2.0), false, 0), std::slice::from_ref(&face), "faces only");
+    // Vertices.
+    session.set_csg_select(true, ElementKind::Vertex);
+    session.render().unwrap();
+    assert_eq!(session.picked_elements.last(), Some(&vec![]), "another kind: the faces go");
+    assert_eq!(click(session, screen(top), false, 0), [], "no vertex near: nothing");
     assert_eq!(click(session, screen(corner) + Vec2::new(3.0, -2.0), false, 0), [element(ElementPart::Vertex(6))]);
     // Just past the outline, off the object: the corner still.
     assert_eq!(click(session, screen(corner) + Vec2::new(-5.0, 0.0), false, 0), [element(ElementPart::Vertex(6))], "past the outline");
@@ -861,13 +887,51 @@ fn csg_geometry_edit_picks_elements(session: &mut Session) {
     // top one (2), a few pixels above it and seen, instead.
     let hidden = screen(Vec3::new(-3.0, -1.0, -3.0));
     assert_eq!(click(session, hidden, false, 0), [element(ElementPart::Vertex(2))], "a hidden corner isn't picked");
-    assert_eq!(click(session, screen(edge) + Vec2::new(0.0, -2.0), false, 0), [element(ElementPart::Edge([6, 7]))]);
-    let face = element(ElementPart::Face("top".into()));
-    assert_eq!(click(session, screen(top), false, 0), std::slice::from_ref(&face), "a click: just what's picked");
     // Ctrl: added, then taken away.
-    let both = click(session, screen(corner) + Vec2::new(3.0, -2.0), true, 0);
-    assert_eq!(both, [face.clone(), element(ElementPart::Vertex(6))]);
-    assert_eq!(click(session, screen(corner) + Vec2::new(3.0, -2.0), true, 0), std::slice::from_ref(&face));
+    let right = Vec3::new(3.0, 0.0, 3.0);
+    let both = click(session, screen(right) + Vec2::new(-3.0, -2.0), true, 0);
+    assert_eq!(both, [element(ElementPart::Vertex(2)), element(ElementPart::Vertex(7))]);
+    let one = click(session, screen(right) + Vec2::new(-3.0, -2.0), true, 0);
+    assert_eq!(one, [element(ElementPart::Vertex(2))]);
+    // A box round the front left corner: it alone.
+    let round = |p: Vec3, r: f32| (screen(p) - Vec2::splat(r), screen(p) + Vec2::splat(r));
+    let (from, to) = round(corner, 3.0);
+    assert_eq!(drag(session, from, to, false, false), [element(ElementPart::Vertex(6))], "a box: what's in it");
+    // Edges: a click and a box.
+    session.set_csg_select(true, ElementKind::Edge);
+    session.render().unwrap();
+    assert_eq!(click(session, screen(edge) + Vec2::new(0.0, -2.0), false, 0), [element(ElementPart::Edge([6, 7]))]);
+    let (from, to) = round(edge, 2.0);
+    assert_eq!(drag(session, to, from, false, false), [element(ElementPart::Edge([6, 7]))], "an edge crossing the box");
+    // Faces: a click; a box over everything, the faces seen (the top and
+    // the front; not the bottom, the back or the sides); Ctrl+Alt takes
+    // one away, Ctrl adds it again.
+    session.set_csg_select(true, ElementKind::Face);
+    session.render().unwrap();
+    assert_eq!(click(session, screen(top), false, 0), std::slice::from_ref(&face), "a click: just what's picked");
+    let all = drag(session, Vec2::new(1.0, 1.0), Vec2::new(WIDTH as f32 - 1.0, HEIGHT as f32 - 1.0), false, false);
+    let front = element(ElementPart::Face("front".into()));
+    assert_eq!(all.len(), 2, "the faces seen: {all:?}");
+    assert!(all.contains(&face) && all.contains(&front), "the faces seen: {all:?}");
+    let (from, to) = round(top, 3.0);
+    assert_eq!(drag(session, from, to, true, true), std::slice::from_ref(&front), "Ctrl+Alt: taken away");
+    assert_eq!(drag(session, from, to, true, false), [front.clone(), face.clone()], "Ctrl: added");
+    // While it's dragged, the box is drawn.
+    let (from, to) = (Vec2::new(20.0, 20.0), Vec2::new(60.0, 50.0));
+    let edge_at = Vec2::new(40.0, 20.0);
+    let before = session.render().unwrap();
+    session.pointer(pointer(PointerKind::Down, from));
+    session.pointer(pointer(PointerKind::Move, to));
+    let mut dragged = session.render().unwrap();
+    for _ in 0..2 {
+        dragged = session.render().unwrap();
+    }
+    assert_ne!(pixel(&before, edge_at), pixel(&dragged, edge_at), "the box is drawn");
+    session.pointer(pointer(PointerKind::Leave, to));
+    session.render().unwrap();
+    let picks = session.picks.len();
+    session.render().unwrap();
+    assert_eq!(session.picks.len(), picks, "a box that left the viewport selects nothing");
 
     // What a click would pick is drawn: the top, tinted, under the pointer.
     let at = screen(top);
@@ -904,6 +968,8 @@ fn csg_geometry_edit_picks_elements(session: &mut Session) {
     }
     let pit = click(session, screen(Vec3::new(0.0, -0.9, 0.0)), false, 0);
     assert_eq!(pit, [CsgElement { entity: 3, part: ElementPart::Face("bottom".into()) }], "a face seen, not the cutter's lid");
+    session.set_csg_select(true, ElementKind::Vertex);
+    session.render().unwrap();
     // A cutter's corner in sight: the pit's far bottom left (0), seen across it.
     let far = click(session, screen(Vec3::new(-2.5, -0.9, -2.5)), false, 0);
     assert_eq!(far, [CsgElement { entity: 3, part: ElementPart::Vertex(0) }], "a cutter's corner seen");

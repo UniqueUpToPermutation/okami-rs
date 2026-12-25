@@ -161,7 +161,15 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
   painting; the gizmo edits the primitives).
 - `elements` (`Elements`, csg.md §9 step 3): geometry edit (brush mode on
   a CSG object, `brush_csg`, with `csg_edit { geometry }`: `ViewState::geometry`;
-  `gizmo` shows none then), a click is the view's `ELEMENT_ASK`, not a pick:
+  `gizmo` shows none then), a left press is the view's, as painting's is
+  (`ElementPress`: the right button turns the view): a click
+  (`ElementAsk::Click`) or past `CLICK_SLOP` a box (`ElementAsk::Box`,
+  drawn while dragged, `done` once released; `Cancel` if the pointer
+  leaves), picking only the kind `csg_edit { select }` names
+  (`ViewState::select`); a box takes what it touches, in sight
+  (`box_pick`: corners inside it, edges crossing it a point of theirs
+  inside seen (`clip_segment`, perspective-correct along the edge),
+  faces by rays cast over it, `BOX_STEP` apart at least); not a pick:
   picked on the CPU, no ID pass (only the object matters, and hovering
   needs an answer every step): the ray cast at the object's solid (kept in
   the block, built again when a primitive or the grid changes) for the
@@ -175,9 +183,10 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
   for corners, 10–24 px for edges; the primitive under the pointer's
   half a pixel nearer, for corners two share) (`ElementPart::{Vertex, Edge, Face}`: okami-geometry's
   `PrimitiveShape::corners`/`face_loops`/`edges` number them), as
-  `ELEMENT_PICKED` to `selection` (its `elements`: a click selects just
-  that, Ctrl/Cmd adds or takes away; any other pick or `select` sets
-  them anew; said in `picked { elements }`, the entities unchanged).
+  `ELEMENT_PICKED` to `selection` (its `elements`, by `ElementHow`: a
+  click or a box selects just that, a Ctrl/Cmd click adds or takes away,
+  a Ctrl/Cmd box adds, with Alt takes away; another kind selected keeps
+  only its elements; any other pick or `select` sets them anew; said in `picked { elements }`, the entities unchanged).
   `selection` follows `brush` and `csg_edit` too: in geometry edit a
   selected primitive becomes its object (`csg_holding`), out of it the
   elements go; in brush mode no face is selected (object mode: the

@@ -2,10 +2,10 @@
 
 use okami_block::{Block, In, Io, Out, Ports};
 use okami_ecs::{Entity, Parent, Query, PrefabIndex, Store};
-use okami_protocol::scene::{ComponentText, CsgElement, MadeRef, SceneCommand, SceneEvent, TabCommand, TabEvent};
+use okami_protocol::scene::{ComponentText, CsgElement, ElementKind, MadeRef, SceneCommand, SceneEvent, TabCommand, TabEvent};
 use okami_sim::{Csg, CsgShape, voxel::BrushMade};
 
-use super::{COMMANDS, EDITED, ELEMENT_PICKED, EditorTab, Edited, ElementPick, PICKED_FILE, PLAY_PHASE, PerTab, PickedFile, Play, Selected, commands_for};
+use super::{COMMANDS, EDITED, ELEMENT_PICKED, EditorTab, Edited, ElementHow, ElementPick, PICKED_FILE, PLAY_PHASE, PerTab, PickedFile, Play, Selected, commands_for};
 
 /// Each tab's selection, on the tab ([`EditorTab`]'s entity).
 #[derive(Clone, Default, PartialEq)]
@@ -21,6 +21,8 @@ pub struct SelectionState {
     /// (`csg_edit`): the object selected, not its primitives.
     brush: bool,
     geometry: bool,
+    /// Which kind of element geometry edit selects: only those are kept.
+    select: ElementKind,
     /// The active override's components, as last said (`made_components`).
     said_components: Option<(usize, Vec<ComponentText>)>,
 }
@@ -64,19 +66,29 @@ impl SelectionState {
         &self.elements
     }
 
-    /// `pick`: a click selects just what's picked (or nothing); with
-    /// Ctrl/Cmd it's added, or taken away if it was selected.
+    /// `pick`: a click or a box selects just what's picked (or nothing);
+    /// a Ctrl/Cmd click adds it, or takes it away if it was selected; a
+    /// Ctrl/Cmd box adds, with Alt takes away.
     fn pick_element(&mut self, pick: ElementPick) {
-        match (pick.toggle, pick.element) {
-            (true, Some(element)) => {
-                if let Some(at) = self.elements.iter().position(|e| *e == element) {
-                    self.elements.remove(at);
-                } else {
-                    self.elements.push(element);
+        match pick.how {
+            ElementHow::Replace => self.elements = pick.elements,
+            ElementHow::Toggle => {
+                for element in pick.elements {
+                    if let Some(at) = self.elements.iter().position(|e| *e == element) {
+                        self.elements.remove(at);
+                    } else {
+                        self.elements.push(element);
+                    }
                 }
             }
-            (true, None) => {}
-            (false, element) => self.elements = element.into_iter().collect(),
+            ElementHow::Add => {
+                for element in pick.elements {
+                    if !self.elements.contains(&element) {
+                        self.elements.push(element);
+                    }
+                }
+            }
+            ElementHow::Remove => self.elements.retain(|e| !pick.elements.contains(e)),
         }
     }
 }
@@ -151,7 +163,7 @@ impl Block for SelectionBlock {
             for command in commands_for(&commands, id) {
                 match *command {
                     SceneCommand::Brush { on } => state.brush = on,
-                    SceneCommand::CsgEdit { geometry } => state.geometry = geometry,
+                    SceneCommand::CsgEdit { geometry, select } => (state.geometry, state.select) = (geometry, select),
                     _ => {}
                 }
                 if let SceneCommand::Select { entity, entities, made, face, elements } = command {
@@ -181,6 +193,12 @@ impl Block for SelectionBlock {
             }
             if !editing && !state.elements.is_empty() {
                 state.elements.clear();
+                changed = true;
+            }
+            // Another kind selected: only its elements stay.
+            let kind = state.select;
+            if state.elements.iter().any(|e| e.part.kind() != kind) {
+                state.elements.retain(|e| e.part.kind() == kind);
                 changed = true;
             }
             // Brush mode on a CSG object (object mode): primitives whole, no face.

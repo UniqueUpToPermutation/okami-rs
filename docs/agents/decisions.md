@@ -3829,3 +3829,18 @@ moves them) or geometry edit (plain clicks pick vertices, edges and faces,
 Ctrl/Cmd adds; what a click would pick always drawn; no gizmo), switched
 by two toolbar buttons or Tab (`csg_edit { geometry }`). Shift pans again,
 as everywhere else.
+
+## 2026-12-24: CSG geometry edit selects one kind at a time, and by boxes
+
+The owner asked for box selection, with vertex, edge and face modes. The
+mode governs clicks as well as boxes (Blender's select modes): a click
+can't pick a vertex when a face was meant. A left drag is the box (the
+view turns with the right button then, as while the painting tool is
+on); it selects the visible elements it touches (the owner's choice over
+"wholly inside"), Ctrl/Cmd adding, Ctrl/Cmd+Alt taking away. Keys 1, 2, 3
+switch kinds, taken from the palette's number keys while brush mode is on
+a CSG object (the palette has no number keys for face brushes yet).
+Faces are found by rays cast over the box rather than by polygon
+overlap: only faces seen count, and the solid's raycast already says
+which face is seen at a pixel.
+

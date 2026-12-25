@@ -88,7 +88,7 @@ use okami_preview::viewport::Viewport;
 use okami_protocol::scene::{ComponentText, MadeRef, Pointer, TabCommand, TabEvent};
 use okami_sim::voxel::{BrushMade, MadeKey};
 use okami_sim::play::PlayFrame;
-use okami_visual::{DebugDraw, PickRequest, glam::Vec3, okami_asset::import::LoadContext};
+use okami_visual::{DebugDraw, PickRequest, glam::{Vec2, Vec3}, okami_asset::import::LoadContext};
 
 pub use await_editor::{AwaitEditor, Pace, TabPace};
 pub use elements::{Elements, ElementsState};
@@ -138,10 +138,10 @@ pub const POINTER_LEFT: Tag<PerTab<Vec<Pointer>>> = Tag::named("okami_editor::po
 /// A pick to ask of the renderer ([`PickAsk`]), from the view, each tab's.
 pub const PICK_ASK: Tag<PerTab<PickAsk>> = Tag::named("okami_editor::pick_ask");
 
-/// A Shift-click in brush mode on a CSG object ([`ElementAsk`]), from the
+/// Geometry edit's left press, a click or a box ([`ElementAsk`]), from the
 /// view, for `elements`, each tab's.
 pub const ELEMENT_ASK: Tag<PerTab<ElementAsk>> = Tag::named("okami_editor::element_ask");
-/// The CSG element a Shift-click picked ([`ElementPick`]), for the
+/// The CSG elements a click or a box picked ([`ElementPick`]), for the
 /// selection, each tab's.
 pub const ELEMENT_PICKED: Tag<PerTab<ElementPick>> = Tag::named("okami_editor::element_picked");
 
@@ -289,21 +289,40 @@ pub enum PickAsk {
     Place { x: u32, y: u32, point: Vec3, ray: Option<(Vec3, Vec3)> },
 }
 
-/// A Shift-click in brush mode on a CSG object: at this pixel (`toggle`:
-/// Ctrl/Cmd held too, added to the elements selected or taken out).
+/// What geometry edit's left press did (brush mode on a CSG object), from
+/// the view to `elements`.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct ElementAsk {
-    pub x: f32,
-    pub y: f32,
-    pub toggle: bool,
+pub enum ElementAsk {
+    /// A click at this pixel (`toggle`: Ctrl/Cmd held, added to the
+    /// elements selected or taken out).
+    Click { x: f32, y: f32, toggle: bool },
+    /// A box dragged from pixel `from` to `to`, selecting `how`; `done`:
+    /// released (select what it touches), else still dragged (drawn).
+    Box { from: Vec2, to: Vec2, how: ElementHow, done: bool },
+    /// The drag left the viewport: no box.
+    Cancel,
 }
 
-/// What an [`ElementAsk`] picked: the vertex, edge or face there (none:
-/// nothing of the object), and whether it toggles.
+/// How an [`ElementPick`]'s elements change the selection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ElementHow {
+    /// They are the selection (a click, a box).
+    Replace,
+    /// Each added, or taken out if it's in (a Ctrl/Cmd click).
+    Toggle,
+    /// Added (a Ctrl/Cmd box).
+    Add,
+    /// Taken out (a Ctrl/Cmd+Alt box).
+    Remove,
+}
+
+/// What an [`ElementAsk`] picked: the vertices, edges or faces there (a
+/// click's one, or none: nothing of the object), and how they change the
+/// selection.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ElementPick {
-    pub element: Option<okami_protocol::scene::CsgElement>,
-    pub toggle: bool,
+    pub elements: Vec<okami_protocol::scene::CsgElement>,
+    pub how: ElementHow,
 }
 
 /// The view as `view` hands it to `play view` when the play starts.

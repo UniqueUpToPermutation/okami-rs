@@ -2,7 +2,7 @@
 
 use okami_block::{Block, In, Io, Out, Outbox, Ports};
 use okami_ecs::{EditorOnly, Entity, Parent, Query, PrefabIndex, Store, WorldTransform};
-use okami_protocol::scene::{PointerButton, PointerKind, SceneCommand, SceneEvent, TabCommand, TabEvent};
+use okami_protocol::scene::{ElementKind, PointerButton, PointerKind, SceneCommand, SceneEvent, TabCommand, TabEvent};
 use okami_visual::{
     Camera, PlacedCamera, Transform,
     glam::{Mat4, Vec2, Vec3},
@@ -12,10 +12,10 @@ use okami_visual::{
 };
 
 use super::{
-    COMMANDS, EDITED, ELEMENT_ASK, ElementAsk, EditorTab, Edited, PICK_ASK, PLAY_PHASE, PLAYED_VIEW, POINTER_LEFT, PerTab, PickAsk, Play, PlayPhase, PlayedView,
+    COMMANDS, EDITED, ELEMENT_ASK, ElementAsk, ElementHow, EditorTab, Edited, PICK_ASK, PLAY_PHASE, PLAYED_VIEW, POINTER_LEFT, PerTab, PickAsk, Play, PlayPhase, PlayedView,
     SIZE, Scenes2D, VIEW_HANDOVER, ViewHandover, commands_for,
 };
-use crate::camera::{Looked, Looking, OrbitCamera};
+use crate::camera::{CLICK_SLOP, Looked, Looking, OrbitCamera};
 
 /// Every camera: its lens, where it is, whether it's the file's (and
 /// which), and whether it's the editor's own.
@@ -41,8 +41,13 @@ pub struct ViewState {
     /// Brush mode is on: left presses are the painting tool's while a grid
     /// is selected.
     painting: bool,
-    /// Brush mode on a CSG object edits its geometry (`csg_edit`).
+    /// Brush mode on a CSG object edits its geometry (`csg_edit`), and
+    /// which kind of element it selects.
     geometry: bool,
+    select: ElementKind,
+    /// A left press of geometry edit's is held: a click, or past
+    /// [`CLICK_SLOP`] a box.
+    element_press: Option<ElementPress>,
     /// A left press of the painting tool's is held: its moves aren't the view's.
     paint_press: bool,
     /// The scene's camera, and where it is (as the step began).
@@ -66,6 +71,8 @@ impl Default for ViewState {
             looking: Looking::default(),
             painting: false,
             geometry: false,
+            select: ElementKind::default(),
+            element_press: None,
             paint_press: false,
             scene_camera: None,
             generation: 0,
@@ -77,6 +84,27 @@ impl Default for ViewState {
 }
 
 impl okami_ecs::Component for ViewState {}
+
+/// Geometry edit's left press, held: where it began, Ctrl/Cmd and Alt
+/// then, and whether it's become a box.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct ElementPress {
+    start: Vec2,
+    ctrl: bool,
+    alt: bool,
+    boxing: bool,
+}
+
+impl ElementPress {
+    /// How its box changes the selection: Ctrl/Cmd adds, with Alt takes away.
+    fn how(&self) -> ElementHow {
+        match (self.ctrl, self.alt) {
+            (true, true) => ElementHow::Remove,
+            (true, false) => ElementHow::Add,
+            _ => ElementHow::Replace,
+        }
+    }
+}
 
 /// The tab's scene, for what the view looks at: an entity in it, or not.
 struct Scope<'a> {
@@ -177,6 +205,11 @@ impl ViewState {
     /// Brush mode on a CSG object edits its geometry (`csg_edit { geometry }`).
     pub fn geometry(&self) -> bool {
         self.geometry
+    }
+
+    /// Which kind of element geometry edit selects (`csg_edit { select }`).
+    pub fn select(&self) -> ElementKind {
+        self.select
     }
 
     pub fn orbit(&self) -> OrbitCamera {
@@ -389,7 +422,7 @@ impl Block for View {
                 match *command {
                     SceneCommand::Home => state.home_pending = true,
                     SceneCommand::Brush { on } => state.painting = on,
-                    SceneCommand::CsgEdit { geometry } => state.geometry = geometry,
+                    SceneCommand::CsgEdit { geometry, select } => (state.geometry, state.select) = (geometry, select),
                     SceneCommand::Through { on } => state.set_through(on, &placed, &scene),
                     SceneCommand::Place { x, y } if !phase.playing() => {
                         let point = state.drop_point(x, y, size, &placed, &scene);
@@ -410,7 +443,47 @@ impl Block for View {
                 && state.geometry
                 && !phase.playing()
                 && super::hide_made::brush_csg(edited.root, &io.read(self.selected), &io.read(self.parents), &io.read(self.csgs)).is_some();
+            if !elements && let Some(press) = state.element_press.take()
+                && press.boxing
+            {
+                element_asks.insert(tab, ElementAsk::Cancel);
+            }
             for pointer in pointers.get(&tab).into_iter().flatten() {
+                // Geometry edit: a left press is a click, or dragged a box.
+                let at = Vec2::new(pointer.x, pointer.y);
+                if elements && pointer.kind == PointerKind::Down && pointer.button == PointerButton::Left && !pointer.shift && !pointer.space {
+                    state.element_press = Some(ElementPress { start: at, ctrl: pointer.ctrl, alt: pointer.alt, boxing: false });
+                    continue;
+                }
+                if let Some(press) = &mut state.element_press {
+                    match pointer.kind {
+                        PointerKind::Move => {
+                            if press.boxing || at.distance(press.start) >= CLICK_SLOP {
+                                press.boxing = true;
+                                element_asks.insert(tab, ElementAsk::Box { from: press.start, to: at, how: press.how(), done: false });
+                            }
+                            continue;
+                        }
+                        PointerKind::Up => {
+                            let ask = if press.boxing {
+                                ElementAsk::Box { from: press.start, to: at, how: press.how(), done: true }
+                            } else {
+                                ElementAsk::Click { x: press.start.x, y: press.start.y, toggle: press.ctrl }
+                            };
+                            element_asks.insert(tab, ask);
+                            state.element_press = None;
+                            continue;
+                        }
+                        PointerKind::Leave => {
+                            if press.boxing {
+                                element_asks.insert(tab, ElementAsk::Cancel);
+                            }
+                            state.element_press = None;
+                            continue;
+                        }
+                        PointerKind::Down | PointerKind::Wheel => {}
+                    }
+                }
                 // Painting: a left press, its drag and its release are `paint`'s.
                 if pointer.kind == PointerKind::Down && pointer.button == PointerButton::Left && !pointer.shift && painting {
                     state.paint_press = true;
@@ -424,9 +497,6 @@ impl Block for View {
                     }
                 }
                 match state.looking.pointer(pointer) {
-                    Looked::Click { x, y, toggle } if elements => {
-                        element_asks.insert(tab, ElementAsk { x: x as f32, y: y as f32, toggle });
-                    }
                     Looked::Click { x, y, toggle } if !phase.playing() => {
                         let ray = world_ray(&state.view, size, Vec2::new(x as f32, y as f32));
                         ask = Some(PickAsk::Click { x, y, toggle, ray });

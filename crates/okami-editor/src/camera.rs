@@ -231,7 +231,7 @@ mod tests {
 
 /// A left press that moves less than this (pixels) before it's let go is
 /// a click (it picks); further, a drag (it turns the view).
-const CLICK_SLOP: f32 = 4.0;
+pub(crate) const CLICK_SLOP: f32 = 4.0;
 
 /// What a drag on the viewport does.
 #[derive(Debug, Clone, Copy, PartialEq)]
