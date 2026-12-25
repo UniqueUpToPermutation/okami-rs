@@ -2,7 +2,7 @@
 
 use okami_block::{Block, In, Io, Out, Ports};
 use okami_ecs::{Entity, Parent, Query, PrefabIndex, Store};
-use okami_protocol::scene::{ComponentText, CsgElement, ElementKind, ElementPart, MadeRef, SceneCommand, SceneEvent, TabCommand, TabEvent};
+use okami_protocol::scene::{ComponentText, CsgElement, MadeRef, SceneCommand, SceneEvent, TabCommand, TabEvent};
 use okami_sim::{Csg, CsgShape, voxel::BrushMade};
 
 use super::{COMMANDS, EDITED, ELEMENT_PICKED, EditorTab, Edited, ElementHow, ElementPick, PICKED_FILE, PLAY_PHASE, PerTab, PickedFile, Play, Selected, commands_for};
@@ -21,8 +21,6 @@ pub struct SelectionState {
     /// (`csg_edit`): the object selected, not its primitives.
     brush: bool,
     geometry: bool,
-    /// Which kind of element geometry edit selects: only those are kept.
-    select: ElementKind,
     /// The active override's components, as last said (`made_components`).
     said_components: Option<(usize, Vec<ComponentText>)>,
 }
@@ -89,14 +87,6 @@ impl SelectionState {
                 }
             }
             ElementHow::Remove => self.elements.retain(|e| !pick.elements.contains(e)),
-        }
-        // One face at a time: the last.
-        if let Some(last) = self.elements.iter().rposition(|e| matches!(e.part, ElementPart::Face(_))) {
-            let mut at = 0;
-            self.elements.retain(|e| {
-                at += 1;
-                at - 1 == last || !matches!(e.part, ElementPart::Face(_))
-            });
         }
     }
 }
@@ -171,7 +161,7 @@ impl Block for SelectionBlock {
             for command in commands_for(&commands, id) {
                 match *command {
                     SceneCommand::Brush { on } => state.brush = on,
-                    SceneCommand::CsgEdit { geometry, select } => (state.geometry, state.select) = (geometry, select),
+                    SceneCommand::CsgEdit { geometry } => state.geometry = geometry,
                     _ => {}
                 }
                 if let SceneCommand::Select { entity, entities, made, elements, .. } = command {
@@ -202,12 +192,6 @@ impl Block for SelectionBlock {
             }
             if !editing && !state.elements.is_empty() {
                 state.elements.clear();
-                changed = true;
-            }
-            // Another kind selected: only its elements stay.
-            let kind = state.select;
-            if state.elements.iter().any(|e| e.part.kind() != kind) {
-                state.elements.retain(|e| e.part.kind() == kind);
                 changed = true;
             }
             if changed {

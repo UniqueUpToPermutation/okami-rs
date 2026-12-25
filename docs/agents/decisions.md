@@ -3933,3 +3933,19 @@ the primitive's mesh has them), so everything else is the vertex
 gizmo's. The gizmo takes a press on its handles before the view sees
 it, so the push starts only off the gizmo; its handles sit on the
 face's middle, so there the gizmo wins.
+
+## 2026-12-24: CSG geometry edit without select modes
+
+The owner, after trying vertex, edge and face modes: back to clicks that
+pick whatever is under the pointer (a vertex first, then an edge, then a
+face), and a left drag that boxes vertices. Asked about the rest: the
+push starts from a drag on the selected face (elsewhere a drag is the
+box; the face's gizmo moves it too); a box takes only vertices; and
+Ctrl/Cmd-click mixes vertices, edges and faces freely (Properties shows
+a face's brush only when that face alone is selected). `csg_edit` lost
+`select` and the protocol `ElementKind`. The view can't tell a press on
+the selected face (it asks `elements` before `elements` runs), so it
+still asks for a box, which `elements` ignores while it pushes. Faces
+few pixels across (the front of a floor seen from above, in a small
+view) are all within their edges' reach and so can't be clicked: zoom
+in, or click the edges and vertices instead.

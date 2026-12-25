@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use okami_block::{Block, In, Io, Out, Ports};
 use okami_ecs::{Children, Entity, Parent, PrefabIndex, Query, Store, WorldTransform};
 use okami_geometry::{CsgSolid, PrimitiveShape};
-use okami_protocol::scene::{CsgElement, ElementKind, ElementPart, Pointer, PointerButton, PointerKind, SceneEvent, TabEvent};
+use okami_protocol::scene::{CsgElement, ElementPart, Pointer, PointerButton, PointerKind, SceneEvent, TabEvent};
 use okami_sim::{Csg, CsgShape, csg::ShapeKind, object_solid};
 use okami_visual::{
     DebugDraw, PlacedCamera, Transform,
@@ -29,9 +29,6 @@ const VERTEX_PX: (f32, f32) = (14.0, 36.0);
 /// How near an edge, if no corner is (at its point nearest the pointer).
 const EDGE_WORLD: f32 = 0.15;
 const EDGE_PX: (f32, f32) = (10.0, 24.0);
-/// How many points along an edge inside a box are tested for being in
-/// sight (and one more).
-const EDGE_SAMPLES: usize = 8;
 /// The box's outline.
 const BOX_COLOR: Vec4 = Vec4::new(1.0, 1.0, 1.0, 0.9);
 const BOX_WIDTH: f32 = 1.5;
@@ -55,7 +52,7 @@ const LEAST_SIDE: f32 = 0.01;
 /// along its normal the pointer would hardly move.
 const HEAD_ON: f32 = 0.97;
 
-/// A face pressed in face mode, as it was then: dragged past
+/// The selected face pressed, as it was then: dragged past
 /// [`CLICK_SLOP`], it's pushed along its normal, its primitive resized.
 #[derive(Debug, Clone, PartialEq)]
 struct FaceDrag {
@@ -179,7 +176,7 @@ pub struct ElementsState {
     pointer: Option<Vec2>,
     /// A box being dragged, from corner to corner (pixels): drawn.
     rect: Option<(Vec2, Vec2)>,
-    /// A face pressed in face mode: dragged, it's pushed.
+    /// The selected face pressed: dragged, it's pushed.
     drag: Option<FaceDrag>,
 }
 
@@ -196,14 +193,14 @@ type CsgShapes = Query<(CsgShape, Option<Transform>)>;
 type SolidKey = (u32, Vec<(Entity, CsgShape, Option<Transform>)>);
 
 /// Geometry edit: brush mode on a CSG object ([`super::hide_made::brush_csg`])
-/// with `csg_edit { geometry }`, selecting the kind of element its
-/// `select` names (vertices, edges or faces). A click ([`ElementAsk`],
-/// from the view) picks the element of that kind under the pointer, a
-/// box (a left drag; vertices and edges) those wholly inside it, sent to the selection
-/// ([`ElementPick`]); what a click would pick is drawn (a corner's square,
-/// an edge, a face tinted), the box while it's dragged, and the elements
-/// selected in yellow. In face mode one face is selected at a time, and
-/// a left drag on a face pushes it along its normal (no box): its
+/// with `csg_edit { geometry }`. A click ([`ElementAsk`], from the view)
+/// picks the element under the pointer (a vertex first, then an edge,
+/// then a face), a box (a left drag) the vertices inside it, sent to the
+/// selection ([`ElementPick`]), which mixes them freely; what a click
+/// would pick is drawn (a corner's square, an edge, a face tinted), the
+/// box while it's dragged, and the elements selected in yellow. A left
+/// drag begun on the selected face pushes it along its normal instead
+/// of drawing a box (the view's box asks ignored meanwhile): its
 /// primitive resized and moved so the opposite side stays, snapped to the
 /// move step (`snap`, Ctrl/Cmd inverts), `moving` said once and `resized`
 /// when it's let go. A face seen head-on is pushed by dragging up.
@@ -217,8 +214,8 @@ type SolidKey = (u32, Vec<(Entity, CsgShape, Option<Transform>)>);
 /// in front of it, a cutter's too), an edge likewise. Reach is a distance
 /// in world units at the corner's (the edge's nearest point's) depth, so
 /// nearer ones are easier to hit, but at least [`VERTEX_PX`]'s (and
-/// [`EDGE_PX`]'s) fewest pixels and at most their most. A box takes what's
-/// wholly inside it and seen (see [`box_pick`]). The solid
+/// [`EDGE_PX`]'s) fewest pixels and at most their most. A box takes the
+/// vertices inside it and seen (see [`box_pick`]). The solid
 /// is kept, built again when a primitive changes.
 #[derive(Ports, Default)]
 pub struct Elements {
@@ -297,10 +294,6 @@ impl Block for Elements {
             let (width, height) = sizes.get(id).copied().unwrap_or(crate::module::SIZE);
             let size = Vec2::new(width as f32, height as f32);
             let camera = view.view();
-            let kind = view.select();
-            if kind != ElementKind::Face {
-                state.drag = None;
-            }
             let Some(sight) = sight(&mut self.solids, object, &objects, &shapes, &camera, size) else {
                 state.drag = None;
                 io.write(self.states).set(tab, state);
@@ -312,29 +305,35 @@ impl Block for Elements {
                     .filter_map(|(primitive, part)| Some(CsgElement { entity: edited.file_index(&entities, &parents, Some(primitive))?, part }))
                     .collect()
             };
+            // A press on the selected face pushes it: the view's box for
+            // that drag is ignored (it can't tell; it asks before this runs).
+            let pushing = state.drag.is_some();
             match asks.get(&tab).copied() {
+                Some(ElementAsk::Box { .. }) if pushing => state.rect = None,
                 Some(ElementAsk::Click { x, y, toggle }) => {
-                    let elements = in_file(pick(&sight, Vec2::new(x, y), kind).into_iter().collect());
+                    let elements = in_file(pick(&sight, Vec2::new(x, y)).into_iter().collect());
                     picks.insert(tab, ElementPick { elements, how: if toggle { ElementHow::Toggle } else { ElementHow::Replace } });
                 }
                 Some(ElementAsk::Box { from, to, how, done: true }) => {
                     state.rect = None;
-                    picks.insert(tab, ElementPick { elements: in_file(box_pick(&sight, from, to, kind)), how });
+                    picks.insert(tab, ElementPick { elements: in_file(box_pick(&sight, from, to)), how });
                 }
                 Some(ElementAsk::Box { from, to, done: false, .. }) => state.rect = Some((from, to)),
                 Some(ElementAsk::Cancel) => state.rect = None,
                 None => {}
             }
-            // Face mode: a left press on a face, dragged, pushes it.
+            // A left press on the selected face, dragged, pushes it (a press
+            // elsewhere is a click or the view's box).
             let snap = gizmo.map(GizmoState::snap).unwrap_or_default();
+            let chosen = selection.map(SelectionState::elements).unwrap_or_default();
             for pointer in tab_pointers {
                 let at = Vec2::new(pointer.x, pointer.y);
                 match pointer.kind {
-                    PointerKind::Down
-                        if kind == ElementKind::Face && pointer.button == PointerButton::Left && !pointer.shift && !pointer.space =>
-                    {
+                    PointerKind::Down if pointer.button == PointerButton::Left && !pointer.shift && !pointer.space => {
                         state.drag = sight.face_hit(at).and_then(|(primitive, face, point)| {
                             let index = edited.file_index(&entities, &parents, Some(primitive))?;
+                            let (_, part) = sight.face(primitive, face)?;
+                            chosen.contains(&CsgElement { entity: index, part }).then_some(())?;
                             FaceDrag::start(&sight, &shapes, primitive, index, u8::try_from(face).ok()?, point, at)
                         });
                     }
@@ -359,7 +358,7 @@ impl Block for Elements {
                 }
             }
             // While a box or a face is dragged nothing is hovered.
-            let hover = state.pointer.filter(|_| state.rect.is_none() && state.drag.is_none()).and_then(|at| pick(&sight, at, kind));
+            let hover = state.pointer.filter(|_| state.rect.is_none() && state.drag.is_none()).and_then(|at| pick(&sight, at));
 
             let (shapes, objects) = (shapes.view(), objects.view());
             let world = objects.get(object).and_then(|(_, _, w)| w.copied()).map_or(Mat4::IDENTITY, |w| w.matrix());
@@ -497,15 +496,21 @@ impl Sight<'_> {
     }
 }
 
-/// The element of kind `kind` of `sight`'s object under pixel `pointer`
-/// (see [`Elements`]): a face, the one seen there; a vertex or an edge,
-/// the nearest within reach of the pointer, in sight.
-fn pick(sight: &Sight, pointer: Vec2, kind: ElementKind) -> Option<(Entity, ElementPart)> {
+/// The element of `sight`'s object under pixel `pointer` (see
+/// [`Elements`]): the nearest vertex within reach of the pointer, in
+/// sight; else the nearest such edge; else the face seen there.
+fn pick(sight: &Sight, pointer: Vec2) -> Option<(Entity, ElementPart)> {
     let hit = sight.face_at(pointer);
-    if kind == ElementKind::Face {
+    let near = [true, false].into_iter().find_map(|vertices| nearest(sight, pointer, hit, vertices));
+    near.or_else(|| {
         let (primitive, face) = hit?;
-        return sight.face(primitive, face);
-    }
+        sight.face(primitive, face)
+    })
+}
+
+/// The nearest vertex (`vertices`) or edge within reach of `pointer`, in
+/// sight; a primitive's whose face is under it (`hit`) a little preferred.
+fn nearest(sight: &Sight, pointer: Vec2, hit: Option<(Entity, usize)>, vertices: bool) -> Option<(Entity, ElementPart)> {
     let right = sight.camera.rotation * Vec3::X;
     let reach = |p: Vec3, world: f32, bounds: (f32, f32)| reach(sight.view_proj, sight.size, right, p, world, bounds);
     // (pixels from the pointer, less a little for the primitive under
@@ -514,7 +519,7 @@ fn pick(sight: &Sight, pointer: Vec2, kind: ElementKind) -> Option<(Entity, Elem
     let better = |found: &Option<Candidate>, d: f32| found.as_ref().is_none_or(|(best, ..)| d < *best);
     for (child, shape, corners, on_screen) in sight.corners() {
         let bias = if hit.is_some_and(|(p, _)| p == child) { 0.5 } else { 0.0 };
-        if kind == ElementKind::Vertex {
+        if vertices {
             for (i, &at) in on_screen.iter().enumerate() {
                 let Some(at) = at else { continue };
                 let d = at.distance(pointer);
@@ -542,39 +547,18 @@ fn pick(sight: &Sight, pointer: Vec2, kind: ElementKind) -> Option<(Entity, Elem
     best.map(|(_, primitive, part)| (primitive, part))
 }
 
-/// The elements of kind `kind` of `sight`'s object wholly inside a box from
-/// pixel `from` to `to`, in sight: a vertex inside it seen; an edge both
-/// its ends inside it, a point of it seen. No faces: they're selected one
-/// at a time.
-fn box_pick(sight: &Sight, from: Vec2, to: Vec2, kind: ElementKind) -> Vec<(Entity, ElementPart)> {
+/// The vertices of `sight`'s object inside a box from pixel `from` to
+/// `to`, in sight (a box selects only vertices; the gizmo moves them).
+fn box_pick(sight: &Sight, from: Vec2, to: Vec2) -> Vec<(Entity, ElementPart)> {
     let (low, high) = (from.min(to), from.max(to));
     let inside = |p: Vec2| p.cmpge(low).all() && p.cmple(high).all();
     let mut found = Vec::new();
-    match kind {
-        ElementKind::Vertex => {
-            for (child, _, corners, on_screen) in sight.corners() {
-                for (i, at) in on_screen.iter().enumerate() {
-                    if at.is_some_and(inside) && sight.seen(corners[i]) {
-                        found.push((child, ElementPart::Vertex(i as u32)));
-                    }
-                }
+    for (child, _, corners, on_screen) in sight.corners() {
+        for (i, at) in on_screen.iter().enumerate() {
+            if at.is_some_and(inside) && sight.seen(corners[i]) {
+                found.push((child, ElementPart::Vertex(i as u32)));
             }
         }
-        ElementKind::Edge => {
-            for (child, shape, corners, on_screen) in sight.corners() {
-                for [a, b] in shape.edges() {
-                    if !(on_screen[a].is_some_and(inside) && on_screen[b].is_some_and(inside)) {
-                        continue;
-                    }
-                    let seen = (0..=EDGE_SAMPLES).any(|k| sight.seen(corners[a].lerp(corners[b], k as f32 / EDGE_SAMPLES as f32)));
-                    if seen {
-                        found.push((child, ElementPart::Edge([a as u32, b as u32])));
-                    }
-                }
-            }
-        }
-        // Faces are selected one at a time, by clicks: no box.
-        ElementKind::Face => {}
     }
     found
 }

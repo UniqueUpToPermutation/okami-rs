@@ -68,16 +68,13 @@ pub enum SceneCommand {
     Brush { on: bool },
     /// Brush mode on a CSG object (csg.md §9): `geometry` false is object
     /// mode (clicks select whole primitives, the gizmo moves them), true
-    /// geometry edit (no gizmo; a click picks the vertex, edge or face of
-    /// a primitive under the pointer, of the kind `select` names, Ctrl/Cmd
-    /// adds or takes away; a left drag a box selecting those it touches,
-    /// Ctrl/Cmd adding, Ctrl/Cmd+Alt taking away; said in
-    /// `picked { elements }`; what a click would pick drawn).
-    CsgEdit {
-        geometry: bool,
-        #[serde(default)]
-        select: ElementKind,
-    },
+    /// geometry edit (a click picks the vertex, edge or face of a
+    /// primitive under the pointer, a vertex first, then an edge, then a
+    /// face; Ctrl/Cmd adds or takes away; a left drag a box selecting the
+    /// vertices inside it, Ctrl/Cmd adding, Ctrl/Cmd+Alt taking away, or,
+    /// begun on the selected face, pushing it; said in `picked { elements }`;
+    /// what a click would pick drawn).
+    CsgEdit { geometry: bool },
     /// What the painting tool paints: `kind`, one of [`SceneEvent::Ready`]'s
     /// `voxel_kinds`; `replace`: the cell under the pointer is repainted
     /// instead of one added against its face; `shape`: what a drag paints.
@@ -633,28 +630,6 @@ pub struct CsgElement {
     pub part: ElementPart,
 }
 
-/// Which kind of [`CsgElement`] geometry edit selects (`csg_edit`'s
-/// `select`): clicks and boxes pick only these.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum ElementKind {
-    Vertex,
-    Edge,
-    #[default]
-    Face,
-}
-
-impl ElementPart {
-    /// Which kind it is.
-    pub fn kind(&self) -> ElementKind {
-        match self {
-            ElementPart::Vertex(_) => ElementKind::Vertex,
-            ElementPart::Edge(_) => ElementKind::Edge,
-            ElementPart::Face(_) => ElementKind::Face,
-        }
-    }
-}
-
 /// Which part of a primitive a [`CsgElement`] is.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -712,10 +687,8 @@ mod tests {
             elements,
             [CsgElement { entity: 3, part: ElementPart::Vertex(7) }, CsgElement { entity: 4, part: ElementPart::Edge([0, 1]) }]
         );
-        let edit: SceneCommand = serde_json::from_str(r#"{"type":"csg_edit","geometry":true,"select":"edge"}"#).unwrap();
-        assert_eq!(edit, SceneCommand::CsgEdit { geometry: true, select: ElementKind::Edge });
         let edit: SceneCommand = serde_json::from_str(r#"{"type":"csg_edit","geometry":true}"#).unwrap();
-        assert_eq!(edit, SceneCommand::CsgEdit { geometry: true, select: ElementKind::Face }, "faces by default");
+        assert_eq!(edit, SceneCommand::CsgEdit { geometry: true });
     }
 
     #[test]

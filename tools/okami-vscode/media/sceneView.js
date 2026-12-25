@@ -352,42 +352,29 @@ function toggleBrush() {
 function showBrushTools() {
   paintTools.classList.toggle("on", paintingNow());
   csgTools.classList.toggle("on", csgNow());
-  csgSelectTools.classList.toggle("on", csgNow() && csgGeometry);
   showPaintMode();
 }
 
 // ---- a CSG object's modes ---------------------------------------------------------------
 //
 // Brush mode on a CSG object: object mode (clicks select primitives, the
-// gizmo moves them) or geometry edit (clicks and boxes, a left drag, pick
-// vertices, edges or faces: one kind at a time); the toolbar's two buttons,
-// or Tab, switch modes; in geometry edit three more, or 1, 2, 3, the kind.
+// gizmo moves them) or geometry edit (a click picks a vertex, an edge or
+// a face, in that order; a left drag a box of vertices, or begun on the
+// selected face, pushes it); the toolbar's two buttons, or Tab, switch.
 
 const csgTools = /** @type {HTMLElement} */ (document.getElementById("csg-tools"));
-const csgSelectTools = /** @type {HTMLElement} */ (document.getElementById("csg-select"));
-/** Geometry edit (else object mode), and the kind it selects: kept across the page's reloads. */
+/** Geometry edit (else object mode): kept across the page's reloads. */
 let csgGeometry = !!(vscode.getState() || {}).csgGeometry;
-const CSG_KINDS = ["vertex", "edge", "face"];
-/** @type {string} */
-let csgSelect = CSG_KINDS.includes((vscode.getState() || {}).csgSelect) ? (vscode.getState() || {}).csgSelect : "face";
 /** Whether brush mode is on a CSG object now (not playing). */
 const csgNow = () => brush && brushBase === "csg" && !play.classList.contains("on");
 /** @param {boolean} geometry */
 function setCsgEdit(geometry) {
   csgGeometry = geometry;
-  vscode.setState({ ...(vscode.getState() || {}), csgGeometry, csgSelect });
+  vscode.setState({ ...(vscode.getState() || {}), csgGeometry });
   document.getElementById("csg-object")?.classList.toggle("on", !geometry);
   document.getElementById("csg-geometry")?.classList.toggle("on", geometry);
-  for (const kind of CSG_KINDS) document.getElementById(`csg-${kind}`)?.classList.toggle("on", kind === csgSelect);
-  csgSelectTools.classList.toggle("on", csgNow() && geometry);
-  send({ type: "csg_edit", geometry, select: csgSelect });
+  send({ type: "csg_edit", geometry });
 }
-/** Geometry edit selects vertices, edges or faces. @param {string} kind */
-function setCsgSelect(kind) {
-  csgSelect = kind;
-  setCsgEdit(csgGeometry);
-}
-for (const kind of CSG_KINDS) document.getElementById(`csg-${kind}`)?.addEventListener("click", () => setCsgSelect(kind));
 document.getElementById("csg-object")?.addEventListener("click", () => setCsgEdit(false));
 document.getElementById("csg-geometry")?.addEventListener("click", () => setCsgEdit(true));
 window.addEventListener("keydown", (e) => {
@@ -395,13 +382,6 @@ window.addEventListener("keydown", (e) => {
   if (e.target instanceof HTMLInputElement) return;
   e.preventDefault();
   if (!e.repeat) setCsgEdit(!csgGeometry);
-});
-window.addEventListener("keydown", (e) => {
-  const kind = { 1: "vertex", 2: "edge", 3: "face" }[e.key];
-  if (!kind || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || e.repeat || !csgNow() || !csgGeometry) return;
-  if (e.target instanceof HTMLInputElement) return;
-  e.preventDefault();
-  setCsgSelect(kind);
 });
 
 // ---- the painting tool -----------------------------------------------------------------

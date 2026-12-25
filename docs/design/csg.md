@@ -500,20 +500,16 @@ has `Hidden`. Editor state, never written to the file.
     panel; its box not drawn, its cutters' wireframes are); the gizmo
     on the selected vertices, edges or face (step 5; a face's gizmo moves
     its corners as if they were selected, owner, 2026-12-24, while a drag
-    on the face off the gizmo pushes it, below). It selects **one kind at a time**,
-    vertices, edges or faces (owner, 2026-12-24: like Blender's select
-    modes; keys 1, 2, 3 and three toolbar buttons, `csg_edit { select }`,
-    faces to start; switching keeps only the new kind's). A plain
-    click selects the element of that kind under the pointer,
-    Ctrl/Cmd-click adds to (or takes from) the selection, a click on
-    nothing clears it. **Faces one at a time** (owner, 2026-12-24): a
-    press selects the face under it, Ctrl/Cmd or not, and its drag pushes
-    it (below). For vertices and edges **a left drag is a box** (owner, 2026-12-24; the
-    view turns with the right button then, as while painting): it selects
-    the elements of the kind **wholly inside it**, in sight (owner,
-    2026-12-24: a corner inside it; an edge with both ends inside it, a
-    point of it seen), Ctrl/Cmd adding, Ctrl/Cmd+Alt taking away; drawn while
-    it's dragged. A face is the one seen under the pointer (the ray cast at
+    on the face off the gizmo pushes it, below). **No select modes**
+    (owner, 2026-12-24, after trying vertex, edge and face modes like
+    Blender's): a plain click selects what's under the pointer, **a vertex
+    first, then an edge, then a face** (so a face only where no corner or
+    edge is within reach); Ctrl/Cmd-click adds to (or takes from) the
+    selection, kinds mixing freely; a click on nothing clears it. **A left
+    drag is a box of vertices** (the view turns with the right button
+    then, as while painting): the vertices inside it, in sight, Ctrl/Cmd
+    adding, Ctrl/Cmd+Alt taking away; drawn while it's dragged; **unless
+    it begins on the selected face**, which it pushes (below). A face is the one seen under the pointer (the ray cast at
     the object's solid; a cutter's only where it cuts); a vertex the nearest
     of any primitive within reach of the pointer, on the object or just
     past its outline, only one in sight (owner, 2026-12-24: faces, vertices
@@ -527,8 +523,9 @@ has `Hidden`. Editor state, never written to the file.
     elements.
 - **Push and pull** (step 4, built 2026-12-24; by dragging the face
   itself, owner, 2026-12-24, at first a one-arrow gizmo on the selected
-  faces): in face mode a left press on a face and a drag past a few
-  pixels moves it along its normal, following the pointer along the
+  faces; owner, 2026-12-24, without modes: from the selected face): a
+  left press on the selected face and a drag past a few pixels moves it
+  along its normal, following the pointer along the
   normal's line (a face seen nearly head-on, where that line hardly moves
   on screen, by dragging up and down instead), snapped to the move snap
   step (the magnet's: the object's `grid` is a rounding before CSG, too
@@ -614,7 +611,7 @@ faces.top = { type = "material", material = "#stone.material" }
    painting tools only for a selected grid, the palette's empty state.
 2. **`Hidden`** (okami-ecs; the renderer's visibility and ID pass;
    inherited), and CSG brush mode hiding what face brushes made.
-3. **Element selection** (built, 2026-12-24): geometry edit's clicks and boxes picking vertices, edges or faces (one kind at a time),
+3. **Element selection** (built, 2026-12-24): geometry edit's clicks picking vertices, edges or faces (in that order, no modes) and boxes picking vertices,
    hover and selection drawing; face brushes applied from the palette
    (the automatic tiles).
 4. **Push and pull** (built, 2026-12-24): faces of boxes and wedges moved

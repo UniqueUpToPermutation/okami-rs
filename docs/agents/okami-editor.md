@@ -165,15 +165,14 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
   (`ElementPress`: the right button turns the view): a click
   (`ElementAsk::Click`) or past `CLICK_SLOP` a box (`ElementAsk::Box`,
   drawn while dragged, `done` once released; `Cancel` if the pointer
-  leaves), picking only the kind `csg_edit { select }` names
-  (`ViewState::select`); a box takes what's wholly inside it, in sight
-  (`box_pick`: corners inside it; edges both ends inside, a point of
-  theirs seen). In face mode (`ElementPress::face`) the press is the
-  click at once (never Ctrl's toggle: one face at a time, `selection`
-  keeping only the last face whatever it's told) and no box: its drag is
-  `elements`' own push (below), unless the press is on the selected
-  face's gizmo (`gizmo`'s `points` takes a face's corners), which the
-  gizmo takes before the view sees it;
+  leaves); a click picks a vertex first, then an edge, then a face
+  (`pick`: `nearest` vertex, `nearest` edge, the face seen); a box takes
+  the vertices inside it, in sight (`box_pick`); the selection mixes
+  kinds. A press on the selected face starts `elements`' own push
+  (below); the view can't tell (it asks before `elements` runs), so it
+  still asks for a box, which `elements` ignores while pushing. A press
+  on a selected element's gizmo (`gizmo`'s `points` takes a face's
+  corners too) is the gizmo's before the view sees it;
   not a pick:
   picked on the CPU, no ID pass (only the object matters, and hovering
   needs an answer every step): the ray cast at the object's solid (kept in
@@ -200,9 +199,10 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
   click would pick (`ElementsState::pointer`, from the pointer events) is
   drawn on top (a corner's square, an edge, a face tinted), the elements
   selected in yellow.
-  **Push and pull** (csg.md §9 step 4): in face mode `elements` takes the
-  pointer events too (`POINTER_LEFT`, as the view does): a left press on
-  a face (`Sight::face_hit`: the ray at the solid, where it hits) starts a
+  **Push and pull** (csg.md §9 step 4): `elements` takes the pointer
+  events too (`POINTER_LEFT`, as the view does): a left press on the
+  selected face (`Sight::face_hit`: the ray at the solid, where it hits;
+  the face among `SelectionState::elements`) starts a
   `FaceDrag` (the primitive's shape and `Transform` then, its world
   normal by the inverse transpose, `per_unit`: how far one of its own
   units goes along it, for a scaled primitive); past `CLICK_SLOP`
