@@ -4031,3 +4031,10 @@ game runs, because std's compiles for the web and then panics; okami-core
 stays without dependencies natively. CI checks that the workspace compiles for
 the web, at the owner's asking, so a native-only dependency can't break it
 unnoticed.
+
+Then taking turns (web.md step 2): the engine without threads steps the sim,
+content and the renderer in rounds on the entry thread, each module saying its
+workstream's `Stage`. The owner questioned a proposed `ready()` on `Block`
+("can't we do all initialization in the init workstream?"): it was about
+waits each frame, not initialization, but turned out not to be needed, since
+the order puts the mail there and `RUN_PARALLEL` leaves a step safely.

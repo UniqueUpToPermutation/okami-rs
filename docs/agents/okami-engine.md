@@ -65,6 +65,13 @@ runtime and its threads, the project template.
   tests): a warning when `workers` was set, else a debug line; never a
   failure. The
   startup log line says how many threads it has.
+- **Without threads** (`[engine] threads = false`, and always in the browser:
+  [web](../design/web.md) step 2): workstreams on `Schedule::Turn(Stage)` (the
+  sim, content, the renderer) are stepped by `Runtime::round`, once each in
+  stage order (`Simulate`, `Load`, `Draw`); `Host::round` from the window's
+  redraws, or `run`'s own loop, 60 a second. Nothing may wait in a round
+  (`Workstream::take_turns`). `Schedule::Thread` keeps its thread natively, and
+  fails startup in the browser. `Runtime::round_failures`: blocks switched off.
 - **Threads** (okami-block's `WorkstreamThread`): step back to back until
   halted or no block of the workstream asks any more
   (`Workstream::should_loop`: any `SHOULD_LOOP` output `true`).

@@ -98,6 +98,28 @@ pub enum Schedule {
     ///
     /// [`Every`]: crate::Every
     Thread,
+    /// A thread, like [`Thread`](Self::Thread), unless the engine runs
+    /// without threads (`[engine] threads = false`, and always in the
+    /// browser: docs/design/web.md). Then it's stepped once a **round**, on
+    /// the program's entry thread, in the order of the stages. For a
+    /// workstream that waits for nothing but the others' mail: it must
+    /// cope with finding none (`Waited::Interrupted`), since nothing may
+    /// wait in a round.
+    Turn(Stage),
+}
+
+/// Where a workstream comes in a round, when the engine runs without
+/// threads ([`Schedule::Turn`]); in the order they were added within a
+/// stage. The window's input (`ui`) comes before them all.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Stage {
+    /// Moves the world: the sim.
+    Simulate,
+    /// Serves what the step asked for (content): after the sim, so a mesh
+    /// made in code reaches the renderer in the same round.
+    Load,
+    /// Draws the step just made.
+    Draw,
 }
 
 /// A block a module added to the startup or shutdown workstream.
@@ -243,6 +265,12 @@ impl<'a> Context<'a> {
     /// The one clock every thread stamps events with.
     pub fn clock(&self) -> Clock {
         self.clock
+    }
+
+    /// Whether workstreams added with [`Schedule::Turn`] will be stepped in
+    /// rounds, on one thread, rather than on threads of their own.
+    pub fn takes_turns(&self) -> bool {
+        self.project.engine().takes_turns()
     }
 
     /// The shared block engine, locked: add or rebuild workstreams, connect

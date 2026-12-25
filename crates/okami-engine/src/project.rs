@@ -78,6 +78,12 @@ pub struct EngineConfig {
     /// workstream with a compute-heavy thread of its own, e.g. audio).
     /// Only a size: the pool is always used.
     pub workers: Option<usize>,
+    /// Whether workstreams get threads of their own. `false`: those that
+    /// can ([`Schedule::Turn`](crate::Schedule::Turn): the sim, content,
+    /// the renderer) are stepped in turn on the program's entry thread, a
+    /// round per frame, as they always are in the browser
+    /// (docs/design/web.md). See [`takes_turns`](Self::takes_turns).
+    pub threads: bool,
 }
 
 /// One module instance to create.
@@ -140,11 +146,12 @@ struct EngineSection {
     modules: Vec<String>,
     update_rate: f64,
     workers: Option<usize>,
+    threads: bool,
 }
 
 impl Default for EngineSection {
     fn default() -> Self {
-        Self { modules: Vec::new(), update_rate: 30.0, workers: None }
+        Self { modules: Vec::new(), update_rate: 30.0, workers: None, threads: true }
     }
 }
 
@@ -291,7 +298,14 @@ impl EngineConfig {
             Some("" | "off") => None,
             Some(address) => Some(address.to_owned()),
         };
-        Ok(Self { modules, vscode, update_rate: file.engine.update_rate, workers: file.engine.workers })
+        let EngineSection { update_rate, workers, threads, .. } = file.engine;
+        Ok(Self { modules, vscode, update_rate, workers, threads })
+    }
+
+    /// Whether the engine runs without threads: `threads = false`, or in
+    /// the browser, which has none.
+    pub fn takes_turns(&self) -> bool {
+        !self.threads || cfg!(target_arch = "wasm32")
     }
 }
 
@@ -387,5 +401,11 @@ mod tests {
     fn workers_default_to_automatic() {
         assert_eq!(EngineConfig::parse("").unwrap().workers, None);
         assert_eq!(EngineConfig::parse("[engine]\nworkers = 3").unwrap().workers, Some(3));
+    }
+
+    #[test]
+    fn workstreams_have_threads_unless_told_otherwise() {
+        assert!(!EngineConfig::parse("").unwrap().takes_turns());
+        assert!(EngineConfig::parse("[engine]\nthreads = false").unwrap().takes_turns());
     }
 }

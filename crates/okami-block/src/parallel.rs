@@ -9,7 +9,15 @@
 /// before anything used the pool; later calls return why not, and the
 /// pool keeps its size. Optional: without it, rayon makes the pool the
 /// first time a Parallel phase runs, one thread per core.
+///
+/// **Without threads** (the browser) it does nothing, on purpose: rayon then
+/// runs everything on the current thread, but only if nobody sized its
+/// pool. Trying would fail, use up its one initialisation, and make the
+/// next use of the pool panic.
 pub fn configure_parallel_pool(threads: Option<usize>) -> Result<(), String> {
+    if cfg!(target_arch = "wasm32") {
+        return Ok(());
+    }
     rayon::ThreadPoolBuilder::new()
         .num_threads(threads.unwrap_or(0)) // 0: rayon's default, one per core
         .thread_name(|i| format!("okami:parallel#{i}"))

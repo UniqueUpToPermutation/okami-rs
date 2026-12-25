@@ -46,6 +46,10 @@
 //!   starts the engine ([`Host::startup`]): the startup workstream runs
 //!   right there, on the main thread (where macOS wants GPU surfaces made
 //!   too). If anything fails, the loop ends and the engine shuts down.
+//! - **Without threads** (`[engine] threads = false`, or the browser;
+//!   docs/design/web.md) the loop also steps the other workstreams, a
+//!   [`Host::round`] each time the window is to be redrawn, and asks for
+//!   the next redraw at once: the display sets the pace (`vsync`).
 //! - **Shutdown also happens inside it** (`exiting`), so the window still
 //!   exists while the shutdown workstream runs.
 //! - No window system (a server, a test thread): `configure` fails, and
@@ -466,6 +470,10 @@ impl ApplicationHandler for Handler<'_, '_> {
             if !self.host.startup() {
                 self.host.stop();
                 event_loop.exit();
+            } else if self.host.takes_turns()
+                && let Some(window) = &self.app.window
+            {
+                window.window.request_redraw(); // the first round
             }
         }
     }
@@ -476,6 +484,19 @@ impl ApplicationHandler for Handler<'_, '_> {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _window: WindowId, event: WinitEvent) {
+        if matches!(event, WinitEvent::RedrawRequested) {
+            if self.host.takes_turns() && !self.host.is_stopped() {
+                // Input that just came is seen by this very round.
+                if self.app.pending {
+                    self.app.step(Instant::now());
+                }
+                self.host.round();
+                if let Some(window) = &self.app.window {
+                    window.window.request_redraw();
+                }
+            }
+            return;
+        }
         let time = self.app.clock.now();
         if let (WinitEvent::Resized(size), Some(window)) = (&event, &self.app.window) {
             window.set_size(size.width, size.height);

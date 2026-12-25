@@ -51,11 +51,10 @@ cargo xtask golden                             # review failures (examples/golde
   snapshots, e.g. a game's `snapshot` example; `OKAMI_SCENE` starts
   another scene, as `okami_engine::main` does): the
   project's own `config/engine.toml`, but modules `content` and `sim`
-  only (content built into `out`, `rate` 1e6: no pacing; sim
-  `fixed_dt` 1/60, `deltas` 2), `Runtime::start` (never `startup`: no
-  threads), a render workstream added to the engine with an offscreen
-  `Target`, then the three workstreams taken out and stepped in turn
-  (content, sim, render) until the render world's scene time reaches
+  only (content built into `out`; sim `fixed_dt` 1/60, `deltas` 2),
+  `threads = false`, a small module adding a render workstream with an offscreen
+  `Target`, all stepped in the engine's own rounds (`Headless::round`: sim,
+  content, render; design/web.md) until the render world's scene time reaches
   `time` (at most 2000 rounds; block failures are errors). Returns RGBA8.
 - **Motion is tracks** (2026-12-08, docs/design/timeline.md): every
   scene's `[[track]]`s (after its entities, before its generators) circle

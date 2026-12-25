@@ -273,9 +273,9 @@ cargo doc -p okami-visual --no-deps --open           # browse the public API
   2026-12-11): a new project is a git repository with okami at `.okami` as a submodule, pinned,
   edited in place (`submodule.recurse`, `push.recurseSubmodules=on-demand`); one project per VS Code
   window; no more `.okami` links
-- [design/web.md](docs/design/web.md): **okami in the browser** (decided, 2026-12-25; step 1
-  built: it compiles, nothing runs yet): WebGPU, one thread, every workstream stepped in turn
-  each animation frame, content downloaded as one bundle; time in game code is
+- [design/web.md](docs/design/web.md): **okami in the browser** (decided, 2026-12-25; steps 1–2
+  built: it compiles; natively `[engine] threads = false` steps the sim, content and the renderer
+  in turn on one thread, `Schedule::Turn`; nothing runs in a browser yet): WebGPU, one thread, content downloaded as one bundle; time in game code is
   `okami_core::Instant` (std's panics there)
 - [design/ambient.md](docs/design/ambient.md): **ambient light** (built, 2026-12-11): a scene's
   `Ambient` (light from every direction alike), shaded correctly by `cook_torrance` through the

@@ -365,6 +365,9 @@ even with no annotated fields, because `Ports` is a supertrait.
   registers with every inbox's waiter, then parks once; `Ready` if any
   has mail. `Workstream::interrupter()` →
   `Interrupter::interrupt()` (sticky: later waits return at once).
+  `Workstream::take_turns()` (one thread for all: design/web.md): waits
+  return at once too, `TimedOut` with a time limit, else `Interrupted`,
+  while `Io::is_interrupted()` stays false.
 - `AwaitMail<M>` (`phases.rs`): Begin block; inbox `mail` (provides the
   inbox tag), output `latest: Option<M>` (provides the latest tag),
   outbox `returned` (requests the `returning` tag, if any). Ports are

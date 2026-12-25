@@ -38,14 +38,14 @@
 //! [modules.content]
 //! out = "target/content"   # the compiled content, relative to the project
 //! build = true             # build content/ into it when the engine starts
-//! rate = 60                # steps per second (how often requests are served)
+//! rate = 60                # steps per second (how often requests are served); without threads, once a frame
 //! ```
 
 use std::path::PathBuf;
 
 use okami_asset::Registry as AssetRegistry;
 use okami_block::{Block, Child, Out, Ports, Registrar, SHOULD_LOOP, Spec};
-use okami_engine::{Configure, Every, Module, ModuleError, Registry, Schedule};
+use okami_engine::{Configure, Every, Module, ModuleError, Registry, Schedule, Stage};
 use serde::Deserialize;
 
 use okami_asset::{Asset, Skeleton, import::LoadContext};
@@ -75,9 +75,11 @@ pub struct Content {
     importers: Importers,
     registry: AssetRegistry,
     pace: Option<Every>,
-    /// Asks for another step while paced: the module's thread steps it
-    /// until the engine shuts down. Unpaced (stepped by hand), `false`.
-    #[output(initial = self.pace.is_some(), provides = SHOULD_LOOP)]
+    looping: bool,
+    /// Asks for another step while paced (or [`looping`](Self::looping)):
+    /// it's stepped until the engine shuts down. Otherwise (stepped by
+    /// hand), `false`.
+    #[output(initial = self.looping, provides = SHOULD_LOOP)]
     pub should_loop: Out<bool>,
 }
 
@@ -90,6 +92,7 @@ impl Content {
             importers,
             registry: okami_asset::registry().clone(),
             pace: None,
+            looping: false,
             should_loop: Out::default(),
         }
     }
@@ -105,6 +108,14 @@ impl Content {
     /// its own.
     pub fn paced(mut self, every: Every) -> Self {
         self.pace = Some(every);
+        self.looping()
+    }
+
+    /// Looping without a pace of its own: stepped once a round, after the
+    /// sim, by an engine without threads. At a rate of its own it would
+    /// miss rounds, and a mesh the sim just made would be drawn late.
+    pub fn looping(mut self) -> Self {
+        self.looping = true;
         self
     }
 }
@@ -201,8 +212,9 @@ impl Module for ContentModule {
             }
         }
         let every = Every::new(self.settings.rate, cx.clock()).map_err(|err| format!("content: {err}"))?;
-        let root = Content::new(out, self.importers.clone()).paced(every);
-        let id = cx.add_workstream(WORKSTREAM, okami_block::Workstream::build(root)?, Schedule::Thread)?;
+        let root = Content::new(out, self.importers.clone());
+        let root = if cx.takes_turns() { root.looping() } else { root.paced(every) };
+        let id = cx.add_workstream(WORKSTREAM, okami_block::Workstream::build(root)?, Schedule::Turn(Stage::Load))?;
         cx.engine().set_icon(id, "library")?;
         Ok(())
     }

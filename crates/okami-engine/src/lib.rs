@@ -19,7 +19,8 @@
 //!   thread. Workstreams added with [`Configure::add_workstream`] each get
 //!   a thread. (Later, a thread pool runs the graphs and these threads
 //!   only control them; the audio workstream stays on the device's
-//!   thread.)
+//!   thread.) With `[engine] threads = false`, and in the browser, those
+//!   that can take turns on the host thread instead ([`Schedule::Turn`]).
 //! - **Startup and shutdown workstreams**: modules add blocks with
 //!   [`Configure::add_startup`] / [`Configure::add_shutdown`]; they find
 //!   each other by tag (e.g. the window: [`window::WINDOW`]) and run once
@@ -43,7 +44,7 @@ pub use okami_vscode::visualizers;
 
 use std::{path::PathBuf, process::ExitCode};
 
-pub use module::{Configure, Context, HostLoop, Module, ModuleError, Registry, Schedule};
+pub use module::{Configure, Context, HostLoop, Module, ModuleError, Registry, Schedule, Stage};
 pub use project::{ENGINE_CONFIG, EngineConfig, MANIFEST, ModuleConfig, Project, ProjectError, Settings};
 pub use pace::{Every, TICK, Tick};
 pub use runtime::{Host, ModuleFailure, Runtime, SHUTDOWN, STARTUP, StopHandle};

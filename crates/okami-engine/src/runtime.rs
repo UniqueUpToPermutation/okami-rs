@@ -17,6 +17,13 @@
 //! (okami-block does it, nothing to turn on; `[engine] workers` sizes it;
 //! blocks.md §3a). Audio is real-time and never uses it.
 //!
+//! **Without threads** (`[engine] threads = false`, and always in the browser;
+//! docs/design/web.md), the workstreams that can ([`Schedule::Turn`]) are
+//! stepped on the entry thread instead, one after another in the order of
+//! their [`Stage`]s: a **round** ([`Runtime::round`]), one per frame, started by the
+//! window's loop ([`Host::round`]) or, without a window, by
+//! [`Runtime::run`]'s own.
+//!
 //! The connection to VS Code (`[vscode] address`) is two workstreams of
 //! the same engine, `vscode-writer` and `vscode-reader` (okami-vscode's
 //! `Inspection`), running from [`Runtime::start`] until the runtime is
@@ -33,18 +40,21 @@ use std::{
     time::Duration,
 };
 
-use okami_block::{Block, Engine, Key, Ports, Registrar, Spec, Workstream, WorkstreamThread};
+use okami_block::{Block, BlockFailure, Engine, Key, Ports, Registrar, Spec, Workstream, WorkstreamThread};
 use okami_core::{Clock, Instant};
 use okami_vscode::{ClientOptions, Inspection};
 
 use crate::{
-    Configure, Context, HostLoop, Module, Project, Registry, Schedule,
+    Configure, Context, HostLoop, Module, Project, Registry, Schedule, Stage,
     module::{PhaseBlock, Scheduled, lock},
 };
 
 /// The labels of the two phase workstreams, in the engine (and VS Code).
 pub const STARTUP: &str = "startup";
 pub const SHUTDOWN: &str = "shutdown";
+
+/// Rounds a second when there's no window to start them.
+const ROUND_RATE: f64 = 60.0;
 
 /// A module that couldn't be created, configured, started or start up
 /// (or a problem of the engine's own, reported as module `"engine"`).
@@ -63,6 +73,20 @@ impl std::fmt::Display for ModuleFailure {
 struct Instance {
     name: String,
     module: Box<dyn Module>,
+}
+
+/// A workstream stepped in rounds ([`Schedule::Turn`]).
+struct Turn {
+    stage: Stage,
+    label: String,
+    workstream: Workstream,
+}
+
+impl Turn {
+    /// None of its blocks asks for another step (it has made one).
+    fn is_finished(&self) -> bool {
+        self.workstream.steps() > 0 && !self.workstream.should_loop()
+    }
 }
 
 /// Stops a running [`Runtime::run`] from anywhere (another thread, a
@@ -112,7 +136,7 @@ impl Block for PhaseRoot {
 
 /// Where a run is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Stage {
+enum RunStage {
     /// Modules started; startup hasn't run.
     Ready,
     /// Startup ran and the threads are going.
@@ -134,8 +158,10 @@ pub struct Runtime {
     scheduled: Vec<Scheduled>,
     startup: Option<Workstream>,
     shutdown: Option<Workstream>,
-    stage: Stage,
+    stage: RunStage,
     workers: Vec<WorkstreamThread>,
+    /// Those stepped in rounds, in order.
+    turns: Vec<Turn>,
     /// Ends `run`.
     stop: StopHandle,
     /// The connection to VS Code: its own two workstreams, running.
@@ -163,8 +189,9 @@ impl Runtime {
             scheduled: Vec::new(),
             startup: None,
             shutdown: None,
-            stage: Stage::Ready,
+            stage: RunStage::Ready,
             workers: Vec::new(),
+            turns: Vec::new(),
             stop: StopHandle::default(),
             published: None,
             host_loop: None,
@@ -255,7 +282,7 @@ impl Runtime {
             log::warn!("{warning}");
         }
         if !runtime.failed.is_empty() {
-            runtime.stage = Stage::Failed;
+            runtime.stage = RunStage::Failed;
         }
         runtime
     }
@@ -286,8 +313,8 @@ impl Runtime {
     /// [`run`](Self::run) calls it, or a [`HostLoop`] through
     /// [`Host::startup`] once it's ready. Later calls just answer.
     pub fn startup(&mut self) -> bool {
-        if self.stage != Stage::Ready {
-            return self.stage == Stage::Running;
+        if self.stage != RunStage::Ready {
+            return self.stage == RunStage::Running;
         }
         if let Some(startup) = &mut self.startup {
             startup.step();
@@ -301,7 +328,7 @@ impl Runtime {
         }
         lock(&self.engine).collect_garbage();
         if !self.failed.is_empty() {
-            self.stage = Stage::Failed;
+            self.stage = RunStage::Failed;
             return false;
         }
 
@@ -317,13 +344,26 @@ impl Runtime {
                 None => log::debug!("parallel pool not sized ({threads} wanted): {why}"),
             }
         }
+        let takes_turns = self.project.engine().takes_turns();
         for s in std::mem::take(&mut self.scheduled) {
-            let Some(workstream) = lock(&self.engine).take(s.id) else {
+            let Some(mut workstream) = lock(&self.engine).take(s.id) else {
                 let error = format!("workstream {:?} was taken out of the engine before it could start", s.label);
                 self.fail(&s.module, "start", error);
                 continue;
             };
-            let Schedule::Thread = s.schedule;
+            match s.schedule {
+                Schedule::Turn(stage) if takes_turns => {
+                    workstream.take_turns();
+                    self.turns.push(Turn { stage, label: s.label, workstream });
+                    continue;
+                }
+                Schedule::Thread if cfg!(target_arch = "wasm32") => {
+                    let error = format!("workstream {:?} needs a thread, and there are none in the browser", s.label);
+                    self.fail(&s.module, "start", error);
+                    continue;
+                }
+                Schedule::Thread | Schedule::Turn(_) => {}
+            }
             let name = format!("okami:{}/{}", s.module, s.label);
             match WorkstreamThread::spawn(s.label.clone(), name, workstream) {
                 Ok(thread) => self.workers.push(thread),
@@ -331,22 +371,34 @@ impl Runtime {
             }
         }
         if !self.failed.is_empty() {
-            self.stage = Stage::Failed;
+            self.stage = RunStage::Failed;
             return false;
         }
-        self.stage = Stage::Running;
+        // Stable: in the order they were added within a stage.
+        self.turns.sort_by_key(|turn| turn.stage);
+        self.stage = RunStage::Running;
         log::info!(
-            "{}: {} module(s) running, {} workstream thread(s): {}; {} parallel pool thread(s)",
+            "{}: {} module(s) running, {} workstream thread(s): {}; taking turns: {}; {} parallel pool thread(s)",
             self.project.name(),
             self.modules.len(),
             self.workers.len(),
             self.workers.iter().map(WorkstreamThread::label).collect::<Vec<_>>().join(", "),
+            if self.turns.is_empty() { "none".to_owned() } else { self.turns().collect::<Vec<_>>().join(", ") },
             okami_block::parallel_threads(),
         );
         true
     }
 
-    /// One round of host work: module updates, freeing what workstreams
+    /// One round: step every workstream that
+    /// takes turns once, in order, on this thread. What the sim sends is
+    /// drawn in the same round. Those that have finished are left out.
+    pub fn round(&mut self) {
+        for turn in self.turns.iter_mut().filter(|turn| !turn.is_finished()) {
+            turn.workstream.step();
+        }
+    }
+
+    /// One pass of host work: module updates, freeing what workstreams
     /// swapped out, and sending the graph to VS Code if it changed.
     pub fn update(&mut self) {
         let mut modules = std::mem::take(&mut self.modules);
@@ -378,14 +430,23 @@ impl Runtime {
     /// thread has finished ([`finished`](Self::finished)). With any failure
     /// the main loop doesn't run at all: straight to shutdown.
     pub fn run(mut self) -> Vec<ModuleFailure> {
-        if self.stage == Stage::Ready {
+        if self.stage == RunStage::Ready {
             if let Some(main) = self.host_loop.take() {
                 main.run(&mut Host { runtime: &mut self });
             } else if self.startup() {
-                let period = self.update_period();
+                let update = self.update_period();
+                let turns = !self.turns.is_empty();
+                let period = if turns { update.min(Duration::from_secs_f64(1.0 / ROUND_RATE)) } else { update };
+                let mut updated: Option<Instant> = None;
                 while !self.stop.is_stopped() && !self.finished() {
                     let began = Instant::now();
-                    self.update();
+                    if turns {
+                        self.round();
+                    }
+                    if updated.is_none_or(|last| began.duration_since(last) >= update) {
+                        self.update();
+                        updated = Some(began);
+                    }
                     thread::sleep(period.saturating_sub(began.elapsed()));
                 }
             }
@@ -400,10 +461,10 @@ impl Runtime {
     /// Once; dropping the runtime does it too. (Workstreams stepped by
     /// someone else, audio by the sound card, stop with their module.)
     pub fn shut_down(&mut self) {
-        if self.stage == Stage::Down {
+        if self.stage == RunStage::Down {
             return;
         }
-        self.stage = Stage::Down;
+        self.stage = RunStage::Down;
         // A Begin phase may be waiting (for mail, for its next tick): wake
         // them all first, so each step ends now, then wait for each.
         for worker in &self.workers {
@@ -415,6 +476,8 @@ impl Runtime {
                 log::error!("workstream thread {label:?} panicked");
             }
         }
+        // Between rounds none is mid-step: nothing to interrupt.
+        self.turns.clear();
         if let Some(shutdown) = &mut self.shutdown {
             shutdown.step();
             for failure in shutdown.failures() {
@@ -427,13 +490,14 @@ impl Runtime {
         lock(&self.engine).collect_garbage();
     }
 
-    /// Whether every workstream thread has finished (their End phases
-    /// stopped asking for steps): the engine has nothing left to run and
-    /// shuts down (blocks.md decision 29). `false` without any threads (an
+    /// Whether every workstream, on a thread or taking turns, has finished
+    /// (their End phases stopped asking for steps): the engine has nothing left to run and
+    /// shuts down (blocks.md decision 29). `false` without any (an
     /// engine stepped by a device or a window, e.g. audio only, runs until
     /// stopped).
     pub fn finished(&self) -> bool {
-        !self.workers.is_empty() && self.workers.iter().all(WorkstreamThread::is_finished)
+        let any = !self.workers.is_empty() || !self.turns.is_empty();
+        any && self.workers.iter().all(WorkstreamThread::is_finished) && self.turns.iter().all(Turn::is_finished)
     }
 
     /// How often [`update`](Self::update) should run (`engine.update_rate`).
@@ -479,6 +543,17 @@ impl Runtime {
         self.workers.iter().map(WorkstreamThread::label)
     }
 
+    /// Labels of the workstreams that take turns, in order (after
+    /// [`startup`](Self::startup)).
+    pub fn turns(&self) -> impl Iterator<Item = &str> {
+        self.turns.iter().map(|turn| turn.label.as_str())
+    }
+
+    /// The blocks switched off in the workstreams that take turns, and why.
+    pub fn round_failures(&self) -> impl Iterator<Item = BlockFailure> {
+        self.turns.iter().flat_map(|turn| turn.workstream.failures())
+    }
+
     fn context<'a>(&'a self, name: &'a str) -> Context<'a> {
         Context { name, project: &self.project, clock: self.clock, engine: &self.engine }
     }
@@ -504,7 +579,19 @@ impl Host<'_> {
         self.runtime.startup()
     }
 
-    /// One round of host work: see [`Runtime::update`].
+    /// Whether some workstreams take turns here instead of having threads:
+    /// the loop must then call [`round`](Self::round) once a frame.
+    pub fn takes_turns(&self) -> bool {
+        !self.runtime.turns.is_empty()
+    }
+
+    /// Step the workstreams that take turns, once each, in order: see
+    /// [`Runtime::round`].
+    pub fn round(&mut self) {
+        self.runtime.round();
+    }
+
+    /// One pass of host work: see [`Runtime::update`].
     pub fn update(&mut self) {
         self.runtime.update();
     }

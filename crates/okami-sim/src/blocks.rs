@@ -3,7 +3,7 @@
 use std::{collections::HashMap, sync::Arc};
 
 use okami_block::{
-    Phase, Block, Child, In, Inbox, Io, LateScope, Out, Outbox, Phased, Ports, Registrar, SHOULD_LOOP, Waited, Workstream,
+    Phase, Block, Child, In, Inbox, Io, LateScope, Out, Outbox, Phased, Ports, RUN_PARALLEL, Registrar, SHOULD_LOOP, Waited, Workstream,
 };
 use okami_core::Instant;
 use okami_ecs::{
@@ -396,6 +396,11 @@ impl Block for DefaultScene {
 /// The renderer keeps the newest delta it applied until the next comes,
 /// and returns the one it held, so at most `deltas − 1` are ever back
 /// here, which keeps the sim at most `deltas − 1` steps ahead.
+///
+/// Without threads (docs/design/web.md) the renderer has always had its turn
+/// by the next step, so a delta is there. If none is (the renderer failed),
+/// nothing may wait for it: the step's Parallel phase is skipped, and the
+/// world stands still.
 #[derive(Ports)]
 pub struct SimBegin {
     deltas: usize,
@@ -412,6 +417,12 @@ pub struct SimBegin {
     /// The scene to start, on the first step (the default scene).
     #[output(provides = START_SCENE)]
     pub start: Out<Option<Resource<Prefab>>>,
+    /// Whether there's a step to take: false if no delta came to put its
+    /// changes in.
+    #[output(initial = true, provides = RUN_PARALLEL)]
+    pub run: Out<bool>,
+    /// Said that no delta came (once is enough).
+    stuck: bool,
     /// Deltas back from the renderer, waiting to be filled. Kept across
     /// rebuilds, like the timing: a delta lost would never come back.
     #[state]
@@ -434,6 +445,8 @@ impl SimBegin {
             empty_render_delta: Out::default(),
             step: Out::default(),
             start: Out::default(),
+            run: Out::default(),
+            stuck: false,
             pool: Vec::with_capacity(settings.deltas),
             clock: StepClock::default(),
             scene: None,
@@ -460,7 +473,12 @@ impl Block for SimBegin {
         } else {
             while self.pool.is_empty() {
                 if io.wait(self.drawn, None) == Waited::Interrupted {
-                    // Shutting down: no step to take (Publish sends nothing).
+                    // Shutting down, or no thread to wait on: no step to
+                    // take (Publish sends nothing).
+                    if !io.is_interrupted() && !std::mem::replace(&mut self.stuck, true) {
+                        log::warn!("sim: no delta back from the renderer: the scene stands still until one comes");
+                    }
+                    *io.write(self.run) = false;
                     *io.write(self.empty_render_delta) = None;
                     return;
                 }
@@ -468,6 +486,7 @@ impl Block for SimBegin {
             }
             self.pool.pop()
         };
+        *io.write(self.run) = true;
         *io.write(self.empty_render_delta) = delta;
         *io.write(self.start) = self.scene.take();
         *io.write(self.step) = self.clock.tick(self.max_dt, self.fixed_dt);

@@ -64,6 +64,7 @@ my-show/
 [engine]
 modules = ["audio", "sim"]     # created and configured in this order
 update_rate = 30               # host updates per second
+# threads = false              # the sim, content and the renderer in turn on one thread, a round per frame (design/web.md)
 
 [modules.audio]                # one module instance, named "audio";
 kind = "audio"                 # optional: the kind defaults to the name

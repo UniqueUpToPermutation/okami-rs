@@ -138,6 +138,8 @@ pub enum Waited {
     Ready,
     /// Nothing came before the timeout.
     TimedOut,
-    /// The workstream was interrupted (it's shutting down).
+    /// The workstream was interrupted (it's shutting down), or it
+    /// [takes turns](crate::Workstream::take_turns) with others on one
+    /// thread and nothing is there: give up this step's work.
     Interrupted,
 }

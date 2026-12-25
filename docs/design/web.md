@@ -1,6 +1,6 @@
 # okami in the browser
 
-**Status: decided (2026-12-25): WebGPU, one thread for now.** Step 1 (it compiles) is built. Nothing has
+**Status: decided (2026-12-25): WebGPU, one thread for now.** Steps 1 (it compiles) and 2 (one thread, natively) are built. Nothing has
 run in a browser yet: what follows about running comes from reading the code
 and the dependencies' sources.
 
@@ -53,33 +53,125 @@ CI runs the second on every pull request (`Web (compiles)`). It can't catch a
 - **MIDI:** okami-io has only the `MIDI_IN` tag there. The `midi` module adds
   nothing and logs it, so a project's config needn't change.
 
-## Step 2: a schedule without threads
+## Step 2: taking turns (built, 2026-12-25)
 
-`Runtime::startup` gives each workstream a thread, whose Begin phase waits
-(`Io::wait`, `Io::sleep`) until there's something to do. With no threads
-`thread::park` returns at once, so a wait whose mail isn't there spins, and
-the tab hangs.
+Natively `Runtime::startup` gives each workstream a thread, whose Begin phase
+waits (`Io::wait`, `Io::sleep`) until there's something to do. With no threads,
+`thread::park` returns at once: a wait whose mail isn't there spins, and the
+tab hangs.
 
-Instead, a second kind of schedule: the host steps every workstream itself,
-once per animation frame, in a fixed order:
+Instead the host thread steps the workstreams itself, in turn, one **round**
+per frame:
 
 ```text
-requestAnimationFrame → ui → content → sim → render
+frame ─▶ ui ─────▶ sim ─────▶ content ─────▶ render ─▶ back to the browser
+         input     the step,  meshes made,   draws that
+                   its delta  assets asked   same step
+                              for
 ```
 
-- The sim waits for a delta back from the renderer, the renderer for one from
-  the sim. Stepped in turn, each should find its mail there: the sim's first
-  `deltas` steps don't wait, and each render step sends back the delta before.
-  To be tested natively, by hand-stepping, before any browser.
-- `Every` (content's pace) mustn't sleep: under this schedule it ticks when
-  its time has come, else the workstream isn't stepped.
-- A wait that would block is a bug here: `Io::wait` returns `TimedOut` and
-  logs it, rather than hanging.
-- Parallel phases need nothing: without threads, rayon's global pool falls
-  back to the current one. It must be left at its default size (sizing it
-  explicitly fails, which is only logged).
+It's an engine setting that works natively too (`[engine] threads = false`),
+and the only way in the browser. So all of this could be built and tested
+before there's a page to load.
 
-It's useful natively too: one thread, the same order every time.
+### The order
+
+A module says where its workstream comes in the round, not the config's
+module order (which has `render` before `sim`):
+
+`Schedule::Turn(Stage)`, with `Stage` one of `Simulate`, `Load`, `Draw`.
+`ui` goes first, stepped by the window's loop as now.
+
+- **Input shows in the same frame:** `ui`, then the sim, then the render of
+  that very step. With threads the sim runs up to `deltas − 1` steps ahead.
+- **Content comes after the sim, not before.** A mesh the sim makes in code
+  (a CSG object's) reaches the renderer through content. The other way round
+  it'd come a frame late, and `GpuUploader` would wait its whole 100 ms for it.
+- What content loads for the sim (a scene) is seen a frame later: fine.
+
+`Schedule::Thread` stays, for a workstream that must have a thread because it
+blocks or is slow (`midi`, the VS Code connection, the preview's). Natively it
+keeps one, beside the round. In the browser it's a startup failure naming the
+workstream, not a hang.
+
+### Never waiting
+
+A workstream in a round is told so (`Workstream::take_turns`): `Io::wait` and
+`Io::sleep` then return at once whatever they find, `TimedOut` if they had a
+time limit, else `Interrupted` (so a block looping until its mail comes gives
+up). The order makes sure the mail is there. If it isn't, something broke
+(the renderer failed, say):
+
+| Block | With nothing there |
+|---|---|
+| `SimBegin` | skips the step's Parallel phase (`RUN_PARALLEL`): the world stands still, no change is lost; says so once |
+| `AwaitDeltas` | the scene is drawn again as it was |
+| `GpuUploader` | draws without the missing mesh |
+
+A `ready()` on `Block`, asked before each turn, was considered and dropped (owner,
+2026-12-25): it'd never say no in normal running, and `RUN_PARALLEL` already
+leaves a step safely.
+
+With `deltas = 2`:
+
+| Round | Sim | Renderer |
+|---|---|---|
+| 1 | fills delta A (doesn't wait) | doesn't wait; keeps A |
+| 2 | fills B (doesn't wait) | keeps B, sends A back |
+| 3 | has A | keeps A, sends B back |
+
+`content` isn't paced in turns: at 60 a second on a 120 Hz screen it would
+miss every other round, and meshes with it. It steps every round. A
+workstream with a rate of its own (`Configure::add_paced`) keeps a thread, so a
+game can't have one in the browser yet.
+
+### Who starts a round
+
+The window: `request_redraw`, and a round on each `RedrawRequested`, then
+asked for again. In the browser that's `requestAnimationFrame`, so a hidden
+tab stops by itself, and `max_dt` keeps the step after it short. Natively vsync paces it
+(getting the window's next image waits). Input still steps `ui` as it comes.
+
+Without a window (tests), `Runtime::run`'s own loop does rounds, 60 a second.
+
+### Parallel phases
+
+They run as they do now, through rayon. Natively they still use its pool: a
+setting for turns isn't one for `workers`. In the browser rayon falls back to
+the current thread, **but only if nothing sized the pool first**. A
+`build_global` that fails uses up rayon's one initialisation, and the next use
+panics. So `configure_parallel_pool` does nothing there.
+
+### Stopping
+
+A workstream none of whose blocks asks for another step (`SHOULD_LOOP`) has
+finished, as with threads. Shutting down just stops the rounds, then runs the
+shutdown workstream: there's nothing to interrupt or join.
+
+### What it costs
+
+Nothing overlaps any more: the sim, content and the renderer add up, and a slow
+step (content decoding a big asset) delays the frame. The CPU time of a
+round, natively (the owner's Mac, 2026-12-25; dev build, rayon held to one
+thread, 1280 × 720 offscreen, nobody playing; the GPU's own time not
+counted):
+
+| Demo | Mean | 99th percentile |
+|---|---|---|
+| Platformer | 1.3 ms | 3.3 ms |
+| Level (blocks) | 2.2 ms | 3.2 ms |
+| Maze | 2.2 ms | 4.6 ms |
+| CSG | 2.3 ms | 3.7 ms |
+
+A frame at 60 Hz has 16.7 ms, so there's room for WebAssembly to be several times
+slower. In a window all four keep up with a 120 Hz display in turns.
+
+### How it's tested
+
+okami-examples' headless harness runs on these rounds, so every golden image
+does. Its `turns` tests check that each round draws a new step with 2 and 3
+deltas, and that a mesh made in code is drawn in the round that makes it (it
+fails with content before the sim).
 
 ## Step 3: starting up
 
@@ -133,5 +225,5 @@ scene shown and opens the page. Until then the button says it can't yet.
 
 ## Open question
 
-- Is one thread fast enough for the demos? Measure the platformer first,
-  probably the lightest, then the maze and the CSG scene.
+- Is one thread fast enough for the demos in a browser? Natively it is, with
+  room to spare (step 2).
