@@ -115,8 +115,13 @@ struct Known {
     meshes: HashSet<AssetKey>,
 }
 
-/// The longest a step waits for the meshes its deltas name.
-pub const MESH_WAIT: std::time::Duration = std::time::Duration::from_millis(100);
+/// The longest a step waits for the meshes its deltas name. They exist
+/// already (made in code, loaded): only their mail is on its way, a few
+/// milliseconds on its own, so this is reached only on a machine so busy a
+/// slow frame is better than a frame with a hole in it. (It was 100 ms:
+/// CI's small macOS runners, every test an engine of its own beside the
+/// others, took longer, and the CSG floor blinked out for a frame.)
+pub const MESH_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
 
 #[okami_block::block]
 impl Block for GpuUploader {
