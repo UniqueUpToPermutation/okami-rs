@@ -18,7 +18,8 @@
 //   document's): the view's Ctrl/Cmd+Z goes to it while it's followed.
 // - a project's live settings (projectSettings.js) send
 //   `settings { title, sections, text, source }`; edits come back as
-//   `settings_edit { text, source }`, the file's new text.
+//   `settings_edit { base, text, source }`, the file's new text and the one
+//   it was made from.
 // Message formats: the doc comment at the top of properties.rs.
 "use strict";
 

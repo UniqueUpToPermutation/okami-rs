@@ -435,8 +435,12 @@ the scene editor's Properties, asked the first time a face is selected). `brushT
   reads each value at `[modules.<module>.<path>]` (unset: the schema's
   default) and an edit makes the file's new text with `toml_edit` (tables
   made as headers, comments kept; a reset removes the key), posted as
-  `settings_edit { text, source }`; the extension writes it as one edit,
-  saves it, and keeps its own Undo/Redo (texts before and after). Every
+  `settings_edit { base, text, source }`; the extension writes it as one edit,
+  saves it, and keeps its own Undo/Redo (texts before and after), **only while
+  the file is still `base`** (`fileEdits.js`; undo and redo likewise): the view
+  once held the text from before a branch change and wrote it all back. Else
+  nothing is written, the view shows the file as it is, and says why. The
+  file is watched on disk too, since VS Code only tells of documents that are open. Every
   change of that file, however made, goes to the project's scene editors
   as `config { text }` (also after their helper's `ready`), shown at
   once. Shown by the Projects view's **Project Settings** item

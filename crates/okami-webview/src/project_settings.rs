@@ -20,6 +20,15 @@ use crate::{assets::file_field, entity::AssetsAt};
 /// The engine's `server_tick_rate`, for a project that says none.
 const SERVER_TICK_RATE: f64 = 60.0;
 
+/// An edit of `config/engine.toml`: its text before, and after. Written only
+/// while the file is still `base`, so an old copy never overwrites changes
+/// made elsewhere (the extension's fileEdits.js).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ConfigEdit {
+    pub base: String,
+    pub text: String,
+}
+
 /// The project's live settings, as Properties shows them.
 pub struct SettingsView {
     /// What the view is headed with (the project's name).
@@ -32,8 +41,10 @@ pub struct SettingsView {
     /// Shown while there are no sections: they're being read, or why not.
     note: Option<String>,
     doc: DocumentMut,
-    /// New texts for the file, made by edits since last taken.
-    edits: Vec<String>,
+    /// Made since last taken.
+    edits: Vec<ConfigEdit>,
+    /// What edits made the file, not heard back yet, oldest first.
+    sent: Vec<String>,
     /// A collision layer's name being typed, to add.
     new_layer: String,
     /// The tick rate being typed or dragged, until it's let go.
@@ -50,6 +61,7 @@ impl SettingsView {
             note,
             doc: DocumentMut::new(),
             edits: Vec::new(),
+            sent: Vec::new(),
             new_layer: String::new(),
             rate: None,
         };
@@ -63,7 +75,22 @@ impl SettingsView {
         self.title = title;
         self.sections = sections;
         self.note = note;
+        // An edit made here, heard back while later ones (a drag's) are
+        // still on their way: those stay, or the next would be made from an
+        // old text, and refused.
+        if text != self.text
+            && let Some(heard) = self.sent.iter().position(|sent| *sent == text)
+        {
+            self.sent.drain(..=heard);
+            return;
+        }
+        self.sent.clear();
         self.set_text(text);
+    }
+
+    /// An edit wasn't written: the file as it is comes next, and is taken.
+    pub fn refused(&mut self) {
+        self.sent.clear();
     }
 
     fn set_text(&mut self, text: String) {
@@ -77,7 +104,7 @@ impl SettingsView {
         self.text = text;
     }
 
-    pub fn take_edits(&mut self) -> Vec<String> {
+    pub fn take_edits(&mut self) -> Vec<ConfigEdit> {
         std::mem::take(&mut self.edits)
     }
 
@@ -237,10 +264,7 @@ impl SettingsView {
             let mut doc = self.doc.clone();
             edit_layers(&mut doc, &change);
             let text = doc.to_string();
-            if text != self.text {
-                self.set_text(text.clone());
-                self.edits.push(text);
-            }
+            self.edited(text);
         }
     }
 
@@ -248,10 +272,16 @@ impl SettingsView {
     fn apply(&mut self, section: &SettingsSection, change: &PropertyChange) {
         let mut doc = self.doc.clone();
         edit(&mut doc, section, change);
-        let text = doc.to_string();
+        self.edited(doc.to_string());
+    }
+
+    /// The file becomes `text`, if the extension finds it's still what it was here.
+    fn edited(&mut self, text: String) {
         if text != self.text {
+            let base = std::mem::replace(&mut self.text, text.clone());
             self.set_text(text.clone());
-            self.edits.push(text);
+            self.sent.push(text.clone());
+            self.edits.push(ConfigEdit { base, text });
         }
     }
 }
@@ -555,6 +585,32 @@ mod tests {
         doc.to_string()
     }
 
+    /// A drag's edits are heard back one by one while it goes on.
+    #[test]
+    fn hearing_an_older_edit_back_keeps_the_newer_ones() {
+        let config = |distance: u32| format!("[modules.render.shadows]\ndistance = {distance}\n");
+        let mut view = SettingsView::new(String::new(), vec![shadows()], config(1), None);
+        let drag = |view: &mut SettingsView, to: u32| {
+            view.apply(&shadows(), &PropertyChange::Set { name: "distance".into(), value: PropertyValue::Int(to.into()) });
+            view.take_edits().remove(0)
+        };
+        let hear = |view: &mut SettingsView, distance: u32| view.set(String::new(), vec![shadows()], config(distance), None);
+        drag(&mut view, 2);
+        drag(&mut view, 3);
+        hear(&mut view, 2);
+        assert_eq!(drag(&mut view, 4), ConfigEdit { base: config(3), text: config(4) });
+        hear(&mut view, 4);
+        // Undone, or changed elsewhere: taken.
+        hear(&mut view, 3);
+        assert_eq!(view.text, config(3));
+        // Refused: the file as it is is taken, one of these edits or not.
+        drag(&mut view, 5);
+        drag(&mut view, 6);
+        view.refused();
+        hear(&mut view, 5);
+        assert_eq!(view.text, config(5));
+    }
+
     #[test]
     fn a_missing_table_is_made_under_the_others() {
         let text = "[engine]\nmodules = [\"render\"]\n\n[modules.render]\nvsync = true\n";
@@ -603,7 +659,13 @@ mod tests {
 
         let mut view = view;
         view.apply(&shadows(), &PropertyChange::Set { name: "cascades".into(), value: PropertyValue::Int(2) });
-        assert_eq!(view.take_edits(), ["[modules.render.shadows]\ndistance = 40\ncascades = 2\n"]);
+        let after = "[modules.render.shadows]\ndistance = 40\ncascades = 2\n";
+        assert_eq!(view.take_edits(), [ConfigEdit { base: text.into(), text: after.into() }]);
+        // The next is made from that one.
+        view.apply(&shadows(), &PropertyChange::Set { name: "cascades".into(), value: PropertyValue::Int(3) });
+        assert_eq!(view.take_edits()[0].base, after);
+        view.apply(&shadows(), &PropertyChange::Set { name: "cascades".into(), value: PropertyValue::Int(2) });
+        view.take_edits();
         // The same value again changes nothing: no edit.
         view.apply(&shadows(), &PropertyChange::Set { name: "cascades".into(), value: PropertyValue::Int(2) });
         assert!(view.take_edits().is_empty());

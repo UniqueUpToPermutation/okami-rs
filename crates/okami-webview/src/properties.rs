@@ -40,8 +40,8 @@
 //!                    entity_change { entity, change, source }  (for the scene editor `source`)
 //!                    machine_edit { edit }           (for the State Machines view followed)
 //!                    behaviour_edit { edit }         (for the Behaviours view followed)
-//!                    settings_edit { text, source }  (config/engine.toml's new text, for the
-//!                                                     project `source`)
+//!                    settings_edit { base, text, source }  (config/engine.toml's text before and
+//!                                                     after, for the project `source`)
 //!                    open { path }                   (an asset's open button: a file of the
 //!                                                     source's content folder, or a generator's
 //!                                                     output, `file#gen.out`)
@@ -73,7 +73,7 @@ use crate::{
     machine_form::MachineForm,
     machines::{MachineEdit, MachineItem},
     material::NodePreview,
-    project_settings::SettingsView,
+    project_settings::{ConfigEdit, SettingsView},
     entity::{AssetsAt, EntityChange, EntityModel, EntityView},
     history::{self, HistoryRequest},
     inspect::{InspectChange, InspectModel, Section},
@@ -179,7 +179,8 @@ pub enum PropertiesRequest {
     /// For the Behaviours view followed: a change to a behaviour's node.
     BehaviourEdit { edit: BehaviourEdit },
     /// For the project `source`: `config/engine.toml`'s new text.
-    SettingsEdit { text: String, source: String },
+    /// `base`: the text it was made from.
+    SettingsEdit { base: String, text: String, source: String },
     Read { path: String },
     /// Open an asset of the followed source's content folder: a file, or a
     /// generator's output (`file#gen.out`).
@@ -349,7 +350,12 @@ impl PropertiesApp {
                 self.shown = Shown::Nothing;
                 self.live = false;
             }
-            Ok(PropertiesMessage::Error { message }) => self.error = Some(message),
+            Ok(PropertiesMessage::Error { message }) => {
+                if let Shown::Settings(view, _) = &mut self.shown {
+                    view.refused();
+                }
+                self.error = Some(message);
+            }
             Ok(PropertiesMessage::Bytes { path, mtime, data, error }) => self.previews.receive(path, mtime, data, error),
             Ok(PropertiesMessage::Unknown) => {}
             Err(err) => self.error = Some(format!("couldn't read a message: {err}")),
@@ -480,8 +486,9 @@ impl PropertiesApp {
             }
             if let Shown::Settings(view, source) = &mut self.shown {
                 let source = source.clone();
-                for text in view.take_edits() {
-                    self.post(&PropertiesRequest::SettingsEdit { text, source: source.clone() });
+                for ConfigEdit { base, text } in view.take_edits() {
+                    self.error = None; // the last one's; this one says its own
+                    self.post(&PropertiesRequest::SettingsEdit { base, text, source: source.clone() });
                 }
             }
             if let Some(block) = jump {
