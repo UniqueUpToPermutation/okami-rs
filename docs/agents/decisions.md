@@ -4191,3 +4191,11 @@ only has `server_tick_rate` (60). A config that still says `tick_rate` doesn't s
   each a frame of lag.
 - A tick may be longer than `max_dt` now: refusing it would make one setting's default
   depend on the other.
+
+**2026-12-26: Bodies are moved by their average velocity over a step** (the platformer's
+`Stride`, multiplayer.md step 3). Moved by the velocity at the step's end, its runner
+jumped 2.29 tiles high at 36 steps a second and 2.14 at 240: the same keys took it over
+the bricks at one and into them at the other. The game's job, since gravity is the
+game's: it sends the solver the average, keeps the velocity at the end in a component,
+and goes on from the solver's where something was in the way. `Pace::Rounds` has a `step`,
+to play a project at several rates and compare.

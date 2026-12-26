@@ -344,6 +344,7 @@ snapshot, a copy of everything: entities despawned since come back under their o
 3. **A server and two clients in one process**, their messages through a block
    that delays, drops and reorders them. Whole snapshots, always rewinding.
    Two players in the platformer, who can push each other, a jump pad and the spikes. **This is where the design proves itself.**
+   *(Built: the platformer goes the same way at any step length, its `tests/rates.rs`.)*
 4. **History** (§7): rewind only when wrong, send only changes.
 5. **A real network.** A browser can't use plain UDP: WebSocket (simple, but one
    lost message holds up the rest) or WebTransport.

@@ -74,9 +74,10 @@ pub fn render_project(
 /// When a [`Headless`] project's sim steps.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Pace {
-    /// Once a round, [`STEP`] long, with this many deltas passed between the
-    /// sim and the renderer: the same rounds give the same pictures.
-    Rounds { deltas: i64 },
+    /// Once a round, `step` seconds long ([`STEP`], usually), with this many
+    /// deltas passed between the sim and the renderer: the same rounds give
+    /// the same pictures.
+    Rounds { step: f64, deltas: i64 },
     /// This many times a second by the clock ([`Timing::Fixed`]),
     /// however often there's a round.
     Ticks(f64),
@@ -102,7 +103,7 @@ impl Headless {
         out: &Path,
         deltas: i64,
     ) -> Result<Self, String> {
-        Self::start_at(dir, game, (width, height), out, Pace::Rounds { deltas })
+        Self::start_at(dir, game, (width, height), out, Pace::Rounds { step: STEP, deltas })
     }
 
     /// [`start`](Self::start), its sim stepping at `pace`.
@@ -140,8 +141,8 @@ impl Headless {
                     // depend on how long a round took.
                     table.remove("fixed_dt");
                     match pace {
-                        Pace::Rounds { deltas } => {
-                            table.insert("fixed_dt".into(), STEP.into());
+                        Pace::Rounds { step, deltas } => {
+                            table.insert("fixed_dt".into(), step.into());
                             table.insert("deltas".into(), deltas.into());
                         }
                         Pace::Ticks(_) => {}
