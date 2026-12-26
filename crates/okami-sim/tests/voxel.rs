@@ -6,10 +6,10 @@
 
 use std::sync::{Arc, Mutex};
 
-use okami_block::{Block, In, Io, Out, Outbox, Ports};
+use okami_block::{Block, In, Io, Out, Ports};
 use okami_ecs::{Component, Ecs, Entity, Parent, Query};
 use okami_sim::voxel::{
-    BrushMade, BrushOverride, ChunkPolicy, ChunkSettings, MadeEntity, MadeKey, SetVoxels, VOXEL_EDITS, VOXEL_EVENTS, VoxelChange,
+    BrushMade, BrushOverride, ChunkPolicy, ChunkSettings, MadeEntity, MadeKey, SetVoxels, VOXEL_EVENTS, VoxelChange,
     VoxelEvents, VoxelGrid, VoxelMade, VoxelTypes,
 };
 use okami_sim::{SimParallel, SimSettings};
@@ -93,8 +93,8 @@ impl Block for CrateBrush {
 /// Sends the edits the test puts in, at its next step.
 #[derive(Ports)]
 struct Editor {
-    #[outbox(requests = VOXEL_EDITS)]
-    edits: Outbox<SetVoxels>,
+    #[output]
+    edits: okami_block::Out<okami_sim::Messages<SetVoxels>>,
     queue: Arc<Mutex<Vec<SetVoxels>>>,
 }
 
@@ -102,7 +102,7 @@ struct Editor {
 impl Block for Editor {
     fn process(&mut self, io: &Io) {
         for edit in self.queue.lock().unwrap().drain(..) {
-            io.send(self.edits, edit);
+            io.write(self.edits).send(edit);
         }
     }
 }
@@ -139,7 +139,7 @@ fn game(grid: VoxelGrid, rebuild_after: u32) -> Game {
     types.brush_fn("wall", 1, |e| vec![MadeEntity::new("cube").with(Made(e.cell, 1))]);
     types.chunk_generator::<Walls>(|_, chunk| vec![MadeEntity::new("count").with(Count(chunk.painted().count()))]);
     let settings = SimSettings { deltas: 1000, fixed_dt: Some(0.1), ..SimSettings::default() };
-    let editor = okami_sim::GameBlock::new("editor", Editor { edits: Outbox::default(), queue: queue.clone() });
+    let editor = okami_sim::GameBlock::new("editor", Editor { edits: okami_block::Out::default(), queue: queue.clone() });
     let parallel = SimParallel::default().with_voxels(types).with_game([editor]);
     let ws = okami_sim::workstream_with_parallel(&settings, &ecs, parallel).unwrap();
     Game { ecs, ws, grid: entity, log, queue }

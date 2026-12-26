@@ -317,8 +317,9 @@ face landed on so far).
 Its last pose is written exactly, not through its rounded keys, so a cube
 rolled a thousand times is still square.
 
-**From Rust:** a game's block signals a behaviour by mail:
-`#[outbox(requests = SIGNALS)] signals: Outbox<SignalMail>`.
+**From Rust:** a game's block signals a behaviour with
+`#[output] signals: Out<Messages<SignalMail>>`, heard the same step. A block of another
+workstream (the window's) mails it: `#[outbox(requests = SIGNALS)] signals: Outbox<SignalMail>`.
 
 ## 9. Signals and enums, defined in Rust (2026-12-11)
 

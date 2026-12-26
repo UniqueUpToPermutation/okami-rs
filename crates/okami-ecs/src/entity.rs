@@ -1,7 +1,7 @@
 //! [`Entity`]: a generational index, and the allocator behind it.
 
 use std::{
-    collections::VecDeque,
+    collections::{BTreeSet, VecDeque},
     sync::{
         Mutex,
         atomic::{AtomicU32, Ordering},
@@ -87,14 +87,27 @@ impl std::fmt::Debug for Entity {
 /// the same `Entity` in every workstream (the sim's, the renderer's).
 /// Locked briefly by spawning and despawning an owned entity: never do
 /// either on the audio thread.
+#[derive(Default)]
 struct Allocator {
     /// Per index: the generation in use, or the next to hand out if free.
     generations: Vec<u32>,
     /// Free indices, oldest first: reused as late as possible.
     free: VecDeque<u32>,
+    /// The leases out ([`Lease`]), by number, and the next one's.
+    leases: BTreeSet<u64>,
+    next_lease: u64,
+    /// Released while a lease was out, oldest first, with the lease that
+    /// would have come next: those before it may still want it back.
+    kept: VecDeque<(u64, Entity)>,
 }
 
-static ALLOCATOR: Mutex<Allocator> = Mutex::new(Allocator { generations: Vec::new(), free: VecDeque::new() });
+static ALLOCATOR: Mutex<Allocator> = Mutex::new(Allocator {
+    generations: Vec::new(),
+    free: VecDeque::new(),
+    leases: BTreeSet::new(),
+    next_lease: 0,
+    kept: VecDeque::new(),
+});
 
 fn allocator() -> std::sync::MutexGuard<'static, Allocator> {
     // A panic while holding it can't leave it half-changed: carry on.
@@ -112,8 +125,38 @@ impl Allocator {
         Entity { index, generation: 0 }
     }
 
-    /// Free `entity`'s id: its index comes back with the next generation.
+    /// `entity` is gone: its id is free once no lease may want it back.
     fn release(&mut self, entity: Entity) {
+        if self.leases.is_empty() {
+            self.free(entity);
+        } else {
+            self.kept.push_back((self.next_lease, entity));
+        }
+    }
+
+    /// Have `entity`, released, back. `false`: it wasn't kept.
+    fn reclaim(&mut self, entity: Entity) -> bool {
+        let at = self.kept.iter().rposition(|&(_, e)| e == entity);
+        at.and_then(|at| self.kept.remove(at)).is_some()
+    }
+
+    fn lease(&mut self) -> u64 {
+        let lease = self.next_lease;
+        self.next_lease += 1;
+        self.leases.insert(lease);
+        lease
+    }
+
+    fn end_lease(&mut self, lease: u64) {
+        self.leases.remove(&lease);
+        let oldest = self.leases.first().copied().unwrap_or(u64::MAX);
+        while let Some((_, entity)) = self.kept.pop_front_if(|&mut (before, _)| before <= oldest) {
+            self.free(entity);
+        }
+    }
+
+    /// Free `entity`'s id: its index comes back with the next generation.
+    fn free(&mut self, entity: Entity) {
         let next = entity.generation.wrapping_add(1);
         self.generations[entity.index as usize] = if next == PLACEHOLDER { 0 } else { next };
         self.free.push_back(entity.index);
@@ -126,6 +169,22 @@ fn allocate() -> Entity {
 
 fn release(entity: Entity) {
     allocator().release(entity)
+}
+
+/// While it's out, ids released since aren't given to other entities, so a
+/// [`Snapshot`](crate::Snapshot) can bring them back.
+pub(crate) struct Lease(u64);
+
+impl Lease {
+    pub fn take() -> Self {
+        Self(allocator().lease())
+    }
+}
+
+impl Drop for Lease {
+    fn drop(&mut self) {
+        allocator().end_lease(self.0);
+    }
 }
 
 /// Whether generation `a` is later than `b` (wrapping).
@@ -154,7 +213,7 @@ pub(crate) enum Adopted {
 }
 
 /// Which entities one world holds, by their process-wide ids.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(crate) struct Entities {
     generations: Vec<u32>,
     held: Vec<Held>,
@@ -199,6 +258,18 @@ impl Entities {
         }
     }
 
+    /// Hold `entity`, despawned since a snapshot was taken, again; `owned`:
+    /// this world spawned it.
+    pub fn revive(&mut self, entity: Entity, owned: bool) {
+        // Not kept: another world's. Mirrored, its id is never freed here.
+        let owned = owned && allocator().reclaim(entity);
+        self.hold(entity, if owned { Held::Owned } else { Held::Mirrored });
+    }
+
+    pub fn is_owned(&self, entity: Entity) -> bool {
+        self.is_alive(entity) && self.held[entity.index as usize] == Held::Owned
+    }
+
     /// Whether `entity` was despawned now (`false`: it wasn't here). Its
     /// id is freed if this world owned it.
     pub fn despawn(&mut self, entity: Entity) -> bool {
@@ -241,7 +312,7 @@ mod tests {
 
     #[test]
     fn indices_come_back_oldest_first_with_the_next_generation() {
-        let mut a = Allocator { generations: Vec::new(), free: VecDeque::new() };
+        let mut a = Allocator::default();
         let (x, y) = (a.allocate(), a.allocate());
         a.release(y);
         a.release(x);
@@ -250,6 +321,23 @@ mod tests {
         assert_ne!(again, y, "a stale id never names the new entity");
         assert_eq!(a.allocate().index, x.index);
         assert_eq!(a.allocate().index, 2, "then new indices");
+    }
+
+    #[test]
+    fn a_released_id_waits_for_the_leases_from_before() {
+        let mut a = Allocator::default();
+        let (x, y) = (a.allocate(), a.allocate());
+        let first = a.lease();
+        a.release(x);
+        let second = a.lease();
+        a.release(y);
+        assert_eq!(a.allocate().index, 2, "both are kept");
+        a.end_lease(first);
+        assert_eq!(a.allocate().index, x.index, "only the first could want x");
+        assert!(!a.reclaim(x));
+        assert!(a.reclaim(y), "y back, and not freed by the lease's end");
+        a.end_lease(second);
+        assert_eq!(a.allocate().index, 3);
     }
 
     #[test]

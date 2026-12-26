@@ -91,6 +91,7 @@ mod entity;
 mod hierarchy;
 mod query;
 mod registry;
+mod snapshot;
 mod prefab;
 mod animation;
 mod behaviour;
@@ -114,6 +115,7 @@ pub use query::{AssetView, Assets, ByScene, Query, QueryData, QueryView, Term, W
 pub use dump::{Dump, dump_world};
 pub use registry::{ComponentError, ComponentRegistry, DynamicValue, MakeFn, WriteFn};
 pub use prefab::{MAX_PREFAB_DEPTH, PrefabInstance, Prefab, PrefabBackend, PrefabUploader, PrefabEntity, PrefabIndex, PrefabImporter, PrefabParams};
+pub use snapshot::Snapshot;
 pub use storage::{AssetSet, SparseSet};
 pub use store::{AssetStore, Despawn, DynamicStore, Instantiate, Spawn, Store};
 pub use tags::{Tagged, TaggedView, Tags, check_tag, declare_tags, declared_tags};
@@ -128,7 +130,10 @@ pub use atomic_refcell::{AtomicRef, AtomicRefMut};
 /// A component: any `Send + Sync + 'static` Rust type, marked with
 /// `impl Component for MyType {}` (the marker is what lets a query say
 /// `Option<T>` or `With<T>` next to plain types).
-pub trait Component: Send + Sync + 'static {
+///
+/// `Clone`, so that a world can be copied whole and gone back to
+/// ([`Snapshot`]): keep what's large in an `Arc`.
+pub trait Component: Clone + Send + Sync + 'static {
     /// Replace every [`Entity`] this value refers to with `map(entity)`.
     /// Called whenever the value moves to entities it didn't know: a delta
     /// applied to another world, a scene instantiated, a placeholder

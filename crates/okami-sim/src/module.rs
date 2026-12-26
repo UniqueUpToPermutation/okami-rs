@@ -129,6 +129,7 @@ pub type GameFn = Rc<dyn Fn(&mut Game<'_>) -> Result<(), ModuleError>>;
 /// blocks go (the sim's Parallel phase, [`SimParallel`]).
 pub struct Game<'a> {
     cx: &'a Context<'a>,
+    ecs: okami_ecs::Ecs,
     blocks: Vec<crate::BlockFactory>,
     behaviour_blocks: BehaviourBlocks,
     signals: Vec<Choice>,
@@ -139,6 +140,12 @@ impl<'a> Game<'a> {
     /// The sim module's context: the project, the engine.
     pub fn context(&self) -> &Context<'a> {
         self.cx
+    }
+
+    /// The sim's world: to look into it from outside, between steps (a
+    /// test). Blocks reach it by their queries and stores.
+    pub fn ecs(&self) -> &okami_ecs::Ecs {
+        &self.ecs
     }
 
     /// Add a block to the sim's Parallel phase, labelled `label`, made by
@@ -357,8 +364,10 @@ impl Module for SimModule {
                 Some(registry().load(&port, path))
             }
         };
+        let ecs = okami_ecs::Ecs::new();
         let mut game = Game {
             cx,
+            ecs: ecs.clone(),
             blocks: Vec::new(),
             behaviour_blocks: BehaviourBlocks::default(),
             signals: Vec::new(),
@@ -385,7 +394,7 @@ impl Module for SimModule {
                     .with_behaviour_blocks(game.behaviour_blocks)
                     .with_voxels(game.voxels)
                     .with_editor_blocks(editor);
-                let workstream = crate::play::play_workstream(&self.settings, &okami_ecs::Ecs::new(), parallel)?;
+                let workstream = crate::play::play_workstream(&self.settings, &ecs, parallel)?;
                 let id = cx.add_workstream(crate::play::WORKSTREAM, workstream, Schedule::Thread)?;
                 cx.engine().set_icon(id, "play")?;
             }
@@ -397,7 +406,7 @@ impl Module for SimModule {
             .with_game(game.blocks.iter().map(crate::BlockFactory::make))
             .with_behaviour_blocks(game.behaviour_blocks)
             .with_voxels(game.voxels);
-        let workstream = crate::workstream_with_parallel(&self.settings, &okami_ecs::Ecs::new(), parallel)?;
+        let workstream = crate::workstream_with_parallel(&self.settings, &ecs, parallel)?;
         let id = cx.add_workstream(WORKSTREAM, workstream, Schedule::Turn(Stage::Simulate))?;
         cx.engine().set_icon(id, "globe")?;
         Ok(())

@@ -17,7 +17,7 @@ blocks, port marks, order edges and `MergeMode::Drain`
 ## Files
 
 - `lib.rs`: crate docs (a full example, run as a doctest), `Component`
-  (marker trait: `impl Component for X {}`, with one default method,
+  (marker trait, `Clone + Send + Sync`: `impl Component for X {}`, with one default method,
   `map_entities(&mut self, map)`: a component that holds `Entity`s (only
   `Parent` so far) overrides it, and it's called wherever a value moves
   to new ids: `apply_store` (placeholders → real),
@@ -35,9 +35,16 @@ blocks, port marks, order edges and `MergeMode::Drain`
   world's membership: per index the generation held and `Held::{No,
   Mirrored, Owned}`; `spawn` allocates (owned), `adopt` mirrors,
   `despawn` releases only owned ids. `Entity::numbered(i)`: a
-  `DynamicDelta`'s own numbering.
+  `DynamicDelta`'s own numbering. While a `Lease` is out (each `Snapshot` has
+  one), ids released since are kept aside instead of freed, for `revive`.
+- `snapshot.rs`: `World::snapshot()` → `Snapshot` (every entity and storage,
+  cloned: no list of types, so none is forgotten; not the asset section),
+  `World::load_snapshot`. Loading logs only what differs, by the storages' stamps, for
+  `Changed` and deltas; keeps the order components are gone through; starts histories
+  over. Cost: a clone of everything each time (nothing is shared yet).
 - `storage.rs`: `SparseSet<T>` (pages of 1024 sparse slots made on first
-  use, dense `entities` and `values`, swap-remove keeps them dense),
+  use, dense `entities`, `values` and `stamps` (which write each is of, unique in the
+  process: equal stamps, equal values), swap-remove keeps them dense),
   `AnyStorage` (the world's type-erased map); `AssetSet<T>` (the asset
   section: `HashMap<AssetKey, slot>` into dense `keys` and `values`).
 - **The asset section** ([design/assets.md](../design/assets.md) §7):

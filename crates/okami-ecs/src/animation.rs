@@ -31,6 +31,8 @@ pub struct Animator {
     players: Vec<MachinePlayer>,
     /// The scene's top entity, if it's the one placing the scene.
     placed: Option<Placed>,
+    /// Its values were written at least once.
+    shown: bool,
 }
 
 /// A scene's top entity placed somewhere ([`PrefabInstance`](crate::PrefabInstance)): its
@@ -152,7 +154,7 @@ impl Animator {
             .map(|(c, &owned)| Playback { time: 0.0, playing: c.animation.autoplay && !owned, speed: 1.0 })
             .collect();
         let players = data.machines.iter().map(MachinePlayer::new).collect();
-        Self { data: Arc::new(data), targets, playback, players, placed: None }
+        Self { data: Arc::new(data), targets, playback, players, placed: None, shown: false }
     }
 
     /// An animator made while the game runs, of one entity's `Transform`:
@@ -240,6 +242,16 @@ impl Animator {
     /// plays its state's animations).
     pub fn moving(&self) -> bool {
         !self.players.is_empty() || self.playback.iter().any(|p| p.playing)
+    }
+
+    /// Whether its values were written at least once ([`set_shown`](Self::set_shown)):
+    /// a new one's are, even when nothing plays.
+    pub fn shown(&self) -> bool {
+        self.shown
+    }
+
+    pub fn set_shown(&mut self) {
+        self.shown = true;
     }
 
     /// Animation `name`'s index (for a [`Layer`]).

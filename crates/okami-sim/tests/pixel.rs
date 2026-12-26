@@ -7,7 +7,7 @@
 
 use okami_ecs::{Component, Ecs, Entity, Parent};
 use okami_sim::voxel::{
-    BrushMade, BrushOverride, ChunkPolicy, ChunkSettings, MadeEntity, MadeKey, PIXEL_EDITS, PIXEL_EVENTS, PixelChange, PixelEvents,
+    BrushMade, BrushOverride, ChunkPolicy, ChunkSettings, MadeEntity, MadeKey, PIXEL_EVENTS, PixelChange, PixelEvents,
     PixelGrid, SetPixels, VoxelMade, VoxelTypes,
 };
 use okami_sim::{SimParallel, SimSettings};
@@ -65,8 +65,8 @@ impl okami_block::Block for FlagBrush {
 /// Sends the edits the test puts in, at its next step.
 #[derive(okami_block::Ports)]
 struct Editor {
-    #[outbox(requests = PIXEL_EDITS)]
-    edits: okami_block::Outbox<SetPixels>,
+    #[output]
+    edits: okami_block::Out<okami_sim::Messages<SetPixels>>,
     queue: Arc<Mutex<Vec<SetPixels>>>,
 }
 
@@ -74,7 +74,7 @@ struct Editor {
 impl okami_block::Block for Editor {
     fn process(&mut self, io: &okami_block::Io) {
         for edit in self.queue.lock().unwrap().drain(..) {
-            io.send(self.edits, edit);
+            io.write(self.edits).send(edit);
         }
     }
 }
@@ -129,7 +129,7 @@ fn game(grid: PixelGrid, extra: impl FnOnce(&mut Ecs, Entity)) -> Game {
         vec![MadeEntity::new("ground").with(Count(chunk.chunk, chunk.painted().count()))]
     });
     let settings = SimSettings { deltas: 1000, fixed_dt: Some(0.1), ..SimSettings::default() };
-    let editor = okami_sim::GameBlock::new("editor", Editor { edits: okami_block::Outbox::default(), queue: queue.clone() });
+    let editor = okami_sim::GameBlock::new("editor", Editor { edits: okami_block::Out::default(), queue: queue.clone() });
     let parallel = SimParallel::default().with_voxels(types).with_game([editor]);
     let ws = okami_sim::workstream_with_parallel(&settings, &ecs, parallel).unwrap();
     Game { ecs, ws, grid: entity, queue, log }

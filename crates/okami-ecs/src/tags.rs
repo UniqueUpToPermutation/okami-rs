@@ -120,7 +120,7 @@ impl From<Tags> for BTreeMap<String, bool> {
 }
 
 /// Each tag's entities, as the world keeps them.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(crate) struct TagSets(HashMap<Arc<str>, HashSet<Entity>>);
 
 impl TagSets {

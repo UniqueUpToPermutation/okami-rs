@@ -1,13 +1,13 @@
 //! The sim workstream's phases: [`SimBegin`], [`SceneClock`], [`Publish`].
 
-use std::{collections::HashMap, sync::Arc, time::Duration};
+use std::{sync::Arc, time::Duration};
 
 use okami_block::{
     Phase, Block, Child, In, Inbox, Io, LateScope, Out, Outbox, Phased, Ports, RUN_PARALLEL, Registrar, SHOULD_LOOP, STEP_AGAIN, Waited, Workstream,
 };
 use okami_core::Instant;
 use okami_ecs::{
-    Assets, Despawn, Ecs, EcsParallel, Entity, Instantiate, Parent, PrefabInstance, PropagateTransforms, Query, Prefab,
+    Assets, Component, Despawn, Ecs, EcsParallel, Instantiate, Parent, PrefabInstance, PropagateTransforms, Query, Prefab,
     PrefabBackend, PrefabUploader, Store, Without, WorldTime,
 };
 use okami_visual::{
@@ -48,7 +48,7 @@ pub fn workstream_with_parallel(
     mut parallel: SimParallel,
 ) -> Result<Workstream, okami_block::BuildError> {
     parallel.clear_color = Some(settings.clear_color());
-    let begin = SimBegin::new(settings).with_scene(parallel.scene.take());
+    let begin = SimBegin::new(settings, ecs).with_scene(parallel.scene.take());
     build(ecs, begin, "pace step", parallel, Publish::new(settings))
 }
 
@@ -72,11 +72,15 @@ pub(crate) fn build<B: Block, E: Block>(
 
 /// How a sim's steps are timed, the game's and Play's alike: the first
 /// step is 0 long; each after it as long as it really took (from when the
-/// last began, at most `max_dt`), or `fixed_dt`; `time` their sum.
+/// last began, at most `max_dt`), or `fixed_dt`; `time` their sum. While
+/// they're all as long, a step's time follows from its number alone
+/// ([`go_on_after`](Self::go_on_after)).
 #[derive(Debug, Clone, Default)]
 pub struct StepClock {
     last: Option<Instant>,
     next: SimStep,
+    /// Since when steps have been as long as this: a step's number and time.
+    even: Option<(u64, f64, f32)>,
 }
 
 impl StepClock {
@@ -88,17 +92,36 @@ impl StepClock {
             (Some(_), Some(fixed)) => fixed,
             (Some(last), None) => now.duration_since(last).as_secs_f32().min(max_dt),
         };
+        let index = self.next.index;
+        self.next.time = match fixed_dt.filter(|_| self.last.is_some()) {
+            // Counted from where they began, not added up: the same however
+            // often it's gone back.
+            Some(fixed) => {
+                let (from, time, _) = match self.even {
+                    Some(even) if even.2 == fixed => even,
+                    _ => *self.even.insert((index - 1, self.next.time, fixed)),
+                };
+                time + (index - from) as f64 * f64::from(fixed)
+            }
+            None => {
+                self.even = None;
+                self.next.time + f64::from(dt)
+            }
+        };
         self.last = Some(now);
         self.next.dt = dt;
-        self.next.time += f64::from(dt);
         let step = self.next;
         self.next.index += 1;
         step
     }
 
-    /// How many steps it has timed.
-    pub fn steps(&self) -> u64 {
-        self.next.index
+    /// The next step is the one after `step`: the world was gone back to it
+    /// ([`okami_ecs::World::load_snapshot`]). Only while steps are all as
+    /// long, and to one since they are; else it goes on as it was.
+    pub fn go_on_after(&mut self, step: u64) {
+        if self.even.is_some_and(|(from, ..)| step >= from) {
+            self.next.index = step + 1;
+        }
     }
 
     /// From 0 again: the next step is the first.
@@ -335,6 +358,8 @@ impl Block for SimParallel {
         self.kinematic = r.child("move kinematic bodies", crate::MoveKinematicBodies::default());
         // Late: links every block's body commands to it (this step's velocities).
         r.late_child("body command links", crate::BodyCommandLinks, LateScope::Parallel);
+        // Late: links every block's signals to `run behaviours`.
+        r.late_child("signal links", crate::MessageLinks::<crate::SignalMail>::default(), LateScope::Parallel);
         // Voxel brushes: the grids, the game's brush types and chunk generators.
         r.child("voxels", crate::voxel::VoxelBlocks::new(self.voxels.clone()));
         // CSG objects: their meshes, made again when they change.
@@ -497,8 +522,13 @@ impl Block for DefaultScene {
 /// are numbered by the step. A step before a tick is due only sleeps (without
 /// threads: does nothing); one with more due asks for another at once
 /// ([`STEP_AGAIN`]).
+///
+/// **While steps are all as long** (a fixed tick, or `fixed_dt`) the world's
+/// frames are numbered by the step, and the world says which is next: one
+/// gone back to ([`okami_ecs::World::load_snapshot`]) goes on from there.
 #[derive(Ports)]
 pub struct SimBegin {
+    ecs: Ecs,
     deltas: usize,
     max_dt: f32,
     fixed_dt: Option<f32>,
@@ -519,7 +549,7 @@ pub struct SimBegin {
     /// changes in.
     #[output(initial = true, provides = RUN_PARALLEL)]
     pub run: Out<bool>,
-    /// The step's number is its frame, with a fixed tick. Unlinked: database
+    /// The step's number is its frame, if steps are all as long. Unlinked: database
     /// load tells the world.
     #[output]
     pub time: Out<WorldTime>,
@@ -535,6 +565,9 @@ pub struct SimBegin {
     /// rebuilds, like the timing: a delta lost would never come back.
     #[state]
     pool: Vec<RenderDelta>,
+    /// The steps begun with no delta (at most `deltas`).
+    #[state]
+    begun: usize,
     #[state]
     clock: StepClock,
     #[state]
@@ -546,8 +579,10 @@ pub struct SimBegin {
 }
 
 impl SimBegin {
-    pub fn new(settings: &SimSettings) -> Self {
+    /// Of the sim whose world is `ecs`.
+    pub fn new(settings: &SimSettings, ecs: &Ecs) -> Self {
         Self {
+            ecs: ecs.clone(),
             deltas: settings.deltas,
             max_dt: settings.max_dt,
             fixed_dt: settings.fixed_dt,
@@ -562,6 +597,7 @@ impl SimBegin {
             again: Out::default(),
             stuck: false,
             pool: Vec::with_capacity(settings.deltas),
+            begun: 0,
             clock: StepClock::default(),
             ticks: TickClock::default(),
             scene: None,
@@ -576,6 +612,19 @@ impl SimBegin {
 
     fn collect(&mut self, io: &Io) {
         self.pool.extend(io.receive(self.drawn));
+    }
+
+    /// The step beginning now, `fixed` seconds long if they all are.
+    fn step(&mut self, io: &Io, fixed: Option<f32>) -> SimStep {
+        if fixed.is_some()
+            && let Some(frame) = self.ecs.world().frame()
+        {
+            self.clock.go_on_after(frame);
+        }
+        let step = self.clock.tick(self.max_dt, fixed);
+        *io.write(self.time) = WorldTime { frame: fixed.map(|_| step.index), ..WorldTime::default() };
+        *io.write(self.step) = step;
+        step
     }
 
     /// Begin the tick that's due, or sleep until one is: a step of its own,
@@ -597,14 +646,12 @@ impl SimBegin {
         self.collect(io);
         // More than usual came back after a stall.
         self.pool.truncate(MOST_SPARE);
-        let step = self.clock.tick(self.max_dt, Some(period.as_secs_f32()));
+        self.step(io, Some(period.as_secs_f32()));
         let now = Instant::now();
         *io.write(self.due) = Some(self.ticks.take(now, period, Duration::from_secs_f32(self.max_dt)));
         *io.write(self.again) = self.ticks.wait(now).is_zero();
-        *io.write(self.time) = WorldTime { frame: Some(step.index), ..WorldTime::default() };
         *io.write(self.empty_render_delta) = self.pool.pop();
         *io.write(self.start) = self.scene.take();
-        *io.write(self.step) = step;
     }
 }
 
@@ -623,7 +670,8 @@ impl Block for SimBegin {
             return self.tick(io, period);
         }
         self.collect(io);
-        let delta = if self.clock.steps() < self.deltas as u64 {
+        let delta = if self.begun < self.deltas {
+            self.begun += 1;
             None
         } else {
             while self.pool.is_empty() {
@@ -644,13 +692,21 @@ impl Block for SimBegin {
         *io.write(self.run) = true;
         *io.write(self.empty_render_delta) = delta;
         *io.write(self.start) = self.scene.take();
-        *io.write(self.step) = self.clock.tick(self.max_dt, self.fixed_dt);
+        self.step(io, self.fixed_dt);
     }
 }
 
 /// Every scene's root (an entity without a parent): placed from a scene
 /// file or not, its globals and its material values.
-pub type SceneRoots = Query<(Option<PrefabInstance>, Option<RenderSceneGlobals>, Option<MaterialValues>, Without<Parent>)>;
+pub type SceneRoots =
+    Query<(Option<PrefabInstance>, Option<RenderSceneGlobals>, Option<MaterialValues>, Option<SceneTime>, Without<Parent>)>;
+
+/// How long a scene has been running, in seconds, on its root
+/// ([`SceneClock`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct SceneTime(pub f64);
+
+impl Component for SceneTime {}
 
 /// The scenes' clocks: how much time this step covers, and how long each
 /// scene has been running.
@@ -694,9 +750,8 @@ pub struct SceneClock {
     /// The sim's time when the default scene started.
     #[state]
     start: Option<f64>,
-    /// The sim's time when each scene's root was made.
-    #[state]
-    starts: HashMap<Entity, f64>,
+    #[output]
+    pub times: Out<Store<SceneTime>>,
     /// The clear colour last given every scene: a new one (the settings
     /// changed) is given again; otherwise a scene keeps the game's.
     #[state]
@@ -728,12 +783,12 @@ impl Block for SceneClock {
         *io.write(self.step) = step;
         let scenes = io.read(self.scenes);
         let scenes = scenes.view();
-        self.starts.retain(|&root, _| scenes.get(root).is_some_and(|(_, globals, ..)| globals.is_some()));
         let recolour = self.given != Some(self.clear_color);
         self.given = Some(self.clear_color);
         let mut set = io.write(self.globals);
         let mut values = io.write(self.values);
-        for (root, (prefab, globals, material_values, _)) in scenes.iter() {
+        let mut times = io.write(self.times);
+        for (root, (prefab, globals, material_values, before, _)) in scenes.iter() {
             if prefab.is_none() && globals.is_none() {
                 continue;
             }
@@ -741,8 +796,10 @@ impl Block for SceneClock {
                 values.set(root, MaterialValues::default());
             }
             // Made at the end of the step before: its time 0 then.
-            let start = *self.starts.entry(root).or_insert(clock.time - f64::from(clock.dt));
-            let time = clock.time - start;
+            // (One given globals again after losing them starts again.)
+            let before = before.filter(|_| globals.is_some()).map_or(0.0, |t| t.0);
+            let time = before + f64::from(clock.dt);
+            times.set(root, SceneTime(time));
             let clear_color = match globals {
                 Some(globals) if !recolour => globals.clear_color,
                 _ => self.clear_color,

@@ -1,7 +1,7 @@
 # Multiplayer: a server, clients that predict
 
-Draft, 2026-12-26; step 1 built (the fixed tick, and the ECS's history that the
-renderer draws between ticks with). A game written once plays alone, or on a
+Draft, 2026-12-26; steps 1 and 2 built (the fixed tick, the ECS's history that the
+renderer draws between ticks with, and snapshots). A game written once plays alone, or on a
 server with clients: the server's sim is the truth, each client runs its own
 sim ahead of it so its player answers at once, and corrects itself when the
 server's state comes. The first game to play this way is okami-demos'
@@ -34,7 +34,7 @@ platformer.
 5. **At first it always rewinds**, whether it was right or not, so that
    rewinding is tested all the time.
 6. **State says which frame it's from** (§5).
-7. **The platformer first**, at 60 ticks a second. A fall restarts only the player
+7. **The platformer first**, at 120 ticks a second. A fall restarts only the player
    who fell; the flag restarts the level for both.
 8. **Entities are marked predicted or not** (§3), rather than player or not. Not
    predicted is the default.
@@ -106,24 +106,32 @@ rewind and be wrong. What a block may keep as fields:
 - **A cache it can make again from components**: the collision world, a mesh.
 - **What the player never notices**: whether something was logged already.
 
-Everything else moves. Known today:
+Everything else moves. What there was:
 
-| State | Where it is |
-|---|---|
-| a runner's start, jump timers and facing | `Run::states` (platformer) |
-| the keys held | `Run::held` (platformer), the maze's walker |
-| where an elevator is in its run | `Shuttles::runs` (maze) |
-| which behaviours had `on_start` | `RunBehaviours::started` |
-| the tick and its time | `StepClock` |
-| **mail in flight**: sent in one step, read in the next | `SetPixels`, `SIGNALS` |
+| State | Was in | Now |
+|---|---|---|
+| a runner's start, jump timers and facing | `Run::states` (platformer) | `Running` |
+| the keys held | `Run::held` (platformer) | `Controls` |
+| which behaviours had `on_start` | `RunBehaviours::started` | `Started` |
+| the tick and its time | `StepClock` | the world's frame |
+| a scene's time | `SceneClock::starts` | `SceneTime` |
+| what a grid's brushes know of it | `GridKeeper::kept` | `Heard` |
+| **mail in flight**: sent in one step, read in the next | `SetPixels`, `SIGNALS` | `Messages`: read in the step they're sent |
+| the keys held; where an elevator is in its run | the maze's walker, `Shuttles::runs` | there still |
 
-The last is easy to miss: a coin taken is erased by mail. Mail between the
-sim's own blocks must either be read in the tick it's sent, or be part of the
-snapshot.
+Mail is easy to miss: a coin taken was erased by it. So the sim's own blocks tell each
+other things in the tick (`okami_sim::Messages`, linked by type), and mail is for other
+workstreams: input, which is recorded by tick (§4).
 
 **The test that enforces it:** play, take a snapshot, play 10 ticks and keep the
 result; go back, play the same 10 with the same input, compare. Any state left
-outside shows up as a difference. It needs no network, and runs for every demo.
+outside shows up as a difference. It needs no network. The platformer has it
+(`tests/rewind.rs`: 600 steps, each ten played twice, through a coin, spikes, a fall and
+a win); the other demos will need it before they're played by several.
+
+**A snapshot is the whole world** (`World::snapshot`, okami-ecs.md): every component is
+`Clone`, and there's no list of types that count to keep right. What to leave out (what's
+made from other things, `Client` entities) is for the network's form of it, step 3.
 
 ## 3. Predicted entities
 
@@ -195,9 +203,10 @@ launched, and the server decides who was.
 server. A round trip late, and never taken back.
 
 **That holds only for signals.** A signal says what it's from; a component a block writes
-doesn't. Today the platformer's `Rules` writes `Restart` onto a runner that touches
-spikes: a client would run that as a guess, whatever the spikes are marked. So what
-mustn't be guessed has to be a signal, and `Rules` has to send one.
+doesn't. The platformer's `Rules` used to write `Restart` onto a runner that touched
+spikes: a client would have run that as a guess, whatever the spikes are marked. So what
+mustn't be guessed has to be a signal: `Rules` sends `restart`, from the spikes, and the
+runner's behaviour answers it.
 
 ## 4. What crosses the network
 
@@ -279,7 +288,7 @@ They differ: a crate last moved at tick 90 and confirmed by the snapshot of tick
 
 **How far ahead:** the input for tick N must reach the server before it steps N.
 So the client is ahead of the snapshot it sees by a round trip plus a little for
-jitter: at 60 ticks a second and 100 ms, about 6 + 2 ticks. The server says how
+jitter: at 120 ticks a second and 100 ms, about 12 + 2 ticks. The server says how
 early each input came, and the client runs very slightly faster or slower to
 stay there.
 
@@ -318,17 +327,15 @@ latest entry at or before that frame. Ordinary reads cost nothing more, and an
 entity that doesn't change has no entries. A deletion is an entry like any other,
 a despawn too.
 
-**Still to come:** taking a whole world back to a frame (entities despawned since
-come back; the hierarchy and tags too, which have no history yet), and a despawned
-entity's id kept from reuse until its frame leaves the history (today it's freed at
-once).
+**Still to come:** taking a whole world back to a frame by its history (now it takes a
+snapshot, a copy of everything: entities despawned since come back under their own ids).
 
 ## Steps
 
 1. **A fixed tick**, the renderer decoupled and drawing between ticks. Useful alone.
    *(Built.)*
 2. **Snapshots:** the platformer's state into components, its rules' effects on runners
-   as signals (§3), taking and loading a snapshot, and §2's test.
+   as signals (§3), taking and loading a snapshot, and §2's test. *(Built.)*
 3. **A server and two clients in one process**, their messages through a block
    that delays, drops and reorders them. Whole snapshots, always rewinding.
    Two players in the platformer, who can push each other, a jump pad and the spikes. **This is where the design proves itself.**

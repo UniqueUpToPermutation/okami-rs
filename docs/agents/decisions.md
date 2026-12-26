@@ -4160,3 +4160,19 @@ keeping the synth, or removing audio as well), and `[modules.audio]` lost `patch
 - The public-interface tests moved into the crate, for a source only tests have
   (`NodeDesc::Constant`). `no_alloc.rs` renders silence, through the same code.
 - A config that still names `midi`, `patch` or `gain_db` doesn't start, and says which.
+
+**2026-12-26: Snapshots are the whole world** (multiplayer.md step 2). `Component` is
+`Clone` now, so `World::snapshot` copies every storage. The alternative was a list of the
+types that are gameplay state, which someone would forget to add to. It costs a copy of
+everything a tick; sharing what didn't change can come when it's too slow.
+
+- **Loading is a change like any other**: caches (the collision world, a grid's tiles, the
+  renderer's scene) follow through `Changed` and deltas, so none needs to know of going
+  back. Each write has a stamp, so only what really differs is reported, without asking
+  components for `PartialEq`.
+- **`Messages<T>` instead of mail between the sim's blocks**: `VOXEL_EDITS` and
+  `PIXEL_EDITS` are gone, `SIGNALS` is for other workstreams. A coin is erased a step
+  sooner. The price: a block can't send to one it hears from.
+- **The keeper's copy of a grid can't be what's compared with** after going back: its
+  tiles would be made again, as new entities. What the brushes last heard is on the
+  grid (`Heard`).

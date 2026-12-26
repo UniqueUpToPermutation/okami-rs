@@ -196,7 +196,8 @@ the sim's, the play's and the editor's Parallel phase):
 1. **`voxel keeper`**: keeps every grid's `VoxelCells` (by entity), and
    each chunk's count of local edits. From `Changed<VoxelGrid>` (a file
    loaded or edited: diff old and new cells; a new grid: every cell) and
-   `SetVoxels` mail (applied in order, nothing lost; written back into the
+   the blocks' `SetVoxels` (`Out<Messages<SetVoxels>>`, applied in order in the
+   step they're sent; written back into the
    `VoxelGrid` component too, so a dump keeps it). For each changed cell:
    `Remove` to its old brush (if it had one) and `Create` to its new one
    (if painted); `NeighbourChanged` to each painted cell within reach of

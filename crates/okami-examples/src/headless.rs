@@ -10,7 +10,7 @@
 //! - content: built into `out`;
 //! - the sim: `fixed_dt` of 1/60 s (no `tick_rate`), two deltas.
 
-use std::{path::Path, sync::Arc};
+use std::{cell::RefCell, path::Path, rc::Rc, sync::Arc};
 
 use okami_block::Workstream;
 use okami_ecs::Ecs;
@@ -88,6 +88,7 @@ pub struct Headless {
     gpu: Gpu,
     offscreen: Arc<OffscreenTarget>,
     scene: Ecs,
+    sim: Ecs,
 }
 
 impl Headless {
@@ -163,7 +164,13 @@ impl Headless {
         okami_content::register(&mut registry);
         // For its components (scene files); its `render` module isn't used.
         okami_visual::register(&mut registry);
-        okami_sim::register_with_game(&mut registry, game);
+        // The sim's world, as it's made.
+        let sim = Rc::new(RefCell::new(Ecs::new()));
+        let made = sim.clone();
+        okami_sim::register_with_game(&mut registry, move |g| {
+            *made.borrow_mut() = g.ecs().clone();
+            game(g)
+        });
         let render =
             Offscreen { gpu: gpu.clone(), target: offscreen.clone(), scene: scene.clone(), settings: render_settings };
         registry.add(OFFSCREEN, move |_| Ok(Box::new(render.clone())));
@@ -173,7 +180,8 @@ impl Headless {
         if let Some(failure) = runtime.failed().first() {
             return Err(failure.to_string());
         }
-        Ok(Self { runtime, gpu, offscreen, scene })
+        let sim = sim.borrow().clone();
+        Ok(Self { runtime, gpu, offscreen, scene, sim })
     }
 
     /// One frame: the sim's step, content, the frame drawn. An error if a
@@ -196,6 +204,12 @@ impl Headless {
     /// The frame last drawn: RGBA8, sRGB, rows top-down.
     pub fn pixels(&self) -> Result<Vec<u8>, String> {
         self.offscreen.read_pixels(&self.gpu).map_err(|err| format!("reading the image back: {err}"))
+    }
+
+    /// The sim's world, to look at or go back between rounds
+    /// ([`okami_ecs::World::snapshot`]).
+    pub fn sim(&self) -> &Ecs {
+        &self.sim
     }
 
     /// The renderer's world: the scene it last drew, and the GPU's assets.

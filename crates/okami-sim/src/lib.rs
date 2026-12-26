@@ -60,6 +60,7 @@ pub mod collision;
 pub mod csg;
 pub mod kinematic;
 pub mod layers;
+mod messages;
 mod module;
 mod navigation;
 pub mod play;
@@ -69,9 +70,9 @@ pub mod voxel;
 
 pub use animate::Animate;
 pub use behaviour_blocks::{BehaviourBlocks, BlockArgs, BlockContext, BlockWrites, NewTimeline};
-pub use behaviours::{MAX_WAVES, RunBehaviours, SIGNALS, SignalMail, TimelineEnd};
+pub use behaviours::{MAX_WAVES, RunBehaviours, SIGNALS, SignalMail, Started, TimelineEnd};
 pub use blocks::{
-    BlockFactory, DefaultScene, GameBlock, Publish, SimBegin, SimParallel, SimRoot, SceneClock, StepClock, TickClock, workstream, workstream_with,
+    BlockFactory, DefaultScene, GameBlock, Publish, SimBegin, SimParallel, SimRoot, SceneClock, SceneTime, StepClock, TickClock, workstream, workstream_with,
     workstream_with_parallel,
 };
 pub use clicks::{CLICKS, Click, Clicks, MOUSE_MOVE, MOUSE_RAY, MouseMove};
@@ -83,6 +84,7 @@ pub use layers::{
     CollisionLayers, LayerSettings, MAX_COLLISION_LAYERS, declare_collision_layers, declared_collision_layers, default_mask,
 };
 pub use kinematic::{BodyInput, KinematicBody, KinematicContact, KinematicMotion, MoveKinematicBodies, move_bodies, BodyCommand, BodyCommandLinks, BodyCommands};
+pub use messages::{MessageLinks, Messages};
 pub use module::{Game, GameFn, SimModule, SimSettings};
 pub use csg::{object_solid, object_solid_cached, registered_face_types, Csg, CsgKeeper, CsgMade, HIDE_BRUSH_MADE, CsgShape, Face, FaceBrush, FaceBrushTypes, FaceMade, FaceUv, MaterialBrush};
 pub use navigation::{NavEdge, NavGraph, NavPath};

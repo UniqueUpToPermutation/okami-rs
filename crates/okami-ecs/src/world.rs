@@ -30,16 +30,16 @@ use crate::{
 /// [`Ecs::world_mut`]: crate::Ecs::world_mut
 #[derive(Default)]
 pub struct World {
-    entities: Entities,
+    pub(crate) entities: Entities,
     pub(crate) storages: HashMap<TypeId, Box<dyn AnyStorage>>,
     /// The asset section: per type, an `AssetSet<T>`.
     assets: HashMap<TypeId, Box<dyn Any + Send + Sync>>,
     /// Each tag's entities, kept from their `Tags`.
-    tagged: TagSets,
+    pub(crate) tagged: TagSets,
     /// Staged changes that came to nothing (their entity was gone).
     dropped: u64,
     /// Component sets whose changes are recorded, for [`DatabaseDelta`]s.
-    watches: Vec<Watch>,
+    pub(crate) watches: Vec<Watch>,
     /// Component types whose changes are recorded, for [`Changed`]s.
     pub(crate) tracks: Vec<Track>,
     /// Scenes left out of what blocks are handed (by root): see
@@ -71,7 +71,7 @@ pub(crate) struct Track {
 /// One watched [`ComponentSet`]: which entities each of its types was
 /// changed on since the last [`World::collect`].
 #[derive(Default)]
-struct Watch {
+pub(crate) struct Watch {
     /// `None` only while taken out (see `collect`).
     set: Option<TypeId>,
     types: Vec<TypeId>,
@@ -705,18 +705,40 @@ impl World {
 
     /// `entity`'s `T` changed; `had`: it had one just before.
     fn touch<T: Component>(&mut self, entity: Entity, had: bool) {
-        let ty = TypeId::of::<T>();
-        for track in &mut self.tracks {
+        Self::log_changes(&mut self.tracks, &mut self.watches, TypeId::of::<T>(), &[(entity, had)]);
+    }
+
+    /// Each entity's component of type `ty` changed; and whether it had one
+    /// just before.
+    pub(crate) fn log_changes(tracks: &mut [Track], watches: &mut [Watch], ty: TypeId, changed: &[(Entity, bool)]) {
+        for track in tracks {
             if track.component == ty && !track.fresh {
-                track.log.push((entity, had));
+                track.log.extend_from_slice(changed);
             }
         }
-        for watch in &mut self.watches {
+        for watch in watches {
             if watch.fresh {
                 continue;
             }
             if let Some(i) = watch.types.iter().position(|&t| t == ty) {
-                watch.logs[i].push(entity);
+                watch.logs[i].extend(changed.iter().map(|&(entity, _)| entity));
+            }
+        }
+    }
+
+    /// `entities` were despawned, and are here again
+    /// ([`load_snapshot`](Self::load_snapshot)): the next deltas don't say
+    /// they went, and say all of what they have, and what they haven't (a
+    /// mirror that never heard they went has what they had just before).
+    pub(crate) fn came_back(&mut self, entities: &[Entity]) {
+        if entities.is_empty() {
+            return;
+        }
+        let back: HashSet<Entity> = entities.iter().copied().collect();
+        for watch in self.watches.iter_mut().filter(|w| !w.fresh) {
+            watch.despawned.retain(|e| !back.contains(e));
+            for log in &mut watch.logs {
+                log.extend_from_slice(entities);
             }
         }
     }

@@ -1,7 +1,7 @@
 //! [`RunBehaviours`]: entities' behaviours, run in waves until no signal
 //! is left (docs/design/behaviours.md §4).
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use glam::{EulerRot, Mat4, Quat, Vec3};
@@ -17,7 +17,7 @@ use okami_visual::Transform;
 use rayon::prelude::*;
 
 use crate::{
-    CHANGE_SCENE, CLICKS, COLLISION_WORLD, ChangeScene, Click, Collision, MOUSE_MOVE, MOUSE_RAY, MouseMove, NavGraph, SIM_STEP, SimStep,
+    CHANGE_SCENE, CLICKS, COLLISION_WORLD, ChangeScene, Click, Collision, Messages, MOUSE_MOVE, MOUSE_RAY, MouseMove, NavGraph, SIM_STEP, SimStep,
     behaviour_blocks::{BehaviourBlocks, BlockContext, BlockWrites, NewTimeline, TimelineSet},
 };
 
@@ -26,10 +26,14 @@ use crate::{
 pub const MAX_WAVES: usize = 64;
 
 /// The tag of [`RunBehaviours`]'s inbox: how a game's own block signals an
-/// entity's behaviours (`#[outbox(requests = SIGNALS)] signals: Outbox<SignalMail>`).
+/// entity's behaviours (`#[outbox(requests = SIGNALS)] signals: Outbox<SignalMail>`)
+/// from **another workstream** (the window's). In the sim, a block sends its
+/// signals in the same step: `#[output] signals: Out<Messages<SignalMail>>`
+/// ([`Messages`](crate::Messages)).
 pub const SIGNALS: Tag<SignalMail> = Tag::named("okami_sim::signals");
 
-/// A signal a game's block sends ([`SIGNALS`]), as a behaviour's `send`.
+/// A signal a game's block sends ([`Messages`](crate::Messages), [`SIGNALS`]),
+/// as a behaviour's `send`.
 #[derive(Debug, Clone)]
 pub struct SignalMail {
     pub to: Entity,
@@ -72,6 +76,12 @@ impl Component for TimelineEnd {
     }
 }
 
+/// On an entity whose behaviours have had `start` ([`RunBehaviours`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Started;
+
+impl Component for Started {}
+
 /// Runs every entity's [`Behaviour`]: the sim's one "dynamic" block, whose
 /// work comes from the world rather than from its links.
 ///
@@ -80,7 +90,8 @@ impl Component for TimelineEnd {
 ///   step: `dt`, `time`, `step`); `click`s ([`CLICKS`]) go to each with an
 ///   `on_click`, the mouse's move ([`MOUSE_MOVE`]) to each with an
 ///   `on_mouse_move`, a key pressed ([`KEY_INPUT`], not its repeats) to each
-///   with an `on_key` for it; the signals of the game's blocks ([`SIGNALS`]) go to whom
+///   with an `on_key` for it; the signals of the game's blocks
+///   ([`Messages`](crate::Messages), and from other workstreams [`SIGNALS`]) go to whom
 ///   they're for; and the runs waiting for a timeline that ended
 ///   ([`TimelineEnd`], then despawned) go on.
 /// - **Each wave** runs the entities with signals pending **in parallel**
@@ -126,7 +137,10 @@ pub struct RunBehaviours {
     /// The window's keys (or the scene editor's, while it plays the scene).
     #[inbox(capacity = 256, requests = KEY_INPUT)]
     pub keys: Inbox<KeyEvent>,
-    /// Signals the game's blocks send.
+    /// Signals the game's blocks send this step.
+    #[input(merge = Drain)]
+    pub sent: In<Messages<SignalMail>>,
+    /// Signals from other workstreams.
     #[inbox(capacity = 64, provides = SIGNALS)]
     pub signals: Inbox<SignalMail>,
     /// What `find_path` goes through.
@@ -169,8 +183,10 @@ pub struct RunBehaviours {
     /// What the engine's and the game's blocks do.
     pub(crate) blocks: BehaviourBlocks,
     /// The entities that have had `start`.
-    #[state]
-    started: HashSet<Entity>,
+    #[input]
+    pub started: In<Query<(Started,)>>,
+    #[output(name = "started")]
+    pub set_started: Out<Store<Started>>,
     /// Whether it said that a step ran out of waves.
     #[state]
     warned: bool,
@@ -413,12 +429,16 @@ impl Block for RunBehaviours {
         let keys: Vec<_> = io.receive(self.keys).filter(|k| k.pressed && !k.repeat).map(|k| k.key).collect();
         let tick = Signal::Tick { dt: step.dt, time: step.time as f32, step: step.index };
         let mut first: BTreeMap<Entity, Vec<Pending>> = BTreeMap::new();
-        let mut present = HashSet::new();
+        let started = io.read(self.started);
+        let started = started.view();
+        let mut set_started = io.write(self.set_started);
         for (entity, (behaviour,)) in behaviours.iter() {
-            present.insert(entity);
             let mut signals = Vec::new();
-            if self.started.insert(entity) && behaviour.handles(&Event::Start) {
-                signals.push(Pending::Signal(Signal::Start));
+            if started.get(entity).is_none() {
+                set_started.set(entity, Started);
+                if behaviour.handles(&Event::Start) {
+                    signals.push(Pending::Signal(Signal::Start));
+                }
             }
             if behaviour.handles(&Event::Tick) {
                 signals.push(Pending::Signal(tick.clone()));
@@ -442,8 +462,12 @@ impl Block for RunBehaviours {
                 first.insert(entity, signals);
             }
         }
-        self.started.retain(|e| present.contains(e));
-        for SignalMail { to, signal, value, from } in io.receive(self.signals) {
+        // Its behaviours taken away: any given later start.
+        for (entity, _) in started.iter().filter(|&(e, _)| behaviours.get(e).is_none()) {
+            set_started.remove(entity);
+        }
+        let sent = io.read(self.sent);
+        for SignalMail { to, signal, value, from } in io.receive(self.signals).chain(sent.iter().cloned()) {
             let name: Arc<str> = signal.into();
             if behaviours.get(to).is_some_and(|(b,)| b.handles(&Event::Signal(name.clone()))) {
                 first.entry(to).or_default().push(Pending::Signal(Signal::Named { name, value, from }));

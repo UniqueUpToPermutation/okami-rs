@@ -41,7 +41,7 @@ black background while the scene loads).
   section; its tags go unmatched without content, a warning), `default scene`
   (`DefaultScene`), `run behaviours` (`RunBehaviours`, `behaviours.rs`,
   design/behaviours.md §4: every entity's `okami_ecs::Behaviour`; wave 0
-  `start` (first step seen, `#[state] started`) and `tick`, then waves of
+  `start` (first step seen: no `Started` on it yet) and `tick`, then waves of
   the signals sent, each wave's entities in parallel with rayon (`par_iter`
   over a `BTreeMap` in entity order, `collect` keeps it: deterministic),
   reading only start-of-step queries through a `View` implementing
@@ -56,7 +56,8 @@ black background while the scene loads).
   `Store<Behaviour>`, then the timelines its blocks make; added before
   `animate`, whose input its track control is; design/behaviours.md §8:
   `clicks` (`Clicks`, `clicks.rs`: mouse presses as rays, tag `CLICKS`),
-  the `SIGNALS` inbox (the game's signals: `Game::signals::<S>()`, given by
+  the game's signals (`In<Messages<SignalMail>>` from the sim's blocks, the
+  `SIGNALS` inbox from other workstreams; `Game::signals::<S>()`, given by
   the module's `configure` to `okami_behaviour::declare_signals`), and `BehaviourBlocks` (`behaviour_blocks.rs`: the
   engine's `raycast` and `find_path` (`NavGraph`, `navigation.rs`: nodes, edges
   with optional costs, A*; design/navigation.md; drawn by `DrawVisualizers`,
@@ -167,6 +168,27 @@ n − 1 steps ahead of the renderer.
    `#[state]`). `None` after that: Begin was interrupted, publish nothing.
    Sends it on its `render_delta` outbox (requests `FRAME_DELTA`). Provides `SHOULD_LOOP
    = true`.
+
+## Going back in time
+
+Between steps, `ecs.world().snapshot()` and `ecs.world_mut().load_snapshot(&s)`
+(okami-ecs.md), and the next step is the one after the snapshot's. It needs steps that are
+all as long (`tick_rate` or `fixed_dt`): then the world's frames are the steps' numbers,
+and `SimBegin` asks the world which is next (`StepClock::go_on_after`); a step's time is
+counted from its number, not added up, so it's the same to the last bit.
+
+**What a sim block may keep in fields**: caches made from components, and what the player
+never notices. The rest is on entities: `Started` (had `on_start`), `SceneTime` (on a
+root), `Heard` (what a grid's brushes know of it), `Animator::shown`. **Blocks tell each
+other things with `Messages<T>`** (`messages.rs`: read the step they're sent, linked by a
+late `MessageLinks<T>`), not mail: mail on its way is in no snapshot.
+
+Not covered: the maze's walker and `Shuttles`; a snapshot from before a `ChangeScene`; a
+chunk generator's count of edits (`rebuild_after` over 1); a brush set still loading
+(`ContentBrushes::waiting`); where the mouse is (`Clicks`).
+
+Tests: `tests/rewind.rs`, and okami-demos' `platformer/tests/rewind.rs` (through
+`Headless::sim()`): a new game should have one like it.
 
 ## With a fixed tick
 
@@ -437,7 +459,7 @@ component's name, its tags, `to3`/`from3`); the voxel names are aliases
 (`VoxelGrid = Grid<Voxels>`, `VoxelKeeper = GridKeeper<Voxels>`, ...).
 `VoxelBlocks` holds a keeper and a collector per dimension (`pixel
 keeper`, `pixel brushes`) on their own tags (`PIXEL_CHANGES`,
-`PIXEL_EVENTS`, `PIXEL_EDITS`), so a voxel brush never hears a pixel
+`PIXEL_EVENTS`), so a voxel brush never hears a pixel
 grid; one spawner takes both. Inside, cells stay 3D (`VoxelCells`, a
 pixel's z = 0; `D::depth` keeps the keeper's neighbour search in the
 plane); a brush sees `IVec2`. `MadeKey::Pixel`, `PixelChunk`: overrides
@@ -454,10 +476,11 @@ chunk build call the grid `now` (was `voxels`). `Scene2D`
   `VoxelGrid` component (file form `VoxelGridFile`: `cell`, `chunk`,
   `palette` with string keys, `cells`), registered as `VoxelGrid` and
   marked `set_generates` (dumps write the made entities, not the grid).
-- `mod.rs`: `voxel keeper` (`VoxelKeeper`: its own copy of each grid;
-  `Changed<VoxelGrid>` diffed by type name (a renumbered palette changes
-  nothing; a new cell size places everything again), then `SetVoxels`
-  mail (`VOXEL_EDITS`) applied and written back; events in the order cells
+- `mod.rs`: `voxel keeper` (`VoxelKeeper`: a copy of each grid to hand out;
+  `Changed<VoxelGrid>` diffed, from what its brushes last heard (`Heard`, on the
+  grid's entity), by type name (a renumbered palette changes
+  nothing; a new cell size places everything again), then the blocks'
+  `Messages<SetVoxels>` applied and written back; events in the order cells
   changed: `Remove { by }` to the old type, `Create` to the new, then
   `NeighbourChanged` to painted cells whose type's reach covers it (cells
   changed this step left out); `VoxelChanges` on `VOXEL_CHANGES`, with each

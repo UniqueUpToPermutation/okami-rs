@@ -7,7 +7,7 @@
 use std::path::PathBuf;
 
 use okami_ecs::{Component, Ecs, Entity};
-use okami_sim::voxel::{BrushMade, MadeKey, PIXEL_EDITS, PixelGrid, SetPixels, VoxelTypes};
+use okami_sim::voxel::{BrushMade, MadeKey, PixelGrid, SetPixels, VoxelTypes};
 use okami_sim::{Collider2D, ColliderShape2D, SimParallel, SimSettings};
 use okami_visual::{
     Transform,
@@ -51,8 +51,8 @@ impl Component for Coin {}
 
 #[derive(okami_block::Ports)]
 struct Editor {
-    #[outbox(requests = PIXEL_EDITS)]
-    edits: okami_block::Outbox<SetPixels>,
+    #[output]
+    edits: okami_block::Out<okami_sim::Messages<SetPixels>>,
     queue: Arc<Mutex<Vec<SetPixels>>>,
 }
 
@@ -60,7 +60,7 @@ struct Editor {
 impl okami_block::Block for Editor {
     fn process(&mut self, io: &okami_block::Io) {
         for edit in self.queue.lock().unwrap().drain(..) {
-            io.send(self.edits, edit);
+            io.write(self.edits).send(edit);
         }
     }
 }
@@ -114,7 +114,7 @@ fn a_grids_content_brushes_make_what_their_types_make() {
     assert_eq!(infos[0].grid, "pixels");
     types.set_brush_sets(Some(ContentPort::direct::<BrushesImporter>(&root, |_| {})));
     let queue: Arc<Mutex<Vec<SetPixels>>> = Arc::default();
-    let editor = okami_sim::GameBlock::new("editor", Editor { edits: okami_block::Outbox::default(), queue: queue.clone() });
+    let editor = okami_sim::GameBlock::new("editor", Editor { edits: okami_block::Out::default(), queue: queue.clone() });
     let settings = SimSettings { deltas: 1000, fixed_dt: Some(0.1), ..SimSettings::default() };
     let parallel = SimParallel::default().with_voxels(types).with_game([editor]);
     let mut ws = okami_sim::workstream_with_parallel(&settings, &ecs, parallel).unwrap();
