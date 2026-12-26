@@ -1,6 +1,7 @@
 # Multiplayer: a server, clients that predict
 
-Draft, 2026-12-26; nothing built. A game written once plays alone, or on a
+Draft, 2026-12-26; step 1 built (the fixed tick, and the ECS's history that the
+renderer draws between ticks with). A game written once plays alone, or on a
 server with clients: the server's sim is the truth, each client runs its own
 sim ahead of it so its player answers at once, and corrects itself when the
 server's state comes. The first game to play this way is okami-demos'
@@ -56,17 +57,39 @@ Two settings, not one, since a fixed tick is useful alone too:
 
 Every role but `alone` needs `fixed`; anything else is refused at startup.
 
-`[modules.sim] fixed_dt` isn't this yet: it fixes how long a step is, not how
-often steps run.
+**Timing is built:** `[modules.sim] tick_rate = 60.0`; left out, a step a frame.
+(`fixed_dt` is something else: how long a step is, not how often steps run.) Roles
+aren't yet. The scene editor's Play still steps once a frame.
 
-**Drawing between ticks.** The renderer keeps the last two values of what moves
-(transforms, the camera, poses) and draws between them. Interpolation was
-removed on 2026-11-30 for its lag (blocks.md, decision 27): it comes back for
-`fixed` only, where the cost is up to a tick. No extrapolation: it shows things
-that never happened. A teleport is marked, so that it isn't blended.
+**The clock** (`TickClock`): each tick is due exactly a period after the last, however
+late that one ran, and every step is exactly as long. Behind by more than `max_dt`,
+what was missed is given up and the game slows down, rather than race after it.
+
+**Drawing between ticks, by reading the past from the ECS** (owner, 2026-12-26: "the
+way the renderer should blend is by being able to access previous states in the
+ECS"). The sim's world numbers its frames, its deltas carry the number, so the
+renderer's world has the same frames and keeps the one before (§7). What moves
+(transforms, the camera, poses, the scene's time) is read as `Shown<T>`: between the
+previous tick's value and the newest's. Culling, shadows and every kind of drawing
+ask for that and know nothing of ticks. The rest (colours, a sprite's picture, lights'
+brightness) changes on the tick.
+
+Interpolation was removed on 2026-11-30 for its lag (blocks.md, decision 27): it's back
+for a fixed tick only, where it costs a tick and what a tick takes to make. No
+extrapolation: it shows things that never happened.
+
+**When a tick is shown** (`AwaitDeltas`): the picture runs a period behind the clock,
+and behind that by as long as ticks lately took to be made, so that the next is always
+there when it's needed. A tick's delta waits until the picture has got to the tick
+before.
+
+**A jump** (`okami_ecs::Jump`, written on an entity in the step that puts it
+somewhere) isn't blended, nor is what's under the entity. `BodyCommands::teleport`
+writes it; a game's block or behaviour that sets a `Transform` far away doesn't yet
+unless it writes `Jump` itself.
 
 **On one thread** (the browser, [web](web.md)) a round steps the sim as many
-times as ticks are due: none, one or several, up to a limit.
+times as ticks are due: none, one or several, up to a limit (`STEP_AGAIN`).
 
 ## 2. Gameplay state is in components
 
@@ -231,8 +254,8 @@ Two different questions:
   and the renderer draws it between the last two snapshots. What's predicted has been
   stepped since, and is a guess, more so the longer ago that was. A component on the
   entity (`AsOf { tick }`), written when a snapshot is applied.
-- **"Written": the tick a component last changed.** A number beside each value in
-  storage. It's what later lets the server send only what changed since a tick
+- **"Written": the tick a component last changed** (built: `World::written`, for
+  types whose history is kept). It's what later lets the server send only what changed since a tick
   the client has.
 
 They differ: a crate last moved at tick 90 and confirmed by the snapshot of tick
@@ -269,7 +292,7 @@ measured, to see whether a change made it better or worse.
 about 9 times a tick in that example. The platformer can afford it; a scene with
 much more in it is why §7 follows.
 
-## 7. History (later)
+## 7. History (begun)
 
 With whole snapshots as the truth, going back is loading one: that needs no
 history. History is for doing **less**:
@@ -280,15 +303,23 @@ history. History is for doing **less**:
 - **Look into the past on the server:** whether a shot hit where its player saw
   the target. Not needed for the platformer.
 
-**Proposal:** the world keeps the latest values only, as now, and a log per tick
-of what it overwrote ("it was X", "it wasn't there"). The value at tick N is still
-the owner's rule, the latest entry at or before N, and ordinary reads cost
-nothing more. A deletion is an entry like any other. A despawned entity's id is
-kept from reuse until its tick leaves the log (today it's freed at once).
+**Built** (okami-ecs `history.rs`), with the renderer its first user, a frame deep:
+the world keeps the latest values as ever, and for chosen types
+(`World::keep_history::<T>(frames)`) what each change overwrote ("it was X since
+frame N", "it wasn't there"). `World::get_at(entity, frame)` is the owner's rule, the
+latest entry at or before that frame. Ordinary reads cost nothing more, and an
+entity that doesn't change has no entries. A deletion is an entry like any other,
+a despawn too.
+
+**Still to come:** taking a whole world back to a frame (entities despawned since
+come back; the hierarchy and tags too, which have no history yet), and a despawned
+entity's id kept from reuse until its frame leaves the history (today it's freed at
+once).
 
 ## Steps
 
 1. **A fixed tick**, the renderer decoupled and drawing between ticks. Useful alone.
+   *(Built.)*
 2. **Snapshots:** the platformer's state into components, its rules' effects on runners
    as signals (§3), taking and loading a snapshot, and §2's test.
 3. **A server and two clients in one process**, their messages through a block

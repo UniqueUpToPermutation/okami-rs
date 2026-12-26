@@ -190,7 +190,7 @@ impl Block for SkinnedPrep {
             }
 
             let joint_offset = b.joint_matrices.len() as u32;
-            let pose = pose.map_or(&[][..], |p| p.joints());
+            let pose = pose.as_deref().map_or(&[][..], |p| p.joints());
             skeleton.skeleton.skinning_matrices(pose, &mut b.model_space, &mut b.joint_matrices);
             let values = values.map_or(&[][..], |v| &v.0);
             let key =

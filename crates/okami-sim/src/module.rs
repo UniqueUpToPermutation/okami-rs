@@ -32,6 +32,13 @@ pub struct SimSettings {
     /// it really took (`None`: as long as it took, up to `max_dt`). For
     /// tests and recordings: the same steps give the same scene.
     pub fixed_dt: Option<f32>,
+    /// A **fixed tick** (docs/design/multiplayer.md §1): this many steps a
+    /// second by the clock, each exactly as long, whatever the display does.
+    /// The renderer draws as often as the display takes a frame, between the
+    /// last two ticks. `None`: a step per frame drawn. `deltas` doesn't apply,
+    /// `fixed_dt` can't be set too; behind by more than `max_dt`, the game
+    /// slows down.
+    pub tick_rate: Option<f64>,
     /// Linear RGB, behind everything (the scene's starting clear colour).
     pub clear_color: [f32; 3],
     /// The scene to start with, a path in the content folder
@@ -62,6 +69,7 @@ impl Default for SimSettings {
             deltas: 2,
             max_dt: 0.1,
             fixed_dt: None,
+            tick_rate: None,
             clear_color: [0.0; 3],
             scene: None,
             tags: Vec::new(),
@@ -94,6 +102,17 @@ impl SimSettings {
             && !(fixed.is_finite() && fixed > 0.0)
         {
             return Err(format!("fixed_dt must be a positive number of seconds, not {fixed}"));
+        }
+        if let Some(rate) = self.tick_rate {
+            if !(1.0..=1000.0).contains(&rate) {
+                return Err(format!("tick_rate must be from 1 to 1000 ticks a second, not {rate}"));
+            }
+            if self.fixed_dt.is_some() {
+                return Err("fixed_dt and tick_rate both say how long a step is: leave one out".into());
+            }
+            if 1.0 / rate > f64::from(self.max_dt) {
+                return Err(format!("tick_rate {rate}: a tick is longer than max_dt ({} s)", self.max_dt));
+            }
         }
         if let Some(scene) = &self.scene {
             check_path(scene).map_err(|err| format!("scene: {err}"))?;

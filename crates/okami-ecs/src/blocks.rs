@@ -104,7 +104,8 @@ type DeltaFn = fn(&mut dyn Any, &mut crate::World);
 ///
 /// 1. Applies incoming deltas: what another workstream's world changed
 ///    (the sim's scene, mailed to the renderer), one input per set of
-///    components, every delta that came, in order.
+///    components, every delta that came, in order. Then when the world is
+///    ([`WorldTime`](crate::WorldTime)), if a Begin block says so.
 /// 2. Hands out what changed: one output per component type that blocks
 ///    in the Parallel phase ask about (`In<Changed<T>>`), the entities
 ///    whose `T` changed since the previous step, whoever changed it (the
@@ -161,8 +162,15 @@ impl Block for DatabaseLoad {
         let made = per_type::<DeltaKind, DeltaInfo>(r, unlinked, incoming, |r, spec, info| {
             r.input_of(spec, &info.port, MergeMode::Drain)
         });
-        self.incoming =
-            made.into_iter().filter_map(|(port, info)| Some((port, info.downcast_ref::<DeltaInfo>()?.apply))).collect();
+        let mut made: Vec<_> = made
+            .into_iter()
+            .filter_map(|(port, info)| {
+                let info = info.downcast_ref::<DeltaInfo>()?;
+                Some((info.last, (port, info.apply)))
+            })
+            .collect();
+        made.sort_by_key(|&(last, _)| last);
+        self.incoming = made.into_iter().map(|(_, incoming)| incoming).collect();
 
         let readers = |pin: &Unlinked| pin.kind == InterfaceKind::In && in_work(pin);
         let made =

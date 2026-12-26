@@ -175,7 +175,7 @@ fn the_render_workstream_applies_every_delta_in_order_and_hands_them_back() {
     engine.step_all();
     let render_globals = |engine: &Engine| {
         let globals = engine.workstream(render).unwrap().read(globals).unwrap();
-        globals.view().iter().next().map(|(_, (g, _))| g.clone()).unwrap()
+        globals.view().iter().next().map(|(_, (g, _))| g.into_owned()).unwrap()
     };
     assert_eq!(render_globals(&engine).clear_color.x, 0.25);
     assert_eq!(engine.workstream(render).unwrap().read(meshes).unwrap().len(), 2);

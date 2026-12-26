@@ -56,6 +56,11 @@
 //!   wait**, so the window gets one (black) frame even without a sim. The
 //!   clear colour is the sim's to set, like everything in the
 //!   scene (`[modules.sim] clear_color`).
+//! - **With a fixed tick** (`[modules.sim] tick_rate`; docs/design/multiplayer.md
+//!   §1) the two are decoupled: the sim steps by the clock, and this draws as
+//!   often as the display takes a frame, between the last two ticks: a little
+//!   in the past, never a guess. The scene's world keeps the tick before, and
+//!   what moves is read as it's [`Shown`](okami_ecs::Shown).
 //! - **The scene lives in the workstream's ECS**, a mirror of the sim's
 //!   (with entities of its own), **and so do the GPU backends** (its asset
 //!   section, by asset key). **Database load applies the deltas, in
@@ -77,9 +82,12 @@
 //!   the last frame until the next delta comes.
 //! - GPU errors are logged, never a panic (wgpu's default is to panic).
 
+use std::{collections::VecDeque, time::Duration};
+
 use okami_block::{Block, Child, In, Inbox, Io, Out, Outbox, Phase, Phased, Ports, Registrar, Repeat, Tag, Waited, Workstream};
 use okami_asset::{AssetKey, Mesh, Resource};
-use okami_ecs::{Ecs, EcsParallel};
+use okami_core::Instant;
+use okami_ecs::{Ecs, EcsParallel, Jump, WorldTime, WorldTransform};
 use okami_engine::{
     Configure, Module, ModuleError, Registry, Schedule, Stage,
     window::{WINDOW, WindowPort},
@@ -92,6 +100,7 @@ use crate::{
     debug::{AwaitDebugDraw, DebugRenderer}, RenderDelta, SkyRenderer, SpriteRenderer, Target, TextRenderer,
     skinned_mesh::{SkinnedDraw, SkinnedRenderer}, static_mesh::{MeshDraw, MeshRenderer},
     target::{SURFACE, WindowSurface},
+    ticks::{Playback, TICKS, Tick}, Camera, Pose, RenderSceneGlobals,
 };
 
 /// The label of the workstream the `render` module adds.
@@ -114,6 +123,10 @@ pub const NAMED_MESHES: Tag<Vec<AssetKey>> = Tag::named("okami_visual::render::n
 /// would lose its changes): the render workstream isn't real-time, so its
 /// mailboxes grow as needed and this is only their size if one were fixed.
 pub const DELTA_CAPACITY: usize = 64;
+
+/// With fixed ticks, frames are at least this far apart when nothing else
+/// holds them back.
+const SHORTEST_FRAME: Duration = Duration::from_millis(2);
 
 /// Make the `render` module available to `config/engine.toml`.
 pub fn register(registry: &mut Registry) {
@@ -228,17 +241,30 @@ impl Block for OpenGpu {
 ///
 /// Without threads (docs/design/web.md) the sim has always had its turn just
 /// before, so a delta is there; if none is, the scene is drawn as it was.
+///
+/// **With a fixed tick** ([`TICKS`]; docs/design/multiplayer.md) it doesn't
+/// wait for the sim: a frame is drawn as often as the display takes one, and
+/// each tick's delta is kept until the picture has got to the tick before
+/// it. Between the two, `time` says how far. It sleeps only once the last
+/// tick is reached and no other has come.
 #[derive(Ports, Default)]
 pub struct AwaitDeltas {
     /// Deltas mailed by the sim. Shown as `delta`, like the output it
     /// joins them into.
     #[inbox(name = "delta", capacity = DELTA_CAPACITY, provides = FRAME_DELTA)]
     pub deltas: Inbox<RenderDelta>,
+    /// When each tick was, if the sim's are fixed.
+    #[inbox(capacity = DELTA_CAPACITY, provides = TICKS)]
+    pub ticks: Inbox<Tick>,
     #[outbox(requests = DRAWN)]
     pub drawn: Outbox<RenderDelta>,
     /// This step's changes. Unlinked: database load applies (and empties) it.
     #[output]
     pub delta: Out<RenderDelta>,
+    /// How far between the last two ticks the scene is shown. Unlinked:
+    /// database load tells the world.
+    #[output]
+    pub time: Out<WorldTime>,
     /// The loaded meshes the changes name.
     #[output(provides = NAMED_MESHES)]
     pub named_meshes: Out<Vec<AssetKey>>,
@@ -246,6 +272,18 @@ pub struct AwaitDeltas {
     /// across rebuilds: a delta lost would never come back to the sim.
     #[state]
     held: Option<RenderDelta>,
+    /// Ticks said, whose deltas haven't come.
+    #[state]
+    said: VecDeque<Tick>,
+    /// Ticks that came, not in the scene yet.
+    #[state]
+    waiting: VecDeque<(Tick, RenderDelta)>,
+    /// Where the picture is among the ticks (`None`: they aren't fixed).
+    #[state]
+    playback: Option<Playback>,
+    /// When the last frame began, with fixed ticks.
+    #[state]
+    last_frame: Option<Instant>,
     /// Has stepped once (a rebuild doesn't draw an extra frame).
     #[state]
     started: bool,
@@ -255,25 +293,77 @@ pub struct AwaitDeltas {
 impl Block for AwaitDeltas {
     fn process(&mut self, io: &Io) {
         // The first step draws whatever there is (nothing: the clear colour).
-        if std::mem::replace(&mut self.started, true) && io.wait(self.deltas, None) == Waited::Interrupted {
-            return; // shutting down (or no thread to wait on: drawn again as it was)
-        }
-        let mut delta = io.write(self.delta);
-        for mut received in io.receive(self.deltas) {
-            // Moves the changes (no copy); the delta keeps its memory.
-            delta.append(&mut received);
-            if let Some(previous) = self.held.replace(received) {
-                io.send(self.drawn, previous);
+        if std::mem::replace(&mut self.started, true) {
+            let arrived = self.playback.as_ref().is_none_or(|p| p.between() >= 1.0) && self.waiting.is_empty();
+            let waited = if arrived { io.wait(self.deltas, None) } else { self.pace(io) };
+            if waited == Waited::Interrupted && (io.is_interrupted() || self.playback.is_none()) {
+                return; // shutting down (or no thread to wait on: drawn again as it was)
             }
         }
+        io.write(self.named_meshes).clear();
+        for received in io.receive(self.deltas) {
+            match received.frame().and_then(|frame| self.tick(io, frame)) {
+                Some(tick) => {
+                    self.playback.get_or_insert_with(|| Playback::new(&tick)).arrived(&tick);
+                    self.waiting.push_back((tick, received));
+                }
+                None => self.let_in(io, received),
+            }
+        }
+        let now = Instant::now();
+        let Some(mut playback) = self.playback.take() else { return };
+        playback.go_on(now);
+        while let Some((tick, delta)) = self.waiting.pop_front_if(|(tick, _)| playback.is_due(tick)) {
+            playback.let_in(&tick);
+            self.let_in(io, delta);
+        }
+        *io.write(self.time) = WorldTime { between: Some(playback.between()), ..WorldTime::default() };
+        self.last_frame = Some(now);
+        self.playback = Some(playback);
+    }
+}
+
+impl AwaitDeltas {
+    /// With fixed ticks the display sets the pace: the next picture to draw
+    /// into comes when it's ready for one ([`Target`]). Without a display that
+    /// does (`vsync` off, a window minimised), [`SHORTEST_FRAME`].
+    fn pace(&self, io: &Io) -> Waited {
+        let since = self.last_frame.map_or(SHORTEST_FRAME, |last| last.elapsed());
+        let waited = io.sleep(SHORTEST_FRAME.saturating_sub(since));
+        // Take what came meanwhile in this step.
+        let _ = io.wait(self.deltas, Some(Duration::ZERO));
+        waited
+    }
+
+    /// When the tick `frame` was. It's mailed before its delta, so it's here.
+    fn tick(&mut self, io: &Io, frame: u64) -> Option<Tick> {
+        if self.said.back().is_none_or(|tick| tick.frame < frame) {
+            let _ = io.wait(self.ticks, Some(Duration::ZERO));
+            self.said.extend(io.receive(self.ticks));
+        }
+        while let Some(tick) = self.said.pop_front_if(|tick| tick.frame <= frame) {
+            if tick.frame == frame {
+                return Some(tick);
+            }
+        }
+        None
+    }
+
+    /// `received` into the scene, this step; the one held before goes back
+    /// to the sim, emptied.
+    fn let_in(&mut self, io: &Io, mut received: RenderDelta) {
         let mut named = io.write(self.named_meshes);
-        named.clear();
         let loaded = |mesh: &Resource<Mesh>| mesh.is_loaded().then(|| mesh.key());
-        if let Some(changes) = delta.changes::<MeshDraw>() {
+        if let Some(changes) = received.changes::<MeshDraw>() {
             named.extend(changes.iter().filter_map(|(_, draw)| loaded(&draw?.mesh)));
         }
-        if let Some(changes) = delta.changes::<SkinnedDraw>() {
+        if let Some(changes) = received.changes::<SkinnedDraw>() {
             named.extend(changes.iter().filter_map(|(_, draw)| loaded(&draw?.mesh)));
+        }
+        // Moves the changes (no copy); the delta keeps its memory.
+        io.write(self.delta).append(&mut received);
+        if let Some(previous) = self.held.replace(received) {
+            io.send(self.drawn, previous);
         }
     }
 }
@@ -496,6 +586,15 @@ pub fn root_with_end<E: Block>(
     settings: &RenderSettings,
     end: E,
 ) -> Phased<RenderBegin, EcsParallel<RenderParallel>, E> {
+    {
+        // What's drawn between two ticks, if the sim's are fixed: the one before.
+        let mut world = scene.world_mut();
+        world.keep_history::<WorldTransform>(1);
+        world.keep_history::<Camera>(1);
+        world.keep_history::<Pose>(1);
+        world.keep_history::<RenderSceneGlobals>(1);
+        world.keep_history::<Jump>(1);
+    }
     okami_ecs::phased(scene, RenderBegin::new(target), RenderParallel::with_settings(passes, settings), end)
         .named(Phase::Begin, "prepare frame")
         .named(Phase::Parallel, "draw frame")

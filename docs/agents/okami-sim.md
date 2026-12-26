@@ -99,7 +99,7 @@ black background while the scene loads).
   never reused) and drop what's gone. The sim's clear colour goes to `SimParallel`
   (`SimSettings::clear_color()`), for `SceneClock`. The three blocks.
 - `module.rs`: `SimSettings` (`deltas`, serde alias `worlds` for old
-  configs; `max_dt`, `fixed_dt: Option<f32>`, `clear_color`, `scene:
+  configs; `max_dt`, `fixed_dt: Option<f32>`, `tick_rate: Option<f64>` (below), `clear_color`, `scene:
   Option<String>`, `paused` (configure runs the game's setup, so its
   components are registered, and adds no workstream: the scene editor's
   helper), `play` (with `paused`: adds the `play` workstream instead,
@@ -167,6 +167,26 @@ n − 1 steps ahead of the renderer.
    `#[state]`). `None` after that: Begin was interrupted, publish nothing.
    Sends it on its `render_delta` outbox (requests `FRAME_DELTA`). Provides `SHOULD_LOOP
    = true`.
+
+## With a fixed tick
+
+`[modules.sim] tick_rate = 60.0` (design/multiplayer.md §1): the clock paces the sim, not
+the renderer.
+
+1. **`SimBegin`**: if no tick is due (`TickClock`), the step only sleeps until one is
+   (`RUN_PARALLEL` false, `TICK_DUE` `None`; taking turns, it doesn't sleep). A step
+   of its own, so that input that came meanwhile is in the tick. Else it begins it:
+   `dt` exactly the period, `WorldTime { frame: step.index }`, a returned delta if
+   there is one, `STEP_AGAIN` if another is due already.
+2. **`Publish`** mails a `Tick` (its frame, when it was due, when it was ready) to `TICKS`,
+   then the delta, made new if none had come back.
+3. **The renderer** (okami-visual.md, `AwaitDeltas`) lets each delta in when it's due on
+   screen and draws between the last two.
+
+`MoveKinematicBodies` writes `Jump` on a teleported body, so it isn't drawn on its way;
+a block that puts something elsewhere through its `Transform` should write
+`Out<Store<Jump>>` too. Play in the scene editor still steps once a frame. Without a
+renderer the sim ticks on.
 
 ## Gotchas
 

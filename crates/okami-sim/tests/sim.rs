@@ -9,9 +9,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use okami_block::{Block, Delivery, Engine, In, Interrupter, Io, MailReceiver, Ports, Repeat, Workstream};
-use okami_ecs::{Entity, Query};
-use okami_sim::{SimParallel, SimRoot, SimSettings};
+use okami_block::{Block, Delivery, Engine, In, Interrupter, Io, MailReceiver, Out, Ports, Repeat, Workstream};
+use okami_ecs::{Entity, Jump, Query, Shown, Store, WorldTransform};
+use okami_sim::{GameBlock, SIM_STEP, SimParallel, SimRoot, SimSettings, SimStep, TickClock};
 use okami_visual::{
     MaterialValues, RenderDelta, RenderSceneGlobals, Transform,
     okami_asset::{ContentPort, Material, Mesh, Registry, Shader, ShaderData, ShaderKind, mesh::MeshData},
@@ -254,4 +254,149 @@ fn sim_and_renderer_step_each_other() {
     let globals = world.storage::<RenderSceneGlobals>().unwrap().iter().next().unwrap().1;
     assert_eq!(globals.clear_color.x, 0.25);
     assert!(world.storage::<Transform>().is_none(), "nothing else in the scene yet");
+}
+
+// ---- with a fixed tick (docs/design/multiplayer.md §1) ------------------------------
+
+fn ticking(rate: f64) -> SimSettings {
+    SimSettings { tick_rate: Some(rate), ..settings(2) }
+}
+
+#[test]
+fn ticks_are_a_period_apart_and_a_long_stall_is_given_up() {
+    let ms = Duration::from_millis;
+    let (start, period, most) = (okami_core::Instant::now(), ms(20), ms(100));
+    let mut clock = TickClock::default();
+    assert_eq!(clock.take(start, period, most), start, "the first, at once");
+    assert_eq!(clock.wait(start + ms(5)), ms(15));
+    // Late by a little: due when it was, so the next isn't late too.
+    assert_eq!(clock.take(start + ms(23), period, most), start + ms(20));
+    assert_eq!(clock.wait(start + ms(23)), ms(17));
+    // Three due.
+    let now = start + ms(85);
+    let due: Vec<_> = std::iter::from_fn(|| clock.wait(now).is_zero().then(|| clock.take(now, period, most))).collect();
+    assert_eq!(due, [start + ms(40), start + ms(60), start + ms(80)]);
+    // Behind by more than allowed: from now on.
+    let now = start + ms(1000);
+    assert_eq!(clock.take(now, period, most), now);
+    assert_eq!(clock.wait(now), period);
+}
+
+/// The clock paces it, not the renderer: no delta ever comes back.
+#[test]
+fn a_ticking_sim_waits_for_nobody() {
+    let (running, deltas, _drawn) = sim(&ticking(100.0));
+    let began = Instant::now();
+    let mut got = Vec::new();
+    receive(&deltas, &mut got, 12);
+    let took = began.elapsed();
+    running.stop();
+    assert!(took > Duration::from_millis(80), "12 ticks at 100 a second in {took:?}");
+    // Numbered, and each exactly as long, however long it took.
+    for (i, delta) in got.iter().enumerate() {
+        assert_eq!(delta.frame(), Some(i as u64));
+        assert!((time(delta).unwrap() - i as f64 * 0.01).abs() < 1e-6);
+    }
+}
+
+/// Goes right at 100 units a second; the 30th step puts it far away.
+#[derive(Ports)]
+struct Runs {
+    entity: Entity,
+    #[input(requests = SIM_STEP)]
+    step: In<SimStep>,
+    #[output]
+    transforms: Out<Store<Transform>>,
+    #[output]
+    jumps: Out<Store<Jump>>,
+}
+
+const JUMP: f32 = 10_000.0;
+
+#[okami_block::block]
+impl Block for Runs {
+    fn process(&mut self, io: &Io) {
+        let step = *io.read(self.step);
+        let far = if step.index >= 30 { JUMP } else { 0.0 };
+        let x = step.time as f32 * 100.0 + far;
+        io.write(self.transforms).set(self.entity, Transform::from_translation(okami_visual::glam::Vec3::X * x));
+        if step.index == 30 {
+            io.write(self.jumps).set(self.entity, Jump(step.index));
+        }
+    }
+}
+
+/// Records what a renderer would draw: the scene's time and where it is.
+#[derive(Ports)]
+struct Watch {
+    #[input]
+    globals: In<Query<(Shown<RenderSceneGlobals>,)>>,
+    #[input]
+    placed: In<Query<(Shown<WorldTransform>,)>>,
+    seen: Arc<Mutex<Vec<(f64, f32)>>>,
+}
+
+#[okami_block::block]
+impl Block for Watch {
+    fn process(&mut self, io: &Io) {
+        let globals = io.read(self.globals).view().iter().next().map(|(_, (g,))| g.time);
+        let x = io.read(self.placed).view().iter().map(|(_, (w,))| w.matrix().w_axis.x).last();
+        if let (Some(time), Some(x)) = (globals, x) {
+            self.seen.lock().unwrap().push((time, x));
+        }
+        thread::sleep(Duration::from_millis(3)); // "vsync"
+    }
+}
+
+/// The real sim and the real renderer's Begin, at different rates: every frame
+/// is somewhere between two ticks, and never in between where it jumped.
+#[test]
+fn frames_are_drawn_between_ticks() {
+    let scene = okami_ecs::Ecs::new();
+    {
+        let mut world = scene.world_mut();
+        world.keep_history::<WorldTransform>(1);
+        world.keep_history::<RenderSceneGlobals>(1);
+        world.keep_history::<Jump>(1);
+    }
+    let ecs = okami_ecs::Ecs::new();
+    let entity = {
+        let mut world = ecs.world_mut();
+        let root = world.spawn();
+        world.insert(root, RenderSceneGlobals::default());
+        let entity = world.spawn();
+        world.insert(entity, Transform::IDENTITY);
+        entity
+    };
+    let runs = move || Runs { entity, step: In::default(), transforms: Out::default(), jumps: Out::default() };
+    let parallel = SimParallel::default().with_game([GameBlock::new("runs", runs())]);
+    let mut engine = Engine::new();
+    let sim = engine.add("sim", okami_sim::workstream_with_parallel(&ticking(50.0), &ecs, parallel).unwrap());
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let watch = Watch { globals: In::default(), placed: In::default(), seen: seen.clone() };
+    let root = okami_ecs::phased(&scene, AwaitDeltas::default(), watch, Repeat::default());
+    let render = engine.add("render", Workstream::build(root).unwrap());
+
+    let render = Running::start(engine.take(render).unwrap());
+    let sim = Running::start(engine.take(sim).unwrap());
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while seen.lock().unwrap().last().is_none_or(|&(time, _)| time < 1.0) {
+        assert!(Instant::now() < deadline, "{:?}", seen.lock().unwrap().last());
+        thread::sleep(Duration::from_millis(5));
+    }
+    sim.stop();
+    render.stop();
+
+    let seen = seen.lock().unwrap();
+    assert!(seen.windows(2).all(|w| w[0].0 <= w[1].0), "never back");
+    let tick = 0.02;
+    let between = seen.iter().filter(|(t, _)| ((t / tick) - (t / tick).round()).abs() > 0.02).count();
+    assert!(between > 50, "{between} of {} frames between ticks", seen.len());
+    for &(time, x) in seen.iter() {
+        // On its way in a straight line; jumped, it's at where it is by the end of the tick.
+        let at = time as f32 * 100.0;
+        let there = x - JUMP;
+        assert!((x - at).abs() < 0.05 || (there - at) > -0.05 && there - at < 2.05, "at {time} s: {x}");
+    }
+    assert!(seen.iter().any(|&(_, x)| x > JUMP));
 }

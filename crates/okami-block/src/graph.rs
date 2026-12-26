@@ -116,6 +116,8 @@ pub(crate) struct Layout {
     pub phases: Option<[u32; 3]>,
     /// The outputs tagged `SHOULD_LOOP` (any phase).
     pub should_loop: Vec<u32>,
+    /// The outputs tagged `STEP_AGAIN` (any phase).
+    pub step_again: Vec<u32>,
     /// Begin's outputs tagged `RUN_PARALLEL`: the Parallel phase is
     /// skipped in a step one of them is `false`.
     pub run_parallel: Vec<u32>,
@@ -374,7 +376,8 @@ pub(crate) fn compile(
     }
 
     let parallel = parallel_plan(&build, &phase, &order);
-    let should_loop = should_loop_ports(&build);
+    let should_loop = flag_ports(&build, SHOULD_LOOP);
+    let step_again = flag_ports(&build, crate::STEP_AGAIN);
     let run_parallel = run_parallel_ports(&build, &phase);
     let interfaces = std::mem::take(&mut build.block_mut(root_index).dictionary);
     let mut exposed = vec![false; port_count];
@@ -464,6 +467,7 @@ pub(crate) fn compile(
         ignored_process,
         phases: build.phases,
         should_loop,
+        step_again,
         run_parallel,
     };
     debug_assert_eq!(layout.root_id, root_id);
@@ -579,14 +583,14 @@ fn phases_of(build: &Build) -> HashMap<u32, Phase> {
     result
 }
 
-/// Every `bool` output tagged `SHOULD_LOOP`, anywhere in the tree: the
+/// Every `bool` output tagged `flag`, anywhere in the tree. `SHOULD_LOOP`: the
 /// workstream steps again if any is `true` (decision 29, owner 2026-12-02).
-fn should_loop_ports(build: &Build) -> Vec<u32> {
+fn flag_ports(build: &Build, flag: crate::Tag<bool>) -> Vec<u32> {
     build
         .live_ports()
         .filter(|(_, p)| {
             p.kind == InterfaceKind::Out
-                && p.provides.is_some_and(|t| t.id == SHOULD_LOOP.id())
+                && p.provides.is_some_and(|t| t.id == flag.id())
                 && p.type_id == std::any::TypeId::of::<bool>()
         })
         .map(|(port, _)| port)

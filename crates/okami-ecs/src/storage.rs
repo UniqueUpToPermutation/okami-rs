@@ -61,17 +61,19 @@ impl<T> SparseSet<T> {
     }
 
     /// Give `entity` a value, replacing any it had (or a stale entity's
-    /// with the same index).
-    pub fn insert(&mut self, entity: Entity, value: T) {
+    /// with the same index). Returns the one it had.
+    pub fn insert(&mut self, entity: Entity, value: T) -> Option<T> {
         match self.slot(entity.index()) {
             Some(slot) => {
-                self.entities[slot] = entity;
-                self.values[slot] = value;
+                let was = std::mem::replace(&mut self.entities[slot], entity);
+                let old = std::mem::replace(&mut self.values[slot], value);
+                (was == entity).then_some(old)
             }
             None => {
                 self.set_slot(entity.index(), self.entities.len() as u32);
                 self.entities.push(entity);
                 self.values.push(value);
+                None
             }
         }
     }

@@ -80,6 +80,7 @@ let root = runtime::root(&Ecs::new(), Target::offscreen(gpu, offscreen), Passes:
 | `src/shadow.rs`, `src/<kind>/renderer.rs` | Shadows (design/render-passes.md, "Shadows"): cascades (`splits` of the camera's view, `cascade`: the light's texel-snapped camera over a slice's sphere, its bias; `MAX_CASCADES`), `ShadowUniform` (every cascade's matrix, far end and bias), `draw_shadow` (a kind's list into each cascade's layer, `Variant::Shadow`), `clear_shadow` (by `Frame`, the layers in use); `<Kind>Renderer` (every kind): a composite of the kind's prep and a sub-block per pass it takes part in (`<Kind>ColorPass`, `<Kind>IdPass`, and for the mesh kinds `MeshShadow`/`SkinnedShadow`, tags `MESH_SHADOW`/`SKINNED_SHADOW`, which `ColorPass` requests) |
 | `src/tonemap.rs`, `src/tonemap.wgsl` | `TonemapPass` block (Parallel, last): a fullscreen triangle reading the HDR image a texel per pixel, times 2^`Camera.exposure`, through `Camera.tonemap` (`none` clips, `reinhard`, `aces`, `agx`, `uncharted2`: Hable's filmic curve, its 2x bias and 11.2 white point), then to the power 1/`Camera.gamma` (1: as tone mapped), into the target, sRGB-encoded by the target if it's an sRGB format, else by the shader; submit, present |
 | `src/runtime.rs` | The `render` engine module (`register`, `RenderModule`, `RenderSettings`), startup block `OpenGpu`, `AwaitDeltas`, `RenderBegin`, `RenderParallel` + `Passes`, `RenderRoot`, `root`, `workstream`/`workstream_with`, `FRAME_DELTA`, `DRAWN` |
+| `src/ticks.rs` | A sim's fixed ticks: `Tick`, `TICKS`, `Playback` (which tick is shown when), how the camera, poses and time blend |
 | `src/scene.rs` | The scene as components (draws, `Pose`, `TextString`, `InstanceValues`, `RenderSceneGlobals` (time, clear colour), `Sky`, `Light`, `MaterialValues` by `(AssetKey, ParamName)`), `RenderSet`, `RenderDelta`, query aliases; `register_components` (scene files: `MeshDraw`, `SkinnedDraw`, `SpriteDraw`, `TextDraw`, `TextString`, `Pose`, `Camera`, `CullCamera`, `Sky`, `Light` by their names, serde with defaults as their `new`; `register` does it for the global registry) |
 | `src/params.rs` | `Param<T>` (`new`, `checked`)/`ParamType`/`ParamKind`/`ParamInfo`; `ParamName` interning, `ParamValue`, `ParamLayout` (naga reflection, `pack`, `write`) + tests |
 | `src/shader.rs` + `material.wgsl` | `GLOBALS_WGSL`, `MATERIAL_WGSL`, `compose`/`compose_with_structs`, `compose_shader(kind, source)` (pub: the whole module a shader compiles as), `reflect_params`, `capture_errors`, `build_shader(ctx, kind, label, source)`, `pipeline(ctx, shader, blend, double_sided, variant)`; `Variant` (`Main`, `Coverage`, `Id`), `ID_FORMAT` |
@@ -153,6 +154,16 @@ see [okami-sim.md](okami-sim.md)), like everything in the scene.
     `r.order`) → `GpuUploader` (linked by the `CONTEXT` tag);
     `AwaitDebugDraw` ordered after `AwaitDeltas` (it looks for the
     debug drawing without waiting: the sim mailed it before the delta).
+    - **With a fixed tick** (a `Tick` came by `TICKS`, `src/ticks.rs`) `AwaitDeltas`
+      doesn't wait for the sim: a frame whenever the display takes one
+      (`SHORTEST_FRAME`, 2 ms, if nothing holds it back), each delta kept in
+      `waiting` until `Playback` says the picture has got to the tick before it.
+      Its `time` output (`WorldTime::between`) says how far between the last two the
+      scene is shown. `root_with_end` has the world keep a frame of history of what
+      moves (`WorldTransform`, `Camera`, `Pose`, `RenderSceneGlobals`, `Jump`), and the
+      queries in `scene.rs` read those as `Shown<T>`: **a new kind reads its transform
+      so too**, or it would jump from tick to tick. Debug drawing is the newest
+      tick's, a little ahead of the scene.
     - `AwaitDeltas` waits for a delta mailed to `FRAME_DELTA`, **with no
       timeout: the thread parks until one comes** (owner, 2026-12-01: no
       redrawing unchanged frames; a resize shows the last frame until the

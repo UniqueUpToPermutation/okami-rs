@@ -304,7 +304,7 @@ pub fn active_views(
         if off(entity, scene) || views.iter().any(|v| v.target == view.target) {
             continue;
         }
-        views.push(ActiveView { camera: Some(entity), placed: placed(camera, world), target: view.target.clone(), scene });
+        views.push(ActiveView { camera: Some(entity), placed: placed(&camera, world.as_deref()), target: view.target.clone(), scene });
     }
     if !any {
         let first = cameras.iter().next();
@@ -313,7 +313,7 @@ pub fn active_views(
                 let scene = own_scene(entity);
                 (!off(entity, scene)).then(|| ActiveView {
                     camera: Some(entity),
-                    placed: placed(camera, world),
+                    placed: placed(&camera, world.as_deref()),
                     target: MAIN_TARGET.to_owned(),
                     scene,
                 })

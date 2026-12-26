@@ -46,6 +46,13 @@ pub const SHOULD_LOOP: Tag<bool> = Tag::named("okami_block::should_loop");
 /// as ever). None: it always runs. Outputs in other phases don't count.
 pub const RUN_PARALLEL: Tag<bool> = Tag::named("okami_block::run_parallel");
 
+/// The tag of a `bool` output that asks for another step **in the same round**,
+/// where workstreams take turns ([`Workstream::take_turns`]): the sim has more
+/// than one tick due. With a thread of its own a workstream steps on anyway.
+///
+/// [`Workstream::take_turns`]: crate::Workstream::take_turns
+pub const STEP_AGAIN: Tag<bool> = Tag::named("okami_block::step_again");
+
 /// Which phase of a workstream a block belongs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Phase {

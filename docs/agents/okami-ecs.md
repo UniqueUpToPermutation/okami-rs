@@ -254,6 +254,19 @@ blocks, port marks, order edges and `MergeMode::Drain`
   `clear`, `is_empty`; `Clone`, so it can be mailed). `Merge` supports
   `Single`/`Drain` (drain = append). `Marked` carries `DeltaInfo { port,
   set, watch, collect, apply }`: one mark for both directions.
+- `history.rs`: **components over time** (design/multiplayer.md §7). A world may number
+  its frames (`set_frame`; a workstream's Begin block says it in an unlinked
+  `Out<WorldTime>`, applied by database load after the deltas). While it does,
+  `keep_history::<T>(n)` keeps what `T` was on the last `n` frames (not `Parent`,
+  `Children` or `Tags`): `get_at(e, frame)` the latest written by then, `written(e)`
+  when it last changed. An entry per change, trimmed as frames pass. `collect`
+  stamps deltas with the frame (`DatabaseDelta::frame`), applying one takes the
+  receiver there; `append` keeps deltas of different frames apart (`changes()` is then
+  the first's only). `show_between(by)`: the world looked at between the previous frame
+  and the newest, read by the query terms `Shown<T>` / `Option<Shown<T>>` (a `Cow`;
+  `T: Blend`); it's the newest without a history, unnumbered, or not told. An entity
+  written on the newest frame is in `Changed<T>` whenever that moves on. `Jump`: put
+  there, not moved: not blended, nor what's under it.
 - `changed.rs`: `Changed<T>` (`set()`, `removed()`; no values: read them
   through a query); `Marked` carries `ChangedInfo { port, component, take }`.
 - `query.rs`: `Term` (a component `T` = required `&T`; `Option<T>`;

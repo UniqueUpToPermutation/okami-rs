@@ -8,7 +8,7 @@
 //! - the modules: only `content` and `sim` (no window, no audio; the
 //!   render workstream is added here, offscreen);
 //! - content: built into `out`;
-//! - the sim: `fixed_dt` of 1/60 s, two deltas.
+//! - the sim: `fixed_dt` of 1/60 s (no `tick_rate`), two deltas.
 
 use std::{path::Path, sync::Arc};
 
@@ -70,6 +70,17 @@ pub fn render_project(
     Ok(Image { width, height, pixels })
 }
 
+/// When a [`Headless`] project's sim steps.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Pace {
+    /// Once a round, [`STEP`] long, with this many deltas passed between the
+    /// sim and the renderer: the same rounds give the same pictures.
+    Rounds { deltas: i64 },
+    /// This many times a second by the clock (`[modules.sim] tick_rate`),
+    /// however often there's a round.
+    Ticks(f64),
+}
+
 /// A project running without a window or threads: the engine's own rounds
 /// (docs/design/web.md), its renderer drawing offscreen.
 pub struct Headless {
@@ -88,6 +99,17 @@ impl Headless {
         (width, height): (u32, u32),
         out: &Path,
         deltas: i64,
+    ) -> Result<Self, String> {
+        Self::start_at(dir, game, (width, height), out, Pace::Rounds { deltas })
+    }
+
+    /// [`start`](Self::start), its sim stepping at `pace`.
+    pub fn start_at(
+        dir: &Path,
+        game: impl Fn(&mut okami_sim::Game<'_>) -> Result<(), ModuleError> + 'static,
+        (width, height): (u32, u32),
+        out: &Path,
+        pace: Pace,
     ) -> Result<Self, String> {
         let mut project = Project::load(dir).map_err(|err| err.to_string())?;
         // Another scene than the project's, as `okami_engine::main` does.
@@ -112,8 +134,19 @@ impl Headless {
                     table.insert("build".into(), true.into());
                 }
                 _ => {
-                    table.insert("fixed_dt".into(), STEP.into());
-                    table.insert("deltas".into(), deltas.into());
+                    // A step a round, whatever the project's: a picture mustn't
+                    // depend on how long a round took.
+                    table.remove("tick_rate");
+                    table.remove("fixed_dt");
+                    match pace {
+                        Pace::Rounds { deltas } => {
+                            table.insert("fixed_dt".into(), STEP.into());
+                            table.insert("deltas".into(), deltas.into());
+                        }
+                        Pace::Ticks(rate) => {
+                            table.insert("tick_rate".into(), rate.into());
+                        }
+                    }
                 }
             }
             module.settings = Settings::new(table);
@@ -155,7 +188,9 @@ impl Headless {
 
     /// The scene's time in the frame last drawn (`None`: no scene yet).
     pub fn time(&self) -> Option<f64> {
-        self.scene.world().storage::<RenderSceneGlobals>()?.iter().next().map(|(_, g)| g.time)
+        let world = self.scene.world();
+        let scene = *world.storage::<RenderSceneGlobals>()?.entities().first()?;
+        world.shown::<RenderSceneGlobals>(scene).map(|globals| globals.time)
     }
 
     /// The renderer's world: the scene it last drew, and the GPU's assets.

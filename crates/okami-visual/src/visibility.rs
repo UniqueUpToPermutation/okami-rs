@@ -22,6 +22,8 @@ use std::{
 use glam::{Mat4, Vec3};
 use okami_asset::AssetKey;
 use okami_block::{Block, In, Inbox, Io, Out, Ports, Tag};
+use std::borrow::Cow;
+
 use okami_ecs::{Assets, Changed, Entity, WorldTransform};
 use okami_engine::visualizers::{self, VISUALIZERS, Visualizers};
 use okami_geometry::{Aabb, DynamicTree, Frustum, ProxyId, QueryStack};
@@ -386,7 +388,7 @@ impl Block for BoundsTree {
         let assets = (meshes.iter().map(|(key, mesh)| (Source::Mesh(key), mesh_fingerprint(mesh.bounds))))
             // A font's layout is shared (an `Arc`): a new one, a new font.
             .chain(fonts.iter().map(|(key, font)| (Source::Font(key), Arc::as_ptr(&font.layout) as u64)));
-        let world = |t: Option<&WorldTransform>| t.map_or(Mat4::IDENTITY, |w| w.matrix());
+        let world = |t: Option<Cow<'_, WorldTransform>>| t.map_or(Mat4::IDENTITY, |w| w.matrix());
 
         let parents = io.read(self.parents);
         let parents = parents.view();

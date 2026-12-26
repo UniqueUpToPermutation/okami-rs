@@ -1,23 +1,23 @@
 //! The sim workstream's phases: [`SimBegin`], [`SceneClock`], [`Publish`].
 
-use std::{collections::HashMap, sync::Arc};
+use std::{collections::HashMap, sync::Arc, time::Duration};
 
 use okami_block::{
-    Phase, Block, Child, In, Inbox, Io, LateScope, Out, Outbox, Phased, Ports, RUN_PARALLEL, Registrar, SHOULD_LOOP, Waited, Workstream,
+    Phase, Block, Child, In, Inbox, Io, LateScope, Out, Outbox, Phased, Ports, RUN_PARALLEL, Registrar, SHOULD_LOOP, STEP_AGAIN, Waited, Workstream,
 };
 use okami_core::Instant;
 use okami_ecs::{
     Assets, Despawn, Ecs, EcsParallel, Entity, Instantiate, Parent, PrefabInstance, PropagateTransforms, Query, Prefab,
-    PrefabBackend, PrefabUploader, Store, Without,
+    PrefabBackend, PrefabUploader, Store, Without, WorldTime,
 };
 use okami_visual::{
-    MaterialValues, RenderDelta, RenderSceneGlobals,
+    MaterialValues, RenderDelta, RenderSceneGlobals, TICKS, Tick,
     okami_asset::{ContentPort, Resource, registry},
     runtime::{DRAWN, FRAME_DELTA},
 };
 use glam::Vec4;
 
-use crate::{CHANGE_SCENE, ChangeScene, EMPTY_RENDER_DELTA, SCENE_CHANGED, SCENE_STARTED, SIM_CLOCK, SIM_STEP, START_SCENE, SimSettings, SimStep};
+use crate::{CHANGE_SCENE, ChangeScene, EMPTY_RENDER_DELTA, SCENE_CHANGED, SCENE_STARTED, SIM_CLOCK, SIM_STEP, START_SCENE, SimSettings, SimStep, TICK_DUE};
 
 /// The sim workstream, with an ECS of its own (see
 /// [`workstream_with`]).
@@ -104,6 +104,30 @@ impl StepClock {
     /// From 0 again: the next step is the first.
     pub fn restart(&mut self) {
         *self = Self::default();
+    }
+}
+
+/// When a fixed tick is due: exactly a period after the last one, however long
+/// that took. The clock of a sim with `[modules.sim] tick_rate`.
+#[derive(Debug, Clone, Default)]
+pub struct TickClock {
+    /// When the next is due (`None`: the first, at once).
+    next: Option<Instant>,
+}
+
+impl TickClock {
+    /// How long until the next tick (zero: it's due).
+    pub fn wait(&self, now: Instant) -> Duration {
+        self.next.map_or(Duration::ZERO, |next| next.saturating_duration_since(now))
+    }
+
+    /// Take the next tick: when it was due. Behind by more than `most`, those
+    /// missed are given up (the game slows down instead of racing after them,
+    /// ever further behind): it's due now.
+    pub fn take(&mut self, now: Instant, period: Duration, most: Duration) -> Instant {
+        let due = self.next.filter(|&next| now.saturating_duration_since(next) <= most).unwrap_or(now);
+        self.next = Some(due + period);
+        due
     }
 }
 
@@ -466,11 +490,20 @@ impl Block for DefaultScene {
 /// by the next step, so a delta is there. If none is (the renderer failed),
 /// nothing may wait for it: the step's Parallel phase is skipped, and the
 /// world stands still.
+///
+/// **With a fixed tick** (`[modules.sim] tick_rate`, docs/design/multiplayer.md)
+/// it sleeps until the next tick is due ([`TickClock`]) instead of waiting for
+/// the renderer; a delta that has come back is used again. The world's frames
+/// are numbered by the step. A step before a tick is due only sleeps (without
+/// threads: does nothing); one with more due asks for another at once
+/// ([`STEP_AGAIN`]).
 #[derive(Ports)]
 pub struct SimBegin {
     deltas: usize,
     max_dt: f32,
     fixed_dt: Option<f32>,
+    /// A tick's length, if they're fixed.
+    period: Option<Duration>,
     /// Applied deltas, back from the renderer.
     #[inbox(capacity = self.deltas, provides = DRAWN)]
     pub drawn: Inbox<RenderDelta>,
@@ -486,6 +519,16 @@ pub struct SimBegin {
     /// changes in.
     #[output(initial = true, provides = RUN_PARALLEL)]
     pub run: Out<bool>,
+    /// The step's number is its frame, with a fixed tick. Unlinked: database
+    /// load tells the world.
+    #[output]
+    pub time: Out<WorldTime>,
+    /// When this tick was due.
+    #[output(provides = TICK_DUE)]
+    pub due: Out<Option<Instant>>,
+    /// Whether another tick is due already.
+    #[output(provides = STEP_AGAIN)]
+    pub again: Out<bool>,
     /// Said that no delta came (once is enough).
     stuck: bool,
     /// Deltas back from the renderer, waiting to be filled. Kept across
@@ -494,6 +537,8 @@ pub struct SimBegin {
     pool: Vec<RenderDelta>,
     #[state]
     clock: StepClock,
+    #[state]
+    ticks: TickClock,
     /// The default scene, until it's handed on (kept across rebuilds: it's
     /// started once).
     #[state]
@@ -506,14 +551,19 @@ impl SimBegin {
             deltas: settings.deltas,
             max_dt: settings.max_dt,
             fixed_dt: settings.fixed_dt,
+            period: period(settings),
             drawn: Inbox::default(),
             empty_render_delta: Out::default(),
             step: Out::default(),
             start: Out::default(),
             run: Out::default(),
+            time: Out::default(),
+            due: Out::default(),
+            again: Out::default(),
             stuck: false,
             pool: Vec::with_capacity(settings.deltas),
             clock: StepClock::default(),
+            ticks: TickClock::default(),
             scene: None,
         }
     }
@@ -527,11 +577,51 @@ impl SimBegin {
     fn collect(&mut self, io: &Io) {
         self.pool.extend(io.receive(self.drawn));
     }
+
+    /// Begin the tick that's due, or sleep until one is: a step of its own,
+    /// so that what's pressed meanwhile is in the tick (a step's mail is what
+    /// had come when it began).
+    fn tick(&mut self, io: &Io, period: Duration) {
+        let wait = self.ticks.wait(Instant::now());
+        let begins = wait.is_zero();
+        if !begins {
+            let _ = io.sleep(wait);
+        }
+        *io.write(self.run) = begins;
+        *io.write(self.again) = false;
+        *io.write(self.due) = None;
+        *io.write(self.empty_render_delta) = None;
+        if !begins {
+            return;
+        }
+        self.collect(io);
+        // More than usual came back after a stall.
+        self.pool.truncate(MOST_SPARE);
+        let step = self.clock.tick(self.max_dt, Some(period.as_secs_f32()));
+        let now = Instant::now();
+        *io.write(self.due) = Some(self.ticks.take(now, period, Duration::from_secs_f32(self.max_dt)));
+        *io.write(self.again) = self.ticks.wait(now).is_zero();
+        *io.write(self.time) = WorldTime { frame: Some(step.index), ..WorldTime::default() };
+        *io.write(self.empty_render_delta) = self.pool.pop();
+        *io.write(self.start) = self.scene.take();
+        *io.write(self.step) = step;
+    }
+}
+
+/// With a fixed tick, the most emptied deltas kept to use again.
+const MOST_SPARE: usize = 8;
+
+/// A tick's length, if they're fixed.
+fn period(settings: &SimSettings) -> Option<Duration> {
+    settings.tick_rate.map(|rate| Duration::from_secs_f64(1.0 / rate))
 }
 
 #[okami_block::block]
 impl Block for SimBegin {
     fn process(&mut self, io: &Io) {
+        if let Some(period) = self.period {
+            return self.tick(io, period);
+        }
         self.collect(io);
         let delta = if self.clock.steps() < self.deltas as u64 {
             None
@@ -672,10 +762,12 @@ impl Block for SceneClock {
 /// to its own copy of the scene and draws. Hands database store an emptied
 /// delta from Begin to fill next (or, in the first steps, lets it make
 /// one), so the same few deltas circulate and nothing is allocated per
-/// frame. Asks for another step ([`SHOULD_LOOP`]).
+/// frame. With a fixed tick, says when it was too ([`TICKS`]). Asks for another step ([`SHOULD_LOOP`]).
 #[derive(Ports)]
 pub struct Publish {
     deltas: usize,
+    /// A tick's length, if they're fixed.
+    period: Option<Duration>,
     /// This step's changes to the scene (`RenderSet`). Unlinked: database store
     /// fills it.
     #[input(take)]
@@ -683,6 +775,14 @@ pub struct Publish {
     /// An emptied render delta back from the renderer, to give database store.
     #[input(take, requests = EMPTY_RENDER_DELTA)]
     pub empty_render_delta: In<Option<RenderDelta>>,
+    /// When this tick was due, if they're fixed (`None`: no tick).
+    #[input(requests = TICK_DUE)]
+    pub due: In<Option<Instant>>,
+    #[input(requests = SIM_CLOCK)]
+    pub step: In<SimStep>,
+    /// When the tick was, mailed to the renderer before its delta.
+    #[outbox(requests = TICKS)]
+    pub ticks: Outbox<Tick>,
     /// The render delta, mailed to the renderer.
     #[outbox(requests = FRAME_DELTA)]
     pub render_delta: Outbox<RenderDelta>,
@@ -697,8 +797,12 @@ impl Publish {
     pub fn new(settings: &SimSettings) -> Self {
         Self {
             deltas: settings.deltas,
+            period: period(settings),
             render_changes: In::default(),
             empty_render_delta: In::default(),
+            due: In::default(),
+            step: In::default(),
+            ticks: Outbox::default(),
             render_delta: Outbox::default(),
             should_loop: Out::default(),
             made: 0,
@@ -709,6 +813,18 @@ impl Publish {
 #[okami_block::block]
 impl Block for Publish {
     fn process(&mut self, io: &Io) {
+        if let Some(period) = self.period {
+            let Some(due) = *io.read(self.due) else { return };
+            // The renderer doesn't hold the sim up: if none is back, a new one.
+            let full = match io.take(self.empty_render_delta) {
+                Some(empty) => io.replace(self.render_changes, empty),
+                None => io.take(self.render_changes),
+            };
+            let frame = io.read(self.step).index;
+            io.send(self.ticks, Tick { frame, due, ready: Instant::now(), period });
+            io.send(self.render_delta, full);
+            return;
+        }
         let full = match io.take(self.empty_render_delta) {
             // Database store fills the returned one next step: no allocation.
             Some(empty) => io.replace(self.render_changes, empty),

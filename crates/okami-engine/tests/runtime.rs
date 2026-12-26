@@ -2,7 +2,7 @@
 
 use std::time::{Duration, Instant};
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, atomic::{AtomicU32, Ordering}};
 
 use okami_block::{Block, Delivery, In, Inbox, InterfaceKind, Io, MailReceiver, Out, Outbox, Ports, Tag, Workstream};
 use okami_engine::{
@@ -677,4 +677,52 @@ fn a_workstream_that_needs_a_thread_keeps_it_beside_the_rounds() {
     assert!(runtime.startup());
     assert_eq!(runtime.threads().collect::<Vec<_>>(), ["clock"]);
     assert_eq!(runtime.turns().count(), 0);
+}
+
+/// Asks for a step again (tag `STEP_AGAIN`) until it has made `more`.
+#[derive(Ports)]
+struct More {
+    more: u32,
+    steps: Arc<AtomicU32>,
+    #[output(initial = true, provides = okami_block::SHOULD_LOOP)]
+    on: Out<bool>,
+    #[output(provides = okami_block::STEP_AGAIN)]
+    again: Out<bool>,
+}
+
+#[okami_block::block]
+impl Block for More {
+    fn process(&mut self, io: &Io) {
+        self.steps.fetch_add(1, Ordering::SeqCst);
+        self.more = self.more.saturating_sub(1);
+        *io.write(self.again) = self.more > 0;
+    }
+}
+
+struct Catching(u32, Arc<AtomicU32>);
+
+impl Module for Catching {
+    fn configure(&mut self, cx: &mut Configure<'_>) -> Result<(), ModuleError> {
+        let more = More { more: self.0, steps: self.1.clone(), on: Out::default(), again: Out::default() };
+        cx.add_workstream("catching", Workstream::build(more)?, Schedule::Turn(Stage::Simulate))?;
+        Ok(())
+    }
+}
+
+#[test]
+fn a_workstream_that_asks_steps_again_in_the_same_round_a_few_times() {
+    for (more, rounds) in [(3, [3, 4]), (100, [8, 16])] {
+        let steps = Arc::new(AtomicU32::new(0));
+        let mut registry = Registry::new();
+        let count = steps.clone();
+        registry.add("catching", move |_| Ok(Box::new(Catching(more, count.clone()))));
+        let project = project(&[("catching", "catching", "")]);
+        let config = EngineConfig { threads: false, ..project.engine().clone() };
+        let mut runtime = Runtime::start(Project::in_memory(std::env::temp_dir(), "test", config), &registry);
+        assert!(runtime.startup());
+        for expected in rounds {
+            runtime.round();
+            assert_eq!(steps.load(Ordering::SeqCst), expected, "{more} due");
+        }
+    }
 }

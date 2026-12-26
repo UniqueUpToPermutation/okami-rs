@@ -69,7 +69,7 @@ use std::{any::TypeId, sync::Arc};
 use okami_block::{
     Block, In, InterfaceKind, Io, Mark, Marked, Merge, MergeMode, Out, Phase, PortType, Ports, Registrar, Unlinked,
 };
-use okami_ecs::{Children, Component, Entity, Parent, Query, Store, WorldTransform};
+use okami_ecs::{Children, Component, Entity, Jump, Parent, Query, Store, WorldTransform};
 use okami_geometry::{
     Contact, Flow, Hit, Placed, QueryContext, QueryFilter, Ray, Within, contact, shape_cast,
 };
@@ -892,6 +892,9 @@ pub struct MoveKinematicBodies {
     pub transforms: Out<Store<Transform>>,
     #[output]
     pub motions: Out<Store<KinematicMotion>>,
+    /// Teleported: put there, not moved (it isn't drawn on its way).
+    #[output]
+    pub jumps: Out<Store<Jump>>,
     /// Velocities: the record of what each goes at.
     #[output]
     pub velocities: Out<Store<KinematicBody>>,
@@ -903,7 +906,7 @@ pub struct MoveKinematicBodies {
 #[okami_block::block]
 impl Block for MoveKinematicBodies {
     fn process(&mut self, io: &Io) {
-        let dt = io.read(self.step).dt;
+        let SimStep { dt, index, .. } = *io.read(self.step);
         let (bodies, parents, children, collision) =
             (io.read(self.bodies), io.read(self.parents), io.read(self.children), io.read(self.collision));
         let (parents, children) = (parents.view(), children.view());
@@ -941,6 +944,7 @@ impl Block for MoveKinematicBodies {
             if let Some(&to) = teleports.get(&entity) {
                 transforms.set(entity, Transform { translation: to, ..*transform });
                 motions.set(entity, KinematicMotion::default());
+                io.write(self.jumps).set(entity, Jump(index));
                 if velocity != body.velocity {
                     velocities.set(entity, KinematicBody { velocity, ..*body });
                 }

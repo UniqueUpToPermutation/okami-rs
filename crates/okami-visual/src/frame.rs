@@ -346,7 +346,7 @@ impl Block for Frame {
                 None => globals.iter().next().map(|(_, found)| found),
             };
             let (scene, scene_values) = match found {
-                Some((scene, scene_values)) => (scene.clone(), scene_values),
+                Some((scene, scene_values)) => (scene.into_owned(), scene_values),
                 None => (RenderSceneGlobals::default(), None),
             };
             if views.is_empty() {
@@ -387,7 +387,7 @@ impl Block for Frame {
             // the camera's view: the shadow pass draws through them, shaders
             // read the maps through them.
             let cull_camera =
-                cull_cameras.iter().find(|&(e, _)| in_scene(e)).map(|(e, (c, world))| (e, placed(&c.0, world).view_proj(aspect)));
+                cull_cameras.iter().find(|&(e, _)| in_scene(e)).map(|(e, (c, world))| (e, placed(&c.0, world.as_deref()).view_proj(aspect)));
             let index = views.len();
             let frustum = frustums.len();
             frustums.push(FrustumInfo {

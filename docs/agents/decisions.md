@@ -4097,9 +4097,31 @@ a client unable to tell it's wrong; state alone loses what happens once. So both
 the server sends state, which is what's true, and the signals the world sent to
 players (hits, deaths), numbered so each is shown once and never guessed. Clients
 send input, as signals: the ui workstream's to the sim, of the game's own type,
-recorded for each tick, sent and kept for stepping again. Clients predict other players as well, so that two can bump into each other: a hard case the owner wants tested from the start.
+recorded for each tick, sent and kept for stepping again. Clients predict other
+players as well, so that two can bump into each other: a hard case the owner wants
+tested from the start.
 
 A jump pad showed that "player or not" was the wrong line: its signal comes from the
 world, yet must act at once. The owner's answer: mark entities `Predicted`, players
 and pads alike, and draw the barrier round those. It replaced marking signal types,
 because what decides is whether both ends are guessed, not what the signal says.
+
+Then the fixed tick (step 1). I had begun blending in a renderer block that kept its
+own last two values; the owner: "the way the renderer should blend is by being able
+to access previous states in the ECS". So history came first after all, in the
+world itself: past values by frame, for the types asked for. The renderer keeps one
+frame of it; snapshots and rewinding will keep more. It costs a sim that doesn't
+number its frames nothing.
+
+What else was chosen, and why:
+
+- **`Shown<T>` as a query term**, not a blended copy of the transforms: a copy
+  would be stale by a frame, or have to be made before every query.
+- **Deltas say their frame**, and several joined in one step stay apart, each applied
+  on its own frame: merged, "the frame before" would be lost.
+- **The picture lags by as long as ticks really take**, not by a fixed margin: a
+  margin is either wasted or, on a slow machine, too short.
+- **A step that sleeps does nothing else.** A step's mail is what had come when it
+  began, so a tick begun after the sleep would have missed the keys pressed in it.
+- **`STEP_AGAIN`** rather than stepping several ticks inside one step: each tick
+  stays a step, with its own frame, delta and mail.

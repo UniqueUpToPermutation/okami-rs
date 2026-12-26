@@ -20,7 +20,7 @@
 use std::collections::HashMap;
 
 use okami_asset::{AssetKey, Material, Resource};
-use okami_ecs::{Component, ComponentError, ComponentRegistry, DatabaseDelta, Query, WorldTransform};
+use okami_ecs::{Component, ComponentError, ComponentRegistry, DatabaseDelta, Query, Shown, WorldTransform};
 use glam::Vec4;
 
 use crate::{
@@ -322,6 +322,7 @@ pub type RenderSet = (
     Sky,
     Light,
     Ambient,
+    okami_ecs::Jump,
 );
 
 /// What changed in the scene since the previous frame: the message from
@@ -330,28 +331,31 @@ pub type RenderSet = (
 pub type RenderDelta = DatabaseDelta<RenderSet>;
 
 // ---- what the renderer reads ----------------------------------------------------
+//
+// What moves is read as it's `Shown`: between a sim's last two ticks, if they're
+// fixed (docs/design/multiplayer.md §1). Else, and in any other world, as it is.
 
 /// The scene-wide values (one match: the entity with them).
-pub type GlobalsQuery = Query<(RenderSceneGlobals, Option<MaterialValues>)>;
+pub type GlobalsQuery = Query<(Shown<RenderSceneGlobals>, Option<MaterialValues>)>;
 /// Cameras, where their entities are, and which is chosen to look
 /// through ([`looked_through`](crate::looked_through)).
-pub type CameraQuery = Query<(Camera, Option<WorldTransform>, Option<crate::View>)>;
+pub type CameraQuery = Query<(Shown<Camera>, Option<Shown<WorldTransform>>, Option<crate::View>)>;
 /// Cameras culled from instead of the scene's (the first is used).
-pub type CullCameraQuery = Query<(CullCamera, Option<WorldTransform>)>;
+pub type CullCameraQuery = Query<(CullCamera, Option<Shown<WorldTransform>>)>;
 /// Skies (the first is drawn).
 pub type SkyQuery = Query<(Sky,)>;
 /// Ambient lights (the first is used).
 pub type AmbientQuery = Query<(Ambient,)>;
 /// Lights, where their entities are.
-pub type LightQuery = Query<(Light, Option<WorldTransform>)>;
+pub type LightQuery = Query<(Light, Option<Shown<WorldTransform>>)>;
 /// Static meshes.
-pub type MeshQuery = Query<(MeshDraw, Option<WorldTransform>, Option<InstanceValues>)>;
+pub type MeshQuery = Query<(MeshDraw, Option<Shown<WorldTransform>>, Option<InstanceValues>)>;
 /// Skinned meshes.
-pub type SkinnedQuery = Query<(SkinnedDraw, Option<WorldTransform>, Option<Pose>, Option<InstanceValues>)>;
+pub type SkinnedQuery = Query<(SkinnedDraw, Option<Shown<WorldTransform>>, Option<Shown<Pose>>, Option<InstanceValues>)>;
 /// Sprites.
-pub type SpriteQuery = Query<(SpriteDraw, Option<WorldTransform>, Option<InstanceValues>)>;
+pub type SpriteQuery = Query<(SpriteDraw, Option<Shown<WorldTransform>>, Option<InstanceValues>)>;
 /// Texts (those that have a string).
-pub type TextQuery = Query<(TextDraw, TextString, Option<WorldTransform>, Option<InstanceValues>)>;
+pub type TextQuery = Query<(TextDraw, TextString, Option<Shown<WorldTransform>>, Option<InstanceValues>)>;
 
 #[cfg(test)]
 mod tests {

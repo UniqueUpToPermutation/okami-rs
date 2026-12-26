@@ -73,7 +73,8 @@ runtime and its threads, the project template.
   [web](../design/web.md) step 2): workstreams on `Schedule::Turn(Stage)` (the
   sim, content, the renderer) are stepped by `Runtime::round`, once each in
   stage order (`Simulate`, `Load`, `Draw`); `Host::round` from the window's
-  redraws, or `run`'s own loop, 60 a second. Nothing may wait in a round
+  redraws, or `run`'s own loop, 60 a second. One whose `STEP_AGAIN` output is `true`
+  (a sim with several ticks due) steps again first, 8 times a round at most. Nothing may wait in a round
   (`Workstream::take_turns`). `Schedule::Thread` keeps its thread natively, and
   fails startup in the browser. `Runtime::round_failures`: blocks switched off.
 - **Threads** (okami-block's `WorkstreamThread`): step back to back until

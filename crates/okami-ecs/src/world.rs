@@ -12,6 +12,7 @@ use crate::{
     SparseSet,
     delta::Logs,
     entity::{Adopted, Entities},
+    history::AnyHistory,
     hierarchy::{Unplaced, WorldTransform},
     prefab::{MAX_PREFAB_DEPTH, PrefabIndex, Unexpanded},
     storage::AnyStorage,
@@ -30,7 +31,7 @@ use crate::{
 #[derive(Default)]
 pub struct World {
     entities: Entities,
-    storages: HashMap<TypeId, Box<dyn AnyStorage>>,
+    pub(crate) storages: HashMap<TypeId, Box<dyn AnyStorage>>,
     /// The asset section: per type, an `AssetSet<T>`.
     assets: HashMap<TypeId, Box<dyn Any + Send + Sync>>,
     /// Each tag's entities, kept from their `Tags`.
@@ -40,22 +41,29 @@ pub struct World {
     /// Component sets whose changes are recorded, for [`DatabaseDelta`]s.
     watches: Vec<Watch>,
     /// Component types whose changes are recorded, for [`Changed`]s.
-    tracks: Vec<Track>,
+    pub(crate) tracks: Vec<Track>,
     /// Scenes left out of what blocks are handed (by root): see
     /// [`exclude_scenes`](World::exclude_scenes).
     excluded: HashSet<Entity>,
+    /// What chosen types were on past frames (`history.rs`).
+    pub(crate) histories: HashMap<TypeId, Box<dyn AnyHistory>>,
+    /// The frame changes are made on, if they're numbered.
+    pub(crate) frame: Option<u64>,
+    /// How far from the previous frame to the newest it's looked at (while
+    /// frames are numbered); `None`: at the newest.
+    pub(crate) between: Option<f32>,
 }
 
 /// One tracked component type: the entities its changes were on since the
 /// last [`World::take_changes`].
-struct Track {
-    component: TypeId,
+pub(crate) struct Track {
+    pub(crate) component: TypeId,
     /// Not taken since tracking (re)started: the next take reports every
     /// entity with one, and nothing is logged until then.
-    fresh: bool,
+    pub(crate) fresh: bool,
     /// Per change, the entity and whether it had one just before (repeats
     /// allowed: the first of an entity's says what it had at the start).
-    log: Vec<(Entity, bool)>,
+    pub(crate) log: Vec<(Entity, bool)>,
     /// Reused when removing repeats.
     scratch: Vec<(Entity, u32, bool)>,
 }
@@ -147,6 +155,13 @@ impl World {
                 watch.despawned.push(entity);
             }
         }
+        if let Some(frame) = self.frame {
+            for (ty, history) in &mut self.histories {
+                if let Some(storage) = self.storages.get(ty) {
+                    history.despawn(entity, frame, &**storage);
+                }
+            }
+        }
         for storage in self.storages.values_mut() {
             storage.remove_entity(entity);
         }
@@ -206,7 +221,8 @@ impl World {
         // A transform on something not placed yet: placed by `place_new`.
         let unplaced = any.is::<okami_asset::Transform>() && self.get::<WorldTransform>(entity).is_none();
         let had = self.get::<T>(entity).is_some();
-        self.storage_mut::<T>().insert(entity, value);
+        let old = self.storage_mut::<T>().insert(entity, value);
+        self.remember::<T>(entity, |_| old);
         self.touch::<T>(entity, had);
         if unplaced {
             self.storage_mut::<Unplaced>().insert(entity, Unplaced);
@@ -293,6 +309,7 @@ impl World {
         if (&removed as &dyn Any).is::<PrefabInstance>() {
             self.storage_mut::<Unexpanded>().remove(entity);
         }
+        self.remember::<T>(entity, |clone| Some(clone(&removed)));
         Some(removed)
     }
 
@@ -315,7 +332,9 @@ impl World {
         let had_children = self.get::<Children>(parent).is_some();
         match self.storage_mut::<Children>().get_mut(parent) {
             Some(children) => children.0.push(entity),
-            None => self.storage_mut::<Children>().insert(parent, Children(vec![entity])),
+            None => {
+                self.storage_mut::<Children>().insert(parent, Children(vec![entity]));
+            }
         }
         self.touch::<Children>(parent, had_children);
         true
@@ -354,6 +373,10 @@ impl World {
     /// as a change for watches, whether or not you change it.
     pub fn get_mut<T: Component>(&mut self, entity: Entity) -> Option<&mut T> {
         self.get::<T>(entity)?;
+        if let Some(clone) = self.frame.and_then(|_| self.cloner::<T>()) {
+            let old = self.get::<T>(entity).map(clone);
+            self.remember::<T>(entity, |_| old);
+        }
         self.touch::<T>(entity, true);
         self.storages.get_mut(&TypeId::of::<T>())?.as_any_mut().downcast_mut::<SparseSet<T>>()?.get_mut(entity)
     }
@@ -523,6 +546,7 @@ impl World {
     /// collect every step.
     pub fn collect<S: ComponentSet>(&mut self, delta: &mut DatabaseDelta<S>) {
         delta.clear();
+        delta.set_frame(self.frame);
         self.watch::<S>();
         let set = TypeId::of::<S>();
         let Some(index) = self.watches.iter().position(|w| w.set == Some(set)) else {
@@ -648,6 +672,18 @@ impl World {
     /// first mentioned, [`adopt`](Self::adopt)), and assets their keys:
     /// both mean the same in every world.
     pub fn apply_delta<S: ComponentSet>(&mut self, delta: &mut DatabaseDelta<S>) {
+        // One per frame, in order (`DatabaseDelta::append`).
+        let later = delta.take_later();
+        self.apply_one(delta);
+        for mut delta in later {
+            self.apply_one(&mut delta);
+        }
+    }
+
+    fn apply_one<S: ComponentSet>(&mut self, delta: &mut DatabaseDelta<S>) {
+        if let Some(frame) = delta.take_frame() {
+            self.set_frame(frame);
+        }
         let (columns, despawned) = delta.parts_mut();
         S::apply(columns, self);
         for entity in despawned.drain(..) {

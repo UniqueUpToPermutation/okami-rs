@@ -1,9 +1,9 @@
 //! The engine without threads (docs/design/web.md), on real projects: the
 //! sim, content and the renderer never find each other's mail missing.
 
-use std::path::PathBuf;
+use std::{path::PathBuf, time::{Duration, Instant}};
 
-use okami_examples::{GameFn, headless::{Headless, STEP}, project_dir};
+use okami_examples::{GameFn, headless::{Headless, Pace, STEP}, project_dir};
 use okami_visual::{MeshBackend, static_mesh::MeshDraw};
 
 fn start(name: &str, game: GameFn, deltas: i64) -> Headless {
@@ -54,4 +54,36 @@ fn a_mesh_made_in_code_is_drawn_in_the_round_that_makes_it() {
         }
     }
     assert!(drawn > 0, "nothing was drawn");
+}
+
+/// With a fixed tick, rounds at the display's rate: a round draws between the
+/// last two ticks, whether it stepped the sim or not, and the scene keeps the
+/// clock's time.
+#[test]
+fn rounds_draw_between_fixed_ticks() {
+    let _alone = crate::alone();
+    let out = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("content").join("sky");
+    // Rounds oftener than ticks, and ticks oftener than rounds.
+    for (rate, round) in [(30.0, 7), (120.0, 20)] {
+        let game = okami_examples::sky::game;
+        let mut engine = Headless::start_at(&project_dir("sky"), game, (64, 36), &out, Pace::Ticks(rate)).unwrap();
+        let mut seen: Vec<(Instant, f64)> = Vec::new();
+        let began = Instant::now();
+        while seen.first().is_none_or(|(first, _)| first.elapsed() < Duration::from_secs(1)) {
+            assert!(began.elapsed() < Duration::from_secs(20), "the scene never started");
+            engine.round().unwrap();
+            if let Some(time) = engine.time().filter(|&t| t > 0.0) {
+                seen.push((Instant::now(), time));
+            }
+            std::thread::sleep(Duration::from_millis(round));
+        }
+        assert!(seen.windows(2).all(|w| w[1].1 >= w[0].1), "{rate} ticks: never back");
+        let on_a_tick = |t: f64| ((t * rate) - (t * rate).round()).abs() < 0.01;
+        let between = seen.iter().filter(|(_, t)| !on_a_tick(*t)).count();
+        assert!(between * 2 > seen.len(), "{rate} ticks: {between} of {} rounds between two", seen.len());
+        // Once it's under way, as much time goes by in the scene as on the clock.
+        let (&(from, a), &(to, b)) = (&seen[seen.len() / 4], seen.last().unwrap());
+        let (clock, scene) = ((to - from).as_secs_f64(), b - a);
+        assert!((clock - scene).abs() < 0.1, "{rate} ticks: {scene} s in {clock} s");
+    }
 }

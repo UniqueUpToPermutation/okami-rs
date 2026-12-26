@@ -79,6 +79,7 @@ pub mod static_mesh;
 mod shadow;
 mod target;
 pub mod text;
+mod ticks;
 mod tonemap;
 mod visibility;
 
@@ -105,6 +106,7 @@ pub use light::{Ambient, Light, LightKind, MAX_LIGHTS};
 pub use id_pass::{IdPass, IdRegion, PICK, PICKED, PickRequest, Picked, Picks};
 pub use color_pass::{ColorPass, HDR, HdrImage};
 pub use shadow::{MAX_CASCADES, ShadowSettings, ShadowTarget};
+pub use ticks::{TICKS, Tick};
 pub use tonemap::TonemapPass;
 pub use visibility::{
     BOUNDS, BOUNDS_DRAW, BoundsTree, Drawn, MAX_FRUSTUMS, SKINNED_MARGIN, SceneBounds, ShowBounds, Source,

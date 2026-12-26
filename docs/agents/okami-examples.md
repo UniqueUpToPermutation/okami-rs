@@ -56,6 +56,8 @@ cargo xtask golden                             # review failures (examples/golde
   `Target`, all stepped in the engine's own rounds (`Headless::round`: sim,
   content, render; design/web.md) until the render world's scene time reaches
   `time` (at most 2000 rounds; block failures are errors). Returns RGBA8.
+  A project's `tick_rate` is left out, so pictures don't depend on the clock;
+  `Headless::start_at(.., Pace::Ticks(rate))` has one.
 - `examples/browser.rs`: the one example that runs in a page (design/web.md,
   step 3): made in memory, no content, a turning debug-drawn box, red while a
   mouse button is held. Natively: `cargo run -p okami-examples --example browser`.

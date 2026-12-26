@@ -21,7 +21,9 @@ onto blocks.
 - `graph.rs`: `compile` (storage slots, merge steps, execution order,
   the `ParallelPlan`), `Layout`. Every `bool` output tagged
   `SHOULD_LOOP`, anywhere, is in `Layout::should_loop`; every Begin `bool`
-  output tagged `RUN_PARALLEL` in `Layout::run_parallel`.
+  output tagged `RUN_PARALLEL` in `Layout::run_parallel`; every `STEP_AGAIN` one
+  in `Layout::step_again` (`Workstream::step_again()`: another step in the same
+  round, where workstreams take turns).
 - `workstream.rs`: `Workstream::step` (inline, or with Parallel on the pool),
   `Io`, and the control API (`read`, `set`).
 - `parallel.rs`: `configure_parallel_pool(threads)` (sizes rayon's
@@ -335,7 +337,7 @@ even with no annotated fields, because `Ports` is a supertrait.
   refuses a port link whose source's phase is later than its target's
   (`BuildError::PhaseOrder`), then picks the ready block with the lowest
   (phase, registration position), so phases run in order.
-  `should_loop_ports`: **every** `bool` output tagged `SHOULD_LOOP`, in
+  `flag_ports`: **every** `bool` output tagged `SHOULD_LOOP`, in
   any block, phased or not (`Layout::should_loop`; owner, 2026-12-02).
 - **Skipping Parallel** (`RUN_PARALLEL`, `run_parallel_ports`): after
   Begin runs, `step_with` reads Begin's `RUN_PARALLEL` outputs; if any is

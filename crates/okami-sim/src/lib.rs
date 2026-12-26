@@ -71,7 +71,7 @@ pub use animate::Animate;
 pub use behaviour_blocks::{BehaviourBlocks, BlockArgs, BlockContext, BlockWrites, NewTimeline};
 pub use behaviours::{MAX_WAVES, RunBehaviours, SIGNALS, SignalMail, TimelineEnd};
 pub use blocks::{
-    BlockFactory, DefaultScene, GameBlock, Publish, SimBegin, SimParallel, SimRoot, SceneClock, StepClock, workstream, workstream_with,
+    BlockFactory, DefaultScene, GameBlock, Publish, SimBegin, SimParallel, SimRoot, SceneClock, StepClock, TickClock, workstream, workstream_with,
     workstream_with_parallel,
 };
 pub use clicks::{CLICKS, Click, Clicks, MOUSE_MOVE, MOUSE_RAY, MouseMove};
@@ -104,7 +104,7 @@ pub struct SimStep {
     pub index: u64,
     /// Seconds since the previous step began (0 for the first step),
     /// measured after waiting for a delta and clamped to `max_dt` (or
-    /// `fixed_dt`).
+    /// `fixed_dt`, or a tick's).
     pub dt: f32,
     /// The sum of every step's `dt`, in seconds.
     pub time: f64,
@@ -161,6 +161,11 @@ pub const START_SCENE: Tag<Option<okami_visual::okami_asset::Resource<okami_ecs:
 /// End phase, which hands it to database store to fill next (`None`: one of the
 /// first steps, before any came back).
 pub const EMPTY_RENDER_DELTA: Tag<Option<RenderDelta>> = Tag::named("okami_sim::empty_render_delta");
+
+/// When this step's tick was due, with a fixed tick (`[modules.sim] tick_rate`),
+/// from the Begin phase to the End phase, which tells the renderer. `None`: no
+/// tick this step, or they aren't fixed.
+pub const TICK_DUE: Tag<Option<okami_core::Instant>> = Tag::named("okami_sim::tick_due");
 
 /// Make the `sim` module available to `config/engine.toml`.
 pub fn register(registry: &mut okami_engine::Registry) {
