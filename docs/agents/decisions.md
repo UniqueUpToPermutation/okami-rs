@@ -514,8 +514,8 @@ only, so an engine with none (audio only) runs until stopped.
 **2026-12-01: the graph view starts closed.** (Owner.) The graph tab no
 longer opens when okami connects (`okami.openGraphOnConnect` defaults to
 `false`); clicking a workstream in the Workstreams view opens it with that
-workstream's lane open. Lanes start closed (title bar only) and open or
-close on a click; phased workstreams show Begin, Work and End as bands.
+workstream's lane open. Lanes start closed (title bar only; open since
+2026-12-26, owner) and open or close on a click; phased workstreams show Begin, Work and End as bands.
 
 **2026-12-01: Begin waits for mail.** (Owner asked.) `Io::wait(inbox,
 timeout)` parks the workstream's thread until the inbox has mail (taken

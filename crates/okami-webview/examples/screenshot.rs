@@ -5,7 +5,7 @@
 //! ```sh
 //! okami-content-builder --inspect "scenes/main.scene.toml#cube.material" <content> <out> > inspection.json
 //! cargo run -p okami-webview --example screenshot -- material inspection.json shot.png
-//! cargo run -p okami-webview --example screenshot -- graph engine.json shot.png [workstream ids to open…]
+//! cargo run -p okami-webview --example screenshot -- graph engine.json shot.png [a workstream's id to show…]
 //! cargo run -p okami-webview --example screenshot -- material inspection.json shot.png 847,353   # click first
 //! cargo run -p okami-webview --example screenshot -- properties message.json shot.png
 //! cargo run -p okami-webview --example screenshot -- content messages.json shot.png [folder=<dir>] [inside=<file>]

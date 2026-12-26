@@ -228,9 +228,9 @@ through `build_with`/`rebuild`, which are generic over `R: Block`).
 `GraphView::set_graph`, `show` (canvas), `show_details`, `set_selected`.
 Read-only. Drawn on okami-ui's graph canvas (`canvas::GraphCanvas`, shared
 with the material graph; see [okami-ui.md](okami-ui.md)): the layout below
-gives each box's place and size, the canvas draws it. Layout is pure (unit-tested): one lane per workstream, **closed
-by default** (just its title bar, with a chevron; clicking it opens or
-closes the lane: `set_expanded`, `is_expanded`; `show_workstream(id)` opens
+gives each box's place and size, the canvas draws it. Layout is pure (unit-tested): one lane per workstream, **open
+by default** (a title bar with a chevron over it; clicking that closes or
+opens the lane, until the tab is closed: `set_expanded`, `is_expanded`; `show_workstream(id)` opens
 and frames one, `select(block)` opens the block's). Links with a hidden
 end are drawn to the closed lane's title bar (inputs left, outputs
 right); links inside one closed lane aren't drawn. A workstream with
@@ -262,7 +262,10 @@ sidebar), ports `sign-in` / `sign-out`, mailboxes `mail` / `send`. The
 font is a lowest-priority fallback of the normal families (its glyphs are
 in the private use area), installed by every `show*` call (egui skips a
 font it has), so icons are just characters in strings.
-`show_details`: identity grid, then **Input** and **Output** (the
+A click selects a block; one anywhere else but a lane's title selects none (the
+Properties view then shows no block).
+`show_details`: its name and type, its **Description**, then **Input** and
+**Output** (owner, 2026-12-26: only the type, and the description first; the
 block's interfaces, split by `is_input`). Each interface's links are
 listed right under it (`link_rows`; owner, 2026-12-01), one row per link
 showing only the **other end**, as boxes (blocks › **interface**, led by
@@ -277,7 +280,7 @@ mail, accent between workstreams; hover says which). A link from the
 block to itself shows under both its ends. **Clicking the other end's
 bold box goes to its block** (owner, 2026-12-01): the view selects it
 and brings it into view (`select`), and `take_jump()` hands it out once.
-Last comes the block's **Description**, when it has one
+The **Description** is there when the block has one
 (`BlockNode::doc`: the block type's doc comment, see
 [okami-block.md](okami-block.md#deriveports-crate-okami-block-derive);
 omitted from the JSON when empty), drawn by `okami-ui/src/doc_text.rs`:

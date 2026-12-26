@@ -130,7 +130,7 @@ even with no annotated fields, because `Ports` is a supertrait.
 - **The struct's doc comment becomes `Ports::doc`** (the `///` lines,
   joined, one leading space stripped), carried by `BlockInfo::doc` and
   `BlockSnapshot::doc` to VS Code, where it's the block's **Description**
-  at the bottom of the details. A hand-written `Ports` impl gets the same
+  under its type in the details. A hand-written `Ports` impl gets the same
   from `#[derive(okami_block::BlockDoc)]` on the struct (an inherent
   `BLOCK_DOC` const) and `fn doc(&self) -> &'static str { Self::BLOCK_DOC }`.
   **Every block has one**: start with a plain sentence saying what it's for

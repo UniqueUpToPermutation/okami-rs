@@ -146,8 +146,8 @@ releases need Node ≥ 20.19.
    `okami` status bar item and *okami: Show Compute Graph* open it too; set
    `okami.openGraphOnConnect` to open it whenever okami connects.
 
-In the graph, workstreams start closed (a title bar each): click a title
-to open or close it. A workstream with phases shows them as three bands,
+In the graph, workstreams start open: click a title
+to close or open it. A workstream with phases shows them as three bands,
 **Begin**, **Work** and **End**. Drag to pan, scroll or pinch to zoom, click a block for its
 details (the **Properties** tab opens beside it, and the block's row is
 selected in the Workstreams view), hover a pin for its type and ID. **Fit** shows everything;

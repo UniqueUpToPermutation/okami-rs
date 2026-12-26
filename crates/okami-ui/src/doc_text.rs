@@ -1,5 +1,5 @@
 //! A block's doc comment (Markdown, as `#[derive(Ports)]` captured it from
-//! its `///` lines), drawn at the bottom of the details: the subset doc
+//! its `///` lines), drawn near the top of the details: the subset doc
 //! comments use.
 //!
 //! - Paragraphs: lines joined (doc comments wrap at ~75 columns; the view
