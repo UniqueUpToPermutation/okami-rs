@@ -15,7 +15,9 @@ Status: **draft** (2026-12-23). Decided by the owner; replaces
   acceleration structures (it already keeps a TLAS per scene root,
   collision.md), visibility, anything that must not mix two scenes.
 - **Blocks keep their own state as fields** (`#[state]`), state about the
-  process and the block's job, as before scenes-and-state.
+  process and the block's job, as before scenes-and-state. **Not state that
+  affects gameplay**: that's always in the ECS (owner, 2026-12-26;
+  [multiplayer](multiplayer.md) §2).
 - **Only blocks without children may process.** A block with children is
   structure only: the workstream never calls its `process` (built
   2026-12-23). `#[okami_block::block]` on every `impl Block` says at compile

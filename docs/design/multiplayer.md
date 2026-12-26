@@ -1,0 +1,309 @@
+# Multiplayer: a server, clients that predict
+
+Draft, 2026-12-26; nothing built. A game written once plays alone, or on a
+server with clients: the server's sim is the truth, each client runs its own
+sim ahead of it so its player answers at once, and corrects itself when the
+server's state comes. The first game to play this way is okami-demos'
+platformer.
+
+## Owner's brief (2026-12-26)
+
+- **History:** components stored across time as well as entities, so a client
+  can rewind a few frames and step again. "It would be good for the renderer
+  and simulation to know that their state is the state as of a certain frame."
+- **Two ways to run:** as now (the sim triggers a frame, then waits for the
+  renderer), or server and client, with a fixed tick, the sim and the renderer
+  decoupled.
+- **The same gameplay in both**, made of behaviours, signals and state
+  machines. Entities are shared by default, or marked server, player or
+  client. A **signal barrier** separates players from the rest, and another a
+  player's controller from the player: signals crossing them cross the network. (The
+  first barrier is now round what's predicted: §3.)
+
+## Decisions (owner, 2026-12-26)
+
+1. **State that affects gameplay is always in the ECS.** This narrows
+   [scene-forest](scene-forest.md)'s "blocks keep their own state as fields":
+   see §2.
+2. **Client and server need a fixed tick.** Playing alone may use either.
+3. **The client runs ahead of the server state it sees**, by enough ticks to
+   make up for the lag.
+4. **A full snapshot of a tick is the truth.** The client goes back to it and
+   steps again only the ticks it's ahead by.
+5. **At first it always rewinds**, whether it was right or not, so that
+   rewinding is tested all the time.
+6. **State says which frame it's from** (§5).
+7. **The platformer first**, at 60 ticks a second. A fall restarts only the player
+   who fell; the flag restarts the level for both.
+8. **Entities are marked predicted or not** (§3), rather than player or not. Not
+   predicted is the default.
+9. **The server sends state, clients send input** (§4). The server also sends the
+   signals that go from what isn't predicted to what is, so that a hit or a death
+   happens once.
+10. **Input is signals**, of the game's own type, from the ui workstream to the sim:
+    recorded for each tick, sent to the server, and kept to step again with.
+11. **Other players are predicted too**, until the server confirms it. Two players
+    bumping into each other is the hard case, and is tested from the start (§6).
+
+## 1. Timing and roles (proposal)
+
+Two settings, not one, since a fixed tick is useful alone too:
+
+| Setting | Values |
+|---|---|
+| timing | `frame`: a step a frame, as now. `fixed`: a tick rate, the renderer decoupled |
+| role | `alone`, `server` (no window), `client`, `host` (a server and a client in one process) |
+
+Every role but `alone` needs `fixed`; anything else is refused at startup.
+
+`[modules.sim] fixed_dt` isn't this yet: it fixes how long a step is, not how
+often steps run.
+
+**Drawing between ticks.** The renderer keeps the last two values of what moves
+(transforms, the camera, poses) and draws between them. Interpolation was
+removed on 2026-11-30 for its lag (blocks.md, decision 27): it comes back for
+`fixed` only, where the cost is up to a tick. No extrapolation: it shows things
+that never happened. A teleport is marked, so that it isn't blended.
+
+**On one thread** (the browser, [web](web.md)) a round steps the sim as many
+times as ticks are due: none, one or several, up to a limit.
+
+## 2. Gameplay state is in components
+
+A snapshot holds components, so whatever else changes the game would survive a
+rewind and be wrong. What a block may keep as fields:
+
+- **A cache it can make again from components**: the collision world, a mesh.
+- **What the player never notices**: whether something was logged already.
+
+Everything else moves. Known today:
+
+| State | Where it is |
+|---|---|
+| a runner's start, jump timers and facing | `Run::states` (platformer) |
+| the keys held | `Run::held` (platformer), the maze's walker |
+| where an elevator is in its run | `Shuttles::runs` (maze) |
+| which behaviours had `on_start` | `RunBehaviours::started` |
+| the tick and its time | `StepClock` |
+| **mail in flight**: sent in one step, read in the next | `SetPixels`, `SIGNALS` |
+
+The last is easy to miss: a coin taken is erased by mail. Mail between the
+sim's own blocks must either be read in the tick it's sent, or be part of the
+snapshot.
+
+**The test that enforces it:** play, take a snapshot, play 10 ticks and keep the
+result; go back, play the same 10 with the same input, compare. Any state left
+outside shows up as a difference. It needs no network, and runs for every demo.
+
+## 3. Predicted entities
+
+**An entity is marked `Predicted`, or it isn't** (owner, 2026-12-26: "instead of
+marking things as player, we mark entities by predicted and include stuff like the
+jump pad"). One rule follows, and the rest from it:
+
+> **On a client, only predicted entities change by stepping.** Everything else
+> shared changes only when a snapshot comes.
+
+| | Predicted | Not predicted (the default) |
+|---|---|---|
+| on a client it's | stepped, ahead of the server | as the newest snapshot has it, drawn between two |
+| so it answers | at once | a round trip late |
+| and may be | wrong, then corrected | never wrong, only late |
+| for | players, jump pads, lifts, crates that are pushed, doors | enemies, what hurts, the score |
+
+Two more marks say where an entity exists: `Server` (never sent) and `Client` (what
+only shows: never snapshotted, never stepped again). `Player { owner }` says whose
+input reaches it; a player is predicted, on every client.
+
+- **Which to choose:** predict what a player touches, stands on or pushes. Don't
+  predict what mustn't be taken back.
+- **Why it isn't the default** (owner: "things will just appear laggy, but it is
+  fine"): forgetting the mark makes something late,
+  and still right. Forgetting to take it off would make deaths that didn't happen.
+  What never changes (walls, the ground) needs no mark.
+- **It goes down the tree** (proposal), as `Hidden` does: what's under a predicted
+  entity is too, and what a predicted grid's brushes make.
+- **Other players are predicted too**, in the same tick as one's own, or two players
+  couldn't meet. Their input since the snapshot isn't known, but what they were
+  doing is: a player's held input is a component (§4), so it's in the snapshot,
+  and they go on running until the server says otherwise.
+- **Kept in one place:** blocks run as they do now, over everything, and on a client
+  database store drops what they wrote to anything shared and not predicted. A
+  game's own blocks needn't know. Mail that changes such an entity (`SetVoxels`) is
+  dropped likewise.
+- **To a body, one that isn't predicted is a wall**: a crate that isn't can't be pushed
+  by the client, and moves when the server says.
+
+**Things made from other things aren't sent**: the tiles of a grid, the mesh of a CSG
+object. Each side makes its own from the component they come from.
+
+**Ids.** An `Entity` means something only within one process. On the wire an entity
+from a scene file is its scene instance and its place in the file; a spawned one gets
+a number from the server. Something a client spawns ahead of the server has to be
+matched with the server's when that arrives (open).
+
+### A jump pad
+
+The pad is `Predicted`. Its behaviour sends `launch` to a runner that touches it, and
+the runner's sets its velocity. The client is at tick 108, the snapshot it has is of
+100.
+
+1. **Tick 108, the client:** the runner touches the pad. Both are predicted, so
+   `launch` reaches it now, and it flies at once.
+2. **Tick 108, the server,** a little later: it has the same input, and does the same.
+3. **The snapshot of 108 comes:** the same as the client had. Nothing is seen.
+
+**If the client was wrong** (another player had pushed the runner off the pad): the
+snapshot has it on the ground, the ticks since are stepped again from there, and the
+drawing eases over to it.
+
+**A pad that needs a second to recover** keeps that in a component. It's predicted, so
+it goes back with the rest. If two players reach it at once, each sees themself
+launched, and the server decides who was.
+
+**Spikes** are the same scene the other way: not predicted, so their `hit` comes from the
+server. A round trip late, and never taken back.
+
+**That holds only for signals.** A signal says what it's from; a component a block writes
+doesn't. Today the platformer's `Rules` writes `Restart` onto a runner that touches
+spikes: a client would run that as a guess, whatever the spikes are marked. So what
+mustn't be guessed has to be a signal, and `Rules` has to send one.
+
+## 4. What crosses the network
+
+- **Client → server: input signals**, each with the tick it was read in.
+- **Server → client: state**, in whole snapshots, each of one tick, **and the signals**
+  that tick sent from what isn't predicted to what is.
+
+The state is what's true; the signals say what happened, so it can be shown.
+
+**Input.** A controller block turns keys, a gamepad or touches into the game's own
+signals (`Run(1.0)`, `Jump`, `Run(0.0)`), in the ui workstream, and mails them to the
+sim, for the client's own player. There:
+
+- **Behaviours get them as any signal** (`on { signal = "jump" }`), so they needn't know
+  of keys, players or ticks. `on_key` and `on_click` stay for what isn't
+  multiplayer, a menu.
+- **A signal says what changed, a component what holds**: `Run(1.0)` sets the player's
+  wish to run, kept in a component until `Run(0.0)`. A tick without signals changes
+  nothing, so a player whose input is late just goes on.
+- **None may be lost**: without its `Run(0.0)` a player would run for ever. A client
+  sends each again until a snapshot says the server has it. One that comes after
+  its tick was stepped counts in the next, and isn't dropped.
+- **The server takes only input signals, and only for the sender's own player.**
+
+**Every other signal** goes by whether each end is predicted:
+
+| From → to | On a client | Over the network |
+|---|---|---|
+| predicted → predicted (pad → runner) | runs, as a guess | no: both sides run it |
+| not predicted → predicted (spikes → runner) | dropped | **sent by the server** |
+| predicted → not predicted (runner → a vault) | dropped | no: the server's own copy sends it |
+| not predicted → not predicted | doesn't happen | no: its result is in the snapshot |
+
+**Those the server sends** (a hit, a death; owner: "making sure that we don't trigger
+things twice"):
+
+- **To every client**, with the snapshot of their tick, numbered (the tick, the place
+  in it). Sent again until the client says it has it; one it had already is dropped
+  by its number. So each arrives exactly once, even if its snapshot was lost.
+- **What it did to the game is in the snapshot already**: the health is lower. Run
+  again by the runner's own behaviours it would count twice. So on a client it reaches
+  only the `Client` entities under the runner, which show it: a sound, a flash, the
+  death's animation.
+
+**Showing a predicted signal once.** The pad's `launch` also reaches `Client` entities,
+for its sound. But its tick may be stepped nine times, and a correction may move it by
+a tick, or bring one the client had missed. So the client remembers what it showed
+(which signal, from what, to what, when), and shows one only if there wasn't the same
+within the last few ticks. A guess that was wrong may leave a sound that shouldn't
+have been: accepted, since what mustn't be isn't predicted.
+
+**Other things a tick does outside the sim** (`load_scene`, the log) come out only the
+first time it's run.
+
+## 5. Which frame state is from
+
+Two different questions:
+
+- **"As of": the tick this is known to be right for.** On a client the
+  newest snapshot is right. What isn't predicted is still as of that, some ticks ago,
+  and the renderer draws it between the last two snapshots. What's predicted has been
+  stepped since, and is a guess, more so the longer ago that was. A component on the
+  entity (`AsOf { tick }`), written when a snapshot is applied.
+- **"Written": the tick a component last changed.** A number beside each value in
+  storage. It's what later lets the server send only what changed since a tick
+  the client has.
+
+They differ: a crate last moved at tick 90 and confirmed by the snapshot of tick
+100 was written at 90, and is as of 100.
+
+## 6. A client's tick
+
+1. Snapshots have arrived: take the newest, of tick **S**. Older ones are dropped.
+2. Load it: everything shared becomes exactly it.
+3. Step S + 1 up to the client's tick, what's predicted, each with the input
+   signals recorded for it.
+4. Read the controller, record it, send it, and step the new tick.
+5. Send the renderer one delta, for the result only.
+
+**How far ahead:** the input for tick N must reach the server before it steps N.
+So the client is ahead of the snapshot it sees by a round trip plus a little for
+jitter: at 60 ticks a second and 100 ms, about 6 + 2 ticks. The server says how
+early each input came, and the client runs very slightly faster or slower to
+stay there.
+
+**A wrong guess** puts things somewhere else at once: another player turned round,
+and is now half a metre from where they were drawn. The sim takes the server's word
+immediately; the renderer hides the jump by drawing the difference and letting it
+shrink away over a few frames. Only what's drawn is eased, never the sim's state.
+
+**Two players bumping into each other** is where guesses go wrong most: each client
+knows its own input at once and the other's a round trip late, so each sees the
+bump differently until the server decides. It's a test from the first version on:
+two runners sent at each other, with delay and loss. Once input stops, both clients
+must come to exactly the server's state. How far each correction moved a player is
+measured, to see whether a change made it better or worse.
+
+**What it costs:** with a snapshot every tick, always rewinding, a client steps
+about 9 times a tick in that example. The platformer can afford it; a scene with
+much more in it is why §7 follows.
+
+## 7. History (later)
+
+With whole snapshots as the truth, going back is loading one: that needs no
+history. History is for doing **less**:
+
+- **Rewind only when wrong:** compare a snapshot with what the client had at that
+  tick.
+- **Send less:** only what changed since a tick the client is known to have.
+- **Look into the past on the server:** whether a shot hit where its player saw
+  the target. Not needed for the platformer.
+
+**Proposal:** the world keeps the latest values only, as now, and a log per tick
+of what it overwrote ("it was X", "it wasn't there"). The value at tick N is still
+the owner's rule, the latest entry at or before N, and ordinary reads cost
+nothing more. A deletion is an entry like any other. A despawned entity's id is
+kept from reuse until its tick leaves the log (today it's freed at once).
+
+## Steps
+
+1. **A fixed tick**, the renderer decoupled and drawing between ticks. Useful alone.
+2. **Snapshots:** the platformer's state into components, its rules' effects on runners
+   as signals (§3), taking and loading a snapshot, and §2's test.
+3. **A server and two clients in one process**, their messages through a block
+   that delays, drops and reorders them. Whole snapshots, always rewinding.
+   Two players in the platformer, who can push each other, a jump pad and the spikes. **This is where the design proves itself.**
+4. **History** (§7): rewind only when wrong, send only changes.
+5. **A real network.** A browser can't use plain UDP: WebSocket (simple, but one
+   lost message holds up the rest) or WebTransport.
+
+## Open questions
+
+1. How fast a correction is eased, and past what distance it just jumps.
+2. Matching what a client spawned ahead of the server with the server's own (§3).
+3. **Two times in one place:** a predicted runner meets an enemy where the snapshot has
+   it, some ticks ago. Fine for spikes, which don't move; for something fast the
+   server may see a hit the player thought they'd avoided.
+4. Whether an entity can become predicted while playing (a ball someone is about to
+   reach). The mark is a component, so nothing stops it.

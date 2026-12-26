@@ -4081,3 +4081,25 @@ scene its card names; and `Camera.width` in place of a block that kept the
 cards in view. The chosen card is where the highlight is, not a variable: one
 thing to move, and cards ask it. The arrows are raycasts from card to card, so
 a new card needs no wiring.
+
+## 2026-12-26: multiplayer, the design started
+
+The owner's plan ([multiplayer](../design/multiplayer.md)): a server and clients
+that predict, from one gameplay made of behaviours and signals. Decided so far:
+state that affects gameplay is always in the ECS (blocks' fields survive a
+rewind); client and server need a fixed tick; whole snapshots are the truth, and
+at first a client always goes back to them; the platformer first. That makes
+components stored across time, where the plan began, something for later:
+loading a snapshot is the rewind.
+
+What crosses the network went back and forth that day. Signals alone would leave
+a client unable to tell it's wrong; state alone loses what happens once. So both:
+the server sends state, which is what's true, and the signals the world sent to
+players (hits, deaths), numbered so each is shown once and never guessed. Clients
+send input, as signals: the ui workstream's to the sim, of the game's own type,
+recorded for each tick, sent and kept for stepping again. Clients predict other players as well, so that two can bump into each other: a hard case the owner wants tested from the start.
+
+A jump pad showed that "player or not" was the wrong line: its signal comes from the
+world, yet must act at once. The owner's answer: mark entities `Predicted`, players
+and pads alike, and draw the barrier round those. It replaced marking signal types,
+because what decides is whether both ends are guessed, not what the signal says.

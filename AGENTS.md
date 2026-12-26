@@ -275,6 +275,12 @@ cargo doc -p okami-visual --no-deps --open           # browse the public API
   2026-12-11): a new project is a git repository with okami at `.okami` as a submodule, pinned,
   edited in place (`submodule.recurse`, `push.recurseSubmodules=on-demand`); one project per VS Code
   window; no more `.okami` links
+- [design/multiplayer.md](docs/design/multiplayer.md): **multiplayer** (draft, 2026-12-26; nothing
+  built): a server's sim is the truth, clients run ahead of it on a fixed tick, load its whole
+  snapshots and step again; input is the game's signals from the ui workstream, recorded by tick;
+  only entities marked `Predicted` (players, jump pads) change by stepping on a client, and
+  signals from what isn't (hits, deaths) come from the server, once; gameplay state always in the ECS; a history log only later;
+  the platformer first
 - [design/web.md](docs/design/web.md): **okami in the browser** (decided, 2026-12-25; all five
   steps built: it compiles; natively `[engine] threads = false` steps the sim, content and the renderer
   in turn on one thread, `Schedule::Turn`; projects run in a page from a
