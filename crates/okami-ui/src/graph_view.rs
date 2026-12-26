@@ -46,6 +46,8 @@ const LANE_TITLE: f32 = 30.0;
 const LANE_GAP: f32 = 50.0;
 const BAND_TITLE: f32 = 22.0;
 const COLLAPSED_WIDTH: f32 = 420.0;
+/// A block's tooltip: its description.
+const TIP_WIDTH: f32 = 420.0;
 
 /// A read-only view of an engine's compute graph, with pan (drag), zoom
 /// (scroll or pinch) and selection (click a block; anywhere else: none).
@@ -833,6 +835,18 @@ impl CanvasViewer for BlockViewer<'_> {
         pin_row(ui, words, self.blocks[node].outputs[output])
     }
 
+    fn has_tip(&mut self, node: usize) -> bool {
+        !self.blocks[node].block.doc.is_empty()
+    }
+
+    /// What the block does, or how that begins: all of it is in the details.
+    fn tip(&mut self, node: usize, ui: &mut Ui) {
+        ui.set_max_width(TIP_WIDTH);
+        if crate::doc_text::show_opening(ui, &self.blocks[node].block.doc) {
+            ui.weak("Double-click for the rest.");
+        }
+    }
+
     /// The lanes (a title bar to click) and their phase bands.
     fn background(&mut self, ui: &mut Ui, words: &CanvasText) {
         let painter = ui.painter().clone();
@@ -1474,6 +1488,51 @@ mod tests {
         assert_eq!((port.from.x, port.to.x), (node("a").rect.right(), node("b").rect.left()));
         assert!(layout.edges[2].listener);
         assert!(layout.bounds.contains_rect(node("c").rect));
+    }
+
+    /// The pointer resting on a block shows its description, long ones cut
+    /// short; on a pin, only the pin's.
+    #[test]
+    fn resting_on_a_block_shows_its_description() {
+        let ctx = egui::Context::default();
+        ctx.all_styles_mut(|style| style.interaction.tooltip_delay = 0.0);
+        let mut view = GraphView::new();
+        let mut graph = graph();
+        let long = "And more. ".repeat(80);
+        for (block, doc) in graph.workstreams[0].blocks.iter_mut().zip(["", "Makes a sound.", &format!("Takes it.\n\n{long}")]) {
+            block.doc = doc.into();
+        }
+        view.set_graph(graph);
+        view.canvas.set_view_rect(Rect::from_min_size(pos2(-100.0, -100.0), vec2(1000.0, 800.0)));
+        view.fit = false;
+        let mut time = 0.0;
+        let mut texts = |view: &mut GraphView, at: Pos2| {
+            let mut texts = String::new();
+            for _ in 0..12 {
+                time += 0.1;
+                let events = vec![egui::Event::PointerMoved(at)];
+                let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, vec2(1000.0, 800.0)));
+                let input = egui::RawInput { events, screen_rect, time: Some(time), ..Default::default() };
+                let mut out = ctx.run_ui(input, |ui| view.show(ui));
+                out.textures_delta.clear();
+                let drawn = out.shapes.iter().filter_map(|s| match &s.shape {
+                    Shape::Text(text) => Some(text.galley.text()),
+                    _ => None,
+                });
+                texts = drawn.collect::<Vec<_>>().join("\n");
+            }
+            texts
+        };
+        let on_screen = vec2(100.0, 100.0);
+        let node = |view: &GraphView, id: &str| view.layout.nodes.iter().find(|n| n.block == id).unwrap().rect;
+        let title = |rect: Rect| pos2(rect.center().x, rect.top() + 8.0) + on_screen;
+        let (a, b) = (node(&view, "a"), node(&view, "b"));
+        let shown = texts(&mut view, title(a));
+        assert!(shown.contains("Makes a sound.") && !shown.contains("Double-click"), "{shown}");
+        let shown = texts(&mut view, title(b));
+        assert!(shown.contains("Takes it.") && !shown.contains("And more.") && shown.contains("Double-click"), "{shown}");
+        let shown = texts(&mut view, pos2(900.0, 780.0));
+        assert!(!shown.contains("Takes it."), "beside every block: {shown}");
     }
 
     /// A click on a block selects it, one beside every block selects none;

@@ -467,6 +467,15 @@ pub trait CanvasViewer {
     /// Over everything (wires and nodes): labels on wires.
     fn foreground(&mut self, _ui: &mut Ui, _words: &CanvasText) {}
 
+    /// Whether resting the pointer on node `node` (beside its pins) shows a
+    /// tooltip.
+    fn has_tip(&mut self, _node: usize) -> bool {
+        false
+    }
+
+    /// Node `node`'s tooltip.
+    fn tip(&mut self, _node: usize, _ui: &mut Ui) {}
+
     /// Whether right-clicking node `node` opens a menu.
     fn has_node_menu(&mut self, _node: usize) -> bool {
         false
@@ -783,6 +792,14 @@ impl GraphCanvas {
                     }
                 }
                 viewer.decorate(i, rect, ui, &words);
+                // A pin's own tooltip is instead of the node's, not over it.
+                let on_pin = || {
+                    let at = response.hover_pos();
+                    inputs.iter().chain(&outputs).any(|&pin| at.is_some_and(|at| square(pin, 2.0 * PIN_RADIUS + 6.0).contains(at)))
+                };
+                if viewer.has_tip(i) && !on_pin() {
+                    response.clone().on_hover_ui(|ui| viewer.tip(i, ui));
+                }
                 if viewer.has_node_menu(i) {
                     response.context_menu(|ui| viewer.node_menu(i, node.pos, ui));
                 }

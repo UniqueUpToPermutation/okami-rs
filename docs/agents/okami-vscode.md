@@ -262,6 +262,8 @@ sidebar), ports `sign-in` / `sign-out`, mailboxes `mail` / `send`. The
 font is a lowest-priority fallback of the normal families (its glyphs are
 in the private use area), installed by every `show*` call (egui skips a
 font it has), so icons are just characters in strings.
+The pointer resting on a block shows its description as a tooltip (`CanvasViewer::tip`,
+`doc_text::show_opening`: about 600 characters of it, whole paragraphs).
 A click selects a block; one anywhere else but a lane's title selects none (the
 Properties view then shows no block).
 `show_details`: its name and type, its **Description**, then **Input** and
