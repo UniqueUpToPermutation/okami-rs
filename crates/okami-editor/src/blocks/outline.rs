@@ -1,18 +1,21 @@
 //! [`Outline`]: boxes round what's selected.
 
+use std::collections::HashSet;
+
 use okami_block::{Block, In, Io, Out, Ports};
 use okami_ecs::{Children, Entity, Parent, Query, WorldTransform};
 use okami_sim::{Csg, CsgShape, csg::Operation, object_solid};
 use okami_visual::{
-    CameraQuery, DebugDraw, Transform,
-    glam::{Mat4, Vec3, Vec4},
+    CameraQuery, DebugDraw, TextString, Transform,
+    glam::{Mat4, Vec2, Vec3, Vec4},
     skinned_mesh::SkinnedDraw,
-    sprite::SpriteDraw,
+    sprite::{Billboard, SpriteDraw},
     static_mesh::MeshDraw,
     okami_asset::Mesh,
+    text::TextDraw,
 };
 
-use super::{EDITED, Edited, PerTab, Selected};
+use super::{EDITED, Edited, ICONS, PerTab, Selected};
 
 /// The boxes round what's selected: the active entity's, the others'.
 const SELECTED_ACTIVE: Vec4 = Vec4::new(1.0, 0.8, 0.25, 1.0);
@@ -36,11 +39,18 @@ type SelectedQuery = Query<(Selected, Option<WorldTransform>, Option<SpriteDraw>
 type CsgShapes = Query<(CsgShape, Option<WorldTransform>, Option<Parent>)>;
 /// CSG objects: their primitives (in order), where they are.
 type CsgObjects = Query<(Csg, Option<Children>, Option<WorldTransform>)>;
-/// What draws a mesh, and where.
-type Drawn = Query<(WorldTransform, Option<MeshDraw>, Option<SkinnedDraw>)>;
+/// What draws a mesh, a sprite or text, and where.
+type Drawn = Query<(
+    WorldTransform,
+    Option<MeshDraw>,
+    Option<SkinnedDraw>,
+    Option<SpriteDraw>,
+    Option<TextDraw>,
+    Option<TextString>,
+)>;
 
 /// A box round each selected entity, on top (the active one brighter):
-/// one mesh's own (turned with it), the box holding all it draws (a group,
+/// one mesh's, sprite's or text's own (turned with it), the box holding all it draws (a group,
 /// a nested scene), or a small one where it is (nothing drawn), as big as
 /// its icon if it has one (a light, a camera, an `EditorIcon`). Drawn
 /// where things were as the step began (a step behind a drag), in the
@@ -51,6 +61,9 @@ pub struct Outline {
     pub selected: In<SelectedQuery>,
     #[input]
     pub drawn: In<Drawn>,
+    /// Whose sprites are icons: not what the scene draws.
+    #[input(requests = ICONS)]
+    pub icons: In<HashSet<Entity>>,
     #[input]
     pub children: In<Query<(Children,)>>,
     #[input]
@@ -102,26 +115,35 @@ impl Outline {
         }
     }
 
-    /// The boxes of the meshes `root` and everything under it draw, each
-    /// as the world matrix of a unit cube (−0.5..0.5) round its mesh.
+    /// The boxes of the meshes, sprites and texts `root` and everything
+    /// under it draw, each as the world matrix of a unit cube (−0.5..0.5)
+    /// round it.
     fn drawn_boxes(&self, io: &Io, root: Entity) -> Vec<Mat4> {
         let (drawn, children) = (io.read(self.drawn), io.read(self.children));
         let (drawn, children) = (drawn.view(), children.view());
+        let icons = io.read(self.icons);
         let mut boxes = Vec::new();
         let mut stack = vec![root];
         while let Some(entity) = stack.pop() {
             // Its mesh's bounds, once loaded.
             let bounds = |mesh: &Mesh| (mesh.vertices > 0).then_some((mesh.min, mesh.max));
-            if let Some((world, mesh, skinned)) = drawn.get(entity) {
+            if let Some((world, mesh, skinned, sprite, text, string)) = drawn.get(entity) {
+                let world = world.matrix();
+                if let Some(sprite) = sprite.filter(|_| !icons.contains(&entity)) {
+                    boxes.push(sprite_box(sprite, world));
+                }
+                if let (Some(text), Some(string)) = (text, string)
+                    && let Some(bounds) = text.local_bounds(string.as_str())
+                {
+                    boxes.push(world * unit_cube_round(bounds.min, bounds.max));
+                }
                 let mesh = match (mesh, skinned) {
                     (Some(draw), _) => draw.mesh.get().and_then(bounds),
                     (None, Some(draw)) => draw.mesh.get().and_then(bounds),
                     (None, None) => None,
                 };
                 if let Some((min, max)) = mesh {
-                    // A flat mesh (a floor) still gets a box to see.
-                    let size = (max - min).max(Vec3::splat(1e-3));
-                    boxes.push(world.matrix() * Mat4::from_translation((min + max) * 0.5) * Mat4::from_scale(size));
+                    boxes.push(world * unit_cube_round(min, max));
                 }
             }
             if let Some((kids,)) = children.get(entity) {
@@ -225,10 +247,58 @@ impl Block for Outline {
     }
 }
 
+/// What places a unit cube (−0.5..0.5) round `min..max`.
+fn unit_cube_round(min: Vec3, max: Vec3) -> Mat4 {
+    // Something flat (a floor, a sprite) still gets a box to see.
+    Mat4::from_translation((min + max) * 0.5) * Mat4::from_scale((max - min).max(Vec3::splat(1e-3)))
+}
+
+/// A sprite's box, as the world matrix of a unit cube: its quad, turned
+/// and spun with it. A billboard's holds it whichever way it faces.
+fn sprite_box(sprite: &SpriteDraw, world: Mat4) -> Mat4 {
+    if sprite.billboard != Billboard::Fixed {
+        let bounds = sprite.world_bounds(world);
+        return unit_cube_round(bounds.min, bounds.max);
+    }
+    let corner = |at: Vec2| ((at - sprite.anchor) * sprite.size).extend(0.0);
+    let (a, b) = (corner(Vec2::ZERO), corner(Vec2::ONE));
+    world * Mat4::from_rotation_z(sprite.spin) * unit_cube_round(a.min(b), a.max(b))
+}
+
 /// A CSG primitive's edges, placed by `world`: a box's twelve, a wedge's
 /// nine, a mesh's every one.
 fn shape_edges(shape: &CsgShape, world: Mat4) -> Vec<(Vec3, Vec3)> {
     let primitive = shape.primitive();
     let corners: Vec<Vec3> = primitive.corners().into_iter().map(|c| world.transform_point3(c)).collect();
     primitive.edges().into_iter().filter_map(|[a, b]| Some((*corners.get(a)?, *corners.get(b)?))).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use okami_visual::okami_asset::{ContentPort, Registry, import::MaterialImporter};
+
+    /// Where a box's low and high corners are.
+    fn corners(sprite: &SpriteDraw, world: Mat4) -> (Vec3, Vec3) {
+        let cube = sprite_box(sprite, world);
+        (cube.transform_point3(Vec3::splat(-0.5)), cube.transform_point3(Vec3::splat(0.5)))
+    }
+
+    fn near(a: Vec3, b: Vec3) -> bool {
+        a.abs_diff_eq(b, 2e-3) // a flat box is 1e-3 thick
+    }
+
+    #[test]
+    fn a_sprites_box_is_its_quad() {
+        // Hanging from its top middle, as the menu's pictures do.
+        let material = Registry::new().load(&ContentPort::direct::<MaterialImporter>("", |_| {}), "none");
+        let sprite = SpriteDraw::new(material).with_size(Vec2::new(4.0, 2.0)).with_anchor(Vec2::new(0.5, 1.0));
+        let (low, high) = corners(&sprite, Mat4::from_translation(Vec3::new(10.0, 5.0, 0.0)));
+        assert!(near(low, Vec3::new(8.0, 3.0, 0.0)) && near(high, Vec3::new(12.0, 5.0, 0.0)), "{low} {high}");
+
+        // Spun a quarter turn about its anchor: it reaches out to +X.
+        let spun = sprite.clone().with_spin(std::f32::consts::FRAC_PI_2);
+        let (low, high) = corners(&spun, Mat4::IDENTITY);
+        assert!(near(low, Vec3::new(2.0, -2.0, 0.0)) && near(high, Vec3::new(0.0, 2.0, 0.0)), "{low} {high}");
+    }
 }

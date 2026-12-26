@@ -280,9 +280,13 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
   own icon, else a camera), not for one within 1.5 units of the view's eye (from Home the
   view is there); not while playing (the game gets none).
 - `outline` (`Outline`, on top, 3 px): a box round each selected entity,
-  the active one brighter: one mesh's bounds turned with it; several (a
+  the active one brighter: one mesh's bounds, sprite's quad (its anchor and
+  spin counted; a billboard's box holds it whichever way it faces) or text's
+  glyphs (`TextDraw::local_bounds`), turned with it; several (a
   group, a nested scene, down its `Children`) one world box; nothing drawn
-  (a light, a camera) a 0.3 marker box, but not round the eye. It reads
+  (a light, a camera) a 0.3 marker box, or one as big as its icon, but not
+  round the eye. Icons (tag `ICONS`, said by `icons`) don't count as drawn: a
+  light in a group doesn't make its box bigger. It reads
   the world as the step began: a step behind a drag.
   A CSG primitive is drawn as its shape's edges instead, and its object's
   subtract and intersect primitives as red and blue wireframes. A selected
