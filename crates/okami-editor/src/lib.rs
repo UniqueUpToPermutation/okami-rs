@@ -978,14 +978,14 @@ impl Drop for Session {
 /// ([`live_render_settings`]).
 pub fn live_settings(render_module: &str) -> Vec<okami_protocol::scene::SettingsSection> {
     use okami_content::{PropertiesExt, infer_properties};
-    use okami_protocol::content::PropertyEditor;
+    use okami_protocol::content::{PropertyEditor, PropertyValue};
     let shadows = infer_properties(&okami_visual::ShadowSettings::default())
         .doc("distance", "How far from the camera shadows reach, in world units. Beyond it things are lit (shadows fade out over the last tenth). Smaller is sharper.")
         .doc("cascades", "How many shadow maps share that distance: each covers a slice of the view, near ones small and sharp, far ones large and coarse.")
         .doc("map_size", "Each shadow map's size, in texels each way. Bigger is sharper and uses more memory (4 bytes a texel, per cascade).")
         .editor("distance", PropertyEditor::Float { min: Some(1.0), max: Some(500.0) })
         .editor("cascades", PropertyEditor::Int { min: Some(1), max: Some(okami_visual::MAX_CASCADES as i64) })
-        .editor("map_size", PropertyEditor::Int { min: Some(256), max: Some(8192) });
+        .editor("map_size", PropertyEditor::Choice { options: okami_visual::SHADOW_MAP_SIZES.map(|size| PropertyValue::Int(size.into())).into() });
     vec![
         okami_protocol::scene::SettingsSection {
             module: render_module.to_owned(),

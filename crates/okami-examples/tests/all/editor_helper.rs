@@ -176,6 +176,7 @@ fn the_helper_runs_as_workstreams_speaking_through_its_pipes() {
     assert_eq!((shadows["module"].as_str(), shadows["path"][0].as_str()), (Some("render"), Some("shadows")), "{ready:#}");
     let names: Vec<_> = shadows["properties"].as_array().unwrap().iter().filter_map(|p| p["name"].as_str()).collect();
     assert_eq!(names, ["distance", "cascades", "map_size"]);
+    assert_eq!(shadows["properties"][2]["options"], serde_json::json!([512, 1024, 1536, 2048]));
     shown.say(serde_json::json!({"type": "request_snapshot"}));
     shown.say(serde_json::json!({"type": "resize", "width": 160, "height": 120}));
     shown.say(serde_json::json!({"type": "scene", "text": SCENE}));

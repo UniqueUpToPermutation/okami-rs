@@ -114,8 +114,8 @@ pub enum PropertyEditor {
         #[serde(default)]
         multiline: bool,
     },
-    /// One of these strings.
-    Choice { options: Vec<String> },
+    /// One of these values, picked from a list.
+    Choice { options: Vec<PropertyValue> },
 }
 
 impl PropertyEditor {
@@ -149,6 +149,9 @@ mod tests {
             r#"{"name":"glyph_px","doc":"Atlas pixels per em.","default":48.0,"editor":"float","min":8.0}"#
         );
         assert_eq!(serde_json::from_str::<PropertySchema>(&json).unwrap(), property);
+        // A choice's options are plain values, of the setting's own type.
+        let choice = PropertyEditor::Choice { options: vec![PropertyValue::Int(512), PropertyValue::Text("x".into())] };
+        assert_eq!(serde_json::to_string(&choice).unwrap(), r#"{"editor":"choice","options":[512,"x"]}"#);
         // Untagged values keep their types.
         let values: Vec<PropertyValue> = serde_json::from_str(r#"[true, 3, 3.5, "x"]"#).unwrap();
         assert_eq!(

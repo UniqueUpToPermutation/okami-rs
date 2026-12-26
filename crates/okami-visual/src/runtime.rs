@@ -9,7 +9,7 @@
 //! [modules.render.shadows]     # how the scene's shadow-casting light draws them
 //! distance = 30.0              # how far from the camera shadows reach
 //! cascades = 4                 # shadow maps sharing that distance (1 to 4): near ones sharp
-//! map_size = 1024              # each map's size, in texels each way
+//! map_size = 1024              # each map's size, in texels each way: 512, 1024, 1536 or 2048
 //! ```
 //!
 //! ```text

@@ -227,12 +227,21 @@ fn editor(ui: &mut Ui, property: &Property<'_>) -> Option<PropertyValue> {
             ui.add(edit).changed().then_some(PropertyValue::Text(text))
         }
         PropertyEditor::Choice { options } => {
-            let PropertyValue::Text(chosen) = current else { return mismatch(ui, current) };
+            // Another value of the right type (a hand-edited file) is shown
+            // as it is, until one of the options is picked.
+            let same_type = |option: &PropertyValue| std::mem::discriminant(option) == std::mem::discriminant(current);
+            if !options.iter().any(same_type) {
+                return mismatch(ui, current);
+            }
+            let text = |value: &PropertyValue| match value {
+                PropertyValue::Text(text) => text.clone(),
+                other => other.display(),
+            };
             let mut picked = None;
-            egui::ComboBox::from_id_salt("choice").selected_text(chosen.as_str()).show_ui(ui, |ui| {
+            egui::ComboBox::from_id_salt("choice").selected_text(text(current)).show_ui(ui, |ui| {
                 for option in options {
-                    if ui.selectable_label(option == chosen, option).clicked() && option != chosen {
-                        picked = Some(PropertyValue::Text(option.clone()));
+                    if ui.selectable_label(option == current, text(option)).clicked() && option != current {
+                        picked = Some(option.clone());
                     }
                 }
             });
@@ -328,7 +337,9 @@ mod tests {
             schema("free", PropertyValue::Int(3), PropertyEditor::Int { min: None, max: None }),
             schema("scale", PropertyValue::Float(1.0), PropertyEditor::Float { min: Some(0.0), max: Some(2.0) }),
             schema("chars", PropertyValue::Text("abc".into()), PropertyEditor::Text { multiline: true }),
-            schema("mode", PropertyValue::Text("a".into()), PropertyEditor::Choice { options: vec!["a".into(), "b".into()] }),
+            schema("mode", PropertyValue::Text("a".into()), PropertyEditor::Choice { options: ["a", "b"].map(|o| PropertyValue::Text(o.into())).into() }),
+            schema("size", PropertyValue::Int(1024), PropertyEditor::Choice { options: [512, 1024].map(PropertyValue::Int).into() }),
+            schema("odd_size", PropertyValue::Int(700), PropertyEditor::Choice { options: [512, 1024].map(PropertyValue::Int).into() }),
         ];
         let mut rows: Vec<Property<'_>> = schemas
             .iter()
