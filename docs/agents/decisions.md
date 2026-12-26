@@ -4027,6 +4027,13 @@ the editor test caught the floor missing for a frame. The meshes waited
 for exist already (made in code), so the wait is only their mail's trip;
 the limit matters only on a machine so overloaded a slow frame beats a hole.
 
+CI runs on `main` again after each merge, for its cache alone: the owner asked
+to reuse compilation, most of it dependencies. Each new pull request started
+from nothing, since GitHub shares only `main`'s caches between them (on Linux,
+clippy took 185 s without the cache and 16 s with it). `cache-on-failure` stays
+off: a run stopped partway would leave a half-filled cache in use until
+`Cargo.lock` changes.
+
 ## 2026-12-25: okami in the browser, compiling first
 
 The owner asked what the web would take, then for the design and the compile

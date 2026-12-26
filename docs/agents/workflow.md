@@ -81,7 +81,7 @@ its runners cost nothing):
   request cancels its older run. `main`'s ruleset requires the check
   `CI result` to pass, and the branch to be up to date with `main`, before
   a pull request merges, so what was tested is what lands; `main` itself
-  takes no pushes. So an agent can't push to `main`: finished work goes on
+  takes no direct pushes. So an agent can't push to `main`: finished work goes on
   a branch, pushed, and into a pull request the owner merges.
 - **The required check is `CI result`** alone: a last job that needs the
   others and fails unless each passed, one name to require however the
@@ -100,7 +100,10 @@ its runners cost nothing):
 - **Linux packages:** `libasound2-dev` (cpal, midir), `libudev-dev`,
   `pkg-config`.
 - Debug info and incremental builds are off in CI (smaller, faster), and
-  `Swatinem/rust-cache` keeps the build between runs.
+  `Swatinem/rust-cache` keeps the compiled dependencies between runs (not
+  okami's own crates). CI also runs on every push to `main` (each merge) to fill
+  that cache: a pull request can use `main`'s caches, never another pull
+  request's.
 
 ## Shell quirks
 

@@ -1,12 +1,17 @@
 # okami's CI: clippy and every test on Linux, Windows and macOS, a type-check for
 # the web, and the VS Code extension's tests. Run for pull requests into main (main's ruleset requires
-# `CI result` before merging, the branch up to date with main) and by hand
+# `CI result` before merging, the branch up to date with main), on main itself
+# after a merge (for its cache), and by hand
 # (Actions ▸ CI ▸ Run workflow, on any branch). See docs/agents/workflow.md,
 # "CI".
 name: CI
 
 on:
   pull_request:
+    branches: [main]
+  # To fill the cache of compiled dependencies: GitHub lets a pull request use
+  # main's caches, but never another pull request's.
+  push:
     branches: [main]
   workflow_dispatch:
 
