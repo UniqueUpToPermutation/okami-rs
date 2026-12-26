@@ -42,6 +42,12 @@ blocks, port marks, order edges and `MergeMode::Drain`
   `World::load_snapshot`. Loading logs only what differs, by the storages' stamps, for
   `Changed` and deltas; keeps the order components are gone through; starts histories
   over. Cost: a clone of everything each time (nothing is shared yet).
+- `marks.rs`: `Client` and `Predicted` (design/multiplayer.md §3), inherited
+  (`World::is_client`, `is_predicted`: not under a `Client`). `World::is_again`: the frame
+  was stepped already. Then `is_left_alone(entity)` for `Client` ones: the stores drop
+  writes to them (not `WorldTransform`, which follows a parent that is stepped again), and
+  `PropagateTransforms` doesn't count their dropped `Transform`s. `load_snapshot` copies
+  them over the snapshot's storages and mends their parents' `Children` and the tags.
 - `storage.rs`: `SparseSet<T>` (pages of 1024 sparse slots made on first
   use, dense `entities`, `values` and `stamps` (which write each is of, unique in the
   process: equal stamps, equal values), swap-remove keeps them dense),

@@ -252,11 +252,18 @@ impl Resolve {
 
 fn apply_store<T: Component>(buffer: &mut dyn Any, world: &mut World, resolve: &mut Resolve) {
     let Some(store) = buffer.downcast_mut::<Store<T>>() else { return };
-    for (entity, value) in store.writes.drain(..) {
-        let applied = match (resolve.real(entity), value) {
+    for (written, value) in store.writes.drain(..) {
+        let applied = match (resolve.real(written), value) {
+            (Some(entity), _) if world.drops::<T>(entity) => continue,
             (Some(entity), Some(mut value)) => {
                 // A value may refer to placeholders too (a `Parent`).
                 value.map_entities(&mut |e| resolve.real(e).unwrap_or(e));
+                // Made again under what's left alone, which has the first already.
+                let under = (&value as &dyn Any).downcast_ref::<Parent>();
+                if written.is_placeholder() && under.is_some_and(|p| world.is_left_alone(p.get())) {
+                    world.despawn(entity);
+                    continue;
+                }
                 world.insert(entity, value)
             }
             (Some(entity), None) => {
@@ -274,7 +281,11 @@ fn apply_store<T: Component>(buffer: &mut dyn Any, world: &mut World, resolve: &
 fn apply_dynamic_store(buffer: &mut dyn Any, world: &mut World, resolve: &mut Resolve) {
     let Some(store) = buffer.downcast_mut::<DynamicStore>() else { return };
     for (entity, value) in store.writes.drain(..) {
-        if !resolve.real(entity).is_some_and(|entity| value.insert_into(world, entity)) {
+        let entity = resolve.real(entity);
+        if entity.is_some_and(|entity| world.is_left_alone(entity)) {
+            continue;
+        }
+        if !entity.is_some_and(|entity| value.insert_into(world, entity)) {
             world.count_dropped();
         }
     }
@@ -321,7 +332,11 @@ fn apply_instantiate(buffer: &mut dyn Any, world: &mut World, resolve: &mut Reso
 fn apply_despawn(buffer: &mut dyn Any, world: &mut World, resolve: &mut Resolve) {
     let Some(despawn) = buffer.downcast_mut::<Despawn>() else { return };
     for entity in despawn.entities.drain(..) {
-        let gone = resolve.real(entity).is_some_and(|entity| world.despawn(entity));
+        let entity = resolve.real(entity);
+        if entity.is_some_and(|entity| world.is_left_alone(entity)) {
+            continue;
+        }
+        let gone = entity.is_some_and(|entity| world.despawn(entity));
         if !gone {
             world.count_dropped();
         }

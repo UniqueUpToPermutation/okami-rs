@@ -3,14 +3,20 @@
 //! a type ([`To`]).
 //!
 //! ```text
-//!  ui: a controller ── mail (SIGNALS) ──▶ PlayerInput ─ recorded by step ─┬─ PLAYER_INPUT ──▶ the game's blocks
-//!                                                                         └─ Messages ─┐
-//!  sim: a game's block ─────────────────────────────────────── Messages<SignalMail> ───┴──▶ RunBehaviours
+//!  ui: a controller ── mail (SIGNALS) ──▶ PlayerInput ── PLAYER_INPUT ─┬─▶ the game's blocks
+//!                                         records by step             └─▶ RunBehaviours ◀── Messages ── the game's blocks
+//!                                              ▲                              │
+//!                                              └── mail: what `Client` entities sent in ──┘
 //! ```
 //!
 //! The sim's blocks never see a key: a signal comes the same from a
 //! keyboard, a touch screen, another computer, or the record
 //! (docs/design/multiplayer.md §4).
+//!
+//! **What's recorded is what enters the predicted entities from outside them**:
+//! from another workstream, or from a [`Client`](okami_ecs::Client) entity; and in
+//! which **wave** of its step ([`RunBehaviours`](crate::RunBehaviours)), to be heard in
+//! the same one when the step is stepped again.
 
 use std::{any::TypeId, collections::VecDeque};
 
@@ -19,7 +25,6 @@ use okami_block::{Block, In, Inbox, Io, Out, Ports, Tag};
 use okami_ecs::{Behaviour, Entity, Query, World};
 use okami_engine::Controller;
 
-use crate::{Messages, SIM_CLOCK, SimStep};
 
 /// Where another workstream (a controller, beside the window) sends signals:
 /// `#[outbox(requests = SIGNALS)] signals: Outbox<SignalMail>`, to
@@ -27,8 +32,11 @@ use crate::{Messages, SIM_CLOCK, SimStep};
 /// `#[output] signals: Out<Messages<SignalMail>>` ([`Messages`]).
 pub const SIGNALS: Tag<SignalMail> = Tag::named("okami_sim::signals");
 
-/// What came from outside for this step ([`PlayerInput`]'s).
+/// What enters from outside in this step ([`PlayerInput`]'s).
 pub const PLAYER_INPUT: Tag<PlayerSignals> = Tag::named("okami_sim::player_input");
+
+/// What [`RunBehaviours`](crate::RunBehaviours) found entering, for the record.
+pub(crate) const ENTERED: Tag<EnteredIn> = Tag::named("okami_sim::entered");
 
 /// Whom a signal is for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -74,100 +82,128 @@ impl SignalMail {
         Self { to: To::Each(TypeId::of::<C::Controls>()), signal: signal.into(), value, from: None }
     }
 
-    /// One for each entity it's for, as `world` is.
-    pub(crate) fn delivered(&self, world: &World) -> impl Iterator<Item = (Entity, SignalMail)> {
-        let to = self.to.entities(world).into_iter();
-        to.map(|entity| (entity, Self { to: To::Entity(entity), ..self.clone() }))
+    /// To each entity it's for, as `world` is.
+    pub(crate) fn delivered(&self, world: &World) -> impl Iterator<Item = Delivered> {
+        self.to.entities(world).into_iter().map(|to| Delivered {
+            wave: 0,
+            to,
+            signal: self.signal.clone(),
+            value: self.value.clone(),
+            from: self.from,
+        })
     }
+}
+
+/// A signal on its way to one entity, in one wave of a step.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Delivered {
+    pub wave: usize,
+    pub to: Entity,
+    pub signal: SignalName,
+    pub value: Value<Entity>,
+    pub from: Option<Entity>,
+}
+
+impl Delivered {
+    /// Whether it enters what's predicted from a `Client` entity.
+    pub fn enters(&self, world: &World) -> bool {
+        self.from.is_some_and(|from| world.is_client(from)) && world.is_predicted(self.to)
+    }
+}
+
+/// What entered in the step that was `frame`.
+#[derive(Clone, Debug)]
+pub(crate) struct EnteredIn {
+    pub frame: u64,
+    pub signals: Vec<Delivered>,
 }
 
 /// This step's signals from outside ([`PLAYER_INPUT`]), in the order they
 /// came, by the entity each reached.
 #[derive(Clone, Debug, Default)]
-pub struct PlayerSignals(Vec<(Entity, SignalMail)>);
+pub struct PlayerSignals(pub(crate) Vec<Delivered>);
 
 impl PlayerSignals {
-    /// Those of the game's `S` that reached `entity`, in order.
+    /// Those of the game's `S` that reached `entity` from another workstream,
+    /// in order. (What a `Client` entity sent, only behaviours hear.)
     pub fn heard_by<S: BehaviourEnum>(&self, entity: Entity) -> impl Iterator<Item = (S, &Value<Entity>)> {
-        let mine = self.0.iter().filter(move |(to, _)| *to == entity);
-        mine.filter_map(|(_, mail)| Some((S::by_name(mail.signal.as_str())?, &mail.value)))
+        let mine = self.0.iter().filter(move |s| s.to == entity && s.wave == 0);
+        mine.filter_map(|s| Some((S::by_name(s.signal.as_str())?, &s.value)))
     }
 }
 
 /// How many steps are remembered: ten seconds of a server's 60 a second.
 const REMEMBERED: u64 = 600;
 
-/// What came in each step, while steps are numbered.
+/// What entered the predicted entities in each step, while steps are numbered:
+/// those something did, oldest first.
 #[derive(Debug, Default)]
-struct Record {
-    /// The newest step there's a record of (perhaps that nothing came).
-    newest: Option<u64>,
-    /// Those something came in, oldest first.
-    steps: VecDeque<(u64, Vec<SignalMail>)>,
-}
+struct Record(VecDeque<EnteredIn>);
 
 impl Record {
-    /// What came in `step`: what's recorded, if it's stepped again; else what
-    /// `arrived` gives, recorded.
-    fn at(&mut self, step: &SimStep, arrived: impl FnOnce() -> Vec<SignalMail>) -> Vec<SignalMail> {
-        if !step.numbered || step.index == 0 {
-            // Never gone back to; or a new game.
-            *self = Self::default();
-            return arrived();
+    fn add(&mut self, entered: EnteredIn) {
+        if entered.signals.is_empty() {
+            return;
         }
-        if self.newest.is_some_and(|newest| step.index <= newest) {
-            let found = self.steps.iter().find(|(at, _)| *at == step.index);
-            return found.map(|(_, signals)| signals.clone()).unwrap_or_default();
+        while self.0.front().is_some_and(|e| e.frame + REMEMBERED <= entered.frame) {
+            self.0.pop_front();
         }
-        self.newest = Some(step.index);
-        while self.steps.front().is_some_and(|(at, _)| at + REMEMBERED <= step.index) {
-            self.steps.pop_front();
+        match self.0.back_mut() {
+            Some(last) if last.frame == entered.frame => last.signals.extend(entered.signals),
+            _ => self.0.push_back(entered),
         }
-        let signals = arrived();
-        if !signals.is_empty() {
-            self.steps.push_back((step.index, signals.clone()));
-        }
-        signals
+    }
+
+    fn of(&self, frame: u64) -> Vec<Delivered> {
+        self.0.iter().find(|e| e.frame == frame).map(|e| e.signals.clone()).unwrap_or_default()
     }
 }
 
 /// The signals from outside the sim: what the players' controllers say. Given
-/// to the game's blocks ([`PLAYER_INPUT`]) and to behaviours, this step.
+/// to the game's blocks and to behaviours ([`PLAYER_INPUT`]), this step.
 ///
-/// While steps are numbered (a fixed tick) what came is **recorded** by step.
-/// A step gone back to gets what it had, not what has come since, which waits
-/// for the next new one; whom it's for is asked of the world stepped. The record is this block's and not the world's: it's
-/// what happened outside, and going back mustn't change it.
+/// While steps are numbered (a fixed tick), those that land on a
+/// [`Predicted`](okami_ecs::Predicted) entity are **recorded** by step, and so
+/// are those a [`Client`](okami_ecs::Client) entity's behaviours send one, with
+/// their wave. A step stepped again gets what's recorded of it, not what has
+/// come since, which waits for the next new one. The record is this block's and
+/// not the world's: it's what happened outside, and going back mustn't change it.
 #[derive(Ports, Default)]
 pub struct PlayerInput {
-    #[input(requests = SIM_CLOCK)]
-    pub step: In<SimStep>,
     #[inbox(capacity = 256, provides = SIGNALS)]
     pub arrived: Inbox<SignalMail>,
-    /// For the world: who has what a controller controls.
+    /// What entered in the step before, from this client's own entities.
+    #[inbox(capacity = 16, provides = ENTERED)]
+    pub(crate) entered: Inbox<EnteredIn>,
+    /// For the world: who has what a controller controls, and what's predicted.
     #[input]
     pub world: In<Query<(Behaviour,)>>,
     #[output(provides = PLAYER_INPUT)]
     pub input: Out<PlayerSignals>,
-    /// To the behaviours.
-    #[output]
-    pub signals: Out<Messages<SignalMail>>,
     record: Record,
 }
 
 #[okami_block::block]
 impl Block for PlayerInput {
     fn process(&mut self, io: &Io) {
-        let step = *io.read(self.step);
-        let came = self.record.at(&step, || io.receive(self.arrived).collect());
-        let (mut input, mut signals) = (io.write(self.input), io.write(self.signals));
+        io.receive(self.entered).for_each(|entered| self.record.add(entered));
+        let mut input = io.write(self.input);
         input.0.clear();
         let query = io.read(self.world);
         let view = query.view();
         let Some(world) = view.world() else { return };
-        for (entity, mail) in came.iter().flat_map(|mail| mail.delivered(world)) {
-            signals.send(mail.clone());
-            input.0.push((entity, mail));
+        if let Some(frame) = world.frame().filter(|_| world.is_again()) {
+            input.0 = self.record.of(frame);
+            return;
+        }
+        input.0.extend(io.receive(self.arrived).flat_map(|mail| mail.delivered(world).collect::<Vec<_>>()));
+        match world.frame() {
+            Some(frame) if frame > 0 => {
+                let signals = input.0.iter().filter(|s| world.is_predicted(s.to)).cloned().collect();
+                self.record.add(EnteredIn { frame, signals });
+            }
+            // Never gone back to; or a new game.
+            _ => self.record = Record::default(),
         }
     }
 }
@@ -176,31 +212,21 @@ impl Block for PlayerInput {
 mod tests {
     use super::*;
 
-    fn said(name: &str) -> Vec<SignalMail> {
-        let signal = SignalName::from_file(name.into());
-        vec![SignalMail { to: To::Each(TypeId::of::<Behaviour>()), signal, value: Value::None, from: None }]
-    }
-
     #[test]
-    fn a_step_gone_back_to_gets_what_it_had() {
+    fn the_record_keeps_ten_seconds() {
+        let mut world = World::new();
+        let to = world.spawn();
+        let said = |name: &str, wave| Delivered { wave, to, signal: SignalName::from_file(name.into()), value: Value::None, from: None };
         let mut record = Record::default();
-        let step = |index| SimStep { index, numbered: true, ..SimStep::default() };
-        assert_eq!(record.at(&step(1), || said("jump")), said("jump"));
-        assert_eq!(record.at(&step(2), Vec::new), []);
-        assert_eq!(record.at(&step(3), || said("run")), said("run"));
-        // Back to before 1: what comes meanwhile isn't taken.
-        let later = || -> Vec<SignalMail> { panic!("it waits for a new step") };
-        assert_eq!(record.at(&step(1), later), said("jump"));
-        assert_eq!(record.at(&step(2), later), []);
-        assert_eq!(record.at(&step(3), later), said("run"));
-        assert_eq!(record.at(&step(4), || said("stop")), said("stop"));
-        // Long after, the oldest are forgotten.
-        record.at(&step(2 + REMEMBERED), Vec::new);
-        assert_eq!(record.steps.front().unwrap().0, 3);
-        // A new game, and steps that aren't numbered: nothing to go back to.
-        assert_eq!(record.at(&step(0), || said("jump")), said("jump"));
-        assert_eq!(record.at(&step(1), || said("run")), said("run"));
-        assert_eq!(record.at(&SimStep { index: 1, ..SimStep::default() }, || said("stop")), said("stop"));
-        assert!(record.newest.is_none() && record.steps.is_empty());
+        let mut add = |frame, signals| record.add(EnteredIn { frame, signals });
+        add(1, vec![said("jump", 0)]);
+        add(2, Vec::new());
+        add(3, vec![said("run", 0)]);
+        // From behaviours, later.
+        add(3, vec![said("move", 1)]);
+        add(2 + REMEMBERED, vec![said("stop", 0)]);
+        assert_eq!(record.of(3), [said("run", 0), said("move", 1)]);
+        assert_eq!(record.of(2), []);
+        assert_eq!(record.of(1), [], "forgotten");
     }
 }

@@ -188,6 +188,7 @@ impl World {
     /// The changes from now on are `frame`'s: the sim's step, say. Frames go
     /// up; going back (another sim's) forgets the histories.
     pub fn set_frame(&mut self, frame: u64) {
+        self.note_frame(frame);
         let before = self.frame.replace(frame);
         let Some(before) = before.filter(|&b| b != frame) else { return };
         // What was shown on its way there has arrived.
@@ -204,6 +205,7 @@ impl World {
     /// Its changes aren't on any frame from now on (steps as long as they
     /// take, that nobody goes back to). Forgets the histories.
     pub fn stop_frames(&mut self) {
+        (self.newest, self.again) = (None, false);
         if self.frame.take().is_some() {
             self.touch_shown();
             self.histories.values_mut().for_each(|history| history.clear());

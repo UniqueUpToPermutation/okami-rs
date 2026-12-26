@@ -218,7 +218,9 @@ impl Block for DatabaseLoad {
 ///
 /// 1. Applies what blocks wrote (`Out<Store<..>>`, spawns, despawns), every
 ///    writer in the order they ran: spawns first, then writes, then
-///    despawns. Two blocks writing one component: the later one wins.
+///    despawns. Two blocks writing one component: the later one wins. In a
+///    step stepped again, what's written to a [`Client`](crate::Client)
+///    entity is dropped.
 /// 2. Expands prefabs whose scene has loaded (the scene's entities become
 ///    the prefab's children) and gives new entities their world position,
 ///    so they appear where they belong on their first frame.

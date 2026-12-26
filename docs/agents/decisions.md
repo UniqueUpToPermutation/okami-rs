@@ -4226,6 +4226,13 @@ The platformer and the maze have one; the blocks puzzle and the menu are clicks 
 **2026-12-26: What a client sends is what enters its predicted entities from outside**
 (owner): signals from another workstream, or from a client-only entity. So the blocks
 scene's controller (mouse, ray, hints) can be client-only, and `move` is what's sent.
-Recording is by that crossing, not by the inbox it came through. Design only for now
-(multiplayer.md §4): the client-only behaviours run before the predicted ones, so that a
-live tick, one stepped again and the server's all hear input at the same place.
+Recording is by that crossing, not by the inbox it came through (multiplayer.md §4).
+
+- **With the wave it was heard in** (owner), so a step stepped again, and the server's,
+  hear it in the same one. Rather than run all client-only behaviours first: they can
+  answer the predicted ones within the tick.
+- **`Client` entities are left alone by a step stepped again**, in one place: database
+  store drops writes to them, and a snapshot loaded leaves them as they are. A game's own
+  blocks needn't know.
+- **The record is mailed, not shared**: `RunBehaviours` runs after `PlayerInput`, so what
+  it found entering is in the record when the next step begins, soon enough.

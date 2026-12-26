@@ -191,10 +191,14 @@ chunk generator's count of edits (`rebuild_after` over 1); a brush set still loa
 Tests: `tests/rewind.rs`, and okami-demos' `platformer/tests/rewind.rs` (through
 `Headless::sim()`): a new game should have one like it.
 
-**Players' input is recorded** (`signals.rs`, `PlayerInput`; design/multiplayer.md §4): a
-step gone back to gets the signals it had, so a test presses keys once. What comes while
+**What enters the predicted entities is recorded** (`signals.rs`, `PlayerInput`;
+design/multiplayer.md §4): from another workstream (`SIGNALS`, wave 0), or sent by a
+`Client` entity's behaviours, in the wave it was heard in (`RunBehaviours` finds those, and
+mails them to the record, `ENTERED`, there when the next step begins). Only what lands on
+a `Predicted` entity: a new game marks its players. A step gone back to gets the signals
+it had, so a test presses keys once. What comes while
 steps are played again waits in the inbox for the next new one. Input by `KEY_INPUT` mail or
-`on_key` isn't recorded.
+`on_key` isn't recorded: it's for `Client` entities, which aren't stepped again.
 
 ## Timing: a step per frame, or a fixed tick
 

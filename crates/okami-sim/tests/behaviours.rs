@@ -830,6 +830,89 @@ add = { op = "set_var", var = "heard", value = { op = "add", a = "heard", b = "l
     assert_eq!(heard, [1.0, 2.0, 2.0, 0.0].map(okami_behaviour::Value::Number));
 }
 
+/// What a `Client` entity sends a `Predicted` one is recorded with its wave:
+/// stepped again, the predicted one hears the same in the same wave, and the
+/// client's own goes on from where it is.
+#[test]
+fn what_enters_the_predicted_is_heard_in_its_wave_again() {
+    // The controller asks itself first, so its `look` is heard in wave 2. The
+    // player's own, a hundred, in the same wave, after it: that's the last.
+    enters_again("ask", |last| last == 100.0);
+    // Or in wave 1, before it.
+    enters_again("tell", |last| last < 100.0);
+}
+
+fn enters_again(tick: &str, last: fn(f32) -> bool) {
+    let text = r#"
+[[entity]]
+name = "controller"
+[entity.Transform]
+[entity.Client]
+[entity.Behaviour]
+graph = "control"
+
+[[entity]]
+name = "player"
+[entity.Transform]
+[entity.Predicted]
+[entity.Behaviour]
+graph = "play"
+
+[behaviours.control.variables]
+steps = 0
+[behaviours.control.nodes]
+tick = { op = "on_tick", then = ["count", "ask"] }
+count = { op = "set_var", var = "steps", value = { op = "add", a = "steps", b = 1 } }
+ask = { op = "send", signal = "arrived", to = "self" }
+asked = { op = "on", signal = "arrived", then = "tell" }
+player = { op = "entity", name = "player" }
+tell = { op = "send", signal = "look", to = "player", value = "steps" }
+
+[behaviours.play.variables]
+sum = 0
+last = 0
+first = 0
+[behaviours.play.nodes]
+tick = { op = "on_tick", then = "TICK" }
+ask = { op = "send", signal = "arrived", to = "self" }
+asked = { op = "on", signal = "arrived", then = "tell" }
+tell = { op = "send", signal = "look", to = "self", value = 100 }
+look = { op = "on", signal = "look", then = ["keep", "which"] }
+keep = { op = "set_var", var = "last", value = "look.value" }
+which = { op = "branch", if = { op = "lt", a = "look.value", b = 100 }, then = "add" }
+add = { op = "set_var", var = "sum", value = { op = "add", a = "sum", b = "look.value" } }
+"#;
+    let ecs = Ecs::new();
+    let mut ws = sim_of(&ecs, &text.replace("TICK", tick));
+    let var = |name: &str, var| match ecs.world().get::<Behaviour>(named(&ecs, name)).unwrap().variable(0, var) {
+        okami_behaviour::Value::Number(n) => n,
+        other => panic!("{other:?}"),
+    };
+    // Variables are in the order of their names.
+    let player = || (var("player", 1), var("player", 2));
+    (0..4).for_each(|_| ws.step());
+    let snapshot = ecs.world().snapshot();
+    let (steps, before) = (var("controller", 0), player());
+    let after: Vec<_> = (0..5).map(|_| { ws.step(); player() }).collect();
+    assert_eq!(var("controller", 0), steps + 5.0);
+    assert!(after[4].1 > before.1 + 5.0, "it was told something: {after:?}");
+    assert!(after.iter().all(|a| last(a.0)), "{tick}: {after:?}");
+
+    for _ in 0..2 {
+        ecs.world_mut().load_snapshot(&snapshot);
+        assert_eq!(player(), before);
+        for (i, after) in after.iter().enumerate() {
+            ws.step();
+            assert_eq!(player(), *after, "step {i} again");
+            assert_eq!(var("controller", 0), steps + 5.0, "it isn't stepped again");
+        }
+    }
+    // A new one: it goes on.
+    ws.step();
+    assert_eq!(var("controller", 0), steps + 6.0);
+    assert_eq!(player().1, after[4].1 + steps + 5.0);
+}
+
 #[test]
 fn a_node_no_block_does_fails_the_load() {
     let e = load("[[entity]]\nname = \"a\"\n[entity.Behaviour]\ngraph = \"b\"\n[behaviours.b.nodes]\nt = { op = \"on_tick\", then = \"x\" }\nx = { op = \"teleport\", to = 1 }").unwrap_err();

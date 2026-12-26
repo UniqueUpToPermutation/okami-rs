@@ -225,6 +225,9 @@ impl Block for PropagateTransforms {
     }
 
     fn process(&mut self, io: &Io) {
+        let transforms = io.read(self.transforms);
+        let transforms = transforms.view();
+        let left_alone = |e| transforms.world().is_some_and(|world| world.is_left_alone(e));
         // This step's transform writes: laid over the world's, then passed on.
         self.overlay.clear();
         if let Some(port) = self.writes {
@@ -232,16 +235,17 @@ impl Block for PropagateTransforms {
             if let Some(writes) = buffer.downcast_mut::<Store<Transform>>() {
                 // In the order they ran: the last write wins, as in database store.
                 // Placeholders aren't entities yet (`place_new`'s).
-                let real = writes.writes().iter().filter(|(e, _)| !e.is_placeholder());
+                // What it drops doesn't count.
+                let real = writes.writes().iter().filter(|(e, _)| !e.is_placeholder() && !left_alone(*e));
                 self.overlay.extend(real.map(|&(e, t)| (e, t)));
                 io.write(self.moved).drain(writes);
             }
         }
 
         let (roots, groups) = (io.read(self.roots), io.read(self.groups));
-        let (transforms, children) = (io.read(self.transforms), io.read(self.children));
+        let children = io.read(self.children);
         let current = io.read(self.world_transforms);
-        let (transforms, children, current) = (transforms.view(), children.view(), current.view());
+        let (children, current) = (children.view(), current.view());
         let overlay = &self.overlay;
         let local_of = |entity: Entity| match overlay.get(&entity) {
             Some(written) => *written,

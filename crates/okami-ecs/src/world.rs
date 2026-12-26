@@ -49,6 +49,10 @@ pub struct World {
     pub(crate) histories: HashMap<TypeId, Box<dyn AnyHistory>>,
     /// The frame changes are made on, if they're numbered.
     pub(crate) frame: Option<u64>,
+    /// The newest frame there's been, however far it's gone back since.
+    pub(crate) newest: Option<u64>,
+    /// `frame` was stepped already ([`is_again`](World::is_again)).
+    pub(crate) again: bool,
     /// How far from the previous frame to the newest it's looked at (while
     /// frames are numbered); `None`: at the newest.
     pub(crate) between: Option<f32>,
@@ -329,15 +333,20 @@ impl World {
         if let Some(old) = old {
             self.unlink_child(old, entity);
         }
+        self.link_child(parent, entity);
+        true
+    }
+
+    /// Put `child` in `parent`'s list.
+    pub(crate) fn link_child(&mut self, parent: Entity, child: Entity) {
         let had_children = self.get::<Children>(parent).is_some();
         match self.storage_mut::<Children>().get_mut(parent) {
-            Some(children) => children.0.push(entity),
+            Some(children) => children.0.push(child),
             None => {
-                self.storage_mut::<Children>().insert(parent, Children(vec![entity]));
+                self.storage_mut::<Children>().insert(parent, Children(vec![child]));
             }
         }
         self.touch::<Children>(parent, had_children);
-        true
     }
 
     /// Whether `ancestor` is `entity` or above it.
@@ -353,7 +362,7 @@ impl World {
         }
     }
 
-    fn unlink_child(&mut self, parent: Entity, child: Entity) {
+    pub(crate) fn unlink_child(&mut self, parent: Entity, child: Entity) {
         let Some(children) = self.storage_mut::<Children>().get_mut(parent) else {
             return;
         };

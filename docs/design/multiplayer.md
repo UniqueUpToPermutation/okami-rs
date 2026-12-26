@@ -156,6 +156,12 @@ jump pad"). One rule follows, and the rest from it:
 | and may be | wrong, then corrected | never wrong, only late |
 | for | players, jump pads, lifts, crates that are pushed, doors | enemies, what hurts, the score |
 
+**Built** (okami-ecs `marks.rs`): `Predicted` and `Client`, components a scene file gives.
+Both go down the tree; `Client` under `Predicted` is a client's. In a step stepped again
+(`World::is_again`) a `Client` entity is left alone: loading a snapshot leaves it as it is,
+its behaviours don't run, and database store drops what's written to it, but for its
+world transform. A timeline a behaviour makes is marked as its owner is.
+
 Two more marks say where an entity exists: `Server` (never sent) and `Client` (what
 only shows: never snapshotted, never stepped again). `Player { owner }` says whose
 input reaches it; a player is predicted, on every client.
@@ -240,34 +246,39 @@ tick, and sent.
 it comes from another workstream and lands in the predicted set"): a click or a key that
 reaches a `Client` entity is heard by it, and neither recorded nor sent.
 
-*(Built for the first: `PlayerInput`, which still records all that comes, wherever it lands. The second is to come, with the marks. What
-follows from the rule is a proposal.)*
+*(Built, but for the sending, and for whose player it is. The blocks scene's
+`tests/rewind.rs`: a click, the camera turned since, and the steps again.)*
 
 - **A `Client` entity runs once a tick, and never again when ticks are stepped again.** The
   predicted ones then get what was recorded. So the ray is cast once, against what the
   player saw, and what they clicked can't change.
-- **They're heard at one place in the tick:** the client-only behaviours run first, to the
-  end; then what entered is recorded; then the predicted run, hearing all of it at their
-  start. The server and a tick stepped again have only the record, so any other order
-  could come out differently. What a `Client` entity sends in answer to a predicted one
-  enters in the next tick.
+- **Each is recorded with its wave** (owner: "if a signal triggers a behaviour which sends
+  another signal, the latter signal is in wave N+1 if the former is in wave N, in this
+  instance, move will be in wave 1, but the server should replay it as such, so you not only
+  need to send the signal, but also the wave it arrived in"). What another workstream
+  sends is in wave 0. A `Client` entity may answer a predicted one in the same tick: that's
+  only a later wave.
+- **In a wave, what enters is heard first**, then what the shared entities sent one
+  another. Who sent it isn't there on the server, so it can't have a place by its sender.
+- **The waves go on until the last recorded one**, though nothing may be pending between.
 - **What's recorded is who got what**: a signal for each `Runner` is worked out once, as it
-  enters, and only the client's own player gets it.
-- **Only one's own player can be sent to** (`Player { owner }`). The server refuses the
-  rest, so the client drops it too, and says so in the log. To open a door, one's player is
+  enters.
+- **Only one's own player can be sent to** (decided; `Player { owner }`, to come). The
+  server refuses the rest, so the client drops it too, and says so in the log. To open a door, one's player is
   told, and tells the door.
-- **To an entity that isn't predicted**, from a `Client` one: dropped, and logged.
+- **To an entity that isn't predicted**, from a `Client` one: dropped, and logged (to come,
+  with the client's role: played alone, it's heard).
 - **Signals only.** A `Client` entity may read anything, but a field it sets, or a machine it
   fires, on a shared entity is dropped. A predicted one can't read a `Client` one: the server
   hasn't got it.
 - **`on_click`, `on_key` and `on_mouse_move` are for `Client` entities.** On a predicted one
-  they'd enter unrecorded: refused in a multiplayer game.
+  they'd enter unrecorded: refused in a multiplayer game (to come).
 
 **No answer comes back by `from`.** The blocks' player keeps who asked while it rolls
 (`asked.from`) and then tells them `arrived`. The server has no such entity, so the
 first snapshot loaded forgets it, and the controller would wait for ever. So a `Client`
 entity looks at the player's state (is it `idle`?) instead of waiting to be told. That is
-right after a correction too.
+right after a correction too. (To come: the blocks' controller still waits for `arrived`.)
 
 **Controllers beside the window** (built) turn keys, a gamepad or touches into the game's
 own signals (`Run(1.0)`, `Jump(true)`, `Run(0.0)`), in the ui workstream, and mail them to
@@ -286,8 +297,9 @@ the sim.
   comes with the server: `Player { owner }` (§3).
 - **So a signal is for one entity or for each with a component** (`To::Entity`, `To::Each`),
   from a controller or a block of the sim's alike.
-- **`PlayerInput`, in the sim, records them by tick** and gives them to the game's
-  blocks in the same step (`PLAYER_INPUT`), and to the behaviours with an `on` for them. A tick
+- **`PlayerInput`, in the sim, records those that land on a predicted entity by tick**, and
+  gives all to the game's blocks in the same step (`PLAYER_INPUT`), and to the behaviours
+  with an `on` for them. `RunBehaviours` mails it those `Client` entities sent. A tick
   stepped again gets what it had; what comes meanwhile waits for the next new one. The
   record isn't in the world: it's what happened outside, and going back mustn't change
   it. Ten seconds are kept.
@@ -412,7 +424,8 @@ snapshot, a copy of everything: entities despawned since come back under their o
    that delays, drops and reorders them. Whole snapshots, always rewinding.
    Two players in the platformer, who can push each other, a jump pad and the spikes. **This is where the design proves itself.**
    *(Built: the platformer goes the same way at any step length, its `tests/rates.rs`;
-   input as signals from controllers, recorded by tick, §4.)*
+   input as signals from controllers, recorded by tick, §4; the `Predicted` and `Client`
+   marks, and what enters the predicted recorded with its wave.)*
 4. **History** (§7): rewind only when wrong, send only changes.
 5. **A real network.** A browser can't use plain UDP: WebSocket (simple, but one
    lost message holds up the rest) or WebTransport.
@@ -424,5 +437,8 @@ snapshot, a copy of everything: entities despawned since come back under their o
 3. **Two times in one place:** a predicted runner meets an enemy where the snapshot has
    it, some ticks ago. Fine for spikes, which don't move; for something fast the
    server may see a hit the player thought they'd avoided.
-4. Whether an entity can become predicted while playing (a ball someone is about to
+4. **The order blocks go through entities in** is the storage's, which `Client` entities
+   are in too, and a server hasn't got them. Where the order matters (sums, who's pushed
+   first) both must sort by the entities' shared names.
+5. Whether an entity can become predicted while playing (a ball someone is about to
    reach). The mark is a component, so nothing stops it.

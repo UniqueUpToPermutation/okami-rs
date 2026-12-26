@@ -5,10 +5,10 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use glam::{EulerRot, Mat4, Quat, Vec3};
-use okami_behaviour::{Arg, Effect, Event, Resume, Signal, Value, World};
+use okami_behaviour::{Arg, Effect, Event, Resume, Signal, SignalName, Value, World};
 use okami_block::{Block, In, Inbox, Io, Out, Outbox, Ports};
 use okami_ecs::{
-    Animator, Behaviour, Children, Component, Despawn, DynamicStore, Entity, Parent, Query, QueryView, Spawn, Store,
+    Animator, Behaviour, Children, Client, Component, Despawn, DynamicStore, Entity, Parent, Predicted, Query, QueryView, Spawn, Store,
     Tagged, TaggedView, TrackControl, WorldTransform,
 };
 use okami_core::KeyEvent;
@@ -17,8 +17,9 @@ use okami_visual::Transform;
 use rayon::prelude::*;
 
 use crate::{
-    CHANGE_SCENE, CLICKS, COLLISION_WORLD, ChangeScene, Click, Collision, Messages, MOUSE_MOVE, MOUSE_RAY, MouseMove, NavGraph, SIM_STEP, SignalMail, SimStep,
+    CHANGE_SCENE, CLICKS, COLLISION_WORLD, ChangeScene, Click, Collision, Messages, MOUSE_MOVE, MOUSE_RAY, MouseMove, NavGraph, PLAYER_INPUT, PlayerSignals, SIM_STEP, SignalMail, SimStep,
     behaviour_blocks::{BehaviourBlocks, BlockContext, BlockWrites, NewTimeline, TimelineSet},
+    signals::{Delivered, ENTERED, EnteredIn},
 };
 
 /// At most this many waves a step: past it the signals still pending are
@@ -71,8 +72,8 @@ impl Component for Started {}
 ///   step: `dt`, `time`, `step`); `click`s ([`CLICKS`]) go to each with an
 ///   `on_click`, the mouse's move ([`MOUSE_MOVE`]) to each with an
 ///   `on_mouse_move`, a key pressed ([`KEY_INPUT`], not its repeats) to each
-///   with an `on_key` for it; the signals of the game's blocks
-///   ([`Messages`](crate::Messages), and from other workstreams [`SIGNALS`]) go to whom
+///   with an `on_key` for it; the signals from other workstreams ([`PLAYER_INPUT`])
+///   and of the game's blocks ([`Messages`](crate::Messages)) go to whom
 ///   they're for; and the runs waiting for a timeline that ended
 ///   ([`TimelineEnd`], then despawned) go on.
 /// - **Each wave** runs the entities with signals pending **in parallel**
@@ -81,6 +82,12 @@ impl Component for Started {}
 ///   the signals it sent are the next wave's (dropped if the receiver
 ///   doesn't handle them).
 /// - **Waves go on until no signal is pending** ([`MAX_WAVES`] at most).
+/// - **A step stepped again** ([`World::is_again`](okami_ecs::World::is_again)) leaves
+///   [`Client`] entities alone: they neither hear nor send. What they sent to a
+///   [`Predicted`] one the first time was recorded, with the wave it was heard in
+///   ([`PlayerInput`](crate::PlayerInput)), and is heard in that wave again. In a wave,
+///   what enters so is heard before what the shared entities sent, so that it comes
+///   to the same without the ones who sent it (on a server).
 /// - **Then** what they did is applied, in order (wave, entity, the order a
 ///   run did it; a later write of a field wins): `Transform` fields through
 ///   a typed store (so [`PropagateTransforms`](okami_ecs::PropagateTransforms)
@@ -118,8 +125,13 @@ pub struct RunBehaviours {
     /// The window's keys (or the scene editor's, while it plays the scene).
     #[inbox(capacity = 256, requests = KEY_INPUT)]
     pub keys: Inbox<KeyEvent>,
-    /// Signals sent this step: by the game's blocks, and from outside
-    /// ([`PlayerInput`](crate::PlayerInput)).
+    /// What enters from outside, each in its wave.
+    #[input(requests = PLAYER_INPUT)]
+    pub input: In<PlayerSignals>,
+    /// To the record: what this client's own entities sent the predicted ones.
+    #[outbox(requests = ENTERED)]
+    pub(crate) entered: Outbox<EnteredIn>,
+    /// Signals the game's blocks send this step.
     #[input(merge = Drain)]
     pub sent: In<Messages<SignalMail>>,
     /// What `find_path` goes through.
@@ -156,6 +168,11 @@ pub struct RunBehaviours {
     /// The timelines that ended.
     #[output]
     pub despawn: Out<Despawn>,
+    /// A timeline is its owner's: only the client's, or predicted, as that is.
+    #[output]
+    pub clients: Out<Store<Client>>,
+    #[output]
+    pub predicted: Out<Store<Predicted>>,
     /// The scene a `load_scene` asked for, to `DefaultScene`.
     #[outbox(requests = CHANGE_SCENE)]
     pub change_scene: Outbox<ChangeScene>,
@@ -192,6 +209,15 @@ pub(crate) struct View<'a> {
 }
 
 impl<'a> View<'a> {
+    /// The step is stepped again, and `entity` is a `Client` one.
+    fn left_alone(&self, entity: Entity) -> bool {
+        self.behaviours.world().is_some_and(|w| w.is_left_alone(entity))
+    }
+
+    fn enters(&self, signal: &Delivered) -> bool {
+        self.behaviours.world().is_some_and(|w| signal.enters(w))
+    }
+
     /// (An entity with no place of its own is at the world's origin.)
     pub(crate) fn nav_graph(&self, entity: Entity) -> Option<(&'a NavGraph, Mat4)> {
         let (graph,) = self.nav_graphs.get(entity)?;
@@ -303,17 +329,30 @@ struct Waves {
     effects: Vec<(Entity, usize, Effect<Entity>)>,
     /// Signals still pending when [`MAX_WAVES`] ran out.
     dropped: usize,
+    /// What `Client` entities sent the predicted ones.
+    entered: Vec<Delivered>,
+}
+
+/// Adds `signal` to what its entity has to do, if one of its behaviours handles it.
+fn hear(world: &View<'_>, pending: &mut BTreeMap<Entity, Vec<Pending>>, signal: Delivered) {
+    let Delivered { to, signal, value, from, .. } = signal;
+    let name: Arc<str> = signal.into();
+    if world.behaviours.get(to).is_some_and(|(b,)| b.handles(&Event::Signal(name.clone()))) {
+        pending.entry(to).or_default().push(Pending::Signal(Signal::Named { name, value, from }));
+    }
 }
 
 /// Run the step's waves: `first`, what each entity has in wave 0, then what
-/// they send, until nothing is pending. A pure function of the world, so
-/// tests can call it.
-fn waves(world: &View<'_>, first: BTreeMap<Entity, Vec<Pending>>) -> Waves {
+/// they send and what's `entering` in later ones, until nothing is pending. A
+/// pure function of the world.
+fn waves(world: &View<'_>, first: BTreeMap<Entity, Vec<Pending>>, entering: &[Delivered]) -> Waves {
     let mut pending = first;
     let mut effects = Vec::new();
-    let mut waves = 0;
-    while !pending.is_empty() && waves < MAX_WAVES {
-        waves += 1;
+    let mut entered = Vec::new();
+    let mut wave = 0;
+    let last = entering.iter().map(|s| s.wave).max().unwrap_or(0);
+    while (!pending.is_empty() || wave <= last) && wave < MAX_WAVES {
+        wave += 1;
         // In entity order (a BTreeMap's), and `collect` keeps it: the same
         // result however rayon splits the work.
         let work: Vec<(Entity, Vec<Pending>)> = std::mem::take(&mut pending).into_iter().collect();
@@ -345,25 +384,27 @@ fn waves(world: &View<'_>, first: BTreeMap<Entity, Vec<Pending>>) -> Waves {
                 (*entity, out)
             })
             .collect();
+        // The next wave: what enters the predicted entities, then the rest.
+        let mut sent = Vec::new();
         for (from, out) in done {
             for (run, effect) in out {
                 match effect {
                     Effect::Send { to, signal, value } => {
-                        let handles = world
-                            .behaviours
-                            .get(to)
-                            .is_some_and(|(b,)| b.handles(&Event::Signal(signal.clone())));
-                        if handles {
-                            pending.entry(to).or_default().push(Pending::Signal(Signal::Named { name: signal, value, from: Some(from) }));
-                        }
+                        let signal = SignalName::from_file(signal);
+                        sent.push(Delivered { wave, to, signal, value, from: Some(from) });
                     }
                     other => effects.push((from, run, other)),
                 }
             }
         }
+        let (enters, sent): (Vec<_>, Vec<_>) = sent.into_iter().partition(|s| world.enters(s));
+        entering.iter().filter(|s| s.wave == wave).for_each(|s| hear(world, &mut pending, s.clone()));
+        enters.iter().for_each(|s| hear(world, &mut pending, s.clone()));
+        entered.extend(enters);
+        sent.into_iter().filter(|s| !world.left_alone(s.to)).for_each(|s| hear(world, &mut pending, s));
     }
     let dropped = pending.values().map(Vec::len).sum();
-    Waves { effects, dropped }
+    Waves { effects, dropped, entered }
 }
 
 impl RunBehaviours {
@@ -405,13 +446,18 @@ impl Block for RunBehaviours {
         // runs whose timelines ended.
         let clicks = io.read(self.clicks);
         let mouse_move = *io.read(self.mouse_move);
-        let keys: Vec<_> = io.receive(self.keys).filter(|k| k.pressed && !k.repeat).map(|k| k.key).collect();
+        // (Stepped again: what's pressed meanwhile waits for the next new step.)
+        let again = behaviours.world().is_some_and(|w| w.is_again());
+        let keys: Vec<_> = match again {
+            true => Vec::new(),
+            false => io.receive(self.keys).filter(|k| k.pressed && !k.repeat).map(|k| k.key).collect(),
+        };
         let tick = Signal::Tick { dt: step.dt, time: step.time as f32, step: step.index };
         let mut first: BTreeMap<Entity, Vec<Pending>> = BTreeMap::new();
         let started = io.read(self.started);
         let started = started.view();
         let mut set_started = io.write(self.set_started);
-        for (entity, (behaviour,)) in behaviours.iter() {
+        for (entity, (behaviour,)) in behaviours.iter().filter(|&(e, _)| !world.left_alone(e)) {
             let mut signals = Vec::new();
             if started.get(entity).is_none() {
                 set_started.set(entity, Started);
@@ -446,26 +492,35 @@ impl Block for RunBehaviours {
             set_started.remove(entity);
         }
         let sent = io.read(self.sent);
-        for (to, mail) in behaviours.world().into_iter().flat_map(|world| sent.iter().flat_map(|mail| mail.delivered(world))) {
-            let name: Arc<str> = mail.signal.into();
-            if behaviours.get(to).is_some_and(|(b,)| b.handles(&Event::Signal(name.clone()))) {
-                let signal = Signal::Named { name, value: mail.value, from: mail.from };
-                first.entry(to).or_default().push(Pending::Signal(signal));
-            }
+        let sent = behaviours.world().into_iter().flat_map(|w| sent.iter().flat_map(|mail| mail.delivered(w)));
+        let (mut entered, sent): (Vec<_>, Vec<_>) = sent.partition(|s| world.enters(s));
+        if again {
+            // Recorded: in `input`.
+            entered.clear();
         }
+        let input = io.read(self.input);
+        let now = input.0.iter().filter(|s| s.wave == 0).chain(&entered).chain(&sent);
+        now.filter(|s| !world.left_alone(s.to)).for_each(|s| hear(&world, &mut first, s.clone()));
         let timelines = io.read(self.timelines);
         for (timeline, (animator, end)) in timelines.view().iter() {
             // Its last pose was written the step it ended.
-            if animator.finished() {
+            if animator.finished() && !world.left_alone(timeline) {
                 io.write(self.despawn).despawn(timeline);
                 first.entry(end.owner).or_default().push(Pending::Resume(end.run, end.resume.clone()));
             }
         }
-        if first.is_empty() {
+        let entering: Vec<Delivered> = input.0.iter().filter(|s| s.wave > 0).cloned().collect();
+        if first.is_empty() && entering.is_empty() {
             return;
         }
 
-        let done = waves(&world, first);
+        let done = waves(&world, first, &entering);
+        entered.extend(done.entered);
+        if let Some(frame) = behaviours.world().and_then(|w| w.frame())
+            && !entered.is_empty()
+        {
+            io.send(self.entered, EnteredIn { frame, signals: entered });
+        }
         if done.dropped > 0 && !self.warned {
             self.warned = true;
             log::warn!(
@@ -574,6 +629,13 @@ impl Block for RunBehaviours {
             let at = io.write(self.spawn).spawn();
             io.write(self.set_parents).set(at, Parent::new(within));
             io.write(self.animators).set(at, animator);
+            if let Some(ecs) = behaviours.world() {
+                if ecs.is_client(owner) {
+                    io.write(self.clients).set(at, Client {});
+                } else if ecs.is_predicted(owner) {
+                    io.write(self.predicted).set(at, Predicted {});
+                }
+            }
             let pose = Transform { translation, rotation, scale };
             io.write(self.ends).set(at, TimelineEnd { target: entity, pose, sets: sets.into(), owner, run, resume });
         }
@@ -592,7 +654,8 @@ impl Block for RunBehaviours {
                 store.set(entity, value);
             }
         }
-        if let Some(scene) = given.scene {
+        // Once: not again when its step is.
+        if let Some(scene) = given.scene.filter(|_| !again) {
             io.send(self.change_scene, ChangeScene::to(&*scene));
         }
         for (entity, value) in given.components {

@@ -72,6 +72,14 @@ pub struct Clicks {
 #[okami_block::block]
 impl Block for Clicks {
     fn process(&mut self, io: &Io) {
+        let cameras = io.read(self.cameras);
+        if cameras.view().world().is_some_and(|world| world.is_again()) {
+            // Stepped again: the mouse waits for the next new step.
+            io.write(self.clicks).clear();
+            *io.write(self.moved) = None;
+            *io.write(self.mouse_ray) = self.ray;
+            return;
+        }
         for event in io.receive(self.window) {
             if let WindowEventKind::Resized { width, height } = event.kind {
                 self.size = UVec2::new(width, height);
@@ -79,7 +87,6 @@ impl Block for Clicks {
         }
         let mut clicks = io.write(self.clicks);
         clicks.clear();
-        let cameras = io.read(self.cameras);
         let camera = okami_visual::looked_through(&cameras);
         for event in io.receive(self.pointer) {
             match event.kind {

@@ -107,6 +107,22 @@ impl<T> SparseSet<T> {
         (self.entities[slot] == entity).then(|| self.stamps[slot])
     }
 
+    /// Give `entity` what it has in `other`, as the same write: its value, or
+    /// none.
+    fn copy_from(&mut self, other: &Self, entity: Entity)
+    where
+        T: Clone,
+    {
+        let Some(slot) = other.slot(entity.index()).filter(|&slot| other.entities[slot] == entity) else {
+            self.remove(entity);
+            return;
+        };
+        self.insert(entity, other.values[slot].clone());
+        if let Some(at) = self.slot(entity.index()) {
+            self.stamps[at] = other.stamps[slot];
+        }
+    }
+
     /// Take `entity`'s value away. The last value moves into its slot, so
     /// the arrays stay dense.
     pub fn remove(&mut self, entity: Entity) -> Option<T> {
@@ -146,6 +162,8 @@ impl<T> SparseSet<T> {
 pub(crate) trait AnyStorage: Send + Sync {
     fn remove_entity(&mut self, entity: Entity);
     fn contains_entity(&self, entity: Entity) -> bool;
+    /// Give `entity` what it has in `other` (one of the same type).
+    fn copy_entity(&mut self, other: &dyn AnyStorage, entity: Entity);
     /// A copy, its values in the same order.
     fn clone_box(&self) -> Box<dyn AnyStorage>;
     /// One of the same type, with nothing in it.
@@ -165,6 +183,11 @@ impl<T: Component> AnyStorage for SparseSet<T> {
     }
     fn contains_entity(&self, entity: Entity) -> bool {
         self.contains(entity)
+    }
+    fn copy_entity(&mut self, other: &dyn AnyStorage, entity: Entity) {
+        if let Some(other) = other.as_any().downcast_ref::<Self>() {
+            self.copy_from(other, entity);
+        }
     }
     fn clone_box(&self) -> Box<dyn AnyStorage> {
         Box::new(self.clone())
