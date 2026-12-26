@@ -1,6 +1,6 @@
 //! The scene editor's helper as it runs for VS Code: `run_helper` on a
 //! real project, its commands written to a pipe and what it says read
-//! back, its workstreams (content, network, encode, render, editor, stdin)
+//! back, its workstreams (content, vscode-link, encode, render, editor, stdin)
 //! on threads of their own.
 
 use std::{
@@ -187,7 +187,7 @@ fn the_helper_runs_as_workstreams_speaking_through_its_pipes() {
     let snapshot = output.wait_for(shown, "a snapshot", |l| is(l, "snapshot"));
     let names: Vec<&str> =
         snapshot["engine"]["workstreams"].as_array().expect("workstreams").iter().filter_map(|w| w["label"].as_str()).collect();
-    for name in ["content", "network", "encode", "render", "editor", "play"] {
+    for name in ["content", "vscode-link", "encode", "render", "editor", "play"] {
         assert!(names.contains(&name), "no {name} in {names:?}");
     }
     assert!(!names.contains(&"sim"), "the sim is paused (its blocks wait in `play`): {names:?}");

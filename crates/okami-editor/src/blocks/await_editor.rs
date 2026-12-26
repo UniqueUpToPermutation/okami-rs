@@ -84,7 +84,7 @@ pub struct AwaitEditor {
     pace: Pace,
     ecs: Ecs,
     can_play: bool,
-    /// From the network (its `ParseCommands`).
+    /// From the link (its `ParseCommands`).
     #[inbox]
     pub commands: Inbox<TabCommand>,
     /// From the render workstream (its `Readback`'s `views`: each drawn

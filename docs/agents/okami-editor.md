@@ -29,18 +29,18 @@ blocks?"):
   appended to the config. Its `configure` adds the workstreams below and
   links them; the runtime runs each on a thread of its own
   (`Configure::schedule`). Its `update` (the main thread) publishes the
-  engine to VS Code through the network when its revision changes.
+  engine to VS Code through the link when its revision changes.
 - The main thread loops `runtime.update()` until `quit` (an `AtomicBool`
   set by `AwaitEditor`) or the runtime finishes, then `shut_down`.
 
 ```text
- stdin    ReadStdin: a line per step ──mail──▶ network   (started by the module, not joined)
- network  commands ──▶ await editor; events, frames, snapshots ──▶ stdout (okami-preview's)
- editor   an ECS workstream of blocks (blocks/, below), on the play's world
- render   the renderer (offscreen), its End Readback: the frame ──▶ await editor (okami_preview::viewport)
- encode   send frame's frames as JPEG ──▶ network; unsent ──▶ await editor (okami-preview's)
- play     the sim's Play (okami-sim.md): the game's blocks, on the same world, while playing
- content  the project's
+ stdin        ReadStdin: a line per step ──mail──▶ vscode-link   (started by the module, not joined)
+ vscode-link  commands ──▶ await editor; events, frames, snapshots ──▶ stdout (okami-preview's)
+ editor       an ECS workstream of blocks (blocks/, below), on the play's world
+ render       the renderer (offscreen), its End Readback: the frame ──▶ await editor (okami_preview::viewport)
+ encode       send frame's frames as JPEG ──▶ vscode-link; unsent ──▶ await editor (okami-preview's)
+ play         the sim's Play (okami-sim.md): the game's blocks, on the same world, while playing
+ content      the project's
 ```
 
 Reading stdin can't be interrupted on every platform, so the `stdin`
@@ -318,7 +318,7 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
   frame**: the editor's steps' deltas and the play's steps', appended
   (deltas are never skipped; emptied ones come back on `DRAWN` to be
   filled again). Play's mail goes from here (below).
-- `say`: the step's events ──▶ network. `send frame`: the frames that came
+- `say`: the step's events ──▶ vscode-link. `send frame`: the frames that came
   back ──▶ encode, each naming its tab (the `frame` event's `tab`; none for
   the default).
 
@@ -556,7 +556,7 @@ nearest, so the entity stays under the pointer at any angle.
 - `crates/okami-examples/tests/all/editor_helper.rs`: `run_helper` on a
   thread, its stdin a `std::io::pipe`, its stdout a shared buffer,
   acknowledging frames as VS Code does: `ready`, `hello` and a snapshot
-  with content, network, encode, render and editor (no sim), `loaded`
+  with content, vscode-link, encode, render and editor (no sim), `loaded`
   with 2 entities, a frame the size asked for, no errors; Play: the game
   hears the size, a press, a key, a resize, loses the mouse when the view
   leaves its camera and gets it back; `quit` → success.

@@ -15,7 +15,7 @@
 //!  │            `loaded` → `home`, frames (each answered with `frame`) until they stop
 //!  │            changing, the last saved small; commands ──▶ editor
 //!  └─ end       Repeat
-//!  editor … drawn ──Image──▶ AwaitShot;  events ──NetworkMail──▶ AwaitShot
+//!  editor … drawn ──Image──▶ AwaitShot;  events ──VsCodeMail──▶ AwaitShot
 //! ```
 //!
 //! The pictures go into `<out>/@thumbnails/game/` with an index of their
@@ -40,7 +40,7 @@ use std::{
 use okami_block::{Block, Engine, In, Inbox, Io, Out, Outbox, Phase, Phased, Ports, Repeat, Tag, Waited, Workstream, WorkstreamId};
 use okami_preview::{
     Image,
-    network::NetworkMail,
+    vscode_link::VsCodeMail,
     thumbnails::{DRAWN, FOLDER, INDEX, Index, Item, Report, VERSION, How, plan, small_png},
 };
 use okami_protocol::scene::{SceneCommand, SceneEvent, TabCommand};
@@ -103,9 +103,9 @@ pub struct AwaitShot {
     /// The editor's frames (its `drawn`).
     #[inbox]
     pub frames: Inbox<Image>,
-    /// What the editor says (its `events`, as the network would write them).
+    /// What the editor says (its `events`, as the link would write them).
     #[inbox]
-    pub events: Inbox<NetworkMail>,
+    pub events: Inbox<VsCodeMail>,
     #[output(provides = INPUT)]
     pub input: Out<ShotInput>,
 }
@@ -116,7 +116,7 @@ impl AwaitShot {
             input.frame = Some(frame);
         }
         for mail in io.receive(self.events) {
-            if let NetworkMail::Send(line) = mail
+            if let VsCodeMail::Send(line) = mail
                 && let Ok(event) = serde_json::from_str::<SceneEvent>(&line)
             {
                 input.events.push(event);
@@ -350,7 +350,7 @@ pub struct ShotsHandles {
     /// ◀ the editor's `drawn`.
     pub frames: Inbox<Image>,
     /// ◀ the editor's `events`.
-    pub events: Inbox<NetworkMail>,
+    pub events: Inbox<VsCodeMail>,
     /// ▶ the editor's `commands`.
     pub commands: Outbox<TabCommand>,
 }

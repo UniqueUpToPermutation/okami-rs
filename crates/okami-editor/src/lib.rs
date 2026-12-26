@@ -21,9 +21,9 @@
 //!  content      the project's (its own thread)
 //!  editor       commands → the scene; frames asked for when due, the gizmo over each (blocks)
 //!  render       the renderer, offscreen; each frame read back (viewport)
-//!  network      commands in, events out, the engine to VS Code (okami-preview's)
-//!  encode       frames as JPEG, mailed to the network
-//!  stdin        reads stdin, mails the network
+//!  vscode-link  commands in, events out, the engine to VS Code (okami-preview's)
+//!  encode       frames as JPEG, mailed to the link
+//!  stdin        reads stdin, mails the link
 //! ```
 //!
 //! Everything but the main thread is a workstream (the `editor` module,
@@ -54,7 +54,7 @@ use std::{
 use okami_block::{Engine, MailReceiver, MailSender};
 use okami_ecs::{Ecs, Entity, World};
 use okami_engine::{EngineConfig, ModuleConfig, Project, Registry, Runtime, Settings};
-use okami_preview::network::{ErrorLog, NetworkMail, Threads};
+use okami_preview::vscode_link::{ErrorLog, VsCodeMail, Threads};
 use okami_protocol::scene::{CsgMode, Pointer, SceneCommand, SceneEvent, ShownLayer, Snap, TabCommand, TabEvent};
 use okami_visual::{PlacedCamera, glam::Vec3, runtime::RenderSettings};
 
@@ -526,7 +526,7 @@ pub struct Session {
     editor: EditorHandles,
     render: okami_block::WorkstreamId,
     commands: MailSender<TabCommand>,
-    events: MailReceiver<NetworkMail>,
+    events: MailReceiver<VsCodeMail>,
     /// What the editor sends to be encoded: every tab's frames.
     frames: MailReceiver<Image>,
     /// The tab commands go to and events are read from (`""`: the
@@ -665,7 +665,7 @@ impl Session {
             .events
             .drain()
             .filter_map(|mail| match mail {
-                NetworkMail::Send(line) => serde_json::from_str::<TabEvent>(&line).ok(),
+                VsCodeMail::Send(line) => serde_json::from_str::<TabEvent>(&line).ok(),
                 _ => None,
             })
             .filter(|event| event.tab == tab || event.tab.is_empty())

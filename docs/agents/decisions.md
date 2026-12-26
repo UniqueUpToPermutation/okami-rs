@@ -4253,3 +4253,11 @@ Whoever joins when every player's taken spectates.
   Play), or a player who's off couldn't be seen or placed.
 - **`PlayedBy`, not `Player`**: the blocks demo has a `Player`; such a name is a game's.
 - **Who's own is the world's, not a component's**: a snapshot would overwrite it.
+
+**2026-12-26: The helpers' `network` workstream is `vscode-link`** (owner: "rename this to
+vscode-link maybe and have networking on a separate workstream"). It carries VS Code's
+commands, events and frames, over stdin and stdout; nothing of it is a network. `network` is
+kept for the game's own, multiplayer's: the scene editor's helper plays the game too, so both
+can be in one engine. In code: `okami_preview::vscode_link` (`VsCodeMail`, `VsCodeLink`,
+`add_vscode_link`). A game's own connection stays `vscode-writer` and `vscode-reader`.
+(An older `vscode-link`, 2026-12-05, was what's now `vscode-reader`.)

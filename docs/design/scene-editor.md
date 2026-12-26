@@ -45,7 +45,7 @@ E7. **The first slice** (2026-12-05): the tree, properties and viewport;
                                      │                          ├─ content   (the project's)
  scene editor tab (webview: viewport,├── scene { text } ──────▶ ├─ editor    (the scene, gizmo)
    the file's text, undo, gizmo      │◀── frame, error ───────  ├─ render    (offscreen)
-   input)                            │   pointer, camera ─────▶ ├─ network   (stdin/stdout,
+   input)                            │   pointer, camera ─────▶ ├─ vscode-link (stdin/stdout,
  sceneEditor.js (custom editor of    │                          │             VS Code)
    *.scene.toml; runs the helper)  ──┘                          └─ encode    (JPEG)
 ```
@@ -94,7 +94,7 @@ The project's `content` and `sim` modules as configured (the sim
 window and no audio, run by `Runtime` with an `editor` module:
 an `editor` workstream (the commands, the scene, the gizmo, the
 pacing) and `render`, offscreen, each on a thread of its own, fed by
-deltas as a game's renderer is; `network` and `encode` are
+deltas as a game's renderer is; `vscode-link` and `encode` are
 okami-preview's, made generic over the commands (owner, 2026-12-05:
 "Isn't there a way to bring this into blocks?").
 
@@ -216,7 +216,7 @@ The types are okami-protocol's (`scene` module), shared by both sides.
 
 ## 6. Build order
 
-1. **Built.** Protocol types; okami-preview's network and encode shared;
+1. **Built.** Protocol types; okami-preview's vscode-link and encode shared;
    the `okami-editor` crate: a helper that reads the scene from text,
    draws it offscreen with an orbit camera and streams frames; the move
    gizmo in it (drawn, hit, dragged: step 4's helper side). Tests: a

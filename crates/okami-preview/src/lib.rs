@@ -34,7 +34,7 @@ pub mod blocks;
 pub mod encode;
 pub mod icons;
 mod jpeg;
-pub mod network;
+pub mod vscode_link;
 mod stage;
 pub mod thumbnails;
 pub mod viewport;
@@ -101,7 +101,7 @@ pub enum Command {
         #[serde(default)]
         node: Option<String>,
     },
-    /// Stop (the network workstream says it when stdin closes).
+    /// Stop (the vscode-link workstream says it when stdin closes).
     Quit,
     #[serde(other)]
     Unknown,

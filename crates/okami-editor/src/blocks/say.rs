@@ -3,7 +3,7 @@
 use std::{collections::HashMap, sync::Arc};
 
 use okami_block::{Block, In, Io, Out, Outbox, Ports};
-use okami_preview::{network::NetworkMail, viewport::Viewport};
+use okami_preview::{vscode_link::VsCodeMail, viewport::Viewport};
 use okami_protocol::scene::{SceneCommand, TabCommand, TabEvent};
 use okami_visual::{DebugDraw, OffscreenTarget, TARGETS, TargetMail};
 
@@ -28,7 +28,7 @@ impl Block for CollectEvents {
     }
 }
 
-/// Mails the step's events to the network, for the scene editor: Begin's
+/// Mails the step's events to the link, for the scene editor: Begin's
 /// (`hello`'s, Play's phases, the view during Play), then the Parallel blocks'.
 /// In End: it runs whether the Parallel phase does or not.
 #[derive(Ports, Default)]
@@ -41,9 +41,9 @@ pub struct Say {
     pub play: In<Vec<TabEvent>>,
     #[input(take, requests = EDIT_EVENTS)]
     pub edit: In<Vec<TabEvent>>,
-    /// To the network.
+    /// To the link.
     #[outbox]
-    pub mail: Outbox<NetworkMail>,
+    pub mail: Outbox<VsCodeMail>,
 }
 
 #[okami_block::block]
@@ -52,7 +52,7 @@ impl Block for Say {
         let (begin, hello) = (io.take(self.begin), io.take(self.hello));
         let (play, edit) = (io.take(self.play), io.take(self.edit));
         for event in hello.iter().chain(&begin).chain(&play).chain(&edit) {
-            io.send(self.mail, NetworkMail::event(event));
+            io.send(self.mail, VsCodeMail::event(event));
         }
     }
 }

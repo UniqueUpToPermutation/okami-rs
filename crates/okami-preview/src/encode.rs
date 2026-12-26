@@ -6,7 +6,7 @@
 //! ```text
 //!  encode (Phased)
 //!  ├── begin     AwaitFrames: waits for frames
-//!  ├── parallel  JpegEncoder: each as a `frame` event, mailed to the network
+//!  ├── parallel  JpegEncoder: each as a `frame` event, mailed to the link
 //!  └── end       Repeat
 //! ```
 //!
@@ -21,7 +21,7 @@ use okami_block::{
     WorkstreamId,
 };
 
-use crate::{Image, network::NetworkMail};
+use crate::{Image, vscode_link::VsCodeMail};
 
 const FRAMES: Tag<Vec<Image>> = Tag::named("okami_preview::frames");
 
@@ -61,7 +61,7 @@ impl Block for AwaitFrames {
 
 /// Compresses each rendered frame to a JPEG (at `quality`), so the preview
 /// panel in VS Code can show it; base64 in a `frame` event, mailed to the
-/// network workstream to be written out.
+/// vscode-link workstream to be written out.
 ///
 /// Its own workstream, so encoding never slows the rendering. A frame that
 /// fails to encode is mailed to `unsent`, so the preview doesn't wait for
@@ -71,9 +71,9 @@ pub struct JpegEncoder {
     quality: u8,
     #[input(take, requests = FRAMES)]
     pub frames: In<Vec<Image>>,
-    /// Events for the network workstream.
+    /// Events for the vscode-link workstream.
     #[outbox]
-    pub encoded: Outbox<NetworkMail>,
+    pub encoded: Outbox<VsCodeMail>,
     /// A frame that won't be sent (it failed to encode): its target.
     #[outbox]
     pub unsent: Outbox<Option<String>>,
@@ -93,10 +93,10 @@ impl Block for JpegEncoder {
                 Ok(jpeg) => {
                     let jpeg = base64::engine::general_purpose::STANDARD.encode(jpeg);
                     let frame = FrameEvent { tab: image.target.clone(), width: image.width, height: image.height, jpeg };
-                    io.send(self.encoded, NetworkMail::event(&frame));
+                    io.send(self.encoded, VsCodeMail::event(&frame));
                 }
                 Err(message) => {
-                    io.send(self.encoded, NetworkMail::error(format!("encoding a frame: {message}")));
+                    io.send(self.encoded, VsCodeMail::error(format!("encoding a frame: {message}")));
                     io.send(self.unsent, image.target.clone());
                 }
             }
@@ -128,9 +128,9 @@ impl EncodeHandles {
     }
 }
 
-/// Add the encode workstream to `engine`, its frames mailed to `network`
-/// (the network workstream's inbox).
-pub fn add_encoder(engine: &mut Engine, quality: u8, network: Inbox<NetworkMail>) -> Result<EncodeHandles, String> {
+/// Add the encode workstream to `engine`, its frames mailed to `link`
+/// (the vscode-link workstream's inbox).
+pub fn add_encoder(engine: &mut Engine, quality: u8, link: Inbox<VsCodeMail>) -> Result<EncodeHandles, String> {
     let root = Phased::new(AwaitFrames::default(), JpegEncoder::new(quality), Repeat::default());
     let id = engine.add("encode", Workstream::build(root).map_err(|err| err.to_string())?);
     engine.set_icon(id, "file-media").map_err(|err| err.to_string())?;
@@ -138,34 +138,34 @@ pub fn add_encoder(engine: &mut Engine, quality: u8, network: Inbox<NetworkMail>
     let inbox = engine.get(root.begin).map_err(|err| err.to_string())?.frames;
     let encoder = engine.get(root.parallel).map_err(|err| err.to_string())?;
     let (encoded, unsent) = (encoder.encoded, encoder.unsent);
-    engine.connect_mail(encoded, network).map_err(|err| err.to_string())?;
+    engine.connect_mail(encoded, link).map_err(|err| err.to_string())?;
     Ok(EncodeHandles { id, frames: inbox, unsent })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::network::{Written, add_network};
+    use crate::vscode_link::{Written, add_vscode_link};
 
     #[test]
     fn every_frame_is_encoded_and_written_by_the_network() {
         let out = Written::default();
         let mut engine = Engine::new();
-        let network = add_network::<crate::Command>(&mut engine, Box::new(out.clone()), "test").unwrap();
-        let encoder = add_encoder(&mut engine, 85, network.inbox).unwrap();
+        let link = add_vscode_link::<crate::Command>(&mut engine, Box::new(out.clone()), "test").unwrap();
+        let encoder = add_encoder(&mut engine, 85, link.inbox).unwrap();
         let (frames, unsent) = (encoder.sender(&engine).unwrap(), encoder.listen_unsent(&mut engine).unwrap());
         let image = || Image { width: 4, height: 4, pixels: vec![200; 4 * 4 * 4], target: None };
         frames.send(image());
         frames.send(image());
         // Each stepped once it has mail (Begin waits for it, with no time
-        // limit): the encoder, then the network it mailed.
+        // limit): the encoder, then the link it mailed.
         engine.workstream_mut(encoder.id).unwrap().step();
-        engine.workstream_mut(network.id).unwrap().step();
+        engine.workstream_mut(link.id).unwrap().step();
         let lines = out.lines();
         assert_eq!(lines.len(), 2, "{lines:?}");
         assert!(lines.iter().all(|l| l.starts_with(r#"{"type":"frame","width":4,"height":4,"jpeg":""#)));
         assert!(unsent.try_recv().is_none());
-        for id in [network.id, encoder.id] {
+        for id in [link.id, encoder.id] {
             assert!(engine.workstream(id).unwrap().failures().is_empty());
         }
     }

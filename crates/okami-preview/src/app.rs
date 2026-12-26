@@ -4,15 +4,15 @@
 //! where I can verify the structure of your code").
 //!
 //! ```text
-//!  stdin    ReadStdin: a line per step ──mail──▶ network                 (not joined)
-//!  network  commands ──▶ AwaitPreview; events, frames, snapshots ──▶ stdout
-//!  preview  AwaitPreview → PreviewMaterial → Repeat (crate::blocks)
-//!  render   the renderer, offscreen, ending in Readback ──▶ AwaitPreview (crate::viewport)
-//!  encode   AwaitPreview's frames as JPEG ──▶ network; unsent ──▶ AwaitPreview
+//!  stdin        ReadStdin: a line per step ──mail──▶ vscode-link                 (not joined)
+//!  vscode-link  commands ──▶ AwaitPreview; events, frames, snapshots ──▶ stdout
+//!  preview      AwaitPreview → PreviewMaterial → Repeat (crate::blocks)
+//!  render       the renderer, offscreen, ending in Readback ──▶ AwaitPreview (crate::viewport)
+//!  encode       AwaitPreview's frames as JPEG ──▶ vscode-link; unsent ──▶ AwaitPreview
 //! ```
 //!
 //! The main thread only publishes the engine's structure to VS Code (by
-//! the network) when it changes, until `quit` (or stdin closing).
+//! the link) when it changes, until `quit` (or stdin closing).
 
 use std::{
     io::{BufRead, Write},
@@ -30,7 +30,7 @@ use okami_block::{Engine, Phase, Phased, Repeat, Workstream, WorkstreamId};
 use crate::{
     blocks::{AwaitPreview, PreviewMaterial, PreviewRoot},
     encode::add_encoder,
-    network::{NetworkMail, ReadStdin, Threads, add_network, add_reader},
+    vscode_link::{VsCodeMail, ReadStdin, Threads, add_vscode_link, add_reader},
     viewport::{Viewport, add_render},
 };
 
@@ -47,8 +47,8 @@ pub struct App {
     /// joined: a read of stdin can't be cancelled everywhere).
     pub workstreams: Vec<WorkstreamId>,
     pub stdin: Option<WorkstreamId>,
-    /// The network's inbox: snapshots, logged errors.
-    pub network: okami_block::MailSender<NetworkMail>,
+    /// The link's inbox: snapshots, logged errors.
+    pub link: okami_block::MailSender<VsCodeMail>,
     /// Set when the inspector says `quit` (or stdin closes).
     pub quit: Arc<AtomicBool>,
 }
@@ -67,10 +67,10 @@ pub fn build(
     let mut engine = Engine::new();
     let viewport = Viewport::new((SIZE, SIZE))?;
     let (render, readback) = add_render(&mut engine, &viewport, &okami_visual::runtime::RenderSettings::default())?;
-    let network = add_network::<crate::Command>(&mut engine, output, app)?;
-    let encoder = add_encoder(&mut engine, JPEG_QUALITY, network.inbox)?;
+    let link = add_vscode_link::<crate::Command>(&mut engine, output, app)?;
+    let encoder = add_encoder(&mut engine, JPEG_QUALITY, link.inbox)?;
     let stdin = match input {
-        Some(input) => Some(add_reader(&mut engine, network.inbox, ReadStdin::from(input))?),
+        Some(input) => Some(add_reader(&mut engine, link.inbox, ReadStdin::from(input))?),
         None => None,
     };
 
@@ -84,15 +84,15 @@ pub fn build(
     let begin = engine.get(root.begin).map_err(err)?;
     let (commands, drawn, unsent, frames) = (begin.commands, begin.drawn, begin.unsent, begin.frames);
     let events = engine.get(root.parallel).map_err(err)?.events;
-    engine.connect_mail(network.commands, commands).map_err(err)?;
+    engine.connect_mail(link.commands, commands).map_err(err)?;
     engine.connect_mail(readback, drawn).map_err(err)?;
     engine.connect_mail(encoder.unsent, unsent).map_err(err)?;
     engine.connect_mail(frames, encoder.frames).map_err(err)?;
-    engine.connect_mail(events, network.inbox).map_err(err)?;
+    engine.connect_mail(events, link.inbox).map_err(err)?;
 
-    let mut workstreams = vec![network.id, encoder.id, render, preview];
+    let mut workstreams = vec![link.id, encoder.id, render, preview];
     workstreams.extend(stdin);
-    Ok(App { engine, workstreams, stdin, network: network.mail, quit })
+    Ok(App { engine, workstreams, stdin, link: link.mail, quit })
 }
 
 impl App {
@@ -107,7 +107,7 @@ impl App {
         while !self.quit.load(Ordering::SeqCst) {
             if published != Some(self.engine.revision()) {
                 published = Some(self.engine.revision());
-                self.network.send(NetworkMail::Publish(Arc::new(self.engine.snapshot())));
+                self.link.send(VsCodeMail::Publish(Arc::new(self.engine.snapshot())));
             }
             thread::sleep(PUBLISH);
         }

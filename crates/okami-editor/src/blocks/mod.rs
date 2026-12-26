@@ -2,7 +2,7 @@
 //! scene editor's blocks instead of the game's (docs/design/editor-blocks.md).
 //!
 //! ```text
-//!  network ──SceneCommand──▶ editor (Phased)
+//!  vscode-link ──SceneCommand──▶ editor (Phased)
 //!   begin     await editor: sleeps until a command, a frame drawn, a play's
 //!                           step or a frame due; paces frames; Play's phases
 //!                           (▶, ■); skips Parallel while the play has the world
@@ -35,7 +35,7 @@
 //!   end       publish frame: when a frame is due, the drawing, a pick and the
 //!                            delta (the play's steps' too) ──▶ render; Play's
 //!                            start, view, steps, stop ──▶ play
-//!             say            the step's events ──▶ network
+//!             say            the step's events ──▶ vscode-link
 //!             send frame     the frame drawn ──▶ encode
 //!  render (its own thread) … Readback ──Image──▶ await editor;  AwaitDeltas ──DRAWN──▶ publish frame;
 //!             IdPass ──PICKED──▶ pick

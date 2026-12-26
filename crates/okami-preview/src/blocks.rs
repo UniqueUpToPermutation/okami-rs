@@ -3,11 +3,11 @@
 //! passed on to be encoded, the material's files watched.
 //!
 //! ```text
-//!  network ──Command──▶ preview (Phased)
+//!  vscode-link ──Command──▶ preview (Phased)
 //!                       ├─ begin     AwaitPreview: sleeps until a command, a frame drawn, a
 //!                       │            frame due or the files' check; frames ──▶ encode
 //!                       ├─ parallel  PreviewMaterial: the Preview (scene, values, camera, reload);
-//!                       │            events ──▶ network; assets ──▶ render's uploader (by tag);
+//!                       │            events ──▶ vscode-link; assets ──▶ render's uploader (by tag);
 //!                       │            RenderDelta ──FRAME_DELTA──▶ render
 //!                       └─ end       Repeat
 //!  render (its own thread) … Readback ──Image──▶ AwaitPreview;  AwaitDeltas ──DRAWN──▶ PreviewMaterial
@@ -36,7 +36,7 @@ use okami_visual::{
     runtime::{DRAWN, FRAME_DELTA},
 };
 
-use crate::{AssetMail, Command, Event, Image, Preview, mail, network::NetworkMail, watch};
+use crate::{AssetMail, Command, Event, Image, Preview, mail, vscode_link::VsCodeMail, watch};
 
 /// At most this many frames a second (and only while fewer than
 /// [`IN_FLIGHT`] wait to be shown).
@@ -67,7 +67,7 @@ const WATCH_DUE: Tag<bool> = Tag::named("okami_preview::watch_due");
 #[derive(Ports)]
 pub struct AwaitPreview {
     quit: Arc<AtomicBool>,
-    /// From the network (its `ParseCommands`).
+    /// From the link (its `ParseCommands`).
     #[inbox]
     pub commands: Inbox<Command>,
     /// From the render workstream (its `Readback`).
@@ -207,9 +207,9 @@ pub struct PreviewMaterial {
     pub watch_due: In<bool>,
     #[inbox(provides = DRAWN)]
     pub returned: Inbox<RenderDelta>,
-    /// To the network: events for the inspector.
+    /// To the link: events for the inspector.
     #[outbox]
-    pub events: Outbox<NetworkMail>,
+    pub events: Outbox<VsCodeMail>,
     #[outbox(requests = FRAME_DELTA)]
     pub delta: Outbox<RenderDelta>,
     #[outbox(provides = Texture::LOADED)]
@@ -312,7 +312,7 @@ impl PreviewMaterial {
     }
 
     fn say(&self, io: &Io, event: Event) {
-        io.send(self.events, NetworkMail::event(&event));
+        io.send(self.events, VsCodeMail::event(&event));
     }
 }
 
@@ -339,23 +339,23 @@ impl Block for PreviewMaterial {
         // (`working` first, sent at once: the inspector's spinner turns
         // while it bakes.)
         if preview.asked() {
-            io.send(self.events, NetworkMail::event(&Event::Working));
+            io.send(self.events, VsCodeMail::event(&Event::Working));
         }
         let before = preview.loaded();
         match preview.bake_if_asked() {
             // Another output: what it is said again.
-            Some(Ok(())) if preview.loaded() != before => io.send(self.events, NetworkMail::event(&preview.loaded())),
-            Some(Ok(())) => io.send(self.events, NetworkMail::event(&Event::Done)),
-            Some(Err(message)) => io.send(self.events, NetworkMail::event(&Event::Error { message })),
+            Some(Ok(())) if preview.loaded() != before => io.send(self.events, VsCodeMail::event(&preview.loaded())),
+            Some(Ok(())) => io.send(self.events, VsCodeMail::event(&Event::Done)),
+            Some(Err(message)) => io.send(self.events, VsCodeMail::event(&Event::Error { message })),
             None => {}
         }
         if watch_due && preview.files_changed() {
-            io.send(self.events, NetworkMail::event(&Event::Working));
+            io.send(self.events, VsCodeMail::event(&Event::Working));
         }
         if watch_due {
             match preview.reload_if_changed() {
-                Some(Ok(())) => io.send(self.events, NetworkMail::event(&preview.loaded())),
-                Some(Err(message)) => io.send(self.events, NetworkMail::event(&Event::Error { message })),
+                Some(Ok(())) => io.send(self.events, VsCodeMail::event(&preview.loaded())),
+                Some(Err(message)) => io.send(self.events, VsCodeMail::event(&Event::Error { message })),
                 None => {}
             }
         }
