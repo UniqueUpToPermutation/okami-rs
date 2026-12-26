@@ -66,7 +66,7 @@ pub trait Example: 'static {
     const TARGET_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
     /// How it draws shadows: a project's `[modules.render.shadows]`.
     const SHADOWS: okami_visual::ShadowSettings = okami_visual::ShadowSettings::DEFAULT;
-    /// Culling, and drawing the bounds: a project's `[modules.render.visibility]`.
+    /// Culling, and drawing the bounds.
     const VISIBILITY: okami_visual::VisibilitySettings = okami_visual::VisibilitySettings::DEFAULT;
 
     /// Make the assets, and put in [`Setup::sim`] what the scene starts

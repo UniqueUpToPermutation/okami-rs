@@ -112,6 +112,9 @@ pub struct MaterialBackend {
     pub(crate) names: Arc<Vec<(ParamName, ParamName)>>,
     /// The same as written (`tint`, `s0`), for [`params`](Self::params).
     pub(crate) parameters: Arc<Vec<(String, String)>>,
+    /// The shader's fields whose values change at once, not shown on their
+    /// way between two ticks.
+    pub(crate) at_once: Arc<Vec<ParamName>>,
     /// Its shader may `discard` (the sky then can't skip the clear).
     pub(crate) discards: bool,
 }
@@ -133,7 +136,7 @@ impl MaterialBackend {
     pub(crate) fn pack<'a>(&self, values: impl Iterator<Item = (ParamName, &'a ParamValue)>, out: &mut Vec<u8>) {
         out.clone_from(&self.default_bytes);
         for (name, value) in values {
-            self.layout.write(out, self.field(name), value);
+            self.write(&self.layout, out, name, value);
         }
     }
 
@@ -145,7 +148,16 @@ impl MaterialBackend {
         out.extend_from_slice(&self.instance_default_bytes);
         let block = &mut out[start..];
         for (name, value) in values {
-            self.instance_layout.write(block, self.field(*name), value);
+            self.write(&self.instance_layout, block, *name, value);
+        }
+    }
+
+    fn write(&self, layout: &ParamLayout, block: &mut [u8], name: ParamName, value: &ParamValue) {
+        let field = self.field(name);
+        if self.at_once.contains(&field) {
+            layout.write(block, field, &value.newest());
+        } else {
+            layout.write(block, field, value);
         }
     }
 }

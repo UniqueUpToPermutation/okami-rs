@@ -4130,3 +4130,15 @@ The default scene and the tick are edited in Project Settings (owner: "please ma
 that editable and also default scene"), in a section drawn from the config's text
 like the collision layers. They aren't live settings: those are shown at once by the
 scene editor, and the sim reads these only as it starts, which the section says.
+
+Material values fade between ticks (the platformer's win rings had jumped: they were
+debug drawing, which has no "same line a tick ago"). Blended by default, with
+`smooth = false` on a material's parameter to opt out: the material knows that a
+number is a picture's, neither the engine nor every block that sets it does. The world
+blends without knowing materials, so a blended value carries its newest, and packing
+picks.
+
+Visibility left the config and Project Settings (owner: "the visibility stuff should
+be removed from the properties window and the config, though I still want to keep the
+debug option"). Culling off was only for comparing, which tests do in Rust; the bounds
+were a visualizer in the Debugging tab already.

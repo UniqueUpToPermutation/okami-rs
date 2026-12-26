@@ -192,7 +192,7 @@ impl Block for SkinnedPrep {
             let joint_offset = b.joint_matrices.len() as u32;
             let pose = pose.as_deref().map_or(&[][..], |p| p.joints());
             skeleton.skeleton.skinning_matrices(pose, &mut b.model_space, &mut b.joint_matrices);
-            let values = values.map_or(&[][..], |v| &v.0);
+            let values = values.as_ref().map_or(&[][..], |v| &v.0[..]);
             let key =
                 BatchKey { blended: material.blended(), shader: material.shader, material: material_key, mesh: mesh_key };
             let instance = InstanceRaw {

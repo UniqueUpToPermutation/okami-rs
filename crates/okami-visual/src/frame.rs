@@ -143,7 +143,7 @@ pub struct Frame {
     pub frame: Out<Option<FrameInfo>>,
     /// The project's shadow settings (`[modules.render.shadows]`).
     shadows: ShadowSettings,
-    /// And its visibility settings (`[modules.render.visibility]`).
+    /// How visibility works, given once.
     visibility: crate::VisibilitySettings,
     #[state]
     state: Option<FrameState>,
@@ -156,9 +156,9 @@ impl Frame {
     }
 
     /// A frame block with the project's settings that can change while
-    /// running (shadows, visibility).
-    pub fn with_settings(settings: LiveRenderSettings) -> Self {
-        Self { shadows: settings.shadows, visibility: settings.visibility, ..Self::default() }
+    /// running (shadows), and how it culls.
+    pub fn with_settings(settings: LiveRenderSettings, visibility: crate::VisibilitySettings) -> Self {
+        Self { shadows: settings.shadows, visibility, ..Self::default() }
     }
 }
 
@@ -296,7 +296,6 @@ impl Block for Frame {
                 self.state = None;
             }
             self.shadows = settings.shadows;
-            self.visibility = settings.visibility;
         }
         let state = self.state.get_or_insert_with(|| FrameState {
             map_size: map_size(&self.shadows, context),
@@ -446,7 +445,7 @@ impl Block for Frame {
         let materials = materials.view();
         state.uploaded.retain(|key, _| materials.contains(*key));
         for (key, material) in materials.iter() {
-            let set = values.into_iter().flat_map(|v| v.0.iter()).filter(|((m, _), _)| *m == key);
+            let set = values.iter().flat_map(|v| v.0.iter()).filter(|((m, _), _)| *m == key);
             material.pack(set.map(|((_, name), value)| (*name, value)), &mut state.scratch);
             let uploaded = state.uploaded.entry(key).or_default();
             if *uploaded != state.scratch {

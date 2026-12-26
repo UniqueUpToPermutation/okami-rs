@@ -521,6 +521,7 @@ mod tests {
             ty: Type::F32,
             default: ParamDefault::Value(Constant::F32(4.0)),
             range: None,
+            smooth: true,
             per: Default::default(),
         };
         let g = graph(

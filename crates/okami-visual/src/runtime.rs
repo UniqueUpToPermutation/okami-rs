@@ -100,7 +100,8 @@ use crate::{
     debug::{AwaitDebugDraw, DebugRenderer}, RenderDelta, SkyRenderer, SpriteRenderer, Target, TextRenderer,
     skinned_mesh::{SkinnedDraw, SkinnedRenderer}, static_mesh::{MeshDraw, MeshRenderer},
     target::{SURFACE, WindowSurface},
-    ticks::{Playback, TICKS, Tick}, Camera, Pose, RenderSceneGlobals,
+    ticks::{Playback, TICKS, Tick}, Camera, InstanceValues, MaterialValues, Pose, RenderSceneGlobals, sprite::SpriteDraw,
+    text::TextDraw,
 };
 
 /// The label of the workstream the `render` module adds.
@@ -142,7 +143,9 @@ pub struct RenderSettings {
     pub vsync: bool,
     /// How shadows are drawn (`[modules.render.shadows]`).
     pub shadows: ShadowSettings,
-    /// Culling, and drawing the bounds (`[modules.render.visibility]`).
+    /// Culling, and drawing the bounds: for tests and examples, not in the
+    /// config (culling is always on in a project).
+    #[serde(skip)]
     pub visibility: VisibilitySettings,
 }
 
@@ -155,7 +158,7 @@ impl Default for RenderSettings {
 impl RenderSettings {
     /// The settings that can change while it runs.
     pub fn live(&self) -> LiveRenderSettings {
-        LiveRenderSettings { shadows: self.shadows, visibility: self.visibility }
+        LiveRenderSettings { shadows: self.shadows }
     }
 }
 
@@ -170,7 +173,6 @@ pub const RENDER_SETTINGS: Tag<LiveRenderSettings> = Tag::named("okami_visual::r
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct LiveRenderSettings {
     pub shadows: ShadowSettings,
-    pub visibility: VisibilitySettings,
 }
 
 /// Gets the graphics card ready, once, at startup: the `render` module's
@@ -465,6 +467,7 @@ impl Default for Passes {
 pub struct RenderParallel {
     passes: Option<Passes>,
     live: LiveRenderSettings,
+    culling: VisibilitySettings,
     pub frame: Child<Frame>,
     /// Keeps the meshes' world boxes in a bounding volume tree.
     pub bounds: Child<BoundsTree>,
@@ -497,6 +500,7 @@ impl RenderParallel {
         Self {
             passes: Some(passes),
             live: settings.live(),
+            culling: settings.visibility,
             frame: Child::default(),
             bounds: Child::default(),
             visibility: Child::default(),
@@ -533,7 +537,7 @@ impl Ports for RenderParallel {
 impl Block for RenderParallel {
     fn register(&mut self, r: &mut Registrar) {
         let Some(passes) = self.passes.take() else { return };
-        self.frame = r.child("frame", Frame::with_settings(self.live));
+        self.frame = r.child("frame", Frame::with_settings(self.live, self.culling));
         self.bounds = r.child("bounds tree", BoundsTree::default());
         self.visibility = r.child("visibility", Visibility::default());
         self.show_bounds = r.child("show bounds", ShowBounds::default());
@@ -593,6 +597,12 @@ pub fn root_with_end<E: Block>(
         world.keep_history::<Camera>(1);
         world.keep_history::<Pose>(1);
         world.keep_history::<RenderSceneGlobals>(1);
+        world.keep_history::<MeshDraw>(1);
+        world.keep_history::<SkinnedDraw>(1);
+        world.keep_history::<SpriteDraw>(1);
+        world.keep_history::<TextDraw>(1);
+        world.keep_history::<InstanceValues>(1);
+        world.keep_history::<MaterialValues>(1);
         world.keep_history::<Jump>(1);
     }
     okami_ecs::phased(scene, RenderBegin::new(target), RenderParallel::with_settings(passes, settings), end)

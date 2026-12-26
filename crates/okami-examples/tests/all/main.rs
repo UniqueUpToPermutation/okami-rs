@@ -5,6 +5,7 @@
 //! and run **one at a time**: each starts with [`alone`]. (In parallel, one
 //! project's content answers for another's, and scenes never load.)
 
+mod between;
 mod editor;
 mod editor_helper;
 mod golden;

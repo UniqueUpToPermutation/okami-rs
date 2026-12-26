@@ -65,7 +65,7 @@ pub fn render_project(
         ));
     }
 
-    let pixels = headless.offscreen.read_pixels(&headless.gpu).map_err(|err| format!("reading the image back: {err}"))?;
+    let pixels = headless.pixels()?;
     headless.runtime.shut_down();
     Ok(Image { width, height, pixels })
 }
@@ -191,6 +191,11 @@ impl Headless {
         let world = self.scene.world();
         let scene = *world.storage::<RenderSceneGlobals>()?.entities().first()?;
         world.shown::<RenderSceneGlobals>(scene).map(|globals| globals.time)
+    }
+
+    /// The frame last drawn: RGBA8, sRGB, rows top-down.
+    pub fn pixels(&self) -> Result<Vec<u8>, String> {
+        self.offscreen.read_pixels(&self.gpu).map_err(|err| format!("reading the image back: {err}"))
     }
 
     /// The renderer's world: the scene it last drew, and the GPU's assets.

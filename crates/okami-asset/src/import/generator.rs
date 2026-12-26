@@ -90,7 +90,7 @@ impl Importer for GeneratorImporter {
     const CONFIG: &'static str = "generators.toml";
     const EXTENSIONS: &'static [&'static str] = &["gen.toml"];
     const OUTPUT: &'static str = "gen";
-    const VERSION: u32 = 4; // 2: shaders with the coverage and ID variants (render-passes.md); 3: meshes with the OKAMIMSH header; 4: lights' attenuation with shadows
+    const VERSION: u32 = 5; // 2: shaders with the coverage and ID variants (render-passes.md); 3: meshes with the OKAMIMSH header; 4: lights' attenuation with shadows; 5: materials' `at_once`
     const READS: &'static [&'static str] = &["function.toml"];
     /// Its compiled file is the redirect: loading it lists its parts.
     const REDIRECTS: bool = false;

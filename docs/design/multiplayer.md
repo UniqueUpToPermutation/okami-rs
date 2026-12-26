@@ -71,8 +71,15 @@ ECS"). The sim's world numbers its frames, its deltas carry the number, so the
 renderer's world has the same frames and keeps the one before (§7). What moves
 (transforms, the camera, poses, the scene's time) is read as `Shown<T>`: between the
 previous tick's value and the newest's. Culling, shadows and every kind of drawing
-ask for that and know nothing of ticks. The rest (colours, a sprite's picture, lights'
-brightness) changes on the tick.
+ask for that and know nothing of ticks.
+
+**Values fade too:** what the game sets on materials (`InstanceValues`,
+`MaterialValues`), tints, and sprites' and texts' sizes. A sprite's picture changes
+at once, and so does a material's parameter that says `smooth = false` (which
+picture, when something began: halfway between two is neither). Lights' own colours
+still change on the tick, and debug drawing can't be blended: its lines aren't
+anyone's, so nothing says which was which a tick ago. An effect that only needs to
+know *when* it began is best made by its material from the scene's time.
 
 Interpolation was removed on 2026-11-30 for its lag (blocks.md, decision 27): it's back
 for a fixed tick only, where it costs a tick and what a tick takes to make. No

@@ -64,16 +64,40 @@ impl ParamKind {
 pub(crate) struct ParamValue {
     pub kind: ParamKind,
     pub data: [f32; 4],
+    /// `data` is on its way here, between two of the sim's ticks: what a
+    /// field that changes at once gets instead ([`newest`](Self::newest)).
+    /// `None`: it's there. Only in what's shown, never in the scene.
+    pub to: Option<[f32; 4]>,
+}
+
+impl ParamValue {
+    fn new<T: ParamType>(value: T) -> Self {
+        Self { kind: T::KIND, data: value.to_data(), to: None }
+    }
+
+    /// `by` of the way from `from` to `to` (another type: at once).
+    pub(crate) fn between(from: &Self, to: &Self, by: f32) -> Self {
+        if from.kind != to.kind || from.data == to.data {
+            return *to;
+        }
+        let data = std::array::from_fn(|i| from.data[i] + (to.data[i] - from.data[i]) * by);
+        Self { kind: to.kind, data, to: Some(to.data) }
+    }
+
+    /// As it was last set, not on its way there.
+    pub(crate) fn newest(&self) -> Self {
+        Self { data: self.to.unwrap_or(self.data), to: None, ..*self }
+    }
 }
 
 impl From<okami_asset::ParamValue> for ParamValue {
     fn from(value: okami_asset::ParamValue) -> Self {
         use okami_asset::ParamValue as V;
         match value {
-            V::F32(v) => Self { kind: ParamKind::F32, data: v.to_data() },
-            V::Vec2(v) => Self { kind: ParamKind::Vec2, data: v.to_data() },
-            V::Vec3(v) => Self { kind: ParamKind::Vec3, data: v.to_data() },
-            V::Vec4(v) => Self { kind: ParamKind::Vec4, data: v.to_data() },
+            V::F32(v) => Self::new(v),
+            V::Vec2(v) => Self::new(v),
+            V::Vec3(v) => Self::new(v),
+            V::Vec4(v) => Self::new(v),
         }
     }
 }
@@ -155,7 +179,7 @@ impl<T: ParamType> Param<T> {
     }
 
     pub(crate) fn value(self, value: T) -> (ParamName, ParamValue) {
-        (self.name, ParamValue { kind: T::KIND, data: value.to_data() })
+        (self.name, ParamValue::new(value))
     }
 }
 

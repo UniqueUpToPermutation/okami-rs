@@ -332,11 +332,11 @@ pub type RenderDelta = DatabaseDelta<RenderSet>;
 
 // ---- what the renderer reads ----------------------------------------------------
 //
-// What moves is read as it's `Shown`: between a sim's last two ticks, if they're
+// What moves or fades is read as it's `Shown`: between a sim's last two ticks, if they're
 // fixed (docs/design/multiplayer.md §1). Else, and in any other world, as it is.
 
 /// The scene-wide values (one match: the entity with them).
-pub type GlobalsQuery = Query<(Shown<RenderSceneGlobals>, Option<MaterialValues>)>;
+pub type GlobalsQuery = Query<(Shown<RenderSceneGlobals>, Option<Shown<MaterialValues>>)>;
 /// Cameras, where their entities are, and which is chosen to look
 /// through ([`looked_through`](crate::looked_through)).
 pub type CameraQuery = Query<(Shown<Camera>, Option<Shown<WorldTransform>>, Option<crate::View>)>;
@@ -349,13 +349,14 @@ pub type AmbientQuery = Query<(Ambient,)>;
 /// Lights, where their entities are.
 pub type LightQuery = Query<(Light, Option<Shown<WorldTransform>>)>;
 /// Static meshes.
-pub type MeshQuery = Query<(MeshDraw, Option<Shown<WorldTransform>>, Option<InstanceValues>)>;
+pub type MeshQuery = Query<(Shown<MeshDraw>, Option<Shown<WorldTransform>>, Option<Shown<InstanceValues>>)>;
 /// Skinned meshes.
-pub type SkinnedQuery = Query<(SkinnedDraw, Option<Shown<WorldTransform>>, Option<Shown<Pose>>, Option<InstanceValues>)>;
+pub type SkinnedQuery =
+    Query<(Shown<SkinnedDraw>, Option<Shown<WorldTransform>>, Option<Shown<Pose>>, Option<Shown<InstanceValues>>)>;
 /// Sprites.
-pub type SpriteQuery = Query<(SpriteDraw, Option<Shown<WorldTransform>>, Option<InstanceValues>)>;
+pub type SpriteQuery = Query<(Shown<SpriteDraw>, Option<Shown<WorldTransform>>, Option<Shown<InstanceValues>>)>;
 /// Texts (those that have a string).
-pub type TextQuery = Query<(TextDraw, TextString, Option<Shown<WorldTransform>>, Option<InstanceValues>)>;
+pub type TextQuery = Query<(Shown<TextDraw>, TextString, Option<Shown<WorldTransform>>, Option<Shown<InstanceValues>>)>;
 
 #[cfg(test)]
 mod tests {

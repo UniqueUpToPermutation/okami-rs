@@ -31,8 +31,12 @@ const projects = require("./projects");
 
 /** Where a project's live settings are. */
 const CONFIG = path.join("config", "engine.toml");
-/** globalState key: each project's last described settings, by folder. */
-const SCHEMAS = "okami.projectSettings.schemas";
+/**
+ * globalState key: each project's last described settings, by folder. The
+ * number goes up when a section is taken away, so none kept from before still
+ * offers it (2: Visibility).
+ */
+const SCHEMAS = "okami.projectSettings.schemas.2";
 
 /** @type {vscode.ExtensionContext} */
 let context;

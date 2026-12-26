@@ -114,7 +114,7 @@ impl Block for TextPrep {
                 continue;
             };
             let Some(font) = fonts.get(font_key) else { continue };
-            let values = values.map_or(&[][..], |v| &v.0);
+            let values = values.as_ref().map_or(&[][..], |v| &v.0[..]);
             let key = BatchKey { blended: material.blended(), shader: material.shader, material: material_key, mesh: font_key };
             let model = transform.map_or(Mat4::IDENTITY, |w| w.matrix()).to_cols_array_2d();
 

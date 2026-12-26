@@ -8,14 +8,20 @@
 //! ([`World::keep_history`](okami_ecs::World::keep_history)), and what's drawn
 //! reads between the two ([`Shown`](okami_ecs::Shown)).
 
-use std::time::Duration;
+use std::{
+    f32::consts::{PI, TAU},
+    time::Duration,
+};
 
-use glam::FloatExt;
+use glam::{FloatExt, Vec2};
 use okami_block::Tag;
 use okami_core::Instant;
 use okami_ecs::Blend;
 
-use crate::{Camera, Pose, RenderSceneGlobals, Transform};
+use crate::{
+    Camera, InstanceValues, MaterialValues, Pose, RenderSceneGlobals, Transform, params::ParamValue, skinned_mesh::SkinnedDraw,
+    sprite::SpriteDraw, static_mesh::MeshDraw, text::TextDraw,
+};
 
 /// When a tick was, mailed just before its delta ([`FRAME_DELTA`](crate::runtime::FRAME_DELTA)).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -132,9 +138,116 @@ impl Blend for Pose {
     }
 }
 
+/// Value by value; one that wasn't set before is there at once. Those a
+/// material wants at once keep their newest beside
+/// ([`Material::at_once`](okami_asset::Material::at_once)).
+impl Blend for InstanceValues {
+    fn blend(from: &Self, to: &Self, by: f32) -> Self {
+        let before = |name| from.0.iter().find(|(n, _)| *n == name).map(|(_, value)| value);
+        Self(to.0.iter().map(|&(name, value)| (name, on_its_way(before(name), value, by))).collect())
+    }
+}
+
+impl Blend for MaterialValues {
+    fn blend(from: &Self, to: &Self, by: f32) -> Self {
+        Self(to.0.iter().map(|(&key, &value)| (key, on_its_way(from.0.get(&key), value, by))).collect())
+    }
+}
+
+fn on_its_way(from: Option<&ParamValue>, to: ParamValue, by: f32) -> ParamValue {
+    from.map_or(to, |from| ParamValue::between(from, &to, by))
+}
+
+/// Its tint. Another material: at once.
+impl Blend for MeshDraw {
+    fn blend(from: &Self, to: &Self, by: f32) -> Self {
+        let color = if from.material == to.material { from.color.lerp(to.color, by) } else { to.color };
+        Self { color, ..to.clone() }
+    }
+}
+
+/// Its tint. Another material: at once.
+impl Blend for SkinnedDraw {
+    fn blend(from: &Self, to: &Self, by: f32) -> Self {
+        let color = if from.material == to.material { from.color.lerp(to.color, by) } else { to.color };
+        Self { color, ..to.clone() }
+    }
+}
+
+/// Its tint and size. Another material or font: at once.
+impl Blend for TextDraw {
+    fn blend(from: &Self, to: &Self, by: f32) -> Self {
+        if from.material != to.material || from.font != to.font {
+            return to.clone();
+        }
+        Self { color: from.color.lerp(to.color, by), size: from.size.lerp(to.size, by), ..to.clone() }
+    }
+}
+
+/// Its tint, its spin (the shorter way round) and its size. Its picture
+/// (`uv_rect`) changes at once, its size with it; so does a side that turns
+/// over (a negative size), which would be squashed flat on its way.
+impl Blend for SpriteDraw {
+    fn blend(from: &Self, to: &Self, by: f32) -> Self {
+        if from.material != to.material {
+            return to.clone();
+        }
+        let side = |a: f32, b: f32| if a * b < 0.0 { b } else { a.lerp(b, by) };
+        let same = from.uv_rect == to.uv_rect;
+        let size = if same { Vec2::new(side(from.size.x, to.size.x), side(from.size.y, to.size.y)) } else { to.size };
+        // From where it was, as seen from the newest: within half a turn of it.
+        let back = (from.spin - to.spin + PI).rem_euclid(TAU) - PI;
+        Self { color: from.color.lerp(to.color, by), spin: to.spin + back * (1.0 - by), size, ..to.clone() }
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use glam::{Vec3, Vec4};
+    use okami_asset::{ContentPort, Material, Registry};
+
     use super::*;
+    use crate::Param;
+
+    #[test]
+    fn values_are_shown_on_their_way_and_remember_where_to() {
+        let (glow, tint, late) = (Param::new("glow"), Param::new("tint"), Param::new("late"));
+        let from = InstanceValues::new().with(glow, 1.0).with(tint, Vec3::ZERO);
+        let to = InstanceValues::new().with(tint, Vec3::ONE).with(glow, 3.0).with(late, 5.0);
+        let shown = InstanceValues::blend(&from, &to, 0.25);
+        let data: Vec<[f32; 4]> = shown.0.iter().map(|(_, v)| v.data).collect();
+        assert_eq!(data, [[0.25, 0.25, 0.25, 0.0], [1.5, 0.0, 0.0, 0.0], [5.0, 0.0, 0.0, 0.0]], "by name; the new one at once");
+        let newest: Vec<_> = shown.0.iter().map(|(n, v)| (*n, v.newest())).collect();
+        assert_eq!(newest, to.0);
+
+        let registry = Registry::new();
+        let material = |path| registry.load(&ContentPort::<Material>::made_in_code(|_| {}), path);
+        let (a, b) = (material("gen:a"), material("gen:b"));
+        let (mut from, mut to) = (MaterialValues::new(), MaterialValues::new());
+        from.set(&a, glow, 1.0);
+        to.set(&a, glow, 2.0);
+        to.set(&b, glow, 8.0);
+        let shown = MaterialValues::blend(&from, &to, 0.5);
+        let of = |m: &okami_asset::Resource<Material>| shown.0.iter().find(|((key, _), _)| *key == m.key()).unwrap().1.data[0];
+        assert_eq!((of(&a), of(&b)), (1.5, 8.0), "each material's own");
+    }
+
+    #[test]
+    fn a_sprite_fades_grows_and_spins_but_its_picture_changes_at_once() {
+        let registry = Registry::new();
+        let material = |path| registry.load(&ContentPort::<Material>::made_in_code(|_| {}), path);
+        let from = SpriteDraw { spin: TAU - 0.1, ..SpriteDraw::new(material("gen:s")) };
+        let to = SpriteDraw { spin: 0.1, size: Vec2::new(3.0, -1.0), color: Vec4::ZERO, ..from.clone() };
+        let from = SpriteDraw { size: Vec2::ONE, color: Vec4::ONE, ..from };
+        let half = SpriteDraw::blend(&from, &to, 0.5);
+        assert_eq!((half.color, half.size), (Vec4::splat(0.5), Vec2::new(2.0, -1.0)), "a side turned over: at once");
+        assert!(half.spin.abs() < 1e-5, "through a whole turn, not back round: {}", half.spin);
+        let other = SpriteDraw { uv_rect: [0.5, 0.0, 1.0, 1.0], ..to.clone() };
+        let half = SpriteDraw::blend(&from, &other, 0.5);
+        assert_eq!((half.uv_rect, half.size, half.color), (other.uv_rect, other.size, Vec4::splat(0.5)));
+        let other = SpriteDraw { material: material("gen:t"), ..to };
+        assert_eq!(SpriteDraw::blend(&from, &other, 0.5), other);
+    }
 
     const MS: Duration = Duration::from_millis(1);
 

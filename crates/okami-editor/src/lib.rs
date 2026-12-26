@@ -986,21 +986,12 @@ pub fn live_settings(render_module: &str) -> Vec<okami_protocol::scene::Settings
         .editor("distance", PropertyEditor::Float { min: Some(1.0), max: Some(500.0) })
         .editor("cascades", PropertyEditor::Int { min: Some(1), max: Some(okami_visual::MAX_CASCADES as i64) })
         .editor("map_size", PropertyEditor::Int { min: Some(256), max: Some(8192) });
-    let visibility = infer_properties(&okami_visual::VisibilitySettings::default())
-        .doc("cull", "Draw in each view (the camera, each shadow map) only what it sees. Off: everything is drawn everywhere: the same picture, slower.")
-        .doc("show_bounds", "Draw the bounding volume tree culling uses: inner boxes tinted by height, each mesh's box in green.");
     vec![
         okami_protocol::scene::SettingsSection {
             module: render_module.to_owned(),
             path: vec!["shadows".to_owned()],
             title: "Shadows".to_owned(),
             properties: shadows,
-        },
-        okami_protocol::scene::SettingsSection {
-            module: render_module.to_owned(),
-            path: vec!["visibility".to_owned()],
-            title: "Visibility".to_owned(),
-            properties: visibility,
         },
     ]
 }
