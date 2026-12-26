@@ -69,7 +69,7 @@ use std::{any::TypeId, sync::Arc};
 use okami_block::{
     Block, In, InterfaceKind, Io, Mark, Marked, Merge, MergeMode, Out, Phase, PortType, Ports, Registrar, Unlinked,
 };
-use okami_ecs::{Children, Component, Entity, Jump, Parent, Query, Store, WorldTransform};
+use okami_ecs::{Children, Component, Entity, Jump, Name, Parent, Query, Store, World, WorldTransform};
 use okami_geometry::{
     Contact, Flow, Hit, Placed, QueryContext, QueryFilter, Ray, Within, contact, shape_cast,
 };
@@ -901,6 +901,18 @@ pub struct MoveKinematicBodies {
     /// Bodies warned about having no `Collider`, so once each.
     #[state]
     warned: HashSet<Entity>,
+    /// Bodies warned about being local, though a shared one met them: once each.
+    #[state]
+    warned_local: HashSet<Entity>,
+}
+
+/// The bodies a shared one ([`okami_ecs::Server`]) met that are local. Each program moves
+/// its own of those, so they'd be somewhere else in each, and the shared one with them.
+fn local_bodies_met(world: &World, entity: Entity, met: &[KinematicContact]) -> Vec<Entity> {
+    if met.is_empty() || world.is_local(entity) {
+        return Vec::new();
+    }
+    met.iter().map(|c| c.other).filter(|&e| world.get::<KinematicBody>(e).is_some() && world.is_local(e)).collect()
 }
 
 #[okami_block::block]
@@ -1039,6 +1051,16 @@ impl Block for MoveKinematicBodies {
                     transforms.set(entity, Transform { translation: transform.translation + local, ..*transform });
                 }
             }
+            for other in view.world().map_or_else(Vec::new, |world| local_bodies_met(world, entity, &motion.contacts)) {
+                if self.warned_local.insert(other) {
+                    let name = |e| view.world().and_then(|w| w.get::<Name>(e)).map_or_else(|| format!("{e:?}"), |n| format!("{:?}", n.0));
+                    log::warn!(
+                        "kinematic: {} is marked Server and met {}, which moves and isn't: playing together, each program would have it somewhere else. Mark it Server too",
+                        name(entity),
+                        name(other)
+                    );
+                }
+            }
             motions.set(entity, motion);
         }
     }
@@ -1174,6 +1196,25 @@ mod tests {
 
     fn contact_with(m: &KinematicMotion, id: u64) -> Option<KinematicContact> {
         m.contacts.iter().copied().find(|c| c.other == Entity::from_bits(id))
+    }
+
+    #[test]
+    fn a_shared_body_that_meets_a_local_one_says_so() {
+        let mut world = World::new();
+        let mut spawn = |server: bool, body: bool| {
+            let e = world.spawn();
+            if server {
+                world.insert(e, okami_ecs::Server::default());
+            }
+            if body {
+                world.insert(e, KinematicBody::default());
+            }
+            e
+        };
+        let (player, crate_, forgotten, wall) = (spawn(true, true), spawn(true, true), spawn(false, true), spawn(false, false));
+        let met = [crate_, forgotten, wall].map(|other| KinematicContact { other, normal: Vec3::X, impulse: 0.0, crushing: false });
+        assert_eq!(local_bodies_met(&world, player, &met), [forgotten]);
+        assert_eq!(local_bodies_met(&world, forgotten, &met), [], "played alone, nothing's marked");
     }
 
     #[test]

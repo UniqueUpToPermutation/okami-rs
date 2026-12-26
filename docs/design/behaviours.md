@@ -144,7 +144,7 @@ from the world, not from the block graph.
 3. Signals sent become the next wave's; **waves go on until none are
    pending** (the brief's policy), at most 64 a step: past that the rest
    are dropped and it says so once (a behaviour pinging itself forever
-   must not hang the sim). A step stepped again hears what `Client` entities sent
+   must not hang the sim). A step stepped again hears what local entities (not `Server`) sent
    from the record, each signal in the wave it was in, before that wave's others
    (multiplayer.md §4).
 4. **After the last wave** the effects are applied in order (wave, then

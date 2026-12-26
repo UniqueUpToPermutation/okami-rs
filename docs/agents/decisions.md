@@ -4274,3 +4274,19 @@ clients in one process, and the agent's first proposal, TCP.
   its address.
 - **JSON for now**: what's said is small. The snapshots will need bytes.
 - **The host decides the scene**: a client's own menu and Esc change nothing.
+
+**2026-12-26: Entities are local unless they're marked `Server`** (owner: "by default we have all
+entities be "client" … server is an explicit flag that the user has to toggle on an entity";
+multiplayer.md §3). Replaces `Predicted` and everything else being shared.
+
+- **`predicted` is a field of `Server`**, so nothing can be predicted without being shared.
+- **`Client` stays**, only as the way out under a server entity.
+- **What it costs:** a forgotten mark is quiet: each program goes its own way. Hence the sim's
+  warning (a shared body meets a local one that moves) and the marks in the Scene panel.
+- **The scene's clock goes back though its root is local** (`Component::GOES_BACK`), and the
+  platformer's level state moved from the root to an entity of its own.
+
+**2026-12-26: A host lets in only the same build** (owner: "check that the server and client have the
+same binary somehow"; multiplayer.md §8). The MD5 of the program's file, compared only
+between equal platforms (macOS and Windows never make the same file), and of the content
+and the sim's settings. Not a version number: nobody would remember to change it.

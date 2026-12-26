@@ -11,7 +11,7 @@ use okami_core::Instant;
 use okami_ecs::Role;
 use okami_sim::{CHANGE_SCENE, ChangeScene, PLAYERS, PlayerChange, ROLE, TIMING, Timing};
 
-use crate::{Datagram, HEARD, OUTGOING, SILENCE, TELL_EVERY, ToGuest, ToHost, decode, encode, host::HOSTS_PLAYER};
+use crate::{Build, Datagram, HEARD, OUTGOING, SILENCE, TELL_EVERY, ToGuest, ToHost, decode, encode, host::HOSTS_PLAYER};
 
 /// Being in the host's game.
 struct Joined {
@@ -34,7 +34,7 @@ struct Joined {
 /// - The host silent for [`SILENCE`]: the game goes on alone, and it asks again.
 #[derive(Ports)]
 pub struct Guest {
-    project: String,
+    build: Build,
     host: SocketAddr,
     /// Of this run of the program: answers to an earlier one are ignored.
     run: u64,
@@ -58,10 +58,10 @@ pub struct Guest {
 }
 
 impl Guest {
-    /// To join `host`, playing `project` too.
-    pub fn new(project: impl Into<String>, host: SocketAddr) -> Self {
+    /// To join `host`, this program being `build`.
+    pub fn new(build: Build, host: SocketAddr) -> Self {
         Self {
-            project: project.into(),
+            build,
             host,
             // The standard library's one source of randomness: its hash maps' keys.
             run: RandomState::new().hash_one(0),
@@ -147,7 +147,7 @@ impl Block for Guest {
             self.say_at = Some(now + TELL_EVERY);
             let message = match self.joined {
                 Some(_) => ToHost::Here { run: self.run },
-                None => ToHost::Join { run: self.run, project: self.project.clone() },
+                None => ToHost::Join { run: self.run, build: self.build.clone() },
             };
             outgoing.push(Datagram { peer: self.host, bytes: encode(&message) });
         }

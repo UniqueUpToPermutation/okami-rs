@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use glam::{IVec2, UVec2, Vec2};
 use okami_block::{Block, In, Io, Out, Ports, Workstream};
-use okami_ecs::{Component, Ecs, Entity, Query, Store};
+use okami_ecs::{Component, Ecs, Entity, Parent, Query, Server, Store};
 use okami_sim::voxel::{BrushMade, MadeEntity, PixelGrid, Pixels, SetPixels, VoxelTypes};
 use okami_sim::{GameBlock, Messages, SIM_STEP, SceneTime, SimParallel, SimSettings, SimStep};
 use okami_visual::RenderSceneGlobals;
@@ -66,7 +66,11 @@ fn sim() -> Sim {
         world.insert(root, RenderSceneGlobals::default());
         let mut grid = PixelGrid::new(Vec2::ONE, UVec2::splat(4)).with_kind(1, "lamp");
         grid.paint(IVec2::new(0, 0), 1).paint(IVec2::new(2, 0), 1);
-        world.insert(root, grid);
+        // The scene's root is local, as in a file: its clock goes back all the same.
+        let tiles = world.spawn();
+        world.insert(tiles, grid);
+        world.insert(tiles, Parent::new(root));
+        world.insert(tiles, Server::default());
         root
     };
     let mut types = VoxelTypes::default();

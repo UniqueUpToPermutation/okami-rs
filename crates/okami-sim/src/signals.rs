@@ -6,7 +6,7 @@
 //!  ui: a controller ── mail (SIGNALS) ──▶ PlayerInput ── PLAYER_INPUT ─┬─▶ the game's blocks
 //!                                         records by step             └─▶ RunBehaviours ◀── Messages ── the game's blocks
 //!                                              ▲                              │
-//!                                              └── mail: what `Client` entities sent in ──┘
+//!                                              └── mail: what local entities sent in ──┘
 //! ```
 //!
 //! The sim's blocks never see a key: a signal comes the same from a
@@ -14,8 +14,8 @@
 //! (docs/design/multiplayer.md §4).
 //!
 //! **What's recorded is what enters the predicted entities from outside them**:
-//! from another workstream, or from a [`Client`](okami_ecs::Client) entity; and in
-//! which **wave** of its step ([`RunBehaviours`](crate::RunBehaviours)), to be heard in
+//! from another workstream, or from a local entity (not
+//! [`Server`](okami_ecs::Server)); and in which **wave** of its step ([`RunBehaviours`](crate::RunBehaviours)), to be heard in
 //! the same one when the step is stepped again.
 
 use std::{any::TypeId, collections::VecDeque};
@@ -105,9 +105,9 @@ pub(crate) struct Delivered {
 }
 
 impl Delivered {
-    /// Whether it enters what's predicted from a `Client` entity.
+    /// Whether it enters what's predicted from a local entity.
     pub fn enters(&self, world: &World) -> bool {
-        self.from.is_some_and(|from| world.is_client(from)) && world.is_predicted(self.to)
+        self.from.is_some_and(|from| world.is_local(from)) && world.is_predicted(self.to)
     }
 }
 
@@ -125,7 +125,7 @@ pub struct PlayerSignals(pub(crate) Vec<Delivered>);
 
 impl PlayerSignals {
     /// Those of the game's `S` that reached `entity` from another workstream,
-    /// in order. (What a `Client` entity sent, only behaviours hear.)
+    /// in order. (What a local entity sent, only behaviours hear.)
     pub fn heard_by<S: BehaviourEnum>(&self, entity: Entity) -> impl Iterator<Item = (S, &Value<Entity>)> {
         let mine = self.0.iter().filter(move |s| s.to == entity && s.wave == 0);
         mine.filter_map(|s| Some((S::by_name(s.signal.as_str())?, &s.value)))
@@ -163,8 +163,8 @@ impl Record {
 /// to the game's blocks and to behaviours ([`PLAYER_INPUT`]), this step.
 ///
 /// While steps are numbered (a fixed tick), those that land on a
-/// [`Predicted`](okami_ecs::Predicted) entity are **recorded** by step, and so
-/// are those a [`Client`](okami_ecs::Client) entity's behaviours send one, with
+/// predicted entity ([`Server`](okami_ecs::Server)) are **recorded** by step, and so
+/// are those a local entity's behaviours send one, with
 /// their wave. A step stepped again gets what's recorded of it, not what has
 /// come since, which waits for the next new one. The record is this block's and
 /// not the world's: it's what happened outside, and going back mustn't change it.

@@ -10,7 +10,7 @@ use std::{
 use okami_block::{Block, Inbox, Io, Out, Outbox, Ports, SHOULD_LOOP, Workstream};
 use okami_ecs::Role;
 use okami_engine::{Configure, EngineConfig, Module, ModuleConfig, ModuleError, Project, Registry, Runtime, Schedule, Settings};
-use okami_net::{ToGuest, ToHost, encode, decode};
+use okami_net::{Build, ToGuest, ToHost, encode, decode};
 use okami_sim::{CHANGE_SCENE, ChangeScene, PLAYERS, PlayerChange, ROLE, SCENE_PLAYING, TIMING, Timing};
 
 /// What the sim was told, and the scenes it's to say it plays.
@@ -86,15 +86,7 @@ impl Program {
         let given = told.clone();
         registry.add("sim", move |_| Ok(Box::new(FakeSimModule(given.clone()))));
         okami_net::register(&mut registry);
-        let module = |name: &str, settings: &str| ModuleConfig {
-            name: name.into(),
-            kind: name.into(),
-            settings: Settings::new(settings.parse().unwrap()),
-        };
-        let mut config = EngineConfig::parse("[engine]\nmodules = []").unwrap();
-        config.modules = vec![module("sim", "server_tick_rate = 30.0"), module("network", network)];
-        (config.vscode, config.threads) = (None, false);
-        let mut runtime = Runtime::start(Project::in_memory(".", project, config), &registry);
+        let mut runtime = Runtime::start(project_of(project, network), &registry);
         runtime.startup();
         assert_eq!(runtime.failed().first().map(|f| f.to_string()), None);
         Self { runtime, told }
@@ -103,6 +95,19 @@ impl Program {
     fn told<T>(&self, of: impl Fn(&Told) -> T) -> T {
         of(&self.told.lock().unwrap())
     }
+}
+
+/// The project `name`, with these settings of the network's.
+fn project_of(name: &str, network: &str) -> Project {
+    let module = |name: &str, settings: &str| ModuleConfig {
+        name: name.into(),
+        kind: name.into(),
+        settings: Settings::new(settings.parse().unwrap()),
+    };
+    let mut config = EngineConfig::parse("[engine]\nmodules = []").unwrap();
+    config.modules = vec![module("sim", "server_tick_rate = 30.0"), module("network", network)];
+    (config.vscode, config.threads) = (None, false);
+    Project::in_memory(".", name, config)
 }
 
 /// Step `programs`' sims until `done`, for ten seconds at most.
@@ -186,16 +191,23 @@ fn a_host_stands_nonsense_and_refuses_another_game() {
     let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
     socket.connect((Ipv4Addr::LOCALHOST, port)).unwrap();
-    for nonsense in [&b""[..], b"hello", b"okam", b"okam\x01\x00{\"Join\":", &[0xff; 1200]] {
+    for nonsense in [&b""[..], b"hello", b"okam", b"okam\x02\x00{\"Join\":", &[0xff; 1200]] {
         socket.send(nonsense).unwrap();
     }
     let mut buffer = [0; 2048];
-    let mut ask = |project: &str| {
-        socket.send(&encode(&ToHost::Join { run: 7, project: project.into() })).unwrap();
+    let same = Build::of(&project_of("demo", "")).unwrap();
+    let mut ask = |build: Build| {
+        socket.send(&encode(&ToHost::Join { run: 7, build })).unwrap();
         let length = socket.recv(&mut buffer).unwrap();
         decode::<ToGuest>(&buffer[..length]).unwrap().unwrap()
     };
-    assert!(matches!(ask("another"), ToGuest::Refused { run: 7, .. }));
-    assert_eq!(ask("demo"), ToGuest::Welcome { run: 7, player: 2, tick_rate: 30.0 });
+    let mut why = |build: Build| match ask(build) {
+        ToGuest::Refused { run: 7, why } => why,
+        other => panic!("{other:?}"),
+    };
+    assert!(why(Build { project: "another".into(), ..same.clone() }).contains("another"));
+    assert!(why(Build { program: "0".into(), ..same.clone() }).contains("another build"));
+    assert!(why(Build { content: "0".into(), ..same.clone() }).contains("content"));
+    assert_eq!(ask(same), ToGuest::Welcome { run: 7, player: 2, tick_rate: 30.0 });
     host.runtime.shut_down();
 }

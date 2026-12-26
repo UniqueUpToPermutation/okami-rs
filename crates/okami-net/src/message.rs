@@ -1,11 +1,13 @@
 //! What's said over the network ([`ToHost`], [`ToGuest`]), and how it's written in
 //! a datagram.
 
+use crate::Build;
+
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 /// Changes with what a message means: two programs of different versions don't
 /// play together.
-pub const VERSION: u16 = 1;
+pub const VERSION: u16 = 2;
 
 /// The most bytes in one datagram: what passes any usual network whole (1,500 less
 /// what the networks on the way add). A bigger one is cut up on the way, and lost
@@ -20,7 +22,8 @@ const MAGIC: [u8; 4] = *b"okam";
 pub enum ToHost {
     /// Let me play. Said again until answered. `run` is of this run of the program,
     /// drawn at random: the same address with another is somebody new.
-    Join { run: u64, project: String },
+    /// `build`: what it is, to be let in only if it's the same game.
+    Join { run: u64, build: Build },
     /// Still here.
     Here { run: u64 },
     /// Gone. May be lost: then silence says it.
@@ -67,9 +70,9 @@ mod tests {
 
     #[test]
     fn a_message_survives_and_nonsense_is_nothing() {
-        let join = ToHost::Join { run: u64::MAX, project: "demo".into() };
+        let join = ToHost::Join { run: u64::MAX, build: Build { project: "demo".into(), ..Build::default() } };
         assert_eq!(decode(&encode(&join)), Ok(Some(join.clone())));
-        for nonsense in [&b""[..], b"okam", b"okam\x01", b"okam\x01\x00{", b"hello there"] {
+        for nonsense in [&b""[..], b"okam", b"okam\x01", b"okam\x02\x00{", b"hello there"] {
             assert_eq!(decode::<ToHost>(nonsense), Ok(None), "{nonsense:?}");
         }
         assert_eq!(decode::<ToGuest>(&encode(&join)), Ok(None), "the other end's");

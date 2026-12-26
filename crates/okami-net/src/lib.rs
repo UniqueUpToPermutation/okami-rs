@@ -25,6 +25,9 @@
 //! says what is ([`ToGuest::Now`]) again and again, numbered, and an older one than
 //! the last heard is dropped; silence for [`SILENCE`] means gone.
 //!
+//! **The same game.** Whoever asks to join says which build it is ([`Build`]: the MD5 of
+//! its program, and of its content), and is told why not if the host's is another.
+//!
 //! The `network` module ([`register`]) does nothing unless it's told to
 //! host or join: `[modules.network] host` or `join`, or for one run the environment
 //! variables [`HOST_VAR`] and [`JOIN_VAR`].
@@ -34,6 +37,7 @@ mod host;
 mod message;
 mod module;
 mod pretend;
+mod same;
 mod socket;
 
 pub use guest::Guest;
@@ -41,6 +45,7 @@ pub use host::Host;
 pub use message::{MAX_DATAGRAM, ToGuest, ToHost, VERSION, decode, encode};
 pub use module::{HOST_VAR, JOIN_VAR, NetworkModule, NetworkSettings, PRETEND_VAR, READER, Session, WORKSTREAM};
 pub use pretend::{Pretend, PretendNetwork};
+pub use same::Build;
 pub use socket::{AwaitPackets, Datagram, HEARD, ON_THE_WIRE, OUTGOING, ReadSocket, WriteSocket};
 
 use std::time::Duration;

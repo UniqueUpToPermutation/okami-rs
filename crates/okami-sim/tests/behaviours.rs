@@ -830,7 +830,7 @@ add = { op = "set_var", var = "heard", value = { op = "add", a = "heard", b = "l
     assert_eq!(heard, [1.0, 2.0, 2.0, 0.0].map(okami_behaviour::Value::Number));
 }
 
-/// What a `Client` entity sends a `Predicted` one is recorded with its wave:
+/// What a local entity sends a predicted one is recorded with its wave:
 /// stepped again, the predicted one hears the same in the same wave, and the
 /// client's own goes on from where it is.
 #[test]
@@ -847,14 +847,14 @@ fn enters_again(tick: &str, last: fn(f32) -> bool) {
 [[entity]]
 name = "controller"
 [entity.Transform]
-[entity.Client]
 [entity.Behaviour]
 graph = "control"
 
 [[entity]]
 name = "player"
 [entity.Transform]
-[entity.Predicted]
+[entity.Server]
+predicted = true
 [entity.Behaviour]
 graph = "play"
 

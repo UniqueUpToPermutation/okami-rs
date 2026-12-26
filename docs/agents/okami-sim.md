@@ -193,12 +193,12 @@ Tests: `tests/rewind.rs`, and okami-demos' `platformer/tests/rewind.rs` (through
 
 **What enters the predicted entities is recorded** (`signals.rs`, `PlayerInput`;
 design/multiplayer.md §4): from another workstream (`SIGNALS`, wave 0), or sent by a
-`Client` entity's behaviours, in the wave it was heard in (`RunBehaviours` finds those, and
+local entity's behaviours, in the wave it was heard in (`RunBehaviours` finds those, and
 mails them to the record, `ENTERED`, there when the next step begins). Only what lands on
-a `Predicted` entity: a new game marks its players. A step gone back to gets the signals
+a predicted entity (`[entity.Server] predicted = true`): a new game marks its players. A step gone back to gets the signals
 it had, so a test presses keys once. What comes while
 steps are played again waits in the inbox for the next new one. Input by `KEY_INPUT` mail or
-`on_key` isn't recorded: it's for `Client` entities, which aren't stepped again.
+`on_key` isn't recorded: it's for local entities, which aren't stepped again.
 
 **Who's playing** (`players.rs`; design/multiplayer.md §3): a scene holds its players,
 `PlayedBy { player }`, all but the first `Disabled`. `PlayerChange` mail to `PLAYERS` switches

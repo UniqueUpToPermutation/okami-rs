@@ -4,7 +4,7 @@
 use std::{any::TypeId, collections::HashMap};
 
 use crate::{
-    Entity, Parent, Tags, World,
+    Entity, Tags, World,
     entity::{Entities, Lease},
     storage::{AnyStorage, SparseSet},
     tags::TagSets,
@@ -26,8 +26,8 @@ pub struct Snapshot {
     entities: Entities,
     storages: HashMap<TypeId, Box<dyn AnyStorage>>,
     tagged: TagSets,
-    /// The `Client` entities, each with what it hangs under that isn't one.
-    clients: HashMap<Entity, Option<Entity>>,
+    /// The local entities (not `Server`), each with what it hangs under that isn't one.
+    locals: HashMap<Entity, Option<Entity>>,
     _lease: Lease,
 }
 
@@ -64,7 +64,7 @@ impl World {
             entities: self.entities.clone(),
             storages: self.storages.iter().map(|(&ty, s)| (ty, s.clone_box())).collect(),
             tagged: self.tagged.clone(),
-            clients: self.clients(),
+            locals: self.locals(),
         }
     }
 
@@ -78,23 +78,24 @@ impl World {
     /// nobody has written since isn't). So a cache made from components
     /// catches up by itself.
     ///
-    /// [`Client`](crate::Client) entities don't go back: those there are stay
-    /// as they are, and one that's gone stays gone, unless it went with what
-    /// it was under.
+    /// Only what's shared goes back ([`Server`](crate::Server)). Local entities
+    /// don't: those there are stay as they are (but for what
+    /// [goes with the step](crate::Component::GOES_BACK)), and one that's gone stays
+    /// gone, unless it went with what it was under.
     ///
     /// Histories ([`keep_history`](Self::keep_history)) start over.
     pub fn load_snapshot(&mut self, snapshot: &Snapshot) {
-        let mut clients = self.clients();
-        let since = self.entities.iter().filter(|e| !snapshot.entities.is_alive(*e) && !clients.contains_key(e));
+        let mut locals = self.locals();
+        let since = self.entities.iter().filter(|e| !snapshot.entities.is_alive(*e) && !locals.contains_key(e));
         let since: Vec<Entity> = since.collect();
         for entity in since {
             self.despawn(entity);
         }
         // (Those just despawned took what was under them along: that comes
         // back here too.)
-        clients.retain(|&e, _| self.contains(e));
+        locals.retain(|&e, _| self.contains(e));
         let (gone, left): (Vec<Entity>, Vec<Entity>) =
-            snapshot.entities.iter().filter(|&e| !self.contains(e)).partition(|e| match snapshot.clients.get(e) {
+            snapshot.entities.iter().filter(|&e| !self.contains(e)).partition(|e| match snapshot.locals.get(e) {
                 Some(under) => under.is_some_and(|under| !self.contains(under)),
                 None => true,
             });
@@ -112,61 +113,52 @@ impl World {
         for (ty, now) in &mut self.storages {
             changed.clear();
             let then = snapshot.storages.get(ty).map(|s| &**s);
-            // As it was then, but for the clients: as they are.
-            let with_clients = (!clients.is_empty() || !left.is_empty()).then(|| {
+            // As it was then, but for the locals: as they are.
+            let with_locals = (!locals.is_empty() || !left.is_empty()).then(|| {
                 let mut then = then.map_or_else(|| now.empty_box(), AnyStorage::clone_box);
                 left.iter().for_each(|&e| then.remove_entity(e));
-                clients.keys().for_each(|&e| then.copy_entity(&**now, e));
+                let stays = |e: &&Entity| !(now.goes_back() && then.contains_entity(**e));
+                let stay: Vec<Entity> = locals.keys().filter(stays).copied().collect();
+                stay.into_iter().for_each(|e| then.copy_entity(&**now, e));
                 then
             });
-            let then = with_clients.as_deref().or(then);
+            let then = with_locals.as_deref().or(then);
             now.differences(then, &mut |entity, had| changed.push((entity, had)));
             if changed.is_empty() && then.is_none_or(|then| now.same_order(then)) {
                 continue;
             }
-            *now = match with_clients {
+            *now = match with_locals {
                 Some(then) => then,
                 None => snapshot.storages.get(ty).map_or_else(|| now.empty_box(), |then| then.clone_box()),
             };
             Self::log_changes(&mut self.tracks, &mut self.watches, *ty, &changed);
         }
         self.tagged = snapshot.tagged.clone();
-        self.keep_clients(snapshot, clients.into_keys().chain(left));
+        self.keep_locals(snapshot, locals.into_keys().chain(left));
         self.frame = snapshot.frame;
         for history in self.histories.values_mut() {
             history.clear();
         }
     }
 
-    /// `clients` didn't go back with the rest: put them right in what's kept
-    /// of them elsewhere, their parents' lists and the tags' sets.
-    fn keep_clients(&mut self, snapshot: &Snapshot, clients: impl Iterator<Item = Entity>) {
-        fn then<T: Clone + Send + Sync + 'static>(snapshot: &Snapshot, entity: Entity) -> Option<&T> {
-            snapshot.storages.get(&TypeId::of::<T>())?.as_any().downcast_ref::<SparseSet<T>>()?.get(entity)
-        }
-        for entity in clients {
-            if let Some(tags) = then::<Tags>(snapshot, entity) {
+    /// `locals` didn't go back with the rest: put them right in the tags' sets.
+    fn keep_locals(&mut self, snapshot: &Snapshot, locals: impl Iterator<Item = Entity>) {
+        let then = snapshot.storages.get(&TypeId::of::<Tags>()).and_then(|s| s.as_any().downcast_ref::<SparseSet<Tags>>());
+        for entity in locals {
+            if let Some(tags) = then.and_then(|then| then.get(entity)) {
                 self.tagged.remove(entity, tags);
             }
             if let Some(tags) = self.get::<Tags>(entity).cloned() {
                 self.tagged.add(entity, &tags);
             }
-            let (was, is) = (then::<Parent>(snapshot, entity).map(|p| p.get()), self.get::<Parent>(entity).map(|p| p.get()));
-            if let Some(was) = was.filter(|&was| Some(was) != is) {
-                self.unlink_child(was, entity);
-            }
-            if let Some(is) = is
-                && !self.get::<crate::Children>(is).is_some_and(|c| c.as_slice().contains(&entity))
-            {
-                self.link_child(is, entity);
-            }
         }
+        self.relist_children();
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::{Changed, Children, Component, DatabaseDelta, Entity, Parent, Tags, World};
+    use crate::{Changed, Children, Component, DatabaseDelta, Entity, Parent, Server, Tags, World};
 
     #[derive(Clone, Debug, PartialEq)]
     struct Health(u32);
@@ -181,6 +173,7 @@ mod tests {
     fn spawn(world: &mut World, health: u32) -> Entity {
         let e = world.spawn();
         world.insert(e, Health(health));
+        world.insert(e, Server::default());
         e
     }
 

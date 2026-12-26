@@ -19,7 +19,7 @@ platformer.
   machines. Entities are shared by default, or marked server, player or
   client. A **signal barrier** separates players from the rest, and another a
   player's controller from the player: signals crossing them cross the network. (The
-  first barrier is now round what's predicted: §3.)
+  first barrier is now round what's predicted, and entities are local unless they're marked: §3.)
 
 ## Decisions (owner, 2026-12-26)
 
@@ -38,13 +38,13 @@ platformer.
 6. **State says which frame it's from** (§5).
 7. **The platformer first**, at 60 ticks a second. A fall restarts only the player
    who fell; the flag restarts the level for both.
-8. **Entities are marked predicted or not** (§3), rather than player or not. Not
-   predicted is the default.
+8. **Entities are local unless they're marked `Server`**, and those are predicted or not
+   (§3), rather than player or not. Not predicted is the default.
 9. **The server sends state, clients send input** (§4). The server also sends the
    signals that go from what isn't predicted to what is, so that a hit or a death
    happens once.
 10. **Input is signals**, of the game's own type, entering what's predicted from another
-    workstream or from a `Client` entity (§4). From the ui workstream to the sim:
+    workstream or from a local entity (§4). From the ui workstream to the sim:
     recorded for each tick, sent to the server, and kept to step again with.
 11. **On a client, only its own player is predicted, and only it hears the controllers**
     (this replaces "other players are predicted too"). Others are as the newest snapshot
@@ -147,42 +147,61 @@ a win); the other demos will need it before they're played by several.
 
 **A snapshot is the whole world** (`World::snapshot`, okami-ecs.md): every component is
 `Clone`, and there's no list of types that count to keep right. What to leave out (what's
-made from other things, `Client` entities) is for the network's form of it, step 3.
+made from other things, local entities) is for the network's form of it, step 3.
 
-## 3. Predicted entities
+## 3. What's shared: the server mark
 
-**An entity is marked `Predicted`, or it isn't** (owner, 2026-12-26: "instead of
-marking things as player, we mark entities by predicted and include stuff like the
-jump pad"). One rule follows, and the rest from it:
+**An entity is local, unless it's marked `Server`; what's `Server` may be predicted**
+(owner, 2026-12-26: "by default we have all entities be "client", then we have a set of
+entities be "server" and a set of entities within the server entities to be "predicted."
+Then server is an explicit flag that the user has to toggle on an entity").
 
-> **On a client, only predicted entities change by stepping.** Everything else
-> shared changes only when a snapshot comes.
+```toml
+[entity.Server]
+predicted = true      # left out: false
+```
 
-| | Predicted | Not predicted (the default) |
-|---|---|---|
-| on a client it's | stepped, ahead of the server | as the newest snapshot has it, drawn between two |
-| so it answers | at once | a round trip late |
-| and may be | wrong, then corrected | never wrong, only late |
-| for | players, jump pads, lifts, crates that are pushed, doors | enemies, what hurts, the score |
+| | Local (unmarked) | `Server` | `Server`, `predicted` |
+|---|---|---|---|
+| the truth is | each program's own | the server's | the server's |
+| on a client it's | stepped, once a tick | as the newest snapshot has it, drawn between two | stepped, ahead of the server |
+| so it answers | at once | a round trip late | at once |
+| and may be | another in each program | never wrong, only late | wrong, then corrected |
+| goes back, and is stepped again | no | goes back | yes |
+| for | the camera, the sky, what turns the mouse into signals, what never changes (walls, the ground) | enemies, what hurts, the score | players, jump pads, lifts, crates that are pushed, doors |
 
-**Built** (okami-ecs `marks.rs`): `Predicted` and `Client`, components a scene file gives.
-Both go down the tree; `Client` under `Predicted` is a client's. In a step stepped again
-(`World::is_again`) a `Client` entity is left alone: loading a snapshot leaves it as it is,
-its behaviours don't run, and database store drops what's written to it, but for its
-world transform. A timeline a behaviour makes is marked as its owner is.
+One rule follows, and the rest from it:
 
-Two more marks say where an entity exists: `Server` (never sent) and `Client` (what
-only shows: never snapshotted, never stepped again). A third, `PlayedBy { player }`, says
-which player it is (below).
+> **On a client, of what's shared only the predicted changes by stepping.** The rest of it
+> changes only when a snapshot comes.
+
+**Built** (okami-ecs `marks.rs`: `World::server`, `is_local`, `is_predicted`): what goes back, what's left
+alone when steps are stepped again, what's recorded. To come, with the state: a client leaving
+what isn't predicted alone.
+
+- **It goes down the tree**: what's under a server entity is too, and what a
+  server grid's brushes make. The nearest mark counts.
+- **`Client` is the way out**: under a server entity, it and what's under it are local after all (a
+  sound, a name over a player, the camera on a walker's head).
+- **So a scene's root is never marked**: all of it would be. What a game keeps about a whole
+  scene goes on an entity of its own (the platformer's `rules`, with its `Level`).
+- **But the scene's clock goes back wherever it is**: it's how far the steps have come, no
+  entity's own. Its component says so (`Component::GOES_BACK`).
+- **In a step stepped again** (`World::is_again`) a local entity is left alone: its
+  behaviours don't run, and database store drops what's written to it (but for its world transform),
+  and what a block spawned local (it did the first time, and that's still there). A timeline a
+  behaviour makes is marked as its owner is.
+- **What a forgotten mark does:** the thing goes its own way in each program, and nothing says so by
+  itself. So the sim warns when a shared body meets one that moves and is local, and
+  the Scene panel shows each entity's mark.
+
+Another component, `PlayedBy { player }`, says which player an entity is (below).
 
 - **Which to choose:** predict what a player touches, stands on or pushes. Don't
   predict what mustn't be taken back.
-- **Why it isn't the default** (owner: "things will just appear laggy, but it is
-  fine"): forgetting the mark makes something late,
+- **Why `predicted` is off unless said** (owner: "things will just appear laggy, but it is
+  fine"): forgetting it makes something late,
   and still right. Forgetting to take it off would make deaths that didn't happen.
-  What never changes (walls, the ground) needs no mark.
-- **It goes down the tree** (proposal), as `Hidden` does: what's under a predicted
-  entity is too, and what a predicted grid's brushes make.
 - **Other players aren't predicted**, though the file marks every player so
   (`World::is_predicted` knows whose is whose). They look smooth and right, a little
   late, and never jump about for a wrong guess. To one's own player they're a wall
@@ -231,7 +250,7 @@ player = 2
   which isn't the game's state and isn't in snapshots).
 - **The delivery rule** (`World::is_controlled_here`): a controller's signals reach the
   entities with the component it controls; on a host, of those, not other players; on a client only what's predicted
-  there, so not other players, and its own `Client` entities (the blocks scene's
+  there, so not other players, and its own local entities (the blocks scene's
   controller is one). Nothing is switched off, so nothing has to be kept in step with
   the snapshots.
 - **More players than the scene has: they spectate** (owner). Their number is nobody's
@@ -240,7 +259,7 @@ player = 2
 
 ### A jump pad
 
-The pad is `Predicted`. Its behaviour sends `launch` to a runner that touches it, and
+The pad is `Server`, predicted. Its behaviour sends `launch` to a runner that touches it, and
 the runner's sets its velocity. The client is at tick 108, the snapshot it has is of
 100.
 
@@ -285,23 +304,23 @@ tick, and sent.
 | From | Example | Sent |
 |---|---|---|
 | another workstream | the platformer's controller (keys) → runner | `run`, `jump` |
-| a `Client` entity | the blocks scene's controller (mouse, a ray, the face under it) → player | `move`, with the face |
+| a local entity | the blocks scene's controller (mouse, a ray, the face under it) → player | `move`, with the face |
 
 **Where it lands decides, not only where it's from** (owner: "the signal is only recorded if
 it comes from another workstream and lands in the predicted set"): a click or a key that
-reaches a `Client` entity is heard by it, and neither recorded nor sent.
+reaches a local entity is heard by it, and neither recorded nor sent.
 
 *(Built, but for the sending, and for whose player it is. The blocks scene's
 `tests/rewind.rs`: a click, the camera turned since, and the steps again.)*
 
-- **A `Client` entity runs once a tick, and never again when ticks are stepped again.** The
+- **A local entity runs once a tick, and never again when ticks are stepped again.** The
   predicted ones then get what was recorded. So the ray is cast once, against what the
   player saw, and what they clicked can't change.
 - **Each is recorded with its wave** (owner: "if a signal triggers a behaviour which sends
   another signal, the latter signal is in wave N+1 if the former is in wave N, in this
   instance, move will be in wave 1, but the server should replay it as such, so you not only
   need to send the signal, but also the wave it arrived in"). What another workstream
-  sends is in wave 0. A `Client` entity may answer a predicted one in the same tick: that's
+  sends is in wave 0. A local entity may answer a predicted one in the same tick: that's
   only a later wave.
 - **In a wave, what enters is heard first**, then what the shared entities sent one
   another. Who sent it isn't there on the server, so it can't have a place by its sender.
@@ -311,17 +330,18 @@ reaches a `Client` entity is heard by it, and neither recorded nor sent.
 - **Only one's own player can be sent to** (decided, to come with the server: `PlayedBy`). The
   server refuses the rest, so the client drops it too, and says so in the log. To open a door, one's player is
   told, and tells the door.
-- **To an entity that isn't predicted**, from a `Client` one: dropped, and logged (to come,
+- **To an entity that isn't predicted**, from a local one: dropped, and logged (to come,
   with the client's role: played alone, it's heard).
-- **Signals only.** A `Client` entity may read anything, but a field it sets, or a machine it
-  fires, on a shared entity is dropped. A predicted one can't read a `Client` one: the server
+- **Signals only.** A local entity may read anything, but a field it sets, or a machine it
+  fires, on a shared entity is dropped. A predicted one can't read a local one
+  that changes: the server
   hasn't got it.
-- **`on_click`, `on_key` and `on_mouse_move` are for `Client` entities.** On a predicted one
+- **`on_click`, `on_key` and `on_mouse_move` are for local entities.** On a predicted one
   they'd enter unrecorded: refused in a multiplayer game (to come).
 
 **No answer comes back by `from`.** The blocks' player keeps who asked while it rolls
 (`asked.from`) and then tells them `arrived`. The server has no such entity, so the
-first snapshot loaded forgets it, and the controller would wait for ever. So a `Client`
+first snapshot loaded forgets it, and the controller would wait for ever. So a local
 entity looks at the player's state (is it `idle`?) instead of waiting to be told. That is
 right after a correction too. (To come: the blocks' controller still waits for `arrived`.)
 
@@ -344,7 +364,7 @@ the sim.
   from a controller or a block of the sim's alike.
 - **`PlayerInput`, in the sim, records those that land on a predicted entity by tick**, and
   gives all to the game's blocks in the same step (`PLAYER_INPUT`), and to the behaviours
-  with an `on` for them. `RunBehaviours` mails it those `Client` entities sent. A tick
+  with an `on` for them. `RunBehaviours` mails it those local entities sent. A tick
   stepped again gets what it had; what comes meanwhile waits for the next new one. The
   record isn't in the world: it's what happened outside, and going back mustn't change
   it. Ten seconds are kept.
@@ -377,10 +397,10 @@ things twice"):
   by its number. So each arrives exactly once, even if its snapshot was lost.
 - **What it did to the game is in the snapshot already**: the health is lower. Run
   again by the runner's own behaviours it would count twice. So on a client it reaches
-  only the `Client` entities under the runner, which show it: a sound, a flash, the
+  only the local (`Client`) entities under the runner, which show it: a sound, a flash, the
   death's animation.
 
-**Showing a predicted signal once.** The pad's `launch` also reaches `Client` entities,
+**Showing a predicted signal once.** The pad's `launch` also reaches local entities,
 for its sound. But its tick may be stepped nine times, and a correction may move it by
 a tick, or bring one the client had missed. So the client remembers what it showed
 (which signal, from what, to what, when), and shows one only if there wasn't the same
@@ -482,6 +502,14 @@ after 5 s of silence. `OKAMI_PRETEND=100,20,5` has what a program sends take 100
 loses 5% of it. **Not yet: what the players do.** Each program still steps its own world, so a
 runner moves only in its own player's window.
 
+**The same game only** (owner: "We should probably also check that the server and client have the
+same binary somehow"). Whoever asks to join says which build it is (`Build`), and the host
+refuses another, saying why in both logs:
+
+- **The program:** the MD5 of its own file. Another platform's is always another file, so
+  between two platforms it can't be compared: they're let in, with a warning.
+- **The content** (the `content` folder as written, whatever its line ends) and the sim's settings: always.
+
 **Next, the state:** the snapshot's components written as bytes (which cross is said by
 registering them), entities by names both sides understand (their place in the scene file; a
 number from the host for those made while playing). What each side makes itself from a
@@ -497,8 +525,8 @@ component (a grid's tiles) isn't sent.
    that delays, drops and reorders them. Whole snapshots, always rewinding.
    Two players in the platformer, who can push each other, a jump pad and the spikes. **This is where the design proves itself.**
    *(Built: the platformer goes the same way at any step length, its `tests/rates.rs`;
-   input as signals from controllers, recorded by tick, §4; the `Predicted` and `Client`
-   marks, and what enters the predicted recorded with its wave; the scene's players, joining,
+   input as signals from controllers, recorded by tick, §4; the marks
+   (now `Server` and `Client`), and what enters the predicted recorded with its wave; the scene's players, joining,
    leaving and spectating, two of them pushing each other, `tests/players.rs`.)*
 4. **History** (§7): rewind only when wrong, send only changes.
    *(Changed, 2026-12-26: two programs on one computer over a real socket, not two clients in one
@@ -514,8 +542,8 @@ component (a grid's tiles) isn't sent.
 3. **Two times in one place:** a predicted runner meets an enemy where the snapshot has
    it, some ticks ago. Fine for spikes, which don't move; for something fast the
    server may see a hit the player thought they'd avoided.
-4. **The order blocks go through entities in** is the storage's, which `Client` entities
-   are in too, and a server hasn't got them. Where the order matters (sums, who's pushed
+4. **The order blocks go through entities in** is the storage's, which local entities
+   are in too, and a server may have others. Where the order matters (sums, who's pushed
    first) both must sort by the entities' shared names.
 5. Whether an entity can become predicted while playing (a ball someone is about to
    reach). The mark is a component, so nothing stops it.

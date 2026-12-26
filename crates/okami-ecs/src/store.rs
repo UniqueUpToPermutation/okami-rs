@@ -243,6 +243,17 @@ impl Resolve {
         self.0.clear();
     }
 
+    /// Everything written: what a step stepped again made that's local goes, since it was
+    /// made the first time, and stayed.
+    pub fn finish(&self, world: &mut World) {
+        if world.is_again() {
+            let again: Vec<Entity> = self.0.values().copied().filter(|&e| world.is_left_alone(e)).collect();
+            again.into_iter().for_each(|e| {
+                world.despawn(e);
+            });
+        }
+    }
+
     /// The entity a write is for (`None`: a placeholder not spawned this
     /// step).
     fn real(&self, entity: Entity) -> Option<Entity> {
@@ -254,16 +265,11 @@ fn apply_store<T: Component>(buffer: &mut dyn Any, world: &mut World, resolve: &
     let Some(store) = buffer.downcast_mut::<Store<T>>() else { return };
     for (written, value) in store.writes.drain(..) {
         let applied = match (resolve.real(written), value) {
-            (Some(entity), _) if world.drops::<T>(entity) => continue,
+            // (One just spawned isn't known to be anybody's yet: `finish`.)
+            (Some(entity), _) if !written.is_placeholder() && world.drops::<T>(entity) => continue,
             (Some(entity), Some(mut value)) => {
                 // A value may refer to placeholders too (a `Parent`).
                 value.map_entities(&mut |e| resolve.real(e).unwrap_or(e));
-                // Made again under what's left alone, which has the first already.
-                let under = (&value as &dyn Any).downcast_ref::<Parent>();
-                if written.is_placeholder() && under.is_some_and(|p| world.is_left_alone(p.get())) {
-                    world.despawn(entity);
-                    continue;
-                }
                 world.insert(entity, value)
             }
             (Some(entity), None) => {
@@ -281,8 +287,9 @@ fn apply_store<T: Component>(buffer: &mut dyn Any, world: &mut World, resolve: &
 fn apply_dynamic_store(buffer: &mut dyn Any, world: &mut World, resolve: &mut Resolve) {
     let Some(store) = buffer.downcast_mut::<DynamicStore>() else { return };
     for (entity, value) in store.writes.drain(..) {
+        let made = entity.is_placeholder();
         let entity = resolve.real(entity);
-        if entity.is_some_and(|entity| world.is_left_alone(entity)) {
+        if !made && entity.is_some_and(|entity| world.is_left_alone(entity)) {
             continue;
         }
         if !entity.is_some_and(|entity| value.insert_into(world, entity)) {

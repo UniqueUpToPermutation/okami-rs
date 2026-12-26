@@ -133,7 +133,10 @@ function register(context, log) {
         : entity?.components.includes("Light") ? "lightbulb"
         : children.length ? "symbol-namespace" : "symbol-misc");
       item.contextValue = "sceneEntity";
-      if (entity?.components.includes("Disabled")) item.description = "disabled";
+      // Who shares it (okami-ecs `marks.rs`): what's under it goes by it too.
+      const marks = [["Server", "server"], ["Client", "client"], ["Disabled", "disabled"]];
+      const said = marks.filter(([component]) => entity?.components.includes(component)).map(([, word]) => word);
+      if (said.length) item.description = said.join(", ");
       item.command = { command: CLICKED, title: "Select", arguments: [item.id] };
       return item;
     },

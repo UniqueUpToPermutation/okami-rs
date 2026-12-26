@@ -14,6 +14,9 @@ The design is [multiplayer](../design/multiplayer.md) §8. The `network` module
  └─ end       Repeat
 ```
 
+- **The same game** (`same.rs`): `ToHost::Join` carries a `Build` (MD5s of the program's file,
+  and of `content/` with the sim's settings), made when the module is configured, only for who hosts or
+  joins. `Host` answers another with `Refused`, and logs why once per run.
 - **Settings:** `[modules.network] host`, `join`, `port` (7777), `pretend = { delay, jitter,
   loss }`; `OKAMI_HOST`, `OKAMI_JOIN`, `OKAMI_PRETEND` win for one run. `OKAMI_HOST=1` hears only
   this computer; `0.0.0.0` every network it's on.

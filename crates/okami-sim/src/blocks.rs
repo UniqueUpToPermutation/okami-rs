@@ -765,7 +765,10 @@ pub type SceneRoots =
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct SceneTime(pub f64);
 
-impl Component for SceneTime {}
+impl Component for SceneTime {
+    /// It's how far the steps have come, whoever's the root.
+    const GOES_BACK: bool = true;
+}
 
 /// The scenes' clocks: how much time this step covers, and how long each
 /// scene has been running.

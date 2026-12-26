@@ -111,7 +111,7 @@ pub use delta::{Changes, ComponentSet, DatabaseDelta};
 pub use dynamic::DynamicDelta;
 pub use entity::Entity;
 pub use history::{Blend, Jump, Shown, WorldTime};
-pub use marks::{Client, PlayedBy, Predicted, Role};
+pub use marks::{Client, PlayedBy, Role, Server};
 pub use hierarchy::{Children, Disabled, Editing, Hidden, Name, Parent, ParentQuery, PropagateTransforms, WorldTransform, propagate_transforms, scene_of};
 pub use query::{AssetView, Assets, ByScene, Query, QueryData, QueryView, Term, With, Without};
 pub use dump::{Dump, dump_world};
@@ -136,6 +136,12 @@ pub use atomic_refcell::{AtomicRef, AtomicRefMut};
 /// `Clone`, so that a world can be copied whole and gone back to
 /// ([`Snapshot`]): keep what's large in an `Arc`.
 pub trait Component: Clone + Send + Sync + 'static {
+    /// Whether it goes with the step rather than the entity: going back
+    /// ([`World::load_snapshot`]) puts it back, and steps stepped again write it, on
+    /// local entities too (those not [`Server`]). For what the engine or a game keeps
+    /// about a whole scene on its root, like its clock.
+    const GOES_BACK: bool = false;
+
     /// Replace every [`Entity`] this value refers to with `map(entity)`.
     /// Called whenever the value moves to entities it didn't know: a delta
     /// applied to another world, a scene instantiated, a placeholder

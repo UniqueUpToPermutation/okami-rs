@@ -8,7 +8,7 @@ use glam::{EulerRot, Mat4, Quat, Vec3};
 use okami_behaviour::{Arg, Effect, Event, Resume, Signal, SignalName, Value, World};
 use okami_block::{Block, In, Inbox, Io, Out, Outbox, Ports};
 use okami_ecs::{
-    Animator, Behaviour, Children, Client, Component, Despawn, DynamicStore, Entity, Parent, Predicted, Query, QueryView, Spawn, Store,
+    Animator, Behaviour, Children, Client, Component, Despawn, DynamicStore, Entity, Parent, Query, QueryView, Server, Spawn, Store,
     Tagged, TaggedView, TrackControl, WorldTransform,
 };
 use okami_core::KeyEvent;
@@ -83,8 +83,8 @@ impl Component for Started {}
 ///   doesn't handle them).
 /// - **Waves go on until no signal is pending** ([`MAX_WAVES`] at most).
 /// - **A step stepped again** ([`World::is_again`](okami_ecs::World::is_again)) leaves
-///   [`Client`] entities alone: they neither hear nor send. What they sent to a
-///   [`Predicted`] one the first time was recorded, with the wave it was heard in
+///   local entities (not [`Server`]) alone: they neither hear nor send. What they sent to a
+///   predicted one the first time was recorded, with the wave it was heard in
 ///   ([`PlayerInput`](crate::PlayerInput)), and is heard in that wave again. In a wave,
 ///   what enters so is heard before what the shared entities sent, so that it comes
 ///   to the same without the ones who sent it (on a server).
@@ -168,11 +168,11 @@ pub struct RunBehaviours {
     /// The timelines that ended.
     #[output]
     pub despawn: Out<Despawn>,
-    /// A timeline is its owner's: only the client's, or predicted, as that is.
+    /// A timeline is its owner's: shared or not, as that is.
     #[output]
     pub clients: Out<Store<Client>>,
     #[output]
-    pub predicted: Out<Store<Predicted>>,
+    pub servers: Out<Store<Server>>,
     /// The scene a `load_scene` asked for, to `DefaultScene`.
     #[outbox(requests = CHANGE_SCENE)]
     pub change_scene: Outbox<ChangeScene>,
@@ -209,7 +209,7 @@ pub(crate) struct View<'a> {
 }
 
 impl<'a> View<'a> {
-    /// The step is stepped again, and `entity` is a `Client` one.
+    /// The step is stepped again, and `entity` is a local one.
     fn left_alone(&self, entity: Entity) -> bool {
         self.behaviours.world().is_some_and(|w| w.is_left_alone(entity))
     }
@@ -639,10 +639,10 @@ impl Block for RunBehaviours {
             io.write(self.set_parents).set(at, Parent::new(within));
             io.write(self.animators).set(at, animator);
             if let Some(ecs) = behaviours.world() {
-                if ecs.is_client(owner) {
-                    io.write(self.clients).set(at, Client {});
-                } else if ecs.is_predicted(owner) {
-                    io.write(self.predicted).set(at, Predicted {});
+                match ecs.server(owner) {
+                    Some(server) => io.write(self.servers).set(at, server),
+                    None if !ecs.is_local(within) => io.write(self.clients).set(at, Client {}),
+                    None => {}
                 }
             }
             let pose = Transform { translation, rotation, scale };

@@ -129,7 +129,7 @@ impl ComponentRegistry {
         Self::default()
     }
 
-    /// okami-ecs's own types: `Transform`, `PrefabInstance`, `Tags`, `Client`, `Predicted`, `PlayedBy`, `Disabled`.
+    /// okami-ecs's own types: `Transform`, `PrefabInstance`, `Tags`, `Client`, `Server`, `PlayedBy`, `Disabled`.
     pub fn with_builtins() -> Self {
         let mut registry = Self::new();
         registry.add::<okami_asset::Transform>("Transform").expect("an empty registry");
@@ -139,7 +139,7 @@ impl ComponentRegistry {
         registry.add::<crate::PrefabInstance>("PrefabInstance").expect("an empty registry");
         registry.add::<crate::Tags>("Tags").expect("an empty registry");
         registry.add_with_defaults::<crate::Client>("Client").expect("an empty registry");
-        registry.add_with_defaults::<crate::Predicted>("Predicted").expect("an empty registry");
+        registry.add_with_defaults::<crate::Server>("Server").expect("an empty registry");
         registry.add_with_defaults::<crate::PlayedBy>("PlayedBy").expect("an empty registry");
         registry.add_with_defaults::<crate::Disabled>("Disabled").expect("an empty registry");
         registry

@@ -11,7 +11,7 @@ use okami_engine::{Configure, Module, ModuleError, Schedule};
 use okami_sim::SimSettings;
 use serde::Deserialize;
 
-use crate::{AwaitPackets, Guest, Host, Pretend, PretendNetwork, ReadSocket, TELL_EVERY, ToHost, WriteSocket, encode};
+use crate::{AwaitPackets, Build, Guest, Host, Pretend, PretendNetwork, ReadSocket, TELL_EVERY, ToHost, WriteSocket, encode};
 
 /// Host a game: `1` for programs on this computer, or the address to listen on
 /// (`0.0.0.0`: every network this computer is on).
@@ -178,16 +178,16 @@ impl Module for NetworkModule {
             return Ok(()); // played alone
         };
         let socket = Arc::new(UdpSocket::bind(at).map_err(|err| format!("listening at {at}: {err}"))?);
-        let project = cx.project().name().to_owned();
+        let build = Build::of(cx.project()).map_err(|err| format!("telling which build this is: {err}"))?;
         let session = match end {
             End::Host { tick_rate } => {
                 log::info!("network: hosting at {}", socket.local_addr()?);
-                Session::host(Host::new(project, tick_rate), settings.pretend, socket.clone())
+                Session::host(Host::new(build, tick_rate), settings.pretend, socket.clone())
             }
             End::Guest { host } => {
                 log::info!("network: joining {host}");
                 cx.add_shutdown(SayGoodbye { socket: socket.clone(), host });
-                Session::guest(Guest::new(project, host), settings.pretend, socket.clone())
+                Session::guest(Guest::new(build, host), settings.pretend, socket.clone())
             }
         };
         if !settings.pretend.is_off() {

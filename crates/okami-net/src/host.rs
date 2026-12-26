@@ -1,13 +1,13 @@
 //! [`Host`]: the end others join.
 
-use std::{collections::BTreeMap, net::SocketAddr};
+use std::{collections::{BTreeMap, HashSet}, net::SocketAddr};
 
 use okami_block::{Block, In, Inbox, Io, Out, Outbox, Ports};
 use okami_core::Instant;
 use okami_ecs::Role;
 use okami_sim::{PLAYERS, PlayerChange, ROLE, SCENE_PLAYING, TIMING, Timing};
 
-use crate::{Datagram, HEARD, OUTGOING, SILENCE, TELL_EVERY, ToGuest, ToHost, decode, encode};
+use crate::{Build, Datagram, HEARD, OUTGOING, SILENCE, TELL_EVERY, ToGuest, ToHost, decode, encode};
 
 /// The host's own player.
 pub const HOSTS_PLAYER: u32 = 1;
@@ -34,7 +34,7 @@ struct Guest {
 /// - Who isn't heard for [`SILENCE`], or says goodbye, is gone: their number is free again.
 #[derive(Ports)]
 pub struct Host {
-    project: String,
+    build: Build,
     tick_rate: f64,
     #[input(requests = HEARD)]
     pub heard: In<Vec<Datagram>>,
@@ -58,13 +58,15 @@ pub struct Host {
     /// When everybody is told again (`None`: at once).
     tell_at: Option<Instant>,
     hosting: bool,
+    /// The runs that weren't let in.
+    refused: HashSet<u64>,
 }
 
 impl Host {
-    /// Of a game of `project`, ticking `tick_rate` times a second.
-    pub fn new(project: impl Into<String>, tick_rate: f64) -> Self {
+    /// Of this program, `build`, ticking `tick_rate` times a second.
+    pub fn new(build: Build, tick_rate: f64) -> Self {
         Self {
-            project: project.into(),
+            build,
             tick_rate,
             heard: In::default(),
             scenes: Inbox::default(),
@@ -78,13 +80,21 @@ impl Host {
             number: 0,
             tell_at: None,
             hosting: false,
+            refused: HashSet::new(),
         }
     }
 
     /// The answer to `peer` asking to join.
-    fn join(&mut self, io: &Io, peer: SocketAddr, run: u64, project: &str, now: Instant) -> ToGuest {
-        if project != self.project {
-            return ToGuest::Refused { run, why: format!("this is {:?}, not {project:?}", self.project) };
+    fn join(&mut self, io: &Io, peer: SocketAddr, run: u64, build: &Build, now: Instant) -> ToGuest {
+        if let Some(why) = self.build.refuses(build) {
+            // (It goes on asking: said once for each run.)
+            if self.refused.len() > 1000 {
+                self.refused.clear(); // anybody can send any number of them
+            }
+            if self.refused.insert(run) {
+                log::warn!("network: {peer} can't join: {why}");
+            }
+            return ToGuest::Refused { run, why };
         }
         if self.guests.get(&peer).is_some_and(|guest| guest.run != run) {
             // Their program was started again before we noticed it had gone.
@@ -97,6 +107,9 @@ impl Host {
             let taken = |n: &u32| self.guests.values().any(|guest| guest.player == *n);
             let player = (HOSTS_PLAYER + 1..).find(|n| !taken(n)).unwrap_or(u32::MAX);
             log::info!("network: {peer} joined as player {player}");
+            if self.build.is_unsure_of(build) {
+                log::warn!("network: {peer} runs on {}: whether it's built from the same code can't be told", build.platform);
+            }
             self.guests.insert(peer, Guest { run, player, heard: now });
             io.send(self.players, PlayerChange::Joined(player));
             self.tell_at = None;
@@ -134,8 +147,8 @@ impl Block for Host {
         }
         for Datagram { peer, bytes } in io.read(self.heard).iter() {
             match decode(bytes) {
-                Ok(Some(ToHost::Join { run, project })) => {
-                    let answer = self.join(io, *peer, run, &project, now);
+                Ok(Some(ToHost::Join { run, build })) => {
+                    let answer = self.join(io, *peer, run, &build, now);
                     outgoing.push(Datagram { peer: *peer, bytes: encode(&answer) });
                 }
                 Ok(Some(ToHost::Here { run })) => {

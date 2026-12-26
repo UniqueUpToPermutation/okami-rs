@@ -17,6 +17,8 @@ serde.workspace = true
 # Messages, until a snapshot needs something smaller.
 serde_json.workspace = true
 log.workspace = true
+# Whether two programs are the same build.
+md-5.workspace = true
 
 [dev-dependencies]
 toml.workspace = true

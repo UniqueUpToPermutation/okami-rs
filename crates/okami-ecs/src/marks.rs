@@ -1,18 +1,45 @@
-//! [`Client`], [`Predicted`] and [`PlayedBy`]: where an entity stands between a server and
+//! [`Server`], [`Client`] and [`PlayedBy`]: where an entity stands between a host and
 //! its clients (docs/design/multiplayer.md §3), and what each means for a
 //! world that's gone back to and stepped again.
 
-use std::{any::TypeId, collections::HashMap};
+use std::{
+    any::TypeId,
+    collections::{HashMap, HashSet},
+};
 
 use serde::{Deserialize, Serialize};
 
 use crate::{Children, Component, Entity, Parent, World, WorldTransform};
 
-/// On an entity that's only this client's: what shows, and what turns the
-/// mouse into the game's signals. It and everything under it. The server
-/// hasn't got it, and it's **left alone when steps are stepped again**: going
-/// back ([`World::load_snapshot`]) leaves it as it is, and it changes by new
-/// steps only.
+/// On an entity everybody playing shares: the host's is the truth. It and
+/// everything under it, but for what's [`Client`].
+///
+/// **Unmarked is local**: every program makes its own from the scene file and does with
+/// it what it likes, and the others never hear. That's right for what shows (the camera,
+/// the sky), for what turns the mouse into the game's signals, and for what never changes (the
+/// ground: the host has it too). What changes the game and isn't marked goes its
+/// own way in each program.
+///
+/// What isn't shared is **left alone when steps are stepped again**: going back
+/// ([`World::load_snapshot`]) leaves it as it is, and it changes by new steps only.
+///
+/// ```toml
+/// [entity.Server]
+/// predicted = true     # what players are, touch or push
+/// ```
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Server {
+    /// A client steps it ahead of the host, rather than wait to be told: it
+    /// answers at once, and may be wrong, then corrected. The signals that enter it from
+    /// outside (another workstream, a local entity) are recorded, to step again with.
+    pub predicted: bool,
+}
+
+impl Component for Server {}
+
+/// On an entity under a [`Server`] one that isn't shared after all: a sound, a name
+/// over a player. It and everything under it are local, as if unmarked.
 ///
 /// ```toml
 /// [entity.Client]
@@ -23,21 +50,11 @@ pub struct Client {}
 
 impl Component for Client {}
 
-/// On an entity a client steps ahead of the server, rather than wait to be
-/// told: players, and what they touch or push. It and everything under it, but
-/// for what's [`Client`]. The signals that enter it from outside (another
-/// workstream, a `Client` entity) are recorded, to step again with.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Predicted {}
-
-impl Component for Predicted {}
-
 /// On an entity a player plays, and everything under it: which player, from 1.
 /// A scene holds as many as can play it, those but the first
 /// [`Disabled`](crate::Disabled) until somebody joins.
 ///
-/// On a client only its own ([`World::role`]) is [`Predicted`], whatever the
+/// On a client only its own ([`World::role`]) is predicted ([`Server`]), whatever the
 /// file says: what the others do there is known when the server tells.
 ///
 /// ```toml
@@ -76,26 +93,39 @@ impl World {
     /// `entity` or the nearest above it with a `T`.
     pub(crate) fn marked_by<T: Component>(&self, entity: Entity) -> Option<Entity> {
         let marked = self.storage::<T>().filter(|s| !s.is_empty())?;
-        let mut at = Some(entity);
-        while let Some(e) = at {
-            if marked.contains(e) {
-                return Some(e);
+        self.up(entity).find(|&e| marked.contains(e))
+    }
+
+    /// `entity` and those above it, upwards.
+    fn up(&self, entity: Entity) -> impl Iterator<Item = Entity> {
+        std::iter::successors(Some(entity), |&e| self.get::<Parent>(e).map(|p| p.get()))
+    }
+
+    /// The mark `entity` is shared by: the nearest, its own or above it. `None`: it's
+    /// local. Cheap when nothing is shared.
+    pub fn server(&self, entity: Entity) -> Option<Server> {
+        let marked = self.storage::<Server>().filter(|s| !s.is_empty())?;
+        for e in self.up(entity) {
+            // (Both on one entity: it says it isn't.)
+            if self.get::<Client>(e).is_some() {
+                return None;
             }
-            at = self.get::<Parent>(e).map(|p| p.get());
+            if let Some(&server) = marked.get(e) {
+                return Some(server);
+            }
         }
         None
     }
 
-    /// Whether `entity` is this client's alone: it or an ancestor is
-    /// [`Client`]. Cheap when nothing is.
-    pub fn is_client(&self, entity: Entity) -> bool {
-        self.marked_by::<Client>(entity).is_some()
+    /// Whether `entity` is this program's alone: not shared ([`Server`]).
+    pub fn is_local(&self, entity: Entity) -> bool {
+        self.server(entity).is_none()
     }
 
-    /// Whether `entity` is [`Predicted`]: it or an ancestor, and it isn't
-    /// [`Client`], nor [`PlayedBy`] another player than this client's own.
+    /// Whether `entity` is shared and stepped ahead of the host ([`Server::predicted`]), and
+    /// not [`PlayedBy`] another player than this client's own.
     pub fn is_predicted(&self, entity: Entity) -> bool {
-        self.marked_by::<Predicted>(entity).is_some() && !self.is_client(entity) && !self.is_anothers(entity)
+        self.server(entity).is_some_and(|server| server.predicted) && !self.is_anothers(entity)
     }
 
     /// Whether `entity` is stepped only by the server: another player's, on a client.
@@ -120,12 +150,12 @@ impl World {
 
     /// Whether the signals of the controllers here reach `entity`. Played alone,
     /// all do. A host's reach no other player's. A client's reach only what it steps
-    /// ahead ([`is_predicted`](Self::is_predicted)), and its own [`Client`] entities.
+    /// ahead ([`is_predicted`](Self::is_predicted)), and its own local entities.
     pub fn is_controlled_here(&self, entity: Entity) -> bool {
         match self.role {
             Role::Alone => true,
             Role::Host { player } => !self.is_played_by_another(entity, player),
-            Role::Client { .. } => self.is_predicted(entity) || self.is_client(entity),
+            Role::Client { .. } => self.is_predicted(entity) || self.is_local(entity),
         }
     }
 
@@ -135,16 +165,16 @@ impl World {
         self.again
     }
 
-    /// Whether this step mustn't touch `entity`: it's [`Client`], and the step
+    /// Whether this step mustn't touch `entity`: it's local, and the step
     /// is one stepped again. Database store drops what's written to it, but
     /// for its [`WorldTransform`], which follows what it's under.
     pub fn is_left_alone(&self, entity: Entity) -> bool {
-        self.again && self.is_client(entity)
+        self.again && self.is_local(entity)
     }
 
     /// Whether this step's writes of `T` to `entity` are dropped.
     pub(crate) fn drops<T: Component>(&self, entity: Entity) -> bool {
-        TypeId::of::<T>() != TypeId::of::<WorldTransform>() && self.is_left_alone(entity)
+        !T::GOES_BACK && TypeId::of::<T>() != TypeId::of::<WorldTransform>() && self.is_left_alone(entity)
     }
 
     /// The frame is `frame` now: is it one that was stepped already? From 0
@@ -156,24 +186,49 @@ impl World {
         }
     }
 
-    /// Every [`Client`] entity, each with the nearest above it that isn't
-    /// (`None`: none is).
-    pub(crate) fn clients(&self) -> HashMap<Entity, Option<Entity>> {
-        let mut clients = HashMap::new();
-        let mut stack = Vec::new();
-        for &marked in self.storage::<Client>().map_or(&[][..], |s| s.entities()) {
-            let parent = |e| self.get::<Parent>(e).map(|p| p.get());
-            let mut above = parent(marked);
-            while let Some(client) = above.and_then(|e| self.marked_by::<Client>(e)) {
-                above = parent(client);
+    /// Every local entity, each with the nearest above it that isn't (`None`: none is).
+    pub(crate) fn locals(&self) -> HashMap<Entity, Option<Entity>> {
+        let mut locals = HashMap::new();
+        // From the top down, so each is looked at once: with whether what it's under is
+        // shared, and the nearest above that is.
+        let roots = self.entities().filter(|&e| self.get::<Parent>(e).is_none());
+        let mut stack: Vec<(Entity, bool, Option<Entity>)> = roots.map(|e| (e, false, None)).collect();
+        while let Some((e, under_shared, above)) = stack.pop() {
+            let shared = self.get::<Client>(e).is_none() && (under_shared || self.get::<Server>(e).is_some());
+            if !shared {
+                locals.insert(e, above);
             }
-            stack.push(marked);
-            while let Some(e) = stack.pop() {
-                clients.insert(e, above);
-                stack.extend(self.get::<Children>(e).into_iter().flat_map(|c| c.iter()));
+            let above = if shared { Some(e) } else { above };
+            stack.extend(self.get::<Children>(e).into_iter().flat_map(|c| c.iter()).map(|c| (c, shared, above)));
+        }
+        locals
+    }
+
+    /// Local entities stayed as they are while the shared ones went back, so
+    /// either may be under another's in a list that says otherwise: have every parent
+    /// list those that say it's theirs.
+    pub(crate) fn relist_children(&mut self) {
+        let mut under: HashMap<Entity, HashSet<Entity>> = HashMap::new();
+        for (child, parent) in self.storage::<Parent>().into_iter().flat_map(|s| s.iter()) {
+            under.entry(parent.get()).or_default().insert(child);
+        }
+        let listed = self.storage::<Children>().into_iter().flat_map(|s| s.iter());
+        let extra: Vec<(Entity, Entity)> = listed
+            .flat_map(|(parent, list)| list.iter().map(move |child| (parent, child)))
+            .filter(|(parent, child)| !under.get_mut(parent).is_some_and(|under| under.remove(child)))
+            .collect();
+        for (parent, child) in extra {
+            self.unlink_child(parent, child);
+        }
+        // Those left aren't listed.
+        let mut missing: Vec<(Entity, Entity)> =
+            under.into_iter().flat_map(|(parent, children)| children.into_iter().map(move |child| (parent, child))).collect();
+        missing.sort_unstable();
+        for (parent, child) in missing {
+            if self.contains(parent) {
+                self.link_child(parent, child);
             }
         }
-        clients
     }
 }
 
@@ -196,17 +251,21 @@ mod tests {
     }
 
     #[test]
-    fn marks_go_down_the_tree_and_client_wins() {
+    fn marks_go_down_the_tree_and_the_nearest_counts() {
         let mut world = World::new();
         let player = spawn(&mut world, 0, None);
         let body = spawn(&mut world, 0, Some(player));
         let sound = spawn(&mut world, 0, Some(player));
         let other = spawn(&mut world, 0, None);
-        world.insert(player, Predicted {});
+        let score = spawn(&mut world, 0, Some(body));
+        assert!(world.is_local(player), "unmarked");
+        world.insert(player, Server { predicted: true });
+        world.insert(score, Server { predicted: false });
         world.insert(sound, Client {});
-        assert_eq!([player, body, sound, other].map(|e| world.is_predicted(e)), [true, true, false, false]);
-        assert_eq!([player, body, sound, other].map(|e| world.is_client(e)), [false, false, true, false]);
-        assert_eq!(world.clients(), HashMap::from([(sound, Some(player))]));
+        let all = [player, body, score, sound, other];
+        assert_eq!(all.map(|e| world.is_predicted(e)), [true, true, false, false, false]);
+        assert_eq!(all.map(|e| world.is_local(e)), [false, false, false, true, true]);
+        assert_eq!(world.locals(), HashMap::from([(sound, Some(player)), (other, None)]));
     }
 
     #[test]
@@ -215,13 +274,13 @@ mod tests {
         let players = [1, 2].map(|number| {
             let player = spawn(&mut world, 0, None);
             world.insert(player, PlayedBy { player: number });
-            world.insert(player, Predicted {});
+            world.insert(player, Server { predicted: true });
             player
         });
         let hat = spawn(&mut world, 0, Some(players[1]));
         let (pad, cursor, score) = (spawn(&mut world, 0, None), spawn(&mut world, 0, None), spawn(&mut world, 0, None));
-        world.insert(pad, Predicted {});
-        world.insert(cursor, Client {});
+        world.insert(pad, Server { predicted: true });
+        world.insert(score, Server::default());
         let all = [players[0], players[1], hat, pad, cursor, score];
         assert_eq!(all.map(|e| world.is_predicted(e)), [true, true, true, true, false, false], "alone");
         assert_eq!(all.map(|e| world.is_controlled_here(e)), [true; 6], "alone");
@@ -266,51 +325,69 @@ mod tests {
     }
 
     #[test]
-    fn going_back_leaves_the_clients_as_they_are() {
+    fn going_back_leaves_what_is_local_as_it_is() {
         let mut world = World::new();
+        // Unmarked, as a scene's root is.
         let level = spawn(&mut world, 1, None);
         let camera = spawn(&mut world, 1, Some(level));
-        world.insert(camera, Client {});
         world.insert(camera, Tags::new(["old"]));
         let gone = spawn(&mut world, 1, Some(level));
-        world.insert(gone, Client {});
-        let player = spawn(&mut world, 1, Some(level));
+        let [player, crate_] = [true, false].map(|predicted| {
+            let e = spawn(&mut world, 1, Some(level));
+            world.insert(e, Server { predicted });
+            e
+        });
         let sound = spawn(&mut world, 1, Some(player));
         world.insert(sound, Client {});
         let snapshot = world.snapshot();
 
-        world.insert(level, N(2));
-        world.insert(camera, N(2));
+        for e in [level, camera, crate_] {
+            world.insert(e, N(2));
+        }
         world.insert(camera, Tags::new(["new"]));
-        // Its own doing: it stays gone. The other went with what it's under.
+        // Its own doing: it stays gone. The sound went with what it's under.
         world.despawn(gone);
         world.despawn(player);
         let timeline = spawn(&mut world, 2, Some(level));
-        world.insert(timeline, Client {});
         let shared = spawn(&mut world, 2, Some(level));
+        world.insert(shared, Server::default());
 
         for _ in 0..2 {
             world.load_snapshot(&snapshot);
             let n = |e| world.get::<N>(e).map(|n| n.0);
-            assert_eq!([level, camera, gone, player, sound, timeline, shared].map(n), [
-                Some(1),
-                Some(2),
-                None,
-                Some(1),
-                Some(1),
-                Some(2),
-                None
-            ]);
+            let all = [level, camera, gone, player, crate_, sound, timeline, shared];
+            assert_eq!(all.map(n), [Some(2), Some(2), None, Some(1), Some(1), Some(1), Some(2), None]);
             assert!(!world.contains(gone) && !world.contains(shared));
             let mut under = world.get::<Children>(level).unwrap().as_slice().to_vec();
             under.sort();
-            let mut expected = vec![camera, player, timeline];
+            let mut expected = vec![camera, player, crate_, timeline];
             expected.sort();
             assert_eq!(under, expected);
+            assert_eq!(world.get::<Children>(player).unwrap().as_slice(), [sound]);
             assert!(world.tagged("old").is_none() && world.tagged("new").unwrap().contains(&camera));
         }
         assert!(world.despawn(level));
-        assert!(world.is_empty(), "the timeline hangs under the level still");
+        assert!(world.is_empty(), "all of it hangs under the level still");
+    }
+
+    #[test]
+    fn what_goes_with_the_step_goes_back_wherever_it_is() {
+        #[derive(Clone, Debug, PartialEq)]
+        struct Clock(u32);
+        impl Component for Clock {
+            const GOES_BACK: bool = true;
+        }
+        let mut world = World::new();
+        let level = spawn(&mut world, 1, None);
+        world.insert(level, Clock(1));
+        let snapshot = world.snapshot();
+        world.insert(level, Clock(2));
+        world.insert(level, N(2));
+        let later = spawn(&mut world, 1, None);
+        world.insert(later, Clock(7));
+        world.load_snapshot(&snapshot);
+        assert_eq!((world.get(level), world.get(level)), (Some(&Clock(1)), Some(&N(2))));
+        assert_eq!(world.get(later), Some(&Clock(7)), "it had none then: its own");
     }
 
     #[test]

@@ -162,6 +162,8 @@ impl<T> SparseSet<T> {
 pub(crate) trait AnyStorage: Send + Sync {
     fn remove_entity(&mut self, entity: Entity);
     fn contains_entity(&self, entity: Entity) -> bool;
+    /// [`Component::GOES_BACK`].
+    fn goes_back(&self) -> bool;
     /// Give `entity` what it has in `other` (one of the same type).
     fn copy_entity(&mut self, other: &dyn AnyStorage, entity: Entity);
     /// A copy, its values in the same order.
@@ -183,6 +185,9 @@ impl<T: Component> AnyStorage for SparseSet<T> {
     }
     fn contains_entity(&self, entity: Entity) -> bool {
         self.contains(entity)
+    }
+    fn goes_back(&self) -> bool {
+        T::GOES_BACK
     }
     fn copy_entity(&mut self, other: &dyn AnyStorage, entity: Entity) {
         if let Some(other) = other.as_any().downcast_ref::<Self>() {
