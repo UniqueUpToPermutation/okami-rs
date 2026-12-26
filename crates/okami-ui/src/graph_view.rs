@@ -938,8 +938,8 @@ fn title(block: &BlockNode) -> String {
     if block.label.is_empty() { format!("{} (root)", short_type(&block.type_name)) } else { block.label.clone() }
 }
 
-/// `okami_audio::blocks::Gain` → `Gain`; `a::Events<b::MidiEvent>` →
-/// `Events<MidiEvent>`: every path shortened to its last segment.
+/// `okami_audio::blocks::Gain` → `Gain`; `a::Events<b::KeyEvent>` →
+/// `Events<KeyEvent>`: every path shortened to its last segment.
 pub fn short_type(type_name: &str) -> String {
     let mut out = String::with_capacity(type_name.len());
     let mut token = String::new();
@@ -1572,8 +1572,8 @@ mod tests {
 
     #[test]
     fn short_type_names() {
-        assert_eq!(short_type("okami_audio::blocks::synth::TestSynth"), "TestSynth");
-        assert_eq!(short_type("okami_block::Events<okami_core::midi::MidiEvent>"), "Events<MidiEvent>");
+        assert_eq!(short_type("okami_audio::blocks::effects::Gain"), "Gain");
+        assert_eq!(short_type("okami_block::Events<okami_core::input::KeyEvent>"), "Events<KeyEvent>");
         assert_eq!(short_type("f32"), "f32");
         assert_eq!(short_type("(f32, alloc::vec::Vec<u8>)"), "(f32, Vec<u8>)");
     }
@@ -1591,7 +1591,7 @@ mod tests {
         );
         assert_eq!(fold_params("Query<(Position,)>"), ("Query".to_owned(), parts(&["Position"])));
         assert_eq!(fold_params("Store<RenderSceneGlobals>"), ("Store".to_owned(), parts(&["RenderSceneGlobals"])));
-        assert_eq!(fold_params("Events<MidiEvent>"), ("Events<MidiEvent>".to_owned(), None), "others keep theirs");
+        assert_eq!(fold_params("Events<KeyEvent>"), ("Events<KeyEvent>".to_owned(), None), "others keep theirs");
         assert_eq!(fold_params("QueryView<A>"), ("QueryView<A>".to_owned(), None), "whole words only");
         assert_eq!(fold_params("Query<(fn() -> A, B)>").1, parts(&["fn() -> A", "B"]));
         assert_eq!(fold_params("Query<(A, B"), ("Query<(A, B".to_owned(), None), "unbalanced: unchanged");

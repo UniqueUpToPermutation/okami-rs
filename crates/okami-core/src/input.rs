@@ -2,11 +2,10 @@
 //!
 //! A window system (winit, in `okami-engine`'s `winit` module) delivers
 //! these in its own types. They're translated once, at the edge, so the
-//! rest of okami never depends on the window library: like MIDI, which is
-//! parsed from bytes once in `okami-io`.
+//! rest of okami never depends on the window library.
 //!
 //! Every event carries the [`Timestamp`] it arrived at, on the shared
-//! clock, so a key press can be placed against MIDI and audio. Most are
+//! clock, so a key press can be placed against the simulation and audio. Most are
 //! `Copy` (they own no memory), so even a real-time workstream may
 //! receive them; only [`TextEvent`] holds a `String`.
 //!

@@ -4142,3 +4142,21 @@ Visibility left the config and Project Settings (owner: "the visibility stuff sh
 be removed from the properties window and the config, though I still want to keep the
 debug option"). Culling off was only for comparing, which tests do in Rust; the bounds
 were a visualizer in the Debugging tab already.
+
+**2026-12-26: MIDI removed for now.** (Owner: "can we remove all of the midi stuff? We
+will return to that later.") Gone: the okami-io crate (which was only MIDI) and midir,
+okami-core's message types, the `midi` module, the `MidiIn` and `Transpose` nodes and
+`AudioEngine::midi_sender`. The test synth went too: only notes could play it. So the
+audio engine has effects and an output but nothing to play (the owner chose this over
+keeping the synth, or removing audio as well), and `[modules.audio]` lost `patch` and
+`gain_db`, which only set the synth up.
+
+- **To bring it back:** `67b43dc` is the last commit with it. Its
+  `docs/agents/okami-io.md` has what was learnt about devices (WinMM's one program per
+  input, CoreMIDI's slow first start). midir must be 0.11 or newer: 0.10 linked another
+  ALSA than cpal.
+- **What stays for it:** `Io::forward`, `Events`/`Stamped`, `AudioContext::frame_of`
+  and `Signal`, all useful to other sources as well.
+- The public-interface tests moved into the crate, for a source only tests have
+  (`NodeDesc::Constant`). `no_alloc.rs` renders silence, through the same code.
+- A config that still names `midi`, `patch` or `gain_db` doesn't start, and says which.

@@ -72,7 +72,7 @@ impl StatsHandle {
 /// the device, made speaker-safe (NaN/infinity → silence, clipped to ±1).
 ///
 /// **Timing:** a buffer stands for the `frames / sample_rate` seconds just
-/// *before* `now`, so MIDI lands at its exact frame and the engine sounds
+/// *before* `now`, so an event lands at its exact frame and the engine sounds
 /// one buffer late without jitter, rather than quantising rhythm to buffer
 /// boundaries.
 ///

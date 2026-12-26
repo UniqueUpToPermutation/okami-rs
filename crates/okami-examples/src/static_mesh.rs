@@ -24,8 +24,7 @@ pub fn game(game: &mut Game<'_>) -> Result<(), ModuleError> {
 /// A game block of this example, in the sim's Parallel phase: from the
 /// scene's time ([`SceneClock`](okami_sim::SceneClock)), so every run looks
 /// the same at the same moment (the golden-image test relies on it), the
-/// sphere material's glow colour and wobble: named material parameters
-/// (where MIDI CCs will plug in later).
+/// sphere material's glow colour and wobble: named material parameters.
 #[derive(Ports)]
 pub struct Glow {
     #[input(requests = SIM_STEP)]

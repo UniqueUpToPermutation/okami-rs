@@ -35,8 +35,7 @@ the renderer is blocks now, render-blocks.md).
 - `world.rs`: `AudioWorld { wires, params }`. Wiring is the whole truth
   each submit (a free graph); **params persist** until set again;
   wires/params naming destroyed nodes are skipped.
-- `engine.rs`: `BlockAudioEngine`, `AudioError`, `MidiSender` (a cloneable
-  `Arc<dyn Fn(MidiEvent)>`, so fakes can make one too).
+- `engine.rs`: `BlockAudioEngine`, `AudioError`.
   - `submit` = `spec(world)` (validates pins and signals →
     `PatchSpec`), rebuild if it differs from `applied` (a failing spec is
     remembered in `failed` and its error returned again without
@@ -51,12 +50,11 @@ the renderer is blocks now, render-blocks.md).
   its inputs; the device plays it), and links speaker wires
   (`Endpoint::Speakers`, split out of the spec in `Audio::new`) from the
   patch's floated-up node outputs to the output by ID. `Patch` is the
-  data-defined composite: a fixed
-  `MidiSource` child, one `child_with_id(node's random BlockId)` per
-  node, "MIDI in" nodes are `MidiFilter`s fed from the source, node-to-node
-  wires via `connect_ids`.
-- Live MIDI bypasses ticks (`MidiSender` → `MidiSource` inbox) for
-  latency. A future **sequencer will be a node** (on the audio thread), not
+  data-defined composite: one `child_with_id(node's random BlockId)` per
+  node, node-to-node wires via `connect_ids`.
+- **Nothing makes sound yet** (2026-12-26): the only source was a test synth
+  played by MIDI, and went with it ([decisions](decisions.md)). The nodes left
+  are effects; the next source is likely sound files. A future **sequencer will be a node** (on the audio thread), not
   something that feeds the world per tick (owner, 2026-11-22).
 
 ### Adding a node kind
@@ -73,37 +71,28 @@ the renderer is blocks now, render-blocks.md).
 control thread                                    audio thread (device callback)
 Engine ──rebuild / set / connect (rtrb)────────▶ AudioDriver → Workstream::step_with(&AudioContext)
        ◀──garbage (old graphs, values)──────────   per step (≤ max_block frames):
-MIDI callbacks ──Forwarder (midi workstream's───▶   MidiSource inbox → blocks → AudioOut
-                 outbox, linked by MIDI_IN tag)
-                                                     then AudioOut's sound → device (speaker-safe)
+                                                     blocks → AudioOut, then AudioOut's sound → device (speaker-safe)
 any thread ◀──StatsHandle (atomics)──────────────
 ```
 
 - **Ports:** audio ports carry `AudioBuf` (stereo planar, `max_block` long,
   first `frames()` valid, **zero beyond**: an invariant `write()`
-  maintains). MIDI ports carry `MidiEvents` = `Events<BlockEvent>`
-  (`time`, `offset` within the step, `port`, `message`), capacity
-  `EVENT_CAPACITY`, dropping (never allocating) when full. Audio inputs
+  maintains). Audio inputs
   that mix are declared `merge = Sum` (decision 15: the default is a single
-  link); MIDI inputs are `merge = Append` (time-sorted).
+  link).
 - **`AudioContext`** (from `io.context::<AudioContext>()`): `sample_rate`,
   `frames`, `start..end`. `frame_of(time)`: rounded, late → 0, `None` if
-  at/after `end`.
+  at/after `end`: for a source that plays events at their exact frame
+  (unused until there is one).
 - **Knobs** are unconnected `In<f32>` (defaults as `DEFAULT_*` consts on
   the block), set with `Engine::set` / `set_id`, and smoothed in the block
   (`blocks::Smoothed`). Knob values survive rebuilds.
-- **State** that should survive rebuilds is `#[state]` (synth voices,
-  filter integrators, delay lines, MIDI pending queue).
+- **State** that should survive rebuilds is `#[state]` (filter
+  integrators, delay lines).
 
 ## Blocks (`blocks/`)
 
-- `MidiSource`: inbox `midi` (`MailSender` from the engine; survives
-  rebuilds) → `#[state] pending` (sorted, capacity 4096) → `out` events of
-  this step at their frames. Future-stamped events wait (scheduling).
-- `MidiFilter { port, channel }`: structural configuration.
-- `Transpose` (knob `semitones`, remembers sounding shifts),
-  `TestSynth` (16 voices, ADSR, sustain pedal, pitch bend),
-  `LowPass` (TPT SVF; `cutoff`, `resonance`), `Delay` (`time`,
+- `LowPass` (TPT SVF; `cutoff`, `resonance`), `Delay` (`time`,
   `feedback`, `mix`; lines allocated in `new`), `Gain` (`db`).
 - `AudioOut`: the sink (`input`, `merge = Sum`). Expose it from the root
   and give its input handle to `AudioDriver::new`. It also has a
@@ -133,14 +122,14 @@ any thread ◀──StatsHandle (atomics)─────────────
 ## Real-time rules, enforced
 
 - `tests/no_alloc.rs`: `assert_no_alloc` around `BlockAudioEngine::render`
-  through MIDI, every node kind, param changes and **rewiring** (swaps apply inside
+  through every node kind, param changes and **rewiring** (swaps apply inside
   `step`). Extend it when adding blocks.
 - Blocks must not allocate in `process`: push to `Events` (bounded), write
   into preallocated `AudioBuf`s, keep `Vec`s within capacity.
 - A panicking block is switched off by the workstream (counted in
   `Stats::disabled_blocks`); a rebuild gives it a fresh start.
 
-## Using it (see `examples/play.rs`)
+## Using it
 
 `BlockAudioEngine::new` makes its own block `Engine`;
 `BlockAudioEngine::in_engine(config, Arc<Mutex<Engine>>, label)` adds the
@@ -151,27 +140,26 @@ never by the audio callback.
 
 ```rust
 let mut audio = BlockAudioEngine::new(device.audio_config());
-let synth = audio.create_node(&NodeDesc::TestSynth)?;
+let gain = audio.create_node(&NodeDesc::Gain)?;
 let filter = audio.create_node(&NodeDesc::LowPass)?;
 let cutoff = audio.param::<f32>(filter, "cutoff")?;
 let stream = audio.start(device, clock)?;          // or audio.render(..) offline
-let midi = audio.midi_sender();                    // to post MIDI from code (live input: okami-io's MidiDevices)
 
 // each tick:
 world.clear();
-world.connect(midi_in, synth);
-world.connect(synth, filter);
+world.connect(gain, filter);
 world.connect(filter, NodeId::SPEAKERS);
 world.set_param(filter, cutoff, 800.0);
 audio.submit(&world)?;                             // rewiring while it plays
 ```
 
-Tests: `tests/audio_engine.rs` (public API, offline), `tests/audio_engine_trait.rs`
+Tests: `src/engine_tests.rs` (public API, offline; in the crate for
+`NodeDesc::Constant`, a sound source that exists only in its tests), `tests/audio_engine_trait.rs`
 (a fake), `tests/no_alloc.rs` (public API), and block-level unit tests in
-`src/tests.rs` (custom blocks, timing to the frame, speaker safety).
+`src/tests.rs` (custom blocks, knobs, speaker safety).
 
 ## Next
 
 VST3 hosting (`okami-plugin`, as a block whose ports come from the plugin),
-analysis blocks sending levels to visuals by mailbox, MIDI learn, delay
+analysis blocks sending levels to visuals by mailbox, delay
 blocks for feedback.

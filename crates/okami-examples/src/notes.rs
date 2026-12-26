@@ -3,9 +3,6 @@
 //! keys (each with an [`Orbit`]: its key number); [`Play`] strikes the
 //! melody, spawns each strike's [`Spark`] and despawns it when it fades;
 //! a track sways the camera (docs/design/timeline.md).
-//!
-//! (The okami-visual example also listened to MIDI inputs; here that waits
-//! for MIDI to reach the engine as a module.)
 
 use okami_block::{Block, In, Io, Out, Ports};
 use okami_ecs::{Component, Despawn, Parent, ParentQuery, Query, Spawn, Store};

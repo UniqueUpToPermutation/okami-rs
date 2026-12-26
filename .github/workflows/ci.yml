@@ -45,7 +45,7 @@ jobs:
         with:
           components: clippy
 
-      # Linux: ALSA's headers (cpal, midir) and Mesa's Vulkan drivers, whose
+      # Linux: ALSA's headers (cpal) and Mesa's Vulkan drivers, whose
       # lavapipe renders on the CPU (no GPU on the runners). Windows renders
       # with WARP, its built-in software Direct3D 12. macOS (Apple silicon)
       # renders with Metal on the host's GPU, through its VM's paravirtual

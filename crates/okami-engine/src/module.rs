@@ -31,8 +31,7 @@ pub type ModuleError = Box<dyn std::error::Error + Send + Sync>;
 ///    owns it), then the runtime starts a thread per scheduled workstream;
 /// 5. [`update`](Self::update), regularly (`engine.update_rate`, default
 ///    30 Hz): housekeeping on the host thread (work that's part of the
-///    show belongs in a workstream: MIDI hot-plugging is the `midi`
-///    module's);
+///    show belongs in a workstream);
 /// 6. at shutdown: the threads stop, the shutdown workstream runs once,
 ///    then [`stop`](Self::stop), in reverse order.
 ///
@@ -323,12 +322,11 @@ impl Registry {
         Self::default()
     }
 
-    /// The modules okami-engine provides: `audio` and `midi`. (The window,
-    /// `winit`, is in `okami-ui`: `okami_ui::register(&mut registry)`.)
+    /// The modules okami-engine provides: `audio`. (The window, `winit`, is in
+    /// `okami-ui`: `okami_ui::register(&mut registry)`.)
     pub fn builtin() -> Self {
         let mut registry = Self::new();
         registry.add("audio", |settings| Ok(Box::new(crate::modules::audio::AudioModule::new(settings.parse()?))));
-        registry.add("midi", |settings| Ok(Box::new(crate::modules::midi::MidiModule::new(settings.parse()?))));
         registry
     }
 

@@ -1,9 +1,8 @@
-//! What audio blocks know about each step, and MIDI placed within it.
+//! What audio blocks know about each step, and where a time falls within it.
 
 use std::time::Duration;
 
-use okami_block::{Events, Stamped};
-use okami_core::{MidiMessage, PortId, Timestamp};
+use okami_core::Timestamp;
 
 /// Fixed for the lifetime of an audio workstream.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,7 +27,7 @@ impl AudioConfig {
 /// Handed to every block of an audio workstream each step
 /// (`io.context::<AudioContext>()`).
 ///
-/// **Timing:** a step stands for the stretch of time `start..end`. A MIDI
+/// **Timing:** a step stands for the stretch of time `start..end`. An
 /// event stamped in that stretch plays at its exact frame. The driver makes
 /// each device buffer stand for the time just *before* the callback, so the
 /// engine sounds one buffer late but jitter-free (see
@@ -46,6 +45,7 @@ impl AudioContext {
     /// The frame at which `time` falls in this step, rounded to the nearest
     /// frame. Late events (before `start`) play at frame 0; `None` for
     /// events at or after `end` (they belong to a later step).
+    #[allow(dead_code)] // part of the block-author API: for sources that play events
     pub fn frame_of(&self, time: Timestamp) -> Option<usize> {
         if time >= self.end {
             return None;
@@ -59,38 +59,6 @@ impl AudioContext {
     pub fn time_of(&self, frame: usize) -> Timestamp {
         self.start + Duration::from_secs_f64(frame as f64 / f64::from(self.sample_rate))
     }
-}
-
-/// A MIDI message placed in a step, as it flows between audio blocks.
-/// `Describe`: shown field by field in the VS Code graph view.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, okami_block::Describe)]
-pub struct BlockEvent {
-    /// When it happens (keeps merged streams in order).
-    pub time: Timestamp,
-    /// The frame within the step, `0..frames`.
-    pub offset: u32,
-    /// The input device it came from.
-    pub port: PortId,
-    pub message: MidiMessage,
-}
-
-impl Stamped for BlockEvent {
-    fn timestamp(&self) -> Timestamp {
-        self.time
-    }
-}
-
-/// One step's MIDI, in time order: what MIDI ports carry.
-pub type MidiEvents = Events<BlockEvent>;
-
-/// Events one port can carry per step (a step is ~10 ms).
-pub const EVENT_CAPACITY: usize = 512;
-
-/// An empty event list with room for [`EVENT_CAPACITY`] events, allocated
-/// here, off the audio thread. Pushing beyond it drops events instead of
-/// allocating.
-pub fn midi_events() -> MidiEvents {
-    Events::with_capacity(EVENT_CAPACITY)
 }
 
 #[cfg(test)]

@@ -101,17 +101,11 @@ runtime and its threads, the project template.
   `Runtime`, because a browser's loop outlives the call that starts it: there
   `Runtime::spawn` hands the `Host` to `HostLoop::spawn` and returns
   (design/web.md, step 3).
-- `modules/audio.rs`: `AudioModule` (`device`, `patch`, `gain_db`):
+- `modules/audio.rs`: `AudioModule` (`device`):
   `BlockAudioEngine::in_engine` with the shared engine; opens the device
   in `configure` (for its sample rate) and plays in `start`. No device →
-  silent, not a failure. Its MIDI comes from the `midi` module (the
-  patch's `MidiSource` inbox provides okami-io's `MIDI_IN`).
-- `modules/midi.rs`: `MidiModule` (`only`): okami-io's `MidiDevices` as the
-  `midi` workstream on its own thread (icon `piano`): opens every input,
-  hot-plugs every 0.5 s (`Io::sleep`, so shutdown wakes it), and each
-  input's callback sends through its `events` outbox, linked by tag to
-  audio. Was the audio module's `update` (host thread) until 2026-12-05.
-  In the template's module list after `audio`.
+  silent, not a failure. It has no nodes, so it plays silence until
+  something creates them.
 - `template.rs` + `template/`: `create_project(dir, name, repository)`
   ([design/projects.md](../design/projects.md)). `{{name}}` substituted;
   `*.toml.in` → `*.toml`; then git: `init --initial-branch=main`, `-c

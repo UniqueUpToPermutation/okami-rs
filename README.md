@@ -4,8 +4,8 @@ okami is a game engine for 2D and 3D games, written in Rust. A game is a
 project: its own Rust crates, plus content (scenes, materials, meshes,
 textures) kept as files. okami comes with a VS Code extension for creating
 projects, editing their scenes and content, and looking inside a running
-engine (its workstreams and compute graph). It also supports MIDI input and
-real-time audio: it began as a toolkit for live music with visuals.
+engine (its workstreams and compute graph). It also has a
+real-time audio engine: it began as a toolkit for live music with visuals.
 
 ## Installing okami and its VS Code extension
 
@@ -23,7 +23,7 @@ extensions, and VS Code remembers which profile each folder uses.)
   VS Code, run *Shell Command: Install 'code' command in PATH* from the
   Command Palette (on Windows, the installer does this).
 - **git**.
-- **Linux only:** the ALSA development files for audio and MIDI, e.g.
+- **Linux only:** the ALSA development files for audio, e.g.
   `sudo apt install libasound2-dev pkg-config`.
 
 ### 2. Download okami

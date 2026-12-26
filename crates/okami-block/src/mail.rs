@@ -218,7 +218,7 @@ pub(crate) fn mail_fns<M: Message>() -> MailFns {
 }
 
 /// Sends into a workstream's inbox from outside any block, e.g. from a
-/// MIDI callback thread. Clone it freely; it never blocks.
+/// device driver's callback. Clone it freely; it never blocks.
 ///
 /// Don't send from a real-time thread into an inbox that isn't a real-time
 /// workstream's: that inbox is lossless, and growing it allocates.

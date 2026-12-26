@@ -97,7 +97,7 @@ its runners cost nothing):
   GPU's. Locally the strict check stays. A failure uploads the
   `.actual.png` and `.diff.png` images as the run's artifact
   `golden-failures-<os>`.
-- **Linux packages:** `libasound2-dev` (cpal, midir), `libudev-dev`,
+- **Linux packages:** `libasound2-dev` (cpal), `libudev-dev`,
   `pkg-config`.
 - Debug info and incremental builds are off in CI (smaller, faster), and
   `Swatinem/rust-cache` keeps the compiled dependencies between runs (not

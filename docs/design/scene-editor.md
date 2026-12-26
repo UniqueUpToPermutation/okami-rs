@@ -91,7 +91,7 @@ E7. **The first slice** (2026-12-05): the tree, properties and viewport;
 
 The project's `content` and `sim` modules as configured (the sim
 `paused`: its game's components registered, no workstream), but no
-window, no audio and no MIDI, run by `Runtime` with an `editor` module:
+window and no audio, run by `Runtime` with an `editor` module:
 an `editor` workstream (the commands, the scene, the gizmo, the
 pacing) and `render`, offscreen, each on a thread of its own, fed by
 deltas as a game's renderer is; `network` and `encode` are

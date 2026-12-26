@@ -192,13 +192,12 @@ macro_rules! describe_struct {
 }
 
 use crate::{
-    Channel, InputEvent, Key, KeyEvent, MidiMessage, Modifiers, MouseButton, PointerEvent,
-    PointerEventKind, PortId, ScrollDelta, TextEvent, Timestamp, WindowEvent, WindowEventKind,
+    InputEvent, Key, KeyEvent, Modifiers, MouseButton, PointerEvent, PointerEventKind, ScrollDelta, TextEvent,
+    Timestamp, WindowEvent, WindowEventKind,
 };
 
-values!(Timestamp, Channel, PortId);
+values!(Timestamp);
 
-describe_struct!(MidiEvent { time: Timestamp, port: PortId, message: MidiMessage });
 describe_struct!(PointerEvent { time: Timestamp, kind: PointerEventKind, modifiers: Modifiers });
 describe_struct!(KeyEvent { time: Timestamp, key: Key, pressed: bool, repeat: bool, modifiers: Modifiers });
 describe_struct!(TextEvent { time: Timestamp, text: String });
@@ -211,30 +210,6 @@ fn unit(name: &'static str) -> Variant {
 
 fn variant(name: &'static str, fields: Vec<Field>) -> Variant {
     Variant { name, fields }
-}
-
-impl Describe for MidiMessage {
-    fn shape(d: u8) -> Shape {
-        // Every variant is listed below: a new one makes this match fail.
-        #[allow(dead_code)]
-        fn _check(m: MidiMessage) {
-            use MidiMessage::*;
-            match m {
-                NoteOn { .. } | NoteOff { .. } | PolyPressure { .. } | ControlChange { .. } => {}
-                ProgramChange { .. } | ChannelPressure { .. } | PitchBend { .. } => {}
-            }
-        }
-        let channel = || field::<Channel>("channel", d);
-        Shape::Enum(vec![
-            variant("NoteOn", vec![channel(), field::<u8>("key", d), field::<u8>("velocity", d)]),
-            variant("NoteOff", vec![channel(), field::<u8>("key", d), field::<u8>("velocity", d)]),
-            variant("PolyPressure", vec![channel(), field::<u8>("key", d), field::<u8>("pressure", d)]),
-            variant("ControlChange", vec![channel(), field::<u8>("controller", d), field::<u8>("value", d)]),
-            variant("ProgramChange", vec![channel(), field::<u8>("program", d)]),
-            variant("ChannelPressure", vec![channel(), field::<u8>("pressure", d)]),
-            variant("PitchBend", vec![channel(), field::<i16>("value", d)]),
-        ])
-    }
 }
 
 impl Describe for InputEvent {
@@ -355,9 +330,9 @@ mod tests {
 
     #[test]
     fn enums_list_variants_and_their_fields() {
-        let Shape::Enum(variants) = describe::<MidiMessage>().shape else { panic!() };
-        assert_eq!(variants[0].name, "NoteOn");
-        assert_eq!(names(&variants[0].fields), ["channel", "key", "velocity"]);
+        let Shape::Enum(variants) = describe::<PointerEventKind>().shape else { panic!() };
+        assert_eq!(variants[1].name, "Button");
+        assert_eq!(names(&variants[1].fields), ["button", "pressed"]);
         let Shape::Enum(variants) = describe::<Option<u8>>().shape else { panic!() };
         assert_eq!(variants[1].fields[0].ty.name, "u8");
     }
@@ -377,6 +352,6 @@ mod tests {
         assert_eq!((&&Probe::<Opaque>::new()).type_desc(DEPTH).shape, Shape::Unknown);
         assert!((&&Probe::<Opaque>::new()).port_desc().is_none());
         assert_eq!((&&Probe::<u8>::new()).type_desc(DEPTH).shape, Shape::Value);
-        assert!((&&Probe::<crate::MidiEvent>::new()).port_desc().is_some());
+        assert!((&&Probe::<crate::KeyEvent>::new()).port_desc().is_some());
     }
 }

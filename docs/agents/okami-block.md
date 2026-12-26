@@ -15,7 +15,7 @@ onto blocks.
 - `merge.rs`: `MergeMode {Single, Append, Sum}`, the `Merge` trait (sum for
   numbers, append for `Vec`), `Events<T: Stamped>` (appends sorted by
   timestamp, stably, by insertion: no allocation within capacity).
-  `Stamped` is implemented for `okami_core::MidiEvent`.
+  A message type says when it happened by implementing `Stamped`.
 - `build.rs`: build state, `Registrar`, `LoadContext`, `Linker`,
   interface dictionaries, `LinkError`/`BuildError`.
 - `graph.rs`: `compile` (storage slots, merge steps, execution order,
@@ -434,8 +434,7 @@ Owner, 2026-12-05: "It is fine if main is not part of the blocks system,
 but everything else should be." Three pieces make that possible:
 
 - **`Io::forward(outbox) -> Forwarder<M>`**: sends through a block's own
-  outbox from a thread that can't be a workstream (a driver's callback:
-  midir's MIDI threads). The messages go wherever the outbox is linked,
+  outbox from a thread that can't be a workstream (a driver's callback). The messages go wherever the outbox is linked,
   so the link is in the graph. The workstream keeps a `Forwarding` per
   forwarder (by port index, stable across rebuilds) and hands it the
   port's new typed targets whenever it applies a `Targets` or `Swap`

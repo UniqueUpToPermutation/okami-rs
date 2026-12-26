@@ -598,7 +598,7 @@ globals + parts length. Mapping them back to the user file is a known TODO.
 - Vertices: 4 joints (`u16`) + 4 weights (should sum to 1).
 - Shader: `instance_model(i) * skin_matrix(v, i) * position`; normals the
   same with w = 0 (fine for rotations and uniform scale).
-- A future glTF loader (okami-io) supplies explicit inverse bind matrices.
+- A glTF importer for skins (later, okami-asset) would supply explicit inverse bind matrices.
   `Skeleton` may need an optional override field for them then.
 
 ## Adding a kind

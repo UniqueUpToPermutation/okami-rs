@@ -2,7 +2,7 @@
 
 use std::any::Any;
 
-use okami_core::{MidiEvent, Timestamp};
+use okami_core::Timestamp;
 
 /// How an input combines several links. Declared per input at
 /// registration (it may come from configuration).
@@ -82,12 +82,6 @@ impl<T: Clone + Send + Sync + 'static> Merge for Vec<T> {
 /// Something that happens at a point in time.
 pub trait Stamped {
     fn timestamp(&self) -> Timestamp;
-}
-
-impl Stamped for MidiEvent {
-    fn timestamp(&self) -> Timestamp {
-        self.time
-    }
 }
 
 /// A list of timestamped messages, kept in time order. Appending merges

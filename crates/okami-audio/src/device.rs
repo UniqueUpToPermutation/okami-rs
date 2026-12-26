@@ -92,8 +92,8 @@ impl OutputDevice {
     }
 
     /// Start playing: `driver` moves to the audio thread. Sound stops
-    /// when the returned stream is dropped. `clock` must be the clock your
-    /// MIDI events are stamped with.
+    /// when the returned stream is dropped. `clock` must be the clock the
+    /// program's events are stamped with.
     pub(crate) fn start(self, driver: AudioDriver, clock: Clock) -> Result<AudioStream, DeviceError> {
         let rate = driver.config().sample_rate;
         if rate != self.config.sample_rate {

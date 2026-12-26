@@ -1,6 +1,6 @@
 [package]
 name = "okami-core"
-description = "Plain data types shared by every okami crate: timestamps, MIDI events, keyboard and mouse events."
+description = "Plain data types shared by every okami crate: timestamps, keyboard and mouse events."
 edition.workspace = true
 version.workspace = true
 license.workspace = true

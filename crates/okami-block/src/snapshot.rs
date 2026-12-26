@@ -64,7 +64,7 @@ pub struct BlockSnapshot {
     pub label: String,
     /// Labels from the root, e.g. `voice/filter` (`""` for the root).
     pub path: String,
-    /// The Rust type, e.g. `okami_audio::blocks::synth::TestSynth`.
+    /// The Rust type, e.g. `okami_audio::blocks::effects::Gain`.
     pub type_name: &'static str,
     /// What it does: its type's doc comment (Markdown; `""`: none). See
     /// [`Ports::doc`](crate::Ports::doc).

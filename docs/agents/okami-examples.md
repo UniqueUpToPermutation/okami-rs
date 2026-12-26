@@ -117,6 +117,4 @@ cargo xtask golden                             # review failures (examples/golde
 - **The scene's time starts when the scene is made** (`SIM_STEP`), after
   content has loaded it and everything it names: write motion against
   `SIM_STEP`, not wall time.
-- Not yet: `notes` doesn't listen to MIDI inputs (the okami-visual example
-  did, inside its harness); MIDI should reach the engine as a module.
-  Shader hot reload is the content workstream's to add.
+- Not yet: shader hot reload is the content workstream's to add.
