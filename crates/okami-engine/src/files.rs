@@ -52,11 +52,15 @@ impl Files {
         }
     }
 
-    /// `path` as messages name it.
+    /// `path` as messages name it: a bundle's by its name there, with `/` on
+    /// Windows too.
     pub fn path(&self, path: impl AsRef<Path>) -> PathBuf {
         match self {
             Files::Disk(root) => root.join(path),
-            Files::Bundle { folder, .. } => Path::new(folder).join(path),
+            Files::Bundle { folder, .. } => {
+                let path = path.as_ref();
+                join(folder, path).map_or_else(|| Path::new(folder).join(path), PathBuf::from)
+            }
         }
     }
 
@@ -237,7 +241,8 @@ mod tests {
         assert_eq!(&*files.read("okami.toml").unwrap(), b"new");
         let content = files.folder("content");
         assert_eq!(&*content.read(Path::new("a").join("b.mesh")).unwrap(), [0, 1, 2, 255]);
-        assert_eq!(content.path("a/b.mesh"), Path::new("content/a/b.mesh"));
+        // As text: `Path`s are equal whichever separator Windows is given.
+        assert_eq!(content.path(Path::new("a").join("b.mesh")).to_str(), Some("content/a/b.mesh"));
         for outside in ["okami.toml", "../okami.toml", "/okami.toml", "a"] {
             assert_eq!(content.read(outside).unwrap_err().kind(), io::ErrorKind::NotFound, "{outside}");
         }
