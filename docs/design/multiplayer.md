@@ -43,7 +43,8 @@ platformer.
 9. **The server sends state, clients send input** (§4). The server also sends the
    signals that go from what isn't predicted to what is, so that a hit or a death
    happens once.
-10. **Input is signals**, of the game's own type, from the ui workstream to the sim:
+10. **Input is signals**, of the game's own type, entering what's predicted from another
+    workstream or from a `Client` entity (§4). From the ui workstream to the sim:
     recorded for each tick, sent to the server, and kept to step again with.
 11. **Other players are predicted too**, until the server confirms it. Two players
     bumping into each other is the hard case, and is tested from the start (§6).
@@ -122,7 +123,8 @@ Everything else moves. What there was:
 | a scene's time | `SceneClock::starts` | `SceneTime` |
 | what a grid's brushes know of it | `GridKeeper::kept` | `Heard` |
 | **mail in flight**: sent in one step, read in the next | `SetPixels`, `SIGNALS` | `Messages`: read in the step they're sent |
-| the keys held; where an elevator is in its run | the maze's walker, `Shuttles::runs` | there still |
+| the keys held, and which way it faces | `Walk` (maze) | `Walking` |
+| where an elevator is in its run | `Shuttles::runs` (maze) | there still |
 
 Mail is easy to miss: a coin taken was erased by it. So the sim's own blocks tell each
 other things in the tick (`okami_sim::Messages`, linked by type), and mail is for other
@@ -215,28 +217,93 @@ runner's behaviour answers it.
 
 ## 4. What crosses the network
 
-- **Client → server: input signals**, each with the tick it was read in.
+- **Client → server: the signals that enter what's predicted** from outside it, each with
+  the tick it entered in.
 - **Server → client: state**, in whole snapshots, each of one tick, **and the signals**
   that tick sent from what isn't predicted to what is.
 
 The state is what's true; the signals say what happened, so it can be shown.
 
-**Input.** A controller block turns keys, a gamepad or touches into the game's own
-signals (`Run(1.0)`, `Jump`, `Run(0.0)`), in the ui workstream, and mails them to the
-sim, for the client's own player. There:
+**Input is whatever enters the predicted entities from outside the game both sides
+step** (owner, 2026-12-26: "when a signal enters the set of predicted entities from either
+client-only or from another workstream, it should be sent to the remote. This means
+something like the controller in the blocks scene can exist purely client-only and then
+movement is what is sent to the server"). Two ways in, one rule: it's recorded with its
+tick, and sent.
+
+| From | Example | Sent |
+|---|---|---|
+| another workstream | the platformer's controller (keys) → runner | `run`, `jump` |
+| a `Client` entity | the blocks scene's controller (mouse, a ray, the face under it) → player | `move`, with the face |
+
+**Where it lands decides, not only where it's from** (owner: "the signal is only recorded if
+it comes from another workstream and lands in the predicted set"): a click or a key that
+reaches a `Client` entity is heard by it, and neither recorded nor sent.
+
+*(Built for the first: `PlayerInput`, which still records all that comes, wherever it lands. The second is to come, with the marks. What
+follows from the rule is a proposal.)*
+
+- **A `Client` entity runs once a tick, and never again when ticks are stepped again.** The
+  predicted ones then get what was recorded. So the ray is cast once, against what the
+  player saw, and what they clicked can't change.
+- **They're heard at one place in the tick:** the client-only behaviours run first, to the
+  end; then what entered is recorded; then the predicted run, hearing all of it at their
+  start. The server and a tick stepped again have only the record, so any other order
+  could come out differently. What a `Client` entity sends in answer to a predicted one
+  enters in the next tick.
+- **What's recorded is who got what**: a signal for each `Runner` is worked out once, as it
+  enters, and only the client's own player gets it.
+- **Only one's own player can be sent to** (`Player { owner }`). The server refuses the
+  rest, so the client drops it too, and says so in the log. To open a door, one's player is
+  told, and tells the door.
+- **To an entity that isn't predicted**, from a `Client` one: dropped, and logged.
+- **Signals only.** A `Client` entity may read anything, but a field it sets, or a machine it
+  fires, on a shared entity is dropped. A predicted one can't read a `Client` one: the server
+  hasn't got it.
+- **`on_click`, `on_key` and `on_mouse_move` are for `Client` entities.** On a predicted one
+  they'd enter unrecorded: refused in a multiplayer game.
+
+**No answer comes back by `from`.** The blocks' player keeps who asked while it rolls
+(`asked.from`) and then tells them `arrived`. The server has no such entity, so the
+first snapshot loaded forgets it, and the controller would wait for ever. So a `Client`
+entity looks at the player's state (is it `idle`?) instead of waiting to be told. That is
+right after a correction too.
+
+**Controllers beside the window** (built) turn keys, a gamepad or touches into the game's
+own signals (`Run(1.0)`, `Jump(true)`, `Run(0.0)`), in the ui workstream, and mail them to
+the sim.
+
+- **A controller per scene, all running at once** (owner, 2026-12-26: "we ignore the
+  signals for a scene that we're not currently running"). A program registers them
+  (`Registry::controller`); they run beside the window's input and read it in the step
+  it comes (`WINDOW_EVENTS`), and in the scene editor beside the played viewport's.
+- **A controller has a component type it controls** (owner: "every controller has an
+  associated component type. Then the signals are only broadcast to the entities that have
+  that component type"): `impl Controller for .. { type Controls = Runner; }`, which
+  registering one asks for. Its signals (`SignalMail::from_controller::<Self>`, mailed to
+  `SIGNALS`) reach each entity with a `Runner` in the scenes playing; none has, nobody hears
+  them. Two controllers may use a signal of the same name. Whose it is, of several players,
+  comes with the server: `Player { owner }` (§3).
+- **So a signal is for one entity or for each with a component** (`To::Entity`, `To::Each`),
+  from a controller or a block of the sim's alike.
+- **`PlayerInput`, in the sim, records them by tick** and gives them to the game's
+  blocks in the same step (`PLAYER_INPUT`), and to the behaviours with an `on` for them. A tick
+  stepped again gets what it had; what comes meanwhile waits for the next new one. The
+  record isn't in the world: it's what happened outside, and going back mustn't change
+  it. Ten seconds are kept.
+
+There:
 
 - **Behaviours get them as any signal** (`on { signal = "jump" }`), so they needn't know
-  of keys, players or ticks. `on_key` and `on_click` stay for what isn't
-  multiplayer, a menu.
+  of keys, players or ticks.
 - **A signal says what changed, a component what holds**: `Run(1.0)` sets the player's
   wish to run, kept in a component until `Run(0.0)`. A tick without signals changes
   nothing, so a player whose input is late just goes on.
 - **None may be lost**: without its `Run(0.0)` a player would run for ever. A client
   sends each again until a snapshot says the server has it. One that comes after
   its tick was stepped counts in the next, and isn't dropped.
-- **The server takes only input signals, and only for the sender's own player.**
 
-**Every other signal** goes by whether each end is predicted:
+**Signals between shared entities** go by whether each end is predicted:
 
 | From → to | On a client | Over the network |
 |---|---|---|
@@ -344,7 +411,8 @@ snapshot, a copy of everything: entities despawned since come back under their o
 3. **A server and two clients in one process**, their messages through a block
    that delays, drops and reorders them. Whole snapshots, always rewinding.
    Two players in the platformer, who can push each other, a jump pad and the spikes. **This is where the design proves itself.**
-   *(Built: the platformer goes the same way at any step length, its `tests/rates.rs`.)*
+   *(Built: the platformer goes the same way at any step length, its `tests/rates.rs`;
+   input as signals from controllers, recorded by tick, §4.)*
 4. **History** (§7): rewind only when wrong, send only changes.
 5. **A real network.** A browser can't use plain UDP: WebSocket (simple, but one
    lost message holds up the rest) or WebTransport.

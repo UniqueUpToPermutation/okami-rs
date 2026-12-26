@@ -22,6 +22,12 @@ runtime and its threads, the project template.
 - `input.rs`: the player's input by tag (`POINTER_INPUT`, `KEY_INPUT`,
   `TEXT_INPUT`, `WINDOW_INPUT`, `ALL_INPUT`): provided by okami-ui's
   window, or by the scene editor's viewport while it plays a scene.
+  `WINDOW_EVENTS` is the same as an output, for that workstream's own blocks.
+- `controllers.rs`: `Controllers`, the game's blocks that make its signals of the input
+  (each a `Controller`: `type Controls`, the component its signals reach;
+  `Registry::controller(label, make)`, `Context::controllers()`; design/multiplayer.md
+  §4). Whatever provides `WINDOW_EVENTS` calls `Controllers::register` beside it: okami-ui's
+  `Ui`, the editor's Begin, `Headless`. `okami_core::KeysHeld` helps one know what's held.
 - `window.rs`: the window between modules: `NativeWindow`
   (raw-window-handle traits + `size()`), `WindowPort =
   Option<Arc<dyn NativeWindow>>` and the `WINDOW` tag. okami-ui's `winit`

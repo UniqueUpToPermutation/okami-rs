@@ -67,7 +67,7 @@ fn rounds_draw_between_fixed_ticks() {
     // Rounds oftener than ticks, and ticks oftener than rounds.
     for (rate, round) in [(30.0, 7), (120.0, 20)] {
         let game = okami_examples::sky::game;
-        let mut engine = Headless::start_at(&project_dir("sky"), game, (64, 36), &out, Pace::Ticks(rate)).unwrap();
+        let mut engine = Headless::start_at(&project_dir("sky"), game, |_| {}, (64, 36), &out, Pace::Ticks(rate)).unwrap();
         let mut seen: Vec<(Instant, f64)> = Vec::new();
         let began = Instant::now();
         while seen.first().is_none_or(|(first, _)| first.elapsed() < Duration::from_secs(1)) {

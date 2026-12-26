@@ -15,7 +15,7 @@ pub mod time;
 pub use describe::{Describe, Shape, TypeDesc, describe};
 pub use font::{FontAtlas, Glyph};
 pub use input::{
-    InputEvent, Key, KeyEvent, Modifiers, MouseButton, PointerEvent, PointerEventKind, ScrollDelta, TextEvent, WindowEvent,
+    InputEvent, Key, KeyEvent, KeysHeld, Modifiers, MouseButton, PointerEvent, PointerEventKind, ScrollDelta, TextEvent, WindowEvent,
     WindowEventKind,
 };
 pub use time::{Clock, Instant, Timestamp};

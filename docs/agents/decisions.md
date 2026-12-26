@@ -4199,3 +4199,33 @@ the bricks at one and into them at the other. The game's job, since gravity is t
 game's: it sends the solver the average, keeps the velocity at the end in a component,
 and goes on from the solver's where something was in the way. `Pace::Rounds` has a `step`,
 to play a project at several rates and compare.
+
+**2026-12-26: Players' input is the game's signals, made beside the window** (owner:
+"several blocks in the ui workstream that take in the output of window and process them
+and send out signals to the sim workstream. Each scene has a separate controller").
+`Controllers` (okami-engine), `SIGNALS`, `PlayerInput` (okami-sim).
+The platformer and the maze have one; the blocks puzzle and the menu are clicks and
+`on_key` in behaviours still: what's under the mouse is asked of the sim's own world.
+
+- **A controller names the component type it controls** (`Controller::Controls`), and its
+  signals reach the entities with one (owner). Tried first: a `Controlled` component naming
+  its controller (one more thing to put on an entity that's a `Runner` already), then
+  signals heard by whoever uses them (two controllers couldn't both have a `jump`).
+- **A signal is for one entity or for each with a component** (`To`), and that's the only
+  difference: one `SignalMail`, one inbox from outside (`SIGNALS`), which is recorded.
+  Whom it's for is worked out in the step, not recorded: it depends on the world stepped.
+- **Registered with the `Registry`, not with `Game`**: the window is configured before
+  the sim, and the scene editor has no window but the same controllers.
+- **They read `WINDOW_EVENTS`, an output, not the window's mail**, which would reach a
+  block of its own workstream a step later.
+- **Losing the keyboard lets every key go** (`KeysHeld`): a window isn't told of a key
+  let go while another has it, and the runner ran on.
+- **`Headless` has a `ui` workstream** (`Headless::key`, `input`), so tests press keys as
+  the window does. A block in the sim that provides `KEY_INPUT` would be a second one.
+
+**2026-12-26: What a client sends is what enters its predicted entities from outside**
+(owner): signals from another workstream, or from a client-only entity. So the blocks
+scene's controller (mouse, ray, hints) can be client-only, and `move` is what's sent.
+Recording is by that crossing, not by the inbox it came through. Design only for now
+(multiplayer.md §4): the client-only behaviours run before the predicted ones, so that a
+live tick, one stepped again and the server's all hear input at the same place.

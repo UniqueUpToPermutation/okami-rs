@@ -83,6 +83,7 @@ mod visualize;
 use okami_block::{Block, Child, LateScope, Linker, Ports, Registrar, Tag};
 use okami_sim::play::EditorView;
 use okami_visual::PlacedCamera;
+use okami_engine::Controllers;
 use okami_ecs::{Component, Entity, PropagateTransforms, Query, PrefabIndex, PrefabUploader};
 use okami_preview::viewport::Viewport;
 use okami_protocol::scene::{ComponentText, MadeRef, Pointer, TabCommand, TabEvent};
@@ -581,6 +582,7 @@ pub(crate) fn shape_said(index: usize, shape: &okami_sim::CsgShape, translation:
 #[derive(okami_block::BlockDoc)]
 pub struct EditorBegin {
     parts: Option<(AwaitEditor, Viewport, String, VoxelKinds)>,
+    controllers: Controllers,
     pub await_editor: Child<AwaitEditor>,
     pub hello: Child<Hello>,
     pub size: Child<ViewportSize>,
@@ -599,10 +601,12 @@ pub struct VoxelKinds {
 
 impl EditorBegin {
     /// `render_module`: the render module's name in the project's config;
-    /// `voxel_kinds`: the game's voxel brush types, their icons and sets.
-    pub fn new(await_editor: AwaitEditor, viewport: Viewport, render_module: String, voxel_kinds: VoxelKinds) -> Self {
+    /// `voxel_kinds`: the game's voxel brush types, their icons and sets;
+    /// `controllers`: the game's, which hear what's played.
+    pub fn new(await_editor: AwaitEditor, viewport: Viewport, render_module: String, voxel_kinds: VoxelKinds, controllers: Controllers) -> Self {
         Self {
             parts: Some((await_editor, viewport, render_module, voxel_kinds)),
+            controllers,
             await_editor: Child::default(),
             hello: Child::default(),
             size: Child::default(),
@@ -629,6 +633,7 @@ impl Block for EditorBegin {
         self.size = r.child("viewport size", ViewportSize::new(viewport));
         self.play_view = r.child("play view", PlayView::default());
         self.to_game = r.child("to game", ToGame::default());
+        self.controllers.register(r);
     }
 }
 

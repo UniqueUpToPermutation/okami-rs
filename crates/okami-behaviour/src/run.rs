@@ -51,8 +51,8 @@ pub enum Signal<E> {
     Tick { dt: f32, time: f32, step: u64 },
     /// The first step the entity has its behaviour.
     Start,
-    /// Sent by a behaviour (`from`), with a value.
-    Named { name: Arc<str>, value: Value<E>, from: E },
+    /// Sent with a value, by an entity (`from`) or by none (a controller).
+    Named { name: Arc<str>, value: Value<E>, from: Option<E> },
     /// The mouse was clicked: the ray from the camera through it.
     Click { button: Button, origin: Vec3, direction: Vec3 },
     /// The mouse, or the camera, moved: the ray from the camera through it,
@@ -107,7 +107,7 @@ impl<E: Copy> Resume<E> {
     pub fn map_entities(&mut self, map: &mut dyn FnMut(E) -> E) {
         if let Signal::Named { value, from, .. } = &mut self.signal {
             *value = std::mem::take(value).map_entity(map);
-            *from = map(*from);
+            *from = from.map(map);
         }
     }
 }
@@ -267,7 +267,7 @@ impl<'a, W: World> Run<'a, W> {
             (EventPin::Time, Signal::Tick { time, .. }) => Value::Number(*time),
             (EventPin::Step, Signal::Tick { step, .. }) => Value::Number(*step as f32),
             (EventPin::Value, Signal::Named { value, .. }) => value.clone(),
-            (EventPin::From, Signal::Named { from, .. }) => Value::Entity(*from),
+            (EventPin::From, Signal::Named { from: Some(from), .. }) => Value::Entity(*from),
             (EventPin::Origin, Signal::Click { origin, .. }) => Value::Vec3(*origin),
             (EventPin::Direction, Signal::Click { direction, .. }) => Value::Vec3(*direction),
             (EventPin::Origin, Signal::MouseMove { ray: Some((origin, _)) }) => Value::Vec3(*origin),
@@ -469,7 +469,7 @@ mod tests {
             again = { op = "send", signal = "already", to = "children" }
             "#,
         );
-        let ask = Signal::Named { name: "open".into(), value: Value::None, from: 2 };
+        let ask = Signal::Named { name: "open".into(), value: Value::None, from: Some(2) };
         let out = effects(&g, &world(), 0, ask.clone());
         assert_eq!(
             out,
@@ -578,7 +578,7 @@ mod tests {
             tell = { op = "send", signal = "arrived", to = "asked.from" }
             "#;
         let g = graph(text);
-        let ask = Signal::Named { name: "go".into(), value: Value::Number(3.0), from: 2 };
+        let ask = Signal::Named { name: "go".into(), value: Value::Number(3.0), from: Some(2) };
         let walked = |out: Vec<Effect<usize>>| match out.as_slice() {
             [Effect::Block { op: "test_walk", args, resume: Some(resume) }] => {
                 assert_eq!(args, &[Arg::Value(Value::Number(3.0))]);

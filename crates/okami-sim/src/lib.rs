@@ -71,12 +71,13 @@ mod module;
 mod navigation;
 pub mod play;
 mod scene2d;
+mod signals;
 pub mod visualizers;
 pub mod voxel;
 
 pub use animate::Animate;
 pub use behaviour_blocks::{BehaviourBlocks, BlockArgs, BlockContext, BlockWrites, NewTimeline};
-pub use behaviours::{MAX_WAVES, RunBehaviours, SIGNALS, SignalMail, Started, TimelineEnd};
+pub use behaviours::{MAX_WAVES, RunBehaviours, Started, TimelineEnd};
 pub use blocks::{
     BlockFactory, DefaultScene, GameBlock, Publish, SimBegin, SimParallel, SimRoot, SceneClock, SceneTime, StepClock, TickClock, workstream, workstream_with,
     workstream_with_parallel,
@@ -95,6 +96,7 @@ pub use module::{Game, GameFn, SimModule, SimSettings};
 pub use csg::{object_solid, object_solid_cached, registered_face_types, Csg, CsgKeeper, CsgMade, HIDE_BRUSH_MADE, CsgShape, Face, FaceBrush, FaceBrushTypes, FaceMade, FaceUv, MaterialBrush};
 pub use navigation::{NavEdge, NavGraph, NavPath};
 pub use scene2d::Scene2D;
+pub use signals::{PLAYER_INPUT, PlayerInput, PlayerSignals, SIGNALS, SignalMail, To};
 /// What a game's behaviour blocks are described and given with.
 pub use okami_behaviour::{self, BehaviourEnum, SignalName, Value as BehaviourValue, catalogue as behaviour_catalogue};
 
@@ -116,6 +118,9 @@ pub struct SimStep {
     pub dt: f32,
     /// The sum of every step's `dt`, in seconds.
     pub time: f64,
+    /// Steps are all as long now (a fixed tick), so one gone back to is this
+    /// `index` again. Else each is only itself.
+    pub numbered: bool,
 }
 
 /// The scene's step: what game blocks request, with

@@ -19,7 +19,7 @@ black background while the scene loads).
 ## Files
 
 - `lib.rs`: crate docs (the pipeline diagram), `WORKSTREAM = "sim"`,
-  `SimStep { index, dt, time }` (`Describe`), the tags `SIM_CLOCK`
+  `SimStep { index, dt, time, numbered }` (`Describe`), the tags `SIM_CLOCK`
   (Begin's step), `SIM_STEP` (the scene's step, from `SceneClock`: what game
   blocks request), `SCENE_STARTED` (`DefaultScene` → `SceneClock`),
   `START_SCENE` (Begin → `DefaultScene` and `SceneClock`: a scene to start,
@@ -56,8 +56,9 @@ black background while the scene loads).
   `Store<Behaviour>`, then the timelines its blocks make; added before
   `animate`, whose input its track control is; design/behaviours.md §8:
   `clicks` (`Clicks`, `clicks.rs`: mouse presses as rays, tag `CLICKS`),
-  the game's signals (`In<Messages<SignalMail>>` from the sim's blocks, the
-  `SIGNALS` inbox from other workstreams; `Game::signals::<S>()`, given by
+  the game's signals (`signals.rs`: `In<Messages<SignalMail>>`, for one entity or for
+  each with a component (`To`), from the sim's blocks and from `PlayerInput`, whose
+  `SIGNALS` inbox is for other workstreams; `Game::signals::<S>()`, given by
   the module's `configure` to `okami_behaviour::declare_signals`), and `BehaviourBlocks` (`behaviour_blocks.rs`: the
   engine's `raycast` and `find_path` (`NavGraph`, `navigation.rs`: nodes, edges
   with optional costs, A*; design/navigation.md; drawn by `DrawVisualizers`,
@@ -183,12 +184,17 @@ root), `Heard` (what a grid's brushes know of it), `Animator::shown`. **Blocks t
 other things with `Messages<T>`** (`messages.rs`: read the step they're sent, linked by a
 late `MessageLinks<T>`), not mail: mail on its way is in no snapshot.
 
-Not covered: the maze's walker and `Shuttles`; a snapshot from before a `ChangeScene`; a
+Not covered: the maze's `Shuttles`; a snapshot from before a `ChangeScene`; a
 chunk generator's count of edits (`rebuild_after` over 1); a brush set still loading
 (`ContentBrushes::waiting`); where the mouse is (`Clicks`).
 
 Tests: `tests/rewind.rs`, and okami-demos' `platformer/tests/rewind.rs` (through
 `Headless::sim()`): a new game should have one like it.
+
+**Players' input is recorded** (`signals.rs`, `PlayerInput`; design/multiplayer.md §4): a
+step gone back to gets the signals it had, so a test presses keys once. What comes while
+steps are played again waits in the inbox for the next new one. Input by `KEY_INPUT` mail or
+`on_key` isn't recorded.
 
 ## Timing: a step per frame, or a fixed tick
 

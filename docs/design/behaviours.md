@@ -320,6 +320,8 @@ rolled a thousand times is still square.
 **From Rust:** a game's block signals a behaviour with
 `#[output] signals: Out<Messages<SignalMail>>`, heard the same step. A block of another
 workstream (the window's) mails it: `#[outbox(requests = SIGNALS)] signals: Outbox<SignalMail>`.
+Either is for one entity (`SignalMail::to`) or for each with a component (`To::Each`:
+players' controllers, `SignalMail::from_controller`, multiplayer.md §4).
 
 ## 9. Signals and enums, defined in Rust (2026-12-11)
 
@@ -342,8 +344,8 @@ game.signals::<Signal>();
 Files write them in `snake_case` (`signal = "roll_done"`). They're all
 there are: a scene naming another doesn't load, and the message says the
 node and the signals there are (a misspelt one reached nobody, silently).
-Rust sends the variant, never a string: `SignalMail { signal:
-Signal::Move.into(), .. }`.
+Rust sends the variant, never a string: `SignalMail::to(player,
+Signal::Move, value, from)`.
 
 **A block's pins** can be:
 

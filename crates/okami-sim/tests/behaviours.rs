@@ -402,7 +402,7 @@ impl okami_block::Block for Looker {
             return;
         };
         let value = okami_behaviour::Value::Vec3(okami_visual::glam::Vec3::new(1.0, 5.0, 0.0));
-        io.send(self.press, okami_sim::SignalMail { to: asker, signal: GameSignal::Look.into(), value, from: asker });
+        io.send(self.press, okami_sim::SignalMail::to(asker, GameSignal::Look, value, asker));
     }
 }
 
@@ -757,6 +757,77 @@ count = { op = "set_var", var = "presses", value = { op = "add", a = "presses", 
     assert_eq!(seen, [0.0, 1.0, 2.0].map(okami_behaviour::Value::Number), "one for A, however long it's held; one for the arrow");
     let bad = text.replace("KeyA", "A");
     assert!(load(&bad).unwrap_err().contains("no key is named `A`"));
+}
+
+/// What a [`Says`] controls, of two kinds.
+#[derive(Clone)]
+struct Controlled<const KIND: usize>;
+
+impl okami_ecs::Component for Controlled<1> {}
+impl okami_ecs::Component for Controlled<2> {}
+
+/// A controller that says `look` once, its value its `KIND`.
+#[derive(okami_block::Ports, Default)]
+struct Says<const KIND: usize> {
+    #[outbox(requests = okami_sim::SIGNALS)]
+    signals: okami_block::Outbox<okami_sim::SignalMail>,
+    #[state]
+    step: u32,
+}
+
+#[okami_block::block]
+impl<const KIND: usize> okami_block::Block for Says<KIND>
+where
+    Controlled<KIND>: okami_ecs::Component,
+{
+    fn process(&mut self, io: &okami_block::Io) {
+        self.step += 1;
+        if self.step == 4 {
+            let value = okami_behaviour::Value::Number(KIND as f32);
+            io.send(self.signals, okami_sim::SignalMail::from_controller::<Self>(GameSignal::Look, value));
+        }
+    }
+}
+
+impl<const KIND: usize> okami_engine::Controller for Says<KIND>
+where
+    Controlled<KIND>: okami_ecs::Component,
+{
+    type Controls = Controlled<KIND>;
+}
+
+/// Two controllers with the same signal: each reaches every entity with the
+/// component it controls, and no other that listens for it.
+#[test]
+fn a_controllers_signals_reach_those_with_its_component() {
+    let entity = |name: &str| format!("[[entity]]\nname = \"{name}\"\n[entity.Transform]\n[entity.Behaviour]\ngraph = \"listen\"\n");
+    let text = ["one", "two", "also two", "neither"].map(entity).concat()
+        + r#"
+[behaviours.listen.variables]
+heard = 0
+[behaviours.listen.nodes]
+look = { op = "on", signal = "look", then = "add" }
+add = { op = "set_var", var = "heard", value = { op = "add", a = "heard", b = "look.value" } }
+"#;
+    let ecs = Ecs::new();
+    let game = vec![
+        okami_sim::GameBlock::new("first", Says::<1>::default()),
+        okami_sim::GameBlock::new("second", Says::<2>::default()),
+    ];
+    let mut ws = sim_with(&ecs, &text, SimParallel::default().with_game(game));
+    for _ in 0..2 {
+        ws.step();
+    }
+    let [one, two, also_two] = ["one", "two", "also two"].map(|name| named(&ecs, name));
+    ecs.world_mut().insert(one, Controlled::<1>);
+    ecs.world_mut().insert(two, Controlled::<2>);
+    ecs.world_mut().insert(also_two, Controlled::<2>);
+    for _ in 0..10 {
+        ws.step();
+    }
+    let heard = ["one", "two", "also two", "neither"]
+        .map(|name| ecs.world().get::<Behaviour>(named(&ecs, name)).unwrap().variable(0, 0));
+    assert_eq!(heard, [1.0, 2.0, 2.0, 0.0].map(okami_behaviour::Value::Number));
 }
 
 #[test]

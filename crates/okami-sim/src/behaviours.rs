@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use glam::{EulerRot, Mat4, Quat, Vec3};
-use okami_behaviour::{Arg, Effect, Event, Resume, Signal, SignalName, Value, World};
-use okami_block::{Block, In, Inbox, Io, Out, Outbox, Ports, Tag};
+use okami_behaviour::{Arg, Effect, Event, Resume, Signal, Value, World};
+use okami_block::{Block, In, Inbox, Io, Out, Outbox, Ports};
 use okami_ecs::{
     Animator, Behaviour, Children, Component, Despawn, DynamicStore, Entity, Parent, Query, QueryView, Spawn, Store,
     Tagged, TaggedView, TrackControl, WorldTransform,
@@ -17,32 +17,13 @@ use okami_visual::Transform;
 use rayon::prelude::*;
 
 use crate::{
-    CHANGE_SCENE, CLICKS, COLLISION_WORLD, ChangeScene, Click, Collision, Messages, MOUSE_MOVE, MOUSE_RAY, MouseMove, NavGraph, SIM_STEP, SimStep,
+    CHANGE_SCENE, CLICKS, COLLISION_WORLD, ChangeScene, Click, Collision, Messages, MOUSE_MOVE, MOUSE_RAY, MouseMove, NavGraph, SIM_STEP, SignalMail, SimStep,
     behaviour_blocks::{BehaviourBlocks, BlockContext, BlockWrites, NewTimeline, TimelineSet},
 };
 
 /// At most this many waves a step: past it the signals still pending are
 /// dropped (a behaviour that keeps signalling itself mustn't hang the sim).
 pub const MAX_WAVES: usize = 64;
-
-/// The tag of [`RunBehaviours`]'s inbox: how a game's own block signals an
-/// entity's behaviours (`#[outbox(requests = SIGNALS)] signals: Outbox<SignalMail>`)
-/// from **another workstream** (the window's). In the sim, a block sends its
-/// signals in the same step: `#[output] signals: Out<Messages<SignalMail>>`
-/// ([`Messages`](crate::Messages)).
-pub const SIGNALS: Tag<SignalMail> = Tag::named("okami_sim::signals");
-
-/// A signal a game's block sends ([`Messages`](crate::Messages), [`SIGNALS`]),
-/// as a behaviour's `send`.
-#[derive(Debug, Clone)]
-pub struct SignalMail {
-    pub to: Entity,
-    /// One of the game's (`Signal::Move.into()`).
-    pub signal: SignalName,
-    pub value: Value<Entity>,
-    /// Who it's from: where an answer goes.
-    pub from: Entity,
-}
 
 /// On a timeline a behaviour made ([`NewTimeline`]), beside its
 /// [`Animator`]: what it moves and where that ends, and the run
@@ -137,12 +118,10 @@ pub struct RunBehaviours {
     /// The window's keys (or the scene editor's, while it plays the scene).
     #[inbox(capacity = 256, requests = KEY_INPUT)]
     pub keys: Inbox<KeyEvent>,
-    /// Signals the game's blocks send this step.
+    /// Signals sent this step: by the game's blocks, and from outside
+    /// ([`PlayerInput`](crate::PlayerInput)).
     #[input(merge = Drain)]
     pub sent: In<Messages<SignalMail>>,
-    /// Signals from other workstreams.
-    #[inbox(capacity = 64, provides = SIGNALS)]
-    pub signals: Inbox<SignalMail>,
     /// What `find_path` goes through.
     #[input]
     pub nav_graphs: In<Query<(NavGraph,)>>,
@@ -375,7 +354,7 @@ fn waves(world: &View<'_>, first: BTreeMap<Entity, Vec<Pending>>) -> Waves {
                             .get(to)
                             .is_some_and(|(b,)| b.handles(&Event::Signal(signal.clone())));
                         if handles {
-                            pending.entry(to).or_default().push(Pending::Signal(Signal::Named { name: signal, value, from }));
+                            pending.entry(to).or_default().push(Pending::Signal(Signal::Named { name: signal, value, from: Some(from) }));
                         }
                     }
                     other => effects.push((from, run, other)),
@@ -467,10 +446,11 @@ impl Block for RunBehaviours {
             set_started.remove(entity);
         }
         let sent = io.read(self.sent);
-        for SignalMail { to, signal, value, from } in io.receive(self.signals).chain(sent.iter().cloned()) {
-            let name: Arc<str> = signal.into();
+        for (to, mail) in behaviours.world().into_iter().flat_map(|world| sent.iter().flat_map(|mail| mail.delivered(world))) {
+            let name: Arc<str> = mail.signal.into();
             if behaviours.get(to).is_some_and(|(b,)| b.handles(&Event::Signal(name.clone()))) {
-                first.entry(to).or_default().push(Pending::Signal(Signal::Named { name, value, from }));
+                let signal = Signal::Named { name, value: mail.value, from: mail.from };
+                first.entry(to).or_default().push(Pending::Signal(signal));
             }
         }
         let timelines = io.read(self.timelines);

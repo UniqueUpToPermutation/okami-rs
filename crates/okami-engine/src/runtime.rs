@@ -155,6 +155,8 @@ pub struct Runtime {
     project: Project,
     clock: Clock,
     engine: Arc<Mutex<Engine>>,
+    /// The registry's.
+    controllers: crate::Controllers,
     modules: Vec<Instance>,
     failed: Vec<ModuleFailure>,
     /// Workstreams waiting for their threads (until startup succeeded).
@@ -187,6 +189,7 @@ impl Runtime {
             project,
             clock: Clock::new(),
             engine: Arc::new(Mutex::new(Engine::new())),
+            controllers: registry.controllers().clone(),
             modules: Vec::new(),
             failed: Vec::new(),
             scheduled: Vec::new(),
@@ -582,7 +585,7 @@ impl Runtime {
     }
 
     fn context<'a>(&'a self, name: &'a str) -> Context<'a> {
-        Context { name, project: &self.project, clock: self.clock, engine: &self.engine }
+        Context { name, project: &self.project, clock: self.clock, engine: &self.engine, controllers: &self.controllers }
     }
 
     fn fail(&mut self, module: &str, phase: &str, error: String) {

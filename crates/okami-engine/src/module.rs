@@ -11,7 +11,7 @@ use std::{
 use okami_block::{Block, Engine, Phase, Phased, Repeat, Workstream, WorkstreamId};
 use okami_core::Clock;
 
-use crate::{Project, Settings};
+use crate::{Controllers, Project, Settings};
 
 /// Anything a module can fail with (boxed, so `?` works on any error).
 pub type ModuleError = Box<dyn std::error::Error + Send + Sync>;
@@ -251,6 +251,7 @@ pub struct Context<'a> {
     pub(crate) project: &'a Project,
     pub(crate) clock: Clock,
     pub(crate) engine: &'a Arc<Mutex<Engine>>,
+    pub(crate) controllers: &'a Controllers,
 }
 
 impl<'a> Context<'a> {
@@ -273,6 +274,12 @@ impl<'a> Context<'a> {
     /// The one clock every thread stamps events with.
     pub fn clock(&self) -> Clock {
         self.clock
+    }
+
+    /// The game's controllers ([`Registry::controller`]), for a module that
+    /// has the player's input.
+    pub fn controllers(&self) -> &'a Controllers {
+        self.controllers
     }
 
     /// Whether workstreams added with [`Schedule::Turn`] will be stepped in
@@ -314,6 +321,7 @@ type Factory = Box<dyn Fn(&Settings) -> Result<Box<dyn Module>, ModuleError>>;
 #[derive(Default)]
 pub struct Registry {
     factories: BTreeMap<String, Factory>,
+    controllers: Controllers,
 }
 
 impl Registry {
@@ -338,6 +346,18 @@ impl Registry {
     ) -> &mut Self {
         self.factories.insert(kind.to_owned(), Box::new(factory));
         self
+    }
+
+    /// Add a block that turns the window's input into the game's signals,
+    /// run beside the window (or the scene editor's viewport), labelled
+    /// `label`, made by `make`. See [`Controller`](crate::Controller).
+    pub fn controller<C: crate::Controller>(&mut self, label: &str, make: impl Fn() -> C + Send + Sync + 'static) -> &mut Self {
+        self.controllers.add(label, make);
+        self
+    }
+
+    pub fn controllers(&self) -> &Controllers {
+        &self.controllers
     }
 
     pub fn kinds(&self) -> impl Iterator<Item = &str> {

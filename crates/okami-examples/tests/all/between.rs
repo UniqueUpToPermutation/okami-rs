@@ -102,7 +102,7 @@ fn material_values_are_drawn_between_ticks_unless_they_change_at_once() {
         game.add("flips", Flips::default);
         Ok(())
     };
-    let mut engine = Headless::start_at(&dir, game, (16, 16), &dir.join("out"), Pace::Ticks(10.0)).unwrap();
+    let mut engine = Headless::start_at(&dir, game, |_| {}, (16, 16), &dir.join("out"), Pace::Ticks(10.0)).unwrap();
     let began = Instant::now();
     let mut seen: Vec<[u8; 3]> = Vec::new();
     // Until the sprite's drawn (something lit), then a second and a half.

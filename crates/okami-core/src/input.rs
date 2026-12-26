@@ -141,6 +141,36 @@ pub enum WindowEventKind {
     CloseRequested,
 }
 
+/// Which keys are held, by the input heard so far. All are let go when the
+/// window loses the keyboard: it isn't told of those let go elsewhere.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct KeysHeld(Vec<Key>);
+
+impl KeysHeld {
+    pub fn hear(&mut self, event: &InputEvent) {
+        match event {
+            InputEvent::Key(key) => {
+                self.0.retain(|&held| held != key.key);
+                if key.pressed {
+                    self.0.push(key.key);
+                }
+            }
+            InputEvent::Window(WindowEvent { kind: WindowEventKind::Focused(false), .. }) => self.0.clear(),
+            _ => {}
+        }
+    }
+
+    /// Whether one of `keys` is.
+    pub fn any(&self, keys: &[Key]) -> bool {
+        keys.iter().any(|key| self.0.contains(key))
+    }
+
+    /// −1, 0 or 1: `less` held, neither (or both), `more` held.
+    pub fn axis(&self, less: &[Key], more: &[Key]) -> f32 {
+        f32::from(self.any(more)) - f32::from(self.any(less))
+    }
+}
+
 macro_rules! keys {
     ($($(#[$doc:meta])* $key:ident),* $(,)?) => {
         /// A key, by position (see [`KeyEvent`]). Names follow the web's

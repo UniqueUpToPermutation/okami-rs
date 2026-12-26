@@ -110,6 +110,7 @@ impl StepClock {
         };
         self.last = Some(now);
         self.next.dt = dt;
+        self.next.numbered = fixed_dt.is_some();
         let step = self.next;
         self.next.index += 1;
         step
@@ -348,6 +349,8 @@ impl Block for SimParallel {
         // The mouse's clicks, as rays, for their `on_click`.
         r.child("clicks", crate::Clicks::default());
         let blocks = std::mem::take(&mut self.behaviour_blocks);
+        // The players' signals, before what answers them.
+        r.child("player input", crate::PlayerInput::default());
         r.child("run behaviours", crate::RunBehaviours::with_blocks(blocks));
         self.animate = r.child("animate", crate::Animate::default());
         // The collision world (tag COLLISION_WORLD): game blocks request it.
@@ -814,10 +817,10 @@ impl Block for SceneClock {
             self.start = None;
         }
         let step = match (self.start, *io.read(self.started)) {
-            (_, false) => SimStep { index: clock.index, dt: 0.0, time: 0.0 },
+            (_, false) => SimStep { dt: 0.0, time: 0.0, ..clock },
             (None, true) => {
                 self.start = Some(clock.time);
-                SimStep { index: clock.index, dt: 0.0, time: 0.0 }
+                SimStep { dt: 0.0, time: 0.0, ..clock }
             }
             (Some(start), true) => SimStep { time: clock.time - start, ..clock },
         };

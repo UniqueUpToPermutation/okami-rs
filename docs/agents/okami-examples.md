@@ -57,6 +57,8 @@ cargo xtask golden                             # review failures (examples/golde
   content, render; design/web.md) until the render world's scene time reaches
   `time` (at most 2000 rounds; block failures are errors). Returns RGBA8.
   A round is a step of 1/60 s, so pictures don't depend on the clock;
+  A `ui` workstream (okami-ui's `Ui`, the game's controllers) comes first in a round, its
+  input given by `Headless::key` and `input`; `play_project` gives a snapshot keys.
   `Headless::start_at(.., Pace::Ticks(rate))` ticks, `set_timing` changes it between rounds.
 - `examples/browser.rs`: the one example that runs in a page (design/web.md,
   step 3): made in memory, no content, a turning debug-drawn box, red while a

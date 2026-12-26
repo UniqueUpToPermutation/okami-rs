@@ -26,6 +26,8 @@ okami-editor.workspace = true
 # Game blocks: blocks, queries and stores.
 okami-block.workspace = true
 okami-ecs.workspace = true
+# The input given to the headless harness.
+okami-core.workspace = true
 # Behaviours' signals and enums (#[derive(BehaviourEnum)]).
 okami-behaviour.workspace = true
 glam.workspace = true
@@ -35,7 +37,6 @@ log.workspace = true
 
 [dev-dependencies]
 # The scene editor's helper test: a game block hearing the mouse.
-okami-core.workspace = true
 # Golden images: reading, comparing, writing the diff.
 image.workspace = true
 # The scene editor's helper test: its commands and events.

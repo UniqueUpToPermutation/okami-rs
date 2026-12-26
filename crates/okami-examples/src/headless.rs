@@ -6,16 +6,19 @@
 //!
 //! The project's `config/engine.toml` is used as it is, but for:
 //! - the modules: only `content` and `sim` (no window, no audio; the
-//!   render workstream is added here, offscreen);
+//!   render workstream is added here, offscreen, and a `ui` one, its input
+//!   given by [`Headless::input`] and [`Headless::key`], with the game's controllers);
 //! - content: built into `out`;
 //! - the sim: `fixed_dt` of 1/60 s (a step a round), two deltas.
 
 use std::{cell::RefCell, path::Path, rc::Rc, sync::Arc};
 
-use okami_block::Workstream;
+use okami_block::{MailSender, Workstream};
+use okami_core::{InputEvent, Key, KeyEvent, Modifiers, Timestamp, WindowEvent, WindowEventKind};
 use okami_ecs::Ecs;
-use okami_engine::{Configure, Module, ModuleConfig, ModuleError, Project, Runtime, Schedule, Settings, Stage};
+use okami_engine::{Configure, Module, ModuleConfig, ModuleError, Project, Registry, Runtime, Schedule, Settings, Stage};
 use okami_sim::{TIMING, Timing};
+use okami_ui::winit::Ui;
 use okami_visual::{Gpu, OffscreenTarget, Passes, RenderSceneGlobals, Target, runtime::RenderSettings, wgpu};
 
 use crate::GameFn;
@@ -50,9 +53,27 @@ pub fn render_project(
     (width, height): (u32, u32),
     out: &Path,
 ) -> Result<Image, String> {
-    let mut headless = Headless::start(dir, game, (width, height), out, 2)?;
+    play_project(dir, game, |_| {}, time, (width, height), out, |_, _| {})
+}
+
+/// [`render_project`], played: with its `controllers`, and before each step
+/// `play` called with the scene's time, to press keys ([`Headless::key`]) or
+/// look at the sim.
+pub fn play_project(
+    dir: &Path,
+    game: impl Fn(&mut okami_sim::Game<'_>) -> Result<(), okami_engine::ModuleError> + 'static,
+    controllers: impl Fn(&mut Registry),
+    time: f64,
+    (width, height): (u32, u32),
+    out: &Path,
+    mut play: impl FnMut(&Headless, f64),
+) -> Result<Image, String> {
+    let mut headless = Headless::start_at(dir, game, controllers, (width, height), out, Pace::Rounds { step: STEP, deltas: 2 })?;
     let mut reached = false;
     for _ in 0..MAX_ROUNDS {
+        if let Some(time) = headless.time() {
+            play(&headless, time);
+        }
         headless.round()?;
         if headless.time().is_some_and(|t| t >= time - 1e-4) {
             reached = true;
@@ -91,6 +112,7 @@ pub struct Headless {
     offscreen: Arc<OffscreenTarget>,
     scene: Ecs,
     sim: Ecs,
+    input: MailSender<InputEvent>,
 }
 
 impl Headless {
@@ -103,13 +125,15 @@ impl Headless {
         out: &Path,
         deltas: i64,
     ) -> Result<Self, String> {
-        Self::start_at(dir, game, (width, height), out, Pace::Rounds { step: STEP, deltas })
+        Self::start_at(dir, game, |_| {}, (width, height), out, Pace::Rounds { step: STEP, deltas })
     }
 
-    /// [`start`](Self::start), its sim stepping at `pace`.
+    /// [`start`](Self::start), its sim stepping at `pace`, with the
+    /// `controllers` the game registers.
     pub fn start_at(
         dir: &Path,
         game: impl Fn(&mut okami_sim::Game<'_>) -> Result<(), ModuleError> + 'static,
+        controllers: impl Fn(&mut Registry),
         (width, height): (u32, u32),
         out: &Path,
         pace: Pace,
@@ -153,13 +177,19 @@ impl Headless {
         }
         let offscreen_render = ModuleConfig { name: OFFSCREEN.into(), kind: OFFSCREEN.into(), settings: Settings::default() };
         config.modules.push(offscreen_render);
+        // First in a round, as the window's.
+        config.modules.insert(0, ModuleConfig { name: HAND.into(), kind: HAND.into(), settings: Settings::default() });
         let project = Project::in_memory(project.root(), project.name(), config);
 
         let gpu = Gpu::new_blocking(Gpu::create_instance(), None).map_err(|err| format!("no GPU adapter: {err}"))?;
         let offscreen = Arc::new(OffscreenTarget::new(&gpu, width, height, wgpu::TextureFormat::Rgba8UnormSrgb));
         let scene = Ecs::new();
 
-        let mut registry = okami_engine::Registry::new();
+        let mut registry = Registry::new();
+        controllers(&mut registry);
+        let hand = Rc::new(RefCell::new(None));
+        let given = hand.clone();
+        registry.add(HAND, move |_| Ok(Box::new(Hand { input: given.clone() })));
         okami_content::register(&mut registry);
         // For its components (scene files); its `render` module isn't used.
         okami_visual::register(&mut registry);
@@ -180,7 +210,10 @@ impl Headless {
             return Err(failure.to_string());
         }
         let sim = sim.borrow().clone();
-        let headless = Self { runtime, gpu, offscreen, scene, sim };
+        let input = hand.borrow_mut().take().ok_or("no input")?;
+        let headless = Self { runtime, gpu, offscreen, scene, sim, input };
+        let kind = WindowEventKind::Resized { width, height };
+        headless.input(InputEvent::Window(WindowEvent { time: Timestamp::default(), kind }));
         if let Pace::Ticks(rate) = pace {
             headless.set_timing(Timing::Fixed { rate: Some(rate) })?;
         }
@@ -193,6 +226,17 @@ impl Headless {
         let engine = self.runtime.engine().lock().unwrap_or_else(|p| p.into_inner());
         engine.sender_tag(TIMING).map_err(|err| err.to_string())?.send(timing);
         Ok(())
+    }
+
+    /// The player's input, as the window's: heard in the next round.
+    pub fn input(&self, event: InputEvent) {
+        self.input.send(event);
+    }
+
+    /// `key` pressed, or let go.
+    pub fn key(&self, key: Key, pressed: bool) {
+        let (time, modifiers) = (Timestamp::default(), Modifiers::NONE);
+        self.input(InputEvent::Key(KeyEvent { time, key, pressed, repeat: false, modifiers }));
     }
 
     /// One frame: the sim's step, content, the frame drawn. An error if a
@@ -226,6 +270,27 @@ impl Headless {
     /// The renderer's world: the scene it last drew, and the GPU's assets.
     pub fn scene(&self) -> &Ecs {
         &self.scene
+    }
+}
+
+/// The harness's window, which is none: its name and kind.
+const HAND: &str = "hand";
+
+/// The window's `ui` workstream, with the game's controllers, its input given
+/// by hand.
+struct Hand {
+    input: Rc<RefCell<Option<MailSender<InputEvent>>>>,
+}
+
+impl Module for Hand {
+    fn configure(&mut self, cx: &mut Configure<'_>) -> Result<(), ModuleError> {
+        let ui = Workstream::build(Ui::new(cx.controllers().clone()))?;
+        let id = cx.add_workstream(okami_ui::winit::WORKSTREAM, ui, Schedule::Turn(Stage::Simulate))?;
+        let engine = cx.engine();
+        let window = engine.root::<Ui>(id)?.window;
+        let input = engine.get(window)?.input;
+        *self.input.borrow_mut() = Some(engine.sender(input)?);
+        Ok(())
     }
 }
 

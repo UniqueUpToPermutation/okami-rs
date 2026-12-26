@@ -61,7 +61,7 @@ use okami_visual::{PlacedCamera, glam::Vec3, runtime::RenderSettings};
 pub use blocks::{AwaitEditor, EditorBegin, EditorEnd, EditorParallel, EditorRoot, Pace, PublishFrame};
 pub use camera::OrbitCamera;
 pub use gizmo::{Gizmo, Handle};
-pub use module::{EditorHandles, EditorIo, EditorLook, EditorModule, SIZE, add_editor};
+pub use module::{EditorHandles, EditorIo, EditorLook, EditorRun, EditorModule, SIZE, add_editor};
 pub use thumbnails::THUMBNAILS_VAR;
 
 /// Rendered pixels: RGBA8, sRGB, rows top-down.
@@ -583,7 +583,8 @@ impl Session {
             let viewport = Viewport::new(SIZE)?;
             let (render, _readback) = okami_preview::viewport::add_render(&mut engine, &viewport, &render_settings.settings)?;
             let quit = Arc::new(AtomicBool::new(false));
-            let editor = add_editor(&mut engine, viewport, scene, &render_settings.name, EditorLook::editing(clear_color), quit, Pace::ByHand)
+            let run = EditorRun { quit, pace: Pace::ByHand, controllers: registry.controllers().clone() };
+            let editor = add_editor(&mut engine, viewport, scene, &render_settings.name, EditorLook::editing(clear_color), run)
                 .map_err(|err| err.to_string())?;
             let delivery = okami_block::Delivery::default();
             let err = |err: okami_block::EngineError| err.to_string();

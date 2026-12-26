@@ -429,13 +429,14 @@ editor's Parallel phase is skipped and the editor **forwards**
   events are the game's (`GAME_POINTER`: while it looks through); `to game`
   (`input.rs`'s `GameInput`) turns those, the keys and the viewport's size
   into `okami_engine::input`'s `POINTER_INPUT`, `KEY_INPUT`,
-  `WINDOW_INPUT`, `ALL_INPUT`, as a window does in a game; through off lets
+  `WINDOW_INPUT`, `ALL_INPUT`, as a window does in a game (and `WINDOW_EVENTS`,
+  for the game's `controllers`, beside it); through off lets
   go of held buttons and says `Left`. `publish frame` mails the view when
   it changes (`PlayMail::View`: the play's `follow editor view` places the
   editor's camera, or copies the scene camera's lens and placement onto it) and a
   step with each frame (one at a time); the play's steps (`PLAYED`) come
   back with their deltas, appended to the frames'.
-- **StopAsked** (■): held input let go, `PlayMail::Stop`. **Stopping**:
+- **StopAsked** (■): held input let go (the keys by `Focused(false)`), `PlayMail::Stop`. **Stopping**:
   until the stop's step is back (its delta despawns what played).
   **Stopped**: change tracks restart, the scene is made again from the
   text, `view` takes the orbit camera where Play left it, through the

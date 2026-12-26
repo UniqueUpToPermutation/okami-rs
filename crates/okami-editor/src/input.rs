@@ -77,10 +77,13 @@ impl GameInput {
 
     /// The frames are this big: said when it changed.
     pub fn resized(&mut self, size: (u32, u32)) -> Option<InputEvent> {
-        (self.size.replace(size) != Some(size)).then(|| {
-            let kind = WindowEventKind::Resized { width: size.0, height: size.1 };
-            InputEvent::Window(WindowEvent { time: self.clock.now(), kind })
-        })
+        let changed = self.size.replace(size) != Some(size);
+        changed.then(|| self.window(WindowEventKind::Resized { width: size.0, height: size.1 }))
+    }
+
+    /// As the game's window would say it.
+    pub fn window(&self, kind: WindowEventKind) -> InputEvent {
+        InputEvent::Window(WindowEvent { time: self.clock.now(), kind })
     }
 
     fn leave(&mut self, kinds: &mut Vec<PointerEventKind>) {
