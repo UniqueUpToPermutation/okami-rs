@@ -200,6 +200,13 @@ it had, so a test presses keys once. What comes while
 steps are played again waits in the inbox for the next new one. Input by `KEY_INPUT` mail or
 `on_key` isn't recorded: it's for `Client` entities, which aren't stepped again.
 
+**Who's playing** (`players.rs`; design/multiplayer.md §3): a scene holds its players,
+`PlayedBy { player }`, all but the first `Disabled`. `PlayerChange` mail to `PLAYERS` switches
+them (the `Players` block; it goes through the storage, since no query matches what's
+disabled). `Option<u32>` mail to `OWN_PLAYER` (`SimBegin`) says which is this client's own:
+then only that one is predicted, and `To::Each` reaches only it (`World::is_controlled_here`).
+Tests: `Headless::send(tag, mail)`; okami-demos' `platformer/tests/players.rs`.
+
 ## Timing: a step per frame, or a fixed tick
 
 `Timing` (design/multiplayer.md §1). **`Variable`**, how every sim starts: a step per frame

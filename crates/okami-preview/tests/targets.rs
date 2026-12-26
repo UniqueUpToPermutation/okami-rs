@@ -119,7 +119,7 @@ fn named_targets_are_drawn_by_their_views_each_its_own_scene() {
 
     // Disabled: the blue scene's view isn't drawn.
     let mut delta = RenderDelta::default();
-    delta.set(blue, Disabled);
+    delta.set(blue, Disabled {});
     assert_eq!(targets(&r.step(delta)), ["red"], "a disabled scene isn't drawn");
 
     // Taken away: nothing draws into it.

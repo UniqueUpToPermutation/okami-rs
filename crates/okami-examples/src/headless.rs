@@ -13,7 +13,7 @@
 
 use std::{cell::RefCell, path::Path, rc::Rc, sync::Arc};
 
-use okami_block::{MailSender, Workstream};
+use okami_block::{MailSender, Message, Tag, Workstream};
 use okami_core::{InputEvent, Key, KeyEvent, Modifiers, Timestamp, WindowEvent, WindowEventKind};
 use okami_ecs::Ecs;
 use okami_engine::{Configure, Module, ModuleConfig, ModuleError, Project, Registry, Runtime, Schedule, Settings, Stage};
@@ -223,8 +223,13 @@ impl Headless {
     /// Time the sim's steps so from the next round on, as a game that joins or
     /// leaves a server does.
     pub fn set_timing(&self, timing: Timing) -> Result<(), String> {
+        self.send(TIMING, timing)
+    }
+
+    /// Mail to the inbox providing `tag`, as another workstream sends it.
+    pub fn send<T: Message>(&self, tag: Tag<T>, mail: T) -> Result<(), String> {
         let engine = self.runtime.engine().lock().unwrap_or_else(|p| p.into_inner());
-        engine.sender_tag(TIMING).map_err(|err| err.to_string())?.send(timing);
+        engine.sender_tag(tag).map_err(|err| err.to_string())?.send(mail);
         Ok(())
     }
 

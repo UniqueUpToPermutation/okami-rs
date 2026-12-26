@@ -17,6 +17,9 @@ const sceneText = require("./sceneText");
 const VIEW = "okami.scene";
 const DRAG = "application/vnd.code.tree.okami.scene";
 
+/** The components whose brushes make entities. */
+const GRIDS = ["VoxelGrid", "PixelGrid"];
+
 /**
  * A tree element: an entity, by its place in the file; a cell's or chunk's
  * group of what a brush made, under its grid; or one of those.
@@ -76,6 +79,9 @@ function register(context, log) {
     members = new Map();
     mades = new Map();
     for (const { made, parent } of editor ? editor.madeList : []) {
+      // By place in the file as the helper last loaded it: another entity may be
+      // there now (a text it hasn't loaded, or can't).
+      if (!list[made.grid]?.components.some((c) => GRIDS.includes(c))) continue;
       const group = groupKey(made);
       if (!members.has(group)) {
         members.set(group, []);
@@ -127,6 +133,7 @@ function register(context, log) {
         : entity?.components.includes("Light") ? "lightbulb"
         : children.length ? "symbol-namespace" : "symbol-misc");
       item.contextValue = "sceneEntity";
+      if (entity?.components.includes("Disabled")) item.description = "disabled";
       item.command = { command: CLICKED, title: "Select", arguments: [item.id] };
       return item;
     },

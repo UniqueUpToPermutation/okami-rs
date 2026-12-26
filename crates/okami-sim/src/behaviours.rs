@@ -214,6 +214,11 @@ impl<'a> View<'a> {
         self.behaviours.world().is_some_and(|w| w.is_left_alone(entity))
     }
 
+    /// `entity` is switched off (`Disabled`), or in a scene left out.
+    fn is_left_out(&self, entity: Entity) -> bool {
+        self.behaviours.world().is_some_and(|w| w.is_left_out(entity))
+    }
+
     fn enters(&self, signal: &Delivered) -> bool {
         self.behaviours.world().is_some_and(|w| signal.enters(w))
     }
@@ -337,6 +342,10 @@ struct Waves {
 fn hear(world: &View<'_>, pending: &mut BTreeMap<Entity, Vec<Pending>>, signal: Delivered) {
     let Delivered { to, signal, value, from, .. } = signal;
     let name: Arc<str> = signal.into();
+    // Switched off (`Disabled`), or in a scene left out.
+    if world.is_left_out(to) {
+        return;
+    }
     if world.behaviours.get(to).is_some_and(|(b,)| b.handles(&Event::Signal(name.clone()))) {
         pending.entry(to).or_default().push(Pending::Signal(Signal::Named { name, value, from }));
     }

@@ -177,14 +177,14 @@ impl TaggedView<'_> {
     /// Whether `entity` has `tag`: one look-up (none in a scene left out,
     /// [`World::exclude_scenes`]).
     pub fn has(&self, entity: Entity, tag: &str) -> bool {
-        self.set(tag).is_some_and(|set| set.contains(&entity)) && !self.excluded(entity)
+        self.set(tag).is_some_and(|set| set.contains(&entity)) && !self.left_out(entity)
     }
 
     /// Every entity with `tag`, in no order (so nothing a step does may hang
     /// on it: sort them, or go through [`Children`](crate::Children)); none
     /// of a scene left out.
     pub fn all(&self, tag: &str) -> impl Iterator<Item = &Entity> {
-        self.set(tag).into_iter().flatten().filter(|&&e| !self.excluded(e))
+        self.set(tag).into_iter().flatten().filter(|&&e| !self.left_out(e))
     }
 
     /// Every entity with `tag` in the scene whose root is `scene`, in no
@@ -204,8 +204,8 @@ impl TaggedView<'_> {
         self.world.as_deref()?.tagged(tag)
     }
 
-    fn excluded(&self, entity: Entity) -> bool {
-        self.world.as_deref().is_some_and(|w| w.is_excluded(entity))
+    fn left_out(&self, entity: Entity) -> bool {
+        self.world.as_deref().is_some_and(|w| w.is_left_out(entity))
     }
 }
 

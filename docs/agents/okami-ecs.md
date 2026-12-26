@@ -42,6 +42,13 @@ blocks, port marks, order edges and `MergeMode::Drain`
   `World::load_snapshot`. Loading logs only what differs, by the storages' stamps, for
   `Changed` and deltas; keeps the order components are gone through; starts histories
   over. Cost: a clone of everything each time (nothing is shared yet).
+- `Disabled` (`hierarchy.rs`), below a scene's root: left out of queries, tags and signals
+  (`World::is_left_out`: it, or a scene left out), not drawn, not colliding. `Changed` and
+  `QueryView::get` still give it. On a root only "not looked at". Nothing is disabled in a scene
+  that's edited (`Editing` on its root: the scene editor's, but for Play; it goes to the
+  renderer too, so it's drawn).
+- `PlayedBy { player }` (`marks.rs`) and `World::own_player`: on a client, only its own
+  player is predicted (design/multiplayer.md §3).
 - `marks.rs`: `Client` and `Predicted` (design/multiplayer.md §3), inherited
   (`World::is_client`, `is_predicted`: not under a `Client`). `World::is_again`: the frame
   was stepped already. Then `is_left_alone(entity)` for `Client` ones: the stores drop

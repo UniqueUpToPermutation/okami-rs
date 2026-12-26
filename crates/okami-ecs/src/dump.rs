@@ -61,6 +61,10 @@ pub fn dump_world(world: &World, registry: &ComponentRegistry, keep: impl Fn(&Wo
             if name == "PrefabInstance" && expanded {
                 continue;
             }
+            // Only that nobody's looking at the scene (a hidden tab's).
+            if name == "Disabled" && world.get::<Parent>(e).is_none() {
+                continue;
+            }
             match write(world, e) {
                 None => {}
                 Some(Ok(value)) => {

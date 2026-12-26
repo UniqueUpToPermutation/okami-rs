@@ -69,6 +69,7 @@ pub mod layers;
 mod messages;
 mod module;
 mod navigation;
+mod players;
 pub mod play;
 mod scene2d;
 mod signals;
@@ -96,6 +97,7 @@ pub use module::{Game, GameFn, SimModule, SimSettings};
 pub use csg::{object_solid, object_solid_cached, registered_face_types, Csg, CsgKeeper, CsgMade, HIDE_BRUSH_MADE, CsgShape, Face, FaceBrush, FaceBrushTypes, FaceMade, FaceUv, MaterialBrush};
 pub use navigation::{NavEdge, NavGraph, NavPath};
 pub use scene2d::Scene2D;
+pub use players::{OWN_PLAYER, PLAYERS, PlayerChange, Players};
 pub use signals::{PLAYER_INPUT, PlayerInput, PlayerSignals, SIGNALS, SignalMail, To};
 /// What a game's behaviour blocks are described and given with.
 pub use okami_behaviour::{self, BehaviourEnum, SignalName, Value as BehaviourValue, catalogue as behaviour_catalogue};

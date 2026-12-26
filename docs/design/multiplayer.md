@@ -46,8 +46,12 @@ platformer.
 10. **Input is signals**, of the game's own type, entering what's predicted from another
     workstream or from a `Client` entity (§4). From the ui workstream to the sim:
     recorded for each tick, sent to the server, and kept to step again with.
-11. **Other players are predicted too**, until the server confirms it. Two players
-    bumping into each other is the hard case, and is tested from the start (§6).
+11. **On a client, only its own player is predicted, and only it hears the controllers**
+    (this replaces "other players are predicted too"). Others are as the newest snapshot
+    has them. Two players bumping into each other is the hard case, and is tested from
+    the start (§6).
+12. **A scene has its players in it, by number**; those nobody plays yet are disabled.
+    Whoever joins when all are taken spectates (§3, "Players").
 
 ## 1. Timing and roles (proposal)
 
@@ -163,8 +167,8 @@ its behaviours don't run, and database store drops what's written to it, but for
 world transform. A timeline a behaviour makes is marked as its owner is.
 
 Two more marks say where an entity exists: `Server` (never sent) and `Client` (what
-only shows: never snapshotted, never stepped again). `Player { owner }` says whose
-input reaches it; a player is predicted, on every client.
+only shows: never snapshotted, never stepped again). A third, `PlayedBy { player }`, says
+which player it is (below).
 
 - **Which to choose:** predict what a player touches, stands on or pushes. Don't
   predict what mustn't be taken back.
@@ -174,10 +178,11 @@ input reaches it; a player is predicted, on every client.
   What never changes (walls, the ground) needs no mark.
 - **It goes down the tree** (proposal), as `Hidden` does: what's under a predicted
   entity is too, and what a predicted grid's brushes make.
-- **Other players are predicted too**, in the same tick as one's own, or two players
-  couldn't meet. Their input since the snapshot isn't known, but what they were
-  doing is: a player's held input is a component (§4), so it's in the snapshot,
-  and they go on running until the server says otherwise.
+- **Other players aren't predicted**, though the file marks every player so
+  (`World::is_predicted` knows whose is whose). They look smooth and right, a little
+  late, and never jump about for a wrong guess. To one's own player they're a wall
+  until the server says that they were pushed. If that's too sluggish they can be
+  predicted again: whose is whose doesn't hang on the mark.
 - **Kept in one place:** blocks run as they do now, over everything, and on a client
   database store drops what they wrote to anything shared and not predicted. A
   game's own blocks needn't know. Mail that changes such an entity (`SetVoxels`) is
@@ -192,6 +197,41 @@ object. Each side makes its own from the component they come from.
 from a scene file is its scene instance and its place in the file; a spawned one gets
 a number from the server. Something a client spawns ahead of the server has to be
 matched with the server's when that arrives (open).
+
+### Players
+
+**Built** (owner, 2026-12-26: "multiple player entities in the scene, identified by a number
+(e.g., player 1, 2, 3, 4), by default players 2, 3, 4 are disabled and hidden until another
+player joins the server"). A scene file holds every player who can play it, each where it
+starts, so nothing is spawned over the network, and they're named alike everywhere:
+
+```toml
+[[entity]]
+name = "player 2"
+[entity.PrefabInstance]
+prefab = "prefabs/runner.prefab.toml"
+[entity.PlayedBy]
+player = 2
+[entity.Disabled]     # until somebody joins
+```
+
+- **`Disabled`: in the world, and that's all.** No query matches it or anything under it, it
+  hears no signals, doesn't collide, isn't drawn (so it needn't be `Hidden` too). The
+  scene editor draws it and works on it like the rest, until ▶ (`Editing`, on the edited
+  scene's root).
+- **The sim is told who joined and left** (`PlayerChange`, mailed to `PLAYERS`); the
+  `players` block takes `Disabled` off, or puts it on. That's for the server: a client has
+  it from the snapshot. One who comes back goes on from where they left.
+- **A client says which player is its own** (mail to `OWN_PLAYER`; `World::own_player`,
+  which isn't the game's state and isn't in snapshots). `None`: played alone, or the server.
+- **The delivery rule** (`World::is_controlled_here`): a controller's signals reach the
+  entities with the component it controls; on a client, of those, only what's predicted
+  there, so not other players, and its own `Client` entities (the blocks scene's
+  controller is one). Nothing is switched off, so nothing has to be kept in step with
+  the snapshots.
+- **More players than the scene has: they spectate** (owner). Their number is nobody's
+  there, so nothing is their own, and their controllers reach nobody. The
+  platformer's camera, which follows one's own runner, then follows the first.
 
 ### A jump pad
 
@@ -263,7 +303,7 @@ reaches a `Client` entity is heard by it, and neither recorded nor sent.
 - **The waves go on until the last recorded one**, though nothing may be pending between.
 - **What's recorded is who got what**: a signal for each `Runner` is worked out once, as it
   enters.
-- **Only one's own player can be sent to** (decided; `Player { owner }`, to come). The
+- **Only one's own player can be sent to** (decided, to come with the server: `PlayedBy`). The
   server refuses the rest, so the client drops it too, and says so in the log. To open a door, one's player is
   told, and tells the door.
 - **To an entity that isn't predicted**, from a `Client` one: dropped, and logged (to come,
@@ -293,8 +333,8 @@ the sim.
   that component type"): `impl Controller for .. { type Controls = Runner; }`, which
   registering one asks for. Its signals (`SignalMail::from_controller::<Self>`, mailed to
   `SIGNALS`) reach each entity with a `Runner` in the scenes playing; none has, nobody hears
-  them. Two controllers may use a signal of the same name. Whose it is, of several players,
-  comes with the server: `Player { owner }` (§3).
+  them. Two controllers may use a signal of the same name. Of several players',
+  on a client, only its own does (§3, "Players").
 - **So a signal is for one entity or for each with a component** (`To::Entity`, `To::Each`),
   from a controller or a block of the sim's alike.
 - **`PlayerInput`, in the sim, records those that land on a predicted entity by tick**, and
@@ -425,7 +465,8 @@ snapshot, a copy of everything: entities despawned since come back under their o
    Two players in the platformer, who can push each other, a jump pad and the spikes. **This is where the design proves itself.**
    *(Built: the platformer goes the same way at any step length, its `tests/rates.rs`;
    input as signals from controllers, recorded by tick, §4; the `Predicted` and `Client`
-   marks, and what enters the predicted recorded with its wave.)*
+   marks, and what enters the predicted recorded with its wave; the scene's players, joining,
+   leaving and spectating, two of them pushing each other, `tests/players.rs`.)*
 4. **History** (§7): rewind only when wrong, send only changes.
 5. **A real network.** A browser can't use plain UDP: WebSocket (simple, but one
    lost message holds up the rest) or WebTransport.

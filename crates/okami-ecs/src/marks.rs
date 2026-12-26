@@ -1,4 +1,4 @@
-//! [`Client`] and [`Predicted`]: where an entity stands between a server and
+//! [`Client`], [`Predicted`] and [`PlayedBy`]: where an entity stands between a server and
 //! its clients (docs/design/multiplayer.md §3), and what each means for a
 //! world that's gone back to and stepped again.
 
@@ -33,9 +33,34 @@ pub struct Predicted {}
 
 impl Component for Predicted {}
 
+/// On an entity a player plays, and everything under it: which player, from 1.
+/// A scene holds as many as can play it, those but the first
+/// [`Disabled`](crate::Disabled) until somebody joins.
+///
+/// On a client only its own ([`World::own_player`]) is [`Predicted`], whatever the
+/// file says: what the others do there is known when the server tells.
+///
+/// ```toml
+/// [entity.PlayedBy]
+/// player = 2
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct PlayedBy {
+    pub player: u32,
+}
+
+impl Default for PlayedBy {
+    fn default() -> Self {
+        Self { player: 1 }
+    }
+}
+
+impl Component for PlayedBy {}
+
 impl World {
     /// `entity` or the nearest above it with a `T`.
-    fn marked_by<T: Component>(&self, entity: Entity) -> Option<Entity> {
+    pub(crate) fn marked_by<T: Component>(&self, entity: Entity) -> Option<Entity> {
         let marked = self.storage::<T>().filter(|s| !s.is_empty())?;
         let mut at = Some(entity);
         while let Some(e) = at {
@@ -54,9 +79,33 @@ impl World {
     }
 
     /// Whether `entity` is [`Predicted`]: it or an ancestor, and it isn't
-    /// [`Client`].
+    /// [`Client`], nor [`PlayedBy`] another player than this client's own.
     pub fn is_predicted(&self, entity: Entity) -> bool {
-        self.marked_by::<Predicted>(entity).is_some() && !self.is_client(entity)
+        self.marked_by::<Predicted>(entity).is_some() && !self.is_client(entity) && !self.is_anothers(entity)
+    }
+
+    /// Whether `entity` is played by somebody at another computer.
+    fn is_anothers(&self, entity: Entity) -> bool {
+        let Some(own) = self.own_player else { return false };
+        self.marked_by::<PlayedBy>(entity).and_then(|e| self.get::<PlayedBy>(e)).is_some_and(|player| player.player != own)
+    }
+
+    /// Which player ([`PlayedBy`]) is this client's own; `None`: this isn't a server's client
+    /// (it's played alone, or is the server). It's about who's looking, not the
+    /// game's state: snapshots don't have it.
+    pub fn own_player(&self) -> Option<u32> {
+        self.own_player
+    }
+
+    pub fn set_own_player(&mut self, number: Option<u32>) {
+        self.own_player = number;
+    }
+
+    /// Whether the signals of the controllers here reach `entity`. Played alone,
+    /// all do. On a client only those it steps ahead ([`is_predicted`](Self::is_predicted)),
+    /// so not another's player, and its own [`Client`] entities.
+    pub fn is_controlled_here(&self, entity: Entity) -> bool {
+        self.own_player.is_none() || self.is_predicted(entity) || self.is_client(entity)
     }
 
     /// Whether this frame was stepped before, and the world gone back since
@@ -137,6 +186,59 @@ mod tests {
         assert_eq!([player, body, sound, other].map(|e| world.is_predicted(e)), [true, true, false, false]);
         assert_eq!([player, body, sound, other].map(|e| world.is_client(e)), [false, false, true, false]);
         assert_eq!(world.clients(), HashMap::from([(sound, Some(player))]));
+    }
+
+    #[test]
+    fn on_a_client_only_its_own_player_is_predicted_and_controlled() {
+        let mut world = World::new();
+        let players = [1, 2].map(|number| {
+            let player = spawn(&mut world, 0, None);
+            world.insert(player, PlayedBy { player: number });
+            world.insert(player, Predicted {});
+            player
+        });
+        let hat = spawn(&mut world, 0, Some(players[1]));
+        let (pad, cursor, score) = (spawn(&mut world, 0, None), spawn(&mut world, 0, None), spawn(&mut world, 0, None));
+        world.insert(pad, Predicted {});
+        world.insert(cursor, Client {});
+        let all = [players[0], players[1], hat, pad, cursor, score];
+        assert_eq!(all.map(|e| world.is_predicted(e)), [true, true, true, true, false, false], "alone");
+        assert_eq!(all.map(|e| world.is_controlled_here(e)), [true; 6], "alone");
+        world.set_own_player(Some(2));
+        assert_eq!(all.map(|e| world.is_predicted(e)), [false, true, true, true, false, false]);
+        assert_eq!(all.map(|e| world.is_controlled_here(e)), [false, true, true, true, true, false]);
+        let snapshot = world.snapshot();
+        world.set_own_player(Some(1));
+        world.load_snapshot(&snapshot);
+        assert_eq!(world.own_player(), Some(1), "not the game's state");
+        world.set_own_player(Some(3));
+        assert_eq!(all.map(|e| world.is_controlled_here(e)), [false, false, false, true, true, false], "a spectator");
+    }
+
+    #[test]
+    fn what_is_disabled_is_left_out_but_for_a_scenes_root() {
+        let mut world = World::new();
+        let scene = spawn(&mut world, 0, None);
+        let player = spawn(&mut world, 0, Some(scene));
+        let hat = spawn(&mut world, 0, Some(player));
+        world.insert(hat, Tags::new(["hat"]));
+        let ecs = crate::Ecs::new();
+        *ecs.world_mut() = world;
+        let mut query = crate::Query::<(N,)>::default();
+        let mut found = |ecs: &crate::Ecs| {
+            query.refresh_from(ecs);
+            query.entities().to_vec()
+        };
+        ecs.world_mut().insert(scene, crate::Disabled {});
+        assert_eq!(found(&ecs), [scene, player, hat], "only not looked at");
+        ecs.world_mut().insert(player, crate::Disabled {});
+        assert_eq!(found(&ecs), [scene]);
+        assert!(ecs.world().is_hidden(hat) && !ecs.world().is_hidden(scene));
+        ecs.world_mut().insert(scene, crate::Editing);
+        assert_eq!(found(&ecs), [scene, player, hat], "worked on in the editor");
+        ecs.world_mut().remove::<crate::Editing>(scene);
+        ecs.world_mut().remove::<crate::Disabled>(player);
+        assert_eq!(found(&ecs), [scene, player, hat]);
     }
 
     #[test]

@@ -160,8 +160,8 @@ impl<Q: QueryData> Query<Q> {
             self.ecs = Some(ecs.clone());
         }
         self.matches.clear();
-        // Scenes left out (World::exclude_scenes) aren't matched.
-        let keep = |e: Entity| Q::matches(world, e) && !world.is_excluded(e);
+        // What's disabled, and scenes left out (World::exclude_scenes), aren't matched.
+        let keep = |e: Entity| Q::matches(world, e) && !world.is_left_out(e);
         match Q::candidates(world) {
             Some(candidates) => self.matches.extend(candidates.iter().copied().filter(|&e| keep(e))),
             None => self.matches.extend(world.entities().filter(|&e| keep(e))),
@@ -188,8 +188,8 @@ impl<Q: QueryData> QueryView<'_, Q> {
     }
 
     /// `entity`'s parts, if it matches (any entity, not only the listed
-    /// ones: the world doesn't change during the step; one of a scene left
-    /// out too).
+    /// ones: the world doesn't change during the step; one left out
+    /// too: [`World::is_left_out`]).
     pub fn get(&self, entity: Entity) -> Option<Q::Item<'_>> {
         Q::fetch(self.world.as_deref()?, entity)
     }

@@ -133,7 +133,7 @@ impl Block for TabsBlock {
                     io.write(self.cameras).set(tab, Camera::default());
                     io.write(self.transforms).set(tab, Transform::default());
                     io.write(self.views).set(tab, View { target: target_name(&command.tab), shows: None });
-                    io.write(self.disabled).set(tab, Disabled);
+                    io.write(self.disabled).set(tab, Disabled {});
                     opened.push(command.tab.clone());
                 }
                 SceneCommand::Close => {

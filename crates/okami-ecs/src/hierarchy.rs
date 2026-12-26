@@ -71,13 +71,33 @@ pub fn scene_of(entity: Entity, parent: impl Fn(Entity) -> Option<Entity>) -> En
     at
 }
 
-/// A scene that's switched off, on its root: its views aren't drawn (the
-/// scene editor's tabs that aren't visible; docs/design/scene-forest.md).
+/// Switched off, with everything under it: it's in the world, and that's all
+/// ([`World::is_disabled`](crate::World::is_disabled)). Queries and tag look-ups leave it
+/// out, so no block runs it; it hears no signals, doesn't collide and isn't
+/// drawn. (Where it is, is still worked out, and changes to it are still
+/// told: [`Changed`](crate::Changed).) A player nobody plays yet ([`PlayedBy`](crate::PlayedBy)).
+///
+/// ```toml
+/// [entity.Disabled]
+/// ```
+///
+/// **On a scene's root it does less**: the scene's views aren't drawn (the
+/// scene editor's tabs that aren't visible; docs/design/scene-forest.md), and
+/// the editor goes on working on it.
 /// The engine's own marker, not one of a project's tags.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct Disabled;
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Disabled {}
 
 impl Component for Disabled {}
+
+/// On a scene's root: it's being edited, not played (the scene editor's, but for
+/// Play). What's [`Disabled`] in it is drawn and worked on like the rest, to be
+/// selected and put where it starts. The editor's own marker, never in a file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Editing;
+
+impl Component for Editing {}
 
 /// Not drawn, on an entity: it and everything under it (docs/design/csg.md
 /// §9). Unlike [`Disabled`] it's still simulated: its blocks run, it

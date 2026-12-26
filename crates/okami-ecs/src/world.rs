@@ -53,6 +53,8 @@ pub struct World {
     pub(crate) newest: Option<u64>,
     /// `frame` was stepped already ([`is_again`](World::is_again)).
     pub(crate) again: bool,
+    /// Which player is this client's own ([`own_player`](World::own_player)).
+    pub(crate) own_player: Option<u32>,
     /// How far from the previous frame to the newest it's looked at (while
     /// frames are numbered); `None`: at the newest.
     pub(crate) between: Option<f32>,
@@ -404,18 +406,26 @@ impl World {
         self.entities.iter()
     }
 
-    /// Whether `entity` isn't drawn: it or an ancestor is [`Hidden`](crate::Hidden).
-    /// Cheap when nothing is hidden.
+    /// Whether `entity` isn't drawn: it or an ancestor is [`Hidden`](crate::Hidden),
+    /// or it's [disabled](Self::is_disabled). Cheap when nothing is.
     pub fn is_hidden(&self, entity: Entity) -> bool {
-        let Some(hidden) = self.storage::<crate::Hidden>().filter(|s| !s.is_empty()) else { return false };
-        let mut at = Some(entity);
-        while let Some(e) = at {
-            if hidden.get(e).is_some() {
-                return true;
-            }
-            at = self.get::<crate::Parent>(e).map(|p| p.get());
-        }
-        false
+        self.marked_by::<crate::Hidden>(entity).is_some() || self.is_disabled(entity)
+    }
+
+    /// Whether `entity` is switched off: it or an ancestor is
+    /// [`Disabled`](crate::Disabled), not counting its scene's root (there it only
+    /// says that the scene isn't looked at). Nothing is in a scene that's
+    /// [edited](crate::Editing). Cheap when nothing is.
+    pub fn is_disabled(&self, entity: Entity) -> bool {
+        // The nearest one's the root: nothing below it is marked.
+        self.marked_by::<crate::Disabled>(entity).is_some_and(|marked| self.get::<crate::Parent>(marked).is_some())
+            && self.get::<crate::Editing>(self.scene_of(entity)).is_none()
+    }
+
+    /// Whether blocks aren't handed `entity`: it's [disabled](Self::is_disabled), or in
+    /// a scene [left out](Self::exclude_scenes).
+    pub fn is_left_out(&self, entity: Entity) -> bool {
+        self.is_excluded(entity) || self.is_disabled(entity)
     }
 
     /// The scene `entity` is in: its root (docs/design/scene-forest.md).

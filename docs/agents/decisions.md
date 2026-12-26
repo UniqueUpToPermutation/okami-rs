@@ -4236,3 +4236,20 @@ Recording is by that crossing, not by the inbox it came through (multiplayer.md 
   blocks needn't know.
 - **The record is mailed, not shared**: `RunBehaviours` runs after `PlayerInput`, so what
   it found entering is in the record when the next step begins, soon enough.
+
+**2026-12-26: Players are in the scene, by number; a client's keys reach only its own**
+(owner; multiplayer.md §3, "Players"). `PlayedBy { player }`, `Disabled` until somebody joins.
+Whoever joins when every player's taken spectates.
+
+- **Other players aren't predicted any more.** Replaces "other players are predicted too": it's
+  simpler, and nobody jumps about for a wrong guess; only pushing somebody feels late.
+- **It's in the delivery rule, not a switched-off controller component**: the server's
+  snapshots, where every player is on, would switch them on again each time.
+- **`Disabled` now means disabled** on any entity but a scene's root (csg.md §9 had left it
+  to do): left out where scenes left out are (`World::is_left_out`: queries, tags,
+  signals), and by the collision world and the renderer. On a root it stays "nobody looks at it",
+  since the editor works on hidden tabs. `Changed` still lists it, so what's made from
+  components stays right. Not while a scene's edited (`Editing` on its root, but for
+  Play), or a player who's off couldn't be seen or placed.
+- **`PlayedBy`, not `Player`**: the blocks demo has a `Player`; such a name is a game's.
+- **Who's own is the world's, not a component's**: a snapshot would overwrite it.

@@ -111,6 +111,9 @@ pub struct SceneText {
     pub shows: Out<Store<View>>,
     #[output]
     pub disabled: Out<Store<okami_ecs::Disabled>>,
+    /// The root's, unless it's to be played.
+    #[output]
+    pub editing: Out<Store<okami_ecs::Editing>>,
     #[output]
     pub despawn: Out<Despawn>,
     #[output]
@@ -138,6 +141,7 @@ impl SceneText {
             globals: Out::default(),
             shows: Out::default(),
             disabled: Out::default(),
+            editing: Out::default(),
             despawn: Out::default(),
             backends: Out::default(),
             edited_out: Out::default(),
@@ -157,9 +161,9 @@ impl SceneText {
     }
 
     /// Place `text`'s scene for the tab `(tab, id)`: a new root, the old one
-    /// away. `edit`: an edit's, swapped in without a frame of neither (see
+    /// away. `played`: for Play, so not marked as edited. `edit`: an edit's, swapped in without a frame of neither (see
     /// [`SceneTextState::showing`]) when there's an old one shown.
-    fn place(&mut self, io: &Io, (tab, id): (Entity, &str), state: &mut SceneTextState, text: &str, edit: bool) -> Result<usize, String> {
+    fn place(&mut self, io: &Io, (tab, id): (Entity, &str), state: &mut SceneTextState, text: &str, played: bool, edit: bool) -> Result<usize, String> {
         let (front, data) = self.read(state.path.as_deref(), text)?;
         let n = TEXTS.fetch_add(1, Ordering::Relaxed);
         let path = format!("editor:scene/{n}");
@@ -168,6 +172,9 @@ impl SceneText {
         io.write(self.backends).set(scene.key(), PrefabBackend::Loaded(Arc::new(data)));
         let root = io.write(self.spawn).spawn();
         io.write(self.prefabs).set(root, PrefabInstance::new(scene.clone()));
+        if !played {
+            io.write(self.editing).set(root, okami_ecs::Editing);
+        }
         io.write(self.globals).set(root, RenderSceneGlobals { time: 0.0, clear_color: self.clear_color });
         // An edit's, over one shown: hidden a step, the old shown meanwhile.
         let swap = edit && !state.hidden && (state.edited.root.is_some() || state.showing);
@@ -177,14 +184,14 @@ impl SceneText {
         state.showing = swap;
         state.ready = false;
         if swap {
-            io.write(self.disabled).set(root, okami_ecs::Disabled);
+            io.write(self.disabled).set(root, okami_ecs::Disabled {});
         } else {
             io.write(self.shows).set(tab, View { target: target_name(id), shows: Some(root) });
         }
         // The tab draws from now on (`Disabled` till it had a scene).
         io.write(self.disabled).remove(tab);
         if state.hidden {
-            io.write(self.disabled).set(root, okami_ecs::Disabled);
+            io.write(self.disabled).set(root, okami_ecs::Disabled {});
         }
         if let Some(old) = state.scene.replace(scene) {
             self.retired.push_back((old, swap.then_some(tab)));
@@ -219,7 +226,7 @@ impl Block for SceneText {
                         if let Some(root) = state.edited.root {
                             match on {
                                 true => io.write(self.disabled).remove(root),
-                                false => io.write(self.disabled).set(root, okami_ecs::Disabled),
+                                false => io.write(self.disabled).set(root, okami_ecs::Disabled {}),
                             }
                         }
                     }
@@ -246,7 +253,7 @@ impl Block for SceneText {
                             }
                             continue;
                         }
-                        match self.place(io, (tab, id), &mut state, text, true) {
+                        match self.place(io, (tab, id), &mut state, text, false, true) {
                             Ok(entities) => {
                                 state.text = Some(text.clone());
                                 events.push(event(SceneEvent::Loaded { entities }));
@@ -267,7 +274,7 @@ impl Block for SceneText {
             // Made again: on ▶ (what plays is the file's), and once the play stops.
             if matches!(phase, PlayPhase::Starting | PlayPhase::Stopped)
                 && let Some(text) = state.text.clone()
-                && let Err(message) = self.place(io, (tab, id), &mut state, &text, false)
+                && let Err(message) = self.place(io, (tab, id), &mut state, &text, phase == PlayPhase::Starting, false)
             {
                 events.push(event(SceneEvent::Error { message }));
             }

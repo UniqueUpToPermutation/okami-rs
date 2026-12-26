@@ -318,6 +318,7 @@ pub type RenderSet = (
     crate::View,
     okami_ecs::Disabled,
     okami_ecs::Hidden,
+    okami_ecs::Editing,
     CullCamera,
     Sky,
     Light,

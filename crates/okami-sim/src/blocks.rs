@@ -17,7 +17,7 @@ use okami_visual::{
 };
 use glam::Vec4;
 
-use crate::{CHANGE_SCENE, ChangeScene, EMPTY_RENDER_DELTA, SCENE_CHANGED, SCENE_STARTED, SIM_CLOCK, SIM_STEP, START_SCENE, STEP_KIND, SimSettings, SimStep, StepKind, TIMING, Timing, module::TICK_RATES};
+use crate::{CHANGE_SCENE, ChangeScene, EMPTY_RENDER_DELTA, OWN_PLAYER, SCENE_CHANGED, SCENE_STARTED, SIM_CLOCK, SIM_STEP, START_SCENE, STEP_KIND, SimSettings, SimStep, StepKind, TIMING, Timing, module::TICK_RATES};
 
 /// The sim workstream, with an ECS of its own (see
 /// [`workstream_with`]).
@@ -349,6 +349,8 @@ impl Block for SimParallel {
         // The mouse's clicks, as rays, for their `on_click`.
         r.child("clicks", crate::Clicks::default());
         let blocks = std::mem::take(&mut self.behaviour_blocks);
+        // Who's playing, by number.
+        r.child("players", crate::Players::default());
         // The players' signals, before what answers them.
         r.child("player input", crate::PlayerInput::default());
         r.child("run behaviours", crate::RunBehaviours::with_blocks(blocks));
@@ -548,6 +550,9 @@ pub struct SimBegin {
     /// How steps are timed from now on: the last one mailed.
     #[inbox(capacity = 16, provides = TIMING)]
     pub timing: Inbox<Timing>,
+    /// Which player is this client's own: the last one mailed.
+    #[inbox(capacity = 16, provides = OWN_PLAYER)]
+    pub own_player: Inbox<Option<u32>>,
     /// Applied deltas, back from the renderer.
     #[inbox(capacity = self.deltas, provides = DRAWN)]
     pub drawn: Inbox<RenderDelta>,
@@ -609,6 +614,7 @@ impl SimBegin {
             fixed_dt: settings.fixed_dt,
             server_tick_rate: settings.server_tick_rate,
             timing: Inbox::default(),
+            own_player: Inbox::default(),
             drawn: Inbox::default(),
             empty_render_delta: Out::default(),
             step: Out::default(),
@@ -712,6 +718,9 @@ fn period(timing: Timing, server_tick_rate: f64) -> Option<Duration> {
 impl Block for SimBegin {
     fn process(&mut self, io: &Io) {
         self.retime(io);
+        if let Some(own) = io.receive(self.own_player).last() {
+            self.ecs.world_mut().set_own_player(own);
+        }
         if let Some(period) = self.period {
             return self.tick(io, period);
         }

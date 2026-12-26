@@ -34,7 +34,7 @@ use std::{
 
 use glam::{Mat4, Vec2, Vec3};
 use okami_block::{Block, In, Io, Out, Ports, Tag};
-use okami_ecs::{Changed, Children, Component, Entity, Parent, PrefabInstance, Query, QueryView, WorldTransform};
+use okami_ecs::{Changed, Children, Component, Disabled, Entity, Parent, PrefabInstance, Query, QueryView, WorldTransform};
 use okami_geometry::{
     Convex, CollisionWorld, CollisionWorldDelta, Flow, NodeCollider, Owner, QueryContext, QueryFilter, Ray, Within,
 };
@@ -460,6 +460,8 @@ pub struct ColliderChanges {
     #[input]
     pub reparented: In<Changed<Parent>>,
     #[input]
+    pub disabled: In<Changed<Disabled>>,
+    #[input]
     pub entities: In<ColliderQuery>,
     #[output(provides = COLLIDER_CHANGES)]
     pub delta: Out<CollisionWorldDelta>,
@@ -486,8 +488,10 @@ impl Block for ColliderChanges {
         ] {
             dirty.extend(changed);
         }
-        // A move to another parent can move a whole subtree to another scene.
-        let reparented: Vec<Entity> = both(&io.read(self.reparented)).collect();
+        // A move to another parent can move a whole subtree to another scene;
+        // and what's switched off, or on again, is so with all under it.
+        let (reparented, disabled) = (io.read(self.reparented), io.read(self.disabled));
+        let reparented: Vec<Entity> = both(&reparented).chain(both(&disabled)).collect();
         for entity in reparented {
             descendants(&view, entity, &mut dirty);
         }
@@ -531,7 +535,9 @@ impl Block for ColliderChanges {
 
         for &e in &dirty {
             let (collider, world, _, parent, _, flat) = view.get(e).unwrap_or((None, None, None, None, None, None));
-            let collider = effective_collider(collider, flat);
+            // What's switched off doesn't collide.
+            let off = view.world().is_some_and(|w| w.is_disabled(e));
+            let collider = effective_collider(collider, flat).filter(|_| !off);
             let world = world.map_or(Mat4::IDENTITY, |w| w.matrix());
             let world_of = |s: Entity| view.get(s).and_then(|(_, w, ..)| w).map_or(Mat4::IDENTITY, |w| w.matrix());
             // Where the scene `e` is the root of is, in the scene above.

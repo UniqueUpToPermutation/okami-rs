@@ -53,8 +53,8 @@ impl To {
         match self {
             To::Entity(entity) => vec![entity],
             To::Each(component) => {
-                let has = |&e: &Entity| world.has_component(e, component) && !world.is_excluded(e);
-                world.entities().filter(has).collect()
+                let hears = |&e: &Entity| world.has_component(e, component) && !world.is_left_out(e) && world.is_controlled_here(e);
+                world.entities().filter(hears).collect()
             }
         }
     }
