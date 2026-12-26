@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use glam::{EulerRot, Mat4, Quat, Vec3};
 use okami_behaviour::{Arg, Effect, Event, Resume, Signal, SignalName, Value, World};
-use okami_block::{Block, In, Inbox, Io, Out, Ports, Tag};
+use okami_block::{Block, In, Inbox, Io, Out, Outbox, Ports, Tag};
 use okami_ecs::{
     Animator, Behaviour, Children, Component, Despawn, DynamicStore, Entity, Parent, Query, QueryView, Spawn, Store,
     Tagged, TaggedView, TrackControl, WorldTransform,
@@ -17,7 +17,7 @@ use okami_visual::Transform;
 use rayon::prelude::*;
 
 use crate::{
-    CLICKS, COLLISION_WORLD, Click, Collision, MOUSE_MOVE, MOUSE_RAY, MouseMove, NavGraph, SIM_STEP, SimStep,
+    CHANGE_SCENE, CLICKS, COLLISION_WORLD, ChangeScene, Click, Collision, MOUSE_MOVE, MOUSE_RAY, MouseMove, NavGraph, SIM_STEP, SimStep,
     behaviour_blocks::{BehaviourBlocks, BlockContext, BlockWrites, NewTimeline, TimelineSet},
 };
 
@@ -163,6 +163,9 @@ pub struct RunBehaviours {
     /// The timelines that ended.
     #[output]
     pub despawn: Out<Despawn>,
+    /// The scene a `load_scene` asked for, to `DefaultScene`.
+    #[outbox(requests = CHANGE_SCENE)]
+    pub change_scene: Outbox<ChangeScene>,
     /// What the engine's and the game's blocks do.
     pub(crate) blocks: BehaviourBlocks,
     /// The entities that have had `start`.
@@ -584,6 +587,9 @@ impl Block for RunBehaviours {
             if let Some(Ok(value)) = behaviour.make(entity, &component, &fields) {
                 store.set(entity, value);
             }
+        }
+        if let Some(scene) = given.scene {
+            io.send(self.change_scene, ChangeScene::to(&*scene));
         }
         for (entity, value) in given.components {
             store.set(entity, value);

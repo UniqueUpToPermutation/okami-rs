@@ -292,6 +292,12 @@ checker until you give it a material), and a material dropped on an
 object gives it that material. New entities land on the ground under the
 pointer, or in front of the camera when it points at the sky.
 
+**Run Scene in Web Browser** (the globe in the Scene panel's title bar) saves
+the scene, builds the project as a web page in a terminal and opens it in your
+browser, one with WebGPU. The terminal serves the page: close it when you're
+done. It needs the WebAssembly target and `wasm-bindgen` (Setup, above; the
+terminal says what's missing).
+
 **Play** (▶, first in the scene editor's toolbar) runs the scene as the
 game would: its behaviours, autoplaying animations and state machines,
 and the game's own blocks, from the text as it is (unsaved changes

@@ -1,19 +1,20 @@
 //! A project rendered without a window, for golden-image tests: the real
 //! `content` and `sim` modules (the game's blocks in the sim), and a render
-//! workstream drawing into an offscreen target, all stepped by hand on
-//! this thread, in turn (content, sim, render), at a fixed sim step.
+//! workstream drawing into an offscreen target, all stepped on this thread
+//! in the engine's rounds (`threads = false`, docs/design/web.md: sim,
+//! content, render), at a fixed sim step.
 //!
 //! The project's `config/engine.toml` is used as it is, but for:
 //! - the modules: only `content` and `sim` (no window, no audio; the
 //!   render workstream is added here, offscreen);
-//! - content: built into `out`, stepped without pacing;
+//! - content: built into `out`;
 //! - the sim: `fixed_dt` of 1/60 s, two deltas.
 
 use std::{path::Path, sync::Arc};
 
 use okami_block::Workstream;
 use okami_ecs::Ecs;
-use okami_engine::{Project, Runtime, Settings};
+use okami_engine::{Configure, Module, ModuleConfig, ModuleError, Project, Runtime, Schedule, Settings, Stage};
 use okami_visual::{Gpu, OffscreenTarget, Passes, RenderSceneGlobals, Target, runtime::RenderSettings, wgpu};
 
 use crate::GameFn;
@@ -21,7 +22,7 @@ use crate::GameFn;
 /// The sim's step: frames at 60 per second.
 pub const STEP: f64 = 1.0 / 60.0;
 
-/// How many rounds (content, sim, render) to wait for the scene to reach
+/// How many rounds (sim, content, render) to wait for the scene to reach
 /// the time asked for, before giving up: its loading, then its time.
 const MAX_ROUNDS: usize = 2000;
 
@@ -48,75 +49,11 @@ pub fn render_project(
     (width, height): (u32, u32),
     out: &Path,
 ) -> Result<Image, String> {
-    let mut project = Project::load(dir).map_err(|err| err.to_string())?;
-    // Another scene than the project's, as `okami_engine::main` does.
-    if let Some(scene) = std::env::var_os(okami_engine::SCENE_VAR).filter(|s| !s.is_empty()) {
-        project = project.with_scene(Path::new(&scene)).map_err(|err| err.to_string())?;
-    }
-    let mut config = project.engine().clone();
-    config.vscode = None;
-    // The render module isn't run (the harness draws offscreen), but its
-    // settings are the project's, as in a window.
-    let render_settings = match config.modules.iter().find(|m| m.kind == "render") {
-        Some(module) => module.settings.parse::<RenderSettings>().map_err(|err| format!("[modules.render]: {err}"))?,
-        None => RenderSettings::default(),
-    };
-    config.modules.retain(|m| m.kind == "content" || m.kind == "sim");
-    for module in &mut config.modules {
-        let mut table = module.settings.table().clone();
-        match module.kind.as_str() {
-            "content" => {
-                table.insert("out".into(), out.to_string_lossy().into_owned().into());
-                table.insert("build".into(), true.into());
-                // Stepped by hand: no pacing to wait for.
-                table.insert("rate".into(), 1.0e6.into());
-            }
-            _ => {
-                table.insert("fixed_dt".into(), STEP.into());
-                table.insert("deltas".into(), 2.into());
-            }
-        }
-        module.settings = Settings::new(table);
-    }
-    let project = Project::in_memory(project.root(), project.name(), config);
-
-    let mut registry = okami_engine::Registry::new();
-    okami_content::register(&mut registry);
-    // For its components (scene files); its `render` module isn't used.
-    okami_visual::register(&mut registry);
-    okami_sim::register_with_game(&mut registry, game);
-    let mut runtime = Runtime::start(project, &registry);
-    if let Some(failure) = runtime.failed().first() {
-        return Err(failure.to_string());
-    }
-
-    let gpu = Gpu::new_blocking(Gpu::create_instance(), None).map_err(|err| format!("no GPU adapter: {err}"))?;
-    let offscreen = Arc::new(OffscreenTarget::new(&gpu, width, height, wgpu::TextureFormat::Rgba8UnormSrgb));
-    let scene = Ecs::new();
-    let target = Target::offscreen(gpu.clone(), offscreen.clone());
-    let root = okami_visual::runtime::root(&scene, target, Passes::ALL, &render_settings);
-    let render = Workstream::build(root).map_err(|err| err.to_string())?;
-
-    let mut workstreams = {
-        let mut engine = runtime.engine().lock().unwrap_or_else(|p| p.into_inner());
-        engine.add("render", render);
-        let mut take = |label: &str| {
-            let id = engine.workstreams().find(|(_, l)| *l == label).map(|(id, _)| id);
-            id.and_then(|id| engine.take(id)).ok_or_else(|| format!("no {label} workstream"))
-        };
-        [take("content")?, take(okami_sim::WORKSTREAM)?, take("render")?]
-    };
-
-    let scene_time = || scene.world().storage::<RenderSceneGlobals>()?.iter().next().map(|(_, g)| g.time);
+    let mut headless = Headless::start(dir, game, (width, height), out, 2)?;
     let mut reached = false;
     for _ in 0..MAX_ROUNDS {
-        for workstream in &mut workstreams {
-            workstream.step();
-        }
-        if let Some(failure) = workstreams.iter().flat_map(Workstream::failures).next() {
-            return Err(format!("{}: {}", failure.path, failure.message));
-        }
-        if scene_time().is_some_and(|t| t >= time - 1e-4) {
+        headless.round()?;
+        if headless.time().is_some_and(|t| t >= time - 1e-4) {
             reached = true;
             break;
         }
@@ -124,12 +61,126 @@ pub fn render_project(
     if !reached {
         return Err(format!(
             "the scene's time never reached {time} s in {MAX_ROUNDS} steps (at {:?}): did its scene load?",
-            scene_time()
+            headless.time()
         ));
     }
 
-    let pixels = offscreen.read_pixels(&gpu).map_err(|err| format!("reading the image back: {err}"))?;
-    drop(workstreams);
-    runtime.shut_down();
+    let pixels = headless.offscreen.read_pixels(&headless.gpu).map_err(|err| format!("reading the image back: {err}"))?;
+    headless.runtime.shut_down();
     Ok(Image { width, height, pixels })
+}
+
+/// A project running without a window or threads: the engine's own rounds
+/// (docs/design/web.md), its renderer drawing offscreen.
+pub struct Headless {
+    runtime: Runtime,
+    gpu: Gpu,
+    offscreen: Arc<OffscreenTarget>,
+    scene: Ecs,
+}
+
+impl Headless {
+    /// Start the project in `dir`, building its content into `out`, with
+    /// `deltas` deltas passed between the sim and the renderer.
+    pub fn start(
+        dir: &Path,
+        game: impl Fn(&mut okami_sim::Game<'_>) -> Result<(), ModuleError> + 'static,
+        (width, height): (u32, u32),
+        out: &Path,
+        deltas: i64,
+    ) -> Result<Self, String> {
+        let mut project = Project::load(dir).map_err(|err| err.to_string())?;
+        // Another scene than the project's, as `okami_engine::main` does.
+        if let Some(scene) = std::env::var_os(okami_engine::SCENE_VAR).filter(|s| !s.is_empty()) {
+            project = project.with_scene(Path::new(&scene)).map_err(|err| err.to_string())?;
+        }
+        let mut config = project.engine().clone();
+        config.vscode = None;
+        config.threads = false;
+        // The render module isn't run (the harness draws offscreen), but its
+        // settings are the project's, as in a window.
+        let render_settings = match config.modules.iter().find(|m| m.kind == "render") {
+            Some(module) => module.settings.parse::<RenderSettings>().map_err(|err| format!("[modules.render]: {err}"))?,
+            None => RenderSettings::default(),
+        };
+        config.modules.retain(|m| m.kind == "content" || m.kind == "sim");
+        for module in &mut config.modules {
+            let mut table = module.settings.table().clone();
+            match module.kind.as_str() {
+                "content" => {
+                    table.insert("out".into(), out.to_string_lossy().into_owned().into());
+                    table.insert("build".into(), true.into());
+                }
+                _ => {
+                    table.insert("fixed_dt".into(), STEP.into());
+                    table.insert("deltas".into(), deltas.into());
+                }
+            }
+            module.settings = Settings::new(table);
+        }
+        let offscreen_render = ModuleConfig { name: OFFSCREEN.into(), kind: OFFSCREEN.into(), settings: Settings::default() };
+        config.modules.push(offscreen_render);
+        let project = Project::in_memory(project.root(), project.name(), config);
+
+        let gpu = Gpu::new_blocking(Gpu::create_instance(), None).map_err(|err| format!("no GPU adapter: {err}"))?;
+        let offscreen = Arc::new(OffscreenTarget::new(&gpu, width, height, wgpu::TextureFormat::Rgba8UnormSrgb));
+        let scene = Ecs::new();
+
+        let mut registry = okami_engine::Registry::new();
+        okami_content::register(&mut registry);
+        // For its components (scene files); its `render` module isn't used.
+        okami_visual::register(&mut registry);
+        okami_sim::register_with_game(&mut registry, game);
+        let render =
+            Offscreen { gpu: gpu.clone(), target: offscreen.clone(), scene: scene.clone(), settings: render_settings };
+        registry.add(OFFSCREEN, move |_| Ok(Box::new(render.clone())));
+
+        let mut runtime = Runtime::start(project, &registry);
+        runtime.startup();
+        if let Some(failure) = runtime.failed().first() {
+            return Err(failure.to_string());
+        }
+        Ok(Self { runtime, gpu, offscreen, scene })
+    }
+
+    /// One frame: the sim's step, content, the frame drawn. An error if a
+    /// block failed.
+    pub fn round(&mut self) -> Result<(), String> {
+        self.runtime.round();
+        match self.runtime.round_failures().next() {
+            Some(failure) => Err(format!("{}: {}", failure.path, failure.message)),
+            None => Ok(()),
+        }
+    }
+
+    /// The scene's time in the frame last drawn (`None`: no scene yet).
+    pub fn time(&self) -> Option<f64> {
+        self.scene.world().storage::<RenderSceneGlobals>()?.iter().next().map(|(_, g)| g.time)
+    }
+
+    /// The renderer's world: the scene it last drew, and the GPU's assets.
+    pub fn scene(&self) -> &Ecs {
+        &self.scene
+    }
+}
+
+/// The harness's render module: its name and kind.
+const OFFSCREEN: &str = "offscreen";
+
+/// Draws into an image, at the renderer's place in the round.
+#[derive(Clone)]
+struct Offscreen {
+    gpu: Gpu,
+    target: Arc<OffscreenTarget>,
+    scene: Ecs,
+    settings: RenderSettings,
+}
+
+impl Module for Offscreen {
+    fn configure(&mut self, cx: &mut Configure<'_>) -> Result<(), ModuleError> {
+        let target = Target::offscreen(self.gpu.clone(), self.target.clone());
+        let root = okami_visual::runtime::root(&self.scene, target, Passes::ALL, &self.settings);
+        cx.add_workstream("render", Workstream::build(root)?, Schedule::Turn(Stage::Draw))?;
+        Ok(())
+    }
 }

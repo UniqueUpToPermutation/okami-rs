@@ -8,6 +8,7 @@
 mod editor;
 mod editor_helper;
 mod golden;
+mod turns;
 
 use std::sync::{Mutex, MutexGuard};
 

@@ -5,7 +5,7 @@ use std::{collections::BTreeMap, rc::Rc};
 
 use okami_block::Block;
 use okami_ecs::Prefab;
-use okami_engine::{Configure, Context, Module, ModuleError, Schedule};
+use okami_engine::{Configure, Context, Module, ModuleError, Schedule, Stage};
 use okami_visual::okami_asset::{ContentPort, import::check_path, registry};
 use serde::Deserialize;
 
@@ -374,11 +374,12 @@ impl Module for SimModule {
         }
         let parallel = SimParallel::default()
             .with_scene(scene)
+            .with_scenes(ContentPort::from_engine(&cx.engine()).ok())
             .with_game(game.blocks.iter().map(crate::BlockFactory::make))
             .with_behaviour_blocks(game.behaviour_blocks)
             .with_voxels(game.voxels);
         let workstream = crate::workstream_with_parallel(&self.settings, &okami_ecs::Ecs::new(), parallel)?;
-        let id = cx.add_workstream(WORKSTREAM, workstream, Schedule::Thread)?;
+        let id = cx.add_workstream(WORKSTREAM, workstream, Schedule::Turn(Stage::Simulate))?;
         cx.engine().set_icon(id, "globe")?;
         Ok(())
     }

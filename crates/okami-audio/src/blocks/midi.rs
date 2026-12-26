@@ -2,7 +2,7 @@
 
 use okami_block::{Block, In, Inbox, Io, Out, Ports};
 use okami_core::{Channel, MidiEvent, PortId};
-use okami_io::devices::MIDI_IN;
+use okami_io::MIDI_IN;
 
 use crate::{AudioContext, BlockEvent, MidiEvents, midi_events};
 

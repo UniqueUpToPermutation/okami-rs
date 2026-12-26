@@ -126,7 +126,8 @@ library and the `okami-content-builder` executable (`src/bin/`).
   whose recorded output differs from its new one has the old file
   deleted when it's rebuilt (`build.rs`). `load::<I>(out,
   path, cx)` → `(front, data)` (refuses `..`, absolute paths and anything with a
-  `:`, i.e. generated `gen:` paths). The online blocks
+  `:`, i.e. generated `gen:` paths); `load_from` the same from `Files`, which the
+  online blocks read (disk, or a bundle). The online blocks
   ([design/assets.md](../design/assets.md)): `Load<I>` (inbox `requests:
   LoadRequest<I::Asset>`, tag `Asset::LOAD`, fed by the registry through a
   `ContentPort`; outbox `loaded: Loaded<I::Asset>`, tag `LOADED`): upgrades
@@ -180,7 +181,8 @@ library and the `okami-content-builder` executable (`src/bin/`).
   connects later, on its own).
 - `bin/okami-content-builder.rs`: no folders → the project around the
   current directory (`Project::find`): `content/` → `target/content/`.
-  `--force`. Exit 1 if a file failed. Shows itself in VS Code as
+  `--force`. `--bundle <file>` packs the project too (`bundle.rs`, for the
+  browser). Exit 1 if a file failed. Shows itself in VS Code as
   `<project> · content` at `Project::vscode_address()` (outside a
   project: `OKAMI_VSCODE`, else the default, as `okami content`).
 

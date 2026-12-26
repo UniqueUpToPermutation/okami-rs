@@ -203,13 +203,42 @@ pub(crate) fn reflect_params(label: &str, source: &str, group: u32) -> Result<Pa
 /// Run `build` while capturing wgpu validation errors, returning them as a
 /// [`RenderError::ShaderCompile`] instead of letting wgpu's default handler
 /// panic.
+///
+/// In the browser the answer comes later and can't be waited for: what
+/// `build` made is returned, and an error only logged when it comes.
+/// [`build_shader`] checks the source itself first there.
 pub(crate) fn capture_errors<T>(device: &wgpu::Device, label: &str, build: impl FnOnce() -> T) -> Result<T, RenderError> {
     let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
     let value = build();
-    match pollster::block_on(scope.pop()) {
+    let error = scope.pop();
+    #[cfg(not(target_arch = "wasm32"))]
+    match pollster::block_on(error) {
         None => Ok(value),
         Some(err) => Err(RenderError::ShaderCompile { label: label.to_owned(), message: err.to_string() }),
     }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let label = label.to_owned();
+        wasm_bindgen_futures::spawn_local(async move {
+            if let Some(err) = error.await {
+                log::error!("render: {}", RenderError::ShaderCompile { label, message: err.to_string() });
+            }
+        });
+        Ok(value)
+    }
+}
+
+/// Check a whole WGSL module without the GPU, as wgpu does natively: in the
+/// browser, whose own answer comes too late ([`capture_errors`]), so that a
+/// broken shader isn't used there either.
+#[cfg(any(test, target_arch = "wasm32"))]
+fn check_source(label: &str, source: &str) -> Result<(), RenderError> {
+    use naga::valid::{Capabilities, ValidationFlags, Validator};
+    let failed = |message| RenderError::ShaderCompile { label: label.to_owned(), message };
+    let module = naga::front::wgsl::parse_str(source).map_err(|e| failed(e.emit_to_string(source)))?;
+    // Default: what WebGPU has without asking for more.
+    let checked = Validator::new(ValidationFlags::all(), Capabilities::default()).validate(&module);
+    checked.map(drop).map_err(|e| failed(e.emit_to_string(source)))
 }
 
 /// The bind group of `struct Instance` blocks for `kind` (none for the sky).
@@ -260,6 +289,8 @@ pub(crate) fn build_shader(
         Some(group) => reflect_params(label, &composed, group)?,
         None => ParamLayout::empty(),
     });
+    #[cfg(target_arch = "wasm32")]
+    check_source(label, &composed)?;
     let device = &ctx.gpu.device;
     let module = capture_errors(device, label, || {
         device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -490,5 +521,16 @@ mod tests {
         assert!(!mentions("let discarded = 1.0;", "discard"));
         // Inside block comments it errs towards "yes", the safe answer.
         assert!(mentions("/* discard */", "discard"));
+    }
+
+    /// The browser's check, which stands in for the GPU's there.
+    #[test]
+    fn a_broken_shader_is_found_without_the_gpu() {
+        let good = compose_shader(ShaderKind::Mesh, "@fragment fn fs_main(in: VsOut) -> @location(0) vec4<f32> { return vec4(1.0); }");
+        check_source("good", &good).unwrap();
+        // It parses; only checking its types finds what's wrong.
+        let bad = compose_shader(ShaderKind::Mesh, "@fragment fn fs_main(in: VsOut) -> @location(0) vec4<f32> { return vec3(1.0); }");
+        let err = check_source("bad", &bad).unwrap_err();
+        assert!(matches!(&err, RenderError::ShaderCompile { label, .. } if label == "bad"), "{err}");
     }
 }

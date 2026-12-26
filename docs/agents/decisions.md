@@ -4026,3 +4026,58 @@ each an engine of its own, side by side) a CSG mesh's mail took longer, and
 the editor test caught the floor missing for a frame. The meshes waited
 for exist already (made in code), so the wait is only their mail's trip;
 the limit matters only on a machine so overloaded a slow frame beats a hole.
+
+CI runs on `main` again after each merge, for its cache alone: the owner asked
+to reuse compilation, most of it dependencies. Each new pull request started
+from nothing, since GitHub shares only `main`'s caches between them (on Linux,
+clippy took 185 s without the cache and 16 s with it). `cache-on-failure` stays
+off: a run stopped partway would leave a half-filled cache in use until
+`Cargo.lock` changes.
+
+## 2026-12-25: okami in the browser, compiling first
+
+The owner asked what the web would take, then for the design and the compile
+fixes ([web](../design/web.md)). Decided: WebGPU on one thread for
+now, since WebAssembly threads need nightly Rust, special hosting headers and a renderer
+that keeps its GPU handles on one thread. The fixes are per target, so native
+builds keep the same features. `okami_core::Instant` replaces std's in what a
+game runs, because std's compiles for the web and then panics; okami-core
+stays without dependencies natively. CI checks that the workspace compiles for
+the web, at the owner's asking, so a native-only dependency can't break it
+unnoticed.
+
+Then taking turns (web.md step 2): the engine without threads steps the sim,
+content and the renderer in rounds on the entry thread, each module saying its
+workstream's `Stage`. The owner questioned a proposed `ready()` on `Block`
+("can't we do all initialization in the init workstream?"): it was about
+waits each frame, not initialization, but turned out not to be needed, since
+the order puts the mail there and `RUN_PARALLEL` leaves a step safely.
+
+Then starting up in a browser (step 3). Planned with the GPU awaited before the
+startup workstream; built without that, because the renderer already does
+without a surface until one is mailed to it.
+
+Then the project's files (step 4): one downloaded bundle of okami's own simple
+format rather than a zip or tar crate, since it only needs names and sizes and
+web servers already compress. Loaders read through `Files`, an enum rather than
+a trait: there are two kinds, and it stays a plain cloneable value.
+
+Then packaging (step 5): in xtask, run through `.okami`'s manifest as the
+content builder is, with its own few lines of file server, so trying a page
+needs nothing installed beyond wasm-bindgen. The globe leaves everything to it.
+
+Then changing scenes while a game runs (okami-demos' menu). By mail to
+`DefaultScene`, which already makes the first scene, rather than a new block:
+one place decides what plays. The old scene stays until the new one has
+loaded, then both change in one step, so there's no empty frame and no
+loading state for games to handle. All roots go, not only the scene's own:
+what a game spawned without a parent would otherwise pile up in the next.
+Touches became the left button (okami-ui), so a page can be used on a phone.
+
+The menu itself was Rust blocks first, then behaviours (owner: "implement the
+menu with behaviours instead of in rust", "I want a load scene node"). That
+took `load_scene`; text as a value, so that one graph on every card starts the
+scene its card names; and `Camera.width` in place of a block that kept the
+cards in view. The chosen card is where the highlight is, not a variable: one
+thing to move, and cards ask it. The arrows are raycasts from card to card, so
+a new card needs no wiring.

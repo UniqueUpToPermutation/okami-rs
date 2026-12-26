@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use okami_block::{Block, Delivery, In, Inbox, InterfaceKind, Io, MailReceiver, Out, Outbox, Ports, Tag, Workstream};
 use okami_engine::{
-    Configure, EngineConfig, Module, ModuleConfig, ModuleError, Project, Registry, Runtime, Schedule, Settings, TICK,
+    Configure, EngineConfig, Module, ModuleConfig, ModuleError, Project, Registry, Runtime, Schedule, Settings, Stage, TICK,
     Tick,
 };
 
@@ -58,7 +58,7 @@ fn project(modules: &[(&str, &str, &str)]) -> Project {
             settings: Settings::new(toml::from_str(settings).unwrap()),
         })
         .collect();
-    let config = EngineConfig { modules, vscode: None, update_rate: 30.0, workers: None };
+    let config = EngineConfig { modules, vscode: None, update_rate: 30.0, workers: None, threads: true };
     Project::in_memory(std::env::temp_dir(), "test", config)
 }
 
@@ -229,7 +229,7 @@ struct CountingLoop {
 }
 
 impl okami_engine::HostLoop for CountingLoop {
-    fn run(self: Box<Self>, host: &mut okami_engine::Host<'_>) {
+    fn run(self: Box<Self>, host: &mut okami_engine::Host) {
         // The loop starts the engine once it's ready.
         if !host.startup() {
             return;
@@ -584,4 +584,97 @@ fn shutting_down_wakes_a_begin_waiting_for_mail() {
     let start = Instant::now();
     runtime.shut_down(); // joins the thread: it must wake up
     assert!(start.elapsed() < Duration::from_secs(2), "shutdown took {:?}", start.elapsed());
+}
+
+/// Logs its name each step, `steps` times, at `schedule`.
+struct Named {
+    name: &'static str,
+    steps: u32,
+    schedule: Schedule,
+    log: Log,
+}
+
+#[derive(Ports)]
+struct Says {
+    name: &'static str,
+    steps: u32,
+    log: Log,
+    #[output(initial = true, provides = okami_block::SHOULD_LOOP)]
+    again: Out<bool>,
+}
+
+#[okami_block::block]
+impl Block for Says {
+    fn process(&mut self, io: &Io) {
+        self.log.lock().unwrap().push(self.name.to_owned());
+        self.steps -= 1;
+        *io.write(self.again) = self.steps > 0;
+    }
+}
+
+impl Module for Named {
+    fn configure(&mut self, cx: &mut Configure<'_>) -> Result<(), ModuleError> {
+        let says = Says { name: self.name, steps: self.steps, log: self.log.clone(), again: Out::default() };
+        cx.add_workstream(self.name, Workstream::build(says)?, self.schedule)?;
+        Ok(())
+    }
+}
+
+/// `draw`, `load` and `simulate`, listed in that order.
+fn in_turns(log: &Log, threads: bool) -> Runtime {
+    let mut registry = Registry::new();
+    let mut add = |name: &'static str, steps: u32, schedule: Schedule| {
+        let log = log.clone();
+        registry.add(name, move |_| Ok(Box::new(Named { name, steps, schedule, log: log.clone() })));
+    };
+    add("draw", 3, Schedule::Turn(Stage::Draw));
+    add("load", 2, Schedule::Turn(Stage::Load));
+    add("simulate", 3, Schedule::Turn(Stage::Simulate));
+    let project = project(&[("draw", "draw", ""), ("load", "load", ""), ("simulate", "simulate", "")]);
+    let config = EngineConfig { threads, ..project.engine().clone() };
+    Runtime::start(Project::in_memory(std::env::temp_dir(), "test", config), &registry)
+}
+
+#[test]
+fn without_threads_workstreams_step_in_the_order_of_their_stages_until_they_finish() {
+    let log = Log::default();
+    let mut runtime = in_turns(&log, false);
+    assert!(runtime.startup());
+    assert_eq!(runtime.threads().count(), 0);
+    assert_eq!(runtime.turns().collect::<Vec<_>>(), ["simulate", "load", "draw"]);
+    assert!(log.lock().unwrap().is_empty(), "nothing steps before a round");
+    let rounds: [&[&str]; 4] = [&["simulate", "load", "draw"], &["simulate", "load", "draw"], &["simulate", "draw"], &[]];
+    for expected in rounds {
+        assert_eq!(runtime.finished(), expected.is_empty());
+        runtime.round();
+        assert_eq!(std::mem::take(&mut *log.lock().unwrap()), expected);
+    }
+}
+
+#[test]
+fn run_does_rounds_itself_without_a_window() {
+    let log = Log::default();
+    // It returns by itself: they all finished.
+    assert!(in_turns(&log, false).run().is_empty());
+    assert_eq!(log.lock().unwrap().len(), 8);
+}
+
+#[test]
+fn with_threads_workstreams_that_could_take_turns_get_threads() {
+    let mut runtime = in_turns(&Log::default(), true);
+    assert!(runtime.startup());
+    assert_eq!(runtime.threads().count(), 3);
+    assert_eq!(runtime.turns().count(), 0);
+}
+
+#[test]
+fn a_workstream_that_needs_a_thread_keeps_it_beside_the_rounds() {
+    let listener = Listener::default();
+    let project = project(&[("clock", "ticker", "rate = 200.0")]);
+    let config = EngineConfig { threads: false, ..project.engine().clone() };
+    let project = Project::in_memory(std::env::temp_dir(), "test", config);
+    let mut runtime = Runtime::start(project, &registry(&listener));
+    assert!(runtime.startup());
+    assert_eq!(runtime.threads().collect::<Vec<_>>(), ["clock"]);
+    assert_eq!(runtime.turns().count(), 0);
 }

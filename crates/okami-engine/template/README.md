@@ -25,3 +25,10 @@ sets these for itself (`git config` in the project; do the same in a clone):
 Run it with `cargo run -p app` (or the VS Code task "okami: run project").
 With the okami VS Code extension open, the engine's workstreams and compute
 graph show up there.
+
+As a web page (for browsers with WebGPU), into `target/web/`, for any web
+server; with `--open`, it's served here and opened too:
+
+```sh
+cargo run --manifest-path .okami/Cargo.toml -p xtask -- web
+```

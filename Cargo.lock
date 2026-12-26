@@ -3224,6 +3224,9 @@ dependencies = [
 [[package]]
 name = "okami-core"
 version = "0.1.0"
+dependencies = [
+ "web-time",
+]
 
 [[package]]
 name = "okami-ecs"
@@ -3267,6 +3270,7 @@ name = "okami-engine"
 version = "0.1.0"
 dependencies = [
  "env_logger",
+ "js-sys",
  "log",
  "okami-audio",
  "okami-block",
@@ -3280,6 +3284,9 @@ dependencies = [
  "serde",
  "thiserror 2.0.21",
  "toml",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
 ]
 
 [[package]]
@@ -3390,6 +3397,7 @@ dependencies = [
  "okami-protocol",
  "serde",
  "toml",
+ "web-sys",
  "winit",
 ]
 
@@ -3402,6 +3410,7 @@ dependencies = [
  "glam 0.34.2",
  "image",
  "log",
+ "naga",
  "okami-asset",
  "okami-block",
  "okami-content",
@@ -3414,6 +3423,7 @@ dependencies = [
  "serde",
  "thiserror 2.0.21",
  "toml",
+ "wasm-bindgen-futures",
  "wgpu",
  "winit",
 ]

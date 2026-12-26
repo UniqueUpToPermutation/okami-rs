@@ -81,7 +81,7 @@ use okami_block::{Block, Child, In, Inbox, Io, Out, Outbox, Phase, Phased, Ports
 use okami_asset::{AssetKey, Mesh, Resource};
 use okami_ecs::{Ecs, EcsParallel};
 use okami_engine::{
-    Configure, Module, ModuleError, Registry, Schedule,
+    Configure, Module, ModuleError, Registry, Schedule, Stage,
     window::{WINDOW, WindowPort},
 };
 use serde::Deserialize;
@@ -168,6 +168,10 @@ pub struct LiveRenderSettings {
 /// configures it (size, format, vsync), then mails it all to the render
 /// workstream (tag [`SURFACE`]). Without a window or a usable GPU it fails,
 /// and the engine says why instead of running.
+///
+/// In the browser the GPU opens while the engine already runs (nothing may
+/// wait for it there): the mail goes out once it's open, and until then
+/// nothing is drawn. If it doesn't open, the log says why.
 #[derive(Ports)]
 pub struct OpenGpu {
     vsync: bool,
@@ -190,9 +194,21 @@ impl Block for OpenGpu {
             io.fail("no window to draw into: add a window module (winit) to engine.modules");
             return;
         };
-        match WindowSurface::open(window, self.vsync) {
+        let opening = WindowSurface::open(window, self.vsync);
+        #[cfg(not(target_arch = "wasm32"))]
+        match pollster::block_on(opening) {
             Ok(surface) => io.send(self.surface, surface),
             Err(err) => io.fail(err),
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let surface = io.forward(self.surface);
+            wasm_bindgen_futures::spawn_local(async move {
+                match opening.await {
+                    Ok(open) => surface.send(open),
+                    Err(err) => log::error!("render: {err}"),
+                }
+            });
         }
     }
 }
@@ -209,6 +225,9 @@ impl Block for OpenGpu {
 /// before back to the sim ([`DRAWN`]) to be refilled. Says the loaded
 /// meshes they name ([`NAMED_MESHES`]): `GpuUploader` waits for any that
 /// haven't come, so they're drawn with the delta that brings them.
+///
+/// Without threads (docs/design/web.md) the sim has always had its turn just
+/// before, so a delta is there; if none is, the scene is drawn as it was.
 #[derive(Ports, Default)]
 pub struct AwaitDeltas {
     /// Deltas mailed by the sim. Shown as `delta`, like the output it
@@ -237,7 +256,7 @@ impl Block for AwaitDeltas {
     fn process(&mut self, io: &Io) {
         // The first step draws whatever there is (nothing: the clear colour).
         if std::mem::replace(&mut self.started, true) && io.wait(self.deltas, None) == Waited::Interrupted {
-            return; // shutting down
+            return; // shutting down (or no thread to wait on: drawn again as it was)
         }
         let mut delta = io.write(self.delta);
         for mut received in io.receive(self.deltas) {
@@ -495,7 +514,7 @@ impl RenderModule {
 
 impl Module for RenderModule {
     fn configure(&mut self, cx: &mut Configure<'_>) -> Result<(), ModuleError> {
-        let id = cx.add_workstream(WORKSTREAM, workstream(&self.settings)?, Schedule::Thread)?;
+        let id = cx.add_workstream(WORKSTREAM, workstream(&self.settings)?, Schedule::Turn(Stage::Draw))?;
         cx.engine().set_icon(id, "device-camera-video")?;
         cx.add_startup(OpenGpu::new(&self.settings));
         Ok(())

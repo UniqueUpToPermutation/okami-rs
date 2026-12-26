@@ -338,6 +338,7 @@ fn run_values(graph: &Graph, run: &FileRun) -> Result<Vec<(usize, okami_behaviou
                         V::Number(_) => "a number",
                         V::Vec3(_) => "3 numbers",
                         V::Vec4(_) => "4 numbers",
+                        V::Text(_) => "text",
                         _ => "its variable's kind",
                     };
                     Err(format!("`{name}` is {kind}"))

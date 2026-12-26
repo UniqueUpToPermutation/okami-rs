@@ -1,22 +1,23 @@
 //! The sim workstream's phases: [`SimBegin`], [`SceneClock`], [`Publish`].
 
-use std::{collections::HashMap, sync::Arc, time::Instant};
+use std::{collections::HashMap, sync::Arc};
 
 use okami_block::{
-    Phase, Block, Child, In, Inbox, Io, LateScope, Out, Outbox, Phased, Ports, Registrar, SHOULD_LOOP, Waited, Workstream,
+    Phase, Block, Child, In, Inbox, Io, LateScope, Out, Outbox, Phased, Ports, RUN_PARALLEL, Registrar, SHOULD_LOOP, Waited, Workstream,
 };
+use okami_core::Instant;
 use okami_ecs::{
-    Assets, Ecs, EcsParallel, Entity, Instantiate, Parent, PrefabInstance, PropagateTransforms, Query, Prefab,
+    Assets, Despawn, Ecs, EcsParallel, Entity, Instantiate, Parent, PrefabInstance, PropagateTransforms, Query, Prefab,
     PrefabBackend, PrefabUploader, Store, Without,
 };
 use okami_visual::{
     MaterialValues, RenderDelta, RenderSceneGlobals,
-    okami_asset::Resource,
+    okami_asset::{ContentPort, Resource, registry},
     runtime::{DRAWN, FRAME_DELTA},
 };
 use glam::Vec4;
 
-use crate::{EMPTY_RENDER_DELTA, SCENE_STARTED, SIM_CLOCK, SIM_STEP, START_SCENE, SimSettings, SimStep};
+use crate::{CHANGE_SCENE, ChangeScene, EMPTY_RENDER_DELTA, SCENE_CHANGED, SCENE_STARTED, SIM_CLOCK, SIM_STEP, START_SCENE, SimSettings, SimStep};
 
 /// The sim workstream, with an ECS of its own (see
 /// [`workstream_with`]).
@@ -145,6 +146,9 @@ pub struct SimParallel {
     /// The default scene, until the workstream's Begin gets it (it hands
     /// it to [`DefaultScene`]).
     pub(crate) scene: Option<Resource<Prefab>>,
+    /// What loads the scenes the game changes to, until `register` gives it
+    /// to [`DefaultScene`].
+    scenes: Option<ContentPort<Prefab>>,
     /// The game's blocks, until `register` adds them.
     game: Vec<GameBlock>,
     /// What behaviours' blocks do, until `register` gives them to `run behaviours`.
@@ -239,6 +243,12 @@ impl SimParallel {
         self
     }
 
+    /// Load the scenes the game changes to ([`ChangeScene`]) with `scenes`.
+    pub fn with_scenes(mut self, scenes: Option<ContentPort<Prefab>>) -> Self {
+        self.scenes = scenes;
+        self
+    }
+
     /// Add the game's blocks.
     pub fn with_game(mut self, blocks: impl IntoIterator<Item = GameBlock>) -> Self {
         self.game.extend(blocks);
@@ -286,7 +296,7 @@ impl Block for SimParallel {
     fn register(&mut self, r: &mut Registrar) {
         self.scene_clock = r.child("scene clock", SceneClock::new(self.clear_color.unwrap_or(RenderSceneGlobals::default().clear_color)));
         self.scene_uploader = r.child("scene uploader", PrefabUploader::default());
-        self.default_scene = r.child("default scene", DefaultScene::default());
+        self.default_scene = r.child("default scene", DefaultScene::new(self.scenes.take()));
         // Behaviours run before `animate` (their track control is its input).
         // The mouse's clicks, as rays, for their `on_click`.
         r.child("clicks", crate::Clicks::default());
@@ -335,17 +345,35 @@ impl Block for SimParallel {
 /// Content sends a scene only once the assets it names have settled, and
 /// their mail went first: its meshes and materials reach the renderer
 /// before its entities.
+///
+/// The game changes scenes while it runs by mail ([`CHANGE_SCENE`]): see
+/// [`ChangeScene`]. Not in the scene editor's Play, which plays the scene
+/// edited: there it's only logged.
 #[derive(Ports, Default)]
 pub struct DefaultScene {
     /// A scene to start (from Begin; `None`: no new one).
     #[input(requests = START_SCENE)]
     pub start: In<Option<Resource<Prefab>>>,
+    /// Another scene to play (the last asked for wins).
+    #[inbox(capacity = 16, provides = CHANGE_SCENE)]
+    pub change: Inbox<ChangeScene>,
+    #[input]
+    pub roots: In<SceneRoots>,
     #[input]
     pub backends: In<Assets<PrefabBackend>>,
     #[output]
     pub instantiate: Out<Instantiate>,
+    #[output]
+    pub despawn: Out<Despawn>,
     #[output(provides = SCENE_STARTED)]
     pub started: Out<bool>,
+    #[output(provides = SCENE_CHANGED)]
+    pub changed: Out<bool>,
+    /// What loads the scenes changed to (`None`: nothing does, or Play's).
+    scenes: Option<ContentPort<Prefab>>,
+    /// The scene changed to, until it has loaded.
+    #[state]
+    next: Option<Resource<Prefab>>,
     /// The scene, held (so it stays loaded) until it's instantiated: the
     /// instance holds it then.
     #[state]
@@ -354,9 +382,47 @@ pub struct DefaultScene {
     done: bool,
 }
 
+impl DefaultScene {
+    /// Loading the scenes the game changes to with `scenes`.
+    pub fn new(scenes: Option<ContentPort<Prefab>>) -> Self {
+        Self { scenes, ..Self::default() }
+    }
+
+    /// The scene changed to, if it's here now.
+    fn arrived(&mut self, io: &Io) -> Option<Resource<Prefab>> {
+        if let Some(ChangeScene { scene }) = io.receive(self.change).last() {
+            match &self.scenes {
+                Some(port) => self.next = Some(registry().load(port, &scene)),
+                None => log::info!("sim: the game would go to {scene} now; nothing loads scenes here (the editor's Play stays in its own)"),
+            }
+        }
+        let next = self.next.as_ref()?;
+        if next.is_failed() {
+            log::error!("sim: staying in this scene: {} didn't load: {}", next.path(), next.error().unwrap_or_default());
+            self.next = None;
+            return None;
+        }
+        io.read(self.backends).view().get(next.key())?;
+        self.next.take()
+    }
+}
+
 #[okami_block::block]
 impl Block for DefaultScene {
     fn process(&mut self, io: &Io) {
+        let arrived = self.arrived(io);
+        *io.write(self.changed) = arrived.is_some();
+        if let Some(scene) = arrived {
+            let mut despawn = io.write(self.despawn);
+            for (root, _) in io.read(self.roots).view().iter() {
+                despawn.despawn(root); // with all under it
+            }
+            io.write(self.instantiate).instantiate(&scene, None);
+            // One still loading to start with isn't wanted any more.
+            (self.scene, self.done) = (None, true);
+            *io.write(self.started) = true;
+            return;
+        }
         if let Some(scene) = io.read(self.start).clone() {
             self.scene = Some(scene);
             self.done = false;
@@ -395,6 +461,11 @@ impl Block for DefaultScene {
 /// The renderer keeps the newest delta it applied until the next comes,
 /// and returns the one it held, so at most `deltas − 1` are ever back
 /// here, which keeps the sim at most `deltas − 1` steps ahead.
+///
+/// Without threads (docs/design/web.md) the renderer has always had its turn
+/// by the next step, so a delta is there. If none is (the renderer failed),
+/// nothing may wait for it: the step's Parallel phase is skipped, and the
+/// world stands still.
 #[derive(Ports)]
 pub struct SimBegin {
     deltas: usize,
@@ -411,6 +482,12 @@ pub struct SimBegin {
     /// The scene to start, on the first step (the default scene).
     #[output(provides = START_SCENE)]
     pub start: Out<Option<Resource<Prefab>>>,
+    /// Whether there's a step to take: false if no delta came to put its
+    /// changes in.
+    #[output(initial = true, provides = RUN_PARALLEL)]
+    pub run: Out<bool>,
+    /// Said that no delta came (once is enough).
+    stuck: bool,
     /// Deltas back from the renderer, waiting to be filled. Kept across
     /// rebuilds, like the timing: a delta lost would never come back.
     #[state]
@@ -433,6 +510,8 @@ impl SimBegin {
             empty_render_delta: Out::default(),
             step: Out::default(),
             start: Out::default(),
+            run: Out::default(),
+            stuck: false,
             pool: Vec::with_capacity(settings.deltas),
             clock: StepClock::default(),
             scene: None,
@@ -459,7 +538,12 @@ impl Block for SimBegin {
         } else {
             while self.pool.is_empty() {
                 if io.wait(self.drawn, None) == Waited::Interrupted {
-                    // Shutting down: no step to take (Publish sends nothing).
+                    // Shutting down, or no thread to wait on: no step to
+                    // take (Publish sends nothing).
+                    if !io.is_interrupted() && !std::mem::replace(&mut self.stuck, true) {
+                        log::warn!("sim: no delta back from the renderer: the scene stands still until one comes");
+                    }
+                    *io.write(self.run) = false;
                     *io.write(self.empty_render_delta) = None;
                     return;
                 }
@@ -467,6 +551,7 @@ impl Block for SimBegin {
             }
             self.pool.pop()
         };
+        *io.write(self.run) = true;
         *io.write(self.empty_render_delta) = delta;
         *io.write(self.start) = self.scene.take();
         *io.write(self.step) = self.clock.tick(self.max_dt, self.fixed_dt);
@@ -502,6 +587,9 @@ pub struct SceneClock {
     /// A new scene to start: its time starts again.
     #[input(requests = START_SCENE)]
     pub new_scene: In<Option<Resource<Prefab>>>,
+    /// The game changed scenes: likewise.
+    #[input(requests = SCENE_CHANGED)]
+    pub changed: In<bool>,
     #[output(provides = SIM_STEP)]
     pub step: Out<SimStep>,
     /// The scenes: their roots, and their globals.
@@ -536,7 +624,7 @@ impl SceneClock {
 impl Block for SceneClock {
     fn process(&mut self, io: &Io) {
         let clock = *io.read(self.clock);
-        if io.read(self.new_scene).is_some() {
+        if io.read(self.new_scene).is_some() || *io.read(self.changed) {
             self.start = None;
         }
         let step = match (self.start, *io.read(self.started)) {

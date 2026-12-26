@@ -8,3 +8,7 @@ license.workspace = true
 # Deliberately no dependencies: every other crate depends on this one, so it
 # should build in a second and never drag anything in.
 [dependencies]
+
+# Except in the browser, where std has no clock (`time::Instant`).
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+web-time.workspace = true

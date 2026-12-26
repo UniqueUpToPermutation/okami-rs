@@ -817,3 +817,52 @@ keep_none = { op = "set_var", var = "none", value = "no_graph.found" }
     assert_eq!(var("lost"), okami_behaviour::Value::Bool(false), "nothing joins them");
     assert_eq!(var("none"), okami_behaviour::Value::Bool(false), "no graph on it");
 }
+
+/// `load_scene`: the path in the node, or in a variable (an entity's own
+/// value); asked of content, as a game's `ChangeScene` is.
+#[test]
+fn load_scene_asks_for_the_scene_named_or_a_variables() {
+    let asked = |text: &str| {
+        let paths: Arc<std::sync::Mutex<Vec<String>>> = Arc::default();
+        let content = paths.clone();
+        let port = ContentPort::from_fn(move |request: okami_visual::okami_asset::LoadRequest<okami_ecs::Prefab>| {
+            content.lock().unwrap().extend(request.resource().upgrade().map(|r| r.path().to_owned()));
+        });
+        let ecs = Ecs::new();
+        let mut ws = sim_with(&ecs, text, SimParallel::default().with_scenes(Some(port)));
+        for _ in 0..4 {
+            ws.step();
+        }
+        std::mem::take(&mut *paths.lock().unwrap())
+    };
+    let named = r#"
+[[entity]]
+name = "door"
+[entity.Behaviour]
+graph = "leave"
+
+[behaviours.leave.nodes]
+start = { op = "on_start", then = "go" }
+go = { op = "load_scene", scene = "scenes/named.scene.toml" }
+"#;
+    assert_eq!(asked(named), ["scenes/named.scene.toml"]);
+    let variable = r#"
+[[entity]]
+name = "door"
+[entity.Behaviour]
+run = [{ graph = "leave", to = "scenes/own.scene.toml" }]
+
+[behaviours.leave.variables]
+to = "scenes/other.scene.toml"
+[behaviours.leave.nodes]
+start = { op = "on_start", then = "go" }
+go = { op = "load_scene", scene = "to" }
+"#;
+    assert_eq!(asked(variable), ["scenes/own.scene.toml"]);
+    // Not a scene: nothing is asked for, nothing breaks.
+    assert_eq!(asked(&named.replace("\"scenes/named.scene.toml\"", "3")), Vec::<String>::new());
+    let misspelt = load(&named.replace("scenes/named.scene.toml", "named")).unwrap_err();
+    assert!(misspelt.contains("no node or variable is named `named`"), "{misspelt}");
+    let kind = load(&variable.replace("to = \"scenes/own.scene.toml\"", "to = 1")).unwrap_err();
+    assert!(kind.contains("`to` is text"), "{kind}");
+}

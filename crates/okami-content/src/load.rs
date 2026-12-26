@@ -10,6 +10,7 @@ use okami_asset::{
     Asset, AssetKey, ContentPort, Dependency, LoadRequest, Loaded, Registry, Release, Resource, import::LoadContext,
 };
 use okami_block::{Block, Inbox, Io, Outbox, Ports};
+use okami_engine::Files;
 
 use crate::{ContentError, Importer};
 
@@ -51,6 +52,15 @@ pub fn load<I: Importer>(
     source: &str,
     cx: &LoadContext,
 ) -> Result<(I::Asset, <I::Asset as Asset>::Data), ContentError> {
+    load_from::<I>(&out.into(), source, cx)
+}
+
+/// [`load`] from a folder on disk or one in a project's bundle.
+pub fn load_from<I: Importer>(
+    out: &Files,
+    source: &str,
+    cx: &LoadContext,
+) -> Result<(I::Asset, <I::Asset as Asset>::Data), ContentError> {
     // Embedded in the engine: built once, not read from `out`.
     if okami_asset::import::engine::is_engine(source) {
         return okami_asset::import::engine::load::<I>(source, cx);
@@ -65,12 +75,11 @@ pub fn load<I: Importer>(
         return I::load(&bytes, cx);
     }
     // A generator file's outputs are read through its own compiled file.
-    let path = compiled_path(out, source, okami_asset::import::compiled_extension::<I>(source, part));
-    let bytes = std::fs::read(&path).map_err(ContentError::io(&path))?;
+    let path = compiled_path(Path::new(""), source, okami_asset::import::compiled_extension::<I>(source, part));
+    let bytes = out.read(&path).map_err(ContentError::io(out.path(&path)))?;
     if let Some(target) = okami_asset::import::redirect(&bytes, part)?.filter(|_| I::REDIRECTS) {
-        let mut shared = out.to_path_buf();
-        shared.extend(target.split('/'));
-        let bytes = std::fs::read(&shared).map_err(ContentError::io(&shared))?;
+        let shared: PathBuf = target.split('/').collect();
+        let bytes = out.read(&shared).map_err(ContentError::io(out.path(&shared)))?;
         return cx.within(source, || I::load(&bytes, cx));
     }
     cx.within(source, || I::load(&bytes, cx))
@@ -119,7 +128,7 @@ fn take<T: Asset>(queue: &Queue<T>) -> Vec<LoadRequest<T>> {
 /// workstream of its own, never the audio one.
 #[derive(Ports)]
 pub struct Load<I: Importer> {
-    out: PathBuf,
+    out: Files,
     cx: LoadContext,
     queue: Queue<I::Asset>,
     /// Loaded, waiting for what they name. Kept across rebuilds: one lost
@@ -136,7 +145,7 @@ pub struct Load<I: Importer> {
 impl<I: Importer> Load<I> {
     /// Loads from `out`, the content output folder, serving `I`'s kind in
     /// `cx` (its port there is this loader's).
-    pub fn new(out: impl Into<PathBuf>, cx: &LoadContext) -> Self {
+    pub fn new(out: impl Into<Files>, cx: &LoadContext) -> Self {
         let queue = Queue::default();
         cx.set_port(queue_port(&queue));
         Self {
@@ -169,7 +178,7 @@ impl<I: Importer> Block for Load<I> {
             match request {
                 LoadRequest::Insert(_, data) => io.send(self.loaded, Loaded::inserted(&resource, data)),
                 LoadRequest::Load(_) => {
-                    let (result, named) = LoadContext::recording(|| load::<I>(&self.out, resource.path(), &self.cx));
+                    let (result, named) = LoadContext::recording(|| load_from::<I>(&self.out, resource.path(), &self.cx));
                     let result = result.map_err(|err| err.to_string());
                     if let Err(err) = &result {
                         log::error!("content: {} {}: {err}", I::KIND, resource.path());

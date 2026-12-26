@@ -4,6 +4,7 @@
 //! okami-content-builder                      # in a project: content/ → target/content/
 //! okami-content-builder <content> <out>      # any folders
 //! okami-content-builder --force ...          # rebuild everything
+//! okami-content-builder --bundle <file>      # in a project: build, then pack it with its config, for the browser
 //! okami-content-builder --describe           # print the importers and their parameters (JSON)
 //! okami-content-builder --inspect <file> [<content> <out>]
 //!                                           # describe a generator output (file.gen.toml#gen.out) or a function for its inspector (JSON)
@@ -26,21 +27,31 @@
 
 use std::{path::PathBuf, process::ExitCode};
 
-use okami_content::{BuildOptions, Importers, Inspect, build, inspect};
+use okami_content::{BuildOptions, Importers, Inspect, build, bundle, inspect};
 use okami_engine::Project;
 
-const USAGE: &str = "usage: okami-content-builder [--force] [<content folder> <output folder>]\n       okami-content-builder --describe\n       okami-content-builder --inspect <file.gen.toml[#gen.out] or function> [<content folder> <output folder>]";
+const USAGE: &str = "usage: okami-content-builder [--force] [<content folder> <output folder>]\n       okami-content-builder [--force] --bundle <file>\n       okami-content-builder --describe\n       okami-content-builder --inspect <file.gen.toml[#gen.out] or function> [<content folder> <output folder>]";
 
 fn main() -> ExitCode {
     let mut force = false;
     let mut folders = Vec::new();
     // `--inspect <file>`: the generator output or function to describe instead of building.
     let mut inspected = None;
+    // `--bundle <file>`: where to write the project, packed.
+    let mut packed = None;
     let mut args = std::env::args_os().skip(1);
     while let Some(arg) = args.next() {
         match arg.to_str() {
             Some("--force") => force = true,
             Some("--describe") => return describe(),
+            Some("--bundle") => match args.next() {
+                Some(file) => packed = Some(PathBuf::from(file)),
+                None => {
+                    eprintln!("--bundle needs the file to write");
+                    eprintln!("{USAGE}");
+                    return ExitCode::FAILURE;
+                }
+            },
             Some("--inspect") => match args.next().and_then(|a| a.into_string().ok()) {
                 Some(file) => inspected = Some(file),
                 None => {
@@ -63,6 +74,12 @@ fn main() -> ExitCode {
             }
             _ => folders.push(PathBuf::from(arg)),
         }
+    }
+
+    if packed.is_some() && !folders.is_empty() {
+        eprintln!("--bundle packs the project around the current directory: it takes no folders");
+        eprintln!("{USAGE}");
+        return ExitCode::FAILURE;
     }
 
     // The project around here, if any: its folders by default, and its name
@@ -123,6 +140,19 @@ fn main() -> ExitCode {
         report.removed.len(),
         report.failed.len()
     );
+    // Written even if files failed, like the build: the rest still runs.
+    if let (Some(file), Some(project)) = (&packed, &project) {
+        let written = bundle(project, &out)
+            .and_then(|bundle| Ok(bundle.to_bytes()?))
+            .and_then(|bytes| Ok(std::fs::write(file, &bytes).map(|()| bytes.len())?));
+        match written {
+            Ok(size) => println!("bundle → {} ({} KB)", file.display(), size.div_ceil(1024)),
+            Err(err) => {
+                eprintln!("error: the bundle {}: {err}", file.display());
+                return ExitCode::FAILURE;
+            }
+        }
+    }
     if report.failed.is_empty() { ExitCode::SUCCESS } else { ExitCode::FAILURE }
 }
 

@@ -23,7 +23,9 @@ black background while the scene loads).
   (Begin's step), `SIM_STEP` (the scene's step, from `SceneClock`: what game
   blocks request), `SCENE_STARTED` (`DefaultScene` → `SceneClock`),
   `START_SCENE` (Begin → `DefaultScene` and `SceneClock`: a scene to start,
-  on the one step that starts it) and `EMPTY_RENDER_DELTA` (Begin → End),
+  on the one step that starts it), `CHANGE_SCENE` (a game block's mail, or
+  behaviours' `load_scene`, `ChangeScene { scene }` → `DefaultScene`: another scene instead),
+  `SCENE_CHANGED` (`DefaultScene` → `SceneClock`, that step) and `EMPTY_RENDER_DELTA` (Begin → End),
   `register`, `register_with_game`; `StepClock` re-exported.
 - `lib.rs`'s `EMPTY_RENDER_DELTA` is `Tag<Option<RenderDelta>>`: an emptied delta
   from Begin for End to hand database store.
@@ -81,12 +83,20 @@ black background while the scene loads).
   whose block says `in_editor()` (okami's `VoxelBlocks` among them),
   carried by `SimParallel::with_editor_blocks` to `AwaitPlay::editor_blocks()`; `with_scene(Option<Resource<Prefab>>)` for the default scene:
   the builder hands it to `SimBegin`, which outputs it on `START_SCENE` on
-  its first step).
+  its first step); `with_scenes(Option<ContentPort<Prefab>>)`: what loads
+  the scenes changed to (Play has none).
   `DefaultScene` (`#[state]` scene + done; a scene on `START_SCENE`
   replaces it and starts again): once `In<Assets<PrefabBackend>>`
   has the scene (loaded or failed) it writes `Out<Instantiate>` once;
   it outputs `started` (`SCENE_STARTED`) every step, true from then on
-  (at once without a scene). The sim's clear colour goes to `SimParallel`
+  (at once without a scene). **Changing scenes** (`ChangeScene::to(path)`
+  mailed to `CHANGE_SCENE`; the last of a step wins): it loads the scene,
+  the old one playing on; the step its backend is there it despawns every
+  scene root (`SceneRoots`: parentless entities, so what the game made
+  too) and instantiates the new one, `SceneClock` starting again. One that
+  fails is logged and changes nothing. In the editor's Play it's only
+  logged. Blocks keep their own state through it: key it by entity (ids are
+  never reused) and drop what's gone. The sim's clear colour goes to `SimParallel`
   (`SimSettings::clear_color()`), for `SceneClock`. The three blocks.
 - `module.rs`: `SimSettings` (`deltas`, serde alias `worlds` for old
   configs; `max_dt`, `fixed_dt: Option<f32>`, `clear_color`, `scene:

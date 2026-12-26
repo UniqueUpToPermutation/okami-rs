@@ -53,7 +53,7 @@ fn main() {
         kind: name.into(),
         settings: Settings::new(toml::Table::new()),
     };
-    let config = EngineConfig { modules: vec![module("winit"), module("monitor")], vscode: None, update_rate: 60.0, workers: None };
+    let config = EngineConfig { modules: vec![module("winit"), module("monitor")], vscode: None, update_rate: 60.0, workers: None, threads: true };
     let project = Project::in_memory(std::env::temp_dir(), "input monitor", config);
 
     let mut registry = Registry::builtin();

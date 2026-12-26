@@ -6,6 +6,8 @@
 mod env_brdf;
 mod golden;
 mod models;
+mod wasm;
+mod web;
 mod webview;
 
 use std::process::ExitCode;
@@ -21,6 +23,15 @@ commands:
   golden clean           delete leftover .actual.png / .diff.png files
   webview                build the VS Code graph viewer (WebAssembly) into
                          tools/okami-vscode/media/webview
+  web [options]          build the okami project around the current folder as
+                         a web page, into its target/web/. From a project:
+                         cargo run --manifest-path .okami/Cargo.toml -p xtask -- web
+      --dev              quicker to build, bigger and slower to run; into
+                         target/web-dev/
+      --serve            then serve it on this machine until Ctrl-C
+      --open [<scene>]   serve it and open it in the browser, starting that
+                         scene (scenes/level.scene.toml; else OKAMI_SCENE's,
+                         else the project's)
   env-brdf               bake the environment BRDF table (ambient light's
                          reflections) into okami-asset
   models                 download the example projects' models that aren't
@@ -36,6 +47,7 @@ fn main() -> ExitCode {
         ["golden", "accept", names @ ..] if !names.is_empty() => golden::accept(names),
         ["golden", "clean"] => golden::clean(),
         ["webview"] => webview::build(),
+        ["web", options @ ..] => web::build(options),
         ["models"] => models::fetch(),
         ["env-brdf"] => env_brdf::write(),
         _ => {

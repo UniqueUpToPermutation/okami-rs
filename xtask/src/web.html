@@ -1,0 +1,37 @@
+<!doctype html>
+<!-- Written by `cargo xtask web` (okami's xtask/src/web.html). -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<style>
+  html, body { margin: 0; height: 100%; background: #111; }
+  canvas { display: block; width: 100vw; height: 100vh; outline: none; }
+  #okami-message {
+    position: fixed; inset: 0; display: grid; place-items: center; padding: 2rem;
+    color: #ddd; font: 1rem/1.5 system-ui, sans-serif; text-align: center; white-space: pre-wrap;
+    pointer-events: none;
+  }
+  #okami-message:empty { display: none; }
+</style>
+</head>
+<body>
+<!-- The engine draws in #okami, and says in #okami-message why it can't. -->
+<canvas id="okami"></canvas>
+<div id="okami-message" role="status">Loading…</div>
+<script type="module">
+  const message = document.getElementById("okami-message");
+  try {
+    if (!(await navigator.gpu?.requestAdapter())) {
+      throw new Error("This game needs WebGPU, which this browser doesn't have, or has turned off.");
+    }
+    const { default: init } = await import("./app.js");
+    await init();
+  } catch (error) {
+    console.error(error);
+    message.textContent = error.message ?? String(error);
+  }
+</script>
+</body>
+</html>

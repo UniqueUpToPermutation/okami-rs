@@ -74,6 +74,8 @@ pub struct Workstream {
     /// Forwarders given out ([`Io::forward`]), refreshed when targets
     /// change.
     forwarding: Mutex<Vec<Forwarding>>,
+    /// See [`take_turns`](Self::take_turns).
+    turns: bool,
 }
 
 impl Workstream {
@@ -108,6 +110,7 @@ impl Workstream {
             failures: Vec::new(),
             interrupt: Arc::default(),
             forwarding: Mutex::default(),
+            turns: false,
         })
     }
 
@@ -160,6 +163,7 @@ impl Workstream {
             interrupt: &self.interrupt,
             forwarding: &self.forwarding,
             realtime: graph.layout.realtime,
+            turns: self.turns,
             layout: &graph.layout,
         };
         let mut failed = Vec::new();
@@ -270,6 +274,15 @@ impl Workstream {
     /// Steps run so far.
     pub fn steps(&self) -> u64 {
         self.steps
+    }
+
+    /// From now on it's stepped in turn with others on one thread
+    /// (docs/design/web.md), so nothing in it may wait: what it would wait
+    /// for could only come from a workstream whose turn is later.
+    /// [`Io::wait`] and [`Io::sleep`] then return at once, whatever they
+    /// find.
+    pub fn take_turns(&mut self) {
+        self.turns = true;
     }
 
     /// Whether this workstream was built with [`build_realtime`](Self::build_realtime).
@@ -541,6 +554,8 @@ struct Shared<'a> {
     interrupt: &'a Interrupt,
     forwarding: &'a Mutex<Vec<Forwarding>>,
     realtime: bool,
+    /// Stepped in turn with others ([`Workstream::take_turns`]).
+    turns: bool,
     /// Which blocks have children: those never run (structure only).
     layout: &'a crate::graph::Layout,
 }
@@ -584,6 +599,7 @@ impl Shared<'_> {
             interrupt: self.interrupt,
             forwarding: self.forwarding,
             realtime: self.realtime,
+            turns: self.turns,
             pooled,
         };
         match catch_unwind(AssertUnwindSafe(|| routine.process(&io))) {
@@ -688,6 +704,8 @@ pub struct Io<'a> {
     forwarding: &'a Mutex<Vec<Forwarding>>,
     /// The workstream is real-time (audio).
     realtime: bool,
+    /// Stepped in turn with others: waits return at once.
+    turns: bool,
     /// Running on a pool thread (the Parallel phase): may not block.
     pooled: bool,
 }
@@ -807,7 +825,9 @@ impl Io<'_> {
     }
 
     /// Whether the workstream is being shut down (it was interrupted): a
-    /// block looping on its own should stop.
+    /// block looping on its own should stop. False when a wait returned
+    /// [`Waited::Interrupted`] only because the workstream
+    /// [takes turns](Workstream::take_turns).
     pub fn is_interrupted(&self) -> bool {
         self.interrupt.is_set()
     }
@@ -840,7 +860,7 @@ impl Io<'_> {
         let mailbox = self.mailbox[port].as_deref().and_then(|m| m.downcast_ref::<Mailbox<M>>());
         let Some(mailbox) = mailbox else { return Waited::TimedOut };
         let budget = &self.budget[port];
-        let deadline = timeout.map(|t| std::time::Instant::now() + t);
+        let deadline = timeout.map(|t| okami_core::Instant::now() + t);
         loop {
             if budget.load(Ordering::Relaxed) > 0 {
                 return Waited::Ready;
@@ -851,10 +871,10 @@ impl Io<'_> {
                 budget.store(pending, Ordering::Relaxed);
                 return Waited::Ready;
             }
-            if self.interrupt.is_set() {
-                return Waited::Interrupted;
+            if let Some(over) = self.no_wait(timeout.is_some()) {
+                return over;
             }
-            if deadline.is_some_and(|d| std::time::Instant::now() >= d) {
+            if deadline.is_some_and(|d| okami_core::Instant::now() >= d) {
                 return Waited::TimedOut;
             }
             mailbox.waiter.register();
@@ -885,7 +905,7 @@ impl Io<'_> {
                 Some((mailbox, &self.budget[port]))
             })
             .collect();
-        let deadline = timeout.map(|t| std::time::Instant::now() + t);
+        let deadline = timeout.map(|t| okami_core::Instant::now() + t);
         loop {
             let mut ready = false;
             for (mailbox, budget) in &boxes {
@@ -903,10 +923,10 @@ impl Io<'_> {
             if ready {
                 return Waited::Ready;
             }
-            if self.interrupt.is_set() {
-                return Waited::Interrupted;
+            if let Some(over) = self.no_wait(timeout.is_some()) {
+                return over;
             }
-            if deadline.is_some_and(|d| std::time::Instant::now() >= d) {
+            if deadline.is_some_and(|d| okami_core::Instant::now() >= d) {
                 return Waited::TimedOut;
             }
             for (mailbox, _) in &boxes {
@@ -930,12 +950,12 @@ impl Io<'_> {
     /// [`wait`](Self::wait)).
     pub fn sleep(&self, duration: std::time::Duration) -> Waited {
         self.may_block("sleep");
-        let deadline = std::time::Instant::now() + duration;
+        let deadline = okami_core::Instant::now() + duration;
         loop {
-            if self.interrupt.is_set() {
-                return Waited::Interrupted;
+            if let Some(over) = self.no_wait(false) {
+                return over;
             }
-            if std::time::Instant::now() >= deadline {
+            if okami_core::Instant::now() >= deadline {
                 return Waited::Ready;
             }
             self.interrupt.waiter.register();
@@ -960,6 +980,18 @@ impl Io<'_> {
     /// would stall them all (design §3a). A bug in the block.
     fn may_block(&self, what: &str) {
         assert!(!self.pooled, "Io::{what} in the Parallel phase: it runs on the shared pool and must not block (wait in Begin)");
+    }
+
+    /// How a wait that found nothing ends without waiting: interrupted, or
+    /// (taking turns) at once, as if its time were up or, without a time
+    /// limit, as if interrupted: a block that loops until its mail comes
+    /// gives up then.
+    fn no_wait(&self, limited: bool) -> Option<Waited> {
+        match (self.interrupt.is_set(), self.turns) {
+            (true, _) => Some(Waited::Interrupted),
+            (false, true) => Some(if limited { Waited::TimedOut } else { Waited::Interrupted }),
+            (false, false) => None,
+        }
     }
 
     /// Panics (and so switches the block off) on another block's

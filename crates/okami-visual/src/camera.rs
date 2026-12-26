@@ -1,4 +1,4 @@
-use glam::{Mat3, Mat4, Quat, Vec3, camera};
+use glam::{Mat3, Mat4, Quat, Vec2, Vec3, camera};
 use okami_asset::Transform;
 
 /// A camera, perspective or orthographic: a component of the scene. The renderer looks
@@ -12,8 +12,9 @@ use okami_asset::Transform;
 ///
 /// In a scene file: `[entity.Camera]` with any of `fov_y` (radians),
 /// `near`, `far`, `exposure`, `tonemap`, `gamma`, `projection`
-/// (`"perspective"` or `"orthographic"`) and `height` (an orthographic
-/// camera's view, in world units top to bottom); the rest as the default.
+/// (`"perspective"` or `"orthographic"`), `height` (an orthographic
+/// camera's view, in world units top to bottom) and `width` (at least this
+/// much of it across); the rest as the default.
 ///
 /// The scene is drawn in HDR (light may go past 1.0); `exposure` scales it
 /// (in stops: +1 doubles it) and `tonemap` brings it into what the screen
@@ -41,6 +42,10 @@ pub struct Camera {
     /// An orthographic camera's view, in world units from its bottom to
     /// its top (its width: by the target's aspect).
     pub height: f32,
+    /// At least this many world units across an orthographic camera's view:
+    /// on a target too narrow for it, `height` grows until they fit (a menu
+    /// in a phone's upright window). 0: as `height` gives.
+    pub width: f32,
 }
 
 /// How a [`Camera`] projects the scene. In a scene file:
@@ -97,6 +102,7 @@ impl Default for Camera {
             gamma: 1.0,
             projection: Projection::Perspective,
             height: 10.0,
+            width: 0.0,
         }
     }
 }
@@ -108,7 +114,7 @@ impl Camera {
         match self.projection {
             Projection::Perspective => camera::rh::proj::directx::perspective(self.fov_y, aspect, self.near, self.far),
             Projection::Orthographic => {
-                let half = self.height.max(f32::EPSILON) * 0.5;
+                let half = self.half_height_at(0.0, aspect).max(f32::EPSILON * 0.5);
                 let wide = half * aspect;
                 camera::rh::proj::directx::orthographic(-wide, wide, -half, half, self.near, self.far)
             }
@@ -116,19 +122,20 @@ impl Camera {
     }
 
     /// Half the view's height, in world units, at `depth` in front of the
-    /// camera: what everything sizing things on screen asks (shadow
+    /// camera, on a target of this `aspect` (width over height): what everything sizing things on screen asks (shadow
     /// cascades, the editor's gizmo and pan). An orthographic camera's is
     /// the same at every depth.
-    pub fn half_height_at(&self, depth: f32) -> f32 {
+    pub fn half_height_at(&self, depth: f32, aspect: f32) -> f32 {
         match self.projection {
             Projection::Perspective => depth * (self.fov_y * 0.5).tan(),
-            Projection::Orthographic => self.height * 0.5,
+            Projection::Orthographic => self.height.max(self.width / aspect.max(f32::EPSILON)) * 0.5,
         }
     }
 
-    /// World units per pixel at `depth`, on a target `pixels` tall.
-    pub fn world_per_pixel(&self, depth: f32, pixels: f32) -> f32 {
-        2.0 * self.half_height_at(depth) / pixels.max(1.0)
+    /// World units per pixel at `depth`, on a target of `size` pixels.
+    pub fn world_per_pixel(&self, depth: f32, size: Vec2) -> f32 {
+        let size = size.max(Vec2::ONE);
+        2.0 * self.half_height_at(depth, size.x / size.y) / size.y
     }
 }
 
@@ -358,10 +365,20 @@ mod tests {
         assert!((near.y - 1.0).abs() < 1e-5, "4 up is the top of a view 8 tall: {near}");
         assert!((near.x - 0.25).abs() < 1e-5, "2 across of a view 16 wide: {near}");
         assert!(near.z < far.z && (0.0..=1.0).contains(&near.z) && (0.0..=1.0).contains(&far.z));
-        assert_eq!(camera.half_height_at(1.0), camera.half_height_at(50.0));
-        assert!((camera.world_per_pixel(3.0, 800.0) - 0.01).abs() < 1e-6);
+        assert_eq!(camera.half_height_at(1.0, 2.0), camera.half_height_at(50.0, 2.0));
+        assert!((camera.world_per_pixel(3.0, Vec2::new(1600.0, 800.0)) - 0.01).abs() < 1e-6);
         let perspective = Camera::default();
-        assert!(perspective.half_height_at(2.0) > perspective.half_height_at(1.0));
+        assert!(perspective.half_height_at(2.0, 2.0) > perspective.half_height_at(1.0, 2.0));
+    }
+
+    /// `width`: a narrow target sees more height, a wide one none less.
+    #[test]
+    fn an_orthographic_camera_keeps_its_width_in_view() {
+        let camera: Camera = toml::from_str("projection = \"orthographic\"\nheight = 8.0\nwidth = 12.0").unwrap();
+        assert_eq!(camera.half_height_at(0.0, 2.0), 4.0, "16 across already");
+        assert_eq!(camera.half_height_at(0.0, 0.5), 12.0, "12 across, 24 tall");
+        let edge = camera.projection(0.5).project_point3(Vec3::new(6.0, 12.0, -1.0));
+        assert!((edge.x - 1.0).abs() < 1e-5 && (edge.y - 1.0).abs() < 1e-5, "{edge}");
     }
 
     /// The view is the inverse of where the entity is, and the same as

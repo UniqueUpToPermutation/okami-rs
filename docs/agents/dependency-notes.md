@@ -9,6 +9,8 @@ instead of guessing.
 | Crate | Version | Why |
 |---|---|---|
 | wgpu | 30.0 | Required by egui-wgpu 0.37 |
+| naga | 30.0 (`wgsl-in`) | wgpu's own version: wgpu doesn't re-export it on the web |
+| web-time | 1 | `okami_core::Instant` in the browser; the one winit uses there |
 | winit | 0.30 | Required by egui-wgpu 0.37 (0.31 is beta) |
 | glam | 0.34 (`bytemuck`, `serde` features) | `serde`: vectors and quaternions read from TOML arrays (scene files) |
 | bytemuck | 1 (`derive`) | Pod structs for GPU buffers |

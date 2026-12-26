@@ -10,9 +10,12 @@ crossbeam-queue.workspace = true
 okami-block.workspace = true
 okami-core.workspace = true
 log.workspace = true
-midir.workspace = true
 rtrb.workspace = true
 thiserror.workspace = true
+
+# MIDI devices: not in the browser (docs/design/web.md).
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+midir.workspace = true
 
 [dev-dependencies]
 env_logger.workspace = true

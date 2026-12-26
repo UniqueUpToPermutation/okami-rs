@@ -13,13 +13,23 @@ okami-core.workspace = true
 okami-ecs.workspace = true
 okami-io.workspace = true
 okami-vscode.workspace = true
-env_logger.workspace = true
 log.workspace = true
 # okami_engine::window: the window interface between modules.
 raw-window-handle.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 toml.workspace = true
+
+# The log goes to the terminal natively, to the console in a browser.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+env_logger.workspace = true
+
+# The browser's console, and downloading the project (src/web.rs).
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys.workspace = true
+wasm-bindgen.workspace = true
+wasm-bindgen-futures.workspace = true
+web-sys = { workspace = true, features = ["console", "Document", "Element", "Location", "Response", "UrlSearchParams", "Window"] }
 
 [dev-dependencies]
 # tests/template.rs runs a new project's sim. (A dev-dependency may point

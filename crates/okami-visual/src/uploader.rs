@@ -187,7 +187,7 @@ impl Block for GpuUploader {
         }
 
         // The meshes, and those this step draws still on their way waited for.
-        let deadline = std::time::Instant::now() + MESH_WAIT;
+        let deadline = okami_core::Instant::now() + MESH_WAIT;
         loop {
             for loaded in io.receive(self.meshes) {
                 known.meshes.insert(loaded.key);
@@ -205,7 +205,7 @@ impl Block for GpuUploader {
             if named.iter().all(|key| known.meshes.contains(key)) {
                 break;
             }
-            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            let left = deadline.saturating_duration_since(okami_core::Instant::now());
             if left.is_zero() || io.wait(self.meshes, Some(left)) != Waited::Ready {
                 break; // drawn without them (as before)
             }

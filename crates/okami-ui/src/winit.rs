@@ -46,6 +46,10 @@
 //!   starts the engine ([`Host::startup`]): the startup workstream runs
 //!   right there, on the main thread (where macOS wants GPU surfaces made
 //!   too). If anything fails, the loop ends and the engine shuts down.
+//! - **Without threads** (`[engine] threads = false`, or the browser;
+//!   docs/design/web.md) the loop also steps the other workstreams, a
+//!   [`Host::round`] each time the window is to be redrawn, and asks for
+//!   the next redraw at once: the display sets the pace (`vsync`).
 //! - **Shutdown also happens inside it** (`exiting`), so the window still
 //!   exists while the shutdown workstream runs.
 //! - No window system (a server, a test thread): `configure` fails, and
@@ -58,13 +62,13 @@ use std::{
         Arc, OnceLock,
         atomic::{AtomicU64, Ordering},
     },
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use ::winit::{
     application::ApplicationHandler,
     dpi::LogicalSize,
-    event::{ElementState, MouseScrollDelta, WindowEvent as WinitEvent},
+    event::{ElementState, MouseScrollDelta, TouchPhase, WindowEvent as WinitEvent},
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
     keyboard::{KeyCode, ModifiersState, PhysicalKey},
     window::{Fullscreen, Window, WindowAttributes, WindowId},
@@ -73,7 +77,7 @@ use okami_block::{
     Block, Child, Engine, Inbox, Io, MailSender, Out, Outbox, Ports, SHOULD_LOOP, Workstream, WorkstreamId,
 };
 use okami_core::{
-    Clock, InputEvent, Key, KeyEvent, Modifiers, MouseButton, PointerEvent, PointerEventKind, ScrollDelta, TextEvent,
+    Clock, InputEvent, Instant, Key, KeyEvent, Modifiers, MouseButton, PointerEvent, PointerEventKind, ScrollDelta, TextEvent,
     Timestamp, WindowEvent, WindowEventKind,
 };
 use serde::Deserialize;
@@ -311,8 +315,12 @@ impl Module for WinitModule {
         }
         let event_loop = create_event_loop()?;
         let title = if s.title.trim().is_empty() { cx.project().name().to_owned() } else { s.title.clone() };
-        let mut attributes =
-            Window::default_attributes().with_title(title).with_inner_size(LogicalSize::new(s.width, s.height));
+        let size = LogicalSize::new(s.width, s.height);
+        let attributes = Window::default_attributes().with_title(title);
+        #[cfg(not(target_arch = "wasm32"))]
+        let mut attributes = attributes.with_inner_size(size);
+        #[cfg(target_arch = "wasm32")]
+        let mut attributes = in_page(attributes, size);
         if s.fullscreen {
             attributes = attributes.with_fullscreen(Some(Fullscreen::Borderless(None)));
         }
@@ -380,12 +388,72 @@ struct WinitLoop {
 }
 
 impl HostLoop for WinitLoop {
-    fn run(self: Box<Self>, host: &mut Host<'_>) {
+    fn run(self: Box<Self>, host: &mut Host) {
         let WinitLoop { event_loop, mut app } = *self;
         app.next_update = Instant::now();
         if let Err(err) = event_loop.run_app(&mut Handler { app: &mut app, host }) {
             log::error!("winit: the event loop failed: {err}");
         }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn spawn(self: Box<Self>, host: Host) {
+        use ::winit::platform::web::EventLoopExtWebSys;
+        let WinitLoop { event_loop, mut app } = *self;
+        app.next_update = Instant::now();
+        event_loop.spawn_app(Spawned { app, host });
+    }
+}
+
+/// The loop in the browser: [`Handler`], owning what it handles (the page
+/// calls it long after [`HostLoop::spawn`] returned).
+#[cfg(target_arch = "wasm32")]
+struct Spawned {
+    app: App,
+    host: Host,
+}
+
+#[cfg(target_arch = "wasm32")]
+impl Spawned {
+    fn handler(&mut self) -> Handler<'_> {
+        Handler { app: &mut self.app, host: &mut self.host }
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+impl ApplicationHandler for Spawned {
+    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        self.handler().resumed(event_loop);
+    }
+
+    fn exiting(&mut self, event_loop: &ActiveEventLoop) {
+        self.handler().exiting(event_loop);
+    }
+
+    fn window_event(&mut self, event_loop: &ActiveEventLoop, window: WindowId, event: WinitEvent) {
+        self.handler().window_event(event_loop, window, event);
+    }
+
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        self.handler().about_to_wait(event_loop);
+    }
+}
+
+/// The id of the page's canvas to draw into ([`in_page`]).
+#[cfg(target_arch = "wasm32")]
+const CANVAS: &str = "okami";
+
+/// The window in the browser: the page's `<canvas id="okami">`, as large as
+/// the page lays it out, or a new canvas of the configured size added to
+/// the page.
+#[cfg(target_arch = "wasm32")]
+fn in_page(attributes: WindowAttributes, size: LogicalSize<u32>) -> WindowAttributes {
+    use ::winit::platform::web::WindowAttributesExtWebSys;
+    use web_sys::{HtmlCanvasElement, wasm_bindgen::JsCast};
+    let element = web_sys::window().and_then(|w| w.document()).and_then(|d| d.get_element_by_id(CANVAS));
+    match element.and_then(|e| e.dyn_into::<HtmlCanvasElement>().ok()) {
+        Some(canvas) => attributes.with_canvas(Some(canvas)),
+        None => attributes.with_append(true).with_inner_size(size),
     }
 }
 
@@ -428,12 +496,12 @@ impl App {
     }
 }
 
-struct Handler<'a, 'h> {
+struct Handler<'a> {
     app: &'a mut App,
-    host: &'a mut Host<'h>,
+    host: &'a mut Host,
 }
 
-impl ApplicationHandler for Handler<'_, '_> {
+impl ApplicationHandler for Handler<'_> {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.app.started {
             return;
@@ -466,6 +534,10 @@ impl ApplicationHandler for Handler<'_, '_> {
             if !self.host.startup() {
                 self.host.stop();
                 event_loop.exit();
+            } else if self.host.takes_turns()
+                && let Some(window) = &self.app.window
+            {
+                window.window.request_redraw(); // the first round
             }
         }
     }
@@ -476,6 +548,19 @@ impl ApplicationHandler for Handler<'_, '_> {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _window: WindowId, event: WinitEvent) {
+        if matches!(event, WinitEvent::RedrawRequested) {
+            if self.host.takes_turns() && !self.host.is_stopped() {
+                // Input that just came is seen by this very round.
+                if self.app.pending {
+                    self.app.step(Instant::now());
+                }
+                self.host.round();
+                if let Some(window) = &self.app.window {
+                    window.window.request_redraw();
+                }
+            }
+            return;
+        }
         let time = self.app.clock.now();
         if let (WinitEvent::Resized(size), Some(window)) = (&event, &self.app.window) {
             window.set_size(size.width, size.height);
@@ -548,6 +633,20 @@ fn translate(event: &WinitEvent, modifiers: &mut Modifiers, time: Timestamp, mut
             button: mouse_button(*button),
             pressed: *state == ElementState::Pressed,
         })),
+        // A finger is the left button: down where it lands, and nowhere once
+        // it's lifted (so nothing stays pointed at). Phones, in a web page.
+        WinitEvent::Touch(touch) => {
+            emit(pointer(PointerEventKind::Moved { x: touch.location.x as f32, y: touch.location.y as f32 }));
+            let button = |pressed| PointerEventKind::Button { button: MouseButton::Left, pressed };
+            match touch.phase {
+                TouchPhase::Started => emit(pointer(button(true))),
+                TouchPhase::Moved => {}
+                TouchPhase::Ended | TouchPhase::Cancelled => {
+                    emit(pointer(button(false)));
+                    emit(pointer(PointerEventKind::Left));
+                }
+            }
+        }
         WinitEvent::MouseWheel { delta, .. } => emit(pointer(PointerEventKind::Scrolled(match *delta {
             MouseScrollDelta::LineDelta(x, y) => ScrollDelta::Lines { x, y },
             MouseScrollDelta::PixelDelta(p) => ScrollDelta::Pixels { x: p.x as f32, y: p.y as f32 },
@@ -673,6 +772,25 @@ mod tests {
         let resized = translated(WinitEvent::Resized(PhysicalSize::new(800, 600)), &mut modifiers);
         assert_eq!(resized, [window_event(time, WindowEventKind::Resized { width: 800, height: 600 })]);
         assert!(translated(WinitEvent::RedrawRequested, &mut modifiers).is_empty());
+    }
+
+    #[test]
+    fn a_finger_is_the_left_button() {
+        use ::winit::event::Touch;
+        let touch = |phase| {
+            let location = PhysicalPosition::new(4.0, 8.0);
+            let event = WinitEvent::Touch(Touch { device_id: DeviceId::dummy(), phase, location, force: None, id: 1 });
+            let kinds = translated(event, &mut Modifiers::NONE.clone()).into_iter().map(|e| match e {
+                InputEvent::Pointer(p) => p.kind,
+                other => panic!("{other:?}"),
+            });
+            kinds.collect::<Vec<_>>()
+        };
+        let at = PointerEventKind::Moved { x: 4.0, y: 8.0 };
+        let button = |pressed| PointerEventKind::Button { button: MouseButton::Left, pressed };
+        assert_eq!(touch(TouchPhase::Started), [at, button(true)]);
+        assert_eq!(touch(TouchPhase::Moved), [at]);
+        assert_eq!(touch(TouchPhase::Ended), [at, button(false), PointerEventKind::Left]);
     }
 
     #[test]

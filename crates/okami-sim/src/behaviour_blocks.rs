@@ -1,5 +1,5 @@
 //! Blocks behaviours use that the interpreter doesn't do itself
-//! (docs/design/behaviours.md §8): the engine's (`mouse_ray`, `raycast`, `find_path`), and a game's
+//! (docs/design/behaviours.md §8): the engine's (`mouse_ray`, `raycast`, `find_path`, `load_scene`), and a game's
 //! own, described by an [`OpInfo`] and done by a Rust function
 //! ([`Game::behaviour_value`](crate::Game::behaviour_value),
 //! [`Game::behaviour_action`](crate::Game::behaviour_action),
@@ -133,10 +133,10 @@ impl BlockArgs<'_> {
         T::by_name(&self.text(pin)?)
     }
 
-    /// A name pin's.
+    /// A name pin's, or a value pin's given text.
     pub fn text(&self, pin: &str) -> Option<Arc<str>> {
         match self.get(pin) {
-            Some(Arg::Text(text)) => Some(text.clone()),
+            Some(Arg::Text(text) | Arg::Value(Value::Text(text))) => Some(text.clone()),
             _ => None,
         }
     }
@@ -195,6 +195,8 @@ impl std::fmt::Debug for TimelineSet {
 #[derive(Default)]
 pub struct BlockWrites {
     pub(crate) components: Vec<(Entity, Box<dyn DynamicValue>)>,
+    /// The scene to play instead (`load_scene`; the last wins).
+    pub(crate) scene: Option<Arc<str>>,
 }
 
 impl BlockWrites {
@@ -232,6 +234,9 @@ impl Default for BehaviourBlocks {
             if let Some(info) = catalogue::block(op) {
                 blocks.blocks.insert(info.op, (info, Run::Value(run)));
             }
+        }
+        if let Some(info) = catalogue::block("load_scene") {
+            blocks.blocks.insert(info.op, (info, Run::Action(Arc::new(load_scene))));
         }
         blocks
     }
@@ -297,6 +302,14 @@ impl BehaviourBlocks {
             Some((info, Run::Timeline(run))) => run(cx, &BlockArgs { info, args }),
             _ => None,
         }
+    }
+}
+
+/// `load_scene`: `scene` instead of what's playing.
+fn load_scene(_: &BlockContext<'_>, args: &BlockArgs<'_>, writes: &mut BlockWrites) {
+    match args.text("scene") {
+        Some(scene) => writes.scene = Some(scene),
+        None => log::warn!("load_scene: `scene` must be a scene's content path, as scenes/menu.scene.toml"),
     }
 }
 

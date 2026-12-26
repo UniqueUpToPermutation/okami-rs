@@ -124,6 +124,33 @@ pub const SIM_CLOCK: Tag<SimStep> = Tag::named("okami_sim::clock");
 /// there is none). Provided by [`DefaultScene`].
 pub const SCENE_STARTED: Tag<bool> = Tag::named("okami_sim::scene_started");
 
+/// Another scene instead of what's playing: a game block's mail
+/// (`#[outbox(requests = CHANGE_SCENE)] change: Outbox<ChangeScene>`), to
+/// [`DefaultScene`].
+pub const CHANGE_SCENE: Tag<ChangeScene> = Tag::named("okami_sim::change_scene");
+
+/// Play this scene from its start instead ([`CHANGE_SCENE`]): a content path,
+/// as `[modules.sim] scene` has it (`scenes/menu.scene.toml`). The same scene
+/// again starts it afresh.
+///
+/// What's playing goes on until the scene has loaded; then, in one step, every
+/// entity goes and the scene is made. One that doesn't load changes nothing
+/// (the log says why).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChangeScene {
+    pub scene: String,
+}
+
+impl ChangeScene {
+    pub fn to(scene: impl Into<String>) -> Self {
+        Self { scene: scene.into() }
+    }
+}
+
+/// From [`DefaultScene`] to [`SceneClock`]: another scene starts this step
+/// ([`ChangeScene`]), so the scene's time does too.
+pub const SCENE_CHANGED: Tag<bool> = Tag::named("okami_sim::scene_changed");
+
 /// A scene to start this step (`None`: none new): the game's default
 /// scene on its first step, Play's when the editor starts one. Provided by
 /// the workstream's Begin ([`SimBegin`], [`play::AwaitPlay`]), taken by

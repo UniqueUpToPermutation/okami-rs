@@ -20,15 +20,12 @@
 
 use std::time::Duration;
 
-use okami_block::{Block, Forwarder, Io, Out, Outbox, Ports, SHOULD_LOOP, Tag, Waited};
+use okami_block::{Block, Forwarder, Io, Out, Outbox, Ports, SHOULD_LOOP, Waited};
 use okami_core::{Clock, MidiEvent, PortId};
 
 use crate::midi::{MidiInputs, MidiSink};
 
-/// Live MIDI: provided by the inbox that plays it (the audio engine's
-/// `MidiSource`), requested by [`MidiDevices`]' `events` outbox, so the
-/// engine links them.
-pub const MIDI_IN: Tag<MidiEvent> = Tag::named("okami_io::midi_in");
+pub use crate::MIDI_IN;
 
 /// How often [`MidiDevices`] looks for inputs plugged in or out by
 /// default.

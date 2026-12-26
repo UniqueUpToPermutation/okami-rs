@@ -8,7 +8,7 @@ fn project(settings: &str) -> Project {
         kind: "sim".into(),
         settings: Settings::new(toml::from_str(settings).unwrap()),
     }];
-    let config = EngineConfig { modules, vscode: None, update_rate: 100.0, workers: None };
+    let config = EngineConfig { modules, vscode: None, update_rate: 100.0, workers: None, threads: true };
     Project::in_memory(std::env::temp_dir(), "test", config)
 }
 
@@ -83,4 +83,40 @@ fn a_default_scene_needs_content() {
     let runtime = Runtime::start(project("scene = \"scenes/main.scene.toml\""), &registry());
     assert_eq!(runtime.failed().len(), 1);
     assert!(runtime.failed()[0].error.contains("add content before the sim"), "{:?}", runtime.failed());
+}
+
+/// Counts the steps its Parallel phase takes.
+#[derive(okami_block::Ports)]
+struct Counts {
+    steps: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+}
+#[okami_block::block]
+impl okami_block::Block for Counts {
+    fn process(&mut self, _io: &okami_block::Io) {
+        self.steps.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+#[test]
+fn without_threads_and_a_renderer_the_world_stands_still_instead_of_hanging() {
+    let steps = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let mut registry = Registry::new();
+    let count = steps.clone();
+    okami_sim::register_with_game(&mut registry, move |game| {
+        let count = count.clone();
+        game.add("counts", move || Counts { steps: count.clone() });
+        Ok(())
+    });
+    let with_threads = project("deltas = 3");
+    let config = EngineConfig { threads: false, ..with_threads.engine().clone() };
+    let mut runtime = Runtime::start(Project::in_memory(std::env::temp_dir(), "test", config), &registry);
+    assert!(runtime.startup());
+    assert_eq!(runtime.turns().collect::<Vec<_>>(), [okami_sim::WORKSTREAM]);
+    for _ in 0..10 {
+        runtime.round();
+    }
+    // Its three deltas are sent, and none comes back.
+    assert_eq!(steps.load(std::sync::atomic::Ordering::Relaxed), 3);
+    assert_eq!(runtime.round_failures().count(), 0);
+    assert!(!runtime.finished());
 }

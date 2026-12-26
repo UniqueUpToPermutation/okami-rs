@@ -5,6 +5,9 @@
 // Run: `cargo run -p app` in a terminal. Debug: CodeLLDB
 // (vadimcn.vscode-lldb), as the project's launch.json "okami: debug current
 // scene" does. The scene is saved first: the app loads it from disk.
+// Run in a web browser (the globe): okami's `cargo xtask web` in a terminal,
+// which builds the page, serves it to this machine and opens it
+// (docs/design/web.md, step 5).
 "use strict";
 
 const fs = require("fs");
@@ -22,7 +25,7 @@ const SCENE_VAR = "OKAMI_SCENE";
  * the debugger's settings. A string (why not) when it can't be: not in a
  * project's own `content/`, or the project has no app crate.
  * @param {string} full an absolute path to a `.scene.toml` (or `.prefab.toml`)
- * @returns {{ dir: string, name: string, env: Record<string, string>, command: string, debug: object } | string}
+ * @returns {{ dir: string, name: string, env: Record<string, string>, command: string, web: string, debug: object } | string}
  */
 function launchFor(full) {
   if (!isScene(full)) return `${path.basename(full)} isn't a scene (a .scene.toml or .prefab.toml file).`;
@@ -40,6 +43,9 @@ function launchFor(full) {
     name,
     env,
     command: "cargo run -p app",
+    // The scene in the environment here too: a file's name in a shell's
+    // command could be read as more than a name.
+    web: `cargo run --quiet --manifest-path ${projects.cargoManifest(where.dir)} -p xtask -- web --dev --open`,
     debug: {
       name,
       type: "lldb",
@@ -58,6 +64,9 @@ function launchFor(full) {
 function register(context) {
   const vscode = require("vscode");
   const sceneEditor = require("./sceneEditor");
+
+  /** @type {import("vscode").Terminal | undefined} serving the last scene run in a browser */
+  let webTerminal;
 
   /** The scene shown, saved, and how to start it; undefined (said why) if it can't be. */
   async function prepare() {
@@ -85,6 +94,15 @@ function register(context) {
       const terminal = vscode.window.createTerminal({ name: launch.name, cwd: launch.dir, env: launch.env });
       terminal.show();
       terminal.sendText(launch.command);
+    }),
+    vscode.commands.registerCommand("okami.sceneRunWeb", async () => {
+      const launch = await prepare();
+      if (!launch) return;
+      // The terminal serves the page until it's closed: one at a time.
+      webTerminal?.dispose();
+      webTerminal = vscode.window.createTerminal({ name: `${launch.name} (web)`, cwd: launch.dir, env: launch.env });
+      webTerminal.show();
+      webTerminal.sendText(launch.web);
     }),
     vscode.commands.registerCommand("okami.sceneDebug", async () => {
       const launch = await prepare();

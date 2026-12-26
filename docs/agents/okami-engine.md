@@ -5,6 +5,10 @@ runtime and its threads, the project template.
 
 ## Files
 
+- `files.rs`: `Files` (a folder on disk, or one in a `Bundle`: `read`,
+  `folder`) and `Bundle` (a project's files in one, for the browser:
+  design/web.md, step 4). A module reads the project's files through
+  `Project::files()`, never `std::fs` with `root()`, or it won't run in a page.
 - `project.rs`: `Project` (`load(root)`, `vscode_address()` (`OKAMI_VSCODE`, else `[vscode] address`; shared by the runtime and the content builder; `None` always after `without_vscode()`, which the scene editor's helper uses: it talks to VS Code on its pipes), `find(start)` walks up to
   `okami.toml`, `in_memory` for tests), `EngineConfig::parse` (checks
   `engine.toml`; `deny_unknown_fields` on okami's own sections), `Settings`
@@ -65,6 +69,13 @@ runtime and its threads, the project template.
   tests): a warning when `workers` was set, else a debug line; never a
   failure. The
   startup log line says how many threads it has.
+- **Without threads** (`[engine] threads = false`, and always in the browser:
+  [web](../design/web.md) step 2): workstreams on `Schedule::Turn(Stage)` (the
+  sim, content, the renderer) are stepped by `Runtime::round`, once each in
+  stage order (`Simulate`, `Load`, `Draw`); `Host::round` from the window's
+  redraws, or `run`'s own loop, 60 a second. Nothing may wait in a round
+  (`Workstream::take_turns`). `Schedule::Thread` keeps its thread natively, and
+  fails startup in the browser. `Runtime::round_failures`: blocks switched off.
 - **Threads** (okami-block's `WorkstreamThread`): step back to back until
   halted or no block of the workstream asks any more
   (`Workstream::should_loop`: any `SHOULD_LOOP` output `true`).
@@ -85,7 +96,10 @@ runtime and its threads, the project template.
   `is_stopped`, `stop`, `shut_down`). It must call `startup()` once it's
   ready, and return if that says `false`. One per runtime: a second module
   asking is a failure. okami-ui's `winit` module uses it (winit's event
-  loop must own the main thread on some platforms).
+  loop must own the main thread on some platforms). `Host` owns the
+  `Runtime`, because a browser's loop outlives the call that starts it: there
+  `Runtime::spawn` hands the `Host` to `HostLoop::spawn` and returns
+  (design/web.md, step 3).
 - `modules/audio.rs`: `AudioModule` (`device`, `patch`, `gain_db`):
   `BlockAudioEngine::in_engine` with the shared engine; opens the device
   in `configure` (for its sample rate) and plays in `start`. No device →
@@ -131,7 +145,8 @@ runtime and its threads, the project template.
 - `lib.rs`: `main(registry)`: a project app's main. Project = first arg,
   else `OKAMI_PROJECT`, else found from the current directory; then
   `run_project(start, registry)` (for programs that know their project:
-  okami-examples).
+  okami-examples). In the browser: `okami.bundle`, downloaded (`web.rs`),
+  `?scene=` for `OKAMI_SCENE`.
 - **`OKAMI_SCENE`** (`SCENE_VAR`, 2026-12-11): `run_project` starts this
   scene instead of `[modules.sim] scene` (`Project::with_scene`: a content
   path, or a `.scene.toml` inside `content/` by any path; set on every
