@@ -86,7 +86,7 @@ module order (which has `render` before `sim`):
   that very step. With threads the sim runs up to `deltas − 1` steps ahead.
 - **Content comes after the sim, not before.** A mesh the sim makes in code
   (a CSG object's) reaches the renderer through content. The other way round
-  it'd come a frame late, and `GpuUploader` would wait its whole 100 ms for it.
+  it'd come a frame late, and `GpuUploader` would wait its whole `MESH_WAIT` for it.
 - What content loads for the sim (a scene) is seen a frame later: fine.
 
 `Schedule::Thread` stays, for a workstream that must have a thread because it
