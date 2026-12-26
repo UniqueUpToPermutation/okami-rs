@@ -4125,3 +4125,8 @@ What else was chosen, and why:
   began, so a tick begun after the sleep would have missed the keys pressed in it.
 - **`STEP_AGAIN`** rather than stepping several ticks inside one step: each tick
   stays a step, with its own frame, delta and mail.
+
+The default scene and the tick are edited in Project Settings (owner: "please make
+that editable and also default scene"), in a section drawn from the config's text
+like the collision layers. They aren't live settings: those are shown at once by the
+scene editor, and the sim reads these only as it starts, which the section says.

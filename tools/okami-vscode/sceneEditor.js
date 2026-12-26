@@ -17,7 +17,7 @@
 "use strict";
 
 const vscode = require("vscode");
-const { isScene, sceneStem } = require("./sceneFiles");
+const { sceneStem } = require("./sceneFiles");
 const path = require("path");
 const fs = require("fs");
 const crypto = require("crypto");
@@ -34,6 +34,7 @@ const properties = require("./propertiesView");
 const recentScenes = require("./recentScenes");
 const content = require("./content");
 const assetDrag = require("./assetDrag");
+const assetListing = require("./assetListing");
 const projectSettings = require("./projectSettings");
 const palette = require("./palette");
 const brushTypes = require("./brushTypes");
@@ -490,40 +491,12 @@ function attach(context, panel, document, dir, rel, file, log) {
   // (Not when it's opened for its tab: the content browser asked.)
   browse(!require("./sceneParts").waiting(document.uri.fsPath));
   // The content folder, for asset fields and their pickers: listed now and
-  // again a little after it changes (the key matches the content
-  // browser's, which its drags carry).
-  // Scenes' and libraries' texts go too (their generators' outputs are
-  // assets to pick: this one's as it is in the editor), and the built
-  // thumbnails' index (outputs' pictures).
+  // again a little after it changes (this scene as it is in the editor).
   const sendAssets = () => {
-    const { dirs, files } = content.scanContent(contentRoot);
-    const generators = (/** @type {string} */ p) => isScene(p) || p.endsWith(".gen.toml");
-    const listed = files.map(({ path: p, size, mtime, text }) => {
-      if (!generators(p)) return { path: p, size, mtime };
-      return { path: p, size, mtime, text: p === file ? textOf(document) : text };
-    });
-    const { items } = content.readThumbnails(out);
-    const listing = { root: projects.pathKey(contentRoot), dirs, files: listed, thumbnails: items };
-    properties.setContext(source, { type: "assets", listing });
+    properties.setContext(source, assetListing.assets(contentRoot, out, { file, text: textOf(document) }));
   };
   sendAssets();
-  /** @type {NodeJS.Timeout | undefined} */
-  let assetsTimer;
-  const assetsSoon = () => {
-    clearTimeout(assetsTimer);
-    assetsTimer = setTimeout(sendAssets, 300);
-  };
-  const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(contentRoot), "**/*"));
-  watcher.onDidCreate(assetsSoon);
-  watcher.onDidDelete(assetsSoon);
-  watcher.onDidChange(assetsSoon);
-  // The thumbnails, again whenever they're drawn (after each build).
-  const thumbnailWatcher = vscode.workspace.createFileSystemWatcher(
-    new vscode.RelativePattern(vscode.Uri.file(out), `${content.THUMBNAILS}/index.json`),
-  );
-  thumbnailWatcher.onDidChange(assetsSoon);
-  thumbnailWatcher.onDidCreate(assetsSoon);
-  thumbnailWatcher.onDidDelete(assetsSoon);
+  const assetsWatch = assetListing.watch(contentRoot, out, sendAssets);
   properties.track(source);
   properties.follow(source);
   panel.onDidChangeViewState(() => {
@@ -1105,9 +1078,7 @@ function attach(context, panel, document, dir, rel, file, log) {
     clearTimeout(sendTimer);
     // Values still waiting are written (the document outlives the tab).
     commit();
-    clearTimeout(assetsTimer);
-    watcher.dispose();
-    thumbnailWatcher.dispose();
+    assetsWatch.dispose();
     properties.forget(source);
     stop();
   });

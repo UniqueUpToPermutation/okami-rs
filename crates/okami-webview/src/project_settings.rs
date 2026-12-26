@@ -5,11 +5,20 @@
 //! that text (`[modules.<module>.<path>]`); an edit makes the file's new
 //! text here, with `toml_edit` (its comments and layout kept), and posts
 //! it back for the extension to write: one edit, one undo there.
+//!
+//! Above those, two sections read from the text alone: **Simulation** (the
+//! sim module's `scene` and `tick_rate`, which a game reads as it starts) and
+//! **Collision Layers**.
 
 use egui::{RichText, Ui};
 use okami_protocol::{content::PropertyValue, scene::SettingsSection};
 use okami_ui::{Property, PropertyChange, PropertyInspector, icons};
 use toml_edit::{DocumentMut, Item, Table, Value};
+
+use crate::{assets::file_field, entity::AssetsAt};
+
+/// The tick rate a fixed tick starts with.
+const TICK_RATE: f64 = 60.0;
 
 /// The project's live settings, as Properties shows them.
 pub struct SettingsView {
@@ -27,6 +36,8 @@ pub struct SettingsView {
     edits: Vec<String>,
     /// A collision layer's name being typed, to add.
     new_layer: String,
+    /// The tick rate being typed or dragged, until it's let go.
+    rate: Option<f64>,
 }
 
 impl SettingsView {
@@ -40,6 +51,7 @@ impl SettingsView {
             doc: DocumentMut::new(),
             edits: Vec::new(),
             new_layer: String::new(),
+            rate: None,
         };
         view.set_text(text);
         view
@@ -69,7 +81,7 @@ impl SettingsView {
         std::mem::take(&mut self.edits)
     }
 
-    pub fn ui(&mut self, ui: &mut Ui) {
+    pub fn ui(&mut self, ui: &mut Ui, assets: &mut AssetsAt<'_>) {
         ui.label(RichText::new(&self.title).heading());
         ui.weak("Project settings: config/engine.toml");
         ui.separator();
@@ -78,6 +90,7 @@ impl SettingsView {
             return;
         }
         // Read from the text: shown whether the helper has said the rest yet.
+        self.simulation_ui(ui, assets);
         self.collision_layers_ui(ui);
         if self.sections.is_empty() {
             ui.weak(self.note.as_deref().unwrap_or("This project's settings haven't been read yet."));
@@ -111,6 +124,71 @@ impl SettingsView {
         for (i, change) in changes {
             let section = self.sections[i].clone();
             self.apply(&section, &change);
+        }
+    }
+
+    /// How the game runs (`[modules.<sim>]`): the scene it starts with, and
+    /// its fixed tick, if it has one.
+    fn simulation_ui(&mut self, ui: &mut Ui, assets: &mut AssetsAt<'_>) {
+        let sim = Simulation::read(&self.doc);
+        let mut change = None;
+        egui::CollapsingHeader::new(RichText::new("Simulation").strong()).id_salt("simulation").default_open(true).show(ui, |ui| {
+            ui.weak("Used the next time the game starts.");
+            ui.horizontal(|ui| {
+                ui.label("Default scene").on_hover_text("The scene the game starts with (`scene`). ▶ in the scene editor plays the scene that's open.");
+                let clear = egui::Button::new(icons::CLOSE.to_string()).small();
+                if !sim.scene.is_empty() && ui.add(clear).on_hover_text("Start with no scene").clicked() {
+                    change = Some(PropertyChange::Reset { name: "scene".into() });
+                }
+            });
+            match assets.listing {
+                Some(listing) => {
+                    let shown = file_field(ui, &sim.scene, "scene", listing, assets.previews, &mut assets.reads);
+                    assets.open = assets.open.take().or(shown.open);
+                    if let Some(scene) = shown.chosen {
+                        change = Some(PropertyChange::Set { name: "scene".into(), value: PropertyValue::Text(scene) });
+                    }
+                }
+                // Its content folder isn't listed yet.
+                None => {
+                    ui.monospace(if sim.scene.is_empty() { "None" } else { &sim.scene });
+                }
+            }
+            ui.add_space(4.0);
+            let mut fixed = sim.tick_rate.is_some();
+            let tip = "Steps by the clock, each exactly as long, whatever the display's rate (`tick_rate`); drawn smoothly between them. Off: a step per frame drawn. ▶ in the scene editor always steps once per frame.";
+            if ui.checkbox(&mut fixed, "Fixed tick").on_hover_text(tip).changed() {
+                self.rate = None;
+                change = Some(if fixed {
+                    PropertyChange::Set { name: "tick_rate".into(), value: PropertyValue::Float(TICK_RATE) }
+                } else {
+                    PropertyChange::Reset { name: "tick_rate".into() }
+                });
+            }
+            if let Some(rate) = sim.tick_rate {
+                ui.horizontal(|ui| {
+                    ui.label("Ticks per second");
+                    let mut value = self.rate.unwrap_or(rate);
+                    let drag = egui::DragValue::new(&mut value).range(sim.slowest()..=1000.0).speed(0.5).max_decimals(3);
+                    let drag = ui.add(drag.update_while_editing(false));
+                    if drag.changed() {
+                        self.rate = Some(value);
+                    }
+                    // One edit (and one undo) once it's let go, not one a pixel.
+                    if !drag.dragged() && !drag.has_focus()
+                        && let Some(value) = self.rate.take()
+                        && value != rate
+                    {
+                        change = Some(PropertyChange::Set { name: "tick_rate".into(), value: PropertyValue::Float(value) });
+                    }
+                });
+                if sim.fixed_dt {
+                    ui.colored_label(ui.visuals().warn_fg_color, "`fixed_dt` is set too: the game won't start with both. Take it out of the file.");
+                }
+            }
+        });
+        if let Some(change) = change {
+            self.apply(&simulation(&self.doc), &change);
         }
     }
 
@@ -189,6 +267,40 @@ impl SettingsView {
             self.edits.push(text);
         }
     }
+}
+
+/// The Simulation section's values, as the file has them.
+#[derive(Debug, Default, PartialEq)]
+struct Simulation {
+    /// Empty: none.
+    scene: String,
+    tick_rate: Option<f64>,
+    max_dt: Option<f64>,
+    /// `fixed_dt` is there.
+    fixed_dt: bool,
+}
+
+impl Simulation {
+    fn read(doc: &DocumentMut) -> Self {
+        let Some(table) = section_table(doc, &simulation(doc)) else { return Self::default() };
+        let number = |name: &str| table.get(name).and_then(|i| i.as_float().or_else(|| Some(i.as_integer()? as f64)));
+        Self {
+            scene: table.get("scene").and_then(Item::as_str).unwrap_or_default().to_owned(),
+            tick_rate: number("tick_rate"),
+            max_dt: number("max_dt"),
+            fixed_dt: table.contains_key("fixed_dt"),
+        }
+    }
+
+    /// The fewest ticks a second okami-sim takes: one no longer than `max_dt`.
+    fn slowest(&self) -> f64 {
+        (1.0 / self.max_dt.filter(|dt| *dt > 0.0).unwrap_or(0.1)).ceil().clamp(1.0, 1000.0)
+    }
+}
+
+/// The sim module's own table, as a section to edit.
+fn simulation(doc: &DocumentMut) -> SettingsSection {
+    SettingsSection { module: sim_module(doc), path: Vec::new(), title: "Simulation".into(), properties: Vec::new() }
 }
 
 /// The collision matrix as the file has it.
@@ -517,6 +629,32 @@ mod tests {
         // The same value again changes nothing: no edit.
         view.apply(&shadows(), &PropertyChange::Set { name: "cascades".into(), value: PropertyValue::Int(2) });
         assert!(view.take_edits().is_empty());
+    }
+
+    #[test]
+    fn the_default_scene_and_the_tick_are_the_sim_modules() {
+        let change = |text: &str, change: PropertyChange| {
+            let mut doc: DocumentMut = text.parse().unwrap();
+            let section = simulation(&doc);
+            edit(&mut doc, &section, &change);
+            doc.to_string()
+        };
+        let set = |name: &str, value| PropertyChange::Set { name: name.into(), value };
+        let read = |text: &str| Simulation::read(&text.parse().unwrap());
+        let text = "[modules.game]\nkind = \"sim\"\nscene = \"scenes/a.scene.toml\" # first\nmax_dt = 0.05\n";
+        assert_eq!(read(text), Simulation { scene: "scenes/a.scene.toml".into(), max_dt: Some(0.05), ..Default::default() });
+        assert_eq!(read(text).slowest(), 20.0);
+        let text = change(text, set("scene", PropertyValue::Text("scenes/b.scene.toml".into())));
+        let text = change(&text, set("tick_rate", PropertyValue::Float(TICK_RATE)));
+        assert_eq!(text, "[modules.game]\nkind = \"sim\"\nscene = \"scenes/b.scene.toml\" # first\nmax_dt = 0.05\ntick_rate = 60.0\n");
+        assert_eq!(read(&text).tick_rate, Some(60.0));
+        // Off again, and no scene: gone from the file.
+        let text = change(&text, PropertyChange::Reset { name: "tick_rate".into() });
+        let text = change(&text, PropertyChange::Reset { name: "scene".into() });
+        assert_eq!(text, "[modules.game]\nkind = \"sim\"\nmax_dt = 0.05\n");
+        // Written by hand as a whole number.
+        assert_eq!(read("[modules.sim]\ntick_rate = 30\n").tick_rate, Some(30.0));
+        assert_eq!(read(""), Simulation::default());
     }
 
     #[test]

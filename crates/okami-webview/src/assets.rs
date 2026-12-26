@@ -649,14 +649,42 @@ pub fn asset_field(
     reads: &mut Vec<String>,
     drag_hover: Option<egui::Pos2>,
 ) -> AssetField {
+    field(ui, value, None, scene, listing, previews, reads, drag_hover)
+}
+
+/// [`asset_field`] for a file of the kind `kind` ([`kind_of`]) that needn't be
+/// one: empty, it says so, and picks one.
+pub fn file_field(
+    ui: &mut Ui,
+    value: &str,
+    kind: &str,
+    listing: &Listing,
+    previews: &mut Previews,
+    reads: &mut Vec<String>,
+) -> AssetField {
+    field(ui, value, Some(kind), "", listing, previews, reads, None)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn field(
+    ui: &mut Ui,
+    value: &str,
+    of: Option<&str>,
+    scene: &str,
+    listing: &Listing,
+    previews: &mut Previews,
+    reads: &mut Vec<String>,
+    drag_hover: Option<egui::Pos2>,
+) -> AssetField {
     let height = 40.0;
     let width = ui.available_width().max(120.0);
     let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::click());
     let drop_here = drag_hover.is_some_and(|p| rect.contains(p));
     let asset = AssetRef::of(value, listing, scene).unwrap_or_else(|| AssetRef::File(value.to_owned()));
     let found = asset.exists(listing);
-    let kind = asset.kind(listing);
+    let kind = of.map_or_else(|| asset.kind(listing), str::to_owned);
     let preview = listing.preview(&asset, previews, reads).cloned();
+    let none = value.is_empty();
     if ui.is_rect_visible(rect) {
         let visuals = ui.visuals().clone();
         let widget = if drop_here { &visuals.widgets.active } else { visuals.widgets.style(&response) };
@@ -666,22 +694,26 @@ pub fn asset_field(
         let square = Rect::from_min_size(rect.min + vec2(3.0, 3.0), Vec2::splat(height - 6.0));
         let missing = Preview::Failed(String::new());
         let (name, from) = match &asset {
+            AssetRef::File(_) if none => ("None".to_owned(), String::new()),
             AssetRef::File(path) => (file_name(path).to_owned(), parent(path).to_owned()),
             AssetRef::Output { file, name } if file == scene => (name.clone(), "this scene".to_owned()),
             AssetRef::Output { file, name } => (name.clone(), file.clone()),
         };
-        art(&painter, square, false, &asset.path(), if found { preview.as_ref() } else { Some(&missing) }, &visuals);
+        if !none {
+            art(&painter, square, false, &asset.path(), if found { preview.as_ref() } else { Some(&missing) }, &visuals);
+        }
         let left = square.right() + 8.0;
         let room = rect.right() - left - if found { 48.0 } else { 20.0 };
         let name = elided(ui, &name, FontId::proportional(13.0), visuals.strong_text_color(), room);
         painter.galley(egui::pos2(left, rect.top() + 4.0), name, visuals.strong_text_color());
         let below = match (&asset, found) {
+            _ if none => format!("Click to choose a {kind}"),
             (_, true) if from.is_empty() => kind.clone(),
             (_, true) => format!("{kind} · {from}"),
             (AssetRef::File(_), false) => "not in the content folder".to_owned(),
             (AssetRef::Output { .. }, false) => format!("no such output in {}", file_name(&from)),
         };
-        let color = if found { visuals.weak_text_color() } else { visuals.warn_fg_color };
+        let color = if found || none { visuals.weak_text_color() } else { visuals.warn_fg_color };
         let below = elided(ui, &below, FontId::proportional(11.0), color, room);
         painter.galley(egui::pos2(left, rect.top() + 21.0), below, color);
         painter.text(
@@ -695,7 +727,7 @@ pub fn asset_field(
     // After the field, so it's on top: a click on it doesn't open the picker.
     let button = Rect::from_center_size(egui::pos2(rect.right() - 32.0, rect.center().y), Vec2::splat(22.0));
     let open = found && open_button(ui, button, response.id.with("open"));
-    let response = response.on_hover_text(RichText::new(value).monospace());
+    let response = if none { response } else { response.on_hover_text(RichText::new(value).monospace()) };
 
     let popup_id = egui::Popup::default_response_id(&response);
     let was_open = egui::Popup::is_id_open(ui.ctx(), popup_id);

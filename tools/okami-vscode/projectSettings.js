@@ -10,6 +10,10 @@
 // (edited here, typed, undone) goes to the project's scene editors
 // (`config { text }`), which show it at once.
 //
+// Its Simulation section (the default scene, the fixed tick) is read from the
+// text, like the collision layers; the scene is picked from the project's
+// content folder, listed while the settings are shown (assetListing.js).
+//
 // Shown by the Projects view's "Project Settings" item and by selecting
 // its config/engine.toml in the Explorer.
 // With no scene open, nor ever opened, the project's app is asked for the
@@ -21,6 +25,9 @@ const vscode = require("vscode");
 const properties = require("./propertiesView");
 const { describeSettings } = require("./describeSettings");
 const { helperRun } = require("./sceneText");
+const assetListing = require("./assetListing");
+const content = require("./content");
+const projects = require("./projects");
 
 /** Where a project's live settings are. */
 const CONFIG = path.join("config", "engine.toml");
@@ -148,6 +155,11 @@ function projectFor(dir) {
   let project = shown.get(dir);
   if (project) return project;
   const key = `settings:${dir}`;
+  const root = content.contentDir(dir);
+  const out = projects.outputFolder(dir, content.CONTENT);
+  const list = () => properties.setContext(made.source, assetListing.assets(root, out));
+  /** @type {{ dispose: () => void } | null} */
+  let watching = null;
   /** @type {Project} */
   const made = {
     dir,
@@ -159,7 +171,20 @@ function projectFor(dir) {
       handle: (message) => {
         if (message && message.type === "settings_edit" && typeof message.text === "string") {
           edit(made, message.text, "undo", true).catch((err) => log.appendLine(`project settings: ${err}`));
+        } else if (message && message.type === "read") {
+          // The default scene's picture, and those in its picker.
+          properties.send(content.readAsset(root, out, message.path));
+        } else if (message && message.type === "open") {
+          require("./contentPanel")
+            .openAsset(dir, content.CONTENT, message.path, message.column)
+            .catch((/** @type {any} */ err) => log.appendLine(`open ${message.path}: ${err}`));
         }
+      },
+      // The content folder's listed and watched only while it can be seen.
+      shown: (on) => {
+        if (watching) watching.dispose();
+        watching = on ? assetListing.watch(root, out, list) : null;
+        if (on) list();
       },
       undo: () => step(made, "undo"),
       redo: () => step(made, "redo"),

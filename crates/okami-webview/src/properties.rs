@@ -138,7 +138,7 @@ pub enum PropertiesMessage {
         #[serde(default)]
         note: Option<String>,
     },
-    /// The content folder of the scene editor followed.
+    /// The content folder of the scene editor, or the project's settings, followed.
     Assets {
         listing: Listing,
     },
@@ -436,7 +436,12 @@ impl PropertiesApp {
                 Shown::Content(..) => self.content(ui),
                 Shown::Machine(form) => form.ui(ui),
                 Shown::Behaviour(form) => form.ui(ui),
-                Shown::Settings(view, _) => view.ui(ui),
+                Shown::Settings(view, _) => {
+                    let mut assets =
+                        AssetsAt { listing: self.assets.as_ref(), previews: &mut self.previews, reads: Vec::new(), open: None };
+                    view.ui(ui, &mut assets);
+                    (reads, open) = (assets.reads, assets.open);
+                }
                 Shown::Entity(view, _) => {
                     let mut assets =
                         AssetsAt { listing: self.assets.as_ref(), previews: &mut self.previews, reads: Vec::new(), open: None };
