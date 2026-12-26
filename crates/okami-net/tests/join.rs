@@ -1,0 +1,201 @@
+//! Hosting and joining, by the module, over real sockets on this computer: a sim that
+//! only writes down what it's told stands in for the game.
+
+use std::{
+    net::{Ipv4Addr, UdpSocket},
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+
+use okami_block::{Block, Inbox, Io, Out, Outbox, Ports, SHOULD_LOOP, Workstream};
+use okami_ecs::Role;
+use okami_engine::{Configure, EngineConfig, Module, ModuleConfig, ModuleError, Project, Registry, Runtime, Schedule, Settings};
+use okami_net::{ToGuest, ToHost, encode, decode};
+use okami_sim::{CHANGE_SCENE, ChangeScene, PLAYERS, PlayerChange, ROLE, SCENE_PLAYING, TIMING, Timing};
+
+/// What the sim was told, and the scenes it's to say it plays.
+#[derive(Default, Debug)]
+struct Told {
+    role: Option<Role>,
+    timing: Option<Timing>,
+    scenes: Vec<String>,
+    players: Vec<PlayerChange>,
+    play: Vec<&'static str>,
+}
+
+#[derive(Ports)]
+struct FakeSim {
+    told: Arc<Mutex<Told>>,
+    #[inbox(provides = ROLE)]
+    role: Inbox<Role>,
+    #[inbox(provides = TIMING)]
+    timing: Inbox<Timing>,
+    #[inbox(provides = PLAYERS)]
+    players: Inbox<PlayerChange>,
+    #[inbox(provides = CHANGE_SCENE)]
+    scene: Inbox<ChangeScene>,
+    #[outbox(provides = SCENE_PLAYING)]
+    playing: Outbox<String>,
+    #[output(provides = SHOULD_LOOP)]
+    again: Out<bool>,
+}
+
+#[okami_block::block]
+impl Block for FakeSim {
+    fn process(&mut self, io: &Io) {
+        let mut told = self.told.lock().unwrap();
+        told.role = io.receive(self.role).last().or(told.role);
+        told.timing = io.receive(self.timing).last().or(told.timing);
+        told.players.extend(io.receive(self.players));
+        told.scenes.extend(io.receive(self.scene).filter(|s| s.from_host).map(|s| s.scene));
+        for scene in told.play.drain(..) {
+            io.send(self.playing, scene.to_owned());
+        }
+        *io.write(self.again) = true;
+    }
+}
+
+struct FakeSimModule(Arc<Mutex<Told>>);
+
+impl Module for FakeSimModule {
+    fn configure(&mut self, cx: &mut Configure<'_>) -> Result<(), ModuleError> {
+        let sim = FakeSim {
+            told: self.0.clone(),
+            role: Inbox::default(),
+            timing: Inbox::default(),
+            players: Inbox::default(),
+            scene: Inbox::default(),
+            playing: Outbox::default(),
+            again: Out::default(),
+        };
+        cx.add_workstream("sim", Workstream::build(sim)?, Schedule::Turn(okami_engine::Stage::Simulate))?;
+        Ok(())
+    }
+}
+
+/// A program: its engine, the sim stepped by [`Program::until`], the network on threads.
+struct Program {
+    runtime: Runtime,
+    told: Arc<Mutex<Told>>,
+}
+
+impl Program {
+    fn start(project: &str, network: &str) -> Self {
+        let told = Arc::new(Mutex::new(Told::default()));
+        let mut registry = Registry::new();
+        let given = told.clone();
+        registry.add("sim", move |_| Ok(Box::new(FakeSimModule(given.clone()))));
+        okami_net::register(&mut registry);
+        let module = |name: &str, settings: &str| ModuleConfig {
+            name: name.into(),
+            kind: name.into(),
+            settings: Settings::new(settings.parse().unwrap()),
+        };
+        let mut config = EngineConfig::parse("[engine]\nmodules = []").unwrap();
+        config.modules = vec![module("sim", "server_tick_rate = 30.0"), module("network", network)];
+        (config.vscode, config.threads) = (None, false);
+        let mut runtime = Runtime::start(Project::in_memory(".", project, config), &registry);
+        runtime.startup();
+        assert_eq!(runtime.failed().first().map(|f| f.to_string()), None);
+        Self { runtime, told }
+    }
+
+    fn told<T>(&self, of: impl Fn(&Told) -> T) -> T {
+        of(&self.told.lock().unwrap())
+    }
+}
+
+/// Step `programs`' sims until `done`, for ten seconds at most.
+fn until(programs: &mut [&mut Program], what: &str, done: impl Fn(&[&mut Program]) -> bool) {
+    let start = Instant::now();
+    while !done(programs) {
+        assert!(start.elapsed() < Duration::from_secs(10), "never: {what}; told: {:#?}", programs.iter().map(|p| p.told.clone()).collect::<Vec<_>>());
+        programs.iter_mut().for_each(|p| p.runtime.round());
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// A port nobody has (just now).
+fn port() -> u16 {
+    UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap().local_addr().unwrap().port()
+}
+
+/// A bad network, both ways: messages late, out of order, and many lost.
+const BAD: &str = "pretend = { delay = 20.0, jitter = 30.0, loss = 30.0 }";
+
+#[test]
+fn guests_join_follow_the_host_and_leave() {
+    let port = port();
+    let joining = format!("join = \"127.0.0.1:{port}\"\n{BAD}");
+    // Joining before there's a host: it asks until there is.
+    let mut second = Program::start("demo", &joining);
+    let mut host = Program::start("demo", &format!("host = \"127.0.0.1\"\nport = {port}\n{BAD}"));
+    host.told.lock().unwrap().play.push("scenes/menu.scene.toml");
+    let fixed = Some(Timing::Fixed { rate: Some(30.0) });
+    until(&mut [&mut host, &mut second], "the second joins", |p| {
+        p[1].told(|t| t.scenes == ["scenes/menu.scene.toml"]) && p[0].told(|t| !t.players.is_empty())
+    });
+    assert_eq!(host.told(|t| (t.role, t.timing)), (Some(Role::Host { player: 1 }), fixed));
+    assert_eq!(second.told(|t| (t.role, t.timing)), (Some(Role::Client { player: 2 }), fixed));
+    assert_eq!(host.told(|t| t.players.clone()), [PlayerChange::Joined(2)]);
+
+    // A third; everybody hears of it. The host goes to another scene, and to it again.
+    let mut third = Program::start("demo", &joining);
+    host.told.lock().unwrap().play.push("scenes/level.scene.toml");
+    until(&mut [&mut host, &mut second, &mut third], "the third joins", |p| {
+        p[2].told(|t| t.scenes.last().is_some_and(|s| s.contains("level")) && t.players.len() == 2)
+            && p[1].told(|t| t.players.len() == 2 && t.scenes.len() == 2)
+    });
+    assert_eq!(third.told(|t| t.role), Some(Role::Client { player: 3 }));
+    host.told.lock().unwrap().play.push("scenes/level.scene.toml");
+    until(&mut [&mut host, &mut second, &mut third], "the level again", |p| p[1].told(|t| t.scenes.len() == 3));
+
+    // The second says goodbye, or if that's lost isn't heard any more: its number is
+    // free for whoever's next.
+    second.runtime.shut_down();
+    until(&mut [&mut host, &mut third], "the second has gone", |p| {
+        [0, 1].iter().all(|&i| p[i].told(|t| t.players.last() == Some(&PlayerChange::Left(2))))
+    });
+    let mut fourth = Program::start("demo", &joining);
+    until(&mut [&mut host, &mut fourth], "another joins", |p| p[1].told(|t| t.role.is_some()));
+    assert_eq!(fourth.told(|t| t.role), Some(Role::Client { player: 2 }));
+
+    // The host goes: the game goes on alone, the others' players off.
+    host.runtime.shut_down();
+    until(&mut [&mut fourth], "alone again", |p| p[0].told(|t| t.role == Some(Role::Alone)));
+    assert_eq!(fourth.told(|t| t.timing), Some(Timing::Variable));
+    let on = fourth.told(|t| {
+        t.players.iter().fold(std::collections::BTreeSet::from([1]), |mut on, change| {
+            match change {
+                PlayerChange::Joined(n) => on.insert(*n),
+                PlayerChange::Left(n) => on.remove(n),
+            };
+            on
+        })
+    });
+    assert_eq!(on, [1].into());
+    third.runtime.shut_down();
+    fourth.runtime.shut_down();
+}
+
+/// Anybody can send anything to a host.
+#[test]
+fn a_host_stands_nonsense_and_refuses_another_game() {
+    let port = port();
+    let mut host = Program::start("demo", &format!("host = \"127.0.0.1\"\nport = {port}"));
+    let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    socket.connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+    for nonsense in [&b""[..], b"hello", b"okam", b"okam\x01\x00{\"Join\":", &[0xff; 1200]] {
+        socket.send(nonsense).unwrap();
+    }
+    let mut buffer = [0; 2048];
+    let mut ask = |project: &str| {
+        socket.send(&encode(&ToHost::Join { run: 7, project: project.into() })).unwrap();
+        let length = socket.recv(&mut buffer).unwrap();
+        decode::<ToGuest>(&buffer[..length]).unwrap().unwrap()
+    };
+    assert!(matches!(ask("another"), ToGuest::Refused { run: 7, .. }));
+    assert_eq!(ask("demo"), ToGuest::Welcome { run: 7, player: 2, tick_rate: 30.0 });
+    host.runtime.shut_down();
+}

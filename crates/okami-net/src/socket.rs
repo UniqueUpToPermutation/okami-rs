@@ -1,0 +1,140 @@
+//! The UDP socket as blocks: [`ReadSocket`], [`WriteSocket`], and
+//! [`AwaitPackets`], which waits for what's read.
+
+use std::{
+    io::ErrorKind,
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket},
+    sync::Arc,
+    time::Duration,
+};
+
+use okami_block::{Block, In, Inbox, Io, Out, Outbox, Ports, SHOULD_LOOP, Tag, Waited};
+
+/// One message on the network, and who it's from (heard) or for (sent).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Datagram {
+    pub peer: SocketAddr,
+    pub bytes: Vec<u8>,
+}
+
+/// What came since the step before.
+pub const HEARD: Tag<Vec<Datagram>> = Tag::named("okami_net::heard");
+/// What this step says.
+pub const OUTGOING: Tag<Vec<Datagram>> = Tag::named("okami_net::outgoing");
+/// What goes out now: what was said, once the pretend network is done with it.
+pub const ON_THE_WIRE: Tag<Vec<Datagram>> = Tag::named("okami_net::on_the_wire");
+
+/// Bigger than any datagram can be: none is cut short.
+const BUFFER: usize = 1 << 16;
+
+/// Hears the network: waits for a datagram and mails it on.
+///
+/// A workstream of its own (`network-reader`) because waiting on a socket blocks the
+/// thread, and mail can't wake it. One step, one datagram. Shutting down sends
+/// the socket an empty datagram from itself, which ends the wait.
+#[derive(Ports)]
+pub struct ReadSocket {
+    socket: Arc<UdpSocket>,
+    buffer: Vec<u8>,
+    #[outbox]
+    pub heard: Outbox<Datagram>,
+    #[output(provides = SHOULD_LOOP)]
+    pub again: Out<bool>,
+}
+
+impl ReadSocket {
+    pub fn new(socket: Arc<UdpSocket>) -> Self {
+        Self { socket, buffer: vec![0; BUFFER], heard: Outbox::default(), again: Out::default() }
+    }
+}
+
+#[okami_block::block]
+impl Block for ReadSocket {
+    fn process(&mut self, io: &Io) {
+        let (waking, buffer) = (self.socket.clone(), &mut self.buffer);
+        match io.blocking(move || wake(&waking), || self.socket.recv_from(buffer)) {
+            None | Some(Ok((0, _))) => {}
+            Some(Ok((length, peer))) => io.send(self.heard, Datagram { peer, bytes: self.buffer[..length].to_vec() }),
+            // Windows says so when something sent earlier reached nobody:
+            // silence tells us that anyway.
+            Some(Err(err)) if matches!(err.kind(), ErrorKind::ConnectionReset | ErrorKind::Interrupted) => {}
+            Some(Err(err)) => {
+                log::warn!("network: reading: {err}");
+                // Not again and again, as fast as it fails.
+                let _ = io.sleep(Duration::from_millis(500));
+            }
+        }
+        *io.write(self.again) = !io.is_interrupted();
+    }
+}
+
+/// End a wait on `socket` in another thread. (A UDP socket can't be shut
+/// down as a TCP one can.)
+fn wake(socket: &UdpSocket) {
+    let Ok(mut to) = socket.local_addr() else { return };
+    if to.ip().is_unspecified() {
+        to.set_ip(match to.ip() {
+            IpAddr::V4(_) => Ipv4Addr::LOCALHOST.into(),
+            IpAddr::V6(_) => Ipv6Addr::LOCALHOST.into(),
+        });
+    }
+    if let Err(err) = socket.send_to(&[], to) {
+        log::warn!("network: can't wake the reader: {err}");
+    }
+}
+
+/// Keeps the `network` workstream asleep until a datagram comes, or it's time
+/// to say something: the network's Begin phase. Hands on what came ([`HEARD`]).
+#[derive(Ports)]
+pub struct AwaitPackets {
+    /// The longest it sleeps.
+    longest: Duration,
+    #[inbox]
+    pub arrived: Inbox<Datagram>,
+    #[output(provides = HEARD)]
+    pub heard: Out<Vec<Datagram>>,
+}
+
+impl AwaitPackets {
+    pub fn new(longest: Duration) -> Self {
+        Self { longest, arrived: Inbox::default(), heard: Out::default() }
+    }
+}
+
+#[okami_block::block]
+impl Block for AwaitPackets {
+    fn process(&mut self, io: &Io) {
+        let mut heard = io.write(self.heard);
+        heard.clear();
+        if io.wait(self.arrived, Some(self.longest)) != Waited::Interrupted {
+            heard.extend(io.receive(self.arrived));
+        }
+    }
+}
+
+/// Sends what goes out ([`ON_THE_WIRE`]). Handing a datagram to the system
+/// doesn't wait for the other end, so this needs no thread of its own. One that can't be
+/// sent is as good as lost, which can always happen.
+#[derive(Ports)]
+pub struct WriteSocket {
+    socket: Arc<UdpSocket>,
+    #[input(requests = ON_THE_WIRE)]
+    pub datagrams: In<Vec<Datagram>>,
+}
+
+impl WriteSocket {
+    pub fn new(socket: Arc<UdpSocket>) -> Self {
+        Self { socket, datagrams: In::default() }
+    }
+}
+
+#[okami_block::block]
+impl Block for WriteSocket {
+    fn process(&mut self, io: &Io) {
+        for datagram in io.read(self.datagrams).iter() {
+            if let Err(err) = self.socket.send_to(&datagram.bytes, datagram.peer) {
+                log::debug!("network: to {}: {err}", datagram.peer);
+            }
+        }
+    }
+}

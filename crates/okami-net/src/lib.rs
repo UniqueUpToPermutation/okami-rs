@@ -1,0 +1,58 @@
+//! # okami-net
+//!
+//! Playing together (docs/design/multiplayer.md): one program **hosts**, others
+//! **join** it, over UDP. The host's sim is the truth, and its player plays in it
+//! directly; a program that joined plays the scene the host does, as the player it
+//! was given.
+//!
+//! ```text
+//!  network-reader (its own thread)
+//!     ReadSocket: waits for a datagram ──mail──▶ network
+//!  network (Phased; its own thread)
+//!  ├─ begin     AwaitPackets: waits for datagrams, or until something is due
+//!  ├─ parallel  Session
+//!  │   ├─ host | guest      who's here, what they're told ──mail──▶ sim (ROLE, TIMING, PLAYERS, CHANGE_SCENE)
+//!  │   ├─ pretend network   delays and loses what's sent, to test with
+//!  │   └─ write socket      sends
+//!  └─ end       Repeat
+//! ```
+//!
+//! Only `read socket` and `write socket` know it's UDP: a browser's transport
+//! would replace those two.
+//!
+//! **UDP** loses messages, repeats them, and brings them in another order. So nothing
+//! here waits for one to arrive: whoever joins asks until it's answered; the host
+//! says what is ([`ToGuest::Now`]) again and again, numbered, and an older one than
+//! the last heard is dropped; silence for [`SILENCE`] means gone.
+//!
+//! The `network` module ([`register`]) does nothing unless it's told to
+//! host or join: `[modules.network] host` or `join`, or for one run the environment
+//! variables [`HOST_VAR`] and [`JOIN_VAR`].
+
+mod guest;
+mod host;
+mod message;
+mod module;
+mod pretend;
+mod socket;
+
+pub use guest::Guest;
+pub use host::Host;
+pub use message::{MAX_DATAGRAM, ToGuest, ToHost, VERSION, decode, encode};
+pub use module::{HOST_VAR, JOIN_VAR, NetworkModule, NetworkSettings, PRETEND_VAR, READER, Session, WORKSTREAM};
+pub use pretend::{Pretend, PretendNetwork};
+pub use socket::{AwaitPackets, Datagram, HEARD, ON_THE_WIRE, OUTGOING, ReadSocket, WriteSocket};
+
+use std::time::Duration;
+
+/// How often the host says what is, and a guest that it's there: also how soon a
+/// lost message is made up for.
+pub const TELL_EVERY: Duration = Duration::from_millis(100);
+
+/// Nothing heard from the other end for this long: it's gone.
+pub const SILENCE: Duration = Duration::from_secs(5);
+
+/// Make the `network` module available to `config/engine.toml`.
+pub fn register(registry: &mut okami_engine::Registry) {
+    registry.add("network", |settings| Ok(Box::new(NetworkModule::new(settings.parse()?))));
+}

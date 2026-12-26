@@ -37,7 +37,7 @@ impl Component for Predicted {}
 /// A scene holds as many as can play it, those but the first
 /// [`Disabled`](crate::Disabled) until somebody joins.
 ///
-/// On a client only its own ([`World::own_player`]) is [`Predicted`], whatever the
+/// On a client only its own ([`World::role`]) is [`Predicted`], whatever the
 /// file says: what the others do there is known when the server tells.
 ///
 /// ```toml
@@ -57,6 +57,20 @@ impl Default for PlayedBy {
 }
 
 impl Component for PlayedBy {}
+
+/// What a program is to the others playing the same game
+/// ([`World::role`]; docs/design/multiplayer.md §1).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Role {
+    /// Nobody else plays.
+    #[default]
+    Alone,
+    /// Its world is the truth, and `player` plays in it directly.
+    Host { player: u32 },
+    /// It steps `player` ahead of what the host tells. A number the scene
+    /// has no player for **spectates**: nothing is its own.
+    Client { player: u32 },
+}
 
 impl World {
     /// `entity` or the nearest above it with a `T`.
@@ -84,28 +98,35 @@ impl World {
         self.marked_by::<Predicted>(entity).is_some() && !self.is_client(entity) && !self.is_anothers(entity)
     }
 
-    /// Whether `entity` is played by somebody at another computer.
+    /// Whether `entity` is stepped only by the server: another player's, on a client.
     fn is_anothers(&self, entity: Entity) -> bool {
-        let Some(own) = self.own_player else { return false };
-        self.marked_by::<PlayedBy>(entity).and_then(|e| self.get::<PlayedBy>(e)).is_some_and(|player| player.player != own)
+        matches!(self.role, Role::Client { player } if self.is_played_by_another(entity, player))
     }
 
-    /// Which player ([`PlayedBy`]) is this client's own; `None`: this isn't a server's client
-    /// (it's played alone, or is the server). It's about who's looking, not the
-    /// game's state: snapshots don't have it.
-    pub fn own_player(&self) -> Option<u32> {
-        self.own_player
+    /// Whether `entity` is a player's ([`PlayedBy`]), and not `player`'s.
+    fn is_played_by_another(&self, entity: Entity, player: u32) -> bool {
+        self.marked_by::<PlayedBy>(entity).and_then(|e| self.get::<PlayedBy>(e)).is_some_and(|p| p.player != player)
     }
 
-    pub fn set_own_player(&mut self, number: Option<u32>) {
-        self.own_player = number;
+    /// What this program is to the others playing. It's about who's looking, not
+    /// the game's state: snapshots don't have it.
+    pub fn role(&self) -> Role {
+        self.role
+    }
+
+    pub fn set_role(&mut self, role: Role) {
+        self.role = role;
     }
 
     /// Whether the signals of the controllers here reach `entity`. Played alone,
-    /// all do. On a client only those it steps ahead ([`is_predicted`](Self::is_predicted)),
-    /// so not another's player, and its own [`Client`] entities.
+    /// all do. A host's reach no other player's. A client's reach only what it steps
+    /// ahead ([`is_predicted`](Self::is_predicted)), and its own [`Client`] entities.
     pub fn is_controlled_here(&self, entity: Entity) -> bool {
-        self.own_player.is_none() || self.is_predicted(entity) || self.is_client(entity)
+        match self.role {
+            Role::Alone => true,
+            Role::Host { player } => !self.is_played_by_another(entity, player),
+            Role::Client { .. } => self.is_predicted(entity) || self.is_client(entity),
+        }
     }
 
     /// Whether this frame was stepped before, and the world gone back since
@@ -189,7 +210,7 @@ mod tests {
     }
 
     #[test]
-    fn on_a_client_only_its_own_player_is_predicted_and_controlled() {
+    fn a_clients_and_a_hosts_keys_reach_only_their_own_player() {
         let mut world = World::new();
         let players = [1, 2].map(|number| {
             let player = spawn(&mut world, 0, None);
@@ -204,14 +225,17 @@ mod tests {
         let all = [players[0], players[1], hat, pad, cursor, score];
         assert_eq!(all.map(|e| world.is_predicted(e)), [true, true, true, true, false, false], "alone");
         assert_eq!(all.map(|e| world.is_controlled_here(e)), [true; 6], "alone");
-        world.set_own_player(Some(2));
+        world.set_role(Role::Host { player: 1 });
+        assert_eq!(all.map(|e| world.is_predicted(e)), [true, true, true, true, false, false], "a host steps everybody");
+        assert_eq!(all.map(|e| world.is_controlled_here(e)), [true, false, false, true, true, true]);
+        world.set_role(Role::Client { player: 2 });
         assert_eq!(all.map(|e| world.is_predicted(e)), [false, true, true, true, false, false]);
         assert_eq!(all.map(|e| world.is_controlled_here(e)), [false, true, true, true, true, false]);
         let snapshot = world.snapshot();
-        world.set_own_player(Some(1));
+        world.set_role(Role::Client { player: 1 });
         world.load_snapshot(&snapshot);
-        assert_eq!(world.own_player(), Some(1), "not the game's state");
-        world.set_own_player(Some(3));
+        assert_eq!(world.role(), Role::Client { player: 1 }, "not the game's state");
+        world.set_role(Role::Client { player: 3 });
         assert_eq!(all.map(|e| world.is_controlled_here(e)), [false, false, false, true, true, false], "a spectator");
     }
 

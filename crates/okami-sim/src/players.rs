@@ -4,18 +4,16 @@
 use std::collections::BTreeMap;
 
 use okami_block::{Block, In, Inbox, Io, Out, Ports, Tag};
-use okami_ecs::{Disabled, PlayedBy, Query, Store};
+use okami_ecs::{Disabled, PlayedBy, Query, Role, Store};
 
 /// Where the sim hears who joins and leaves
 /// (`#[outbox(requests = PLAYERS)] players: Outbox<PlayerChange>`). The server's:
 /// its clients get it with the state.
 pub const PLAYERS: Tag<PlayerChange> = Tag::named("okami_sim::players");
 
-/// Where a client's sim hears which player ([`PlayedBy`]) is its own
-/// (`World::own_player`); `None`: it left the server, and is played alone. A
-/// number the scene has no player for **spectates**: nothing is its own, so its
-/// controllers reach nobody.
-pub const OWN_PLAYER: Tag<Option<u32>> = Tag::named("okami_sim::own_player");
+/// Where the sim hears what it is to the others playing ([`okami_ecs::World::role`]):
+/// it hosts them, it joined a host, or it's played alone (again).
+pub const ROLE: Tag<Role> = Tag::named("okami_sim::role");
 
 /// Somebody joined, or left.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

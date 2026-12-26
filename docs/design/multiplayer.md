@@ -61,14 +61,19 @@ alone, and may join a server and leave it again.
 | Role | Timing |
 |---|---|
 | `alone` | `Variable`: a step per frame drawn. The least lag |
-| `server` (no window), `client`, `host` (a server and a client in one process) | `Fixed`: a tick rate, the renderer decoupled |
+| `host`, `client`; later `server` (a host with no window and no player of its own) | `Fixed`: a tick rate, the renderer decoupled |
+
+**A host has one sim** (2026-12-26), not a server's and a client's side by side: its world
+is the truth, and its player (number 1) plays in it directly, with no lag. The world knows
+which it is (`okami_ecs::Role`: `Alone`, `Host { player }`, `Client { player }`; mail to
+`ROLE`): a host steps everybody, but its own keys reach no other player.
 
 **Timing is built** (`okami_sim::Timing`, mailed to `TIMING`; owner, 2026-12-26: "when
 someone is not playing multiplayer we should use variable tick rate because there is
 less latency"). The one setting is `[modules.sim] server_tick_rate = 60.0`, what a
 server ticks at unless it's told another; a client takes its server's (`Fixed { rate }`).
 (`fixed_dt` is something else, for tests: how long a step is, not how often steps run.)
-Roles aren't built yet, so nothing in a game switches it. The scene editor's Play steps
+The network switches it (§8): hosting or joined it's fixed, alone it's variable. The scene editor's Play steps
 once a frame, as a game played alone does.
 
 **The clock** (`TickClock`): each tick is due exactly a period after the last, however
@@ -222,10 +227,10 @@ player = 2
 - **The sim is told who joined and left** (`PlayerChange`, mailed to `PLAYERS`); the
   `players` block takes `Disabled` off, or puts it on. That's for the server: a client has
   it from the snapshot. One who comes back goes on from where they left.
-- **A client says which player is its own** (mail to `OWN_PLAYER`; `World::own_player`,
-  which isn't the game's state and isn't in snapshots). `None`: played alone, or the server.
+- **The network says which player is this program's own** (mail to `ROLE`; `World::role`,
+  which isn't the game's state and isn't in snapshots).
 - **The delivery rule** (`World::is_controlled_here`): a controller's signals reach the
-  entities with the component it controls; on a client, of those, only what's predicted
+  entities with the component it controls; on a host, of those, not other players; on a client only what's predicted
   there, so not other players, and its own `Client` entities (the blocks scene's
   controller is one). Nothing is switched off, so nothing has to be kept in step with
   the snapshots.
@@ -454,6 +459,34 @@ a despawn too.
 **Still to come:** taking a whole world back to a frame by its history (now it takes a
 snapshot, a copy of everything: entities despawned since come back under their own ids).
 
+## 8. Hosting and joining (begun)
+
+```sh
+OKAMI_HOST=1 cargo run -p app             # window 1: player 1
+OKAMI_JOIN=127.0.0.1 cargo run -p app     # window 2: player 2
+```
+
+Over **UDP**, as games do: TCP brings everything in order, so one lost message holds up all
+after it, and here the newest makes the older worthless. What UDP leaves to us:
+
+- **State** is said again and again, whole, numbered; an older one arriving late is dropped.
+  Lost ones needn't be sent again.
+- **Input** (to come) goes in every message until a snapshot shows that the host has it.
+- **Once-only things** (to come) are numbered and repeated until confirmed.
+- **Size:** 1,200 bytes a datagram at most (`MAX_DATAGRAM`). A bigger snapshot goes in
+  pieces; one missing, that snapshot is skipped.
+
+**Built** (okami-net; [its page](../agents/okami-net.md)): whoever joins asks until it's
+answered, gets the lowest number free, follows the host's scene and who's playing, and is gone
+after 5 s of silence. `OKAMI_PRETEND=100,20,5` has what a program sends take 100 to 120 ms, and
+loses 5% of it. **Not yet: what the players do.** Each program still steps its own world, so a
+runner moves only in its own player's window.
+
+**Next, the state:** the snapshot's components written as bytes (which cross is said by
+registering them), entities by names both sides understand (their place in the scene file; a
+number from the host for those made while playing). What each side makes itself from a
+component (a grid's tiles) isn't sent.
+
 ## Steps
 
 1. **A fixed tick**, the renderer decoupled and drawing between ticks. Useful alone.
@@ -468,7 +501,10 @@ snapshot, a copy of everything: entities despawned since come back under their o
    marks, and what enters the predicted recorded with its wave; the scene's players, joining,
    leaving and spectating, two of them pushing each other, `tests/players.rs`.)*
 4. **History** (§7): rewind only when wrong, send only changes.
-5. **A real network.** A browser can't use plain UDP: WebSocket (simple, but one
+   *(Changed, 2026-12-26: two programs on one computer over a real socket, not two clients in one
+   process (§8), before the jump pad and the spikes. Built: hosting, joining, following the
+   host's scene and players. Next: the state, then the client's tick (§6) and its input.)*
+5. **A real network, for browsers.** A browser can't use plain UDP: WebSocket (simple, but one
    lost message holds up the rest) or WebTransport.
 
 ## Open questions

@@ -203,8 +203,8 @@ steps are played again waits in the inbox for the next new one. Input by `KEY_IN
 **Who's playing** (`players.rs`; design/multiplayer.md §3): a scene holds its players,
 `PlayedBy { player }`, all but the first `Disabled`. `PlayerChange` mail to `PLAYERS` switches
 them (the `Players` block; it goes through the storage, since no query matches what's
-disabled). `Option<u32>` mail to `OWN_PLAYER` (`SimBegin`) says which is this client's own:
-then only that one is predicted, and `To::Each` reaches only it (`World::is_controlled_here`).
+disabled). `Role` mail to `ROLE` (`SimBegin`) says whether this is a host or a client, and which player is its own:
+on a client only that one is predicted, and `To::Each` reaches only it (`World::is_controlled_here`).
 Tests: `Headless::send(tag, mail)`; okami-demos' `platformer/tests/players.rs`.
 
 ## Timing: a step per frame, or a fixed tick

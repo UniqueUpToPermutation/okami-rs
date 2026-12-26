@@ -53,8 +53,8 @@ pub struct World {
     pub(crate) newest: Option<u64>,
     /// `frame` was stepped already ([`is_again`](World::is_again)).
     pub(crate) again: bool,
-    /// Which player is this client's own ([`own_player`](World::own_player)).
-    pub(crate) own_player: Option<u32>,
+    /// What this program is to the others playing ([`role`](World::role)).
+    pub(crate) role: crate::Role,
     /// How far from the previous frame to the newest it's looked at (while
     /// frames are numbered); `None`: at the newest.
     pub(crate) between: Option<f32>,

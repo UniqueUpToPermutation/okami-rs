@@ -47,7 +47,7 @@ blocks, port marks, order edges and `MergeMode::Drain`
   `QueryView::get` still give it. On a root only "not looked at". Nothing is disabled in a scene
   that's edited (`Editing` on its root: the scene editor's, but for Play; it goes to the
   renderer too, so it's drawn).
-- `PlayedBy { player }` (`marks.rs`) and `World::own_player`: on a client, only its own
+- `PlayedBy { player }` (`marks.rs`) and `World::role` (`Role`: alone, host, client): on a client, only its own
   player is predicted (design/multiplayer.md §3).
 - `marks.rs`: `Client` and `Predicted` (design/multiplayer.md §3), inherited
   (`World::is_client`, `is_predicted`: not under a `Client`). `World::is_again`: the frame

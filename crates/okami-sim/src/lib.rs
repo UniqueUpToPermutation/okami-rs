@@ -97,7 +97,7 @@ pub use module::{Game, GameFn, SimModule, SimSettings};
 pub use csg::{object_solid, object_solid_cached, registered_face_types, Csg, CsgKeeper, CsgMade, HIDE_BRUSH_MADE, CsgShape, Face, FaceBrush, FaceBrushTypes, FaceMade, FaceUv, MaterialBrush};
 pub use navigation::{NavEdge, NavGraph, NavPath};
 pub use scene2d::Scene2D;
-pub use players::{OWN_PLAYER, PLAYERS, PlayerChange, Players};
+pub use players::{PLAYERS, PlayerChange, Players, ROLE};
 pub use signals::{PLAYER_INPUT, PlayerInput, PlayerSignals, SIGNALS, SignalMail, To};
 /// What a game's behaviour blocks are described and given with.
 pub use okami_behaviour::{self, BehaviourEnum, SignalName, Value as BehaviourValue, catalogue as behaviour_catalogue};
@@ -151,14 +151,30 @@ pub const CHANGE_SCENE: Tag<ChangeScene> = Tag::named("okami_sim::change_scene")
 /// What's playing goes on until the scene has loaded; then, in one step, every
 /// entity goes and the scene is made. One that doesn't load changes nothing
 /// (the log says why).
+///
+/// Which scene is played is the host's to say: on its clients
+/// ([`okami_ecs::Role::Client`]) the game's own changes do nothing, only the
+/// host's ([`from_host`](Self::from_host)).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChangeScene {
     pub scene: String,
+    /// The host plays it now.
+    pub from_host: bool,
 }
+
+/// Each scene as it starts being played, by its content path: from
+/// [`DefaultScene`], for whoever asks (`#[inbox(requests = SCENE_PLAYING)]`: the
+/// network, to tell who joined).
+pub const SCENE_PLAYING: Tag<String> = Tag::named("okami_sim::scene_playing");
 
 impl ChangeScene {
     pub fn to(scene: impl Into<String>) -> Self {
-        Self { scene: scene.into() }
+        Self { scene: scene.into(), from_host: false }
+    }
+
+    /// The host's: the one its clients follow.
+    pub fn from_host(scene: impl Into<String>) -> Self {
+        Self { scene: scene.into(), from_host: true }
     }
 }
 

@@ -134,9 +134,35 @@ impl Headless {
         dir: &Path,
         game: impl Fn(&mut okami_sim::Game<'_>) -> Result<(), ModuleError> + 'static,
         controllers: impl Fn(&mut Registry),
+        size: (u32, u32),
+        out: &Path,
+        pace: Pace,
+    ) -> Result<Self, String> {
+        Self::start_with(dir, game, controllers, size, out, pace, None)
+    }
+
+    /// [`start_at`](Self::start_at), hosting or joining over the real network as
+    /// `network` says (`[modules.network]`): its workstreams on threads of their own.
+    /// Once the network tells the sim to tick, it does by the clock, not by the round.
+    pub fn start_networked(
+        dir: &Path,
+        game: impl Fn(&mut okami_sim::Game<'_>) -> Result<(), ModuleError> + 'static,
+        controllers: impl Fn(&mut Registry),
+        size: (u32, u32),
+        out: &Path,
+        network: toml::Table,
+    ) -> Result<Self, String> {
+        Self::start_with(dir, game, controllers, size, out, Pace::Rounds { step: STEP, deltas: 2 }, Some(network))
+    }
+
+    fn start_with(
+        dir: &Path,
+        game: impl Fn(&mut okami_sim::Game<'_>) -> Result<(), ModuleError> + 'static,
+        controllers: impl Fn(&mut Registry),
         (width, height): (u32, u32),
         out: &Path,
         pace: Pace,
+        network: Option<toml::Table>,
     ) -> Result<Self, String> {
         let mut project = Project::load(dir).map_err(|err| err.to_string())?;
         // Another scene than the project's, as `okami_engine::main` does.
@@ -177,6 +203,9 @@ impl Headless {
         }
         let offscreen_render = ModuleConfig { name: OFFSCREEN.into(), kind: OFFSCREEN.into(), settings: Settings::default() };
         config.modules.push(offscreen_render);
+        if let Some(table) = network {
+            config.modules.push(ModuleConfig { name: "network".into(), kind: "network".into(), settings: Settings::new(table) });
+        }
         // First in a round, as the window's.
         config.modules.insert(0, ModuleConfig { name: HAND.into(), kind: HAND.into(), settings: Settings::default() });
         let project = Project::in_memory(project.root(), project.name(), config);
@@ -191,6 +220,7 @@ impl Headless {
         let given = hand.clone();
         registry.add(HAND, move |_| Ok(Box::new(Hand { input: given.clone() })));
         okami_content::register(&mut registry);
+        okami_net::register(&mut registry);
         // For its components (scene files); its `render` module isn't used.
         okami_visual::register(&mut registry);
         // The sim's world, as it's made.

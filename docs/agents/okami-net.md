@@ -1,0 +1,36 @@
+# okami-net: hosting and joining
+
+The design is [multiplayer](../design/multiplayer.md) §8. The `network` module
+(`okami_net::register`) adds nothing unless it's told to host or join.
+
+```text
+ network-reader (its own thread)  ReadSocket ──mail──▶ network
+ network (its own thread)
+ ├─ begin     AwaitPackets: datagrams, or 25 ms passed (2 ms while pretending)
+ ├─ parallel  Session
+ │   ├─ host | guest      HEARD → OUTGOING; mail to the sim: ROLE, TIMING, PLAYERS, CHANGE_SCENE
+ │   ├─ pretend network   OUTGOING → ON_THE_WIRE, later or never
+ │   └─ write socket
+ └─ end       Repeat
+```
+
+- **Settings:** `[modules.network] host`, `join`, `port` (7777), `pretend = { delay, jitter,
+  loss }`; `OKAMI_HOST`, `OKAMI_JOIN`, `OKAMI_PRETEND` win for one run. `OKAMI_HOST=1` hears only
+  this computer; `0.0.0.0` every network it's on.
+- **Only the two socket blocks know it's UDP.** `ReadSocket` is a workstream because a thread
+  waiting on a socket can't be woken by mail. A UDP socket can't be shut down either: stopping
+  sends it an empty datagram from itself. Windows reports a send that reached nobody as an error
+  of the *next read* (`ConnectionReset`): ignored.
+- **Messages** (`message.rs`): `okam`, the version, then JSON. `ToHost`, `ToGuest`. Change
+  `VERSION` with their meaning. Anybody can send anything: what can't be read is nothing.
+- **`run`**, a random number per run of a guest's program: the same address with another is
+  somebody new, and answers to an earlier run are ignored.
+- **The scene** comes from the sim's `SCENE_PLAYING` (an outbox that *provides* its tag, so
+  nothing warns when no network asks). On a client, `DefaultScene` ignores scene changes but
+  `ChangeScene::from_host`: the game's own `load_scene` does nothing there.
+- **Goodbye** is a shutdown block; the host going is only noticed by its silence.
+
+Tests: `tests/join.rs` (the module over real sockets, a third of the messages lost, a stand-in
+sim, which must provide `SHOULD_LOOP` or it's stepped once); okami-demos' `app/tests/network.rs`
+(two whole games, `Headless::start_networked`). **Two games need two processes**: the asset registry
+is the process's, so of two in one only the first hears that an asset loaded.

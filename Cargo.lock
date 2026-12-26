@@ -3166,6 +3166,7 @@ dependencies = [
  "okami-ecs",
  "okami-editor",
  "okami-engine",
+ "okami-net",
  "okami-protocol",
  "okami-sim",
  "okami-ui",
@@ -3181,6 +3182,21 @@ version = "0.1.0"
 dependencies = [
  "earcut",
  "glam 0.34.2",
+]
+
+[[package]]
+name = "okami-net"
+version = "0.1.0"
+dependencies = [
+ "log",
+ "okami-block",
+ "okami-core",
+ "okami-ecs",
+ "okami-engine",
+ "okami-sim",
+ "serde",
+ "serde_json",
+ "toml",
 ]
 
 [[package]]

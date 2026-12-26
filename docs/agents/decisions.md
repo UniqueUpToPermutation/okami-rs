@@ -4261,3 +4261,16 @@ kept for the game's own, multiplayer's: the scene editor's helper plays the game
 can be in one engine. In code: `okami_preview::vscode_link` (`VsCodeMail`, `VsCodeLink`,
 `add_vscode_link`). A game's own connection stays `vscode-writer` and `vscode-reader`.
 (An older `vscode-link`, 2026-12-05, was what's now `vscode-reader`.)
+
+**2026-12-26: Playing together is tested with two programs, over UDP** (owner: "I want to test
+host/client"; "I thought games used udp?"; multiplayer.md §8). Replaces a server and two
+clients in one process, and the agent's first proposal, TCP.
+
+- **The host's sim is the server's**: one sim a program. Two in one would have needed every tag
+  linked per sim, and the host's player would have had lag of their own making.
+- **`Role` in place of `own_player`**: a host steps everybody, but its keys must reach only its
+  own player, which `None` couldn't say.
+- **`OKAMI_HOST=1` hears only this computer.** Being reachable from a network is asked for by
+  its address.
+- **JSON for now**: what's said is small. The snapshots will need bytes.
+- **The host decides the scene**: a client's own menu and Esc change nothing.
