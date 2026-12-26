@@ -188,7 +188,7 @@ impl Graph {
         for (name, value) in variables {
             check_name(name, "variable")?;
             let value = Value::from_toml(value)
-                .ok_or_else(|| format!("variable `{name}`: a number, true/false, or 3 or 4 numbers"))?;
+                .ok_or_else(|| format!("variable `{name}`: a number, true/false, 3 or 4 numbers, or text"))?;
             reader.graph.variables.push((name.clone(), value));
         }
         // Every node gets its index first, so a pin may name a node written later.
@@ -430,6 +430,12 @@ impl Node {
         }
         exprs.into_iter().filter_map(|e| if let Expr::Pure(i) | Expr::Output(i, _) = e { Some(*i) } else { None }).collect()
     }
+}
+
+/// Whether text in a value pin can be a content path
+/// (`scenes/menu.scene.toml`), if no node or variable is called that.
+pub fn is_path(s: &str) -> bool {
+    s.contains('/')
 }
 
 fn check_name(name: &str, what: &str) -> Result<(), String> {
@@ -714,7 +720,8 @@ impl Reader {
     }
 
     /// A pin naming something: `self`, `parent`, a variable, a pure node, or
-    /// an event's output (`tick.time`).
+    /// an event's output (`tick.time`). Else, with a `/` in it, a content
+    /// path: text.
     fn reference(&mut self, s: &str, at: &str) -> Result<Expr, String> {
         match s {
             "self" => return Ok(Expr::Me),
@@ -726,6 +733,9 @@ impl Reader {
             }
             "children" => return Err(format!("{at}: `children` is many entities: only `send` takes it")),
             _ => {}
+        }
+        if is_path(s) && self.variable(s).is_none() && self.node_named(s.split_once('.').map_or(s, |(n, _)| n)).is_none() {
+            return Ok(Expr::Const(Value::Text(s.into())));
         }
         if let Some((node, pin)) = s.split_once('.') {
             let i = self.node_named(node).ok_or_else(|| format!("{at}: no node is named `{node}`"))?;

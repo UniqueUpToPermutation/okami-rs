@@ -277,7 +277,11 @@ fn excluded_scenes_are_left_out_of_queries_and_changes() {
     assert!(ecs.world().get::<Position>(child).is_some(), "still in the world");
     let new = ecs.world_mut().spawn();
     ecs.world_mut().insert(new, Position(0.0));
-    assert_eq!(matched(), [played, new], "a new scene isn't left out");
+    // Ids are the whole process's: `new` may have a lower one (a despawned
+    // entity's of another test).
+    let mut both = [played, new];
+    both.sort();
+    assert_eq!(matched(), both, "a new scene isn't left out");
     ecs.world_mut().exclude_scenes([]);
     assert_eq!(matched().len(), 4, "let in again");
 }

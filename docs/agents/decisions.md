@@ -4051,3 +4051,19 @@ a trait: there are two kinds, and it stays a plain cloneable value.
 Then packaging (step 5): in xtask, run through `.okami`'s manifest as the
 content builder is, with its own few lines of file server, so trying a page
 needs nothing installed beyond wasm-bindgen. The globe leaves everything to it.
+
+Then changing scenes while a game runs (okami-demos' menu). By mail to
+`DefaultScene`, which already makes the first scene, rather than a new block:
+one place decides what plays. The old scene stays until the new one has
+loaded, then both change in one step, so there's no empty frame and no
+loading state for games to handle. All roots go, not only the scene's own:
+what a game spawned without a parent would otherwise pile up in the next.
+Touches became the left button (okami-ui), so a page can be used on a phone.
+
+The menu itself was Rust blocks first, then behaviours (owner: "implement the
+menu with behaviours instead of in rust", "I want a load scene node"). That
+took `load_scene`; text as a value, so that one graph on every card starts the
+scene its card names; and `Camera.width` in place of a block that kept the
+cards in view. The chosen card is where the highlight is, not a variable: one
+thing to move, and cards ask it. The arrows are raycasts from card to card, so
+a new card needs no wiring.

@@ -137,6 +137,7 @@ pub const OPS: &[OpInfo] = &[
     action("stop", &[text("animation")], "Stop one of the scene's animations where it is."),
     action("fire", &[text("machine"), text("trigger")], "Fire a trigger in one of the scene's state machines."),
     action("send", &[signal("signal"), data("to"), maybe("value")], "Send a signal to an entity (or `children`): it runs next wave."),
+    action("load_scene", &[data("scene")], "Play another scene instead, from its start: its content path (scenes/menu.scene.toml), or a variable holding one. This one goes on until that one has loaded."),
     OpInfo { op: "branch", kind: NodeKind::Action, inputs: &[data("if")], exec_outputs: &["then", "else"], outputs: &[], waits: false, doc: "`then` if true, `else` otherwise.", group: "Flow" },
     OpInfo { op: "sequence", kind: NodeKind::Action, inputs: &[], exec_outputs: THEN, outputs: &[], waits: false, doc: "Runs what it's wired to, in order.", group: "Flow" },
     pure("add", AB, "Maths", "a + b (a number with a vector: each part)."),
@@ -181,7 +182,7 @@ pub const OPS: &[OpInfo] = &[
 
 /// The engine's blocks: described here, done by the sim (`okami_sim`'s
 /// `blocks`), not by the interpreter.
-const ENGINE_BLOCKS: &[&str] = &["mouse_ray", "raycast", "find_path"];
+const ENGINE_BLOCKS: &[&str] = &["mouse_ray", "raycast", "find_path", "load_scene"];
 
 /// A game's own blocks, as registered.
 static GAME: RwLock<Vec<&'static OpInfo>> = RwLock::new(Vec::new());
@@ -309,6 +310,7 @@ impl OpInfo {
                 (PinKind::Text, "set", "field") => "translation".into(),
                 (PinKind::Text | PinKind::Signal, _, name) => toml::Value::String(name.into()),
                 (PinKind::Data, "send", "to") => "self".into(),
+                (PinKind::Data, "load_scene", _) => "scenes/main.scene.toml".into(),
                 (PinKind::Data, "branch" | "select", "if") => toml::Value::Boolean(true),
                 (PinKind::Data, _, _) => toml::Value::Integer(0),
             };

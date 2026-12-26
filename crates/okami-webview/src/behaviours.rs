@@ -1022,8 +1022,10 @@ impl BehavioursApp {
                         b.insert("variables", toml_edit::Item::Table(toml_edit::Table::new()));
                     }
                     let parsed = parse_value(value);
-                    // A variable is a constant: a name isn't one.
-                    if parsed.is_str() {
+                    // A variable is a constant: a name isn't one. Text is, in
+                    // quotes, or plainly meant: a path, or it was text.
+                    let was = b.get("variables").and_then(|v| v.get(name)).is_some_and(|v| v.is_str());
+                    if parsed.as_str().is_some_and(|s| !(was || value.starts_with('"') || okami_behaviour::is_path(s))) {
                         return None;
                     }
                     let kind = value_kind(&parsed);

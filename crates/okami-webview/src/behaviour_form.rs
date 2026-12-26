@@ -129,7 +129,7 @@ impl BehaviourForm {
                 ui.end_row();
                 ui.label("Starting value");
                 let typed = self.typed.entry(START.into()).or_default();
-                let field = ui.add(egui::TextEdit::singleline(typed).hint_text("0, true, [0, 1, 0]").desired_width(160.0));
+                let field = ui.add(egui::TextEdit::singleline(typed).hint_text("0, true, [0, 1, 0], \"text\"").desired_width(160.0));
                 if field.lost_focus() && typed.trim() != variable.value && !typed.trim().is_empty() {
                     self.edits.push(BehaviourEdit::SetVariable {
                         behaviour: item.behaviour.clone(),

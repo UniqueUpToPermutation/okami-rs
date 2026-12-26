@@ -150,7 +150,7 @@ pub(crate) fn cascade(settings: &ShadowSettings, world: Mat4, camera: &PlacedCam
     let corners: Vec<Vec3> = [near, far]
         .into_iter()
         .flat_map(|d| {
-            let h = camera.camera.half_height_at(d);
+            let h = camera.camera.half_height_at(d, aspect);
             let w = h * aspect;
             [(-w, -h), (w, -h), (-w, h), (w, h)].map(|(x, y)| (to_world * glam::Vec4::new(x, y, -d, 1.0)).xyz())
         })
@@ -282,7 +282,7 @@ mod tests {
         let mut near = camera.camera.near;
         for c in &all {
             for d in [near, c.far] {
-                let h = camera.camera.half_height_at(d);
+                let h = camera.camera.half_height_at(d, aspect);
                 let w = h * aspect;
                 for (x, y) in [(-w, -h), (w, -h), (-w, h), (w, h)] {
                     let p = c.view_proj.project_point3((to_world * glam::Vec4::new(x, y, -d, 1.0)).xyz());

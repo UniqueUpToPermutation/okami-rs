@@ -40,6 +40,7 @@ const CAMERA: Camera = Camera {
     gamma: 1.0,
     projection: okami_visual::Projection::Perspective,
     height: 10.0,
+    width: 0.0,
 };
 
 // Its entities are read by the tests, to check what's picked.

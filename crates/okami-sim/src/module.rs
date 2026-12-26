@@ -374,6 +374,7 @@ impl Module for SimModule {
         }
         let parallel = SimParallel::default()
             .with_scene(scene)
+            .with_scenes(ContentPort::from_engine(&cx.engine()).ok())
             .with_game(game.blocks.iter().map(crate::BlockFactory::make))
             .with_behaviour_blocks(game.behaviour_blocks)
             .with_voxels(game.voxels);

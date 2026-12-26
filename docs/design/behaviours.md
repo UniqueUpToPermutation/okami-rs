@@ -99,8 +99,11 @@ reply  = { op = "send", signal = "opened", to = "asked.from" }
 
 ## 2. Values
 
-`Bool`, `Number` (f32), `Vec3`, `Vec4`, `Entity`, and `None` (what a
-missing thing reads as: a parent the root hasn't). Maths broadcasts a
+`Bool`, `Number` (f32), `Vec3`, `Vec4`, `Entity`, `Text`, and `None` (what a
+missing thing reads as: a parent the root hasn't). Text is a variable's value
+(`scene = "scenes/maze.scene.toml"`), or written in a pin if it's a content
+path: with a `/`, and no node or variable called that (other text there names
+one of those). Maths broadcasts a
 number over a vector. A value of the wrong type for a pin makes the action
 do nothing (it never panics on the live path); the scene's check catches
 what it can when it loads (unknown ops, pins, nodes, signals' shapes).
@@ -241,6 +244,7 @@ The owner's brief, for a game whose cube rolls where you click:
 | `find_path { graph, from, to }` | Pure: `found`, `path`, `cost`: the shortest way through the `NavGraph` on `graph` ([navigation](navigation.md)) |
 | `child { of?, tag }` | Pure: the child with a tag ([tags](tags.md)) |
 | `get` of `WorldTransform` | Where an entity is in the world |
+| `load_scene { scene }` | Action: play another scene instead, from its start (owner, 2026-12-25: "I want a load scene node", for okami-demos' menu made of behaviours). A content path, or a variable holding one, so entities can share a graph and each name its own. This scene goes on until that one has loaded; then every entity goes and it's made (the sim's `ChangeScene`). In the editor's Play it's only logged |
 | `in_state { machine, state }` | Pure: whether the scene's [state machine](state-machines.md) is in a state, or on its way to it (as the step began) |
 
 **What a behaviour remembers can be a state machine** (owner, 2026-12-11:

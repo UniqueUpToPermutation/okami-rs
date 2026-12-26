@@ -16,7 +16,7 @@ The patch editor (egui-snarl) and the `okami` desktop app were removed on
   `pointer`, `keys`, `text`, `window`, `events` outboxes, floated up); `start` takes the runner; `host_loop` hands the event loop
   to the runtime (see [okami-engine.md](okami-engine.md)). In the loop:
   `window_event` → `translate` (winit → `okami_core::input`, tracking
-  modifiers) → `MailSender`; `about_to_wait` steps `ui` if anything
+  modifiers; a finger is the left button, and leaves when lifted) → `MailSender`; `about_to_wait` steps `ui` if anything
   arrived or `rate` is due, runs `host.update()` at the engine's rate,
   sleeps with `WaitUntil`. Close → step, one last update, stop.
   `find(&engine)` returns the outboxes (by root type) for modules

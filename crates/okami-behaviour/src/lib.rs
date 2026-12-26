@@ -26,6 +26,6 @@ pub use choice::{BehaviourEnum, Choice, SignalName, declare_signals, declared_si
 /// variants hold nothing.
 pub use okami_behaviour_derive::BehaviourEnum;
 pub use okami_core::Key;
-pub use graph::{Button, Event, Graph, RESERVED, TRANSFORM_FIELDS};
+pub use graph::{Button, Event, Graph, RESERVED, TRANSFORM_FIELDS, is_path};
 pub use run::{Arg, Effect, MAX_ACTIONS, Resume, Signal, World, resume, run};
 pub use value::{BinOp, UnOp, Value};

@@ -59,10 +59,10 @@ impl OrbitCamera {
 
     /// Flat, where `camera` is: the point `ahead` in front of it its
     /// target, as tall as it sees there (an orthographic camera: its
-    /// `height`).
+    /// `height`; how wide the view will be isn't known).
     pub fn looking_flat(camera: &PlacedCamera, ahead: f32) -> Self {
         let fov_y = Self::default().fov_y;
-        let half = camera.camera.half_height_at(ahead.max(0.01));
+        let half = camera.camera.half_height_at(ahead.max(0.01), f32::INFINITY);
         let target = camera.eye + camera.forward() * ahead;
         Self { target, yaw: 0.0, pitch: 0.0, distance: (half / (fov_y / 2.0).tan()).max(0.01), fov_y, flat: true }
     }

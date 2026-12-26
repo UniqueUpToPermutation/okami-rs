@@ -1,13 +1,13 @@
 //! The scene's step: `fixed_dt`, the default scene, game blocks (docs/design/scenes.md §5).
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
-use okami_block::{Block, Delivery, Engine, In, Io, Out, Ports, Workstream};
+use okami_block::{Block, Delivery, Engine, In, Io, Out, Outbox, Ports, Workstream};
 use okami_ecs::{DynamicDelta, Ecs, Entity, Name, Query, Prefab, PrefabBackend, Store, WorldTransform};
-use okami_sim::{GameBlock, SIM_STEP, SimParallel, SimRoot, SimSettings, SimStep};
+use okami_sim::{CHANGE_SCENE, ChangeScene, GameBlock, SIM_STEP, SimParallel, SimRoot, SimSettings, SimStep};
 use okami_visual::{
     DebugDraw, RenderSceneGlobals, Transform,
-    okami_asset::{ContentPort, Registry},
+    okami_asset::{ContentPort, LoadRequest, Registry, Resource},
     glam::{Vec3, Vec4},
 };
 
@@ -74,6 +74,81 @@ fn the_default_scene_is_made_once_loaded_and_its_time_starts_then() {
         [None, Some(0.5), Some(1.0)],
         "the scene's time counts from the step it was made (0), its root's globals given the step after"
     );
+}
+
+/// Asks for each scene it's given, once.
+#[derive(Ports)]
+struct Asks {
+    scenes: Arc<Mutex<Vec<&'static str>>>,
+    #[outbox(requests = CHANGE_SCENE)]
+    change: Outbox<ChangeScene>,
+}
+
+#[okami_block::block]
+impl Block for Asks {
+    fn process(&mut self, io: &Io) {
+        for scene in self.scenes.lock().unwrap().drain(..) {
+            io.send(self.change, ChangeScene::to(scene));
+        }
+    }
+}
+
+#[test]
+fn the_game_changes_scenes_once_the_next_has_loaded() {
+    let named = |name: &str| {
+        let mut data = DynamicDelta::new();
+        for name in [name, "other"] {
+            let entity = data.spawn();
+            data.set(entity, Name::new(name));
+        }
+        data
+    };
+    let first = Registry::new().insert(&ContentPort::made_in_code(|_| {}), "gen:first", Prefab::default(), named("first"));
+    let asked: Arc<Mutex<Vec<Resource<Prefab>>>> = Arc::default();
+    let content = asked.clone();
+    let port = ContentPort::from_fn(move |request: LoadRequest<Prefab>| content.lock().unwrap().extend(request.resource().upgrade()));
+    let wanted: Arc<Mutex<Vec<&'static str>>> = Arc::default();
+    let asks = Asks { scenes: wanted.clone(), change: Outbox::default() };
+    let parallel = SimParallel::default()
+        .with_scene(Some(first.clone()))
+        .with_scenes(Some(port))
+        .with_game([GameBlock::new("asks", asks)]);
+    let ecs = Ecs::new();
+    let mut ws = by_hand(&ecs, parallel);
+    ecs.world_mut().set_asset(first.key(), PrefabBackend::Loaded(Arc::new(named("first"))));
+    let names = |ecs: &Ecs| {
+        let world = ecs.world();
+        let mut names: Vec<String> = world.storage::<Name>().into_iter().flat_map(|s| s.iter()).map(|(_, n)| n.0.clone()).collect();
+        names.sort();
+        names
+    };
+    let mut steps = |n: usize| (0..n).for_each(|_| { ws.step(); });
+    steps(3);
+    assert_eq!(names(&ecs), ["first", "other"]);
+    // An entity the game made, in no scene: gone too.
+    root(&ecs);
+
+    // One that doesn't load: nothing changes.
+    wanted.lock().unwrap().push("scenes/broken.scene.toml");
+    steps(3);
+    asked.lock().unwrap().pop().expect("asked content for it").fail("broken");
+    steps(3);
+    assert_eq!(names(&ecs), ["first", "other"]);
+
+    wanted.lock().unwrap().push("scenes/next.scene.toml");
+    steps(3);
+    let next = asked.lock().unwrap().pop().expect("asked content for it");
+    assert_eq!(next.path(), "scenes/next.scene.toml");
+    assert_eq!(names(&ecs), ["first", "other"], "goes on until the next is here");
+    let before = scene_time(&ecs).unwrap();
+    assert!(before > 1.0);
+    next.fulfil(Prefab::default());
+    ecs.world_mut().set_asset(next.key(), PrefabBackend::Loaded(Arc::new(named("next"))));
+    steps(1);
+    assert_eq!(names(&ecs), ["next", "other"], "swapped in one step");
+    steps(1);
+    assert_eq!(scene_time(&ecs), Some(0.5), "its time starts again");
+    assert_eq!(ecs.world().storage::<RenderSceneGlobals>().unwrap().len(), 1, "nothing of what was left");
 }
 
 /// Moves every entity with a transform to x = the scene's time.

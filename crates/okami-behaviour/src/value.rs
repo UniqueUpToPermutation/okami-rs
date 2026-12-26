@@ -24,6 +24,8 @@ pub enum Value<E> {
     /// doesn't write it. (Shared: cloning it copies no points. It's why a
     /// value is `Clone` and not `Copy`.)
     Points(Arc<[Vec3]>),
+    /// Words: a content path (`load_scene`'s), a text field's value.
+    Text(Arc<str>),
 }
 
 impl<E: Copy> Value<E> {
@@ -72,10 +74,18 @@ impl<E: Copy> Value<E> {
         }
     }
 
+    pub fn as_text(&self) -> Option<&Arc<str>> {
+        match self {
+            Value::Text(text) => Some(text),
+            _ => None,
+        }
+    }
+
     /// As a scene file writes it (`None`, entities and points: nothing).
     pub fn to_toml(&self) -> Option<toml::Value> {
         let floats = |xs: &[f32]| toml::Value::Array(xs.iter().map(|&x| toml::Value::Float(x as f64)).collect());
         match *self {
+            Value::Text(ref text) => Some(toml::Value::String(text.to_string())),
             Value::Bool(b) => Some(toml::Value::Boolean(b)),
             Value::Number(x) => Some(toml::Value::Float(x as f64)),
             Value::Vec3(v) => Some(floats(&v.to_array())),
@@ -94,13 +104,15 @@ impl<E: Copy> Value<E> {
             Value::Vec4(v) => Value::Vec4(v),
             Value::Entity(e) => Value::Entity(entity(e)),
             Value::Points(points) => Value::Points(points),
+            Value::Text(text) => Value::Text(text),
         }
     }
 }
 
 impl Value<()> {
-    /// A constant as a scene file writes one: a number, `true`/`false`, or
-    /// an array of 3 or 4 numbers. Anything else isn't one.
+    /// A constant as a scene file writes one: a number, `true`/`false`, an
+    /// array of 3 or 4 numbers, or text. Anything else isn't one. (In a pin
+    /// text names a node or a variable first: the graph's reader sees to it.)
     pub fn from_toml(value: &toml::Value) -> Option<Self> {
         let number = |v: &toml::Value| match v {
             toml::Value::Integer(i) => Some(*i as f32),
@@ -109,6 +121,7 @@ impl Value<()> {
         };
         match value {
             toml::Value::Boolean(b) => Some(Value::Bool(*b)),
+            toml::Value::String(s) => Some(Value::Text(s.as_str().into())),
             toml::Value::Array(xs) => {
                 let xs: Option<Vec<f32>> = xs.iter().map(number).collect();
                 match *xs?.as_slice() {
@@ -313,7 +326,8 @@ mod tests {
         assert_eq!(read("v = 2"), Some(Value::Number(2.0)));
         assert_eq!(read("v = [1, 2.5, 3]"), Some(Value::Vec3(Vec3::new(1.0, 2.5, 3.0))));
         assert_eq!(read("v = [1, 2]"), None);
-        assert_eq!(read("v = \"x\""), None);
+        assert_eq!(read("v = \"x\""), Some(Value::Text("x".into())));
+        assert_eq!(V::Text("x".into()).to_toml(), Some("x".into()));
         assert_eq!(V::Vec4(Vec4::ONE).to_toml().unwrap().as_array().unwrap().len(), 4);
         assert_eq!(V::Entity(1).to_toml(), None);
     }

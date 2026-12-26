@@ -263,8 +263,11 @@ https (browsers have WebGPU only there and on localhost).
 
 - **To publish**, optimised for speed with link-time optimisation, by a
   profile given on cargo's command line, so a project needs nothing in its
-  `Cargo.toml`. Content that doesn't build fails it. okami-demos' page is
-  9.8 MB, 2.9 MB gzipped.
+  `Cargo.toml`. Content that doesn't build fails it. The page works from any
+  folder of a site, so on GitHub Pages: okami-demos' `.github/workflows/pages.yml`
+  builds and publishes it from `main`. okami-demos' page is
+  15.9 MB, 3.7 MB gzipped (a menu's four pictures are 4.9 MB of the bundle
+  uncompressed: textures are stored as plain RGBA).
 - **`--dev`** builds as `cargo run -p app` does, into `target/web-dev/`: quicker
   to build again, a bigger download. Broken content is left out with a
   warning, as natively.

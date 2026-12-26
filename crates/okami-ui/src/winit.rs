@@ -68,7 +68,7 @@ use std::{
 use ::winit::{
     application::ApplicationHandler,
     dpi::LogicalSize,
-    event::{ElementState, MouseScrollDelta, WindowEvent as WinitEvent},
+    event::{ElementState, MouseScrollDelta, TouchPhase, WindowEvent as WinitEvent},
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
     keyboard::{KeyCode, ModifiersState, PhysicalKey},
     window::{Fullscreen, Window, WindowAttributes, WindowId},
@@ -633,6 +633,20 @@ fn translate(event: &WinitEvent, modifiers: &mut Modifiers, time: Timestamp, mut
             button: mouse_button(*button),
             pressed: *state == ElementState::Pressed,
         })),
+        // A finger is the left button: down where it lands, and nowhere once
+        // it's lifted (so nothing stays pointed at). Phones, in a web page.
+        WinitEvent::Touch(touch) => {
+            emit(pointer(PointerEventKind::Moved { x: touch.location.x as f32, y: touch.location.y as f32 }));
+            let button = |pressed| PointerEventKind::Button { button: MouseButton::Left, pressed };
+            match touch.phase {
+                TouchPhase::Started => emit(pointer(button(true))),
+                TouchPhase::Moved => {}
+                TouchPhase::Ended | TouchPhase::Cancelled => {
+                    emit(pointer(button(false)));
+                    emit(pointer(PointerEventKind::Left));
+                }
+            }
+        }
         WinitEvent::MouseWheel { delta, .. } => emit(pointer(PointerEventKind::Scrolled(match *delta {
             MouseScrollDelta::LineDelta(x, y) => ScrollDelta::Lines { x, y },
             MouseScrollDelta::PixelDelta(p) => ScrollDelta::Pixels { x: p.x as f32, y: p.y as f32 },
@@ -758,6 +772,25 @@ mod tests {
         let resized = translated(WinitEvent::Resized(PhysicalSize::new(800, 600)), &mut modifiers);
         assert_eq!(resized, [window_event(time, WindowEventKind::Resized { width: 800, height: 600 })]);
         assert!(translated(WinitEvent::RedrawRequested, &mut modifiers).is_empty());
+    }
+
+    #[test]
+    fn a_finger_is_the_left_button() {
+        use ::winit::event::Touch;
+        let touch = |phase| {
+            let location = PhysicalPosition::new(4.0, 8.0);
+            let event = WinitEvent::Touch(Touch { device_id: DeviceId::dummy(), phase, location, force: None, id: 1 });
+            let kinds = translated(event, &mut Modifiers::NONE.clone()).into_iter().map(|e| match e {
+                InputEvent::Pointer(p) => p.kind,
+                other => panic!("{other:?}"),
+            });
+            kinds.collect::<Vec<_>>()
+        };
+        let at = PointerEventKind::Moved { x: 4.0, y: 8.0 };
+        let button = |pressed| PointerEventKind::Button { button: MouseButton::Left, pressed };
+        assert_eq!(touch(TouchPhase::Started), [at, button(true)]);
+        assert_eq!(touch(TouchPhase::Moved), [at]);
+        assert_eq!(touch(TouchPhase::Ended), [at, button(false), PointerEventKind::Left]);
     }
 
     #[test]
