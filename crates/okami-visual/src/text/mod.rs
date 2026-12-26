@@ -23,7 +23,8 @@ mod prep;
 mod renderer;
 
 use okami_asset::{Font, Material, Resource};
-use glam::Vec4;
+use glam::{Vec3, Vec4};
+use okami_geometry::Aabb;
 
 pub use okami_core::{FontAtlas, Glyph};
 pub(crate) use font::FontLayout;
@@ -83,6 +84,16 @@ impl TextDraw {
     pub fn new(font: Resource<Font>, material: Resource<Material>) -> Self {
         Self { font, material, color: Vec4::ONE, size: 1.0, align: TextAlign::Left }
     }
+
+    /// The box around every glyph of `text` as this draws it, before its
+    /// transform (in its XY plane, flat). `None` until its font is loaded,
+    /// or if it draws nothing.
+    pub fn local_bounds(&self, text: &str) -> Option<Aabb> {
+        let font = self.font.get()?;
+        let [x0, y0, x1, y1] = font::bounds(&font.glyphs, font.line_height, text, self.align)?;
+        Some(Aabb::new(Vec3::new(x0, y0, 0.0) * self.size, Vec3::new(x1, y1, 0.0) * self.size))
+    }
+
     pub fn with_color(mut self, color: Vec4) -> Self {
         self.color = color;
         self

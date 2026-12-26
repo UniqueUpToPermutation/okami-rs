@@ -8,7 +8,7 @@ use okami_preview::icons::EditorIcons;
 use okami_sim::voxel::{PixelGrid, VoxelGrid};
 use okami_visual::{Camera, CameraQuery, EditorIcon, Icon, Light, glam::Vec3, sprite::SpriteDraw};
 
-use super::{EDITED, Edited, PLAY_PHASE, PerTab, Play};
+use super::{EDITED, Edited, ICONS, PLAY_PHASE, PerTab, Play};
 
 /// How near the view's eye (world units) a camera's icon isn't drawn: from
 /// Home the view is the camera's, its icon all over it.
@@ -62,6 +62,9 @@ pub struct Icons {
     pub view: In<CameraQuery>,
     #[output]
     pub sprites: Out<Store<SpriteDraw>>,
+    /// The entities whose sprite is an icon given here, not the scene's.
+    #[output(provides = ICONS)]
+    pub icons_given: Out<HashSet<Entity>>,
 }
 
 impl Icons {
@@ -80,6 +83,7 @@ impl Icons {
             pixel_grids: In::default(),
             view: In::default(),
             sprites: Out::default(),
+            icons_given: Out::default(),
         }
     }
 }
@@ -91,6 +95,7 @@ impl Block for Icons {
         let Some(icons) = &mut self.icons else { return };
         if playing {
             self.given.clear();
+            io.write(self.icons_given).clear();
             return;
         }
         // Each tab's eye, by its scene's root.
@@ -163,5 +168,6 @@ impl Block for Icons {
             }
         }
         self.given.retain(|e| seen.contains(e));
+        io.write(self.icons_given).clone_from(&self.given);
     }
 }

@@ -133,6 +133,8 @@ pub const BEGIN_EVENTS: Tag<Vec<TabEvent>> = Tag::named("okami_editor::begin_eve
 pub const SIZE: Tag<HashMap<String, (u32, u32)>> = Tag::named("okami_editor::size");
 /// Each tab's edited scene ([`Edited`]).
 pub const EDITED: Tag<PerTab<Edited>> = Tag::named("okami_editor::edited");
+/// The entities whose sprite is an editor's icon ([`Icons`]).
+pub const ICONS: Tag<std::collections::HashSet<okami_ecs::Entity>> = Tag::named("okami_editor::icons");
 /// The pointer events the gizmo didn't take, for the view, each tab's.
 pub const POINTER_LEFT: Tag<PerTab<Vec<Pointer>>> = Tag::named("okami_editor::pointer_left");
 /// A pick to ask of the renderer ([`PickAsk`]), from the view, each tab's.
