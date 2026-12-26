@@ -8,13 +8,14 @@
 //! - the modules: only `content` and `sim` (no window, no audio; the
 //!   render workstream is added here, offscreen);
 //! - content: built into `out`;
-//! - the sim: `fixed_dt` of 1/60 s (no `tick_rate`), two deltas.
+//! - the sim: `fixed_dt` of 1/60 s (a step a round), two deltas.
 
 use std::{cell::RefCell, path::Path, rc::Rc, sync::Arc};
 
 use okami_block::Workstream;
 use okami_ecs::Ecs;
 use okami_engine::{Configure, Module, ModuleConfig, ModuleError, Project, Runtime, Schedule, Settings, Stage};
+use okami_sim::{TIMING, Timing};
 use okami_visual::{Gpu, OffscreenTarget, Passes, RenderSceneGlobals, Target, runtime::RenderSettings, wgpu};
 
 use crate::GameFn;
@@ -76,7 +77,7 @@ pub enum Pace {
     /// Once a round, [`STEP`] long, with this many deltas passed between the
     /// sim and the renderer: the same rounds give the same pictures.
     Rounds { deltas: i64 },
-    /// This many times a second by the clock (`[modules.sim] tick_rate`),
+    /// This many times a second by the clock ([`Timing::Fixed`]),
     /// however often there's a round.
     Ticks(f64),
 }
@@ -137,16 +138,13 @@ impl Headless {
                 _ => {
                     // A step a round, whatever the project's: a picture mustn't
                     // depend on how long a round took.
-                    table.remove("tick_rate");
                     table.remove("fixed_dt");
                     match pace {
                         Pace::Rounds { deltas } => {
                             table.insert("fixed_dt".into(), STEP.into());
                             table.insert("deltas".into(), deltas.into());
                         }
-                        Pace::Ticks(rate) => {
-                            table.insert("tick_rate".into(), rate.into());
-                        }
+                        Pace::Ticks(_) => {}
                     }
                 }
             }
@@ -181,7 +179,19 @@ impl Headless {
             return Err(failure.to_string());
         }
         let sim = sim.borrow().clone();
-        Ok(Self { runtime, gpu, offscreen, scene, sim })
+        let headless = Self { runtime, gpu, offscreen, scene, sim };
+        if let Pace::Ticks(rate) = pace {
+            headless.set_timing(Timing::Fixed { rate: Some(rate) })?;
+        }
+        Ok(headless)
+    }
+
+    /// Time the sim's steps so from the next round on, as a game that joins or
+    /// leaves a server does.
+    pub fn set_timing(&self, timing: Timing) -> Result<(), String> {
+        let engine = self.runtime.engine().lock().unwrap_or_else(|p| p.into_inner());
+        engine.sender_tag(TIMING).map_err(|err| err.to_string())?.send(timing);
+        Ok(())
     }
 
     /// One frame: the sim's step, content, the frame drawn. An error if a

@@ -10,7 +10,7 @@
 // (edited here, typed, undone) goes to the project's scene editors
 // (`config { text }`), which show it at once.
 //
-// Its Simulation section (the default scene, the fixed tick) is read from the
+// Its Simulation section (the default scene, the server tick rate) is read from the
 // text, like the collision layers; the scene is picked from the project's
 // content folder, listed while the settings are shown (assetListing.js).
 //

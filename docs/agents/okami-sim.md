@@ -100,7 +100,7 @@ black background while the scene loads).
   never reused) and drop what's gone. The sim's clear colour goes to `SimParallel`
   (`SimSettings::clear_color()`), for `SceneClock`. The three blocks.
 - `module.rs`: `SimSettings` (`deltas`, serde alias `worlds` for old
-  configs; `max_dt`, `fixed_dt: Option<f32>`, `tick_rate: Option<f64>` (below), `clear_color`, `scene:
+  configs; `max_dt`, `fixed_dt: Option<f32>`, `server_tick_rate: f64` (60) and `timing` (not in the config; both below), `clear_color`, `scene:
   Option<String>`, `paused` (configure runs the game's setup, so its
   components are registered, and adds no workstream: the scene editor's
   helper), `play` (with `paused`: adds the `play` workstream instead,
@@ -173,7 +173,7 @@ n − 1 steps ahead of the renderer.
 
 Between steps, `ecs.world().snapshot()` and `ecs.world_mut().load_snapshot(&s)`
 (okami-ecs.md), and the next step is the one after the snapshot's. It needs steps that are
-all as long (`tick_rate` or `fixed_dt`): then the world's frames are the steps' numbers,
+all as long (`Timing::Fixed` or `fixed_dt`): then the world's frames are the steps' numbers,
 and `SimBegin` asks the world which is next (`StepClock::go_on_after`); a step's time is
 counted from its number, not added up, so it's the same to the last bit.
 
@@ -190,13 +190,25 @@ chunk generator's count of edits (`rebuild_after` over 1); a brush set still loa
 Tests: `tests/rewind.rs`, and okami-demos' `platformer/tests/rewind.rs` (through
 `Headless::sim()`): a new game should have one like it.
 
-## With a fixed tick
+## Timing: a step per frame, or a fixed tick
 
-`[modules.sim] tick_rate = 60.0` (design/multiplayer.md §1): the clock paces the sim, not
-the renderer.
+`Timing` (design/multiplayer.md §1). **`Variable`**, how every sim starts: a step per frame
+drawn, paced by the deltas the renderer gives back. **`Fixed { rate }`**, for multiplayer:
+the clock paces the sim, not the renderer, at `rate` or the project's `server_tick_rate`.
+A block mails one to `TIMING`; `SimBegin` changes at its next step, there and back:
+
+- Paced by how many deltas the renderer has (`SimBegin::out`, fewer than `deltas` to
+  begin a step), so whatever number ticking made, no more than usual are on their way
+  once it's variable again.
+- Variable steps aren't numbered (`WorldTime::unnumbered`, `World::stop_frames`), so no
+  history is kept, and nothing can be gone back to. The step's index and the scene's time
+  go on through both.
+- The renderer sees it by the deltas: one without a `Tick` ends the drawing between ticks.
+
+With a fixed tick:
 
 1. **`SimBegin`**: if no tick is due (`TickClock`), the step only sleeps until one is
-   (`RUN_PARALLEL` false, `TICK_DUE` `None`; taking turns, it doesn't sleep). A step
+   (`RUN_PARALLEL` false, `STEP_KIND` `None`; taking turns, it doesn't sleep). A step
    of its own, so that input that came meanwhile is in the tick. Else it begins it:
    `dt` exactly the period, `WorldTime { frame: step.index }`, a returned delta if
    there is one, `STEP_AGAIN` if another is due already.

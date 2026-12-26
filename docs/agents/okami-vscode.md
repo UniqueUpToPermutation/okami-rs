@@ -437,11 +437,11 @@ the scene editor's Properties, asked the first time a face is selected). `brushT
   once. Shown by the Projects view's **Project Settings** item
   (`okami.projectSettings`) and making a project's `config/engine.toml` the active editor (the Explorer).
   Above the sections, always (read from the text, not described), two more.
-  **Simulation** (`simulation_ui`): the sim module's `scene` and `tick_rate`,
+  **Simulation** (`simulation_ui`): the sim module's `scene` and `server_tick_rate`,
   which a game reads only as it starts, so they aren't live settings. The
   default scene is an asset tile (`assets::file_field`: an `asset_field` that
-  may be empty) with its picker of scenes, ✕ removing the key; **Fixed tick**
-  ticked writes `tick_rate = 60.0`, unticked removes it; the rate is written
+  may be empty) with its picker of scenes, ✕ removing the key; **Server tick
+  rate** (60 if the file has none) is written
   once a drag or typing ends, one Undo each. Its `assets` listing is made by
   `assetListing.js`, shared with the scene editor, and the content folder is
   watched only while Properties shows the settings (`shown`). **Collision

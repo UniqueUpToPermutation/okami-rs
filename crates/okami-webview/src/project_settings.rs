@@ -7,7 +7,7 @@
 //! it back for the extension to write: one edit, one undo there.
 //!
 //! Above those, two sections read from the text alone: **Simulation** (the
-//! sim module's `scene` and `tick_rate`, which a game reads as it starts) and
+//! sim module's `scene` and `server_tick_rate`, which a game reads as it starts) and
 //! **Collision Layers**.
 
 use egui::{RichText, Ui};
@@ -17,8 +17,8 @@ use toml_edit::{DocumentMut, Item, Table, Value};
 
 use crate::{assets::file_field, entity::AssetsAt};
 
-/// The tick rate a fixed tick starts with.
-const TICK_RATE: f64 = 60.0;
+/// The engine's `server_tick_rate`, for a project that says none.
+const SERVER_TICK_RATE: f64 = 60.0;
 
 /// The project's live settings, as Properties shows them.
 pub struct SettingsView {
@@ -128,7 +128,7 @@ impl SettingsView {
     }
 
     /// How the game runs (`[modules.<sim>]`): the scene it starts with, and
-    /// its fixed tick, if it has one.
+    /// how fast its servers tick.
     fn simulation_ui(&mut self, ui: &mut Ui, assets: &mut AssetsAt<'_>) {
         let sim = Simulation::read(&self.doc);
         let mut change = None;
@@ -155,37 +155,24 @@ impl SettingsView {
                 }
             }
             ui.add_space(4.0);
-            let mut fixed = sim.tick_rate.is_some();
-            let tip = "Steps by the clock, each exactly as long, whatever the display's rate (`tick_rate`); drawn smoothly between them. Off: a step per frame drawn. ▶ in the scene editor always steps once per frame.";
-            if ui.checkbox(&mut fixed, "Fixed tick").on_hover_text(tip).changed() {
-                self.rate = None;
-                change = Some(if fixed {
-                    PropertyChange::Set { name: "tick_rate".into(), value: PropertyValue::Float(TICK_RATE) }
-                } else {
-                    PropertyChange::Reset { name: "tick_rate".into() }
-                });
-            }
-            if let Some(rate) = sim.tick_rate {
-                ui.horizontal(|ui| {
-                    ui.label("Ticks per second");
-                    let mut value = self.rate.unwrap_or(rate);
-                    let drag = egui::DragValue::new(&mut value).range(sim.slowest()..=1000.0).speed(0.5).max_decimals(3);
-                    let drag = ui.add(drag.update_while_editing(false));
-                    if drag.changed() {
-                        self.rate = Some(value);
-                    }
-                    // One edit (and one undo) once it's let go, not one a pixel.
-                    if !drag.dragged() && !drag.has_focus()
-                        && let Some(value) = self.rate.take()
-                        && value != rate
-                    {
-                        change = Some(PropertyChange::Set { name: "tick_rate".into(), value: PropertyValue::Float(value) });
-                    }
-                });
-                if sim.fixed_dt {
-                    ui.colored_label(ui.visuals().warn_fg_color, "`fixed_dt` is set too: the game won't start with both. Take it out of the file.");
+            ui.horizontal(|ui| {
+                let tip = "Ticks a second in multiplayer, unless a server says another (`server_tick_rate`). Played alone, the game steps once per frame drawn instead: less lag.";
+                ui.label("Server tick rate").on_hover_text(tip);
+                let rate = sim.server_tick_rate.unwrap_or(SERVER_TICK_RATE);
+                let mut value = self.rate.unwrap_or(rate);
+                let drag = egui::DragValue::new(&mut value).range(1.0..=1000.0).speed(0.5).max_decimals(3).suffix(" Hz");
+                let drag = ui.add(drag.update_while_editing(false)).on_hover_text(tip);
+                if drag.changed() {
+                    self.rate = Some(value);
                 }
-            }
+                // One edit (and one undo) once it's let go, not one a pixel.
+                if !drag.dragged() && !drag.has_focus()
+                    && let Some(value) = self.rate.take()
+                    && value != rate
+                {
+                    change = Some(PropertyChange::Set { name: "server_tick_rate".into(), value: PropertyValue::Float(value) });
+                }
+            });
         });
         if let Some(change) = change {
             self.apply(&simulation(&self.doc), &change);
@@ -274,10 +261,8 @@ impl SettingsView {
 struct Simulation {
     /// Empty: none.
     scene: String,
-    tick_rate: Option<f64>,
-    max_dt: Option<f64>,
-    /// `fixed_dt` is there.
-    fixed_dt: bool,
+    /// `None`: the engine's.
+    server_tick_rate: Option<f64>,
 }
 
 impl Simulation {
@@ -286,15 +271,8 @@ impl Simulation {
         let number = |name: &str| table.get(name).and_then(|i| i.as_float().or_else(|| Some(i.as_integer()? as f64)));
         Self {
             scene: table.get("scene").and_then(Item::as_str).unwrap_or_default().to_owned(),
-            tick_rate: number("tick_rate"),
-            max_dt: number("max_dt"),
-            fixed_dt: table.contains_key("fixed_dt"),
+            server_tick_rate: number("server_tick_rate"),
         }
-    }
-
-    /// The fewest ticks a second okami-sim takes: one no longer than `max_dt`.
-    fn slowest(&self) -> f64 {
-        (1.0 / self.max_dt.filter(|dt| *dt > 0.0).unwrap_or(0.1)).ceil().clamp(1.0, 1000.0)
     }
 }
 
@@ -642,18 +620,17 @@ mod tests {
         let set = |name: &str, value| PropertyChange::Set { name: name.into(), value };
         let read = |text: &str| Simulation::read(&text.parse().unwrap());
         let text = "[modules.game]\nkind = \"sim\"\nscene = \"scenes/a.scene.toml\" # first\nmax_dt = 0.05\n";
-        assert_eq!(read(text), Simulation { scene: "scenes/a.scene.toml".into(), max_dt: Some(0.05), ..Default::default() });
-        assert_eq!(read(text).slowest(), 20.0);
+        assert_eq!(read(text), Simulation { scene: "scenes/a.scene.toml".into(), ..Default::default() });
         let text = change(text, set("scene", PropertyValue::Text("scenes/b.scene.toml".into())));
-        let text = change(&text, set("tick_rate", PropertyValue::Float(TICK_RATE)));
-        assert_eq!(text, "[modules.game]\nkind = \"sim\"\nscene = \"scenes/b.scene.toml\" # first\nmax_dt = 0.05\ntick_rate = 60.0\n");
-        assert_eq!(read(&text).tick_rate, Some(60.0));
-        // Off again, and no scene: gone from the file.
-        let text = change(&text, PropertyChange::Reset { name: "tick_rate".into() });
+        let text = change(&text, set("server_tick_rate", PropertyValue::Float(30.0)));
+        assert_eq!(text, "[modules.game]\nkind = \"sim\"\nscene = \"scenes/b.scene.toml\" # first\nmax_dt = 0.05\nserver_tick_rate = 30.0\n");
+        assert_eq!(read(&text).server_tick_rate, Some(30.0));
+        // The engine's again, and no scene: gone from the file.
+        let text = change(&text, PropertyChange::Reset { name: "server_tick_rate".into() });
         let text = change(&text, PropertyChange::Reset { name: "scene".into() });
         assert_eq!(text, "[modules.game]\nkind = \"sim\"\nmax_dt = 0.05\n");
         // Written by hand as a whole number.
-        assert_eq!(read("[modules.sim]\ntick_rate = 30\n").tick_rate, Some(30.0));
+        assert_eq!(read("[modules.sim]\nserver_tick_rate = 30\n").server_tick_rate, Some(30.0));
         assert_eq!(read(""), Simulation::default());
     }
 

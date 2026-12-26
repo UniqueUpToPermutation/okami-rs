@@ -201,6 +201,15 @@ impl World {
         }
     }
 
+    /// Its changes aren't on any frame from now on (steps as long as they
+    /// take, that nobody goes back to). Forgets the histories.
+    pub fn stop_frames(&mut self) {
+        if self.frame.take().is_some() {
+            self.touch_shown();
+            self.histories.values_mut().for_each(|history| history.clear());
+        }
+    }
+
     /// `entity`'s `T` as of `frame`: the latest written on it or before.
     /// `None`: it had none then. Without a history ([`keep_history`](Self::keep_history))
     /// or further back than it goes: the oldest known.
@@ -362,10 +371,15 @@ pub struct WorldTime {
     /// How far from the previous frame to the newest it's looked at
     /// ([`World::show_between`]).
     pub between: Option<f32>,
+    /// The frames aren't numbered (any more): [`World::stop_frames`].
+    pub unnumbered: bool,
 }
 
 impl WorldTime {
     fn apply(&self, world: &mut World) {
+        if self.unnumbered {
+            world.stop_frames();
+        }
         if let Some(frame) = self.frame {
             world.set_frame(frame);
         }
@@ -385,6 +399,7 @@ impl Merge for WorldTime {
     fn merge(&mut self, other: &Self, _mode: MergeMode) {
         self.frame = other.frame.or(self.frame);
         self.between = other.between.or(self.between);
+        self.unnumbered |= other.unnumbered;
     }
     fn drain(&mut self, other: &mut Self) {
         self.merge(&std::mem::take(other), MergeMode::Drain);

@@ -26,7 +26,9 @@ platformer.
 1. **State that affects gameplay is always in the ECS.** This narrows
    [scene-forest](scene-forest.md)'s "blocks keep their own state as fields":
    see §2.
-2. **Client and server need a fixed tick.** Playing alone may use either.
+2. **Client and server need a fixed tick. Playing alone steps once per frame drawn**,
+   which has less lag. It changes while the game runs; the only setting is the
+   server's tick rate.
 3. **The client runs ahead of the server state it sees**, by enough ticks to
    make up for the lag.
 4. **A full snapshot of a tick is the truth.** The client goes back to it and
@@ -34,7 +36,7 @@ platformer.
 5. **At first it always rewinds**, whether it was right or not, so that
    rewinding is tested all the time.
 6. **State says which frame it's from** (§5).
-7. **The platformer first**, at 120 ticks a second. A fall restarts only the player
+7. **The platformer first**, at 60 ticks a second. A fall restarts only the player
    who fell; the flag restarts the level for both.
 8. **Entities are marked predicted or not** (§3), rather than player or not. Not
    predicted is the default.
@@ -48,18 +50,21 @@ platformer.
 
 ## 1. Timing and roles (proposal)
 
-Two settings, not one, since a fixed tick is useful alone too:
+The timing follows from the role, and both change while the game runs: it starts
+alone, and may join a server and leave it again.
 
-| Setting | Values |
+| Role | Timing |
 |---|---|
-| timing | `frame`: a step a frame, as now. `fixed`: a tick rate, the renderer decoupled |
-| role | `alone`, `server` (no window), `client`, `host` (a server and a client in one process) |
+| `alone` | `Variable`: a step per frame drawn. The least lag |
+| `server` (no window), `client`, `host` (a server and a client in one process) | `Fixed`: a tick rate, the renderer decoupled |
 
-Every role but `alone` needs `fixed`; anything else is refused at startup.
-
-**Timing is built:** `[modules.sim] tick_rate = 60.0`; left out, a step a frame.
-(`fixed_dt` is something else: how long a step is, not how often steps run.) Roles
-aren't yet. The scene editor's Play still steps once a frame.
+**Timing is built** (`okami_sim::Timing`, mailed to `TIMING`; owner, 2026-12-26: "when
+someone is not playing multiplayer we should use variable tick rate because there is
+less latency"). The one setting is `[modules.sim] server_tick_rate = 60.0`, what a
+server ticks at unless it's told another; a client takes its server's (`Fixed { rate }`).
+(`fixed_dt` is something else, for tests: how long a step is, not how often steps run.)
+Roles aren't built yet, so nothing in a game switches it. The scene editor's Play steps
+once a frame, as a game played alone does.
 
 **The clock** (`TickClock`): each tick is due exactly a period after the last, however
 late that one ran, and every step is exactly as long. Behind by more than `max_dt`,
@@ -288,7 +293,7 @@ They differ: a crate last moved at tick 90 and confirmed by the snapshot of tick
 
 **How far ahead:** the input for tick N must reach the server before it steps N.
 So the client is ahead of the snapshot it sees by a round trip plus a little for
-jitter: at 120 ticks a second and 100 ms, about 12 + 2 ticks. The server says how
+jitter: at 60 ticks a second and 100 ms, about 6 + 2 ticks. The server says how
 early each input came, and the client runs very slightly faster or slower to
 stay there.
 

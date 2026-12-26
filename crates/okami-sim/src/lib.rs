@@ -1,8 +1,9 @@
 //! The **simulation** (design/blocks.md §8, decision 27): the `sim`
 //! workstream, on a thread of its own, steps the world (an ECS) and mails
 //! a [`RenderDelta`] (what changed in the scene since its previous one) to
-//! the render workstream each step. It runs one step ahead of the
-//! renderer: sim step N+1 runs while frame N is drawn.
+//! the render workstream each step. Played alone ([`Timing::Variable`], drawn
+//! here) it runs one step ahead of the renderer: sim step N+1 runs while frame
+//! N is drawn.
 //!
 //! ```text
 //!  sim thread                                             render thread
@@ -29,6 +30,10 @@
 //!   n − 1 steps ahead of the renderer. Nothing allocates per step once
 //!   they all exist (but values that own memory): applied deltas come back
 //!   emptied and are refilled.
+//! - **Two timings** ([`Timing`]), changed while it runs by mail to
+//!   [`TIMING`]: a step per frame drawn, or, for multiplayer, ticks by the
+//!   clock (`server_tick_rate`), the renderer drawing between them. What's said
+//!   here of circulating and pacing is the first's.
 //! - **Pacing is the return mail:** vsync slows the renderer, which
 //!   returns deltas more slowly, which slows the sim. The sim's rate
 //!   follows the display's.
@@ -47,6 +52,7 @@
 //! deltas = 2                       # deltas in circulation: the sim runs up to deltas − 1 steps ahead
 //! max_dt = 0.1                     # longest step, in seconds (a stall doesn't become one huge step)
 //! fixed_dt = 0.02                  # optional: every step this long, whatever the clock says
+//! server_tick_rate = 60.0          # ticks a second in multiplayer, unless a server says another
 //! scene = "scenes/main.scene.toml" # optional: the scene to start with (content must come first)
 //! clear_color = [0.02, 0.02, 0.04] # linear RGB behind everything
 //! ```
@@ -164,10 +170,42 @@ pub const START_SCENE: Tag<Option<okami_visual::okami_asset::Resource<okami_ecs:
 /// first steps, before any came back).
 pub const EMPTY_RENDER_DELTA: Tag<Option<RenderDelta>> = Tag::named("okami_sim::empty_render_delta");
 
-/// When this step's tick was due, with a fixed tick (`[modules.sim] tick_rate`),
-/// from the Begin phase to the End phase, which tells the renderer. `None`: no
-/// tick this step, or they aren't fixed.
-pub const TICK_DUE: Tag<Option<okami_core::Instant>> = Tag::named("okami_sim::tick_due");
+/// When the sim steps ([`SimBegin`]); changed while it runs by mail to [`TIMING`].
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub enum Timing {
+    /// A step per frame drawn, as long as the last really took: the least
+    /// lag. For a game played alone.
+    #[default]
+    Variable,
+    /// Ticks by the clock, each exactly as long, whatever the display does;
+    /// the renderer draws between the last two (docs/design/multiplayer.md
+    /// §1). For a server and its clients, who must step alike.
+    Fixed {
+        /// Ticks a second, from 1 to 1000: a client's are its server's.
+        /// `None`: the project's (`[modules.sim] server_tick_rate`).
+        rate: Option<f64>,
+    },
+}
+
+/// Where the sim hears how to time its steps from now on: a game that joins
+/// or leaves a server mails a [`Timing`]
+/// (`#[outbox(requests = TIMING)] timing: Outbox<Timing>`).
+pub const TIMING: Tag<Timing> = Tag::named("okami_sim::timing");
+
+/// What a step is, from the Begin phase to the End phase ([`STEP_KIND`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub enum StepKind {
+    /// Nothing to do: no tick is due, or no delta came back.
+    #[default]
+    None,
+    /// One for the next frame drawn ([`Timing::Variable`]).
+    Frame,
+    /// A tick ([`Timing::Fixed`]): when it was due, and how long they are.
+    Tick { due: okami_core::Instant, period: std::time::Duration },
+}
+
+/// What this step is, for the End phase, which tells the renderer.
+pub const STEP_KIND: Tag<StepKind> = Tag::named("okami_sim::step_kind");
 
 /// Make the `sim` module available to `config/engine.toml`.
 pub fn register(registry: &mut okami_engine::Registry) {

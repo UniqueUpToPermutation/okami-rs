@@ -11,7 +11,7 @@ use std::{
 
 use okami_block::{Block, Delivery, Engine, In, Interrupter, Io, MailReceiver, Out, Ports, Repeat, Workstream};
 use okami_ecs::{Entity, Jump, Query, Shown, Store, WorldTransform};
-use okami_sim::{GameBlock, SIM_STEP, SimParallel, SimRoot, SimSettings, SimStep, TickClock};
+use okami_sim::{GameBlock, SIM_STEP, SimParallel, SimRoot, SimSettings, SimStep, TIMING, TickClock, Timing};
 use okami_visual::{
     MaterialValues, RenderDelta, RenderSceneGlobals, Transform,
     okami_asset::{ContentPort, Material, Mesh, Registry, Shader, ShaderData, ShaderKind, mesh::MeshData},
@@ -259,7 +259,7 @@ fn sim_and_renderer_step_each_other() {
 // ---- with a fixed tick (docs/design/multiplayer.md §1) ------------------------------
 
 fn ticking(rate: f64) -> SimSettings {
-    SimSettings { tick_rate: Some(rate), ..settings(2) }
+    SimSettings { timing: Timing::Fixed { rate: Some(rate) }, ..settings(2) }
 }
 
 #[test]
@@ -297,6 +297,52 @@ fn a_ticking_sim_waits_for_nobody() {
         assert_eq!(delta.frame(), Some(i as u64));
         assert!((time(delta).unwrap() - i as f64 * 0.01).abs() < 1e-6);
     }
+}
+
+/// Alone it waits for the renderer; on a server it doesn't; alone again, it
+/// does again, with no more deltas on their way than before.
+#[test]
+fn the_timing_changes_while_it_runs() {
+    let mut engine = Engine::new();
+    let id = engine.add("sim", with_scene(&SimSettings { server_tick_rate: 100.0, ..settings(2) }));
+    let end = engine.root::<SimRoot>(id).unwrap().end;
+    let out = engine.get(end).unwrap().render_delta;
+    let deltas = engine.listen(out, Delivery::Queue(64)).unwrap();
+    let (drawn, timing) = (engine.sender_tag(DRAWN).unwrap(), engine.sender_tag(TIMING).unwrap());
+    let running = Running::start(engine.take(id).unwrap());
+    let mut got = Vec::new();
+    receive(&deltas, &mut got, 2);
+    nothing_more(&deltas);
+    assert!(got.iter().all(|d| d.frame().is_none()), "a step per frame isn't numbered");
+
+    // Heard at the next step.
+    timing.send(Timing::Fixed { rate: None });
+    drawn.send(got.remove(0));
+    let mut ticks = Vec::new();
+    receive(&deltas, &mut ticks, 12);
+    let ticks_from = ticks.iter().position(|d| d.frame().is_some()).expect("ticks");
+    for pair in ticks[ticks_from..].windows(2) {
+        assert_eq!(pair[1].frame(), pair[0].frame().map(|f| f + 1));
+        assert!((time(&pair[1]).unwrap() - time(&pair[0]).unwrap() - 0.01).abs() < 1e-6, "the project's rate");
+    }
+
+    // No such rate: said, and it goes on.
+    timing.send(Timing::Fixed { rate: Some(0.0) });
+    thread::sleep(Duration::from_millis(50));
+    timing.send(Timing::Variable);
+    thread::sleep(Duration::from_millis(50));
+    ticks.extend(deltas.drain());
+    nothing_more(&deltas);
+    // All but the one a renderer keeps: one step, as there's room for one more.
+    let kept = ticks.pop().unwrap();
+    let last = time(&kept).unwrap();
+    got.into_iter().chain(ticks).for_each(|delta| drawn.send(delta));
+    let mut frames = Vec::new();
+    receive(&deltas, &mut frames, 1);
+    nothing_more(&deltas);
+    assert_eq!(frames[0].frame(), None);
+    assert!(time(&frames[0]).unwrap() > last, "the scene goes on from where it was");
+    running.stop();
 }
 
 /// Goes right at 100 units a second; the 30th step puts it far away.

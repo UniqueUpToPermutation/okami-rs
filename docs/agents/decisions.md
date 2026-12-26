@@ -4176,3 +4176,18 @@ everything a tick; sharing what didn't change can come when it's too slow.
 - **The keeper's copy of a grid can't be what's compared with** after going back: its
   tiles would be made again, as new entities. What the brushes last heard is on the
   grid (`Heard`).
+
+**2026-12-26: The timing isn't a setting, it's what the game is doing** (owner: "when
+someone is not playing multiplayer we should use variable tick rate because there is less
+latency"). `tick_rate` in the config, which chose it for good, is gone: a sim starts with
+a step per frame and is told by mail to tick (`Timing`, `TIMING`), and back. The config
+only has `server_tick_rate` (60). A config that still says `tick_rate` doesn't start.
+
+- **The price: gameplay runs with both kinds of step.** A game must give the same result
+  whatever `dt` is, or it plays differently alone and online. Tests at one `fixed_dt`
+  don't show that.
+- **Deltas are counted by what the renderer has**, not by how many were made: ticking
+  makes as many as it needs, and coming back they'd otherwise all be on their way at once,
+  each a frame of lag.
+- A tick may be longer than `max_dt` now: refusing it would make one setting's default
+  depend on the other.

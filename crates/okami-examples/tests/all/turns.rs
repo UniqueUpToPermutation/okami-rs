@@ -3,6 +3,7 @@
 
 use std::{path::PathBuf, time::{Duration, Instant}};
 
+use okami_sim::Timing;
 use okami_examples::{GameFn, headless::{Headless, Pace, STEP}, project_dir};
 use okami_visual::{MeshBackend, static_mesh::MeshDraw};
 
@@ -85,5 +86,39 @@ fn rounds_draw_between_fixed_ticks() {
         let (&(from, a), &(to, b)) = (&seen[seen.len() / 4], seen.last().unwrap());
         let (clock, scene) = ((to - from).as_secs_f64(), b - a);
         assert!((clock - scene).abs() < 0.1, "{rate} ticks: {scene} s in {clock} s");
+    }
+}
+
+/// From a step a round to ticks and back, twice: the scene goes on from where
+/// it was, never back, and is drawn as it is once it's a step a round again.
+#[test]
+fn the_timing_changes_between_rounds() {
+    let _alone = crate::alone();
+    let mut engine = start("sky", okami_examples::sky::game, 2);
+    while engine.time().is_none_or(|t| t <= 0.0) {
+        engine.round().unwrap();
+    }
+    let mut last = 0.0;
+    let mut rounds = |engine: &mut Headless, count: usize| -> Vec<f64> {
+        let mut steps = Vec::new();
+        for _ in 0..count {
+            engine.round().unwrap();
+            let time = engine.time().unwrap();
+            assert!(time >= last, "back from {last} to {time}");
+            steps.push(time - last);
+            last = time;
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        steps
+    };
+    for _ in 0..2 {
+        // The first may wait for the deltas of the last ticks.
+        let steps = rounds(&mut engine, 30);
+        assert!(steps[10..].iter().all(|s| (s - STEP).abs() < 1e-4), "a step a round: {steps:?}");
+        engine.set_timing(Timing::Fixed { rate: Some(20.0) }).unwrap();
+        let steps = rounds(&mut engine, 80);
+        let between = steps[20..].iter().filter(|s| **s > 0.0 && **s < 0.045).count();
+        assert!(between > 30, "drawn between ticks: {steps:?}");
+        engine.set_timing(Timing::Variable).unwrap();
     }
 }

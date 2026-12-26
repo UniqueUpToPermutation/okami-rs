@@ -56,7 +56,7 @@
 //!   wait**, so the window gets one (black) frame even without a sim. The
 //!   clear colour is the sim's to set, like everything in the
 //!   scene (`[modules.sim] clear_color`).
-//! - **With a fixed tick** (`[modules.sim] tick_rate`; docs/design/multiplayer.md
+//! - **With a fixed tick** (`okami_sim::Timing::Fixed`; docs/design/multiplayer.md
 //!   §1) the two are decoupled: the sim steps by the clock, and this draws as
 //!   often as the display takes a frame, between the last two ticks: a little
 //!   in the past, never a guess. The scene's world keeps the tick before, and
@@ -248,7 +248,9 @@ impl Block for OpenGpu {
 /// wait for the sim: a frame is drawn as often as the display takes one, and
 /// each tick's delta is kept until the picture has got to the tick before
 /// it. Between the two, `time` says how far. It sleeps only once the last
-/// tick is reached and no other has come.
+/// tick is reached and no other has come. A delta that is of no tick again
+/// (the sim went back to a step per frame): what was kept is let in, and it's
+/// as it was without ticks.
 #[derive(Ports, Default)]
 pub struct AwaitDeltas {
     /// Deltas mailed by the sim. Shown as `delta`, like the output it
@@ -309,7 +311,16 @@ impl Block for AwaitDeltas {
                     self.playback.get_or_insert_with(|| Playback::new(&tick)).arrived(&tick);
                     self.waiting.push_back((tick, received));
                 }
-                None => self.let_in(io, received),
+                None => {
+                    if self.playback.take().is_some() {
+                        for (_, delta) in std::mem::take(&mut self.waiting) {
+                            self.let_in(io, delta);
+                        }
+                        // Drawn as it is from now on, not on its way there.
+                        *io.write(self.time) = WorldTime { between: Some(1.0), unnumbered: true, ..WorldTime::default() };
+                    }
+                    self.let_in(io, received);
+                }
             }
         }
         let now = Instant::now();
