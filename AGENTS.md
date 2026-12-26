@@ -59,6 +59,7 @@ cargo run -p okami-ui --example input_monitor     # a window; prints its keyboar
 cargo run -p okami-vscode --example demo             # a small engine for the VS Code extension
 cargo run -p okami-engine --bin okami-project -- new <dir> --name <name>   # create a project (git repo, okami from GitHub as its .okami submodule; --repository <url|folder>)
 cargo run -p okami-content --bin okami-content-builder -- <content> <out>   # compile content (no args: the project here)
+cargo run -p okami-content --bin okami-content-builder -- --bundle okami.bundle   # build the project here and pack it for the browser
 cargo run -p okami-content --bin okami-content-builder -- --describe       # the importers' settings as JSON (for editors)
 cargo run -p okami-preview --bin okami-material-preview -- <content> <file.gen.toml[#gen.out]>   # the inspector's live preview (JSON lines)
 cargo run -p okami-preview --bin okami-thumbnails -- <content> <out>   # thumbnails of built content, into <out>/@thumbnails/
@@ -273,10 +274,10 @@ cargo doc -p okami-visual --no-deps --open           # browse the public API
   2026-12-11): a new project is a git repository with okami at `.okami` as a submodule, pinned,
   edited in place (`submodule.recurse`, `push.recurseSubmodules=on-demand`); one project per VS Code
   window; no more `.okami` links
-- [design/web.md](docs/design/web.md): **okami in the browser** (decided, 2026-12-25; steps 1–3
+- [design/web.md](docs/design/web.md): **okami in the browser** (decided, 2026-12-25; steps 1–4
   built: it compiles; natively `[engine] threads = false` steps the sim, content and the renderer
-  in turn on one thread, `Schedule::Turn`; the `browser` example runs in a page, a project
-  not yet: its files): WebGPU, one thread, content downloaded as one bundle; time in game code is
+  in turn on one thread, `Schedule::Turn`; projects run in a page from a
+  `Bundle` read through `Files`; packaging still by hand): WebGPU, one thread; time in game code is
   `okami_core::Instant` (std's panics there)
 - [design/ambient.md](docs/design/ambient.md): **ambient light** (built, 2026-12-11): a scene's
   `Ambient` (light from every direction alike), shaded correctly by `cook_torrance` through the

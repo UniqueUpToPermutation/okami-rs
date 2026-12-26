@@ -39,6 +39,7 @@
 //! is never recompiled.
 
 mod build;
+mod bundle;
 pub mod describe;
 mod importer;
 mod inspect_material;
@@ -49,6 +50,7 @@ mod plan;
 pub mod runtime;
 
 pub use build::{BuildOptions, BuildReport, BUILD_WORKSTREAM, Inspect, build};
+pub use bundle::{BUNDLED, bundle};
 pub use describe::{ImporterProperties, PropertiesExt, infer_properties};
 pub use importer::Importers;
 pub use inspect_material::{inspect, inspect_function, inspect_generator};
@@ -58,7 +60,7 @@ pub use okami_asset::import::{
     ContentError, FontImporter, FontParams, Importer, ShaderImporter, ShaderParams, TextureImporter, TextureParams, font,
     ktx, shader, texture,
 };
-pub use load::{Inserts, Load, Releases, compiled_path, load};
+pub use load::{Inserts, Load, Releases, compiled_path, load, load_from};
 pub use params::{Compile, Defaults, Outcome, Override, Resolved, apply_overrides};
 pub use runtime::{Content, ContentModule, ContentSettings, register};
 

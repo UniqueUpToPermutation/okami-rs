@@ -5,6 +5,10 @@ runtime and its threads, the project template.
 
 ## Files
 
+- `files.rs`: `Files` (a folder on disk, or one in a `Bundle`: `read`,
+  `folder`) and `Bundle` (a project's files in one, for the browser:
+  design/web.md, step 4). A module reads the project's files through
+  `Project::files()`, never `std::fs` with `root()`, or it won't run in a page.
 - `project.rs`: `Project` (`load(root)`, `vscode_address()` (`OKAMI_VSCODE`, else `[vscode] address`; shared by the runtime and the content builder; `None` always after `without_vscode()`, which the scene editor's helper uses: it talks to VS Code on its pipes), `find(start)` walks up to
   `okami.toml`, `in_memory` for tests), `EngineConfig::parse` (checks
   `engine.toml`; `deny_unknown_fields` on okami's own sections), `Settings`
@@ -141,7 +145,8 @@ runtime and its threads, the project template.
 - `lib.rs`: `main(registry)`: a project app's main. Project = first arg,
   else `OKAMI_PROJECT`, else found from the current directory; then
   `run_project(start, registry)` (for programs that know their project:
-  okami-examples).
+  okami-examples). In the browser: `okami.bundle`, downloaded (`web.rs`),
+  `?scene=` for `OKAMI_SCENE`.
 - **`OKAMI_SCENE`** (`SCENE_VAR`, 2026-12-11): `run_project` starts this
   scene instead of `[modules.sim] scene` (`Project::with_scene`: a content
   path, or a `.scene.toml` inside `content/` by any path; set on every

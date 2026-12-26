@@ -31,8 +31,10 @@
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
+use crate::{Bundle, Files};
 use serde::{Deserialize, de::DeserializeOwned};
 
 /// The file that marks a folder as an okami project.
@@ -57,6 +59,8 @@ pub enum ProjectError {
 #[derive(Debug, Clone)]
 pub struct Project {
     root: PathBuf,
+    /// What it reads while it runs: `root`, or a bundle.
+    files: Files,
     name: String,
     engine: EngineConfig,
     /// Never connect to VS Code ([`without_vscode`](Self::without_vscode)).
@@ -165,10 +169,31 @@ impl Project {
     /// Load the project in `root` (the folder holding `okami.toml`).
     pub fn load(root: impl Into<PathBuf>) -> Result<Self, ProjectError> {
         let root = root.into();
-        let manifest: ManifestFile = read_toml(&root.join(MANIFEST))?;
-        let engine = EngineConfig::parse(&read(&root.join(ENGINE_CONFIG))?)
-            .map_err(|message| ProjectError::Invalid { path: root.join(ENGINE_CONFIG), message })?;
-        Ok(Self { root, name: manifest.project.name, engine, no_vscode: false })
+        Self::read(root.clone(), root.into())
+    }
+
+    /// The project packed in `bundle` (its config and compiled content; the
+    /// browser's). Its [`root`](Self::root) is empty: there's no folder.
+    pub fn from_bundle(bundle: Bundle) -> Result<Self, ProjectError> {
+        Self::read(PathBuf::new(), Files::Bundle { bundle: Arc::new(bundle), folder: String::new() })
+    }
+
+    fn read(root: PathBuf, files: Files) -> Result<Self, ProjectError> {
+        let manifest: ManifestFile = toml::from_str(&read(&files, MANIFEST)?)
+            .map_err(|e| ProjectError::Parse { path: files.path(MANIFEST), message: e.to_string() })?;
+        let engine = EngineConfig::parse(&read(&files, ENGINE_CONFIG)?)
+            .map_err(|message| ProjectError::Invalid { path: files.path(ENGINE_CONFIG), message })?;
+        Ok(Self { root, files, name: manifest.project.name, engine, no_vscode: false })
+    }
+
+    /// A bundle of this project's `okami.toml` and `config/engine.toml`, as
+    /// they are on disk. `okami_content::bundle` adds the content.
+    pub fn bundle_config(&self) -> Result<Bundle, ProjectError> {
+        let mut bundle = Bundle::default();
+        for file in [MANIFEST, ENGINE_CONFIG] {
+            bundle.add(file, read(&self.files, file)?.as_bytes());
+        }
+        Ok(bundle)
     }
 
     /// Load the project containing `start`: the nearest folder at or above
@@ -182,7 +207,8 @@ impl Project {
 
     /// A project from parts, without files (tests, tools).
     pub fn in_memory(root: impl Into<PathBuf>, name: &str, engine: EngineConfig) -> Self {
-        Self { root: root.into(), name: name.to_owned(), engine, no_vscode: false }
+        let root = root.into();
+        Self { files: root.clone().into(), root, name: name.to_owned(), engine, no_vscode: false }
     }
 
     /// This project, never connecting to VS Code, whatever `OKAMI_VSCODE`
@@ -195,6 +221,12 @@ impl Project {
 
     pub fn root(&self) -> &Path {
         &self.root
+    }
+
+    /// Where modules read the project's files from while it runs: its
+    /// folder, or the bundle it came in.
+    pub fn files(&self) -> &Files {
+        &self.files
     }
 
     pub fn name(&self) -> &str {
@@ -310,12 +342,10 @@ impl EngineConfig {
     }
 }
 
-fn read(path: &Path) -> Result<String, ProjectError> {
-    std::fs::read_to_string(path).map_err(|source| ProjectError::Read { path: path.to_owned(), source })
-}
-
-fn read_toml<T: DeserializeOwned>(path: &Path) -> Result<T, ProjectError> {
-    toml::from_str(&read(path)?).map_err(|e| ProjectError::Parse { path: path.to_owned(), message: e.to_string() })
+fn read(files: &Files, path: &str) -> Result<String, ProjectError> {
+    let error = |source| ProjectError::Read { path: files.path(path), source };
+    let bytes = files.read(path).map_err(error)?;
+    String::from_utf8(bytes.into_owned()).map_err(|err| error(std::io::Error::new(std::io::ErrorKind::InvalidData, err)))
 }
 
 #[cfg(test)]

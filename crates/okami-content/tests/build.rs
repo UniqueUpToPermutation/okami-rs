@@ -8,7 +8,8 @@ use okami_asset::{
     mesh::MeshData,
 };
 use okami_block::{Delivery, Engine, Workstream};
-use okami_content::{BuildOptions, BuildReport, Content, FontImporter, Importers, MANIFEST, TextureImporter, build, load, runtime};
+use okami_content::{BUNDLED, BuildOptions, BuildReport, Content, FontImporter, Importers, MANIFEST, TextureImporter, build, bundle, load, load_from, runtime};
+use okami_engine::{Bundle, Project};
 
 fn scratch(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("okami-content-test-{name}-{}", std::process::id()));
@@ -767,4 +768,32 @@ fn a_generator_reading_a_picture_is_rebuilt_when_it_changes() {
     assert!(report.compiled.contains(&"textures/blurred.gen.toml".to_owned()), "it read the picture: {report:?}");
     assert_ne!(baked(&out), before, "another texture");
     assert!(texture(&out, "textures/blurred.gen.toml#blurred.color").4.abs_diff(200) <= 1);
+}
+
+/// A project packed, written, read back and run without its folder: its
+/// config and its content are the ones on disk.
+#[test]
+fn a_bundled_project_has_its_config_and_its_content() {
+    let (content, out) = project("bundle");
+    let root = content.parent().unwrap();
+    write(&root.join("okami.toml"), "[project]\nname = \"packed\"\n");
+    write(&root.join("config/engine.toml"), "[engine]\nmodules = [\"content\"]\n");
+    run(&content, &out);
+    write(&out.join("@thumbnails/index.json"), "{}");
+    let on_disk = Project::load(root).unwrap();
+
+    let bytes = bundle(&on_disk, &out).unwrap().to_bytes().unwrap();
+    let bundle = Bundle::from_bytes(bytes).unwrap();
+    assert!(bundle.names().all(|n| !n.contains("@thumbnails") && !n.ends_with(MANIFEST)), "{bundle:?}");
+    let (disk_texture, disk_data) = load::<TextureImporter>(&out, "art/a.png", &Default::default()).unwrap();
+    std::fs::remove_dir_all(root).unwrap();
+
+    let packed = Project::from_bundle(bundle).unwrap();
+    assert_eq!((packed.name(), packed.engine()), ("packed", on_disk.engine()));
+    let files = packed.files().folder(BUNDLED);
+    let (texture, data) = load_from::<TextureImporter>(&files, "art/a.png", &Default::default()).unwrap();
+    assert_eq!((texture.width, texture.height), (disk_texture.width, disk_texture.height));
+    assert_eq!(data.levels, disk_data.levels);
+    let missing = load_from::<TextureImporter>(&files, "art/none.png", &Default::default()).err().unwrap();
+    assert!(missing.to_string().contains("content/art/none.png.ktx2"), "{missing}");
 }

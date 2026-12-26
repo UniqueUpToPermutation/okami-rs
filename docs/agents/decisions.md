@@ -4042,3 +4042,8 @@ the order puts the mail there and `RUN_PARALLEL` leaves a step safely.
 Then starting up in a browser (step 3). Planned with the GPU awaited before the
 startup workstream; built without that, because the renderer already does
 without a surface until one is mailed to it.
+
+Then the project's files (step 4): one downloaded bundle of okami's own simple
+format rather than a zip or tar crate, since it only needs names and sizes and
+web servers already compress. Loaders read through `Files`, an enum rather than
+a trait: there are two kinds, and it stays a plain cloneable value.

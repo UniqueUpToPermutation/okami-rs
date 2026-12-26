@@ -5,8 +5,9 @@
 // Run: `cargo run -p app` in a terminal. Debug: CodeLLDB
 // (vadimcn.vscode-lldb), as the project's launch.json "okami: debug current
 // scene" does. The scene is saved first: the app loads it from disk.
-// Run in a web browser (the globe): okami compiles for the web but doesn't run
-// there yet (docs/design/web.md), so for now the button only says so.
+// Run in a web browser (the globe): scenes run there, but nothing puts
+// the page together yet (docs/design/web.md, step 5), so for now the button
+// only says so.
 "use strict";
 
 const fs = require("fs");
@@ -96,7 +97,7 @@ function register(context) {
       const design = project && path.join(project, ".okami", "docs", "design", "web.md");
       const open = "Open the Plan";
       const pick = await vscode.window.showInformationMessage(
-        "okami: scenes can't run in a web browser yet. The engine compiles for the web, but can't start there.",
+        "okami: this button can't run scenes in a web browser yet. They do run there, but the page has to be put together by hand.",
         ...(design && fs.existsSync(design) ? [open] : []),
       );
       if (pick === open && design) await vscode.window.showTextDocument(vscode.Uri.file(design));

@@ -38,19 +38,20 @@
 //! [modules.content]
 //! out = "target/content"   # the compiled content, relative to the project
 //! build = true             # build content/ into it when the engine starts
+//! # (a project in a bundle, the browser's, has its content there, built: neither applies)
 //! rate = 60                # steps per second (how often requests are served); without threads, once a frame
 //! ```
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use okami_asset::Registry as AssetRegistry;
 use okami_block::{Block, Child, Out, Ports, Registrar, SHOULD_LOOP, Spec};
-use okami_engine::{Configure, Every, Module, ModuleError, Registry, Schedule, Stage};
+use okami_engine::{Configure, Every, Files, Module, ModuleError, Registry, Schedule, Stage};
 use serde::Deserialize;
 
 use okami_asset::{Asset, Skeleton, import::LoadContext};
 
-use crate::{BuildOptions, Importer, Importers, Inserts, Load, Releases, build};
+use crate::{BUNDLED, BuildOptions, Importer, Importers, Inserts, Load, Releases, build};
 
 /// The label of the workstream the `content` module adds.
 pub const WORKSTREAM: &str = "content";
@@ -71,7 +72,7 @@ pub fn register(registry: &mut Registry) {
 /// [`Releases`] child.
 #[derive(Ports)]
 pub struct Content {
-    out: PathBuf,
+    out: Files,
     importers: Importers,
     registry: AssetRegistry,
     pace: Option<Every>,
@@ -86,7 +87,7 @@ pub struct Content {
 impl Content {
     /// Loads from `out` (the content output folder), one loader per
     /// importer, for the global registry. Unpaced: step it yourself (tests).
-    pub fn new(out: impl Into<PathBuf>, importers: Importers) -> Self {
+    pub fn new(out: impl Into<Files>, importers: Importers) -> Self {
         Self {
             out: out.into(),
             importers,
@@ -152,7 +153,7 @@ fn add_made_in_code<T: Asset>(r: &mut Registrar<'_>, cx: &LoadContext) {
     add_releases::<T>(r, cx.registry().clone());
 }
 
-pub(crate) fn add_online<I: Importer>(r: &mut Registrar<'_>, out: PathBuf, cx: &LoadContext) {
+pub(crate) fn add_online<I: Importer>(r: &mut Registrar<'_>, out: Files, cx: &LoadContext) {
     let _: Child<Load<I>> = r.child(Spec::new(okami_block::Key::named(I::KIND), I::KIND), Load::<I>::new(out, cx));
     add_releases::<I::Asset>(r, cx.registry().clone());
 }
@@ -190,8 +191,12 @@ impl ContentModule {
 
 impl Module for ContentModule {
     fn configure(&mut self, cx: &mut Configure<'_>) -> Result<(), ModuleError> {
-        let out = cx.project().root().join(&self.settings.out);
-        if self.settings.build {
+        let files = cx.project().files();
+        // A bundled project's content is built already, and has no source.
+        let bundled = files.is_bundle();
+        let content = files.folder(if bundled { Path::new(BUNDLED) } else { &self.settings.out });
+        if self.settings.build && !bundled {
+            let out = cx.project().root().join(&self.settings.out);
             // A broken file is reported, not fatal: the rest still loads.
             match build(&cx.content_dir(), &out, &self.importers, &BuildOptions::default()) {
                 Ok(report) => {
@@ -212,7 +217,7 @@ impl Module for ContentModule {
             }
         }
         let every = Every::new(self.settings.rate, cx.clock()).map_err(|err| format!("content: {err}"))?;
-        let root = Content::new(out, self.importers.clone());
+        let root = Content::new(content, self.importers.clone());
         let root = if cx.takes_turns() { root.looping() } else { root.paced(every) };
         let id = cx.add_workstream(WORKSTREAM, okami_block::Workstream::build(root)?, Schedule::Turn(Stage::Load))?;
         cx.engine().set_icon(id, "library")?;

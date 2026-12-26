@@ -1,10 +1,8 @@
 # okami in the browser
 
 **Status: decided (2026-12-25): WebGPU, one thread for now.** Steps 1 (it
-compiles), 2 (one thread) and 3 (starting up) are built:
-the `browser` example, which has no content, runs in a page. No project does
-yet; what steps 4 and 5 say comes from reading the code and the dependencies'
-sources.
+compiles), 2 (one thread), 3 (starting up) and 4 (files) are built:
+okami-demos runs in a page. Putting the page together is still by hand (step 5).
 
 > What would be required to compile okami and the okami-demos to web?
 > (Owner, 2026-12-25)
@@ -195,8 +193,8 @@ fails with content before the sim).
 - **The console** gets the log (`info` and up) and panics
   (`okami-engine/src/web.rs`).
 - **The entry point is the project's own `main`**, unchanged:
-  `okami_editor::main` finds no environment and runs the project. That needs
-  the files of step 4; until then it logs that there's no project.
+  `okami_editor::main` finds no environment and runs the project
+  (step 4).
   `okami_engine::run(project, &registry)` runs one made in memory.
 
 It's tried with `crates/okami-examples/examples/browser.rs`: a turning box, no
@@ -214,18 +212,43 @@ Seen working in WebKit (macOS 27.3): 60 frames a second, the mouse, the canvas
 resized, the right colours, the message without WebGPU. Not tried in Chrome or
 Firefox yet.
 
-## Step 4: files
+## Step 4: files (built, 2026-12-25)
 
-`Project`, the scene and every loader read with `std::fs`. The content is
-built natively, as now, and packed with `okami.toml` and `config/` into one
-bundle, downloaded before the engine starts. Loaders read through one small
-interface: a folder, or the bundle.
+A page has no folders, so the project comes as one file, an
+`okami_engine::Bundle`: its `okami.toml`, `config/engine.toml` and compiled
+content (not the build's manifest, nor thumbnails). Built natively, in the
+project's folder:
 
-Having it all in memory also avoids `GpuUploader`'s wait for meshes still
-loading, during which nothing else could run on one thread. Streaming can
-come later, if a game's content is too big to download first.
+```sh
+okami-content-builder --bundle okami.bundle     # builds the content first
+```
 
-`[modules.content] build` must be off there: there's no source to build.
+- **Reading.** `okami_engine::Files` is a folder on disk or one in a bundle.
+  `Project` and the content loaders (`load_from`) read through it; nothing
+  else in a running game reads files. Everything else that uses `std::fs` is
+  the build or the editor, natively only.
+- **In the browser** `okami_engine::main` downloads `okami.bundle` from beside
+  the page, then starts the engine. `?scene=scenes/maze.scene.toml` in the
+  page's address starts that scene, as `OKAMI_SCENE` does natively. What goes
+  wrong (no file, a broken one, no such scene) is in the console.
+- **The config needn't change.** A bundled project's content is always in its
+  `content` folder, built already: `[modules.content]`'s `out` and `build`
+  don't apply.
+- **All in memory** before the first frame, so nothing waits for a file on the
+  only thread. Streaming can come later, if a game's content is too big to
+  download first.
+- **The format** is okami's own (`files.rs`): a list of names and sizes, then
+  the data. A broken one is an error, never a panic. It isn't compressed,
+  since web servers compress what they send: okami-demos' is 530 KB, 50 KB
+  gzipped.
+
+To try a project by hand until step 5: build `app` as step 3 builds the
+example, and put `okami.bundle` beside the page.
+
+okami-demos' four scenes run this way in WebKit (macOS 27.3, an M6, 1920 ×
+1080, okami itself unoptimised, nobody playing): 60 frames a second, the
+display's rate there, the longest frame 23 ms. The platformer was run with a
+(simulated) key.
 
 ## Step 5: packaging
 
@@ -244,12 +267,14 @@ scene shown and opens the page. Until then the button says it can't yet.
   the rest runs on. This target aborts on panic, so `catch_unwind` catches
   nothing. "Never crash" rests on blocks not panicking.
 - **Audio** comes later. cpal has a browser backend, and browsers play
-  nothing before a click or a key. Until then a web config leaves `audio` out.
+  nothing before a click or a key. Until then the `audio` module finds no
+  device there, logs that as an error, and the game runs silently.
 - **Picking by ID** (`IdPass`) waits for a readback, which the browser never
   finishes while waited for. Only the editor uses it; a game's clicks are
   raycasts.
 
-## Open question
+## Open questions
 
-- Is one thread fast enough for the demos in a browser? Natively it is, with
-  room to spare (step 2).
+- One thread is fast enough for the demos on a fast Mac (step 4). Slower
+  machines, and bigger games, aren't measured.
+- Chrome and Firefox haven't been tried.

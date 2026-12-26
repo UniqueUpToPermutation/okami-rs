@@ -31,6 +31,7 @@
 //! - [`Runtime`]: does all of the above and connects to the VS Code
 //!   extension (`okami-vscode`), which shows every workstream's graph.
 
+mod files;
 mod module;
 mod pace;
 pub mod input;
@@ -44,8 +45,11 @@ pub mod window;
 /// The debug visualizers turned on in VS Code, by tag.
 pub use okami_vscode::visualizers;
 
-use std::{path::PathBuf, process::ExitCode};
+#[cfg(not(target_arch = "wasm32"))]
+use std::path::PathBuf;
+use std::process::ExitCode;
 
+pub use files::{Bundle, Files};
 pub use module::{Configure, Context, HostLoop, Module, ModuleError, Registry, Schedule, Stage};
 pub use project::{ENGINE_CONFIG, EngineConfig, MANIFEST, ModuleConfig, Project, ProjectError, Settings};
 pub use pace::{Every, TICK, Tick};
@@ -70,6 +74,29 @@ pub const SCENE_VAR: &str = "OKAMI_SCENE";
 /// The project is the folder given as the first argument, else
 /// `OKAMI_PROJECT`, else the one containing the current directory (so
 /// `cargo run -p app` works from anywhere in the project).
+///
+/// In the browser it's the [`Bundle`] `okami.bundle` beside the page,
+/// starting the scene `?scene=` names in the page's address, if any. This
+/// returns at once there, before it's downloaded.
+#[cfg(target_arch = "wasm32")]
+pub fn main(registry: Registry) -> ExitCode {
+    start_logging();
+    wasm_bindgen_futures::spawn_local(async move {
+        if let Err(err) = web::run_page(registry).await {
+            log::error!("the project didn't start: {err}");
+        }
+    });
+    ExitCode::SUCCESS
+}
+
+/// Run a project until the process is stopped (Ctrl-C): the `main` of a
+/// project's `app` crate.
+///
+/// The project is the folder given as the first argument, else
+/// `OKAMI_PROJECT`, else the one containing the current directory (so
+/// `cargo run -p app` works from anywhere in the project). In the browser,
+/// it's downloaded instead (docs/design/web.md, step 4).
+#[cfg(not(target_arch = "wasm32"))]
 pub fn main(registry: Registry) -> ExitCode {
     let start = std::env::args_os()
         .nth(1)

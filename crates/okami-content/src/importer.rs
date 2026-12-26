@@ -5,6 +5,7 @@
 use std::{marker::PhantomData, path::PathBuf, sync::Arc};
 
 use okami_asset::import::{Importer, LoadContext};
+use okami_engine::Files;
 use okami_block::{BlockId, Registrar};
 
 use crate::{
@@ -91,7 +92,7 @@ pub(crate) trait AnyImporter: Send + Sync {
         output: PathBuf,
     );
     /// The online blocks: the loader and the release block.
-    fn add_online(&self, r: &mut Registrar<'_>, out: PathBuf, cx: &LoadContext);
+    fn add_online(&self, r: &mut Registrar<'_>, out: Files, cx: &LoadContext);
 }
 
 struct Erased<I>(PhantomData<fn() -> I>);
@@ -153,7 +154,7 @@ impl<I: Importer + ImporterProperties> AnyImporter for Erased<I> {
         let _ = r.child_with_id(id, label, Compile::<I>::new(content, source, output));
     }
 
-    fn add_online(&self, r: &mut Registrar<'_>, out: PathBuf, cx: &LoadContext) {
+    fn add_online(&self, r: &mut Registrar<'_>, out: Files, cx: &LoadContext) {
         crate::runtime::add_online::<I>(r, out, cx)
     }
 }
