@@ -10,6 +10,19 @@ use crate::{Bundle, Project, Registry};
 
 /// The project's bundle, beside the page.
 const BUNDLE: &str = "okami.bundle";
+/// The page's element that says why there's no game, if it has one.
+const MESSAGE: &str = "okami-message";
+
+fn document() -> Option<web_sys::Document> {
+    web_sys::window()?.document()
+}
+
+/// Show `text` over the page (empty: nothing), if it has a place for it.
+pub(crate) fn show(text: &str) {
+    if let Some(element) = document().and_then(|d| d.get_element_by_id(MESSAGE)) {
+        element.set_text_content(Some(text));
+    }
+}
 
 struct Console;
 
@@ -39,7 +52,10 @@ impl log::Log for Console {
 pub(crate) fn log_to_console() {
     if log::set_logger(&Console).is_ok() {
         log::set_max_level(log::LevelFilter::Info);
-        std::panic::set_hook(Box::new(|info| console::error_1(&JsValue::from_str(&format!("okami stopped: {info}")))));
+        std::panic::set_hook(Box::new(|info| {
+            console::error_1(&JsValue::from_str(&format!("okami stopped: {info}")));
+            show("The game stopped because of an error. The browser's console says more.");
+        }));
     }
 }
 
@@ -56,6 +72,10 @@ pub(crate) async fn run_page(registry: Registry) -> Result<(), String> {
         log::info!("?scene: starting {scene}");
     }
     log::info!("{}: starting", project.name());
+    if let Some(document) = document().filter(|d| d.title().is_empty()) {
+        document.set_title(project.name());
+    }
+    show("");
     // Its exit code: there's no process to exit.
     let _ = crate::run(project, &registry);
     Ok(())

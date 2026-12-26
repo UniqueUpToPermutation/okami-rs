@@ -67,6 +67,7 @@ OKAMI_EDITOR=scenes/main.scene.toml cargo run -p okami-examples -- static_mesh  
 OKAMI_DESCRIBE=settings cargo run -p okami-examples -- lights   # the project's live settings as one JSON line (Project Settings without a scene)
 OKAMI_DESCRIBE=brush_types cargo run -p app      # the game's content brush types and their default properties, one JSON line (the tile grid's types)
 OKAMI_THUMBNAILS=1 cargo run -p app                 # a project's scene thumbnails with its game's code (brushes), into target/content/@thumbnails/game/
+cargo run --manifest-path .okami/Cargo.toml -p xtask -- web   # in a project: it as a web page, into target/web/ (--dev --open <scene>: try it)
 cargo xtask webview                                 # build the extension's WebAssembly graph viewer
 cargo run -p okami-webview --example screenshot -- material <inspection.json> <out.png>   # a graph view as a PNG (workflow.md)
 (cd tools/okami-vscode && npm test)                  # extension tests (Node, no dependencies)
@@ -274,10 +275,10 @@ cargo doc -p okami-visual --no-deps --open           # browse the public API
   2026-12-11): a new project is a git repository with okami at `.okami` as a submodule, pinned,
   edited in place (`submodule.recurse`, `push.recurseSubmodules=on-demand`); one project per VS Code
   window; no more `.okami` links
-- [design/web.md](docs/design/web.md): **okami in the browser** (decided, 2026-12-25; steps 1–4
-  built: it compiles; natively `[engine] threads = false` steps the sim, content and the renderer
+- [design/web.md](docs/design/web.md): **okami in the browser** (decided, 2026-12-25; all five
+  steps built: it compiles; natively `[engine] threads = false` steps the sim, content and the renderer
   in turn on one thread, `Schedule::Turn`; projects run in a page from a
-  `Bundle` read through `Files`; packaging still by hand): WebGPU, one thread; time in game code is
+  `Bundle` read through `Files`; `xtask web` makes the page, the Scene panel's globe opens it): WebGPU, one thread; time in game code is
   `okami_core::Instant` (std's panics there)
 - [design/ambient.md](docs/design/ambient.md): **ambient light** (built, 2026-12-11): a scene's
   `Ambient` (light from every direction alike), shaded correctly by `cook_torrance` through the

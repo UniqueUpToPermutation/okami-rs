@@ -262,7 +262,9 @@ fn file_url(path: &Path) -> String {
     format!("file:///{path}?{stamp}")
 }
 
-fn open_in_browser(path: &Path) -> io::Result<()> {
+/// Open a file or an address in the default browser.
+pub fn open_in_browser(path: impl AsRef<std::ffi::OsStr>) -> io::Result<()> {
+    let path = path.as_ref();
     let mut command = if cfg!(target_os = "windows") {
         let mut c = Command::new("cmd");
         // `start` treats the first quoted argument as a window title.

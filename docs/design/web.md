@@ -1,8 +1,8 @@
 # okami in the browser
 
 **Status: decided (2026-12-25): WebGPU, one thread for now.** Steps 1 (it
-compiles), 2 (one thread), 3 (starting up) and 4 (files) are built:
-okami-demos runs in a page. Putting the page together is still by hand (step 5).
+compiles), 2 (one thread), 3 (starting up), 4 (files) and 5 (packaging) are
+built: okami-demos runs in a page, opened by the Scene panel's globe.
 
 > What would be required to compile okami and the okami-demos to web?
 > (Owner, 2026-12-25)
@@ -198,7 +198,7 @@ fails with content before the sim).
   `okami_engine::run(project, &registry)` runs one made in memory.
 
 It's tried with `crates/okami-examples/examples/browser.rs`: a turning box, no
-content. By hand, until step 5:
+content. Step 5 packages projects, so this is by hand:
 
 ```sh
 cargo build -p okami-examples --example browser --target wasm32-unknown-unknown
@@ -242,24 +242,42 @@ okami-content-builder --bundle okami.bundle     # builds the content first
   since web servers compress what they send: okami-demos' is 530 KB, 50 KB
   gzipped.
 
-To try a project by hand until step 5: build `app` as step 3 builds the
-example, and put `okami.bundle` beside the page.
-
 okami-demos' four scenes run this way in WebKit (macOS 27.3, an M6, 1920 ×
-1080, okami itself unoptimised, nobody playing): 60 frames a second, the
+1080, a dev build: okami optimised, the games' own crates not; nobody playing): 60 frames a second, the
 display's rate there, the longest frame 23 ms. The platformer was run with a
 (simulated) key.
 
-## Step 5: packaging
+## Step 5: packaging (built, 2026-12-25)
 
-`cargo xtask web`: builds the content and the bundle, the app
-(`--profile wasm`), `wasm-bindgen`, and an HTML page with the canvas, into a
-folder any static server can serve. `cargo xtask webview` already does the
-middle part for the extension. It says so plainly if the browser has no
-WebGPU.
+In a project's folder:
 
-The Scene panel's *Run Scene in Web Browser* (the globe) then runs it for the
-scene shown and opens the page. Until then the button says it can't yet.
+```sh
+cargo run --manifest-path .okami/Cargo.toml -p xtask -- web          # target/web/, to publish
+cargo run --manifest-path .okami/Cargo.toml -p xtask -- web --dev --open scenes/maze.scene.toml   # to try
+```
+
+(`cargo xtask web`, but a project's workspace has no xtask of its own.) It
+builds the app, runs `wasm-bindgen`, packs the bundle and writes the page
+(`xtask/src/web.html`): four files that any static server can serve, over
+https (browsers have WebGPU only there and on localhost).
+
+- **To publish**, optimised for speed with link-time optimisation, by a
+  profile given on cargo's command line, so a project needs nothing in its
+  `Cargo.toml`. Content that doesn't build fails it. okami-demos' page is
+  9.8 MB, 2.9 MB gzipped.
+- **`--dev`** builds as `cargo run -p app` does, into `target/web-dev/`: quicker
+  to build again, a bigger download. Broken content is left out with a
+  warning, as natively.
+- **`--serve`** serves those four files, and nothing else, to this machine only,
+  on a free port. **`--open`** opens the page too, at a scene: the one given,
+  else `OKAMI_SCENE`'s.
+- **The page** says why there's no game: no WebGPU, no bundle, a bad scene, a
+  panic. The engine writes that in its `#okami-message`, if a page has one, and
+  gives the page the project's name if it has no title.
+
+The Scene panel's *Run Scene in Web Browser* (the globe) saves the scene and
+runs `web --dev --open` in a terminal, which serves the page until it's closed
+or the globe is pressed again.
 
 ## What's different there
 

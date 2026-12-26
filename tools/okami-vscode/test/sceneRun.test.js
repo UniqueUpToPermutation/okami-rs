@@ -22,13 +22,14 @@ function project({ app = true } = {}) {
   return dir;
 }
 
-test("a project's scene runs its app with the scene in OKAMI_SCENE", () => {
+test("a project's scene runs its app, or its page, with the scene in OKAMI_SCENE", () => {
   const dir = project();
   const scene = path.join(dir, "content", "scenes", "level.scene.toml");
   const launch = launchFor(scene);
   assert.ok(typeof launch === "object", String(launch));
   assert.strictEqual(launch.dir, dir);
   assert.strictEqual(launch.command, "cargo run -p app");
+  assert.strictEqual(launch.web, "cargo run --quiet --manifest-path .okami/Cargo.toml -p xtask -- web --dev --open");
   assert.deepStrictEqual(launch.env, { [SCENE_VAR]: scene });
   assert.strictEqual(launch.name, "okami: scenes/level.scene.toml");
   const debug = /** @type {any} */ (launch.debug);

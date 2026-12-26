@@ -4047,3 +4047,7 @@ Then the project's files (step 4): one downloaded bundle of okami's own simple
 format rather than a zip or tar crate, since it only needs names and sizes and
 web servers already compress. Loaders read through `Files`, an enum rather than
 a trait: there are two kinds, and it stays a plain cloneable value.
+
+Then packaging (step 5): in xtask, run through `.okami`'s manifest as the
+content builder is, with its own few lines of file server, so trying a page
+needs nothing installed beyond wasm-bindgen. The globe leaves everything to it.

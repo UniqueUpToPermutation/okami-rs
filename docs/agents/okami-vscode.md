@@ -1438,9 +1438,12 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   HTML in VS Code's menu colours (`#context-menu`), closed by Escape, a
   click elsewhere, the wheel or the page losing focus.
 - **Run Scene in Web Browser** (`okami.sceneRunWeb`, the globe in the Scene
-  panel's title bar, where the visualizers' eye was; owner, 2026-12-25): only
-  says it can't yet, until [web](../design/web.md) step 5. The visualizers
-  keep their view in the Debugging tab and their command.
+  panel's title bar, where the visualizers' eye was; owner, 2026-12-25): saves
+  the scene and runs okami's `xtask web --dev --open` in a terminal
+  (`launchFor(..).web`; [web](../design/web.md) step 5), the scene in
+  `OKAMI_SCENE` as for ▶, never in the command (a file's name isn't safe in a
+  shell). The terminal serves the page; the next press closes it. The
+  visualizers keep their view in the Debugging tab and their command.
 - **Run and debug a scene** (`sceneRun.js`, 2026-12-11): the Scene
   panel's title bar has ▶ *Run Scene* (`okami.sceneRun`: `cargo run -p
   app` in a terminal) and *Debug Scene* (`okami.sceneDebug`: CodeLLDB's

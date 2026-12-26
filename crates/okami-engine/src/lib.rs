@@ -84,6 +84,7 @@ pub fn main(registry: Registry) -> ExitCode {
     wasm_bindgen_futures::spawn_local(async move {
         if let Err(err) = web::run_page(registry).await {
             log::error!("the project didn't start: {err}");
+            web::show(&format!("The game didn't start.\n{err}"));
         }
     });
     ExitCode::SUCCESS

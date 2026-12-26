@@ -29,7 +29,7 @@ env_logger.workspace = true
 js-sys.workspace = true
 wasm-bindgen.workspace = true
 wasm-bindgen-futures.workspace = true
-web-sys = { workspace = true, features = ["console", "Location", "Response", "UrlSearchParams", "Window"] }
+web-sys = { workspace = true, features = ["console", "Document", "Element", "Location", "Response", "UrlSearchParams", "Window"] }
 
 [dev-dependencies]
 # tests/template.rs runs a new project's sim. (A dev-dependency may point
