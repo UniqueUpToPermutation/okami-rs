@@ -120,10 +120,7 @@ fn material_values_are_drawn_between_ticks_unless_they_change_at_once() {
         }
         std::thread::sleep(Duration::from_millis(5));
     }
-    // Fading is judged by the rounds that came in time: after a longer wait than the picture may
-    // be late by (0.1 s: a slow machine), the newest tick is all there is to show.
-    let in_time: Vec<[u8; 3]> =
-        seen.windows(2).filter(|w| w[1].0 - w[0].0 < Duration::from_millis(60)).map(|w| w[1].1).collect();
+    let in_time = crate::in_time(&seen);
     let seen: Vec<[u8; 3]> = seen.into_iter().map(|(_, p)| p).collect();
     let part_way = |channel: usize| in_time.iter().filter(|p| (30..225).contains(&p[channel])).count();
     assert!(part_way(0) * 4 >= in_time.len(), "an entity's value fades: {in_time:?} of {seen:?}");
