@@ -60,8 +60,8 @@ black background while the scene loads).
   each with a component (`To`), from the sim's blocks and from `PlayerInput`, whose
   `SIGNALS` inbox is for other workstreams; `Game::signals::<S>()`, given by
   the module's `configure` to `okami_behaviour::declare_signals`), and `BehaviourBlocks` (`behaviour_blocks.rs`: the
-  engine's `raycast`, `own_player` (who's played here) and `find_path` (`NavGraph`, `navigation.rs`: nodes, edges
-  with optional costs, A*; design/navigation.md; drawn by `DrawVisualizers`,
+  engine's `raycast`, `own_player` (who's played here) and `find_path` (`navigation.rs`: a `NavGraph`'s `NavNode` and `NavEdge` entities,
+  worked out into a `NavIndex` by `NavKeeper`, A* or Dijkstra (`NavAlgorithm`), the game's `NavCosts` enum; design/navigation.md; drawn by `DrawVisualizers`,
   `visualizers.rs`, when VS Code turns them on) and the game's, run through `World::block` and
   `Effect::Block`). A `NewTimeline` becomes an entity with an
   `Animator::through` and a `TimelineEnd`; `animate` gives what it moves the

@@ -1883,8 +1883,8 @@ Design: [design/behaviours.md](../design/behaviours.md) §7 step 2.
 - **The game's own blocks** come from the helper's `ready`
   (`behaviour_blocks`, okami-editor's `behaviour_blocks()`), kept on the
   scene editor (`editor.behaviourBlocks`) and posted before the scene as
-  `blocks { blocks, tags, signals, fields }` (what name pins' drop-downs
-  offer: the project's tags, the game's signals, each component's fields;
+  `blocks { blocks, tags, signals, game_enums, fields }` (what name pins' drop-downs
+  offer: the project's tags, the game's signals, the enums it defines for the engine's nodes, each component's fields;
   `BehavioursApp::options`, sent on as each pin's `options`). The view registers them in its catalogue (its menu
   group *Game*); until they come, a node it doesn't know has no pins and
   isn't called a mistake.

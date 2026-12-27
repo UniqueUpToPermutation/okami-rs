@@ -1,7 +1,7 @@
 //! [`Animate`]: plays scenes' animation tracks (docs/design/timeline.md §3).
 
 use okami_block::{Block, In, Io, Out, Ports};
-use okami_ecs::{Animator, DynamicStore, Parent, Query, Store, TrackControl};
+use okami_ecs::{Animator, Despawn, DynamicStore, Parent, Query, Store, TrackControl};
 use okami_visual::Transform;
 
 use crate::{SIM_STEP, SimStep, behaviours::TimelineEnd};
@@ -46,6 +46,9 @@ pub struct Animate {
     /// Every other animated component.
     #[output]
     pub components: Out<DynamicStore>,
+    /// The timelines called off ([`TrackControl::cancel`]).
+    #[output]
+    pub despawn: Out<Despawn>,
 }
 
 #[okami_block::block]
@@ -61,6 +64,10 @@ impl Block for Animate {
         let (mut set_animators, mut transforms, mut components) =
             (io.write(self.set_animators), io.write(self.transforms), io.write(self.components));
         for (entity, (animator, parent, end)) in view.iter() {
+            if end.is_some_and(|end| control.cancelled().contains(&end.target)) {
+                io.write(self.despawn).despawn(entity);
+                continue;
+            }
             let instance = parent.map(|p| p.get());
             let mine: Vec<_> = commands.iter().filter(|c| c.instance.is_none() || c.instance == instance).collect();
             let fired: Vec<_> = control.triggers().iter().filter(|c| c.instance.is_none() || c.instance == instance).collect();

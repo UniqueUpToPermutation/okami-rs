@@ -73,6 +73,7 @@ impl Block for Hello {
                 behaviour_blocks: crate::behaviour_blocks(),
                 tags: okami_ecs::declared_tags(),
                 signals: crate::signals(),
+                game_enums: crate::game_enums(),
                 collision_layers: self.layers.get_or_insert_with(crate::collision_layers).clone(),
                 layer_fields: crate::layer_fields(),
             });

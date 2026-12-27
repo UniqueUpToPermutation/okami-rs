@@ -18,7 +18,7 @@ use rayon::prelude::*;
 
 use crate::voxel::{GRID_SIGNALS, GridSignals};
 use crate::{
-    CHANGE_SCENE, CLICKS, COLLISION_WORLD, ChangeScene, Click, Collision, Messages, MOUSE_MOVE, MOUSE_RAY, MouseMove, NavGraph, PLAYER_INPUT, PlayerSignals, SIM_STEP, SignalMail, SimStep,
+    CHANGE_SCENE, CLICKS, COLLISION_WORLD, ChangeScene, Click, Collision, Messages, MOUSE_MOVE, MOUSE_RAY, MouseMove, NavIndex, PLAYER_INPUT, PlayerSignals, SIM_STEP, SignalMail, SimStep,
     behaviour_blocks::{BehaviourBlocks, BlockContext, BlockWrites, NewTimeline, TimelineSet},
     signals::{Delivered, ENTERED, EnteredIn},
 };
@@ -140,7 +140,7 @@ pub struct RunBehaviours {
     pub(crate) to_grids: Out<GridSignals>,
     /// What `find_path` goes through.
     #[input]
-    pub nav_graphs: In<Query<(NavGraph,)>>,
+    pub nav_graphs: In<Query<(NavIndex,)>>,
     /// Who plays what (`own_player`).
     #[input]
     pub players: In<Query<(PlayedBy,)>>,
@@ -200,18 +200,18 @@ type ComponentSets = (Entity, Arc<str>, Entity, Vec<(Arc<str>, toml::Value)>);
 
 /// The start-of-step world, as behaviours read it.
 pub(crate) struct View<'a> {
-    behaviours: &'a QueryView<'a, (Behaviour,)>,
+    pub(crate) behaviours: &'a QueryView<'a, (Behaviour,)>,
     transforms: &'a QueryView<'a, (Transform,)>,
     parents: &'a QueryView<'a, (Parent,)>,
     children: &'a QueryView<'a, (Children,)>,
     worlds: &'a QueryView<'a, (WorldTransform,)>,
     tagged: &'a TaggedView<'a>,
     animations: &'a QueryView<'a, (Animator,)>,
-    nav_graphs: &'a QueryView<'a, (NavGraph,)>,
+    nav_graphs: &'a QueryView<'a, (NavIndex,)>,
     players: &'a QueryView<'a, (PlayedBy,)>,
     pub(crate) collision: &'a Collision,
     pub(crate) mouse_ray: Option<(Vec3, Vec3)>,
-    blocks: &'a BehaviourBlocks,
+    pub(crate) blocks: &'a BehaviourBlocks,
 }
 
 impl<'a> View<'a> {
@@ -231,7 +231,7 @@ impl<'a> View<'a> {
     }
 
     /// (An entity with no place of its own is at the world's origin.)
-    pub(crate) fn nav_graph(&self, entity: Entity) -> Option<(&'a NavGraph, Mat4)> {
+    pub(crate) fn nav_graph(&self, entity: Entity) -> Option<(&'a NavIndex, Mat4)> {
         let (graph,) = self.nav_graphs.get(entity)?;
         Some((graph, self.world(entity).unwrap_or(Mat4::IDENTITY)))
     }
@@ -261,6 +261,10 @@ impl<'a> View<'a> {
 
     pub(crate) fn scene_of(&self, entity: Entity) -> Entity {
         self.parents.scene_of(entity)
+    }
+
+    pub(crate) fn get<T: Component>(&self, entity: Entity) -> Option<&'a T> {
+        self.behaviours.world()?.get(entity)
     }
 
     fn children(&self, entity: Entity, each: &mut dyn FnMut(Entity)) {
@@ -657,6 +661,9 @@ impl Block for RunBehaviours {
                 .map(|(time, at, turned)| (time, to_local.transform_point3(at), (turn_back * turned).normalize()))
                 .collect();
             sets.sort_by(|a, b| a.time.total_cmp(&b.time));
+            // Those of its start are given now, as it's made.
+            let at_start = sets.iter().take_while(|set| set.time == 0.0).count();
+            let at_start: Vec<TimelineSet> = sets.drain(..at_start).collect();
             let length = poses.last().map_or(0.0, |p| p.0);
             let timed = sets.iter().all(|set| (0.0..=length).contains(&set.time));
             let Some((animator, &(_, translation, rotation))) =
@@ -667,6 +674,9 @@ impl Block for RunBehaviours {
                 );
                 continue;
             };
+            for value in at_start.iter().filter_map(|set| (set.make)()) {
+                io.write(self.components).set(entity, value);
+            }
             let at = io.write(self.spawn).spawn();
             io.write(self.set_parents).set(at, Parent::new(within));
             io.write(self.animators).set(at, animator);

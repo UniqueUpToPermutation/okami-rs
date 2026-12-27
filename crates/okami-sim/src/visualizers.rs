@@ -8,7 +8,7 @@ use okami_engine::visualizers::{self, VISUALIZERS, Visualizers};
 use okami_geometry::CollisionWorld;
 use okami_visual::{DebugDraw, SceneDraw};
 
-use crate::{COLLISION_WORLD, Collider, Collider2D, ColliderShape, Collision, NavGraph, effective_collider, flattened};
+use crate::{COLLISION_WORLD, Collider, Collider2D, ColliderShape, Collision, NavIndex, effective_collider, flattened};
 
 /// Every collider, 3D or 2D, and where its entity is.
 type Colliders = Query<(Option<Collider>, Option<Collider2D>, Option<WorldTransform>)>;
@@ -26,7 +26,7 @@ pub struct DrawVisualizers {
     #[input]
     pub parents: In<ParentQuery>,
     #[input]
-    pub graphs: In<Query<(NavGraph, Option<WorldTransform>)>>,
+    pub graphs: In<Query<(NavIndex, Option<WorldTransform>)>>,
     #[input]
     pub colliders: In<Colliders>,
     #[input(requests = COLLISION_WORLD)]
@@ -69,11 +69,11 @@ impl Block for DrawVisualizers {
 
 /// A navigation graph, its entity at `placed`: a point per node, a line per
 /// edge; what the scene hides shows faintly through it.
-pub fn draw_nav_graph(draw: &mut SceneDraw, graph: &NavGraph, placed: Mat4) {
-    let at = |node: u32| placed.transform_point3(graph.nodes()[node as usize]);
+pub fn draw_nav_graph(draw: &mut SceneDraw, graph: &NavIndex, placed: Mat4) {
+    let at = |node: u32| placed.transform_point3(graph.nodes()[node as usize].1);
     let color = |alpha: f32| Vec4::new(0.1, 0.9, 1.0, alpha);
-    for edge in graph.edges() {
-        let (a, b) = (at(edge.a), at(edge.b));
+    for &(_, a, b) in graph.edges() {
+        let (a, b) = (at(a), at(b));
         draw.line(a, b, color(1.0));
         draw.on_top.line_width(a, b, 1.0, color(0.35));
     }
@@ -163,11 +163,13 @@ fn ring(at: Mat4, center: Vec3, u: Vec3, v: Vec3, radius: f32, turns: f32) -> im
 mod tests {
     use super::*;
     use crate::NavEdge;
+    use okami_ecs::World;
 
     #[test]
     fn a_graph_is_drawn_where_its_entity_is() {
-        let edges = vec![NavEdge { a: 0, b: 1, cost: None }];
-        let graph = NavGraph::new(vec![Vec3::ZERO, Vec3::X], edges).unwrap();
+        let mut world = World::new();
+        let (a, b, edge) = (world.spawn(), world.spawn(), world.spawn());
+        let graph = NavIndex::new([(a, Vec3::ZERO), (b, Vec3::X)], [(edge, NavEdge { a, b, cost: None })]);
         let mut draw = SceneDraw::default();
         draw_nav_graph(&mut draw, &graph, Mat4::from_translation(Vec3::Y));
         assert_eq!(draw.point_positions().collect::<Vec<_>>(), [Vec3::Y, Vec3::new(1.0, 1.0, 0.0)]);

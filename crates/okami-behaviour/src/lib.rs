@@ -21,11 +21,11 @@ mod graph;
 mod run;
 mod value;
 
-pub use choice::{BehaviourEnum, Choice, SignalName, declare_signals, declared_signals};
+pub use choice::{BehaviourEnum, Choice, SignalName, declare_game_enums, declare_signals, declared_game_enums, declared_signals};
 /// `#[derive(BehaviourEnum)]`: the trait of that name, for an enum whose
 /// variants hold nothing.
 pub use okami_behaviour_derive::BehaviourEnum;
 pub use okami_core::Key;
-pub use graph::{Button, Event, Graph, RESERVED, TRANSFORM_FIELDS, is_path};
+pub use graph::{Button, Event, Graph, NavAlgorithm, RESERVED, TRANSFORM_FIELDS, is_path};
 pub use run::{Arg, Effect, MAX_ACTIONS, Resume, Signal, World, resume, run};
 pub use value::{BinOp, UnOp, Value};

@@ -69,10 +69,15 @@ material = "#cube.material"
 [entity.Orbit]
 index = 0
 [entity.NavGraph]
-nodes = [[-1, 0, 0], [1, 0, 0], [0, 1, 0]]
-edges = [[0, 1], [1, 2]]
 [entity.Behaviour]
 graph = "slide"
+
+[[entity]]
+name = "place"
+parent = "cube"
+[entity.Transform]
+translation = [0, 1, 0]
+[entity.NavNode]
 
 [behaviours.slide.nodes]
 tick = { op = "on_tick", then = "go" }
@@ -195,7 +200,7 @@ fn the_helper_runs_as_workstreams_speaking_through_its_pipes() {
         snapshot["engine"]["mail_links"].as_array().unwrap().iter().filter(|l| l["to"].is_null()).collect();
     assert!(outside.is_empty(), "mail to outside the engine: {outside:?}");
 
-    output.wait_for(shown, "the scene loaded", |l| is(l, "loaded") && l["entities"] == 2);
+    output.wait_for(shown, "the scene loaded", |l| is(l, "loaded") && l["entities"] == 3);
     output.wait_for(shown, "a frame the new size", |l| is(l, "frame") && l["width"] == 160 && l["height"] == 120);
     let errors: Vec<_> = output.lines().into_iter().filter(|l| is(l, "error")).collect();
     assert!(errors.is_empty(), "{errors:#?}");

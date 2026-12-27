@@ -244,7 +244,7 @@ The owner's brief, for a game whose cube rolls where you click:
 | `mouse_ray` | Pure: `origin`, `direction` of what the mouse points at now, for any event (a key, a tick): `on_mouse_move`'s ray, there every step. None while it's outside the window |
 | `own_player` | Pure: this scene's player that's played here (`PlayedBy`; [multiplayer](multiplayer.md) §3), none for a program that only watches. For entities that aren't shared, as a controller: it's another in each program |
 | `raycast { origin, direction }` | Pure: `hit`, `point`, `normal`, `entity`, `distance` of the first `Collider` (the collision world as the step began) |
-| `find_path { graph, from, to }` | Pure: `found`, `path`, `cost`: the shortest way through the `NavGraph` on `graph` ([navigation](navigation.md)) |
+| `find_path { graph, from, to, mover?, costs?, algorithm? }` | Pure: `found`, `path`, `cost`: the cheapest way for `mover` through the `NavGraph` on `graph`, each edge costing what the game's rule `costs` says ([navigation](navigation.md)) |
 | `child { of?, tag }` | Pure: the child with a tag ([tags](tags.md)) |
 | `get` of `WorldTransform` | Where an entity is in the world |
 | `load_scene { scene }` | Action: play another scene instead, from its start (owner, 2026-12-25: "I want a load scene node", for okami-demos' menu made of behaviours). A content path, or a variable holding one, so entities can share a graph and each name its own. This scene goes on until that one has loaded; then every entity goes and it's made (the sim's `ChangeScene`). In the editor's Play it's only logged |
@@ -317,6 +317,10 @@ read. Two of one type reached in the same step leave the last, so one that
 mustn't miss any says all there has been (the game's `Standing` lists every
 face landed on so far).
 
+What it gives at 0 is there as soon as it's made, in the same step. A game's block
+can call timelines off (`TrackControl::cancel(entity)`): the entity stays as it is
+that step, and what waited never runs.
+
 Its last pose is written exactly, not through its rounded keys, so a cube
 rolled a thousand times is still square.
 
@@ -370,3 +374,8 @@ signal is typed.
 
 **A program without the game** (the content build, thumbnails) has declared
 no signals, so it lets any by, as it does tags and unknown blocks.
+
+**An enum the game defines for the engine's node** (2026-12-27): `find_path` can't know the enum its `costs` takes, as the game
+defines it. Such a pin is `catalogue::game_enum(pin, what)`; the game's enum implements the engine's trait for it (`NavCosts`) and
+is given with `Game::nav_costs::<E>()`. Its words are checked as signals are: as the scene loads (`Graph::check_game_enums`), and
+in the editor, which lists them (`ready { game_enums }`).

@@ -29,6 +29,8 @@ pub struct Graph {
     pub(crate) events: Vec<usize>,
     /// Every signal pin: its node's name, the signal.
     signals: Vec<(String, Arc<str>)>,
+    /// The words its pins have of the game's enums, each with its node and what it's for.
+    game_enums: Vec<(String, &'static str, Arc<str>)>,
     /// Nodes nobody here knows how to do ([`Graph::unknown`]).
     unknown: Vec<(String, String)>,
 }
@@ -70,6 +72,16 @@ pub enum Button {
     Left,
     Middle,
     Right,
+}
+
+/// How `find_path` searches. Both find the cheapest way by the edges' own costs.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, BehaviourEnum)]
+pub enum NavAlgorithm {
+    /// Towards the end first, so it looks at fewer places. If `costs` says less than the edges' own costs, the way it finds may not be the cheapest.
+    #[default]
+    AStar,
+    /// The cheapest to reach first, in every direction: the cheapest way, whatever `costs` says.
+    Dijkstra,
 }
 
 /// What starts a run.
@@ -184,7 +196,7 @@ impl Graph {
         };
         let (nodes, variables) = (section("nodes")?, section("variables")?);
 
-        let mut reader = Reader { graph: Graph { nodes: Vec::new(), names: Vec::new(), variables: Vec::new(), events: Vec::new(), signals: Vec::new(), unknown: Vec::new() }, tables: Vec::new() };
+        let mut reader = Reader { graph: Graph { nodes: Vec::new(), names: Vec::new(), variables: Vec::new(), events: Vec::new(), signals: Vec::new(), game_enums: Vec::new(), unknown: Vec::new() }, tables: Vec::new() };
         for (name, value) in variables {
             check_name(name, "variable")?;
             let value = Value::from_toml(value)
@@ -324,6 +336,15 @@ impl Graph {
         } else {
             format!("node `{node}`: there's no signal `{signal}`: the game's are {}", known.join(", "))
         })
+    }
+
+    /// The first word it has of a game's enum that isn't one of `known` (each what it's for, and the word), said as an error.
+    pub fn check_game_enums(&self, known: &[(&str, &str)]) -> Result<(), String> {
+        let missing = self.game_enums.iter().find(|(_, what, name)| !known.contains(&(*what, name)));
+        let Some((node, what, name)) = missing else { return Ok(()) };
+        let there: Vec<&str> = known.iter().filter(|(w, _)| w == what).map(|(_, name)| *name).collect();
+        let there = if there.is_empty() { "the game has none yet".into() } else { format!("the game's are {}", there.join(", ")) };
+        Err(format!("node `{node}`: `{name}` isn't one of the game's for `{what}`: {there}"))
     }
 
     /// The tags its `child` nodes look for, each once.
@@ -550,6 +571,11 @@ impl Reader {
                             kind if kind.is_name() && pin.optional && !table.contains_key(pin.name) => ArgExpr::Data(None),
                             PinKind::Text => ArgExpr::Text(pins.text(pin.name)?.into()),
                             PinKind::Signal => ArgExpr::Text(self.signal(&mut pins, pin.name)?),
+                            PinKind::GameEnum(what) => {
+                                let name: Arc<str> = pins.text(pin.name)?.into();
+                                self.graph.game_enums.push((here.to_owned(), what, name.clone()));
+                                ArgExpr::Text(name)
+                            }
                             PinKind::Enum(choices) => {
                                 let word = pins.text(pin.name)?;
                                 if !choices.iter().any(|c| c.name == word) {
@@ -936,5 +962,13 @@ mod tests {
         let turn = |way: &str| read(&format!("[nodes]\nt = {{ op = \"test_turn\", way = \"{way}\", signal = \"done\" }}"));
         assert!(turn("up").unwrap_err().contains("`up` isn't one of left, middle, right"));
         assert!(turn("left").unwrap().check_signals(&["open"]).is_err(), "a block's signal pin too");
+
+        let way = |more: &str| read(&format!("[nodes]\nt = {{ op = \"on_tick\", then = \"k\" }}\nk = {{ op = \"set_var\", var = \"v\", value = \"w.cost\" }}\nw = {{ op = \"find_path\", graph = \"self\", from = 0, to = 0{more} }}")).unwrap();
+        assert_eq!(way("").check_game_enums(&[]), Ok(()), "left out");
+        assert_eq!(way(", algorithm = \"dijkstra\"").check_game_enums(&[]), Ok(()), "the engine's own");
+        let open = way(", costs = \"open\"");
+        assert_eq!(open.check_game_enums(&[("costs", "open")]), Ok(()));
+        let err = open.check_game_enums(&[("other", "open"), ("costs", "dry")]).unwrap_err();
+        assert_eq!(err, "node `w`: `open` isn't one of the game's for `costs`: the game's are dry");
     }
 }

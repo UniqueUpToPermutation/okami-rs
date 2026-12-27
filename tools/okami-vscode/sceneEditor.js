@@ -88,6 +88,7 @@ const COMMIT_MS = 400;
  *   behaviourBlocks: any[] | null,
  *   tags: string[],
  *   signals: {name: string, doc?: string}[] | null,
+ *   gameEnums: Record<string, {name: string, doc?: string}[]> | null,
  *   componentFields: Record<string, string[]>,
  * }} SceneEditor
  */
@@ -461,6 +462,7 @@ function attach(context, panel, document, dir, rel, file, log) {
     behaviourBlocks: null,
     tags: [],
     signals: null,
+    gameEnums: null,
     componentFields: {},
   };
   /** What's selected, as the helper takes it (`select`). */
@@ -609,6 +611,7 @@ function attach(context, panel, document, dir, rel, file, log) {
             editor.behaviourBlocks = Array.isArray(event.behaviour_blocks) ? event.behaviour_blocks : [];
             editor.tags = Array.isArray(event.tags) ? event.tags : [];
             editor.signals = Array.isArray(event.signals) ? event.signals : null;
+            editor.gameEnums = event.game_enums ?? null;
             editor.componentFields = Object.fromEntries(
               components.map((c) => [c, (Array.isArray(defaults[c]) ? defaults[c] : []).map((/** @type {any} */ d) => d.field)]),
             );

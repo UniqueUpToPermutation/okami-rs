@@ -4393,3 +4393,26 @@ timeline it generates rather than samples from that timeline").
 - **A rotation of length 1 is read as it's written** (`Transform`): normalized again, it was off in the last digit.
 - **It isn't smaller for the blocks** (about 330 bytes a state instead of 145): a way of several rolls is longer than its cube's
   samples in a round trip. It's right on its way, which samples weren't.
+
+**2026-12-27: Navigation graphs are made of entities, and the game's rules say what going costs** (navigation.md; owner: "store the NavGraph
+nodes and edges as entities and have the corresponding data types stored as components in the ECS").
+
+- **What's searched is worked out from them** (`NavIndex`, by `nav keeper`): A* over components one by one would be slow, and a list kept by hand
+  beside them would go out of step.
+- **The rules are an enum of the game's** (owner), as its signals are: `find_path`'s `costs` takes a variant, and a `match` in Rust says what each
+  means. Dropped: functions registered one by one under names, with a trait for kinds of them. An enum has the list, the names and the docs in
+  one place, and the compiler says when a rule has no meaning.
+- **A rule is in two parts**, so what holds for the whole search is worked out once, and each edge is only asked about when the search comes to it.
+- **A rule gives a cost, infinity being "can't go"** (owner), instead of yes or no: one kind of rule for both, and it can depend on who goes.
+- **`algorithm` is the scene's choice, `a_star` unless it says `dijkstra`** (owner: a cost function "at their own risk"). A*'s guess of what's ahead goes by
+  the edges' own costs, so a rule that only makes edges dearer or shuts them is safe; one that makes them cheaper can get a dearer way than there is.
+  It's never wrong in another way: it ends, and all programs find the same.
+- **The inline `nodes`/`edges` lists are gone**: nothing but tests used them. Edges in files wait for components that name entities.
+
+**2026-12-27: No two cubes share a cell** (okami-demos, `ways.rs`).
+
+- **A cube has its whole way as it sets out** (owner: two blocks can't occupy the same place in the graph), and the corners it swings through; each cell is free
+  once left. Claiming only the next cell could leave two cubes facing each other, both stuck.
+- **What's taken is worked out in the search from the cubes** (`PlayerState`, `Way`), not written onto the nodes: that would be a step late, and a second place to say it.
+- **Two that set out in the same step** can't have known: the lowest number goes, the others' timelines are called off before they move
+  (`TrackControl::cancel`, new; a despawn alone still let that step's pose through).

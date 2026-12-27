@@ -107,6 +107,7 @@ fn load(text: &str) -> Result<(okami_ecs::Prefab, okami_ecs::DynamicDelta), Stri
     ComponentRegistry::global().write().unwrap().add::<Level>("Level").unwrap();
     ComponentRegistry::global().write().unwrap().add::<okami_sim::Collider>("Collider").unwrap();
     ComponentRegistry::global().write().unwrap().add::<okami_sim::NavGraph>("NavGraph").unwrap();
+    ComponentRegistry::global().write().unwrap().add::<okami_sim::NavNode>("NavNode").unwrap();
     ComponentRegistry::global().write().unwrap().add::<okami_visual::Camera>("Camera").unwrap();
     let cx = LoadContext::new(Registry::new());
     let compiled = PrefabImporter::compile(text.as_bytes(), &PrefabParams::default()).map_err(|e| e.to_string())?;
@@ -546,6 +547,73 @@ tell = { op = "send", signal = "arrived", to = "go.from" }
     assert_eq!(answered(&ecs), okami_behaviour::Value::Bool(true), "told back");
 }
 
+/// Calls off the timeline moving whoever has a `Passed`.
+#[derive(okami_block::Ports, Default)]
+struct CallOff {
+    #[input]
+    passed: okami_block::In<okami_ecs::Query<(Passed,)>>,
+    #[output]
+    control: okami_block::Out<okami_ecs::TrackControl>,
+}
+
+#[okami_block::block]
+impl okami_block::Block for CallOff {
+    fn process(&mut self, io: &okami_block::Io) {
+        for (entity, _) in io.read(self.passed).view().iter() {
+            io.write(self.control).cancel(entity);
+        }
+    }
+}
+
+/// A timeline called off: what it moves stays where it was that step, and nothing after it runs. What it gives
+/// at 0 is there as soon as it's made.
+#[test]
+fn a_timeline_can_be_called_off() {
+    use okami_behaviour::catalogue::{OpInfo, data};
+    use okami_visual::glam::{Quat, Vec3};
+    static SLIDE: OpInfo = OpInfo::timeline("slide_off", &[data("in")], "Slide a unit along x in 10 seconds.");
+    let mut blocks = okami_sim::BehaviourBlocks::default();
+    blocks
+        .add_timeline(&SLIDE, |cx, args| {
+            let poses = vec![(0.0, Vec3::ZERO, Quat::IDENTITY), (10.0, Vec3::X, Quat::IDENTITY)];
+            Some(okami_sim::NewTimeline::new(cx.me(), args.entity("in")?, poses).set(0.0, Passed(vec![0])))
+        })
+        .unwrap();
+    let text = r#"
+[[entity]]
+name = "beside"
+[[entity]]
+name = "slider"
+[entity.Transform]
+[entity.Behaviour]
+graph = "slide"
+[behaviours.slide.variables]
+there = false
+[behaviours.slide.nodes]
+start = { op = "on_start", then = "go" }
+go = { op = "slide_off", in = { op = "parent" }, then = "arrived" }
+arrived = { op = "set_var", var = "there", value = true }
+"#;
+    let ecs = Ecs::new();
+    let parallel = SimParallel::default()
+        .with_behaviour_blocks(blocks)
+        .with_game(vec![okami_sim::GameBlock::new("call off", CallOff::default())]);
+    let mut ws = sim_with(&ecs, text, parallel);
+    let timelines = |ecs: &Ecs| ecs.world().storage::<okami_sim::TimelineEnd>().map_or(0, |s| s.len());
+    let mut steps = 0;
+    while timelines(&ecs) == 0 {
+        ws.step();
+        steps += 1;
+        assert!(steps < 10, "a timeline is made");
+    }
+    let slider = named(&ecs, "slider");
+    assert!(ecs.world().get::<Passed>(slider).is_some());
+    (0..30).for_each(|_| ws.step());
+    assert_eq!(timelines(&ecs), 0);
+    assert_eq!(ecs.world().get::<Transform>(slider).unwrap().translation, Vec3::ZERO);
+    assert_eq!(ecs.world().get::<Behaviour>(slider).unwrap().variable(0, 0), okami_behaviour::Value::Bool(false));
+}
+
 #[test]
 fn a_click_is_a_ray_through_the_camera() {
     use okami_visual::glam::{UVec2, Vec2};
@@ -919,6 +987,31 @@ fn a_node_no_block_does_fails_the_load() {
     assert!(e.contains("no node does `teleport`"), "{e}");
 }
 
+/// Nodes right under `graph`, and edges between them (by their place in the list), as a game makes them.
+fn join(ecs: &Ecs, graph: Entity, nodes: &[[f32; 3]], edges: &[(usize, usize)]) -> (Vec<Entity>, Vec<Entity>) {
+    let mut world = ecs.world_mut();
+    let nodes: Vec<Entity> = nodes
+        .iter()
+        .map(|&at| {
+            let node = world.spawn();
+            world.insert(node, okami_ecs::Parent::new(graph));
+            world.insert(node, Transform::from_translation(at.into()));
+            world.insert(node, okami_sim::NavNode {});
+            node
+        })
+        .collect();
+    let edges = edges
+        .iter()
+        .map(|&(a, b)| {
+            let edge = world.spawn();
+            world.insert(edge, okami_ecs::Parent::new(graph));
+            world.insert(edge, okami_sim::NavEdge { a: nodes[a], b: nodes[b], cost: None });
+            edge
+        })
+        .collect();
+    (nodes, edges)
+}
+
 /// `find_path` through a scene's `NavGraph`, its entity moved and turned:
 /// from the nearest nodes, the places in the world.
 #[test]
@@ -930,8 +1023,6 @@ name = "map"
 translation = [10.0, 0.0, 0.0]
 rotation_degrees = [0.0, 90.0, 0.0]
 [entity.NavGraph]
-nodes = [[0, 0, 0], [1, 0, 0], [2, 0, 0], [0, 5, 0], [9, 9, 9]]
-edges = [[0, 1], [1, 2], [0, 3], [3, 2]]
 
 [[entity]]
 name = "walker"
@@ -952,6 +1043,9 @@ keep_none = { op = "set_var", var = "none", value = "no_graph.found" }
 "#;
     let ecs = Ecs::new();
     let mut ws = sim_of(&ecs, text);
+    ws.step();
+    let nodes = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [2.0, 0.0, 0.0], [0.0, 5.0, 0.0], [9.0, 9.0, 9.0]];
+    join(&ecs, named(&ecs, "map"), &nodes, &[(0, 1), (1, 2), (0, 3), (3, 2)]);
     for _ in 0..4 {
         ws.step();
     }
@@ -970,6 +1064,112 @@ keep_none = { op = "set_var", var = "none", value = "no_graph.found" }
     assert_eq!(var("cost"), okami_behaviour::Value::Number(2.0));
     assert_eq!(var("lost"), okami_behaviour::Value::Bool(false), "nothing joins them");
     assert_eq!(var("none"), okami_behaviour::Value::Bool(false), "no graph on it");
+}
+
+/// Shut to all but the one it's for.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct KeptFor(Entity);
+impl okami_ecs::Component for KeptFor {}
+
+#[derive(Clone, Copy, okami_sim::BehaviourEnum)]
+enum Kept {
+    /// Only where nobody else's kept place is.
+    Unkept,
+}
+
+impl okami_sim::NavCosts for Kept {
+    fn begin<'a>(self, cx: &okami_sim::BlockContext<'a>, search: &okami_sim::NavSearch) -> okami_sim::StepCost<'a> {
+        let Kept::Unkept = self;
+        let (cx, mover) = (*cx, search.mover);
+        Box::new(move |step| match cx.get::<KeptFor>(step.to) {
+            Some(kept) if kept.0 != mover => f32::INFINITY,
+            _ => step.cost,
+        })
+    }
+}
+
+/// A graph changed while the game runs, and `costs`: a rule of the game's, asked of each step for `mover`.
+#[test]
+fn a_nav_graph_changes_while_the_game_runs() {
+    let text = r#"
+[[entity]]
+name = "map"
+[entity.Transform]
+[entity.NavGraph]
+
+[[entity]]
+name = "walker"
+[entity.Behaviour]
+graph = "walk"
+
+[[entity]]
+name = "guide"
+[entity.Behaviour]
+graph = "guide"
+
+[behaviours.walk.nodes]
+tick = { op = "on_tick", then = "keep" }
+map = { op = "entity", name = "map" }
+way = { op = "find_path", graph = "map", from = [0, 0, 0], to = [2, 0, 0], costs = "unkept", algorithm = "dijkstra" }
+keep = { op = "set_var", var = "cost", value = "way.cost" }
+
+[behaviours.guide.nodes]
+tick = { op = "on_tick", then = "keep" }
+map = { op = "entity", name = "map" }
+walker = { op = "entity", name = "walker" }
+way = { op = "find_path", graph = "map", from = [0, 0, 0], to = [2, 0, 0], mover = "walker", costs = "unkept" }
+keep = { op = "set_var", var = "cost", value = "way.cost" }
+"#;
+    let ecs = Ecs::new();
+    let mut blocks = okami_sim::BehaviourBlocks::default();
+    blocks.add_nav_costs::<Kept>().unwrap();
+    assert!(blocks.add_nav_costs::<Kept>().is_err(), "there's an `unkept` already");
+    let mut ws = sim_with(&ecs, text, SimParallel::default().with_behaviour_blocks(blocks));
+    ws.step();
+    let (map, walker, guide) = (named(&ecs, "map"), named(&ecs, "walker"), named(&ecs, "guide"));
+    let (nodes, edges) = join(&ecs, map, &[[0.0; 3], [1.0, 0.0, 0.0], [2.0, 0.0, 0.0], [0.0, 3.0, 0.0]], &[(0, 1), (1, 2), (0, 3), (3, 2)]);
+    // What each finds: the keeper hears of a change, then it's searched, then it's written.
+    let mut costs = || {
+        (0..3).for_each(|_| ws.step());
+        let cost = |e| match ecs.world().get::<Behaviour>(e).unwrap().variable(0, 0) {
+            okami_behaviour::Value::Number(cost) => Some(cost),
+            _ => None,
+        };
+        (cost(walker), cost(guide))
+    };
+    let both = |cost: f32| (Some(cost), Some(cost));
+    let round = 3.0 + 13f32.sqrt();
+    assert_eq!(costs(), both(2.0));
+
+    // A node kept for the walker: for its guide too, who looks for it. Then for the guide.
+    ecs.world_mut().insert(nodes[1], KeptFor(walker));
+    assert_eq!(costs(), both(2.0));
+    ecs.world_mut().insert(nodes[1], KeptFor(guide));
+    assert_eq!(costs(), both(round));
+    ecs.world_mut().remove::<KeptFor>(nodes[1]);
+    assert_eq!(costs(), both(2.0));
+
+    // Moved, its edges are longer.
+    ecs.world_mut().insert(nodes[1], Transform::from_translation([1.0, 1.0, 0.0].into()));
+    assert_eq!(costs(), both(8f32.sqrt()));
+    // Disabled it's out of the graph, its edges waiting for it.
+    ecs.world_mut().insert(nodes[1], okami_ecs::Disabled {});
+    assert_eq!(costs(), both(round));
+    assert!(ecs.world().contains(edges[0]));
+    ecs.world_mut().remove::<okami_ecs::Disabled>(nodes[1]);
+    assert_eq!(costs(), both(8f32.sqrt()));
+    // Despawned, they go with it.
+    ecs.world_mut().despawn(nodes[1]);
+    assert_eq!(costs(), both(round));
+    assert!(!ecs.world().contains(edges[0]) && !ecs.world().contains(edges[1]) && ecs.world().contains(edges[2]));
+    // An edge between two that are there.
+    let edge = ecs.world_mut().spawn();
+    ecs.world_mut().insert(edge, okami_sim::NavEdge { a: nodes[0], b: nodes[2], cost: Some(0.5) });
+    assert_eq!(costs(), both(0.5));
+    // No longer a graph: nothing to search.
+    ecs.world_mut().remove::<okami_sim::NavGraph>(map);
+    costs();
+    assert!(ecs.world().get::<okami_sim::NavIndex>(map).is_none());
 }
 
 /// `load_scene`: the path in the node, or in a variable (an entity's own

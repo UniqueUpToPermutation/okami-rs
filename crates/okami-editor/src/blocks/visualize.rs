@@ -4,7 +4,7 @@ use okami_block::{Block, In, Io, Out, Ports};
 use okami_ecs::{Parent, Query, WorldTransform};
 use okami_engine::visualizers::{self, Visualizers};
 use okami_sim::{
-    Collider, NavGraph,
+    Collider, NavIndex,
     visualizers::{draw_collider, draw_nav_graph},
 };
 use okami_visual::{DebugDraw, glam::Mat4};
@@ -24,7 +24,7 @@ pub struct Visualize {
     #[input]
     pub parents: In<Query<(Parent,)>>,
     #[input]
-    pub graphs: In<Query<(NavGraph, Option<WorldTransform>)>>,
+    pub graphs: In<Query<(NavIndex, Option<WorldTransform>)>>,
     #[input]
     pub colliders: In<Query<(Collider, Option<WorldTransform>)>>,
     #[output]

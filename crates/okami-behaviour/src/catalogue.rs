@@ -32,6 +32,9 @@ pub enum PinKind {
     Signal,
     /// One of these words: a Rust enum's variants ([`choice`]).
     Enum(&'static [Choice]),
+    /// A word of an enum too, but one the game defines for the engine's node: which, by what it's for
+    /// ([`declare_game_enums`](crate::declare_game_enums)).
+    GameEnum(&'static str),
 }
 
 impl PinKind {
@@ -90,6 +93,15 @@ pub const fn signal(name: &'static str) -> PinInfo {
 /// as a `T`.
 pub const fn choice<T: BehaviourEnum>(name: &'static str) -> PinInfo {
     PinInfo { name, kind: PinKind::Enum(T::CHOICES), optional: false }
+}
+
+/// [`choice`], which may be left out: what then, the node says.
+pub const fn maybe_choice<T: BehaviourEnum>(name: &'static str) -> PinInfo {
+    PinInfo { name, kind: PinKind::Enum(T::CHOICES), optional: true }
+}
+/// A word of the enum the game defines for `what`. It may be left out: what then, the node says.
+pub const fn game_enum(name: &'static str, what: &'static str) -> PinInfo {
+    PinInfo { name, kind: PinKind::GameEnum(what), optional: true }
 }
 
 /// What `get` reads: the component, its field.
@@ -177,7 +189,7 @@ pub const OPS: &[OpInfo] = &[
     OpInfo { op: "mouse_ray", kind: NodeKind::Pure, inputs: &[], exec_outputs: &[], outputs: &["origin", "direction"], waits: false, doc: "What the mouse points at now, whatever the event: the ray from the scene's camera through it, as on_mouse_move's. None while it's outside the window, so a raycast misses.", group: "Entities" },
     OpInfo { op: "own_player", kind: NodeKind::Pure, inputs: &[], exec_outputs: &[], outputs: &["player"], waits: false, doc: "This scene's player that's played here (PlayedBy): among several playing together, the one this program's keys and mouse are for. None: it's only watching. For entities that aren't shared: it's another in each program.", group: "Entities" },
     OpInfo { op: "raycast", kind: NodeKind::Pure, inputs: &[data("origin"), data("direction")], exec_outputs: &[], outputs: &["hit", "point", "normal", "entity", "distance"], waits: false, doc: "The first Collider a ray meets: whether one, where, its face's normal, whose, how far.", group: "Entities" },
-    OpInfo { op: "find_path", kind: NodeKind::Pure, inputs: &[data("graph"), data("from"), data("to")], exec_outputs: &[], outputs: &["found", "path", "cost"], waits: false, doc: "The shortest way through an entity's NavGraph, from the node nearest a place to the node nearest another: whether there is one, its nodes' places (both ends too), what it costs (0: already there).", group: "Entities" },
+    OpInfo { op: "find_path", kind: NodeKind::Pure, inputs: &[data("graph"), data("from"), data("to"), maybe("mover"), game_enum("costs", "costs"), maybe_choice::<crate::NavAlgorithm>("algorithm")], exec_outputs: &[], outputs: &["found", "path", "cost"], waits: false, doc: "The cheapest way through an entity's NavGraph, from the node nearest a place to the node nearest another: whether there is one, its nodes' places (both ends too), what it costs (0: already there). `costs`, one of the rules in the game's enum, says what each edge costs `mover` (this entity, if left out), infinity if it can't go there; without one, the edges' own costs. `algorithm`: `a_star` if left out; `dijkstra` for `costs` lower than the edges' own.", group: "Entities" },
     pure("get_var", &[text("var")], "Variables", "One of the behaviour's variables (set_var sets one)."),
 ];
 
@@ -309,7 +321,7 @@ impl OpInfo {
                 (PinKind::Enum(choices), _, name) => choices.first().map_or(name, |c| c.name).into(),
                 (PinKind::Text, "set", "component") => "Transform".into(),
                 (PinKind::Text, "set", "field") => "translation".into(),
-                (PinKind::Text | PinKind::Signal, _, name) => toml::Value::String(name.into()),
+                (PinKind::Text | PinKind::Signal | PinKind::GameEnum(_), _, name) => toml::Value::String(name.into()),
                 (PinKind::Data, "send", "to") => "self".into(),
                 (PinKind::Data, "load_scene", _) => "scenes/main.scene.toml".into(),
                 (PinKind::Data, "branch" | "select", "if") => toml::Value::Boolean(true),

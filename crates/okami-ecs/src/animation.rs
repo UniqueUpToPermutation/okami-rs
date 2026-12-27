@@ -632,6 +632,7 @@ pub(crate) fn set_field(table: &mut toml::Table, field: &str, value: toml::Value
 pub struct TrackControl {
     commands: Vec<TrackCommand>,
     triggers: Vec<TriggerCommand>,
+    cancelled: Vec<Entity>,
 }
 
 /// A trigger fired in a scene's state machine (docs/design/state-machines.md).
@@ -701,6 +702,18 @@ impl TrackControl {
         &self.triggers
     }
 
+    /// The timelines a behaviour made that move `entity` are gone, from this step on: it stays as it is, and what
+    /// waited for their end never runs.
+    pub fn cancel(&mut self, entity: Entity) -> &mut Self {
+        self.cancelled.push(entity);
+        self
+    }
+
+    /// What's [`cancel`](Self::cancel)led.
+    pub fn cancelled(&self) -> &[Entity] {
+        &self.cancelled
+    }
+
     /// The same, for one instance's animations only.
     pub fn on(&mut self, instance: Entity) -> InstanceTracks<'_> {
         InstanceTracks { control: self, instance }
@@ -712,7 +725,7 @@ impl TrackControl {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.commands.is_empty() && self.triggers.is_empty()
+        self.commands.is_empty() && self.triggers.is_empty() && self.cancelled.is_empty()
     }
 
     /// Take the commands out, leaving it empty.
@@ -804,11 +817,13 @@ impl Merge for TrackControl {
     fn clear(&mut self) {
         self.commands.clear();
         self.triggers.clear();
+        self.cancelled.clear();
     }
     /// Never called: copying isn't supported (see `supports`).
     fn merge(&mut self, _other: &Self, _mode: MergeMode) {}
     fn drain(&mut self, other: &mut Self) {
         self.commands.append(&mut other.commands);
         self.triggers.append(&mut other.triggers);
+        self.cancelled.append(&mut other.cancelled);
     }
 }

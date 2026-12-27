@@ -472,6 +472,15 @@ pub fn signals() -> Vec<okami_protocol::scene::BehaviourChoice> {
     okami_sim::okami_behaviour::declared_signals().iter().flatten().map(choice).collect()
 }
 
+/// The words of the enums the game defines for the engine's nodes ([`Game::nav_costs`](okami_sim::Game::nav_costs)), by what they're for.
+pub fn game_enums() -> std::collections::BTreeMap<String, Vec<okami_protocol::scene::BehaviourChoice>> {
+    let mut all = std::collections::BTreeMap::<String, Vec<_>>::new();
+    for (what, word) in okami_sim::okami_behaviour::declared_game_enums().iter().flatten() {
+        all.entry((*what).to_owned()).or_default().push(choice(word));
+    }
+    all
+}
+
 /// The game's own blocks for behaviours
 /// ([`Game::behaviour_value`](okami_sim::Game::behaviour_value)), described.
 pub fn behaviour_blocks() -> Vec<okami_protocol::scene::BehaviourBlock> {
@@ -482,6 +491,7 @@ pub fn behaviour_blocks() -> Vec<okami_protocol::scene::BehaviourBlock> {
         text: p.kind.is_name(),
         optional: p.optional,
         signal: p.kind == PinKind::Signal,
+        game_enum: if let PinKind::GameEnum(what) = p.kind { what.into() } else { String::new() },
         choices: match p.kind {
             PinKind::Enum(choices) => choices.iter().map(choice).collect(),
             _ => Vec::new(),

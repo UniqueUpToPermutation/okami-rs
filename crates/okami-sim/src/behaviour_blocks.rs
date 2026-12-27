@@ -15,12 +15,13 @@ use okami_behaviour::{
 use okami_ecs::{Component, ComponentRegistry, DynamicValue, Entity};
 use okami_geometry::Ray;
 
-use crate::{ALL_LAYERS, Collision, NavGraph, SceneCollision, behaviours::View};
+use crate::{ALL_LAYERS, Collision, NavIndex, NavAlgorithm, NavCosts, NavSearch, SceneCollision, navigation::NavCostsFn, behaviours::View};
 
 /// How far `raycast` looks.
 const FAR: f32 = 1.0e6;
 
 /// The start-of-step world, and whose behaviour the block is in.
+#[derive(Clone, Copy)]
 pub struct BlockContext<'a> {
     world: &'a View<'a>,
     me: Entity,
@@ -55,8 +56,20 @@ impl<'a> BlockContext<'a> {
         self.world.world(entity)
     }
 
-    /// An entity's [`NavGraph`], and where the entity is in the world.
-    pub fn nav_graph(&self, entity: Entity) -> Option<(&'a NavGraph, Mat4)> {
+    /// Any component of an entity's, a game's too, as the step began.
+    pub fn get<T: Component>(&self, entity: Entity) -> Option<&'a T> {
+        self.world.get(entity)
+    }
+
+    /// Every entity of this one's scene with a `T`, but those that are disabled.
+    pub fn in_scene<T: Component>(&self) -> impl Iterator<Item = (Entity, &'a T)> + 'a {
+        let (world, scene) = (self.world.behaviours.world(), self.scene_of(self.me));
+        let all = world.and_then(|w| Some((w, w.storage::<T>()?)));
+        all.into_iter().flat_map(move |(w, all)| all.iter().filter(move |(e, _)| !w.is_left_out(*e) && w.scene_of(*e) == scene))
+    }
+
+    /// The ways through an entity's [`NavGraph`](crate::NavGraph), and where the entity is in the world.
+    pub fn nav_graph(&self, entity: Entity) -> Option<(&'a NavIndex, Mat4)> {
         self.world.nav_graph(entity)
     }
 
@@ -177,6 +190,8 @@ impl NewTimeline {
     /// same step: the last is what's there, so a component that mustn't
     /// miss one says all there has been so far.
     ///
+    /// One at 0 is given as the timeline is made, in the same step.
+    ///
     /// The timeline goes to others playing with these in it, if `T` is registered (as any
     /// component of a shared entity must be to be sent:
     /// [`ComponentRegistry::add_state`](okami_ecs::ComponentRegistry::add_state)); it mustn't refer to entities.
@@ -251,12 +266,14 @@ enum Run {
 #[derive(Clone)]
 pub struct BehaviourBlocks {
     blocks: HashMap<&'static str, (&'static OpInfo, Run)>,
+    /// `find_path`'s rules, by the word the game's enum has for each.
+    nav_costs: HashMap<&'static str, Arc<NavCostsFn>>,
 }
 
 impl Default for BehaviourBlocks {
     /// The engine's.
     fn default() -> Self {
-        let mut blocks = Self { blocks: HashMap::new() };
+        let mut blocks = Self { blocks: HashMap::new(), nav_costs: HashMap::new() };
         let engine: [(&str, ValueFn); 4] = [
             ("mouse_ray", Arc::new(mouse_ray)),
             ("own_player", Arc::new(own_player)),
@@ -312,6 +329,18 @@ impl BehaviourBlocks {
         }
         catalogue::register(info)?;
         self.blocks.insert(info.op, (info, Run::Timeline(Arc::new(run))));
+        Ok(())
+    }
+
+    /// [`Game::nav_costs`](crate::Game::nav_costs).
+    pub fn add_nav_costs<C: NavCosts>(&mut self) -> Result<(), String> {
+        for word in C::CHOICES {
+            let Some(rule) = C::by_name(word.name) else { continue };
+            let begin: Arc<NavCostsFn> = Arc::new(move |cx, search| rule.begin(cx, search));
+            if self.nav_costs.insert(word.name, begin).is_some() {
+                return Err(format!("two enums have a `{}` for `costs`", word.name));
+            }
+        }
         Ok(())
     }
 
@@ -372,13 +401,20 @@ fn raycast(cx: &BlockContext<'_>, args: &BlockArgs<'_>) -> Vec<Value<Entity>> {
     }
 }
 
-/// `find_path`: the shortest way through `graph`'s [`NavGraph`]. None (or
+/// `find_path`: the cheapest way for `mover` through `graph`'s [`NavGraph`](crate::NavGraph). None (or
 /// no graph there): `found` false, the rest none.
 fn find_path(cx: &BlockContext<'_>, args: &BlockArgs<'_>) -> Vec<Value<Entity>> {
     let way = (|| {
         let (graph, placed) = cx.nav_graph(args.entity("graph")?)?;
-        let way = graph.find_path(placed, args.vec3("from")?, args.vec3("to")?)?;
-        let points = way.nodes.iter().map(|&n| placed.transform_point3(graph.nodes()[n])).collect();
+        let (from, to) = (args.vec3("from")?, args.vec3("to")?);
+        let search = NavSearch { mover: args.entity("mover").unwrap_or(cx.me()) };
+        let algorithm = args.choice::<NavAlgorithm>("algorithm").unwrap_or_default();
+        let way = match args.text("costs") {
+            // (A name nothing has: its scene didn't load, or nobody could tell. Then there's no way.)
+            Some(name) => graph.find_path(placed, from, to, algorithm, cx.world.blocks.nav_costs.get(&*name)?(cx, &search))?,
+            None => graph.find_path(placed, from, to, algorithm, |step| step.cost)?,
+        };
+        let points = way.nodes.iter().map(|&n| placed.transform_point3(graph.nodes()[n].1)).collect();
         Some(vec![Value::Bool(true), Value::Points(points), Value::Number(way.cost)])
     })();
     way.unwrap_or_else(|| vec![Value::Bool(false)])

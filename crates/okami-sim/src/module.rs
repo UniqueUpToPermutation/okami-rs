@@ -132,6 +132,8 @@ pub struct Game<'a> {
     blocks: Vec<crate::BlockFactory>,
     behaviour_blocks: BehaviourBlocks,
     signals: Vec<Choice>,
+    /// The words of the enums it defines for the engine's nodes, by what they're for.
+    game_enums: Vec<(&'static str, okami_behaviour::Choice)>,
     voxels: crate::voxel::VoxelTypes,
 }
 
@@ -292,6 +294,14 @@ impl<'a> Game<'a> {
         self
     }
 
+    /// The game's rules for what going somewhere costs, an enum ([`NavCosts`](crate::NavCosts)): `find_path`'s `costs`
+    /// takes its variants. All there are (with those of any more enums given): a scene naming another doesn't load.
+    pub fn nav_costs<C: crate::NavCosts>(&mut self) -> Result<&mut Self, ModuleError> {
+        self.behaviour_blocks.add_nav_costs::<C>()?;
+        self.game_enums.extend(C::CHOICES.iter().map(|&word| ("costs", word)));
+        Ok(self)
+    }
+
     /// A block of the game's own for its behaviours, computing values:
     /// `info` ([`OpInfo::pure`]) names it and its pins, `run` gives its
     /// outputs, in their order. It only reads, from any thread: behaviours
@@ -370,6 +380,7 @@ impl Module for SimModule {
             blocks: Vec::new(),
             behaviour_blocks: BehaviourBlocks::default(),
             signals: Vec::new(),
+            game_enums: Vec::new(),
             voxels: {
                 // The engine's content brush types, and what loads brush
                 // sets (content's, if it's there).
@@ -384,6 +395,7 @@ impl Module for SimModule {
         crate::voxel::note_content_types(game.voxels.content_type_infos());
         crate::csg::note_face_types(game.voxels.faces.infos());
         okami_behaviour::declare_signals(crate::voxel::GridSignal::CHOICES.iter().copied().chain(std::mem::take(&mut game.signals)));
+        okami_behaviour::declare_game_enums(std::mem::take(&mut game.game_enums));
         if self.settings.paused {
             if self.settings.play {
                 // The game waits for the editor's Play.
