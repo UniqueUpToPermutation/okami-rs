@@ -76,6 +76,8 @@ its runners cost nothing):
   segfault kills the whole process without naming the test. Each test
   alone, a crash fails one test by name. Locally `cargo test --workspace`
   stays the way (nextest optional: `cargo install cargo-nextest`).
+  Tests that go by the clock are listed there to run alone (`threads-required`): a lock in the test
+  program only holds back tests of the same process.
 - **When:** pull requests into `main`, and by hand (`workflow_dispatch`:
   Actions ▸ CI ▸ Run workflow, on any branch). A newer push to a pull
   request cancels its older run. `main`'s ruleset requires the check

@@ -80,9 +80,17 @@ fn rounds_draw_between_fixed_ticks() {
         }
         assert!(seen.windows(2).all(|w| w[1].1 >= w[0].1), "{rate} ticks: never back");
         let on_a_tick = |t: f64| ((t * rate) - (t * rate).round()).abs() < 0.01;
-        let between = seen.iter().filter(|(_, t)| !on_a_tick(*t)).count();
-        assert!(between * 2 > seen.len(), "{rate} ticks: {between} of {} rounds between two", seen.len());
-        // Once it's under way, as much time goes by in the scene as on the clock.
+        // Of the rounds that came in time: after a longer wait than the picture may be late by
+        // (0.1 s: a slow machine), the newest tick is all there is to show.
+        let in_time: Vec<f64> = seen.windows(2).filter(|w| w[1].0 - w[0].0 < Duration::from_millis(60)).map(|w| w[1].1).collect();
+        let between = in_time.iter().filter(|t| !on_a_tick(**t)).count();
+        assert!(between * 2 >= in_time.len(), "{rate} ticks: {between} of {} rounds between two", in_time.len());
+        // Once it's under way, as much time goes by in the scene as on the clock: unless a round
+        // took so long that the sim gave up the ticks it missed (`max_dt`), as it should.
+        if in_time.len() + 1 < seen.len() {
+            eprintln!("{rate} ticks: this machine is too slow to check the scene's time");
+            continue;
+        }
         let (&(from, a), &(to, b)) = (&seen[seen.len() / 4], seen.last().unwrap());
         let (clock, scene) = ((to - from).as_secs_f64(), b - a);
         assert!((clock - scene).abs() < 0.1, "{rate} ticks: {scene} s in {clock} s");

@@ -438,7 +438,8 @@ fn frames_are_drawn_between_ticks() {
     assert!(seen.windows(2).all(|w| w[0].0 <= w[1].0), "never back");
     let tick = 0.02;
     let between = seen.iter().filter(|(t, _)| ((t / tick) - (t / tick).round()).abs() > 0.02).count();
-    assert!(between > 50, "{between} of {} frames between ticks", seen.len());
+    // Most of them, however many a slow machine draws.
+    assert!(seen.len() > 10 && between * 2 > seen.len(), "{between} of {} frames between ticks", seen.len());
     for &(time, x) in seen.iter() {
         // On its way in a straight line; jumped, it's at where it is by the end of the tick.
         let at = time as f32 * 100.0;

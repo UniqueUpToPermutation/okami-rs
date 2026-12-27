@@ -75,6 +75,15 @@ impl NetworkSettings {
         if let Ok(ip) = text.parse::<IpAddr>() {
             return Ok(SocketAddr::new(ip, self.port));
         }
+        if let Ok(at) = text.parse::<SocketAddr>() {
+            return Ok(at);
+        }
+        // What can't be a computer's name isn't looked up: that can take the system many seconds,
+        // and holds this thread up.
+        let name = text.rsplit_once(':').map_or(text, |(name, _)| name);
+        if name.is_empty() || !name.chars().all(|c| c.is_alphanumeric() || matches!(c, '.' | '-' | '_')) {
+            return Err(format!("{text:?} is no address that can be found"));
+        }
         let found = if text.contains(':') { text.to_socket_addrs() } else { (text, self.port).to_socket_addrs() };
         found.map_err(|_| format!("{text:?} is no address that can be found"))?.next().ok_or_else(|| format!("{text:?} is no address"))
     }
@@ -209,5 +218,10 @@ mod tests {
         assert_eq!(address("10.0.0.2:80").as_deref(), Ok("10.0.0.2:80"));
         assert_eq!(address("::1").as_deref(), Ok("[::1]:7777"));
         assert!(address("10.0.0.2:port").is_err());
+        assert_eq!(address("[::1]:80").as_deref(), Ok("[::1]:80"));
+        // Said at once, without asking the system.
+        for nonsense in ["no such place", "no such place:80", ":80", ""] {
+            assert!(address(nonsense).unwrap_err().contains("can be found"), "{nonsense:?}");
+        }
     }
 }
