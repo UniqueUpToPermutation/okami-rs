@@ -66,7 +66,7 @@ let root = runtime::root(&Ecs::new(), Target::offscreen(gpu, offscreen), Passes:
 |---|---|
 | `src/lib.rs` | Module list + `pub use` re-exports + crate docs |
 | `src/context.rs` | `RenderContext` (`Arc`, derefs to a `#[doc(hidden)]` `Inner`): GPU, colour/depth formats, every bind group layout, samplers, the white and checker views, one pipeline layout per `ShaderKind`; `GlobalsUniform` |
-| `src/target.rs` | `Target` block (Begin): makes the context, outputs this frame's `FrameTarget` (window: acquire, resize, Suboptimal/Lost/minimised; offscreen: the texture); `WindowSurface` (+ `open`), `OffscreenTarget` (`read_pixels`); tags `CONTEXT`, `TARGET`, `SURFACE` |
+| `src/target.rs` | `AwaitDisplay` block (Begin, first: the window's surface and its next image) and `Target` block (Begin): makes the context, outputs this frame's `FrameTarget` (window: acquire, resize, Suboptimal/Lost/minimised; offscreen: the texture); `WindowSurface` (+ `open`), `OffscreenTarget` (`read_pixels`); tags `CONTEXT`, `TARGET`, `SURFACE` |
 | `src/uploader.rs` | `GpuUploader` block (Begin): 12 inboxes (`Loaded`/`Release` per kind), output `delta: Out<BackendDelta>`; builds backends; materials once their shader and textures are known, rebuilt when one is replaced; pipelines cached per (shader, blend, double-sided) |
 | `src/backend.rs` | The backends (components of the render ECS's asset section; `MeshBackend::bounds`, the mesh's `min`/`max`, for visibility), `Backends`, `BackendDelta`; `Pipelines` (a material's: the main pipeline, and the variants built the first time a pass asks, in `OnceLock`s; shared by materials with the same shader, blend and culling) |
 | `src/frame.rs` | `Frame` block (Parallel): globals uniform, lights uniform (from `LightQuery`), material params packed + uploaded when changed; `FrameInfo` (`views`: a `FrameView` per active view, its target, camera, globals, sky, lights and shadow cascades from its scene; `frustums`: every view's camera frustum then its cascades', `FrustumInfo`, up to `MAX_FRUSTUMS`); `FrameState` keeps GPU state per target; tag `FRAME` |
@@ -150,7 +150,7 @@ see [okami-sim.md](okami-sim.md)), like everything in the scene.
   `okami_ecs::phased(ecs, RenderBegin, RenderParallel, Repeat)`: **the
   scene and the backends live in the workstream's ECS** (the scene a
   mirror of the sim's; the backends in its asset section, by key).
-  - **Begin, `RenderBegin`:** `AwaitDeltas` → `Target` (ordered with
+  - **Begin, `RenderBegin`:** `AwaitDisplay` (the window's next image: up to a refresh of the display, so it comes before what's shown is chosen) → `AwaitDeltas` → `Target` (ordered with
     `r.order`) → `GpuUploader` (linked by the `CONTEXT` tag);
     `AwaitDebugDraw` ordered after `AwaitDeltas` (it looks for the
     debug drawing without waiting: the sim mailed it before the delta).

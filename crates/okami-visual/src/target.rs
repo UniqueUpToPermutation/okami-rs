@@ -4,7 +4,7 @@
 
 use std::sync::{Arc, Mutex, mpsc};
 
-use okami_block::{Block, Inbox, Io, Out, Ports, Tag};
+use okami_block::{Block, In, Inbox, Io, Out, Ports, Tag};
 use okami_engine::window::NativeWindow;
 
 use crate::{Gpu, RenderContext, RenderError};
@@ -113,6 +113,60 @@ impl FrameTargets {
     }
 }
 
+/// What [`AwaitDisplay`] has of the window: its GPU and format once it's there, and this
+/// frame's image (`None`: minimised, hidden, a surface lost).
+#[derive(Default)]
+pub struct WindowImage {
+    opened: Option<(Gpu, wgpu::TextureFormat)>,
+    image: Option<FrameTarget>,
+}
+
+/// The tag of [`AwaitDisplay`]'s output, for [`Target`].
+pub const WINDOW_IMAGE: Tag<WindowImage> = Tag::named("okami_visual::render::window_image");
+
+/// Waits until the display is ready for the window's next image.
+///
+/// First in the render workstream's Begin phase, **before anything is chosen to show**:
+/// with `vsync` this waits up to a whole refresh of the display, and what was
+/// chosen before it would be that much older once it's seen. Without a window
+/// (an offscreen target) it does nothing.
+#[derive(Ports, Default)]
+pub struct AwaitDisplay {
+    /// A window to draw into, from the startup workstream.
+    #[inbox(capacity = 2, provides = SURFACE)]
+    pub surface: Inbox<WindowSurface>,
+    #[output(provides = WINDOW_IMAGE)]
+    pub image: Out<WindowImage>,
+    /// Kept across rebuilds.
+    #[state]
+    window: Option<Window>,
+}
+
+/// Fields drop in order: the surface before the window it was made from.
+struct Window {
+    surface: Arc<wgpu::Surface<'static>>,
+    config: wgpu::SurfaceConfiguration,
+    window: Arc<dyn NativeWindow>,
+    gpu: Gpu,
+}
+
+#[okami_block::block]
+impl Block for AwaitDisplay {
+    fn process(&mut self, io: &Io) {
+        let mut out = io.write(self.image);
+        out.opened = None;
+        // One never drawn into goes back before the next is asked for.
+        out.image = None;
+        for WindowSurface { gpu, surface, config, window } in io.receive(self.surface) {
+            out.opened = Some((gpu.clone(), config.format));
+            self.window = Some(Window { surface, config, window, gpu });
+        }
+        if let Some(Window { surface, config, window, gpu }) = &mut self.window {
+            out.image = next_surface_texture(surface, config, &**window, gpu);
+        }
+    }
+}
+
 /// Picks what this frame is drawn into: the window, or an offscreen image
 /// (tests, the material preview).
 ///
@@ -124,9 +178,9 @@ impl FrameTargets {
 /// (no window yet, minimised, a surface lost): the frame is skipped.
 #[derive(Ports, Default)]
 pub struct Target {
-    /// A window to draw into, from the startup workstream.
-    #[inbox(capacity = 2, provides = SURFACE)]
-    pub surface: Inbox<WindowSurface>,
+    /// The window's, if it draws into one.
+    #[input(take, requests = WINDOW_IMAGE)]
+    pub window: In<WindowImage>,
     /// Named targets added and taken away ([`TARGETS`]).
     #[inbox(provides = TARGETS)]
     pub targets: Inbox<TargetMail>,
@@ -134,21 +188,15 @@ pub struct Target {
     pub context: Out<Option<RenderContext>>,
     #[output(provides = TARGET)]
     pub target: Out<FrameTargets>,
-    /// Kept across rebuilds (the window, the GPU resources).
+    /// The image it draws into, instead of a window. Kept across rebuilds.
     #[state]
-    output: Option<Output>,
+    offscreen: Option<Arc<OffscreenTarget>>,
     /// A context made before the first step, to output on it.
     #[state]
     pending: Option<RenderContext>,
     /// Images drawn into by views naming them.
     #[state]
     named: Vec<(String, Arc<OffscreenTarget>)>,
-}
-
-enum Output {
-    /// Fields drop in order: the surface before the window it was made from.
-    Window { surface: Arc<wgpu::Surface<'static>>, config: wgpu::SurfaceConfiguration, window: Arc<dyn NativeWindow>, gpu: Gpu },
-    Offscreen(Arc<OffscreenTarget>),
 }
 
 impl Target {
@@ -162,7 +210,7 @@ impl Target {
         let mut target = Self::default();
         let context = RenderContext::new(gpu, texture.format());
         target.pending = Some(context);
-        target.output = Some(Output::Offscreen(texture));
+        target.offscreen = Some(texture);
         target
     }
 
@@ -185,10 +233,9 @@ impl Target {
 #[okami_block::block]
 impl Block for Target {
     fn process(&mut self, io: &Io) {
-        for surface in io.receive(self.surface) {
-            let WindowSurface { gpu, surface, config, window } = surface;
-            *io.write(self.context) = Some(RenderContext::new(gpu.clone(), config.format));
-            self.output = Some(Output::Window { surface, config, window, gpu });
+        let window = io.take(self.window);
+        if let Some((gpu, format)) = window.opened {
+            *io.write(self.context) = Some(RenderContext::new(gpu, format));
         }
         if let Some(context) = self.pending.take() {
             *io.write(self.context) = Some(context);
@@ -203,11 +250,7 @@ impl Block for Target {
             let (view, width, height) = texture.current();
             FrameTarget { view, width, height, present: Mutex::new(None), offscreen: Some(texture.clone()) }
         };
-        let main = match &mut self.output {
-            None => None,
-            Some(Output::Offscreen(texture)) => Some(offscreen(texture)),
-            Some(Output::Window { surface, config, window, gpu }) => next_surface_texture(surface, config, &**window, gpu),
-        };
+        let main = self.offscreen.as_ref().map(offscreen).or(window.image);
         let mut targets = io.write(self.target);
         targets.targets.clear();
         // Without the main target (no window yet, minimised) nothing is drawn.

@@ -4323,3 +4323,8 @@ ahead depend on the latency?"; multiplayer.md §6).
 - **What the host doesn't mention is as the scene was made**, rather than the host sending its players whole:
   a state stays small.
 - Replaces the wait at the host that kept signals apart: with the same numbers a tick is a tick.
+
+**2026-12-26: The display is waited for before choosing what to show** (owner: "I would like to minimize the
+amount of latency between player input and what shows up on screen"). `Target` got the window's next image after
+`AwaitDeltas` had chosen the moment between two ticks: with vsync that wait is up to a refresh, and the
+picture was that much older. Now `AwaitDisplay` is first. Offscreen targets are still looked up last: the editor resizes them.

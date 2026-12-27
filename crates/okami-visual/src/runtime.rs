@@ -16,7 +16,7 @@
 //!  startup workstream (entry thread, once)          render thread
 //!  ───────────────────────────────────────          ─────────────
 //!  winit: OpenWindow ── WINDOW ──▶ render: OpenGpu
-//!                                  surface, GPU ── mail, tag SURFACE ──▶ Begin: Target
+//!                                  surface, GPU ── mail, tag SURFACE ──▶ Begin: AwaitDisplay
 //!
 //!  the sim (okami-sim) ── RenderDelta, FRAME_DELTA ──▶ Begin (RenderBegin), in order:
 //!                                                       AwaitDeltas: parks until a delta comes (not on
@@ -99,7 +99,7 @@ use crate::{
     VisibilitySettings,
     debug::{AwaitDebugDraw, DebugRenderer}, RenderDelta, SkyRenderer, SpriteRenderer, Target, TextRenderer,
     skinned_mesh::{SkinnedDraw, SkinnedRenderer}, static_mesh::{MeshDraw, MeshRenderer},
-    target::{SURFACE, WindowSurface},
+    target::{AwaitDisplay, SURFACE, WindowSurface},
     ticks::{Playback, TICKS, Tick}, Camera, InstanceValues, MaterialValues, Pose, RenderSceneGlobals, sprite::SpriteDraw,
     text::TextDraw,
 };
@@ -338,7 +338,7 @@ impl Block for AwaitDeltas {
 
 impl AwaitDeltas {
     /// With fixed ticks the display sets the pace: the next picture to draw
-    /// into comes when it's ready for one ([`Target`]). Without a display that
+    /// into comes when it's ready for one ([`AwaitDisplay`]). Without a display that
     /// does (`vsync` off, a window minimised), [`SHORTEST_FRAME`].
     fn pace(&self, io: &Io) -> Waited {
         let since = self.last_frame.map_or(SHORTEST_FRAME, |last| last.elapsed());
@@ -384,15 +384,16 @@ impl AwaitDeltas {
 /// The render workstream's Begin phase: gets everything a frame needs, on
 /// the workstream's own thread, in this order:
 ///
-/// 1. [`AwaitDeltas`]: waits for the sim's changes, then
+/// 1. [`AwaitDisplay`]: waits until the window's next image can be drawn into;
+/// 2. [`AwaitDeltas`]: waits for the sim's changes, as new as they are by then, and
 ///    [`AwaitDebugDraw`] takes the debug drawing of the same step;
-/// 2. [`Target`]: what to draw into (the window's next image, acquired just
-///    before it's drawn into);
-/// 3. [`GpuUploader`]: puts newly loaded assets (meshes, textures,
+/// 3. [`Target`]: what to draw into, that image or an offscreen one;
+/// 4. [`GpuUploader`]: puts newly loaded assets (meshes, textures,
 ///    materials) on the GPU, and frees released ones.
 #[derive(okami_block::BlockDoc)]
 pub struct RenderBegin {
     parts: Option<Target>,
+    pub display: Child<AwaitDisplay>,
     pub deltas: Child<AwaitDeltas>,
     /// The newest debug drawing (design/debug-draw.md).
     pub debug: Child<AwaitDebugDraw>,
@@ -404,6 +405,7 @@ impl RenderBegin {
     pub fn new(target: Target) -> Self {
         Self {
             parts: Some(target),
+            display: Child::default(),
             deltas: Child::default(),
             debug: Child::default(),
             target: Child::default(),
@@ -425,10 +427,13 @@ impl Block for RenderBegin {
     fn register(&mut self, r: &mut Registrar) {
         // Registered once per build; a rebuild brings a fresh one.
         let Some(target) = self.parts.take() else { return };
+        self.display = r.child("await display", AwaitDisplay::default());
         self.deltas = r.child("await deltas", AwaitDeltas::default());
         self.debug = r.child("await debug drawing", AwaitDebugDraw::default());
         self.target = r.child("target", target);
         self.uploader = r.child("gpu uploader", GpuUploader::default());
+        // Waiting for the display takes up to a refresh: what's shown is chosen after it.
+        r.order(self.display, self.deltas);
         r.order(self.deltas, self.target);
         // After the delta wakes the renderer: the sim mails its drawing first.
         r.order(self.deltas, self.debug);

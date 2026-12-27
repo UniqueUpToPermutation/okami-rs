@@ -8,7 +8,7 @@
 //!   sim ECS ── RenderDelta ──┐             Loaded<T>, Release<T> ──┐
 //!   (database store: what    │                                     │
 //!    changed)                ▼                                     ▼
-//!   render  Begin:    AwaitDeltas ─▶ Target ─▶ GpuUploader (backends, by asset key)
+//!   render  Begin:    AwaitDisplay ─▶ AwaitDeltas ─▶ Target ─▶ GpuUploader (backends, by asset key)
 //!           Parallel: database load (the scene and the backends, into the render ECS)
 //!                     Frame ─▶ a renderer per kind (SkyRenderer, MeshRenderer, ...):
 //!                              its prep, then a sub-block per pass it takes part in
@@ -125,7 +125,7 @@ pub use skinned_mesh::{
 pub use sky::{SKY_COLOR, SkyColorPass, SkyPrep, SkyRenderer};
 pub use sprite::{SPRITE_COLOR, SPRITE_ID, SpriteColorPass, SpriteIdPass, SpritePrep, SpriteRenderer};
 pub use static_mesh::{MESH_COLOR, MESH_ID, MESH_SHADOW, MeshColorPass, MeshIdPass, MeshPrep, MeshRenderer, MeshShadow};
-pub use target::{CONTEXT, FrameTarget, FrameTargets, OffscreenTarget, SURFACE, TARGET, TARGETS, Target, TargetMail, WindowSurface};
+pub use target::{AwaitDisplay, CONTEXT, FrameTarget, FrameTargets, OffscreenTarget, SURFACE, TARGET, TARGETS, Target, TargetMail, WINDOW_IMAGE, WindowImage, WindowSurface};
 pub use text::{TEXT_COLOR, TEXT_ID, TextColorPass, TextIdPass, TextPrep, TextRenderer};
 
 /// Make the `render` module available to `config/engine.toml` (see
