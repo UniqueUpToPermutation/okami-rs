@@ -164,10 +164,11 @@ impl World {
     }
 
     /// Whether this step mustn't make `entity`, or take it away: it's
-    /// [left alone](Self::is_left_alone), or the host's to do (but each program makes what's
-    /// made from components, like a grid's tiles).
+    /// [left alone](Self::is_left_alone), or the host's to do. But for what's made from another's
+    /// components ([`Component::made_from`](crate::Component::made_from)), like a grid's tiles: each program
+    /// makes those, in whichever step it hears of what they're made from, and the same come of it.
     pub(crate) fn is_out_of_reach(&self, entity: Entity) -> bool {
-        self.is_left_alone(entity) || (self.is_followed(entity) && !self.is_made(entity))
+        (self.is_left_alone(entity) || self.is_followed(entity)) && !self.is_made(entity)
     }
 
     /// Whether the signals of the controllers here reach `entity`. Played alone,

@@ -38,7 +38,7 @@ use std::{
 
 use glam::{IVec3, UVec3};
 use okami_block::{Block, In, Io, LateScope, Out, Ports, Registrar, Tag};
-use okami_ecs::{Changed, Component, Entity, Query, Store};
+use okami_ecs::{Changed, Component, Entity, Query, Role, Store};
 use okami_visual::okami_asset::{ContentPort, import::BrushSet};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -214,6 +214,9 @@ pub struct GridKeeper<D: Dim> {
     /// `kept` as last output (shared, not copied, while nothing changes).
     #[state]
     snapshot: Arc<HashMap<Entity, Grid<D>>>,
+    /// Those not shared that somebody tried to change while playing with others: said once.
+    #[state]
+    refused: HashSet<Entity>,
 }
 
 /// The voxel grids' keeper.
@@ -238,6 +241,7 @@ impl<D: Dim> GridKeeper<D> {
             others: 0,
             kept: HashMap::new(),
             snapshot: Arc::default(),
+            refused: HashSet::new(),
         }
     }
 
@@ -314,11 +318,23 @@ impl<D: Dim> Block for GridKeeper<D> {
         let mut written: HashSet<Entity> = HashSet::new();
         // (A client's own edits of a grid the host sends are the host's to make.)
         let followed = |grid: Entity| grids.world().is_some_and(|w| w.is_followed(grid));
+        // Playing together, one that isn't shared would be another in each program.
+        let own = |grid: Entity| grids.world().is_some_and(|w| w.role() != Role::Alone && w.is_local(grid));
         for SetCells { grid, cells } in sent.iter().filter(|sent| !followed(sent.grid)) {
             let (grid, Some(kept)) = (*grid, self.kept.get_mut(grid)) else {
                 log::warn!("{}: an edit for {grid:?}, which has none: dropped", D::COMPONENT);
                 continue;
             };
+            if own(grid) {
+                if self.refused.insert(grid) {
+                    log::warn!(
+                        "{}: {grid:?} isn't shared, so it can't change while playing with others: each would have another. \
+                         Mark it Server",
+                        D::COMPONENT
+                    );
+                }
+                continue;
+            }
             for &(cell, id) in cells {
                 let cell = D::to3(cell);
                 let was = Arc::make_mut(&mut kept.cells).set(cell, id);

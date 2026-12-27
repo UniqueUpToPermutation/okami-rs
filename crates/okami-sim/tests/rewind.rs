@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use glam::{IVec2, UVec2, Vec2};
 use okami_block::{Block, In, Io, Out, Ports, Workstream};
-use okami_ecs::{Component, Ecs, Entity, Parent, Query, Server, Store};
+use okami_ecs::{Component, Ecs, Entity, Parent, Query, Role, Server, Store};
 use okami_sim::voxel::{BrushMade, MadeEntity, PixelGrid, Pixels, SetPixels, VoxelTypes};
 use okami_sim::{GameBlock, Messages, SIM_STEP, SceneTime, SimParallel, SimSettings, SimStep};
 use okami_visual::RenderSceneGlobals;
@@ -136,4 +136,65 @@ fn a_brushs_things_come_back_as_themselves() {
     sim.ws.step();
     assert_eq!(lamps(&sim).len(), 1);
     assert!(before.contains(&lamps(&sim)[0]));
+}
+
+/// Another grid with two lamps in the scene, not shared: scenery.
+fn add_scenery(sim: &Sim) -> Entity {
+    let mut world = sim.ecs.world_mut();
+    let mut grid = PixelGrid::new(Vec2::ONE, UVec2::splat(4)).with_kind(1, "lamp");
+    grid.paint(IVec2::new(0, 0), 1).paint(IVec2::new(3, 0), 1);
+    let scenery = world.spawn();
+    world.insert(scenery, grid);
+    world.insert(scenery, Parent::new(sim.root));
+    scenery
+}
+
+/// The lamps made of `grid`, and how long each has been lit.
+fn lamps_of(sim: &Sim, grid: Entity) -> Vec<(Entity, f32)> {
+    let world = sim.ecs.world();
+    let mut lamps: Vec<_> = world
+        .entities()
+        .filter(|&e| world.get::<BrushMade>(e).is_some_and(|made| made.grid == grid))
+        .map(|e| (e, world.get::<Lit>(e).unwrap().0))
+        .collect();
+    lamps.sort_by_key(|&(e, _)| e);
+    lamps
+}
+
+/// A client hears of a new scene in a step stepped again. What its brushes make is made there, once;
+/// how it goes on from there is local, so once a tick.
+#[test]
+fn scenery_is_made_in_a_step_stepped_again() {
+    let mut sim = sim();
+    (0..6).for_each(|_| sim.ws.step());
+    let snapshot = sim.ecs.world().snapshot();
+    (0..2).for_each(|_| sim.ws.step());
+    let scenery = add_scenery(&sim);
+    sim.ecs.world_mut().load_snapshot(&snapshot);
+
+    sim.ws.step();
+    assert!(sim.ecs.world().is_again());
+    let made = lamps_of(&sim, scenery);
+    assert_eq!(made.iter().map(|&(_, lit)| lit).collect::<Vec<_>>(), [0.0, 0.0], "made at once");
+    sim.ws.step();
+    assert!(sim.ecs.world().is_again());
+    assert_eq!(lamps_of(&sim, scenery), made, "not made again, nor burning yet");
+    sim.ws.step();
+    assert!(!sim.ecs.world().is_again());
+    let burning = lamps_of(&sim, scenery);
+    assert!(burning.iter().zip(&made).all(|(now, was)| now.0 == was.0 && (now.1 - 0.1).abs() < 1e-6), "{burning:?}");
+}
+
+/// Played with others, one that isn't shared would be another in each program: it stays as it is.
+#[test]
+fn scenery_cant_change_while_playing_with_others() {
+    for (role, left) in [(Role::Alone, 1), (Role::Host { player: 1 }, 2)] {
+        let mut sim = sim();
+        sim.ecs.world_mut().set_role(role);
+        let scenery = add_scenery(&sim);
+        // (A cell's erased in step 3.)
+        (0..5).for_each(|_| sim.ws.step());
+        assert_eq!(lamps_of(&sim, scenery).len(), left, "{role:?}");
+        assert_eq!(seen(&sim).0.len(), 1 + left, "the shared one's is erased");
+    }
 }

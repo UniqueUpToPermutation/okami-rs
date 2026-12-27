@@ -214,6 +214,27 @@ Another component, `PlayedBy { player }`, says which player an entity is (below)
 - **To a body, one that isn't predicted is a wall**: a crate that isn't can't be pushed
   by the client, and moves when the server says.
 
+### Brushes
+
+What a brush makes (a grid's tiles, a CSG object's meshes and collider) is **derived**: worked out from the
+grid's cells, or the object's primitives, and never more than that (owner, 2026-12-27).
+
+1. **They're changed by signals**, whose whole effect is to write the ECS: the cells, a primitive. What's made
+   of that is made in the next tick. *(To come, with the maze: a grid is still changed by `SetVoxels`, which
+   does just that; CSG objects by nothing but their components.)*
+2. **A brush isn't predicted.** A client signals its own player, as always (§4); the player, at the host,
+   signals the brush. So the host can say no, and a wall goes a round trip after the key.
+3. **The host applies it in tick N; the state of N has the new cells.** The client writes them as it goes back to N,
+   and makes the brush again in N + 1, once, as the host did. Its own player is stepped again since, against the wall as
+   it is.
+4. **One that isn't shared is scenery:** everybody makes their own from the scene file (the CSG
+   scene's courtyard). It can't change while playing together: refused, with a warning.
+
+So **what's made from something is made in whichever step that's heard of, one stepped again too**, though the
+thing isn't shared. A new scene is always heard of in such a step: a client begins at the host's
+state and catches up to be ahead of it. The rest of what's local is left alone there because it moves by itself and doesn't go
+back; what's derived comes out the same. Once made, it's as its source is: a local crate falls once a tick.
+
 **Things made from other things aren't sent**: the tiles of a grid, the mesh of a CSG
 object. Each side makes its own from the component they come from.
 

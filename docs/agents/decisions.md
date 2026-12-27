@@ -4332,3 +4332,12 @@ picture was that much older. Now `AwaitDisplay` is first. Offscreen targets are 
 **2026-12-26: Two things met at the same distance: the lower id** (`comes_first` in okami-geometry's `world.rs`,
 `Solver::deepest`). It was whichever the tree had first, and a tree gone back to has another order: steps played
 again reported another tile of the same wall (`KinematicMotion::contacts`; platformer's `rewind` test).
+
+**2026-12-27: What's made from something is made in a step stepped again too** (`World::is_out_of_reach`;
+multiplayer.md §3, Brushes). A client of the CSG scene had no courtyard: its keeper hears of a new scene in a step
+stepped again, always, and what it spawned was dropped as local.
+
+- **Dropped:** telling changes of local entities again until a new step (built four times to keep one).
+- **Owner:** brushes change by signals that only write the ECS, aren't predicted, and are made again once, in the
+  same tick as at the host. Changing one that isn't shared is refused while playing together.
+- **A game's block that spawns local things from a `Changed`** must mark them made (`Component::MADE`), or a client loses them.

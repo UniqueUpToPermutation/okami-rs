@@ -244,7 +244,8 @@ impl Resolve {
     }
 
     /// Everything written: what a step stepped again made that's local goes, since it was
-    /// made the first time, and stayed; and on a client, what the host makes.
+    /// made the first time, and stayed; and on a client, what the host makes. (Not what's
+    /// made from another's components: [`World::is_out_of_reach`].)
     pub fn finish(&self, world: &mut World) {
         if world.is_again() || matches!(world.role(), crate::Role::Client { .. }) {
             let extra: Vec<Entity> = self.0.values().copied().filter(|&e| world.is_out_of_reach(e)).collect();
