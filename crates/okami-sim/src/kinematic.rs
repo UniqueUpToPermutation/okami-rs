@@ -686,7 +686,9 @@ impl<'a> Solver<'a> {
     fn deepest(&self, offset: Vec3, cx: &mut QueryContext) -> Option<(Option<u64>, Contact)> {
         let mut deepest: Option<(Option<u64>, Contact)> = None;
         self.world.contacts(&self.shape.translated(offset), cx, |part, c| {
-            if c.depth > 1e-5 && deepest.is_none_or(|(_, d)| c.depth > d.depth) {
+            // (As deep in two: the lower id, however the level's tree is.)
+            let deeper = |(id, d): (Option<u64>, Contact)| c.depth > d.depth || (c.depth == d.depth && part.last() < id);
+            if c.depth > 1e-5 && deepest.is_none_or(deeper) {
                 deepest = Some((part.last(), c));
             }
             Flow::Continue

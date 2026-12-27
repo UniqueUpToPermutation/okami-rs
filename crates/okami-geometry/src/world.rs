@@ -839,7 +839,7 @@ impl<'a, S: InstanceSet> Within<'a, S> {
         for (scene, top) in self.tops() {
             let reach = best.map_or(max_t, |b| b.t);
             if let Some(hit) = scene.shape_cast(top, query, motion, reach, cx)
-                && best.is_none_or(|b| hit.t < b.t)
+                && best.is_none_or(|b| comes_first(&hit, &b))
             {
                 best = Some(hit);
             }
@@ -968,7 +968,7 @@ impl<S: InstanceSet> Collider for SceneRef<'_, S> {
         self.each_near(placement, swept, cx, |cx, c, inner| {
             let reach = best.map_or(max_t, |b| b.t);
             if let Some(hit) = c.shape_cast(inner, query, motion, reach, cx)
-                && best.is_none_or(|b| hit.t < b.t)
+                && best.is_none_or(|b| comes_first(&hit, &b))
             {
                 best = Some(hit);
             }
@@ -976,6 +976,13 @@ impl<S: InstanceSet> Collider for SceneRef<'_, S> {
         });
         best
     }
+}
+
+/// Whether a cast meets `a` before `b`. At the same distance (two tiles of a wall), the one
+/// with the lower ids: not whichever the tree has first, which depends on how it came to be, so
+/// steps played again would touch something else.
+fn comes_first(a: &Hit, b: &Hit) -> bool {
+    a.t < b.t || (a.t == b.t && a.part.ids() < b.part.ids())
 }
 
 #[cfg(test)]
@@ -1027,6 +1034,25 @@ mod tests {
         delta.set(root, door, cube(), at(1.0, 0.0, 0.0), 1, 1, Owner::Sim);
         delta.set(LEVEL, root, NodeCollider::Scene, transform, 1, 1, Owner::Sim);
         apply(world, &delta);
+    }
+
+    /// Two flush tiles met at once: the same one, in whatever order they came.
+    #[test]
+    fn a_tie_goes_to_the_lower_id() {
+        let ball = Convex::Sphere { radius: 0.25 }.placed(at(-3.0, 0.5, 0.0)).unwrap();
+        for order in [[(1, 0.0), (2, 1.0)], [(2, 1.0), (1, 0.0)], [(1, 1.0), (2, 0.0)], [(2, 0.0), (1, 1.0)]] {
+            let mut world = CollisionWorld::new();
+            let mut delta = CollisionWorldDelta::new(Owner::Sim);
+            delta.add_scene(LEVEL);
+            apply(&mut world, &delta);
+            for (id, y) in order {
+                let mut delta = CollisionWorldDelta::new(Owner::Sim);
+                delta.set(LEVEL, id, cube(), at(0.0, y, 0.0), 1, u32::MAX, Owner::Sim);
+                apply(&mut world, &delta);
+            }
+            let hit = world.shape_cast(&ball, Vec3::X * 5.0, 1.0, &mut QueryContext::default());
+            assert_eq!(ids(hit), Some(vec![1]), "{order:?}");
+        }
     }
 
     #[test]

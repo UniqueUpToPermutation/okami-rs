@@ -4328,3 +4328,7 @@ ahead depend on the latency?"; multiplayer.md §6).
 amount of latency between player input and what shows up on screen"). `Target` got the window's next image after
 `AwaitDeltas` had chosen the moment between two ticks: with vsync that wait is up to a refresh, and the
 picture was that much older. Now `AwaitDisplay` is first. Offscreen targets are still looked up last: the editor resizes them.
+
+**2026-12-26: Two things met at the same distance: the lower id** (`comes_first` in okami-geometry's `world.rs`,
+`Solver::deepest`). It was whichever the tree had first, and a tree gone back to has another order: steps played
+again reported another tile of the same wall (`KinematicMotion::contacts`; platformer's `rewind` test).
