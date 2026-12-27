@@ -4,7 +4,7 @@
 
 const test = require("node:test");
 const assert = require("node:assert");
-const { shortName, rank, definitionsIn } = require("../typeSource");
+const { shortName, rank, definitionsIn, openType } = require("../typeSource");
 
 test("the name is the path's last segment", () => {
   assert.strictEqual(shortName("okami_visual::scene::RenderSceneGlobals"), "RenderSceneGlobals");
@@ -40,4 +40,32 @@ test("definitions are found by keyword and whole name", () => {
   assert.deepStrictEqual(definitionsIn(text, "RenderSet"), [{ line: 6, column: 9 }]);
   assert.deepStrictEqual(definitionsIn(text, "Component"), [{ line: 7, column: 6 }]);
   assert.deepStrictEqual(definitionsIn(text, "Missing"), []);
+});
+
+test("a definition opens in a tab of its own, beside Properties: a preview tab would close the scene's", async () => {
+  /** @type {any[]} */
+  const shown = [];
+  const text = "/// A card.\npub struct Card {}\n";
+  const vscode = /** @type {any} */ ({
+    ViewColumn: { One: 1, Two: 2 },
+    SymbolKind: {},
+    Position: class {
+      constructor(/** @type {number} */ line, /** @type {number} */ character) {
+        Object.assign(this, { line, character });
+      }
+    },
+    Range: class {
+      constructor(/** @type {any} */ start) {
+        this.start = start;
+      }
+    },
+    commands: { executeCommand: async () => [] },
+    workspace: { findFiles: async () => [{ fsPath: "/w/crates/menu/src/cards.rs" }], fs: { readFile: async () => Buffer.from(text) } },
+    window: { showTextDocument: async (/** @type {any} */ uri, /** @type {any} */ options) => shown.push({ uri, options }) },
+  });
+  await openType(vscode, "menu::cards::Card", 2);
+  assert.strictEqual(shown.length, 1);
+  assert.strictEqual(shown[0].uri.fsPath, "/w/crates/menu/src/cards.rs");
+  assert.deepStrictEqual([shown[0].options.viewColumn, shown[0].options.preview], [1, false]);
+  assert.deepStrictEqual({ ...shown[0].options.selection.start }, { line: 1, character: 11 });
 });

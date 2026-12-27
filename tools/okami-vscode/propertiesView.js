@@ -13,7 +13,8 @@
 //   `preview { event }`, the tab's commands coming back as
 //   `preview { command }`);
 // - a scene editor (sceneEditor.js) sends `entity { model, source }`: the
-//   selected entity's components; changes (`entity_change`) go back to it,
+//   selected entity's components; changes (`entity_change`) and a behaviour
+//   graph to open (`open_behaviour`) go back to it,
 //   which writes them into the scene file. It has its own undo (the
 //   document's): the view's Ctrl/Cmd+Z goes to it while it's followed.
 // - a project's live settings (projectSettings.js) send
@@ -144,6 +145,10 @@ async function create() {
       const target = byKey.get(message.source);
       if (target) target.handle(message);
       else post({ type: "error", message: "That scene editor is closed, so its change can't be made." });
+    } else if (message.type === "open_behaviour" && message.source !== undefined) {
+      // A behaviour graph's open button: the scene editor it's from shows it.
+      const target = byKey.get(message.source);
+      if (target) target.handle(message);
     } else if (message.type === "settings_edit" && message.source !== undefined) {
       // A project's config (projectSettings.js), followed or not.
       const target = byKey.get(message.source);

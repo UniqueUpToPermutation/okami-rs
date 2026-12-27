@@ -328,7 +328,8 @@ the last segment, struct/enum/trait/alias kinds, else a text search of
 the workspace's `.rs` files (`definitionsIn`); the file matching most of
 the path's crate and modules wins (`rank`: `okami_visual` ↔
 `okami-visual/`, `scene` ↔ `scene.rs` / `scene/`), opened in the column
-that isn't the Properties tab's. Not found (a library type, say): an
+that isn't the Properties tab's, never as a preview tab: that would replace the
+column's preview tab, which may be the scene shown, and closing it clears Properties. Not found (a library type, say): an
 information message. Tests: `queries_and_deltas_are_shown_without_their_parameters`,
 `a_clicked_type_opens_its_outermost_path_or_past_wrappers` (okami-ui),
 the end of `links_come_before_an_opened_type` (okami-webview),

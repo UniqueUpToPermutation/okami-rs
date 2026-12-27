@@ -225,6 +225,8 @@ function attach(context, panel, document, dir, rel, file, log) {
   /** What the helper said: the component names it knows, the words its enum fields take, its last load error. */
   /** @type {string[]} */
   let components = [];
+  /** The game's behaviours in Rust: each a component, with its doc comment. @type {{ name: string, doc?: string, type_name?: string }[]} */
+  let rustBehaviours = [];
   /** @type {Record<string, Record<string, string[]>>} */
   let choices = {};
   /** Its components' fields' defaults (what Properties shows for fields the file leaves out). */
@@ -278,6 +280,11 @@ function attach(context, panel, document, dir, rel, file, log) {
     state: null,
     handle: (message) => {
       if (message && message.type === "entity_change") change(message.entity, message.change);
+      // A behaviour graph's open button: the Behaviours tab, on it.
+      if (message && message.type === "open_behaviour" && typeof message.name === "string") {
+        const sceneParts = require("./sceneParts");
+        if (sceneParts.ask(document.uri.fsPath, "behaviour", message.name)) sceneParts.focus("behaviour");
+      }
       // An asset field's preview (the scene's content folder).
       if (message && message.type === "read") properties.send(content.readAsset(contentRoot, out, message.path));
       // An asset field's open button: beside this scene's tab, not in Properties' column.
@@ -550,6 +557,7 @@ function attach(context, panel, document, dir, rel, file, log) {
         file: path.basename(file),
         scene: file,
         available: components,
+        rust_behaviours: rustBehaviours,
         // Load errors are notifications now (notify.js), not shown here.
         error: null,
         playing: editor.playing,
@@ -599,6 +607,7 @@ function attach(context, panel, document, dir, rel, file, log) {
             drops.length = 0; // and won't answer the last one's drops
             dropsAnswered = dropsAsked;
             components = Array.isArray(event.components) ? event.components : [];
+            rustBehaviours = Array.isArray(event.rust_behaviours) ? event.rust_behaviours : [];
             choices = event.choices && typeof event.choices === "object" ? event.choices : {};
             defaults = event.defaults && typeof event.defaults === "object" ? event.defaults : {};
             toolFields = event.tool_fields && typeof event.tool_fields === "object" ? event.tool_fields : {};

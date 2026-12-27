@@ -34,14 +34,18 @@ const IDLE: Duration = Duration::from_millis(500);
 const RENDER_TIMEOUT: Duration = Duration::from_secs(2);
 /// By hand, waiting for the stop's step: this long a step.
 const STOP_POLL: Duration = Duration::from_millis(20);
+/// By hand, waiting for a step asked of the play to come back, at most.
+const STEP_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// How the editor is stepped.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Pace {
     /// By its own thread: it sleeps until there's something to do.
     Live,
-    /// By hand (tests): it never waits; a frame is due when asked
-    /// ([`AwaitEditor::ask_frame`]).
+    /// By hand (tests): a frame is due when asked
+    /// ([`AwaitEditor::ask_frame`]); it waits for nothing but the play: the
+    /// step after one that stepped it waits until that has come back, so
+    /// the world is still when whoever steps by hand reads it.
     ByHand,
 }
 
@@ -261,6 +265,12 @@ impl Block for AwaitEditor {
         io.write(self.drawn).clear();
         if self.pace == Pace::Live && self.wait(io) == Waited::Interrupted {
             return; // shutting down
+        }
+        if self.pace == Pace::ByHand
+            && self.stepping
+            && io.wait(self.played, Some(STEP_TIMEOUT)) == Waited::Interrupted
+        {
+            return;
         }
         if self.pace == Pace::ByHand
             && self.play == PlayPhase::Stopping

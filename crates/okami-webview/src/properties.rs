@@ -54,6 +54,8 @@
 //!                                                     graph this view follows)
 //!                    open_type { name }              (a type's name was clicked: open its source;
 //!                                                     `name` is its full path)
+//!                    open_behaviour { name, source } (a behaviour graph's open button: show it
+//!                                                     in the Behaviours tab)
 //! ```
 //!
 //! **Undo/Redo** (Ctrl/Cmd+Z, Ctrl/Cmd+Shift+Z or Ctrl+Y; no buttons) is the
@@ -74,7 +76,7 @@ use crate::{
     machines::{MachineEdit, MachineItem},
     material::NodePreview,
     project_settings::{ConfigEdit, SettingsView},
-    entity::{AssetsAt, EntityChange, EntityModel, EntityView},
+    entity::{AssetsAt, EntityChange, EntityModel, EntityView, OpenBehaviour},
     history::{self, HistoryRequest},
     inspect::{InspectChange, InspectModel, Section},
     preview::{Preview, Previews},
@@ -198,8 +200,11 @@ pub enum PropertiesRequest {
     PreviewStart,
     /// Open the source of the type `name` (a full path, as Rust's
     /// `type_name` gives it: `okami_visual::scene::RenderSceneGlobals`): its name
-    /// was clicked.
+    /// was clicked; or a behaviour in Rust's open button.
     OpenType { name: String },
+    /// For the scene editor `source`: show its scene's behaviour graph `name` in
+    /// the Behaviours tab.
+    OpenBehaviour { name: String, source: String },
 }
 
 /// The live preview's largest side (points).
@@ -469,6 +474,15 @@ impl PropertiesApp {
                     self.post(&PropertiesRequest::EntityChange { entity, change, source: source.clone() });
                 }
             }
+            if let Shown::Entity(view, source) = &mut self.shown
+                && let Some(behaviour) = view.take_open()
+            {
+                let source = source.clone();
+                self.post(&match behaviour {
+                    OpenBehaviour::Rust(name) => PropertiesRequest::OpenType { name },
+                    OpenBehaviour::Graph(name) => PropertiesRequest::OpenBehaviour { name, source },
+                });
+            }
             if let Shown::Machine(form) = &mut self.shown {
                 for edit in form.take_edits() {
                     self.post(&PropertiesRequest::MachineEdit { edit });
@@ -537,7 +551,7 @@ impl PropertiesApp {
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new(&model.title).heading());
             if let Some(path) = &model.open
-                && ui.button(format!("{} Open", icons::GO_TO_FILE)).on_hover_text("Open the file (as double-clicking its tile does)").clicked()
+                && ui.add(egui::Button::new(icons::LINK_EXTERNAL.to_string()).frame(false)).on_hover_text("Open the file (as double-clicking its tile does)").clicked()
             {
                 self.post(&PropertiesRequest::Open { path: path.clone() });
             }
@@ -821,6 +835,54 @@ mod tests {
         run(&mut app, vec![egui::Event::PointerMoved(name), press(true)]);
         run(&mut app, vec![press(false)]);
         assert_eq!(app.take_outgoing(), [r#"{"type":"open_type","name":"x::Note"}"#]);
+    }
+
+    /// The open button of a behaviour in Rust asks for its code, a graph's for the
+    /// Behaviours tab.
+    #[test]
+    fn an_entitys_behaviours_open() {
+        let ctx = egui::Context::default();
+        let mut app = PropertiesApp::new();
+        app.receive(
+            r#"{"type":"entity","source":"scene:a","model":{"entity":0,
+                "components":[{"name":"Card","fields":[]},{"name":"Behaviour","fields":[]}],
+                "rust_behaviours":[{"name":"Card","type_name":"menu::cards::Card"}],
+                "behaviours":[{"name":"glow"}],"runs":[{"graph":"glow"},{"graph":"gone"}]}}"#,
+        );
+        let run = |app: &mut PropertiesApp, events: Vec<egui::Event>| {
+            let screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(420.0, 600.0)));
+            let mut output = ctx.run_ui(egui::RawInput { screen_rect, events, ..Default::default() }, |ui| app.ui(ui));
+            output.textures_delta.clear();
+            let buttons = output.shapes.iter().filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) if text.galley.text() == icons::LINK_EXTERNAL.to_string() => {
+                    Some(text.visual_bounding_rect().center())
+                }
+                _ => None,
+            });
+            buttons.collect::<Vec<_>>()
+        };
+        let mut buttons = Vec::new();
+        for _ in 0..30 {
+            buttons = run(&mut app, Vec::new()); // the sections' opening
+        }
+        assert_eq!(buttons.len(), 2, "the scene has no `gone`");
+        buttons.sort_by(|a, b| a.y.total_cmp(&b.y));
+        app.take_outgoing();
+        let asked = [
+            r#"{"type":"open_type","name":"menu::cards::Card"}"#,
+            r#"{"type":"open_behaviour","name":"glow","source":"scene:a"}"#,
+        ];
+        for (pos, asked) in buttons.into_iter().zip(asked) {
+            let press = |pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            };
+            run(&mut app, vec![egui::Event::PointerMoved(pos), press(true)]);
+            run(&mut app, vec![press(false)]);
+            assert_eq!(app.take_outgoing(), [asked]);
+        }
     }
 
     #[test]

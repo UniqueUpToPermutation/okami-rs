@@ -4443,3 +4443,7 @@ in okami-demos' menu, "as much of this as possible through behaviours").
 - **`for` is refused around a wait** rather than half supported: its iterator can't be kept. A `while` can.
 - **Graphs' variables change at once too**, so both kinds go by one rule. okami-demos' camera cleared a variable before using it, relying
   on the old one; its order is turned round.
+- **One list of behaviours in Properties** (owner), graphs and Rust alike, outside the `Behaviour` section: whoever adds one
+  needn't know that a graph is run by a component and one in Rust is a component.
+- **okami-demos' menu went from graphs to Rust** (owner): behaviours read each other's components, so the entities that only held
+  a number for others (`chosen`, `row`, `typed`) are gone.

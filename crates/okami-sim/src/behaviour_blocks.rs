@@ -15,7 +15,7 @@ use okami_behaviour::{
 use okami_ecs::{Component, ComponentRegistry, DynamicValue, Entity};
 use okami_geometry::Ray;
 
-use crate::{ALL_LAYERS, MultiplayerMode, MultiplayerRequest, Collision, NavIndex, NavAlgorithm, NavCosts, NavSearch, NavStep, SceneCollision, navigation::NavCostsFn, behaviours::View, Multiplayer, rust_behaviours::{self, Kind, Of, RustBehaviour}};
+use crate::{ALL_LAYERS, Click, MultiplayerMode, MultiplayerRequest, Collision, NavIndex, NavAlgorithm, NavCosts, NavSearch, NavStep, SceneCollision, navigation::NavCostsFn, behaviours::View, Multiplayer, rust_behaviours::{self, Kind, Of, RustBehaviour}};
 
 /// How far `raycast` looks.
 const FAR: f32 = 1.0e6;
@@ -60,6 +60,17 @@ impl<'a> BlockContext<'a> {
     /// How playing with others goes.
     pub fn multiplayer(&self) -> &'a Multiplayer {
         self.world.multiplayer
+    }
+
+    /// This program is in another's game: the host's, who chooses the scene.
+    pub fn joined(&self) -> bool {
+        self.world.is_client()
+    }
+
+    /// What's clicked: the first collider of this entity's scene that `click` meets, whose it is.
+    pub fn clicked(&self, click: &Click) -> Option<Entity> {
+        let ray = Ray::new(click.origin, click.direction);
+        self.scene_collision().raycast(ray, FAR, ALL_LAYERS).map(|hit| hit.entity)
     }
 
     /// An entity's `Transform`: translation, rotation, scale.

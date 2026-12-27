@@ -85,7 +85,8 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
   loading), then 2 a second; never more than two waiting to be shown (the
   scene editor says `frame` for each). **One frame in the renderer at a
   time**: a frame is asked for only once the last came back (or 2 s
-  passed). `Pace::ByHand` (tests): it never waits; a frame is due when
+  passed). `Pace::ByHand` (tests): it waits only for a step
+  asked of the play to come back (so a test reads a still world); a frame is due when
   `ask_frame` is set. It says where Play is (`PlayPhase`) and, through
   `RUN_PARALLEL`, whether the Parallel phase runs (not while the play has
   the world: `PlayPhase::away`); commands for the Parallel phase that come

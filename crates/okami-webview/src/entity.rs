@@ -35,6 +35,7 @@ use crate::{
     inside::PartKind,
     preview::Previews,
 };
+use okami_protocol::scene::RustBehaviour;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -67,6 +68,10 @@ pub struct EntityModel {
     /// variables, from its text as edited.
     #[serde(default)]
     pub behaviours: Vec<BehaviourInfo>,
+    /// The game's behaviours in Rust, each one of `available`: offered with
+    /// the scene's, and added as the component it is.
+    #[serde(default)]
+    pub rust_behaviours: Vec<RustBehaviour>,
     /// The behaviours it runs (its `[entity.Behaviour]`); none when it has
     /// no such table, or it isn't readable (only its text is shown then).
     #[serde(default)]
@@ -169,6 +174,15 @@ pub enum EntityChange {
     Behaviours { runs: Vec<RunModel> },
 }
 
+/// A behaviour whose open button was clicked.
+#[derive(Debug, Clone, PartialEq)]
+pub enum OpenBehaviour {
+    /// One of the scene's graphs, by name: for the Behaviours tab.
+    Graph(String),
+    /// One in Rust: its struct's full path.
+    Rust(String),
+}
+
 /// The entity view: a model, and what the user changed since it was last
 /// asked ([`take_changes`](Self::take_changes)).
 #[derive(Debug, Default)]
@@ -177,6 +191,7 @@ pub struct EntityView {
     /// The name being typed (renamed on Enter or leaving the box).
     name: Option<String>,
     changes: Vec<EntityChange>,
+    open: Option<OpenBehaviour>,
     /// The asset fields as last drawn (where a dragged file can drop), by
     /// [`zone`] key.
     zones: Vec<(Rect, String)>,
@@ -263,6 +278,11 @@ impl EntityView {
         (!self.changes.is_empty()).then(|| (entity, std::mem::take(&mut self.changes)))
     }
 
+    /// The behaviour to open, once.
+    pub fn take_open(&mut self) -> Option<OpenBehaviour> {
+        self.open.take()
+    }
+
     /// Record `change`, applied to the view's copy at once.
     fn change(&mut self, change: EntityChange) {
         if let (Some(model), EntityChange::Set { component, key, value }) = (&mut self.model, &change)
@@ -314,7 +334,16 @@ impl EntityView {
             self.component(ui, component, assets);
         }
         ui.add_space(6.0);
-        self.add_component(ui, &model);
+        // The two side by side; one alone, the whole line.
+        let (behaviours, components) = (behaviours_offered(&model), components_offered(&model));
+        let both = !behaviours.is_empty() && !components.is_empty();
+        let gap = 6.0;
+        let width = if both { (ui.available_width() - gap) / 2.0 } else { ui.available_width() };
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            self.add_behaviour(ui, &model, &behaviours, width);
+            self.add_component(ui, &components, width);
+        });
     }
 
     fn name_box(&mut self, ui: &mut Ui, model: &EntityModel) {
@@ -342,7 +371,20 @@ impl EntityView {
         let id = ui.make_persistent_id(("component", &component.name));
         egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, true)
             .show_header(ui, |ui| {
-                ui.label(RichText::new(&component.name).strong());
+                let rust = self.model.as_ref().and_then(|m| m.rust_behaviours.iter().find(|b| b.name == component.name).cloned());
+                if let Some(rust) = &rust {
+                    let (glyph, color) = assets::part_glyph(PartKind::Behaviour);
+                    ui.label(RichText::new(glyph.to_string()).color(color)).on_hover_text("A behaviour, written in Rust");
+                    ui.label(RichText::new(&component.name).strong()).on_hover_text(if rust.doc.is_empty() { &rust.name } else { &rust.doc });
+                    if !rust.type_name.is_empty() {
+                        let (at, _) = ui.allocate_exact_size(egui::Vec2::splat(assets::OPEN_BUTTON), egui::Sense::hover());
+                        if assets::open_button(ui, at, ui.scope_id().with("open-code"), "Open its code") {
+                            self.open = Some(OpenBehaviour::Rust(rust.type_name.clone()));
+                        }
+                    }
+                } else {
+                    ui.label(RichText::new(&component.name).strong());
+                }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let remove = ui.small_button(icons::CLOSE.to_string()).on_hover_text("Remove this component");
                     if remove.clicked() {
@@ -458,7 +500,7 @@ impl EntityView {
     /// The behaviours the entity runs, in order, each a block: its graph
     /// (chosen from the scene's), ✕ to stop running it, and its variables:
     /// the graph's starting values dimmed, the entity's own where it has
-    /// them (↺ goes back to the graph's). Then a field to add another.
+    /// them (↺ goes back to the graph's).
     fn behaviours(&mut self, ui: &mut Ui, runs: &[RunModel]) {
         let info = self.model.as_ref().map_or(Vec::new(), |m| m.behaviours.clone());
         let names: Vec<String> = info.iter().map(|b| b.name.clone()).collect();
@@ -475,7 +517,12 @@ impl EntityView {
                         list.remove(i);
                         next = Some(list);
                     }
-                    if let Some(Some(graph)) = assets::part_field(ui, ("run", i), PartKind::Behaviour, Some(&run.graph), &names, None) {
+                    let tip = Some("Open its graph in the Behaviours tab");
+                    let (chosen, open) = assets::part_field_opening(ui, ("run", i), PartKind::Behaviour, Some(&run.graph), &names, None, tip);
+                    if open {
+                        self.open = Some(OpenBehaviour::Graph(run.graph.clone()));
+                    }
+                    if let Some(Some(graph)) = chosen {
                         // Its own values the new graph has too stay.
                         let keep = info.iter().find(|b| b.name == graph).map_or(Vec::new(), |b| b.variables.clone());
                         let values = run.values.iter().filter(|(k, _)| keep.iter().any(|v| &v.key == *k)).map(|(k, v)| (k.clone(), v.clone())).collect();
@@ -534,52 +581,92 @@ impl EntityView {
         if runs.is_empty() {
             ui.weak("It runs no behaviours yet.");
         }
-        let add = ui
-            .allocate_ui(egui::vec2(full, 30.0), |ui| {
-                ui.set_max_width(full);
-                assets::part_field(ui, "run-add", PartKind::Behaviour, None, &names, Some("add a behaviour…"))
-            })
-            .inner;
-        if let Some(Some(graph)) = add {
-            let mut list = runs.to_vec();
-            list.push(RunModel { graph, values: serde_json::Map::new() });
-            next = Some(list);
-        }
         if let Some(runs) = next {
-            // Shown at once, before the text comes back.
-            if let Some(model) = &mut self.model {
-                model.runs = Some(runs.clone());
-            }
-            self.change(EntityChange::Behaviours { runs });
+            self.run(runs);
         }
     }
 
-    fn add_component(&mut self, ui: &mut Ui, model: &EntityModel) {
-        let present = |name: &String| model.components.iter().any(|c| &c.name == name);
-        // A behaviour isn't a component the program registers: offered when the scene has some.
-        let mut available = model.available.clone();
-        if !model.behaviours.is_empty() && !available.iter().any(|a| a == "Behaviour") {
-            available.push("Behaviour".to_owned());
+    /// It runs `runs` from now on: shown at once, before the text comes back.
+    fn run(&mut self, runs: Vec<RunModel>) {
+        if let Some(model) = &mut self.model {
+            model.runs = Some(runs.clone());
         }
-        let missing: Vec<&String> = available.iter().filter(|name| !present(name)).collect();
-        if missing.is_empty() {
+        self.change(EntityChange::Behaviours { runs });
+    }
+
+    /// A button to give it another behaviour: one of the scene's graphs, or of
+    /// the game's in Rust. Whoever adds one needn't know that the first are run by
+    /// its `Behaviour`, and the others components of their own.
+    fn add_behaviour(&mut self, ui: &mut Ui, model: &EntityModel, offered: &[Offered], width: f32) {
+        if offered.is_empty() {
             return;
         }
+        if let Some(chosen) = assets::behaviour_field(ui, "add-behaviour", offered, width) {
+            self.give(model, &offered[chosen]);
+        }
+    }
+
+    fn give(&mut self, model: &EntityModel, behaviour: &Offered) {
+        if behaviour.rust {
+            self.change(EntityChange::AddComponent { component: behaviour.name.clone() });
+        } else {
+            let mut runs = model.runs.clone().unwrap_or_default();
+            runs.push(RunModel { graph: behaviour.name.clone(), values: serde_json::Map::new() });
+            self.run(runs);
+        }
+    }
+
+    fn add_component(&mut self, ui: &mut Ui, offered: &[String], width: f32) {
+        if offered.is_empty() {
+            return;
+        }
+        let response = assets::add_button(ui, icons::ADD, "Add component", width);
         let mut picked = None;
-        egui::ComboBox::from_id_salt("add-component")
-            .selected_text(format!("{} Add component", icons::ADD))
-            .width(ui.available_width().min(240.0))
-            .show_ui(ui, |ui| {
-                for name in missing {
-                    if ui.selectable_label(false, name.as_str()).clicked() {
+        egui::Popup::menu(&response).show(|ui| {
+            ui.set_width(width.max(240.0));
+            egui::ScrollArea::vertical().max_height(300.0).auto_shrink([false, true]).show(ui, |ui| {
+                for name in offered {
+                    if ui.selectable_label(false, name).clicked() {
                         picked = Some(name.clone());
                     }
                 }
             });
+        });
         if let Some(component) = picked {
             self.change(EntityChange::AddComponent { component });
         }
     }
+}
+
+/// The components `model`'s entity can be given: those it doesn't have, but behaviours, which have a
+/// button of their own.
+fn components_offered(model: &EntityModel) -> Vec<String> {
+    let present = |name: &str| model.components.iter().any(|c| c.name == name);
+    let behaviour = |name: &str| name == "Behaviour" || model.rust_behaviours.iter().any(|b| b.name == name);
+    model.available.iter().filter(|name| !present(name) && !behaviour(name)).cloned().collect()
+}
+
+/// A behaviour an entity can be given.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Offered {
+    pub name: String,
+    /// Written in Rust; else a graph of the scene's.
+    pub rust: bool,
+    /// What it does, or where it is.
+    pub tip: String,
+}
+
+/// The behaviours `model`'s entity can be given: the scene's graphs (again, too: each run has its own
+/// values), then the game's in Rust that it doesn't have (an entity has one of each component).
+fn behaviours_offered(model: &EntityModel) -> Vec<Offered> {
+    let has = |name: &str| model.components.iter().any(|c| c.name == name);
+    // (A `Behaviour` only the text shows can't be added to.)
+    let readable = model.runs.is_some() || !has("Behaviour");
+    let graphs = model.behaviours.iter().filter(|_| readable);
+    let graphs = graphs.map(|b| Offered { name: b.name.clone(), rust: false, tip: "A graph of this scene's (the Behaviours tab)".into() });
+    let rust = model.rust_behaviours.iter().filter(|b| !has(&b.name));
+    let rust = rust.map(|b| Offered { name: b.name.clone(), rust: true, tip: if b.doc.is_empty() { "Written in Rust".into() } else { b.doc.clone() } });
+    graphs.chain(rust).collect()
 }
 
 /// The key button's size.
@@ -839,6 +926,37 @@ mod tests {
         });
         output.textures_delta.clear();
         assert_eq!(v, 1.5, "not clamped by being shown");
+    }
+
+    /// The scene's graphs and the game's behaviours in Rust are offered as one list; each is
+    /// added as what it is.
+    #[test]
+    fn behaviours_of_both_kinds_are_offered_and_given() {
+        let mut model: EntityModel = serde_json::from_value(serde_json::json!({
+            "entity": 3,
+            "components": [{ "name": "Roller", "fields": [] }],
+            "available": ["Transform", "Roller", "Door"],
+            "behaviours": [{ "name": "lamp" }],
+            "rust_behaviours": [{ "name": "Door", "doc": "Opens." }, { "name": "Roller" }],
+        }))
+        .unwrap();
+        let offered = behaviours_offered(&model);
+        let names: Vec<(&str, bool)> = offered.iter().map(|o| (o.name.as_str(), o.rust)).collect();
+        assert_eq!(names, [("lamp", false), ("Door", true)], "it has a Roller");
+        assert_eq!(offered[1].tip, "Opens.");
+        assert_eq!(components_offered(&model), ["Transform"], "behaviours aren't among the components");
+        let mut view = EntityView::new(Some(model.clone()));
+        draw(&mut view, None);
+        view.give(&model, &offered[1]);
+        view.give(&model, &offered[0]);
+        let run = |graph: &str| RunModel { graph: graph.into(), values: serde_json::Map::new() };
+        let changes = vec![EntityChange::AddComponent { component: "Door".into() }, EntityChange::Behaviours { runs: vec![run("lamp")] }];
+        assert_eq!(view.take_changes(), Some((3, changes)));
+        // One that can't be read here is left alone.
+        model.components.push(ComponentModel { name: "Behaviour".into(), fields: Vec::new() });
+        assert_eq!(behaviours_offered(&model).len(), 1);
+        model.runs = Some(vec![run("lamp")]);
+        assert_eq!(behaviours_offered(&model).len(), 2, "the same graph again");
     }
 
     /// The behaviours it runs come with the model and draw as their own

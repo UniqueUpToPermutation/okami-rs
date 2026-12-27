@@ -117,7 +117,9 @@ async function openType(vscode, path, besides, log) {
   await vscode.window.showTextDocument(best.uri, {
     viewColumn: column,
     selection: new vscode.Range(position, position),
-    preview: true,
+    // A tab of its own: a preview one takes the place of its column's preview tab, which
+    // may be the scene (or graph) Properties shows: closed, Properties was cleared.
+    preview: false,
   });
 }
 

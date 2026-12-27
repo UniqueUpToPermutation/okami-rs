@@ -481,6 +481,13 @@ pub fn game_enums() -> std::collections::BTreeMap<String, Vec<okami_protocol::sc
     all
 }
 
+/// The game's behaviours in Rust ([`Game::behaviour`](okami_sim::Game::behaviour)).
+pub fn rust_behaviours() -> Vec<okami_protocol::scene::RustBehaviour> {
+    let all = okami_sim::registered_behaviours().into_iter();
+    all.map(|(name, info)| okami_protocol::scene::RustBehaviour { name, doc: info.doc.into(), type_name: info.type_name.into() })
+        .collect()
+}
+
 /// The game's own blocks for behaviours
 /// ([`Game::behaviour_value`](okami_sim::Game::behaviour_value)), described.
 pub fn behaviour_blocks() -> Vec<okami_protocol::scene::BehaviourBlock> {

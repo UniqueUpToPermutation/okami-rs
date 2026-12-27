@@ -40,6 +40,7 @@ fn data(mut item: ItemStruct) -> Result<Tokens> {
         names.push(name);
     }
     let ident = &item.ident;
+    let doc = crate::doc_comment(&item.attrs);
     Ok(quote! {
         #[derive(
             ::core::clone::Clone, ::core::cmp::PartialEq,
@@ -57,6 +58,7 @@ fn data(mut item: ItemStruct) -> Result<Tokens> {
 
         impl ::okami_sim::BehaviourData for #ident {
             const STATE: &'static [&'static str] = &[#(#state),*];
+            const DOC: &'static str = #doc;
         }
     })
 }

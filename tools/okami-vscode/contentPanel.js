@@ -561,7 +561,8 @@ function attach(panel, view, t) {
  * Open an asset of project `dir`'s content folder `rel`, from Properties
  * (its open buttons), as double-clicking its tile does: a file in its
  * editor (a scene: the scene editor), a generator's output
- * (`file#gen.out`) in the inspector, showing it.
+ * (`file#gen.out`) in the inspector, showing it. In a tab of its own (not a preview one,
+ * which would close the scene Properties shows if that's its column's preview tab).
  * @param {string} dir @param {string} rel @param {unknown} asset
  * @param {vscode.ViewColumn | undefined} column where, if it isn't open yet
  */
@@ -571,7 +572,7 @@ async function openAsset(dir, rel, asset, column) {
   const file = content.resolveInside(path.join(dir, ...rel.split("/")), name);
   if (!file) return;
   if (output) await vscode.commands.executeCommand("okami.inspectMaterial", { project: { path: dir }, content: rel, file: asset, column });
-  else await vscode.commands.executeCommand("vscode.open", vscode.Uri.file(file), column);
+  else await vscode.commands.executeCommand("vscode.open", vscode.Uri.file(file), { viewColumn: column, preview: false });
 }
 
 /**

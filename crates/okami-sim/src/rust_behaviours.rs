@@ -11,7 +11,13 @@
 //! - `Of` runs one type of them for `RunBehaviours`, which knows them only as
 //!   `Kind`s.
 
-use std::{any::Any, collections::HashSet, marker::PhantomData, ops::Deref, sync::Arc};
+use std::{
+    any::Any,
+    collections::{BTreeMap, HashSet},
+    marker::PhantomData,
+    ops::Deref,
+    sync::{Arc, RwLock},
+};
 
 use glam::{IVec2, IVec3, Quat, Vec2, Vec3, Vec4};
 use okami_behaviour::{Button, Effect, Event, Key, Signal, SignalName, Value};
@@ -184,6 +190,8 @@ impl<A: FromSignal, B: FromSignal> FromSignal for (A, B) {
 pub trait BehaviourData: Component {
     /// Its `#[state]` fields: what it remembers, not what a scene gives it. Editors don't show them.
     const STATE: &'static [&'static str];
+    /// Its doc comment: an editor's tip.
+    const DOC: &'static str;
 }
 
 /// A behaviour written in Rust: what `#[behaviour]` writes for its struct and its `impl`.
@@ -586,10 +594,31 @@ impl<T: RustBehaviour> Held for Running<T> {
     }
 }
 
+/// What an editor is told of a behaviour in Rust ([`registered_behaviours`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BehaviourInfo {
+    /// Its struct's doc comment.
+    pub doc: &'static str,
+    /// Its struct's full path, to open its code by.
+    pub type_name: &'static str,
+}
+
+/// The behaviours registered, by name.
+static REGISTERED: RwLock<BTreeMap<String, BehaviourInfo>> = RwLock::new(BTreeMap::new());
+
+/// Every behaviour in Rust the program's game has ([`Game::behaviour`](crate::Game::behaviour)), by
+/// name: what an editor offers an entity.
+pub fn registered_behaviours() -> BTreeMap<String, BehaviourInfo> {
+    REGISTERED.read().unwrap_or_else(|p| p.into_inner()).clone()
+}
+
 /// Register `T` as `name`, for scene files, editors and others playing.
 pub(crate) fn register<T: RustBehaviour>(name: &str) -> Result<(), okami_ecs::ComponentError> {
     let mut registry = okami_ecs::ComponentRegistry::global().write().unwrap_or_else(|p| p.into_inner());
     registry.add_with_defaults::<T>(name)?;
     registry.set_tool_fields(name, T::STATE)?;
-    registry.add_state::<Waits<T::Parts>>(&format!("{name} waits"))
+    registry.add_state::<Waits<T::Parts>>(&format!("{name} waits"))?;
+    let info = BehaviourInfo { doc: T::DOC, type_name: std::any::type_name::<T>() };
+    REGISTERED.write().unwrap_or_else(|p| p.into_inner()).insert(name.into(), info);
+    Ok(())
 }

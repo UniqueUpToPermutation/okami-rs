@@ -85,6 +85,12 @@ R6. **`async fn` waits, without futures** (§3).
 R7. **What a function asks for is by type** (`FromSignal`): the signal's value (`f32`, `Entity`,
     ...), `Sender`, `Click`, `Key`. If it isn't that, the function isn't called:
     as a graph, the wrong type does nothing, and nothing panics.
+R8. **An editor offers both kinds in one list** (owner, 2026-12-27): Properties' *Add behaviour*
+    has the scene's graphs, then the game's behaviours in Rust (`registered_behaviours`, in the helper's
+    `ready` as `rust_behaviours`), each with its struct's doc comment. A graph becomes a run of the entity's
+    `Behaviour`, one in Rust the component it is; *Add component* lists neither.
+    Each has an open button: a graph's shows it in the Behaviours tab, one in Rust's its struct in the code
+    (`type_name`, found as a type's is in a block's details).
 
 ## 3. Waiting
 
@@ -151,4 +157,3 @@ What refers to entities is found by `Keep::map_entities`, which `#[behaviour]` c
 - Waiting for one of several things (a signal, or five seconds).
 - Awaiting another `async fn` of the behaviour; a scene's animation played to its end.
 - Making and removing entities from `cx`.
-- VS Code: the behaviours an entity has in Rust listed beside its graphs, opening their code.
