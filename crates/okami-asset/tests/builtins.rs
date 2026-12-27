@@ -192,24 +192,33 @@ fn triplanar_samples_along_the_axis_the_surface_faces() {
     assert_eq!(sampled(Vec3::Z), [1.0, 2.0, 0.0, 1.0], "facing z: x and y");
 }
 
-/// `lambert` and `cook_torrance` are written in WGSL: okami-visual's
-/// `tests/shading.rs` runs them, on the GPU.
+/// Lights in a graph, here (the engine's shading models are written in
+/// WGSL: okami-visual's `tests/shading.rs` runs them, on the GPU).
 #[test]
-fn blinn_phong_adds_a_highlight_and_diffuses_ambient_light() {
-    let model = |call: &str, point: &Point<'_>| color_at("", &format!("f = {{ {call} }}"), "\"f\"", point).as_vec3();
-    let call = "op = \"engine:functions/blinn_phong\", base_color = [1.0, 1.0, 1.0], specular = [0.5, 0.5, 0.5]";
+fn a_shading_model_that_is_a_graph_follows_the_lights() {
+    let functions = std::collections::BTreeMap::from([(
+        "functions/blinn_phong".to_owned(),
+        include_str!("files/blinn_phong.function.toml").to_owned(),
+    )]);
+    let library = Library::new(functions);
+    let model = |call: &str, point: &Point<'_>| {
+        let text = format!("domain = \"mesh\"\n[output]\ncolor = {{ {call} }}\n");
+        let compiled = compile_material(&MaterialGraph::parse(&text).unwrap(), &library).unwrap_or_else(|e| panic!("{}", show(&e)));
+        evaluate(&compiled, point)["color"].as_vec3()
+    };
+    let call = "op = \"functions/blinn_phong\", base_color = [1.0, 1.0, 1.0], specular = [0.5, 0.5, 0.5]";
     let lit = model(call, &lit_from_above());
     assert!(close(lit.x, 1.5), "the full highlight on top: {lit}");
     let ambient = Point::default()
         .with("world_normal", Value::vec3(Vec3::Y))
         .with("view_dir", Value::vec3(Vec3::Y))
         .with("ambient", Value::vec3(Vec3::splat(0.5)));
-    let diffused = model("op = \"engine:functions/blinn_phong\", base_color = [1.0, 1.0, 1.0]", &ambient);
+    let diffused = model("op = \"functions/blinn_phong\", base_color = [1.0, 1.0, 1.0]", &ambient);
     assert!(close3(diffused, Vec3::splat(0.5)), "diffused, no highlight: {diffused}");
     // Lights are followed: turned 60 degrees away, half as bright.
     let mut turned = lit_from_above();
     turned.lights[0].direction = Vec3::new(0.0, -0.5, 0.8660254);
-    let turned = model("op = \"engine:functions/blinn_phong\", base_color = [1.0, 1.0, 1.0], specular = [0.0, 0.0, 0.0]", &turned);
+    let turned = model("op = \"functions/blinn_phong\", base_color = [1.0, 1.0, 1.0], specular = [0.0, 0.0, 0.0]", &turned);
     assert!(close(turned.x, 0.5), "{turned}");
 }
 

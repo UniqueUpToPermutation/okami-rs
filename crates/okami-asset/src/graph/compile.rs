@@ -652,11 +652,11 @@ impl<'l, 'm> StageLowering<'l, 'm> {
                 let function = term.wgsl.clone().expect("a call's function");
                 // The call as the graph's file names it (`lit/#wgsl`).
                 let call = key.strip_suffix("/#wgsl").unwrap_or(key);
-                if self.l.material.domain.is_texture() {
+                if self.l.material.domain.is_texture() && wgsl_of(&term).is_none_or(|w| w.cpu.is_none()) {
                     self.l.errors.push(GraphError::node(
                         call,
                         "it's written in WGSL, which only a material can call: textures are baked on the CPU, which \
-                         runs graphs (a `.function.toml`)",
+                         runs graphs (a `.function.toml`) and the engine's functions in Rust",
                     ));
                 }
                 if self.stage == Stage::Vertex && wgsl_of(&term).is_some_and(|w| w.derivatives) {

@@ -63,7 +63,7 @@ fn a_node_inside_a_call_is_seen_as_the_call_computes_it() {
 domain = "mesh"
 
 [nodes]
-r   = { op = "engine:functions/remap", x = "uv.x", from_high = 2.0, to_high = 10.0 }
+r   = { op = "functions/remap", x = "uv.x", from_high = 2.0, to_high = 10.0 }
 lit = { op = "vec3", x = "r", y = 0.0, z = 0.0 }
 
 [output]
@@ -71,7 +71,20 @@ color = "lit"
 "#,
     )
     .unwrap();
-    let functions = Library::new(EngineOnly);
+    let remap = r#"
+[inputs]
+x         = "f32"
+from_low  = { type = "f32", default = 0.0 }
+from_high = { type = "f32", default = 1.0 }
+to_high   = { type = "f32", default = 1.0 }
+[outputs]
+x = "f32"
+[nodes]
+t = { op = "div", a = { op = "sub", a = "x", b = "from_low" }, b = { op = "sub", a = "from_high", b = "from_low" } }
+[output]
+x = { op = "mul", a = "t", b = "to_high" }
+"#;
+    let functions = Library::new(std::collections::BTreeMap::from([("functions/remap".to_owned(), remap.to_owned())]));
     let seen = |node: &str| {
         let view = view_node(&material, &functions, node, None).unwrap();
         let compiled = compile_material(&view, &functions).unwrap();

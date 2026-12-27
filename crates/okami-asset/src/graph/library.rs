@@ -3,8 +3,9 @@
 //!
 //! A path names a `.function.toml` file (a graph) or a `.wgsl` one without
 //! its extension: `functions/glow` is `<content>/functions/glow.function.toml`
-//! or `<content>/functions/glow.wgsl`; `engine:functions/lambert` is one of the files embedded in the engine
-//! ([`ENGINE_FUNCTIONS`], [`ENGINE_WGSL_FUNCTIONS`]).
+//! or `<content>/functions/glow.wgsl`. `engine:functions/lambert` is one of the
+//! engine's: a file embedded in it ([`ENGINE_FUNCTIONS`],
+//! [`ENGINE_WGSL_FUNCTIONS`]), or written in Rust ([`functions::engine`]).
 
 use std::{
     cell::RefCell,
@@ -14,35 +15,28 @@ use std::{
 };
 
 use super::{FunctionGraph, Functions, Signature, check_function};
+use crate::functions;
 
-/// The functions embedded in the engine, by path (without `engine:`).
-pub static ENGINE_FUNCTIONS: &[(&str, &str)] = &[
-    ("functions/unlit", include_str!("../../content/functions/unlit.function.toml")),
-    ("functions/blinn_phong", include_str!("../../content/functions/blinn_phong.function.toml")),
-    ("functions/fresnel_schlick", include_str!("../../content/functions/fresnel_schlick.function.toml")),
-    ("functions/normal_from_map", include_str!("../../content/functions/normal_from_map.function.toml")),
-    ("functions/rim", include_str!("../../content/functions/rim.function.toml")),
-    ("functions/triplanar", include_str!("../../content/functions/triplanar.function.toml")),
-    ("functions/remap", include_str!("../../content/functions/remap.function.toml")),
-    ("functions/rotate_uv", include_str!("../../content/functions/rotate_uv.function.toml")),
-    ("functions/hash", include_str!("../../content/functions/hash.function.toml")),
-    ("functions/noise", include_str!("../../content/functions/noise.function.toml")),
-    ("functions/hash2", include_str!("../../content/functions/hash2.function.toml")),
-    ("functions/fbm", include_str!("../../content/functions/fbm.function.toml")),
-    ("functions/voronoi", include_str!("../../content/functions/voronoi.function.toml")),
-    ("functions/checker", include_str!("../../content/functions/checker.function.toml")),
-    ("functions/tile", include_str!("../../content/functions/tile.function.toml")),
-    ("functions/bricks", include_str!("../../content/functions/bricks.function.toml")),
-    ("functions/disc", include_str!("../../content/functions/disc.function.toml")),
-    ("functions/srgb_to_linear", include_str!("../../content/functions/srgb_to_linear.function.toml")),
-    ("functions/linear_to_srgb", include_str!("../../content/functions/linear_to_srgb.function.toml")),
-];
+/// The functions embedded in the engine that are graphs, by path (without
+/// `engine:`).
+pub static ENGINE_FUNCTIONS: &[(&str, &str)] =
+    &[("functions/triplanar", include_str!("../../content/functions/triplanar.function.toml"))];
 
-/// Those written in WGSL.
+/// Those written in WGSL. (Those in Rust: [`functions::engine`].)
 pub static ENGINE_WGSL_FUNCTIONS: &[(&str, &str)] = &[
+    ("functions/blinn_phong", include_str!("../../content/functions/blinn_phong.wgsl")),
     ("functions/lambert", include_str!("../../content/functions/lambert.wgsl")),
     ("functions/cook_torrance", include_str!("../../content/functions/cook_torrance.wgsl")),
 ];
+
+/// Every function of the engine's, by path (`engine:functions/lambert`).
+pub fn engine_functions() -> Vec<String> {
+    let files = ENGINE_FUNCTIONS.iter().chain(ENGINE_WGSL_FUNCTIONS).map(|(path, _)| format!("{ENGINE}{path}"));
+    let rust = functions::engine::FUNCTIONS.iter().map(|f| format!("{ENGINE}functions/{}", f.name));
+    let mut all: Vec<String> = files.chain(rust).collect();
+    all.sort();
+    all
+}
 
 /// The prefix of the engine's functions' paths.
 pub const ENGINE: &str = "engine:";
@@ -158,14 +152,20 @@ impl<S: FunctionSource> Library<S> {
     }
 
     fn read_and_check(&self, path: &str) -> Result<Rc<FunctionGraph>, String> {
+        let broken = |errors: Vec<super::GraphError>| {
+            let list: Vec<String> = errors.iter().map(ToString::to_string).collect();
+            format!("broken: {}", list.join("; "))
+        };
         let text = match path.strip_prefix(ENGINE) {
             Some(engine) => {
                 let find = |list: &[(&str, &str)]| list.iter().find(|(p, _)| *p == engine).map(|(_, text)| text.to_string());
+                let rust = |name: &str| functions::engine::FUNCTIONS.iter().find(|f| f.name == name);
+                if let Some(function) = engine.strip_prefix("functions/").and_then(rust) {
+                    return FunctionGraph::from_rust(function).map(Rc::new).map_err(broken);
+                }
                 let graph = find(ENGINE_FUNCTIONS).map(FunctionText::Graph);
                 graph.or_else(|| find(ENGINE_WGSL_FUNCTIONS).map(FunctionText::Wgsl)).ok_or_else(|| {
-                    let all = ENGINE_FUNCTIONS.iter().chain(ENGINE_WGSL_FUNCTIONS);
-                    let names: Vec<_> = all.map(|(p, _)| format!("{ENGINE}{p}")).collect();
-                    format!("the engine has no such function (it has {})", names.join(", "))
+                    format!("the engine has no such function (it has {})", engine_functions().join(", "))
                 })?
             }
             None => {
@@ -175,10 +175,6 @@ impl<S: FunctionSource> Library<S> {
                 self.read.borrow_mut().insert(path.to_owned());
                 self.source.read(path)?
             }
-        };
-        let broken = |errors: Vec<super::GraphError>| {
-            let list: Vec<String> = errors.iter().map(ToString::to_string).collect();
-            format!("broken: {}", list.join("; "))
         };
         let text = match text {
             FunctionText::Graph(text) => text,

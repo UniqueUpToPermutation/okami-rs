@@ -105,7 +105,7 @@ library and the `okami-content-builder` executable (`src/bin/`).
   its generator's layout and comments, then described as a material
   (compiled) or a texture (its bake's blocks); a mesh's generator as
   written); `inspect_function(content, path)` for a `.function.toml`
-  (one in WGSL is seen from a material that calls it: `InspectedFunction::wgsl`)
+  (one in WGSL is seen from a material that calls it: `InspectedFunction::code`)
   (signature, graph, calls, errors; not compiled); `inspect` picks by
   name. Printed by `okami-content-builder --inspect <file[#output]>
   [<content> <out>]` for the inspector (docs/agents/okami-vscode.md). Never fails (errors

@@ -78,7 +78,7 @@ pub use generator::{
     Generator, GeneratorError, GeneratorFile, GeneratorOutput, OutputKind, Part, Split, SplitOutput,
 };
 pub use library::{
-    ENGINE, ENGINE_FUNCTIONS, ENGINE_WGSL_FUNCTIONS, EXTENSION, EngineOnly, Folder, FunctionGraphs, FunctionSource, FunctionText,
+    ENGINE, ENGINE_FUNCTIONS, ENGINE_WGSL_FUNCTIONS, EXTENSION, engine_functions, EngineOnly, Folder, FunctionGraphs, FunctionSource, FunctionText,
     Library, WGSL_EXTENSION, function_files,
 };
 pub use build::{Made, MeshGraph, MeshNode, MeshPlan, plan_mesh};
@@ -89,7 +89,7 @@ pub use domain::{Domain, Resolution, TextureOverride, TextureSettings};
 pub use types::{Constant, Type};
 pub use view::{inline_call, view_node};
 pub use wgsl::{LIGHT_HELPERS, has_vertex_stage, output_stage};
-pub use wgsl_function::WgslFunction;
+pub use wgsl_function::{OnCpu, WgslFunction};
 
 /// A problem with a graph: the node and input it's about, when it's about
 /// one (`node` is `"output"` for the graph's outputs).

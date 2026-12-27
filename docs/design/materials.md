@@ -38,8 +38,7 @@ M7. **No hand-written WGSL**: not as materials, not in functions, not as
     a node. The only WGSL is what the compiler generates (and the
     renderer's own preludes). The examples' shaders become graphs.
     **Reversed for functions (2026-12-27):** a function may be written in
-    WGSL (§2.4), and `lambert` and `cook_torrance` are. Materials stay
-    graphs.
+    WGSL (§2.4) or, the engine's, in Rust (§2.5). Materials stay graphs.
 M8. **Parameter names don't count:** two materials that compute the same
     thing share a shader, whatever their parameters are called.
 M9. **Numbers are code** (revised 2026-12-04; it was "constants become
@@ -530,8 +529,48 @@ fn wrapped(
 - In the inspector, stepping into the call shows the code; the arrow
   opens the file.
 
+- **Loops: check what they make on a Mac.** wgpu guards every loop
+  against running for ever, and Metal's compiler (macOS 27.3) made wrong
+  numbers of some guarded ones (2026-12-27: nested loops, or a light
+  chosen by `if`s in one; loops over the scene's lights are right). A
+  small fixed loop is safer written out.
+
 **Next:** seeing a variable of the file on the material ball (the cursor
 on a `let`, a preview-only copy of the shader that outputs it).
+
+### 2.5 The engine's functions in Rust (built, 2026-12-27)
+
+A function that textures use too has to run on the CPU and on the GPU.
+Those of the engine's are written once, in Rust
+(okami-asset `src/functions.rs`), in a module marked
+`#[material_functions]`:
+
+```rust
+#[output(value)]
+pub fn checker(#[default(uv)] uv: Vec2, #[default([8.0, 8.0])] cells: Vec2) -> f32 {
+    let cell = floor(uv * cells);
+    fract((cell.x + cell.y) * 0.5) * 2.0
+}
+```
+
+- **Rust compiles it**, for baking; **the macro writes it in WGSL**
+  (okami-material-derive), read from then on as a `.wgsl` file is
+  (§2.4): one instruction where it's called, its code in the shader.
+- **`#[default(..)]`** on an input, **`#[output(name)]`** on a function
+  returning one value; a struct of the module's gives an output per field.
+- **A small part of Rust**: `let`, `let mut`, `if`, `for` over a fixed
+  range (each step written out, see §2.4 on loops), vectors, swizzles
+  (`v.xy()`), calls. A macro sees no types, so the maths is
+  `functions::math`'s, with WGSL's names *and* types: what Rust accepts
+  there, WGSL does. Anything else is a compile error at its line.
+- **Not a project's own** (yet): content is built by a program without the
+  game's code. Those are WGSL or graphs.
+- **The same numbers on both** is a test (okami-visual
+  `tests/shading.rs`): every function at 64 points. But for `hash` and
+  what's made of it: it multiplies a sine by 43758, so a last bit that
+  differs is another number, and a pattern may differ between a baked
+  texture and a material (as it did as a graph).
+- Nothing inside one can be previewed (they have no nodes).
 
 ## 3. Domains and outputs (Proposal)
 
@@ -645,8 +684,9 @@ the content builder, the runtime and the inspector all share it:
 ## 7. Built-in functions (M10)
 
 Embedded in the engine and addressed as `engine:functions/<name>`. They
-are ordinary function files in okami-asset's source (`functions/`; shown by the
-inspector like any other): `lambert` and `cook_torrance` in WGSL (§2.4), the rest graphs. A project's own functions are content files.
+are in okami-asset, shown by the inspector like any other: the shading
+models in WGSL (§2.4; `content/functions/`), `triplanar`, which samples a
+texture, a graph, the rest in Rust (§2.5; `src/functions.rs`). A project's own functions are content files.
 
 - **Shading models:** `unlit`, `lambert`, `blinn_phong`, `cook_torrance`
   (GGX, Smith, Schlick); each loops over `lights`.

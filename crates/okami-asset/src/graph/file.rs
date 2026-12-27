@@ -390,6 +390,16 @@ impl FunctionGraph {
         super::wgsl_function::parse(path.rsplit(['/', ':']).next().unwrap_or(path), text)
     }
 
+    /// One written in Rust, read from the WGSL made of it.
+    pub fn from_rust(function: &'static crate::functions::RustFunction) -> Result<FunctionGraph, Vec<GraphError>> {
+        let mut read = Self::parse_wgsl(function.name, function.wgsl)?;
+        if let Some(wgsl) = read.wgsl.as_mut().and_then(std::sync::Arc::get_mut) {
+            wgsl.source = function.source.to_owned();
+            wgsl.cpu = Some(super::OnCpu(function.run));
+        }
+        Ok(read)
+    }
+
     /// Read a function file. Every problem found is returned.
     pub fn parse(text: &str) -> Result<FunctionGraph, Vec<GraphError>> {
         let table = parse_table(text)?;

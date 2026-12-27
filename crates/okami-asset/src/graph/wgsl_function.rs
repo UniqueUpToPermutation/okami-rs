@@ -30,7 +30,7 @@
 use naga::{ScalarKind, TypeInner, VectorSize, valid};
 
 use super::{
-    Constant, FunctionGraph, FunctionInput, Graph, GraphError, InputDefault, OUT, Type, compile::fnv1a, is_identifier, ops,
+    Constant, FunctionGraph, FunctionInput, Graph, GraphError, InputDefault, OUT, Type, Value, compile::fnv1a, is_identifier, ops,
     wgsl::LIGHT_HELPERS,
 };
 
@@ -41,8 +41,10 @@ pub struct WgslFunction {
     pub name: String,
     /// The file, its own names suffixed: what goes into a shader.
     pub text: String,
-    /// The file as written.
+    /// The file as written, or the Rust it was made from.
     pub source: String,
+    /// The same function to run here: one written in Rust.
+    pub cpu: Option<OnCpu>,
     /// It returns a struct: an output is a field of what it returns.
     pub returns_struct: bool,
     /// It uses derivatives (`dpdx`, `fwidth`): only per pixel, and not in
@@ -51,6 +53,19 @@ pub struct WgslFunction {
     /// It uses the helpers the compiler writes for lights.
     pub(crate) light_helpers: bool,
 }
+
+/// A function in Rust: its inputs in order, its outputs in order.
+#[derive(Debug, Clone, Copy)]
+pub struct OnCpu(pub fn(&[Value]) -> Vec<Value>);
+
+/// The WGSL beside it says which it is; functions' addresses don't.
+impl PartialEq for OnCpu {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for OnCpu {}
 
 /// What a function may use, as the renderer declares it (okami-visual's
 /// `GLOBALS_WGSL`; its tests check real shaders), for checking a file on
@@ -151,6 +166,7 @@ pub(super) fn parse(name: &str, text: &str) -> Result<FunctionGraph, Vec<GraphEr
         name: format!("{name}{suffix}"),
         text: outline.renamed(&text, &tokens, &suffix),
         source: text.clone(),
+        cpu: None,
         returns_struct,
         derivatives: uses(DERIVATIVES),
         light_helpers: uses(&["okami_light_direction", "okami_light_attenuation"]),

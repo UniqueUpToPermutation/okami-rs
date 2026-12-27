@@ -4455,6 +4455,21 @@ dependencies on every run, as its macOS tests failed and only a run that passed 
 failure. Not by `cache-on-failure: true` (2026-12-25: a half-filled cache would stay): the tests are built in
 a step of their own, and saving is allowed after it (`CACHE_ON_FAILURE`, which rust-cache reads at the job's end).
 
+## 2026-12-27: The engine's functions in Rust
+
+Owner: "do the conversion". ([materials](../design/materials.md) §2.5.)
+
+- **One source for the CPU and the GPU**: 17 functions in Rust, their WGSL written by a macro. `blinn_phong` went to WGSL (it needs
+  the lights); `triplanar` stays a graph (it samples).
+- **A macro of our own, not rust-gpu**: no nightly compiler, no SPIR-V to convert for the browser.
+- **Maths with WGSL's types** (`pow` of two vectors), since a macro sees none: rustc then checks what WGSL will take.
+- **The macro makes a `.wgsl` text**, read as a file is, so signatures, defaults, checking and shaders have one path.
+- **Fixed loops are written out**: with wgpu's guard on loops, Metal (macOS 27.3, M6) got 15 of 16 `voronoi` values wrong;
+  without it, or without a loop, none. The guard stays on: a shader that hangs would take the machine with it.
+- **Checked against the graphs they were**: 3750 values, 3652 the same to the last bit, the rest within 0.0000013; and `noise`'s
+  1.4142 is √2 now. No golden image changed.
+- **Lost:** previewing a node inside `voronoi` and the like, and their entries in the content browser.
+
 ## 2026-12-27: Functions in WGSL
 
 Owner: a graph isn't the best view of everything; functions can be written in WGSL, and the standard shading models are.

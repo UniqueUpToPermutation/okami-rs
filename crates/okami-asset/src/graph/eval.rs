@@ -13,7 +13,7 @@ use std::collections::HashMap;
 
 use glam::{Vec2, Vec3, Vec4};
 
-use super::{Constant, Type, compile::*};
+use super::{Constant, OnCpu, Type, compile::*};
 
 /// A value: up to four floats (`width` of them), a bool, or a light (by
 /// its index in [`Point::lights`]).
@@ -130,7 +130,7 @@ pub fn evaluate(compiled: &CompiledMaterial, point: &Point<'_>) -> HashMap<Strin
     let mut out = HashMap::new();
     let mut varyings = Vec::new();
     if let Some(vertex) = &compiled.vertex {
-        let mut run = Run { compiled, point, values: HashMap::new(), varyings: &[] };
+        let mut run = Run { compiled, point, values: HashMap::new(), structs: HashMap::new(), varyings: &[] };
         run.block(&vertex.block);
         for (name, operand) in &vertex.outputs {
             let value = run.operand(operand);
@@ -142,7 +142,7 @@ pub fn evaluate(compiled: &CompiledMaterial, point: &Point<'_>) -> HashMap<Strin
             }
         }
     }
-    let mut run = Run { compiled, point, values: HashMap::new(), varyings: &varyings };
+    let mut run = Run { compiled, point, values: HashMap::new(), structs: HashMap::new(), varyings: &varyings };
     run.block(&compiled.fragment.block);
     for (name, operand) in &compiled.fragment.outputs {
         out.insert(name.clone(), run.operand(operand));
@@ -156,6 +156,8 @@ struct Run<'c, 'p> {
     /// Instructions' results, and each `for_each`'s light and value so
     /// far (`Item`/`Acc`, by its id: `u32::MAX - id` for the light).
     values: HashMap<u32, Value>,
+    /// What calls returned as a struct: the function, and a value per output.
+    structs: HashMap<u32, (u32, Vec<Value>)>,
     varyings: &'c [Value],
 }
 
@@ -167,8 +169,23 @@ impl Run<'_, '_> {
                     let args: Vec<Value> = args.iter().map(|a| self.operand(a)).collect();
                     masked(self.op(op, &args, instr.ty))
                 }
-                // WGSL doesn't run here: nothing, of its type.
-                InstrKind::Call { .. } => widen_to(Value::f32(0.0), instr.ty),
+                InstrKind::Call { function, args } => {
+                    let called = &self.compiled.functions[*function as usize];
+                    match called.wgsl.as_ref().and_then(|w| Some((w.returns_struct, w.cpu?))) {
+                        Some((fields, OnCpu(run))) => {
+                            let given = args.iter().zip(&called.inputs);
+                            let args: Vec<Value> = given.map(|(a, i)| widen_to(self.operand(a), i.ty)).collect();
+                            let outputs = run(&args);
+                            let first = outputs.first().copied().unwrap_or(Value::f32(0.0));
+                            if fields {
+                                self.structs.insert(instr.id, (*function, outputs));
+                            }
+                            first
+                        }
+                        // WGSL doesn't run here: nothing, of its type.
+                        None => widen_to(Value::f32(0.0), instr.ty),
+                    }
+                }
                 InstrKind::ForEach { init, body, next } => {
                     let mut acc = widen_to(self.operand(init), instr.ty);
                     for light in 0..self.point.lights.len().min(16) {
@@ -209,7 +226,16 @@ impl Run<'_, '_> {
             Base::Varying(k) => self.varyings.get(*k as usize).copied().unwrap_or(Value::f32(0.0)),
             Base::Literal(c) => Value::constant(c),
         };
-        for part in &operand.path {
+        let mut path = operand.path.as_slice();
+        if let (Base::Value(n), [field, rest @ ..]) = (&operand.base, path)
+            && let Some((function, outputs)) = self.structs.get(n)
+        {
+            let names = &self.compiled.functions[*function as usize].outputs;
+            let at = names.iter().position(|(name, _)| name == field);
+            value = at.and_then(|at| outputs.get(at)).copied().unwrap_or(value);
+            path = rest;
+        }
+        for part in path {
             value = match value {
                 Value::Light(i) => {
                     let light = self.point.lights[i];

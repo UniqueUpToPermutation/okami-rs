@@ -1,12 +1,13 @@
-//! The engine's shading functions written in WGSL, run on the GPU at points
-//! we know the answer for: a compute shader calling them, with lights of
-//! its own in place of the renderer's. (Those that are graphs are run on
-//! the CPU: okami-asset's `tests/builtins.rs`.)
+//! The engine's functions run on the GPU, by a compute shader calling them:
+//! the shading models, written in WGSL, at points we know the answer for,
+//! with lights of the test's own in place of the renderer's; and those
+//! written in Rust, which must say the same there as on the CPU (what they
+//! say: okami-asset's `tests/builtins.rs`).
 
-use glam::{Vec2, Vec3};
+use glam::{Vec2, Vec3, Vec4};
 use okami_asset::{
-    env_brdf,
-    graph::{EngineOnly, FunctionGraphs, LIGHT_HELPERS, Library},
+    env_brdf, functions,
+    graph::{EngineOnly, FunctionGraphs, LIGHT_HELPERS, Library, Type, Value},
 };
 use okami_visual::Gpu;
 
@@ -57,8 +58,7 @@ fn run(gpu: &Gpu, function: &str, calls: &[&str], scene: &Scene) -> Vec<Vec3> {
         })
         .collect();
     let wgsl = Library::new(EngineOnly).function(&format!("engine:functions/{function}")).unwrap().wgsl.clone().unwrap();
-    let calls_text: String =
-        calls.iter().enumerate().map(|(i, args)| format!("    out[{i}] = vec4<f32>({}({args}), 0.0);\n", wgsl.name)).collect();
+    let calls: Vec<String> = calls.iter().map(|args| format!("vec4<f32>({}({args}), 0.0)", wgsl.name)).collect();
     let source = format!(
         "struct OkamiLight {{ position: vec3<f32>, kind: u32, color: vec3<f32>, intensity: f32, direction: vec3<f32>, range: f32, shadow: u32 }}
 fn okami_light_count() -> u32 {{ return {}u; }}
@@ -73,9 +73,6 @@ fn okami_shadow(position: vec3<f32>) -> f32 {{ return 1.0; }}
 {}
 const UP: vec3<f32> = vec3<f32>(0.0, 1.0, 0.0);
 const AT: vec3<f32> = vec3<f32>(0.0);
-@group(0) @binding(0) var<storage, read_write> out: array<vec4<f32>>;
-@compute @workgroup_size(1) fn main() {{
-{calls_text}}}
 ",
         scene.lights.len(),
         scene.ambient,
@@ -83,15 +80,35 @@ const AT: vec3<f32> = vec3<f32>(0.0);
         scene.table.y,
         wgsl.text,
     );
-    let size = calls.len() as u64 * 16;
-    let buffer = |usage| gpu.device.create_buffer(&wgpu::BufferDescriptor { label: None, size, usage, mapped_at_creation: false });
-    let out = buffer(wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC);
-    let read = buffer(wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST);
+    compute(gpu, &source, &calls, &[]).into_iter().map(|v| v.truncate()).collect()
+}
+
+/// `values`, expressions, each what they are on the GPU with `source` in
+/// scope, and `given[i]`: `given`, which the shader's compiler can't see
+/// (it would do the sums itself, and not as the GPU does).
+fn compute(gpu: &Gpu, source: &str, values: &[String], given: &[Vec4]) -> Vec<Vec4> {
+    let body: String = values.iter().enumerate().map(|(i, v)| format!("    out[{i}] = {v};\n")).collect();
+    let source = format!(
+        "{source}
+@group(0) @binding(0) var<storage, read_write> out: array<vec4<f32>>;
+@group(0) @binding(1) var<storage, read_write> given: array<vec4<f32>>;
+@compute @workgroup_size(1) fn main() {{
+    out[0] = given[0];
+{body}}}
+"
+    );
+    let size = values.len() as u64 * 16;
+    let buffer = |size, usage| gpu.device.create_buffer(&wgpu::BufferDescriptor { label: None, size, usage, mapped_at_creation: false });
+    let out = buffer(size, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC);
+    let read = buffer(size, wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST);
+    let input = buffer(given.len().max(1) as u64 * 16, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST);
+    let bytes: Vec<u8> = given.iter().flat_map(|v| v.to_array()).flat_map(f32::to_le_bytes).collect();
+    gpu.queue.write_buffer(&input, 0, &bytes);
     let module = gpu
         .device
-        .create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(function), source: wgpu::ShaderSource::Wgsl(source.into()) });
+        .create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("functions"), source: wgpu::ShaderSource::Wgsl(source.into()) });
     let pipeline = gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-        label: Some(function),
+        label: Some("functions"),
         layout: None,
         module: &module,
         entry_point: Some("main"),
@@ -101,7 +118,10 @@ const AT: vec3<f32> = vec3<f32>(0.0);
     let group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: None,
         layout: &pipeline.get_bind_group_layout(0),
-        entries: &[wgpu::BindGroupEntry { binding: 0, resource: out.as_entire_binding() }],
+        entries: &[
+            wgpu::BindGroupEntry { binding: 0, resource: out.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 1, resource: input.as_entire_binding() },
+        ],
     });
     let mut encoder = gpu.device.create_command_encoder(&Default::default());
     {
@@ -116,7 +136,7 @@ const AT: vec3<f32> = vec3<f32>(0.0);
     gpu.device.poll(wgpu::PollType::wait_indefinitely()).expect("the GPU answers");
     let bytes = read.slice(..).get_mapped_range().expect("mapped").to_vec();
     let floats: Vec<f32> = bytes.as_chunks().0.iter().map(|b| f32::from_le_bytes(*b)).collect();
-    floats.as_chunks().0.iter().map(|&[x, y, z, _]| Vec3::new(x, y, z)).collect()
+    floats.as_chunks().0.iter().map(|&v| Vec4::from_array(v)).collect()
 }
 
 fn gpu() -> Gpu {
@@ -135,6 +155,9 @@ fn shading_models_agree_on_a_surface_lit_head_on() {
     let scene = Scene { lights: vec![ABOVE], ..Scene::default() };
     let lambert = run(&gpu, "lambert", &[&format!("{WHITE}, UP, AT, 1.0")], &scene)[0];
     assert!(close(lambert, Vec3::ONE), "{lambert}");
+
+    let blinn = run(&gpu, "blinn_phong", &[&format!("{WHITE}, vec3<f32>(0.5), 32.0, UP, AT, UP, 1.0")], &scene)[0];
+    assert!(close(blinn, Vec3::splat(1.5)), "the full highlight on top: {blinn}");
 
     let of = |metallic: f32, roughness: f32| format!("{WHITE}, {metallic:?}, {roughness:?}, UP, AT, UP, 1.0");
     let [rough, metal, smooth] = run(&gpu, "cook_torrance", &[&of(0.0, 1.0), &of(1.0, 1.0), &of(0.0, 0.2)], &scene)[..] else {
@@ -159,6 +182,9 @@ fn ambient_light_is_diffused_and_reflected() {
     let scene = |roughness: f32| Scene { ambient: 0.5, table: env_brdf::lookup(1.0, roughness), ..Scene::default() };
     let lambert = run(&gpu, "lambert", &["vec3<f32>(1.0, 0.5, 0.0), UP, AT, 1.0"], &scene(0.5))[0];
     assert!(close(lambert, Vec3::new(0.5, 0.25, 0.0)), "{lambert}");
+
+    let blinn = run(&gpu, "blinn_phong", &[&format!("{WHITE}, vec3<f32>(0.5), 32.0, UP, AT, UP, 1.0")], &scene(0.5))[0];
+    assert!(close(blinn, Vec3::splat(0.5)), "diffused, no highlight: {blinn}");
 
     let mirror = run(&gpu, "cook_torrance", &[&format!("{WHITE}, 1.0, 0.0, UP, AT, UP, 1.0")], &scene(0.045))[0];
     assert!((mirror - Vec3::splat(0.5)).abs().max_element() < 0.01, "{mirror}");
@@ -191,4 +217,84 @@ fn shading_follows_the_lights() {
     let fade = (1.0 - (2.0f32 / 4.0).powi(4)).powi(2) / (4.0 + 1.0);
     assert!(close(lambert(vec![lamp]), Vec3::splat(fade)));
     assert!(close(lambert(vec![Light { range: 1.0, ..lamp }]), Vec3::ZERO), "out of range");
+}
+
+/// Each function written in Rust, at 64 points: what its WGSL makes on the
+/// GPU is what the Rust makes here.
+#[test]
+fn functions_in_rust_say_the_same_on_the_gpu() {
+    const POINTS: usize = 64;
+    /// The table of hashes: cells from -1, across and down.
+    const CELLS: usize = 128;
+    let gpu = gpu();
+    let library = Library::new(EngineOnly);
+    let mut seed = 1u32;
+    let mut random = || {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (seed >> 8) as f32 / (1 << 24) as f32
+    };
+    let swizzle = |ty: Type| match ty {
+        Type::F32 => ".x",
+        Type::Vec2 => ".xy",
+        Type::Vec3 => ".xyz",
+        _ => "",
+    };
+    for function in functions::engine::FUNCTIONS {
+        let name = function.name;
+        let read = library.function(&format!("engine:functions/{name}")).unwrap();
+        let wgsl = read.wgsl.as_ref().unwrap();
+        // A hash multiplies a sine by 43758: a last bit that differs is
+        // another number. So one is tried where that's little (a small
+        // point), and what uses one gets it from a table made here.
+        let is_hash = name.starts_with("hash");
+        let scale = if is_hash { 0.01 } else { 1.9 };
+
+        let mut given: Vec<Vec4> = (0..POINTS * read.inputs.len()).map(|_| Vec4::from_array([(); 4].map(|_| random() * scale))).collect();
+        let (mut values, mut here) = (Vec::new(), Vec::new());
+        for point in 0..POINTS {
+            let at = |i: usize| point * read.inputs.len() + i;
+            let args: Vec<String> = read.inputs.iter().enumerate().map(|(i, input)| format!("given[{}]{}", at(i), swizzle(input.ty))).collect();
+            let call = format!("{}({})", wgsl.name, args.join(", "));
+            let args: Vec<Value> = (read.inputs.iter().enumerate())
+                .map(|(i, input)| Value::Float { v: given[at(i)], width: input.ty.width().unwrap() })
+                .collect();
+            for ((output, ty), value) in read.outputs.iter().zip((function.run)(&args)) {
+                let field = if wgsl.returns_struct { format!(".{output}") } else { String::new() };
+                let zeros = ", 0.0".repeat(4 - ty.width().unwrap());
+                values.push(format!("vec4<f32>({call}{field}{zeros})"));
+                here.push((output, value));
+            }
+        }
+        let mut text = wgsl.text.clone();
+        for (hash, swizzle) in [("hash", ".x"), ("hash2", ".xy")] {
+            let Some(start) = text.find(&format!("fn {hash}_")).filter(|_| !is_hash) else { continue };
+            let body = start + text[start..].find(" {").unwrap() + 2;
+            let end = body + text[body..].find("\n}").unwrap();
+            let lookup = format!(" return given[{}u + u32(p.x + 1.0) + u32(p.y + 1.0) * {CELLS}u]{swizzle};", given.len());
+            text.replace_range(body..end, &lookup);
+            let run = functions::engine::FUNCTIONS.iter().find(|f| f.name == hash).unwrap().run;
+            let cell = |i: usize| Vec2::new((i % CELLS) as f32, (i / CELLS) as f32) - 1.0;
+            given.extend((0..CELLS * CELLS).map(|i| run(&[Value::vec2(cell(i))])[0].floats().iter().zip(0..).fold(Vec4::ZERO, |mut v, (x, k)| {
+                v[k] = *x;
+                v
+            })));
+        }
+        let there = compute(&gpu, &text, &values, &given);
+        let apart: Vec<f32> = there
+            .iter()
+            .zip(&here)
+            .flat_map(|(there, (_, here))| {
+                let part = |(k, here): (usize, &f32)| (there[k] - here).abs() / here.abs().max(1.0);
+                here.floats().iter().enumerate().map(part).collect::<Vec<_>>()
+            })
+            .collect();
+        if is_hash {
+            // Where a fraction wraps round, 0.999 is 0.001: few points.
+            let near = apart.iter().filter(|d| **d < 0.05).count();
+            assert!(near * 20 > apart.len() * 19, "{name}: only {near} of {} values agree", apart.len());
+        } else {
+            let worst = apart.iter().copied().fold(0.0, |a: f32, b| if b.is_nan() { f32::INFINITY } else { a.max(b) });
+            assert!(worst < 1e-3, "{name}: {worst} apart");
+        }
+    }
 }

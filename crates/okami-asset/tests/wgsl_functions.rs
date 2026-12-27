@@ -140,5 +140,5 @@ fn a_calls_output_is_seen_but_nothing_inside() {
     let functions = library(&[("functions/glow.wgsl", GLOW)]);
     let seen = view_node(&material, &functions, "g", Some("amount")).unwrap();
     assert!(compile_material(&seen, &functions).unwrap().wgsl.contains(".amount"));
-    assert!(view_node(&material, &functions, "g/lifted", None).unwrap_err().contains("written in WGSL"));
+    assert!(view_node(&material, &functions, "g/lifted", None).unwrap_err().contains("written in code"));
 }

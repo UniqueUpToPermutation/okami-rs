@@ -85,16 +85,18 @@ depend on this crate and find each other by its tags.
     a `BTreeMap` of texts, `EngineOnly`): `function(path)` (read, parsed,
     checked with the library itself, cached; a cycle's chain named),
     `dependencies()` (project files read; `engine:` ones aren't files);
-    implements `Functions` and `FunctionGraphs`. `ENGINE_FUNCTIONS` (graphs:
-    shading models, primitives, noise, colour; materials.md §7; the
-    texture ones, asset-graphs.md: `checker`, `tile`, `bricks`, `disc`,
-    `hash2`, `fbm`, `voronoi`):
-    `include_str!` of `crates/okami-asset/content/functions/*.function.toml`
-    (add a new one to the list). A `content/` folder, so the VS Code
-    Projects view lists them under its *okami* entry: `engine:functions/x`
-    is `content/functions/x.function.toml`, or `x.wgsl`:
-  - `wgsl_function.rs`: **functions in WGSL** (materials.md §2.4;
-    `ENGINE_WGSL_FUNCTIONS`: `lambert`, `cook_torrance`): `parse` reads the
+    implements `Functions` and `FunctionGraphs`. The engine's: `ENGINE_FUNCTIONS` (graphs:
+    `triplanar`) and `ENGINE_WGSL_FUNCTIONS` (the shading models), files
+    of `crates/okami-asset/content/functions/` (add a new one to its
+    list), and `functions::engine` (Rust); `engine_functions()` names all.
+  - `src/functions.rs`: **functions in Rust** (materials.md §2.5):
+    `#[material_functions] mod engine`, from which the macro
+    (`crates/okami-material-derive`; `src/wgsl.rs` translates) makes
+    `FUNCTIONS: &[RustFunction]`: the WGSL, the Rust as written (shown by
+    the inspector), and `run`, which `eval.rs` calls (`WgslFunction::cpu`).
+    `functions/math.rs` is WGSL's maths in Rust, by `eval.rs`'s formulas.
+    Changing what one computes: raise `GeneratorImporter::VERSION`.
+  - `wgsl_function.rs`: **functions in WGSL** (materials.md §2.4): `parse` reads the
     signature with naga into a `FunctionGraph` whose `wgsl` is set and whose
     graph is empty. Every consumer of a function's graph must look at `wgsl`
     first. A call is one block (`#wgsl`) and one `InstrKind::Call`;
@@ -153,8 +155,8 @@ depend on this crate and find each other by its tags.
     uniforms }` (`uniforms`: slot values in place of their own, by index).
     `apply_op(op, args, ty)`: one built-in op on values (the baker's
     per-texel ops). For tests, previews and baking; it panics on an op it
-    doesn't know, so add each new op there too. A WGSL function gives zeros
-    (nothing runs WGSL on the CPU); its values are tested on the GPU,
+    doesn't know, so add each new op there too. A function in a `.wgsl`
+    file gives zeros (nothing runs WGSL on the CPU); its values are tested on the GPU,
     okami-visual's `tests/shading.rs`.
   - `bake.rs` (asset-graphs.md): **a texture graph (a generator's texture
     output, split out) baked a texture at a time.** `plan_bake(graph, functions, values, pictures)` → `BakePlan`

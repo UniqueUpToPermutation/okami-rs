@@ -16,6 +16,7 @@ license = "MIT OR Apache-2.0"
 [workspace.dependencies]
 okami-core = { path = "crates/okami-core" }
 okami-asset = { path = "crates/okami-asset" }
+okami-material-derive = { path = "crates/okami-material-derive" }
 okami-audio = { path = "crates/okami-audio" }
 okami-block = { path = "crates/okami-block" }
 okami-block-derive = { path = "crates/okami-block-derive" }
@@ -35,7 +36,8 @@ okami-editor = { path = "crates/okami-editor" }
 okami-geometry = { path = "crates/okami-geometry" }
 okami-net = { path = "crates/okami-net" }
 
-# Procedural macros (okami-block-derive, okami-behaviour-derive). syn 2: already in the tree via
+# Procedural macros (okami-block-derive, okami-behaviour-derive,
+# okami-material-derive). syn 2: already in the tree via
 # other dependencies; "full" parses arbitrary expressions in attributes.
 syn = { version = "2", features = ["full"] }
 quote = "1"

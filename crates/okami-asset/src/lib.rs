@@ -47,9 +47,13 @@
 //! This crate is what content (which loads) and the renderer (which keeps
 //! backends) share; they find each other by the tags, not by name.
 
+// What `#[material_functions]` writes names this crate as others see it.
+extern crate self as okami_asset;
+
 mod collision_mesh;
 pub mod env_brdf;
 mod font;
+pub mod functions;
 pub mod graph;
 pub mod import;
 mod key;

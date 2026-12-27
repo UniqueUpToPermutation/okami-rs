@@ -3001,6 +3001,7 @@ dependencies = [
  "okami-block",
  "okami-core",
  "okami-geometry",
+ "okami-material-derive",
  "rayon",
  "serde",
  "thiserror 2.0.21",
@@ -3185,6 +3186,15 @@ version = "0.1.0"
 dependencies = [
  "earcut",
  "glam 0.34.2",
+]
+
+[[package]]
+name = "okami-material-derive"
+version = "0.1.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
 ]
 
 [[package]]

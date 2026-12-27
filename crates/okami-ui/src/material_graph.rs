@@ -535,8 +535,8 @@ fn build<'a>(graph: &'a InspectedGraph, cx: &GraphContext<'a>, expanded: &HashSe
 
 impl<'a> Builder<'a, '_> {
     fn function_graph(&self, path: &str) -> Option<&'a InspectedGraph> {
-        // One written in WGSL has no nodes to show in its place.
-        self.cx.functions.iter().find(|f| f.path == path && f.wgsl.is_none())?.graph.as_ref()
+        // One written in code has no nodes to show in its place.
+        self.cx.functions.iter().find(|f| f.path == path && f.code.is_none())?.graph.as_ref()
     }
 
     fn errors_of(&self, id: &str) -> Vec<&'a InspectionError> {
@@ -2721,7 +2721,7 @@ mod tests {
                 layout: Vec::new(),
                 comments: Vec::new(),
             }),
-            wgsl: None,
+            code: None,
             error: None,
         }]
     }
@@ -2823,9 +2823,9 @@ mod tests {
     }
 
     #[test]
-    fn a_function_in_wgsl_opens_but_doesnt_expand() {
+    fn a_function_in_code_opens_but_doesnt_expand() {
         let mut functions = functions();
-        functions[0].wgsl = Some("fn glow() {}".into());
+        functions[0].code = Some("fn glow() {}".into());
         let cx = GraphContext { functions: &functions, ..Default::default() };
         // Even if it was expanded while it was a graph.
         let built = build(&graph(), &cx, &HashSet::from(["node:lit".to_owned()]));

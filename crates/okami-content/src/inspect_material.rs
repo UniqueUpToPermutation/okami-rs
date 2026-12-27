@@ -692,7 +692,7 @@ fn functions<S: FunctionSource>(graph: &Graph, library: &Library<S>) -> Vec<Insp
                 described.layout = graph_.layout.clone();
                 described.comments = graph_.comments.iter().map(comment).collect();
                 function.graph = Some(described);
-                function.wgsl = graph_.wgsl.as_ref().map(|w| w.source.clone());
+                function.code = graph_.wgsl.as_ref().map(|w| w.source.clone());
                 calls(&graph_.graph, &mut paths);
             }
             Err(err) => function.error = Some(err),

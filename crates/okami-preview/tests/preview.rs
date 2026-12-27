@@ -366,6 +366,33 @@ fn a_data_texture_is_shown_as_stored() {
     assert!(b > 180 && b > r && b > g, "the normal map: {:?}", [r, g, b]);
 }
 
+/// Inside a function that's a graph (`call/node`): baked as that call
+/// makes it.
+#[test]
+fn a_node_inside_a_textures_function_is_seen() {
+    let folder = std::env::temp_dir().join(format!("okami_preview_inside_{}", std::process::id()));
+    std::fs::create_dir_all(folder.join("functions")).unwrap();
+    std::fs::write(
+        folder.join("functions/bands.function.toml"),
+        "[inputs]\nx = \"f32\"\n[outputs]\nv = \"f32\"\n[nodes]\nmany = { op = \"mul\", a = \"x\", b = 4.0 }\n[output]\nv = { op = \"fract\", x = \"many\" }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        folder.join("t.gen.toml"),
+        "[generators.a]\nsize = 32\n[generators.a.nodes]\nb = { op = \"functions/bands\", x = \"uv.x\" }\n[generators.a.outputs.out]\nkind = \"texture\"\nvalue = \"b\"\n",
+    )
+    .unwrap();
+    let mut p = preview(&folder, "t.gen.toml#a.out").unwrap();
+    let whole = settle(&mut p);
+    p.preview.command(Command::Show { output: None, node: Some("b/many".into()) });
+    assert_eq!(p.preview.bake_if_asked(), Some(Ok(())));
+    assert!(settle(&mut p).pixels != whole.pixels, "not the call's own texture");
+    p.preview.command(Command::Show { output: None, node: Some("b/nope".into()) });
+    let err = p.preview.bake_if_asked().unwrap().unwrap_err();
+    assert!(err.contains("has no node `nope`"), "{err}");
+    std::fs::remove_dir_all(&folder).ok();
+}
+
 /// A texture's node: baked on its own when asked, a card per output of
 /// it; one making no texture is said, and the last bake stays.
 #[test]
@@ -382,15 +409,10 @@ fn a_textures_node_is_seen() {
     p.preview.command(Command::Show { output: None, node: Some("stone".into()) });
     let err = p.preview.bake_if_asked().unwrap().unwrap_err();
     assert!(err.contains("makes no texture of its own"), "a parameter: {err}");
-    // Inside a function (`call/node`): baked as that call makes it.
+    // The engine's voronoi is written in Rust: nothing inside to see.
     p.preview.command(Command::Show { output: None, node: Some("cells/cell".into()) });
-    assert_eq!(p.preview.bake_if_asked(), Some(Ok(())), "a node inside voronoi");
-    let inside = settle(&mut p);
-    save("texture_rock_node_cells_cell", &inside);
-    assert!(inside.pixels != image.pixels, "not the call's own textures");
-    p.preview.command(Command::Show { output: None, node: Some("cells/nope".into()) });
     let err = p.preview.bake_if_asked().unwrap().unwrap_err();
-    assert!(err.contains("has no node `nope`"), "{err}");
+    assert!(err.contains("written in code"), "{err}");
     // A node only another output reads (the normal's blurred height):
     // baked as that output reads it.
     p.preview.command(Command::Show { output: None, node: Some("soft".into()) });

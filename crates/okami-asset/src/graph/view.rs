@@ -103,7 +103,7 @@ pub fn inline_call(
         }
         let function = functions.function(&call.op)?;
         if function.wgsl.is_some() {
-            return Err(format!("`{}` is written in WGSL: it has no nodes", call.op));
+            return Err(format!("`{}` is written in code: it has no nodes", call.op));
         }
         if function.graph.node(step).is_none() {
             return Err(format!("`{}` has no node `{step}`", call.op));
