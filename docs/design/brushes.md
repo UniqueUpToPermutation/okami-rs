@@ -69,9 +69,9 @@ edited), the painting tool.
    changed cell is told (`VoxelNeighbourChanged`) and chooses: generate
    again, or keep what it made (a crate the game pushed stays pushed).
    Everything else is left alone.
-10. **Grids change at run time too**: the game sends `SetVoxels` messages,
-    applied between steps as collision deltas are; what they touch
-    regenerates in the game as in the editor.
+10. **Grids change at run time too**: by signals (`SignalMail::paint`; once `SetVoxels`
+    messages) that only write the grid's component; what they touch
+    regenerates in the next step, in the game as in the editor.
 11. **Made entities may be prefabs** (a scattered tree as a `PrefabInstance`), and
     expand as nested prefabs do.
 12. **The maze**: its chunk generator makes the static level (walls,
@@ -94,9 +94,9 @@ edited), the painting tool.
 ## 1. The pieces
 
 ```text
- file / editor text ──▶ VoxelGrid (component)        game blocks ──SetVoxels──┐
-                              │ Changed<VoxelGrid>                              │
-                              ▼                                                 ▼
+ file / editor text ──▶ VoxelGrid (component)        game: signal `paint` ──┐
+                              │ ◀───── written ── paint grids ◀────────────────┘
+                              ▼ Changed<VoxelGrid>, the step after
                      ┌──────────────────── voxel keeper ─────────────────────────┐
                      │ each grid's cells; diffs; dirty cells (+ reach); chunk counts │
                      └──────┬───────────────────────────────────┬───────────────┘
@@ -187,18 +187,16 @@ wall_height = 1.4                 # its own settings, as any component
   component, typed; a `PrefabInstance` among them is expanded as usual). Positions
   are relative to the grid's entity: the brush works in grid space
   (`cell × size`, per axis).
-- `SetVoxels { grid: Entity, cells: Vec<(IVec3, u32)> }` (by palette
-  number; a run-time edit).
+- `SignalMail::paint(grid, cell, id, from)` (by palette number; a run-time edit): the signal
+  `paint`, a vec4 of the cell and the number, which behaviours can send too.
 
 **Blocks** (Parallel; linked by tags; a composite `VoxelBlocks` added to
 the sim's, the play's and the editor's Parallel phase):
 
 1. **`voxel keeper`**: keeps every grid's `VoxelCells` (by entity), and
    each chunk's count of local edits. From `Changed<VoxelGrid>` (a file
-   loaded or edited: diff old and new cells; a new grid: every cell) and
-   the blocks' `SetVoxels` (`Out<Messages<SetVoxels>>`, applied in order in the
-   step they're sent; written back into the
-   `VoxelGrid` component too, so a dump keeps it). For each changed cell:
+   loaded or edited, a cell painted by `PaintGrids`: diff old and new cells; a new grid: every cell).
+   For each changed cell:
    `Remove` to its old brush (if it had one) and `Create` to its new one
    (if painted); `NeighbourChanged` to each painted cell within reach of
    it (a cell is within reach if the change is within the reach of the
@@ -346,7 +344,7 @@ pub fn game(game: &mut Game<'_>) -> Result<(), ModuleError> {
   without sets shows every set and then the types in none. The viewport
   (`paint-allowed`) ignores number keys for types outside them and its
   badge says "(not in this grid's sets)". An editing aid only: the game's
-  `SetVoxels` paints anything. okami-demos: `maze` (the maze's seven),
+  `paint` paints anything. okami-demos: `maze` (the maze's seven),
   `blocks` (the blocks level's block).
 - **An override shows the brush's components too** (`made_components`):
   those its file doesn't write, dimmed; editing one copies it whole into
@@ -362,7 +360,7 @@ pub fn game(game: &mut Game<'_>) -> Result<(), ModuleError> {
    test game's types and a chunk generator; a grid loads and makes its
    brushes; a removed brush reacts before what it made goes; a changed cell's
    neighbours within reach hear it and keep or remake; chunks
-   rebuild after `rebuild_after` edits; `SetVoxels` at run time; a grid
+   rebuild after `rebuild_after` edits; painted at run time; a grid
    shown in the editor (`Session`).
 2. The maze moved over (§6).
 3. Overrides (§2, §7).
@@ -415,7 +413,7 @@ Where the code differs from the plan above, and why:
 - Until the painting tool, `cargo run -p maze --example rows -- <file>`
   turns a maze drawn as text into the grid's TOML.
 - **Run-time edits, played** (2026-12-22): okami-demos' `maze::dig::Dig`
-  sends `SetVoxels` from the keys: F digs out the wall, curb or ledge the
+  paints the grid by its players' signals: F digs out the wall, curb or ledge the
   character faces, G builds a wall in the empty cell it faces (not onto a
   body). With `rebuild_after = 1` the chunk generator builds the maze's
   merged boxes again straight after (within the few steps the test waits), colliders with them; the maze's

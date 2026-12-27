@@ -383,7 +383,7 @@ impl Module for SimModule {
         }
         crate::voxel::note_content_types(game.voxels.content_type_infos());
         crate::csg::note_face_types(game.voxels.faces.infos());
-        okami_behaviour::declare_signals(std::mem::take(&mut game.signals));
+        okami_behaviour::declare_signals(crate::voxel::GridSignal::CHOICES.iter().copied().chain(std::mem::take(&mut game.signals)));
         if self.settings.paused {
             if self.settings.play {
                 // The game waits for the editor's Play.

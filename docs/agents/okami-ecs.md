@@ -60,7 +60,8 @@ blocks, port marks, order edges and `MergeMode::Drain`
   given another `Transform` are placed again (`place_again`), as the step before would have.
 - For steps on the way to one that's drawn: `World::hold_deltas`, `World::resume_frames`.
 - On a client `World::is_followed(e)` (shared, not predicted): database store drops writes of
-  the *sent* types to it, spawns under it and its despawn, but not for what's `Component::MADE`. A type
+  the *sent* types to it, spawns under it and its despawn, but not a block's whose pins are
+  `Store::derived()` (what it only works out from other components). A type
   that isn't sent may be written: it's each program's own (the grid keeper's notes).
 - `PlayedBy { player }` (`marks.rs`) and `World::role` (`Role`: alone, host, client): on a client, only its own
   player is predicted (design/multiplayer.md §3).

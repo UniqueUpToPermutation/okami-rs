@@ -1020,3 +1020,39 @@ go = { op = "load_scene", scene = "to" }
     let kind = load(&variable.replace("to = \"scenes/own.scene.toml\"", "to = 1")).unwrap_err();
     assert!(kind.contains("`to` is text"), "{kind}");
 }
+
+/// A scene's own behaviour paints a grid of it: the cell, then the palette's number.
+#[test]
+fn a_behaviour_paints_a_grid() {
+    let text = r#"
+[[entity]]
+name = "tiles"
+[entity.VoxelGrid]
+cell = [1, 1, 1]
+chunk = [4, 4, 4]
+palette = { 1 = "wall", 2 = "door" }
+
+[[entity]]
+name = "builder"
+[entity.Behaviour]
+graph = "build"
+
+[behaviours.build.nodes]
+start = { op = "on_start", then = "wall" }
+wall = { op = "send", signal = "paint", to = { op = "entity", name = "tiles" }, value = [1, 0, -2, 1], then = "door" }
+door = { op = "send", signal = "paint", to = { op = "entity", name = "tiles" }, value = [1, 0, -2, 2] }
+"#;
+    {
+        let mut registry = ComponentRegistry::global().write().unwrap();
+        registry.add::<okami_sim::voxel::VoxelGrid>("VoxelGrid").unwrap();
+    }
+    let ecs = Ecs::new();
+    let mut ws = sim_of(&ecs, text);
+    ws.step();
+    ws.step();
+    let tiles = named(&ecs, "tiles");
+    let world = ecs.world();
+    let grid = world.get::<okami_sim::voxel::VoxelGrid>(tiles).unwrap();
+    let cells: Vec<_> = grid.painted().collect();
+    assert_eq!(cells, [(okami_visual::glam::IVec3::new(1, 0, -2), 2)], "both, in order");
+}

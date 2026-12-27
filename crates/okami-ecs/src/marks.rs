@@ -164,11 +164,10 @@ impl World {
     }
 
     /// Whether this step mustn't make `entity`, or take it away: it's
-    /// [left alone](Self::is_left_alone), or the host's to do. But for what's made from another's
-    /// components ([`Component::made_from`](crate::Component::made_from)), like a grid's tiles: each program
-    /// makes those, in whichever step it hears of what they're made from, and the same come of it.
+    /// [left alone](Self::is_left_alone), or the host's to do. (Not asked of what's
+    /// [derived](crate::Store#whats-derived).)
     pub(crate) fn is_out_of_reach(&self, entity: Entity) -> bool {
-        (self.is_left_alone(entity) || self.is_followed(entity)) && !self.is_made(entity)
+        self.is_left_alone(entity) || self.is_followed(entity)
     }
 
     /// Whether the signals of the controllers here reach `entity`. Played alone,
@@ -190,14 +189,14 @@ impl World {
 
     /// Whether this step mustn't touch `entity`: it's local, and the step
     /// is one stepped again. Database store drops what's written to it, but
-    /// for its [`WorldTransform`], which follows what it's under.
+    /// for what's [derived](crate::Store#whats-derived) and its [`WorldTransform`], which follows what it's under.
     pub fn is_left_alone(&self, entity: Entity) -> bool {
         self.again && self.is_local(entity)
     }
 
     /// Whether this step's writes of `T` to `entity` are dropped: it's
     /// [left alone](Self::is_left_alone), or [follows the host](Self::is_followed) and `T` is
-    /// what the host sends. (What it doesn't is each program's own, on any entity: what
+    /// what the host sends; but for what's [derived](crate::Store#whats-derived). (What it doesn't is each program's own, on any entity: what
     /// a block notes there for itself.)
     pub(crate) fn drops<T: Component>(&self, entity: Entity) -> bool {
         self.drops_type(entity, TypeId::of::<T>(), T::GOES_BACK)
@@ -207,7 +206,7 @@ impl World {
         if goes_back || ty == TypeId::of::<WorldTransform>() {
             return false;
         }
-        self.is_left_alone(entity) || (self.hosts.contains(&ty) && self.is_followed(entity) && !self.is_made(entity))
+        self.is_left_alone(entity) || (self.hosts.contains(&ty) && self.is_followed(entity))
     }
 
     /// The frame is `frame` now: is it one that was stepped already? From 0

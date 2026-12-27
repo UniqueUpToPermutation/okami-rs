@@ -256,8 +256,8 @@ impl Block for PropagateTransforms {
                 // In the order they ran: the last write wins, as in database store.
                 // Placeholders aren't entities yet (`place_new`'s).
                 // What it drops doesn't count.
-                let real = writes.writes().iter().filter(|(e, _)| !e.is_placeholder() && !dropped(*e));
-                self.overlay.extend(real.map(|&(e, t)| (e, t)));
+                let real = writes.writes().iter().filter(|w| !w.entity.is_placeholder() && (w.derived || !dropped(w.entity)));
+                self.overlay.extend(real.map(|w| (w.entity, w.value)));
                 io.write(self.moved).drain(writes);
             }
         }

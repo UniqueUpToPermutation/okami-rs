@@ -26,6 +26,9 @@ pub struct Snapshot {
     entities: Entities,
     storages: HashMap<TypeId, Box<dyn AnyStorage>>,
     tagged: TagSets,
+    /// By component type, the changes no [`Changed`](crate::Changed) had told of yet: the last step's
+    /// writes, which the next step hears of.
+    untold: HashMap<TypeId, Vec<(Entity, bool)>>,
     /// Those that don't go back ([`World::stay`]), each with what it hangs under that does.
     locals: HashMap<Entity, Option<Entity>>,
     _lease: Lease,
@@ -64,6 +67,7 @@ impl World {
             entities: self.entities.clone(),
             storages: self.storages.iter().map(|(&ty, s)| (ty, s.clone_box())).collect(),
             tagged: self.tagged.clone(),
+            untold: self.tracks.iter().filter(|t| !t.log.is_empty()).map(|t| (t.component, t.log.clone())).collect(),
             locals: self.stay(),
         }
     }
@@ -76,7 +80,8 @@ impl World {
     /// [`Changed`](crate::Changed) and a [`DatabaseDelta`](crate::DatabaseDelta)
     /// say what's different from just before, and nothing else (a value
     /// nobody has written since isn't). So a cache made from components
-    /// catches up by itself.
+    /// catches up by itself. A `Changed` also says what it had yet to when the snapshot was taken: the
+    /// step after it hears what it heard the first time.
     ///
     /// Only what's shared goes back ([`Server`](crate::Server)). Local entities
     /// don't: those there are stay as they are (but for what
@@ -136,6 +141,12 @@ impl World {
             };
             Self::log_changes(&mut self.tracks, &mut self.watches, *ty, &changed);
         }
+        for track in self.tracks.iter_mut().filter(|track| !track.fresh) {
+            let untold = snapshot.untold.get(&track.component).into_iter().flatten();
+            let back = untold.filter(|(e, _)| !locals.contains_key(e) && !left.contains(e));
+            // (After what's different, which knows whether it had one just now.)
+            track.log.extend(back);
+        }
         self.tagged = snapshot.tagged.clone();
         self.keep_locals(snapshot, locals.into_keys().chain(left));
         self.frame = snapshot.frame;
@@ -178,6 +189,33 @@ mod tests {
         world.insert(e, Health(health));
         world.insert(e, Server::default());
         e
+    }
+
+    #[test]
+    fn what_was_yet_to_be_told_is_told_again() {
+        let mut world = World::new();
+        let mut changed = Changed::<Health>::default();
+        world.take_changes(&mut changed);
+        let (a, b) = (spawn(&mut world, 1), spawn(&mut world, 2));
+        let local = world.spawn();
+        world.insert(local, Health(3));
+        world.take_changes(&mut changed);
+        // A step writes; the next hears of it.
+        world.insert(a, Health(10));
+        world.insert(local, Health(30));
+        let snapshot = world.snapshot();
+        world.take_changes(&mut changed);
+        assert_eq!(changed.set(), [a, local]);
+        world.insert(b, Health(20));
+        world.take_changes(&mut changed);
+        for _ in 0..2 {
+            world.load_snapshot(&snapshot);
+            world.take_changes(&mut changed);
+            let mut told = changed.set().to_vec();
+            told.sort_unstable();
+            told.retain(|&e| e != b);
+            assert_eq!(told, [a], "though it's the same now; and what's local heard already");
+        }
     }
 
     #[test]

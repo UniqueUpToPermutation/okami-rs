@@ -522,11 +522,13 @@ chunk build call the grid `now` (was `voxels`). `Scene2D`
   `VoxelGrid` component (file form `VoxelGridFile`: `cell`, `chunk`,
   `palette` with string keys, `cells`), registered as `VoxelGrid` and
   marked `set_generates` (dumps write the made entities, not the grid).
+- `paint.rs`: `paint grids` (`PaintGrids`, beside `run behaviours`, which hands it the signals for grids): the signal
+  `paint` (`GridSignal`, the engine's own, declared beside the game's) written into the grid's component. The keeper hears
+  in the next step. One that isn't shared is refused while playing together.
 - `mod.rs`: `voxel keeper` (`VoxelKeeper`: a copy of each grid to hand out;
   `Changed<VoxelGrid>` diffed, from what its brushes last heard (`Heard`, on the
   grid's entity), by type name (a renumbered palette changes
-  nothing; a new cell size places everything again), then the blocks'
-  `Messages<SetVoxels>` applied and written back; events in the order cells
+  nothing; a new cell size places everything again); events for each cell
   changed: `Remove { by }` to the old type, `Create` to the new, then
   `NeighbourChanged` to painted cells whose type's reach covers it (cells
   changed this step left out); `VoxelChanges` on `VOXEL_CHANGES`, with each
@@ -575,7 +577,7 @@ chunk build call the grid `now` (was `voxels`). `Scene2D`
   transform a step late.
 - Tests: `tests/voxel.rs` (a test game: a block type, a function type with
   reach 1, a chunk generator; made on load, removal heard first, repaint,
-  neighbours remake or keep, `rebuild_after`, run-time `SetVoxels`, a grid
+  neighbours remake or keep, `rebuild_after`, painted at run time, a grid
   gone), the unit tests in `grid.rs` (binary form, re-chunking, diffs,
   file form), and okami-examples' editor test
   `voxels_in_the_editor_and_play`.

@@ -131,9 +131,9 @@ Everything else moves. What there was:
 | the tick and its time | `StepClock` | the world's frame |
 | a scene's time | `SceneClock::starts` | `SceneTime` |
 | what a grid's brushes know of it | `GridKeeper::kept` | `Heard` |
-| **mail in flight**: sent in one step, read in the next | `SetPixels`, `SIGNALS` | `Messages`: read in the step they're sent |
+| **mail in flight**: sent in one step, read in the next | a grid's edits, `SIGNALS` | `Messages`: read in the step they're sent |
 | the keys held, and which way it faces | `Walk` (maze) | `Walking` |
-| where an elevator is in its run | `Shuttles::runs` (maze) | there still |
+| where an elevator is in its run | `Shuttles::runs` (maze) | `ShuttleRun` |
 
 Mail is easy to miss: a coin taken was erased by it. So the sim's own blocks tell each
 other things in the tick (`okami_sim::Messages`, linked by type), and mail is for other
@@ -209,7 +209,7 @@ Another component, `PlayedBy { player }`, says which player an entity is (below)
   predicted again: whose is whose doesn't hang on the mark.
 - **Kept in one place:** blocks run as they do now, over everything, and on a client
   database store drops what they wrote to anything shared and not predicted. A
-  game's own blocks needn't know. Mail that changes such an entity (`SetVoxels`) is
+  game's own blocks needn't know. A signal to such an entity (`paint`, to a grid) is
   dropped likewise.
 - **To a body, one that isn't predicted is a wall**: a crate that isn't can't be pushed
   by the client, and moves when the server says.
@@ -220,8 +220,9 @@ What a brush makes (a grid's tiles, a CSG object's meshes and collider) is **der
 grid's cells, or the object's primitives, and never more than that (owner, 2026-12-27).
 
 1. **They're changed by signals**, whose whole effect is to write the ECS: the cells, a primitive. What's made
-   of that is made in the next tick. *(To come, with the maze: a grid is still changed by `SetVoxels`, which
-   does just that; CSG objects by nothing but their components.)*
+   of that is made in the next tick. *(Built for grids: the engine's signal `paint`, a vec4 of the cell and its number,
+   from Rust (`SignalMail::paint`) or a behaviour's `send`; `PaintGrids` writes the grid. To come: signals for
+   CSG objects, changed by nothing but their components.)*
 2. **A brush isn't predicted.** A client signals its own player, as always (§4); the player, at the host,
    signals the brush. So the host can say no, and a wall goes a round trip after the key.
 3. **The host applies it in tick N; the state of N has the new cells.** The client writes them as it goes back to N,
@@ -230,13 +231,20 @@ grid's cells, or the object's primitives, and never more than that (owner, 2026-
 4. **One that isn't shared is scenery:** everybody makes their own from the scene file (the CSG
    scene's courtyard). It can't change while playing together: refused, with a warning.
 
-So **what's made from something is made in whichever step that's heard of, one stepped again too**, though the
-thing isn't shared. A new scene is always heard of in such a step: a client begins at the host's
-state and catches up to be ahead of it. The rest of what's local is left alone there because it moves by itself and doesn't go
-back; what's derived comes out the same. Once made, it's as its source is: a local crate falls once a tick.
+So **what a brush does is never dropped** (owner: "why are we throwing away edits/additions that brushes make to
+begin with?"): it's made in whichever step it's heard of, one stepped again too, though the thing isn't shared. A new scene is always heard of in such a step: a client begins at the host's
+state and catches up to be ahead of it. The rest of what's local is left alone there because it goes on from what it was and doesn't go
+back (a camera easing after its player would rush ahead); what's derived comes out the same. The block says so, not the
+thing: `#[output(initial = Store::derived())]` on what it writes (`Spawn`, `Despawn`, `DynamicStore` too). So a crate's
+brush makes it whenever, and the block that lets it fall doesn't count there. Once made, it's as its source is: a local crate falls once a tick.
 
-**Things made from other things aren't sent**: the tiles of a grid, the mesh of a CSG
-object. Each side makes its own from the component they come from.
+**Things made from other things aren't sent as they're made**: the tiles of a grid, the mesh of a CSG
+object. Each side makes its own from the component they come from. **What happens to one since is**, as to any
+other shared entity: a crate that was pushed, a goal that was reached. Each is called by what it was made from (§8).
+
+**What a grid that isn't predicted makes may be**: the maze's crates and elevators say so themselves
+(`Server { predicted: true }` on what the brush makes; the nearest mark counts), as a player pushes and rides
+them. Its walls, and whether there is a crate, are the host's to say.
 
 **Ids.** An `Entity` means something only within one process. On the wire an entity
 from a scene file is its scene instance and its place in the file; a spawned one gets
@@ -562,7 +570,7 @@ state across the udp connection?"). After each tick, the state of every `Server`
   names, once, a game's component on a shared entity that isn't.
 - **Which entity:** by where it's from: its place in the scene file it's of; the host's number, if
   it was made while playing; or the entity whose components it was made from and a key
-  (`Component::made_from`: a grid's tile and its cell). The last aren't sent, but may be referred to.
+  (`Component::made_from`: a grid's tile and its cell). The last are sent once they aren't as they were made.
 - **On a client, each of the host's ticks is a tick**: a few states wait (two to begin with), so that
   uneven arrival isn't seen. They're written as the tick begins, so the renderer draws
   between them as between its own.

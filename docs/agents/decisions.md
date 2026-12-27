@@ -4333,11 +4333,27 @@ picture was that much older. Now `AwaitDisplay` is first. Offscreen targets are 
 `Solver::deepest`). It was whichever the tree had first, and a tree gone back to has another order: steps played
 again reported another tile of the same wall (`KinematicMotion::contacts`; platformer's `rewind` test).
 
-**2026-12-27: What's made from something is made in a step stepped again too** (`World::is_out_of_reach`;
-multiplayer.md §3, Brushes). A client of the CSG scene had no courtyard: its keeper hears of a new scene in a step
-stepped again, always, and what it spawned was dropped as local.
+**2026-12-27: What's worked out from other components is never dropped** (`Store::derived`, okami-ecs; multiplayer.md §3,
+Brushes). A client of the CSG scene had no courtyard: its keeper hears of a new scene in a step stepped again, always,
+and what it spawned was dropped as local.
 
-- **Dropped:** telling changes of local entities again until a new step (built four times to keep one).
+- **Why anything is:** what goes on from its last value (a fall, a timer, a camera's easing) would go on several times
+  a tick, as local entities don't go back. A brush comes to the same in any step, and hears of a change once.
+- **It's the writer that says so, on its pins** (`#[output(initial = Store::derived())]`), not the entity written to. By entity
+  (whatever is `Component::MADE`) missed a tile edited in the scene, which is there before its brush fills it in.
+- **Dropped:** telling changes of local entities again until a new step (built four times to keep one); letting local
+  entities go back too (they depend on what isn't recorded, like the mouse, and sounds would start again).
 - **Owner:** brushes change by signals that only write the ECS, aren't predicted, and are made again once, in the
   same tick as at the host. Changing one that isn't shared is refused while playing together.
-- **A game's block that spawns local things from a `Changed`** must mark them made (`Component::MADE`), or a client loses them.
+
+**2026-12-27: Grids are painted by a signal, and what's made is sent once it changes** (multiplayer.md §3).
+
+- **`SetVoxels`/`SetPixels` are gone** (owner: "the mechanism for changing brushes during gameplay is through signals"): the
+  engine's signal `paint` writes the grid's component, and its brushes hear in the next step, on a client in the same tick
+  as at the host. A block that hears a grid's events can paint it now: no loop.
+- **The state says what happened to a made thing since it was made** (a pushed crate, a lit goal): it was left out whole, so
+  each program had its own crates.
+- **A snapshot keeps the changes no `Changed` had told of yet.** A step stepped again from one heard less than the first
+  time: a grid painted just before it was never made.
+- **State that both must agree on is compared to the last digit**: no "close enough, don't write it" (the maze's `Facing`
+  was put right every tick for a rotation 6e-8 off).

@@ -9,8 +9,8 @@
 //! play and the editor), for each dimension:
 //!
 //! - **`voxel keeper`** / **`pixel keeper`** ([`GridKeeper`]) keeps every
-//!   grid's cells; from the grids' changes (a file loaded, edited) and the
-//!   blocks' [`SetCells`] it says what happened to which brush
+//!   grid's cells; from the grids' changes (a file loaded, edited, a cell
+//!   painted while it's played: [`GridSignal::Paint`]) it says what happened to which brush
 //!   ([`GridChanges`], tag [`Dim::CHANGES`]).
 //! - **`voxel brushes`** / **`pixel brushes`** ([`GridBrushes`]) sorts
 //!   those events by type ([`BrushEvents`], tag [`Dim::EVENTS`]) for the
@@ -29,6 +29,7 @@ pub(crate) use content::note_content_types;
 mod dim;
 mod grid;
 mod made;
+mod paint;
 
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
@@ -38,18 +39,20 @@ use std::{
 
 use glam::{IVec3, UVec3};
 use okami_block::{Block, In, Io, LateScope, Out, Ports, Registrar, Tag};
-use okami_ecs::{Changed, Component, Entity, Query, Role, Store};
+use okami_ecs::{Changed, Component, Entity, Query, Store};
 use okami_visual::okami_asset::{ContentPort, import::BrushSet};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-use crate::{GameBlock, MessageLinks, Messages};
+use crate::GameBlock;
 
 pub use content::{
     ColliderBrush, ContentBrushes, ContentFn, ContentTypeInfo, Drawn, SpriteBrush, Tile, TileLook, registered_content_types,
 };
 pub use dim::{Dim, Pixels, Voxels};
 pub use grid::{Grid, MAX_CHUNK, Palette, PixelGrid, VoxelCells, VoxelGrid, VoxelHit};
+pub(crate) use paint::{GRID_SIGNALS, GridSignals};
+pub use paint::{GridSignal, PaintGrids};
 pub use made::{BrushMade, BrushOverride, BrushSpawner, Made, MadeEntity, MadeKey, VoxelMade, VoxelMadeLinks};
 
 /// The tag of the voxel keeper's output: what happened to the voxel grids this step.
@@ -61,23 +64,6 @@ pub const VOXEL_EVENTS: Tag<VoxelEvents> = Voxels::EVENTS;
 pub const PIXEL_CHANGES: Tag<PixelChanges> = Pixels::CHANGES;
 /// The pixel grids' [`VOXEL_EVENTS`]: `In<PixelEvents>`.
 pub const PIXEL_EVENTS: Tag<PixelEvents> = Pixels::EVENTS;
-
-/// A run-time edit: paint `cells` of `grid` with palette numbers (0:
-/// erase). A game block's `#[output] edits: Out<Messages<SetPixels>>`
-/// ([`Messages`]). Applied in order, in the step they're sent: its brushes
-/// hear it then, and the grid's component is written too.
-///
-/// A block that hears a grid's events can't send it these (a loop).
-#[derive(Debug, Clone)]
-pub struct SetCells<D: Dim> {
-    pub grid: Entity,
-    pub cells: Vec<(D::Cell, u32)>,
-}
-
-/// A run-time edit of a voxel grid.
-pub type SetVoxels = SetCells<Voxels>;
-/// A run-time edit of a pixel grid.
-pub type SetPixels = SetCells<Pixels>;
 
 /// What happened to a brush (design/brushes.md §3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -191,16 +177,10 @@ pub struct GridKeeper<D: Dim> {
     pub made: In<Query<(BrushMade,)>>,
     #[input]
     pub heard: In<Query<(Heard<D>,)>>,
-    /// Every block's run-time edits this step.
-    #[input(merge = Drain)]
-    pub edits: In<Messages<SetCells<D>>>,
     #[output(provides = D::CHANGES)]
     pub changes: Out<GridChanges<D>>,
-    /// The grids, written back after run-time edits.
-    #[output(name = "grids")]
-    pub write_grids: Out<Store<Grid<D>>>,
     /// Those whose brushes heard something this step.
-    #[output(name = "heard")]
+    #[output(name = "heard", initial = Store::derived())]
     pub write_heard: Out<Store<Heard<D>>>,
     /// Each brush type's reach (none: `others`).
     #[state]
@@ -214,9 +194,6 @@ pub struct GridKeeper<D: Dim> {
     /// `kept` as last output (shared, not copied, while nothing changes).
     #[state]
     snapshot: Arc<HashMap<Entity, Grid<D>>>,
-    /// Those not shared that somebody tried to change while playing with others: said once.
-    #[state]
-    refused: HashSet<Entity>,
 }
 
 /// The voxel grids' keeper.
@@ -233,15 +210,12 @@ impl<D: Dim> GridKeeper<D> {
             grids: In::default(),
             made: In::default(),
             heard: In::default(),
-            edits: In::default(),
             changes: Out::default(),
-            write_grids: Out::default(),
             write_heard: Out::default(),
             reach,
             others: 0,
             kept: HashMap::new(),
             snapshot: Arc::default(),
-            refused: HashSet::new(),
         }
     }
 
@@ -279,9 +253,8 @@ impl<D: Dim> GridKeeper<D> {
 impl<D: Dim> Block for GridKeeper<D> {
     fn process(&mut self, io: &Io) {
         let changed = io.read(self.changed);
-        let sent = io.read(self.edits);
         let mut out = GridChanges::<D>::default();
-        if changed.set().is_empty() && changed.removed().is_empty() && sent.is_empty() {
+        if changed.set().is_empty() && changed.removed().is_empty() {
             out.grids = self.snapshot.clone();
             *io.write(self.changes) = out;
             return;
@@ -314,44 +287,8 @@ impl<D: Dim> Block for GridKeeper<D> {
                 }
             }
         }
-        // Run-time edits, in order, after the file's.
-        let mut written: HashSet<Entity> = HashSet::new();
-        // (A client's own edits of a grid the host sends are the host's to make.)
-        let followed = |grid: Entity| grids.world().is_some_and(|w| w.is_followed(grid));
-        // Playing together, one that isn't shared would be another in each program.
-        let own = |grid: Entity| grids.world().is_some_and(|w| w.role() != Role::Alone && w.is_local(grid));
-        for SetCells { grid, cells } in sent.iter().filter(|sent| !followed(sent.grid)) {
-            let (grid, Some(kept)) = (*grid, self.kept.get_mut(grid)) else {
-                log::warn!("{}: an edit for {grid:?}, which has none: dropped", D::COMPONENT);
-                continue;
-            };
-            if own(grid) {
-                if self.refused.insert(grid) {
-                    log::warn!(
-                        "{}: {grid:?} isn't shared, so it can't change while playing with others: each would have another. \
-                         Mark it Server",
-                        D::COMPONENT
-                    );
-                }
-                continue;
-            }
-            for &(cell, id) in cells {
-                let cell = D::to3(cell);
-                let was = Arc::make_mut(&mut kept.cells).set(cell, id);
-                if was != id {
-                    changes.push((grid, cell, was, id));
-                    written.insert(grid);
-                }
-            }
-        }
-        if !written.is_empty() {
-            let mut store = io.write(self.write_grids);
-            for &grid in &written {
-                store.set(grid, self.kept[&grid].clone());
-            }
-        }
         let mut store = io.write(self.write_heard);
-        for grid in changed.set().iter().chain(&written) {
+        for grid in changed.set() {
             if let Some(now) = self.kept.get(grid) {
                 store.set(*grid, Heard(now.clone()));
             }
@@ -1003,8 +940,5 @@ impl Block for VoxelBlocks {
         r.child("brush spawner", BrushSpawner::default());
         // Late: every brush type's and generator's descriptions to the spawner.
         r.late_child("voxel made links", VoxelMadeLinks, LateScope::Parallel);
-        // Late: every block's edits to the keepers.
-        r.late_child("voxel edit links", MessageLinks::<SetVoxels>::default(), LateScope::Parallel);
-        r.late_child("pixel edit links", MessageLinks::<SetPixels>::default(), LateScope::Parallel);
     }
 }

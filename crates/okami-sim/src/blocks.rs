@@ -363,6 +363,7 @@ impl Block for SimParallel {
         // The players' signals, before what answers them.
         r.child("player input", crate::PlayerInput::default());
         r.child("run behaviours", crate::RunBehaviours::with_blocks(blocks));
+        r.child("paint grids", crate::voxel::PaintGrids::default());
         self.animate = r.child("animate", crate::Animate::default());
         // The collision world (tag COLLISION_WORLD): game blocks request it.
         self.collider_changes = r.child("collider changes", crate::ColliderChanges::default());

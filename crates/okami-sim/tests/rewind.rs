@@ -7,8 +7,8 @@ use std::sync::{Arc, Mutex};
 use glam::{IVec2, UVec2, Vec2};
 use okami_block::{Block, In, Io, Out, Ports, Workstream};
 use okami_ecs::{Component, Ecs, Entity, Parent, Query, Role, Server, Store};
-use okami_sim::voxel::{BrushMade, MadeEntity, PixelGrid, Pixels, SetPixels, VoxelTypes};
-use okami_sim::{GameBlock, Messages, SIM_STEP, SceneTime, SimParallel, SimSettings, SimStep};
+use okami_sim::voxel::{BrushMade, BrushOverride, MadeEntity, PixelGrid, Pixels, VoxelTypes};
+use okami_sim::{GameBlock, Messages, SIM_STEP, SceneTime, SignalMail, SimParallel, SimSettings, SimStep};
 use okami_visual::RenderSceneGlobals;
 
 /// On what the `lamp` brush makes: how long it has been lit.
@@ -16,7 +16,7 @@ use okami_visual::RenderSceneGlobals;
 struct Lit(f32);
 impl Component for Lit {}
 
-/// Burns every lamp, and at steps 3 and 5 changes the grid.
+/// Burns every lamp, and at steps 2 and 4 paints the grid, whose brushes hear of it in the next.
 #[derive(Ports, Default)]
 struct Rules {
     #[input(requests = SIM_STEP)]
@@ -28,7 +28,7 @@ struct Rules {
     #[output]
     burn: Out<Store<Lit>>,
     #[output]
-    edits: Out<Messages<SetPixels>>,
+    edits: Out<Messages<SignalMail>>,
     steps: Arc<Mutex<Vec<SimStep>>>,
 }
 
@@ -41,12 +41,12 @@ impl Block for Rules {
             io.write(self.burn).set(lamp, Lit(lit.0 + step.dt));
         }
         for (grid, _) in io.read(self.grids).view().iter() {
-            let cells = match step.index {
-                3 => vec![(IVec2::new(0, 0), 0)],
-                5 => vec![(IVec2::new(7, 7), 1)],
+            let (cell, id) = match step.index {
+                2 => (IVec2::new(0, 0), 0),
+                4 => (IVec2::new(7, 7), 1),
                 _ => continue,
             };
-            io.write(self.edits).send(SetPixels { grid, cells });
+            io.write(self.edits).send(SignalMail::paint(grid, cell.extend(0), id, grid));
         }
     }
 }
@@ -107,7 +107,7 @@ fn the_same_steps_again_come_to_the_same() {
         after.push(seen(&sim));
     }
     assert_eq!(after[2].0.len(), 2);
-    assert_eq!(after[3].0.len(), 1, "erased in the step that said so");
+    assert_eq!(after[3].0.len(), 1, "erased in the step after the one that said so");
     assert_eq!(after[5].0.len(), 2);
     let first = std::mem::take(&mut *sim.steps.lock().unwrap());
 
@@ -192,9 +192,35 @@ fn scenery_cant_change_while_playing_with_others() {
         let mut sim = sim();
         sim.ecs.world_mut().set_role(role);
         let scenery = add_scenery(&sim);
-        // (A cell's erased in step 3.)
+        // (A cell's painted over in step 2.)
         (0..5).for_each(|_| sim.ws.step());
         assert_eq!(lamps_of(&sim, scenery).len(), left, "{role:?}");
         assert_eq!(seen(&sim).0.len(), 1 + left, "the shared one's is erased");
+    }
+}
+
+/// A tile edited in the scene is the file's own entity, which the brush only fills in: that's kept in a step
+/// stepped again as well, and only what the brush does.
+#[test]
+fn an_edited_tile_is_filled_in_in_a_step_stepped_again() {
+    let mut sim = sim();
+    (0..6).for_each(|_| sim.ws.step());
+    let snapshot = sim.ecs.world().snapshot();
+    (0..2).for_each(|_| sim.ws.step());
+    let scenery = add_scenery(&sim);
+    let edited = {
+        let mut world = sim.ecs.world_mut();
+        let edited = world.spawn();
+        world.insert(edited, Parent::new(scenery));
+        world.insert(edited, toml::from_str::<BrushOverride>("cell = [3, 0]\nname = \"lamp\"").unwrap());
+        edited
+    };
+    sim.ecs.world_mut().load_snapshot(&snapshot);
+    let lit = |sim: &Sim| lamps_of(sim, scenery).into_iter().find(|&(e, _)| e == edited).map(|(_, lit)| lit);
+    for (again, burnt) in [(true, 0.0), (true, 0.0), (false, 0.1)] {
+        sim.ws.step();
+        assert_eq!(sim.ecs.world().is_again(), again);
+        assert_eq!(lamps_of(&sim, scenery).len(), 2);
+        assert_eq!(lit(&sim), Some(burnt), "filled in at once; burning once a tick");
     }
 }

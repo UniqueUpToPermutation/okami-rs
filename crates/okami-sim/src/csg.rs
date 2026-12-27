@@ -513,25 +513,25 @@ pub struct CsgKeeper {
     /// Objects whose face brushes' entities are made hidden ([`HIDE_BRUSH_MADE`]).
     #[input(requests = HIDE_BRUSH_MADE)]
     pub hide: In<Vec<Entity>>,
-    #[output]
+    #[output(initial = Spawn::derived())]
     pub spawn: Out<Spawn>,
-    #[output]
+    #[output(initial = Store::derived())]
     pub hidden: Out<Store<Hidden>>,
-    #[output]
+    #[output(initial = Despawn::derived())]
     pub despawn: Out<Despawn>,
-    #[output]
+    #[output(initial = Store::derived())]
     pub parents: Out<Store<Parent>>,
-    #[output]
+    #[output(initial = Store::derived())]
     pub transforms: Out<Store<Transform>>,
-    #[output]
+    #[output(initial = Store::derived())]
     pub marks: Out<Store<CsgMade>>,
-    #[output]
+    #[output(initial = Store::derived())]
     pub draws: Out<Store<MeshDraw>>,
-    #[output]
+    #[output(initial = Store::derived())]
     pub colliders: Out<Store<Collider>>,
     /// The components of what face brush types made (`Transform`s go
     /// through `transforms`, typed).
-    #[output]
+    #[output(initial = DynamicStore::derived())]
     pub components: Out<DynamicStore>,
     /// The meshes made, to content (which mails them to the renderer).
     #[outbox(requests = Mesh::LOAD)]

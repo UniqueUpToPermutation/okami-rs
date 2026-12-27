@@ -8,7 +8,7 @@ use okami_block::{
 };
 
 /// Messages from any number of a workstream's blocks to one of them, read
-/// **in the step they're sent**: `Out<Messages<SetPixels>>`, linked to the
+/// **in the step they're sent**: `Out<Messages<SignalMail>>`, linked to the
 /// block that takes them by a late [`MessageLinks`].
 ///
 /// Mail would come a step later, and mail on its way is in no snapshot: a

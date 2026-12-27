@@ -135,17 +135,24 @@ impl StateWriter {
         }
         *self = Self { types: ComponentRegistry::sent(), root: Some(root), ..Self::default() };
         for entity in shared(world, root) {
-            self.made_with.insert(entity, SharedName::of(world, root, entity));
-            for (i, sent) in self.types.iter().enumerate() {
-                if let Some(stamp) = world.stamp(entity, sent.component) {
-                    self.written.insert((entity, i), Written { stamp: Some(stamp), bytes: None });
-                }
+            self.as_made(world, entity, SharedName::of(world, root, entity));
+        }
+    }
+
+    /// What `entity` is like now is what the other end makes by itself: only what changes from
+    /// here on is written. `name`: to say so once it's gone.
+    fn as_made(&mut self, world: &World, entity: Entity, name: Option<SharedName>) {
+        self.made_with.insert(entity, name);
+        for (i, sent) in self.types.iter().enumerate() {
+            if let Some(stamp) = world.stamp(entity, sent.component) {
+                self.written.insert((entity, i), Written { stamp: Some(stamp), bytes: None });
             }
         }
     }
 
     /// The scene as it is now, for a [`StateReader`]. (Empty if none is
-    /// [followed](Self::follow).)
+    /// [followed](Self::follow).) To be called in every step: what's made from another's
+    /// components ([`Component::made_from`]) is written once it's no longer as it was in the first.
     pub fn write(&mut self, world: &World) -> Vec<u8> {
         let mut out = Vec::new();
         let Some(root) = self.root.filter(|&root| world.contains(root)) else { return out };
@@ -155,10 +162,15 @@ impl StateWriter {
         put_number(&mut out, gone.len() as u64);
         gone.into_iter().for_each(|name| name.put(&mut out));
         self.written.retain(|(e, _), _| world.contains(*e));
+        self.made_with.retain(|e, name| name.is_some() || world.contains(*e));
 
         // The root is local, but for what goes with the step (the scene's clock).
         self.entity(world, root, root, &mut out);
         for entity in shared(world, root) {
+            // A grid's tile: the other end makes it too, and takes it away.
+            if !self.made_with.contains_key(&entity) && world.made_from(entity).is_some() {
+                self.as_made(world, entity, None);
+            }
             self.entity(world, root, entity, &mut out);
             self.warn(world, entity);
         }
@@ -216,14 +228,20 @@ impl StateWriter {
     }
 }
 
-/// The shared entities of the scene on `root`, but for what each program makes itself.
+/// The shared entities of the scene on `root` that can be called by a name.
 fn shared(world: &World, root: Entity) -> impl Iterator<Item = Entity> + '_ {
-    world.entities().filter(move |&e| !world.is_local(e) && world.scene_of(e) == root && !world.is_made(e))
+    world.entities().filter(move |&e| !world.is_local(e) && world.scene_of(e) == root && has_name(world, e))
+}
+
+/// Not so what's made from another's components and not told apart (a CSG object's mesh): it's
+/// each program's own, and nobody changes it.
+fn has_name(world: &World, entity: Entity) -> bool {
+    !world.is_made(entity) || world.made_from(entity).is_some()
 }
 
 /// What a client steps itself of the scene on `root`.
 fn predicted(world: &World, root: Entity) -> impl Iterator<Item = Entity> + '_ {
-    world.entities().filter(move |&e| world.is_predicted(e) && world.scene_of(e) == root && !world.is_made(e))
+    world.entities().filter(move |&e| world.is_predicted(e) && world.scene_of(e) == root && has_name(world, e))
 }
 
 /// `entity`'s component as bytes: the names of the entities it refers to, then its value
@@ -641,12 +659,20 @@ mod tests {
         let tile = guest.spawn();
         guest.insert(tile, Parent::new(monster));
         guest.insert(tile, Tile(monster, 4));
+        host.insert(h_tile, Health(3.0));
+        guest.insert(tile, Health(3.0));
 
         let before = guest.len();
         for _ in 0..2 {
             assert!(reader.read(&mut guest, root, &writer.write(&host)).is_some());
             assert_eq!(guest.len(), before + 2, "each once, and not the tile");
         }
+        // The tile's as it was made, until something happens to it.
+        assert!(!reader.told.keys().any(|(e, _)| *e == tile));
+        host.insert(h_tile, Health(2.0));
+        assert!(reader.read(&mut guest, root, &writer.write(&host)).is_some());
+        assert_eq!(guest.get::<Health>(tile), Some(&Health(2.0)));
+        assert!(guest.drops::<Health>(tile), "and it's the host's to say");
         let (arrow, _) = guest.storage::<Health>().unwrap().iter().find(|(_, h)| h.0 == 1.0).unwrap();
         assert_eq!(guest.get::<Parent>(arrow).map(|p| p.get()), Some(tile));
         assert!(guest.is_followed(arrow));

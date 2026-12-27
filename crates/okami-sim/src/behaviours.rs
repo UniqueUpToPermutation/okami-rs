@@ -16,6 +16,7 @@ use okami_engine::input::KEY_INPUT;
 use okami_visual::Transform;
 use rayon::prelude::*;
 
+use crate::voxel::{GRID_SIGNALS, GridSignals};
 use crate::{
     CHANGE_SCENE, CLICKS, COLLISION_WORLD, ChangeScene, Click, Collision, Messages, MOUSE_MOVE, MOUSE_RAY, MouseMove, NavGraph, PLAYER_INPUT, PlayerSignals, SIM_STEP, SignalMail, SimStep,
     behaviour_blocks::{BehaviourBlocks, BlockContext, BlockWrites, NewTimeline, TimelineSet},
@@ -134,6 +135,9 @@ pub struct RunBehaviours {
     /// Signals the game's blocks send this step.
     #[input(merge = Drain)]
     pub sent: In<Messages<SignalMail>>,
+    /// Those of the step's signals that are for grids, to [`PaintGrids`](crate::voxel::PaintGrids).
+    #[output(provides = GRID_SIGNALS)]
+    pub(crate) to_grids: Out<GridSignals>,
     /// What `find_path` goes through.
     #[input]
     pub nav_graphs: In<Query<(NavGraph,)>>,
@@ -355,7 +359,11 @@ fn hear(world: &View<'_>, pending: &mut BTreeMap<Entity, Vec<Pending>>, signal: 
 /// Run the step's waves: `first`, what each entity has in wave 0, then what
 /// they send and what's `entering` in later ones, until nothing is pending. A
 /// pure function of the world.
-fn waves(world: &View<'_>, first: BTreeMap<Entity, Vec<Pending>>, entering: &[Delivered]) -> Waves {
+fn waves(world: &View<'_>, first: BTreeMap<Entity, Vec<Pending>>, entering: &[Delivered], to_grids: &mut GridSignals) -> Waves {
+    let mut hear = |pending: &mut _, signal: Delivered| {
+        to_grids.hear(&signal);
+        hear(world, pending, signal);
+    };
     let mut pending = first;
     let mut effects = Vec::new();
     let mut entered = Vec::new();
@@ -408,10 +416,10 @@ fn waves(world: &View<'_>, first: BTreeMap<Entity, Vec<Pending>>, entering: &[De
             }
         }
         let (enters, sent): (Vec<_>, Vec<_>) = sent.into_iter().partition(|s| world.enters(s));
-        entering.iter().filter(|s| s.wave == wave).for_each(|s| hear(world, &mut pending, s.clone()));
-        enters.iter().for_each(|s| hear(world, &mut pending, s.clone()));
+        entering.iter().filter(|s| s.wave == wave).for_each(|s| hear(&mut pending, s.clone()));
+        enters.iter().for_each(|s| hear(&mut pending, s.clone()));
         entered.extend(enters);
-        sent.into_iter().filter(|s| !world.left_alone(s.to)).for_each(|s| hear(world, &mut pending, s));
+        sent.into_iter().filter(|s| !world.left_alone(s.to)).for_each(|s| hear(&mut pending, s));
     }
     let dropped = pending.values().map(Vec::len).sum();
     Waves { effects, dropped, entered }
@@ -510,7 +518,12 @@ impl Block for RunBehaviours {
         }
         let input = io.read(self.input);
         let now = input.0.iter().filter(|s| s.wave == 0).chain(&entered).chain(&sent);
-        now.filter(|s| !world.left_alone(s.to)).for_each(|s| hear(&world, &mut first, s.clone()));
+        let mut to_grids = io.write(self.to_grids);
+        to_grids.clear();
+        for signal in now.filter(|s| !world.left_alone(s.to)) {
+            to_grids.hear(signal);
+            hear(&world, &mut first, signal.clone());
+        }
         let timelines = io.read(self.timelines);
         for (timeline, (animator, end)) in timelines.view().iter() {
             // Its last pose was written the step it ended.
@@ -524,7 +537,7 @@ impl Block for RunBehaviours {
             return;
         }
 
-        let done = waves(&world, first, &entering);
+        let done = waves(&world, first, &entering, &mut to_grids);
         entered.extend(done.entered);
         if let Some(frame) = behaviours.world().and_then(|w| w.frame())
             && !entered.is_empty()

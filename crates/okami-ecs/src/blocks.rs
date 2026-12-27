@@ -220,7 +220,8 @@ impl Block for DatabaseLoad {
 ///    writer in the order they ran: spawns first, then writes, then
 ///    despawns. Two blocks writing one component: the later one wins. In a
 ///    step stepped again, what's written to a local entity (not
-///    [`Server`](crate::Server)) is dropped.
+///    [`Server`](crate::Server)) is dropped, unless it's derived
+///    ([`Store`](crate::Store)).
 /// 2. Expands prefabs whose scene has loaded (the scene's entities become
 ///    the prefab's children) and gives new entities their world position,
 ///    so they appear where they belong on their first frame.
