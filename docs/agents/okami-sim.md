@@ -184,15 +184,22 @@ root), `Heard` (what a grid's brushes know of it), `Animator::shown`. **Blocks t
 other things with `Messages<T>`** (`messages.rs`: read the step they're sent, linked by a
 late `MessageLinks<T>`), not mail: mail on its way is in no snapshot.
 
-**Played together** (`share.rs`): `ShareState` mails a host's state after each fixed tick
-(`SHARED_STATE`); a client's `SimBegin` hears them (`HOSTS_STATE`) and `FollowHost` writes one into the
-world as each tick begins, after the world's frame is set to that tick's (else the renderer wouldn't
-draw it on its way). `ScenePlay` on a scene's root says which play it is, so that a state of the one
-before isn't taken for this one's. A step only: in variable steps nothing is shared.
+**Played together:** `ShareState` (`share.rs`) mails a host's state after each fixed tick (`SHARED_STATE`). A
+client's `SimBegin` hears them (`HOSTS_STATE`), and `FollowHost` (`follow.rs`) goes back to one as each tick
+begins and steps again from there (design/multiplayer.md §6):
 
-A client's `PlayerInput` mails what it records for its own player (`CLIENTS_INPUT`, `remote.rs`); the
-host's gets it (`PLAYERS_INPUT`) and keeps each player's signals as far apart as they were sent
-(`Others`), then treats them as its controllers', in the wave they came with.
+- **Several steps a tick:** `Follow::Again` ones have `StepKind::None` (nothing's published),
+  `World::hold_deltas` (what changed is in the last step's delta) and `World::is_again`. They're not waited
+  for: `STEP_AGAIN`. A block that mails something each step does it in these too.
+- **`Lead`** makes the next tick due sooner or later (`next_in`), or jumps, by `INPUT_SPARE`.
+- **`Prediction`** on the scene's root: how far ahead, how often wrong, by how much; logged every 600 states.
+- `ScenePlay` on the root says which play it is, so a state of the one before isn't taken for this
+  one's, and `in_step` once its ticks are the host's. Nothing is told the host before.
+- **`SimStep::time`** is the scene's own (`SceneTime`) while played together: the same in every program.
+
+A client's `PlayerInput` mails what it records for its own player, and each tick that it's at it
+(`CLIENTS_INPUT`, `remote.rs`); the host's gets it (`PLAYERS_INPUT`), hears it in the tick it's of (`Others`),
+and treats it as its controllers', in the wave it came with.
 
 Not covered: the maze's `Shuttles`; a snapshot from before a `ChangeScene`; a
 chunk generator's count of edits (`rebuild_after` over 1); a brush set still loading

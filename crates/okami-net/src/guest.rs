@@ -10,7 +10,7 @@ use std::{
 use okami_block::{Block, In, Io, Out, Outbox, Ports};
 use okami_core::Instant;
 use okami_ecs::Role;
-use okami_sim::{CHANGE_SCENE, ChangeScene, HOSTS_STATE, PLAYERS, PlayerChange, ROLE, SceneState, StepInput, TIMING, Timing};
+use okami_sim::{CHANGE_SCENE, ChangeScene, HOSTS_STATE, INPUT_SPARE, InputSpare, PLAYERS, PlayerChange, ROLE, SceneState, StepInput, TIMING, Timing};
 
 use crate::{Build, Datagram, HEARD, INPUTS, OUTGOING, Pieces, SILENCE, TELL_EVERY, ToGuest, ToHost, decode, decode_piece, encode, encode_inputs, fits, host::HOSTS_PLAYER};
 
@@ -38,7 +38,8 @@ struct Joined {
 ///   ([`PLAYERS`]). Only what's newer than the last heard counts.
 /// - The state of each of the host's ticks goes on to the sim, once all its pieces are here
 ///   ([`HOSTS_STATE`]).
-/// - What its own player did ([`INPUTS`]) goes to the host, again and again until it has it.
+/// - What its own player did ([`INPUTS`]) goes to the host each tick, again and again until it has it. How early it
+///   came there goes back to the sim ([`INPUT_SPARE`]).
 /// - The host silent for [`SILENCE`]: the game goes on alone, and it asks again.
 #[derive(Ports)]
 pub struct Guest {
@@ -65,6 +66,11 @@ pub struct Guest {
     /// What the player did, from the sim.
     #[input(requests = INPUTS)]
     pub inputs: In<Vec<StepInput>>,
+    /// How early it comes there, to the sim.
+    #[outbox(requests = INPUT_SPARE)]
+    pub spare: Outbox<InputSpare>,
+    /// The tick the sim is at.
+    tick: u64,
     /// What the host hasn't said it has, and how many it has.
     unheard: VecDeque<StepInput>,
     has: u64,
@@ -94,6 +100,8 @@ impl Guest {
             states: Outbox::default(),
             pieces: Pieces::default(),
             inputs: In::default(),
+            spare: Outbox::default(),
+            tick: 0,
             unheard: VecDeque::new(),
             has: 0,
             input_at: None,
@@ -113,9 +121,12 @@ impl Guest {
                 // Alone, the first plays.
                 self.joined = Some(Joined { heard: now, number: 0, play: None, players: BTreeSet::from([HOSTS_PLAYER]) });
                 (self.say_at, self.refused) = (None, None);
-                (self.unheard, self.has) = (VecDeque::new(), input);
+                (self.unheard, self.has, self.tick) = (VecDeque::new(), input, 0);
             }
-            ToGuest::Got { run, input } if run == self.run => {
+            ToGuest::Got { run, input, tick, spare } if run == self.run => {
+                if let Some(ticks) = spare {
+                    io.send(self.spare, InputSpare { tick, ticks });
+                }
                 let new = usize::try_from(input.saturating_sub(self.has)).unwrap_or(usize::MAX);
                 // (More than it was told: nonsense.)
                 if new <= self.unheard.len() {
@@ -188,16 +199,21 @@ impl Block for Guest {
         }
         if self.joined.is_some() {
             for input in io.read(self.inputs).iter() {
-                if fits(input) {
+                self.tick = self.tick.max(input.tick);
+                self.input_at = None;
+                if input.bytes.is_empty() {
+                    // Only which tick it's at.
+                } else if fits(input) {
                     self.unheard.push_back(input.clone());
-                    self.input_at = None;
                 } else {
                     log::warn!("network: a signal of {} bytes is too big to send", input.bytes.len());
                 }
             }
-            if !self.unheard.is_empty() && self.input_at.is_none_or(|at| at <= now) {
+            // At once each tick; and again soon, while there's something the host hasn't got.
+            let again = self.input_at.map_or(!io.read(self.inputs).is_empty(), |at| at <= now && !self.unheard.is_empty());
+            if again {
                 self.input_at = Some(now + SAY_AGAIN);
-                outgoing.push(Datagram { peer: self.host, bytes: encode_inputs(self.run, self.has, &self.unheard) });
+                outgoing.push(Datagram { peer: self.host, bytes: encode_inputs(self.run, self.tick, self.has, &self.unheard) });
             }
         }
         if self.say_at.is_none_or(|at| at <= now) {

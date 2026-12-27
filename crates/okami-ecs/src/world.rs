@@ -55,6 +55,8 @@ pub struct World {
     pub(crate) again: bool,
     /// What this program is to the others playing ([`role`](World::role)).
     pub(crate) role: crate::Role,
+    /// No deltas are made for now.
+    held: bool,
     /// While it's a client: the types the host sends.
     pub(crate) hosts: HashSet<TypeId>,
     /// How far from the previous frame to the newest it's looked at (while
@@ -512,7 +514,7 @@ impl World {
         self.storages.get(&TypeId::of::<T>())?.as_any().downcast_ref()
     }
 
-    fn storage_mut<T: Component>(&mut self) -> &mut SparseSet<T> {
+    pub(crate) fn storage_mut<T: Component>(&mut self) -> &mut SparseSet<T> {
         self.storages
             .entry(TypeId::of::<T>())
             .or_insert_with(|| Box::new(SparseSet::<T>::default()))
@@ -583,6 +585,16 @@ impl World {
     /// without some delta pin).
     pub(crate) fn keep_watches(&mut self, keep: &[TypeId]) {
         self.watches.retain(|w| w.set.is_some_and(|s| keep.contains(&s)));
+    }
+
+    /// While `held`, database store makes no deltas: what's changed is in the next one made after. For
+    /// steps nobody is to see, on the way to one that is.
+    pub fn hold_deltas(&mut self, held: bool) {
+        self.held = held;
+    }
+
+    pub(crate) fn holds_deltas(&self) -> bool {
+        self.held
     }
 
     /// Whether changes to `S` are recorded.

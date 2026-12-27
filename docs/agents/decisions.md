@@ -4311,3 +4311,15 @@ tick (§6) then only changes when it's heard and what the client does with the h
 - **Its own confirmation** (`Got`), not one in the state: input matters most when states are lost.
 - **The host keeps signals as far apart as they were sent**, by a small wait, instead of hearing
   each as it comes: a jump is as high as it was held.
+
+**2026-12-26: A client is as far ahead as its input needs** (owner: "can we have the amount the client runs
+ahead depend on the latency?"; multiplayer.md §6).
+
+- **By how early its input comes to the host**, not by a measured latency: that's what matters, and it has
+  the unevenness, the host's own delay and the clocks' drift in it.
+- **Slowly by the ticks' length** (5%), at once only when far too late: a jump is seen.
+- **Always going back**, right or wrong (owner, earlier: "at the beginning we should just always rewind for
+  testing"), but every other tick only for a program too slow for it.
+- **What the host doesn't mention is as the scene was made**, rather than the host sending its players whole:
+  a state stays small.
+- Replaces the wait at the host that kept signals apart: with the same numbers a tick is a tick.

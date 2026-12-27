@@ -120,7 +120,7 @@ pub use dump::{Dump, dump_world};
 pub use registry::{ComponentError, ComponentRegistry, DynamicValue, MakeFn, WriteFn};
 pub use prefab::{MAX_PREFAB_DEPTH, PrefabInstance, Prefab, PrefabBackend, PrefabUploader, PrefabEntity, PrefabIndex, PrefabImporter, PrefabParams};
 pub use snapshot::Snapshot;
-pub use state::{SharedName, SharedNames, StateReader, StateWriter};
+pub use state::{Corrected, SharedName, SharedNames, StateReader, StateWriter};
 pub use wire::{from_bytes, to_bytes};
 pub use storage::{AssetSet, SparseSet};
 pub use store::{AssetStore, Despawn, DynamicStore, Instantiate, Spawn, Store};

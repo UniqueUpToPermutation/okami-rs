@@ -35,7 +35,7 @@ struct Guest {
 ///   is played and who's playing.
 /// - Each tick's state goes to everybody as it comes from the sim ([`STATES`]).
 /// - What a guest's player did goes to the sim ([`PLAYERS_INPUT`]), each once and in order, and the
-///   guest is told that it's here.
+///   guest is told that it's here, and how early it came.
 /// - Who isn't heard for [`SILENCE`], or says goodbye, is gone: their number is free again.
 #[derive(Ports)]
 pub struct Host {
@@ -64,6 +64,8 @@ pub struct Host {
     scene: Option<String>,
     /// Which play of a scene that is: the same one again is another.
     play: u64,
+    /// The tick of the last state sent.
+    tick: Option<u64>,
     /// Of the last thing told.
     number: u64,
     /// When everybody is told again (`None`: at once).
@@ -90,6 +92,7 @@ impl Host {
             guests: BTreeMap::new(),
             scene: None,
             play: 0,
+            tick: None,
             number: 0,
             tell_at: None,
             hosting: false,
@@ -135,7 +138,7 @@ impl Host {
     }
 
     /// What `peer`'s player did, to the sim: each once, in order. The answer: how many are here.
-    fn inputs(&mut self, io: &Io, peer: SocketAddr, Inputs { run, first, inputs }: Inputs, now: Instant) -> Option<ToGuest> {
+    fn inputs(&mut self, io: &Io, peer: SocketAddr, Inputs { run, tick, first, inputs }: Inputs, now: Instant) -> Option<ToGuest> {
         let guest = self.guests.get_mut(&peer).filter(|guest| guest.run == run)?;
         guest.heard = now;
         for (number, input) in (first..).zip(inputs) {
@@ -145,7 +148,9 @@ impl Host {
                 io.send(self.input, PlayersInput { player: guest.player, input });
             }
         }
-        Some(ToGuest::Got { run, input: guest.input })
+        // The state after tick n is sent as n + 1 begins, so by then only n + 2 can still hear it.
+        let spare = self.tick.filter(|_| tick > 0).map(|sent| (tick as i64).saturating_sub(sent as i64 + 2));
+        Some(ToGuest::Got { run, input: guest.input, tick, spare })
     }
 
     fn gone(&mut self, io: &Io, peer: SocketAddr, why: &str) {
@@ -171,6 +176,8 @@ impl Block for Host {
             (self.scene, self.play) = (Some(scene.scene), scene.play);
             self.tell_at = None;
         }
+        let states = io.read(self.states);
+        self.tick = states.last().map(|state| state.tick).or(self.tick);
         for Datagram { peer, bytes } in io.read(self.heard).iter() {
             if let Some(inputs) = decode_inputs(bytes) {
                 let answer = self.inputs(io, *peer, inputs, now);
@@ -201,7 +208,7 @@ impl Block for Host {
         silent.into_iter().for_each(|peer| self.gone(io, peer, "not heard any more"));
 
         // Only the newest: after a stall, those before it are worth nothing.
-        if let Some(state) = io.read(self.states).last().filter(|_| !self.guests.is_empty()) {
+        if let Some(state) = states.last().filter(|_| !self.guests.is_empty()) {
             for bytes in encode_state(state) {
                 outgoing.extend(self.guests.keys().map(|&peer| Datagram { peer, bytes: bytes.clone() }));
             }

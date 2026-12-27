@@ -338,6 +338,19 @@ impl World {
         }
     }
 
+    /// `moved` were given other transforms between steps: have them, and all under them, where that
+    /// puts them, as if the step before had.
+    pub(crate) fn place_again(&mut self, moved: Vec<Entity>) {
+        let mut stack = moved;
+        while let Some(entity) = stack.pop() {
+            stack.extend(self.get::<Children>(entity).into_iter().flat_map(|c| c.iter()));
+            if self.remove::<WorldTransform>(entity).is_some() && self.get::<Transform>(entity).is_some() {
+                self.storage_mut::<Unplaced>().insert(entity, Unplaced);
+            }
+        }
+        self.place_new();
+    }
+
     /// `entity`'s world matrix as it stands: its world transform, else its
     /// parent's times its own transform (identity for what has none).
     fn world_matrix(&self, entity: Entity) -> Mat4 {

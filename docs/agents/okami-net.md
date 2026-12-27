@@ -29,9 +29,11 @@ The design is [multiplayer](../design/multiplayer.md) §8. The `network` module
 - **States** (`encode_state`, `Piece`, `Pieces`) aren't JSON: after the version a 0 byte, where JSON has
   its `{`; then play, tick, index and count, and the bytes. `Host` sends only the newest it finds
   waiting; `Pieces` keeps at most 8 unfinished.
-- **Inputs** (`encode_inputs`, `Inputs`) aren't either: a 1 byte, run, the first one's number, then each one's play, tick,
+- **Inputs** (`encode_inputs`, `Inputs`) aren't either: a 1 byte, run, the tick the guest is at, the first one's number, then each one's play, tick,
   length and bytes. `Guest` keeps what `ToGuest::Got` hasn't confirmed, says it all again every
   15 ms, and answers a `Welcome` by going on from the number in it. One bigger than a datagram is dropped, and logged.
+- **`Got`'s `spare`**: how many ticks before the last moment that was: the state after tick n is sent as
+  n + 1 begins, so what comes then is in time for n + 2. The sim's `Lead` goes by it. Each tick is said, input or not.
 - **`run`**, a random number per run of a guest's program: the same address with another is
   somebody new, and answers to an earlier run are ignored.
 - **The scene** comes from the sim's `SCENE_PLAYING` (an outbox that *provides* its tag, so

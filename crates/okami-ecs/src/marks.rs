@@ -222,22 +222,35 @@ impl World {
         }
     }
 
-    /// Every local entity, each with the nearest above it that isn't (`None`: none is).
-    pub(crate) fn locals(&self) -> HashMap<Entity, Option<Entity>> {
-        let mut locals = HashMap::new();
+    /// The next frame is the one after `frame`, and those up to `newest` count as stepped
+    /// already ([`is_again`](Self::is_again)), whatever they were called here before: a client goes by
+    /// the host's.
+    pub fn resume_frames(&mut self, frame: u64, newest: u64) {
+        if self.frame != Some(frame) {
+            self.histories.values_mut().for_each(|history| history.clear());
+        }
+        (self.frame, self.newest) = (Some(frame), Some(newest));
+    }
+
+    /// Every entity that doesn't go back with a snapshot, each with the nearest above it that does
+    /// (`None`: none does): the local ones, and on a client those that
+    /// [follow the host](Self::is_followed), who has said since what they are.
+    pub(crate) fn stay(&self) -> HashMap<Entity, Option<Entity>> {
+        let mut stay = HashMap::new();
         // From the top down, so each is looked at once: with whether what it's under is
         // shared, and the nearest above that is.
         let roots = self.entities().filter(|&e| self.get::<Parent>(e).is_none());
         let mut stack: Vec<(Entity, bool, Option<Entity>)> = roots.map(|e| (e, false, None)).collect();
         while let Some((e, under_shared, above)) = stack.pop() {
             let shared = self.get::<Client>(e).is_none() && (under_shared || self.get::<Server>(e).is_some());
-            if !shared {
-                locals.insert(e, above);
+            let goes_back = shared && !self.is_followed(e);
+            if !goes_back {
+                stay.insert(e, above);
             }
-            let above = if shared { Some(e) } else { above };
+            let above = if goes_back { Some(e) } else { above };
             stack.extend(self.get::<Children>(e).into_iter().flat_map(|c| c.iter()).map(|c| (c, shared, above)));
         }
-        locals
+        stay
     }
 
     /// Local entities stayed as they are while the shared ones went back, so
@@ -301,7 +314,10 @@ mod tests {
         let all = [player, body, score, sound, other];
         assert_eq!(all.map(|e| world.is_predicted(e)), [true, true, false, false, false]);
         assert_eq!(all.map(|e| world.is_local(e)), [false, false, false, true, true]);
-        assert_eq!(world.locals(), HashMap::from([(sound, Some(player)), (other, None)]));
+        assert_eq!(world.stay(), HashMap::from([(sound, Some(player)), (other, None)]));
+        // A client doesn't step the score: it's as the host said last.
+        world.set_role(Role::Client { player: 1 });
+        assert_eq!(world.stay(), HashMap::from([(sound, Some(player)), (other, None), (score, Some(body))]));
     }
 
     #[test]

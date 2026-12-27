@@ -23,11 +23,12 @@ pub struct StepInput {
     pub play: u64,
     /// The client's tick.
     pub tick: u64,
-    /// The signals.
+    /// The signals. Empty: there were none, it only says which tick this client is at.
     pub bytes: Arc<[u8]>,
 }
 
-/// From a client's sim, for the network to bring to the host: all of it, in order, each once
+/// From a client's sim, for the network to bring to the host: all that has signals, in order, each once;
+/// of the rest the newest will do
 /// (`#[inbox(requests = CLIENTS_INPUT)]`).
 pub const CLIENTS_INPUT: Tag<StepInput> = Tag::named("okami_sim::clients_input");
 
@@ -69,10 +70,9 @@ fn playing(world: &World) -> Option<(Entity, ScenePlay)> {
 }
 
 /// `signals`, which entered in this client's tick `tick`, for the host. `None`: there's
-/// nothing to tell it.
+/// nothing to tell it, or it isn't in step with the host yet, whose ticks are others.
 pub(crate) fn told(world: &World, tick: u64, signals: &[Delivered]) -> Option<StepInput> {
-    // (Not in a scene of its own, from before it joined.)
-    let (root, play) = playing(world).filter(|(_, play)| play.from_host)?;
+    let (root, play) = playing(world).filter(|(_, play)| play.in_step)?;
     let signals: Vec<SentSignal> = signals
         .iter()
         .filter_map(|s| {
@@ -100,6 +100,13 @@ pub(crate) fn told(world: &World, tick: u64, signals: &[Delivered]) -> Option<St
             None
         }
     }
+}
+
+/// That this client's tick `tick` is being stepped, so that the host can say how early it hears of
+/// it ([`InputSpare`](crate::InputSpare)): no signals. `None`: as [`told`].
+pub(crate) fn stepping(world: &World, tick: u64) -> Option<StepInput> {
+    let (_, play) = playing(world).filter(|(_, play)| play.in_step)?;
+    Some(StepInput { play: play.number, tick, bytes: Arc::default() })
 }
 
 /// What `player` told the host, as the world is now: only what's for their own player.
@@ -133,51 +140,29 @@ fn heard(world: &World, player: u32, input: &StepInput) -> Vec<Delivered> {
     delivered
 }
 
-/// Ticks a player's first signal waits: how much later than it another may come, and still
-/// be heard as long after it as it was sent.
-const START: i64 = 2;
-/// Ticks a signal waits at most.
-const MOST: i64 = 8;
+/// Further ahead than this many ticks, what a player says isn't of a tick that will come soon:
+/// it's nonsense.
+const FURTHEST: u64 = 600;
 
-/// One other player's input, waiting for its tick.
+/// The other players' input at the host, each heard in the tick it's of: a client's ticks are
+/// numbered as the host's, and ahead of them ([`FollowHost`](crate::FollowHost)). What comes too late is heard at
+/// once, and the host's state then puts the client right.
 #[derive(Debug, Default)]
-struct Waiting {
-    /// The host's tick for a tick of theirs: that much more.
-    ahead: Option<i64>,
-    inputs: VecDeque<StepInput>,
-}
-
-impl Waiting {
-    /// What's due in the host's tick `now`, in order.
-    fn due(&mut self, now: u64) -> Vec<StepInput> {
-        let (Some(first), Some(last)) = (self.inputs.front(), self.inputs.back()) else { return Vec::new() };
-        let (now, first, last) = (now as i64, first.tick as i64, last.tick as i64);
-        // Late: this one now, and the rest as long after it as they were sent.
-        let ahead = self.ahead.unwrap_or(now.wrapping_sub(first).wrapping_add(START)).max(now.wrapping_sub(first));
-        // Too far off (a stall, or their clock is the faster): nearer again.
-        let ahead = if last.saturating_add(ahead) > now + MOST { now.wrapping_sub(last).wrapping_add(START) } else { ahead };
-        self.ahead = Some(ahead);
-        let due = self.inputs.iter().take_while(|input| (input.tick as i64).saturating_add(ahead) <= now).count();
-        self.inputs.drain(..due).collect()
-    }
-}
-
-/// The other players' input at the host, each heard in a tick of its own.
-///
-/// Signals come unevenly, and how far apart they were matters (how long a jump was held): so
-/// they wait a little ([`START`]) and are heard as far apart as they were sent. One
-/// that comes too late is heard at once, and what's after it that much later too.
-#[derive(Debug, Default)]
-pub(crate) struct Others(BTreeMap<u32, Waiting>);
+pub(crate) struct Others(BTreeMap<u32, VecDeque<StepInput>>);
 
 impl Others {
     pub fn hear(&mut self, PlayersInput { player, input }: PlayersInput) {
-        self.0.entry(player).or_default().inputs.push_back(input);
+        self.0.entry(player).or_default().push_back(input);
     }
 
     /// What's heard in the host's tick `now`.
     pub fn due(&mut self, world: &World, now: u64) -> Vec<Delivered> {
-        let due = self.0.iter_mut().flat_map(|(&player, waiting)| waiting.due(now).into_iter().map(move |input| (player, input)));
+        let is_due = |input: &StepInput| input.tick <= now || input.tick > now + FURTHEST;
+        let due = self.0.iter_mut().flat_map(|(&player, inputs)| {
+            // In the order they were sent.
+            let due = inputs.iter().take_while(|input| is_due(input)).count();
+            inputs.drain(..due).map(move |input| (player, input)).collect::<Vec<_>>()
+        });
         due.flat_map(|(player, input)| heard(world, player, &input)).collect()
     }
 }
@@ -188,40 +173,11 @@ mod tests {
 
     use super::*;
 
-    fn input(tick: u64) -> StepInput {
-        StepInput { play: 1, tick, bytes: Arc::default() }
-    }
-
-    #[test]
-    fn signals_are_heard_as_far_apart_as_they_were_sent() {
-        let mut waiting = Waiting::default();
-        // Each tick of the host's: which came in it, and which are heard.
-        let mut at = |now, came: &[u64]| {
-            waiting.inputs.extend(came.iter().map(|&tick| input(tick)));
-            waiting.due(now).iter().map(|input| input.tick).collect::<Vec<_>>()
-        };
-        assert_eq!(at(100, &[7]), [0; 0]);
-        assert_eq!(at(101, &[]), [0; 0]);
-        assert_eq!(at(102, &[]), [7]);
-        // Sent three ticks later, and two late: in time. Two parts of a tick stay together.
-        assert_eq!(at(105, &[10, 10]), [10, 10]);
-        // Four too late: at once, and the next as long after as it was sent.
-        assert_eq!(at(110, &[11, 13]), [11]);
-        assert_eq!(at(111, &[]), [0; 0]);
-        assert_eq!(at(112, &[]), [13]);
-        // After a stall, much at once: near again, none lost, in order.
-        assert_eq!(at(200, &[14, 20, 90, 99, 101]), [14, 20, 90, 99]);
-        assert_eq!([at(201, &[]), at(202, &[])], [vec![], vec![101]]);
-        // Their program started again, from another tick; then nonsense.
-        assert_eq!([at(300, &[1]), at(1000, &[90_000]), at(1002, &[])], [vec![1], vec![], vec![90_000]]);
-        assert_eq!(at(1003, &[u64::MAX, 0]).len() + at(1100, &[]).len(), 2);
-    }
-
     /// A scene as each program has it: its root and two players.
-    fn scene(role: Role, from_host: bool) -> (World, [Entity; 3]) {
+    fn scene(role: Role, in_step: bool) -> (World, [Entity; 3]) {
         let mut world = World::new();
         let root = world.spawn();
-        world.insert(root, ScenePlay { number: 4, from_host });
+        world.insert(root, ScenePlay { number: 4, from_host: in_step, in_step });
         let players = [1, 2].map(|player| {
             let e = world.spawn();
             world.insert(e, Parent::new(root));
@@ -266,5 +222,14 @@ mod tests {
             assert_eq!(heard(&host, 2, &StepInput { bytes: sent.bytes[..end].into(), ..sent }), []);
         }
         assert_eq!(told(&scene(Role::Client { player: 2 }, false).0, 9, &signals), None);
+
+        // Heard in its tick, or at once if that's gone by, or is nonsense; in order.
+        let mut others = Others::default();
+        let mut at = |now, came: &[u64]| {
+            came.iter().for_each(|&tick| others.hear(PlayersInput { player: 2, input: StepInput { tick, ..sent.clone() } }));
+            others.due(&host, now).len() / got.len()
+        };
+        assert_eq!([at(7, &[9, 9, 10]), at(8, &[]), at(9, &[]), at(10, &[])], [0, 0, 2, 1]);
+        assert_eq!([at(11, &[8, 12]), at(12, &[u64::MAX])], [1, 2]);
     }
 }

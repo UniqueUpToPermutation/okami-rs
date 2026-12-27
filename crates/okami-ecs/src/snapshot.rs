@@ -26,7 +26,7 @@ pub struct Snapshot {
     entities: Entities,
     storages: HashMap<TypeId, Box<dyn AnyStorage>>,
     tagged: TagSets,
-    /// The local entities (not `Server`), each with what it hangs under that isn't one.
+    /// Those that don't go back ([`World::stay`]), each with what it hangs under that does.
     locals: HashMap<Entity, Option<Entity>>,
     _lease: Lease,
 }
@@ -64,7 +64,7 @@ impl World {
             entities: self.entities.clone(),
             storages: self.storages.iter().map(|(&ty, s)| (ty, s.clone_box())).collect(),
             tagged: self.tagged.clone(),
-            locals: self.locals(),
+            locals: self.stay(),
         }
     }
 
@@ -83,9 +83,12 @@ impl World {
     /// [goes with the step](crate::Component::GOES_BACK)), and one that's gone stays
     /// gone, unless it went with what it was under.
     ///
+    /// On a client, what [follows the host](Self::is_followed) doesn't go back either: it stays as the
+    /// host said last.
+    ///
     /// Histories ([`keep_history`](Self::keep_history)) start over.
     pub fn load_snapshot(&mut self, snapshot: &Snapshot) {
-        let mut locals = self.locals();
+        let mut locals = self.stay();
         let since = self.entities.iter().filter(|e| !snapshot.entities.is_alive(*e) && !locals.contains_key(e));
         let since: Vec<Entity> = since.collect();
         for entity in since {

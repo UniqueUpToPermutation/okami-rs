@@ -314,6 +314,9 @@ impl Block for DatabaseStore {
         self.resolve.finish(&mut world);
         world.expand_prefabs();
         world.place_new();
+        if world.holds_deltas() {
+            return;
+        }
         for &(port, collect) in &self.outgoing {
             collect(&mut *io.write_any(port), &mut world);
         }

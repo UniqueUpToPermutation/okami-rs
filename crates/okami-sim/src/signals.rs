@@ -144,6 +144,10 @@ struct Record(VecDeque<EnteredIn>);
 
 impl Record {
     fn add(&mut self, entered: EnteredIn) {
+        if self.0.back().is_some_and(|last| last.frame > entered.frame) {
+            // The frames are others now: the host's, once it's in step.
+            self.0.clear();
+        }
         if entered.signals.is_empty() {
             return;
         }
@@ -202,6 +206,12 @@ impl PlayerInput {
     /// On a client: what entered in `frame`, to the host.
     fn tell(&mut self, io: &Io, world: &World, frame: u64, signals: &[Delivered]) {
         let Role::Client { player } = world.role() else { return };
+        if signals.is_empty() {
+            if let Some(input) = remote::stepping(world, frame) {
+                io.send(self.to_host, input);
+            }
+            return;
+        }
         let (own, others): (Vec<_>, Vec<_>) = signals.iter().cloned().partition(|s| world.is_played_by(s.to, player));
         if let Some(signal) = others.first().filter(|_| !self.warned) {
             self.warned = true;

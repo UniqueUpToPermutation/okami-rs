@@ -19,7 +19,7 @@ use std::{
     collections::{HashMap, HashSet},
 };
 
-use okami_asset::import::LoadContext;
+use okami_asset::{Transform, import::LoadContext};
 
 use crate::{
     Component, ComponentRegistry, Entity, Jump, Parent, PrefabIndex, Role, World,
@@ -221,6 +221,11 @@ fn shared(world: &World, root: Entity) -> impl Iterator<Item = Entity> + '_ {
     world.entities().filter(move |&e| !world.is_local(e) && world.scene_of(e) == root && !world.is_made(e))
 }
 
+/// What a client steps itself of the scene on `root`.
+fn predicted(world: &World, root: Entity) -> impl Iterator<Item = Entity> + '_ {
+    world.entities().filter(move |&e| world.is_predicted(e) && world.scene_of(e) == root && !world.is_made(e))
+}
+
 /// `entity`'s component as bytes: the names of the entities it refers to, then its value
 /// with their places in that list. Nothing: it has none.
 fn component(world: &World, root: Entity, entity: Entity, sent: &SentType) -> Vec<u8> {
@@ -264,18 +269,47 @@ pub struct StateReader {
     root: Option<Entity>,
     /// What each was last told to be, so that only what's changed is changed.
     told: HashMap<(Entity, usize), Vec<u8>>,
+    /// What each of the client's own ([`World::is_predicted`]) was made with. The host doesn't say
+    /// what's still so there, and here it may not be.
+    made_with: HashMap<Entity, HashMap<usize, Vec<u8>>>,
+    /// Of those, each component as bytes, by which write of it that is.
+    now: HashMap<(Entity, usize), (u64, Vec<u8>)>,
+    /// Given another `Transform`.
+    moved: Vec<Entity>,
     warned: HashSet<String>,
 }
 
+/// What a client had wrong, of what it steps itself.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Corrected {
+    /// How many components.
+    pub components: usize,
+    /// How far the furthest was from where the host has it.
+    pub furthest: f32,
+}
+
 impl StateReader {
-    /// Make the scene on `root` what `state` says, but for what this client steps itself
-    /// ([`World::is_predicted`]). Before a step, the world's frame being that step's already
-    /// ([`World::set_frame`]), so that it's drawn on its way there. `false`: it's nonsense, and nothing changed.
-    pub fn read(&mut self, world: &mut World, root: Entity, state: &[u8]) -> bool {
+    /// Take note of what this client steps itself in the scene on `root`, as it's made. To be
+    /// called before every step, like [`StateWriter::follow`] in it.
+    pub fn follow(&mut self, world: &World, root: Entity) {
         if self.root != Some(root) {
             *self = Self { types: ComponentRegistry::sent(), root: Some(root), ..Self::default() };
         }
-        let Some((gone, told)) = parse(state, self.types.len()) else { return false };
+        let new: Vec<Entity> = predicted(world, root).filter(|e| !self.made_with.contains_key(e)).collect();
+        for entity in new {
+            let types = self.types.iter().enumerate();
+            let with = types.filter(|(_, sent)| world.stamp(entity, sent.component).is_some());
+            let with = with.map(|(i, sent)| (i, component(world, root, entity, sent))).collect();
+            self.made_with.insert(entity, with);
+        }
+    }
+
+    /// Make the scene on `root` what `state` says: before a step, the world being as of the
+    /// state's tick, as far as this client steps it itself ([`World::load_snapshot`]). What of that
+    /// was wrong is put right, and returned. `None`: the state is nonsense, and nothing changed.
+    pub fn read(&mut self, world: &mut World, root: Entity, state: &[u8]) -> Option<Corrected> {
+        self.follow(world, root);
+        let (gone, told) = parse(state, self.types.len())?;
         let mut names = SharedNames::new(world, root);
         for name in &gone {
             if let Some(entity) = names.find(world, name) {
@@ -306,18 +340,70 @@ impl StateReader {
                 world.insert(entity, Parent::new(parent));
             }
         }
+        let mut own: HashMap<Entity, HashMap<usize, &[u8]>> = HashMap::new();
         for t in &told {
-            let Some(entity) = names.find(world, &t.name).filter(|&e| !world.is_predicted(e)) else { continue };
+            let Some(entity) = names.find(world, &t.name) else { continue };
+            if world.is_predicted(entity) {
+                own.insert(entity, t.components.iter().copied().collect());
+                continue;
+            }
             for &(i, bytes) in &t.components {
                 self.component(world, &mut names, entity, i, bytes);
             }
         }
+        let corrected = self.correct(world, &mut names, &own);
+        world.place_again(std::mem::take(&mut self.moved));
         self.told.retain(|(e, _), _| world.contains(*e));
-        true
+        self.now.retain(|(e, _), _| world.contains(*e));
+        self.made_with.retain(|e, _| world.contains(*e));
+        Some(corrected)
+    }
+
+    /// Make this client's own what the host has: what `told` says, else as they were made.
+    fn correct(&mut self, world: &mut World, names: &mut SharedNames, told: &HashMap<Entity, HashMap<usize, &[u8]>>) -> Corrected {
+        let mut corrected = Corrected::default();
+        let root = names.root;
+        for entity in predicted(world, root).collect::<Vec<_>>() {
+            for i in 0..self.types.len() {
+                let sent = &self.types[i];
+                if sent.goes_back || sent.component == TypeId::of::<Jump>() {
+                    continue;
+                }
+                let stamp = world.stamp(entity, sent.component);
+                let said = told.get(&entity).and_then(|told| told.get(&i).copied());
+                let want = said.or_else(|| self.made_with.get(&entity)?.get(&i).map(Vec::as_slice)).unwrap_or_default();
+                let right = match stamp {
+                    None => want.is_empty(),
+                    Some(stamp) => {
+                        let now = self.now.entry((entity, i)).or_insert_with(|| (stamp, component(world, root, entity, sent)));
+                        if now.0 != stamp {
+                            *now = (stamp, component(world, root, entity, sent));
+                        }
+                        now.1 == want
+                    }
+                };
+                if right {
+                    continue;
+                }
+                let place = |world: &World| world.get::<Transform>(entity).map(|t| t.translation);
+                let was = place(world);
+                let want = want.to_vec();
+                self.told.remove(&(entity, i));
+                self.component(world, names, entity, i, &want);
+                corrected.components += 1;
+                if let (Some(was), Some(is)) = (was, place(world)) {
+                    corrected.furthest = corrected.furthest.max(was.distance(is));
+                }
+            }
+        }
+        corrected
     }
 
     fn component(&mut self, world: &mut World, names: &mut SharedNames, entity: Entity, i: usize, bytes: &[u8]) {
         let sent = &self.types[i];
+        if sent.component == TypeId::of::<Transform>() && self.told.get(&(entity, i)).is_none_or(|told| told != bytes) {
+            self.moved.push(entity);
+        }
         // What goes with the step is written by the steps here too.
         if !sent.goes_back && self.told.get(&(entity, i)).is_some_and(|told| told == bytes) {
             return;
@@ -518,9 +604,9 @@ mod tests {
         }
         host.insert(h_monster, Chases(h_player));
         host.insert(h_monster, Note(1));
-        assert!(reader.read(&mut guest, root, &writer.write(&host)));
+        assert!(reader.read(&mut guest, root, &writer.write(&host)).is_some());
         let health = |guest: &World| [monster, player, local].map(|e| guest.get::<Health>(e).unwrap().0);
-        assert_eq!(health(&guest), [f32::INFINITY, 10.0, 10.0], "not its own player, nor what's local");
+        assert_eq!(health(&guest), [f32::INFINITY, f32::INFINITY, 10.0], "not what's local");
         assert_eq!(guest.get::<Chases>(monster), Some(&Chases(player)), "the entity of the same name");
         assert_eq!(guest.get::<Note>(monster), None);
         // Taken away; and the one after may be the first that arrives.
@@ -528,10 +614,10 @@ mod tests {
         writer.write(&host);
         host.remove::<Health>(h_monster);
         let state = writer.write(&host);
-        assert!(reader.read(&mut guest, root, &state));
+        assert!(reader.read(&mut guest, root, &state).is_some());
         assert_eq!((guest.get::<Chases>(monster), guest.get::<Health>(monster)), (None, None));
         let (mut late, [late_root, late_monster, ..]) = client(3);
-        assert!(StateReader::default().read(&mut late, late_root, &state));
+        assert!(StateReader::default().read(&mut late, late_root, &state).is_some());
         assert_eq!(late.get::<Health>(late_monster), None);
     }
 
@@ -558,7 +644,7 @@ mod tests {
 
         let before = guest.len();
         for _ in 0..2 {
-            assert!(reader.read(&mut guest, root, &writer.write(&host)));
+            assert!(reader.read(&mut guest, root, &writer.write(&host)).is_some());
             assert_eq!(guest.len(), before + 2, "each once, and not the tile");
         }
         let (arrow, _) = guest.storage::<Health>().unwrap().iter().find(|(_, h)| h.0 == 1.0).unwrap();
@@ -579,12 +665,12 @@ mod tests {
         guest.despawn(own);
 
         host.despawn(h_arrow);
-        assert!(reader.read(&mut guest, root, &writer.write(&host)));
+        assert!(reader.read(&mut guest, root, &writer.write(&host)).is_some());
         assert_eq!((guest.contains(arrow), guest.contains(bow), guest.contains(player)), (false, true, true));
         assert_eq!(guest.get::<Chases>(bow), Some(&Chases(arrow)), "at what's gone, as at the host's");
         // One of the scene's own.
         host.despawn(h_monster);
-        assert!(reader.read(&mut guest, root, &writer.write(&host)));
+        assert!(reader.read(&mut guest, root, &writer.write(&host)).is_some());
         assert_eq!((guest.contains(monster), guest.contains(player)), (false, true));
     }
 
@@ -603,7 +689,7 @@ mod tests {
         (0..state.len()).for_each(|end| {
             reader.read(&mut guest, root, &state[..end]);
         });
-        assert!(!reader.read(&mut guest, root, &state[..state.len() - 1]));
+        assert_eq!(reader.read(&mut guest, root, &state[..state.len() - 1]), None);
         // Every byte another.
         for (i, by) in (0..state.len()).flat_map(|i| [1, 0x80, 0xff].map(|by| (i, by))) {
             let mut wrong = state.clone();
@@ -611,8 +697,38 @@ mod tests {
             StateReader::default().read(&mut guest, root, &wrong);
         }
         let (mut guest, [root, monster, ..]) = client(7);
-        assert!(StateReader::default().read(&mut guest, root, &state));
+        assert!(StateReader::default().read(&mut guest, root, &state).is_some());
         assert_eq!(guest.get::<Health>(monster), Some(&Health(3.0)));
+    }
+
+    #[test]
+    fn a_wrong_guess_is_put_right() {
+        let (mut host, [h_root, _, h_player, _]) = scene(0);
+        let (mut guest, [root, monster, player, _]) = client(7);
+        let (mut writer, mut reader) = (StateWriter::default(), StateReader::default());
+        writer.follow(&host, h_root);
+        reader.follow(&guest, root);
+        // The same in both: nothing to put right.
+        for (world, e) in [(&mut host, h_player), (&mut guest, player)] {
+            world.insert(e, Health(4.0));
+        }
+        let state = writer.write(&host);
+        assert_eq!(reader.read(&mut guest, root, &state), Some(Corrected::default()));
+        // Another value; one the host hasn't; one the host took away.
+        guest.insert(player, Health(5.0));
+        guest.insert(player, Chases(monster));
+        guest.remove::<PlayedBy>(player);
+        guest.insert(player, PlayedBy { player: 2 });
+        assert_eq!(reader.read(&mut guest, root, &state).unwrap().components, 2);
+        assert_eq!((guest.get::<Health>(player), guest.get::<Chases>(player)), (Some(&Health(4.0)), None));
+        // Never touched at the host: as it was made.
+        let (host, [h_root, ..]) = scene(0);
+        let mut writer = StateWriter::default();
+        writer.follow(&host, h_root);
+        let state = writer.write(&host);
+        assert_eq!(reader.read(&mut guest, root, &state).unwrap().components, 1);
+        assert_eq!(guest.get::<Health>(player), Some(&Health(10.0)));
+        assert_eq!(reader.read(&mut guest, root, &state), Some(Corrected::default()));
     }
 
     #[test]

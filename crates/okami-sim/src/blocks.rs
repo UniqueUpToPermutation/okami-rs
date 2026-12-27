@@ -17,7 +17,7 @@ use okami_visual::{
 };
 use glam::Vec4;
 
-use crate::{CHANGE_SCENE, ChangeScene, EMPTY_RENDER_DELTA, FollowHost, HOSTS_STATE, ROLE, SceneState, ScenePlay, ScenePlaying, SCENE_CHANGED, SCENE_PLAYING, SCENE_STARTED, SIM_CLOCK, SIM_STEP, START_SCENE, STEP_KIND, SimSettings, SimStep, StepKind, TIMING, Timing, module::TICK_RATES};
+use crate::{CHANGE_SCENE, ChangeScene, EMPTY_RENDER_DELTA, Follow, FollowHost, HOSTS_STATE, INPUT_SPARE, InputSpare, ROLE, SceneState, ScenePlay, ScenePlaying, SCENE_CHANGED, SCENE_PLAYING, SCENE_STARTED, SIM_CLOCK, SIM_STEP, START_SCENE, STEP_KIND, SimSettings, SimStep, StepKind, TIMING, Timing, module::TICK_RATES};
 
 /// The sim workstream, with an ECS of its own (see
 /// [`workstream_with`]).
@@ -123,6 +123,13 @@ impl StepClock {
         if self.even.is_some_and(|(from, ..)| step >= from) {
             self.next.index = step + 1;
         }
+    }
+
+    /// The next step is the one after `step`, whatever it would have been: another's numbers.
+    /// The time goes on.
+    pub fn jump_after(&mut self, step: u64) {
+        self.next.index = step + 1;
+        self.even = None;
     }
 
     /// From 0 again: the next step is the first.
@@ -460,7 +467,7 @@ impl DefaultScene {
     fn start(&mut self, io: &Io, scene: &Resource<Prefab>, play: Option<u64>) {
         self.played = play.unwrap_or(self.played + 1);
         let root = io.write(self.instantiate).instantiate(scene, None);
-        io.write(self.plays).set(root, ScenePlay { number: self.played, from_host: play.is_some() });
+        io.write(self.plays).set(root, ScenePlay { number: self.played, from_host: play.is_some(), in_step: false });
         io.send(self.playing, ScenePlaying { scene: scene.path().to_string(), play: self.played });
     }
 
@@ -547,8 +554,10 @@ impl Block for DefaultScene {
 /// - A tick starts when it's due ([`TickClock`]), without waiting for the
 ///   renderer, which draws between the last two. Each is exactly as long:
 ///   `server_tick_rate` a second, or the rate mailed.
-/// - On a client, a tick begins by making the world what the host said of its next one
-///   ([`HOSTS_STATE`], [`FollowHost`]).
+/// - On a client, a tick begins by going back to the host's next state ([`HOSTS_STATE`]) and
+///   stepping again from there ([`FollowHost`]): several steps, of which only the last is sent
+///   to the renderer. Ticks come a little faster or slower, to be ahead of the host by what
+///   the network takes ([`INPUT_SPARE`]).
 /// - Until one is due, a step only sleeps: its Parallel phase is skipped
 ///   ([`RUN_PARALLEL`]). If another is due already, it asks for one more step
 ///   at once ([`STEP_AGAIN`]). Behind by more than `max_dt`, what was missed
@@ -585,6 +594,9 @@ pub struct SimBegin {
     /// The host's states, to follow (a client's).
     #[inbox(capacity = 16, provides = HOSTS_STATE)]
     pub states: Inbox<SceneState>,
+    /// How early this client's input comes to the host.
+    #[inbox(capacity = 16, provides = INPUT_SPARE)]
+    pub spare: Inbox<InputSpare>,
     follow: FollowHost,
     /// Applied deltas, back from the renderer.
     #[inbox(capacity = self.deltas, provides = DRAWN)]
@@ -649,6 +661,7 @@ impl SimBegin {
             timing: Inbox::default(),
             role: Inbox::default(),
             states: Inbox::default(),
+            spare: Inbox::default(),
             follow: FollowHost::default(),
             drawn: Inbox::default(),
             empty_render_delta: Out::default(),
@@ -705,8 +718,6 @@ impl SimBegin {
         let step = self.clock.tick(self.max_dt, fixed);
         *io.write(self.time) = WorldTime { frame: fixed.map(|_| step.index), unnumbered: fixed.is_none(), ..WorldTime::default() };
         *io.write(self.step) = step;
-        // End sends the renderer this step's changes.
-        self.out += 1;
         step
     }
 
@@ -714,7 +725,8 @@ impl SimBegin {
     /// so that what's pressed meanwhile is in the tick (a step's mail is what
     /// had come when it began).
     fn tick(&mut self, io: &Io, period: Duration) {
-        let wait = self.ticks.wait(Instant::now());
+        // (A client's steps on the way to a tick are all part of that one.)
+        let wait = if self.follow.is_on_its_way() { Duration::ZERO } else { self.ticks.wait(Instant::now()) };
         let begins = wait.is_zero();
         if !begins {
             let _ = io.sleep(wait);
@@ -729,10 +741,32 @@ impl SimBegin {
         self.collect(io);
         // More than usual came back after a stall.
         self.pool.truncate(MOST_SPARE);
+        let (follow, renumbered) = self.follow.begin(&mut self.ecs.world_mut());
+        self.ecs.world_mut().hold_deltas(follow == Follow::Again);
+        if renumbered && let Some(frame) = self.ecs.world().frame() {
+            self.clock.jump_after(frame);
+        }
+        let most = Duration::from_secs_f32(self.max_dt).max(period);
+        match follow {
+            Follow::Tick => {}
+            Follow::Again => {
+                self.step(io, Some(period.as_secs_f32()));
+                *io.write(self.again) = true;
+                *io.write(self.start) = None;
+                return;
+            }
+            Follow::Stand => {
+                self.follow.stood();
+                self.ticks.take(Instant::now(), period, most);
+                *io.write(self.run) = false;
+                return;
+            }
+        }
         let step = self.step(io, Some(period.as_secs_f32()));
-        self.follow.tick(&mut self.ecs.world_mut(), step.index);
+        // End sends the renderer this step's changes.
+        self.out += 1;
         let now = Instant::now();
-        let due = self.ticks.take(now, period, Duration::from_secs_f32(self.max_dt).max(period));
+        let due = self.ticks.take(now, self.follow.next_in(step.index, period), most);
         *io.write(self.kind) = StepKind::Tick { due, period };
         *io.write(self.again) = self.ticks.wait(now).is_zero();
         *io.write(self.empty_render_delta) = self.pool.pop();
@@ -758,6 +792,7 @@ impl Block for SimBegin {
             self.ecs.world_mut().set_role(role);
         }
         io.receive(self.states).for_each(|state| self.follow.hear(state));
+        io.receive(self.spare).for_each(|spare| self.follow.hear_spare(spare));
         if let Some(period) = self.period {
             return self.tick(io, period);
         }
@@ -783,6 +818,9 @@ impl Block for SimBegin {
         *io.write(self.empty_render_delta) = self.pool.pop();
         *io.write(self.start) = self.scene.take();
         self.step(io, self.fixed_dt);
+        // End sends the renderer this step's changes.
+        self.out += 1;
+        self.ecs.world_mut().hold_deltas(false);
     }
 }
 
@@ -873,9 +911,14 @@ impl Block for SceneClock {
             }
             (Some(start), true) => SimStep { time: clock.time - start, ..clock },
         };
-        *io.write(self.step) = step;
         let scenes = io.read(self.scenes);
         let scenes = scenes.view();
+        // Played together, the scene's own time: every program's is the same in a tick, and goes
+        // back with it.
+        let shared = scenes.world().filter(|w| w.role() != Role::Alone && clock.numbered && step.time > 0.0);
+        let shared = shared.and_then(|w| w.get::<SceneTime>(w.storage::<ScenePlay>()?.entities().first().copied()?));
+        let step = shared.map_or(step, |time| SimStep { time: time.0, ..step });
+        *io.write(self.step) = step;
         let recolour = self.given != Some(self.clear_color);
         self.given = Some(self.clear_color);
         let mut set = io.write(self.globals);

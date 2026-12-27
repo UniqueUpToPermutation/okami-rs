@@ -233,7 +233,7 @@ fn a_host_stands_nonsense_and_refuses_another_game() {
     let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
     socket.connect((Ipv4Addr::LOCALHOST, port)).unwrap();
-    for nonsense in [&b""[..], b"hello", b"okam", b"okam\x04\x00{\"Join\":", &[0xff; 1200]] {
+    for nonsense in [&b""[..], b"hello", b"okam", b"okam\x05\x00{\"Join\":", &[0xff; 1200]] {
         socket.send(nonsense).unwrap();
     }
     let mut buffer = [0; 2048];

@@ -55,6 +55,10 @@ blocks, port marks, order edges and `MergeMode::Drain`
   `add_state`), which only the same build agrees on.
 - `World::shared_name(root, e)` and `SharedNames::find`: an entity's name in every program (serde), for
   anything else that's sent; `to_bytes`/`from_bytes`: any serde value, compactly, safe to read.
+- `StateReader::read` also puts right what the client steps itself, by comparing bytes (`correct`); what the
+  state doesn't mention is as `follow` first saw it. The world must be as of the state's tick. Entities
+  given another `Transform` are placed again (`place_again`), as the step before would have.
+- For steps on the way to one that's drawn: `World::hold_deltas`, `World::resume_frames`.
 - On a client `World::is_followed(e)` (shared, not predicted): database store drops writes of
   the *sent* types to it, spawns under it and its despawn, but not for what's `Component::MADE`. A type
   that isn't sent may be written: it's each program's own (the grid keeper's notes).

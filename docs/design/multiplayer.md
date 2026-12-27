@@ -426,24 +426,42 @@ Two different questions:
 They differ: a crate last moved at tick 90 and confirmed by the snapshot of tick
 100 was written at 90, and is as of 100.
 
-## 6. A client's tick
+## 6. A client's tick (built)
 
-1. Snapshots have arrived: take the newest, of tick **S**. Older ones are dropped.
-2. Load it: everything shared becomes exactly it.
-3. Step S + 1 up to the client's tick, what's predicted, each with the input
-   signals recorded for it.
-4. Read the controller, record it, send it, and step the new tick.
-5. Send the renderer one delta, for the result only.
+The sim's `follow.rs` (`FollowHost`, in its Begin). Ticks are numbered as the host's, from the first
+state of a scene on.
 
-**How far ahead:** the input for tick N must reach the server before it steps N.
-So the client is ahead of the snapshot it sees by a round trip plus a little for
-jitter: at 60 ticks a second and 100 ms, about 6 + 2 ticks. The server says how
-early each input came, and the client runs very slightly faster or slower to
-stay there.
+1. The host's next state, of tick **S**, is taken: a few wait, so uneven arrival isn't seen.
+2. The world goes back to S: a snapshot is kept of each tick since. Only what this client
+   steps itself goes back; what isn't predicted stays as the host said last.
+3. The state is written into it. What was guessed right is the same already; else it's put
+   right (`Corrected`), what the host doesn't mention being as the scene was made with.
+4. S + 1 up to the client's tick is stepped, each with the input recorded for it, then the new
+   tick, whose input is sent. Each is a whole step of the sim; only the last is drawn, and
+   only in it are local entities stepped.
+
+No state here: the tick is stepped, and nothing put right. None for 30 ticks: it stands still.
+
+**How far ahead** (owner: "can we have the amount the client runs ahead depend on the latency?"): as
+far as the network takes. The input for tick N must reach the host before it steps N. The
+client says each tick where it is, and the host answers how early that came (`Got`, `InputSpare`).
+`Lead` keeps a second and a half of those, and has all but the latest few come a tick early:
+
+- **A little off:** ticks come up to 5% faster or slower. **More than two ticks late:** forward at once.
+- **So it needs no latency, nor clocks that agree**, and an uneven network gets more than an even one.
+- **Its own changes** are only heard of a round trip later, so what's heard is taken as if they
+  hadn't been made. Else it would correct twice, and swing.
+- **At most 30 ticks** ahead of the state (0.5 s at 60 a second): each is stepped again every tick.
+  Further away, input comes late, and the host's state puts it right.
+
+**Measured** (`app/tests/network.rs`, two programs on one computer, 60 ticks a second): 7 ticks ahead of the
+state with nothing pretended, about 14 at a 120–160 ms round trip with 5% lost, 26 at 240–360 ms with 20% lost.
+Of the first's 352 states 2 found something wrong, of the last's 221 18, by 0.18 at most, while
+the two players ran into each other. Once both let go, all is the same in both to the last digit.
 
 **A wrong guess** puts things somewhere else at once: another player turned round,
 and is now half a metre from where they were drawn. The sim takes the server's word
-immediately; the renderer hides the jump by drawing the difference and letting it
+immediately. To come: the renderer hides the jump by drawing the difference and letting it
 shrink away over a few frames. Only what's drawn is eased, never the sim's state.
 
 **Two players bumping into each other** is where guesses go wrong most: each client
@@ -453,9 +471,9 @@ two runners sent at each other, with delay and loss. Once input stops, both clie
 must come to exactly the server's state. How far each correction moved a player is
 measured, to see whether a change made it better or worse.
 
-**What it costs:** with a snapshot every tick, always rewinding, a client steps
-about 9 times a tick in that example. The platformer can afford it; a scene with
-much more in it is why §7 follows.
+**What it costs:** with a state every tick, always going back, a client steps as many times a
+tick as it's ahead. The platformer's step takes 1.1 ms in a debug build, so 13 of them nearly a whole tick. A
+client that can't keep up (`MOST_TIME`) goes back every other tick only. §7 is how to do less.
 
 ## 7. History (begun)
 
@@ -500,9 +518,7 @@ after it, and here the newest makes the older worthless. What UDP leaves to us:
 answered, gets the lowest number free, follows the host's scene and who's playing, and is gone
 after 5 s of silence. `OKAMI_PRETEND=100,20,5` has what a program sends take 100 to 120 ms, and
 loses 5% of it. The host's shared state goes to everybody each tick, and what each client's player
-does goes to the host, so everybody is seen in every window. **Not yet: a correction** (§6). A client's own
-runner is stepped by the client alone, so once the two disagree (it was pushed, its input came
-late) it stays elsewhere than in the other windows.
+does goes to the host, so everybody is seen in every window. A client steps its own player ahead, and is put right (§6).
 
 **The same game only** (owner: "We should probably also check that the server and client have the
 same binary somehow"). Whoever asks to join says which build it is (`Build`), and the host
@@ -529,8 +545,7 @@ state across the udp connection?"). After each tick, the state of every `Server`
 - **On a client, each of the host's ticks is a tick**: a few states wait (two to begin with), so that
   uneven arrival isn't seen. They're written as the tick begins, so the renderer draws
   between them as between its own.
-- **The client's own predicted entities aren't touched yet**: that's for its tick (§6), when what
-  comes is loaded and the ticks since are stepped again.
+- **The client's own predicted entities** go back to the state's tick, and are stepped again (§6).
 
 **Not sent:** where a behaviour is (its variables) and an animation's playhead, which come to matter only
 if a client is to go on from there; an entity of the scene file put under another parent.
@@ -542,18 +557,14 @@ host, by the tick and wave it entered in, the entities by their shared names.
 
 - **Each once, in order, none lost.** The client says all the host hasn't confirmed, every 15 ms,
   numbered; the host takes the next number and answers how many it has (`Inputs`, `Got`).
-- **As far apart as they were sent.** How long a jump was held matters, and messages come unevenly. So a
-  player's first signal waits 2 ticks at the host, and the rest keep their distance from it.
-  One that comes too late is heard at once, and those after it that much later too; more
-  than 8 ticks behind, it catches up.
+- **In the host's tick of the same number**, for which it's early (§6). One that comes too late is heard at
+  once, and the client is put right.
 - **Only to one's own player.** The client doesn't send anything else, and says so in its log; the host
   doesn't hear it. It hears no sender either: that's an entity of the client's.
-- **What isn't there yet:** the client's ticks aren't numbered as the host's. Once it runs ahead (§6), a signal
-  is for the host's tick of the same number, and the wait goes.
 - **Known:** whoever is gone with a key held down never lets go of it. Their runner is off, but if
   they join again it runs until they press a key.
 
-**Next:** the client's tick (§6).
+**Next:** a jump pad and the spikes (§3), what the host sends once (a hit), a correction eased.
 
 ## Steps
 
@@ -571,7 +582,7 @@ host, by the tick and wave it entered in, the entities by their shared names.
 4. **History** (§7): rewind only when wrong, send only changes.
    *(Changed, 2026-12-26: two programs on one computer over a real socket, not two clients in one
    process (§8), before the jump pad and the spikes. Built: hosting, joining, following the
-   host's scene and players, the host's state, the clients' input. Next: a client's tick (§6).)*
+   host's scene and players, the host's state, the clients' input, a client's tick (§6). Next: the jump pad and the spikes.)*
 5. **A real network, for browsers.** A browser can't use plain UDP: WebSocket (simple, but one
    lost message holds up the rest) or WebTransport.
 
