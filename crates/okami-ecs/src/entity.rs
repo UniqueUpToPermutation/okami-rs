@@ -68,8 +68,26 @@ impl Entity {
         Self { index, generation: 0 }
     }
 
+    /// One that no world ever has: what an entity that can't be found is.
+    pub(crate) const NOBODY: Self = Self { index: u32::MAX, generation: PLACEHOLDER - 1 };
+
     pub(crate) fn placeholder() -> Self {
         Self { index: NEXT_PLACEHOLDER.fetch_add(1, Ordering::Relaxed), generation: PLACEHOLDER }
+    }
+}
+
+/// Only for the state sent to others ([`ComponentRegistry::add_state`](crate::ComponentRegistry::add_state)),
+/// which writes places in a list of names instead of these. An entity's number means nothing
+/// in a file or in another process.
+impl serde::Serialize for Entity {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_u64(self.to_bits())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for Entity {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        u64::deserialize(deserializer).map(Self::from_bits)
     }
 }
 

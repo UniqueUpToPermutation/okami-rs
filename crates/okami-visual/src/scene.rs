@@ -135,6 +135,7 @@ pub fn register_components(registry: &mut ComponentRegistry) -> Result<(), Compo
     registry.add::<TextDraw>("TextDraw")?;
     registry.add::<TextString>("TextString")?;
     registry.add::<Pose>("Pose")?;
+    registry.add_state::<InstanceValues>("InstanceValues")?;
     registry.add_with_defaults::<Camera>("Camera")?;
     registry.add_with_defaults::<CullCamera>("CullCamera")?;
     registry.add::<Sky>("Sky")?;
@@ -225,6 +226,24 @@ impl InstanceValues {
 }
 
 impl Component for InstanceValues {}
+
+/// Each field by its name, and its numbers (one to four): for the state sent to others.
+impl serde::Serialize for InstanceValues {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_map(self.0.iter().map(|(name, value)| (name.text(), &value.data[..value.kind.components()])))
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for InstanceValues {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let fields = std::collections::BTreeMap::<String, Vec<f32>>::deserialize(deserializer)?;
+        let field = |(name, numbers): (String, Vec<f32>)| {
+            let value = ParamValue::from_numbers(&numbers).ok_or_else(|| serde::de::Error::invalid_length(numbers.len(), &"1 to 4 numbers"))?;
+            Ok((ParamName::intern(&name), value))
+        };
+        fields.into_iter().map(field).collect::<Result<_, _>>().map(Self)
+    }
+}
 
 /// What belongs to the whole scene, kept by the sim: one entity has it (a
 /// scene without one draws with the defaults). The camera and the sky are

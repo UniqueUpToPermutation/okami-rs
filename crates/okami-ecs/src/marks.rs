@@ -9,7 +9,7 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Children, Component, Entity, Parent, World, WorldTransform};
+use crate::{Children, Component, ComponentRegistry, Entity, Parent, World, WorldTransform};
 
 /// On an entity everybody playing shares: the host's is the truth. It and
 /// everything under it, but for what's [`Client`].
@@ -146,6 +146,23 @@ impl World {
 
     pub fn set_role(&mut self, role: Role) {
         self.role = role;
+        self.hosts = match role {
+            Role::Client { .. } => ComponentRegistry::sent().into_iter().map(|sent| sent.component).collect(),
+            _ => HashSet::new(),
+        };
+    }
+
+    /// Whether `entity` is as the host says, not stepped here: this is a client, and
+    /// it's shared, and not predicted.
+    pub fn is_followed(&self, entity: Entity) -> bool {
+        matches!(self.role, Role::Client { .. }) && !self.is_local(entity) && !self.is_predicted(entity)
+    }
+
+    /// Whether this step mustn't make `entity`, or take it away: it's
+    /// [left alone](Self::is_left_alone), or the host's to do (but each program makes what's
+    /// made from components, like a grid's tiles).
+    pub(crate) fn is_out_of_reach(&self, entity: Entity) -> bool {
+        self.is_left_alone(entity) || (self.is_followed(entity) && !self.is_made(entity))
     }
 
     /// Whether the signals of the controllers here reach `entity`. Played alone,
@@ -172,14 +189,28 @@ impl World {
         self.again && self.is_local(entity)
     }
 
-    /// Whether this step's writes of `T` to `entity` are dropped.
+    /// Whether this step's writes of `T` to `entity` are dropped: it's
+    /// [left alone](Self::is_left_alone), or [follows the host](Self::is_followed) and `T` is
+    /// what the host sends. (What it doesn't is each program's own, on any entity: what
+    /// a block notes there for itself.)
     pub(crate) fn drops<T: Component>(&self, entity: Entity) -> bool {
-        !T::GOES_BACK && TypeId::of::<T>() != TypeId::of::<WorldTransform>() && self.is_left_alone(entity)
+        self.drops_type(entity, TypeId::of::<T>(), T::GOES_BACK)
+    }
+
+    pub(crate) fn drops_type(&self, entity: Entity, ty: TypeId, goes_back: bool) -> bool {
+        if goes_back || ty == TypeId::of::<WorldTransform>() {
+            return false;
+        }
+        self.is_left_alone(entity) || (self.hosts.contains(&ty) && self.is_followed(entity) && !self.is_made(entity))
     }
 
     /// The frame is `frame` now: is it one that was stepped already? From 0
     /// again is another game.
     pub(crate) fn note_frame(&mut self, frame: u64) {
+        if self.frame == Some(frame) {
+            // Still the same one: its step began by changing the world itself.
+            return;
+        }
         self.again = frame != 0 && self.newest.is_some_and(|newest| frame <= newest);
         if !self.again {
             self.newest = Some(frame);

@@ -1,13 +1,16 @@
 //! What's said over the network ([`ToHost`], [`ToGuest`]), and how it's written in
 //! a datagram.
 
-use crate::Build;
+use std::collections::BTreeMap;
 
+use okami_sim::SceneState;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
+
+use crate::Build;
 
 /// Changes with what a message means: two programs of different versions don't
 /// play together.
-pub const VERSION: u16 = 2;
+pub const VERSION: u16 = 3;
 
 /// The most bytes in one datagram: what passes any usual network whole (1,500 less
 /// what the networks on the way add). A bigger one is cut up on the way, and lost
@@ -42,6 +45,97 @@ pub enum ToGuest {
     Now { run: u64, number: u64, play: u64, scene: Option<String>, players: Vec<u32> },
 }
 
+/// A piece of a tick's state, from the host. States are too big for one datagram, so each
+/// goes in as many as it takes; if one is lost, that tick's is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Piece {
+    pub play: u64,
+    pub tick: u64,
+    /// Which one this is, of how many.
+    pub index: u16,
+    pub count: u16,
+    pub bytes: Vec<u8>,
+}
+
+/// In front of a [`Piece`], where another message's JSON begins.
+const PIECE: u8 = 0;
+/// A piece's datagram, but for its bytes: magic, version, [`PIECE`], play, tick, index, count.
+const PIECE_HEAD: usize = 4 + 2 + 1 + 8 + 8 + 2 + 2;
+
+/// `state` in datagrams. None: it's too big for any number of them.
+pub fn encode_state(state: &SceneState) -> Vec<Vec<u8>> {
+    let pieces: Vec<&[u8]> = state.bytes.chunks(MAX_DATAGRAM - PIECE_HEAD).collect();
+    let Ok(count) = u16::try_from(pieces.len()) else {
+        log::warn!("network: a state of {} bytes is too big to send", state.bytes.len());
+        return Vec::new();
+    };
+    let datagram = |(index, piece): (u16, &[u8])| {
+        let mut bytes = Vec::with_capacity(PIECE_HEAD + piece.len());
+        bytes.extend(MAGIC);
+        bytes.extend(VERSION.to_le_bytes());
+        bytes.push(PIECE);
+        bytes.extend(state.play.to_le_bytes());
+        bytes.extend(state.tick.to_le_bytes());
+        bytes.extend(index.to_le_bytes());
+        bytes.extend(count.to_le_bytes());
+        bytes.extend(piece);
+        bytes
+    };
+    (0..count).zip(pieces).map(datagram).collect()
+}
+
+/// The piece in a datagram, if it's one (of this version).
+pub fn decode_piece(bytes: &[u8]) -> Option<Piece> {
+    let rest = bytes.strip_prefix(&MAGIC)?.strip_prefix(&VERSION.to_le_bytes())?.strip_prefix(&[PIECE])?;
+    let (play, rest) = rest.split_first_chunk::<8>()?;
+    let (tick, rest) = rest.split_first_chunk::<8>()?;
+    let (index, rest) = rest.split_first_chunk::<2>()?;
+    let (count, bytes) = rest.split_first_chunk::<2>()?;
+    let (index, count) = (u16::from_le_bytes(*index), u16::from_le_bytes(*count));
+    let (play, tick) = (u64::from_le_bytes(*play), u64::from_le_bytes(*tick));
+    (index < count).then(|| Piece { play, tick, index, count, bytes: bytes.to_vec() })
+}
+
+/// Puts states together again from their pieces, come in any order.
+#[derive(Debug, Default)]
+pub struct Pieces {
+    /// By play and tick.
+    states: BTreeMap<(u64, u64), Unfinished>,
+}
+
+/// A state of which some pieces haven't come.
+#[derive(Debug)]
+struct Unfinished {
+    pieces: Vec<Option<Vec<u8>>>,
+    missing: usize,
+}
+
+/// States not all here yet, at most: an older one has lost a piece.
+const MOST_UNFINISHED: usize = 8;
+
+impl Pieces {
+    /// The state `piece` was the last of.
+    pub fn add(&mut self, piece: Piece) -> Option<SceneState> {
+        let at = (piece.play, piece.tick);
+        let count = usize::from(piece.count);
+        let state = self.states.entry(at).or_insert_with(|| Unfinished { pieces: vec![None; count], missing: count });
+        // (Another count: nonsense.)
+        let place = state.pieces.get_mut(usize::from(piece.index))?;
+        if place.replace(piece.bytes).is_none() {
+            state.missing -= 1;
+        }
+        if state.missing == 0 {
+            let Unfinished { pieces, .. } = self.states.remove(&at)?;
+            let bytes: Vec<u8> = pieces.into_iter().flatten().flatten().collect();
+            return Some(SceneState { play: at.0, tick: at.1, bytes: bytes.into() });
+        }
+        while self.states.len() > MOST_UNFINISHED {
+            self.states.pop_first();
+        }
+        None
+    }
+}
+
 /// `message` as a datagram.
 pub fn encode(message: &impl Serialize) -> Vec<u8> {
     let mut bytes = MAGIC.to_vec();
@@ -69,10 +163,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_state_goes_in_pieces_in_any_order_twice() {
+        let state = |tick, length: usize| SceneState { play: 3, tick, bytes: (0..length).map(|i| i as u8).collect() };
+        let (big, small) = (state(7, 5000), state(8, 1));
+        let datagrams = encode_state(&big);
+        assert_eq!(datagrams.len(), 5);
+        assert!(datagrams.iter().all(|d| d.len() <= MAX_DATAGRAM && decode::<ToGuest>(d) == Ok(None)));
+        let mut pieces = Pieces::default();
+        let mut add = |datagram: &Vec<u8>| pieces.add(decode_piece(datagram).unwrap());
+        for datagram in datagrams[1..].iter().rev().chain(&datagrams[2..]) {
+            assert_eq!(add(datagram), None);
+        }
+        assert_eq!(add(&encode_state(&small)[0]), Some(small), "the next one is whole first");
+        assert_eq!(add(&datagrams[0]), Some(big));
+        // Never finished: forgotten in the end.
+        (10..200).for_each(|tick| assert_eq!(add(&encode_state(&state(tick, 5000))[0]), None));
+        assert_eq!(pieces.states.len(), MOST_UNFINISHED);
+        assert_eq!(decode_piece(&encode(&ToHost::Leave)), None);
+        assert_eq!(decode_piece(&datagrams[0][..20]), None);
+    }
+
+    #[test]
     fn a_message_survives_and_nonsense_is_nothing() {
         let join = ToHost::Join { run: u64::MAX, build: Build { project: "demo".into(), ..Build::default() } };
         assert_eq!(decode(&encode(&join)), Ok(Some(join.clone())));
-        for nonsense in [&b""[..], b"okam", b"okam\x01", b"okam\x02\x00{", b"hello there"] {
+        for nonsense in [&b""[..], b"okam", b"okam\x01", b"okam\x03\x00{", b"hello there"] {
             assert_eq!(decode::<ToHost>(nonsense), Ok(None), "{nonsense:?}");
         }
         assert_eq!(decode::<ToGuest>(&encode(&join)), Ok(None), "the other end's");

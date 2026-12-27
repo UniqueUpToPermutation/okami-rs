@@ -55,6 +55,8 @@ pub struct World {
     pub(crate) again: bool,
     /// What this program is to the others playing ([`role`](World::role)).
     pub(crate) role: crate::Role,
+    /// While it's a client: the types the host sends.
+    pub(crate) hosts: HashSet<TypeId>,
     /// How far from the previous frame to the newest it's looked at (while
     /// frames are numbered); `None`: at the newest.
     pub(crate) between: Option<f32>,
@@ -517,6 +519,38 @@ impl World {
             .as_any_mut()
             .downcast_mut()
             .expect("storages are keyed by their type")
+    }
+
+    /// Which write `entity`'s component of type `ty` is of: another, another number. `None`: it
+    /// has none.
+    pub(crate) fn stamp(&self, entity: Entity, ty: TypeId) -> Option<u64> {
+        self.storages.get(&ty)?.stamp(entity)
+    }
+
+    /// The types of `entity`'s components, and their names.
+    pub(crate) fn component_types(&self, entity: Entity) -> impl Iterator<Item = (TypeId, &'static str)> + '_ {
+        self.storages.iter().filter(move |(_, s)| s.contains_entity(entity)).map(|(&ty, s)| (ty, s.type_name()))
+    }
+
+    /// What `entity` was made from, if it was ([`Component::made_from`]).
+    pub(crate) fn made_from(&self, entity: Entity) -> Option<(Entity, String)> {
+        self.storages.values().filter(|s| s.is_made()).find_map(|s| s.made_from(entity))
+    }
+
+    /// Whether each program makes `entity` itself, from another's components.
+    pub fn is_made(&self, entity: Entity) -> bool {
+        self.storages.values().any(|s| s.is_made() && s.contains_entity(entity))
+    }
+
+    /// Every entity made from another's components, by what it was made from.
+    pub(crate) fn all_made(&self) -> HashMap<(Entity, String), Entity> {
+        let mut all = HashMap::new();
+        for storage in self.storages.values().filter(|s| s.is_made()) {
+            storage.each_made(&mut |entity, from| {
+                all.insert(from, entity);
+            });
+        }
+        all
     }
 
     /// Staged changes that came to nothing because their entity was gone

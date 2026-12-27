@@ -72,6 +72,7 @@ mod navigation;
 mod players;
 pub mod play;
 mod scene2d;
+mod share;
 mod signals;
 pub mod visualizers;
 pub mod voxel;
@@ -97,6 +98,7 @@ pub use module::{Game, GameFn, SimModule, SimSettings};
 pub use csg::{object_solid, object_solid_cached, registered_face_types, Csg, CsgKeeper, CsgMade, HIDE_BRUSH_MADE, CsgShape, Face, FaceBrush, FaceBrushTypes, FaceMade, FaceUv, MaterialBrush};
 pub use navigation::{NavEdge, NavGraph, NavPath};
 pub use scene2d::Scene2D;
+pub use share::{FollowHost, HOSTS_STATE, SHARED_STATE, SceneState, ShareState};
 pub use players::{PLAYERS, PlayerChange, Players, ROLE};
 pub use signals::{PLAYER_INPUT, PlayerInput, PlayerSignals, SIGNALS, SignalMail, To};
 /// What a game's behaviour blocks are described and given with.
@@ -158,23 +160,44 @@ pub const CHANGE_SCENE: Tag<ChangeScene> = Tag::named("okami_sim::change_scene")
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChangeScene {
     pub scene: String,
-    /// The host plays it now.
+    /// The host plays it now, and it's the scene's play of that number ([`ScenePlay`]).
+    pub from_host: Option<u64>,
+}
+
+/// On a scene's root: which play of a scene it is, counted from the program's start; on a
+/// client, as the host counts. The same scene started again is another, so what's
+/// said of the one before isn't taken for this one's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ScenePlay {
+    pub number: u64,
+    /// It follows a host's, whose number that is.
     pub from_host: bool,
 }
 
-/// Each scene as it starts being played, by its content path: from
+impl okami_ecs::Component for ScenePlay {}
+
+/// A scene started being played.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScenePlaying {
+    /// Its content path.
+    pub scene: String,
+    /// Which play that is ([`ScenePlay`]).
+    pub play: u64,
+}
+
+/// Each scene as it starts being played: from
 /// [`DefaultScene`], for whoever asks (`#[inbox(requests = SCENE_PLAYING)]`: the
 /// network, to tell who joined).
-pub const SCENE_PLAYING: Tag<String> = Tag::named("okami_sim::scene_playing");
+pub const SCENE_PLAYING: Tag<ScenePlaying> = Tag::named("okami_sim::scene_playing");
 
 impl ChangeScene {
     pub fn to(scene: impl Into<String>) -> Self {
-        Self { scene: scene.into(), from_host: false }
+        Self { scene: scene.into(), from_host: None }
     }
 
-    /// The host's: the one its clients follow.
-    pub fn from_host(scene: impl Into<String>) -> Self {
-        Self { scene: scene.into(), from_host: true }
+    /// The host's: the one its clients follow, its `play`th.
+    pub fn from_host(scene: impl Into<String>, play: u64) -> Self {
+        Self { scene: scene.into(), from_host: Some(play) }
     }
 }
 
@@ -272,6 +295,9 @@ pub fn register_components() {
     if let Err(err) = registry.add::<voxel::BrushOverride>("BrushOverride") {
         log::warn!("BrushOverride: {err}");
     }
+    // Made while playing, and sent to others.
+    let state = [registry.add_state::<KinematicMotion>("KinematicMotion"), registry.add_state::<SceneTime>("SceneTime")];
+    state.into_iter().filter_map(Result::err).for_each(|err| log::warn!("{err}"));
     // Dumps write what the brushes made, not the grid (it would make them
     // again on load: design/brushes.md §5).
     // Painted, not typed: Properties doesn't show them (design/brushes.md §4).

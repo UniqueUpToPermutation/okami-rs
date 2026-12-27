@@ -312,7 +312,9 @@ impl<D: Dim> Block for GridKeeper<D> {
         }
         // Run-time edits, in order, after the file's.
         let mut written: HashSet<Entity> = HashSet::new();
-        for SetCells { grid, cells } in sent.iter() {
+        // (A client's own edits of a grid the host sends are the host's to make.)
+        let followed = |grid: Entity| grids.world().is_some_and(|w| w.is_followed(grid));
+        for SetCells { grid, cells } in sent.iter().filter(|sent| !followed(sent.grid)) {
             let (grid, Some(kept)) = (*grid, self.kept.get_mut(grid)) else {
                 log::warn!("{}: an edit for {grid:?}, which has none: dropped", D::COMPONENT);
                 continue;

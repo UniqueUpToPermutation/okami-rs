@@ -34,6 +34,12 @@ impl ParamName {
         let next = names.len() as u32;
         Self(*names.entry(name.to_owned()).or_insert(next))
     }
+
+    /// The name. (Looked for among them all: there are few.)
+    pub(crate) fn text(self) -> String {
+        let names = interner().lock().unwrap_or_else(|p| p.into_inner());
+        names.iter().find(|(_, n)| **n == self.0).map(|(name, _)| name.clone()).unwrap_or_default()
+    }
 }
 
 // ---- values -----------------------------------------------------------------
@@ -73,6 +79,19 @@ pub(crate) struct ParamValue {
 impl ParamValue {
     fn new<T: ParamType>(value: T) -> Self {
         Self { kind: T::KIND, data: value.to_data(), to: None }
+    }
+
+    /// Of one to four numbers.
+    pub(crate) fn from_numbers(numbers: &[f32]) -> Option<Self> {
+        let kind = match numbers.len() {
+            1 => ParamKind::F32,
+            2 => ParamKind::Vec2,
+            3 => ParamKind::Vec3,
+            4 => ParamKind::Vec4,
+            _ => return None,
+        };
+        let data = std::array::from_fn(|i| numbers.get(i).copied().unwrap_or(0.0));
+        Some(Self { kind, data, to: None })
     }
 
     /// `by` of the way from `from` to `to` (another type: at once).

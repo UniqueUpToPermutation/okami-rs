@@ -9,6 +9,7 @@ use std::{
 };
 
 use okami_block::{Block, In, Inbox, Io, Out, Outbox, Ports, SHOULD_LOOP, Tag, Waited};
+use okami_sim::{SHARED_STATE, SceneState};
 
 /// One message on the network, and who it's from (heard) or for (sent).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -19,6 +20,8 @@ pub struct Datagram {
 
 /// What came since the step before.
 pub const HEARD: Tag<Vec<Datagram>> = Tag::named("okami_net::heard");
+/// The states the sim shared since the step before (a host's).
+pub const STATES: Tag<Vec<SceneState>> = Tag::named("okami_net::states");
 /// What this step says.
 pub const OUTGOING: Tag<Vec<Datagram>> = Tag::named("okami_net::outgoing");
 /// What goes out now: what was said, once the pretend network is done with it.
@@ -83,31 +86,38 @@ fn wake(socket: &UdpSocket) {
     }
 }
 
-/// Keeps the `network` workstream asleep until a datagram comes, or it's time
-/// to say something: the network's Begin phase. Hands on what came ([`HEARD`]).
+/// Keeps the `network` workstream asleep until a datagram comes, the sim has a state to
+/// send, or it's time to say something: the network's Begin phase. Hands on what
+/// came ([`HEARD`], [`STATES`]).
 #[derive(Ports)]
 pub struct AwaitPackets {
     /// The longest it sleeps.
     longest: Duration,
     #[inbox]
     pub arrived: Inbox<Datagram>,
+    #[inbox(requests = SHARED_STATE)]
+    pub shared: Inbox<SceneState>,
     #[output(provides = HEARD)]
     pub heard: Out<Vec<Datagram>>,
+    #[output(provides = STATES)]
+    pub states: Out<Vec<SceneState>>,
 }
 
 impl AwaitPackets {
     pub fn new(longest: Duration) -> Self {
-        Self { longest, arrived: Inbox::default(), heard: Out::default() }
+        Self { longest, arrived: Inbox::default(), shared: Inbox::default(), heard: Out::default(), states: Out::default() }
     }
 }
 
 #[okami_block::block]
 impl Block for AwaitPackets {
     fn process(&mut self, io: &Io) {
-        let mut heard = io.write(self.heard);
+        let (mut heard, mut states) = (io.write(self.heard), io.write(self.states));
         heard.clear();
-        if io.wait(self.arrived, Some(self.longest)) != Waited::Interrupted {
+        states.clear();
+        if io.wait_any(&[self.arrived.into(), self.shared.into()], Some(self.longest)) != Waited::Interrupted {
             heard.extend(io.receive(self.arrived));
+            states.extend(io.receive(self.shared));
         }
     }
 }

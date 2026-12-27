@@ -244,11 +244,11 @@ impl Resolve {
     }
 
     /// Everything written: what a step stepped again made that's local goes, since it was
-    /// made the first time, and stayed.
+    /// made the first time, and stayed; and on a client, what the host makes.
     pub fn finish(&self, world: &mut World) {
-        if world.is_again() {
-            let again: Vec<Entity> = self.0.values().copied().filter(|&e| world.is_left_alone(e)).collect();
-            again.into_iter().for_each(|e| {
+        if world.is_again() || matches!(world.role(), crate::Role::Client { .. }) {
+            let extra: Vec<Entity> = self.0.values().copied().filter(|&e| world.is_out_of_reach(e)).collect();
+            extra.into_iter().for_each(|e| {
                 world.despawn(e);
             });
         }
@@ -289,7 +289,7 @@ fn apply_dynamic_store(buffer: &mut dyn Any, world: &mut World, resolve: &mut Re
     for (entity, value) in store.writes.drain(..) {
         let made = entity.is_placeholder();
         let entity = resolve.real(entity);
-        if !made && entity.is_some_and(|entity| world.is_left_alone(entity)) {
+        if !made && entity.is_some_and(|entity| world.drops_type(entity, (*value).as_any().type_id(), false)) {
             continue;
         }
         if !entity.is_some_and(|entity| value.insert_into(world, entity)) {
@@ -340,7 +340,7 @@ fn apply_despawn(buffer: &mut dyn Any, world: &mut World, resolve: &mut Resolve)
     let Some(despawn) = buffer.downcast_mut::<Despawn>() else { return };
     for entity in despawn.entities.drain(..) {
         let entity = resolve.real(entity);
-        if entity.is_some_and(|entity| world.is_left_alone(entity)) {
+        if entity.is_some_and(|entity| world.is_out_of_reach(entity)) {
             continue;
         }
         let gone = entity.is_some_and(|entity| world.despawn(entity));

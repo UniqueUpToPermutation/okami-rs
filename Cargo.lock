@@ -3097,6 +3097,7 @@ version = "0.1.0"
 dependencies = [
  "atomic_refcell",
  "glam 0.34.2",
+ "log",
  "okami-animation",
  "okami-asset",
  "okami-behaviour",

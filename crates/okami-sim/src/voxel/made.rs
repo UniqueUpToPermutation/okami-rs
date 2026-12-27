@@ -195,6 +195,12 @@ pub struct BrushMade {
 }
 
 impl Component for BrushMade {
+    const MADE: bool = true;
+
+    fn made_from(&self) -> Option<(Entity, String)> {
+        Some((self.grid, format!("{:?} {}", self.key, self.name)))
+    }
+
     fn map_entities(&mut self, map: &mut dyn FnMut(Entity) -> Entity) {
         self.grid = map(self.grid);
     }

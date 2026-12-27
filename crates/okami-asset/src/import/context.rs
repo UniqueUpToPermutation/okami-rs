@@ -105,8 +105,8 @@ impl LoadContext {
     }
 
     /// The asset at `path` (in the content folder): the live resource, or
-    /// one requested now. An error if the path isn't one, or no port loads
-    /// `T`.
+    /// one requested now. An error if the path isn't one, or it isn't live and
+    /// no port loads `T`.
     ///
     /// A path starting with `#` is a part of the file being loaded
     /// ([`within`](Self::within)): a scene's generators' or a library's
@@ -127,9 +127,12 @@ impl LoadContext {
         }
         // Cloned out: loading may load (a direct port runs its importer
         // here), and that takes the lock again.
-        let port =
-            self.port::<T>().ok_or_else(|| ContentError::Invalid(format!("{path}: nothing loads a {}", T::KIND)))?;
-        let resource = self.registry.load(&port, path);
+        let resource = match self.port::<T>() {
+            Some(port) => self.registry.load(&port, path),
+            // One that's loaded already can be had without.
+            None => (self.registry.get(path))
+                .ok_or_else(|| ContentError::Invalid(format!("{path}: nothing loads a {}", T::KIND)))?,
+        };
         RECORDING.with(|r| {
             if let Some(list) = r.borrow_mut().as_mut() {
                 list.push(Dependency::from(&resource));

@@ -164,6 +164,15 @@ pub(crate) trait AnyStorage: Send + Sync {
     fn contains_entity(&self, entity: Entity) -> bool;
     /// [`Component::GOES_BACK`].
     fn goes_back(&self) -> bool;
+    /// Which write `entity`'s is of ([`SparseSet::stamp_of`]).
+    fn stamp(&self, entity: Entity) -> Option<u64>;
+    /// [`Component::made_from`].
+    fn made_from(&self, entity: Entity) -> Option<(Entity, String)>;
+    /// Every entity [made](Component::made_from) from another's.
+    fn each_made(&self, each: &mut dyn FnMut(Entity, (Entity, String)));
+    /// [`Component::MADE`].
+    fn is_made(&self) -> bool;
+    fn type_name(&self) -> &'static str;
     /// Give `entity` what it has in `other` (one of the same type).
     fn copy_entity(&mut self, other: &dyn AnyStorage, entity: Entity);
     /// A copy, its values in the same order.
@@ -188,6 +197,25 @@ impl<T: Component> AnyStorage for SparseSet<T> {
     }
     fn goes_back(&self) -> bool {
         T::GOES_BACK
+    }
+    fn stamp(&self, entity: Entity) -> Option<u64> {
+        self.stamp_of(entity)
+    }
+    fn made_from(&self, entity: Entity) -> Option<(Entity, String)> {
+        self.get(entity)?.made_from()
+    }
+    fn each_made(&self, each: &mut dyn FnMut(Entity, (Entity, String))) {
+        self.iter().for_each(|(e, value)| {
+            if let Some(from) = value.made_from() {
+                each(e, from);
+            }
+        });
+    }
+    fn is_made(&self) -> bool {
+        T::MADE
+    }
+    fn type_name(&self) -> &'static str {
+        std::any::type_name::<T>()
     }
     fn copy_entity(&mut self, other: &dyn AnyStorage, entity: Entity) {
         if let Some(other) = other.as_any().downcast_ref::<Self>() {

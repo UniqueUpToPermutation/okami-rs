@@ -288,7 +288,7 @@ impl World {
 /// door to elsewhere): with a fixed tick, it and what's under it aren't drawn
 /// on their way. Set it (to the step's index, say: being written is what
 /// counts) in the step that does it. `BodyCommands::teleport` does.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Jump(pub u64);
 
 impl Component for Jump {}

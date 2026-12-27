@@ -460,6 +460,9 @@ pub struct CsgMade {
 }
 
 impl Component for CsgMade {
+    // (Not told apart: nothing refers to one of an object's meshes.)
+    const MADE: bool = true;
+
     fn map_entities(&mut self, map: &mut dyn FnMut(Entity) -> Entity) {
         self.object = map(self.object);
     }

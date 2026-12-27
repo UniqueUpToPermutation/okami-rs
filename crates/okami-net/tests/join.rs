@@ -11,7 +11,7 @@ use okami_block::{Block, Inbox, Io, Out, Outbox, Ports, SHOULD_LOOP, Workstream}
 use okami_ecs::Role;
 use okami_engine::{Configure, EngineConfig, Module, ModuleConfig, ModuleError, Project, Registry, Runtime, Schedule, Settings};
 use okami_net::{Build, ToGuest, ToHost, encode, decode};
-use okami_sim::{CHANGE_SCENE, ChangeScene, PLAYERS, PlayerChange, ROLE, SCENE_PLAYING, TIMING, Timing};
+use okami_sim::{CHANGE_SCENE, ChangeScene, HOSTS_STATE, SHARED_STATE, SceneState, ScenePlaying, PLAYERS, PlayerChange, ROLE, SCENE_PLAYING, TIMING, Timing};
 
 /// What the sim was told, and the scenes it's to say it plays.
 #[derive(Default, Debug)]
@@ -21,6 +21,10 @@ struct Told {
     scenes: Vec<String>,
     players: Vec<PlayerChange>,
     play: Vec<&'static str>,
+    played: u64,
+    /// The states it's to share, and those of the host's.
+    share: Vec<SceneState>,
+    states: Vec<SceneState>,
 }
 
 #[derive(Ports)]
@@ -35,7 +39,11 @@ struct FakeSim {
     #[inbox(provides = CHANGE_SCENE)]
     scene: Inbox<ChangeScene>,
     #[outbox(provides = SCENE_PLAYING)]
-    playing: Outbox<String>,
+    playing: Outbox<ScenePlaying>,
+    #[outbox(provides = SHARED_STATE)]
+    shared: Outbox<SceneState>,
+    #[inbox(provides = HOSTS_STATE)]
+    hosts: Inbox<SceneState>,
     #[output(provides = SHOULD_LOOP)]
     again: Out<bool>,
 }
@@ -47,10 +55,16 @@ impl Block for FakeSim {
         told.role = io.receive(self.role).last().or(told.role);
         told.timing = io.receive(self.timing).last().or(told.timing);
         told.players.extend(io.receive(self.players));
-        told.scenes.extend(io.receive(self.scene).filter(|s| s.from_host).map(|s| s.scene));
-        for scene in told.play.drain(..) {
-            io.send(self.playing, scene.to_owned());
+        told.scenes.extend(io.receive(self.scene).filter(|s| s.from_host.is_some()).map(|s| s.scene));
+        for scene in std::mem::take(&mut told.play) {
+            told.played += 1;
+            io.send(self.playing, ScenePlaying { scene: scene.to_owned(), play: told.played });
         }
+        // One a step, as a sim's ticks are: of several at once only the newest is sent.
+        if !told.share.is_empty() {
+            io.send(self.shared, told.share.remove(0));
+        }
+        told.states.extend(io.receive(self.hosts));
         *io.write(self.again) = true;
     }
 }
@@ -66,6 +80,8 @@ impl Module for FakeSimModule {
             players: Inbox::default(),
             scene: Inbox::default(),
             playing: Outbox::default(),
+            shared: Outbox::default(),
+            hosts: Inbox::default(),
             again: Out::default(),
         };
         cx.add_workstream("sim", Workstream::build(sim)?, Schedule::Turn(okami_engine::Stage::Simulate))?;
@@ -144,6 +160,12 @@ fn guests_join_follow_the_host_and_leave() {
     assert_eq!(second.told(|t| (t.role, t.timing)), (Some(Role::Client { player: 2 }), fixed));
     assert_eq!(host.told(|t| t.players.clone()), [PlayerChange::Joined(2)]);
 
+    // Each tick's state goes to them, in pieces: one that's lost, that tick's is.
+    let state = |tick| SceneState { play: 1, tick, bytes: vec![tick as u8; 3000].into() };
+    host.told.lock().unwrap().share.extend((0..40).map(state));
+    until(&mut [&mut host, &mut second], "some states come whole", |p| p[1].told(|t| t.states.len() > 3));
+    assert!(second.told(|t| t.states.iter().all(|s| *s == state(s.tick))));
+
     // A third; everybody hears of it. The host goes to another scene, and to it again.
     let mut third = Program::start("demo", &joining);
     host.told.lock().unwrap().play.push("scenes/level.scene.toml");
@@ -191,7 +213,7 @@ fn a_host_stands_nonsense_and_refuses_another_game() {
     let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
     socket.connect((Ipv4Addr::LOCALHOST, port)).unwrap();
-    for nonsense in [&b""[..], b"hello", b"okam", b"okam\x02\x00{\"Join\":", &[0xff; 1200]] {
+    for nonsense in [&b""[..], b"hello", b"okam", b"okam\x03\x00{\"Join\":", &[0xff; 1200]] {
         socket.send(nonsense).unwrap();
     }
     let mut buffer = [0; 2048];

@@ -9,9 +9,9 @@ use std::{
 use okami_block::{Block, In, Io, Out, Outbox, Ports};
 use okami_core::Instant;
 use okami_ecs::Role;
-use okami_sim::{CHANGE_SCENE, ChangeScene, PLAYERS, PlayerChange, ROLE, TIMING, Timing};
+use okami_sim::{CHANGE_SCENE, ChangeScene, HOSTS_STATE, PLAYERS, PlayerChange, ROLE, SceneState, TIMING, Timing};
 
-use crate::{Build, Datagram, HEARD, OUTGOING, SILENCE, TELL_EVERY, ToGuest, ToHost, decode, encode, host::HOSTS_PLAYER};
+use crate::{Build, Datagram, HEARD, OUTGOING, Pieces, SILENCE, TELL_EVERY, ToGuest, ToHost, decode, decode_piece, encode, host::HOSTS_PLAYER};
 
 /// Being in the host's game.
 struct Joined {
@@ -31,6 +31,8 @@ struct Joined {
 ///   host's rate ([`TIMING`]).
 /// - It follows what the host says is: the scene ([`CHANGE_SCENE`]) and who's playing
 ///   ([`PLAYERS`]). Only what's newer than the last heard counts.
+/// - The state of each of the host's ticks goes on to the sim, once all its pieces are here
+///   ([`HOSTS_STATE`]).
 /// - The host silent for [`SILENCE`]: the game goes on alone, and it asks again.
 #[derive(Ports)]
 pub struct Guest {
@@ -50,6 +52,10 @@ pub struct Guest {
     pub players: Outbox<PlayerChange>,
     #[outbox(requests = CHANGE_SCENE)]
     pub scene: Outbox<ChangeScene>,
+    /// The host's states, to the sim.
+    #[outbox(requests = HOSTS_STATE)]
+    pub states: Outbox<SceneState>,
+    pieces: Pieces,
     joined: Option<Joined>,
     /// When it asks, or says it's here, again (`None`: at once).
     say_at: Option<Instant>,
@@ -71,6 +77,8 @@ impl Guest {
             timing: Outbox::default(),
             players: Outbox::default(),
             scene: Outbox::default(),
+            states: Outbox::default(),
+            pieces: Pieces::default(),
             joined: None,
             say_at: None,
             refused: None,
@@ -99,7 +107,7 @@ impl Guest {
                 (joined.heard, joined.number) = (now, number);
                 if let Some(scene) = scene.filter(|_| joined.play != Some(play)) {
                     joined.play = Some(play);
-                    io.send(self.scene, ChangeScene::from_host(scene));
+                    io.send(self.scene, ChangeScene::from_host(scene, play));
                 }
                 self.follow(io, players.into_iter().collect());
             }
@@ -130,6 +138,14 @@ impl Block for Guest {
             if *peer != self.host {
                 continue;
             }
+            if let Some(piece) = decode_piece(bytes) {
+                if self.joined.is_some()
+                    && let Some(state) = self.pieces.add(piece)
+                {
+                    io.send(self.states, state);
+                }
+                continue;
+            }
             match decode(bytes) {
                 Ok(Some(message)) => self.hear(io, message, now),
                 Ok(None) => {}
@@ -139,7 +155,7 @@ impl Block for Guest {
         if self.joined.as_ref().is_some_and(|joined| now.saturating_duration_since(joined.heard) > SILENCE) {
             log::warn!("network: {} isn't heard any more: playing alone, and asking to join again", self.host);
             self.follow(io, BTreeSet::from([HOSTS_PLAYER]));
-            self.joined = None;
+            (self.joined, self.pieces) = (None, Pieces::default());
             io.send(self.role, Role::Alone);
             io.send(self.timing, Timing::Variable);
         }

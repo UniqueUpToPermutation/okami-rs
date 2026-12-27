@@ -175,9 +175,9 @@ One rule follows, and the rest from it:
 > **On a client, of what's shared only the predicted changes by stepping.** The rest of it
 > changes only when a snapshot comes.
 
-**Built** (okami-ecs `marks.rs`: `World::server`, `is_local`, `is_predicted`): what goes back, what's left
-alone when steps are stepped again, what's recorded. To come, with the state: a client leaving
-what isn't predicted alone.
+**Built** (okami-ecs `marks.rs`: `World::server`, `is_local`, `is_predicted`: what goes back, what's left
+alone when steps are stepped again, what's recorded; `is_followed`: what a client leaves to the
+host).
 
 - **It goes down the tree**: what's under a server entity is too, and what a
   server grid's brushes make. The nearest mark counts.
@@ -219,7 +219,7 @@ object. Each side makes its own from the component they come from.
 
 **Ids.** An `Entity` means something only within one process. On the wire an entity
 from a scene file is its scene instance and its place in the file; a spawned one gets
-a number from the server. Something a client spawns ahead of the server has to be
+a number from the server. *(Built: §8.)* Something a client spawns ahead of the server has to be
 matched with the server's when that arrives (open).
 
 ### Players
@@ -499,8 +499,9 @@ after it, and here the newest makes the older worthless. What UDP leaves to us:
 **Built** (okami-net; [its page](../agents/okami-net.md)): whoever joins asks until it's
 answered, gets the lowest number free, follows the host's scene and who's playing, and is gone
 after 5 s of silence. `OKAMI_PRETEND=100,20,5` has what a program sends take 100 to 120 ms, and
-loses 5% of it. **Not yet: what the players do.** Each program still steps its own world, so a
-runner moves only in its own player's window.
+loses 5% of it. The host's shared state goes to everybody each tick, so what the host's player
+does is seen in every window. **Not yet: what the others do**: a client's own runner is stepped
+there only, and at the host it stands still.
 
 **The same game only** (owner: "We should probably also check that the server and client have the
 same binary somehow"). Whoever asks to join says which build it is (`Build`), and the host
@@ -510,10 +511,30 @@ refuses another, saying why in both logs:
   between two platforms it can't be compared: they're let in, with a warning.
 - **The content** (the `content` folder as written, whatever its line ends) and the sim's settings: always.
 
-**Next, the state:** the snapshot's components written as bytes (which cross is said by
-registering them), entities by names both sides understand (their place in the scene file; a
-number from the host for those made while playing). What each side makes itself from a
-component (a grid's tiles) isn't sent.
+### The state
+
+**Built** (okami-ecs `state.rs`; the sim's `share.rs`; owner: "why can you not just send server entity
+state across the udp connection?"). After each tick, the state of every `Server` entity of the scene:
+
+- **What's changed since the scene was made**, not since the tick before: both made it from the
+  same file, so what's still as it was needn't be said. Each state is whole, so any
+  may be lost, and who joins late needs only one. The platformer's: about 1.3 KB, two datagrams.
+- **Which components:** those registered by name. What scene files can hold is; what a game makes
+  while playing (how a jump goes) it registers with `ComponentRegistry::add_state`. The host's log
+  names, once, a game's component on a shared entity that isn't.
+- **Which entity:** by where it's from: its place in the scene file it's of; the host's number, if
+  it was made while playing; or the entity whose components it was made from and a key
+  (`Component::made_from`: a grid's tile and its cell). The last aren't sent, but may be referred to.
+- **On a client, each of the host's ticks is a tick**: a few states wait (two to begin with), so that
+  uneven arrival isn't seen. They're written as the tick begins, so the renderer draws
+  between them as between its own.
+- **The client's own predicted entities aren't touched yet**: that's for its tick (§6), when what
+  comes is loaded and the ticks since are stepped again.
+
+**Not sent:** where a behaviour is (its variables) and an animation's playhead, which come to matter only
+if a client is to go on from there; an entity of the scene file put under another parent.
+
+**Next:** the client's input, then its tick.
 
 ## Steps
 
@@ -531,7 +552,7 @@ component (a grid's tiles) isn't sent.
 4. **History** (§7): rewind only when wrong, send only changes.
    *(Changed, 2026-12-26: two programs on one computer over a real socket, not two clients in one
    process (§8), before the jump pad and the spikes. Built: hosting, joining, following the
-   host's scene and players. Next: the state, then the client's tick (§6) and its input.)*
+   host's scene and players, the host's state. Next: the client's input, and its tick (§6).)*
 5. **A real network, for browsers.** A browser can't use plain UDP: WebSocket (simple, but one
    lost message holds up the rest) or WebTransport.
 

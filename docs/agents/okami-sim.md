@@ -184,6 +184,12 @@ root), `Heard` (what a grid's brushes know of it), `Animator::shown`. **Blocks t
 other things with `Messages<T>`** (`messages.rs`: read the step they're sent, linked by a
 late `MessageLinks<T>`), not mail: mail on its way is in no snapshot.
 
+**Played together** (`share.rs`): `ShareState` mails a host's state after each fixed tick
+(`SHARED_STATE`); a client's `SimBegin` hears them (`HOSTS_STATE`) and `FollowHost` writes one into the
+world as each tick begins, after the world's frame is set to that tick's (else the renderer wouldn't
+draw it on its way). `ScenePlay` on a scene's root says which play it is, so that a state of the one
+before isn't taken for this one's. A step only: in variable steps nothing is shared.
+
 Not covered: the maze's `Shuttles`; a snapshot from before a `ChangeScene`; a
 chunk generator's count of edits (`rebuild_after` over 1); a brush set still loading
 (`ContentBrushes::waiting`); where the mouse is (`Clicks`).

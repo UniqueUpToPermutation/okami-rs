@@ -92,6 +92,7 @@ mod hierarchy;
 mod query;
 mod registry;
 mod snapshot;
+mod state;
 mod prefab;
 mod animation;
 mod behaviour;
@@ -100,6 +101,7 @@ mod marks;
 mod storage;
 mod store;
 mod tags;
+mod wire;
 mod world;
 
 pub use animation::{Animator, InstanceTracks, Playback, TrackAction, TrackCommand, TrackControl, TrackControlLinks, TriggerCommand};
@@ -118,6 +120,7 @@ pub use dump::{Dump, dump_world};
 pub use registry::{ComponentError, ComponentRegistry, DynamicValue, MakeFn, WriteFn};
 pub use prefab::{MAX_PREFAB_DEPTH, PrefabInstance, Prefab, PrefabBackend, PrefabUploader, PrefabEntity, PrefabIndex, PrefabImporter, PrefabParams};
 pub use snapshot::Snapshot;
+pub use state::{StateReader, StateWriter};
 pub use storage::{AssetSet, SparseSet};
 pub use store::{AssetStore, Despawn, DynamicStore, Instantiate, Spawn, Store};
 pub use tags::{Tagged, TaggedView, Tags, check_tag, declare_tags, declared_tags};
@@ -141,6 +144,17 @@ pub trait Component: Clone + Send + Sync + 'static {
     /// local entities too (those not [`Server`]). For what the engine or a game keeps
     /// about a whole scene on its root, like its clock.
     const GOES_BACK: bool = false;
+
+    /// Whether it says that its entity was made from another's components
+    /// ([`made_from`](Self::made_from)).
+    const MADE: bool = false;
+
+    /// For a component that says its entity was made from another's components (a grid's
+    /// tile): that one, and what tells apart all that's made from it. Each program
+    /// makes those by itself, so they aren't sent, and that's how they're called.
+    fn made_from(&self) -> Option<(Entity, String)> {
+        None
+    }
 
     /// Replace every [`Entity`] this value refers to with `map(entity)`.
     /// Called whenever the value moves to entities it didn't know: a delta

@@ -47,6 +47,15 @@ blocks, port marks, order edges and `MergeMode::Drain`
   `QueryView::get` still give it. On a root only "not looked at". Nothing is disabled in a scene
   that's edited (`Editing` on its root: the scene editor's, but for Play; it goes to the
   renderer too, so it's drawn).
+- `state.rs`: `StateWriter` (host) and `StateReader` (client): a scene's `Server` entities as bytes
+  (`wire.rs`: TOML values, compactly), what's changed since the scene was made
+  (design/multiplayer.md §8). `follow` must see the scene in its first step: it notes the stamps to
+  compare with. Bytes are kept per component by stamp, so only what's changed is written again.
+  Types go by their place in the sorted names of `ComponentRegistry::sent()` (`add` and
+  `add_state`), which only the same build agrees on.
+- On a client `World::is_followed(e)` (shared, not predicted): database store drops writes of
+  the *sent* types to it, spawns under it and its despawn, but not for what's `Component::MADE`. A type
+  that isn't sent may be written: it's each program's own (the grid keeper's notes).
 - `PlayedBy { player }` (`marks.rs`) and `World::role` (`Role`: alone, host, client): on a client, only its own
   player is predicted (design/multiplayer.md §3).
 - `marks.rs`: `Server { predicted }` and `Client` (design/multiplayer.md §3). Unmarked is

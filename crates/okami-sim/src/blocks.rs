@@ -17,7 +17,7 @@ use okami_visual::{
 };
 use glam::Vec4;
 
-use crate::{CHANGE_SCENE, ChangeScene, EMPTY_RENDER_DELTA, ROLE, SCENE_CHANGED, SCENE_PLAYING, SCENE_STARTED, SIM_CLOCK, SIM_STEP, START_SCENE, STEP_KIND, SimSettings, SimStep, StepKind, TIMING, Timing, module::TICK_RATES};
+use crate::{CHANGE_SCENE, ChangeScene, EMPTY_RENDER_DELTA, FollowHost, HOSTS_STATE, ROLE, SceneState, ScenePlay, ScenePlaying, SCENE_CHANGED, SCENE_PLAYING, SCENE_STARTED, SIM_CLOCK, SIM_STEP, START_SCENE, STEP_KIND, SimSettings, SimStep, StepKind, TIMING, Timing, module::TICK_RATES};
 
 /// The sim workstream, with an ECS of its own (see
 /// [`workstream_with`]).
@@ -351,6 +351,8 @@ impl Block for SimParallel {
         let blocks = std::mem::take(&mut self.behaviour_blocks);
         // Who's playing, by number.
         r.child("players", crate::Players::default());
+        // What the host sends of the scene.
+        r.child("share state", crate::ShareState::default());
         // The players' signals, before what answers them.
         r.child("player input", crate::PlayerInput::default());
         r.child("run behaviours", crate::RunBehaviours::with_blocks(blocks));
@@ -423,14 +425,23 @@ pub struct DefaultScene {
     pub started: Out<bool>,
     #[output(provides = SCENE_CHANGED)]
     pub changed: Out<bool>,
-    /// Each scene as it starts, by its path.
+    /// Which play of a scene this is, on its root.
+    #[output]
+    pub plays: Out<Store<ScenePlay>>,
+    /// Each scene as it starts.
     #[outbox(provides = SCENE_PLAYING)]
-    pub playing: Outbox<String>,
+    pub playing: Outbox<ScenePlaying>,
     /// What loads the scenes changed to (`None`: nothing does, or Play's).
     scenes: Option<ContentPort<Prefab>>,
     /// The scene changed to, until it has loaded.
     #[state]
     next: Option<Resource<Prefab>>,
+    /// Which play of it that is, if the host said.
+    #[state]
+    next_play: Option<u64>,
+    /// How many scenes have started here.
+    #[state]
+    played: u64,
     /// The scene, held (so it stays loaded) until it's instantiated: the
     /// instance holds it then.
     #[state]
@@ -445,12 +456,22 @@ impl DefaultScene {
         Self { scenes, ..Self::default() }
     }
 
+    /// Make `scene`: the host's `play`th, or this program's next.
+    fn start(&mut self, io: &Io, scene: &Resource<Prefab>, play: Option<u64>) {
+        self.played = play.unwrap_or(self.played + 1);
+        let root = io.write(self.instantiate).instantiate(scene, None);
+        io.write(self.plays).set(root, ScenePlay { number: self.played, from_host: play.is_some() });
+        io.send(self.playing, ScenePlaying { scene: scene.path().to_string(), play: self.played });
+    }
+
     /// The scene changed to, if it's here now.
     fn arrived(&mut self, io: &Io) -> Option<Resource<Prefab>> {
         let follows = io.read(self.roots).view().world().is_some_and(|w| matches!(w.role(), Role::Client { .. }));
-        if let Some(ChangeScene { scene, .. }) = io.receive(self.change).filter(|change| change.from_host || !follows).last() {
+        if let Some(ChangeScene { scene, from_host }) =
+            io.receive(self.change).filter(|change| change.from_host.is_some() || !follows).last()
+        {
             match &self.scenes {
-                Some(port) => self.next = Some(registry().load(port, &scene)),
+                Some(port) => (self.next, self.next_play) = (Some(registry().load(port, &scene)), from_host),
                 None => log::info!("sim: the game would go to {scene} now; nothing loads scenes here (the editor's Play stays in its own)"),
             }
         }
@@ -475,8 +496,8 @@ impl Block for DefaultScene {
             for (root, _) in io.read(self.roots).view().iter() {
                 despawn.despawn(root); // with all under it
             }
-            io.write(self.instantiate).instantiate(&scene, None);
-            io.send(self.playing, scene.path().to_string());
+            let play = self.next_play.take();
+            self.start(io, &scene, play);
             // One still loading to start with isn't wanted any more.
             (self.scene, self.done) = (None, true);
             *io.write(self.started) = true;
@@ -491,8 +512,8 @@ impl Block for DefaultScene {
                 None => self.done = true,
                 Some(scene) => {
                     if io.read(self.backends).view().get(scene.key()).is_some() {
-                        io.write(self.instantiate).instantiate(scene, None);
-                        io.send(self.playing, scene.path().to_string());
+                        let scene = scene.clone();
+                        self.start(io, &scene, None);
                         self.scene = None;
                         self.done = true;
                     }
@@ -526,6 +547,8 @@ impl Block for DefaultScene {
 /// - A tick starts when it's due ([`TickClock`]), without waiting for the
 ///   renderer, which draws between the last two. Each is exactly as long:
 ///   `server_tick_rate` a second, or the rate mailed.
+/// - On a client, a tick begins by making the world what the host said of its next one
+///   ([`HOSTS_STATE`], [`FollowHost`]).
 /// - Until one is due, a step only sleeps: its Parallel phase is skipped
 ///   ([`RUN_PARALLEL`]). If another is due already, it asks for one more step
 ///   at once ([`STEP_AGAIN`]). Behind by more than `max_dt`, what was missed
@@ -559,6 +582,10 @@ pub struct SimBegin {
     /// What this program is to the others playing: the last one mailed.
     #[inbox(capacity = 16, provides = ROLE)]
     pub role: Inbox<Role>,
+    /// The host's states, to follow (a client's).
+    #[inbox(capacity = 16, provides = HOSTS_STATE)]
+    pub states: Inbox<SceneState>,
+    follow: FollowHost,
     /// Applied deltas, back from the renderer.
     #[inbox(capacity = self.deltas, provides = DRAWN)]
     pub drawn: Inbox<RenderDelta>,
@@ -621,6 +648,8 @@ impl SimBegin {
             server_tick_rate: settings.server_tick_rate,
             timing: Inbox::default(),
             role: Inbox::default(),
+            states: Inbox::default(),
+            follow: FollowHost::default(),
             drawn: Inbox::default(),
             empty_render_delta: Out::default(),
             step: Out::default(),
@@ -700,7 +729,8 @@ impl SimBegin {
         self.collect(io);
         // More than usual came back after a stall.
         self.pool.truncate(MOST_SPARE);
-        self.step(io, Some(period.as_secs_f32()));
+        let step = self.step(io, Some(period.as_secs_f32()));
+        self.follow.tick(&mut self.ecs.world_mut(), step.index);
         let now = Instant::now();
         let due = self.ticks.take(now, period, Duration::from_secs_f32(self.max_dt).max(period));
         *io.write(self.kind) = StepKind::Tick { due, period };
@@ -727,6 +757,7 @@ impl Block for SimBegin {
         if let Some(role) = io.receive(self.role).last() {
             self.ecs.world_mut().set_role(role);
         }
+        io.receive(self.states).for_each(|state| self.follow.hear(state));
         if let Some(period) = self.period {
             return self.tick(io, period);
         }
@@ -762,7 +793,7 @@ pub type SceneRoots =
 
 /// How long a scene has been running, in seconds, on its root
 /// ([`SceneClock`]).
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SceneTime(pub f64);
 
 impl Component for SceneTime {

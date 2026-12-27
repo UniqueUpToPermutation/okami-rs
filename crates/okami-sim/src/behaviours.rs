@@ -209,9 +209,10 @@ pub(crate) struct View<'a> {
 }
 
 impl<'a> View<'a> {
-    /// The step is stepped again, and `entity` is a local one.
+    /// `entity` isn't stepped now: it's local, and the step is stepped again; or it's as
+    /// the host says.
     fn left_alone(&self, entity: Entity) -> bool {
-        self.behaviours.world().is_some_and(|w| w.is_left_alone(entity))
+        self.behaviours.world().is_some_and(|w| w.is_left_alone(entity) || w.is_followed(entity))
     }
 
     /// `entity` is switched off (`Disabled`), or in a scene left out.

@@ -4290,3 +4290,16 @@ multiplayer.md §3). Replaces `Predicted` and everything else being shared.
 same binary somehow"; multiplayer.md §8). The MD5 of the program's file, compared only
 between equal platforms (macOS and Windows never make the same file), and of the content
 and the sim's settings. Not a version number: nobody would remember to change it.
+
+**2026-12-26: The host sends the state of what's shared, whole, every tick** (owner: "why can you not
+just send server entity state across the udp connection?"; multiplayer.md §8).
+
+- **Changes since the scene was made**, which both sides made alike: small, and yet no state needs
+  the one before it. Changes since the last one a client has would be smaller, and need
+  confirming: step 4.
+- **Components are registered to be sent** (`add_state`), by name in the registry like those of scene
+  files, not marked beside each type: one place in a game says it. Not registered: named in the log.
+- **As TOML values in bytes**: every component can be written so already, and it's a few hundred
+  bytes more than by hand. No new dependency.
+- **A client's blocks run over everything still**, and what they write to the host's is dropped, so a
+  game's blocks needn't know. A test that steps another's runner must be the host.

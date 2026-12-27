@@ -61,6 +61,64 @@ fn make<T: Component + DeserializeOwned>(value: toml::Value) -> Result<Box<dyn D
     value.try_into::<T>().map(|v| Box::new(v) as Box<dyn DynamicValue>).map_err(|e| e.message().to_owned())
 }
 
+/// Writes `entity`'s value of one type for others, the entities it refers to replaced
+/// by what the function gives.
+type SendFn = fn(&World, Entity, &mut dyn FnMut(Entity) -> Entity) -> Option<Result<toml::Value, String>>;
+
+fn send<T: Component + Serialize>(
+    world: &World,
+    entity: Entity,
+    map: &mut dyn FnMut(Entity) -> Entity,
+) -> Option<Result<toml::Value, String>> {
+    let mut value = world.get::<T>(entity)?.clone();
+    value.map_entities(map);
+    Some(toml::Value::try_from(value).map_err(|e| e.to_string()))
+}
+
+/// Gives `entity` a value another program sent, likewise.
+type ReceiveFn = fn(&mut World, Entity, toml::Value, &mut dyn FnMut(Entity) -> Entity) -> Result<(), String>;
+
+fn receive<T: Component + DeserializeOwned>(
+    world: &mut World,
+    entity: Entity,
+    value: toml::Value,
+    map: &mut dyn FnMut(Entity) -> Entity,
+) -> Result<(), String> {
+    let mut value = value.try_into::<T>().map_err(|e| e.message().to_owned())?;
+    value.map_entities(map);
+    world.insert(entity, value);
+    Ok(())
+}
+
+/// A type whose values are sent to others playing ([`crate::state`]).
+#[derive(Clone)]
+pub(crate) struct SentType {
+    pub name: String,
+    pub component: TypeId,
+    type_name: &'static str,
+    /// [`Component::GOES_BACK`].
+    pub goes_back: bool,
+    pub write: SendFn,
+    pub read: ReceiveFn,
+    pub remove: fn(&mut World, Entity),
+}
+
+impl SentType {
+    fn of<T: Component + Serialize + DeserializeOwned>(name: &str) -> Self {
+        Self {
+            name: name.into(),
+            component: TypeId::of::<T>(),
+            type_name: std::any::type_name::<T>(),
+            goes_back: T::GOES_BACK,
+            write: send::<T>,
+            read: receive::<T>,
+            remove: |world, entity| {
+                world.remove::<T>(entity);
+            },
+        }
+    }
+}
+
 struct Entry {
     component: TypeId,
     type_name: &'static str,
@@ -70,6 +128,7 @@ struct Entry {
     /// A dump leaves it out: what it makes is in the world already
     /// ([`set_generates`](ComponentRegistry::set_generates)).
     generates: bool,
+    sent: SentType,
     choices: fn() -> BTreeMap<String, Vec<String>>,
     /// Its newtype fields' type names (`field_types`).
     types: fn() -> BTreeMap<String, &'static str>,
@@ -119,6 +178,8 @@ pub enum ComponentError {
 #[derive(Default)]
 pub struct ComponentRegistry {
     by_name: HashMap<String, Entry>,
+    /// The types only made while playing ([`add_state`](Self::add_state)).
+    state: BTreeMap<String, SentType>,
 }
 
 static GLOBAL: LazyLock<RwLock<ComponentRegistry>> = LazyLock::new(|| RwLock::new(ComponentRegistry::with_builtins()));
@@ -142,7 +203,38 @@ impl ComponentRegistry {
         registry.add_with_defaults::<crate::Server>("Server").expect("an empty registry");
         registry.add_with_defaults::<crate::PlayedBy>("PlayedBy").expect("an empty registry");
         registry.add_with_defaults::<crate::Disabled>("Disabled").expect("an empty registry");
+        registry.add_state::<crate::Jump>("Jump").expect("an empty registry");
         registry
+    }
+
+    /// Register `T`, a component that's made while playing (how a jump goes, who's been
+    /// hit), so that it's sent to others playing with the rest of a shared entity
+    /// ([`Server`](crate::Server)). Scene files can't hold it, and editors don't list it;
+    /// a type registered with [`add`](Self::add) is sent anyway. It may refer to entities, if its
+    /// [`map_entities`](Component::map_entities) says which.
+    ///
+    /// `Serialize` must write what `Deserialize` reads, exactly.
+    pub fn add_state<T: Component + Serialize + DeserializeOwned>(&mut self, name: &str) -> Result<(), ComponentError> {
+        let taken = self.by_name.get(name).map(|e| &e.sent).or(self.state.get(name));
+        match taken {
+            Some(taken) if taken.component != TypeId::of::<T>() => {
+                Err(ComponentError::NameTaken { name: name.into(), registered: taken.type_name })
+            }
+            Some(_) => Ok(()),
+            None => {
+                self.state.insert(name.into(), SentType::of::<T>(name));
+                Ok(())
+            }
+        }
+    }
+
+    /// Every type the process's registry has that's sent, in the order of their names: the
+    /// same in every program of the same build.
+    pub(crate) fn sent() -> Vec<SentType> {
+        let registry = Self::global().read().unwrap_or_else(|p| p.into_inner());
+        let mut all: Vec<SentType> = registry.by_name.values().map(|e| &e.sent).chain(registry.state.values()).cloned().collect();
+        all.sort_by(|a, b| a.name.cmp(&b.name));
+        all
     }
 
     /// The process's registry, with the builtins. Read it to load a file,
@@ -172,6 +264,7 @@ impl ComponentRegistry {
             make: make::<T>,
             write: write::<T>,
             generates: false,
+            sent: SentType::of::<T>(name),
             choices: crate::field_choices::<T>,
             types: crate::field_types::<T>,
             fields: crate::choices::field_names::<T>,

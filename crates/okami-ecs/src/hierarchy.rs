@@ -247,7 +247,7 @@ impl Block for PropagateTransforms {
     fn process(&mut self, io: &Io) {
         let transforms = io.read(self.transforms);
         let transforms = transforms.view();
-        let left_alone = |e| transforms.world().is_some_and(|world| world.is_left_alone(e));
+        let dropped = |e| transforms.world().is_some_and(|world| world.drops::<Transform>(e));
         // This step's transform writes: laid over the world's, then passed on.
         self.overlay.clear();
         if let Some(port) = self.writes {
@@ -256,7 +256,7 @@ impl Block for PropagateTransforms {
                 // In the order they ran: the last write wins, as in database store.
                 // Placeholders aren't entities yet (`place_new`'s).
                 // What it drops doesn't count.
-                let real = writes.writes().iter().filter(|(e, _)| !e.is_placeholder() && !left_alone(*e));
+                let real = writes.writes().iter().filter(|(e, _)| !e.is_placeholder() && !dropped(*e));
                 self.overlay.extend(real.map(|&(e, t)| (e, t)));
                 io.write(self.moved).drain(writes);
             }

@@ -5,9 +5,9 @@ use std::{collections::{BTreeMap, HashSet}, net::SocketAddr};
 use okami_block::{Block, In, Inbox, Io, Out, Outbox, Ports};
 use okami_core::Instant;
 use okami_ecs::Role;
-use okami_sim::{PLAYERS, PlayerChange, ROLE, SCENE_PLAYING, TIMING, Timing};
+use okami_sim::{PLAYERS, PlayerChange, ROLE, SCENE_PLAYING, ScenePlaying, SceneState, TIMING, Timing};
 
-use crate::{Build, Datagram, HEARD, OUTGOING, SILENCE, TELL_EVERY, ToGuest, ToHost, decode, encode};
+use crate::{Build, Datagram, HEARD, OUTGOING, SILENCE, STATES, TELL_EVERY, ToGuest, ToHost, decode, encode, encode_state};
 
 /// The host's own player.
 pub const HOSTS_PLAYER: u32 = 1;
@@ -31,6 +31,7 @@ struct Guest {
 ///   ([`PLAYERS`]). Asking again (the answer was lost) gets the same.
 /// - Every [`TELL_EVERY`], and at once when it changes, everybody hears which scene
 ///   is played and who's playing.
+/// - Each tick's state goes to everybody as it comes from the sim ([`STATES`]).
 /// - Who isn't heard for [`SILENCE`], or says goodbye, is gone: their number is free again.
 #[derive(Ports)]
 pub struct Host {
@@ -40,7 +41,10 @@ pub struct Host {
     pub heard: In<Vec<Datagram>>,
     /// The scene each time one starts, from the sim.
     #[inbox(capacity = 16, requests = SCENE_PLAYING)]
-    pub scenes: Inbox<String>,
+    pub scenes: Inbox<ScenePlaying>,
+    /// The states to send, each tick's.
+    #[input(requests = STATES)]
+    pub states: In<Vec<SceneState>>,
     #[output(provides = OUTGOING)]
     pub outgoing: Out<Vec<Datagram>>,
     #[outbox(requests = ROLE)]
@@ -51,7 +55,7 @@ pub struct Host {
     pub players: Outbox<PlayerChange>,
     guests: BTreeMap<SocketAddr, Guest>,
     scene: Option<String>,
-    /// How many scenes have started: the same one again is another play of it.
+    /// Which play of a scene that is: the same one again is another.
     play: u64,
     /// Of the last thing told.
     number: u64,
@@ -70,6 +74,7 @@ impl Host {
             tick_rate,
             heard: In::default(),
             scenes: Inbox::default(),
+            states: In::default(),
             outgoing: Out::default(),
             role: Outbox::default(),
             timing: Outbox::default(),
@@ -141,8 +146,7 @@ impl Block for Host {
             io.send(self.timing, Timing::Fixed { rate: Some(self.tick_rate) });
         }
         for scene in io.receive(self.scenes) {
-            self.scene = Some(scene);
-            self.play += 1;
+            (self.scene, self.play) = (Some(scene.scene), scene.play);
             self.tell_at = None;
         }
         for Datagram { peer, bytes } in io.read(self.heard).iter() {
@@ -168,6 +172,13 @@ impl Block for Host {
         let silent = |guest: &Guest| now.saturating_duration_since(guest.heard) > SILENCE;
         let silent: Vec<SocketAddr> = self.guests.iter().filter(|(_, g)| silent(g)).map(|(&peer, _)| peer).collect();
         silent.into_iter().for_each(|peer| self.gone(io, peer, "not heard any more"));
+
+        // Only the newest: after a stall, those before it are worth nothing.
+        if let Some(state) = io.read(self.states).last().filter(|_| !self.guests.is_empty()) {
+            for bytes in encode_state(state) {
+                outgoing.extend(self.guests.keys().map(|&peer| Datagram { peer, bytes: bytes.clone() }));
+            }
+        }
 
         if self.tell_at.is_none_or(|at| at <= now) {
             self.tell_at = Some(now + TELL_EVERY);

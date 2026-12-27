@@ -233,7 +233,7 @@ impl Block for BodyCommandLinks {
 
 /// What a [`KinematicBody`]'s step did, written by [`MoveKinematicBodies`]:
 /// for the game to set the next velocity from.
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct KinematicMotion {
     /// The desired velocity with what blocked it taken out (landing on a
     /// floor takes out the fall; a wall, the push into it).
@@ -267,7 +267,7 @@ impl Component for KinematicMotion {
 }
 
 /// Something a body met in its step ([`KinematicMotion::contacts`]).
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct KinematicContact {
     /// The entity whose collider it met (a body, or a piece of the level).
     pub other: Entity,
