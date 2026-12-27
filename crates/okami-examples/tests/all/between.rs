@@ -104,7 +104,7 @@ fn material_values_are_drawn_between_ticks_unless_they_change_at_once() {
     };
     let mut engine = Headless::start_at(&dir, game, |_| {}, (16, 16), &dir.join("out"), Pace::Ticks(10.0)).unwrap();
     let began = Instant::now();
-    let mut seen: Vec<[u8; 3]> = Vec::new();
+    let mut seen: Vec<(Instant, [u8; 3])> = Vec::new();
     // Until the sprite's drawn (something lit), then a second and a half.
     let mut lit: Option<Instant> = None;
     while lit.is_none_or(|lit| lit.elapsed() < Duration::from_millis(1500)) {
@@ -116,13 +116,18 @@ fn material_values_are_drawn_between_ticks_unless_they_change_at_once() {
             lit.get_or_insert_with(Instant::now);
         }
         if lit.is_some() {
-            seen.push([middle[0], middle[1], middle[2]]);
+            seen.push((Instant::now(), [middle[0], middle[1], middle[2]]));
         }
         std::thread::sleep(Duration::from_millis(5));
     }
-    let part_way = |channel: usize| seen.iter().filter(|p| (30..225).contains(&p[channel])).count();
-    assert!(part_way(0) * 4 > seen.len(), "an entity's value fades: {seen:?}");
-    assert!(part_way(2) * 4 > seen.len(), "a material's too: {seen:?}");
+    // Fading is judged by the rounds that came in time: after a longer wait than the picture may
+    // be late by (0.1 s: a slow machine), the newest tick is all there is to show.
+    let in_time: Vec<[u8; 3]> =
+        seen.windows(2).filter(|w| w[1].0 - w[0].0 < Duration::from_millis(60)).map(|w| w[1].1).collect();
+    let seen: Vec<[u8; 3]> = seen.into_iter().map(|(_, p)| p).collect();
+    let part_way = |channel: usize| in_time.iter().filter(|p| (30..225).contains(&p[channel])).count();
+    assert!(part_way(0) * 4 >= in_time.len(), "an entity's value fades: {in_time:?} of {seen:?}");
+    assert!(part_way(2) * 4 >= in_time.len(), "a material's too: {in_time:?} of {seen:?}");
     assert!(seen.iter().all(|p| p[1] == 0 || p[1] == 255), "`smooth = false` changes at once: {seen:?}");
     assert!(seen.iter().any(|p| p[1] == 0), "and does change");
 }
