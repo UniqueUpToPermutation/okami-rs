@@ -101,6 +101,7 @@ use okami_protocol::material::{
 use okami_ui::{GraphContext, GraphEvent, GraphView, MaterialGraphView, ParamInfo, Previewed, Textures, icons};
 use serde::{Deserialize, Serialize};
 
+use crate::code_text;
 use crate::live_preview::{LivePreview, PreviewCommand, editable, value_editor};
 use crate::preview::{Preview, Previews};
 
@@ -1081,8 +1082,7 @@ impl MaterialInspector {
 
         if let Some(code) = self.code() {
             egui::ScrollArea::both().auto_shrink(false).show(ui, |ui| {
-                let code = egui::Label::new(RichText::new(code).monospace()).selectable(true);
-                ui.add(code.wrap_mode(egui::TextWrapMode::Extend));
+                ui.add(code_text::code(ui, code).wrap_mode(egui::TextWrapMode::Extend));
             });
             return;
         }
@@ -1619,7 +1619,7 @@ impl MaterialInspector {
                  numbered, not named. The comments are this material's names.",
             );
             let text = annotate_wgsl(&compiled.wgsl, &compiled.slots, &compiled.textures);
-            ui.add(egui::Label::new(RichText::new(text).monospace()).selectable(true));
+            ui.add(code_text::code(ui, &text));
         });
     }
 

@@ -900,7 +900,8 @@ inspects too. **Functions** (owner, 2026-12-04): *Inspect Function* on a
 `.function.toml` (same menus; command `okami.inspectFunction`, the same
 handler), or *Inspect* above a function's graph opened from a material
 (`open { path: "<fn>.function.toml" }`). A function in WGSL has no graph:
-stepping into its call shows its code, and the arrow opens the `.wgsl` as text. `--inspect` on a function fills
+stepping into its call shows its code (coloured, as the Shader tab's:
+okami-webview's `code_text.rs`, with VS Code's default colours), and the arrow opens the `.wgsl` as text. `--inspect` on a function fills
 `MaterialInspection::function` (path, inputs, outputs); `parameters` are
 its inputs (`per = "input"`, defaults: a value, a stage input, or empty =
 required); no `compiled`. The app then shows the signature in the header,
