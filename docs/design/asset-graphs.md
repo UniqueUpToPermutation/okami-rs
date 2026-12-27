@@ -89,7 +89,8 @@ The owner's choices (2026-12-07):
   ... take textures (or numbers) and run once per texel of their node's
   texture; a function (`engine:functions/fbm`, a project's) runs once per
   texel over its input textures and gives a texture per output
-  (Substance's *pixel processor*). Beside them, **whole-texture ops**:
+  (Substance's *pixel processor*). Not one written in WGSL (materials.md
+  §2.4): baking is on the CPU. Beside them, **whole-texture ops**:
   - `lookup { x, uv }`: x's texture read at `uv` (smoothly, wrapping), not
     where the texel is: move, tile, turn, warp;
   - `blur { x, radius }`: a Gaussian, radius a part of the size, wrapping;

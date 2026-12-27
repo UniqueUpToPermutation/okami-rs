@@ -37,6 +37,9 @@ M6. **One graph per material, as in Unreal** (2026-12-03; it replaces
 M7. **No hand-written WGSL**: not as materials, not in functions, not as
     a node. The only WGSL is what the compiler generates (and the
     renderer's own preludes). The examples' shaders become graphs.
+    **Reversed for functions (2026-12-27):** a function may be written in
+    WGSL (§2.4), and `lambert` and `cook_torrance` are. Materials stay
+    graphs.
 M8. **Parameter names don't count:** two materials that compute the same
     thing share a shader, whatever their parameters are called.
 M9. **Numbers are code** (revised 2026-12-04; it was "constants become
@@ -384,7 +387,7 @@ offset = "up"            # vertex: added to the object-space position
 ### 2.2 A material function
 
 ```toml
-# engine:functions/lambert.function.toml (embedded in the engine)
+# as engine:functions/lambert was, before it was WGSL (2.4)
 [inputs]
 base_color = "vec3"
 normal     = { type = "vec3", default = "world_normal" }    # unless the call says
@@ -475,6 +478,61 @@ acc = "next"                 # the value the next item gets
 - **Nested inline nodes** (`x = { op = "dot", ... }` above) are allowed
   anywhere an input is: shorthand for a node with a generated id.
 
+### 2.4 A function in WGSL (built, 2026-12-27)
+
+Maths with several steps reads better as code than as a graph, so a
+function may be a `.wgsl` file instead of a `.function.toml`:
+
+```wgsl
+// functions/wrapped.wgsl, called by { op = "functions/wrapped", base_color = ... }
+fn wrap(d: f32, by: f32) -> f32 {
+    return saturate((d + by) / (1.0 + by));
+}
+fn wrapped(
+    base_color: vec3<f32>,
+    normal: vec3<f32>,    //= world_normal
+    position: vec3<f32>,  //= world_position
+    by: f32,              //= 0.5
+) -> vec3<f32> {          //= color
+    var light = okami_ambient();
+    for (var i = 0u; i < okami_light_count(); i += 1u) {
+        let item = okami_light(i);
+        let n_dot_l = dot(normal, okami_light_direction(item, position));
+        light += item.color * item.intensity * okami_light_attenuation(item, position) * wrap(n_dot_l, by);
+    }
+    return base_color * light;
+}
+```
+
+- **The function named as the file is the node**: its parameters the
+  inputs, what it returns the output. Others in the file, structs and
+  constants are its own; two files may use the same names (the compiler
+  adds a suffix made from the file's path and text to each).
+- **`//=` on a parameter's line** is its default, as in a graph's
+  `default`: a number, `[1.0, 0.0]`, or a stage input. On the line of
+  the `->` it names the output (else it's `out`). An ordinary comment to
+  WGSL, so other tools read the file too.
+- **Returning a struct** of the file's gives an output per field.
+- **It can read** the lights (`okami_light_count`, `okami_light`,
+  `okami_light_direction`, `okami_light_attenuation`), `okami_ambient`,
+  `okami_env_brdf` and `okami_shadow`. Not bindings or textures: a
+  graph samples and passes the value.
+- **Called as any function**, by the same path, from materials and graph
+  functions. Both files at one path is an error. It can't call a graph.
+- **Checked by naga**, the parser wgpu itself uses, when the content is
+  built; errors have the file's line.
+- **Not in textures** (`domain = "texture"`): those are baked on the CPU,
+  which has nothing to run WGSL with. Nor in mesh graphs.
+- **Derivatives** (`dpdx`, `fwidth`): per pixel only (an error where a
+  value is computed per vertex), and such a call is never put inside a
+  `branch`.
+- **A shader's key** has the file's whole text, comments too.
+- In the inspector, stepping into the call shows the code; the arrow
+  opens the file.
+
+**Next:** seeing a variable of the file on the material ball (the cursor
+on a `let`, a preview-only copy of the shader that outputs it).
+
 ## 3. Domains and outputs (Proposal)
 
 | Domain | Outputs (stage) |
@@ -557,7 +615,8 @@ the content builder, the runtime and the inspector all share it:
   the graph finds or makes another shader.
 - **Pipelines** are shared per (shader, blend, double-sided), as now.
   With fewer shaders there are fewer pipelines, and passes batch more.
-- **`.wgsl` content files go** (M7). `Shader` stays an asset kind, but
+- **`.wgsl` content files go** (M7; back since 2026-12-27 as functions,
+  §2.4, not as shaders). `Shader` stays an asset kind, but
   only the compiler makes them; `ShaderImporter` and `ShaderKind` from
   TOML are retired, and the domain moves to the material.
 
@@ -586,11 +645,11 @@ the content builder, the runtime and the inspector all share it:
 ## 7. Built-in functions (M10)
 
 Embedded in the engine and addressed as `engine:functions/<name>`. They
-are ordinary `.function.toml` files in okami-asset's source (`functions/`) (shown by the
-inspector like any other). A project's own functions are content files.
+are ordinary function files in okami-asset's source (`functions/`; shown by the
+inspector like any other): `lambert` and `cook_torrance` in WGSL (§2.4), the rest graphs. A project's own functions are content files.
 
 - **Shading models:** `unlit`, `lambert`, `blinn_phong`, `cook_torrance`
-  (GGX, Smith, Schlick); each loops over `lights` with `for_each`.
+  (GGX, Smith, Schlick); each loops over `lights`.
 - **Primitives:**
   - `fresnel_schlick`;
   - `normal_from_map` (tangent space, M12);

@@ -351,7 +351,7 @@ preview · <file>`; its session goes when it stops.
 ## Hot reload
 
 Every 250 ms `PreviewMaterial` compares the modified times of the file and
-of every `*.function.toml` and `*.gen.toml` in the content folder (what it
+of every `*.function.toml`, `*.wgsl` and `*.gen.toml` in the content folder (what it
 reads is the build's to say; they're few). A change builds it again and
 mails the new `Loaded<Material>` under the **same key**
 (`Assets::replace_material`): the uploader rebuilds the backend, so the

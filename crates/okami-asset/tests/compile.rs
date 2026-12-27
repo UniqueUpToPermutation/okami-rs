@@ -212,7 +212,7 @@ fn a_for_each_folds_over_the_lights() {
         r#"
 domain = "mesh"
 [output]
-color = { op = "engine:functions/lambert", base_color = [0.8, 0.8, 0.8], normal = "world_normal" }
+color = { op = "engine:functions/blinn_phong", base_color = [0.8, 0.8, 0.8], normal = "world_normal" }
 "#,
     );
     let for_each = m.fragment.block.iter().find(|i| matches!(i.kind, InstrKind::ForEach { .. }));

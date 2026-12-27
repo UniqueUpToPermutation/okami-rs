@@ -237,6 +237,8 @@ pub struct InspectedFunction {
     pub outputs: Vec<(String, String)>,
     /// `None` when it couldn't be read or checked (`error` says why).
     pub graph: Option<InspectedGraph>,
+    /// Its code, if it's written in WGSL (its graph is empty then).
+    pub wgsl: Option<String>,
     pub error: Option<String>,
 }
 

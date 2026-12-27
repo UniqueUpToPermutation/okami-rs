@@ -36,7 +36,7 @@ use serde::{Deserialize, Serialize};
 use super::{CompileContext, ContentError, Importer, LoadContext, check_path, shader};
 use crate::{
     BlendMode, Material, MaterialData, ParamValue,
-    graph::{self, CompiledMaterial, Constant, FunctionSource, GraphError, Library, MaterialGraph},
+    graph::{self, CompiledMaterial, Constant, FunctionSource, FunctionText, GraphError, Library, MaterialGraph},
 };
 
 /// The registry's folder in the output: shader `<key>` is
@@ -172,12 +172,15 @@ fn toml_value(value: &Constant) -> toml::Value {
 pub(crate) struct ContextFunctions<'a>(pub(crate) &'a CompileContext);
 
 impl FunctionSource for ContextFunctions<'_> {
-    fn read(&self, path: &str) -> Result<String, String> {
-        let bytes = self.0.read(&format!("{path}{}", graph::EXTENSION)).map_err(|err| match err {
-            ContentError::Io { .. } => format!("no function at `{path}`"),
-            other => other.to_string(),
-        })?;
-        String::from_utf8(bytes).map_err(|err| format!("`{path}`: not UTF-8: {err}"))
+    fn read(&self, path: &str) -> Result<FunctionText, String> {
+        // Outside a build there's no folder to look in: reading says so.
+        let (file, wgsl) = match self.0.content() {
+            Some(content) => graph::function_files(path, |file| content.join(file).is_file())?,
+            None => (format!("{path}{}", graph::EXTENSION), false),
+        };
+        let bytes = self.0.read(&file).map_err(|err| err.to_string())?;
+        let text = String::from_utf8(bytes).map_err(|err| format!("`{path}`: not UTF-8: {err}"))?;
+        Ok(if wgsl { FunctionText::Wgsl(text) } else { FunctionText::Graph(text) })
     }
 }
 
@@ -212,7 +215,7 @@ impl Importer for MaterialImporter {
     const EXTENSIONS: &'static [&'static str] = &[];
     const OUTPUT: &'static str = "material";
     const VERSION: u32 = 1;
-    const READS: &'static [&'static str] = &["function.toml"];
+    const READS: &'static [&'static str] = &["function.toml", "wgsl"];
 
     fn compile(_source: &[u8], _params: &MaterialParams) -> Result<Vec<u8>, ContentError> {
         Err(ContentError::Invalid(

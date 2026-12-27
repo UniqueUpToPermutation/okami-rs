@@ -680,7 +680,14 @@ impl MaterialInspector {
         Some(graph)
     }
 
-    /// Step into `node`: its function's graph or its body.
+    /// The code of the function stepped into, if it's written in WGSL: shown
+    /// in place of a graph.
+    fn wgsl_function(&self) -> Option<&str> {
+        let Some(Crumb::Function(path, _)) = self.crumbs.last() else { return None };
+        self.inspection.as_ref()?.functions.iter().find(|f| f.path == *path)?.wgsl.as_deref()
+    }
+
+    /// Step into `node`: its function's graph (or code) or its body.
     fn enter(&mut self, node: &InspectedNode) {
         let crumb = if node.body.is_some() {
             Crumb::Body(node.id.clone())
@@ -986,6 +993,7 @@ impl MaterialInspector {
         // The mode toggle and the way back.
         let (mut mode, mut crumbs) = (self.mode, self.crumbs.len());
         let (saved, mut reset) = (self.layout_target().is_some(), false);
+        let wgsl = self.wgsl_function().is_some();
         ui.horizontal(|ui| {
             // Authored, or a compiled stage: one dropdown.
             let name = |mode: Mode| match mode {
@@ -1035,13 +1043,16 @@ impl MaterialInspector {
             if let Some(Crumb::Function(path, _)) = self.crumbs.last()
                 && !path.contains(':')
             {
-                let file = format!("{path}.function.toml");
-                if icon_button(ui, "inspect", "Open this function in an inspector of its own").clicked() {
+                let file = format!("{path}{}", if wgsl { ".wgsl" } else { FUNCTION_FILE });
+                if !wgsl && icon_button(ui, "inspect", "Open this function in an inspector of its own").clicked() {
                     self.outgoing.push(request(&MaterialRequest::Open { path: file.clone() }));
                 }
                 if icon_button(ui, "go-to-file", "Open the function's file in a text editor").clicked() {
                     self.outgoing.push(request(&MaterialRequest::OpenFile { path: file }));
                 }
+            }
+            if wgsl {
+                return; // code: nothing to fit or lay out
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if icon_button(ui, "screen-full", "Fit: show the whole graph (or double-click the background)").clicked() {
@@ -1068,6 +1079,13 @@ impl MaterialInspector {
         }
         ui.separator();
 
+        if let Some(code) = self.wgsl_function() {
+            egui::ScrollArea::both().auto_shrink(false).show(ui, |ui| {
+                let code = egui::Label::new(RichText::new(code).monospace()).selectable(true);
+                ui.add(code.wrap_mode(egui::TextWrapMode::Extend));
+            });
+            return;
+        }
         let Some(mut graph) = self.graph().cloned() else {
             ui.weak("Nothing to draw: the file didn't parse (see Errors).");
             return;
@@ -1333,7 +1351,7 @@ impl MaterialInspector {
     /// in a body in that). `None` in a compiled stage, or in an engine
     /// function (`engine:…`, not a file here).
     fn layout_target(&self) -> Option<LayoutTarget> {
-        if self.mode != Mode::Authored {
+        if self.mode != Mode::Authored || self.wgsl_function().is_some() {
             return None;
         }
         let mut target = LayoutTarget { file: None, prefix: String::new() };

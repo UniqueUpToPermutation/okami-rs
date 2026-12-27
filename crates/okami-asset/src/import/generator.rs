@@ -91,7 +91,7 @@ impl Importer for GeneratorImporter {
     const EXTENSIONS: &'static [&'static str] = &["gen.toml"];
     const OUTPUT: &'static str = "gen";
     const VERSION: u32 = 5; // 2: shaders with the coverage and ID variants (render-passes.md); 3: meshes with the OKAMIMSH header; 4: lights' attenuation with shadows; 5: materials' `at_once`
-    const READS: &'static [&'static str] = &["function.toml"];
+    const READS: &'static [&'static str] = &["function.toml", "wgsl"];
     /// Its compiled file is the redirect: loading it lists its parts.
     const REDIRECTS: bool = false;
     const HOSTED_IN: &'static [&'static str] = super::SCENE_EXTENSIONS;

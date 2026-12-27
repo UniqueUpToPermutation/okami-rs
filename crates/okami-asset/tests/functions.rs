@@ -48,7 +48,7 @@ domain = "mesh"
 [parameters]
 tint = { type = "vec3", default = [1.0, 0.5, 0.25] }
 [nodes]
-lit = { op = "engine:functions/lambert", base_color = "tint", normal = "world_normal" }
+lit = { op = "engine:functions/blinn_phong", base_color = "tint", normal = "world_normal" }
 [output]
 color = "lit.color.rgb"
 "#;
@@ -120,7 +120,7 @@ fn functions_call_functions_and_calls_in_bodies_expand() {
     let library = library(&[
         (
             "functions/shade",
-            "[inputs]\nc = \"vec3\"\n[outputs]\ncolor = \"vec3\"\n[nodes]\nl = { op = \"engine:functions/lambert\", base_color = \"c\", normal = \"world_normal\" }\n[output]\ncolor = \"l\"\n",
+            "[inputs]\nc = \"vec3\"\n[outputs]\ncolor = \"vec3\"\n[nodes]\nl = { op = \"engine:functions/blinn_phong\", base_color = \"c\", normal = \"world_normal\" }\n[output]\ncolor = \"l\"\n",
         ),
         (
             "functions/split",
@@ -194,7 +194,8 @@ fn broken_and_missing_functions_are_named() {
         errors("functions/../secret"),
         ["node `x`: `functions/../secret`: `functions/../secret` isn't a path in the content folder"]
     );
-    assert!(errors("engine:functions/fancy")[0].starts_with("node `x`: `engine:functions/fancy`: the engine has no such function (it has engine:functions/unlit, engine:functions/lambert"));
+    assert!(errors("engine:functions/fancy")[0].starts_with("node `x`: `engine:functions/fancy`: the engine has no such function (it has engine:functions/unlit, "));
+    assert!(errors("engine:functions/fancy")[0].contains("engine:functions/lambert"), "those in WGSL too");
 }
 
 #[test]

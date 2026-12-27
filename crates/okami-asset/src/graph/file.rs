@@ -93,6 +93,9 @@ pub struct FunctionGraph {
     pub layout: Vec<(String, [f32; 2])>,
     /// Notes for people (`[comments]`, optional), as a material's.
     pub comments: Vec<Comment>,
+    /// Written in WGSL (a `.wgsl` file): then its graph is empty, and a
+    /// call of it is one instruction.
+    pub wgsl: Option<std::sync::Arc<super::WgslFunction>>,
 }
 
 /// One of a function's inputs.
@@ -380,6 +383,13 @@ impl MaterialGraph {
 }
 
 impl FunctionGraph {
+    /// Read a function written in WGSL: `text`, of the file at `path`
+    /// (`functions/glow`, without its extension), whose function is named
+    /// as the file ([`WgslFunction`](super::WgslFunction)).
+    pub fn parse_wgsl(path: &str, text: &str) -> Result<FunctionGraph, Vec<GraphError>> {
+        super::wgsl_function::parse(path.rsplit(['/', ':']).next().unwrap_or(path), text)
+    }
+
     /// Read a function file. Every problem found is returned.
     pub fn parse(text: &str) -> Result<FunctionGraph, Vec<GraphError>> {
         let table = parse_table(text)?;
@@ -427,7 +437,7 @@ impl FunctionGraph {
                 errors.push(GraphError::at("output", name, format!("`{name}` isn't one of the `[outputs]`")));
             }
         }
-        if errors.is_empty() { Ok(FunctionGraph { inputs, outputs, graph, layout, comments }) } else { Err(errors) }
+        if errors.is_empty() { Ok(FunctionGraph { inputs, outputs, graph, layout, comments, wgsl: None }) } else { Err(errors) }
     }
 }
 

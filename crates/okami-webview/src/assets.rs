@@ -318,7 +318,7 @@ pub fn file_glyph(path: &str) -> Option<(char, Color32)> {
         return Some(part_glyph(kind));
     }
     let name = file_name(path).to_ascii_lowercase();
-    if name.ends_with(".function.toml") {
+    if name.ends_with(".function.toml") || name.ends_with(".wgsl") {
         // VS Code's function/method symbol, in its purple (symbolIcon.functionForeground).
         return Some((icons::by_name("symbol-method")?, Color32::from_rgb(0xB1, 0x80, 0xD7)));
     }

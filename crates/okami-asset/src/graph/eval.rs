@@ -167,6 +167,8 @@ impl Run<'_, '_> {
                     let args: Vec<Value> = args.iter().map(|a| self.operand(a)).collect();
                     masked(self.op(op, &args, instr.ty))
                 }
+                // WGSL doesn't run here: nothing, of its type.
+                InstrKind::Call { .. } => widen_to(Value::f32(0.0), instr.ty),
                 InstrKind::ForEach { init, body, next } => {
                     let mut acc = widen_to(self.operand(init), instr.ty);
                     for light in 0..self.point.lights.len().min(16) {

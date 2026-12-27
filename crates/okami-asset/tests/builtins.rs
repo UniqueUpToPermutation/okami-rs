@@ -3,7 +3,6 @@
 //! run on the CPU ([`evaluate`]) at a point we know the answer for. Their
 //! WGSL is validated in okami-visual's `tests/material_wgsl.rs`.
 
-use std::f32::consts::PI;
 
 use okami_asset::graph::{
     EngineOnly, GraphError, Library, MaterialGraph, Point, PointLight, Value, compile_material, evaluate,
@@ -193,89 +192,25 @@ fn triplanar_samples_along_the_axis_the_surface_faces() {
     assert_eq!(sampled(Vec3::Z), [1.0, 2.0, 0.0, 1.0], "facing z: x and y");
 }
 
+/// `lambert` and `cook_torrance` are written in WGSL: okami-visual's
+/// `tests/shading.rs` runs them, on the GPU.
 #[test]
-fn shading_models_agree_on_a_surface_lit_head_on() {
-    let point = lit_from_above();
-    let model = |call: &str| color_at("", &format!("f = {{ {call} }}"), "\"f\"", &point).as_vec3().x;
-    let lambert = model("op = \"engine:functions/lambert\", base_color = [1.0, 1.0, 1.0]");
-    assert!(close(lambert, 1.0), "{lambert}");
-    let blinn =
-        model("op = \"engine:functions/blinn_phong\", base_color = [1.0, 1.0, 1.0], specular = [0.5, 0.5, 0.5]");
-    assert!(close(blinn, 1.5), "the full highlight on top: {blinn}");
-    // Rough plastic: 96% diffused, a little reflected (D = 1/pi, G = 1,
-    // F = 0.04), scaled by pi: about lambert.
-    let rough = model("op = \"engine:functions/cook_torrance\", base_color = [1.0, 1.0, 1.0], roughness = 1.0");
-    let expected = 0.96 + PI * (0.04 / PI / (4.0 + 0.0001));
-    assert!((rough - expected).abs() < 1e-3, "{rough} vs {expected}");
-    // A metal diffuses nothing: what's left is its highlight.
-    let metal =
-        model("op = \"engine:functions/cook_torrance\", base_color = [1.0, 1.0, 1.0], metallic = 1.0, roughness = 1.0");
-    assert!((metal - 0.25).abs() < 1e-3, "{metal}");
-    // A smoother surface concentrates the highlight where it points.
-    let smooth = model("op = \"engine:functions/cook_torrance\", base_color = [1.0, 1.0, 1.0], roughness = 0.2");
-    assert!(smooth > rough, "{smooth} vs {rough}");
-}
-
-/// Ambient light only (docs/design/ambient.md): lambert diffuses it; a
-/// smooth metal reflects all of it (a mirror of a world the same
-/// everywhere); a non-metal diffuses what its highlight doesn't reflect,
-/// as the environment BRDF table says; occlusion takes it away.
-#[test]
-fn ambient_light_is_diffused_and_reflected() {
-    let point = Point::default()
+fn blinn_phong_adds_a_highlight_and_diffuses_ambient_light() {
+    let model = |call: &str, point: &Point<'_>| color_at("", &format!("f = {{ {call} }}"), "\"f\"", point).as_vec3();
+    let call = "op = \"engine:functions/blinn_phong\", base_color = [1.0, 1.0, 1.0], specular = [0.5, 0.5, 0.5]";
+    let lit = model(call, &lit_from_above());
+    assert!(close(lit.x, 1.5), "the full highlight on top: {lit}");
+    let ambient = Point::default()
         .with("world_normal", Value::vec3(Vec3::Y))
         .with("view_dir", Value::vec3(Vec3::Y))
         .with("ambient", Value::vec3(Vec3::splat(0.5)));
-    let model = |call: &str| color_at("", &format!("f = {{ {call} }}"), "\"f\"", &point).as_vec3();
-    let lambert = model("op = \"engine:functions/lambert\", base_color = [1.0, 0.5, 0.0]");
-    assert!(close3(lambert, Vec3::new(0.5, 0.25, 0.0)), "{lambert}");
-    let blinn = model("op = \"engine:functions/blinn_phong\", base_color = [1.0, 1.0, 1.0]");
-    assert!(close3(blinn, Vec3::splat(0.5)), "diffused, no highlight: {blinn}");
-
-    let mirror = model(
-        "op = \"engine:functions/cook_torrance\", base_color = [1.0, 1.0, 1.0], metallic = 1.0, roughness = 0.0",
-    );
-    assert!((mirror - Vec3::splat(0.5)).abs().max_element() < 0.01, "{mirror}");
-    let plastic = model("op = \"engine:functions/cook_torrance\", base_color = [1.0, 0.0, 0.0], roughness = 0.5");
-    let table = okami_asset::env_brdf::lookup(1.0, 0.5);
-    let reflected = 0.04 * table.x + table.y;
-    let expected = Vec3::new(1.0 - reflected + reflected, reflected, reflected) * 0.5;
-    assert!((plastic - expected).abs().max_element() < 1e-4, "{plastic} vs {expected}");
-
-    let hidden = model(
-        "op = \"engine:functions/cook_torrance\", base_color = [1.0, 1.0, 1.0], roughness = 0.5, occlusion = 0.0",
-    );
-    assert!(close3(hidden, Vec3::ZERO), "{hidden}");
-}
-
-#[test]
-fn shading_follows_the_lights() {
-    let mut point = lit_from_above();
-    let lambert = |point: &Point<'_>| {
-        color_at("", "f = { op = \"engine:functions/lambert\", base_color = [1.0, 1.0, 1.0] }", "\"f\"", point)
-            .as_vec3()
-    };
-    // Turned 60 degrees away: half as bright.
-    point.lights[0].direction = Vec3::new(0.0, -0.5, 0.8660254);
-    assert!(close(lambert(&point).x, 0.5));
-    // From below: dark. A second, red light from above adds its colour.
-    point.lights[0].direction = Vec3::Y;
-    point.lights.push(PointLight { color: Vec3::X, direction: Vec3::NEG_Y, ..point.lights[0] });
-    assert!(close3(lambert(&point), Vec3::X));
-    // A point light right above, in range: attenuated by distance.
-    let lamp = PointLight {
-        directional: false,
-        position: Vec3::new(0.0, 2.0, 0.0),
-        color: Vec3::ONE,
-        intensity: 1.0,
-        direction: Vec3::NEG_Y,
-        range: 4.0,
-    };
-    point.lights = vec![lamp];
-    let fade = (1.0 - (2.0f32 / 4.0).powi(4)).powi(2) / (4.0 + 1.0);
-    assert!(close(lambert(&point).x, fade));
-    point.lights[0].range = 1.0;
-    assert!(close(lambert(&point).x, 0.0), "out of range");
+    let diffused = model("op = \"engine:functions/blinn_phong\", base_color = [1.0, 1.0, 1.0]", &ambient);
+    assert!(close3(diffused, Vec3::splat(0.5)), "diffused, no highlight: {diffused}");
+    // Lights are followed: turned 60 degrees away, half as bright.
+    let mut turned = lit_from_above();
+    turned.lights[0].direction = Vec3::new(0.0, -0.5, 0.8660254);
+    let turned = model("op = \"engine:functions/blinn_phong\", base_color = [1.0, 1.0, 1.0], specular = [0.0, 0.0, 0.0]", &turned);
+    assert!(close(turned.x, 0.5), "{turned}");
 }
 
 /// `uv` at `x`, `y`.

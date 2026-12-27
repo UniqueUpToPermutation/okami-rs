@@ -1,0 +1,395 @@
+//! **Material functions written in WGSL** (docs/design/materials.md §2.4):
+//! `functions/glow.wgsl`, whose function `glow` a material calls as any
+//! other, `op = "functions/glow"`.
+//!
+//! ```wgsl
+//! fn glow(
+//!     color: vec3<f32>,
+//!     normal: vec3<f32>,   //= world_normal
+//!     strength: f32,       //= 0.5
+//! ) -> vec3<f32> {         //= color
+//!     return color * (1.0 + strength * normal.y);
+//! }
+//! ```
+//!
+//! - The function named as its file is the one called; the file's others
+//!   help it. Its parameters are the node's inputs, in order.
+//! - `//= ` after a parameter, on its line, is its default, which WGSL has
+//!   no way to write: a value, or a stage input (`world_normal`). On the
+//!   line of the `->` it names the output (else `out`). A function
+//!   returning a struct of the file's gives an output per field.
+//! - It may use the scene's lights ([`DECLARED`]), and nothing else from
+//!   outside: no bindings, no textures, no module variables. What it needs
+//!   (`time`, a texel) is an input.
+//!
+//! naga reads and checks the file, against [`DECLARED`] put after it, so
+//! lines in its errors are the file's. Each file's own names get a suffix
+//! (`glow_1f2e3d4c`, by a hash of its text) in the shader, so two files'
+//! helpers never clash.
+
+use naga::{ScalarKind, TypeInner, VectorSize, valid};
+
+use super::{
+    Constant, FunctionGraph, FunctionInput, Graph, GraphError, InputDefault, OUT, Type, compile::fnv1a, is_identifier, ops,
+    wgsl::LIGHT_HELPERS,
+};
+
+/// A function written in WGSL, read and checked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WgslFunction {
+    /// What a shader calls it: its name with its file's suffix.
+    pub name: String,
+    /// The file, its own names suffixed: what goes into a shader.
+    pub text: String,
+    /// The file as written.
+    pub source: String,
+    /// It returns a struct: an output is a field of what it returns.
+    pub returns_struct: bool,
+    /// It uses derivatives (`dpdx`, `fwidth`): only per pixel, and not in
+    /// a branch.
+    pub derivatives: bool,
+    /// It uses the helpers the compiler writes for lights.
+    pub(crate) light_helpers: bool,
+}
+
+/// What a function may use, as the renderer declares it (okami-visual's
+/// `GLOBALS_WGSL`; its tests check real shaders), for checking a file on
+/// its own. The helpers of [`LIGHT_HELPERS`] too.
+const DECLARED: &str = "
+struct OkamiLight {
+    position: vec3<f32>,
+    kind: u32,
+    color: vec3<f32>,
+    intensity: f32,
+    direction: vec3<f32>,
+    range: f32,
+    shadow: u32,
+};
+fn okami_light_count() -> u32 { return 0u; }
+fn okami_light(i: u32) -> OkamiLight { return OkamiLight(); }
+fn okami_ambient() -> vec3<f32> { return vec3<f32>(); }
+fn okami_env_brdf(n_dot_v: f32, roughness: f32) -> vec2<f32> { return vec2<f32>(); }
+fn okami_shadow(position: vec3<f32>) -> f32 { return 1.0; }
+";
+
+/// Read `text`, the file whose function is called `name` (the file's name
+/// without `.wgsl`). Every problem found is returned, naga's one at a time.
+pub(super) fn parse(name: &str, text: &str) -> Result<FunctionGraph, Vec<GraphError>> {
+    let one = |message: String| vec![GraphError::file(message)];
+    if !is_identifier(name) {
+        return Err(one(format!("`{name}.wgsl`: a function's file is named as the function: letters, digits, `_`")));
+    }
+    // One text on every platform (git may give Windows its line ends).
+    let text = text.replace("\r\n", "\n");
+    let tokens = tokens(&text);
+    let outline = Outline::of(&text, &tokens, name).map_err(|(at, message)| one(format!("line {}: {message}", line(&text, at))))?;
+
+    let whole = format!("{text}\n{DECLARED}{LIGHT_HELPERS}");
+    let module = naga::front::wgsl::parse_str(&whole)
+        .map_err(|e| one(located(&text, e.location(&whole).map(|l| l.line_number), e.message().to_owned())))?;
+    valid::Validator::new(valid::ValidationFlags::all(), valid::Capabilities::default()).validate(&module).map_err(|e| {
+        // What's wrong is in the innermost error; the outer ones say where.
+        let mut message = e.as_inner().to_string();
+        let mut source = std::error::Error::source(e.as_inner());
+        while let Some(inner) = source {
+            message = format!("{message}: {inner}");
+            source = inner.source();
+        }
+        one(located(&text, e.location(&whole).map(|l| l.line_number), message))
+    })?;
+
+    let Some((_, function)) = module.functions.iter().find(|(_, f)| f.name.as_deref() == Some(name)) else {
+        return Err(one(format!("no `fn {name}`: the function called is the one named as the file")));
+    };
+    let mut errors = Vec::new();
+    let mut inputs = Vec::new();
+    for (i, argument) in function.arguments.iter().enumerate() {
+        let input = argument.name.clone().unwrap_or_default();
+        let Some(ty) = value_type(&module.types[argument.ty].inner) else {
+            errors.push(GraphError::file(format!("input `{input}`: {VALUES} (a texture is sampled in the graph, its texel given)")));
+            continue;
+        };
+        let default = match outline.defaults.get(i).and_then(Option::as_deref) {
+            None => None,
+            Some(written) => match default(written, ty) {
+                Some(default) => Some(default),
+                None => {
+                    errors.push(GraphError::file(format!(
+                        "input `{input}`: its default `{written}` isn't a {ty} (`//= 0.5`, `//= [1.0, 0.0, 0.0]`, or a stage input: `//= world_normal`)"
+                    )));
+                    None
+                }
+            },
+        };
+        inputs.push(FunctionInput { name: input, ty, default });
+    }
+    let (mut outputs, mut returns_struct) = (Vec::new(), false);
+    match function.result.as_ref().map(|r| &module.types[r.ty].inner) {
+        None => errors.push(GraphError::file(format!("`{name}` returns nothing: what it returns is its output"))),
+        Some(TypeInner::Struct { members, .. }) => {
+            returns_struct = true;
+            for member in members {
+                let field = member.name.clone().unwrap_or_default();
+                match value_type(&module.types[member.ty].inner) {
+                    Some(ty) => outputs.push((field, ty)),
+                    None => errors.push(GraphError::file(format!("output `{field}`: {VALUES}"))),
+                }
+            }
+        }
+        Some(inner) => match value_type(inner) {
+            Some(ty) => outputs.push((outline.output.clone().unwrap_or_else(|| OUT.to_owned()), ty)),
+            None => errors.push(GraphError::file(format!("what `{name}` returns: {VALUES}, or a struct of them"))),
+        },
+    }
+    if !errors.is_empty() {
+        return Err(errors);
+    }
+
+    let suffix = format!("_{:08x}", fnv1a(text.as_bytes()) as u32);
+    let uses = |names: &[&str]| tokens.iter().any(|t| t.kind == Kind::Name && names.contains(&&text[t.start..t.end]));
+    let wgsl = WgslFunction {
+        name: format!("{name}{suffix}"),
+        text: outline.renamed(&text, &tokens, &suffix),
+        source: text.clone(),
+        returns_struct,
+        derivatives: uses(DERIVATIVES),
+        light_helpers: uses(&["okami_light_direction", "okami_light_attenuation"]),
+    };
+    Ok(FunctionGraph {
+        inputs,
+        outputs,
+        graph: Graph::default(),
+        layout: Vec::new(),
+        comments: Vec::new(),
+        wgsl: Some(std::sync::Arc::new(wgsl)),
+    })
+}
+
+const VALUES: &str = "an f32, a vec2<f32> to vec4<f32> or a bool";
+
+const DERIVATIVES: &[&str] = &[
+    "dpdx", "dpdy", "fwidth", "dpdxCoarse", "dpdyCoarse", "fwidthCoarse", "dpdxFine", "dpdyFine", "fwidthFine",
+];
+
+/// `message` with its line, if it's one of the file's (not of what's
+/// declared after it).
+fn located(text: &str, line: Option<u32>, message: String) -> String {
+    match line {
+        Some(line) if line as usize <= text.lines().count() => format!("line {line}: {message}"),
+        _ => message,
+    }
+}
+
+fn line(text: &str, at: usize) -> usize {
+    text[..at].matches('\n').count() + 1
+}
+
+fn value_type(inner: &TypeInner) -> Option<Type> {
+    Some(match inner {
+        TypeInner::Scalar(s) if *s == naga::Scalar::F32 => Type::F32,
+        TypeInner::Scalar(s) if s.kind == ScalarKind::Bool => Type::Bool,
+        TypeInner::Vector { size, scalar } if *scalar == naga::Scalar::F32 => match size {
+            VectorSize::Bi => Type::Vec2,
+            VectorSize::Tri => Type::Vec3,
+            VectorSize::Quad => Type::Vec4,
+        },
+        _ => return None,
+    })
+}
+
+/// A default as written after `//=`: a stage input's name, or a value as
+/// in a graph's file. `None`: not a `ty`.
+fn default(written: &str, ty: Type) -> Option<InputDefault> {
+    if let Some(stage) = ops::stage_input(written) {
+        return (stage == ty).then(|| InputDefault::Stage(written.to_owned()));
+    }
+    let table: toml::Table = format!("x = {written}").parse().ok()?;
+    let value = Constant::from_toml(table.get("x")?)?;
+    (value.ty() == ty).then_some(InputDefault::Value(value))
+}
+
+// ---- the file's outline ---------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Name,
+    Number,
+    /// One character.
+    Mark,
+    /// `// ...`, to the end of its line.
+    Note,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Token {
+    kind: Kind,
+    start: usize,
+    end: usize,
+}
+
+/// The file's words: enough to find its own names and its `//=` notes.
+/// What's wrong with it is naga's to say.
+fn tokens(text: &str) -> Vec<Token> {
+    let bytes = text.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while let Some(c) = text[i..].chars().next() {
+        let start = i;
+        let run = |from: usize, keep: &dyn Fn(char) -> bool| {
+            text[from..].char_indices().find(|(_, c)| !keep(*c)).map_or(text.len(), |(n, _)| from + n)
+        };
+        let word = |c: char| c.is_alphanumeric() || c == '_';
+        let kind = if text[i..].starts_with("//") {
+            i = run(i, &|c| c != '\n');
+            Kind::Note
+        } else if text[i..].starts_with("/*") {
+            // Block comments nest in WGSL.
+            let mut depth = 0;
+            while i < bytes.len() {
+                match &bytes[i..bytes.len().min(i + 2)] {
+                    b"/*" => (depth, i) = (depth + 1, i + 2),
+                    b"*/" => (depth, i) = (depth - 1, i + 2),
+                    _ => i += 1,
+                }
+                if depth == 0 {
+                    break;
+                }
+            }
+            continue;
+        } else if c.is_ascii_digit() {
+            // `1.0f`, `0x1Fu`, `1e-5`: a sign only after a decimal's `e`.
+            let hex = text[i..].starts_with("0x") || text[i..].starts_with("0X");
+            i = run(i, &|c| word(c) || c == '.');
+            if !hex && matches!(bytes[i - 1], b'e' | b'E') && matches!(bytes.get(i), Some(b'+' | b'-')) {
+                i = run(i + 1, &word);
+            }
+            Kind::Number
+        } else if word(c) {
+            i = run(i, &word);
+            Kind::Name
+        } else {
+            i += c.len_utf8();
+            if c.is_whitespace() {
+                continue;
+            }
+            Kind::Mark
+        };
+        out.push(Token { kind, start, end: i });
+    }
+    out
+}
+
+/// What a file declares, and its notes on the function called.
+struct Outline {
+    /// Its functions, structs, constants and aliases.
+    names: Vec<String>,
+    /// Tokens naming a struct's fields where they're declared.
+    fields: Vec<usize>,
+    /// By parameter, in order: what its `//=` says.
+    defaults: Vec<Option<String>>,
+    /// What the `//=` on the `->`'s line says.
+    output: Option<String>,
+}
+
+impl Outline {
+    /// An `Err` is where, and what's wrong.
+    fn of(text: &str, tokens: &[Token], function: &str) -> Result<Outline, (usize, String)> {
+        let mut out = Outline { names: Vec::new(), fields: Vec::new(), defaults: Vec::new(), output: None };
+        let is = |i: usize, what: &str| tokens.get(i).is_some_and(|t| t.kind != Kind::Note && &text[t.start..t.end] == what);
+        let note = |t: &Token| match t.kind {
+            Kind::Note => text[t.start..t.end].strip_prefix("//=").map(|n| n.trim().to_owned()),
+            _ => None,
+        };
+        let mut depth = 0usize;
+        let mut in_struct = false;
+        for (i, token) in tokens.iter().enumerate() {
+            let word = &text[token.start..token.end];
+            match (token.kind, word) {
+                (Kind::Mark, "{" | "(") => depth += 1,
+                (Kind::Mark, "}" | ")") => {
+                    depth = depth.saturating_sub(1);
+                    in_struct &= depth > 0;
+                }
+                (Kind::Name, "discard") => {
+                    return Err((token.start, "a function can't `discard`: give a bool, for the material's `discard`".into()));
+                }
+                (Kind::Name, "fn" | "struct" | "const" | "alias") if depth == 0 => {
+                    if let Some(name) = tokens.get(i + 1).filter(|t| t.kind == Kind::Name) {
+                        let name = &text[name.start..name.end];
+                        out.names.push(name.to_owned());
+                        in_struct = word == "struct";
+                        if word == "fn" && name == function {
+                            out.read_notes(text, tokens, i + 2, &note);
+                        }
+                    }
+                }
+                (Kind::Name, "var" | "override" | "enable" | "requires" | "diagnostic") if depth == 0 => {
+                    return Err((token.start, format!("`{word}`: a function's file has functions, structs, constants and aliases only")));
+                }
+                (Kind::Name, "vertex" | "fragment" | "compute") if depth == 0 && i > 0 && is(i - 1, "@") => {
+                    return Err((token.start, format!("`@{word}`: a function isn't a stage; a material calls it")));
+                }
+                (Kind::Name, _) if in_struct && depth == 1 && is(i + 1, ":") => out.fields.push(i),
+                _ => {}
+            }
+        }
+        Ok(out)
+    }
+
+    /// The `//=` notes of the function whose `(` is token `open`: each the
+    /// last parameter's begun on its line, or the output's.
+    fn read_notes(&mut self, text: &str, tokens: &[Token], open: usize, note: &dyn Fn(&Token) -> Option<String>) {
+        let mut depth = 0usize;
+        let mut result_line = None;
+        for (i, token) in tokens.iter().enumerate().skip(open) {
+            let at = line(text, token.start);
+            // The body's `{` may be on the result's line, its note after it.
+            if result_line.is_some_and(|l| l != at) {
+                break;
+            }
+            if let Some(note) = note(token) {
+                if result_line.is_some() {
+                    self.output = Some(note);
+                    break;
+                }
+                if let Some(last) = self.defaults.last_mut() {
+                    *last = Some(note);
+                }
+                continue;
+            }
+            match &text[token.start..token.end] {
+                "(" => depth += 1,
+                ")" => {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 {
+                        result_line = Some(at);
+                    }
+                }
+                ":" if depth == 1 && tokens[i - 1].kind == Kind::Name => self.defaults.push(None),
+                _ => {}
+            }
+        }
+    }
+
+    /// `text` with the file's own names suffixed, wherever they're used
+    /// (not a field of that name: `light.color`).
+    fn renamed(&self, text: &str, tokens: &[Token], suffix: &str) -> String {
+        let mut out = String::with_capacity(text.len() + 256);
+        let mut kept = 0;
+        for (i, token) in tokens.iter().enumerate() {
+            let word = &text[token.start..token.end];
+            let after = i.checked_sub(1).map(|p| &text[tokens[p].start..tokens[p].end]);
+            if token.kind == Kind::Name
+                && !matches!(after, Some("." | "@"))
+                && !self.fields.contains(&i)
+                && self.names.iter().any(|n| n == word)
+            {
+                out.push_str(&text[kept..token.end]);
+                out.push_str(suffix);
+                kept = token.end;
+            }
+        }
+        out.push_str(&text[kept..]);
+        out
+    }
+}

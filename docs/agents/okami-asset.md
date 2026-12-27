@@ -85,14 +85,22 @@ depend on this crate and find each other by its tags.
     a `BTreeMap` of texts, `EngineOnly`): `function(path)` (read, parsed,
     checked with the library itself, cached; a cycle's chain named),
     `dependencies()` (project files read; `engine:` ones aren't files);
-    implements `Functions` and `FunctionGraphs`. `ENGINE_FUNCTIONS` (21:
+    implements `Functions` and `FunctionGraphs`. `ENGINE_FUNCTIONS` (graphs:
     shading models, primitives, noise, colour; materials.md §7; the
     texture ones, asset-graphs.md: `checker`, `tile`, `bricks`, `disc`,
     `hash2`, `fbm`, `voronoi`):
     `include_str!` of `crates/okami-asset/content/functions/*.function.toml`
     (add a new one to the list). A `content/` folder, so the VS Code
     Projects view lists them under its *okami* entry: `engine:functions/x`
-    is `content/functions/x.function.toml`.
+    is `content/functions/x.function.toml`, or `x.wgsl`:
+  - `wgsl_function.rs`: **functions in WGSL** (materials.md §2.4;
+    `ENGINE_WGSL_FUNCTIONS`: `lambert`, `cook_torrance`): `parse` reads the
+    signature with naga into a `FunctionGraph` whose `wgsl` is set and whose
+    graph is empty. Every consumer of a function's graph must look at `wgsl`
+    first. A call is one block (`#wgsl`) and one `InstrKind::Call`;
+    `CompiledMaterial::functions` are the texts its shader needs. The names
+    a file may read are declared twice: `DECLARED` there (stubs, for naga)
+    and `GLOBALS_WGSL` (okami-visual, the real ones): change both.
   - `import/gltf.rs`: **glTF scenes** (`.glb`; a `.gltf` only with its
     buffers and images embedded, `data:` URIs: a compile knows no path of
     its own, so files beside it can't be read; the error says to pack a
@@ -145,7 +153,9 @@ depend on this crate and find each other by its tags.
     uniforms }` (`uniforms`: slot values in place of their own, by index).
     `apply_op(op, args, ty)`: one built-in op on values (the baker's
     per-texel ops). For tests, previews and baking; it panics on an op it
-    doesn't know, so add each new op there too.
+    doesn't know, so add each new op there too. A WGSL function gives zeros
+    (nothing runs WGSL on the CPU); its values are tested on the GPU,
+    okami-visual's `tests/shading.rs`.
   - `bake.rs` (asset-graphs.md): **a texture graph (a generator's texture
     output, split out) baked a texture at a time.** `plan_bake(graph, functions, values, pictures)` → `BakePlan`
     (checked as a material, then planned from the output: per node a
@@ -213,7 +223,8 @@ depend on this crate and find each other by its tags.
     `"output"` for the graph's outputs).
   - Tests: `tests/graph.rs`, `tests/functions.rs`, `tests/compile.rs`,
     `tests/generators.rs`,
-    `tests/builtins.rs` (each engine function's values, through `evaluate`);
+    `tests/builtins.rs` (each engine function's values, through `evaluate`),
+    `tests/wgsl_functions.rs`;
     the WGSL is validated in okami-visual's `tests/material_wgsl.rs`.
 - `key.rs`: `AssetKey { id, generation }` (`Copy`, not counted): `id`
   names the path for the life of the process, `generation` counts its
@@ -334,7 +345,7 @@ depend on this crate and find each other by its tags.
   build graph can run them in parallel. `detached()` (no folder: reads
   fail) for `import`.
   - `generator.rs`: **`GeneratorImporter`** (`gen.toml` → `gen`, config
-  `generators.toml`, no params, `READS = ["function.toml"]`,
+  `generators.toml`, no params, `READS = ["function.toml", "wgsl"]`,
   `REDIRECTS = false`: its compiled file is the redirect, a part per
   output, and loading it gives a `Generators` front end listing them).
   Every generated asset is a generator's output (owner, 2026-12-07: "No

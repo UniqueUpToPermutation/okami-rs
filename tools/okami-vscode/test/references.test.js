@@ -82,6 +82,14 @@ test("parts, functions, folders, the config, and files that move themselves", as
   assert.match(read("config/engine.toml"), /"lib\/scenes\/level\.scene\.toml"/);
 });
 
+test("a function written in WGSL is followed too", async () => {
+  const { dir, steps, read } = project();
+  fs.renameSync(path.join(dir, "content/functions/ridged.function.toml"), path.join(dir, "content/functions/ridged.wgsl"));
+  await steps.rename([["functions/ridged.wgsl", "functions/waves.wgsl"]]);
+  assert.match(read("content/scenes/level.scene.toml"), /op = "functions\/waves"/);
+  await assert.rejects(steps.rename([["functions/waves.wgsl", "functions/waves.function.toml"]]), /has to end in \.wgsl/);
+});
+
 test("a rename counts too; what can't be named, or isn't saved, stops it", async () => {
   const { dir, steps, state, read } = project();
   await steps.rename([["functions/ridged.function.toml", "functions/waves.function.toml"]]);

@@ -593,7 +593,7 @@ refuses a taken name, `steps.move` is all or nothing; into another content
 folder it's a copy. **A move or a rename (the browser's too) takes references
 along** (`references.js`, in `undo.js`'s `move`, one step): whole string values
 in the content folder's `.toml`s and the project's `config/engine.toml`
-(`file`, `file#part`, an `op`'s function without `.function.toml`), only of
+(`file`, `file#part`, an `op`'s function without `.function.toml` or `.wgsl`), only of
 files that exist; not comments, keys, or `name`/`text`/`comment`/`doc`. Undo is
 the same move backwards, so later edits stay. Refused with unsaved changes in
 a file it would touch, a function in use moved to the top folder, and the
@@ -899,7 +899,8 @@ and it and the content browser show files without their extensions
 inspects too. **Functions** (owner, 2026-12-04): *Inspect Function* on a
 `.function.toml` (same menus; command `okami.inspectFunction`, the same
 handler), or *Inspect* above a function's graph opened from a material
-(`open { path: "<fn>.function.toml" }`). `--inspect` on a function fills
+(`open { path: "<fn>.function.toml" }`). A function in WGSL has no graph:
+stepping into its call shows its code, and the arrow opens the `.wgsl` as text. `--inspect` on a function fills
 `MaterialInspection::function` (path, inputs, outputs); `parameters` are
 its inputs (`per = "input"`, defaults: a value, a stage input, or empty =
 required); no `compiled`. The app then shows the signature in the header,

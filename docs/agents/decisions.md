@@ -4454,3 +4454,17 @@ A pull request that changed two features low in the tree (serde's `rc`, syn's `v
 dependencies on every run, as its macOS tests failed and only a run that passed saved the cache. Owner: keep it on a
 failure. Not by `cache-on-failure: true` (2026-12-25: a half-filled cache would stay): the tests are built in
 a step of their own, and saving is allowed after it (`CACHE_ON_FAILURE`, which rust-cache reads at the job's end).
+
+## 2026-12-27: Functions in WGSL
+
+Owner: a graph isn't the best view of everything; functions can be written in WGSL, and the standard shading models are.
+Reverses materials.md's M7 for functions ([materials](../design/materials.md) §2.4).
+
+- **The signature is WGSL's own**, with `//=` comments for what it can't say (defaults, an output's name), instead of a TOML
+  file beside it: one file, still valid WGSL to every other tool.
+- **Its text goes into the shader as written**, one call one instruction, rather than being turned into graph nodes: `for`,
+  `var` and helpers just work, and the driver optimises them.
+- **Materials stay graphs**: that's where parameters, textures and the inspector's editing are.
+- **Not baked into textures.** That runs on the CPU. Looked at and dropped for now (owner): baking on the GPU, and turning
+  WGSL into Rust (naga-rust), which works at compile time only, not for a project's own files.
+- **The shading models' numbers are checked on the GPU** (okami-visual `tests/shading.rs`), as `graph/eval.rs` can't run them.

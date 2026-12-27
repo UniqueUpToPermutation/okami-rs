@@ -33,5 +33,8 @@ gltf.workspace = true
 base64.workspace = true
 serde.workspace = true
 thiserror.workspace = true
+# Material functions written in WGSL: read, typed and checked when content is
+# built. The parser wgpu itself uses, so what passes here is what it takes.
+naga.workspace = true
 toml.workspace = true
 ttf-parser.workspace = true

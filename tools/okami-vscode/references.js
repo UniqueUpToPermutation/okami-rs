@@ -1,7 +1,7 @@
 // @ts-check
 // Content files name one another by path, from the content folder: a scene's
 // `mesh = "blocks.gen.toml#block.mesh"`, a graph's
-// `op = "functions/ridged"` (a function: without its `.function.toml`), the
+// `op = "functions/ridged"` (a function: without its `.function.toml` or `.wgsl`), the
 // project's `config/engine.toml`'s `scene`. Moving or renaming a file changes
 // those that name it (`plan`), whole strings only: prose, comments and
 // entities' names that happen to mention a path are left. Rust code isn't
@@ -12,7 +12,8 @@
 const fs = require("fs");
 const path = require("path");
 
-const FUNCTION = ".function.toml";
+/** What a function's file ends in: a graph, or WGSL. */
+const FUNCTIONS = [".function.toml", ".wgsl"];
 /** Keys whose strings are words, not paths. */
 const WORDS = new Set(["name", "text", "comment", "doc"]);
 
@@ -120,11 +121,12 @@ function plan(root, pairs) {
   const change = (/** @type {string} */ value, /** @type {string} */ key) => {
     if (WORDS.has(key) || !value || value.startsWith("#") || value.includes(":")) return null;
     if (key === "op") {
-      const to = value.includes("/") ? movedTo(pairs, value + FUNCTION) : null;
-      if (to === null || !isFile(value + FUNCTION)) return null;
-      if (!to.endsWith(FUNCTION)) throw new Error(`${value}${FUNCTION} is used as a function: its name has to end in ${FUNCTION}`);
-      if (!to.includes("/")) throw new Error(`${value}${FUNCTION} is used, and a function at the top of the content folder can't be: it needs a folder`);
-      return to.slice(0, -FUNCTION.length);
+      const ending = value.includes("/") ? FUNCTIONS.find((end) => isFile(value + end)) : undefined;
+      const to = ending ? movedTo(pairs, value + ending) : null;
+      if (!ending || to === null) return null;
+      if (!to.endsWith(ending)) throw new Error(`${value}${ending} is used as a function: its name has to end in ${ending}`);
+      if (!to.includes("/")) throw new Error(`${value}${ending} is used, and a function at the top of the content folder can't be: it needs a folder`);
+      return to.slice(0, -ending.length);
     }
     const hash = value.indexOf("#");
     const [file, part] = hash < 0 ? [value, ""] : [value.slice(0, hash), value.slice(hash)];

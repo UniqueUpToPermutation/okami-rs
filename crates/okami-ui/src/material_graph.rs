@@ -535,7 +535,8 @@ fn build<'a>(graph: &'a InspectedGraph, cx: &GraphContext<'a>, expanded: &HashSe
 
 impl<'a> Builder<'a, '_> {
     fn function_graph(&self, path: &str) -> Option<&'a InspectedGraph> {
-        self.cx.functions.iter().find(|f| f.path == path)?.graph.as_ref()
+        // One written in WGSL has no nodes to show in its place.
+        self.cx.functions.iter().find(|f| f.path == path && f.wgsl.is_none())?.graph.as_ref()
     }
 
     fn errors_of(&self, id: &str) -> Vec<&'a InspectionError> {
@@ -2720,6 +2721,7 @@ mod tests {
                 layout: Vec::new(),
                 comments: Vec::new(),
             }),
+            wgsl: None,
             error: None,
         }]
     }
@@ -2818,6 +2820,17 @@ mod tests {
         assert_eq!(nodes[at("node:lit")].inputs[1].note, "default 2.0");
         // Without the function's graph, it can't expand.
         assert!(matches!(nodes[at("node:lit")].kind, Kind::Op { expandable: false, openable: true, .. }));
+    }
+
+    #[test]
+    fn a_function_in_wgsl_opens_but_doesnt_expand() {
+        let mut functions = functions();
+        functions[0].wgsl = Some("fn glow() {}".into());
+        let cx = GraphContext { functions: &functions, ..Default::default() };
+        // Even if it was expanded while it was a graph.
+        let built = build(&graph(), &cx, &HashSet::from(["node:lit".to_owned()]));
+        let lit = &built.nodes[at(&built, "node:lit")];
+        assert!(matches!(lit.kind, Kind::Op { expandable: false, openable: true, .. }));
     }
 
     #[test]

@@ -385,12 +385,12 @@ function attach(context, panel, document, dir, rel, file, log) {
   let timer;
   const changed = (/** @type {vscode.Uri} */ uri) => {
     const name = uri.fsPath.toLowerCase();
-    if (projects.pathKey(uri.fsPath) !== key && !name.endsWith(".function.toml") && !materialPreview.holdsGenerators(name)) return;
+    if (projects.pathKey(uri.fsPath) !== key && !name.endsWith(".function.toml") && !name.endsWith(".wgsl") && !materialPreview.holdsGenerators(name)) return;
     clearTimeout(timer);
     timer = setTimeout(run, SETTLE_MS);
   };
   const watcher = vscode.workspace.createFileSystemWatcher(
-    new vscode.RelativePattern(vscode.Uri.file(root), "**/*.{gen,function}.toml"),
+    new vscode.RelativePattern(vscode.Uri.file(root), "**/*.{gen.toml,function.toml,wgsl}"),
   );
   watcher.onDidChange(changed);
   watcher.onDidCreate(changed);

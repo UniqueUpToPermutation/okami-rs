@@ -700,7 +700,7 @@ fn graph_files(dir: &Path, out: &mut Vec<PathBuf>) {
         } else if path
             .file_name()
             .and_then(|n| n.to_str())
-            .is_some_and(|n| n.ends_with(".function.toml") || GeneratorFile::holds(n))
+            .is_some_and(|n| n.ends_with(".function.toml") || n.ends_with(".wgsl") || GeneratorFile::holds(n))
         {
             out.push(path);
         }
