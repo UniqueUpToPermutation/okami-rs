@@ -9,7 +9,7 @@ use std::{
 
 use serde::{Serialize, de::DeserializeOwned};
 
-use crate::{Component, DynamicDelta, Entity, World};
+use crate::{Animator, Component, DynamicDelta, Entity, World, animation::SentAnimator};
 
 /// Reads a value of one registered type into a delta.
 type SetFn = fn(&mut DynamicDelta, Entity, toml::Value) -> Result<(), toml::de::Error>;
@@ -100,8 +100,18 @@ pub(crate) struct SentType {
     pub goes_back: bool,
     pub write: SendFn,
     pub read: ReceiveFn,
+    /// A value by itself, of this type, as TOML (`None`: it isn't of it); and back. (None of an `Animator`.)
+    pub to: fn(&dyn DynamicValue) -> Option<toml::Value>,
+    make: MakeFn,
     pub remove: fn(&mut World, Entity),
+    /// For what changes by itself every tick (an animation runs on): what a value of `Entity`'s is
+    /// some ticks later, each so many seconds, if nothing else happens to it. Only what
+    /// it isn't by then is sent.
+    pub runs_on: Option<RunOnFn>,
 }
+
+/// (`Entity`: `None` if it isn't here yet. Any entity in the value stays as it is.)
+type RunOnFn = fn(&World, Option<Entity>, toml::Value, u64, f32) -> Option<toml::Value>;
 
 impl SentType {
     fn of<T: Component + Serialize + DeserializeOwned>(name: &str) -> Self {
@@ -112,9 +122,46 @@ impl SentType {
             goes_back: T::GOES_BACK,
             write: send::<T>,
             read: receive::<T>,
+            to: |value| toml::Value::try_from(value.as_any().downcast_ref::<T>()?).ok(),
+            make: make::<T>,
             remove: |world, entity| {
                 world.remove::<T>(entity);
             },
+            runs_on: None,
+        }
+    }
+
+    /// Where animations and state machines are. A scene file's [`Animator`] every program has, so that's
+    /// all; one made while playing (a timeline) is sent with all it is.
+    fn of_animators() -> Self {
+        Self {
+            name: "Animator".into(),
+            component: TypeId::of::<Animator>(),
+            type_name: std::any::type_name::<Animator>(),
+            goes_back: false,
+            write: |world, entity, map| {
+                let mut sent = world.get::<Animator>(entity)?.sent()?;
+                sent.1.iter_mut().for_each(|made| made.0 = map(made.0));
+                Some(toml::Value::try_from(sent).map_err(|e| e.to_string()))
+            },
+            read: |world, entity, value, map| {
+                let mut sent: SentAnimator = value.try_into().map_err(|e| e.message().to_owned())?;
+                sent.1.iter_mut().for_each(|made| made.0 = map(made.0));
+                let animator = Animator::received(sent, world.get(entity)).ok_or("it isn't the same scene's")?;
+                world.insert(entity, animator);
+                Ok(())
+            },
+            to: |_| None,
+            make: |_| Err("an animator isn't made by itself".into()),
+            remove: |_, _| {},
+            runs_on: Some(|world, entity, value, ticks, dt| {
+                let mut animator = Animator::received(value.try_into().ok()?, entity.and_then(|e| world.get(e)))?;
+                // (One by one, as they were: to the last digit. Not for ever, whatever comes.)
+                let steps = ticks.min(1000);
+                (0..steps).for_each(|_| animator.advance(dt));
+                animator.advance(dt * (ticks - steps) as f32);
+                toml::Value::try_from(animator.sent()?).ok()
+            }),
         }
     }
 }
@@ -204,6 +251,7 @@ impl ComponentRegistry {
         registry.add_with_defaults::<crate::PlayedBy>("PlayedBy").expect("an empty registry");
         registry.add_with_defaults::<crate::Disabled>("Disabled").expect("an empty registry");
         registry.add_state::<crate::Jump>("Jump").expect("an empty registry");
+        registry.state.insert("Animator".into(), SentType::of_animators());
         registry
     }
 
@@ -235,6 +283,23 @@ impl ComponentRegistry {
         let mut all: Vec<SentType> = registry.by_name.values().map(|e| &e.sent).chain(registry.state.values()).cloned().collect();
         all.sort_by(|a, b| a.name.cmp(&b.name));
         all
+    }
+
+    /// `value` as others are sent it: its type's registered name (by [`add`](Self::add) or
+    /// [`add_state`](Self::add_state)), and the value. `None`: it isn't registered. For a component kept
+    /// inside another's; it mustn't refer to entities.
+    pub fn sent_value(value: &dyn DynamicValue) -> Option<(String, toml::Value)> {
+        let registry = Self::global().read().unwrap_or_else(|p| p.into_inner());
+        let ty = value.as_any().type_id();
+        let mut all = registry.by_name.values().map(|e| &e.sent).chain(registry.state.values());
+        let sent = all.find(|sent| sent.component == ty)?;
+        Some((sent.name.clone(), (sent.to)(value)?))
+    }
+
+    /// What makes a value of the type `name` out of what [`sent_value`](Self::sent_value) gave.
+    pub fn sent_maker(name: &str) -> Option<MakeFn> {
+        let registry = Self::global().read().unwrap_or_else(|p| p.into_inner());
+        registry.by_name.get(name).map(|e| &e.sent).or(registry.state.get(name)).map(|sent| sent.make)
     }
 
     /// The process's registry, with the builtins. Read it to load a file,

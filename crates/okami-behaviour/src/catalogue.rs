@@ -175,6 +175,7 @@ pub const OPS: &[OpInfo] = &[
     pure("child", &[maybe("of"), text("tag")], "Entities", "The child of an entity with that tag (the first, if several)."),
     pure("in_state", &[text("machine"), text("state")], "Logic", "Whether one of the scene's state machines is in a state, or on its way to it."),
     OpInfo { op: "mouse_ray", kind: NodeKind::Pure, inputs: &[], exec_outputs: &[], outputs: &["origin", "direction"], waits: false, doc: "What the mouse points at now, whatever the event: the ray from the scene's camera through it, as on_mouse_move's. None while it's outside the window, so a raycast misses.", group: "Entities" },
+    OpInfo { op: "own_player", kind: NodeKind::Pure, inputs: &[], exec_outputs: &[], outputs: &["player"], waits: false, doc: "This scene's player that's played here (PlayedBy): among several playing together, the one this program's keys and mouse are for. None: it's only watching. For entities that aren't shared: it's another in each program.", group: "Entities" },
     OpInfo { op: "raycast", kind: NodeKind::Pure, inputs: &[data("origin"), data("direction")], exec_outputs: &[], outputs: &["hit", "point", "normal", "entity", "distance"], waits: false, doc: "The first Collider a ray meets: whether one, where, its face's normal, whose, how far.", group: "Entities" },
     OpInfo { op: "find_path", kind: NodeKind::Pure, inputs: &[data("graph"), data("from"), data("to")], exec_outputs: &[], outputs: &["found", "path", "cost"], waits: false, doc: "The shortest way through an entity's NavGraph, from the node nearest a place to the node nearest another: whether there is one, its nodes' places (both ends too), what it costs (0: already there).", group: "Entities" },
     pure("get_var", &[text("var")], "Variables", "One of the behaviour's variables (set_var sets one)."),
@@ -182,7 +183,7 @@ pub const OPS: &[OpInfo] = &[
 
 /// The engine's blocks: described here, done by the sim (`okami_sim`'s
 /// `blocks`), not by the interpreter.
-const ENGINE_BLOCKS: &[&str] = &["mouse_ray", "raycast", "find_path", "load_scene"];
+const ENGINE_BLOCKS: &[&str] = &["mouse_ray", "own_player", "raycast", "find_path", "load_scene"];
 
 /// A game's own blocks, as registered.
 static GAME: RwLock<Vec<&'static OpInfo>> = RwLock::new(Vec::new());

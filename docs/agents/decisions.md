@@ -4357,3 +4357,39 @@ and what it spawned was dropped as local.
   time: a grid painted just before it was never made.
 - **State that both must agree on is compared to the last digit**: no "close enough, don't write it" (the maze's `Facing`
   was put right every tick for a rotation 6e-8 off).
+
+**2026-12-27: The blocks level for up to four** (okami-demos; multiplayer.md §4).
+
+- **`own_player`, an engine block for behaviours**: the scene's player that's played here. A tag (`child { tag = "player" }`)
+  finds the first of several.
+- **The controller asks each step instead of waiting for an answer.** `arrived` and `refused` are gone, and its state machine: the
+  host has no such entity to answer, and the way from where the player is is right after a correction too.
+- **The grid is `Server`, not predicted**, as brushes are: a face is painted a round trip after its cube lands on it.
+- **The cube's body is `Client`**: it only shows the player. Its breathing isn't in the state, so it was put right every tick.
+- **A predicted entity the host makes was marked and unmarked every tick on a client** (`StateReader::read`): what the state says of
+  one that becomes the client's own while it's read is now what the client's own is compared with.
+- **State machines are in the state** (owner: "the server should tell its clients when something shared enters a different
+  state"): the other players' cubes weren't squashed as they rolled, their machines never having left `idle` on a client.
+  Dropped: a `rolling` of the game's own beside the machine, which would say the same twice, in every game.
+
+**2026-12-27: States are sent until they're acknowledged** (multiplayer.md §8; owner: "I think states should only be sent
+until there's an acknowledgement").
+
+- **Each client is told what changed since the state it says it has**, not everything each tick: 145 to 419 bytes instead of
+  1,005 to 3,333 in the four games. The confirmation goes in the input datagram, which is sent every tick anyway.
+- **Not a message per change, each confirmed by itself**: states would mix ticks. A state is still all of one tick once read.
+- **The client merges it into everything the host has said**, and goes on from that as before: correcting didn't change.
+- **A state machine that runs on hasn't changed**, or it'd be sent every tick for its time alone.
+
+**2026-12-27: Timelines are sent, not what they move** (multiplayer.md §8; owner: "it would make more sense for the host to send the
+timeline it generates rather than samples from that timeline").
+
+- **The host checks what it leaves out**: it works out what a client will, and says the value where that's not it. So any block may still
+  write an animated component, and nothing has to declare where a write came from.
+- **Matched by who made it and in which step** (`SpawnedBy`), not by comparing timelines. A client's roll begun in another tick than the
+  host's was put right each tick and moved back by its own timeline; now it's replaced.
+- **Marks go up through who made it**, instead of `Server` or `Client` copied onto each timeline: another player's timeline was marked
+  predicted on every client.
+- **A rotation of length 1 is read as it's written** (`Transform`): normalized again, it was off in the last digit.
+- **It isn't smaller for the blocks** (about 330 bytes a state instead of 145): a way of several rolls is longer than its cube's
+  samples in a round trip. It's right on its way, which samples weren't.

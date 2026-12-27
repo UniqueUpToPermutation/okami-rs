@@ -51,8 +51,19 @@ blocks, port marks, order edges and `MergeMode::Drain`
   (`wire.rs`: TOML values, compactly), what's changed since the scene was made
   (design/multiplayer.md §8). `follow` must see the scene in its first step: it notes the stamps to
   compare with. Bytes are kept per component by stamp, so only what's changed is written again.
+  `write` gives a `SceneChanges` (each component with the tick it last changed); `since(tick)` is what a client that
+  has that tick's state is sent, `since(None)` everything. The reader merges it into all it was told
+  (`has`: the tick it's at) and refuses one that goes on from a state it hasn't got (`can_read`).
   Types go by their place in the sorted names of `ComponentRegistry::sent()` (`add` and
   `add_state`), which only the same build agrees on.
+- A scene's `Animator` is sent as its place alone (`SentType::of_animators`: playbacks, machines' states), onto the one the
+  client has from the scene file; one made while playing (`Animator::through`, a timeline) with its poses.
+- What animators make of shared entities (`Animator::makes`) isn't sent: `Is::AsMadeBy` names the animator. The writer compares, to
+  the last digit, so both ends must work it out alike, from what's sent alone.
+- `SpawnedBy { by, key }` (marks.rs) on what's made while playing: its marks are `by`'s, and it has the same name everywhere
+  (`SharedName::By`). A client's own of a name the host doesn't tell of is despawned as a state is read. What a client made
+  without it has no name, and `correct` leaves it alone.
+- `wire.rs` says a value's repeated texts once and packs lists of `f32`s.
 - `World::shared_name(root, e)` and `SharedNames::find`: an entity's name in every program (serde), for
   anything else that's sent; `to_bytes`/`from_bytes`: any serde value, compactly, safe to read.
 - `StateReader::read` also puts right what the client steps itself, by comparing bytes (`correct`); what the

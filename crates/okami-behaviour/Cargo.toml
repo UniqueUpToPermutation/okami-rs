@@ -12,5 +12,7 @@ okami-behaviour-derive.workspace = true
 okami-core.workspace = true
 # Vectors and rotations, the workspace's math (builds for WebAssembly).
 glam.workspace = true
+# A run that waits goes to others playing with its timeline.
+serde.workspace = true
 # A behaviour is read from the scene file's TOML; `set` writes TOML values.
 toml.workspace = true

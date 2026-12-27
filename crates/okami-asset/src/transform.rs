@@ -123,6 +123,8 @@ impl TryFrom<TransformFile> for Transform {
     fn try_from(file: TransformFile) -> Result<Self, String> {
         let rotation = match (file.rotation, file.rotation_degrees) {
             (Some(_), Some(_)) => return Err("give `rotation` or `rotation_degrees`, not both".into()),
+            // One written by a program is one already, and stays so to the last digit (others playing compare them).
+            (Some(q), None) if (q.length_squared() - 1.0).abs() < 1e-6 => q,
             (Some(q), None) => q.normalize(),
             (None, Some(d)) => {
                 Quat::from_euler(EulerRot::XYZ, d.x.to_radians(), d.y.to_radians(), d.z.to_radians())

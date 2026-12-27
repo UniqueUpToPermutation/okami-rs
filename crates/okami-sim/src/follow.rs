@@ -11,7 +11,7 @@ use okami_block::Tag;
 use okami_core::Instant;
 use okami_ecs::{Component, Corrected, Entity, Role, Snapshot, StateReader, World};
 
-use crate::{ScenePlay, SceneState};
+use crate::{ScenePlay, SceneState, StateHeld};
 
 /// How early a client's input came to the host ([`INPUT_SPARE`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -152,7 +152,8 @@ pub enum Follow {
 /// - **States come unevenly**, so a few wait here, and what others do goes smoothly, a few
 ///   ticks late: it starts once [`START`] are here, and skips ahead when more than
 ///   [`MOST`] are. None here: nothing's put right this tick. One that's lost is
-///   skipped: each is whole.
+///   skipped: the next says all that has changed since the last this client said that it has
+///   ([`held`](Self::held)).
 /// - **Too slow** to step so many again each tick ([`MOST_TIME`]): every other tick only.
 /// - **How far ahead** is [`Lead`]'s to say, up to [`MOST_AHEAD`].
 ///
@@ -186,6 +187,11 @@ impl FollowHost {
         while self.waiting.len() > 4 * MOST {
             self.waiting.pop_first();
         }
+    }
+
+    /// The host's state this client has.
+    pub fn held(&self) -> Option<StateHeld> {
+        self.reader.has().map(|tick| StateHeld { play: self.last.0, tick })
     }
 
     pub fn hear_spare(&mut self, spare: InputSpare) {
@@ -230,6 +236,8 @@ impl FollowHost {
 
         self.began = Some(Instant::now());
         let state = if std::mem::take(&mut self.rests) { None } else { self.next(play) };
+        // (Not one that goes on from a state it hasn't got: the host hears so, and says all of it.)
+        let state = state.filter(|(_, bytes)| self.reader.can_read(bytes));
         let Some((state, bytes)) = state else {
             // Nothing to put it right by.
             let stands = self.in_step.is_some() && frame >= self.last.1 + MOST_AHEAD;

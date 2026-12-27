@@ -10,9 +10,9 @@ use std::{
 use okami_block::{Block, In, Io, Out, Outbox, Ports};
 use okami_core::Instant;
 use okami_ecs::Role;
-use okami_sim::{CHANGE_SCENE, ChangeScene, HOSTS_STATE, INPUT_SPARE, InputSpare, PLAYERS, PlayerChange, ROLE, SceneState, StepInput, TIMING, Timing};
+use okami_sim::{CHANGE_SCENE, ChangeScene, HOSTS_STATE, INPUT_SPARE, InputSpare, PLAYERS, PlayerChange, ROLE, SceneState, StateHeld, StepInput, TIMING, Timing};
 
-use crate::{Build, Datagram, HEARD, INPUTS, OUTGOING, Pieces, SILENCE, TELL_EVERY, ToGuest, ToHost, decode, decode_piece, encode, encode_inputs, fits, host::HOSTS_PLAYER};
+use crate::{Build, Datagram, HEARD, HELD, INPUTS, OUTGOING, Pieces, SILENCE, TELL_EVERY, ToGuest, ToHost, decode, decode_piece, encode, encode_inputs, fits, host::HOSTS_PLAYER};
 
 /// How long until the player's input is said again, if the host hasn't said that it has it: a
 /// tick, about, since one lost is heard that much later.
@@ -38,7 +38,8 @@ struct Joined {
 ///   ([`PLAYERS`]). Only what's newer than the last heard counts.
 /// - The state of each of the host's ticks goes on to the sim, once all its pieces are here
 ///   ([`HOSTS_STATE`]).
-/// - What its own player did ([`INPUTS`]) goes to the host each tick, again and again until it has it. How early it
+/// - What its own player did ([`INPUTS`]) goes to the host each tick, again and again until it has it, and with it
+///   which state the sim has. How early it
 ///   came there goes back to the sim ([`INPUT_SPARE`]).
 /// - The host silent for [`SILENCE`]: the game goes on alone, and it asks again.
 #[derive(Ports)]
@@ -66,6 +67,9 @@ pub struct Guest {
     /// What the player did, from the sim.
     #[input(requests = INPUTS)]
     pub inputs: In<Vec<StepInput>>,
+    /// The state the sim has: told with that.
+    #[input(requests = HELD)]
+    pub held: In<Option<StateHeld>>,
     /// How early it comes there, to the sim.
     #[outbox(requests = INPUT_SPARE)]
     pub spare: Outbox<InputSpare>,
@@ -100,6 +104,7 @@ impl Guest {
             states: Outbox::default(),
             pieces: Pieces::default(),
             inputs: In::default(),
+            held: In::default(),
             spare: Outbox::default(),
             tick: 0,
             unheard: VecDeque::new(),
@@ -213,7 +218,7 @@ impl Block for Guest {
             let again = self.input_at.map_or(!io.read(self.inputs).is_empty(), |at| at <= now && !self.unheard.is_empty());
             if again {
                 self.input_at = Some(now + SAY_AGAIN);
-                outgoing.push(Datagram { peer: self.host, bytes: encode_inputs(self.run, self.tick, self.has, &self.unheard) });
+                outgoing.push(Datagram { peer: self.host, bytes: encode_inputs(self.run, self.tick, *io.read(self.held), self.has, &self.unheard) });
             }
         }
         if self.say_at.is_none_or(|at| at <= now) {

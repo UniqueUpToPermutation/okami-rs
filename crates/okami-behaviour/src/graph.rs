@@ -65,7 +65,7 @@ pub(crate) enum ArgExpr {
 }
 
 /// A mouse button, as `on_click` names it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, BehaviourEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, BehaviourEnum, serde::Serialize, serde::Deserialize)]
 pub enum Button {
     Left,
     Middle,

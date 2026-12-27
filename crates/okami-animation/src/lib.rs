@@ -41,7 +41,7 @@ use glam::{EulerRot, Quat, Vec3};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 pub mod machine;
-pub use machine::{Layer, Machine, MachinePlayer, Machines, blend_rotations, blend_values};
+pub use machine::{Layer, Machine, MachinePlayer, Machines, Running, blend_rotations, blend_values};
 
 /// The animation a track without `animation` belongs to.
 pub const MAIN: &str = "main";

@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use okami_block::Workstream;
-use okami_ecs::{Behaviour, Component, ComponentRegistry, Ecs, Entity, Name, PrefabBackend, PrefabImporter, PrefabParams};
+use okami_ecs::{Behaviour, Component, ComponentRegistry, Ecs, Entity, Name, PrefabBackend, PrefabImporter, PrefabParams, Role};
 use okami_sim::{SimParallel, SimSettings};
 use okami_visual::{
     Transform,
@@ -974,6 +974,48 @@ keep_none = { op = "set_var", var = "none", value = "no_graph.found" }
 
 /// `load_scene`: the path in the node, or in a variable (an entity's own
 /// value); asked of content, as a game's `ChangeScene` is.
+/// A controller finds the player that's played here, whoever else is playing.
+#[test]
+fn own_player_is_the_one_played_here() {
+    let player = |n: u32| format!("[[entity]]\nname = \"player {n}\"\n[entity.Transform]\n[entity.Server]\npredicted = true\n[entity.PlayedBy]\nplayer = {n}\n");
+    let text = format!(
+        r#"{}{}{}
+[entity.Disabled]
+[[entity]]
+name = "controller"
+[entity.Transform]
+[entity.Behaviour]
+graph = "find"
+
+[behaviours.find.nodes]
+tick = {{ op = "on_tick", then = "note" }}
+player = {{ op = "own_player" }}
+one = {{ op = "equals", a = "player", b = {{ op = "entity", name = "player 1" }} }}
+two = {{ op = "equals", a = "player", b = {{ op = "entity", name = "player 2" }} }}
+at = {{ op = "vec3", x = {{ op = "select", if = "one", a = 1, b = 0 }}, y = {{ op = "select", if = "two", a = 1, b = 0 }}, z = 0 }}
+note = {{ op = "set", component = "Transform", field = "translation", value = "at" }}
+"#,
+        player(1),
+        player(2),
+        player(3)
+    );
+    let found = |role| {
+        let ecs = Ecs::new();
+        ecs.world_mut().set_role(role);
+        let mut ws = sim_of(&ecs, &text);
+        for _ in 0..4 {
+            ws.step();
+        }
+        let controller = named(&ecs, "controller");
+        ecs.world().get::<Transform>(controller).unwrap().translation.to_array()
+    };
+    assert_eq!(found(Role::Alone), [1.0, 0.0, 0.0]);
+    assert_eq!(found(Role::Host { player: 1 }), [1.0, 0.0, 0.0]);
+    assert_eq!(found(Role::Client { player: 2 }), [0.0, 1.0, 0.0]);
+    assert_eq!(found(Role::Client { player: 3 }), [0.0; 3], "switched off");
+    assert_eq!(found(Role::Client { player: 5 }), [0.0; 3], "it only watches");
+}
+
 #[test]
 fn load_scene_asks_for_the_scene_named_or_a_variables() {
     let asked = |text: &str| {

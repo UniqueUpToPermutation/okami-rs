@@ -102,7 +102,7 @@ pub use navigation::{NavEdge, NavGraph, NavPath};
 pub use scene2d::Scene2D;
 pub use remote::{CLIENTS_INPUT, PLAYERS_INPUT, PlayersInput, StepInput};
 pub use follow::{Follow, FollowHost, INPUT_SPARE, InputSpare, Prediction};
-pub use share::{HOSTS_STATE, SHARED_STATE, SceneState, ShareState};
+pub use share::{HOSTS_STATE, SHARED_STATE, STATE_HELD, SceneState, ShareState, SharedScene, StateHeld};
 pub use players::{PLAYERS, PlayerChange, Players, ROLE};
 pub use signals::{PLAYER_INPUT, PlayerInput, PlayerSignals, SIGNALS, SignalMail, To};
 /// What a game's behaviour blocks are described and given with.
@@ -302,7 +302,7 @@ pub fn register_components() {
         log::warn!("BrushOverride: {err}");
     }
     // Made while playing, and sent to others.
-    let state = [registry.add_state::<KinematicMotion>("KinematicMotion"), registry.add_state::<SceneTime>("SceneTime")];
+    let state = [registry.add_state::<KinematicMotion>("KinematicMotion"), registry.add_state::<SceneTime>("SceneTime"), registry.add_state::<TimelineEnd>("TimelineEnd")];
     state.into_iter().filter_map(Result::err).for_each(|err| log::warn!("{err}"));
     // Dumps write what the brushes made, not the grid (it would make them
     // again on load: design/brushes.md §5).

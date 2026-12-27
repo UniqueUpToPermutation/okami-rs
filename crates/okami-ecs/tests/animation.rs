@@ -4,11 +4,11 @@
 
 use std::sync::Arc;
 
-use okami_asset::{ContentPort, Registry, Resource, Transform, glam::Vec3, import::{Importer, LoadContext}};
+use okami_asset::{ContentPort, Registry, Resource, Transform, glam::{Quat, Vec3}, import::{Importer, LoadContext}};
 use okami_block::{Block, Io, Nothing, Out, Ports, Workstream};
 use okami_ecs::{
     Animator, Component, ComponentRegistry, DynamicDelta, DynamicStore, Ecs, Entity, Instantiate, Name, Parent, PrefabInstance,
-    Prefab, PrefabBackend, PrefabImporter, PrefabParams, TrackAction, TrackControl, World,
+    PlayedBy, Prefab, PrefabBackend, PrefabImporter, PrefabIndex, PrefabParams, Role, Server, SpawnedBy, StateReader, StateWriter, TrackAction, TrackControl, World,
 };
 
 fn compile(text: &str) -> Result<Vec<u8>, String> {
@@ -343,6 +343,66 @@ fn a_machine_plays_its_state_and_blends_on_a_trigger() {
     assert!(err("[[machine]]", "[[machines]]").contains("`machines`"));
 }
 
+/// The host's machine enters another state: its clients' are in it too, and go on from there alike.
+#[test]
+fn a_shared_machine_is_in_the_same_state_everywhere() {
+    register_glow();
+    let (_, data) = load(MACHINE).unwrap();
+    let scene = |player: u32| {
+        let mut world = World::new();
+        let root = world.spawn();
+        let animator = world.spawn();
+        world.insert(animator, Parent::new(root));
+        world.insert(animator, PrefabIndex { instance: root, index: 1 });
+        world.insert(animator, Server { predicted: true });
+        world.insert(animator, PlayedBy { player });
+        world.insert(animator, animator_of(&data).1);
+        (world, root, animator)
+    };
+    // The guest is player 2: another's machine, and its own.
+    for player in [1, 2] {
+        let (mut host, h_root, h_animator) = scene(player);
+        let (mut guest, root, animator) = scene(player);
+        guest.set_role(Role::Client { player: 2 });
+        let (mut writer, mut reader) = (StateWriter::default(), StateReader::default());
+        writer.follow(&host, h_root);
+        reader.follow(&guest, root);
+        let is_on = |world: &World, e| world.get::<Animator>(e).unwrap().in_state("lamp", "on").unwrap();
+        let mut tick = 0;
+        // `heard`: it comes to the guest, who had the last one that did.
+        let mut step = |host: &mut World, light: bool, heard: bool| {
+            tick += 1;
+            let mut lamp = host.get::<Animator>(h_animator).unwrap().clone();
+            lamp.advance(0.3);
+            if light {
+                assert!(lamp.fire("lamp", "light"));
+            }
+            host.insert(h_animator, lamp);
+            let state = writer.write(host, tick, 0.3).since(reader.has());
+            if !heard {
+                return state.len();
+            }
+            reader.read(&mut guest, root, &state).unwrap();
+            let at = |world: &World, e| world.get::<Animator>(e).unwrap().player(0);
+            assert_eq!(at(&guest, animator), at(host, h_animator), "to the last digit");
+            assert_eq!(is_on(&guest, animator), is_on(host, h_animator));
+            state.len()
+        };
+        step(&mut host, false, true);
+        let nothing = step(&mut host, false, true);
+        assert!(nothing < 16, "it only runs on, which isn't said: {nothing} bytes");
+        step(&mut host, false, false);
+        step(&mut host, false, false);
+        assert_eq!(step(&mut host, false, true), nothing, "through what was lost");
+        // Lost, and said again.
+        assert!(step(&mut host, true, false) > nothing);
+        assert!(step(&mut host, false, false) > nothing);
+        assert!(step(&mut host, false, true) > nothing);
+        assert_eq!(step(&mut host, false, true), nothing, "there, so not again");
+        assert!(is_on(&guest, animator));
+    }
+}
+
 /// Something shown or not, as a state machine's states say.
 #[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields, default)]
@@ -413,4 +473,97 @@ duration = 1.0
     assert!(!hint(&animator).show, "the state being left weighs more");
     animator.advance(0.2);
     assert!(hint(&animator).show);
+}
+
+/// A timeline made while playing is sent once, and then nothing of it, nor of what it moves, until it's
+/// over: a client works out where that is. What a client made ahead of the host is the host's own if it's of the
+/// same tick, else the host's takes its place.
+#[test]
+fn a_timeline_is_sent_and_not_what_it_moves() {
+    let timeline = |target: Entity, height: f32| {
+        let poses: Vec<_> = (0..=20).map(|i| (i as f32 * 0.05, Vec3::new(i as f32 / 3.0, height, 0.0), Quat::from_rotation_y(i as f32 / 7.0))).collect();
+        Animator::through(target, &poses, Vec3::ONE).unwrap()
+    };
+    let scene = || {
+        let mut world = World::new();
+        let root = world.spawn();
+        let cube = world.spawn();
+        world.insert(cube, Parent::new(root));
+        world.insert(cube, PrefabIndex { instance: root, index: 1 });
+        world.insert(cube, Server { predicted: true });
+        world.insert(cube, PlayedBy { player: 2 });
+        world.insert(cube, Transform::IDENTITY);
+        (world, root, cube)
+    };
+    // As the sim does: under the scene's root, which is nobody's.
+    let make = |world: &mut World, root: Entity, cube: Entity, key: &str, height: f32| {
+        let at = world.spawn();
+        world.insert(at, Parent::new(root));
+        world.insert(at, SpawnedBy { by: cube, key: key.into() });
+        world.insert(at, timeline(cube, height));
+        at
+    };
+    let play = |world: &mut World, at: Entity, cube: Entity| {
+        let mut animator = world.get::<Animator>(at).unwrap().clone();
+        animator.advance(0.02);
+        let (_, value) = animator.values().next().unwrap();
+        world.insert(cube, *value.unwrap().as_any().downcast_ref::<Transform>().unwrap());
+        world.insert(at, animator);
+    };
+    // Watching another's (1), and its own (2).
+    for me in [1, 2] {
+        let (mut host, h_root, h_cube) = scene();
+        let (mut guest, root, cube) = scene();
+        guest.set_role(Role::Client { player: me });
+        let (mut writer, mut reader) = (StateWriter::default(), StateReader::default());
+        writer.follow(&host, h_root);
+        reader.follow(&guest, root);
+        let count = |world: &World| world.storage::<Animator>().map_or(0, |s| s.iter().count());
+        let mut tick = 0;
+        let mut step = |host: &mut World, guest: &mut World, heard: bool| {
+            tick += 1;
+            let state = writer.write(host, tick, 0.02).since(reader.has());
+            if heard {
+                let corrected = reader.read(guest, root, &state).unwrap();
+                assert_eq!(guest.get::<Transform>(cube), host.get::<Transform>(h_cube), "tick {tick}, to the last digit");
+                assert_eq!(count(guest), count(host), "tick {tick}");
+                return (state.len(), corrected.components);
+            }
+            (state.len(), 0)
+        };
+        step(&mut host, &mut guest, true);
+        let h_line = make(&mut host, h_root, h_cube, "1", 1.0);
+        let (whole, _) = step(&mut host, &mut guest, true);
+        assert!(whole > 21 * 7 * 4 && whole < 21 * 32 + 250, "its poses: {whole} bytes");
+        let mut sizes = Vec::new();
+        for i in 0..20 {
+            play(&mut host, h_line, h_cube);
+            sizes.push(step(&mut host, &mut guest, i % 3 != 1).0);
+        }
+        assert!(sizes[1..].iter().all(|&size| size < 16), "no more of it: {sizes:?}");
+        // Something else moves it: then where it is is said, until the timeline has it again.
+        play(&mut host, h_line, h_cube);
+        host.insert(h_cube, Transform::from_translation(Vec3::Z));
+        assert!(step(&mut host, &mut guest, true).0 > 16);
+        play(&mut host, h_line, h_cube);
+        step(&mut host, &mut guest, true);
+        // Over: gone at the client's too, the cube left where it was.
+        host.despawn(h_line);
+        step(&mut host, &mut guest, true);
+        assert_eq!(count(&guest), 0);
+        if me == 1 {
+            continue;
+        }
+        // Made here in the same tick: right as it is, and the same entity.
+        make(&mut host, h_root, h_cube, "2", 2.0);
+        let line = make(&mut guest, root, cube, "2", 2.0);
+        assert_eq!(step(&mut host, &mut guest, true).1, 0, "nothing to put right");
+        assert!(guest.contains(line));
+        // One the host never made goes, and one of another tick is the host's instead.
+        let wrong = make(&mut guest, root, cube, "3", 3.0);
+        make(&mut host, h_root, h_cube, "4", 4.0);
+        step(&mut host, &mut guest, true);
+        assert!(!guest.contains(wrong));
+        assert_eq!(count(&guest), 2);
+    }
 }

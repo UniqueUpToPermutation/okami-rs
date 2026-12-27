@@ -3026,6 +3026,7 @@ dependencies = [
  "glam 0.34.2",
  "okami-behaviour-derive",
  "okami-core",
+ "serde",
  "toml",
 ]
 
@@ -3191,6 +3192,7 @@ version = "0.1.0"
 dependencies = [
  "log",
  "md-5",
+ "okami-asset",
  "okami-block",
  "okami-core",
  "okami-ecs",

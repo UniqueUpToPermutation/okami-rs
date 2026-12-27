@@ -5,11 +5,28 @@
 use std::sync::Arc;
 
 use okami_block::{Block, In, Io, Outbox, Ports, Tag};
-use okami_ecs::{Parent, Query, Role, StateWriter, Without};
+use okami_ecs::{Parent, Query, Role, SceneChanges, StateWriter, Without};
 
 use crate::{SIM_CLOCK, ScenePlay, SimStep};
 
-/// What a scene's shared entities are after a tick ([`okami_ecs::StateWriter`]).
+/// A scene's shared entities after a tick, and since when each is as it is
+/// ([`okami_ecs::StateWriter`]): what the network sends each client a [`SceneState`] from.
+#[derive(Debug, Clone)]
+pub struct SharedScene {
+    /// Which play of a scene ([`ScenePlay`]).
+    pub play: u64,
+    pub changes: Arc<SceneChanges>,
+}
+
+/// Which state a client has: the host needn't say again what was so by then.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StateHeld {
+    pub play: u64,
+    pub tick: u64,
+}
+
+/// What a client is sent of a tick: what the scene's shared entities are after it, but for what
+/// it has already ([`okami_ecs::SceneChanges::since`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SceneState {
     /// Of which play of a scene ([`ScenePlay`]).
@@ -21,7 +38,11 @@ pub struct SceneState {
 
 /// Each tick's state, from the host's sim, for the network to send
 /// (`#[inbox(requests = SHARED_STATE)]`).
-pub const SHARED_STATE: Tag<SceneState> = Tag::named("okami_sim::shared_state");
+pub const SHARED_STATE: Tag<SharedScene> = Tag::named("okami_sim::shared_state");
+
+/// From a client's sim, for the network to tell the host: which state it has now, each time it's another
+/// (`#[inbox(requests = STATE_HELD)]`). `None`: none.
+pub const STATE_HELD: Tag<Option<StateHeld>> = Tag::named("okami_sim::state_held");
 
 /// Where a client's sim hears the host's states (`#[outbox(requests = HOSTS_STATE)]`).
 pub const HOSTS_STATE: Tag<SceneState> = Tag::named("okami_sim::hosts_state");
@@ -39,7 +60,7 @@ pub struct ShareState {
     #[input]
     pub scenes: In<Query<(ScenePlay, Without<Parent>)>>,
     #[outbox(provides = SHARED_STATE)]
-    pub state: Outbox<SceneState>,
+    pub state: Outbox<SharedScene>,
     writer: StateWriter,
 }
 
@@ -52,8 +73,8 @@ impl Block for ShareState {
         self.writer.follow(world, root);
         let step = *io.read(self.clock);
         if step.numbered && step.index > 0 && matches!(world.role(), Role::Host { .. }) {
-            let bytes = self.writer.write(world).into();
-            io.send(self.state, SceneState { play: play.number, tick: step.index - 1, bytes });
+            let changes = self.writer.write(world, step.index - 1, step.dt).into();
+            io.send(self.state, SharedScene { play: play.number, changes });
         }
     }
 }

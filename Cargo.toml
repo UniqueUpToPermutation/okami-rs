@@ -84,7 +84,8 @@ uuid = { version = "1", features = ["v4", "v5"] }
 # Audio devices on every desktop OS (WASAPI, CoreAudio, ALSA/PipeWire).
 cpal = "0.18"
 # The VS Code inspection protocol (okami-vscode): newline-delimited JSON.
-serde = { version = "1", features = ["derive"] }
+# `rc`: values shared by `Arc` (a signal's text) are written like any other.
+serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
 # Binary data (file previews) inside JSON messages to the webview.
 base64 = "0.22"

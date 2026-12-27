@@ -1,14 +1,14 @@
 //! [`RunBehaviours`]: entities' behaviours, run in waves until no signal
 //! is left (docs/design/behaviours.md §4).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use glam::{EulerRot, Mat4, Quat, Vec3};
 use okami_behaviour::{Arg, Effect, Event, Resume, Signal, SignalName, Value, World};
 use okami_block::{Block, In, Inbox, Io, Out, Outbox, Ports};
 use okami_ecs::{
-    Animator, Behaviour, Children, Client, Component, Despawn, DynamicStore, Entity, Parent, Query, QueryView, Server, Spawn, Store,
+    Animator, Behaviour, Children, Component, Despawn, DynamicStore, Entity, Parent, PlayedBy, Query, QueryView, Spawn, SpawnedBy, Store,
     Tagged, TaggedView, TrackControl, WorldTransform,
 };
 use okami_core::KeyEvent;
@@ -30,7 +30,7 @@ pub const MAX_WAVES: usize = 64;
 /// On a timeline a behaviour made ([`NewTimeline`]), beside its
 /// [`Animator`]: what it moves and where that ends, and the run
 /// that waits for it.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct TimelineEnd {
     pub target: Entity,
     pub pose: Transform,
@@ -141,6 +141,9 @@ pub struct RunBehaviours {
     /// What `find_path` goes through.
     #[input]
     pub nav_graphs: In<Query<(NavGraph,)>>,
+    /// Who plays what (`own_player`).
+    #[input]
+    pub players: In<Query<(PlayedBy,)>>,
     /// The scenes' animations: which state their machines are in.
     #[input]
     pub animations: In<Query<(Animator,)>>,
@@ -172,11 +175,9 @@ pub struct RunBehaviours {
     /// The timelines that ended.
     #[output]
     pub despawn: Out<Despawn>,
-    /// A timeline is its owner's: shared or not, as that is.
+    /// A timeline is its owner's: shared or not, as that is, and called by when it made it.
     #[output]
-    pub clients: Out<Store<Client>>,
-    #[output]
-    pub servers: Out<Store<Server>>,
+    pub made_by: Out<Store<SpawnedBy>>,
     /// The scene a `load_scene` asked for, to `DefaultScene`.
     #[outbox(requests = CHANGE_SCENE)]
     pub change_scene: Outbox<ChangeScene>,
@@ -207,6 +208,7 @@ pub(crate) struct View<'a> {
     tagged: &'a TaggedView<'a>,
     animations: &'a QueryView<'a, (Animator,)>,
     nav_graphs: &'a QueryView<'a, (NavGraph,)>,
+    players: &'a QueryView<'a, (PlayedBy,)>,
     pub(crate) collision: &'a Collision,
     pub(crate) mouse_ray: Option<(Vec3, Vec3)>,
     blocks: &'a BehaviourBlocks,
@@ -249,6 +251,12 @@ impl<'a> View<'a> {
 
     pub(crate) fn parent(&self, entity: Entity) -> Option<Entity> {
         self.parents.get(entity).map(|(p,)| p.get())
+    }
+
+    /// The player of the scene on `scene` that's played here.
+    pub(crate) fn own_player(&self, scene: Entity) -> Option<Entity> {
+        let world = self.players.world()?;
+        self.players.in_scene(scene).map(|(e, _)| e).find(|&e| world.is_controlled_here(e))
     }
 
     pub(crate) fn scene_of(&self, entity: Entity) -> Entity {
@@ -446,6 +454,8 @@ impl Block for RunBehaviours {
         let animations = animations.view();
         let nav_graphs = io.read(self.nav_graphs);
         let nav_graphs = nav_graphs.view();
+        let players = io.read(self.players);
+        let players = players.view();
         let world = View {
             behaviours: &behaviours,
             transforms: &transforms,
@@ -455,6 +465,7 @@ impl Block for RunBehaviours {
             tagged: &tagged,
             animations: &animations,
             nav_graphs: &nav_graphs,
+            players: &players,
             collision: &collision,
             mouse_ray: *io.read(self.mouse_ray),
             blocks: &self.blocks,
@@ -526,6 +537,11 @@ impl Block for RunBehaviours {
         }
         let timelines = io.read(self.timelines);
         for (timeline, (animator, end)) in timelines.view().iter() {
+            // Whose it was is gone: nobody waits for it, or says whose it is.
+            if !behaviours.world().is_none_or(|w| w.contains(end.owner)) {
+                io.write(self.despawn).despawn(timeline);
+                continue;
+            }
             // Its last pose was written the step it ended.
             if animator.finished() && !world.left_alone(timeline) {
                 io.write(self.despawn).despawn(timeline);
@@ -629,7 +645,9 @@ impl Block for RunBehaviours {
                 }
             }
         }
+        let mut of_owner: HashMap<Entity, u32> = HashMap::new();
         for (owner, run, resume, NewTimeline { entity, within, poses, mut sets }) in made {
+            let nth = *of_owner.entry(owner).and_modify(|n| *n += 1).or_default();
             // From the world's space to its parent's.
             let scale = transforms.get(entity).map_or(Vec3::ONE, |(t,)| t.scale);
             let above = world.parent(entity).and_then(|p| world.world(p)).unwrap_or(Mat4::IDENTITY);
@@ -652,13 +670,7 @@ impl Block for RunBehaviours {
             let at = io.write(self.spawn).spawn();
             io.write(self.set_parents).set(at, Parent::new(within));
             io.write(self.animators).set(at, animator);
-            if let Some(ecs) = behaviours.world() {
-                match ecs.server(owner) {
-                    Some(server) => io.write(self.servers).set(at, server),
-                    None if !ecs.is_local(within) => io.write(self.clients).set(at, Client {}),
-                    None => {}
-                }
-            }
+            io.write(self.made_by).set(at, SpawnedBy { by: owner, key: format!("timeline {} {nth}", step.index).into() });
             let pose = Transform { translation, rotation, scale };
             io.write(self.ends).set(at, TimelineEnd { target: entity, pose, sets: sets.into(), owner, run, resume });
         }

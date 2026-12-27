@@ -44,7 +44,7 @@ pub enum Arg<E> {
 }
 
 /// What reaches an entity.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Signal<E> {
     /// Every step: the step's length and the scene's time, in seconds, and
     /// its number.
@@ -59,7 +59,24 @@ pub enum Signal<E> {
     /// its origin and direction. `None`: it left the window.
     MouseMove { ray: Option<(Vec3, Vec3)> },
     /// A key went down.
-    Key { key: Key },
+    Key {
+        #[serde(with = "key_name")]
+        key: Key,
+    },
+}
+
+/// A key by its name.
+mod key_name {
+    use okami_core::Key;
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(key: &Key, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(key.name())
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Key, D::Error> {
+        Ok(Key::from_name(&String::deserialize(deserializer)?).unwrap_or(Key::Unknown))
+    }
 }
 
 impl<E> Signal<E> {
@@ -93,7 +110,7 @@ pub enum Effect<E> {
 
 /// A run waiting at a node that takes time: what's after it runs when the
 /// program says ([`resume`]).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Resume<E> {
     /// The node's index in the graph.
     node: usize,

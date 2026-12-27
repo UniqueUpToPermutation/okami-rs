@@ -7,11 +7,12 @@ use std::{
     time::{Duration, Instant},
 };
 
+use okami_asset::{Transform, glam::Vec3};
 use okami_block::{Block, Inbox, Io, Out, Outbox, Ports, SHOULD_LOOP, Workstream};
-use okami_ecs::Role;
+use okami_ecs::{Entity, Parent, PlayedBy, PrefabIndex, Role, Server, StateReader, StateWriter, World};
 use okami_engine::{Configure, EngineConfig, Module, ModuleConfig, ModuleError, Project, Registry, Runtime, Schedule, Settings};
-use okami_net::{Build, ToGuest, ToHost, encode, decode};
-use okami_sim::{CHANGE_SCENE, ChangeScene, CLIENTS_INPUT, HOSTS_STATE, PLAYERS_INPUT, PlayersInput, SHARED_STATE, StepInput, SceneState, ScenePlaying, PLAYERS, PlayerChange, ROLE, SCENE_PLAYING, TIMING, Timing};
+use okami_net::{Build, MAX_DATAGRAM, ToGuest, ToHost, encode, decode};
+use okami_sim::{CHANGE_SCENE, ChangeScene, CLIENTS_INPUT, HOSTS_STATE, PLAYERS_INPUT, PlayersInput, SHARED_STATE, STATE_HELD, SharedScene, StateHeld, StepInput, SceneState, ScenePlaying, PLAYERS, PlayerChange, ROLE, SCENE_PLAYING, TIMING, Timing};
 
 /// What the sim was told, and the scenes it's to say it plays.
 #[derive(Default, Debug)]
@@ -23,8 +24,10 @@ struct Told {
     play: Vec<&'static str>,
     played: u64,
     /// The states it's to share, and those of the host's.
-    share: Vec<SceneState>,
+    share: Vec<SharedScene>,
     states: Vec<SceneState>,
+    /// Where everything is, by those.
+    here: Vec<Transform>,
     /// What its player does, one a step, and what the others did.
     does: Vec<StepInput>,
     others: Vec<PlayersInput>,
@@ -44,7 +47,13 @@ struct FakeSim {
     #[outbox(provides = SCENE_PLAYING)]
     playing: Outbox<ScenePlaying>,
     #[outbox(provides = SHARED_STATE)]
-    shared: Outbox<SceneState>,
+    shared: Outbox<SharedScene>,
+    #[outbox(provides = STATE_HELD)]
+    held: Outbox<Option<StateHeld>>,
+    /// The scene it plays, as the host says it is.
+    world: World,
+    root: Entity,
+    reader: StateReader,
     #[inbox(provides = HOSTS_STATE)]
     hosts: Inbox<SceneState>,
     #[outbox(provides = CLIENTS_INPUT)]
@@ -71,7 +80,15 @@ impl Block for FakeSim {
         if !told.share.is_empty() {
             io.send(self.shared, told.share.remove(0));
         }
-        told.states.extend(io.receive(self.hosts));
+        for state in io.receive(self.hosts) {
+            if self.reader.read(&mut self.world, self.root, &state.bytes).is_some() {
+                io.send(self.held, Some(StateHeld { play: state.play, tick: state.tick }));
+                // (It goes with what the player did in a tick, nothing here.)
+                io.send(self.did, StepInput { play: state.play, tick: state.tick, bytes: [].into() });
+                told.here = places(&self.world);
+            }
+            told.states.push(state);
+        }
         if !told.does.is_empty() {
             io.send(self.did, told.does.remove(0));
         }
@@ -80,11 +97,42 @@ impl Block for FakeSim {
     }
 }
 
+/// How many things are in the scene: too many for one datagram.
+const MANY: u32 = 60;
+
+/// A scene of [`MANY`] shared things, and its root.
+fn scene() -> (World, Entity) {
+    let mut world = World::new();
+    let root = world.spawn();
+    for index in 1..=MANY {
+        let e = world.spawn();
+        world.insert(e, Parent::new(root));
+        world.insert(e, PrefabIndex { instance: root, index });
+        world.insert(e, Server::default());
+        world.insert(e, PlayedBy { player: 9 });
+        world.insert(e, Transform::from_translation(Vec3::X * index as f32));
+    }
+    (world, root)
+}
+
+/// Where everything is, in the order of the file.
+fn places(world: &World) -> Vec<Transform> {
+    let mut all: Vec<_> = world.storage::<PrefabIndex>().unwrap().iter().map(|(e, i)| (i.index, *world.get::<Transform>(e).unwrap())).collect();
+    all.sort_by_key(|(index, _)| *index);
+    all.into_iter().map(|(_, at)| at).collect()
+}
+
 struct FakeSimModule(Arc<Mutex<Told>>);
 
 impl Module for FakeSimModule {
     fn configure(&mut self, cx: &mut Configure<'_>) -> Result<(), ModuleError> {
+        let (mut world, root) = scene();
+        world.set_role(Role::Client { player: 2 });
         let sim = FakeSim {
+            held: Outbox::default(),
+            world,
+            root,
+            reader: StateReader::default(),
             told: self.0.clone(),
             role: Inbox::default(),
             timing: Inbox::default(),
@@ -174,10 +222,29 @@ fn guests_join_follow_the_host_and_leave() {
     assert_eq!(host.told(|t| t.players.clone()), [PlayerChange::Joined(2)]);
 
     // Each tick's state goes to them, in pieces: one that's lost, that tick's is.
-    let state = |tick| SceneState { play: 1, tick, bytes: vec![tick as u8; 3000].into() };
-    host.told.lock().unwrap().share.extend((0..40).map(state));
-    until(&mut [&mut host, &mut second], "some states come whole", |p| p[1].told(|t| t.states.len() > 3));
-    assert!(second.told(|t| t.states.iter().all(|s| *s == state(s.tick))));
+    // All of it moves at first, then one thing a tick: once the first are there, they aren't sent again.
+    let (mut world, root) = scene();
+    let mut writer = StateWriter::default();
+    writer.follow(&world, root);
+    let things: Vec<Entity> = world.storage::<PrefabIndex>().unwrap().iter().map(|(e, _)| e).collect();
+    let mut share = |world: &World, tick| {
+        host.told.lock().unwrap().share.push(SharedScene { play: 1, changes: writer.write(world, tick, 0.03).into() });
+    };
+    for tick in 0..150 {
+        for &thing in if tick == 0 { &things[..] } else { &things[tick as usize % things.len()..][..1] } {
+            world.insert(thing, Transform::from_translation(Vec3::Y * (tick + 1) as f32));
+        }
+        share(&world, tick);
+    }
+    (150..400).for_each(|tick| share(&world, tick));
+    let end = places(&world);
+    until(&mut [&mut host, &mut second], "everything's where the host has it", |p| p[1].told(|t| t.here == end));
+    until(&mut [&mut host, &mut second], "nothing's said any more", |p| p[1].told(|t| t.states.last().unwrap().bytes.len() < 16));
+    second.told(|t| {
+        let sizes: Vec<usize> = t.states.iter().map(|s| s.bytes.len()).collect();
+        assert!(sizes[0] > 2 * MAX_DATAGRAM, "everything, in pieces: {sizes:?}");
+        assert!(sizes.iter().filter(|&&size| size < sizes[0] / 2).count() > sizes.len() / 2, "then less: {sizes:?}");
+    });
 
     // What its player does all comes, though a third is lost: each once, in order.
     let did = |tick| StepInput { play: 1, tick, bytes: vec![tick as u8; 90].into() };
@@ -233,7 +300,7 @@ fn a_host_stands_nonsense_and_refuses_another_game() {
     let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
     socket.connect((Ipv4Addr::LOCALHOST, port)).unwrap();
-    for nonsense in [&b""[..], b"hello", b"okam", b"okam\x05\x00{\"Join\":", &[0xff; 1200]] {
+    for nonsense in [&b""[..], b"hello", b"okam", b"okam\x07\x00{\"Join\":", &[0xff; 1200]] {
         socket.send(nonsense).unwrap();
     }
     let mut buffer = [0; 2048];

@@ -6,7 +6,7 @@ The design is [multiplayer](../design/multiplayer.md) §8. The `network` module
 ```text
  network-reader (its own thread)  ReadSocket ──mail──▶ network
  network (its own thread)
- ├─ begin     AwaitPackets: datagrams (HEARD), what the sim sends (STATES, INPUTS), or 25 ms passed (2 ms while pretending)
+ ├─ begin     AwaitPackets: datagrams (HEARD), what the sim sends (STATES, INPUTS, HELD: the state a guest has, told the host in every `Inputs`; it's sent what changed since), or 25 ms passed (2 ms while pretending)
  ├─ parallel  Session
  │   ├─ host | guest      HEARD → OUTGOING; mail to the sim: ROLE, TIMING, PLAYERS, CHANGE_SCENE, HOSTS_STATE, PLAYERS_INPUT
  │   ├─ pretend network   OUTGOING → ON_THE_WIRE, later or never

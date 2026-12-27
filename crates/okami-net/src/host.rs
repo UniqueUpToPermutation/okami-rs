@@ -5,7 +5,7 @@ use std::{collections::{BTreeMap, HashSet}, net::SocketAddr};
 use okami_block::{Block, In, Inbox, Io, Out, Outbox, Ports};
 use okami_core::Instant;
 use okami_ecs::Role;
-use okami_sim::{PLAYERS, PLAYERS_INPUT, PlayerChange, PlayersInput, ROLE, SCENE_PLAYING, ScenePlaying, SceneState, TIMING, Timing};
+use okami_sim::{PLAYERS, PLAYERS_INPUT, PlayerChange, PlayersInput, ROLE, SCENE_PLAYING, ScenePlaying, SceneState, SharedScene, StateHeld, TIMING, Timing};
 
 use crate::{Build, Datagram, HEARD, Inputs, OUTGOING, SILENCE, STATES, TELL_EVERY, ToGuest, ToHost, decode, decode_inputs, encode, encode_state};
 
@@ -22,6 +22,8 @@ struct Guest {
     heard: Instant,
     /// How many of its inputs are here.
     input: u64,
+    /// The state it has, as it said last.
+    held: Option<StateHeld>,
 }
 
 /// Lets others join this game: gives each a player's number, tells the sim who came and
@@ -33,7 +35,8 @@ struct Guest {
 ///   ([`PLAYERS`]). Asking again (the answer was lost) gets the same.
 /// - Every [`TELL_EVERY`], and at once when it changes, everybody hears which scene
 ///   is played and who's playing.
-/// - Each tick's state goes to everybody as it comes from the sim ([`STATES`]).
+/// - Each tick's state goes to everybody as it comes from the sim ([`STATES`]), but for what they
+///   have: each says which state that is, and is sent what has changed since.
 /// - What a guest's player did goes to the sim ([`PLAYERS_INPUT`]), each once and in order, and the
 ///   guest is told that it's here, and how early it came.
 /// - Who isn't heard for [`SILENCE`], or says goodbye, is gone: their number is free again.
@@ -48,7 +51,7 @@ pub struct Host {
     pub scenes: Inbox<ScenePlaying>,
     /// The states to send, each tick's.
     #[input(requests = STATES)]
-    pub states: In<Vec<SceneState>>,
+    pub states: In<Vec<SharedScene>>,
     #[output(provides = OUTGOING)]
     pub outgoing: Out<Vec<Datagram>>,
     #[outbox(requests = ROLE)]
@@ -126,21 +129,23 @@ impl Host {
             if self.build.is_unsure_of(build) {
                 log::warn!("network: {peer} runs on {}: whether it's built from the same code can't be told", build.platform);
             }
-            self.guests.insert(peer, Guest { run, player, heard: now, input: 0 });
+            self.guests.insert(peer, Guest { run, player, heard: now, input: 0, held: None });
             io.send(self.players, PlayerChange::Joined(player));
             self.tell_at = None;
         }
         let (player, input) = self.guests.get_mut(&peer).map_or((u32::MAX, 0), |guest| {
-            guest.heard = now;
+            // (It begins again: whatever it had, it hasn't now.)
+            (guest.heard, guest.held) = (now, None);
             (guest.player, guest.input)
         });
         ToGuest::Welcome { run, player, tick_rate: self.tick_rate, input }
     }
 
     /// What `peer`'s player did, to the sim: each once, in order. The answer: how many are here.
-    fn inputs(&mut self, io: &Io, peer: SocketAddr, Inputs { run, tick, first, inputs }: Inputs, now: Instant) -> Option<ToGuest> {
+    fn inputs(&mut self, io: &Io, peer: SocketAddr, Inputs { run, tick, held, first, inputs }: Inputs, now: Instant) -> Option<ToGuest> {
         let guest = self.guests.get_mut(&peer).filter(|guest| guest.run == run)?;
-        guest.heard = now;
+        // (An older one arriving late only has it told something twice.)
+        (guest.heard, guest.held) = (now, held);
         for (number, input) in (first..).zip(inputs) {
             // (Those before are here already. None is ever left out: it says all we haven't got.)
             if number == guest.input {
@@ -177,7 +182,7 @@ impl Block for Host {
             self.tell_at = None;
         }
         let states = io.read(self.states);
-        self.tick = states.last().map(|state| state.tick).or(self.tick);
+        self.tick = states.last().map(|state| state.changes.tick()).or(self.tick);
         for Datagram { peer, bytes } in io.read(self.heard).iter() {
             if let Some(inputs) = decode_inputs(bytes) {
                 let answer = self.inputs(io, *peer, inputs, now);
@@ -209,8 +214,14 @@ impl Block for Host {
 
         // Only the newest: after a stall, those before it are worth nothing.
         if let Some(state) = states.last().filter(|_| !self.guests.is_empty()) {
-            for bytes in encode_state(state) {
-                outgoing.extend(self.guests.keys().map(|&peer| Datagram { peer, bytes: bytes.clone() }));
+            let mut made: BTreeMap<Option<u64>, Vec<Vec<u8>>> = BTreeMap::new();
+            for (&peer, guest) in &self.guests {
+                let has = guest.held.filter(|held| held.play == state.play).map(|held| held.tick);
+                let datagrams = made.entry(has).or_insert_with(|| {
+                    let bytes = state.changes.since(has).into();
+                    encode_state(&SceneState { play: state.play, tick: state.changes.tick(), bytes })
+                });
+                outgoing.extend(datagrams.iter().map(|bytes| Datagram { peer, bytes: bytes.clone() }));
             }
         }
 

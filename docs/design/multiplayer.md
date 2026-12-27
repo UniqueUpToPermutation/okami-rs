@@ -318,7 +318,7 @@ runner's behaviour answers it.
 
 - **Client → server: the signals that enter what's predicted** from outside it, each with
   the tick it entered in.
-- **Server → client: state**, in whole snapshots, each of one tick, **and the signals**
+- **Server → client: state**, each of one tick (what changed since the one the client has, §8), **and the signals**
   that tick sent from what isn't predicted to what is.
 
 The state is what's true; the signals say what happened, so it can be shown.
@@ -371,8 +371,9 @@ reaches a local entity is heard by it, and neither recorded nor sent.
 **No answer comes back by `from`.** The blocks' player keeps who asked while it rolls
 (`asked.from`) and then tells them `arrived`. The server has no such entity, so the
 first snapshot loaded forgets it, and the controller would wait for ever. So a local
-entity looks at the player's state (is it `idle`?) instead of waiting to be told. That is
-right after a correction too. (To come: the blocks' controller still waits for `arrived`.)
+entity looks at the player's state instead of waiting to be told. That is
+right after a correction too. *(Built: the blocks' controller asks each step for the way from where its
+player is (`own_player`), and sends every click; the player answers only when `idle`.)*
 
 **Controllers beside the window** (built) turn keys, a gamepad or touches into the game's
 own signals (`Run(1.0)`, `Jump(true)`, `Run(0.0)`), in the ui workstream, and mail them to
@@ -511,7 +512,7 @@ history. History is for doing **less**:
 
 - **Rewind only when wrong:** compare a snapshot with what the client had at that
   tick.
-- **Send less:** only what changed since a tick the client is known to have.
+- **Send less:** only what changed since a tick the client is known to have. *(Built, §8, without the history: the host keeps the tick each component changed.)*
 - **Look into the past on the server:** whether a shot hit where its player saw
   the target. Not needed for the platformer.
 
@@ -536,8 +537,8 @@ OKAMI_JOIN=127.0.0.1 cargo run -p app     # window 2: player 2
 Over **UDP**, as games do: TCP brings everything in order, so one lost message holds up all
 after it, and here the newest makes the older worthless. What UDP leaves to us:
 
-- **State** is said again and again, whole, numbered; an older one arriving late is dropped.
-  Lost ones needn't be sent again.
+- **State** is said until it's there: each carries what changed since the last one the client
+  says it has. A lost one needn't be sent again, the next carries it too; an older one arriving late is dropped.
 - **Input** is said again until the host says that it has it.
 - **Once-only things** (to come) are numbered and repeated until confirmed.
 - **Size:** 1,200 bytes a datagram at most (`MAX_DATAGRAM`). A bigger snapshot goes in
@@ -563,8 +564,20 @@ refuses another, saying why in both logs:
 state across the udp connection?"). After each tick, the state of every `Server` entity of the scene:
 
 - **What's changed since the scene was made**, not since the tick before: both made it from the
-  same file, so what's still as it was needn't be said. Each state is whole, so any
-  may be lost, and who joins late needs only one. The platformer's: about 1.3 KB, two datagrams.
+  same file, so what's still as it was needn't be said.
+- **Only until the client has it** (owner, 2026-12-27: "states should only be sent until there's an acknowledgement"). The
+  host remembers the tick each component last changed (`StateWriter::write` → `SceneChanges`), a client says with its
+  input, every tick, which state it has (`StateHeld`), and is told what changed after that one (`SceneChanges::since`).
+  Until it says so it's told again, so any may be lost. Whoever has none yet, or one over 600 ticks old, is told everything.
+  One state still goes each tick, if only its number: the client's clock goes by them.
+- **A state machine is said when it does something else than run on** (`runs_on`): the client's reader moves it on by itself, to the
+  same digit.
+- **What an animation or a timeline writes isn't sent** (owner, 2026-12-27: "does this update come from a timeline? If so, it
+  shouldn't be sent, and rather, the host should send the timeline"). The state says once that a component is what that
+  animator makes of it (`Is::AsMadeBy`), and the client works it out. The host works it out too, from what it has told, and says the
+  value itself wherever something else came of it (another block wrote it, a timeline's last pose): a client is never wrong for it.
+- **Size**, on average, with 60 ms of delay and 5% lost (before, all of it each tick): the platformer 345 bytes (1,943), the
+  courtyard 198 (1,005), the maze 419 (3,151), the blocks about 330 (3,333).
 - **Which components:** those registered by name. What scene files can hold is; what a game makes
   while playing (how a jump goes) it registers with `ComponentRegistry::add_state`. The host's log
   names, once, a game's component on a shared entity that isn't.
@@ -576,8 +589,21 @@ state across the udp connection?"). After each tick, the state of every `Server`
   between them as between its own.
 - **The client's own predicted entities** go back to the state's tick, and are stepped again (§6).
 
-**Not sent:** where a behaviour is (its variables) and an animation's playhead, which come to matter only
-if a client is to go on from there; an entity of the scene file put under another parent.
+- **Where a shared scene's animations and state machines are** (owner, 2026-12-27: "the server should tell its clients when
+  something shared enters a different state"): which state, since when, the transition under way
+  (`Animator::place_in_time`). What they play is in the scene file. So a client's `in_state` is right of every player, and what's
+  local under one (the blocks' cube's body, squashed as it rolls) is animated by it.
+
+- **A timeline made while playing is sent whole, once** (as any change, until it's there): its poses, what it gives on the way
+  and what goes on after it (`TimelineEnd`). It's of no scene file, so nobody else has it.
+- **It's called by whose behaviour made it and in which step** (`SpawnedBy`), so the one a client made ahead of the host is the host's
+  own if both made it in the same tick. If the click came to the host late, the client's goes and the host's takes its place, as far on
+  as it is there. Marks go by who made it as well: it's shared as that is. A game's own spawns can say the same.
+- **It costs more than its samples while it isn't acknowledged:** the blocks' longest way is 3.5 KB, sent each tick for a round trip.
+  Their cube's 24 poses a roll are most of it.
+
+**Not sent:** where a behaviour is (its variables); an entity of the scene file put under another parent. What a timeline gives on
+the way (`Standing`) is in it for the client that plays it, and is sent as any component to those who only watch.
 
 ### The input
 
@@ -608,7 +634,7 @@ host, by the tick and wave it entered in, the entities by their shared names.
    input as signals from controllers, recorded by tick, §4; the marks
    (now `Server` and `Client`), and what enters the predicted recorded with its wave; the scene's players, joining,
    leaving and spectating, two of them pushing each other, `tests/players.rs`.)*
-4. **History** (§7): rewind only when wrong, send only changes.
+4. **History** (§7): rewind only when wrong, send only changes *(the second built, §8)*.
    *(Changed, 2026-12-26: two programs on one computer over a real socket, not two clients in one
    process (§8), before the jump pad and the spikes. Built: hosting, joining, following the
    host's scene and players, the host's state, the clients' input, a client's tick (§6). Next: the jump pad and the spikes.)*
@@ -618,7 +644,8 @@ host, by the tick and wave it entered in, the entities by their shared names.
 ## Open questions
 
 1. How fast a correction is eased, and past what distance it just jumps.
-2. Matching what a client spawned ahead of the server with the server's own (§3).
+2. Matching what a client spawned ahead of the server with the server's own (§3). *(By `SpawnedBy`: who made it, and when, §8.
+   Timelines have it; a game's spawns may.)*
 3. **Two times in one place:** a predicted runner meets an enemy where the snapshot has
    it, some ticks ago. Fine for spikes, which don't move; for something fast the
    server may see a hit the player thought they'd avoided.

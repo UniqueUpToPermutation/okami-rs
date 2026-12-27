@@ -52,7 +52,7 @@ pub use message::{Inputs, MAX_DATAGRAM, Piece, Pieces, ToGuest, ToHost, VERSION,
 pub use module::{HOST_VAR, JOIN_VAR, NetworkModule, NetworkSettings, PRETEND_VAR, READER, Session, WORKSTREAM};
 pub use pretend::{Pretend, PretendNetwork};
 pub use same::Build;
-pub use socket::{INPUTS, AwaitPackets, Datagram, HEARD, ON_THE_WIRE, OUTGOING, ReadSocket, STATES, WriteSocket};
+pub use socket::{INPUTS, AwaitPackets, Datagram, HEARD, HELD, ON_THE_WIRE, OUTGOING, ReadSocket, STATES, WriteSocket};
 
 use std::time::Duration;
 

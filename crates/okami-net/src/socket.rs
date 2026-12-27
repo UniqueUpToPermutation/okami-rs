@@ -9,7 +9,7 @@ use std::{
 };
 
 use okami_block::{Block, In, Inbox, Io, Out, Outbox, Ports, SHOULD_LOOP, Tag, Waited};
-use okami_sim::{CLIENTS_INPUT, SHARED_STATE, SceneState, StepInput};
+use okami_sim::{CLIENTS_INPUT, SHARED_STATE, STATE_HELD, SharedScene, StateHeld, StepInput};
 
 /// One message on the network, and who it's from (heard) or for (sent).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -21,9 +21,11 @@ pub struct Datagram {
 /// What came since the step before.
 pub const HEARD: Tag<Vec<Datagram>> = Tag::named("okami_net::heard");
 /// The states the sim shared since the step before (a host's).
-pub const STATES: Tag<Vec<SceneState>> = Tag::named("okami_net::states");
+pub const STATES: Tag<Vec<SharedScene>> = Tag::named("okami_net::states");
 /// What the sim's player did since the step before (a guest's).
 pub const INPUTS: Tag<Vec<StepInput>> = Tag::named("okami_net::inputs");
+/// The host's state the sim has (a guest's).
+pub const HELD: Tag<Option<StateHeld>> = Tag::named("okami_net::held");
 /// What this step says.
 pub const OUTGOING: Tag<Vec<Datagram>> = Tag::named("okami_net::outgoing");
 /// What goes out now: what was said, once the pretend network is done with it.
@@ -90,7 +92,7 @@ fn wake(socket: &UdpSocket) {
 
 /// Keeps the `network` workstream asleep until a datagram comes, the sim has something to
 /// send, or it's time to say something: the network's Begin phase. Hands on what
-/// came ([`HEARD`], [`STATES`], [`INPUTS`]).
+/// came ([`HEARD`], [`STATES`], [`INPUTS`], [`HELD`]).
 #[derive(Ports)]
 pub struct AwaitPackets {
     /// The longest it sleeps.
@@ -98,15 +100,20 @@ pub struct AwaitPackets {
     #[inbox]
     pub arrived: Inbox<Datagram>,
     #[inbox(requests = SHARED_STATE)]
-    pub shared: Inbox<SceneState>,
+    pub shared: Inbox<SharedScene>,
     #[inbox(requests = CLIENTS_INPUT)]
     pub input: Inbox<StepInput>,
+    /// (Not waited for: it goes with the tick's input.)
+    #[inbox(requests = STATE_HELD)]
+    pub has: Inbox<Option<StateHeld>>,
     #[output(provides = HEARD)]
     pub heard: Out<Vec<Datagram>>,
     #[output(provides = STATES)]
-    pub states: Out<Vec<SceneState>>,
+    pub states: Out<Vec<SharedScene>>,
     #[output(provides = INPUTS)]
     pub inputs: Out<Vec<StepInput>>,
+    #[output(provides = HELD)]
+    pub held: Out<Option<StateHeld>>,
 }
 
 impl AwaitPackets {
@@ -116,9 +123,11 @@ impl AwaitPackets {
             arrived: Inbox::default(),
             shared: Inbox::default(),
             input: Inbox::default(),
+            has: Inbox::default(),
             heard: Out::default(),
             states: Out::default(),
             inputs: Out::default(),
+            held: Out::default(),
         }
     }
 }
@@ -135,6 +144,9 @@ impl Block for AwaitPackets {
             heard.extend(io.receive(self.arrived));
             states.extend(io.receive(self.shared));
             inputs.extend(io.receive(self.input));
+            if let Some(held) = io.receive(self.has).last() {
+                *io.write(self.held) = held;
+            }
         }
     }
 }

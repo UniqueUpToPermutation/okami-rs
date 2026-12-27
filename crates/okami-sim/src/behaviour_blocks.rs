@@ -1,5 +1,5 @@
 //! Blocks behaviours use that the interpreter doesn't do itself
-//! (docs/design/behaviours.md §8): the engine's (`mouse_ray`, `raycast`, `find_path`, `load_scene`), and a game's
+//! (docs/design/behaviours.md §8): the engine's (`mouse_ray`, `own_player`, `raycast`, `find_path`, `load_scene`), and a game's
 //! own, described by an [`OpInfo`] and done by a Rust function
 //! ([`Game::behaviour_value`](crate::Game::behaviour_value),
 //! [`Game::behaviour_action`](crate::Game::behaviour_action),
@@ -12,7 +12,7 @@ use okami_behaviour::{
     Arg, BehaviourEnum, SignalName, Value,
     catalogue::{self, NodeKind, OpInfo},
 };
-use okami_ecs::{Component, DynamicValue, Entity};
+use okami_ecs::{Component, ComponentRegistry, DynamicValue, Entity};
 use okami_geometry::Ray;
 
 use crate::{ALL_LAYERS, Collision, NavGraph, SceneCollision, behaviours::View};
@@ -64,6 +64,13 @@ impl<'a> BlockContext<'a> {
     /// origin and direction. `None`: it isn't over the window.
     pub fn mouse_ray(&self) -> Option<(Vec3, Vec3)> {
         self.world.mouse_ray
+    }
+
+    /// The player of this entity's scene that's played here
+    /// ([`World::is_controlled_here`](okami_ecs::World::is_controlled_here)). `None`: this
+    /// program only watches.
+    pub fn own_player(&self) -> Option<Entity> {
+        self.world.own_player(self.scene_of(self.me))
     }
 
     /// The collision world, to ask what's where, every scene's.
@@ -169,8 +176,12 @@ impl NewTimeline {
     /// is given once, in order of time. Several of one type reached in the
     /// same step: the last is what's there, so a component that mustn't
     /// miss one says all there has been so far.
+    ///
+    /// The timeline goes to others playing with these in it, if `T` is registered (as any
+    /// component of a shared entity must be to be sent:
+    /// [`ComponentRegistry::add_state`](okami_ecs::ComponentRegistry::add_state)); it mustn't refer to entities.
     pub fn set<T: Component + Clone>(mut self, time: f32, component: T) -> Self {
-        self.sets.push(TimelineSet { time, make: Arc::new(move || Box::new(component.clone())) });
+        self.sets.push(TimelineSet { time, make: Arc::new(move || Some(Box::new(component.clone()))) });
         self
     }
 }
@@ -181,7 +192,25 @@ pub(crate) struct TimelineSet {
     pub time: f32,
     /// A copy of it. (A function, as components of any type are kept here,
     /// and only `T` itself knows how to copy a `T`.)
-    pub make: Arc<dyn Fn() -> Box<dyn DynamicValue> + Send + Sync>,
+    /// (`None`: another program sent it, and it can't be read. Never, of the same build.)
+    pub make: Arc<dyn Fn() -> Option<Box<dyn DynamicValue>> + Send + Sync>,
+}
+
+/// As others playing are sent it: its time, the component's registered name, and its value. One that
+/// isn't registered is written without either: that component is each program's own.
+impl serde::Serialize for TimelineSet {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let value = (self.make)().and_then(|value| ComponentRegistry::sent_value(&*value));
+        (self.time, Vec::from_iter(value)).serialize(serializer)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for TimelineSet {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let (time, value) = <(f32, Vec<(String, toml::Value)>)>::deserialize(deserializer)?;
+        let made = value.into_iter().next().and_then(|(name, value)| Some((ComponentRegistry::sent_maker(&name)?, value)));
+        Ok(Self { time, make: Arc::new(move || made.as_ref().and_then(|(make, value)| make(value.clone()).ok())) })
+    }
 }
 
 impl std::fmt::Debug for TimelineSet {
@@ -228,8 +257,12 @@ impl Default for BehaviourBlocks {
     /// The engine's.
     fn default() -> Self {
         let mut blocks = Self { blocks: HashMap::new() };
-        let engine: [(&str, ValueFn); 3] =
-            [("mouse_ray", Arc::new(mouse_ray)), ("raycast", Arc::new(raycast)), ("find_path", Arc::new(find_path))];
+        let engine: [(&str, ValueFn); 4] = [
+            ("mouse_ray", Arc::new(mouse_ray)),
+            ("own_player", Arc::new(own_player)),
+            ("raycast", Arc::new(raycast)),
+            ("find_path", Arc::new(find_path)),
+        ];
         for (op, run) in engine {
             if let Some(info) = catalogue::block(op) {
                 blocks.blocks.insert(info.op, (info, Run::Value(run)));
@@ -316,6 +349,11 @@ fn load_scene(_: &BlockContext<'_>, args: &BlockArgs<'_>, writes: &mut BlockWrit
 /// `mouse_ray`: its origin and direction; none while the mouse isn't there.
 fn mouse_ray(cx: &BlockContext<'_>, _: &BlockArgs<'_>) -> Vec<Value<Entity>> {
     cx.mouse_ray().map_or_else(Vec::new, |(origin, direction)| vec![Value::Vec3(origin), Value::Vec3(direction)])
+}
+
+/// `own_player`: the scene's player that's played here; none while watching.
+fn own_player(cx: &BlockContext<'_>, _: &BlockArgs<'_>) -> Vec<Value<Entity>> {
+    cx.own_player().map(Value::Entity).into_iter().collect()
 }
 
 /// `raycast`: the first collider of the entity's scene the ray meets. Missed: `hit` false, the

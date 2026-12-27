@@ -84,7 +84,9 @@ impl Block for Animate {
             if let Some(end) = end {
                 let now = animator.playback(0).map_or(0.0, |p| p.time);
                 for set in end.passed(before, now, animator.finished()) {
-                    components.set(end.target, (set.make)());
+                    if let Some(value) = (set.make)() {
+                        components.set(end.target, value);
+                    }
                 }
             }
             // A behaviour's timeline, over: exactly where it ends (its keys

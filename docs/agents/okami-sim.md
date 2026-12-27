@@ -60,7 +60,7 @@ black background while the scene loads).
   each with a component (`To`), from the sim's blocks and from `PlayerInput`, whose
   `SIGNALS` inbox is for other workstreams; `Game::signals::<S>()`, given by
   the module's `configure` to `okami_behaviour::declare_signals`), and `BehaviourBlocks` (`behaviour_blocks.rs`: the
-  engine's `raycast` and `find_path` (`NavGraph`, `navigation.rs`: nodes, edges
+  engine's `raycast`, `own_player` (who's played here) and `find_path` (`NavGraph`, `navigation.rs`: nodes, edges
   with optional costs, A*; design/navigation.md; drawn by `DrawVisualizers`,
   `visualizers.rs`, when VS Code turns them on) and the game's, run through `World::block` and
   `Effect::Block`). A `NewTimeline` becomes an entity with an
@@ -184,7 +184,8 @@ root), `Heard` (what a grid's brushes know of it), `Animator::shown`. **Blocks t
 other things with `Messages<T>`** (`messages.rs`: read the step they're sent, linked by a
 late `MessageLinks<T>`), not mail: mail on its way is in no snapshot.
 
-**Played together:** `ShareState` (`share.rs`) mails a host's state after each fixed tick (`SHARED_STATE`). A
+**Played together:** `ShareState` (`share.rs`) mails a host's state after each fixed tick (`SHARED_STATE`, a `SharedScene`: the network
+cuts each client's from it). A client's `SimBegin` says which state it has (`STATE_HELD`). A
 client's `SimBegin` hears them (`HOSTS_STATE`), and `FollowHost` (`follow.rs`) goes back to one as each tick
 begins and steps again from there (design/multiplayer.md §6):
 

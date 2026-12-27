@@ -5,6 +5,7 @@
 use std::{
     any::TypeId,
     collections::{HashMap, HashSet},
+    sync::Arc,
 };
 
 use serde::{Deserialize, Serialize};
@@ -75,6 +76,29 @@ impl Default for PlayedBy {
 
 impl Component for PlayedBy {}
 
+/// On an entity made while playing, by what `by` did: a behaviour's timeline, an arrow.
+/// It's shared as `by` is (local, predicted, another player's), wherever it's put.
+///
+/// It's also what it's **called in every program**: what a client made ahead of the host is the
+/// host's own once that has made one of the same `key`. If the host made none in that tick, or not
+/// that one, the client was wrong, and its goes. So `key` says when it was made (the scene's step),
+/// and which of those of that step it is. (What something so made makes in turn is only shared as it is,
+/// not called so.)
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SpawnedBy {
+    pub by: Entity,
+    pub key: Arc<str>,
+}
+
+impl Component for SpawnedBy {
+    fn map_entities(&mut self, map: &mut dyn FnMut(Entity) -> Entity) {
+        self.by = map(self.by);
+    }
+}
+
+/// How far up marks are looked for. (What another program sends may go round in a circle.)
+const HIGHEST: usize = 10_000;
+
 /// What a program is to the others playing the same game
 /// ([`World::role`]; docs/design/multiplayer.md §1).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -96,9 +120,13 @@ impl World {
         self.up(entity).find(|&e| marked.contains(e))
     }
 
-    /// `entity` and those above it, upwards.
+    /// `entity` and those above it, upwards: what it's under, or what [made it](SpawnedBy).
     fn up(&self, entity: Entity) -> impl Iterator<Item = Entity> {
-        std::iter::successors(Some(entity), |&e| self.get::<Parent>(e).map(|p| p.get()))
+        let above = |&e: &Entity| match self.get::<SpawnedBy>(e) {
+            Some(spawned) => Some(spawned.by),
+            None => self.get::<Parent>(e).map(|p| p.get()),
+        };
+        std::iter::successors(Some(entity), above).take(HIGHEST)
     }
 
     /// The mark `entity` is shared by: the nearest, its own or above it. `None`: it's
@@ -242,7 +270,10 @@ impl World {
         let roots = self.entities().filter(|&e| self.get::<Parent>(e).is_none());
         let mut stack: Vec<(Entity, bool, Option<Entity>)> = roots.map(|e| (e, false, None)).collect();
         while let Some((e, under_shared, above)) = stack.pop() {
-            let shared = self.get::<Client>(e).is_none() && (under_shared || self.get::<Server>(e).is_some());
+            let shared = match self.get::<SpawnedBy>(e) {
+                Some(_) => !self.is_local(e),
+                None => self.get::<Client>(e).is_none() && (under_shared || self.get::<Server>(e).is_some()),
+            };
             let goes_back = shared && !self.is_followed(e);
             if !goes_back {
                 stay.insert(e, above);

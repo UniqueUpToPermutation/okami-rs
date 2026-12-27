@@ -17,7 +17,7 @@ use okami_visual::{
 };
 use glam::Vec4;
 
-use crate::{CHANGE_SCENE, ChangeScene, EMPTY_RENDER_DELTA, Follow, FollowHost, HOSTS_STATE, INPUT_SPARE, InputSpare, ROLE, SceneState, ScenePlay, ScenePlaying, SCENE_CHANGED, SCENE_PLAYING, SCENE_STARTED, SIM_CLOCK, SIM_STEP, START_SCENE, STEP_KIND, SimSettings, SimStep, StepKind, TIMING, Timing, module::TICK_RATES};
+use crate::{CHANGE_SCENE, ChangeScene, EMPTY_RENDER_DELTA, Follow, FollowHost, HOSTS_STATE, INPUT_SPARE, InputSpare, ROLE, STATE_HELD, SceneState, StateHeld, ScenePlay, ScenePlaying, SCENE_CHANGED, SCENE_PLAYING, SCENE_STARTED, SIM_CLOCK, SIM_STEP, START_SCENE, STEP_KIND, SimSettings, SimStep, StepKind, TIMING, Timing, module::TICK_RATES};
 
 /// The sim workstream, with an ECS of its own (see
 /// [`workstream_with`]).
@@ -598,6 +598,11 @@ pub struct SimBegin {
     /// How early this client's input comes to the host.
     #[inbox(capacity = 16, provides = INPUT_SPARE)]
     pub spare: Inbox<InputSpare>,
+    /// Which of them it has, to the host.
+    #[outbox(provides = STATE_HELD)]
+    pub held: Outbox<Option<StateHeld>>,
+    /// What was said of that last.
+    said_held: Option<StateHeld>,
     follow: FollowHost,
     /// Applied deltas, back from the renderer.
     #[inbox(capacity = self.deltas, provides = DRAWN)]
@@ -663,6 +668,8 @@ impl SimBegin {
             role: Inbox::default(),
             states: Inbox::default(),
             spare: Inbox::default(),
+            held: Outbox::default(),
+            said_held: None,
             follow: FollowHost::default(),
             drawn: Inbox::default(),
             empty_render_delta: Out::default(),
@@ -743,6 +750,11 @@ impl SimBegin {
         // More than usual came back after a stall.
         self.pool.truncate(MOST_SPARE);
         let (follow, renumbered) = self.follow.begin(&mut self.ecs.world_mut());
+        let held = self.follow.held();
+        if held != self.said_held {
+            self.said_held = held;
+            io.send(self.held, held);
+        }
         self.ecs.world_mut().hold_deltas(follow == Follow::Again);
         if renumbered && let Some(frame) = self.ecs.world().frame() {
             self.clock.jump_after(frame);

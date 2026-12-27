@@ -6,6 +6,10 @@ use toml::Value;
 
 /// Arrays and tables in each other, at most.
 const DEEPEST: u32 = 32;
+/// Texts of a value that are said once, at most, as each is looked for among them; and how long,
+/// so that few bytes never come to a lot of text.
+const MOST_TEXTS: usize = 64;
+const LONGEST_TEXT: usize = 64;
 
 pub(crate) fn put_number(out: &mut Vec<u8>, mut n: u64) {
     // Seven bits a byte, the lowest first; the eighth: more follow.
@@ -23,6 +27,31 @@ pub(crate) fn put_bytes(out: &mut Vec<u8>, bytes: &[u8]) {
 
 /// `value` after `out`. `Err`: a date, which nothing here has.
 pub(crate) fn put_value(out: &mut Vec<u8>, value: &Value) -> Result<(), String> {
+    put_in(out, value, &mut Vec::new())
+}
+
+/// `f`, if it was an `f32`: half as long, and the same number again.
+fn short(f: f64) -> Option<f32> {
+    let short = f as f32;
+    (f64::from(short).to_bits() == f.to_bits()).then_some(short)
+}
+
+/// `text`, or which of those before it in the value it is, from 1 (0: a new one): a list of tables says
+/// its fields' names once.
+fn put_text<'a>(out: &mut Vec<u8>, text: &'a str, before: &mut Vec<&'a str>) {
+    match before.iter().position(|&t| t == text) {
+        Some(at) => put_number(out, at as u64 + 1),
+        None => {
+            out.push(0);
+            put_bytes(out, text.as_bytes());
+            if before.len() < MOST_TEXTS && text.len() <= LONGEST_TEXT {
+                before.push(text);
+            }
+        }
+    }
+}
+
+fn put_in<'a>(out: &mut Vec<u8>, value: &'a Value, texts: &mut Vec<&'a str>) -> Result<(), String> {
     match value {
         Value::Boolean(false) => out.push(0),
         Value::Boolean(true) => out.push(1),
@@ -31,30 +60,37 @@ pub(crate) fn put_value(out: &mut Vec<u8>, value: &Value) -> Result<(), String> 
             // The sign in the lowest bit, so that small ones are short either way.
             put_number(out, ((n << 1) ^ (n >> 63)) as u64);
         }
-        // Most were an `f32`: half as long, and the same number again.
-        Value::Float(f) if f64::from(*f as f32).to_bits() == f.to_bits() => {
-            out.push(3);
-            out.extend((*f as f32).to_le_bytes());
-        }
-        Value::Float(f) => {
-            out.push(4);
-            out.extend(f.to_le_bytes());
-        }
+        Value::Float(f) => match short(*f) {
+            Some(f) => {
+                out.push(3);
+                out.extend(f.to_le_bytes());
+            }
+            None => {
+                out.push(4);
+                out.extend(f.to_le_bytes());
+            }
+        },
         Value::String(text) => {
             out.push(5);
-            put_bytes(out, text.as_bytes());
+            put_text(out, text, texts);
+        }
+        // Numbers alone (a vector, a pose): without saying of each that it's one.
+        Value::Array(list) if !list.is_empty() && list.iter().all(|v| v.as_float().is_some_and(|f| short(f).is_some())) => {
+            out.push(8);
+            put_number(out, list.len() as u64);
+            list.iter().filter_map(|v| short(v.as_float()?)).for_each(|f| out.extend(f.to_le_bytes()));
         }
         Value::Array(list) => {
             out.push(6);
             put_number(out, list.len() as u64);
-            list.iter().try_for_each(|v| put_value(out, v))?;
+            list.iter().try_for_each(|v| put_in(out, v, texts))?;
         }
         Value::Table(table) => {
             out.push(7);
             put_number(out, table.len() as u64);
             for (key, v) in table {
-                put_bytes(out, key.as_bytes());
-                put_value(out, v)?;
+                put_text(out, key, texts);
+                put_in(out, v, texts)?;
             }
         }
         Value::Datetime(_) => return Err("a date can't be sent".into()),
@@ -122,10 +158,24 @@ impl<'a> Reader<'a> {
     }
 
     pub fn value(&mut self) -> Option<Value> {
-        self.value_in(DEEPEST)
+        self.value_in(DEEPEST, &mut Vec::new())
     }
 
-    fn value_in(&mut self, deeper: u32) -> Option<Value> {
+    /// What `put_text` wrote.
+    fn text_in(&mut self, before: &mut Vec<&'a str>) -> Option<&'a str> {
+        match self.number()?.checked_sub(1) {
+            Some(at) => before.get(usize::try_from(at).ok()?).copied(),
+            None => {
+                let text = self.text()?;
+                if before.len() < MOST_TEXTS && text.len() <= LONGEST_TEXT {
+                    before.push(text);
+                }
+                Some(text)
+            }
+        }
+    }
+
+    fn value_in(&mut self, deeper: u32, texts: &mut Vec<&'a str>) -> Option<Value> {
         let deeper = deeper.checked_sub(1)?;
         Some(match self.byte()? {
             0 => Value::Boolean(false),
@@ -136,15 +186,20 @@ impl<'a> Reader<'a> {
             }
             3 => Value::Float(f64::from(f32::from_le_bytes(self.take(4)?.try_into().ok()?))),
             4 => Value::Float(f64::from_le_bytes(self.take(8)?.try_into().ok()?)),
-            5 => Value::String(self.text()?.to_owned()),
+            5 => Value::String(self.text_in(texts)?.to_owned()),
             6 => {
                 let count = self.count()?;
-                Value::Array((0..count).map(|_| self.value_in(deeper)).collect::<Option<_>>()?)
+                Value::Array((0..count).map(|_| self.value_in(deeper, texts)).collect::<Option<_>>()?)
             }
             7 => {
                 let count = self.count()?;
-                let entry = |r: &mut Self| Some((r.text()?.to_owned(), r.value_in(deeper)?));
+                let mut entry = |r: &mut Self| Some((r.text_in(texts)?.to_owned(), r.value_in(deeper, texts)?));
                 Value::Table((0..count).map(|_| entry(self)).collect::<Option<_>>()?)
+            }
+            8 => {
+                let count = self.count()?;
+                let mut number = || Some(Value::Float(f64::from(f32::from_le_bytes(self.take(4)?.try_into().ok()?))));
+                Value::Array((0..count).map(|_| number()).collect::<Option<_>>()?)
             }
             _ => return None,
         })
@@ -168,6 +223,12 @@ mod tests {
         assert!(reader.is_empty());
         // Cut short anywhere, it's nothing, and nothing worse.
         assert!((0..bytes.len()).all(|end| Reader(&bytes[..end]).value().is_none()));
+        // Names once, and numbers without a mark each.
+        let list: toml::Table = "l = [{ first = [1.0, 2.0], second = 'x' }, { first = [3.0, 0.5], second = 'x' }]".parse().unwrap();
+        let mut bytes = Vec::new();
+        put_value(&mut bytes, &Value::Table(list.clone())).unwrap();
+        assert_eq!((Reader(&bytes).value(), bytes.len()), (Some(Value::Table(list)), 54));
+        assert_eq!(Reader(&[5, 9]).value(), None, "a text that wasn't said");
         // A count of more than there is, and arrays without end.
         assert_eq!(Reader(&[6, 0xff, 0xff, 0xff, 0xff, 0x0f, 0]).value(), None);
         assert_eq!(Reader(&[6, 1].repeat(100_000)).value(), None);
