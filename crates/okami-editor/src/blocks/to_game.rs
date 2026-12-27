@@ -1,8 +1,8 @@
 //! [`ToGame`]: the viewport's input, the played game's.
 
 use okami_block::{Block, In, Io, Out, Outbox, Ports};
-use okami_core::{InputEvent, KeyEvent, PointerEvent, WindowEvent, WindowEventKind};
-use okami_engine::input::{ALL_INPUT, KEY_INPUT, POINTER_INPUT, WINDOW_EVENTS, WINDOW_INPUT};
+use okami_core::{InputEvent, KeyEvent, PointerEvent, TextEvent, WindowEvent, WindowEventKind};
+use okami_engine::input::{ALL_INPUT, KEY_INPUT, POINTER_INPUT, TEXT_INPUT, WINDOW_EVENTS, WINDOW_INPUT};
 use okami_protocol::scene::{SceneCommand, TabCommand};
 
 use super::{COMMANDS, GAME_POINTER, GamePointer, PLAY_PHASE, Play, PlayPhase, SIZE, commands_for};
@@ -30,6 +30,9 @@ pub struct ToGame {
     pub pointer_input: Outbox<PointerEvent>,
     #[outbox(provides = KEY_INPUT)]
     pub key_input: Outbox<KeyEvent>,
+    /// (The viewport sends keys, not yet what they type.)
+    #[outbox(provides = TEXT_INPUT)]
+    pub text_input: Outbox<TextEvent>,
     #[outbox(provides = WINDOW_INPUT)]
     pub window_input: Outbox<WindowEvent>,
     #[outbox(provides = ALL_INPUT)]
@@ -45,7 +48,7 @@ impl ToGame {
             InputEvent::Pointer(pointer) => io.send(self.pointer_input, *pointer),
             InputEvent::Window(window) => io.send(self.window_input, *window),
             InputEvent::Key(key) => io.send(self.key_input, *key),
-            InputEvent::Text(_) => {}
+            InputEvent::Text(text) => io.send(self.text_input, text.clone())
         }
         io.send(self.all_input, event);
     }

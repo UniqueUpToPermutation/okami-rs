@@ -4,21 +4,21 @@
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
-use glam::{EulerRot, Mat4, Quat, Vec3};
+use glam::{EulerRot, Mat4, Quat, UVec2, Vec2, Vec3};
 use okami_behaviour::{Arg, Effect, Event, Resume, Signal, SignalName, Value, World};
 use okami_block::{Block, In, Inbox, Io, Out, Outbox, Ports};
 use okami_ecs::{
-    Animator, Behaviour, Children, Component, Despawn, DynamicStore, Entity, Parent, PlayedBy, Query, QueryView, Spawn, SpawnedBy, Store,
+    Animator, Behaviour, Children, Component, Despawn, DynamicStore, Entity, Parent, PlayedBy, Query, QueryView, Role, Spawn, SpawnedBy, Store,
     Tagged, TaggedView, TrackControl, WorldTransform,
 };
-use okami_core::KeyEvent;
-use okami_engine::input::KEY_INPUT;
-use okami_visual::Transform;
+use okami_core::{KeyEvent, TextEvent};
+use okami_engine::input::{KEY_INPUT, TEXT_INPUT};
+use okami_visual::{PlacedCamera, Transform};
 use rayon::prelude::*;
 
 use crate::voxel::{GRID_SIGNALS, GridSignals};
 use crate::{
-    CHANGE_SCENE, CLICKS, COLLISION_WORLD, ChangeScene, Click, Collision, Messages, MOUSE_MOVE, MOUSE_RAY, MouseMove, NavIndex, PLAYER_INPUT, PlayerSignals, SIM_STEP, SignalMail, SimStep,
+    CHANGE_SCENE, CLICKS, COLLISION_WORLD, ChangeScene, Click, Collision, MULTIPLAYER, MULTIPLAYER_REQUESTS, Messages, MOUSE_MOVE, MOUSE_RAY, SEEN_THROUGH, MouseMove, Multiplayer, MultiplayerRequest, NavIndex, PLAYER_INPUT, PlayerSignals, SIM_STEP, SignalMail, SimStep,
     behaviour_blocks::{BehaviourBlocks, BlockContext, BlockWrites, NewTimeline, TimelineSet},
     signals::{Delivered, ENTERED, EnteredIn},
 };
@@ -73,7 +73,8 @@ impl Component for Started {}
 ///   step: `dt`, `time`, `step`); `click`s ([`CLICKS`]) go to each with an
 ///   `on_click`, the mouse's move ([`MOUSE_MOVE`]) to each with an
 ///   `on_mouse_move`, a key pressed ([`KEY_INPUT`], not its repeats) to each
-///   with an `on_key` for it; the signals from other workstreams ([`PLAYER_INPUT`])
+///   with an `on_key` for it, the text typed ([`TEXT_INPUT`], all of it together) to each with an `on_text`;
+///   the signals from other workstreams ([`PLAYER_INPUT`])
 ///   and of the game's blocks ([`Messages`](crate::Messages)) go to whom
 ///   they're for; and the runs waiting for a timeline that ended
 ///   ([`TimelineEnd`], then despawned) go on.
@@ -123,9 +124,24 @@ pub struct RunBehaviours {
     /// What `mouse_ray` gives.
     #[input(requests = MOUSE_RAY)]
     pub mouse_ray: In<Option<(Vec3, Vec3)>>,
+    /// What `view_ray` goes by.
+    #[input(requests = SEEN_THROUGH)]
+    pub seen_through: In<Option<(PlacedCamera, UVec2)>>,
     /// The window's keys (or the scene editor's, while it plays the scene).
     #[inbox(capacity = 256, requests = KEY_INPUT)]
     pub keys: Inbox<KeyEvent>,
+    /// What's typed.
+    #[inbox(capacity = 256, requests = TEXT_INPUT)]
+    pub text: Inbox<TextEvent>,
+    /// How playing with others goes, from whatever does it.
+    #[inbox(capacity = 16, provides = MULTIPLAYER)]
+    pub multiplayer: Inbox<Multiplayer>,
+    /// What it's asked to do. (It *provides* its tag: with nothing that asks for it, nothing's wrong.)
+    #[outbox(provides = MULTIPLAYER_REQUESTS)]
+    pub ask: Outbox<MultiplayerRequest>,
+    /// The last heard. It's what happened outside the game, no state of it.
+    #[state]
+    others: Multiplayer,
     /// What enters from outside, each in its wave.
     #[input(requests = PLAYER_INPUT)]
     pub input: In<PlayerSignals>,
@@ -211,7 +227,10 @@ pub(crate) struct View<'a> {
     players: &'a QueryView<'a, (PlayedBy,)>,
     pub(crate) collision: &'a Collision,
     pub(crate) mouse_ray: Option<(Vec3, Vec3)>,
+    seen_through: Option<(PlacedCamera, UVec2)>,
     pub(crate) blocks: &'a BehaviourBlocks,
+    /// What the `multiplayer` node gives.
+    pub(crate) multiplayer: &'a Multiplayer,
 }
 
 impl<'a> View<'a> {
@@ -219,6 +238,17 @@ impl<'a> View<'a> {
     /// the host says.
     fn left_alone(&self, entity: Entity) -> bool {
         self.behaviours.world().is_some_and(|w| w.is_left_alone(entity) || w.is_followed(entity))
+    }
+
+    /// The ray through a place in the window: 0, 0 its top left, 1, 1 its bottom right.
+    pub(crate) fn view_ray(&self, at: Vec2) -> Option<(Vec3, Vec3)> {
+        let (camera, size) = self.seen_through?;
+        crate::clicks::ray_through(&camera, at * size.as_vec2(), size)
+    }
+
+    /// This program is in another's game.
+    pub(crate) fn is_client(&self) -> bool {
+        self.behaviours.world().is_some_and(|w| matches!(w.role(), Role::Client { .. }))
     }
 
     /// `entity` is switched off (`Disabled`), or in a scene left out.
@@ -460,6 +490,9 @@ impl Block for RunBehaviours {
         let nav_graphs = nav_graphs.view();
         let players = io.read(self.players);
         let players = players.view();
+        if let Some(now) = io.receive(self.multiplayer).last() {
+            self.others = now;
+        }
         let world = View {
             behaviours: &behaviours,
             transforms: &transforms,
@@ -472,7 +505,9 @@ impl Block for RunBehaviours {
             players: &players,
             collision: &collision,
             mouse_ray: *io.read(self.mouse_ray),
+            seen_through: *io.read(self.seen_through),
             blocks: &self.blocks,
+            multiplayer: &self.others,
         };
 
         // Wave 0: start, tick, clicks, the mouse's move, keys, the signals from outside, then the
@@ -485,6 +520,11 @@ impl Block for RunBehaviours {
             true => Vec::new(),
             false => io.receive(self.keys).filter(|k| k.pressed && !k.repeat).map(|k| k.key).collect(),
         };
+        let typed: String = match again {
+            true => String::new(),
+            false => io.receive(self.text).flat_map(|t| t.text.chars().filter(|c| !c.is_control()).collect::<Vec<_>>()).collect(),
+        };
+        let typed: Option<Arc<str>> = (!typed.is_empty()).then(|| typed.into());
         let tick = Signal::Tick { dt: step.dt, time: step.time as f32, step: step.index };
         let mut first: BTreeMap<Entity, Vec<Pending>> = BTreeMap::new();
         let started = io.read(self.started);
@@ -515,6 +555,9 @@ impl Block for RunBehaviours {
                 if behaviour.handles(&Event::Key(key)) {
                     signals.push(Pending::Signal(Signal::Key { key }));
                 }
+            }
+            if let Some(text) = typed.clone().filter(|_| behaviour.handles(&Event::Text)) {
+                signals.push(Pending::Signal(Signal::Text { text }));
             }
             if !signals.is_empty() {
                 first.insert(entity, signals);
@@ -702,6 +745,9 @@ impl Block for RunBehaviours {
         // Once: not again when its step is.
         if let Some(scene) = given.scene.filter(|_| !again) {
             io.send(self.change_scene, ChangeScene::to(&*scene));
+        }
+        if let Some(asked) = given.multiplayer.filter(|_| !again) {
+            io.send(self.ask, asked);
         }
         for (entity, value) in given.components {
             store.set(entity, value);

@@ -63,6 +63,8 @@ pub enum Signal<E> {
         #[serde(with = "key_name")]
         key: Key,
     },
+    /// Text was typed: all of a step's together.
+    Text { text: Arc<str> },
 }
 
 /// A key by its name.
@@ -88,6 +90,7 @@ impl<E> Signal<E> {
             Signal::Click { button, .. } => Event::Click(*button),
             Signal::MouseMove { .. } => Event::MouseMove,
             Signal::Key { key } => Event::Key(*key),
+            Signal::Text { .. } => Event::Text,
         }
     }
 }
@@ -285,6 +288,7 @@ impl<'a, W: World> Run<'a, W> {
             (EventPin::Step, Signal::Tick { step, .. }) => Value::Number(*step as f32),
             (EventPin::Value, Signal::Named { value, .. }) => value.clone(),
             (EventPin::From, Signal::Named { from: Some(from), .. }) => Value::Entity(*from),
+            (EventPin::Text, Signal::Text { text }) => Value::Text(text.clone()),
             (EventPin::Origin, Signal::Click { origin, .. }) => Value::Vec3(*origin),
             (EventPin::Direction, Signal::Click { direction, .. }) => Value::Vec3(*direction),
             (EventPin::Origin, Signal::MouseMove { ray: Some((origin, _)) }) => Value::Vec3(*origin),

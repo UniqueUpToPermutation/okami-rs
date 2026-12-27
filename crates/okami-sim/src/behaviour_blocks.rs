@@ -7,7 +7,7 @@
 
 use std::{collections::HashMap, sync::Arc};
 
-use glam::{Mat4, Quat, Vec3};
+use glam::{Mat4, Quat, Vec2, Vec3};
 use okami_behaviour::{
     Arg, BehaviourEnum, SignalName, Value,
     catalogue::{self, NodeKind, OpInfo},
@@ -15,7 +15,7 @@ use okami_behaviour::{
 use okami_ecs::{Component, ComponentRegistry, DynamicValue, Entity};
 use okami_geometry::Ray;
 
-use crate::{ALL_LAYERS, Collision, NavIndex, NavAlgorithm, NavCosts, NavSearch, SceneCollision, navigation::NavCostsFn, behaviours::View};
+use crate::{ALL_LAYERS, MultiplayerMode, MultiplayerRequest, Collision, NavIndex, NavAlgorithm, NavCosts, NavSearch, SceneCollision, navigation::NavCostsFn, behaviours::View};
 
 /// How far `raycast` looks.
 const FAR: f32 = 1.0e6;
@@ -77,6 +77,12 @@ impl<'a> BlockContext<'a> {
     /// origin and direction. `None`: it isn't over the window.
     pub fn mouse_ray(&self) -> Option<(Vec3, Vec3)> {
         self.world.mouse_ray
+    }
+
+    /// The ray from the scene's camera through a place in the window, its origin and
+    /// direction: (0, 0) is the window's top left, (1, 1) its bottom right.
+    pub fn view_ray(&self, at: Vec2) -> Option<(Vec3, Vec3)> {
+        self.world.view_ray(at)
     }
 
     /// The player of this entity's scene that's played here
@@ -241,6 +247,8 @@ pub struct BlockWrites {
     pub(crate) components: Vec<(Entity, Box<dyn DynamicValue>)>,
     /// The scene to play instead (`load_scene`; the last wins).
     pub(crate) scene: Option<Arc<str>>,
+    /// Who to play with from now on (the last wins).
+    pub(crate) multiplayer: Option<MultiplayerRequest>,
 }
 
 impl BlockWrites {
@@ -274,19 +282,33 @@ impl Default for BehaviourBlocks {
     /// The engine's.
     fn default() -> Self {
         let mut blocks = Self { blocks: HashMap::new(), nav_costs: HashMap::new() };
-        let engine: [(&str, ValueFn); 4] = [
+        let engine: [(&str, ValueFn); 10] = [
             ("mouse_ray", Arc::new(mouse_ray)),
+            ("view_ray", Arc::new(view_ray)),
             ("own_player", Arc::new(own_player)),
             ("raycast", Arc::new(raycast)),
             ("find_path", Arc::new(find_path)),
+            ("text", Arc::new(|_, args| args.text("text").map(Value::Text).into_iter().collect())),
+            ("join_text", Arc::new(join_text)),
+            ("drop_last", Arc::new(drop_last)),
+            ("text_length", Arc::new(|_, args| args.text("text").map(|t| Value::Number(t.chars().count() as f32)).into_iter().collect())),
+            ("multiplayer", Arc::new(multiplayer)),
         ];
         for (op, run) in engine {
             if let Some(info) = catalogue::block(op) {
                 blocks.blocks.insert(info.op, (info, Run::Value(run)));
             }
         }
-        if let Some(info) = catalogue::block("load_scene") {
-            blocks.blocks.insert(info.op, (info, Run::Action(Arc::new(load_scene))));
+        let engine: [(&str, ActionFn); 4] = [
+            ("load_scene", Arc::new(load_scene)),
+            ("host_game", Arc::new(|_, _, writes| writes.multiplayer = Some(MultiplayerRequest::Host))),
+            ("join_game", Arc::new(join_game)),
+            ("leave_game", Arc::new(|_, _, writes| writes.multiplayer = Some(MultiplayerRequest::Leave))),
+        ];
+        for (op, run) in engine {
+            if let Some(info) = catalogue::block(op) {
+                blocks.blocks.insert(info.op, (info, Run::Action(run)));
+            }
         }
         blocks
     }
@@ -375,9 +397,54 @@ fn load_scene(_: &BlockContext<'_>, args: &BlockArgs<'_>, writes: &mut BlockWrit
     }
 }
 
+/// `join_game`: the game hosted at `address`. (Spaces around it are a slip of the hand.)
+fn join_game(_: &BlockContext<'_>, args: &BlockArgs<'_>, writes: &mut BlockWrites) {
+    match args.text("address").map(|address| address.trim().to_owned()) {
+        Some(address) if !address.is_empty() => writes.multiplayer = Some(MultiplayerRequest::Join(address)),
+        _ => log::warn!("join_game: `address` must be a host's address, as 192.168.0.5"),
+    }
+}
+
+/// `join_text`: `a`, then `b`. None unless each is a text or a number.
+fn join_text(_: &BlockContext<'_>, args: &BlockArgs<'_>) -> Vec<Value<Entity>> {
+    let words = |pin| args.text(pin).map(|text| text.to_string()).or_else(|| args.number(pin).map(|x| x.to_string()));
+    words("a").zip(words("b")).map(|(a, b)| Value::Text((a + &b).into())).into_iter().collect()
+}
+
+/// `drop_last`: `text` without its last character. (Of nothing: nothing.)
+fn drop_last(_: &BlockContext<'_>, args: &BlockArgs<'_>) -> Vec<Value<Entity>> {
+    let shorter = |text: Arc<str>| {
+        let mut left = text.chars();
+        left.next_back();
+        Value::Text(left.as_str().into())
+    };
+    args.text("text").map(shorter).into_iter().collect()
+}
+
+/// `multiplayer`: how playing with others goes.
+fn multiplayer(cx: &BlockContext<'_>, _: &BlockArgs<'_>) -> Vec<Value<Entity>> {
+    let now = cx.world.multiplayer;
+    vec![
+        Value::Bool(now.available),
+        Value::Bool(now.doing != MultiplayerMode::Alone),
+        Value::Bool(now.doing == MultiplayerMode::Hosting),
+        Value::Bool(cx.world.is_client()),
+        Value::Text(now.address.as_str().into()),
+        Value::Number(now.players as f32),
+        Value::Text(now.problem.as_str().into()),
+        Value::Number(now.limit as f32),
+    ]
+}
+
 /// `mouse_ray`: its origin and direction; none while the mouse isn't there.
 fn mouse_ray(cx: &BlockContext<'_>, _: &BlockArgs<'_>) -> Vec<Value<Entity>> {
     cx.mouse_ray().map_or_else(Vec::new, |(origin, direction)| vec![Value::Vec3(origin), Value::Vec3(direction)])
+}
+
+/// `view_ray`: its origin and direction; none while there's no camera, or no window.
+fn view_ray(cx: &BlockContext<'_>, args: &BlockArgs<'_>) -> Vec<Value<Entity>> {
+    let at = args.number("x").zip(args.number("y")).map(|(x, y)| Vec2::new(x, y));
+    at.and_then(|at| cx.view_ray(at)).map_or_else(Vec::new, |(origin, direction)| vec![Value::Vec3(origin), Value::Vec3(direction)])
 }
 
 /// `own_player`: the scene's player that's played here; none while watching.

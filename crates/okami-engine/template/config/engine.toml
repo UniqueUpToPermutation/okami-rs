@@ -45,6 +45,7 @@ device = "default"   # an output whose name contains this, "default", or "none"
 deltas = 2           # frame deltas passed between sim and renderer: the sim runs up to deltas - 1 steps ahead
 max_dt = 0.1         # longest step, in seconds (a stall doesn't become one huge step)
 server_tick_rate = 60.0 # ticks a second in multiplayer; played alone, the game steps once per frame
+max_players = 4        # how many can play together, whoever hosts too
 clear_color = [0.02, 0.02, 0.04] # linear RGB behind everything
 tags = []            # what entities can be tagged (Tags, in Properties) and behaviours look for (`child`)
 

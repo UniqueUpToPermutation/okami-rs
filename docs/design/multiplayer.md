@@ -534,6 +534,9 @@ OKAMI_HOST=1 cargo run -p app             # window 1: player 1
 OKAMI_JOIN=127.0.0.1 cargo run -p app     # window 2: player 2
 ```
 
+Or while it runs, as a scene's behaviours ask (`host_game`, `join_game`, `leave_game`: okami-demos' menu has a
+switch, and an address to type); alone the sim steps once per frame, with others by the tick (§1).
+
 Over **UDP**, as games do: TCP brings everything in order, so one lost message holds up all
 after it, and here the newest makes the older worthless. What UDP leaves to us:
 
@@ -549,6 +552,9 @@ answered, gets the lowest number free, follows the host's scene and who's playin
 after 5 s of silence. `OKAMI_PRETEND=100,20,5` has what a program sends take 100 to 120 ms, and
 loses 5% of it. The host's shared state goes to everybody each tick, and what each client's player
 does goes to the host, so everybody is seen in every window. A client steps its own player ahead, and is put right (§6).
+
+**So many players** (owner): `[modules.sim] max_players = 4`, whoever hosts too, in Project Settings. Another who asks to join is
+told that it's full, and goes on asking. Where a scene has fewer players in it than that, the rest watch (§3).
 
 **The same game only** (owner: "We should probably also check that the server and client have the
 same binary somehow"). Whoever asks to join says which build it is (`Build`), and the host

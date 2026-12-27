@@ -17,6 +17,9 @@ use crate::{BehaviourBlocks, BlockArgs, BlockContext, BlockWrites, NewTimeline, 
 /// The ticks a second there can be.
 pub(crate) const TICK_RATES: std::ops::RangeInclusive<f64> = 1.0..=1000.0;
 
+/// How many players a game can be set to take.
+pub const PLAYER_LIMITS: std::ops::RangeInclusive<u32> = 1..=32;
+
 /// `[modules.sim]`.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields, default)]
@@ -41,6 +44,10 @@ pub struct SimSettings {
     /// ticks, `deltas` and `fixed_dt` don't apply; behind by more than
     /// `max_dt`, the game slows down.
     pub server_tick_rate: f64,
+    /// How many can play together, whoever hosts too: another who asks to join is told that
+    /// it's full (docs/design/multiplayer.md §8). A scene with fewer players in it than that has the
+    /// rest watch.
+    pub max_players: u32,
     /// How its steps are timed until it's told otherwise ([`crate::TIMING`]).
     /// Not in the config: it's what the game is doing, not a setting.
     #[serde(skip)]
@@ -76,6 +83,7 @@ impl Default for SimSettings {
             max_dt: 0.1,
             fixed_dt: None,
             server_tick_rate: 60.0,
+            max_players: 4,
             timing: crate::Timing::Variable,
             clear_color: [0.0; 3],
             scene: None,
@@ -112,6 +120,9 @@ impl SimSettings {
         }
         if !TICK_RATES.contains(&self.server_tick_rate) {
             return Err(format!("server_tick_rate must be from 1 to 1000 ticks a second, not {}", self.server_tick_rate));
+        }
+        if !PLAYER_LIMITS.contains(&self.max_players) {
+            return Err(format!("max_players must be from {} to {}, not {}", PLAYER_LIMITS.start(), PLAYER_LIMITS.end(), self.max_players));
         }
         if let Some(scene) = &self.scene {
             check_path(scene).map_err(|err| format!("scene: {err}"))?;

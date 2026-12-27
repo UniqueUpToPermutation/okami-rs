@@ -24,7 +24,8 @@ black background while the scene loads).
   blocks request), `SCENE_STARTED` (`DefaultScene` → `SceneClock`),
   `START_SCENE` (Begin → `DefaultScene` and `SceneClock`: a scene to start,
   on the one step that starts it), `CHANGE_SCENE` (a game block's mail, or
-  behaviours' `load_scene`, `ChangeScene { scene }` → `DefaultScene`: another scene instead),
+  behaviours' `load_scene`, `ChangeScene { scene }` → `DefaultScene`: another scene instead;
+  `host_game`, `join_game`, `leave_game` → `MULTIPLAYER_REQUESTS`, mailed to okami-net, which answers by `MULTIPLAYER`; `on_text` hears `TEXT_INPUT`),
   `SCENE_CHANGED` (`DefaultScene` → `SceneClock`, that step) and `EMPTY_RENDER_DELTA` (Begin → End),
   `register`, `register_with_game`; `StepClock` re-exported.
 - `lib.rs`'s `EMPTY_RENDER_DELTA` is `Tag<Option<RenderDelta>>`: an emptied delta
@@ -101,7 +102,7 @@ black background while the scene loads).
   never reused) and drop what's gone. The sim's clear colour goes to `SimParallel`
   (`SimSettings::clear_color()`), for `SceneClock`. The three blocks.
 - `module.rs`: `SimSettings` (`deltas`, serde alias `worlds` for old
-  configs; `max_dt`, `fixed_dt: Option<f32>`, `server_tick_rate: f64` (60) and `timing` (not in the config; both below), `clear_color`, `scene:
+  configs; `max_dt`, `fixed_dt: Option<f32>`, `server_tick_rate: f64` (60), `max_players: u32` (4, the host too; okami-net refuses more) and `timing` (not in the config; both below), `clear_color`, `scene:
   Option<String>`, `paused` (configure runs the game's setup, so its
   components are registered, and adds no workstream: the scene editor's
   helper), `play` (with `paused`: adds the `play` workstream instead,

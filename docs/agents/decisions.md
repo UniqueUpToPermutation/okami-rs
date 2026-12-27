@@ -4416,3 +4416,18 @@ nodes and edges as entities and have the corresponding data types stored as comp
 - **What's taken is worked out in the search from the cubes** (`PlayerState`, `Way`), not written onto the nodes: that would be a step late, and a second place to say it.
 - **Two that set out in the same step** can't have known: the lowest number goes, the others' timelines are called off before they move
   (`TrackControl::cancel`, new; a despawn alone still let that step's pose through).
+
+**2026-12-27: A game hosts, joins and leaves while it runs, asked by behaviours** (okami-net; owner: a singleplayer/multiplayer switch
+in okami-demos' menu, "as much of this as possible through behaviours").
+
+- **Nodes for what only the engine can do** (`host_game`, `join_game`, `leave_game`, `multiplayer`, `on_text` and a few for texts); how a menu looks
+  and what it says stays in the scene.
+- **The network's workstreams are always there**, with both ends in them, instead of workstreams added when asked: nothing is linked again
+  while a game runs. Each end starts afresh when the link's number changes.
+- **`multiplayer` is read from the engine, not kept by the menu**, so its switch is right after a demo, when the menu is a new scene.
+- **Asked from a menu, hosting is on every network** (`0.0.0.0`): that's what the player asks for. `OKAMI_HOST=1` still hears only this computer.
+- **A client changes scene only in a new step**: a scene that had loaded by a step stepped again was started in it, and its root, being local, was gone
+  with that step. On a slow network a guest stayed behind about 4 times in 10.
+- **`max_players` is a game setting** (owner), 4 unless it says otherwise, beside `server_tick_rate`; it was 33, fixed in the code.
+- **`view_ray`** (for the menu's players, in the corner) instead of a way to anchor entities to the window: one more node, and it does for 3D too.
+- **Esc in another's game leaves it first**: on a client `load_scene` does nothing, the host decides the scene.

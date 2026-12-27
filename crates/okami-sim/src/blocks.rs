@@ -493,6 +493,11 @@ impl DefaultScene {
             return None;
         }
         io.read(self.backends).view().get(next.key())?;
+        // A step stepped again changes nothing that's local, and a scene's root is: it would
+        // be gone, and never asked for again. The next new step starts it.
+        if io.read(self.roots).view().world().is_some_and(|w| w.is_again()) {
+            return None;
+        }
         self.next.take()
     }
 }

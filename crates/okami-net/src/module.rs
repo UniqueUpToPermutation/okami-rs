@@ -1,8 +1,7 @@
-//! The `network` engine module: hosts or joins, if it's told to.
+//! The `network` engine module: hosts or joins, when it's told to.
 
 use std::{
-    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs, UdpSocket},
-    sync::Arc,
+    net::{IpAddr, Ipv4Addr, SocketAddr, ToSocketAddrs},
     time::Duration,
 };
 
@@ -11,7 +10,10 @@ use okami_engine::{Configure, Module, ModuleError, Schedule};
 use okami_sim::SimSettings;
 use serde::Deserialize;
 
-use crate::{AwaitPackets, Build, Guest, Host, Pretend, PretendNetwork, ReadSocket, TELL_EVERY, ToHost, WriteSocket, encode};
+use crate::{
+    AwaitPackets, Connection, Guest, Host, Pretend, PretendNetwork, ReadSocket, Report, TELL_EVERY, WriteSocket,
+    connection::{Farewell, say_goodbye},
+};
 
 /// Host a game: `1` for programs on this computer, or the address to listen on
 /// (`0.0.0.0`: every network this computer is on).
@@ -32,9 +34,10 @@ const PRETENDING: Duration = Duration::from_millis(2);
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct NetworkSettings {
-    /// The address to host at ([`HOST_VAR`]); empty: it doesn't.
+    /// The address to host at from the start ([`HOST_VAR`]); empty: it doesn't, unless the game asks to
+    /// (then at every network this computer is on).
     pub host: String,
-    /// The address of the host to join ([`JOIN_VAR`]); empty: none.
+    /// The address of the host to join from the start ([`JOIN_VAR`]); empty: none.
     pub join: String,
     /// The port, where an address has none.
     pub port: u16,
@@ -68,40 +71,28 @@ impl NetworkSettings {
     }
 
     /// `text` (`host`, `host:port`) as an address.
-    fn address(&self, text: &str) -> Result<SocketAddr, String> {
+    pub(crate) fn address(&self, text: &str) -> Result<SocketAddr, String> {
         if let Ok(ip) = text.parse::<IpAddr>() {
             return Ok(SocketAddr::new(ip, self.port));
         }
         let found = if text.contains(':') { text.to_socket_addrs() } else { (text, self.port).to_socket_addrs() };
-        found.map_err(|err| format!("{text:?}: {err}"))?.next().ok_or_else(|| format!("{text:?} is no address"))
+        found.map_err(|_| format!("{text:?} is no address that can be found"))?.next().ok_or_else(|| format!("{text:?} is no address"))
     }
 }
 
-/// Which end this program is.
-enum End {
-    Host { tick_rate: f64 },
-    Guest { host: SocketAddr },
-}
-
-/// The network's work each step: the end this program is ([`Host`] or [`Guest`])
-/// hears what came and says what's to be said; then that's sent, by way of the
-/// [`PretendNetwork`].
+/// The network's work each step: the [`Connection`] says which end this program is; that one
+/// ([`Host`] or [`Guest`]; the other does nothing) hears what came and says what's to be said; then that's sent, by way of the
+/// [`PretendNetwork`]; and the sim is told how it goes ([`Report`]).
 #[derive(okami_block::BlockDoc)]
 pub struct Session {
-    end: Option<Box<dyn Block>>,
-    label: &'static str,
-    type_name: &'static str,
+    connection: Option<Connection>,
     pretend: Pretend,
-    socket: Arc<UdpSocket>,
+    max_players: u32,
 }
 
 impl Session {
-    pub fn host(host: Host, pretend: Pretend, socket: Arc<UdpSocket>) -> Self {
-        Self { end: Some(Box::new(host)), label: "host", type_name: std::any::type_name::<Host>(), pretend, socket }
-    }
-
-    pub fn guest(guest: Guest, pretend: Pretend, socket: Arc<UdpSocket>) -> Self {
-        Self { end: Some(Box::new(guest)), label: "guest", type_name: std::any::type_name::<Guest>(), pretend, socket }
+    pub fn new(connection: Connection, pretend: Pretend, max_players: u32) -> Self {
+        Self { connection: Some(connection), pretend, max_players }
     }
 }
 
@@ -116,31 +107,30 @@ impl Ports for Session {
 #[okami_block::block]
 impl Block for Session {
     fn register(&mut self, r: &mut Registrar<'_>) {
-        if let Some(end) = self.end.take() {
-            r.child_boxed(self.label, end, self.type_name);
+        if let Some(connection) = self.connection.take() {
+            r.child("connection", connection);
         }
+        r.child("host", Host::default());
+        r.child("guest", Guest::default());
         r.child("pretend network", PretendNetwork::new(self.pretend));
-        r.child("write socket", WriteSocket::new(self.socket.clone()));
+        r.child("write socket", WriteSocket::default());
+        r.child("report", Report::new(self.max_players));
     }
 }
 
 type Root = Phased<AwaitPackets, Session, Repeat>;
 
-/// Says goodbye to the host, so it needn't wait to notice: in the shutdown
+/// Says goodbye to the host, if there's one, so it needn't wait to notice: in the shutdown
 /// workstream, once the network's has stopped.
 #[derive(Ports)]
 struct SayGoodbye {
-    socket: Arc<UdpSocket>,
-    host: SocketAddr,
+    farewell: Farewell,
 }
 
 #[okami_block::block]
 impl Block for SayGoodbye {
     fn process(&mut self, _io: &Io) {
-        let bytes = encode(&ToHost::Leave);
-        if let Err(err) = self.socket.send_to(&bytes, self.host) {
-            log::debug!("network: goodbye to {}: {err}", self.host);
-        }
+        say_goodbye(&self.farewell);
     }
 }
 
@@ -158,38 +148,22 @@ impl NetworkModule {
 impl Module for NetworkModule {
     fn configure(&mut self, cx: &mut Configure<'_>) -> Result<(), ModuleError> {
         let settings = self.settings.clone().with(|name| std::env::var(name).ok().filter(|v| !v.trim().is_empty()))?;
-        let (at, end) = if !settings.host.is_empty() {
-            let tick_rate = match cx.project().engine().modules.iter().find(|m| m.kind == "sim") {
-                Some(sim) => sim.settings.parse::<SimSettings>()?.server_tick_rate,
-                None => return Err("there's no sim to host".into()),
-            };
-            (settings.address(&settings.host)?, End::Host { tick_rate })
-        } else if !settings.join.is_empty() {
-            let host = settings.address(&settings.join)?;
-            // Any port. Only this computer's network, if the host is on it.
-            let from: IpAddr = match (host.ip(), host.ip().is_loopback()) {
-                (IpAddr::V4(_), true) => Ipv4Addr::LOCALHOST.into(),
-                (IpAddr::V4(_), false) => Ipv4Addr::UNSPECIFIED.into(),
-                (IpAddr::V6(_), true) => Ipv6Addr::LOCALHOST.into(),
-                (IpAddr::V6(_), false) => Ipv6Addr::UNSPECIFIED.into(),
-            };
-            (SocketAddr::new(from, 0), End::Guest { host })
-        } else {
-            return Ok(()); // played alone
+        // A web page has no UDP: the game is told of nobody who can do it.
+        if cfg!(target_family = "wasm") {
+            return Ok(());
+        }
+        // What the config asks for is checked now, rather than once it runs.
+        for address in [&settings.host, &settings.join].into_iter().filter(|a| !a.is_empty()) {
+            settings.address(address)?;
+        }
+        let sim = match cx.project().engine().modules.iter().find(|m| m.kind == "sim") {
+            Some(sim) => sim.settings.parse::<SimSettings>()?,
+            None => return Err("there's no sim to play with others".into()),
         };
-        let socket = Arc::new(UdpSocket::bind(at).map_err(|err| format!("listening at {at}: {err}"))?);
-        let build = Build::of(cx.project()).map_err(|err| format!("telling which build this is: {err}"))?;
-        let session = match end {
-            End::Host { tick_rate } => {
-                log::info!("network: hosting at {}", socket.local_addr()?);
-                Session::host(Host::new(build, tick_rate), settings.pretend, socket.clone())
-            }
-            End::Guest { host } => {
-                log::info!("network: joining {host}");
-                cx.add_shutdown(SayGoodbye { socket: socket.clone(), host });
-                Session::guest(Guest::new(build, host), settings.pretend, socket.clone())
-            }
-        };
+        let farewell = Farewell::default();
+        cx.add_shutdown(SayGoodbye { farewell: farewell.clone() });
+        let connection = Connection::new(settings.clone(), sim.server_tick_rate, sim.max_players, cx.project().clone(), farewell);
+        let session = Session::new(connection, settings.pretend, sim.max_players);
         if !settings.pretend.is_off() {
             let Pretend { delay, jitter, loss } = settings.pretend;
             log::info!("network: pretending what's sent takes {delay} to {} ms and {loss}% is lost", delay + jitter);
@@ -199,7 +173,7 @@ impl Module for NetworkModule {
             .named(Phase::Begin, "await packets")
             .named(Phase::Parallel, "session");
         let network = cx.add_workstream(WORKSTREAM, Workstream::build(root)?, Schedule::Thread)?;
-        let reader = cx.add_workstream(READER, Workstream::build(ReadSocket::new(socket))?, Schedule::Thread)?;
+        let reader = cx.add_workstream(READER, Workstream::build(ReadSocket::default())?, Schedule::Thread)?;
         let mut engine = cx.engine();
         engine.set_icon(network, "broadcast")?;
         engine.set_icon(reader, "plug")?;

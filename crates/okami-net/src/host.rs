@@ -1,19 +1,20 @@
 //! [`Host`]: the end others join.
 
-use std::{collections::{BTreeMap, HashSet}, net::SocketAddr};
+use std::{collections::{BTreeMap, HashSet}, net::SocketAddr, sync::Arc};
 
-use okami_block::{Block, In, Inbox, Io, Out, Outbox, Ports};
+use okami_block::{Block, In, Inbox, Io, Out, Outbox, Ports, Tag};
 use okami_core::Instant;
 use okami_ecs::Role;
 use okami_sim::{PLAYERS, PLAYERS_INPUT, PlayerChange, PlayersInput, ROLE, SCENE_PLAYING, ScenePlaying, SceneState, SharedScene, StateHeld, TIMING, Timing};
 
-use crate::{Build, Datagram, HEARD, Inputs, OUTGOING, SILENCE, STATES, TELL_EVERY, ToGuest, ToHost, decode, decode_inputs, encode, encode_state};
+use crate::connection::{End, LINK, Link};
+use crate::{Build, Datagram, HEARD, HOSTS_OUTGOING, Inputs, SILENCE, STATES, TELL_EVERY, ToGuest, ToHost, decode, decode_inputs, encode, encode_state};
 
 /// The host's own player.
 pub const HOSTS_PLAYER: u32 = 1;
 
-/// More than this many at once are refused: numbers past the scene's players only watch.
-const MOST_GUESTS: usize = 32;
+/// How many play in the game hosted here (0: none is).
+pub const HOSTING: Tag<u32> = Tag::named("okami_net::hosting");
 
 struct Guest {
     /// Which run of their program it is.
@@ -26,10 +27,10 @@ struct Guest {
     held: Option<StateHeld>,
 }
 
-/// Lets others join this game: gives each a player's number, tells the sim who came and
+/// While this program hosts ([`LINK`]), lets others join its game: gives each a player's number, tells the sim who came and
 /// went, and tells them all what's played.
 ///
-/// - On its first step it tells the sim that it hosts ([`ROLE`]), and to tick
+/// - As it begins it tells the sim that it hosts ([`ROLE`]), and to tick
 ///   at the server's rate from now on ([`TIMING`]).
 /// - Whoever asks gets the lowest number free, from 2. Their player is switched on
 ///   ([`PLAYERS`]). Asking again (the answer was lost) gets the same.
@@ -40,10 +41,17 @@ struct Guest {
 /// - What a guest's player did goes to the sim ([`PLAYERS_INPUT`]), each once and in order, and the
 ///   guest is told that it's here, and how early it came.
 /// - Who isn't heard for [`SILENCE`], or says goodbye, is gone: their number is free again.
-#[derive(Ports)]
+/// - As it ends, the sim hears that they've all gone, and that it's played alone.
+#[derive(Ports, Default)]
 pub struct Host {
-    build: Build,
+    #[input(requests = LINK)]
+    pub link: In<Link>,
+    /// Of the link it last saw.
+    number: u64,
+    build: Arc<Build>,
     tick_rate: f64,
+    /// The host's own among them. (Those past the scene's players only watch.)
+    max_players: u32,
     #[input(requests = HEARD)]
     pub heard: In<Vec<Datagram>>,
     /// The scene each time one starts, from the sim.
@@ -52,8 +60,10 @@ pub struct Host {
     /// The states to send, each tick's.
     #[input(requests = STATES)]
     pub states: In<Vec<SharedScene>>,
-    #[output(provides = OUTGOING)]
+    #[output(provides = HOSTS_OUTGOING)]
     pub outgoing: Out<Vec<Datagram>>,
+    #[output(provides = HOSTING)]
+    pub playing: Out<u32>,
     #[outbox(requests = ROLE)]
     pub role: Outbox<Role>,
     #[outbox(requests = TIMING)]
@@ -70,7 +80,7 @@ pub struct Host {
     /// The tick of the last state sent.
     tick: Option<u64>,
     /// Of the last thing told.
-    number: u64,
+    told: u64,
     /// When everybody is told again (`None`: at once).
     tell_at: Option<Instant>,
     hosting: bool,
@@ -79,27 +89,21 @@ pub struct Host {
 }
 
 impl Host {
-    /// Of this program, `build`, ticking `tick_rate` times a second.
-    pub fn new(build: Build, tick_rate: f64) -> Self {
-        Self {
-            build,
-            tick_rate,
-            heard: In::default(),
-            scenes: Inbox::default(),
-            states: In::default(),
-            outgoing: Out::default(),
-            role: Outbox::default(),
-            timing: Outbox::default(),
-            players: Outbox::default(),
-            input: Outbox::default(),
-            guests: BTreeMap::new(),
-            scene: None,
-            play: 0,
-            tick: None,
-            number: 0,
-            tell_at: None,
-            hosting: false,
-            refused: HashSet::new(),
+    /// Another end than before: what there was is over.
+    fn begin(&mut self, io: &Io, end: &End) {
+        if std::mem::take(&mut self.hosting) {
+            for guest in std::mem::take(&mut self.guests).into_values() {
+                io.send(self.players, PlayerChange::Left(guest.player));
+            }
+            io.send(self.role, Role::Alone);
+            io.send(self.timing, Timing::Variable);
+        }
+        if let End::Host { build, tick_rate, max_players } = end {
+            (self.build, self.tick_rate, self.max_players, self.hosting) = (build.clone(), *tick_rate, *max_players, true);
+            (self.tick, self.tell_at) = (None, None);
+            self.refused.clear();
+            io.send(self.role, Role::Host { player: HOSTS_PLAYER });
+            io.send(self.timing, Timing::Fixed { rate: Some(self.tick_rate) });
         }
     }
 
@@ -120,8 +124,8 @@ impl Host {
             self.gone(io, peer, "started again");
         }
         if !self.guests.contains_key(&peer) {
-            if self.guests.len() >= MOST_GUESTS {
-                return ToGuest::Refused { run, why: "it's full".into() };
+            if self.guests.len() as u32 + 1 >= self.max_players {
+                return ToGuest::Refused { run, why: format!("it's full ({} players at most)", self.max_players) };
             }
             let taken = |n: &u32| self.guests.values().any(|guest| guest.player == *n);
             let player = (HOSTS_PLAYER + 1..).find(|n| !taken(n)).unwrap_or(u32::MAX);
@@ -173,13 +177,19 @@ impl Block for Host {
         let now = Instant::now();
         let mut outgoing = io.write(self.outgoing);
         outgoing.clear();
-        if !std::mem::replace(&mut self.hosting, true) {
-            io.send(self.role, Role::Host { player: HOSTS_PLAYER });
-            io.send(self.timing, Timing::Fixed { rate: Some(self.tick_rate) });
+        let link = io.read(self.link);
+        if self.number != link.number {
+            self.number = link.number;
+            self.begin(io, &link.end);
         }
+        // (Whichever it is when it begins to host: always heard.)
         for scene in io.receive(self.scenes) {
             (self.scene, self.play) = (Some(scene.scene), scene.play);
             self.tell_at = None;
+        }
+        *io.write(self.playing) = if self.hosting { self.guests.len() as u32 + 1 } else { 0 };
+        if !self.hosting {
+            return;
         }
         let states = io.read(self.states);
         self.tick = states.last().map(|state| state.changes.tick()).or(self.tick);
@@ -227,12 +237,13 @@ impl Block for Host {
 
         if self.tell_at.is_none_or(|at| at <= now) {
             self.tell_at = Some(now + TELL_EVERY);
-            self.number += 1;
+            self.told += 1;
             let mut players: Vec<u32> = self.guests.values().map(|guest| guest.player).chain([HOSTS_PLAYER]).collect();
             players.sort_unstable();
+            *io.write(self.playing) = players.len() as u32;
             outgoing.extend(self.guests.iter().map(|(&peer, guest)| {
                 let (scene, players) = (self.scene.clone(), players.clone());
-                let told = ToGuest::Now { run: guest.run, number: self.number, play: self.play, scene, players };
+                let told = ToGuest::Now { run: guest.run, number: self.told, play: self.play, scene, players };
                 Datagram { peer, bytes: encode(&told) }
             }));
         }

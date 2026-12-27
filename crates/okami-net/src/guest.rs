@@ -4,19 +4,35 @@ use std::{
     collections::{BTreeSet, VecDeque},
     time::Duration,
     hash::{BuildHasher, RandomState},
-    net::SocketAddr,
+    net::{Ipv4Addr, SocketAddr},
+    sync::Arc,
 };
 
-use okami_block::{Block, In, Io, Out, Outbox, Ports};
+use okami_block::{Block, In, Io, Out, Outbox, Ports, Tag};
 use okami_core::Instant;
 use okami_ecs::Role;
 use okami_sim::{CHANGE_SCENE, ChangeScene, HOSTS_STATE, INPUT_SPARE, InputSpare, PLAYERS, PlayerChange, ROLE, SceneState, StateHeld, StepInput, TIMING, Timing};
 
-use crate::{Build, Datagram, HEARD, HELD, INPUTS, OUTGOING, Pieces, SILENCE, TELL_EVERY, ToGuest, ToHost, decode, decode_piece, encode, encode_inputs, fits, host::HOSTS_PLAYER};
+use crate::connection::{End, LINK, Link};
+use crate::{Build, Datagram, HEARD, HELD, GUESTS_OUTGOING, INPUTS, Pieces, SILENCE, TELL_EVERY, ToGuest, ToHost, decode, decode_piece, encode, encode_inputs, fits, host::HOSTS_PLAYER};
 
 /// How long until the player's input is said again, if the host hasn't said that it has it: a
 /// tick, about, since one lost is heard that much later.
 const SAY_AGAIN: Duration = Duration::from_millis(15);
+
+/// Not answered for this long, it says so. (It goes on asking.)
+const NO_ANSWER: Duration = Duration::from_secs(2);
+
+/// How being a guest goes.
+pub const GUEST: Tag<GuestState> = Tag::named("okami_net::guest");
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct GuestState {
+    /// How many play there (0: it isn't in).
+    pub players: u32,
+    /// Why it isn't in, in words. Empty: it is, or it has only just asked.
+    pub problem: String,
+}
 
 /// Being in the host's game.
 struct Joined {
@@ -29,7 +45,7 @@ struct Joined {
     players: BTreeSet<u32>,
 }
 
-/// Joins a host's game: asks until it's answered, then plays what the host plays, as
+/// While this program is to be in another's game ([`LINK`]), joins it: asks until it's answered, then plays what the host plays, as
 /// the player it was given.
 ///
 /// - Welcomed, it tells the sim which player is its own ([`ROLE`]), and to tick at the
@@ -42,15 +58,26 @@ struct Joined {
 ///   which state the sim has. How early it
 ///   came there goes back to the sim ([`INPUT_SPARE`]).
 /// - The host silent for [`SILENCE`]: the game goes on alone, and it asks again.
+/// - As it ends, the sim hears that it's alone.
 #[derive(Ports)]
 pub struct Guest {
-    build: Build,
+    #[input(requests = LINK)]
+    pub link: In<Link>,
+    /// Of the link it last saw.
+    number: u64,
+    /// It's to be in `host`'s game.
+    on: bool,
+    build: Arc<Build>,
     host: SocketAddr,
-    /// Of this run of the program: answers to an earlier one are ignored.
+    #[output(provides = GUEST)]
+    pub state: Out<GuestState>,
+    /// Since when it asks.
+    asking: Instant,
+    /// Of this time it asked to join: answers to an earlier one are ignored.
     run: u64,
     #[input(requests = HEARD)]
     pub heard: In<Vec<Datagram>>,
-    #[output(provides = OUTGOING)]
+    #[output(provides = GUESTS_OUTGOING)]
     pub outgoing: Out<Vec<Datagram>>,
     #[outbox(requests = ROLE)]
     pub role: Outbox<Role>,
@@ -87,14 +114,18 @@ pub struct Guest {
     refused: Option<String>,
 }
 
-impl Guest {
-    /// To join `host`, this program being `build`.
-    pub fn new(build: Build, host: SocketAddr) -> Self {
+impl Default for Guest {
+    fn default() -> Self {
         Self {
-            build,
-            host,
-            // The standard library's one source of randomness: its hash maps' keys.
-            run: RandomState::new().hash_one(0),
+            link: In::default(),
+            number: 0,
+            on: false,
+            build: Arc::default(),
+            // (Nobody, until there's a link.)
+            host: (Ipv4Addr::UNSPECIFIED, 0).into(),
+            state: Out::default(),
+            asking: Instant::now(),
+            run: 0,
             heard: In::default(),
             outgoing: Out::default(),
             role: Outbox::default(),
@@ -113,6 +144,41 @@ impl Guest {
             joined: None,
             say_at: None,
             refused: None,
+        }
+    }
+}
+
+impl Guest {
+    /// Another end than before: what there was is over.
+    fn begin(&mut self, io: &Io, end: &End, now: Instant) {
+        self.alone(io);
+        self.on = false;
+        if let End::Guest { build, host } = end {
+            (self.on, self.build, self.host, self.asking) = (true, build.clone(), *host, now);
+            // The standard library's one source of randomness: its hash maps' keys.
+            self.run = RandomState::new().hash_one(0);
+            (self.say_at, self.input_at, self.refused) = (None, None, None);
+        }
+    }
+
+    /// Not in the host's game any more, if it was: the sim plays on alone.
+    fn alone(&mut self, io: &Io) {
+        self.follow(io, BTreeSet::from([HOSTS_PLAYER]));
+        self.pieces = Pieces::default();
+        if self.joined.take().is_some() {
+            io.send(self.role, Role::Alone);
+            io.send(self.timing, Timing::Variable);
+        }
+    }
+
+    fn state(&self, now: Instant) -> GuestState {
+        match (&self.joined, &self.refused) {
+            (Some(joined), _) => GuestState { players: joined.players.len() as u32, problem: String::new() },
+            (None, Some(why)) => GuestState { players: 0, problem: format!("can't join: {why}") },
+            (None, None) if self.on && now.saturating_duration_since(self.asking) > NO_ANSWER => {
+                GuestState { players: 0, problem: "no answer yet".into() }
+            }
+            _ => GuestState::default(),
         }
     }
 
@@ -177,6 +243,15 @@ impl Block for Guest {
         let now = Instant::now();
         let mut outgoing = io.write(self.outgoing);
         outgoing.clear();
+        let link = io.read(self.link);
+        if self.number != link.number {
+            self.number = link.number;
+            self.begin(io, &link.end, now);
+        }
+        *io.write(self.state) = self.state(now);
+        if !self.on {
+            return;
+        }
         for Datagram { peer, bytes } in io.read(self.heard).iter() {
             if *peer != self.host {
                 continue;
@@ -197,10 +272,8 @@ impl Block for Guest {
         }
         if self.joined.as_ref().is_some_and(|joined| now.saturating_duration_since(joined.heard) > SILENCE) {
             log::warn!("network: {} isn't heard any more: playing alone, and asking to join again", self.host);
-            self.follow(io, BTreeSet::from([HOSTS_PLAYER]));
-            (self.joined, self.pieces) = (None, Pieces::default());
-            io.send(self.role, Role::Alone);
-            io.send(self.timing, Timing::Variable);
+            self.alone(io);
+            self.asking = now;
         }
         if self.joined.is_some() {
             for input in io.read(self.inputs).iter() {
@@ -225,7 +298,7 @@ impl Block for Guest {
             self.say_at = Some(now + TELL_EVERY);
             let message = match self.joined {
                 Some(_) => ToHost::Here { run: self.run },
-                None => ToHost::Join { run: self.run, build: self.build.clone() },
+                None => ToHost::Join { run: self.run, build: (*self.build).clone() },
             };
             outgoing.push(Datagram { peer: self.host, bytes: encode(&message) });
         }

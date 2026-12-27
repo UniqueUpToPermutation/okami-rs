@@ -9,7 +9,9 @@ use std::{
 };
 
 use okami_block::{Block, In, Inbox, Io, Out, Outbox, Ports, SHOULD_LOOP, Tag, Waited};
-use okami_sim::{CLIENTS_INPUT, SHARED_STATE, STATE_HELD, SharedScene, StateHeld, StepInput};
+use okami_sim::{CLIENTS_INPUT, MULTIPLAYER_REQUESTS, MultiplayerRequest, SHARED_STATE, STATE_HELD, SharedScene, StateHeld, StepInput};
+
+use crate::connection::{ASKED, LINK, Link, SOCKETS};
 
 /// One message on the network, and who it's from (heard) or for (sent).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -26,8 +28,10 @@ pub const STATES: Tag<Vec<SharedScene>> = Tag::named("okami_net::states");
 pub const INPUTS: Tag<Vec<StepInput>> = Tag::named("okami_net::inputs");
 /// The host's state the sim has (a guest's).
 pub const HELD: Tag<Option<StateHeld>> = Tag::named("okami_net::held");
-/// What this step says.
-pub const OUTGOING: Tag<Vec<Datagram>> = Tag::named("okami_net::outgoing");
+/// What this step says, as a host.
+pub const HOSTS_OUTGOING: Tag<Vec<Datagram>> = Tag::named("okami_net::hosts_outgoing");
+/// What this step says, as a guest.
+pub const GUESTS_OUTGOING: Tag<Vec<Datagram>> = Tag::named("okami_net::guests_outgoing");
 /// What goes out now: what was said, once the pretend network is done with it.
 pub const ON_THE_WIRE: Tag<Vec<Datagram>> = Tag::named("okami_net::on_the_wire");
 
@@ -37,11 +41,14 @@ const BUFFER: usize = 1 << 16;
 /// Hears the network: waits for a datagram and mails it on.
 ///
 /// A workstream of its own (`network-reader`) because waiting on a socket blocks the
-/// thread, and mail can't wake it. One step, one datagram. Shutting down sends
-/// the socket an empty datagram from itself, which ends the wait.
+/// thread, and mail can't wake it. One step, one datagram. An empty datagram the socket gets
+/// from itself ends the wait: when shutting down, and when there's another socket to read
+/// ([`SOCKETS`]). With none it waits for one.
 #[derive(Ports)]
 pub struct ReadSocket {
-    socket: Arc<UdpSocket>,
+    #[inbox(provides = SOCKETS)]
+    pub sockets: Inbox<Option<Arc<UdpSocket>>>,
+    socket: Option<Arc<UdpSocket>>,
     buffer: Vec<u8>,
     #[outbox]
     pub heard: Outbox<Datagram>,
@@ -49,17 +56,24 @@ pub struct ReadSocket {
     pub again: Out<bool>,
 }
 
-impl ReadSocket {
-    pub fn new(socket: Arc<UdpSocket>) -> Self {
-        Self { socket, buffer: vec![0; BUFFER], heard: Outbox::default(), again: Out::default() }
+impl Default for ReadSocket {
+    fn default() -> Self {
+        Self { sockets: Inbox::default(), socket: None, buffer: vec![0; BUFFER], heard: Outbox::default(), again: Out::default() }
     }
 }
 
 #[okami_block::block]
 impl Block for ReadSocket {
     fn process(&mut self, io: &Io) {
-        let (waking, buffer) = (self.socket.clone(), &mut self.buffer);
-        match io.blocking(move || wake(&waking), || self.socket.recv_from(buffer)) {
+        if let Some(socket) = io.receive(self.sockets).last() {
+            self.socket = socket;
+        }
+        let Some(socket) = self.socket.clone() else {
+            *io.write(self.again) = io.wait_any(&[self.sockets.into()], None) != Waited::Interrupted;
+            return;
+        };
+        let (waking, buffer) = (socket.clone(), &mut self.buffer);
+        match io.blocking(move || wake(&waking), || socket.recv_from(buffer)) {
             None | Some(Ok((0, _))) => {}
             Some(Ok((length, peer))) => io.send(self.heard, Datagram { peer, bytes: self.buffer[..length].to_vec() }),
             // Windows says so when something sent earlier reached nobody:
@@ -77,7 +91,7 @@ impl Block for ReadSocket {
 
 /// End a wait on `socket` in another thread. (A UDP socket can't be shut
 /// down as a TCP one can.)
-fn wake(socket: &UdpSocket) {
+pub(crate) fn wake(socket: &UdpSocket) {
     let Ok(mut to) = socket.local_addr() else { return };
     if to.ip().is_unspecified() {
         to.set_ip(match to.ip() {
@@ -92,7 +106,7 @@ fn wake(socket: &UdpSocket) {
 
 /// Keeps the `network` workstream asleep until a datagram comes, the sim has something to
 /// send, or it's time to say something: the network's Begin phase. Hands on what
-/// came ([`HEARD`], [`STATES`], [`INPUTS`], [`HELD`]).
+/// came ([`HEARD`], [`STATES`], [`INPUTS`], [`HELD`], [`ASKED`]).
 #[derive(Ports)]
 pub struct AwaitPackets {
     /// The longest it sleeps.
@@ -106,6 +120,11 @@ pub struct AwaitPackets {
     /// (Not waited for: it goes with the tick's input.)
     #[inbox(requests = STATE_HELD)]
     pub has: Inbox<Option<StateHeld>>,
+    /// Who the game wants to play with.
+    #[inbox(requests = MULTIPLAYER_REQUESTS)]
+    pub requests: Inbox<MultiplayerRequest>,
+    #[output(provides = ASKED)]
+    pub asked: Out<Vec<MultiplayerRequest>>,
     #[output(provides = HEARD)]
     pub heard: Out<Vec<Datagram>>,
     #[output(provides = STATES)]
@@ -124,6 +143,8 @@ impl AwaitPackets {
             shared: Inbox::default(),
             input: Inbox::default(),
             has: Inbox::default(),
+            requests: Inbox::default(),
+            asked: Out::default(),
             heard: Out::default(),
             states: Out::default(),
             inputs: Out::default(),
@@ -140,7 +161,10 @@ impl Block for AwaitPackets {
         states.clear();
         let mut inputs = io.write(self.inputs);
         inputs.clear();
-        if io.wait_any(&[self.arrived.into(), self.shared.into(), self.input.into()], Some(self.longest)) != Waited::Interrupted {
+        let mut asked = io.write(self.asked);
+        asked.clear();
+        if io.wait_any(&[self.arrived.into(), self.shared.into(), self.input.into(), self.requests.into()], Some(self.longest)) != Waited::Interrupted {
+            asked.extend(io.receive(self.requests));
             heard.extend(io.receive(self.arrived));
             states.extend(io.receive(self.shared));
             inputs.extend(io.receive(self.input));
@@ -154,24 +178,21 @@ impl Block for AwaitPackets {
 /// Sends what goes out ([`ON_THE_WIRE`]). Handing a datagram to the system
 /// doesn't wait for the other end, so this needs no thread of its own. One that can't be
 /// sent is as good as lost, which can always happen.
-#[derive(Ports)]
+#[derive(Ports, Default)]
 pub struct WriteSocket {
-    socket: Arc<UdpSocket>,
+    #[input(requests = LINK)]
+    pub link: In<Link>,
     #[input(requests = ON_THE_WIRE)]
     pub datagrams: In<Vec<Datagram>>,
-}
-
-impl WriteSocket {
-    pub fn new(socket: Arc<UdpSocket>) -> Self {
-        Self { socket, datagrams: In::default() }
-    }
 }
 
 #[okami_block::block]
 impl Block for WriteSocket {
     fn process(&mut self, io: &Io) {
+        let link = io.read(self.link);
+        let Some(socket) = &link.socket else { return };
         for datagram in io.read(self.datagrams).iter() {
-            if let Err(err) = self.socket.send_to(&datagram.bytes, datagram.peer) {
+            if let Err(err) = socket.send_to(&datagram.bytes, datagram.peer) {
                 log::debug!("network: to {}: {err}", datagram.peer);
             }
         }

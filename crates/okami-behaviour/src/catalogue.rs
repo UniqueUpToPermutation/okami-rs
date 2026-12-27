@@ -143,6 +143,7 @@ pub const OPS: &[OpInfo] = &[
     OpInfo { op: "on_click", kind: NodeKind::Event, inputs: &[choice::<Button>("button")], exec_outputs: THEN, outputs: &["origin", "direction"], waits: false, doc: "The mouse (left, middle or right button) clicked: the ray from the scene's camera through it.", group: "Events" },
     OpInfo { op: "on_mouse_move", kind: NodeKind::Event, inputs: &[], exec_outputs: THEN, outputs: &["origin", "direction"], waits: false, doc: "What the mouse points at may have changed (it moved, or the camera did): the ray from the scene's camera through it. None once it leaves the window, so a raycast misses.", group: "Events" },
     OpInfo { op: "on_key", kind: NodeKind::Event, inputs: &[choice::<Key>("key")], exec_outputs: THEN, outputs: &[], waits: false, doc: "A key pressed (once, however long it's held), by its place on a US keyboard: KeyA is the key left of S's place, whatever the layout prints on it.", group: "Events" },
+    OpInfo { op: "on_text", kind: NodeKind::Event, inputs: &[], exec_outputs: THEN, outputs: &["text"], waits: false, doc: "Text typed: what the keys print, whatever the keyboard's layout, a held key's repeats too. Not keys that print nothing (Backspace, Enter): on_key has those.", group: "Events" },
     action("set", &[maybe("of"), text("component"), text("field"), data("value")], "Set a component's field (of `of`, itself if not given), at the end of the step."),
     action("set_var", &[text("var"), data("value")], "Set one of the behaviour's variables, at the end of the step."),
     action("play", &[text("animation")], "Play one of the scene's animations."),
@@ -150,6 +151,9 @@ pub const OPS: &[OpInfo] = &[
     action("fire", &[text("machine"), text("trigger")], "Fire a trigger in one of the scene's state machines."),
     action("send", &[signal("signal"), data("to"), maybe("value")], "Send a signal to an entity (or `children`): it runs next wave."),
     action("load_scene", &[data("scene")], "Play another scene instead, from its start: its content path (scenes/menu.scene.toml), or a variable holding one. This one goes on until that one has loaded."),
+    action("host_game", &[], "Let others join this game over the network, and play as player 1. Leaves a game that was joined. The game's steps are timed by the clock from then on, as a client's are."),
+    action("join_game", &[data("address")], "Join the game hosted at an address (192.168.0.5, or with a port, 192.168.0.5:7777), asking until it answers. Stops hosting. The host's scene is played from then on."),
+    action("leave_game", &[], "Play alone: stop hosting, or leave the game that was joined. The game steps once a frame again, which has the least lag."),
     OpInfo { op: "branch", kind: NodeKind::Action, inputs: &[data("if")], exec_outputs: &["then", "else"], outputs: &[], waits: false, doc: "`then` if true, `else` otherwise.", group: "Flow" },
     OpInfo { op: "sequence", kind: NodeKind::Action, inputs: &[], exec_outputs: THEN, outputs: &[], waits: false, doc: "Runs what it's wired to, in order.", group: "Flow" },
     pure("add", AB, "Maths", "a + b (a number with a vector: each part)."),
@@ -187,15 +191,24 @@ pub const OPS: &[OpInfo] = &[
     pure("child", &[maybe("of"), text("tag")], "Entities", "The child of an entity with that tag (the first, if several)."),
     pure("in_state", &[text("machine"), text("state")], "Logic", "Whether one of the scene's state machines is in a state, or on its way to it."),
     OpInfo { op: "mouse_ray", kind: NodeKind::Pure, inputs: &[], exec_outputs: &[], outputs: &["origin", "direction"], waits: false, doc: "What the mouse points at now, whatever the event: the ray from the scene's camera through it, as on_mouse_move's. None while it's outside the window, so a raycast misses.", group: "Entities" },
+    OpInfo { op: "view_ray", kind: NodeKind::Pure, inputs: &[data("x"), data("y")], exec_outputs: &[], outputs: &["origin", "direction"], waits: false, doc: "The ray from the scene's camera through a place in the window: x and y from 0 to 1, from its top left. In a 2D scene its origin is what's seen there, so something can be kept in a corner whatever the window's shape.", group: "Entities" },
     OpInfo { op: "own_player", kind: NodeKind::Pure, inputs: &[], exec_outputs: &[], outputs: &["player"], waits: false, doc: "This scene's player that's played here (PlayedBy): among several playing together, the one this program's keys and mouse are for. None: it's only watching. For entities that aren't shared: it's another in each program.", group: "Entities" },
     OpInfo { op: "raycast", kind: NodeKind::Pure, inputs: &[data("origin"), data("direction")], exec_outputs: &[], outputs: &["hit", "point", "normal", "entity", "distance"], waits: false, doc: "The first Collider a ray meets: whether one, where, its face's normal, whose, how far.", group: "Entities" },
     OpInfo { op: "find_path", kind: NodeKind::Pure, inputs: &[data("graph"), data("from"), data("to"), maybe("mover"), game_enum("costs", "costs"), maybe_choice::<crate::NavAlgorithm>("algorithm")], exec_outputs: &[], outputs: &["found", "path", "cost"], waits: false, doc: "The cheapest way through an entity's NavGraph, from the node nearest a place to the node nearest another: whether there is one, its nodes' places (both ends too), what it costs (0: already there). `costs`, one of the rules in the game's enum, says what each edge costs `mover` (this entity, if left out), infinity if it can't go there; without one, the edges' own costs. `algorithm`: `a_star` if left out; `dijkstra` for `costs` lower than the edges' own.", group: "Entities" },
+    pure("text", &[text("text")], "Text", "These words."),
+    pure("join_text", AB, "Text", "a, then b: texts, or numbers as they're written (2, 0.5)."),
+    pure("drop_last", &[data("text")], "Text", "A text without its last character."),
+    pure("text_length", &[data("text")], "Text", "How many characters a text has."),
+    OpInfo { op: "multiplayer", kind: NodeKind::Pure, inputs: &[], exec_outputs: &[], outputs: &["available", "on", "hosting", "joined", "address", "players", "problem", "limit"], waits: false, doc: "Whether others can play along: whether this program can at all (a web page can't), whether it hosts or has asked to join (on), whether it hosts, whether it's in another's game; the address others join it at, or the host's; how many play; what's wrong, in words (empty: nothing).", group: "Multiplayer" },
     pure("get_var", &[text("var")], "Variables", "One of the behaviour's variables (set_var sets one)."),
 ];
 
 /// The engine's blocks: described here, done by the sim (`okami_sim`'s
 /// `blocks`), not by the interpreter.
-const ENGINE_BLOCKS: &[&str] = &["mouse_ray", "own_player", "raycast", "find_path", "load_scene"];
+const ENGINE_BLOCKS: &[&str] = &[
+    "mouse_ray", "view_ray", "own_player", "raycast", "find_path", "load_scene", "text", "join_text", "drop_last", "text_length", "multiplayer", "host_game", "join_game",
+    "leave_game",
+];
 
 /// A game's own blocks, as registered.
 static GAME: RwLock<Vec<&'static OpInfo>> = RwLock::new(Vec::new());

@@ -12,7 +12,7 @@ use okami_block::{Block, Inbox, Io, Out, Outbox, Ports, SHOULD_LOOP, Workstream}
 use okami_ecs::{Entity, Parent, PlayedBy, PrefabIndex, Role, Server, StateReader, StateWriter, World};
 use okami_engine::{Configure, EngineConfig, Module, ModuleConfig, ModuleError, Project, Registry, Runtime, Schedule, Settings};
 use okami_net::{Build, MAX_DATAGRAM, ToGuest, ToHost, encode, decode};
-use okami_sim::{CHANGE_SCENE, ChangeScene, CLIENTS_INPUT, HOSTS_STATE, PLAYERS_INPUT, PlayersInput, SHARED_STATE, STATE_HELD, SharedScene, StateHeld, StepInput, SceneState, ScenePlaying, PLAYERS, PlayerChange, ROLE, SCENE_PLAYING, TIMING, Timing};
+use okami_sim::{CHANGE_SCENE, ChangeScene, CLIENTS_INPUT, HOSTS_STATE, MULTIPLAYER, MULTIPLAYER_REQUESTS, Multiplayer, MultiplayerMode, MultiplayerRequest, PLAYERS_INPUT, PlayersInput, SHARED_STATE, STATE_HELD, SharedScene, StateHeld, StepInput, SceneState, ScenePlaying, PLAYERS, PlayerChange, ROLE, SCENE_PLAYING, TIMING, Timing};
 
 /// What the sim was told, and the scenes it's to say it plays.
 #[derive(Default, Debug)]
@@ -31,6 +31,9 @@ struct Told {
     /// What its player does, one a step, and what the others did.
     does: Vec<StepInput>,
     others: Vec<PlayersInput>,
+    /// What the game asks for, and how that goes.
+    ask: Vec<MultiplayerRequest>,
+    multiplayer: Multiplayer,
 }
 
 #[derive(Ports)]
@@ -60,6 +63,10 @@ struct FakeSim {
     did: Outbox<StepInput>,
     #[inbox(provides = PLAYERS_INPUT)]
     others: Inbox<PlayersInput>,
+    #[outbox(provides = MULTIPLAYER_REQUESTS)]
+    ask: Outbox<MultiplayerRequest>,
+    #[inbox(provides = MULTIPLAYER)]
+    multiplayer: Inbox<Multiplayer>,
     #[output(provides = SHOULD_LOOP)]
     again: Out<bool>,
 }
@@ -93,6 +100,12 @@ impl Block for FakeSim {
             io.send(self.did, told.does.remove(0));
         }
         told.others.extend(io.receive(self.others));
+        for asked in std::mem::take(&mut told.ask) {
+            io.send(self.ask, asked);
+        }
+        if let Some(now) = io.receive(self.multiplayer).last() {
+            told.multiplayer = now;
+        }
         *io.write(self.again) = true;
     }
 }
@@ -143,6 +156,8 @@ impl Module for FakeSimModule {
             hosts: Inbox::default(),
             did: Outbox::default(),
             others: Inbox::default(),
+            ask: Outbox::default(),
+            multiplayer: Inbox::default(),
             again: Out::default(),
         };
         cx.add_workstream("sim", Workstream::build(sim)?, Schedule::Turn(okami_engine::Stage::Simulate))?;
@@ -182,7 +197,7 @@ fn project_of(name: &str, network: &str) -> Project {
         settings: Settings::new(settings.parse().unwrap()),
     };
     let mut config = EngineConfig::parse("[engine]\nmodules = []").unwrap();
-    config.modules = vec![module("sim", "server_tick_rate = 30.0"), module("network", network)];
+    config.modules = vec![module("sim", "server_tick_rate = 30.0\nmax_players = 3"), module("network", network)];
     (config.vscode, config.threads) = (None, false);
     Project::in_memory(".", name, config)
 }
@@ -292,11 +307,95 @@ fn guests_join_follow_the_host_and_leave() {
     fourth.runtime.shut_down();
 }
 
+/// The game changes who it plays with while it runs, as a menu does.
+#[test]
+fn a_game_hosts_joins_and_leaves_as_it_asks() {
+    let port = port();
+    let here = format!("host = \"127.0.0.1\"\nport = {port}");
+    let mut one = Program::start("demo", &here);
+    let mut two = Program::start("demo", &format!("port = {port}"));
+    let ask = |program: &Program, asked| program.told.lock().unwrap().ask.push(asked);
+    let goes = |program: &Program| program.told(|t| t.multiplayer.clone());
+    one.told.lock().unwrap().play.push("scenes/menu.scene.toml");
+    until(&mut [&mut one, &mut two], "both say how it goes", |p| goes(p[0]).address == "127.0.0.1" && goes(p[1]).available);
+    let alone = Multiplayer { available: true, players: 1, limit: 3, ..Multiplayer::default() };
+    assert_eq!(goes(&one), Multiplayer { doing: MultiplayerMode::Hosting, address: "127.0.0.1".into(), ..alone.clone() });
+    assert_eq!((goes(&two), two.told(|t| t.role)), (alone.clone(), None), "played alone until it asks");
+
+    ask(&two, MultiplayerRequest::Join("127.0.0.1".into()));
+    until(&mut [&mut one, &mut two], "it joins", |p| goes(p[0]).players == 2 && goes(p[1]).players == 2);
+    assert_eq!(two.told(|t| (t.role, t.timing)), (Some(Role::Client { player: 2 }), Some(Timing::Fixed { rate: Some(30.0) })));
+    assert_eq!(two.told(|t| t.scenes.clone()), ["scenes/menu.scene.toml"], "started before it was asked");
+
+    // It leaves: both know at once, and it steps once a frame again.
+    ask(&two, MultiplayerRequest::Leave);
+    let start = Instant::now();
+    until(&mut [&mut one, &mut two], "it's gone", |p| goes(p[0]).players == 1 && p[1].told(|t| t.role) == Some(Role::Alone));
+    assert!(start.elapsed() < Duration::from_secs(3), "it said goodbye");
+    assert_eq!((goes(&two), two.told(|t| t.timing)), (alone.clone(), Some(Timing::Variable)));
+
+    // The port is taken: that's said, and it hosts once it's free. Then that way round.
+    ask(&two, MultiplayerRequest::Host);
+    until(&mut [&mut one, &mut two], "it can't host", |p| goes(p[1]).problem.contains("is taken"));
+    ask(&one, MultiplayerRequest::Leave);
+    until(&mut [&mut one, &mut two], "it can", |p| p[1].told(|t| t.role) == Some(Role::Host { player: 1 }));
+    assert_eq!((one.told(|t| (t.role, t.timing)), goes(&one)), ((Some(Role::Alone), Some(Timing::Variable)), alone));
+    ask(&one, MultiplayerRequest::Join(format!("127.0.0.1:{port}")));
+    until(&mut [&mut one, &mut two], "the other way round", |p| p[0].told(|t| t.role) == Some(Role::Client { player: 2 }));
+
+    // The host stops: the one that joined is alone, and says that nobody answers. Not an address: said too.
+    ask(&two, MultiplayerRequest::Leave);
+    until(&mut [&mut one, &mut two], "nobody answers", |p| p[0].told(|t| t.role) == Some(Role::Alone) && goes(p[0]).problem.contains("no answer"));
+    ask(&one, MultiplayerRequest::Join("no such place".into()));
+    until(&mut [&mut one, &mut two], "no address", |p| goes(p[0]).problem.contains("no such place"));
+    one.runtime.shut_down();
+    two.runtime.shut_down();
+}
+
 /// Anybody can send anything to a host.
+#[test]
+fn a_full_game_takes_nobody_until_somebody_leaves() {
+    let port = port();
+    let mut host = Program::start("demo", &format!("host = \"127.0.0.1\"\nport = {port}"));
+    until(&mut [&mut host], "it hosts", |p| p[0].told(|t| t.role.is_some()));
+    let mut buffer = [0; 2048];
+    let mut say = |socket: &UdpSocket, what: &ToHost| {
+        socket.send(&encode(what)).unwrap();
+        // (Whoever is in hears who's playing in between.)
+        loop {
+            let length = socket.recv(&mut buffer).unwrap();
+            match decode::<ToGuest>(&buffer[..length]).unwrap().unwrap() {
+                ToGuest::Now { .. } => {}
+                answer => return answer,
+            }
+        }
+    };
+    let guests: Vec<UdpSocket> = (0..3)
+        .map(|_| {
+            let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+            socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            socket.connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+            socket
+        })
+        .collect();
+    let join = |run: u64| ToHost::Join { run, build: Build::of(&project_of("demo", "")).unwrap() };
+    let welcome = |run, player| ToGuest::Welcome { run, player, tick_rate: 30.0, input: 0 };
+    assert_eq!(say(&guests[0], &join(1)), welcome(1, 2));
+    assert_eq!(say(&guests[1], &join(2)), welcome(2, 3));
+    // Three play: the limit. Those in are still answered.
+    assert!(matches!(say(&guests[2], &join(3)), ToGuest::Refused { run: 3, why } if why.contains("full (3")));
+    assert_eq!(say(&guests[1], &join(2)), welcome(2, 3));
+    guests[0].send(&encode(&ToHost::Leave)).unwrap();
+    until(&mut [&mut host], "one left", |p| p[0].told(|t| t.players.contains(&PlayerChange::Left(2))));
+    assert_eq!(say(&guests[2], &join(3)), welcome(3, 2));
+    host.runtime.shut_down();
+}
+
 #[test]
 fn a_host_stands_nonsense_and_refuses_another_game() {
     let port = port();
     let mut host = Program::start("demo", &format!("host = \"127.0.0.1\"\nport = {port}"));
+    until(&mut [&mut host], "it hosts", |p| p[0].told(|t| t.role.is_some()));
     let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
     socket.connect((Ipv4Addr::LOCALHOST, port)).unwrap();

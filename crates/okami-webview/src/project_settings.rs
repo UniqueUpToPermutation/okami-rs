@@ -7,7 +7,7 @@
 //! it back for the extension to write: one edit, one undo there.
 //!
 //! Above those, two sections read from the text alone: **Simulation** (the
-//! sim module's `scene` and `server_tick_rate`, which a game reads as it starts) and
+//! sim module's `scene`, `server_tick_rate` and `max_players`, which a game reads as it starts) and
 //! **Collision Layers**.
 
 use egui::{RichText, Ui};
@@ -19,6 +19,9 @@ use crate::{assets::file_field, entity::AssetsAt};
 
 /// The engine's `server_tick_rate`, for a project that says none.
 const SERVER_TICK_RATE: f64 = 60.0;
+/// Its `max_players`, and how many that may be.
+const MAX_PLAYERS: i64 = 4;
+const PLAYER_LIMITS: std::ops::RangeInclusive<i64> = 1..=32;
 
 /// An edit of `config/engine.toml`: its text before, and after. Written only
 /// while the file is still `base`, so an old copy never overwrites changes
@@ -49,6 +52,8 @@ pub struct SettingsView {
     new_layer: String,
     /// The tick rate being typed or dragged, until it's let go.
     rate: Option<f64>,
+    /// The player limit, likewise.
+    players: Option<i64>,
 }
 
 impl SettingsView {
@@ -64,6 +69,7 @@ impl SettingsView {
             sent: Vec::new(),
             new_layer: String::new(),
             rate: None,
+            players: None,
         };
         view.set_text(text);
         view
@@ -200,6 +206,23 @@ impl SettingsView {
                     change = Some(PropertyChange::Set { name: "server_tick_rate".into(), value: PropertyValue::Float(value) });
                 }
             });
+            ui.horizontal(|ui| {
+                let tip = "How many can play together, whoever hosts too (`max_players`). Another who asks to join is told that it's full.";
+                ui.label("Maximum players").on_hover_text(tip);
+                let limit = sim.max_players.unwrap_or(MAX_PLAYERS);
+                let mut value = self.players.unwrap_or(limit);
+                let drag = egui::DragValue::new(&mut value).range(PLAYER_LIMITS).speed(0.05);
+                let drag = ui.add(drag.update_while_editing(false)).on_hover_text(tip);
+                if drag.changed() {
+                    self.players = Some(value);
+                }
+                if !drag.dragged() && !drag.has_focus()
+                    && let Some(value) = self.players.take()
+                    && value != limit
+                {
+                    change = Some(PropertyChange::Set { name: "max_players".into(), value: PropertyValue::Int(value) });
+                }
+            });
         });
         if let Some(change) = change {
             self.apply(&simulation(&self.doc), &change);
@@ -293,6 +316,7 @@ struct Simulation {
     scene: String,
     /// `None`: the engine's.
     server_tick_rate: Option<f64>,
+    max_players: Option<i64>,
 }
 
 impl Simulation {
@@ -302,6 +326,7 @@ impl Simulation {
         Self {
             scene: table.get("scene").and_then(Item::as_str).unwrap_or_default().to_owned(),
             server_tick_rate: number("server_tick_rate"),
+            max_players: table.get("max_players").and_then(Item::as_integer),
         }
     }
 }
@@ -694,6 +719,9 @@ mod tests {
         // Written by hand as a whole number.
         assert_eq!(read("[modules.sim]\nserver_tick_rate = 30\n").server_tick_rate, Some(30.0));
         assert_eq!(read(""), Simulation::default());
+        let text = change("[modules.sim]\nmax_players = 4 # with the host\n", set("max_players", PropertyValue::Int(8)));
+        assert_eq!(text, "[modules.sim]\nmax_players = 8 # with the host\n");
+        assert_eq!(read(&text).max_players, Some(8));
     }
 
     #[test]

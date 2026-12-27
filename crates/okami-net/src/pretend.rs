@@ -6,7 +6,7 @@ use okami_block::{Block, In, Io, Out, Ports};
 use okami_core::Instant;
 use serde::Deserialize;
 
-use crate::{Datagram, ON_THE_WIRE, OUTGOING};
+use crate::{Datagram, GUESTS_OUTGOING, HOSTS_OUTGOING, ON_THE_WIRE, connection::{LINK, Link}};
 
 /// What happens to each message sent (`[modules.network.pretend]`). At both ends, a
 /// round trip has it twice.
@@ -55,8 +55,15 @@ impl Pretend {
 #[derive(Ports)]
 pub struct PretendNetwork {
     pretend: Pretend,
-    #[input(requests = OUTGOING)]
-    pub outgoing: In<Vec<Datagram>>,
+    #[input(requests = LINK)]
+    pub link: In<Link>,
+    /// Of the link it last saw.
+    number: u64,
+    /// What the host says, and the guest: only one of them says anything.
+    #[input(requests = HOSTS_OUTGOING)]
+    pub hosts: In<Vec<Datagram>>,
+    #[input(requests = GUESTS_OUTGOING)]
+    pub guests: In<Vec<Datagram>>,
     #[output(provides = ON_THE_WIRE)]
     pub sent: Out<Vec<Datagram>>,
     /// On their way, each with when it goes out.
@@ -66,21 +73,27 @@ pub struct PretendNetwork {
 
 impl PretendNetwork {
     pub fn new(pretend: Pretend) -> Self {
-        Self { pretend, outgoing: In::default(), sent: Out::default(), on_the_way: Vec::new(), random: Random(0x9e37_79b9) }
+        Self { pretend, link: In::default(), number: 0, hosts: In::default(), guests: In::default(), sent: Out::default(), on_the_way: Vec::new(), random: Random(0x9e37_79b9) }
     }
 }
 
 #[okami_block::block]
 impl Block for PretendNetwork {
     fn process(&mut self, io: &Io) {
-        let (outgoing, mut sent) = (io.read(self.outgoing), io.write(self.sent));
+        let (hosts, guests, mut sent) = (io.read(self.hosts), io.read(self.guests), io.write(self.sent));
+        let outgoing = || hosts.iter().chain(guests.iter());
         sent.clear();
+        let link = io.read(self.link);
+        if self.number != link.number {
+            self.number = link.number;
+            self.on_the_way.clear(); // the socket they'd have gone by is another
+        }
         if self.pretend.is_off() {
-            sent.extend(outgoing.iter().cloned());
+            sent.extend(outgoing().cloned());
             return;
         }
         let now = Instant::now();
-        for datagram in outgoing.iter() {
+        for datagram in outgoing() {
             if self.random.next() * 100.0 < self.pretend.loss {
                 continue;
             }

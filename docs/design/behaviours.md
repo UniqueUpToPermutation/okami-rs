@@ -248,6 +248,11 @@ The owner's brief, for a game whose cube rolls where you click:
 | `child { of?, tag }` | Pure: the child with a tag ([tags](tags.md)) |
 | `get` of `WorldTransform` | Where an entity is in the world |
 | `load_scene { scene }` | Action: play another scene instead, from its start (owner, 2026-12-25: "I want a load scene node", for okami-demos' menu made of behaviours). A content path, or a variable holding one, so entities can share a graph and each name its own. This scene goes on until that one has loaded; then every entity goes and it's made (the sim's `ChangeScene`). In the editor's Play it's only logged |
+| `view_ray { x, y }` | Pure: the ray from the scene's camera through a place in the window (0 to 1, from its top left), as `mouse_ray` for the mouse. In a 2D scene its `origin` is what's seen there: to keep something in a corner |
+| `on_text` | Event: text typed, as the keyboard's layout makes it; output `text`, all of the step's together. Backspace and Enter are `on_key`'s |
+| `text { text }`, `join_text { a, b }`, `drop_last { text }`, `text_length { text }` | Pure: these words (a text in a data pin otherwise names a node); two texts or numbers as one; a text without its last character; how long it is |
+| `host_game`, `join_game { address }`, `leave_game` | Action: play with others, or alone again (the `network` module: okami-net.md). Alone, the sim steps once per frame; with others, by the tick |
+| `multiplayer` | Pure: how that goes: `available` (not in a browser), `on`, `hosting`, `joined` (in the host's game), `address`, `players`, `limit` (how many can play), `problem` (empty: none) |
 | `in_state { machine, state }` | Pure: whether the scene's [state machine](state-machines.md) is in a state, or on its way to it (as the step began) |
 
 **What a behaviour remembers can be a state machine** (owner, 2026-12-11:

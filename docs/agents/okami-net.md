@@ -1,22 +1,33 @@
 # okami-net: hosting and joining
 
 The design is [multiplayer](../design/multiplayer.md) §8. The `network` module
-(`okami_net::register`) adds nothing unless it's told to host or join.
+(`okami_net::register`) hosts, joins and leaves **while the game runs**, as it's asked
+(`okami_sim::MULTIPLAYER_REQUESTS`: a behaviour's `host_game`, `join_game`, `leave_game`), and tells the
+sim how that goes (`MULTIPLAYER`: the `multiplayer` node). Its workstreams are always there, waiting
+while nobody asks; in a browser, not at all (`available` stays false).
 
 ```text
- network-reader (its own thread)  ReadSocket ──mail──▶ network
+ network-reader (its own thread)  ReadSocket ──mail──▶ network   (its socket mailed to it: SOCKETS)
  network (its own thread)
- ├─ begin     AwaitPackets: datagrams (HEARD), what the sim sends (STATES, INPUTS, HELD: the state a guest has, told the host in every `Inputs`; it's sent what changed since), or 25 ms passed (2 ms while pretending)
+ ├─ begin     AwaitPackets: datagrams (HEARD), what the sim sends (STATES, INPUTS, HELD: the state a guest has, told the host in every `Inputs`; it's sent what changed since), what the game asks for (ASKED), or 25 ms passed (2 ms while pretending)
  ├─ parallel  Session
- │   ├─ host | guest      HEARD → OUTGOING; mail to the sim: ROLE, TIMING, PLAYERS, CHANGE_SCENE, HOSTS_STATE, PLAYERS_INPUT
- │   ├─ pretend network   OUTGOING → ON_THE_WIRE, later or never
+ │   ├─ connection        ASKED → LINK: which end this is, and its socket; MULTIPLAYER to the sim
+ │   ├─ host, guest       both always there, each at work while it's its end; HEARD → HOSTS_OUTGOING, GUESTS_OUTGOING; mail to the sim: ROLE, TIMING, PLAYERS, CHANGE_SCENE, HOSTS_STATE, PLAYERS_INPUT
+ │   ├─ pretend network   both → ON_THE_WIRE, later or never
  │   └─ write socket
  └─ end       Repeat
 ```
 
+- **A link** (`connection.rs`, `Link`) is one time of hosting or joining, numbered: `Host`, `Guest`
+  and `PretendNetwork` start afresh when the number changes. From one end to the other goes through a step of
+  `Alone`, so the sim hears the role it leaves. A port that's taken or an address nobody knows is tried
+  again, quickly for a second, then once a second, and said (`Multiplayer::problem`).
+- **Asked to host with no address in the settings, it listens on every network** (`0.0.0.0`), and says this
+  computer's own address there for others to type.
+- **It listens a moment after the program starts**, not before: the build is worked out in the first step.
 - **The same game** (`same.rs`): `ToHost::Join` carries a `Build` (MD5s of the program's file,
-  and of `content/` with the sim's settings), made when the module is configured, only for who hosts or
-  joins. `Host` answers another with `Refused`, and logs why once per run.
+  and of `content/` with the sim's settings), made in the `connection` block's first step, on the network's
+  thread. `Host` answers another with `Refused`, and logs why once per run.
 - **Settings:** `[modules.network] host`, `join`, `port` (7777), `pretend = { delay, jitter,
   loss }`; `OKAMI_HOST`, `OKAMI_JOIN`, `OKAMI_PRETEND` win for one run. `OKAMI_HOST=1` hears only
   this computer; `0.0.0.0` every network it's on.
@@ -41,7 +52,8 @@ The design is [multiplayer](../design/multiplayer.md) §8. The `network` module
   `ChangeScene::from_host`: the game's own `load_scene` does nothing there.
 - **Goodbye** is a shutdown block; the host going is only noticed by its silence.
 
-Tests: `tests/join.rs` (the module over real sockets, a third of the messages lost, a stand-in
+Tests: okami-demos' `app/tests/menu_multiplayer.rs` (hosting, and joining by a typed address, from its menu);
+`tests/join.rs` (the module over real sockets, a third of the messages lost, a stand-in
 sim, which must provide `SHOULD_LOOP` or it's stepped once); okami-demos' `app/tests/network.rs`
 (two whole games, `Headless::start_networked`: the guest sees the host's runner jump and take a coin, the host sees the guest's go, and both have it end in the same place; `OKAMI_SAVE_NETWORK=<folder>` saves what each sees). **Two games need two processes**: the asset registry
 is the process's, so of two in one only the first hears that an asset loaded.

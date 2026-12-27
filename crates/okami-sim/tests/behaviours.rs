@@ -794,6 +794,81 @@ impl okami_block::Block for FakeKeys {
     }
 }
 
+/// Somebody types, a few letters in one step; and the network says how it goes.
+#[derive(okami_block::Ports, Default)]
+struct FakeTyping {
+    #[outbox(provides = okami_engine::input::TEXT_INPUT)]
+    text: okami_block::Outbox<okami_core::TextEvent>,
+    #[outbox(requests = okami_sim::MULTIPLAYER)]
+    network: okami_block::Outbox<okami_sim::Multiplayer>,
+    #[inbox(requests = okami_sim::MULTIPLAYER_REQUESTS)]
+    asked: okami_block::Inbox<okami_sim::MultiplayerRequest>,
+    all: Arc<std::sync::Mutex<Vec<okami_sim::MultiplayerRequest>>>,
+    #[state]
+    step: u32,
+}
+
+#[okami_block::block]
+impl okami_block::Block for FakeTyping {
+    fn process(&mut self, io: &okami_block::Io) {
+        self.step += 1;
+        let typed: &[&str] = match self.step {
+            3 => &["1", "0", "\u{8}", "."],
+            4 => &["ü"],
+            _ => &[],
+        };
+        for text in typed {
+            io.send(self.text, okami_core::TextEvent { time: Default::default(), text: (*text).into() });
+        }
+        if self.step == 1 {
+            let doing = okami_sim::MultiplayerMode::Hosting;
+            io.send(self.network, okami_sim::Multiplayer { available: true, doing, address: "10.0.0.2".into(), players: 3, limit: 4, problem: String::new() });
+        }
+        self.all.lock().unwrap().extend(io.receive(self.asked));
+    }
+}
+
+/// What's typed comes as text, all of a step's at once; texts are put together and shortened;
+/// and playing with others is asked for, and how it goes read.
+#[test]
+fn text_is_typed_and_a_game_joined() {
+    let text = r#"
+[[entity]]
+name = "field"
+[entity.Behaviour]
+graph = "field"
+
+[behaviours.field.variables]
+typed = ""
+shown = ""
+length = 0
+short = ""
+
+[behaviours.field.nodes]
+on_text = { op = "on_text", then = ["type", "join"] }
+type = { op = "set_var", var = "typed", value = { op = "join_text", a = "typed", b = "on_text.text" } }
+join = { op = "join_game", address = "on_text.text" }
+tick = { op = "on_tick", then = ["show", "count", "cut"] }
+others = { op = "multiplayer" }
+line = { op = "join_text", a = { op = "text", text = "at " }, b = "others.address" }
+show = { op = "set_var", var = "shown", value = { op = "join_text", a = "line", b = "others.players" } }
+count = { op = "set_var", var = "length", value = { op = "text_length", text = "typed" } }
+cut = { op = "set_var", var = "short", value = { op = "drop_last", text = "typed" } }
+"#;
+    let ecs = Ecs::new();
+    let typing = FakeTyping::default();
+    let asked = typing.all.clone();
+    let mut ws = sim_with(&ecs, text, SimParallel::default().with_game(vec![okami_sim::GameBlock::new("typing", typing)]));
+    (0..10).for_each(|_| ws.step());
+    let field = named(&ecs, "field");
+    let var = |i| ecs.world().get::<Behaviour>(field).unwrap().variable(0, i);
+    let words = |text: &str| okami_behaviour::Value::Text(text.into());
+    // (In name order: length, short, shown, typed.)
+    assert_eq!([var(0), var(1), var(2), var(3)], [okami_behaviour::Value::Number(4.0), words("10."), words("at 10.0.0.23"), words("10.ü")]);
+    use okami_sim::MultiplayerRequest::Join;
+    assert_eq!(*asked.lock().unwrap(), [Join("10.".into()), Join("ü".into())]);
+}
+
 /// `on_key` runs once a press, for its own key.
 #[test]
 fn a_key_reaches_the_behaviours_that_name_it() {

@@ -11,9 +11,11 @@
 //!  network (Phased; its own thread)
 //!  ├─ begin     AwaitPackets: waits for datagrams, or until something is due
 //!  ├─ parallel  Session
-//!  │   ├─ host | guest      who's here, what they're told ──mail──▶ sim (ROLE, TIMING, PLAYERS, CHANGE_SCENE)
+//!  │   ├─ connection        which end this is, its socket opened and closed as the game asks
+//!  │   ├─ host, guest       (the one it is) who's here, what they're told ──mail──▶ sim (ROLE, TIMING, PLAYERS, CHANGE_SCENE)
 //!  │   ├─ pretend network   delays and loses what's sent, to test with
-//!  │   └─ write socket      sends
+//!  │   ├─ write socket      sends
+//!  │   └─ report            how it goes ──mail──▶ sim (MULTIPLAYER)
 //!  └─ end       Repeat
 //! ```
 //!
@@ -34,10 +36,12 @@
 //! **The same game.** Whoever asks to join says which build it is ([`Build`]: the MD5 of
 //! its program, and of its content), and is told why not if the host's is another.
 //!
-//! The `network` module ([`register`]) does nothing unless it's told to
-//! host or join: `[modules.network] host` or `join`, or for one run the environment
+//! The `network` module ([`register`]) opens no socket until it's told to
+//! host or join: by the game while it runs (behaviours' `host_game`, `join_game`, `leave_game`:
+//! [`okami_sim::MultiplayerRequest`]), or from the start by `[modules.network] host` or `join`, or for one run the environment
 //! variables [`HOST_VAR`] and [`JOIN_VAR`].
 
+mod connection;
 mod guest;
 mod host;
 mod message;
@@ -46,13 +50,14 @@ mod pretend;
 mod same;
 mod socket;
 
-pub use guest::Guest;
-pub use host::Host;
+pub use connection::{ASKED, Connection, End, Farewell, LINK, Link, PROGRESS, Progress, Report, SOCKETS};
+pub use guest::{GUEST, Guest, GuestState};
+pub use host::{HOSTING, Host};
 pub use message::{Inputs, MAX_DATAGRAM, Piece, Pieces, ToGuest, ToHost, VERSION, decode, decode_inputs, decode_piece, encode, encode_inputs, encode_state, fits};
 pub use module::{HOST_VAR, JOIN_VAR, NetworkModule, NetworkSettings, PRETEND_VAR, READER, Session, WORKSTREAM};
 pub use pretend::{Pretend, PretendNetwork};
 pub use same::Build;
-pub use socket::{INPUTS, AwaitPackets, Datagram, HEARD, HELD, ON_THE_WIRE, OUTGOING, ReadSocket, STATES, WriteSocket};
+pub use socket::{INPUTS, AwaitPackets, Datagram, HEARD, HELD, GUESTS_OUTGOING, HOSTS_OUTGOING, ON_THE_WIRE, ReadSocket, STATES, WriteSocket};
 
 use std::time::Duration;
 

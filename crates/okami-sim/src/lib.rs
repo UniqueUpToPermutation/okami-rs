@@ -53,6 +53,7 @@
 //! max_dt = 0.1                     # longest step, in seconds (a stall doesn't become one huge step)
 //! fixed_dt = 0.02                  # optional: every step this long, whatever the clock says
 //! server_tick_rate = 60.0          # ticks a second in multiplayer, unless a server says another
+//! max_players = 4                  # how many can play together, whoever hosts too
 //! scene = "scenes/main.scene.toml" # optional: the scene to start with (content must come first)
 //! clear_color = [0.02, 0.02, 0.04] # linear RGB behind everything
 //! ```
@@ -68,6 +69,7 @@ pub mod kinematic;
 pub mod layers;
 mod messages;
 mod module;
+mod multiplayer;
 mod navigation;
 mod players;
 pub mod play;
@@ -86,7 +88,7 @@ pub use blocks::{
     BlockFactory, DefaultScene, GameBlock, Publish, SimBegin, SimParallel, SimRoot, SceneClock, SceneTime, StepClock, TickClock, workstream, workstream_with,
     workstream_with_parallel,
 };
-pub use clicks::{CLICKS, Click, Clicks, MOUSE_MOVE, MOUSE_RAY, MouseMove};
+pub use clicks::{CLICKS, Click, Clicks, MOUSE_MOVE, MOUSE_RAY, SEEN_THROUGH, MouseMove};
 pub use collision::{
     ALL_LAYERS, COLLIDER_CHANGES, COLLISION_WORLD, Collider, Collider2D, ColliderChanges, ColliderShape, ColliderShape2D,
     Collision, CollisionWorldKeeper, DEPTH_2D, RayHit, SceneCollision, effective_collider, flattened,
@@ -98,6 +100,7 @@ pub use kinematic::{BodyInput, KinematicBody, KinematicContact, KinematicMotion,
 pub use messages::{MessageLinks, Messages};
 pub use module::{Game, GameFn, SimModule, SimSettings};
 pub use csg::{object_solid, object_solid_cached, registered_face_types, Csg, CsgKeeper, CsgMade, HIDE_BRUSH_MADE, CsgShape, Face, FaceBrush, FaceBrushTypes, FaceMade, FaceUv, MaterialBrush};
+pub use multiplayer::{MULTIPLAYER, MULTIPLAYER_REQUESTS, Multiplayer, MultiplayerMode, MultiplayerRequest};
 pub use navigation::{NavCosts, NavEdge, NavGraph, NavIndex, NavKeeper, NavNode, NavPath, NavSearch, NavStep, StepCost};
 pub use scene2d::Scene2D;
 pub use remote::{CLIENTS_INPUT, PLAYERS_INPUT, PlayersInput, StepInput};
