@@ -138,6 +138,11 @@ impl World {
         self.marked_by::<PlayedBy>(entity).and_then(|e| self.get::<PlayedBy>(e)).is_some_and(|p| p.player != player)
     }
 
+    /// Whether `entity` is `player`'s ([`PlayedBy`], on it or above it).
+    pub fn is_played_by(&self, entity: Entity, player: u32) -> bool {
+        self.marked_by::<PlayedBy>(entity).and_then(|e| self.get::<PlayedBy>(e)).is_some_and(|p| p.player == player)
+    }
+
     /// What this program is to the others playing. It's about who's looking, not
     /// the game's state: snapshots don't have it.
     pub fn role(&self) -> Role {

@@ -4303,3 +4303,11 @@ just send server entity state across the udp connection?"; multiplayer.md §8).
   bytes more than by hand. No new dependency.
 - **A client's blocks run over everything still**, and what they write to the host's is dropped, so a
   game's blocks needn't know. A test that steps another's runner must be the host.
+
+**2026-12-26: Clients' input is sent before clients run ahead** (multiplayer.md §8). The order of two
+steps: with it both players are seen in both windows, which can be tried by hand, and the client's
+tick (§6) then only changes when it's heard and what the client does with the host's answer.
+
+- **Its own confirmation** (`Got`), not one in the state: input matters most when states are lost.
+- **The host keeps signals as far apart as they were sent**, by a small wait, instead of hearing
+  each as it comes: a jump is as high as it was held.

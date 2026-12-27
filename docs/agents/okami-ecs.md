@@ -53,6 +53,8 @@ blocks, port marks, order edges and `MergeMode::Drain`
   compare with. Bytes are kept per component by stamp, so only what's changed is written again.
   Types go by their place in the sorted names of `ComponentRegistry::sent()` (`add` and
   `add_state`), which only the same build agrees on.
+- `World::shared_name(root, e)` and `SharedNames::find`: an entity's name in every program (serde), for
+  anything else that's sent; `to_bytes`/`from_bytes`: any serde value, compactly, safe to read.
 - On a client `World::is_followed(e)` (shared, not predicted): database store drops writes of
   the *sent* types to it, spawns under it and its despawn, but not for what's `Component::MADE`. A type
   that isn't sent may be written: it's each program's own (the grid keeper's notes).

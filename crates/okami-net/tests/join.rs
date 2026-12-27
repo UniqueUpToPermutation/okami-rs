@@ -11,7 +11,7 @@ use okami_block::{Block, Inbox, Io, Out, Outbox, Ports, SHOULD_LOOP, Workstream}
 use okami_ecs::Role;
 use okami_engine::{Configure, EngineConfig, Module, ModuleConfig, ModuleError, Project, Registry, Runtime, Schedule, Settings};
 use okami_net::{Build, ToGuest, ToHost, encode, decode};
-use okami_sim::{CHANGE_SCENE, ChangeScene, HOSTS_STATE, SHARED_STATE, SceneState, ScenePlaying, PLAYERS, PlayerChange, ROLE, SCENE_PLAYING, TIMING, Timing};
+use okami_sim::{CHANGE_SCENE, ChangeScene, CLIENTS_INPUT, HOSTS_STATE, PLAYERS_INPUT, PlayersInput, SHARED_STATE, StepInput, SceneState, ScenePlaying, PLAYERS, PlayerChange, ROLE, SCENE_PLAYING, TIMING, Timing};
 
 /// What the sim was told, and the scenes it's to say it plays.
 #[derive(Default, Debug)]
@@ -25,6 +25,9 @@ struct Told {
     /// The states it's to share, and those of the host's.
     share: Vec<SceneState>,
     states: Vec<SceneState>,
+    /// What its player does, one a step, and what the others did.
+    does: Vec<StepInput>,
+    others: Vec<PlayersInput>,
 }
 
 #[derive(Ports)]
@@ -44,6 +47,10 @@ struct FakeSim {
     shared: Outbox<SceneState>,
     #[inbox(provides = HOSTS_STATE)]
     hosts: Inbox<SceneState>,
+    #[outbox(provides = CLIENTS_INPUT)]
+    did: Outbox<StepInput>,
+    #[inbox(provides = PLAYERS_INPUT)]
+    others: Inbox<PlayersInput>,
     #[output(provides = SHOULD_LOOP)]
     again: Out<bool>,
 }
@@ -65,6 +72,10 @@ impl Block for FakeSim {
             io.send(self.shared, told.share.remove(0));
         }
         told.states.extend(io.receive(self.hosts));
+        if !told.does.is_empty() {
+            io.send(self.did, told.does.remove(0));
+        }
+        told.others.extend(io.receive(self.others));
         *io.write(self.again) = true;
     }
 }
@@ -82,6 +93,8 @@ impl Module for FakeSimModule {
             playing: Outbox::default(),
             shared: Outbox::default(),
             hosts: Inbox::default(),
+            did: Outbox::default(),
+            others: Inbox::default(),
             again: Out::default(),
         };
         cx.add_workstream("sim", Workstream::build(sim)?, Schedule::Turn(okami_engine::Stage::Simulate))?;
@@ -166,6 +179,13 @@ fn guests_join_follow_the_host_and_leave() {
     until(&mut [&mut host, &mut second], "some states come whole", |p| p[1].told(|t| t.states.len() > 3));
     assert!(second.told(|t| t.states.iter().all(|s| *s == state(s.tick))));
 
+    // What its player does all comes, though a third is lost: each once, in order.
+    let did = |tick| StepInput { play: 1, tick, bytes: vec![tick as u8; 90].into() };
+    second.told.lock().unwrap().does.extend((0..60).map(did));
+    until(&mut [&mut host, &mut second], "the input comes", |p| p[0].told(|t| t.others.len() >= 60));
+    let all: Vec<PlayersInput> = (0..60).map(|tick| PlayersInput { player: 2, input: did(tick) }).collect();
+    assert!(host.told(|t| t.others == all));
+
     // A third; everybody hears of it. The host goes to another scene, and to it again.
     let mut third = Program::start("demo", &joining);
     host.told.lock().unwrap().play.push("scenes/level.scene.toml");
@@ -213,7 +233,7 @@ fn a_host_stands_nonsense_and_refuses_another_game() {
     let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
     socket.connect((Ipv4Addr::LOCALHOST, port)).unwrap();
-    for nonsense in [&b""[..], b"hello", b"okam", b"okam\x03\x00{\"Join\":", &[0xff; 1200]] {
+    for nonsense in [&b""[..], b"hello", b"okam", b"okam\x04\x00{\"Join\":", &[0xff; 1200]] {
         socket.send(nonsense).unwrap();
     }
     let mut buffer = [0; 2048];
@@ -230,6 +250,6 @@ fn a_host_stands_nonsense_and_refuses_another_game() {
     assert!(why(Build { project: "another".into(), ..same.clone() }).contains("another"));
     assert!(why(Build { program: "0".into(), ..same.clone() }).contains("another build"));
     assert!(why(Build { content: "0".into(), ..same.clone() }).contains("content"));
-    assert_eq!(ask(same), ToGuest::Welcome { run: 7, player: 2, tick_rate: 30.0 });
+    assert_eq!(ask(same), ToGuest::Welcome { run: 7, player: 2, tick_rate: 30.0, input: 0 });
     host.runtime.shut_down();
 }

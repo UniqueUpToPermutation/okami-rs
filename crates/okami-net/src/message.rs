@@ -3,14 +3,14 @@
 
 use std::collections::BTreeMap;
 
-use okami_sim::SceneState;
+use okami_sim::{SceneState, StepInput};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use crate::Build;
 
 /// Changes with what a message means: two programs of different versions don't
 /// play together.
-pub const VERSION: u16 = 3;
+pub const VERSION: u16 = 4;
 
 /// The most bytes in one datagram: what passes any usual network whole (1,500 less
 /// what the networks on the way add). A bigger one is cut up on the way, and lost
@@ -37,7 +37,11 @@ pub enum ToHost {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum ToGuest {
     /// You're player `player`, at `tick_rate` ticks a second. For the one of that `run`.
-    Welcome { run: u64, player: u32, tick_rate: f64 },
+    /// `input`: how many of its inputs the host has (more than none if only the guest
+    /// thought it was gone).
+    Welcome { run: u64, player: u32, tick_rate: f64, input: u64 },
+    /// The host has that many of its inputs ([`Inputs`]): no need to say them again.
+    Got { run: u64, input: u64 },
     /// Not with you, and why.
     Refused { run: u64, why: String },
     /// What is now: the `play`th scene the host has started, and everybody
@@ -136,6 +140,65 @@ impl Pieces {
     }
 }
 
+/// What a guest's player did, to the host. None may be lost (who lets go of a key would run
+/// for ever), so each is said again until the host has it ([`ToGuest::Got`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Inputs {
+    pub run: u64,
+    /// The first one's number: how many the guest said before it.
+    pub first: u64,
+    pub inputs: Vec<StepInput>,
+}
+
+/// In front of [`Inputs`], as [`PIECE`] is of a piece.
+const INPUTS: u8 = 1;
+/// Their datagram, but for the inputs: magic, version, [`INPUTS`], run, first.
+const INPUTS_HEAD: usize = 4 + 2 + 1 + 8 + 8;
+/// An input, but for its bytes: play, tick, how many bytes.
+const INPUT_HEAD: usize = 8 + 8 + 2;
+
+/// Whether `input` can be sent at all: it goes in one datagram.
+pub fn fits(input: &StepInput) -> bool {
+    INPUTS_HEAD + INPUT_HEAD + input.bytes.len() <= MAX_DATAGRAM
+}
+
+/// As many of `inputs` as go in a datagram, the first being number `first`.
+pub fn encode_inputs<'a>(run: u64, first: u64, inputs: impl IntoIterator<Item = &'a StepInput>) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(MAX_DATAGRAM);
+    bytes.extend(MAGIC);
+    bytes.extend(VERSION.to_le_bytes());
+    bytes.push(INPUTS);
+    bytes.extend(run.to_le_bytes());
+    bytes.extend(first.to_le_bytes());
+    for input in inputs {
+        if bytes.len() + INPUT_HEAD + input.bytes.len() > MAX_DATAGRAM {
+            break;
+        }
+        bytes.extend(input.play.to_le_bytes());
+        bytes.extend(input.tick.to_le_bytes());
+        bytes.extend((input.bytes.len() as u16).to_le_bytes());
+        bytes.extend(&*input.bytes);
+    }
+    bytes
+}
+
+/// The inputs in a datagram, if that's what it is (of this version).
+pub fn decode_inputs(bytes: &[u8]) -> Option<Inputs> {
+    let rest = bytes.strip_prefix(&MAGIC)?.strip_prefix(&VERSION.to_le_bytes())?.strip_prefix(&[INPUTS])?;
+    let (run, rest) = rest.split_first_chunk::<8>()?;
+    let (first, mut rest) = rest.split_first_chunk::<8>()?;
+    let mut inputs = Vec::new();
+    while !rest.is_empty() {
+        let (play, after) = rest.split_first_chunk::<8>()?;
+        let (tick, after) = after.split_first_chunk::<8>()?;
+        let (length, after) = after.split_first_chunk::<2>()?;
+        let (bytes, after) = after.split_at_checked(u16::from_le_bytes(*length).into())?;
+        inputs.push(StepInput { play: u64::from_le_bytes(*play), tick: u64::from_le_bytes(*tick), bytes: bytes.into() });
+        rest = after;
+    }
+    Some(Inputs { run: u64::from_le_bytes(*run), first: u64::from_le_bytes(*first), inputs })
+}
+
 /// `message` as a datagram.
 pub fn encode(message: &impl Serialize) -> Vec<u8> {
     let mut bytes = MAGIC.to_vec();
@@ -184,10 +247,24 @@ mod tests {
     }
 
     #[test]
+    fn inputs_go_as_many_as_fit() {
+        let input = |tick, length| StepInput { play: 2, tick, bytes: vec![tick as u8; length].into() };
+        let inputs = [input(5, 40), input(5, 0), input(9, 1000), input(10, 200)];
+        let bytes = encode_inputs(77, 3, &inputs);
+        assert!(bytes.len() <= MAX_DATAGRAM);
+        assert_eq!(decode_inputs(&bytes), Some(Inputs { run: 77, first: 3, inputs: inputs[..3].to_vec() }));
+        assert_eq!((decode_piece(&bytes), decode::<ToHost>(&bytes)), (None, Ok(None)));
+        assert_eq!((decode_inputs(&bytes[..bytes.len() - 1]), decode_inputs(&encode(&ToHost::Leave))), (None, None));
+        let biggest = MAX_DATAGRAM - INPUTS_HEAD - INPUT_HEAD;
+        assert_eq!([biggest, biggest + 1].map(|n| fits(&input(1, n))), [true, false]);
+        assert_eq!(decode_inputs(&encode_inputs(1, 0, &[input(1, biggest)])).unwrap().inputs.len(), 1);
+    }
+
+    #[test]
     fn a_message_survives_and_nonsense_is_nothing() {
         let join = ToHost::Join { run: u64::MAX, build: Build { project: "demo".into(), ..Build::default() } };
         assert_eq!(decode(&encode(&join)), Ok(Some(join.clone())));
-        for nonsense in [&b""[..], b"okam", b"okam\x01", b"okam\x03\x00{", b"hello there"] {
+        for nonsense in [&b""[..], b"okam", b"okam\x01", b"okam\x04\x00{", b"hello there"] {
             assert_eq!(decode::<ToHost>(nonsense), Ok(None), "{nonsense:?}");
         }
         assert_eq!(decode::<ToGuest>(&encode(&join)), Ok(None), "the other end's");

@@ -1,7 +1,8 @@
 //! [`Guest`]: the end that joins.
 
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeSet, VecDeque},
+    time::Duration,
     hash::{BuildHasher, RandomState},
     net::SocketAddr,
 };
@@ -9,9 +10,13 @@ use std::{
 use okami_block::{Block, In, Io, Out, Outbox, Ports};
 use okami_core::Instant;
 use okami_ecs::Role;
-use okami_sim::{CHANGE_SCENE, ChangeScene, HOSTS_STATE, PLAYERS, PlayerChange, ROLE, SceneState, TIMING, Timing};
+use okami_sim::{CHANGE_SCENE, ChangeScene, HOSTS_STATE, PLAYERS, PlayerChange, ROLE, SceneState, StepInput, TIMING, Timing};
 
-use crate::{Build, Datagram, HEARD, OUTGOING, Pieces, SILENCE, TELL_EVERY, ToGuest, ToHost, decode, decode_piece, encode, host::HOSTS_PLAYER};
+use crate::{Build, Datagram, HEARD, INPUTS, OUTGOING, Pieces, SILENCE, TELL_EVERY, ToGuest, ToHost, decode, decode_piece, encode, encode_inputs, fits, host::HOSTS_PLAYER};
+
+/// How long until the player's input is said again, if the host hasn't said that it has it: a
+/// tick, about, since one lost is heard that much later.
+const SAY_AGAIN: Duration = Duration::from_millis(15);
 
 /// Being in the host's game.
 struct Joined {
@@ -33,6 +38,7 @@ struct Joined {
 ///   ([`PLAYERS`]). Only what's newer than the last heard counts.
 /// - The state of each of the host's ticks goes on to the sim, once all its pieces are here
 ///   ([`HOSTS_STATE`]).
+/// - What its own player did ([`INPUTS`]) goes to the host, again and again until it has it.
 /// - The host silent for [`SILENCE`]: the game goes on alone, and it asks again.
 #[derive(Ports)]
 pub struct Guest {
@@ -56,6 +62,14 @@ pub struct Guest {
     #[outbox(requests = HOSTS_STATE)]
     pub states: Outbox<SceneState>,
     pieces: Pieces,
+    /// What the player did, from the sim.
+    #[input(requests = INPUTS)]
+    pub inputs: In<Vec<StepInput>>,
+    /// What the host hasn't said it has, and how many it has.
+    unheard: VecDeque<StepInput>,
+    has: u64,
+    /// When that's said again.
+    input_at: Option<Instant>,
     joined: Option<Joined>,
     /// When it asks, or says it's here, again (`None`: at once).
     say_at: Option<Instant>,
@@ -79,6 +93,10 @@ impl Guest {
             scene: Outbox::default(),
             states: Outbox::default(),
             pieces: Pieces::default(),
+            inputs: In::default(),
+            unheard: VecDeque::new(),
+            has: 0,
+            input_at: None,
             joined: None,
             say_at: None,
             refused: None,
@@ -88,13 +106,22 @@ impl Guest {
     fn hear(&mut self, io: &Io, message: ToGuest, now: Instant) {
         match message {
             // (Welcomed already: it's the answer to having asked twice.)
-            ToGuest::Welcome { run, player, tick_rate } if run == self.run && self.joined.is_none() => {
+            ToGuest::Welcome { run, player, tick_rate, input } if run == self.run && self.joined.is_none() => {
                 log::info!("network: joined {} as player {player}", self.host);
                 io.send(self.role, Role::Client { player });
                 io.send(self.timing, Timing::Fixed { rate: Some(tick_rate) });
                 // Alone, the first plays.
                 self.joined = Some(Joined { heard: now, number: 0, play: None, players: BTreeSet::from([HOSTS_PLAYER]) });
                 (self.say_at, self.refused) = (None, None);
+                (self.unheard, self.has) = (VecDeque::new(), input);
+            }
+            ToGuest::Got { run, input } if run == self.run => {
+                let new = usize::try_from(input.saturating_sub(self.has)).unwrap_or(usize::MAX);
+                // (More than it was told: nonsense.)
+                if new <= self.unheard.len() {
+                    self.unheard.drain(..new);
+                    self.has += new as u64;
+                }
             }
             ToGuest::Refused { why, .. } if self.joined.is_none() => {
                 if self.refused.as_ref() != Some(&why) {
@@ -158,6 +185,20 @@ impl Block for Guest {
             (self.joined, self.pieces) = (None, Pieces::default());
             io.send(self.role, Role::Alone);
             io.send(self.timing, Timing::Variable);
+        }
+        if self.joined.is_some() {
+            for input in io.read(self.inputs).iter() {
+                if fits(input) {
+                    self.unheard.push_back(input.clone());
+                    self.input_at = None;
+                } else {
+                    log::warn!("network: a signal of {} bytes is too big to send", input.bytes.len());
+                }
+            }
+            if !self.unheard.is_empty() && self.input_at.is_none_or(|at| at <= now) {
+                self.input_at = Some(now + SAY_AGAIN);
+                outgoing.push(Datagram { peer: self.host, bytes: encode_inputs(self.run, self.has, &self.unheard) });
+            }
         }
         if self.say_at.is_none_or(|at| at <= now) {
             self.say_at = Some(now + TELL_EVERY);

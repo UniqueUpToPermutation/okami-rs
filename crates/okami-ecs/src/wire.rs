@@ -62,6 +62,21 @@ pub(crate) fn put_value(out: &mut Vec<u8>, value: &Value) -> Result<(), String> 
     Ok(())
 }
 
+/// `value` as bytes, for [`from_bytes`] in a program of the same build: a component's or
+/// a message's value, compactly. `Err`: it's of a kind TOML can't write.
+pub fn to_bytes<T: serde::Serialize>(value: &T) -> Result<Vec<u8>, String> {
+    let mut out = Vec::new();
+    put_value(&mut out, &Value::try_from(value).map_err(|e| e.to_string())?)?;
+    Ok(out)
+}
+
+/// What [`to_bytes`] wrote. `None`: it isn't that. Safe for whatever the network brings.
+pub fn from_bytes<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Option<T> {
+    let mut reader = Reader(bytes);
+    let value = reader.value().filter(|_| reader.is_empty())?;
+    value.try_into().ok()
+}
+
 /// Reads what the `put` functions wrote, from the front. `None`: it isn't that.
 pub(crate) struct Reader<'a>(pub &'a [u8]);
 

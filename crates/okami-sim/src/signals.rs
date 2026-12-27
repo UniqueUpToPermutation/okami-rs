@@ -21,9 +21,11 @@
 use std::{any::TypeId, collections::VecDeque};
 
 use okami_behaviour::{BehaviourEnum, SignalName, Value};
-use okami_block::{Block, In, Inbox, Io, Out, Ports, Tag};
-use okami_ecs::{Behaviour, Entity, Query, World};
+use okami_block::{Block, In, Inbox, Io, Out, Outbox, Ports, Tag};
+use okami_ecs::{Behaviour, Entity, Query, Role, World};
 use okami_engine::Controller;
+
+use crate::remote::{self, CLIENTS_INPUT, Others, PLAYERS_INPUT, PlayersInput, StepInput};
 
 
 /// Where another workstream (a controller, beside the window) sends signals:
@@ -168,6 +170,10 @@ impl Record {
 /// their wave. A step stepped again gets what's recorded of it, not what has
 /// come since, which waits for the next new one. The record is this block's and
 /// not the world's: it's what happened outside, and going back mustn't change it.
+///
+/// Played together, a client also tells the host what's recorded for its own player
+/// ([`CLIENTS_INPUT`]), and the host gives the other players' signals ([`PLAYERS_INPUT`]) to
+/// theirs, like its own controllers', in the ticks they're due.
 #[derive(Ports, Default)]
 pub struct PlayerInput {
     #[inbox(capacity = 256, provides = SIGNALS)]
@@ -180,18 +186,52 @@ pub struct PlayerInput {
     pub world: In<Query<(Behaviour,)>>,
     #[output(provides = PLAYER_INPUT)]
     pub input: Out<PlayerSignals>,
+    /// A client's, to the host.
+    #[outbox(provides = CLIENTS_INPUT)]
+    pub to_host: Outbox<StepInput>,
+    /// The other players', at the host.
+    #[inbox(capacity = 256, provides = PLAYERS_INPUT)]
+    pub from_players: Inbox<PlayersInput>,
+    others: Others,
     record: Record,
+    /// It was said that what isn't its player's can't be sent to.
+    warned: bool,
+}
+
+impl PlayerInput {
+    /// On a client: what entered in `frame`, to the host.
+    fn tell(&mut self, io: &Io, world: &World, frame: u64, signals: &[Delivered]) {
+        let Role::Client { player } = world.role() else { return };
+        let (own, others): (Vec<_>, Vec<_>) = signals.iter().cloned().partition(|s| world.is_played_by(s.to, player));
+        if let Some(signal) = others.first().filter(|_| !self.warned) {
+            self.warned = true;
+            log::warn!(
+                "sim: `{}` went to {:?}, which isn't this program's player: the host won't hear it. Tell the player, and have it \
+                 tell others",
+                signal.signal,
+                signal.to
+            );
+        }
+        if let Some(input) = remote::told(world, frame, &own) {
+            io.send(self.to_host, input);
+        }
+    }
 }
 
 #[okami_block::block]
 impl Block for PlayerInput {
     fn process(&mut self, io: &Io) {
-        io.receive(self.entered).for_each(|entered| self.record.add(entered));
+        let entered: Vec<EnteredIn> = io.receive(self.entered).collect();
+        io.receive(self.from_players).for_each(|input| self.others.hear(input));
         let mut input = io.write(self.input);
         input.0.clear();
         let query = io.read(self.world);
         let view = query.view();
         let Some(world) = view.world() else { return };
+        for entered in entered {
+            self.tell(io, world, entered.frame, &entered.signals);
+            self.record.add(entered);
+        }
         if let Some(frame) = world.frame().filter(|_| world.is_again()) {
             input.0 = self.record.of(frame);
             return;
@@ -199,7 +239,13 @@ impl Block for PlayerInput {
         input.0.extend(io.receive(self.arrived).flat_map(|mail| mail.delivered(world).collect::<Vec<_>>()));
         match world.frame() {
             Some(frame) if frame > 0 => {
-                let signals = input.0.iter().filter(|s| world.is_predicted(s.to)).cloned().collect();
+                match world.role() {
+                    Role::Host { .. } => input.0.extend(self.others.due(world, frame)),
+                    // (Another host's players, or none.)
+                    _ => self.others = Others::default(),
+                }
+                let signals: Vec<Delivered> = input.0.iter().filter(|s| world.is_predicted(s.to)).cloned().collect();
+                self.tell(io, world, frame, &signals);
                 self.record.add(EnteredIn { frame, signals });
             }
             // Never gone back to; or a new game.

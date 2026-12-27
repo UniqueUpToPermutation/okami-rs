@@ -28,6 +28,9 @@
 //! **The state** of what's shared goes from the host's sim to everybody after each tick
 //! ([`okami_sim::SceneState`]), in as many datagrams as it takes ([`Piece`]).
 //!
+//! **Input** of a guest's player goes to the host ([`okami_sim::StepInput`]), each said again
+//! until the host has it ([`Inputs`]).
+//!
 //! **The same game.** Whoever asks to join says which build it is ([`Build`]: the MD5 of
 //! its program, and of its content), and is told why not if the host's is another.
 //!
@@ -45,11 +48,11 @@ mod socket;
 
 pub use guest::Guest;
 pub use host::Host;
-pub use message::{MAX_DATAGRAM, Piece, Pieces, ToGuest, ToHost, VERSION, decode, decode_piece, encode, encode_state};
+pub use message::{Inputs, MAX_DATAGRAM, Piece, Pieces, ToGuest, ToHost, VERSION, decode, decode_inputs, decode_piece, encode, encode_inputs, encode_state, fits};
 pub use module::{HOST_VAR, JOIN_VAR, NetworkModule, NetworkSettings, PRETEND_VAR, READER, Session, WORKSTREAM};
 pub use pretend::{Pretend, PretendNetwork};
 pub use same::Build;
-pub use socket::{AwaitPackets, Datagram, HEARD, ON_THE_WIRE, OUTGOING, ReadSocket, STATES, WriteSocket};
+pub use socket::{INPUTS, AwaitPackets, Datagram, HEARD, ON_THE_WIRE, OUTGOING, ReadSocket, STATES, WriteSocket};
 
 use std::time::Duration;
 

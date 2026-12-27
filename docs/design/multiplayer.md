@@ -310,7 +310,7 @@ tick, and sent.
 it comes from another workstream and lands in the predicted set"): a click or a key that
 reaches a local entity is heard by it, and neither recorded nor sent.
 
-*(Built, but for the sending, and for whose player it is. The blocks scene's
+*(Built. The blocks scene's
 `tests/rewind.rs`: a click, the camera turned since, and the steps again.)*
 
 - **A local entity runs once a tick, and never again when ticks are stepped again.** The
@@ -327,8 +327,8 @@ reaches a local entity is heard by it, and neither recorded nor sent.
 - **The waves go on until the last recorded one**, though nothing may be pending between.
 - **What's recorded is who got what**: a signal for each `Runner` is worked out once, as it
   enters.
-- **Only one's own player can be sent to** (decided, to come with the server: `PlayedBy`). The
-  server refuses the rest, so the client drops it too, and says so in the log. To open a door, one's player is
+- **Only one's own player can be sent to** (`PlayedBy`). The
+  server refuses the rest, so the client doesn't send it, and says so in the log. To open a door, one's player is
   told, and tells the door.
 - **To an entity that isn't predicted**, from a local one: dropped, and logged (to come,
   with the client's role: played alone, it's heard).
@@ -377,7 +377,7 @@ There:
   wish to run, kept in a component until `Run(0.0)`. A tick without signals changes
   nothing, so a player whose input is late just goes on.
 - **None may be lost**: without its `Run(0.0)` a player would run for ever. A client
-  sends each again until a snapshot says the server has it. One that comes after
+  sends each again until the server says that it has it. One that comes after
   its tick was stepped counts in the next, and isn't dropped.
 
 **Signals between shared entities** go by whether each end is predicted:
@@ -491,7 +491,7 @@ after it, and here the newest makes the older worthless. What UDP leaves to us:
 
 - **State** is said again and again, whole, numbered; an older one arriving late is dropped.
   Lost ones needn't be sent again.
-- **Input** (to come) goes in every message until a snapshot shows that the host has it.
+- **Input** is said again until the host says that it has it.
 - **Once-only things** (to come) are numbered and repeated until confirmed.
 - **Size:** 1,200 bytes a datagram at most (`MAX_DATAGRAM`). A bigger snapshot goes in
   pieces; one missing, that snapshot is skipped.
@@ -499,9 +499,10 @@ after it, and here the newest makes the older worthless. What UDP leaves to us:
 **Built** (okami-net; [its page](../agents/okami-net.md)): whoever joins asks until it's
 answered, gets the lowest number free, follows the host's scene and who's playing, and is gone
 after 5 s of silence. `OKAMI_PRETEND=100,20,5` has what a program sends take 100 to 120 ms, and
-loses 5% of it. The host's shared state goes to everybody each tick, so what the host's player
-does is seen in every window. **Not yet: what the others do**: a client's own runner is stepped
-there only, and at the host it stands still.
+loses 5% of it. The host's shared state goes to everybody each tick, and what each client's player
+does goes to the host, so everybody is seen in every window. **Not yet: a correction** (§6). A client's own
+runner is stepped by the client alone, so once the two disagree (it was pushed, its input came
+late) it stays elsewhere than in the other windows.
 
 **The same game only** (owner: "We should probably also check that the server and client have the
 same binary somehow"). Whoever asks to join says which build it is (`Build`), and the host
@@ -534,7 +535,25 @@ state across the udp connection?"). After each tick, the state of every `Server`
 **Not sent:** where a behaviour is (its variables) and an animation's playhead, which come to matter only
 if a client is to go on from there; an entity of the scene file put under another parent.
 
-**Next:** the client's input, then its tick.
+### The input
+
+**Built** (the sim's `remote.rs`, `PlayerInput`): what's recorded for a client's own player (§4) goes to the
+host, by the tick and wave it entered in, the entities by their shared names.
+
+- **Each once, in order, none lost.** The client says all the host hasn't confirmed, every 15 ms,
+  numbered; the host takes the next number and answers how many it has (`Inputs`, `Got`).
+- **As far apart as they were sent.** How long a jump was held matters, and messages come unevenly. So a
+  player's first signal waits 2 ticks at the host, and the rest keep their distance from it.
+  One that comes too late is heard at once, and those after it that much later too; more
+  than 8 ticks behind, it catches up.
+- **Only to one's own player.** The client doesn't send anything else, and says so in its log; the host
+  doesn't hear it. It hears no sender either: that's an entity of the client's.
+- **What isn't there yet:** the client's ticks aren't numbered as the host's. Once it runs ahead (§6), a signal
+  is for the host's tick of the same number, and the wait goes.
+- **Known:** whoever is gone with a key held down never lets go of it. Their runner is off, but if
+  they join again it runs until they press a key.
+
+**Next:** the client's tick (§6).
 
 ## Steps
 
@@ -552,7 +571,7 @@ if a client is to go on from there; an entity of the scene file put under anothe
 4. **History** (§7): rewind only when wrong, send only changes.
    *(Changed, 2026-12-26: two programs on one computer over a real socket, not two clients in one
    process (§8), before the jump pad and the spikes. Built: hosting, joining, following the
-   host's scene and players, the host's state. Next: the client's input, and its tick (§6).)*
+   host's scene and players, the host's state, the clients' input. Next: a client's tick (§6).)*
 5. **A real network, for browsers.** A browser can't use plain UDP: WebSocket (simple, but one
    lost message holds up the rest) or WebTransport.
 

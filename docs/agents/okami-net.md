@@ -6,9 +6,9 @@ The design is [multiplayer](../design/multiplayer.md) §8. The `network` module
 ```text
  network-reader (its own thread)  ReadSocket ──mail──▶ network
  network (its own thread)
- ├─ begin     AwaitPackets: datagrams (HEARD), the sim's state (STATES), or 25 ms passed (2 ms while pretending)
+ ├─ begin     AwaitPackets: datagrams (HEARD), what the sim sends (STATES, INPUTS), or 25 ms passed (2 ms while pretending)
  ├─ parallel  Session
- │   ├─ host | guest      HEARD → OUTGOING; mail to the sim: ROLE, TIMING, PLAYERS, CHANGE_SCENE, HOSTS_STATE
+ │   ├─ host | guest      HEARD → OUTGOING; mail to the sim: ROLE, TIMING, PLAYERS, CHANGE_SCENE, HOSTS_STATE, PLAYERS_INPUT
  │   ├─ pretend network   OUTGOING → ON_THE_WIRE, later or never
  │   └─ write socket
  └─ end       Repeat
@@ -29,6 +29,9 @@ The design is [multiplayer](../design/multiplayer.md) §8. The `network` module
 - **States** (`encode_state`, `Piece`, `Pieces`) aren't JSON: after the version a 0 byte, where JSON has
   its `{`; then play, tick, index and count, and the bytes. `Host` sends only the newest it finds
   waiting; `Pieces` keeps at most 8 unfinished.
+- **Inputs** (`encode_inputs`, `Inputs`) aren't either: a 1 byte, run, the first one's number, then each one's play, tick,
+  length and bytes. `Guest` keeps what `ToGuest::Got` hasn't confirmed, says it all again every
+  15 ms, and answers a `Welcome` by going on from the number in it. One bigger than a datagram is dropped, and logged.
 - **`run`**, a random number per run of a guest's program: the same address with another is
   somebody new, and answers to an earlier run are ignored.
 - **The scene** comes from the sim's `SCENE_PLAYING` (an outbox that *provides* its tag, so
@@ -38,5 +41,5 @@ The design is [multiplayer](../design/multiplayer.md) §8. The `network` module
 
 Tests: `tests/join.rs` (the module over real sockets, a third of the messages lost, a stand-in
 sim, which must provide `SHOULD_LOOP` or it's stepped once); okami-demos' `app/tests/network.rs`
-(two whole games, `Headless::start_networked`: the guest sees the host's runner jump and take a coin; `OKAMI_SAVE_NETWORK=<folder>` saves what each sees). **Two games need two processes**: the asset registry
+(two whole games, `Headless::start_networked`: the guest sees the host's runner jump and take a coin, the host sees the guest's go, and both have it end in the same place; `OKAMI_SAVE_NETWORK=<folder>` saves what each sees). **Two games need two processes**: the asset registry
 is the process's, so of two in one only the first hears that an asset loaded.

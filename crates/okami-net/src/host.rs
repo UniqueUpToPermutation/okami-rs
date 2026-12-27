@@ -5,9 +5,9 @@ use std::{collections::{BTreeMap, HashSet}, net::SocketAddr};
 use okami_block::{Block, In, Inbox, Io, Out, Outbox, Ports};
 use okami_core::Instant;
 use okami_ecs::Role;
-use okami_sim::{PLAYERS, PlayerChange, ROLE, SCENE_PLAYING, ScenePlaying, SceneState, TIMING, Timing};
+use okami_sim::{PLAYERS, PLAYERS_INPUT, PlayerChange, PlayersInput, ROLE, SCENE_PLAYING, ScenePlaying, SceneState, TIMING, Timing};
 
-use crate::{Build, Datagram, HEARD, OUTGOING, SILENCE, STATES, TELL_EVERY, ToGuest, ToHost, decode, encode, encode_state};
+use crate::{Build, Datagram, HEARD, Inputs, OUTGOING, SILENCE, STATES, TELL_EVERY, ToGuest, ToHost, decode, decode_inputs, encode, encode_state};
 
 /// The host's own player.
 pub const HOSTS_PLAYER: u32 = 1;
@@ -20,6 +20,8 @@ struct Guest {
     run: u64,
     player: u32,
     heard: Instant,
+    /// How many of its inputs are here.
+    input: u64,
 }
 
 /// Lets others join this game: gives each a player's number, tells the sim who came and
@@ -32,6 +34,8 @@ struct Guest {
 /// - Every [`TELL_EVERY`], and at once when it changes, everybody hears which scene
 ///   is played and who's playing.
 /// - Each tick's state goes to everybody as it comes from the sim ([`STATES`]).
+/// - What a guest's player did goes to the sim ([`PLAYERS_INPUT`]), each once and in order, and the
+///   guest is told that it's here.
 /// - Who isn't heard for [`SILENCE`], or says goodbye, is gone: their number is free again.
 #[derive(Ports)]
 pub struct Host {
@@ -53,6 +57,9 @@ pub struct Host {
     pub timing: Outbox<Timing>,
     #[outbox(requests = PLAYERS)]
     pub players: Outbox<PlayerChange>,
+    /// What the guests' players do.
+    #[outbox(requests = PLAYERS_INPUT)]
+    pub input: Outbox<PlayersInput>,
     guests: BTreeMap<SocketAddr, Guest>,
     scene: Option<String>,
     /// Which play of a scene that is: the same one again is another.
@@ -79,6 +86,7 @@ impl Host {
             role: Outbox::default(),
             timing: Outbox::default(),
             players: Outbox::default(),
+            input: Outbox::default(),
             guests: BTreeMap::new(),
             scene: None,
             play: 0,
@@ -115,15 +123,29 @@ impl Host {
             if self.build.is_unsure_of(build) {
                 log::warn!("network: {peer} runs on {}: whether it's built from the same code can't be told", build.platform);
             }
-            self.guests.insert(peer, Guest { run, player, heard: now });
+            self.guests.insert(peer, Guest { run, player, heard: now, input: 0 });
             io.send(self.players, PlayerChange::Joined(player));
             self.tell_at = None;
         }
-        let player = self.guests.get_mut(&peer).map_or(u32::MAX, |guest| {
+        let (player, input) = self.guests.get_mut(&peer).map_or((u32::MAX, 0), |guest| {
             guest.heard = now;
-            guest.player
+            (guest.player, guest.input)
         });
-        ToGuest::Welcome { run, player, tick_rate: self.tick_rate }
+        ToGuest::Welcome { run, player, tick_rate: self.tick_rate, input }
+    }
+
+    /// What `peer`'s player did, to the sim: each once, in order. The answer: how many are here.
+    fn inputs(&mut self, io: &Io, peer: SocketAddr, Inputs { run, first, inputs }: Inputs, now: Instant) -> Option<ToGuest> {
+        let guest = self.guests.get_mut(&peer).filter(|guest| guest.run == run)?;
+        guest.heard = now;
+        for (number, input) in (first..).zip(inputs) {
+            // (Those before are here already. None is ever left out: it says all we haven't got.)
+            if number == guest.input {
+                guest.input += 1;
+                io.send(self.input, PlayersInput { player: guest.player, input });
+            }
+        }
+        Some(ToGuest::Got { run, input: guest.input })
     }
 
     fn gone(&mut self, io: &Io, peer: SocketAddr, why: &str) {
@@ -150,6 +172,11 @@ impl Block for Host {
             self.tell_at = None;
         }
         for Datagram { peer, bytes } in io.read(self.heard).iter() {
+            if let Some(inputs) = decode_inputs(bytes) {
+                let answer = self.inputs(io, *peer, inputs, now);
+                outgoing.extend(answer.map(|answer| Datagram { peer: *peer, bytes: encode(&answer) }));
+                continue;
+            }
             match decode(bytes) {
                 Ok(Some(ToHost::Join { run, build })) => {
                     let answer = self.join(io, *peer, run, &build, now);

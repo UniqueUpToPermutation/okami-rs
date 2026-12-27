@@ -22,7 +22,7 @@ use std::{
 use okami_asset::import::LoadContext;
 
 use crate::{
-    Component, ComponentRegistry, Entity, Jump, Parent, PrefabIndex, World,
+    Component, ComponentRegistry, Entity, Jump, Parent, PrefabIndex, Role, World,
     registry::SentType,
     wire::{Reader, put_bytes, put_number, put_value},
 };
@@ -34,9 +34,10 @@ struct HostsEntity(u64);
 
 impl Component for HostsEntity {}
 
-/// An entity's name in every program playing the scene.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-enum SharedName {
+/// A shared entity's name in every program playing its scene ([`World::shared_name`],
+/// [`SharedNames`]).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub enum SharedName {
     /// The scene's root.
     Root,
     /// The `.1`th entity of the scene file placed on `.0` ([`PrefabIndex`]).
@@ -58,7 +59,12 @@ impl SharedName {
         if let Some((by, key)) = world.made_from(entity) {
             return Some(Self::Made(Box::new(Self::of(world, root, by)?), key));
         }
-        (world.contains(entity) && !world.is_local(entity)).then(|| Self::Spawned(entity.to_bits()))
+        if let Some(&HostsEntity(number)) = world.get(entity) {
+            return Some(Self::Spawned(number));
+        }
+        // (A client's own has no name the host knows.)
+        let hosts = !matches!(world.role(), Role::Client { .. });
+        (hosts && world.contains(entity) && !world.is_local(entity)).then(|| Self::Spawned(entity.to_bits()))
     }
 
     fn put(&self, out: &mut Vec<u8>) {
@@ -270,7 +276,7 @@ impl StateReader {
             *self = Self { types: ComponentRegistry::sent(), root: Some(root), ..Self::default() };
         }
         let Some((gone, told)) = parse(state, self.types.len()) else { return false };
-        let mut names = Names::new(world, root);
+        let mut names = SharedNames::new(world, root);
         for name in &gone {
             if let Some(entity) = names.find(world, name) {
                 world.despawn(entity);
@@ -310,7 +316,7 @@ impl StateReader {
         true
     }
 
-    fn component(&mut self, world: &mut World, names: &mut Names, entity: Entity, i: usize, bytes: &[u8]) {
+    fn component(&mut self, world: &mut World, names: &mut SharedNames, entity: Entity, i: usize, bytes: &[u8]) {
         let sent = &self.types[i];
         // What goes with the step is written by the steps here too.
         if !sent.goes_back && self.told.get(&(entity, i)).is_some_and(|told| told == bytes) {
@@ -382,8 +388,16 @@ fn parse(state: &[u8], types: usize) -> Option<(Vec<SharedName>, Vec<Told<'_>>)>
     Some((gone, told))
 }
 
-/// Finds a scene's entities by their names.
-struct Names {
+impl World {
+    /// `entity`'s name in every program playing the scene on `root`. `None`: it hasn't one
+    /// (made by this client, or while playing and local).
+    pub fn shared_name(&self, root: Entity, entity: Entity) -> Option<SharedName> {
+        SharedName::of(self, root, entity)
+    }
+}
+
+/// Finds a scene's entities by their names, as the world was when this was made.
+pub struct SharedNames {
     root: Entity,
     placed: HashMap<(Entity, u32), Entity>,
     spawned: HashMap<u64, Entity>,
@@ -391,8 +405,9 @@ struct Names {
     made: Option<HashMap<(Entity, String), Entity>>,
 }
 
-impl Names {
-    fn new(world: &World, root: Entity) -> Self {
+impl SharedNames {
+    /// Those of the scene on `root`.
+    pub fn new(world: &World, root: Entity) -> Self {
         let placed = world.storage::<PrefabIndex>().into_iter().flat_map(|s| s.iter());
         let spawned = world.storage::<HostsEntity>().into_iter().flat_map(|s| s.iter());
         Self {
@@ -403,7 +418,8 @@ impl Names {
         }
     }
 
-    fn find(&mut self, world: &World, name: &SharedName) -> Option<Entity> {
+    /// `None`: there's none of that name here (yet, or any more).
+    pub fn find(&mut self, world: &World, name: &SharedName) -> Option<Entity> {
         let found = match name {
             SharedName::Root => self.root,
             SharedName::Placed(on, index) => {
@@ -414,7 +430,12 @@ impl Names {
                 let by = self.find(world, by)?;
                 *self.made.get_or_insert_with(|| world.all_made()).get(&(by, key.clone()))?
             }
-            SharedName::Spawned(number) => *self.spawned.get(number)?,
+            SharedName::Spawned(number) if matches!(world.role(), Role::Client { .. }) => *self.spawned.get(number)?,
+            // Its own number. (`number` may be anything.)
+            SharedName::Spawned(number) => {
+                let entity = Entity::from_bits(*number);
+                (world.contains(entity) && world.scene_of(entity) == self.root).then_some(entity)?
+            }
         };
         world.contains(found).then_some(found)
     }
@@ -425,7 +446,7 @@ mod tests {
     use serde::{Deserialize, Serialize};
 
     use super::*;
-    use crate::{Client, PlayedBy, Role, Server};
+    use crate::{Client, PlayedBy, Server, from_bytes, to_bytes};
 
     #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
     struct Health(f32);
@@ -545,6 +566,17 @@ mod tests {
         assert!(guest.is_followed(arrow));
         let (bow, chases) = guest.storage::<Chases>().unwrap().iter().next().unwrap();
         assert_eq!(chases.0, arrow);
+
+        // Each calls it the same, so what a client says of it reaches the host's.
+        let name = guest.shared_name(root, arrow).unwrap();
+        assert_eq!(from_bytes::<SharedName>(&to_bytes(&name).unwrap()), Some(name.clone()));
+        assert_eq!(SharedNames::new(&host, h_root).find(&host, &name), Some(h_arrow));
+        assert_eq!(SharedNames::new(&guest, root).find(&guest, &name), Some(arrow));
+        assert_eq!(SharedNames::new(&host, h_root).find(&host, &SharedName::Spawned(u64::MAX)), None);
+        let own = guest.spawn();
+        guest.insert(own, Parent::new(player));
+        assert_eq!(guest.shared_name(root, own), None);
+        guest.despawn(own);
 
         host.despawn(h_arrow);
         assert!(reader.read(&mut guest, root, &writer.write(&host)));

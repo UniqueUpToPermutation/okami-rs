@@ -190,6 +190,10 @@ world as each tick begins, after the world's frame is set to that tick's (else t
 draw it on its way). `ScenePlay` on a scene's root says which play it is, so that a state of the one
 before isn't taken for this one's. A step only: in variable steps nothing is shared.
 
+A client's `PlayerInput` mails what it records for its own player (`CLIENTS_INPUT`, `remote.rs`); the
+host's gets it (`PLAYERS_INPUT`) and keeps each player's signals as far apart as they were sent
+(`Others`), then treats them as its controllers', in the wave they came with.
+
 Not covered: the maze's `Shuttles`; a snapshot from before a `ChangeScene`; a
 chunk generator's count of edits (`rebuild_after` over 1); a brush set still loading
 (`ContentBrushes::waiting`); where the mouse is (`Clicks`).
