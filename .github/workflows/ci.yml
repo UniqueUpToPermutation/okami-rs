@@ -56,6 +56,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libasound2-dev libudev-dev pkg-config mesa-vulkan-drivers
 
+      # Compiled dependencies. Saved by a run that passed, or that got as far
+      # as "Keep what's compiled" below.
       - uses: Swatinem/rust-cache@v2
 
       # Every test in a process of its own (.config/nextest.toml): a crash
@@ -67,6 +69,17 @@ jobs:
       # Always --workspace (AGENTS.md: -p builds other copies of everything).
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Build the tests
+        run: cargo nextest run --workspace --profile ci --no-run
+
+      # From here on a failure (a test's) doesn't lose the cache: everything is
+      # compiled. Not `cache-on-failure`, which would save a half-filled one if
+      # compiling failed, in use until Cargo.lock changes. (rust-cache reads
+      # this variable at the job's end.)
+      - name: Keep what's compiled
+        shell: bash
+        run: echo "CACHE_ON_FAILURE=true" >> "$GITHUB_ENV"
 
       - name: Test
         run: cargo nextest run --workspace --profile ci

@@ -35,6 +35,10 @@ pub const GUESTS_OUTGOING: Tag<Vec<Datagram>> = Tag::named("okami_net::guests_ou
 /// What goes out now: what was said, once the pretend network is done with it.
 pub const ON_THE_WIRE: Tag<Vec<Datagram>> = Tag::named("okami_net::on_the_wire");
 
+/// The longest the reader waits for a datagram at a time. What wakes it is a datagram too, which can be
+/// lost: then it's this late, not stuck.
+pub(crate) const LISTEN: Duration = Duration::from_millis(250);
+
 /// Bigger than any datagram can be: none is cut short.
 const BUFFER: usize = 1 << 16;
 
@@ -43,7 +47,7 @@ const BUFFER: usize = 1 << 16;
 /// A workstream of its own (`network-reader`) because waiting on a socket blocks the
 /// thread, and mail can't wake it. One step, one datagram. An empty datagram the socket gets
 /// from itself ends the wait: when shutting down, and when there's another socket to read
-/// ([`SOCKETS`]). With none it waits for one.
+/// ([`SOCKETS`]). With none it waits for one. Should that datagram be lost, it looks again after [`LISTEN`].
 #[derive(Ports)]
 pub struct ReadSocket {
     #[inbox(provides = SOCKETS)]
@@ -76,6 +80,8 @@ impl Block for ReadSocket {
         match io.blocking(move || wake(&waking), || socket.recv_from(buffer)) {
             None | Some(Ok((0, _))) => {}
             Some(Ok((length, peer))) => io.send(self.heard, Datagram { peer, bytes: self.buffer[..length].to_vec() }),
+            // Nothing came for a while ([`LISTEN`]; Windows and the others name it differently).
+            Some(Err(err)) if matches!(err.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
             // Windows says so when something sent earlier reached nobody:
             // silence tells us that anyway.
             Some(Err(err)) if matches!(err.kind(), ErrorKind::ConnectionReset | ErrorKind::Interrupted) => {}

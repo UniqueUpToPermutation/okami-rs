@@ -57,3 +57,10 @@ Tests: okami-demos' `app/tests/menu_multiplayer.rs` (hosting, and joining by a t
 sim, which must provide `SHOULD_LOOP` or it's stepped once); okami-demos' `app/tests/network.rs`
 (two whole games, `Headless::start_networked`: the guest sees the host's runner jump and take a coin, the host sees the guest's go, and both have it end in the same place; `OKAMI_SAVE_NETWORK=<folder>` saves what each sees). **Two games need two processes**: the asset registry
 is the process's, so of two in one only the first hears that an asset loaded.
+
+## Windows and ports
+
+Windows lets one socket have a port on `127.0.0.1` and another the same port on every address (`0.0.0.0`); macOS
+and Linux refuse. What's sent to `127.0.0.1` goes to the first: so a second host was let in, and the datagram that wakes
+its reader went to the other game, for ever (CI's Windows, 2026-12-27, `join.rs`). `Connection::open` tries the port on
+`127.0.0.1` first, and the reader looks up every `LISTEN` (250 ms) whether it's woken or not.

@@ -4447,3 +4447,10 @@ in okami-demos' menu, "as much of this as possible through behaviours").
   needn't know that a graph is run by a component and one in Rust is a component.
 - **okami-demos' menu went from graphs to Rust** (owner): behaviours read each other's components, so the entities that only held
   a number for others (`chosen`, `row`, `typed`) are gone.
+
+## 2026-12-27: CI keeps what it compiled when a test fails
+
+A pull request that changed two features low in the tree (serde's `rc`, syn's `visit`) recompiled most
+dependencies on every run, as its macOS tests failed and only a run that passed saved the cache. Owner: keep it on a
+failure. Not by `cache-on-failure: true` (2026-12-25: a half-filled cache would stay): the tests are built in
+a step of their own, and saving is allowed after it (`CACHE_ON_FAILURE`, which rust-cache reads at the job's end).

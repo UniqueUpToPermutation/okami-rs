@@ -105,7 +105,8 @@ its runners cost nothing):
   `Swatinem/rust-cache` keeps the compiled dependencies between runs (not
   okami's own crates). CI also runs on every push to `main` (each merge) to fill
   that cache: a pull request can use `main`'s caches, never another pull
-  request's.
+  request's. A run whose tests fail saves it too, one that fails to compile doesn't (`Keep what's
+  compiled`). Other features of a dependency are another build of it and of all that depends on it.
 
 ## Shell quirks
 

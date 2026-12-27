@@ -12,6 +12,7 @@ use okami_core::Instant;
 use okami_engine::Project;
 use okami_sim::{MULTIPLAYER, Multiplayer, MultiplayerMode, MultiplayerRequest};
 
+use crate::socket::LISTEN;
 use crate::{Build, NetworkSettings, ToHost, encode, guest::GUEST, guest::GuestState, host::HOSTING};
 
 /// Which end this program is now, and by which socket.
@@ -125,14 +126,21 @@ impl Connection {
 
     /// The end that's wanted, its socket, and what the game shows as its address.
     fn open(&self, build: Arc<Build>) -> Result<(End, Arc<UdpSocket>, String), String> {
-        let bind = |at: SocketAddr| UdpSocket::bind(at).map(Arc::new);
+        let bind = |at: SocketAddr| {
+            let socket = UdpSocket::bind(at)?;
+            socket.set_read_timeout(Some(LISTEN))?;
+            Ok::<_, std::io::Error>(Arc::new(socket))
+        };
         match &self.wanted {
             MultiplayerRequest::Leave => Err(String::new()),
             MultiplayerRequest::Host => {
                 // Asked for by the game: every network this computer is on.
                 let host = if self.settings.host.is_empty() { "0.0.0.0" } else { &self.settings.host };
                 let at = self.settings.address(host)?;
-                let socket = bind(at).map_err(|err| match err.kind() {
+                // Windows lets a socket on every address have a port that another has on one of them,
+                // which then hears what's sent there: so the one others try here is tried first.
+                let free = if at.ip().is_unspecified() { bind((Ipv4Addr::LOCALHOST, at.port()).into()).map(drop) } else { Ok(()) };
+                let socket = free.and_then(|()| bind(at)).map_err(|err| match err.kind() {
                     std::io::ErrorKind::AddrInUse => format!("port {} is taken: is another game hosting on this computer?", at.port()),
                     _ => format!("can't host at {at}: {err}"),
                 })?;
