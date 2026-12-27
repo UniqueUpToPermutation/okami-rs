@@ -313,6 +313,13 @@ impl<'a> Game<'a> {
         Ok(self)
     }
 
+    /// A behaviour written in Rust ([`behaviour`](macro@crate::behaviour)): scene files give it to an entity as
+    /// `[entity.<name>]`, its fields its variables. An entity with several runs them in the order they're given here.
+    pub fn behaviour<T: crate::RustBehaviour>(&mut self, name: &str) -> Result<&mut Self, ModuleError> {
+        self.behaviour_blocks.add_behaviour::<T>(name)?;
+        Ok(self)
+    }
+
     /// A block of the game's own for its behaviours, computing values:
     /// `info` ([`OpInfo::pure`]) names it and its pins, `run` gives its
     /// outputs, in their order. It only reads, from any thread: behaviours

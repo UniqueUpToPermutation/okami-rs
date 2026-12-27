@@ -15,7 +15,7 @@ use okami_behaviour::{
 use okami_ecs::{Component, ComponentRegistry, DynamicValue, Entity};
 use okami_geometry::Ray;
 
-use crate::{ALL_LAYERS, MultiplayerMode, MultiplayerRequest, Collision, NavIndex, NavAlgorithm, NavCosts, NavSearch, SceneCollision, navigation::NavCostsFn, behaviours::View};
+use crate::{ALL_LAYERS, MultiplayerMode, MultiplayerRequest, Collision, NavIndex, NavAlgorithm, NavCosts, NavSearch, NavStep, SceneCollision, navigation::NavCostsFn, behaviours::View, Multiplayer, rust_behaviours::{self, Kind, Of, RustBehaviour}};
 
 /// How far `raycast` looks.
 const FAR: f32 = 1.0e6;
@@ -46,6 +46,22 @@ impl<'a> BlockContext<'a> {
         self.world.child(entity, tag)
     }
 
+    /// The nearest entity called `name`: under this one, else under its parent, and so on outwards.
+    pub fn named(&self, name: &str) -> Option<Entity> {
+        self.world.nearest_named(self.me, name)
+    }
+
+    /// Whether the state machine `machine` of the nearest scene having one, from this entity's outwards, is in
+    /// `state`, or on its way to it. `None`: there's no such machine.
+    pub fn in_state(&self, machine: &str, state: &str) -> Option<bool> {
+        self.world.nearest_in_state(self.me, machine, state)
+    }
+
+    /// How playing with others goes.
+    pub fn multiplayer(&self) -> &'a Multiplayer {
+        self.world.multiplayer
+    }
+
     /// An entity's `Transform`: translation, rotation, scale.
     pub fn transform(&self, entity: Entity) -> Option<(Vec3, Quat, Vec3)> {
         self.world.transform(entity)
@@ -71,6 +87,23 @@ impl<'a> BlockContext<'a> {
     /// The ways through an entity's [`NavGraph`](crate::NavGraph), and where the entity is in the world.
     pub fn nav_graph(&self, entity: Entity) -> Option<(&'a NavIndex, Mat4)> {
         self.world.nav_graph(entity)
+    }
+
+    /// The cheapest way through `graph`'s [`NavGraph`](crate::NavGraph), from its node nearest `from` to its node
+    /// nearest `to` (places in the world): the places it goes by, both ends too, and what it costs. Each step costs
+    /// what `cost` says: `|step| step.cost`, or one of the game's rules
+    /// ([`NavCosts::begin`](crate::NavCosts::begin)). `None`: there's no way.
+    pub fn find_path(
+        &self,
+        graph: Entity,
+        from: Vec3,
+        to: Vec3,
+        algorithm: NavAlgorithm,
+        cost: impl FnMut(&NavStep) -> f32,
+    ) -> Option<(Vec<Vec3>, f32)> {
+        let (graph, placed) = self.nav_graph(graph)?;
+        let way = graph.find_path(placed, from, to, algorithm, cost)?;
+        Some((way.nodes.iter().map(|&n| placed.transform_point3(graph.nodes()[n].1)).collect(), way.cost))
     }
 
     /// Where the mouse points: the ray from the scene's camera through it, its
@@ -274,6 +307,8 @@ enum Run {
 #[derive(Clone)]
 pub struct BehaviourBlocks {
     blocks: HashMap<&'static str, (&'static OpInfo, Run)>,
+    /// The behaviours written in Rust, in the order they were given: each entity's run in it.
+    pub(crate) rust: Vec<Arc<dyn Kind>>,
     /// `find_path`'s rules, by the word the game's enum has for each.
     nav_costs: HashMap<&'static str, Arc<NavCostsFn>>,
 }
@@ -281,7 +316,7 @@ pub struct BehaviourBlocks {
 impl Default for BehaviourBlocks {
     /// The engine's.
     fn default() -> Self {
-        let mut blocks = Self { blocks: HashMap::new(), nav_costs: HashMap::new() };
+        let mut blocks = Self { blocks: HashMap::new(), rust: Vec::new(), nav_costs: HashMap::new() };
         let engine: [(&str, ValueFn); 10] = [
             ("mouse_ray", Arc::new(mouse_ray)),
             ("view_ray", Arc::new(view_ray)),
@@ -351,6 +386,16 @@ impl BehaviourBlocks {
         }
         catalogue::register(info)?;
         self.blocks.insert(info.op, (info, Run::Timeline(Arc::new(run))));
+        Ok(())
+    }
+
+    /// [`Game::behaviour`](crate::Game::behaviour).
+    pub fn add_behaviour<T: RustBehaviour>(&mut self, name: &str) -> Result<(), String> {
+        rust_behaviours::register::<T>(name).map_err(|e| e.to_string())?;
+        if self.rust.iter().any(|kind| **kind.name() == *name) {
+            return Err(format!("behaviour `{name}` is given twice"));
+        }
+        self.rust.push(Arc::new(Of::<T>::new(name)));
         Ok(())
     }
 
@@ -472,17 +517,16 @@ fn raycast(cx: &BlockContext<'_>, args: &BlockArgs<'_>) -> Vec<Value<Entity>> {
 /// no graph there): `found` false, the rest none.
 fn find_path(cx: &BlockContext<'_>, args: &BlockArgs<'_>) -> Vec<Value<Entity>> {
     let way = (|| {
-        let (graph, placed) = cx.nav_graph(args.entity("graph")?)?;
+        let graph = args.entity("graph")?;
         let (from, to) = (args.vec3("from")?, args.vec3("to")?);
         let search = NavSearch { mover: args.entity("mover").unwrap_or(cx.me()) };
         let algorithm = args.choice::<NavAlgorithm>("algorithm").unwrap_or_default();
-        let way = match args.text("costs") {
+        let (points, cost) = match args.text("costs") {
             // (A name nothing has: its scene didn't load, or nobody could tell. Then there's no way.)
-            Some(name) => graph.find_path(placed, from, to, algorithm, cx.world.blocks.nav_costs.get(&*name)?(cx, &search))?,
-            None => graph.find_path(placed, from, to, algorithm, |step| step.cost)?,
+            Some(name) => cx.find_path(graph, from, to, algorithm, cx.world.blocks.nav_costs.get(&*name)?(cx, &search))?,
+            None => cx.find_path(graph, from, to, algorithm, |step| step.cost)?,
         };
-        let points = way.nodes.iter().map(|&n| placed.transform_point3(graph.nodes()[n].1)).collect();
-        Some(vec![Value::Bool(true), Value::Points(points), Value::Number(way.cost)])
+        Some(vec![Value::Bool(true), Value::Points(points.into()), Value::Number(cost)])
     })();
     way.unwrap_or_else(|| vec![Value::Bool(false)])
 }

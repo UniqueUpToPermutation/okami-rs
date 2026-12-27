@@ -58,6 +58,9 @@
 //! clear_color = [0.02, 0.02, 0.04] # linear RGB behind everything
 //! ```
 
+// `#[behaviour]`'s code names this crate `::okami_sim`: here too.
+extern crate self as okami_sim;
+
 mod animate;
 mod behaviour_blocks;
 mod behaviours;
@@ -77,6 +80,7 @@ mod remote;
 mod scene2d;
 mod follow;
 mod share;
+mod rust_behaviours;
 mod signals;
 pub mod visualizers;
 pub mod voxel;
@@ -103,11 +107,81 @@ pub use csg::{object_solid, object_solid_cached, registered_face_types, Csg, Csg
 pub use multiplayer::{MULTIPLAYER, MULTIPLAYER_REQUESTS, Multiplayer, MultiplayerMode, MultiplayerRequest};
 pub use navigation::{NavCosts, NavEdge, NavGraph, NavIndex, NavKeeper, NavNode, NavPath, NavSearch, NavStep, StepCost};
 pub use scene2d::Scene2D;
+pub use rust_behaviours::{BehaviourData, Cx, FromSignal, Heard, Keep, Later, Playing, RustBehaviour, Sender, Then, Until};
 pub use remote::{CLIENTS_INPUT, PLAYERS_INPUT, PlayersInput, StepInput};
 pub use follow::{Follow, FollowHost, INPUT_SPARE, InputSpare, Prediction};
 pub use share::{HOSTS_STATE, SHARED_STATE, STATE_HELD, SceneState, ShareState, SharedScene, StateHeld};
 pub use players::{PLAYERS, PlayerChange, Players, ROLE};
 pub use signals::{PLAYER_INPUT, PlayerInput, PlayerSignals, SIGNALS, SignalMail, To};
+/// For `#[behaviour]`'s code.
+#[doc(hidden)]
+pub use {okami_ecs, serde};
+/// `#[behaviour]`: a behaviour written in Rust (docs/design/rust-behaviours.md), instead of as a
+/// graph in a scene file. It goes on a struct, and on its `impl`:
+///
+/// ```
+/// use okami_sim::{BehaviourEnum, Cx, Sender, behaviour};
+///
+/// #[derive(Debug, Clone, Copy, PartialEq, Eq, BehaviourEnum)]
+/// enum Signal {
+///     Open,
+///     Opened,
+///     Close,
+/// }
+///
+/// /// Opens when it's told to, and closes by itself.
+/// #[behaviour]
+/// pub struct Door {
+///     /// Seconds it stays open.
+///     pub open_for: f32,
+///     #[state]
+///     open: bool,
+/// }
+///
+/// impl Default for Door {
+///     fn default() -> Self {
+///         Self { open_for: 2.0, open: false }
+///     }
+/// }
+///
+/// #[behaviour]
+/// impl Door {
+///     #[on(Signal::Open)]
+///     async fn open(&mut self, cx: &mut Cx, by: Sender) {
+///         if self.open {
+///             return;
+///         }
+///         self.open = true;
+///         cx.play_animation("open");
+///         cx.wait(self.open_for).await;
+///         cx.play_animation("close");
+///         self.open = false;
+///         cx.send(by.0, Signal::Opened);
+///     }
+/// }
+/// ```
+///
+/// Given to the sim by [`Game::behaviour`] (`game.behaviour::<Door>("Door")?`), an entity has one by
+/// `[entity.Door]`, with `open_for = 3.0` or whatever else isn't as its `Default` has it.
+///
+/// **The struct** is a component. Its fields are the behaviour's variables, each something it can
+/// [`Keep`]; those marked `#[state]` are for itself, and editors don't show them. It gets `Clone`, `PartialEq`,
+/// `Serialize`, `Deserialize` and `Component` from this; `Default` is for you to write or derive.
+///
+/// **Its functions** are `fn name(&mut self, cx: &mut Cx, ...)`. `#[on(...)]` says what calls one: `start` (once, first),
+/// `tick` (every step), `click`, `mouse_move`, `key`, `text`, or a signal of the game's. The rest of its
+/// arguments are read from what it hears ([`FromSignal`]). Any others are its own.
+///
+/// **An `async fn`** can wait: `.await` a time ([`Cx::wait`]), a timeline ([`Cx::play`]) or a signal
+/// ([`Cx::signal`]). When it goes on, `self` and what `cx` reads are as they are by then. Several can
+/// be waiting at once, also of one function. If the entity goes, what's left never runs. Calling one (`self.open(cx, by)`)
+/// starts it, up to its first wait. There's no future in it: the macro cuts it at its waits into plain data, so
+/// that a wait can be gone back to and sent to others playing. Hence what's asked of it:
+///
+/// - a wait stands by itself: `x.await;` or `let by: Entity = x.await;`;
+/// - a variable needed after one has its type written, one that can be [kept](Keep) (no references);
+/// - `if`, `match`, `while` and `loop` can have waits in them, `for` can't.
+pub use okami_behaviour::behaviour;
 /// What a game's behaviour blocks are described and given with.
 pub use okami_behaviour::{self, BehaviourEnum, NavAlgorithm, SignalName, Value as BehaviourValue, catalogue as behaviour_catalogue};
 

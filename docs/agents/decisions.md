@@ -4431,3 +4431,15 @@ in okami-demos' menu, "as much of this as possible through behaviours").
 - **`max_players` is a game setting** (owner), 4 unless it says otherwise, beside `server_tick_rate`; it was 33, fixed in the code.
 - **`view_ray`** (for the menu's players, in the corner) instead of a way to anchor entities to the window: one more node, and it does for 3D too.
 - **Esc in another's game leaves it first**: on a client `load_scene` does nothing, the host decides the scene.
+
+**2026-12-27: Behaviours in Rust** (owner; [rust-behaviours](../design/rust-behaviours.md)).
+
+- **A behaviour is a component whose functions hear signals**, not a new kind of thing: variables, files, Properties, snapshots
+  and what's sent to others came with that.
+- **`async fn`, cut by a macro into plain data** (owner: "async is very nice"), instead of real futures: those can't be copied,
+  gone back to or sent. The other ways looked at were closures (`cx.then(|me, cx| ...)`: the same trouble) and a function
+  per step, which is what the macro writes.
+- **Types written for what's kept over a wait**: a macro sees no types. It asks only for those needed after one, and says which.
+- **`for` is refused around a wait** rather than half supported: its iterator can't be kept. A `while` can.
+- **Graphs' variables change at once too**, so both kinds go by one rule. okami-demos' camera cleared a variable before using it, relying
+  on the old one; its order is turned round.

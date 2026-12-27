@@ -30,6 +30,8 @@ B1. **Writes land at the end of the step.** Every behaviour reads the
     and applied once, after the last wave. Two writes to the same field in
     one step: the later wave wins, ties by entity order. (Like the rest of
     the ECS: start-of-step reads, staged stores.)
+    **But a behaviour's own variables change at once** (2026-12-27): what follows in the run,
+    and what the entity hears later in the step, finds them so.
 B2. **A signal is sent to an entity**: itself, its parent, its children, an
     entity of its scene by name, or an entity it was given (a signal's
     payload). The receiver handles it if its behaviour has that input;
@@ -153,12 +155,14 @@ from the world, not from the block graph.
    the behaviour's own scene instance), and the `Behaviour`s' variables.
 
 Each run is a pure function of (graph, entity, signal, start-of-step
-world), so the order runs happen in can't change the result: the
+world, the entity's own variables), so the order runs happen in can't change the result: the
 parallelism is free, and a step is deterministic.
 
-One consequence of B1 worth knowing: a variable read twice in one step
-reads its start-of-step value both times, so a behaviour counting the
-signals it gets in one step counts one.
+Variables are the exception to B1 (since 2026-12-27): `set_var` is seen by whatever
+runs after it on that entity, in the same run too, so a behaviour counting the signals it
+gets in one step counts them all. An action that uses a variable's old value goes before the `set_var`.
+
+**Behaviours in Rust** run in the same waves: [rust-behaviours](rust-behaviours.md).
 
 ## 5. Where the code lives (Proposal)
 
@@ -180,7 +184,7 @@ signals it gets in one step counts one.
   different fields of one component in one step both land, but a value
   set by game code is overwritten. Reading any registered component
   through the registry is later.
-- No timers (`delay`), loops over entities, or events from MIDI
+- No timers (`delay`: behaviours in Rust have `cx.wait`), loops over entities, or events from MIDI
   yet (the mouse and keys: §8).
 
 ## 7. Steps

@@ -34,7 +34,7 @@ pub struct MouseMove {
 }
 
 /// A button pressed: the ray from the scene's camera through the pointer.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Click {
     pub button: Button,
     pub origin: Vec3,

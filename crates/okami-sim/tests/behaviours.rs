@@ -28,7 +28,7 @@ impl Component for Level {}
 ///   `done` to its parent; `lamp` then plays `bob` (`button` rising).
 ///   Four waves, one step.
 /// - `pinger` pings itself forever: cut off, the rest unharmed; its count
-///   reads the start-of-step value every time (writes land at the end).
+///   goes on from the ping before (a variable changes at once).
 const SCENE: &str = r#"
 [[entity]]
 name = "spinner"
@@ -151,8 +151,8 @@ fn signals_run_in_waves_and_land_at_the_end_of_the_step() {
         assert_eq!(world.get::<Level>(lamp), Some(&Level { value: 3.0 }), "press → lamp, wave 2");
         assert_eq!(world.get::<Transform>(bulb).unwrap().scale.x, 2.0, "lit → bulb, wave 3");
         assert_eq!(world.get::<Behaviour>(lamp).unwrap().variable(0, 0), okami_behaviour::Value::Number(1.0));
-        // Pinged MAX_WAVES − 1 times, each reading n = 0 as the step began.
-        assert_eq!(world.get::<Behaviour>(pinger).unwrap().variable(0, 0), okami_behaviour::Value::Number(1.0));
+        // Pinged MAX_WAVES − 1 times, each counting on from the last.
+        assert_eq!(world.get::<Behaviour>(pinger).unwrap().variable(0, 0), okami_behaviour::Value::Number(63.0));
         assert_eq!(world.get::<Transform>(button).unwrap().translation.y, 0.0, "bob starts from 0");
     }
     // Step 3: spinner on; nothing pressed again (start is once); bob plays.
@@ -1053,7 +1053,7 @@ add = { op = "set_var", var = "sum", value = { op = "add", a = "sum", b = "look.
     // A new one: it goes on.
     ws.step();
     assert_eq!(var("controller", 0), steps + 6.0);
-    assert_eq!(player().1, after[4].1 + steps + 5.0);
+    assert_eq!(player().1, after[4].1 + steps + 6.0, "counted, then told");
 }
 
 #[test]

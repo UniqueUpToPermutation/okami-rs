@@ -25,6 +25,9 @@ pub use choice::{BehaviourEnum, Choice, SignalName, declare_game_enums, declare_
 /// `#[derive(BehaviourEnum)]`: the trait of that name, for an enum whose
 /// variants hold nothing.
 pub use okami_behaviour_derive::BehaviourEnum;
+/// Documented where it's used from, `okami_sim::behaviour`.
+#[doc(hidden)]
+pub use okami_behaviour_derive::behaviour;
 pub use okami_core::Key;
 pub use graph::{Button, Event, Graph, NavAlgorithm, RESERVED, TRANSFORM_FIELDS, is_path};
 pub use run::{Arg, Effect, MAX_ACTIONS, Resume, Signal, World, resume, run};

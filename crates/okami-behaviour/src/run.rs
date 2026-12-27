@@ -23,6 +23,9 @@ pub trait World {
     fn named(&self, me: Self::Entity, name: &str) -> Option<Self::Entity>;
     /// `me`'s variable `var` (its index in [`Graph::variables`]).
     fn variable(&self, me: Self::Entity, var: usize) -> Value<Self::Entity>;
+    /// Set it: from here on [`variable`](Self::variable) gives this. (The program keeps
+    /// it for good by the run's [`Effect::SetVar`].)
+    fn set_variable(&self, me: Self::Entity, var: usize, value: Value<Self::Entity>);
     /// Where an entity is in the world: translation, rotation, scale.
     fn world_transform(&self, entity: Self::Entity) -> Option<(Vec3, Quat, Vec3)>;
     /// The first child of `entity` tagged `tag`.
@@ -82,7 +85,8 @@ mod key_name {
 }
 
 impl<E> Signal<E> {
-    fn event(&self) -> Event {
+    /// What hears it.
+    pub fn event(&self) -> Event {
         match self {
             Signal::Tick { .. } => Event::Tick,
             Signal::Start => Event::Start,
@@ -160,7 +164,7 @@ struct Run<'a, W: World> {
     world: &'a W,
     me: W::Entity,
     signal: &'a Signal<W::Entity>,
-    /// Each pure node's value, once asked for: the same all run long.
+    /// Each pure node's value, once asked for: the same until a variable is set.
     cache: Vec<Option<Value<W::Entity>>>,
     /// Each pure block's outputs, once asked for.
     outputs: Vec<(usize, Vec<Value<W::Entity>>)>,
@@ -192,6 +196,10 @@ impl<'a, W: World> Run<'a, W> {
                 }
                 Kind::SetVar { var, value } => {
                     let value = self.eval(value);
+                    self.world.set_variable(self.me, *var, value.clone());
+                    // What was worked out may have been from what it was.
+                    self.cache.fill(None);
+                    self.outputs.clear();
                     self.effects.push(Effect::SetVar { var: *var, value });
                 }
                 Kind::Play { animation, stop: false } => self.effects.push(Effect::Play { animation: animation.clone() }),
@@ -399,6 +407,7 @@ mod tests {
         fn variable(&self, _: usize, var: usize) -> Value<usize> {
             self.vars.get(var).cloned().unwrap_or_default()
         }
+        fn set_variable(&self, _: usize, _: usize, _: Value<usize>) {}
         fn world_transform(&self, e: usize) -> Option<(Vec3, Quat, Vec3)> {
             self.transform(e).map(|(t, r, s)| (t + Vec3::Y, r, s))
         }

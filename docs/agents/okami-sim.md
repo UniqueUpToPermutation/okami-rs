@@ -68,7 +68,11 @@ black background while the scene loads).
   `Animator::through` and a `TimelineEnd`; `animate` gives what it moves the
   components `NewTimeline::set` timed (`TimelineEnd::passed`), writes that exact
   pose once it's `finished`, and the step after, `RunBehaviours` despawns
-  it and goes on with the run that waited, `TimelineEnd::resume`), `animate` (`Animate`, `animate.rs`: plays every
+  it and goes on with what waited, `TimelineEnd::then`). Behaviours in Rust
+  (`rust_behaviours.rs`, design/rust-behaviours.md): `Game::behaviour::<T>(name)` adds an `Of<T>`, known to
+  `RunBehaviours` as a `Kind`; an entity's is copied out the first time it hears something in a step (`Held`, in `Working`
+  beside the graphs' variables set), changes through the waves and is written at the end if it differs; its waits are in a
+  `Waits<T::Parts>` beside it. Then `animate` (`Animate`, `animate.rs`: plays every
   `okami_ecs::Animator`, its state machines too: the game's triggers
   applied after its other commands, the blended values written, rotations
   kept near the transforms as last shown (its `transforms` query);
