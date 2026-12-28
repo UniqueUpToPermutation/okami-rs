@@ -569,7 +569,8 @@ pub fn checker(#[default(uv)] uv: Vec2, #[default([8.0, 8.0])] cells: Vec2) -> f
   `tests/shading.rs`): every function at 64 points. But for `hash` and
   what's made of it: it multiplies a sine by 43758, so a last bit that
   differs is another number, and a pattern may differ between a baked
-  texture and a material (as it did as a graph).
+  texture and a material (as it did as a graph). GPUs' sines differ, so
+  the test checks a hash against the sine of the GPU it runs on.
 - Its variables can be seen where a material calls it (§2.6), not where a
   texture does.
 

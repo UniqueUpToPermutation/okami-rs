@@ -298,6 +298,8 @@ fn functions_in_rust_say_the_same_on_the_gpu() {
     const POINTS: usize = 64;
     /// The table of hashes: cells from -1, across and down.
     const CELLS: usize = 128;
+    /// What a hash's point is dotted with, then its sine taken.
+    const SINES: [Vec2; 2] = [Vec2::new(127.1, 311.7), Vec2::new(269.5, 183.3)];
     let gpu = gpu();
     let library = Library::new(EngineOnly);
     let mut seed = 1u32;
@@ -316,10 +318,11 @@ fn functions_in_rust_say_the_same_on_the_gpu() {
         let read = library.function(&format!("engine:functions/{name}")).unwrap();
         let wgsl = read.wgsl.as_ref().unwrap();
         // A hash multiplies a sine by 43758: a last bit that differs is
-        // another number. So one is tried where that's little (a small
-        // point), and what uses one gets it from a table made here.
+        // another number, and GPUs' sines do differ (Direct3D lets one be
+        // 0.0008 off). So one is checked against the GPU's own sine, and
+        // what uses one gets it from a table made here.
         let is_hash = name.starts_with("hash");
-        let scale = if is_hash { 0.01 } else { 1.9 };
+        let scale = if is_hash { 0.002 } else { 1.9 };
 
         let mut given: Vec<Vec4> = (0..POINTS * read.inputs.len()).map(|_| Vec4::from_array([(); 4].map(|_| random() * scale))).collect();
         let (mut values, mut here) = (Vec::new(), Vec::new());
@@ -351,7 +354,30 @@ fn functions_in_rust_say_the_same_on_the_gpu() {
                 v
             })));
         }
-        let there = compute(&gpu, &text, &values, &given);
+        if is_hash {
+            // The sines the hashes are made of, after them.
+            let sine = |x: f32, y: f32, at: usize| format!("sin(dot(given[{at}].xy, vec2<f32>({x:?}, {y:?})))");
+            values.extend((0..POINTS).map(|at| {
+                let [a, b] = SINES.map(|by| sine(by.x, by.y, at));
+                format!("vec4<f32>({a}, {b}, 0.0, 0.0)")
+            }));
+        }
+        let mut there = compute(&gpu, &text, &values, &given);
+        if is_hash {
+            let sines = there.split_off(POINTS);
+            for (at, ((there, (_, here)), sines)) in there.iter().zip(&here).zip(&sines).enumerate() {
+                for (k, here) in here.floats().iter().enumerate() {
+                    let (gpus, ours) = (sines[k], given[at].truncate().truncate().dot(SINES[k]).sin());
+                    assert!((gpus - ours).abs() < 1e-3, "{name}: the GPU's sine is {gpus}, not {ours}");
+                    for (hash, sine, whose) in [(there[k], gpus, "the GPU's"), (*here, ours, "Rust's")] {
+                        // A fraction wraps round: 0.999 is next to 0.001.
+                        let apart = (hash - sine * 43758.547).rem_euclid(1.0);
+                        assert!(apart.min(1.0 - apart) < 0.05, "{name}: {whose} is {hash}, of a sine of {sine}");
+                    }
+                }
+            }
+            continue;
+        }
         let apart: Vec<f32> = there
             .iter()
             .zip(&here)
@@ -360,13 +386,7 @@ fn functions_in_rust_say_the_same_on_the_gpu() {
                 here.floats().iter().enumerate().map(part).collect::<Vec<_>>()
             })
             .collect();
-        if is_hash {
-            // Where a fraction wraps round, 0.999 is 0.001: few points.
-            let near = apart.iter().filter(|d| **d < 0.05).count();
-            assert!(near * 20 > apart.len() * 19, "{name}: only {near} of {} values agree", apart.len());
-        } else {
-            let worst = apart.iter().copied().fold(0.0, |a: f32, b| if b.is_nan() { f32::INFINITY } else { a.max(b) });
-            assert!(worst < 1e-3, "{name}: {worst} apart");
-        }
+        let worst = apart.iter().copied().fold(0.0, |a: f32, b| if b.is_nan() { f32::INFINITY } else { a.max(b) });
+        assert!(worst < 1e-3, "{name}: {worst} apart");
     }
 }
