@@ -50,20 +50,23 @@ pub const BOUNDS_DRAW: Tag<DebugDraw> = Tag::named("okami_visual::render::bounds
 pub const MAX_FRUSTUMS: usize = 64;
 
 /// How visibility works, for tests and examples: a project always culls, and
-/// shows the bounds by VS Code's *Culling bounds* visualizer.
+/// shows the boxes by VS Code's *Culling bounds* and *Culling bounds (TLAS)*
+/// visualizers.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct VisibilitySettings {
     /// Draw in each view only what it sees. Off: every view draws
     /// everything (to compare: the picture is the same, only slower).
     pub cull: bool,
-    /// Draw the bounding volume tree as debug drawing: its inner boxes
-    /// tinted by height, the entities' boxes in green.
+    /// Draw each entity's own box as debug drawing, in green.
     pub show_bounds: bool,
+    /// Draw the bounding volume tree as debug drawing: its leaves (the
+    /// entities' boxes, enlarged) in yellow, its branches tinted by height.
+    pub show_tree: bool,
 }
 
 impl VisibilitySettings {
-    /// The defaults, usable in a `const`: culling on, the tree not shown.
-    pub const DEFAULT: Self = Self { cull: true, show_bounds: false };
+    /// The defaults, usable in a `const`: culling on, nothing shown.
+    pub const DEFAULT: Self = Self { cull: true, show_bounds: false, show_tree: false };
 }
 
 impl Default for VisibilitySettings {
@@ -106,6 +109,9 @@ pub struct SceneBounds {
 
 struct Entry {
     proxy: ProxyId,
+    /// Its box as it is (the tree's is enlarged, so that a small move
+    /// changes nothing in it): only to be shown.
+    aabb: Aabb,
     sources: Sources,
     /// The tree it's in: its scene's (`None`: the top's).
     scene: Option<Entity>,
@@ -189,6 +195,12 @@ impl SceneBounds {
     /// Every entity with a box.
     pub fn entities(&self) -> impl Iterator<Item = Entity> + '_ {
         self.entries.keys().copied()
+    }
+
+    /// Every entity's own box, with its scene's root (`None`: the entity is
+    /// a root itself), in no order.
+    pub fn boxes(&self) -> impl Iterator<Item = (Entity, Option<Entity>, Aabb)> + '_ {
+        self.entries.iter().map(|(&entity, entry)| (entity, entry.scene, entry.aabb))
     }
 
     /// `entity`'s box in its tree (enlarged: see [`DynamicTree`]).
@@ -276,13 +288,14 @@ impl SceneBounds {
             match self.entries.get_mut(&entity) {
                 Some(entry) => {
                     entry.sources = draw.sources;
+                    entry.aabb = draw.aabb;
                     if let Some(tree) = self.trees.get_mut(&scene) {
                         tree.move_proxy(entry.proxy, draw.aabb);
                     }
                 }
                 None => {
                     let proxy = self.trees.entry(scene).or_default().insert(draw.aabb, entity);
-                    self.entries.insert(entity, Entry { proxy, sources: draw.sources, scene });
+                    self.entries.insert(entity, Entry { proxy, aabb: draw.aabb, sources: draw.sources, scene });
                 }
             }
         }
@@ -587,9 +600,11 @@ fn drawn_entities(world: &okami_ecs::World) -> impl Iterator<Item = (Entity, Ent
     world.entities().filter(|&e| !world.is_hidden(e)).map(|e| (e, world.scene_of(e)))
 }
 
-/// Draws the bounding volume tree while VS Code's Debugging tab has *Culling
-/// bounds* on (or [`VisibilitySettings::show_bounds`]): every inner box, tinted by its
-/// height (blue low, magenta high), and every entity's box in green; and,
+/// Draws what's culled by, while VS Code's Debugging tab has it on: *Culling
+/// bounds* (or [`VisibilitySettings::show_bounds`]), every entity's own box
+/// in green; *Culling bounds (TLAS)* (or [`VisibilitySettings::show_tree`]),
+/// the bounding volume tree: its leaves, those boxes enlarged, in yellow,
+/// and every branch tinted by its height (blue low, magenta high). And,
 /// whenever the scene has a [`CullCamera`](crate::CullCamera), the
 /// frustum it culls with, in orange. As debug drawing (output tag
 /// [`BOUNDS_DRAW`], drawn with the sim's).
@@ -624,48 +639,65 @@ impl Block for ShowBounds {
                 draw.scene(view.scene.unwrap_or(camera)).frustum(view_proj, glam::Vec4::new(1.0, 0.55, 0.1, 1.0));
             }
         }
-        if !frame.visibility.show_bounds && !self.shown.has(visualizers::BOUNDS) {
+        let show_bounds = frame.visibility.show_bounds || self.shown.has(visualizers::BOUNDS);
+        let show_tree = frame.visibility.show_tree || self.shown.has(visualizers::BOUNDS_TREE);
+        if !show_bounds && !show_tree {
             return;
         }
         let bounds = io.read(self.bounds);
-        let leaf = glam::Vec4::new(0.2, 1.0, 0.3, 1.0);
-        let branch = |height: u32, tallest: f32| {
-            let t = height as f32 / tallest;
-            glam::Vec4::new(0.3 + 0.7 * t, 0.4 * (1.0 - t), 1.0, 0.35 + 0.4 * t)
-        };
-        for (root, tree) in bounds.trees() {
-            let tallest = tree.height().max(1) as f32;
-            match root {
-                // A scene's tree, whole, in its scene.
-                Some(root) => {
-                    let scene = draw.scene(root);
-                    tree.for_each_node(|aabb, height| {
-                        scene.aabb(aabb.min, aabb.max, if height == 0 { leaf } else { branch(height, tallest) });
-                    });
+        if show_tree {
+            draw_trees(&mut draw, &bounds);
+        }
+        // Last, over the tree's leaves (a little bigger).
+        if show_bounds {
+            let mut boxes: Vec<_> = bounds.boxes().collect();
+            boxes.sort_unstable_by_key(|&(entity, ..)| entity); // the same order every frame
+            for (entity, scene, aabb) in boxes {
+                draw.scene(scene.unwrap_or(entity)).aabb(aabb.min, aabb.max, glam::Vec4::new(0.2, 1.0, 0.3, 1.0));
+            }
+        }
+    }
+}
+
+/// Every tree of `bounds`: its leaves yellow, its branches tinted by height.
+fn draw_trees(draw: &mut DebugDraw, bounds: &SceneBounds) {
+    let leaf = glam::Vec4::new(1.0, 0.85, 0.2, 1.0);
+    let branch = |height: u32, tallest: f32| {
+        let t = height as f32 / tallest;
+        glam::Vec4::new(0.3 + 0.7 * t, 0.4 * (1.0 - t), 1.0, 0.35 + 0.4 * t)
+    };
+    for (root, tree) in bounds.trees() {
+        let tallest = tree.height().max(1) as f32;
+        match root {
+            // A scene's tree, whole, in its scene.
+            Some(root) => {
+                let scene = draw.scene(root);
+                tree.for_each_node(|aabb, height| {
+                    scene.aabb(aabb.min, aabb.max, if height == 0 { leaf } else { branch(height, tallest) });
+                });
+            }
+            // The top-level entities' shared tree: each leaf a scene of
+            // its own, drawn in it; the branches span those scenes, so
+            // they go with the last leaf's (a view of the whole world,
+            // where they mean something, draws every scene's).
+            None => {
+                let Some(all) = tree.root_bounds() else { continue };
+                let mut leaves = Vec::new();
+                tree.query_aabb(all, &mut okami_geometry::QueryStack::default(), |id, entity| {
+                    leaves.extend(tree.fat_aabb(id).map(|aabb| (entity, aabb)));
+                });
+                let Some(&(last, _)) = leaves.last() else { continue };
+                for &(entity, aabb) in &leaves {
+                    draw.scene(entity).aabb(aabb.min, aabb.max, leaf);
                 }
-                // The top-level entities' shared tree: each leaf a scene of
-                // its own, drawn in it; the branches span those scenes, so
-                // they go with the last leaf's (a view of the whole world,
-                // where they mean something, draws every scene's).
-                None => {
-                    let Some(all) = tree.root_bounds() else { continue };
-                    let mut leaves = Vec::new();
-                    tree.query_aabb(all, &mut okami_geometry::QueryStack::default(), |id, entity| {
-                        leaves.extend(tree.fat_aabb(id).map(|aabb| (entity, aabb)));
-                    });
-                    let Some(&(last, _)) = leaves.last() else { continue };
-                    for &(entity, aabb) in &leaves {
-                        draw.scene(entity).aabb(aabb.min, aabb.max, leaf);
+                // Then the branches, over the leaves (scenes' drawing is
+                // drawn in the order they were first drawn into).
+                let scene = draw.scene(last);
+                tree.for_each_node(|aabb, height| {
+                    if height > 0 {
+                        scene.aabb(aabb.min, aabb.max, branch(height, tallest));
                     }
-                    // Then the branches, over the leaves (scenes' drawing is
-                    // drawn in the order they were first drawn into).
-                    let scene = draw.scene(last);
-                    tree.for_each_node(|aabb, height| {
-                        if height > 0 {
-                            scene.aabb(aabb.min, aabb.max, branch(height, tallest));
-                        }
-                    });
-                }
+                });
             }
         }
     }
@@ -743,6 +775,10 @@ mod tests {
         scene.update(&mut bounds, []);
         assert!(bounds.contains(b));
         assert!(bounds.fat_aabb(b).unwrap().contains_point(Vec3::new(20.0, 0.0, 0.0)));
+        // Its own box is as big as it is, where it is now; the tree's holds it.
+        let (.., own) = bounds.boxes().find(|&(e, ..)| e == b).unwrap();
+        assert_eq!((own.center(), own.size()), (Vec3::new(20.0, 0.0, 0.0), Vec3::ONE));
+        assert!(bounds.fat_aabb(b).unwrap().contains(own));
 
         // a moves, but nobody says so: its box stays (only changes are read).
         scene.placed.get_mut(&a).unwrap().1 = at(50.0);

@@ -126,7 +126,8 @@ Debug Visualizers…*), in running games and the scene editor alike:
 | `navigation` | every `NavGraph`: nodes, and edges joining them | `DrawVisualizers` (okami-sim) |
 | `colliders` | every `Collider`'s shape | `DrawVisualizers` |
 | `collision_trees` | each scene's TLAS in the sim's collision world (leaves yellow, branches magenta to blue by height), carried into the world by its scene's placement | `DrawVisualizers` (`draw_collision_trees`) |
-| `bounds` | the renderer's tree of boxes | `ShowBounds` (okami-visual) |
+| `bounds` | the box the renderer culls each entity by, green | `ShowBounds` (okami-visual) |
+| `bounds_tree` | the renderer's tree of those boxes (leaves, enlarged, yellow; branches by height) | `ShowBounds` |
 
 The extension sends all that's on (`visualizers`,
 [okami-vscode](../agents/okami-vscode.md)); the connection, or the scene

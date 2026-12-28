@@ -22,8 +22,10 @@ pub const NAVIGATION: &str = "navigation";
 pub const COLLIDERS: &str = "colliders";
 /// The collision world's trees: each scene's TLAS.
 pub const COLLISION_TREES: &str = "collision_trees";
-/// The bounding volume tree the renderer culls with.
+/// The box the renderer culls each entity by.
 pub const BOUNDS: &str = "bounds";
+/// The bounding volume tree it finds them with.
+pub const BOUNDS_TREE: &str = "bounds_tree";
 
 impl Visualizers {
     pub fn has(&self, name: &str) -> bool {
