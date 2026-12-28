@@ -26,6 +26,7 @@ use glam::Vec4;
 use crate::{
     Ambient, Camera, CullCamera, EditorIcon, Light, Param, ParamType, Transform,
     params::{ParamName, ParamValue},
+    particles::ParticleEmitter,
     skinned_mesh::SkinnedDraw,
     sprite::SpriteDraw,
     static_mesh::MeshDraw,
@@ -125,7 +126,7 @@ pub(crate) fn white() -> glam::Vec4 {
 }
 
 /// Register the scene's components that scene files can hold
-/// (`MeshDraw`, `SkinnedDraw`, `SpriteDraw`, `TextDraw`, `TextString`,
+/// (`MeshDraw`, `SkinnedDraw`, `SpriteDraw`, `TextDraw`, `TextString`, `ParticleEmitter`,
 /// `Pose`, `Camera`, `CullCamera`, `Sky`, `EditorIcon`) in `registry`, under their type names. [`register`](crate::register)
 /// does it for the global one.
 pub fn register_components(registry: &mut ComponentRegistry) -> Result<(), ComponentError> {
@@ -133,6 +134,7 @@ pub fn register_components(registry: &mut ComponentRegistry) -> Result<(), Compo
     registry.add::<SkinnedDraw>("SkinnedDraw")?;
     registry.add::<SpriteDraw>("SpriteDraw")?;
     registry.add::<TextDraw>("TextDraw")?;
+    registry.add::<ParticleEmitter>("ParticleEmitter")?;
     registry.add::<TextString>("TextString")?;
     registry.add::<Pose>("Pose")?;
     registry.add_state::<InstanceValues>("InstanceValues")?;
@@ -161,6 +163,7 @@ const DRAW_DEFAULTS: &[(&str, &str)] = &[
         "size = [1.0, 1.0]\nanchor = [0.5, 0.5]\nspin = 0.0\nuv_rect = [0.0, 0.0, 1.0, 1.0]\ncolor = [1.0, 1.0, 1.0, 1.0]\nbillboard = \"fixed\"",
     ),
     ("TextDraw", "color = [1.0, 1.0, 1.0, 1.0]\nsize = 1.0\nalign = \"left\""),
+    ("ParticleEmitter", crate::particles::DEFAULTS),
 ];
 
 impl TextString {
@@ -343,6 +346,7 @@ pub type RenderSet = (
     Light,
     Ambient,
     okami_ecs::Jump,
+    ParticleEmitter,
 );
 
 /// What changed in the scene since the previous frame: the message from
@@ -375,6 +379,8 @@ pub type SkinnedQuery =
     Query<(Shown<SkinnedDraw>, Option<Shown<WorldTransform>>, Option<Shown<Pose>>, Option<Shown<InstanceValues>>)>;
 /// Sprites.
 pub type SpriteQuery = Query<(Shown<SpriteDraw>, Option<Shown<WorldTransform>>, Option<Shown<InstanceValues>>)>;
+/// What gives off particles.
+pub type EmitterQuery = Query<(ParticleEmitter, Option<Shown<WorldTransform>>, Option<Shown<InstanceValues>>)>;
 /// Texts (those that have a string).
 pub type TextQuery = Query<(Shown<TextDraw>, TextString, Option<Shown<WorldTransform>>, Option<Shown<InstanceValues>>)>;
 
@@ -405,6 +411,10 @@ mod tests {
             assert_eq!(with("MeshDraw", mesh).try_into::<MeshDraw>().unwrap(), bare(mesh).try_into::<MeshDraw>().unwrap());
             let sprite = "material = \"a.material\"";
             assert_eq!(with("SpriteDraw", sprite).try_into::<SpriteDraw>().unwrap(), bare(sprite).try_into::<SpriteDraw>().unwrap());
+            assert_eq!(
+                with("ParticleEmitter", sprite).try_into::<ParticleEmitter>().unwrap(),
+                bare(sprite).try_into::<ParticleEmitter>().unwrap()
+            );
             let text = "font = \"a.font\"\nmaterial = \"a.material\"";
             assert_eq!(with("TextDraw", text).try_into::<TextDraw>().unwrap(), bare(text).try_into::<TextDraw>().unwrap());
         });

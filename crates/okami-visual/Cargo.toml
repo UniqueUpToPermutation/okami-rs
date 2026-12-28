@@ -104,6 +104,10 @@ test = true
 
 # Ambient light (ambient.md): balls by roughness and metalness, lit by it alone.
 [[example]]
+name = "particles"
+test = true
+
+[[example]]
 name = "ambient"
 test = true
 

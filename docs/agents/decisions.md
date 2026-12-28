@@ -4463,6 +4463,15 @@ Owner: "can you also convert triplanar?" ([materials](../design/materials.md) §
   works per vertex too, as a graph's `sample` does. A shader has both stages, so there the function is written a second time,
   reading the top mip.
 
+## 2026-12-27: Particles, moved by a compute shader
+
+Owner: a compute shader updates them; no scrubbing on the timeline ("too complicated"); basic. ([particles](../design/particles.md).)
+
+- **Stepped, not worked out from age**: swirling air has no formula for where a particle is.
+- **Written as sprites' instances**, so sprite materials and pipelines draw them: no shader kind, no new material domain.
+- **A ring of slots, births counted on the CPU**: no free list or indirect draws, and oldest-first order for nothing.
+- **Not order-independent transparency**: additive ones need no order; sorting on the GPU first, if smoke asks for it.
+
 ## 2026-12-27: A variable of a function, seen
 
 Owner: functions in code, but "I still like the ability to be able to look at the output of a variable in the properties

@@ -58,6 +58,9 @@ pub trait Example: 'static {
     /// Simulation time (seconds) captured by the golden-image test, which
     /// simulates frames at a steady [`GOLDEN_FPS`] up to it.
     const GOLDEN_TIME: f64 = 1.0;
+    /// The golden-image test draws every frame up to it, not just the last:
+    /// for what the renderer moves itself, frame by frame (particles).
+    const GOLDEN_DRAWS_ALL: bool = false;
 
     /// The passes its render workstream has: every one for a scene, one
     /// for an example testing a pass block on its own.

@@ -69,6 +69,7 @@ mod instancing;
 mod light;
 mod color_pass;
 mod params;
+pub mod particles;
 pub mod runtime;
 mod scene;
 mod shader;
@@ -116,13 +117,16 @@ pub use params::{Param, ParamInfo, ParamKind, ParamType};
 pub use runtime::{Passes, RenderBegin, RenderParallel};
 pub use scene::{
     AmbientQuery, CameraQuery, CullCameraQuery, GlobalsQuery, InstanceValues, LightQuery, MaterialValues, MeshQuery, Pose, RenderDelta, RenderSceneGlobals,
-    RenderSet, SkinnedQuery, Sky, SkyQuery, SpriteQuery, TextQuery, TextString, register_components,
+    EmitterQuery, RenderSet, SkinnedQuery, Sky, SkyQuery, SpriteQuery, TextQuery, TextString, register_components,
 };
 pub use shader::{GLOBALS_WGSL, ID_FORMAT, Variant, compose_shader};
 pub use skinned_mesh::{
     SKINNED_COLOR, SKINNED_ID, SKINNED_SHADOW, SkinnedColorPass, SkinnedIdPass, SkinnedPrep, SkinnedRenderer, SkinnedShadow,
 };
 pub use sky::{SKY_COLOR, SkyColorPass, SkyPrep, SkyRenderer};
+pub use particles::{
+    PARTICLE_COLOR, PARTICLE_ID, ParticleColorPass, ParticleEmitter, ParticleIdPass, ParticlePrep, ParticleRenderer,
+};
 pub use sprite::{SPRITE_COLOR, SPRITE_ID, SpriteColorPass, SpriteIdPass, SpritePrep, SpriteRenderer};
 pub use static_mesh::{MESH_COLOR, MESH_ID, MESH_SHADOW, MeshColorPass, MeshIdPass, MeshPrep, MeshRenderer, MeshShadow};
 pub use target::{AwaitDisplay, CONTEXT, FrameTarget, FrameTargets, OffscreenTarget, SURFACE, TARGET, TARGETS, Target, TargetMail, WINDOW_IMAGE, Wanted, WindowImage, WindowSurface};

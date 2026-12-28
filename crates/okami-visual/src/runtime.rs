@@ -95,7 +95,7 @@ use okami_engine::{
 use serde::Deserialize;
 
 use crate::{
-    BoundsTree, ColorPass, Frame, GpuUploader, IdPass, Picks, ShadowSettings, ShowBounds, TonemapPass, Visibility,
+    BoundsTree, ColorPass, Frame, GpuUploader, IdPass, ParticleRenderer, Picks, ShadowSettings, ShowBounds, TonemapPass, Visibility,
     VisibilitySettings,
     debug::{AwaitDebugDraw, DebugRenderer}, RenderDelta, SkyRenderer, SpriteRenderer, Target, TextRenderer,
     skinned_mesh::{SkinnedDraw, SkinnedRenderer}, static_mesh::{MeshDraw, MeshRenderer},
@@ -450,15 +450,17 @@ pub struct Passes {
     pub skinned: bool,
     pub sprites: bool,
     pub texts: bool,
+    /// Particles (design/particles.md).
+    pub particles: bool,
     /// Debug drawing (design/debug-draw.md).
     pub debug: bool,
 }
 
 impl Passes {
     /// Every pass.
-    pub const ALL: Self = Self { sky: true, meshes: true, skinned: true, sprites: true, texts: true, debug: true };
+    pub const ALL: Self = Self { sky: true, meshes: true, skinned: true, sprites: true, texts: true, particles: true, debug: true };
     /// None (add the ones wanted: `Passes { sky: true, ..Passes::NONE }`).
-    pub const NONE: Self = Self { sky: false, meshes: false, skinned: false, sprites: false, texts: false, debug: false };
+    pub const NONE: Self = Self { sky: false, meshes: false, skinned: false, sprites: false, texts: false, particles: false, debug: false };
 }
 
 impl Default for Passes {
@@ -473,7 +475,7 @@ impl Default for Passes {
 /// [`Frame`] works out what this frame needs (camera, lights, the shadow
 /// map), [`BoundsTree`] keeps the meshes' boxes in a tree and
 /// [`Visibility`] works out what each view sees, then one block per kind of thing (sky, meshes, skinned meshes,
-/// sprites, text, debug drawing), side by side, gets its draws ready and
+/// sprites, text, particles, debug drawing), side by side, gets its draws ready and
 /// draws them in each pass it takes part in (a sub-block per pass);
 /// [`ColorPass`] plays the kinds' colour in HDR in one render pass,
 /// [`TonemapPass`] brings that to the target, and on a click ([`Picks`])
@@ -496,6 +498,7 @@ pub struct RenderParallel {
     pub skinned: Option<Child<SkinnedRenderer>>,
     pub sprites: Option<Child<SpriteRenderer>>,
     pub texts: Option<Child<TextRenderer>>,
+    pub particles: Option<Child<ParticleRenderer>>,
     pub debug: Option<Child<DebugRenderer>>,
     pub color: Child<ColorPass>,
     /// Brings the colour pass's HDR picture to the target, and shows it.
@@ -526,6 +529,7 @@ impl RenderParallel {
             skinned: None,
             sprites: None,
             texts: None,
+            particles: None,
             debug: None,
             color: Child::default(),
             tonemap: Child::default(),
@@ -562,6 +566,7 @@ impl Block for RenderParallel {
         self.skinned = passes.skinned.then(|| r.child("skinned meshes", SkinnedRenderer::default()));
         self.sprites = passes.sprites.then(|| r.child("sprites", SpriteRenderer::default()));
         self.texts = passes.texts.then(|| r.child("text", TextRenderer::default()));
+        self.particles = passes.particles.then(|| r.child("particles", ParticleRenderer::default()));
         self.debug = passes.debug.then(|| r.child("debug drawing", DebugRenderer::default()));
         self.color = r.child("color pass", ColorPass::default());
         self.tonemap = r.child("tone mapping", TonemapPass::default());

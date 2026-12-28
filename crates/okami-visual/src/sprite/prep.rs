@@ -52,6 +52,9 @@ impl SpriteRaw {
     }
 }
 
+/// One sprite's instance, in bytes (particles write theirs on the GPU).
+pub(crate) const INSTANCE_SIZE: u64 = size_of::<SpriteRaw>() as u64;
+
 const SPRITE_ATTRIBUTES: [wgpu::VertexAttribute; 11] = wgpu::vertex_attr_array![
     0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x4, // model matrix columns
     4 => Float32x4, // color

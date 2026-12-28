@@ -17,7 +17,7 @@ use okami_asset::{Material, Resource};
 use glam::{Mat4, Vec2, Vec3, Vec4};
 use okami_geometry::Aabb;
 
-pub(crate) use prep::VERTEX_BUFFERS;
+pub(crate) use prep::{INSTANCE_SIZE, VERTEX_BUFFERS};
 pub use prep::SpritePrep;
 pub use renderer::{SPRITE_COLOR, SPRITE_ID, SpriteColorPass, SpriteIdPass, SpriteRenderer};
 
