@@ -1,0 +1,19 @@
+[generators.floor]
+# The floor: a grey checker of half-metre squares, lit by the preview's
+# lights.
+
+[generators.floor.nodes]
+# 0 or 1 by square: the squares' indices, added, odd or even.
+cells   = { op = "add", a = { op = "floor", x = { op = "mul", a = "world_position.x", b = 2.0 } }, b = { op = "floor", x = { op = "mul", a = "world_position.z", b = 2.0 } } }
+checker = { op = "step", edge = 0.5, x = { op = "fract", x = { op = "mul", a = "cells", b = 0.5 } } }
+shade   = { op = "mix", a = [0.20, 0.20, 0.21], b = [0.32, 0.32, 0.34], t = "checker" }
+lit     = { op = "engine:functions/lambert", base_color = "shade" }
+
+[generators.floor.comments]
+what = { text = "The preview's floor: a grey checker of half-metre squares, lit by the preview's lights." }
+ambient = { text = "Never quite dark: a quarter of its colour on top.", node = "output.material.color" }
+
+[generators.floor.outputs.material]
+kind = "material"
+domain = "mesh"
+color = { op = "add", a = "lit.color", b = { op = "mul", a = "shade", b = 0.25 } }

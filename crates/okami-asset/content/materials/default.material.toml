@@ -1,4 +1,4 @@
-# The engine's default material (`engine:materials/default.gen.toml#default.material`):
+# The engine's default material (`engine:materials/default.material.toml`):
 # what a mesh with no material of its own is drawn in. A purple and orange
 # checker, so it's plain it hasn't got one yet, lit like everything else.
 

@@ -30,7 +30,7 @@ CB2. **Tiles are edited in a tile grid in the Properties view**: selecting
      click one, pick its type, fill in its name and properties. A tile left
      blank is no brush.
 CB3. **A `brushes` output is a brush set**, named by path as any output
-     (`platformer.gen.toml#tiles.brushes`). A grid's `sets` names such
+     (`platformer/tiles.brushes.toml`). A grid's `sets` names such
      outputs; its palette names brushes in them by name (`coin`). Brushes
      registered in Rust (`pixel_brush_fn`, `voxel_brush`) keep working.
 CB4. **2D first**: pixel grids, the platformer moved into content. Voxel
@@ -50,7 +50,7 @@ CB4. **2D first**: pixel grids, the platformer moved into content. Voxel
 ## 2. The file
 
 ```toml
-# content/platformer.gen.toml
+# content/platformer/tiles.brushes.toml
 [generators.tiles.parameters]
 image = { type = "texture", default = "icons/platformer.png" }
 
@@ -87,7 +87,7 @@ The scene names the set:
 
 ```toml
 [entity.PixelGrid]
-sets = ["platformer.gen.toml#tiles.brushes"]
+sets = ["platformer/tiles.brushes.toml"]
 palette = { 1 = "ground", 2 = "dirt", 4 = "coin" }
 ```
 
@@ -145,7 +145,7 @@ uv_rect = [0.751953, 0.001953, 0.998047, 0.498047]   # half a texel in, when the
 properties = { value = 1 }
 ```
 
-The redirect names it by part, so `platformer.gen.toml#tiles.brushes`
+The redirect names it, so `platformer/tiles.brushes.toml`
 loads as a **`BrushSet`** asset (okami-asset): its brushes, the material
 loaded (a `#` name resolved in the generator file that made it), the
 texture's name (for icons).
@@ -235,7 +235,7 @@ texture's name (for icons).
 4. **Inspector**: the tileset node drawn; the tile grid in Properties,
    editing the file.
 5. **okami-demos**: the platformer's tiles as content brushes. Built:
-   `platformer.gen.toml`'s `tiles` generator; ground, dirt and brick the
+   `platformer/tiles.brushes.toml`; ground, dirt and brick the
    engine's `collider` (a box per cell: the runner doesn't snag on their
    seams, `tests/play.rs`), the coin, spike and flag the game's `pickup`
    (`value`), `hazard` and `goal`; its chunk generator gone. The editor

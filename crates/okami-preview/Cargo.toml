@@ -1,18 +1,13 @@
 [package]
 name = "okami-preview"
-description = "The material preview: a material drawn by the real renderer, offscreen, on a stand-in scene for its domain (a material ball, a swaying tube, sprites, text, the sky); frames streamed to the VS Code material inspector."
+description = "The material preview: a material drawn by the real renderer, offscreen, on a stand-in scene for its domain (a material ball, a swaying tube, sprites, text, the sky); frames streamed to the VS Code inspector by the project's helper (okami-editor)."
 edition.workspace = true
 version.workspace = true
 license.workspace = true
 publish = false
 
-[[bin]]
-# Run by the extension (tools/okami-vscode/materialPreview.js) through cargo.
-name = "okami-material-preview"
-path = "src/bin/okami-material-preview.rs"
-
 [dependencies]
-# The renderer's blocks, in a render workstream of its own drawing
+# The renderer's blocks, in the helper's render workstream drawing
 # offscreen, fed by the preview workstream's deltas.
 okami-visual.workspace = true
 okami-block.workspace = true

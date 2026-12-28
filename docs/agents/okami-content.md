@@ -19,7 +19,7 @@ library and the `okami-content-builder` executable (`src/bin/`).
   `ContentError`, `Importers` (`builtin()` = texture, font, shader (no
   sources: it loads the registry's generated shaders),
   material and mesh (no sources: generators' outputs), skeleton,
-  generator (`.gen.toml` libraries, and a scene's generators: every
+  generator (generator files, `.mesh.toml`, `.gen.toml`..., and a scene's generators: every
   generated texture, material and mesh is an output of one,
   scene-generators.md), scene (`okami_ecs::PrefabImporter`: content depends on
   okami-ecs for it); `add::<I>()`). `AnyImporter::handles(file_name)`
@@ -82,11 +82,10 @@ library and the `okami-content-builder` executable (`src/bin/`).
   `@meshes/<key>.mesh` (a generator's outputs, by what each computes:
   the generator file's own output is a redirect, a part per output,
   which `load` follows to the part after a `#`:
-  `textures.gen.toml#rock.normal`, `scenes/main.scene.toml#blob.material`
+  `textures/rock.texture.toml#rock.normal`, `scenes/main.scene.toml#blob.material`
   (read from `main.scene.toml.gen`, `compiled_extension::<I>`)). A
-  `.gen.toml` with `[[entity]]` tables is warned about. A leftover `.material.toml`,
-  `.texture.toml` or `.mesh.toml` is warned about (plan.rs: they're
-  generators' outputs now).
+  `.gen.toml` with `[[entity]]` tables is warned about. So is a file
+  named by a kind it doesn't make (`odd.material.toml` making a mesh).
 - `describe.rs`: parameters described for editors: `ImporterProperties`
   (an `Importer` extension trait, since the schema is protocol types;
   `Importers::add` needs it; implemented here for the built-in importers).

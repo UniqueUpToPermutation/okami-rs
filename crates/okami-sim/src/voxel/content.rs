@@ -24,7 +24,7 @@ use okami_visual::{
     Transform,
     okami_asset::{
         ContentPort, LoadState, Material, Resource,
-        import::{BrushSet, ContentBrush, Piece, Quarter, TileVariant},
+        import::{BrushSet, ContentBrush, Piece, Quarter, TileVariant, is_content_set},
         registry,
     },
     sprite::SpriteDraw,
@@ -341,7 +341,7 @@ impl<D: Dim> ContentBrushes<D> {
     /// requested if new; `None` while any is loading.
     fn sets_of(&mut self, grid: &Grid<D>) -> Option<Vec<Resource<BrushSet>>> {
         let mut out = Vec::new();
-        for path in grid.sets.iter().filter(|s| s.contains('#')) {
+        for path in grid.sets.iter().filter(|s| is_content_set(s)) {
             let resource = match self.sets.get(path) {
                 Some(r) => r.clone(),
                 None => {

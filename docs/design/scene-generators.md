@@ -57,6 +57,17 @@ G13. **A scene's generators are in its `.scene.toml`; libraries are
     is a library, named by path. The `[parameters]` a placement sets live
     beside the generators that read them. (The companion `A.gen.toml`
     beside a scene, built first, is gone.)
+G14. **One graph a file, named by its kind** (owner, 2026-12-28): outside
+    scenes, assets are files in folders, `blocks/player.mesh.toml` and
+    `blocks/player.material.toml`, not a file of many (`blocks.gen.toml`).
+    `.material.toml`, `.mesh.toml`, `.texture.toml` and `.brushes.toml` are
+    libraries as `.gen.toml` is, with the same text. Such a file making
+    one asset is named by its path alone (`mesh =
+    "blocks/player.mesh.toml"`); one graph making several of a kind keeps
+    them together, each by its part
+    (`textures/rock.texture.toml#rock.normal`). A `.gen.toml`, for a graph
+    making several kinds, or several graphs in a file, still works: a
+    default, not a rule. Scenes keep generators of their own (G13).
 
 ## 1. Words
 
@@ -332,7 +343,7 @@ One graph, three ways a value is computed:
    what a file loads resolves against it. Every
    example converted (each project's `scenes/main.scene.toml`'s generators, moved
    there from a companion `main.gen.toml` on 2026-12-07 (G13); static_mesh's
-   `textures.gen.toml` library, okami-visual's `examples/materials.gen.toml`),
+   `textures.gen.toml` library, okami-visual's `examples/materials.gen.toml`; a file each since G14),
    golden images unchanged; the material, texture-graph and mesh source
    kinds are gone (a leftover one is warned about).
 3. **Mixed generators:** one generator of several kinds (**built**: any

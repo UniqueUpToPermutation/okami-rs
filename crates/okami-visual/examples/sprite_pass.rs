@@ -7,7 +7,7 @@
 //!
 //! Run with:   cargo run -p okami-visual --example sprite_pass
 //!
-//! `examples/materials.gen.toml`\'s `sprite` reloads when saved.
+//! `examples/materials/sprite.material.toml` reloads when saved.
 
 mod common;
 

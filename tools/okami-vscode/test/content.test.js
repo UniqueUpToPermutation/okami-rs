@@ -310,7 +310,19 @@ test("content views show names without extensions, and okami files their icons",
   assert.strictEqual(content.displayName("wall.png"), "wall");
   assert.strictEqual(content.displayName("README"), "README");
   assert.strictEqual(content.displayName(".hidden"), ".hidden");
-  assert.strictEqual(content.fileIcon("platformer.gen.toml"), "material");
+  assert.strictEqual(content.displayName("player.mesh.toml"), "player");
+  assert.strictEqual(content.fileIcon("platformer.gen.toml"), "generator");
+  assert.strictEqual(content.fileIcon("player.material.toml"), "material-ball");
+  for (const kind of ["mesh", "texture", "brushes"]) {
+    assert.strictEqual(content.fileIcon(`player.${kind}.toml`), kind);
+  }
+  assert.strictEqual(content.fileIcon("mesh.toml"), undefined, "a folder's settings, if anything");
+  // Every icon there is, and VS Code's own file lists show the same ones.
+  const { languages } = require("../package.json").contributes;
+  for (const [pattern, icon] of languages.map((l) => [l.filenamePatterns[0], l.icon.light])) {
+    assert.strictEqual(icon, `./media/icons/${content.fileIcon(pattern.replace("*", "a"))}.svg`);
+    assert.ok(fs.existsSync(path.join(__dirname, "..", icon)), icon);
+  }
   assert.strictEqual(content.fileIcon("coin.prefab.toml"), "prefab");
   assert.strictEqual(content.fileIcon("a.SCENE.toml"), "scene");
   assert.strictEqual(content.fileIcon("lambert.function.toml"), "function");

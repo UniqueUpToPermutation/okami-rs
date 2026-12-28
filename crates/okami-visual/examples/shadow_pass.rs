@@ -2,7 +2,7 @@
 //! every lit shader): a low sun casting a floor's worth of shadows from a
 //! ball, a pillar and a turning cube, and a point light circling them that
 //! casts none (only the sun's light is held back). The material is
-//! `examples/materials.gen.toml`\'s `lights`, unchanged: its lights'
+//! `examples/materials/lights.material.toml`, unchanged: its lights'
 //! attenuation brings the shadows in.
 //!
 //! Run with:   cargo run -p okami-visual --example shadow_pass

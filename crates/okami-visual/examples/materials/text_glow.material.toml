@@ -1,0 +1,36 @@
+[generators.text_glow]
+# Text with an outline, a per-letter wave and an "energy" glow (set per
+# text by the example).
+# Edit and save this file while the example runs: it's compiled again.
+
+[generators.text_glow.parameters]
+outline_color = { type = "vec3", default = [0.0, 0.0, 0.0] }
+outline_px    = { type = "f32", default = 0.0 }   # the outline's width, in screen pixels
+wave          = { type = "f32", default = 0.0 }   # the travelling wave's height
+energy        = { type = "f32", default = 0.0, per = "instance" }   # 0..1: brightens the fill
+
+[generators.text_glow.nodes]
+# Distance to the outline in screen pixels (> 0 inside the letter).
+fill    = { op = "clamp", x = { op = "add", a = "text_distance", b = 0.5 }, low = 0.0, high = 1.0 }
+# Grown by the outline, but never past what the atlas knows (small or
+# edge-on text would otherwise turn into solid boxes).
+outline = { op = "clamp", x = "outline_px", low = 0.0, high = "text_reach" }
+shape   = { op = "clamp", x = { op = "add", a = { op = "add", a = "text_distance", b = "outline" }, b = 0.5 }, low = 0.0, high = 1.0 }
+body    = { op = "mul", a = "vertex_color.rgb", b = { op = "add", a = 1.0, b = { op = "mul", a = "energy", b = 1.5 } } }
+# Each letter bobs with a phase set by its place in the string.
+bob     = { op = "mul", a = { op = "sin", x = { op = "sub", a = { op = "mul", a = "time", b = 3.0 }, b = { op = "mul", a = "glyph_index", b = 0.7 } } }, b = "wave" }
+
+[generators.text_glow.comments]
+# Notes shown in the material inspector: on a node, or free.
+what = { text = "Text with an outline, a per-letter wave and an energy glow (set per text by the example). Edit and save while it runs: it's compiled again." }
+inside = { text = "Distance to the glyph's edge in screen pixels: over 0 inside the letter. Plus a half for a soft pixel-wide edge.", node = "fill" }
+reach = { text = "The outline's width, but never past what the atlas knows: small or edge-on text would otherwise turn into solid boxes.", node = "outline" }
+bob = { text = "Each letter bobs with a phase set by its place in the string.", node = "bob" }
+
+[generators.text_glow.outputs.material]
+kind = "material"
+domain = "text"
+blend = "alpha"
+color   = { op = "mix", a = "outline_color", b = "body", t = "fill" }
+opacity = { op = "mul", a = "shape", b = "vertex_color.a" }
+offset  = { op = "vec3", x = 0.0, y = "bob", z = 0.0 }

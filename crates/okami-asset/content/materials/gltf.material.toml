@@ -1,4 +1,4 @@
-# The engine's glTF material (`engine:materials/gltf.gen.toml#pbr.material`):
+# The engine's glTF material (`engine:materials/gltf.material.toml#pbr.material`):
 # what every material of an imported glTF scene is drawn in, its textures
 # and factors set per material by the importer (import/gltf.rs). glTF's
 # metallic-roughness model: Cook-Torrance, its base colour, normal,

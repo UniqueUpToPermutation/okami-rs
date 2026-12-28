@@ -54,7 +54,7 @@ name = "room"
 [entity.Transform]
 translation = [0, 0, 0]
 [entity.Csg]
-brush = { type = "material", material = "materials/stone.gen.toml#stone.material" }
+brush = { type = "material", material = "materials/stone.material.toml" }
 
 [[entity]]
 name = "floor"
@@ -63,7 +63,7 @@ parent = "room"
 translation = [0, -0.5, 0]
 [entity.CsgShape]
 shape = { box = { size = [10, 1, 10] } }
-faces.top = { type = "material", material = "materials/grass.gen.toml#grass.material" }
+faces.top = { type = "material", material = "materials/grass.material.toml" }
 
 [[entity]]
 name = "doorway"
@@ -77,7 +77,7 @@ name = "ramp"
 parent = "room"
 [entity.CsgShape]
 shape = { wedge = { size = [2, 1, 4] } }
-faces.slope = { type = "material", material = "materials/planks.gen.toml#planks.material", uv = { scale = 0.5 } }
+faces.slope = { type = "material", material = "materials/planks.material.toml", uv = { scale = 0.5 } }
 ```
 
 - **`Csg`** (the object): `brush`, the face brush of every face that names

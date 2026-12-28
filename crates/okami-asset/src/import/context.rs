@@ -120,7 +120,7 @@ impl LoadContext {
         } else {
             path
         };
-        // The engine's own (`engine:materials/default.gen.toml#…`) aren't
+        // The engine's own (`engine:materials/default.material.toml#…`) aren't
         // the content folder's.
         if !super::engine::is_engine(path) {
             check_path(path)?;
@@ -199,7 +199,7 @@ impl LoadContext {
         let file = super::split_part(&file).0;
         if !crate::graph::GeneratorFile::holds(file) && !super::gltf::takes(file) {
             return Err(ContentError::Invalid(format!(
-                "{part}: `{file}` has no generators (a scene, a `.gen.toml` library or a glTF file has)"
+                "{part}: `{file}` has no generators (a scene, a generator file or a glTF file has)"
             )));
         }
         Ok(format!("{file}{part}"))

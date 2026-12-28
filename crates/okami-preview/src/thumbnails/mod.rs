@@ -175,6 +175,8 @@ pub fn plan(content: &Path, out: &Path) -> Vec<Job> {
         if let Some((generators, ())) =
             std::fs::read(&compiled).ok().and_then(|bytes| GeneratorImporter::load(&bytes, &Default::default()).ok())
         {
+            // Its only output is named by the file's path alone too.
+            let alone = generators.outputs.len() == 1 && GeneratorFile::is_library(name);
             for (part, shared) in generators.outputs {
                 let kind = match shared.split('/').next() {
                     Some("@textures") => "texture",
@@ -183,7 +185,11 @@ pub fn plan(content: &Path, out: &Path) -> Vec<Job> {
                     _ => continue,
                 };
                 let key = format!("output {VERSION} {shared}");
-                jobs.push(Job { path: format!("{rel}#{part}"), key, kind: kind.into(), how: How::Output });
+                let job = Job { path: format!("{rel}#{part}"), key, kind: kind.into(), how: How::Output };
+                if alone {
+                    jobs.push(Job { path: rel.clone(), ..job.clone() });
+                }
+                jobs.push(job);
             }
         }
         if has_extension(name, SCENE_EXTENSIONS) {

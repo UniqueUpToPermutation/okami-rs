@@ -1,0 +1,42 @@
+[generators.lights]
+# Lit by the scene's lights (`Light` components), with ridges across u
+# that tilt the normal along the mesh's tangent only (wrong tangents would
+# light them wrongly). Diffuse plus a sharp highlight, over a faint
+# ambient.
+# Edit and save this file while the example runs: it's compiled again.
+
+[generators.lights.parameters]
+bumps = { type = "f32", default = 3.0 }   # how many ridges across u's 0..1
+
+[generators.lights.nodes]
+slope  = { op = "mul", a = { op = "cos", x = { op = "mul", a = "uv.x", b = { op = "mul", a = "bumps", b = 6.2831853 } } }, b = 0.6 }
+normal = { op = "normalize", x = { op = "sub", a = "world_normal", b = { op = "mul", a = "world_tangent", b = "slope" } } }
+
+[generators.lights.nodes.light]
+op   = "for_each"
+over = "lights"
+init = [0.02, 0.02, 0.02]
+
+[generators.lights.nodes.light.body]
+dir      = { op = "light_direction", light = "item", position = "world_position" }
+diffuse  = { op = "max", a = { op = "dot", a = "normal", b = "dir" }, b = 0.0 }
+specular = { op = "mul", a = { op = "pow", a = { op = "max", a = { op = "dot", a = "normal", b = { op = "normalize", x = { op = "add", a = "dir", b = "view_dir" } } }, b = 0.0 }, b = 48.0 }, b = 0.5 }
+fade     = { op = "mul", a = "item.intensity", b = { op = "light_attenuation", light = "item", position = "world_position" } }
+next     = { op = "add", a = "acc", b = { op = "mul", a = { op = "mul", a = "item.color", b = "fade" }, b = { op = "add", a = "diffuse", b = "specular" } } }
+
+[generators.lights.nodes.light.output]
+acc = "next"
+
+[generators.lights.comments]
+# Notes shown in the material inspector: on a node, or free.
+what = { text = "Lit by the scene's lights (Light components), with ridges across u. Diffuse plus a sharp highlight, over a faint ambient. Edit and save while the example runs: it's compiled again." }
+ridges = { text = "The ridges' slope across u: bumps whole waves over 0..1.", node = "slope" }
+tilt = { text = "The normal tilted along the tangent only, so the mesh's tangents must be right for the ridges to light correctly.", node = "normal" }
+ambient = { text = "Starts from a faint ambient, then adds each light.", node = "light" }
+highlight = { text = "A sharp highlight (power 48) from the half vector.", node = "light/specular" }
+falloff = { text = "Each light's intensity, fading with distance.", node = "light/fade" }
+
+[generators.lights.outputs.material]
+kind = "material"
+domain = "mesh"
+color = { op = "mul", a = "vertex_color.rgb", b = "light" }

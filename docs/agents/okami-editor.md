@@ -38,6 +38,7 @@ blocks?"):
  vscode-link  commands ──▶ await editor; events, frames, snapshots ──▶ stdout (okami-preview's)
  editor       an ECS workstream of blocks (blocks/, below), on the play's world
  render       the renderer (offscreen), its End Readback: the frame ──▶ await editor (okami_preview::viewport)
+ preview      the inspectors' live previews, on the same renderer, each tab its own target ([okami-preview](okami-preview.md))
  encode       send frame's frames as JPEG ──▶ vscode-link; unsent ──▶ await editor (okami-preview's)
  play         the sim's Play (okami-sim.md): the game's blocks, on the same world, while playing
  content      the project's

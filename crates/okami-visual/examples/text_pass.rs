@@ -4,7 +4,7 @@
 //! Run with:   cargo run -p okami-visual --example text_pass
 //!
 //! The font (Noto Sans, SIL Open Font License) is built into an atlas at
-//! startup by okami-content's font builder. `examples/materials.gen.toml`\'s `text_glow`
+//! startup by okami-content's font builder. `examples/materials/text_glow.material.toml`
 //! reloads when saved.
 
 mod common;

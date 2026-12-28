@@ -11,7 +11,7 @@ use okami_ui::icons;
 use serde::Deserialize;
 
 use crate::{
-    content::{FileInfo, Thumbnail, file_name, folders_down_to, output_name, parent},
+    content::{FileInfo, Thumbnail, file_name, folders_down_to, generated_kind, is_library, output_name, parent},
     inside::{Inside, PartKind, split_part_path},
     history,
     preview::{Preview, Previews},
@@ -321,6 +321,18 @@ pub fn file_glyph(path: &str) -> Option<(char, Color32)> {
     if name.ends_with(".function.toml") || name.ends_with(".wgsl") {
         // VS Code's function/method symbol, in its purple (symbolIcon.functionForeground).
         return Some((icons::by_name("symbol-method")?, Color32::from_rgb(0xB1, 0x80, 0xD7)));
+    }
+    // A generator's, by what it makes, in its file icon's colour (the
+    // extension's `media/icons`).
+    if is_library(&name) {
+        let (glyph, [r, g, b]) = match generated_kind(&name) {
+            Some("material") => ("circle-large-filled", [0xE8, 0x95, 0x4A]),
+            Some("mesh") => ("symbol-structure", [0xA9, 0x8B, 0xF0]),
+            Some("texture") => ("file-media", [0xD4, 0x5A, 0x97]),
+            Some("brushes") => ("paintcan", [0xF0, 0xC9, 0x4A]),
+            _ => ("type-hierarchy-sub", [0xE8, 0x95, 0x4A]),
+        };
+        return Some((icons::by_name(glyph)?, Color32::from_rgb(r, g, b)));
     }
     None
 }
@@ -636,8 +648,12 @@ impl AssetPicker {
             });
         });
         ui.separator();
-        let of_kind = |path: &str| kind_of(path) == kind;
-        let outputs_of_kind: Vec<&Output> = listing.outputs.iter().filter(|o| o.kind == kind).collect();
+        // A file named by its kind (`player.mesh.toml`) is that asset if it
+        // makes only one; else its outputs are, each.
+        let several = |path: &str| listing.outputs.iter().filter(|o| o.file == path).nth(1).is_some();
+        let of_kind = |path: &str| kind_of(path) == kind && !(is_library(path) && several(path));
+        let outputs_of_kind: Vec<&Output> =
+            listing.outputs.iter().filter(|o| o.kind == kind && !(is_library(&o.file) && of_kind(&o.file))).collect();
         // Folders with something to choose in them, at any depth.
         let below = |dir: &str, path: &str| path.starts_with(&format!("{dir}/"));
         let useful = |dir: &str| {

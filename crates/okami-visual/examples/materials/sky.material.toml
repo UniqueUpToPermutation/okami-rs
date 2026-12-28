@@ -1,0 +1,31 @@
+[generators.sky]
+# A gradient sky with a sun; its colours and direction are set by the
+# example.
+# Edit and save this file while the example runs: it's compiled again.
+
+[generators.sky.parameters]
+sun_dir = { type = "vec3", default = [0.0, 1.0, 0.0] }   # towards the sun
+horizon = { type = "vec3", default = [0.85, 0.55, 0.45] }
+zenith  = { type = "vec3", default = [0.10, 0.20, 0.45] }
+
+[generators.sky.nodes]
+# Above the horizon: horizon -> zenith. Below: fading to a darker ground.
+above = { op = "mix", a = "horizon", b = "zenith", t = { op = "pow", a = { op = "clamp", x = "sky_dir.y", low = 0.0, high = 1.0 }, b = 0.5 } }
+below = { op = "mix", a = "horizon", b = { op = "mul", a = "horizon", b = 0.25 }, t = { op = "clamp", x = { op = "mul", a = "sky_dir.y", b = -4.0 }, low = 0.0, high = 1.0 } }
+base  = { op = "select", if = { op = "lt", a = "sky_dir.y", b = 0.0 }, then = "below", else = "above" }
+# The sun: a sharp disc and a broad glow.
+sun   = { op = "max", a = { op = "dot", a = "sky_dir", b = { op = "normalize", x = "sun_dir" } }, b = 0.0 }
+glow  = { op = "add", a = { op = "mul", a = { op = "pow", a = "sun", b = 800.0 }, b = 4.0 }, b = { op = "mul", a = { op = "pow", a = "sun", b = 8.0 }, b = 0.25 } }
+
+[generators.sky.comments]
+# Notes shown in the material inspector: on a node, or free.
+what = { text = "A gradient sky with a sun; the example sets its colours and direction. Edit and save while it runs: it's compiled again." }
+gradient = { text = "Above the horizon: horizon colour to zenith colour, faster near the horizon (the square root).", node = "above" }
+ground = { text = "Below the horizon: fading to a darker ground.", node = "below" }
+sun_disc = { text = "How directly this pixel looks at the sun: 1 straight at it.", node = "sun" }
+sun_glow = { text = "A sharp disc (power 800) and a broad glow (power 8).", node = "glow" }
+
+[generators.sky.outputs.material]
+kind = "material"
+domain = "sky"
+color = { op = "add", a = "base", b = { op = "mul", a = [1.0, 0.85, 0.6], b = "glow" } }

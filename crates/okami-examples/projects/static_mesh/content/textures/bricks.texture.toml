@@ -1,0 +1,21 @@
+[generators.bricks]
+# A brick wall: each brick its own shade of red, pale mortar, a little
+# noise on the faces.
+size = 256
+
+[generators.bricks.parameters]
+brick  = { type = "vec3", default = [0.45, 0.13, 0.08] }
+mortar = { type = "vec3", default = [0.3, 0.28, 0.25] }
+
+[generators.bricks.nodes]
+wall  = { op = "engine:functions/bricks", count = [4.0, 8.0], mortar = 0.008 }
+tint  = { op = "engine:functions/hash2", p = "wall.cell" }
+noise = { op = "engine:functions/fbm", p = { op = "mul", a = "uv", b = 32.0 } }
+face  = { op = "mul", a = "brick", b = { op = "mul", a = { op = "mix", a = 0.7, b = 1.25, t = "tint.hash.x" }, b = { op = "mix", a = 0.8, b = 1.1, t = "noise.value" } } }
+
+[generators.bricks.comments]
+what = { text = "Bricks (4 across, 8 rows), each shaded by a hash of its cell, fbm on the faces, mortar between." }
+
+[generators.bricks.outputs.color]
+kind = "texture"
+value = { op = "mix", a = "mortar", b = "face", t = "wall.brick" }

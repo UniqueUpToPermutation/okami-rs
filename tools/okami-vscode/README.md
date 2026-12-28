@@ -378,7 +378,7 @@ like asset fields: click one to choose from the scene's.
 | `okami.openGraphOnConnect` | `false` | Open the graph when okami connects (otherwise: click a workstream). |
 | `okami.projectsFolder` | `~/source/repos/okami-projects` (if `~/source/repos` exists), else `~/okami-projects` | Where new projects go, and where the page looks. |
 | `okami.sourceFolder` | (asked) | An okami checkout to run the project tool from when no project is open (new projects get their own okami from GitHub). |
-| `okami.properties.revealOnSelect` | `true` | Open the Properties tab when you select something in the Content view or a compute graph. |
+| `okami.properties.revealOnSelect` | `true` | Open the Properties tab when you double-click a block in a compute graph. |
 
 `OKAMI_VSCODE=off` stops okami connecting at all.
 

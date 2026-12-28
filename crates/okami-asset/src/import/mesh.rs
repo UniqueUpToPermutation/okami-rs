@@ -211,7 +211,7 @@ impl Importer for MeshImporter {
 
     fn compile(_source: &[u8], _params: &MeshParams) -> Result<Vec<u8>, ContentError> {
         Err(ContentError::Invalid(
-            "a mesh is a generator's output (`kind = \"mesh\"` in a `.gen.toml`), not a file of its own".into(),
+            "a mesh is a generator's output (`kind = \"mesh\"` in a `.mesh.toml`)".into(),
         ))
     }
 

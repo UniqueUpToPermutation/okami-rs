@@ -1,0 +1,17 @@
+[generators.clay]
+# What a mesh output is shown in: a plain light clay, lit, for a static
+# mesh (`material`) and a skinned one (`skinned`).
+
+[generators.clay.nodes]
+# Lit, and never quite dark: a fifth of its colour on top.
+lit = { op = "engine:functions/lambert", base_color = [0.72, 0.70, 0.66] }
+
+[generators.clay.outputs.material]
+kind = "material"
+domain = "mesh"
+color = { op = "add", a = "lit.color", b = [0.144, 0.14, 0.132] }
+
+[generators.clay.outputs.skinned]
+kind = "material"
+domain = "skinned"
+color = { op = "add", a = "lit.color", b = [0.144, 0.14, 0.132] }

@@ -5,7 +5,7 @@
 //!
 //! The sky covers the target, so the frame isn't cleared first (`ColorPass`
 //! uses a don't-care load op): any pixel it missed would show garbage.
-//! `examples/materials.gen.toml`\'s `sky` reloads when saved.
+//! `examples/materials/sky.material.toml` reloads when saved.
 
 mod common;
 

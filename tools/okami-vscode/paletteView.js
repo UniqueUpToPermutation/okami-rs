@@ -141,7 +141,7 @@ async function openDefinition(editor, kind, set, log) {
     try {
       const text = (await vscode.workspace.fs.readFile(vscode.Uri.file(file))).toString();
       const tile = palette.brushTile(text, source.generator, kind);
-      await inspector.goToTile(editor.projectDir, editor.contentRel, `${source.file}#${source.output}`, tile);
+      await inspector.goToTile(editor.projectDir, editor.contentRel, source.output ? `${source.file}#${source.output}` : source.file, tile);
     } catch (err) {
       log.appendLine(`palette: couldn't open ${file}: ${err}`);
       vscode.window.showWarningMessage(`Couldn't open ${source.file}, where brush \`${kind}\` is defined.`);

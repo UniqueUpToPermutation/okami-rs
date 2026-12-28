@@ -1,0 +1,19 @@
+[generators.ambient]
+# Physically based (`engine:functions/cook_torrance`), its colour the
+# draw's: under the scene's `Ambient` alone, what it reflects comes from
+# the environment BRDF table (docs/design/ambient.md).
+
+[generators.ambient.parameters]
+metallic  = { type = "f32", default = 0.0, range = [0.0, 1.0] }
+roughness = { type = "f32", default = 0.5, range = [0.0, 1.0] }
+
+[generators.ambient.nodes]
+lit = { op = "engine:functions/cook_torrance", base_color = "vertex_color.rgb", metallic = "metallic", roughness = "roughness" }
+
+[generators.ambient.comments]
+what = { text = "Cook-Torrance in the draw's colour: under ambient light alone, the environment BRDF table decides what's reflected." }
+
+[generators.ambient.outputs.material]
+kind = "material"
+domain = "mesh"
+color = "lit.color"

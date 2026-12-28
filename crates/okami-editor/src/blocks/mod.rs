@@ -119,6 +119,8 @@ use crate::{Image, camera::OrbitCamera};
 pub const COMMANDS: Tag<Vec<TabCommand>> = Tag::named("okami_editor::commands");
 /// A frame is asked of the renderer this step.
 pub const FRAME_DUE: Tag<bool> = Tag::named("okami_editor::frame_due");
+/// The tabs whose frame it is, when one is asked.
+pub const FRAME_TABS: Tag<Vec<String>> = Tag::named("okami_editor::frame_tabs");
 /// The tabs' frames that came back, to be sent (each naming its target).
 pub const DRAWN_FRAME: Tag<Vec<Image>> = Tag::named("okami_editor::drawn_frame");
 /// Where Play is, and which tab plays ([`Play`]).

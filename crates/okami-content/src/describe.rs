@@ -190,7 +190,8 @@ mod tests {
         assert_eq!(schema.kind_for_extension("PNG").unwrap().config, "textures.toml");
         assert_eq!(schema.kind_for_file("rock.gen.toml").unwrap().kind, "generator");
         assert_eq!(schema.kind_for_file("models/Chess.glb").unwrap().config, "gltf.toml");
-        assert!(schema.kind_for_file("crate.mesh.toml").is_none(), "meshes are generators' outputs");
+        assert_eq!(schema.kind_for_file("crate.mesh.toml").unwrap().kind, "generator", "meshes are generators' outputs");
+        assert!(schema.kind_for_file("mesh.toml").is_none());
         assert!(schema.kind_for_file("generators.toml").is_none(), "a folder's settings");
         assert!(schema.kind_for_file("a.gen.toml.toml").is_none(), "a file's settings");
         assert!(schema.kind_for_extension("wgsl").is_none(), "shaders are generated, not sources");

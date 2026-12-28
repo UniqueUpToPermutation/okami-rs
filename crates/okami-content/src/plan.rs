@@ -8,6 +8,8 @@ use std::{
     sync::Arc,
 };
 
+use okami_asset::graph::GeneratorFile;
+
 use crate::{
     ContentError,
     importer::{AnyImporter, Importers},
@@ -144,29 +146,27 @@ pub(crate) fn plan(content: &Path, out: &Path, importers: &Importers) -> Result<
                 && name[name.len() - ext.len()..].eq_ignore_ascii_case(ext)
         })
     };
-    // Generated assets were files of their own before generator files.
-    let moved = |rel: &str| {
-        let name = file_name(rel).to_ascii_lowercase();
-        ["material.toml", "texture.toml", "mesh.toml"].into_iter().find(|kind| name.ends_with(&format!(".{kind}")))
-    };
-    for rel in files.iter().filter(|f| okami_asset::graph::GeneratorFile::is_library(f)) {
-        if read(rel).ok().and_then(|b| String::from_utf8(b).ok()).is_some_and(|t| {
+    for rel in files.iter().filter(|f| GeneratorFile::is_library(f)) {
+        let text = read(rel).ok().and_then(|b| String::from_utf8(b).ok());
+        // Named by the kind it makes: views and pickers go by it. (One that
+        // doesn't read fails its build, which says why.)
+        if let Some(kind) = GeneratorFile::named_kind(rel)
+            && let Some(file) = text.as_deref().and_then(|t| GeneratorFile::parse(t).ok())
+            && let Some(other) = file.generators.iter().flat_map(|g| &g.outputs).find(|o| o.kind.name() != kind)
+        {
+            let made = other.kind.name();
+            warnings.push(format!("{rel}: named a {kind}'s, yet `{}` is a {made}: a file making several kinds is a `.gen.toml`", other.name));
+        }
+        if text.is_some_and(|t| {
             t.parse::<toml::Table>().is_ok_and(|t| t.contains_key("entity") || t.contains_key("track") || t.contains_key("animation"))
         }) {
             warnings.push(format!(
-                "{rel}: its [[entity]] and [[track]] tables aren't used: a `.gen.toml` is a library of generators; entities and their tracks go in a `.scene.toml` (which may hold generators too)"
-            ));
-        }
-    }
-    for rel in files.iter() {
-        if let Some(kind) = moved(rel) {
-            warnings.push(format!(
-                "{rel}: not used: `.{kind}` files are gone. A generated asset is an output of a generator in a `.gen.toml` (docs/design/scene-generators.md): beside the scene that uses it, or in a library"
+                "{rel}: its [[entity]] and [[track]] tables aren't used: it holds generators; entities and their tracks go in a `.scene.toml` (which may hold generators too)"
             ));
         }
     }
     for rel in files.iter().filter(|f| extension(f).is_some_and(|e| e.eq_ignore_ascii_case("toml"))) {
-        if !nodes.iter().any(|n| &n.key == rel) && !read_by_compiles(rel) && moved(rel).is_none() {
+        if !nodes.iter().any(|n| &n.key == rel) && !read_by_compiles(rel) {
             let configs: Vec<&str> = importers.iter().map(|i| i.config()).collect();
             warnings.push(format!(
                 "{rel}: not used (a folder's settings are named {}; a file's are the file's name + .toml)",

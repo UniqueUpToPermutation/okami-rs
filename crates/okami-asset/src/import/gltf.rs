@@ -292,7 +292,7 @@ fn smooth_normals(positions: &[Vec3], indices: &[u32]) -> Vec<Vec3> {
 fn engine_material(cx: &CompileContext) -> Result<MaterialGraph, ContentError> {
     let text = super::engine::ENGINE_FILES
         .iter()
-        .find(|(path, _)| *path == "materials/gltf.gen.toml")
+        .find(|(path, _)| *path == "materials/gltf.material.toml")
         .map(|(_, text)| *text)
         .ok_or_else(|| invalid("the engine has no glTF material".into()))?;
     let broken = |errors: Vec<graph::GeneratorError>| {

@@ -1,18 +1,15 @@
 // @ts-check
-// The inspector's live preview: the project's okami run as
-// `okami-material-preview <content folder> <file.gen.toml[#generator.output]>`
-// (crates/okami-preview), which draws one output of a generator file (a
-// material on its stand-in scene, a texture on a card, a mesh in clay)
-// with the real renderer offscreen and streams frames back; `show
-// { output }` picks another. JSON lines both ways: commands on its stdin, events on its
-// stdout (`loaded`, `frame`, `error`; see crates/okami-preview/src/lib.rs).
+// The inspector's live preview (one output of a generator file, drawn by
+// the real renderer on a stand-in scene) and the process it comes from: the
+// project's helper, shared with its scene tabs (sharedHelper.js), which
+// `startPreview` runs. JSON lines both ways: commands on its stdin, events on
+// its stdout (`loaded`, `frame`, `error`; crates/okami-protocol/src/preview.rs).
 // No `vscode` import, so it's testable with plain Node (`npm test`); the
 // panel side is materialPanel.js.
 "use strict";
 
 const { spawn } = require("child_process");
 const { isScene } = require("./sceneFiles");
-const { cargoManifest } = require("./projects");
 const inspection = require("./inspection");
 
 /** What it says for VS Code's Workstreams view (the inspection protocol), not for its panel. */
@@ -21,14 +18,17 @@ const INSPECTION = new Set(["hello", "snapshot"]);
 /** How many of the last stderr lines to show when the preview stops (cargo's error). */
 const STDERR_LINES = 12;
 
+/** What a file of generators and nothing else ends in (okami-asset's `GeneratorFile::LIBRARIES`). */
+const LIBRARIES = ["gen", "material", "mesh", "texture", "brushes"].map((kind) => `.${kind}.toml`);
+
 /**
- * Whether `file` holds generators: a library (`.gen.toml`) or a scene
+ * Whether `file` holds generators: a library (`LIBRARIES`) or a scene
  * (`.scene.toml` or `.prefab.toml`, beside its entities).
  * @param {string} file
  */
 function holdsGenerators(file) {
   const name = file.toLowerCase().split("#")[0];
-  return name.endsWith(".gen.toml") || isScene(name);
+  return LIBRARIES.some((ending) => name.endsWith(ending)) || isScene(name);
 }
 
 /**
@@ -38,20 +38,6 @@ function holdsGenerators(file) {
  */
 function hasPreview(file) {
   return holdsGenerators(file);
-}
-
-/**
- * The arguments of `cargo` that run the preview of `file` (a generator
- * file's path in the content folder `contentRoot`, `#<generator>.<output>`
- * after it for that output first) with project `project`'s okami, run in
- * the project.
- * @param {string} file @param {string} contentRoot @param {string} [project]
- */
-function previewArgs(file, contentRoot, project) {
-  return [
-    "run", "--quiet", "--manifest-path", cargoManifest(project),
-    "-p", "okami-preview", "--bin", "okami-material-preview", "--", contentRoot, file,
-  ];
 }
 
 /**
@@ -193,4 +179,4 @@ class HeldFrames {
   }
 }
 
-module.exports = { hasPreview, holdsGenerators, previewArgs, Lines, startPreview, HeldFrames };
+module.exports = { hasPreview, holdsGenerators, Lines, startPreview, HeldFrames };

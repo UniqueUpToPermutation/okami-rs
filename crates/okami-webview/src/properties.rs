@@ -5,21 +5,15 @@
 //! ([`okami_ui::GraphView::show_details`], on a copy of the graph). For a
 //! scene editor, the selected entity's components ([`crate::entity`]),
 //! edited here and written into the scene file there. For a material
-//! inspector, its **live preview** (owner, 2026-12-07: "move the preview
-//! window into the properties panel"): a [`LivePreview`] square, the frames
-//! of the process the extension runs for it, showing the output the
-//! inspector shows (a material, a texture, a mesh) or, while one is
-//! selected, the selected node; the selected block's details under it.
+//! inspector, the selected block's details, under a `tileset` node's tile
+//! grid (its live preview is the inspector's own: [`crate::material`]).
 //!
 //! ```text
 //! extension → view   inspect { model, source }       (a content browser's inspector; `source`
 //!                                                     names that browser)
-//!                    block { engine, block?, live?, preview? }  (a graph and its selected
-//!                                                     block; `live`: a material inspector's,
-//!                                                     with a live preview; `preview { node?,
-//!                                                     output? }`: its selected node, shown)
-//!                    preview { event }               (from its preview process: `starting`,
-//!                                                     `loaded`, `frame`, `error`, `stopped`)
+//!                    block { engine, block?, tileset? }  (a graph and its selected block;
+//!                                                     `tileset`: a material inspector's
+//!                                                     selected node, if it's one)
 //!                    entity { model?, source }       (a scene editor's selected entity;
 //!                                                     `source` names that editor)
 //!                    assets { listing }              (its content folder: root, dirs, files;
@@ -46,9 +40,6 @@
 //!                                                     source's content folder, or a generator's
 //!                                                     output, `file#gen.out`)
 //!                    undo  ·  redo
-//!                    preview { command }  ·  preview_start   (for the preview process: a
-//!                                                     frame shown, the camera, what to show;
-//!                                                     start it again)
 //!                    select { block }                (the other end of a link was clicked in a
 //!                                                     block's details: select that block in the
 //!                                                     graph this view follows)
@@ -69,12 +60,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     assets::Listing,
-    live_preview::{LivePreview, PreviewCommand, PreviewEvent, Showing},
     behaviour_form::BehaviourForm,
     behaviours::{BehaviourEdit, BehaviourItem},
     machine_form::MachineForm,
     machines::{MachineEdit, MachineItem},
-    material::NodePreview,
     project_settings::{ConfigEdit, SettingsView},
     entity::{AssetsAt, EntityChange, EntityModel, EntityView, OpenBehaviour},
     history::{self, HistoryRequest},
@@ -95,19 +84,10 @@ pub enum PropertiesMessage {
         engine: EngineGraph,
         #[serde(default)]
         block: Option<String>,
-        /// A material inspector's, which has a live preview.
-        #[serde(default)]
-        live: bool,
-        #[serde(default)]
-        preview: Option<NodePreview>,
         /// The selected node, when it's a `tileset`: its tile grid
         /// ([`crate::tileset`]), with the game's brush types.
         #[serde(default)]
         tileset: Option<crate::tileset::TilesetModel>,
-    },
-    /// From the live preview's process.
-    Preview {
-        event: PreviewEvent,
     },
     Entity {
         #[serde(default)]
@@ -194,10 +174,6 @@ pub enum PropertiesRequest {
     Select { block: String },
     /// For the material inspector followed: a `tileset` node's tile changed.
     TileEdit { edit: crate::tileset::TileEdit },
-    /// For the live preview's process.
-    Preview { command: PreviewCommand },
-    /// Start the live preview again (it stopped).
-    PreviewStart,
     /// Open the source of the type `name` (a full path, as Rust's
     /// `type_name` gives it: `okami_visual::scene::RenderSceneGlobals`): its name
     /// was clicked; or a behaviour in Rust's open button.
@@ -206,9 +182,6 @@ pub enum PropertiesRequest {
     /// the Behaviours tab.
     OpenBehaviour { name: String, source: String },
 }
-
-/// The live preview's largest side (points).
-const PREVIEW_SIDE: f32 = 320.0;
 
 enum Shown {
     Nothing,
@@ -232,12 +205,6 @@ pub struct PropertiesApp {
     /// The content folder asset fields show and pick from.
     assets: Option<Listing>,
     previews: Previews,
-    /// The followed material inspector's live preview, over its block's
-    /// details (`live`: there is one), and the selected node it shows
-    /// (`previewing`).
-    live: bool,
-    previewing: Option<NodePreview>,
-    preview: LivePreview,
     /// The followed inspector's selected `tileset` node's tile grid.
     tileset: Option<crate::tileset::TilesetForm>,
     outgoing: Vec<String>,
@@ -250,9 +217,6 @@ impl Default for PropertiesApp {
             shown: Shown::Nothing,
             assets: None,
             previews: Previews::default(),
-            live: false,
-            previewing: None,
-            preview: LivePreview::default(),
             tileset: None,
             outgoing: Vec::new(),
             error: None,
@@ -271,9 +235,8 @@ impl PropertiesApp {
         match serde_json::from_str::<PropertiesMessage>(json) {
             Ok(PropertiesMessage::Inspect { model, source }) => {
                 self.shown = Shown::Content(model, source);
-                self.live = false;
             }
-            Ok(PropertiesMessage::Block { engine, block, live, preview, tileset }) => {
+            Ok(PropertiesMessage::Block { engine, block, tileset }) => {
                 self.tileset = match (tileset, self.tileset.take()) {
                     (Some(model), Some(mut form)) => {
                         form.set_model(model);
@@ -282,15 +245,6 @@ impl PropertiesApp {
                     (Some(model), None) => Some(crate::tileset::TilesetForm::new(model)),
                     (None, _) => None,
                 };
-                if live && !self.preview.is_on() {
-                    self.preview.turn_on();
-                }
-                self.preview.pin(preview.as_ref().map(|p| match &p.node {
-                    Some(node) => Showing::Node(node.clone()),
-                    None => Showing::All,
-                }));
-                self.live = live;
-                self.previewing = preview;
                 // Keep the view (and its layout) when it's the same graph's
                 // new snapshot or selection.
                 if !matches!(self.shown, Shown::Block(_)) {
@@ -307,7 +261,6 @@ impl PropertiesApp {
                 _ => self.shown = Shown::Entity(Box::new(EntityView::new(model)), source),
             },
             Ok(PropertiesMessage::Settings { title, sections, text, source, note }) => {
-                self.live = false;
                 match &mut self.shown {
                     Shown::Settings(view, shown) if *shown == source => view.set(title, sections, text, note),
                     _ => self.shown = Shown::Settings(Box::new(SettingsView::new(title, sections, text, note)), source),
@@ -334,9 +287,7 @@ impl PropertiesApp {
                 };
                 self.error = result.err();
             }
-            Ok(PropertiesMessage::Preview { event }) => self.preview.receive(event),
             Ok(PropertiesMessage::Behaviour { item }) => {
-                self.live = false;
                 match (item, &mut self.shown) {
                     (Some(item), Shown::Behaviour(form)) => form.set_item(item),
                     (Some(item), _) => self.shown = Shown::Behaviour(Box::new(BehaviourForm::new(item))),
@@ -344,7 +295,6 @@ impl PropertiesApp {
                 }
             }
             Ok(PropertiesMessage::Machine { item }) => {
-                self.live = false;
                 match (item, &mut self.shown) {
                     (Some(item), Shown::Machine(form)) => form.set_item(item),
                     (Some(item), _) => self.shown = Shown::Machine(Box::new(MachineForm::new(item))),
@@ -353,7 +303,6 @@ impl PropertiesApp {
             }
             Ok(PropertiesMessage::Clear) => {
                 self.shown = Shown::Nothing;
-                self.live = false;
             }
             Ok(PropertiesMessage::Error { message }) => {
                 if let Shown::Settings(view, _) = &mut self.shown {
@@ -368,9 +317,6 @@ impl PropertiesApp {
     }
 
     pub fn take_outgoing(&mut self) -> Vec<String> {
-        for command in self.preview.take_commands() {
-            self.post(&PropertiesRequest::Preview { command });
-        }
         std::mem::take(&mut self.outgoing)
     }
 
@@ -403,7 +349,6 @@ impl PropertiesApp {
 
     pub fn ui(&mut self, ui: &mut Ui) {
         icons::install(ui.ctx());
-        self.preview.begin_update();
         self.previews.decode_one(ui.ctx());
         match history::shortcuts(ui.ctx()) {
             (true, _) => self.post_history(HistoryRequest::Undo),
@@ -414,7 +359,7 @@ impl PropertiesApp {
             if let Some(err) = &self.error {
                 ui.colored_label(ui.visuals().error_fg_color, err);
             }
-            let (mut jump, mut open_type, mut reads, mut start_again) = (None, None, Vec::new(), false);
+            let (mut jump, mut open_type, mut reads) = (None, None, Vec::new());
             let mut open = None;
             egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| match &mut self.shown {
                 Shown::Nothing => {
@@ -422,19 +367,12 @@ impl PropertiesApp {
                 }
                 Shown::Block(view) => {
                     if let Some(form) = &mut self.tileset {
-                        // A brush set has no preview: its tiles are it.
                         if let Some(path) = form.texture().map(str::to_owned)
                             && self.previews.request_once(&path)
                         {
                             reads.push(path);
                         }
                         form.ui(ui, &self.previews);
-                        ui.add_space(8.0);
-                    } else if self.live {
-                        // No title: the inspector's header says what's shown.
-                        // As wide as the tab, up to a size that leaves room for the details.
-                        self.preview.set_side(ui.available_width().min(PREVIEW_SIDE));
-                        start_again = self.preview.ui(ui, PREVIEW_SIDE);
                         ui.add_space(8.0);
                     }
                     // A tileset's tiles stand alone until a block is selected.
@@ -510,10 +448,6 @@ impl PropertiesApp {
             }
             if let Some(name) = open_type {
                 self.post(&PropertiesRequest::OpenType { name });
-            }
-            if start_again {
-                self.preview.turn_on();
-                self.post(&PropertiesRequest::PreviewStart);
             }
         });
     }
@@ -665,46 +599,6 @@ mod tests {
         let out = app.take_outgoing();
         assert_eq!(out, [r#"{"type":"undo"}"#]);
         frame(&ctx, &mut app);
-    }
-
-    #[test]
-    fn a_material_inspectors_preview_shows_the_selected_node() {
-        let ctx = egui::Context::default();
-        let mut app = PropertiesApp::new();
-        let block = |more: &str| {
-            format!(
-                r#"{{"type":"block","block":"g",{more}"engine":{{"revision":3,"mail_links":[],"workstreams":[
-                {{"id":0,"label":"compile","realtime":false,"root":"r","links":[],"mail_links":[],"blocks":[
-                  {{"id":"r","label":"","path":"","type_name":"x::Root","parent":null,"children":["g"],"order":0,"interfaces":[]}},
-                  {{"id":"g","label":"base","path":"base","type_name":"x::Op","parent":"r","children":[],"order":1,"interfaces":[]}}]}}]}}}}"#
-            )
-        };
-        // An inspector, nothing selected: its preview, the whole material.
-        app.receive(&block(r#""live":true,"#));
-        assert!(app.live && app.preview.is_on(), "waiting for its frames");
-        assert_eq!(app.preview.shown(), &Showing::All);
-        // A frame: shown, then acknowledged (the process draws the next).
-        let image = image::RgbImage::from_pixel(8, 8, image::Rgb([200, 40, 40]));
-        let mut bytes = Vec::new();
-        image::DynamicImage::ImageRgb8(image)
-            .write_to(&mut std::io::Cursor::new(&mut bytes), image::ImageFormat::Jpeg)
-            .unwrap();
-        use base64::Engine as _;
-        let jpeg = base64::engine::general_purpose::STANDARD.encode(bytes);
-        app.receive(r#"{"type":"preview","event":{"type":"loaded","domain":"mesh"}}"#);
-        app.receive(&format!(r#"{{"type":"preview","event":{{"type":"frame","width":8,"height":8,"jpeg":"{jpeg}"}}}}"#));
-        frame(&ctx, &mut app);
-        assert_eq!(app.take_outgoing(), [r#"{"type":"preview","command":{"type":"frame"}}"#]);
-        // A node selected: shown instead; deselected: the whole again.
-        app.receive(&block(r#""live":true,"preview":{"node":"base"},"#));
-        assert_eq!(app.take_outgoing(), [r#"{"type":"preview","command":{"type":"show","node":"base"}}"#]);
-        app.receive(&block(r#""live":true,"#));
-        assert_eq!(app.take_outgoing(), [r#"{"type":"preview","command":{"type":"show"}}"#]);
-        // A compute graph's block: no preview.
-        app.receive(&block(""));
-        assert!(!app.live);
-        frame(&ctx, &mut app);
-        assert!(app.take_outgoing().is_empty());
     }
 
     #[test]
@@ -889,7 +783,7 @@ mod tests {
     fn a_selected_tileset_shows_its_tiles_over_its_picture() {
         let ctx = egui::Context::default();
         let mut app = PropertiesApp::new();
-        let block = r#"{"type":"block","block":null,"live":false,"engine":{"revision":1,"mail_links":[],"workstreams":[]},
+        let block = r#"{"type":"block","block":null,"engine":{"revision":1,"mail_links":[],"workstreams":[]},
             "tileset":{"node":"sheet","texture":"icons/platformer.png","columns":4,"rows":2,
                        "tiles":{"0":{"name":"ground","type":"collider","properties":{}}},
                        "types":[{"name":"collider","grid":"pixels","properties":{"layers":1}}]}}"#;

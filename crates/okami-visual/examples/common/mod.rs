@@ -140,11 +140,14 @@ impl Sim<'_> {
     }
 }
 
-/// The examples' materials: a generator file, a `material` output each.
-const MATERIALS: &str = "materials.gen.toml";
+/// The file of the examples' material `generator`, a generator with a
+/// `material` output.
+fn material_file(generator: &str) -> String {
+    format!("materials/{generator}.material.toml")
+}
 
 impl Setup<'_> {
-    /// Generator `generator`'s material in `examples/materials.gen.toml`,
+    /// `examples/materials/<generator>.material.toml`'s material,
     /// built (its shader generated, as content would), given what code adds by `edit`
     /// (textures made in code, by parameter name; values), as material
     /// `name`. In the window the file is compiled again whenever saved, and
@@ -156,10 +159,11 @@ impl Setup<'_> {
         generator: &str,
         edit: impl Fn(Material) -> Material + 'static,
     ) -> Resource<Material> {
-        let path = format!("{MATERIALS}#{generator}.material");
+        let file = material_file(generator);
+        let path = format!("{file}#{generator}.material");
         let loaded = self.assets.compile(&path).unwrap_or_else(|err| panic!("{path}: {err}"));
         let material = self.material(name, edit(loaded));
-        let modified = modified_time(&examples_dir().join(MATERIALS));
+        let modified = modified_time(&examples_dir().join(file));
         self.assets.watched.push(WatchedGraph { path, modified, material: material.clone(), edit: Box::new(edit), current: None });
         material
     }
@@ -305,7 +309,7 @@ impl Assets {
         self.last_check = Some(Instant::now());
         for i in 0..self.watched.len() {
             let path = self.watched[i].path.clone();
-            let modified = modified_time(&examples_dir().join(MATERIALS));
+            let modified = modified_time(&examples_dir().join(okami_visual::okami_asset::import::split_part(&path).0));
             if modified == self.watched[i].modified {
                 continue;
             }

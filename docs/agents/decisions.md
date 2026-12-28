@@ -4512,3 +4512,34 @@ Reverses materials.md's M7 for functions ([materials](../design/materials.md) §
   only because neither has the other's part. Keying such a track with the tools gives it all three, and then it no longer combines.
 - **The extension samples tracks itself** (pose.js), as keying works with the Timeline closed and no helper running. One file of
   poses is checked by its tests and okami-animation's, so the two can't part.
+
+## 2026-12-28: The live preview runs in the project's helper
+
+- **Owner:** "The material preview seems to use its own codepath, can we modify it so that it uses the single helper process?"
+  An `okami-material-preview` per inspector was a second GPU device, renderer, registry and link each; now the previews are tabs of
+  the helper ([okami-preview](okami-preview.md)), and that program is gone.
+- **A `preview` workstream of its own**, sharing the renderer, rather than blocks of the editor's: a bake doesn't hold up a scene
+  tab, and previews go on during ▶.
+- **Offscreen targets drawn on demand**, for the editor's tabs too: with one renderer, a preview at 60 frames a second would
+  otherwise draw and read back every open scene as often.
+- **The cost:** a preview needs the project's Rust to compile, as the scene editor does. Before, it needed only okami's.
+
+## 2026-12-28: The live preview is in the graph viewer again
+
+- **Owner:** "I think the preview window makes more sense in the graph viewer. Could we have it there as a resizable window pinned to
+  the top right." This turns round 2026-12-07's move into the Properties tab, so opening an inspector no longer opens Properties.
+- **Square still** (owner, 2026-12-04), resized by its bottom-left corner, as its top-right one is pinned.
+- Agent's choices: over every tab, not only Graph (Bindings changes its values); an eye button in the header hides it, as it covers
+  part of the graph; a `tileset` node's tile grid stays in Properties.
+
+## 2026-12-28: One graph a file, named by the kind it makes
+
+- **Owner:** first "get rid of the idea of generator collections (e.g., blocks.gen.toml) ... this shouldn't just be done with a folder
+  and individual items", then, on graphs whose outputs share nodes (`rock`'s albedo, normal and roughness): "I don't think we should
+  get rid of the concept of generator collections, I just think by default we should avoid having more than one graph in one file",
+  and "not .material.gen.toml, just material.toml". Every collection became a folder of `.material.toml`, `.mesh.toml`,
+  `.texture.toml` and `.brushes.toml` files ([scene-generators](../design/scene-generators.md) G14).
+- **The format is as it was:** only the names of files are new, so several outputs, several graphs and `.gen.toml` still work.
+- **Scenes keep their own generators** (owner, asked).
+- Agent's choice: a file making one asset is named by its path alone, else `blocks/player.mesh.toml#player.mesh` says it three
+  times. In a node's input, another file's texture is still named by part; a texture parameter's default may be a path alone.

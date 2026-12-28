@@ -5,9 +5,6 @@
 //! stands on the floor in clay ([`Model`]); a texture is shown on a card
 //! facing the camera.
 
-/// The preview's own generators (its content folder's).
-pub(crate) const OWN: &str = "preview.gen.toml";
-
 use std::f32::consts::{FRAC_PI_2, TAU};
 
 use okami_ecs::{Entity, World};
@@ -107,9 +104,13 @@ impl Props {
     }
 }
 
-/// The preview's own material `part` (`studio.material`), compiled.
+/// The preview's own material `part` (`studio.material`, in its content
+/// folder's `materials/studio.material.toml`), compiled.
 pub(crate) fn own_material(assets: &Assets, own: &std::path::Path, part: &str) -> Result<Material, String> {
-    assets.compile(own, &format!("{OWN}#{part}")).map_err(|err| format!("the preview's {part}: {err}"))
+    let generator = part.split('.').next().unwrap_or(part);
+    assets
+        .compile(own, &format!("materials/{generator}.material.toml#{part}"))
+        .map_err(|err| format!("the preview's {part}: {err}"))
 }
 
 /// A mesh output, shown: standing on the floor, in clay.
@@ -172,6 +173,7 @@ impl Stage {
             Self { domain, entities: Vec::new(), drawn: Vec::new(), sway: None, focus: Vec3::ZERO, distance: 3.0 };
         let mut spawn = |world: &mut World, transform: Transform| {
             let entity = world.spawn();
+            world.insert(entity, okami_ecs::Parent::new(scene));
             world.insert(entity, transform);
             stage.entities.push(entity);
             entity
@@ -270,10 +272,10 @@ impl Stage {
     }
 
     /// Move what moves at `time` (seconds), looking from `orbit`, with
-    /// `instance` values on what draws the material.
-    pub fn update(&self, world: &mut World, scene: Entity, time: f64, orbit: Orbit, instance: &InstanceValues) {
+    /// `instance` values on what draws the material (`camera`: the scene's).
+    pub fn update(&self, world: &mut World, camera: Entity, time: f64, orbit: Orbit, instance: &InstanceValues) {
         let lens = |fov_y| Camera { fov_y, ..Camera::default() };
-        let camera = match self.domain {
+        let placed = match self.domain {
             // The sky: from the middle, looking out (up as the pitch grows);
             // dragging turns the view.
             Domain::Shader(ShaderKind::Sky) => {
@@ -288,8 +290,8 @@ impl Stage {
             }
             _ => PlacedCamera::looking_at(lens(40f32.to_radians()), self.focus + orbit.back() * self.distance, self.focus),
         };
-        world.insert(scene, camera.camera);
-        world.insert(scene, camera.transform());
+        world.insert(camera, placed.camera);
+        world.insert(camera, placed.transform());
         for &entity in &self.drawn {
             if world.get::<InstanceValues>(entity) != Some(instance) {
                 world.insert(entity, instance.clone());

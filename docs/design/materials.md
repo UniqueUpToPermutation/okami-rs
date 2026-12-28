@@ -577,7 +577,7 @@ pub fn checker(#[default(uv)] uv: Vec2, #[default([8.0, 8.0])] cells: Vec2) -> f
 ### 2.6 Seeing a variable (built, 2026-12-27)
 
 Step into a call of a function in WGSL or Rust in the inspector and click
-a variable: Properties draws it on the material ball, as that call
+a variable: the preview draws it on the material ball, as that call
 computes it (the call itself, until one is picked). A number or bool is
 grey, a vec2 red and green, a vec3 its colour, a vec4 its rgb.
 
@@ -767,13 +767,14 @@ content browser or the Projects tree (*Inspect Material*).
   - the extension runs it again when the material, or a function it
     uses, changes.
 
-- **Preview** (owner, 2026-12-04; built): in VS Code's Properties tab
-  (2026-12-07; first a resizable window over the graph), for a material
-  or texture graph while its inspector is open: the material (or the
+- **Preview** (owner, 2026-12-04; built): a resizable square pinned to
+  the inspector's top-right corner (2026-12-28; from 2026-12-07 until then
+  in VS Code's Properties tab), for a generator's output while its
+  inspector is open: the material (or the
   selected node) drawn by the real renderer on
   a stand-in scene for its domain (a material ball on a floor, a swaying
   skinned tube, a sprite, text, the sky itself), turned by dragging. It
-  is a process of its own (`okami-material-preview`, crates/okami-preview;
+  runs in the project's helper, the scene editor's (crates/okami-preview;
   the webview can't run wgpu), streaming frames. Saving the material or
   a function redraws it, a new shader or another domain included;
   Bindings' values can be changed for it (not the file). See

@@ -8,6 +8,7 @@
 //!  editor       AwaitEditor → database load, the editor's blocks, database store → PublishFrame
 //!               (crate::blocks), on the play's world
 //!  render       the renderer, offscreen, ending in Readback (okami_preview::viewport)
+//!  preview      the inspectors' live previews, on the same renderer (okami_preview::blocks)
 //!  encode       frames as JPEG ──mail──▶ vscode-link (okami-preview's)
 //! ```
 //!
@@ -262,7 +263,7 @@ impl Module for EditorModule {
         // editor loads through one, and plays on the other's world.
         let run = EditorRun { quit: io.quit, pace: Pace::Live, controllers: cx.controllers().clone() };
         let editor =
-            add_editor(&mut engine, viewport, Some(&io.scene), &io.render.name, EditorLook::editing(io.clear_color), run)?;
+            add_editor(&mut engine, viewport.clone(), Some(&io.scene), &io.render.name, EditorLook::editing(io.clear_color), run)?;
         let id = editor.id;
         engine.connect_mail(link.commands, editor.commands)?;
         let ports = okami_preview::viewport::render_ports(&engine, render)?;
@@ -272,11 +273,17 @@ impl Module for EditorModule {
         engine.connect_mail(editor.events, link.inbox)?;
         engine.connect_mail(editor.drawn, encoder.frames)?;
 
+        let previews = okami_preview::add_previews(&mut engine, render, viewport, cx.content_dir())?;
+        engine.connect_mail(link.previews, previews.commands)?;
+        engine.connect_mail(encoder.unsent, previews.unsent)?;
+        engine.connect_mail(previews.frames, encoder.frames)?;
+        engine.connect_mail(previews.events, link.inbox)?;
+
         crate::ERRORS.connect(link.mail.clone());
         self.mail = Some(link.mail);
         let (link, encoder) = (link.id, encoder.id);
         drop(engine);
-        for (label, id) in [("vscode-link", link), ("encode", encoder), ("render", render), ("editor", id)] {
+        for (label, id) in [("vscode-link", link), ("encode", encoder), ("render", render), ("editor", id), ("preview", previews.id)] {
             cx.schedule(label, id, Schedule::Thread);
         }
         Ok(())

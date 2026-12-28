@@ -8,7 +8,7 @@ use okami_protocol::scene::{
     BrushBase, PaintShape, Pointer, PointerButton, PointerKind, SceneCommand, SceneEvent, TabCommand, TabEvent, VoxelIcon, VoxelSet,
 };
 use okami_sim::voxel::{BrushOverride, PixelGrid, VoxelGrid, VoxelHit};
-use okami_visual::okami_asset::{Resource, import::{BrushSet, LoadContext}};
+use okami_visual::okami_asset::{Resource, import::{BrushSet, LoadContext, is_content_set}};
 use okami_visual::{
     CameraQuery, DebugDraw, DebugLayer, PlacedCamera, SceneDraw,
     glam::{IVec3, Mat4, Vec2, Vec3, Vec4},
@@ -433,7 +433,7 @@ impl Paint {
     /// those loaded since last said (or changed) said: their brushes as
     /// kinds, their tiles as icons; kept with the game's for `allowed`.
     fn say_content_sets(&mut self, sets: &[String], events: &mut Vec<SceneEvent>) {
-        for name in sets.iter().filter(|s| s.contains('#')) {
+        for name in sets.iter().filter(|s| is_content_set(s)) {
             if self.content.iter().any(|(n, ..)| n == name) {
                 continue;
             }

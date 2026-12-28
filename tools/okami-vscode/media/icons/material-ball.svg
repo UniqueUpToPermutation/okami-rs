@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+  <!-- A lit ball: a material. -->
+  <circle cx="8" cy="8" r="6.6" fill="#c26a24"/>
+  <circle cx="7.2" cy="7.2" r="5" fill="#e8954a"/>
+  <circle cx="5.8" cy="5.6" r="1.9" fill="#ffe3c4"/>
+</svg>

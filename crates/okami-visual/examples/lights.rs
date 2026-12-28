@@ -1,6 +1,6 @@
 //! The scene's lights (`Light` components, materials.md §6) and mesh
 //! tangents (§8), drawn by the static mesh pass with a material graph
-//! (`examples/materials.gen.toml`\'s `lights`, a `for_each` over the
+//! (`examples/materials/lights.material.toml`, a `for_each` over the
 //! lights; it reloads when saved):
 //!
 //! * a floor, a ball and a cube, with ridges across their `u` direction

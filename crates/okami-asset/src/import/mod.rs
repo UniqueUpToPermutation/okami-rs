@@ -25,7 +25,7 @@ use serde::{Serialize, de::DeserializeOwned};
 
 use crate::Asset;
 
-pub use brushes::{BrushSet, BrushesImporter, BrushesParams, ContentBrush, Neighbour, Piece, Quarter, Subtiles, TileVariant};
+pub use brushes::{BrushSet, BrushesImporter, BrushesParams, ContentBrush, Neighbour, Piece, Quarter, Subtiles, TileVariant, is_content_set};
 pub use compile_context::{CompileContext, CompileExtras};
 pub use context::LoadContext;
 pub use font::{FontImporter, FontParams};
@@ -166,8 +166,8 @@ pub fn redirect_parts(whole: Option<&str>, parts: &[(String, String)]) -> Vec<u8
     text.into_bytes()
 }
 
-/// `path` split at its part: `textures.gen.toml#rock.normal` is
-/// `textures.gen.toml` and `rock.normal`.
+/// `path` split at its part: `rock.texture.toml#rock.normal` is
+/// `rock.texture.toml` and `rock.normal`.
 pub fn split_part(path: &str) -> (&str, Option<&str>) {
     match path.split_once('#') {
         Some((file, part)) => (file, Some(part)),

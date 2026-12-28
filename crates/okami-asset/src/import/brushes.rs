@@ -352,7 +352,7 @@ impl Importer for BrushesImporter {
 
     fn compile(_source: &[u8], _params: &BrushesParams) -> Result<Vec<u8>, ContentError> {
         Err(ContentError::Invalid(
-            "a brush set is a generator's output (`kind = \"brushes\"` in a `.gen.toml`), not a file of its own".into(),
+            "a brush set is a generator's output (`kind = \"brushes\"` in a `.brushes.toml`)".into(),
         ))
     }
 
@@ -572,6 +572,14 @@ pub fn build_brushes(graph: &MaterialGraph, material: Option<&str>, cx: &Compile
     }
     let file = BrushFile { material: material.map(str::to_owned), texture, columns, rows, brushes };
     toml::to_string(&file).map(String::into_bytes).map_err(|err| bad(format!("couldn't write the brush set: {err}")))
+}
+
+/// Whether `set`, a name in a grid's `sets`, is one made in content: a
+/// generator's output (`levels.gen.toml#tiles.brushes`) or the only one of
+/// its file (`platformer/tiles.brushes.toml`). Any other is a set the
+/// game registers in Rust (`maze`).
+pub fn is_content_set(set: &str) -> bool {
+    set.contains('#') || graph::GeneratorFile::is_library(set)
 }
 
 /// `bytes` shared as a brush set: its path, `@brushes/<key>.toml`.

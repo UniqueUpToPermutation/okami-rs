@@ -10,13 +10,12 @@
 // to describe the file's output (`okami-content-builder --inspect
 // file#output`, content.js) and sends the result over, and asks again
 // whenever it, a function file or another generator file of its content
-// folder changes. The output's live preview is a process of its own, run
-// while the inspector is open (materialPreview.js), told when another
-// output is picked. The
+// folder changes. The output's live preview is a tab of the project's
+// helper, the process its scene tabs share (sharedHelper.js), open while the
+// inspector is, told when another output is picked. The
 // selected block (a node's, or one picked in Blocks) is shown in the
 // Properties tab (propertiesView.js): the inspector is one of its sources.
-// So is the live preview: its frames go there (the selected node's, while
-// one is selected).
+// The live preview is in the inspector's own view, over its top-right corner.
 // Message formats: the doc comment at the top of material.rs.
 "use strict";
 
@@ -27,6 +26,7 @@ const content = require("./content");
 const materialPreview = require("./materialPreview");
 const projects = require("./projects");
 const properties = require("./propertiesView");
+const sharedHelper = require("./sharedHelper");
 const { webviewHtml } = require("./webviewHtml");
 const brushTypes = require("./brushTypes");
 const { helperRun } = require("./sceneText");
@@ -214,8 +214,6 @@ function attach(context, panel, document, dir, rel, file, log) {
   let blocks = null;
   /** @type {string | null} */
   let block = null;
-  /** The selected node, shown by the preview: `{ node?, output? }`, or null. @type {any} */
-  let selected = null;
   /** The selected node when it's a `tileset`: its tile grid (in Properties), or null. @type {any} */
   let tileset = null;
   /** @type {import("./propertiesView").Source} */
@@ -228,34 +226,12 @@ function attach(context, panel, document, dir, rel, file, log) {
       else if (message.type === "tile_edit" && message.edit) post({ type: "tile_edit", edit: message.edit });
       // The tileset's picture, for the tile grid.
       else if (message.type === "read" && typeof message.path === "string") properties.stream(source, content.readPreview(root, message.path));
-      // The preview's square: a frame shown, the camera, what to show; start again.
-      else if (message.type === "preview" && previewing && message.command && typeof message.command.type === "string") {
-        previewing.send(message.command);
-      } else if (message.type === "preview_start") startPreview();
-    },
-    // Followed or not by the Properties tab: its frames held meanwhile.
-    // Followed again, it's told as a new process would be (the tab's
-    // preview may have shown another inspector's: it says again what to
-    // show), then what this one last said and its newest frame.
-    shown: (/** @type {boolean} */ shown) => {
-      if (!shown) {
-        held.hide();
-        return;
-      }
-      if (!status) return;
-      properties.stream(source, { type: "preview", event: { type: "starting" } });
-      if (loaded) properties.stream(source, { type: "preview", event: loaded });
-      // (Still baking: its spinner.)
-      if (["error", "stopped", "working"].includes(status.type)) properties.stream(source, { type: "preview", event: status });
-      const { newest, acknowledge } = held.show();
-      if (newest) properties.stream(source, { type: "preview", event: newest });
-      for (let i = 0; i < acknowledge; i++) if (previewing) previewing.send({ type: "frame" });
     },
   };
   const live = materialPreview.hasPreview(file);
-  // (No blocks yet, or an inspection that failed: the preview still.)
   const showBlock = () => {
-    const engine = blocks || (live ? { revision: 0, workstreams: [], mail_links: [] } : null);
+    // (No blocks, but a tileset selected: its tile grid still.)
+    const engine = blocks || (tileset ? { revision: 0, workstreams: [], mail_links: [] } : null);
     // A tileset: the game's brush types with it (asked once per project;
     // shown again when they come).
     const tiles = tileset
@@ -274,52 +250,51 @@ function attach(context, panel, document, dir, rel, file, log) {
     properties.update(
       source,
       engine
-        ? { type: "block", engine, block, live, ...(selected ? { preview: selected } : {}), ...(tiles ? { tileset: tiles } : {}) }
+        ? { type: "block", engine, block, ...(tiles ? { tileset: tiles } : {}) }
         : { type: "clear" },
     );
   };
 
-  // The live preview, shown in the Properties tab (owner, 2026-12-07:
-  // "move the preview window into the properties panel"): a generator
-  // file's output (a function has none), run while the inspector is
-  // open. Its events go to the Properties tab while it follows this
-  // inspector; else its frames are held (`HeldFrames`: not acknowledged,
-  // so it waits, not stopped, so its session under Workstreams stays).
-  // The tab says what to show (the selected node, or its dropdown's
-  // choice) and turns the camera; Bindings' values come from the
-  // inspector, kept to give a restarted process.
+  // The live preview, shown in this view (owner, 2026-12-28: "pinned to
+  // the top right" of the graph viewer): a generator file's output (a
+  // function has none), run while the inspector is open. While its tab is
+  // hidden its frames are held (`HeldFrames`: not acknowledged, so it
+  // waits). The view says what to show (the selected node), turns the
+  // camera and sets Bindings' values, kept to give a restarted process.
   /** @type {{ send: (command: any) => void, stop: () => void } | undefined} */
   let previewing;
   const held = new materialPreview.HeldFrames();
-  /** Its last `starting`, `loaded`, `error` or `stopped`, and its last `loaded` (since it started), for a Properties tab that comes back. @type {any} */
-  let status = null;
-  /** @type {any} */
-  let loaded = null;
+  if (!panel.visible) held.hide();
   /** Bindings' values, by name. @type {Map<string, any>} */
   const values = new Map();
-  const toProperties = (/** @type {any} */ event) => {
-    if (event.type !== "frame") status = event;
-    if (event.type === "loaded") loaded = event;
-    else if (event.type === "starting" || event.type === "stopped") loaded = null;
-    if (held.pass(event)) properties.stream(source, { type: "preview", event });
+  /** The view's last `size` and `show` (its node), said again to a helper started again. @type {Map<string, any>} */
+  const told = new Map();
+  const toView = (/** @type {any} */ event) => {
+    if (held.pass(event)) post({ type: "preview", event });
   };
   const startPreview = () => {
     if (previewing || disposed || !live) return;
-    toProperties({ type: "starting" });
-    const handle = materialPreview.startPreview({
-      command: "cargo",
-      args: materialPreview.previewArgs(output ? `${file}#${output}` : file, root, dir),
-      cwd: dir,
+    toView({ type: "starting" });
+    // The project's helper, shared with its scene tabs (sharedHelper.js).
+    const handle = sharedHelper.attachPreview({
+      key: path.resolve(dir),
+      run: helperRun(dir),
+      // (Asked again when the helper starts again.)
+      opening: () => [
+        { type: "open", path: output ? `${file}#${output}` : file },
+        ...[...values].map(([name, value]) => ({ type: "set", name, value })),
+        ...told.values(),
+      ],
+      start: materialPreview.startPreview,
       // Only the running one's (a stopped one's last words come late).
       onEvent: (event) => {
         if (previewing !== handle || disposed) return;
         if (event && event.type === "stopped") previewing = undefined;
-        toProperties(event);
+        toView(event);
       },
       log: (line) => log.appendLine(line),
     });
     previewing = handle;
-    for (const [name, value] of values) handle.send({ type: "set", name, value });
   };
   const stopPreview = () => {
     const handle = previewing;
@@ -330,6 +305,13 @@ function attach(context, panel, document, dir, rel, file, log) {
   properties.follow(source);
   panel.onDidChangeViewState((e) => {
     if (e.webviewPanel.active) properties.follow(source);
+    if (!e.webviewPanel.visible) held.hide();
+    else if (held.hidden) {
+      // Shown again: the newest frame, the others acknowledged.
+      const { newest, acknowledge } = held.show();
+      if (newest) post({ type: "preview", event: newest });
+      for (let i = 0; i < acknowledge; i++) if (previewing) previewing.send({ type: "frame" });
+    }
   });
 
   // The generator file's output inspected and previewed (`rock.albedo`;
@@ -341,7 +323,7 @@ function attach(context, panel, document, dir, rel, file, log) {
   const show = (next) => {
     if (next === output) return;
     output = next;
-    selected = null;
+    told.delete("show"); // the other output's node
     run();
     if (previewing) previewing.send({ type: "show", output });
   };
@@ -390,7 +372,7 @@ function attach(context, panel, document, dir, rel, file, log) {
     timer = setTimeout(run, SETTLE_MS);
   };
   const watcher = vscode.workspace.createFileSystemWatcher(
-    new vscode.RelativePattern(vscode.Uri.file(root), "**/*.{gen.toml,function.toml,wgsl}"),
+    new vscode.RelativePattern(vscode.Uri.file(root), "**/*.{gen.toml,material.toml,mesh.toml,texture.toml,brushes.toml,function.toml,wgsl}"),
   );
   watcher.onDidChange(changed);
   watcher.onDidCreate(changed);
@@ -459,11 +441,8 @@ function attach(context, panel, document, dir, rel, file, log) {
           post({ type: "select_tile", ...wantedTiles.get(key) });
           wantedTiles.delete(key);
         }
-        // The preview is in the Properties tab: shown beside (without
-        // focus, unless `okami.properties.revealOnSelect` is off).
         showBlock();
         startPreview();
-        if (live && vscode.workspace.getConfiguration("okami").get("properties.revealOnSelect", true)) properties.reveal();
         return;
       case "refresh":
         run();
@@ -476,7 +455,6 @@ function attach(context, panel, document, dir, rel, file, log) {
         // The selected block: its details in the Properties tab (opened by
         // a double-click: `show_properties`).
         block = typeof message.block === "string" ? message.block : null;
-        selected = message.preview && typeof message.preview === "object" ? message.preview : null;
         tileset = message.tileset && typeof message.tileset === "object" ? message.tileset : null;
         showBlock();
         return;
@@ -486,15 +464,21 @@ function attach(context, panel, document, dir, rel, file, log) {
         properties.reveal();
         return;
       case "preview":
-        // Bindings' values for the preview process (kept, for a restart).
+        // For the preview process: a frame shown, its size, the camera, what
+        // to show, and Bindings' values (kept, for a restart).
         if (!message.command || typeof message.command.type !== "string") return;
         if (message.command.type === "set" && typeof message.command.name === "string") {
           values.set(message.command.name, message.command.value);
         } else if (message.command.type === "reset") {
           if (typeof message.command.name === "string") values.delete(message.command.name);
           else values.clear();
-        } else return;
+        } else if (message.command.type === "size" || message.command.type === "show") {
+          told.set(message.command.type, message.command);
+        }
         if (previewing) previewing.send(message.command);
+        return;
+      case "preview_start":
+        startPreview();
         return;
       case "error":
         log.appendLine(`inspector: ${file}: ${message.message}`);

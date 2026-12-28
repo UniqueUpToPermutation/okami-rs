@@ -151,7 +151,7 @@ mod tests {
     fn every_frame_is_encoded_and_written_by_the_network() {
         let out = Written::default();
         let mut engine = Engine::new();
-        let link = add_vscode_link::<crate::Command>(&mut engine, Box::new(out.clone()), "test").unwrap();
+        let link = add_vscode_link::<okami_protocol::scene::TabCommand>(&mut engine, Box::new(out.clone()), "test").unwrap();
         let encoder = add_encoder(&mut engine, 85, link.inbox).unwrap();
         let (frames, unsent) = (encoder.sender(&engine).unwrap(), encoder.listen_unsent(&mut engine).unwrap());
         let image = || Image { width: 4, height: 4, pixels: vec![200; 4 * 4 * 4], target: None };

@@ -1,0 +1,26 @@
+[generators.sprite]
+# A textured sprite: `image` (set by the example) tinted by the sprite's
+# colour. One graph for cut-outs (texels under `cutoff` alpha are
+# discarded), glows (`emissive`) and decals, with different blend modes:
+# one shader for them all.
+# Edit and save this file while the example runs: it's compiled again.
+
+[generators.sprite.parameters]
+image    = { type = "texture" }
+cutoff   = { type = "f32", default = 0.0 }   # 0: nothing is cut
+emissive = { type = "f32", default = 0.0 }   # extra brightness
+
+[generators.sprite.nodes]
+texel = { op = "mul", a = { op = "sample", texture = "image", uv = "uv" }, b = "vertex_color" }
+
+[generators.sprite.comments]
+# Notes shown in the material inspector: on a node, or free.
+what = { text = "A textured sprite (image set by the example) tinted by the sprite's colour: one shader for cut-outs, glows and decals. Edit and save while the example runs: it's compiled again." }
+tint = { text = "The texture times the sprite's colour (and alpha).", node = "texel" }
+cut_out = { text = "Texels under cutoff alpha are discarded; 0 cuts nothing.", node = "cutoff" }
+
+[generators.sprite.outputs.material]
+kind = "material"
+domain = "sprite"
+color   = { op = "append", a = { op = "mul", a = "texel.rgb", b = { op = "add", a = 1.0, b = "emissive" } }, b = "texel.a" }
+discard = { op = "lt", a = "texel.a", b = "cutoff" }

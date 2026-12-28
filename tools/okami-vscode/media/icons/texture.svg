@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+  <!-- A checkerboard: a texture. -->
+  <rect x="1.5" y="1.5" width="13" height="13" rx="1.6" fill="#f3c1dc"/>
+  <path d="M1.5 3.1 A1.6 1.6 0 0 1 3.1 1.5 H5.83 V5.83 H1.5 Z M10.17 1.5 H12.9 A1.6 1.6 0 0 1 14.5 3.1 V5.83 H10.17 Z M5.83 5.83 H10.17 V10.17 H5.83 Z M1.5 10.17 H5.83 V14.5 H3.1 A1.6 1.6 0 0 1 1.5 12.9 Z M10.17 10.17 H14.5 V12.9 A1.6 1.6 0 0 1 12.9 14.5 H10.17 Z" fill="#d45a97"/>
+</svg>

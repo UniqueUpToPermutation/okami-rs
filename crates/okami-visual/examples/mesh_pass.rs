@@ -1,14 +1,14 @@
 //! Static meshes on their own (`MeshPrep`, drawn by `ColorPass`), and the GPU uploader's
 //! materials:
 //!
-//! * a row of **opaque** textured cubes (`lit` in `materials.gen.toml`, a checkerboard made
+//! * a row of **opaque** textured cubes (`materials/lit.material.toml`, a checkerboard made
 //!   in code), and one whose texture **failed to load** (a missing file):
 //!   drawn with the magenta/black checker, impossible to miss;
-//! * a sphere with **material parameters** (`wobble` in `materials.gen.toml`: glow colour
+//! * a sphere with **material parameters** (`materials/wobble.material.toml`: glow colour
 //!   and wobble, set by name every frame);
-//! * **alpha-blended**, double-sided glass cubes (`glass` in `materials.gen.toml`:
+//! * **alpha-blended**, double-sided glass cubes (`materials/glass.material.toml`:
 //!   opacity from the instance colour, more edge-on);
-//! * **additive** sparks with **instance parameters** (`note_spark` in `materials.gen.toml`:
+//! * **additive** sparks with **instance parameters** (`materials/note_spark.material.toml`:
 //!   tint and energy per spark, from one material).
 //!
 //! Run with:   cargo run -p okami-visual --example mesh_pass

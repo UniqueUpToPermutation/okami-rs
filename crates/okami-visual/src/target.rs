@@ -27,7 +27,13 @@ pub const TARGETS: Tag<TargetMail> = Tag::named("okami_visual::render::targets")
 pub enum TargetMail {
     /// Draw the views whose target is `name` into `texture` (the main
     /// target's format) from the next frame on; replaces one of that name.
-    Add { name: String, texture: Arc<OffscreenTarget> },
+    /// `on_demand`: only in a step it's asked for ([`Draw`](Self::Draw)),
+    /// so pictures drawn at rates of their own share a renderer without
+    /// each paying for the others' frames.
+    Add { name: String, texture: Arc<OffscreenTarget>, on_demand: bool },
+    /// Draw these on-demand targets in the next step (mailed before the
+    /// delta that wakes it).
+    Draw { names: Vec<String> },
     /// No longer: views naming it are skipped.
     Remove { name: String },
 }
@@ -87,6 +93,20 @@ pub struct FrameTarget {
     pub(crate) present: Mutex<Option<wgpu::SurfaceTexture>>,
     /// An offscreen target's texture, to read the frame back from.
     pub offscreen: Option<Arc<OffscreenTarget>>,
+    /// Whether it's drawn this step.
+    pub wanted: Wanted,
+}
+
+/// Whether a [`FrameTarget`] is drawn this step.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Wanted {
+    /// Every step.
+    Always,
+    /// On demand, and asked for ([`TargetMail::Draw`]).
+    Asked,
+    /// On demand, not asked for: its views are skipped (what the passes
+    /// keep for it stays).
+    No,
 }
 
 /// This frame's targets by name: [`MAIN_TARGET`](crate::MAIN_TARGET) (the
@@ -196,7 +216,14 @@ pub struct Target {
     pending: Option<RenderContext>,
     /// Images drawn into by views naming them.
     #[state]
-    named: Vec<(String, Arc<OffscreenTarget>)>,
+    named: Vec<Named>,
+}
+
+/// An image drawn into by the views naming it.
+struct Named {
+    name: String,
+    texture: Arc<OffscreenTarget>,
+    wanted: Wanted,
 }
 
 impl Target {
@@ -218,14 +245,15 @@ impl Target {
     /// ([`View::target`](crate::View::target)): another editor tab's
     /// picture, say. It must have the main target's format.
     pub fn with_named(mut self, name: impl Into<String>, texture: Arc<OffscreenTarget>) -> Self {
-        self.add(name.into(), texture);
+        self.add(name.into(), texture, false);
         self
     }
 
-    fn add(&mut self, name: String, texture: Arc<OffscreenTarget>) {
-        match self.named.iter_mut().find(|(n, _)| *n == name) {
-            Some((_, old)) => *old = texture,
-            None => self.named.push((name, texture)),
+    fn add(&mut self, name: String, texture: Arc<OffscreenTarget>, on_demand: bool) {
+        let named = Named { name, texture, wanted: if on_demand { Wanted::No } else { Wanted::Always } };
+        match self.named.iter_mut().find(|old| old.name == named.name) {
+            Some(old) => *old = named,
+            None => self.named.push(named),
         }
     }
 }
@@ -242,21 +270,33 @@ impl Block for Target {
         }
         for mail in io.receive(self.targets) {
             match mail {
-                TargetMail::Add { name, texture } => self.add(name, texture),
-                TargetMail::Remove { name } => self.named.retain(|(n, _)| *n != name),
+                TargetMail::Add { name, texture, on_demand } => self.add(name, texture, on_demand),
+                TargetMail::Remove { name } => self.named.retain(|named| named.name != name),
+                TargetMail::Draw { names } => {
+                    for named in self.named.iter_mut().filter(|named| named.wanted == Wanted::No && names.contains(&named.name)) {
+                        named.wanted = Wanted::Asked;
+                    }
+                }
             }
         }
-        let offscreen = |texture: &Arc<OffscreenTarget>| {
+        let offscreen = |texture: &Arc<OffscreenTarget>, wanted: Wanted| {
             let (view, width, height) = texture.current();
-            FrameTarget { view, width, height, present: Mutex::new(None), offscreen: Some(texture.clone()) }
+            FrameTarget { view, width, height, present: Mutex::new(None), offscreen: Some(texture.clone()), wanted }
         };
-        let main = self.offscreen.as_ref().map(offscreen).or(window.image);
+        let main = self.offscreen.as_ref().map(|texture| offscreen(texture, Wanted::Always)).or(window.image);
         let mut targets = io.write(self.target);
         targets.targets.clear();
         // Without the main target (no window yet, minimised) nothing is drawn.
         if let Some(main) = main {
             targets.targets.push((crate::MAIN_TARGET.to_owned(), main));
-            targets.targets.extend(self.named.iter().map(|(name, texture)| (name.clone(), offscreen(texture))));
+            targets.targets.extend(self.named.iter_mut().map(|named| {
+                let target = offscreen(&named.texture, named.wanted);
+                // Asked for this step only.
+                if named.wanted == Wanted::Asked {
+                    named.wanted = Wanted::No;
+                }
+                (named.name.clone(), target)
+            }));
         }
     }
 }
@@ -293,7 +333,7 @@ fn next_surface_texture(
         _ => return None,
     };
     let view = texture.texture.create_view(&Default::default());
-    Some(FrameTarget { view, width, height, present: Mutex::new(Some(texture)), offscreen: None })
+    Some(FrameTarget { view, width, height, present: Mutex::new(Some(texture)), offscreen: None, wanted: Wanted::Always })
 }
 
 /// A texture to render into instead of a window surface: give it to

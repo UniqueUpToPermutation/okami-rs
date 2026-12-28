@@ -3,7 +3,8 @@
 
 /**
  * One scene editor helper per project, shared by its scene tabs
- * (docs/design/scene-forest.md step 3d). The helper runs with
+ * (docs/design/scene-forest.md step 3d) and its inspectors' live previews
+ * (`attachPreview`: tabs too, their commands wrapped as `preview`'s). The helper runs with
  * `OKAMI_EDITOR` empty (no default tab); each tab is opened in it by id
  * (`open { path }`), every command it sends names its tab, and the
  * helper's events reach the tab they name (those naming none, every tab).
@@ -28,7 +29,11 @@ const KEEP_MS = 30_000;
 /**
  * @typedef {{ send(message: any): void, stop(): void }} Process
  * @typedef {(options: any) => Process} Start
- * @typedef {{ path: string, onEvent: (event: any) => void }} Tab
+ * @typedef {{
+ *   opening: () => any[],               what opens it (again, in a new process)
+ *   wrap: (message: any) => any,        a message of its own as the helper's
+ *   onEvent: (event: any) => void,
+ * }} Tab
  * @typedef {{
  *   key: string,
  *   run: any,
@@ -61,7 +66,12 @@ function launch(shared, start) {
     log: shared.log,
   });
   shared.process = process;
-  for (const [id, tab] of shared.tabs) process.send({ type: "open", path: tab.path, tab: id });
+  for (const [id, tab] of shared.tabs) open(process, id, tab);
+}
+
+/** Open `tab` in `process`. @param {Process} process @param {string} id @param {Tab} tab */
+function open(process, id, tab) {
+  for (const message of tab.opening()) process.send({ ...tab.wrap(message), tab: id });
 }
 
 /**
@@ -107,7 +117,51 @@ function route(shared, process, event) {
  * }} options
  * @returns {{ id: string, send(message: any): void, stop(): void, restart(): void }}
  */
-function attach({ key, run, path, onEvent, log = () => {}, start }) {
+function attach({ key, run, path, onEvent, log, start }) {
+  return add({ key, run, log, start }, { opening: () => [{ type: "open", path }], wrap: (message) => message, onEvent });
+}
+
+/**
+ * Whether an event naming no tab says something to a preview: the helper
+ * stopped, or an error logged about what previews draw (a shader the GPU
+ * refuses; the rest are the scenes').
+ * @param {any} event
+ */
+function forPreviews(event) {
+  if (typeof event.tab === "string" && event.tab !== "") return true;
+  if (event.type === "error") return /@shaders\/|gen:preview\//.test(String(event.message));
+  return event.type === "stopped";
+}
+
+/**
+ * Open an inspector's live preview in the project's helper (started if
+ * none runs): `send` takes the preview's own commands
+ * (crates/okami-protocol/src/preview.rs), its events come as they are.
+ * @param {{
+ *   key: string,
+ *   run: any,
+ *   opening: () => any[],   its commands to start with, `open { path }` first; asked again for a new helper
+ *   onEvent: (event: any) => void,
+ *   log?: (line: string) => void,
+ *   start: Start,
+ * }} options
+ * @returns {{ id: string, send(message: any): void, stop(): void, restart(): void }}
+ */
+function attachPreview({ key, run, opening, onEvent, log, start }) {
+  return add({ key, run, log, start }, {
+    opening,
+    wrap: (command) => ({ type: "preview", command }),
+    onEvent: (event) => {
+      if (forPreviews(event)) onEvent(event);
+    },
+  });
+}
+
+/**
+ * @param {{ key: string, run: any, log?: (line: string) => void, start: Start }} helper
+ * @param {Tab} tab
+ */
+function add({ key, run, log = () => {}, start }, tab) {
   let shared = helpers.get(key);
   if (!shared) {
     shared = { key, run, log, process: null, tabs: new Map(), ready: null, keep: null };
@@ -118,17 +172,17 @@ function attach({ key, run, path, onEvent, log = () => {}, start }) {
     shared.keep = null;
   }
   const id = `t${nextTab++}`;
-  shared.tabs.set(id, { path, onEvent });
+  shared.tabs.set(id, tab);
   const own = shared;
   if (!own.process) launch(own, start);
   else {
-    own.process.send({ type: "open", path, tab: id });
+    open(own.process, id, tab);
     // Ready already: told as a new process would tell it (after the
     // caller has the handle).
     const ready = own.ready;
     if (ready) {
       setImmediate(() => {
-        if (own.tabs.has(id) && own.ready === ready) onEvent(ready);
+        if (own.tabs.has(id) && own.ready === ready) tab.onEvent(ready);
       });
     }
   }
@@ -136,14 +190,14 @@ function attach({ key, run, path, onEvent, log = () => {}, start }) {
   return {
     id,
     send(message) {
-      if (!closed && own.process) own.process.send({ ...message, tab: id });
+      if (!closed && own.process) own.process.send({ ...tab.wrap(message), tab: id });
     },
     stop() {
       if (closed) return;
       closed = true;
       own.tabs.delete(id);
       if (!own.process) return;
-      own.process.send({ type: "close", tab: id });
+      own.process.send({ ...tab.wrap({ type: "close" }), tab: id });
       if (own.tabs.size === 0) {
         own.keep = setTimeout(() => {
           own.keep = null;
@@ -182,4 +236,4 @@ function stopAll() {
   helpers.clear();
 }
 
-module.exports = { attach, running, stopAll, KEEP_MS };
+module.exports = { attach, attachPreview, running, stopAll, KEEP_MS };
