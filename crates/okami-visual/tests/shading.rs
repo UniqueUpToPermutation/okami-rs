@@ -88,24 +88,28 @@ const AT: vec3<f32> = vec3<f32>(0.0);
         // A texture here is its uv: a number in its place.
         wgsl.text.replace("texture_2d<f32>", "u32"),
     );
-    compute(gpu, &source, &calls, &[]).into_iter().map(|v| v.truncate()).collect()
+    compute(gpu, &source, &calls, 1, &[]).into_iter().map(|v| v.truncate()).collect()
 }
 
 /// `values`, expressions, each what they are on the GPU with `source` in
 /// scope, and `given[i]`: `given`, which the shader's compiler can't see
-/// (it would do the sums itself, and not as the GPU does).
-fn compute(gpu: &Gpu, source: &str, values: &[String], given: &[Vec4]) -> Vec<Vec4> {
-    let body: String = values.iter().enumerate().map(|(i, v)| format!("    out[{i}] = {v};\n")).collect();
+/// (it would do the sums itself, and not as the GPU does). At each of
+/// `points`, one after another: `point` in the expressions.
+fn compute(gpu: &Gpu, source: &str, values: &[String], points: usize, given: &[Vec4]) -> Vec<Vec4> {
+    let body: String = values.iter().enumerate().map(|(i, v)| format!("    out[first + {i}u] = {v};\n")).collect();
     let source = format!(
         "{source}
 @group(0) @binding(0) var<storage, read_write> out: array<vec4<f32>>;
 @group(0) @binding(1) var<storage, read_write> given: array<vec4<f32>>;
-@compute @workgroup_size(1) fn main() {{
-    out[0] = given[0];
+@compute @workgroup_size(1) fn main(@builtin(global_invocation_id) id: vec3<u32>) {{
+    let point = id.x;
+    let first = point * {}u;
+    out[first] = given[0];
 {body}}}
-"
+",
+        values.len()
     );
-    let size = values.len() as u64 * 16;
+    let size = (values.len() * points) as u64 * 16;
     let buffer = |size, usage| gpu.device.create_buffer(&wgpu::BufferDescriptor { label: None, size, usage, mapped_at_creation: false });
     let out = buffer(size, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC);
     let read = buffer(size, wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST);
@@ -136,7 +140,7 @@ fn compute(gpu: &Gpu, source: &str, values: &[String], given: &[Vec4]) -> Vec<Ve
         let mut pass = encoder.begin_compute_pass(&Default::default());
         pass.set_pipeline(&pipeline);
         pass.set_bind_group(0, &group, &[]);
-        pass.dispatch_workgroups(1, 1, 1);
+        pass.dispatch_workgroups(points as u32, 1, 1);
     }
     encoder.copy_buffer_to_buffer(&out, 0, &read, 0, size);
     gpu.queue.submit([encoder.finish()]);
@@ -325,21 +329,29 @@ fn functions_in_rust_say_the_same_on_the_gpu() {
         let scale = if is_hash { 0.002 } else { 1.9 };
 
         let mut given: Vec<Vec4> = (0..POINTS * read.inputs.len()).map(|_| Vec4::from_array([(); 4].map(|_| random() * scale))).collect();
-        let (mut values, mut here) = (Vec::new(), Vec::new());
-        for point in 0..POINTS {
-            let at = |i: usize| point * read.inputs.len() + i;
-            let args: Vec<String> = read.inputs.iter().enumerate().map(|(i, input)| format!("given[{}]{}", at(i), swizzle(input.ty))).collect();
-            let call = format!("{}({})", wgsl.name, args.join(", "));
-            let args: Vec<Value> = (read.inputs.iter().enumerate())
-                .map(|(i, input)| Value::Float { v: given[at(i)], width: input.ty.width().unwrap() })
-                .collect();
-            for ((output, ty), value) in read.outputs.iter().zip((function.run)(&args)) {
+        // One call in the shader, run at each point, as a material has: of
+        // 192 `voronoi`s in one, Windows' software renderer got some wrong.
+        let given_at = |i: usize| format!("given[point * {}u + {i}u]", read.inputs.len());
+        let args: Vec<String> = read.inputs.iter().enumerate().map(|(i, input)| format!("{}{}", given_at(i), swizzle(input.ty))).collect();
+        let call = format!("{}({})", wgsl.name, args.join(", "));
+        let mut values: Vec<String> = (read.outputs.iter())
+            .map(|(output, ty)| {
                 let field = if wgsl.returns_struct { format!(".{output}") } else { String::new() };
-                let zeros = ", 0.0".repeat(4 - ty.width().unwrap());
-                values.push(format!("vec4<f32>({call}{field}{zeros})"));
-                here.push((output, value));
-            }
+                format!("vec4<f32>({call}{field}{})", ", 0.0".repeat(4 - ty.width().unwrap()))
+            })
+            .collect();
+        if is_hash {
+            // The sines it's made of, after it.
+            let [a, b] = SINES.map(|by| format!("sin(dot({}.xy, vec2<f32>({:?}, {:?})))", given_at(0), by.x, by.y));
+            values.push(format!("vec4<f32>({a}, {b}, 0.0, 0.0)"));
         }
+        let inputs: Vec<Vec4> = given.clone();
+        let here = |point: usize| -> Vec<Value> {
+            let at = &inputs[point * read.inputs.len()..];
+            let args: Vec<Value> =
+                read.inputs.iter().zip(at).map(|(input, v)| Value::Float { v: *v, width: input.ty.width().unwrap() }).collect();
+            (function.run)(&args)
+        };
         let mut text = wgsl.text.clone();
         for (hash, swizzle) in [("hash", ".x"), ("hash2", ".xy")] {
             let Some(start) = text.find(&format!("fn {hash}_")).filter(|_| !is_hash) else { continue };
@@ -354,39 +366,30 @@ fn functions_in_rust_say_the_same_on_the_gpu() {
                 v
             })));
         }
-        if is_hash {
-            // The sines the hashes are made of, after them.
-            let sine = |x: f32, y: f32, at: usize| format!("sin(dot(given[{at}].xy, vec2<f32>({x:?}, {y:?})))");
-            values.extend((0..POINTS).map(|at| {
-                let [a, b] = SINES.map(|by| sine(by.x, by.y, at));
-                format!("vec4<f32>({a}, {b}, 0.0, 0.0)")
-            }));
-        }
-        let mut there = compute(&gpu, &text, &values, &given);
-        if is_hash {
-            let sines = there.split_off(POINTS);
-            for (at, ((there, (_, here)), sines)) in there.iter().zip(&here).zip(&sines).enumerate() {
-                for (k, here) in here.floats().iter().enumerate() {
-                    let (gpus, ours) = (sines[k], given[at].truncate().truncate().dot(SINES[k]).sin());
+        let there = compute(&gpu, &text, &values, POINTS, &given);
+        for (point, there) in there.chunks(values.len()).enumerate() {
+            let here = here(point);
+            if is_hash {
+                let (sines, p) = (there[1], inputs[point].truncate().truncate());
+                for (k, here) in here[0].floats().iter().enumerate() {
+                    let (gpus, ours) = (sines[k], p.dot(SINES[k]).sin());
                     assert!((gpus - ours).abs() < 1e-3, "{name}: the GPU's sine is {gpus}, not {ours}");
-                    for (hash, sine, whose) in [(there[k], gpus, "the GPU's"), (*here, ours, "Rust's")] {
+                    for (hash, sine, whose) in [(there[0][k], gpus, "the GPU's"), (*here, ours, "Rust's")] {
                         // A fraction wraps round: 0.999 is next to 0.001.
                         let apart = (hash - sine * 43758.547).rem_euclid(1.0);
                         assert!(apart.min(1.0 - apart) < 0.05, "{name}: {whose} is {hash}, of a sine of {sine}");
                     }
                 }
+                continue;
             }
-            continue;
+            for (((output, _), there), here) in read.outputs.iter().zip(there).zip(&here) {
+                for (k, here) in here.floats().iter().enumerate() {
+                    // (Not NaN either.)
+                    let near = (there[k] - here).abs() / here.abs().max(1.0) < 1e-3;
+                    let from = &inputs[point * read.inputs.len()..][..read.inputs.len()];
+                    assert!(near, "{name}'s {output}[{k}] is {} on the GPU, {here} in Rust, from {from:?}", there[k]);
+                }
+            }
         }
-        let apart: Vec<f32> = there
-            .iter()
-            .zip(&here)
-            .flat_map(|(there, (_, here))| {
-                let part = |(k, here): (usize, &f32)| (there[k] - here).abs() / here.abs().max(1.0);
-                here.floats().iter().enumerate().map(part).collect::<Vec<_>>()
-            })
-            .collect();
-        let worst = apart.iter().copied().fold(0.0, |a: f32, b| if b.is_nan() { f32::INFINITY } else { a.max(b) });
-        assert!(worst < 1e-3, "{name}: {worst} apart");
     }
 }
