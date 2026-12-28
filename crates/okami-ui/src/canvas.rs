@@ -19,8 +19,8 @@ use std::collections::{HashMap, HashSet};
 
 use egui::{
     Align, Align2, Color32, FontId, Layout, Pos2, Rect, Sense, Shape, Stroke, Ui, UiBuilder, Vec2,
-    emath::TSTransform,
-    epaint::{CubicBezierShape, Hsva},
+    emath::{GuiRounding as _, TSTransform},
+    epaint::{CubicBezierShape, Hsva, TextShape},
     pos2, vec2,
 };
 
@@ -159,26 +159,32 @@ pub fn node_stroke(visuals: &egui::Visuals, selected: bool, hovered: bool) -> St
     }
 }
 
-/// Text on the zoomable canvas, kept sharp at any zoom.
+/// Text on the zoomable canvas, sharp at any zoom, and scaling with it as
+/// smoothly as the boxes around it do.
 ///
-/// `egui::Scene` zooms by
-/// scaling the finished shapes of its layer, text included: glyphs
-/// rasterised for zoom 1 get stretched (blurry zoomed in, smeared zoomed
-/// out). So the canvas's text isn't drawn there. Each piece is laid out at
-/// its *zoomed* size and placed through the scene's transform on a layer of
-/// its own, with no transform, drawn right above the scene's: the glyphs
-/// are rasterised for the pixels they cover.
+/// `egui::Scene` zooms by scaling the finished shapes of its layer, text
+/// included: glyphs rasterised for zoom 1 get stretched (blurry zoomed in).
+/// So the canvas's text isn't drawn there, but on a layer of its own, with
+/// no transform, right above the scene's. Everything a node shows goes
+/// through here; an egui widget with text in it (`ui.label`) would blur.
 ///
-/// Tiny text (zoomed far out) is still drawn, the old way: laid out at
-/// zoom 1 on the scene's own layer and shrunk with it. Sharpness doesn't
-/// matter at that size, and its proportions stay exact (rounding a
-/// one-pixel font size would make it much wider or narrower).
+/// Each piece is laid out at one of a ladder of sizes ([`raster_px`]: a
+/// size per zoom would fill the font atlas), at least as big as it's shown,
+/// and shrunk to *exactly* its size at this zoom, at exactly its place (not
+/// snapped to whole pixels). So stepping from one size to the next only
+/// swaps the glyphs' pictures: nothing moves or changes width.
 pub struct CanvasText {
     painter: egui::Painter,
-    /// The scene's own painter (transformed with it), for tiny text.
-    scene: egui::Painter,
     /// Scene → screen (this frame's: the scene sets it before drawing).
     to_global: TSTransform,
+}
+
+/// The size (in pixels) to rasterise text at that is shown `shown` pixels
+/// big: the next step up of a ladder, four to a doubling. Never smaller
+/// than shown (blurry), nor much bigger: shrunk a lot, small text gets thin
+/// and uneven.
+fn raster_px(shown: f32) -> f32 {
+    ((shown.log2() * 4.0).ceil() / 4.0).exp2()
 }
 
 impl CanvasText {
@@ -191,20 +197,30 @@ impl CanvasText {
         let layer = egui::LayerId::new(outer.order, scene.layer_id().id.with("okami-graph-text"));
         ctx.set_sublayer(outer, layer);
         let painter = egui::Painter::new(ctx.clone(), layer, to_global * scene.clip_rect());
-        Self { painter, scene: scene.painter().clone(), to_global }
+        Self { painter, to_global }
     }
 
     /// Like `Painter::text`, in scene coordinates.
     pub fn text(&self, pos: Pos2, align: Align2, text: impl ToString, font: FontId, color: Color32) {
-        let size = font.size * self.to_global.scaling;
-        if size < 6.0 {
-            self.scene.text(pos, align, text, font, color);
+        let pixels_per_point = self.painter.pixels_per_point();
+        let shown = font.size * self.to_global.scaling * pixels_per_point;
+        if !(shown.is_finite() && shown > 0.0) {
             return;
         }
-        // Whole points (halves when small), so zooming doesn't fill the
-        // font atlas with a size per frame.
-        let size = if size < 8.0 { (size * 2.0).round() / 2.0 } else { size.round() };
-        self.painter.text(self.to_global * pos, align, text, FontId::new(size, font.family), color);
+        let raster = raster_px(shown);
+        let font = FontId::new(raster / pixels_per_point, font.family);
+        let galley = self.painter.layout_no_wrap(text.to_string(), font, color);
+        let mut shape = TextShape::new(Pos2::ZERO, galley, color);
+        shape.transform(TSTransform::from_scaling(shown / raster));
+        let exact = align.anchor_size(self.to_global * pos, shape.galley.size()).min;
+        // egui snaps a text's `pos` to whole pixels, which would make it
+        // jitter against its box while zooming: the rest goes in its rows.
+        shape.pos = exact.round_to_pixels(pixels_per_point);
+        let rest = exact - shape.pos;
+        for row in &mut std::sync::Arc::make_mut(&mut shape.galley).rows {
+            row.pos += rest;
+        }
+        self.painter.add(shape);
     }
 
     /// Room for `text` in `ui` (laid out at zoom 1, as the scene measures),
@@ -212,14 +228,39 @@ impl CanvasText {
     pub fn label(&self, ui: &mut Ui, text: &str, font: FontId, color: Color32) -> egui::Response {
         let size = ui.painter().layout_no_wrap(text.to_owned(), font.clone(), color).size();
         let (rect, response) = ui.allocate_exact_size(size, egui::Sense::hover());
-        // Anchored at the end it's laid out from: zoomed text isn't exactly
-        // zoom-1 text scaled, so the far end drifts a little; this end (next
-        // to a pin, in a row laid out from the node's edge) stays exact.
+        // Anchored at the end it's laid out from (next to a pin, in a row
+        // laid out from the node's edge).
         if ui.layout().prefer_right_to_left() {
             self.text(rect.right_center(), Align2::RIGHT_CENTER, text, font, color);
         } else {
             self.text(rect.left_center(), Align2::LEFT_CENTER, text, font, color);
         }
+        response
+    }
+
+    /// Like [`Self::label`], wrapped to `width`.
+    pub fn wrapped(&self, ui: &mut Ui, text: &str, font: FontId, color: Color32, width: f32) -> egui::Response {
+        // Wrapped at zoom 1 only, so its lines break alike at every zoom.
+        let galley = ui.painter().layout(text.to_owned(), font.clone(), color, width);
+        let (rect, response) = ui.allocate_exact_size(galley.size(), egui::Sense::hover());
+        for row in &galley.rows {
+            self.text(rect.min + row.pos.to_vec2(), Align2::LEFT_TOP, row.text(), font.clone(), color);
+        }
+        response
+    }
+
+    /// Like `Ui::selectable_label`, drawn sharp.
+    pub fn selectable(&self, ui: &mut Ui, selected: bool, text: &str, font: FontId, color: Option<Color32>) -> egui::Response {
+        let size = ui.painter().layout_no_wrap(text.to_owned(), font.clone(), Color32::WHITE).size();
+        let mut size = size + 2.0 * ui.spacing().button_padding;
+        size.y = size.y.max(ui.spacing().interact_size.y);
+        let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+        response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, text));
+        let look = ui.style().interact_selectable(&response, selected);
+        if selected || response.hovered() || response.has_focus() {
+            ui.painter().rect(rect, look.corner_radius, look.weak_bg_fill, look.bg_stroke, egui::StrokeKind::Inside);
+        }
+        self.text(rect.center(), Align2::CENTER_CENTER, text, font, color.unwrap_or(look.text_color()));
         response
     }
 }
@@ -1115,5 +1156,41 @@ mod tests {
         run(&ctx, &mut canvas, &mut nodes, &mut viewer, vec![button(true)]);
         let second = run(&ctx, &mut canvas, &mut nodes, &mut viewer, vec![button(false)]);
         assert_eq!(second.double_clicked, Some(1));
+    }
+
+    /// All of the zoom range in small steps: text's size and place follow
+    /// the zoom exactly, with no jump where the size it's laid out at
+    /// changes, and its glyphs are never stretched.
+    #[test]
+    fn text_scales_smoothly_and_is_never_stretched() {
+        let ctx = egui::Context::default();
+        let screen = Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0));
+        let at = pos2(30.0, 20.0);
+        for size in [SUBTITLE_SIZE, TITLE_SIZE, 19.0] {
+            let mut laid_out = HashSet::new();
+            let mut zoom = 0.1f32;
+            while zoom < 4.0 {
+                let to_global = TSTransform::new(vec2(3.3, 7.7), zoom);
+                let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
+                let mut output = ctx.run_ui(input, |ui| {
+                    let words = CanvasText { painter: ui.painter().clone(), to_global };
+                    words.text(at, Align2::LEFT_TOP, "Volume · per pixel", FontId::proportional(size), Color32::WHITE);
+                });
+                output.textures_delta.clear();
+                let text = output.shapes.iter().find_map(|c| if let Shape::Text(text) = &c.shape { Some(text) } else { None }).unwrap();
+                let font = text.galley.job.sections[0].format.font_id.size;
+                laid_out.insert(font.to_bits());
+                assert!(font >= size * zoom * 0.999, "laid out at {font}, shown at {}", size * zoom);
+                let row = &text.galley.rows[0];
+                let off = text.pos + row.pos.to_vec2() - to_global * at;
+                assert!(off.length() < 0.01, "zoom {zoom}: {off:?} off its place");
+                // The font's own height, to within its rounding to a pixel
+                // of the bigger size it's laid out at.
+                let natural = row.size.y / (size * zoom);
+                assert!((natural - 1.2).abs() < 0.12 + 0.5 / font, "zoom {zoom}: {natural} of its size tall");
+                zoom *= 1.01;
+            }
+            assert!(laid_out.len() < 24, "{} sizes in the font atlas", laid_out.len());
+        }
     }
 }

@@ -458,7 +458,7 @@ test("animation edits: add, set (its table made if only tracks name it), rename,
   assert.equal(editAnimation(ANIMATED, { kind: "delete", name: "nope" }), null);
 });
 
-test("a Transform is one track: each key the parts keyed then; rotations near their neighbours", () => {
+test("a Transform is one track: a key made holds all of it; rotations near their neighbours", () => {
   const SCENE = `[[entity]]
 name = "cube"
 [entity.Transform]
@@ -480,29 +480,32 @@ keys = [
   // Properties: the parts keyed are animated.
   const model = entityModel(keyTrack(SCENE, "main", "cube", "Transform.translation", 1, [0, 2, 0]) || "", 0);
   assert.deepEqual(model && model.components[0].fields.map((f) => [f.key, !!f.animated]), [["translation", true]]);
-  // A translation at a new time: a key of its own, in the same track.
+  // A translation at a new time: the whole Transform keyed, turned as the track has it, the scale the entity's.
   const moved = keyTrack(SCENE, "main", "cube", "Transform.translation", 1, [0, 2, 0]);
   assert.deepEqual(moved && tracks(moved).length, 1);
-  assert.ok(moved && moved.includes(`  { time = 1, translation = [0, 2, 0] },\n`), moved || "");
-  assert.deepEqual(moved && [...trackFields(moved, "cube")], ["Transform.translation", "Transform.rotation_degrees"]);
+  assert.ok(moved && moved.includes(`  { time = 1, translation = [0, 2, 0], rotation_degrees = [0, 90, 0], scale = 1 },\n`), moved || "");
+  assert.deepEqual(moved && [...trackFields(moved, "cube")], ["Transform.translation", "Transform.rotation_degrees", "Transform.scale"]);
   // At a key's time: that key gets it, its rotation and interpolation kept.
   const both = keyTrack(SCENE, "main", "cube", "Transform.translation", 0, [1, 0, 0]);
-  assert.ok(both && both.includes(`{ time = 0, translation = [1, 0, 0], rotation_degrees = [0, 0, 0], interpolation = "linear" }`), both || "");
+  assert.ok(both && both.includes(`{ time = 0, translation = [1, 0, 0], rotation_degrees = [0, 0, 0], scale = 1, interpolation = "linear" }`), both || "");
   // A rotation as the gizmo reads it (X 180, Y 45, Z 180 is Y 135): near its neighbours.
   const turned = keyTrack(SCENE, "main", "cube", "Transform.rotation_degrees", 1.5, [180, 45, 180]);
-  assert.deepEqual(turned && tracks(turned)[0].keys?.[1], { time: 1.5, rotation_degrees: [0, 135, 0] });
+  assert.deepEqual(turned && tracks(turned)[0].keys?.[1], { time: 1.5, translation: [0, 0, 0], rotation_degrees: [0, 135, 0], scale: 1 });
   // An even scale as a number; a new track for an entity with none.
   const fresh = keyTrack(SCENE, "pop", "cube", "Transform.scale", 0, [2, 2, 2]);
-  assert.ok(fresh && fresh.endsWith(`[[track]]\nanimation = "pop"\nentity = "cube"\nfield = "Transform"\nkeys = [\n  { time = 0, scale = 2 },\n]\n`), fresh || "");
+  assert.ok(fresh && fresh.endsWith(`[[track]]\nanimation = "pop"\nentity = "cube"\nfield = "Transform"\nkeys = [\n  { time = 0, translation = [0, 0, 0], rotation_degrees = [0, 0, 0], scale = 2 },\n]\n`), fresh || "");
+  // The entity's own Transform, a quaternion's rotation in degrees; one not in the file (a prefab's): not guessed.
+  const placed = SCENE.replace("translation = [0, 0, 0]", "translation = [1, 2, 3]\nrotation = [0, 0.70710678, 0, 0.70710678]\nscale = [1, 2, 1]");
+  assert.deepEqual(tracks(keyTrack(placed, "pop", "cube", "Transform.translation", 0, [4, 5, 6]) || "")[1].keys, [
+    { time: 0, translation: [4, 5, 6], rotation_degrees: [0, 90, 0], scale: [1, 2, 1] },
+  ]);
+  assert.deepEqual(tracks(keyTrack(SCENE, "pop", "elsewhere", "Transform.scale", 0, 2) || "")[1].keys, [{ time: 0, scale: 2 }]);
   assert.equal(keyTrack(SCENE, "main", "cube", "Transform.rotation", 0, [0, 0, 0, 1]), null, "parts as files key them");
-  // The Timeline: a part changed, a part taken away (the last: the key goes).
+  // The Timeline: a part changed.
   const at = { track: 0, entity: "cube", field: "Transform" };
   const set = editTrack(both || "", { kind: "set_key", ...at, key: 0, part: "translation", value: [5, 0, 0] });
   assert.deepEqual(set && tracks(set)[0].keys?.[0].translation, [5, 0, 0]);
-  const less = editTrack(both || "", { kind: "set_key", ...at, key: 0, part: "translation", value: null });
-  assert.deepEqual(less && tracks(less)[0].keys?.[0], { time: 0, rotation_degrees: [0, 0, 0], interpolation: "linear" });
-  const gone = editTrack(SCENE, { kind: "set_key", ...at, key: 1, part: "rotation_degrees", value: null });
-  assert.equal(gone && tracks(gone)[0].keys?.length, 1);
+  assert.equal(editTrack(both || "", { kind: "set_key", ...at, key: 0, part: "translation", value: null }), null, "a part isn't taken away");
   assert.equal(editTrack(SCENE, { kind: "set_key", ...at, key: 0, part: "scale", value: [1, 2] }), null);
   // Removing the Transform removes its track.
   const removed = removeComponent(SCENE, 0, "Transform");

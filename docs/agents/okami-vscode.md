@@ -242,13 +242,17 @@ appear only in the tree); column = depth along port links (one pass in
 execution order); rows by execution order. Drawing in an `egui::Scene`
 (pan/zoom). **Canvas text is kept sharp** (`CanvasText`): the Scene zooms
 by scaling its layer's finished shapes, which stretches glyphs laid out
-at zoom 1 (blurry). So text is laid out at its zoomed size (rounded to
-whole points, halves below 8, so the font atlas doesn't fill with sizes;
-below 6 px it's drawn the old way, laid out at zoom 1 on the scene's
-layer and shrunk with it, so nothing disappears zoomed out and its
-proportions stay exact) and placed through the Scene's transform on its own
-untransformed layer, registered as the next sublayer after the Scene's,
-so it's drawn on top. Tests: `canvas_text_is_laid_out_at_the_zoomed_size`,
+at zoom 1 (blurry). So text is drawn on its own untransformed layer,
+registered as the next sublayer after the Scene's (so on top), laid out at
+the next step up of a ladder of sizes (`raster_px`, four to a doubling, so
+the font atlas doesn't fill with sizes) and shrunk to exactly its size and
+place at this zoom, not snapped to pixels: it scales as smoothly as the
+boxes, with no jump between steps (owner: no pop-in). An egui widget with
+text inside a node would blur: use `CanvasText`'s `label`, `wrapped`
+(comments) or `selectable` (a transition's row). Tests:
+`text_scales_smoothly_and_is_never_stretched`,
+`no_text_is_stretched_zoomed_in` (State Machines, Behaviours, materials),
+`canvas_text_is_laid_out_at_the_zoomed_size`,
 `zoomed_far_out_every_text_is_still_drawn`. Edge colours hash the type name, so equal types look alike.
 **Icons** are VS Code's own (Codicons, `okami_ui::icons`, font vendored in
 `third_party/codicons`, CC BY 4.0): a workstream's own icon (`icon`,
@@ -1781,6 +1785,9 @@ Design: [design/timeline.md](../design/timeline.md) §5.
   at a fixed width (`steady`: their widest text), so the bar doesn't
   jump. The names column is `names_width`, dragged
   by an edge hit-box over the ruler and rows.
+- **Stripes** (owner: as Blender's): every other gap between the ruler's
+  numbers is a faint vertical band behind the keys (`Window::bands`, by the
+  ruler's own `Window::step`), so they follow zoom and pan.
 - **Asks by kind:** `time { seconds, animation }` (the editor's
   `setTime`: sent to the helper as `time`, again when it restarts; a
   switch redraws Properties, whose `animated` marks are per animation),
@@ -1820,14 +1827,18 @@ Design: [design/timeline.md](../design/timeline.md) §5.
   `translation` / `rotation_degrees` / `scale`): `isKey` takes a value key
   or a key of parts; `trackFields` lists it as `Transform.<part>` for
   each part a key has (so Properties marks them); `keyTrack` sends a
-  `Transform.<part>` to `keyPose` (the part set on the key at that time,
-  else a key of only that part; a rotation written near the nearest
+  `Transform.<part>` to `keyPose` (the part set on the key at that time or
+  a new one, which is given the parts it lacks, so it holds the whole
+  Transform: from `pose.js`'s `samplePart`, a copy of okami-animation's
+  `Track::sample` tested on the same `test/poses.scene.toml` as it, else
+  `basePart`, the entity's own; an entity not in the file: left out, not
+  guessed; a rotation written near the nearest
   rotation key by `nearDegrees`, as `okami_animation::degrees_near` does,
   so slerp's 180° rule holds; a scale fitted to the track's shape);
-  `editTrack`'s `set_key` takes `part` with `value` (null removes the
-  part; a key left with none goes). The view's key bar shows a Transform
-  key's parts (*Move*, *Turn °*, *Scale*), each removable (×), the
-  missing ones added (*+ Move* …). Every key is a diamond; a linear
+  `editTrack`'s `set_key` takes `part` with `value`. The view's key bar
+  shows a Transform key's parts (*Move*, *Turn °*, *Scale*) and, on one
+  written by hand without all three, *+ Whole Transform*. The view asks
+  for one part when it keys a Transform (one edit, one undo). Every key is a diamond; a linear
   segment is a line, a constant one a bar.
 - **Keying from Properties:** `entityModel(text, index, animation)` marks
   fields a track of that animation animates (`animated`); `entity.rs` draws a key button (a diamond, filled when

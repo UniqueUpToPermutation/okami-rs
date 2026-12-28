@@ -4502,3 +4502,13 @@ Reverses materials.md's M7 for functions ([materials](../design/materials.md) §
 - **Not baked into textures.** That runs on the CPU. Looked at and dropped for now (owner): baking on the GPU, and turning
   WGSL into Rust (naga-rust), which works at compile time only, not for a project's own files.
 - **The shading models' numbers are checked on the GPU** (okami-visual `tests/shading.rs`), as `graph/eval.rs` can't run them.
+
+## 2026-12-28: The tools key the whole Transform
+
+- **Owner:** "when setting transform in the timeline, we actually set the whole transform and not the translation, rotation, and scale
+  piecemeal". This turns round 2026-12-09's "only the parts it animates" for the Timeline, Properties and the gizmo: a key they
+  make, or set a part of, holds all three, the others as they are at that time.
+- **The file still takes keys with some parts**, played as before: the examples' turn in one animation and bob in another combine
+  only because neither has the other's part. Keying such a track with the tools gives it all three, and then it no longer combines.
+- **The extension samples tracks itself** (pose.js), as keying works with the Timeline closed and no helper running. One file of
+  poses is checked by its tests and okami-animation's, so the two can't part.

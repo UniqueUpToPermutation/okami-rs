@@ -29,7 +29,7 @@
 //!              · select { item? } · undo · redo──
 //! ```
 
-use egui::{Color32, Pos2, RichText, Sense, Stroke, Ui, pos2, vec2};
+use egui::{Color32, Pos2, Sense, Stroke, Ui, pos2, vec2};
 use okami_animation::{Clip, Machine, MachinePlayer, Machines, machine::{ANY, TransitionTable}};
 use okami_protocol::scene::ShownLayer;
 use okami_ui::{
@@ -896,19 +896,18 @@ impl CanvasViewer for Viewer<'_> {
         PinLook::filled(PinShape::Circle, ui.visuals().weak_text_color()).with_tip("Entered")
     }
 
-    fn output(&mut self, node: usize, output: usize, _wired: bool, ui: &mut Ui, _words: &CanvasText) -> PinLook {
+    fn output(&mut self, node: usize, output: usize, _wired: bool, ui: &mut Ui, words: &CanvasText) -> PinLook {
         let i = self.leaving[node][output];
         let selected = self.selected == Some(Selection::Transition(i));
-        let mut text = RichText::new(self.label(i));
-        if self.running == Some(i) {
-            text = text.color(self.accent);
-        }
+        let text = self.label(i);
+        let running = (self.running == Some(i)).then_some(self.accent);
+        let font = egui::TextStyle::Body.resolve(ui.style());
         let to = &self.transitions[i].to;
         let accent = self.accent;
         let live = self.live.map(|live| live.get(i).copied().unwrap_or(false));
         let (label, take) = ui
             .with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let label = ui.selectable_label(selected, text);
+                let label = words.selectable(ui, selected, &text, font.clone(), running);
                 // Its ▶, left of it: the room kept when not previewing, so
                 // a node doesn't widen as a preview starts.
                 // Drawn here, not a Button: exactly this size either way.
@@ -919,8 +918,7 @@ impl CanvasViewer for Viewer<'_> {
                         ui.painter().rect_filled(rect, 4.0, ui.visuals().widgets.hovered.weak_bg_fill);
                     }
                     let color = if live { accent } else { ui.visuals().weak_text_color().gamma_multiply(0.5) };
-                    let font = egui::TextStyle::Body.resolve(ui.style());
-                    ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, "▶", font, color);
+                    words.text(rect.center(), egui::Align2::CENTER_CENTER, "▶", font, color);
                     if live { take.on_hover_text(format!("Take it now: to `{to}`")) } else { take.on_hover_text("Not from the state the preview is in") }
                 });
                 (label, take)
@@ -1116,5 +1114,31 @@ duration = 1.0
         assert_eq!(app.shown.as_deref(), Some("lift"));
         app.receive(&serde_json::json!({ "type": "show", "name": "nothing" }).to_string());
         assert_eq!(app.shown.as_deref(), Some("lift"));
+    }
+
+    /// Zoomed in, nothing the graph shows is a stretched (blurry) egui
+    /// widget: no text is taller than the size it was laid out at.
+    #[test]
+    fn no_text_is_stretched_zoomed_in() {
+        let mut app = MachinesApp::new();
+        scene(&mut app, SCENE);
+        let ctx = egui::Context::default();
+        let screen_rect = Some(egui::Rect::from_min_size(Pos2::ZERO, vec2(1200.0, 800.0)));
+        let mut output = egui::FullOutput::default();
+        for _ in 0..3 {
+            app.canvas.set_view_rect(egui::Rect::from_min_size(Pos2::ZERO, vec2(400.0, 260.0)));
+            output = ctx.run_ui(egui::RawInput { screen_rect, ..Default::default() }, |ui| app.ui(ui));
+            output.textures_delta.clear();
+        }
+        let mut texts = Vec::new();
+        for shape in &output.shapes {
+            let egui::Shape::Text(text) = &shape.shape else { continue };
+            let Some(section) = text.galley.job.sections.first() else { continue };
+            for row in &text.galley.rows {
+                assert!(row.size.y < 1.7 * section.format.font_id.size, "stretched: {:?}", text.galley.text());
+            }
+            texts.push(text.galley.text().to_owned());
+        }
+        assert!(texts.iter().any(|t| t.contains("open")), "{texts:?}");
     }
 }
