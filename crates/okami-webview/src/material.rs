@@ -102,6 +102,7 @@ use okami_ui::{GraphContext, GraphEvent, GraphView, MaterialGraphView, ParamInfo
 use serde::{Deserialize, Serialize};
 
 use crate::code_text;
+use crate::content::output_name;
 use crate::live_preview::{LivePreview, PreviewCommand, editable, value_editor};
 use crate::preview::{Preview, Previews};
 
@@ -1011,7 +1012,7 @@ impl MaterialInspector {
             ui.label(RichText::new(&path).strong());
             // A generator file: which of its outputs (any kind) is shown.
             if !outputs.is_empty() {
-                let shown = |name: &str, kind: &str| format!("{name}  ·  {kind}");
+                let shown = |name: &str, kind: &str| format!("{}  ·  {kind}", output_name(name, kind));
                 let kind = outputs.iter().find(|o| o.name == output).map_or("", |o| o.kind.as_str());
                 egui::ComboBox::from_id_salt("generator-output")
                     .selected_text(shown(&output, kind))

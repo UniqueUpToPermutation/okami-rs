@@ -791,6 +791,11 @@ in a project. Builds go to `target/<rel>` of the okami folder
   its menu, shows its generators' outputs and the other assets it names
   (`okami_webview::inside`, read from the file's text: files of the
   content folder and `file#gen.out` strings), as tiles with thumbnails;
+  an output is named without its last part when that only repeats the kind
+  shown with it (owner, 2026-12-27; `content::output_name`: `character.mesh`,
+  a mesh, is `character`; `rock.albedo`, a texture, stays; the tooltip has
+  the whole path), so too in asset fields, their pickers and the inspector's
+  list of outputs;
   a scene's **parts** too (owner, 2026-12-10: timelines, state machines
   and behaviours in the content browser): its animations (`[[animation]]`
   names, then those only tracks name), machines and behaviours
