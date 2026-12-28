@@ -1241,4 +1241,24 @@ keys = [{ time = 1, value = 3 }]
         let (_, once) = clip(vec![t.clone()], false, None);
         assert!(!t.seamless(once.cycle()) && speed(&once, 0.0) < 0.05);
     }
+
+    /// The VS Code extension samples a `Transform` track too, to key the
+    /// whole of it (tools/okami-vscode/pose.js): both play this file alike.
+    #[test]
+    fn poses_as_the_extension_samples_them() {
+        let file: Tracks = toml::from_str(include_str!("../../../tools/okami-vscode/test/poses.scene.toml")).unwrap();
+        for clip in file.clips() {
+            let [track, want] = clip.tracks[..] else { panic!("a track and what's wanted of it") };
+            let (track, want) = (&file.tracks[track], &file.tracks[want]);
+            assert!(track.check().is_ok() && want.entity == "want" && !want.keys.is_empty());
+            for key in &want.keys {
+                let (got, want) = (clip.value_at(track, key.time).unwrap().pose().unwrap(), key.sample().pose().unwrap());
+                let at = format!("{} at {}s: {got:?}, not {want:?}", clip.animation.name, key.time);
+                assert!(got.translation.unwrap().abs_diff_eq(want.translation.unwrap(), 1e-3), "{at}");
+                assert!(got.rotation.unwrap().dot(want.rotation.unwrap()).abs() > 1.0 - 1e-6, "{at}");
+                let (a, b) = (got.scale.unwrap(), want.scale.unwrap());
+                assert!(a.same_shape(&b) && a.as_slice().iter().zip(b.as_slice()).all(|(a, b)| (a - b).abs() < 1e-3), "{at}");
+            }
+        }
+    }
 }

@@ -93,10 +93,9 @@ pub enum EditKind {
         #[serde(skip_serializing_if = "Option::is_none")]
         interpolation: Option<&'static str>,
     },
-    /// A `Transform` track's key `key`: its part `part` set (`None`: taken
-    /// away; its last: the key goes).
+    /// A `Transform` track's key `key`: its part `part` set.
     #[serde(rename = "set_key")]
-    SetPart { key: usize, part: &'static str, value: Option<TrackValue> },
+    SetPart { key: usize, part: &'static str, value: TrackValue },
     DeleteKey { key: usize },
     DeleteTrack,
 }
@@ -481,24 +480,15 @@ impl TimelineApp {
     }
 
     /// Key track `track`'s own value at `time` (a key where there was
-    /// none): a `Transform` track's every part.
+    /// none). A `Transform`'s: one part is asked for, and the extension
+    /// keys the whole Transform with it (sceneText.js `keyPose`), as one
+    /// edit.
     fn key_at(&mut self, track: usize, time: f32) {
         let Some(row) = self.rows.get(track) else { return };
         let Ok(t) = &row.track else { return };
-        let requests: Vec<TimelineRequest> = self
-            .keyable_at(t, time)
-            .into_iter()
-            .map(|(_, field, value)| TimelineRequest::Key {
-                animation: row.animation.clone(),
-                entity: row.entity.clone(),
-                field,
-                time,
-                value,
-            })
-            .collect();
-        for request in &requests {
-            self.post(request);
-        }
+        let Some((_, field, value)) = self.keyable_at(t, time).into_iter().next() else { return };
+        let request = TimelineRequest::Key { animation: row.animation.clone(), entity: row.entity.clone(), field, time, value };
+        self.post(&request);
     }
 
     /// `t` on the frame grid when snapping (`invert`: Shift held), else to
@@ -714,7 +704,8 @@ impl TimelineApp {
     }
 
     fn toolbar(&mut self, ui: &mut Ui) {
-        ui.horizontal(|ui| {
+        // A whole Transform's key is wide: on to a second line when it must.
+        ui.horizontal_wrapped(|ui| {
             let start = icon("debug-reverse-continue", '⏮');
             if ui.button(start.to_string()).on_hover_text("To the start (Home)").clicked() {
                 self.set_time(0.0);
@@ -769,19 +760,9 @@ impl TimelineApp {
             self.edit(track, EditKind::SetKey { key: k, time: Some(time), value: None, interpolation: None });
         }
         let Some(t) = self.selected_track().cloned() else { return };
-        let parts: Vec<Part> = t.parts().collect();
-        for part in parts {
+        for part in Part::ALL {
             let label = part_label(part);
-            let Some(value) = key.part(part) else {
-                // A part the track has but this key hasn't: add it, as it is there.
-                let add = ui.small_button(format!("{} {label}", icons::ADD)).on_hover_text("Key this part here too, at its value here");
-                if add.clicked()
-                    && let Some((_, _, value)) = self.keyable_at(&t, key.time).into_iter().find(|(p, ..)| *p == part)
-                {
-                    self.edit(track, EditKind::SetPart { key: k, part: part.word(), value: Some(value) });
-                }
-                continue;
-            };
+            let Some(value) = key.part(part) else { continue };
             if !label.is_empty() {
                 ui.label(label);
             }
@@ -817,17 +798,20 @@ impl TimelineApp {
             }
             if done {
                 self.value_edit = None;
-                let value = TrackValue::from_slice(&values);
-                let kind = match part {
-                    Part::Value => EditKind::SetKey { key: k, time: None, value, interpolation: None },
-                    _ => EditKind::SetPart { key: k, part: part.word(), value },
-                };
-                self.edit(track, kind);
+                if let Some(value) = TrackValue::from_slice(&values) {
+                    let kind = match part {
+                        Part::Value => EditKind::SetKey { key: k, time: None, value: Some(value), interpolation: None },
+                        _ => EditKind::SetPart { key: k, part: part.word(), value },
+                    };
+                    self.edit(track, kind);
+                }
             }
-            if part != Part::Value
-                && ui.small_button(icon("close", '×').to_string()).on_hover_text(format!("Take {} out of this key", label.to_lowercase())).clicked()
-            {
-                self.edit(track, EditKind::SetPart { key: k, part: part.word(), value: None });
+        }
+        // Keys made here hold the whole Transform; one written by hand may not.
+        if t.is_pose() && key.parts().count() < 3 {
+            let whole = ui.button(format!("{} Whole Transform", icons::ADD));
+            if whole.on_hover_text("Key the rest of the Transform here too, as it is at this time").clicked() {
+                self.key_at(track, key.time);
             }
         }
         // True or false only holds: nothing to choose.
@@ -1355,7 +1339,7 @@ keys = [{ time = 1, value = 3 }, { time = 0.5, value = 1 }]
         app.pick("bounce".into());
         app.take_outgoing();
         app.edit(0, EditKind::SetKey { key: 1, time: Some(1.5), value: None, interpolation: None });
-        app.edit(0, EditKind::SetPart { key: 1, part: "rotation_degrees", value: None });
+        app.edit(0, EditKind::SetPart { key: 1, part: "rotation_degrees", value: TrackValue::vector(&[0.0, 45.0, 0.0]).unwrap() });
         app.key_at(0, 1.0);
         app.set_time(0.25);
         app.edit_animation(AnimationEdit::Set { name: "bounce".into(), length: Some(None), looping: Some(false), autoplay: None });
@@ -1365,10 +1349,9 @@ keys = [{ time = 1, value = 3 }, { time = 0.5, value = 1 }]
             app.take_outgoing(),
             [
                 r#"{"type":"track_edit","edit":{"kind":"set_key","key":1,"time":1.5,"track":0,"entity":"cube","field":"Transform"}}"#,
-                r#"{"type":"track_edit","edit":{"kind":"set_key","key":1,"part":"rotation_degrees","value":null,"track":0,"entity":"cube","field":"Transform"}}"#,
-                // A Transform keyed: each part it has, as it is there.
+                r#"{"type":"track_edit","edit":{"kind":"set_key","key":1,"part":"rotation_degrees","value":[0.0,45.0,0.0],"track":0,"entity":"cube","field":"Transform"}}"#,
+                // A Transform keyed: one part, as it is there; the extension adds the rest.
                 r#"{"type":"key","animation":"bounce","entity":"cube","field":"Transform.translation","time":1.0,"value":[0.0,0.5,0.0]}"#,
-                r#"{"type":"key","animation":"bounce","entity":"cube","field":"Transform.rotation_degrees","time":1.0,"value":[0.0,90.0,0.0]}"#,
                 r#"{"type":"time","seconds":0.25,"animation":"bounce"}"#,
                 r#"{"type":"animation_edit","edit":{"kind":"set","name":"bounce","length":null,"loop":false}}"#,
                 r#"{"type":"animation_edit","edit":{"kind":"rename","name":"bounce","to":"hop"}}"#,

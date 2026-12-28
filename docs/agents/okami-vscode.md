@@ -1817,14 +1817,18 @@ Design: [design/timeline.md](../design/timeline.md) §5.
   `translation` / `rotation_degrees` / `scale`): `isKey` takes a value key
   or a key of parts; `trackFields` lists it as `Transform.<part>` for
   each part a key has (so Properties marks them); `keyTrack` sends a
-  `Transform.<part>` to `keyPose` (the part set on the key at that time,
-  else a key of only that part; a rotation written near the nearest
+  `Transform.<part>` to `keyPose` (the part set on the key at that time or
+  a new one, which is given the parts it lacks, so it holds the whole
+  Transform: from `pose.js`'s `samplePart`, a copy of okami-animation's
+  `Track::sample` tested on the same `test/poses.scene.toml` as it, else
+  `basePart`, the entity's own; an entity not in the file: left out, not
+  guessed; a rotation written near the nearest
   rotation key by `nearDegrees`, as `okami_animation::degrees_near` does,
   so slerp's 180° rule holds; a scale fitted to the track's shape);
-  `editTrack`'s `set_key` takes `part` with `value` (null removes the
-  part; a key left with none goes). The view's key bar shows a Transform
-  key's parts (*Move*, *Turn °*, *Scale*), each removable (×), the
-  missing ones added (*+ Move* …). Every key is a diamond; a linear
+  `editTrack`'s `set_key` takes `part` with `value`. The view's key bar
+  shows a Transform key's parts (*Move*, *Turn °*, *Scale*) and, on one
+  written by hand without all three, *+ Whole Transform*. The view asks
+  for one part when it keys a Transform (one edit, one undo). Every key is a diamond; a linear
   segment is a line, a constant one a bar.
 - **Keying from Properties:** `entityModel(text, index, animation)` marks
   fields a track of that animation animates (`animated`); `entity.rs` draws a key button (a diamond, filled when
