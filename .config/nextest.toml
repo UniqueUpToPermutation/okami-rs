@@ -15,5 +15,5 @@ slow-timeout = { period = "120s", terminate-after = 5 }
 # each a process, they'd be too slow for what they check. (A lock in the test
 # program, as `cargo test` needs, doesn't reach other processes.)
 [[profile.ci.overrides]]
-filter = 'test(rounds_draw_between_fixed_ticks) | test(the_timing_changes_between_rounds) | test(frames_are_drawn_between_ticks) | binary(join)'
+filter = 'test(rounds_draw_between_fixed_ticks) | test(the_timing_changes_between_rounds) | test(frames_are_drawn_between_ticks) | test(material_values_are_drawn_between_ticks_unless_they_change_at_once) | test(a_ticking_sim_waits_for_nobody) | test(the_timing_changes_while_it_runs) | binary(join)'
 threads-required = "num-test-threads"

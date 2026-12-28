@@ -62,14 +62,21 @@ fn time(delta: &RenderDelta) -> Option<f64> {
     delta.changes::<RenderSceneGlobals>()?.iter().last().and_then(|(_, g)| Some(g?.time))
 }
 
-/// Wait (up to a second) until `receiver` has `count` deltas in total.
+/// Wait (up to a second) until `receiver` has `count` deltas in total, and no more.
 fn receive(receiver: &MailReceiver<RenderDelta>, got: &mut Vec<RenderDelta>, count: usize) {
+    receive_at_least(receiver, got, count);
+    assert_eq!(got.len(), count, "deltas published");
+}
+
+/// As [`receive`], of a sim that ticks by the clock: it waits for nobody, so there are more
+/// than `count` if this thread was held up.
+fn receive_at_least(receiver: &MailReceiver<RenderDelta>, got: &mut Vec<RenderDelta>, count: usize) {
     let deadline = Instant::now() + Duration::from_secs(1);
     while got.len() < count && Instant::now() < deadline {
         got.extend(receiver.drain());
         thread::sleep(Duration::from_millis(1));
     }
-    assert_eq!(got.len(), count, "deltas published");
+    assert!(got.len() >= count, "deltas published: {} of {count}", got.len());
 }
 
 /// Wait a moment, then check that nothing more came.
@@ -289,7 +296,7 @@ fn a_ticking_sim_waits_for_nobody() {
     let (running, deltas, _drawn) = sim(&ticking(100.0));
     let began = Instant::now();
     let mut got = Vec::new();
-    receive(&deltas, &mut got, 12);
+    receive_at_least(&deltas, &mut got, 12);
     let took = began.elapsed();
     running.stop();
     assert!(took > Duration::from_millis(80), "12 ticks at 100 a second in {took:?}");
@@ -320,7 +327,7 @@ fn the_timing_changes_while_it_runs() {
     timing.send(Timing::Fixed { rate: None });
     drawn.send(got.remove(0));
     let mut ticks = Vec::new();
-    receive(&deltas, &mut ticks, 12);
+    receive_at_least(&deltas, &mut ticks, 12);
     let ticks_from = ticks.iter().position(|d| d.frame().is_some()).expect("ticks");
     for pair in ticks[ticks_from..].windows(2) {
         assert_eq!(pair[1].frame(), pair[0].frame().map(|f| f + 1));

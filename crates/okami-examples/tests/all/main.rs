@@ -11,11 +11,32 @@ mod editor_helper;
 mod golden;
 mod turns;
 
-use std::sync::{Mutex, MutexGuard};
+use std::{sync::{Mutex, MutexGuard}, time::{Duration, Instant}};
 
 /// Wait for the other tests: hold what this returns until the test's end.
 fn alone() -> MutexGuard<'static, ()> {
     static RUNNING: Mutex<()> = Mutex::new(());
     // A test that failed holding it doesn't fail the others.
     RUNNING.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Of what each round drew, and when: what can be judged for being between two ticks, with none
+/// if the machine is too slow. After a round that took long the newest tick may be all there is to
+/// show, and the sim gives up the ticks it missed. The picture is up to 0.1 s and a tick late, so
+/// that's seen for as long after: only rounds with nothing but quick ones in the 0.2 s before count.
+fn in_time<T: Copy>(seen: &[(Instant, T)]) -> Vec<T> {
+    let Some(&(mut quick_since, _)) = seen.first() else { return Vec::new() };
+    let mut judged = Vec::new();
+    for pair in seen.windows(2) {
+        let (before, (at, drawn)) = (pair[0].0, pair[1]);
+        if at - before >= Duration::from_millis(60) {
+            quick_since = at;
+        } else if at - quick_since >= Duration::from_millis(200) {
+            judged.push(drawn);
+        }
+    }
+    if judged.is_empty() {
+        eprintln!("this machine is too slow to check what's drawn between ticks");
+    }
+    judged
 }
