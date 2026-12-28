@@ -64,7 +64,7 @@ fn run_code(gpu: &Gpu, wgsl: &WgslFunction, calls: &[&str], scene: &Scene) -> Ve
             )
         })
         .collect();
-    let calls: Vec<String> = calls.iter().map(|args| format!("vec4<f32>({}({args}), 0.0)", wgsl.name)).collect();
+    let calls: Vec<String> = calls.iter().map(|args| format!("vec4<f32>({}({args}).xyz, 0.0)", wgsl.name)).collect();
     let source = format!(
         "struct OkamiLight {{ position: vec3<f32>, kind: u32, color: vec3<f32>, intensity: f32, direction: vec3<f32>, range: f32, shadow: u32 }}
 fn okami_light_count() -> u32 {{ return {}u; }}
@@ -76,6 +76,7 @@ fn okami_ambient() -> vec3<f32> {{ return vec3<f32>({:?}); }}
 fn okami_env_brdf(n_dot_v: f32, roughness: f32) -> vec2<f32> {{ return vec2<f32>({:?}, {:?}); }}
 fn okami_shadow(position: vec3<f32>) -> f32 {{ return 1.0; }}
 {LIGHT_HELPERS}
+fn okami_sample(texture: u32, uv: vec2<f32>) -> vec4<f32> {{ return vec4<f32>(uv, f32(texture), 1.0); }}
 {}
 const UP: vec3<f32> = vec3<f32>(0.0, 1.0, 0.0);
 const AT: vec3<f32> = vec3<f32>(0.0);
@@ -84,7 +85,8 @@ const AT: vec3<f32> = vec3<f32>(0.0);
         scene.ambient,
         scene.table.x,
         scene.table.y,
-        wgsl.text,
+        // A texture here is its uv: a number in its place.
+        wgsl.text.replace("texture_2d<f32>", "u32"),
     );
     compute(gpu, &source, &calls, &[]).into_iter().map(|v| v.truncate()).collect()
 }
@@ -223,6 +225,19 @@ fn shading_follows_the_lights() {
     let fade = (1.0 - (2.0f32 / 4.0).powi(4)).powi(2) / (4.0 + 1.0);
     assert!(close(lambert(vec![lamp]), Vec3::splat(fade)));
     assert!(close(lambert(vec![Light { range: 1.0, ..lamp }]), Vec3::ZERO), "out of range");
+}
+
+/// The texture's colour is its uv: which plane was sampled shows.
+#[test]
+fn triplanar_samples_along_the_axis_the_surface_faces() {
+    let gpu = gpu();
+    let facing = |normal: &str| format!("7u, 1.0, 8.0, vec3<f32>(1.0, 2.0, 3.0), {normal}");
+    let calls = ["UP", "vec3<f32>(-1.0, 0.0, 0.0)", "vec3<f32>(0.0, 0.0, 1.0)", "normalize(vec3<f32>(1.0, 1.0, 0.0))"].map(facing);
+    let sampled = run(&gpu, "triplanar", &calls.each_ref().map(String::as_str), &Scene::default());
+    let planes = [(1.0, 3.0, "up: x and z"), (3.0, 2.0, "-x: z and y"), (1.0, 2.0, "z: x and y"), (2.0, 2.5, "between x and y: half of each")];
+    for (sampled, (u, v, facing)) in sampled.into_iter().zip(planes) {
+        assert!(close(sampled, Vec3::new(u, v, 7.0)), "facing {facing}: {sampled}");
+    }
 }
 
 /// Variables of the engine's functions, seen as the inspector does: what

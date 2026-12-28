@@ -7,7 +7,7 @@
 use okami_asset::graph::{
     EngineOnly, GraphError, Library, MaterialGraph, Point, PointLight, Value, compile_material, evaluate,
 };
-use glam::{Vec2, Vec3, Vec4};
+use glam::{Vec2, Vec3};
 
 /// The `color` of a mesh material whose `[output] color = ...` is
 /// `color`, with `nodes` (TOML lines) and `parameters`, at `point`.
@@ -167,29 +167,6 @@ fn a_normal_map_tilts_the_normal_along_the_tangents() {
     assert!(close3(normal(Vec3::new(1.0, 0.5, 0.5), 1.0), Vec3::X), "red: toward +u");
     assert!(close3(normal(Vec3::new(0.5, 1.0, 0.5), 1.0), Vec3::Y), "green: toward the image's top");
     assert!(close3(normal(Vec3::new(1.0, 0.5, 0.5), 0.0), Vec3::Z), "strength 0: flat");
-}
-
-#[test]
-fn triplanar_samples_along_the_axis_the_surface_faces() {
-    // The texture's colour is its uv: which plane was sampled shows.
-    let textures = |_: u32, uv: Vec2| Vec4::new(uv.x, uv.y, 0.0, 1.0);
-    let point = |normal: Vec3| Point {
-        textures: Some(&textures),
-        ..here().with("world_normal", Value::vec3(normal)).with("world_position", Value::vec3(Vec3::new(1.0, 2.0, 3.0)))
-    };
-    let sampled = |normal: Vec3| {
-        color_at(
-            "tex = { type = \"texture\" }",
-            "f = { op = \"engine:functions/triplanar\", texture = \"tex\", sharpness = 8.0 }",
-            "\"f.color\"",
-            &point(normal),
-        )
-        .floats()
-        .to_vec()
-    };
-    assert_eq!(sampled(Vec3::Y), [1.0, 3.0, 0.0, 1.0], "facing up: x and z");
-    assert_eq!(sampled(Vec3::NEG_X), [3.0, 2.0, 0.0, 1.0], "facing -x: z and y");
-    assert_eq!(sampled(Vec3::Z), [1.0, 2.0, 0.0, 1.0], "facing z: x and y");
 }
 
 /// Lights in a graph, here (the engine's shading models are written in

@@ -199,8 +199,15 @@ pub fn generate(compiled: &CompiledMaterial) -> String {
     if uses_lights(compiled) {
         out.push_str(LIGHT_HELPERS);
     }
-    for wgsl in compiled.functions.iter().filter_map(|f| f.wgsl.as_ref()) {
+    let code = || compiled.functions.iter().enumerate().filter_map(|(at, f)| Some((at as u32, f.wgsl.as_ref()?)));
+    if code().any(|(_, f)| f.samples) {
+        out.push_str(SAMPLE_HELPERS);
+    }
+    for (at, wgsl) in code() {
         let _ = write!(out, "\n{}\n", wgsl.text.trim());
+        if wgsl.samples && compiled.vertex.as_ref().is_some_and(|g| calls(&g.block, at)) {
+            let _ = write!(out, "\n{}\n", wgsl.per_vertex().1.trim());
+        }
     }
     if uses_stage(compiled, &["world_tangent", "world_bitangent"]) {
         out.push_str(TANGENT_HELPERS);
@@ -239,6 +246,28 @@ fn okami_light_attenuation(light: OkamiLight, position: vec3<f32>) -> f32 {
     return fade * fade / (d * d + 1.0);
 }
 ";
+
+/// What functions in WGSL read textures with: `okami_sample`; per vertex,
+/// where there are no derivatives, the top mip.
+pub(super) const SAMPLE_HELPERS: &str = "
+fn okami_sample(image: texture_2d<f32>, uv: vec2<f32>) -> vec4<f32> {
+    return textureSample(image, material_sampler, uv);
+}
+
+fn okami_sample_top(image: texture_2d<f32>, uv: vec2<f32>) -> vec4<f32> {
+    return textureSampleLevel(image, material_sampler, uv, 0.0);
+}
+";
+
+/// Whether `block` calls function `function`.
+fn calls(block: &[Instr], function: u32) -> bool {
+    block.iter().any(|i| match &i.kind {
+        InstrKind::Call { function: called, .. } => *called == function,
+        InstrKind::ForEach { body, .. } => calls(body, function),
+        InstrKind::Branch { then, otherwise, .. } => calls(then, function) || calls(otherwise, function),
+        InstrKind::Op { .. } => false,
+    })
+}
 
 const TANGENT_HELPERS: &str = "
 fn okami_sign(w: f32) -> f32 {
@@ -547,7 +576,11 @@ impl<'c> Writer<'c> {
                     let function = &self.compiled.functions[*function as usize];
                     let args: Vec<String> =
                         function.inputs.iter().zip(args).map(|(input, arg)| self.widened(arg, input.ty)).collect();
-                    let name = function.wgsl.as_ref().map_or("", |w| w.name.as_str());
+                    let name = match &function.wgsl {
+                        Some(w) if w.samples && self.stage == Stage::Vertex => w.per_vertex().0,
+                        Some(w) => w.name.clone(),
+                        None => String::new(),
+                    };
                     let _ = writeln!(self.out, "{pad}let {v} = {name}({});", args.join(", "));
                 }
                 InstrKind::ForEach { init, body, next } => {

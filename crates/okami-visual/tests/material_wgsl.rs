@@ -349,5 +349,9 @@ color = "{output}"
         );
         let text = text.replace("{ op = \"engine:functions/rim\",  }", "{ op = \"engine:functions/rim\" }");
         validate(ShaderKind::Mesh, name, &text);
+        // A function that samples: per vertex too, moving them.
+        if name == "triplanar" {
+            validate(ShaderKind::Mesh, "triplanar, per vertex", &text.replace("[output]\n", "[output]\noffset = \"f.color.rgb\"\n"));
+        }
     }
 }

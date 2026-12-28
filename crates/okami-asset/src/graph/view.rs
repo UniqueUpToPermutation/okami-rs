@@ -120,8 +120,30 @@ pub fn view_variable(
     let seeing = Rc::new(code.seeing(&function, id, time)?);
     let shown = format!("{VIEW}_call");
     graph.graph.nodes.push(Node { id: shown.clone(), op: VARIABLE.to_owned(), ..node });
-    let view = view_node(&graph, &Seeing { functions, function: seeing.clone() }, &shown, None)?;
+    let mut view = view_node(&graph, &Seeing { functions, function: seeing.clone() }, &shown, None)?;
+    // A sprite keeps its opacity, unless that's what's being computed here:
+    // the value would be seen only where the answer is opaque.
+    if graph.graph.output.iter().any(|(out, input)| out == "opacity" && reads(&graph.graph, input, &at)) {
+        view.graph.output.retain(|(out, _)| out != "opacity");
+    }
     Ok((view, seeing))
+}
+
+/// Whether `input` is made from node `id`, through others or not.
+fn reads(graph: &Graph, input: &Input, id: &str) -> bool {
+    let mut seen = HashSet::new();
+    let mut next = vec![input];
+    while let Some(input) = next.pop() {
+        let Input::Ref(r) = input else { continue };
+        if r.base == id {
+            return true;
+        }
+        if let Some(node) = graph.node(&r.base).filter(|_| seen.insert(r.base.as_str())) {
+            next.extend(node.inputs.iter().map(|(_, input)| input));
+            next.extend(node.body.iter().flat_map(|b| &b.nodes).flat_map(|n| &n.inputs).map(|(_, input)| input));
+        }
+    }
+    false
 }
 
 /// `functions`, and one at [`VARIABLE`].

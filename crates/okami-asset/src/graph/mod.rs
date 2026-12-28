@@ -79,7 +79,7 @@ pub use generator::{
     Generator, GeneratorError, GeneratorFile, GeneratorOutput, OutputKind, Part, Split, SplitOutput,
 };
 pub use library::{
-    ENGINE, ENGINE_FUNCTIONS, ENGINE_WGSL_FUNCTIONS, EXTENSION, engine_functions, EngineOnly, Folder, FunctionGraphs, FunctionSource, FunctionText,
+    ENGINE, ENGINE_FUNCTIONS, EXTENSION, engine_functions, EngineOnly, Folder, FunctionGraphs, FunctionSource, FunctionText,
     Library, WGSL_EXTENSION, function_files,
 };
 pub use build::{Made, MeshGraph, MeshNode, MeshPlan, plan_mesh};

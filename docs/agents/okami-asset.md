@@ -85,8 +85,8 @@ depend on this crate and find each other by its tags.
     a `BTreeMap` of texts, `EngineOnly`): `function(path)` (read, parsed,
     checked with the library itself, cached; a cycle's chain named),
     `dependencies()` (project files read; `engine:` ones aren't files);
-    implements `Functions` and `FunctionGraphs`. The engine's: `ENGINE_FUNCTIONS` (graphs:
-    `triplanar`) and `ENGINE_WGSL_FUNCTIONS` (the shading models), files
+    implements `Functions` and `FunctionGraphs`. The engine's: `ENGINE_FUNCTIONS` (WGSL:
+    the shading models and `triplanar`; none is a graph any more), files
     of `crates/okami-asset/content/functions/` (add a new one to its
     list), and `functions::engine` (Rust); `engine_functions()` names all.
   - `src/functions.rs`: **functions in Rust** (materials.md §2.5):

@@ -1,7 +1,7 @@
 //! **The generator preview** (owner, 2026-12-04; every kind 2026-12-07):
 //! one output of a generator file (`.gen.toml`) drawn by the real renderer
 //! on a stand-in scene, for the VS Code inspector: a material on its
-//! domain's (a ball, a swaying tube, sprites, text, the sky), a texture on
+//! domain's (a ball, a swaying tube, a sprite, text, the sky), a texture on
 //! a card, a mesh standing in clay. The extension runs
 //! `okami-material-preview` (this crate's binary) per inspector; it draws
 //! offscreen and streams frames (JPEG) as JSON lines on stdout, and takes

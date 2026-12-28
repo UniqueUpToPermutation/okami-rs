@@ -4455,6 +4455,14 @@ dependencies on every run, as its macOS tests failed and only a run that passed 
 failure. Not by `cache-on-failure: true` (2026-12-25: a half-filled cache would stay): the tests are built in
 a step of their own, and saving is allowed after it (`CACHE_ON_FAILURE`, which rust-cache reads at the job's end).
 
+## 2026-12-27: Textures in WGSL functions; triplanar converted
+
+Owner: "can you also convert triplanar?" ([materials](../design/materials.md) §2.4.) No function of the engine's is a graph now.
+
+- **A texture parameter, and `okami_sample(map, uv)`**, rather than WGSL's `textureSample` and the renderer's sampler: a call
+  works per vertex too, as a graph's `sample` does. A shader has both stages, so there the function is written a second time,
+  reading the top mip.
+
 ## 2026-12-27: A variable of a function, seen
 
 Owner: functions in code, but "I still like the ability to be able to look at the output of a variable in the properties

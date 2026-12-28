@@ -318,8 +318,10 @@ preview · <file>`; its session goes when it stops.
     camera back by its size;
   - **skinned:** a tube on a ten-joint chain, swaying (a tube output on
     a chain of its own joints and length);
-  - **sprite:** a big camera-facing sprite and three small tinted ones,
-    no floor (an additive sprite on a light floor washes out);
+  - **sprite:** one, straight on, filling the frame as a texture does
+    (owner, 2026-12-27; it was a big one and three small tinted ones, for
+    seeing blending; dragging doesn't turn it), no floor (an additive
+    sprite on a light floor washes out);
   - **text:** two lines of Noto Sans;
   - **sky:** the material is the sky, the camera looks out (and turns)
     from the origin;

@@ -207,7 +207,8 @@ impl<'a> Code<'a> {
             let open = i + 2;
             let body = code.until(open, "{");
             for p in open..body {
-                if code.word(p + 1) == ":" {
+                // (A texture isn't a value to see.)
+                if code.word(p + 1) == ":" && !code.word(p + 2).starts_with("texture_") {
                     code.records[p] = code.tokens.get(body).map(|t| t.end);
                 }
             }
@@ -370,7 +371,7 @@ impl<'a> Code<'a> {
             let mut names = constants.clone();
             for i in range.clone() {
                 match self.word(i) {
-                    ":" if i < body => drop(names.insert(self.word(i - 1))),
+                    ":" if i < body && !self.word(i + 1).starts_with("texture_") => drop(names.insert(self.word(i - 1))),
                     "let" | "var" | "const" | "for" => {
                         let mut name = i + 1;
                         while matches!(self.word(name), "mut" | "(" | "var") {

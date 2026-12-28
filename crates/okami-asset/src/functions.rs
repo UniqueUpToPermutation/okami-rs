@@ -11,9 +11,8 @@
 //! the maths of [`math`], named and typed as WGSL's. Anything else is an error where it's
 //! written. An `if` used as a value computes both its sides in a shader.
 //!
-//! What needs the scene's lights is written in WGSL
-//! (`content/functions/lambert.wgsl`), what samples a texture is a graph
-//! (`triplanar`).
+//! What needs the scene's lights or a texture is written in WGSL
+//! (`content/functions/lambert.wgsl`, `triplanar.wgsl`).
 //!
 //! A change to what one computes changes the textures and shaders made
 //! with it: raise `GeneratorImporter::VERSION`, so projects build theirs

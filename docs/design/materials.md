@@ -514,8 +514,11 @@ fn wrapped(
 - **Returning a struct** of the file's gives an output per field.
 - **It can read** the lights (`okami_light_count`, `okami_light`,
   `okami_light_direction`, `okami_light_attenuation`), `okami_ambient`,
-  `okami_env_brdf` and `okami_shadow`. Not bindings or textures: a
-  graph samples and passes the value.
+  `okami_env_brdf` and `okami_shadow`. Not bindings.
+- **A texture is an input** (`map: texture_2d<f32>`, given a texture
+  parameter), read with `okami_sample(map, uv)`; `triplanar` is one. Never
+  put inside a `branch`; per vertex the top mip is read, by a copy of the
+  function. WGSL's own `textureSample` is per pixel only.
 - **Called as any function**, by the same path, from materials and graph
   functions. Both files at one path is an error. It can't call a graph.
 - **Checked by naga**, the parser wgpu itself uses, when the content is
@@ -583,6 +586,8 @@ grey, a vec2 red and green, a vec3 its colour, a vec4 its rgb.
 - **Which time.** Code in a loop or a helper may run a place more than
   once: the bar over the code picks the 1st, the 2nd... (in `lambert`, by
   light). **Magenta**: the code doesn't get there, for that pixel.
+- **A sprite or text** keeps its opacity round the value, unless the call is
+  what makes the opacity: then the whole sprite shows.
 - **How:** a copy of the function records the value where it's written
   into a private variable, and a function around it returns that instead
   (okami-asset `graph/variable.rs`; `view_variable`). Only the preview
@@ -708,8 +713,7 @@ the content builder, the runtime and the inspector all share it:
 
 Embedded in the engine and addressed as `engine:functions/<name>`. They
 are in okami-asset, shown by the inspector like any other: the shading
-models in WGSL (§2.4; `content/functions/`), `triplanar`, which samples a
-texture, a graph, the rest in Rust (§2.5; `src/functions.rs`). A project's own functions are content files.
+models and `triplanar` in WGSL (§2.4; `content/functions/`), the rest in Rust (§2.5; `src/functions.rs`). A project's own functions are content files.
 
 - **Shading models:** `unlit`, `lambert`, `blinn_phong`, `cook_torrance`
   (GGX, Smith, Schlick); each loops over `lights`.
@@ -767,7 +771,7 @@ content browser or the Projects tree (*Inspect Material*).
   or texture graph while its inspector is open: the material (or the
   selected node) drawn by the real renderer on
   a stand-in scene for its domain (a material ball on a floor, a swaying
-  skinned tube, sprites, text, the sky itself), turned by dragging. It
+  skinned tube, a sprite, text, the sky itself), turned by dragging. It
   is a process of its own (`okami-material-preview`, crates/okami-preview;
   the webview can't run wgpu), streaming frames. Saving the material or
   a function redraws it, a new shader or another domain included;

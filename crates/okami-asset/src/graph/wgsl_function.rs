@@ -18,9 +18,11 @@
 //!   no way to write: a value, or a stage input (`world_normal`). On the
 //!   line of the `->` it names the output (else `out`). A function
 //!   returning a struct of the file's gives an output per field.
+//! - A texture is an input too (`map: texture_2d<f32>`), read with
+//!   `okami_sample(map, uv)`: per pixel, or per vertex (its top mip).
 //! - It may use the scene's lights ([`DECLARED`]), and nothing else from
-//!   outside: no bindings, no textures, no module variables. What it needs
-//!   (`time`, a texel) is an input.
+//!   outside: no bindings, no module variables. What it needs (`time`) is
+//!   an input.
 //!
 //! naga reads and checks the file, against [`DECLARED`] put after it, so
 //! lines in its errors are the file's. Each file's own names get a suffix
@@ -31,7 +33,7 @@ use naga::{ScalarKind, TypeInner, VectorSize, valid};
 
 use super::{
     Constant, FunctionGraph, FunctionInput, Graph, GraphError, InputDefault, OUT, Type, Value, compile::fnv1a, is_identifier, ops,
-    wgsl::LIGHT_HELPERS,
+    wgsl::{LIGHT_HELPERS, SAMPLE_HELPERS},
 };
 
 /// A function written in WGSL, read and checked.
@@ -47,11 +49,24 @@ pub struct WgslFunction {
     pub cpu: Option<OnCpu>,
     /// It returns a struct: an output is a field of what it returns.
     pub returns_struct: bool,
-    /// It uses derivatives (`dpdx`, `fwidth`): only per pixel, and not in
+    /// It uses derivatives (`dpdx`, `fwidth`, WGSL's own `textureSample`): only per pixel, and not in
     /// a branch.
     pub derivatives: bool,
+    /// It uses `okami_sample`: not in a branch either, and per vertex by a
+    /// copy of its own ([`Self::per_vertex`]).
+    pub samples: bool,
     /// It uses the helpers the compiler writes for lights.
     pub(crate) light_helpers: bool,
+}
+
+impl WgslFunction {
+    /// The names its own have in a vertex shader, if it samples: there
+    /// aren't derivatives there to choose a mip by.
+    pub(super) fn per_vertex(&self) -> (String, String) {
+        let suffix = &self.name[self.name.rfind('_').unwrap_or(self.name.len())..];
+        let own = format!("{suffix}_vertex");
+        (self.name.replace(suffix, &own), self.text.replace(suffix, &own).replace("okami_sample(", "okami_sample_top("))
+    }
 }
 
 /// A function in Rust: its inputs in order, its outputs in order.
@@ -85,6 +100,7 @@ fn okami_light(i: u32) -> OkamiLight { return OkamiLight(); }
 fn okami_ambient() -> vec3<f32> { return vec3<f32>(); }
 fn okami_env_brdf(n_dot_v: f32, roughness: f32) -> vec2<f32> { return vec2<f32>(); }
 fn okami_shadow(position: vec3<f32>) -> f32 { return 1.0; }
+@group(0) @binding(0) var material_sampler: sampler;
 ";
 
 /// Read `text`, the file whose function is called `name` (the file's name
@@ -109,7 +125,7 @@ pub(super) fn parse(name: &str, text: &str) -> Result<FunctionGraph, Vec<GraphEr
     for (i, argument) in function.arguments.iter().enumerate() {
         let input = argument.name.clone().unwrap_or_default();
         let Some(ty) = value_type(&module.types[argument.ty].inner) else {
-            errors.push(GraphError::file(format!("input `{input}`: {VALUES} (a texture is sampled in the graph, its texel given)")));
+            errors.push(GraphError::file(format!("input `{input}`: {VALUES}, or a texture_2d<f32>")));
             continue;
         };
         let default = match outline.defaults.get(i).and_then(Option::as_deref) {
@@ -157,6 +173,7 @@ pub(super) fn parse(name: &str, text: &str) -> Result<FunctionGraph, Vec<GraphEr
         cpu: None,
         returns_struct,
         derivatives: uses(DERIVATIVES),
+        samples: uses(&["okami_sample"]),
         light_helpers: uses(&["okami_light_direction", "okami_light_attenuation"]),
     };
     Ok(FunctionGraph {
@@ -172,7 +189,7 @@ pub(super) fn parse(name: &str, text: &str) -> Result<FunctionGraph, Vec<GraphEr
 /// `text` read and checked by naga, with what a function may use. An error
 /// has its line.
 pub(super) fn check(text: &str) -> Result<naga::Module, String> {
-    let whole = format!("{text}\n{DECLARED}{LIGHT_HELPERS}");
+    let whole = format!("{text}\n{DECLARED}{LIGHT_HELPERS}{SAMPLE_HELPERS}");
     let module = naga::front::wgsl::parse_str(&whole)
         .map_err(|e| located(text, e.location(&whole).map(|l| l.line_number), e.message().to_owned()))?;
     valid::Validator::new(valid::ValidationFlags::all(), valid::Capabilities::default()).validate(&module).map_err(|e| {
@@ -192,6 +209,7 @@ const VALUES: &str = "an f32, a vec2<f32> to vec4<f32> or a bool";
 
 const DERIVATIVES: &[&str] = &[
     "dpdx", "dpdy", "fwidth", "dpdxCoarse", "dpdyCoarse", "fwidthCoarse", "dpdxFine", "dpdyFine", "fwidthFine",
+    "textureSample", "textureSampleBias",
 ];
 
 /// `message` with its line, if it's one of the file's (not of what's
@@ -216,6 +234,11 @@ fn value_type(inner: &TypeInner) -> Option<Type> {
             VectorSize::Tri => Type::Vec3,
             VectorSize::Quad => Type::Vec4,
         },
+        TypeInner::Image {
+            dim: naga::ImageDimension::D2,
+            arrayed: false,
+            class: naga::ImageClass::Sampled { kind: ScalarKind::Float, multi: false },
+        } => Type::Texture,
         _ => return None,
     })
 }

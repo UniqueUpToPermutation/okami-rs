@@ -503,7 +503,7 @@ impl<'l, 'm> StageLowering<'l, 'm> {
             let term = self.term(key);
             // Not into a body it isn't in; a sample (or what else needs a
             // whole quad of pixels) not into a branch.
-            let quad = term.op == "sample" || wgsl_of(&term).is_some_and(|w| w.derivatives);
+            let quad = term.op == "sample" || wgsl_of(&term).is_some_and(|w| w.derivatives || w.samples);
             let cut = own.iter().position(|c| match c {
                 Ctx::Body(f) => !term.scope.contains(f),
                 Ctx::Then(_) | Ctx::Else(_) => quad,
@@ -660,7 +660,7 @@ impl<'l, 'm> StageLowering<'l, 'm> {
                     ));
                 }
                 if self.stage == Stage::Vertex && wgsl_of(&term).is_some_and(|w| w.derivatives) {
-                    self.l.errors.push(GraphError::node(call, "it uses derivatives (`dpdx`, `fwidth`): only per pixel, not per vertex"));
+                    self.l.errors.push(GraphError::node(call, "it uses derivatives (`dpdx`, `fwidth`, `textureSample`): only per pixel, not per vertex (`okami_sample` works in both)"));
                 }
                 let args: Vec<Operand> = function.inputs.iter().map(|i| self.input(key, &i.name)).collect();
                 let at = match self.l.functions.iter().position(|f| f.wgsl == function.wgsl) {

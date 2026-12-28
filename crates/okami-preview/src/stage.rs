@@ -1,6 +1,6 @@
 //! The stand-in scene a material is previewed on, by its domain (which pass
 //! draws it): a material ball on a floor (mesh), a swaying tube (skinned),
-//! sprites (sprite), sample text (text), or the sky itself (sky). Lit by
+//! one sprite filling the frame (sprite), sample text (text), or the sky itself (sky). Lit by
 //! a key and a fill light, before a soft studio backdrop. A mesh output
 //! stands on the floor in clay ([`Model`]); a texture is shown on a card
 //! facing the camera.
@@ -40,16 +40,16 @@ pub struct Orbit {
 
 impl Orbit {
     /// Where the camera starts for a domain: a three-quarter view from
-    /// above of a mesh; text and sprites straight on (text lies in a
-    /// plane); the sky, from the middle, looking a little up; a texture,
+    /// above of a mesh; text nearly straight on (it lies in a plane); the
+    /// sky, from the middle, looking a little up; a texture or a sprite,
     /// straight on.
     pub fn home(domain: Domain) -> Self {
         match domain {
             // (A mesh output is drawn in clay, a mesh material: as one.)
             Domain::Shader(ShaderKind::Mesh | ShaderKind::Skinned) | Domain::Geometry => Self { yaw: 0.6, pitch: 0.35 },
-            Domain::Shader(ShaderKind::Sprite | ShaderKind::Text) => Self { yaw: 0.0, pitch: 0.08 },
+            Domain::Shader(ShaderKind::Text) => Self { yaw: 0.0, pitch: 0.08 },
             Domain::Shader(ShaderKind::Sky) => Self { yaw: 0.0, pitch: 0.25 },
-            Domain::Texture | Domain::Brushes => Self { yaw: 0.0, pitch: 0.0 },
+            Domain::Texture | Domain::Brushes | Domain::Shader(ShaderKind::Sprite) => Self { yaw: 0.0, pitch: 0.0 },
         }
     }
 
@@ -198,8 +198,7 @@ impl Stage {
             // the preview's (one per output, `Cards`). The camera just
             // far enough that they (1.5 across, as one card alone) fill
             // the frame.
-            let distance = CARDS / 2.0 / (TEXTURE_FOV / 2.0).tan();
-            (stage.focus, stage.distance) = (Vec3::new(0.0, 0.75, 0.0), distance);
+            (stage.focus, stage.distance) = (Vec3::new(0.0, 0.75, 0.0), fills());
             return Ok(stage);
         };
         match kind {
@@ -234,22 +233,12 @@ impl Stage {
                 (stage.focus, stage.distance) = (Vec3::new(0.0, length / 2.0, 0.0), length * if model.is_some() { 2.1 } else { 1.83 });
             }
             ShaderKind::Sprite => {
-                // One large, facing the camera; smaller ones beside and
-                // behind it, tinted (one half see-through): blending shows
-                // where they overlap. No floor: glows read on the backdrop.
-                let big = spawn(world, Transform::from_translation(Vec3::new(0.0, 0.75, 0.0)));
-                world.insert(big, sprite(material, 1.5, Vec4::ONE));
-                stage.drawn.push(big);
-                for (x, y, z, tint) in [
-                    (-1.05, 0.35, -0.5, Vec4::new(1.0, 0.6, 0.5, 1.0)),
-                    (1.05, 0.35, -0.5, Vec4::new(0.5, 0.75, 1.0, 1.0)),
-                    (0.55, 1.3, -0.8, Vec4::new(0.7, 1.0, 0.6, 0.5)),
-                ] {
-                    let small = spawn(world, Transform::from_translation(Vec3::new(x, y, z)));
-                    world.insert(small, sprite(material, 0.8, tint));
-                    stage.drawn.push(small);
-                }
-                (stage.focus, stage.distance) = (Vec3::new(0.0, 0.75, 0.0), 3.6);
+                // One, filling the frame, straight on as a texture is (its
+                // see-through parts show the backdrop).
+                let shown = spawn(world, Transform::from_translation(Vec3::Y * 0.75));
+                world.insert(shown, sprite(material, CARDS, Vec4::ONE));
+                stage.drawn.push(shown);
+                (stage.focus, stage.distance) = (Vec3::Y * 0.75, fills());
             }
             ShaderKind::Text => {
                 let font = assets.font("NotoSans-Regular.ttf");
@@ -292,9 +281,10 @@ impl Stage {
                 let look = Vec3::new(-back.x, back.y, -back.z);
                 PlacedCamera::looking_at(lens(70f32.to_radians()), Vec3::ZERO, look)
             }
-            // A texture: straight on, always (turning shows nothing more).
-            Domain::Texture => {
-                PlacedCamera::looking_at(lens(TEXTURE_FOV), self.focus + Vec3::Z * self.distance, self.focus)
+            // A texture or a sprite: straight on, always (turning shows
+            // nothing more).
+            Domain::Texture | Domain::Shader(ShaderKind::Sprite) => {
+                PlacedCamera::looking_at(lens(CARDS_FOV), self.focus + Vec3::Z * self.distance, self.focus)
             }
             _ => PlacedCamera::looking_at(lens(40f32.to_radians()), self.focus + orbit.back() * self.distance, self.focus),
         };
@@ -327,8 +317,13 @@ impl Stage {
 
 /// How wide a texture's cards are, together (a card alone, or the grid).
 pub(crate) const CARDS: f32 = 1.5;
-/// The camera's field of view on a texture's cards (radians, vertical).
-const TEXTURE_FOV: f32 = 40.0 * std::f32::consts::PI / 180.0;
+/// The camera's field of view on them, and on a sprite (radians, vertical).
+const CARDS_FOV: f32 = 40.0 * std::f32::consts::PI / 180.0;
+
+/// How far off the camera is for [`CARDS`] to fill the frame.
+fn fills() -> f32 {
+    CARDS / 2.0 / (CARDS_FOV / 2.0).tan()
+}
 
 /// The card of a texture `width` × `height`: the size it's drawn at, its
 /// longer side as the square card's.

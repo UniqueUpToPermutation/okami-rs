@@ -4,8 +4,7 @@
 //! A path names a `.function.toml` file (a graph) or a `.wgsl` one without
 //! its extension: `functions/glow` is `<content>/functions/glow.function.toml`
 //! or `<content>/functions/glow.wgsl`. `engine:functions/lambert` is one of the
-//! engine's: a file embedded in it ([`ENGINE_FUNCTIONS`],
-//! [`ENGINE_WGSL_FUNCTIONS`]), or written in Rust ([`functions::engine`]).
+//! engine's: a file embedded in it ([`ENGINE_FUNCTIONS`]), or written in Rust ([`functions::engine`]).
 
 use std::{
     cell::RefCell,
@@ -17,21 +16,18 @@ use std::{
 use super::{FunctionGraph, Functions, Signature, check_function};
 use crate::functions;
 
-/// The functions embedded in the engine that are graphs, by path (without
-/// `engine:`).
-pub static ENGINE_FUNCTIONS: &[(&str, &str)] =
-    &[("functions/triplanar", include_str!("../../content/functions/triplanar.function.toml"))];
-
-/// Those written in WGSL. (Those in Rust: [`functions::engine`].)
-pub static ENGINE_WGSL_FUNCTIONS: &[(&str, &str)] = &[
+/// The engine's functions written in WGSL, by path (without `engine:`).
+/// (Those in Rust: [`functions::engine`].)
+pub static ENGINE_FUNCTIONS: &[(&str, &str)] = &[
     ("functions/blinn_phong", include_str!("../../content/functions/blinn_phong.wgsl")),
     ("functions/lambert", include_str!("../../content/functions/lambert.wgsl")),
     ("functions/cook_torrance", include_str!("../../content/functions/cook_torrance.wgsl")),
+    ("functions/triplanar", include_str!("../../content/functions/triplanar.wgsl")),
 ];
 
 /// Every function of the engine's, by path (`engine:functions/lambert`).
 pub fn engine_functions() -> Vec<String> {
-    let files = ENGINE_FUNCTIONS.iter().chain(ENGINE_WGSL_FUNCTIONS).map(|(path, _)| format!("{ENGINE}{path}"));
+    let files = ENGINE_FUNCTIONS.iter().map(|(path, _)| format!("{ENGINE}{path}"));
     let rust = functions::engine::FUNCTIONS.iter().map(|f| format!("{ENGINE}functions/{}", f.name));
     let mut all: Vec<String> = files.chain(rust).collect();
     all.sort();
@@ -169,8 +165,7 @@ impl<S: FunctionSource> Library<S> {
                 if let Some(function) = engine.strip_prefix("functions/").and_then(rust) {
                     return FunctionGraph::from_rust(function).map(Rc::new).map_err(broken);
                 }
-                let graph = find(ENGINE_FUNCTIONS).map(FunctionText::Graph);
-                graph.or_else(|| find(ENGINE_WGSL_FUNCTIONS).map(FunctionText::Wgsl)).ok_or_else(|| {
+                find(ENGINE_FUNCTIONS).map(FunctionText::Wgsl).ok_or_else(|| {
                     format!("the engine has no such function (it has {})", engine_functions().join(", "))
                 })?
             }

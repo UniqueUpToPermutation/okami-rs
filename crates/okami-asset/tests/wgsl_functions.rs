@@ -67,7 +67,7 @@ fn what_a_file_cant_be_is_said_with_its_line() {
     assert!(error("\nvar<private> x: f32;\nfn glow() -> f32 { return x; }").starts_with("line 2: `var`"));
     assert!(error("fn glow() -> f32 { discard; }").contains("`discard`"));
     assert!(error("@fragment fn glow() -> @location(0) vec4<f32> { return vec4<f32>(); }").contains("isn't a stage"));
-    assert!(error("fn glow(t: texture_2d<f32>) -> f32 { return 1.0; }").contains("input `t`"));
+    assert!(error("fn glow(t: texture_cube<f32>) -> f32 { return 1.0; }").contains("input `t`"));
     assert!(error("fn glow(n: vec3<f32>) { }").contains("returns nothing"));
     assert!(error("fn glow(n: vec3<f32>,  //= 0.5\n) -> f32 { return n.x; }").contains("isn't a vec3"));
     assert!(error("fn glow(n: vec3<f32>,  //= uv\n) -> f32 { return n.x; }").contains("isn't a vec3"));
@@ -143,6 +143,27 @@ fn a_calls_output_is_seen_but_nothing_inside() {
     assert!(view_node(&material, &functions, "g/lifted", None).unwrap_err().contains("written in code"));
 }
 
+/// A texture's a function's input: sampled per pixel, and per vertex by a
+/// copy without derivatives; not in a branch.
+#[test]
+fn a_function_reads_a_texture() {
+    let glow = "fn part(m: texture_2d<f32>, at: vec2<f32>) -> f32 { return okami_sample(m, at).r; }\nfn glow(map: texture_2d<f32>, at: vec2<f32>) -> f32 { return part(map, at); }";
+    let files = [("functions/glow.wgsl", glow)];
+    assert_eq!(parse(glow).unwrap().inputs[0].ty, Type::Texture);
+    let material = |output: &str| {
+        let text = format!("domain = \"mesh\"\n[parameters]\nm = {{ type = \"texture\" }}\n[nodes]\ng = {{ op = \"functions/glow\", map = \"m\", at = \"uv\" }}\ncolor3 = {{ op = \"vec3\", x = \"g\", y = 0.0, z = 0.0 }}\nb = {{ op = \"branch\", if = {{ op = \"gt\", a = \"uv.y\", b = 0.5 }}, then = \"color3\", else = [0.0, 0.0, 0.0] }}\n[output]\n{output}\n");
+        compile(&text, &files).unwrap().wgsl
+    };
+    let pixel = material("color = \"color3\"");
+    assert!(pixel.contains("(texture0, in.uv)") && !pixel.contains("_vertex("), "{pixel}");
+    let both = material("color = \"color3\"\noffset = \"color3\"");
+    let vertex = &both[both.find("fn vs_main").unwrap()..both.find("fn fs_main").unwrap()];
+    assert!(vertex.contains("_vertex(texture0") && both.matches("_vertex(").count() == 4, "two, called once each: {both}");
+    let branch = material("color = \"b\"");
+    let main = &branch[branch.find("fn fs_main").unwrap()..];
+    assert!(main.find("= glow_").unwrap() < main.find("if ").unwrap(), "{branch}");
+}
+
 /// Code with every kind of statement, and what's in each place found.
 #[test]
 fn variables_are_found_where_they_can_be_seen() {
@@ -203,6 +224,22 @@ fn glow(tint: vec3<f32>, on: bool) -> vec3<f32> {
     assert!(gone.contains("`nope` isn't in the code any more"), "{gone}");
 }
 
+/// A sprite's shape stays round a variable of its colour, not round one of
+/// what makes that shape.
+#[test]
+fn a_variable_of_a_sprites_opacity_is_seen_all_over() {
+    let files = [("functions/glow.wgsl", "fn glow(a: f32) -> f32 { let b = a * 2.0; return b; }")];
+    let opacity = |opacity: &str| {
+        let text = format!(
+            "domain = \"sprite\"\n[nodes]\ng = {{ op = \"functions/glow\", a = \"uv.x\" }}\nhalf = {{ op = \"mul\", a = \"g\", b = 0.5 }}\n[output]\ncolor = [1.0, 1.0, 1.0]\nopacity = \"{opacity}\"\n"
+        );
+        let (view, _) = view_variable(&MaterialGraph::parse(&text).unwrap(), &library(&files), "g/glow:b#0").unwrap();
+        view.graph.output.iter().any(|(out, _)| out == "opacity")
+    };
+    assert!(opacity("uv.y"));
+    assert!(!opacity("g") && !opacity("half"));
+}
+
 /// Every place offered in the engine's functions can be seen.
 #[test]
 fn the_engines_variables_are_seen() {
@@ -214,10 +251,13 @@ fn the_engines_variables_are_seen() {
             .inputs
             .iter()
             .filter(|i| i.default.is_none())
-            .map(|i| format!(", {} = {}", i.name, ["", "0.5", "[0.5, 0.5]", "[0.5, 0.5, 0.5]"][i.ty.width().unwrap()]))
+            .map(|i| {
+                let value = i.ty.width().map_or("\"map\"", |w| ["", "0.5", "[0.5, 0.5]", "[0.5, 0.5, 0.5]"][w]);
+                format!(", {} = {value}", i.name)
+            })
             .collect();
         let material =
-            MaterialGraph::parse(&format!("domain = \"mesh\"\n[nodes]\nf = {{ op = \"{path}\"{given} }}\n[output]\ncolor = [1.0, 1.0, 1.0]\n")).unwrap();
+            MaterialGraph::parse(&format!("domain = \"mesh\"\n[parameters]\nmap = {{ type = \"texture\" }}\n[nodes]\nf = {{ op = \"{path}\"{given} }}\n[output]\ncolor = [1.0, 1.0, 1.0]\n")).unwrap();
         let variables = code.variables();
         assert!(!variables.is_empty(), "{path}");
         for v in &variables {
@@ -230,7 +270,7 @@ fn the_engines_variables_are_seen() {
         // Rust and its WGSL count the same: nothing's missing but numbers
         // written in (`TAU`).
         let inputs = function.inputs.iter().filter(|i| variables.iter().any(|v| v.id.ends_with(&format!(":{}#0", i.name)))).count();
-        assert_eq!(inputs, function.inputs.len(), "{path}");
+        assert_eq!(inputs, function.inputs.iter().filter(|i| i.ty != Type::Texture).count(), "{path}");
         let sets = code.source.matches("let ").count();
         let set = |v: &&okami_asset::graph::Variable| ["let ", "let mut "].iter().any(|l| code.source[..v.start].ends_with(l));
         assert_eq!(variables.iter().filter(set).count(), sets, "{path}: every `let`");
