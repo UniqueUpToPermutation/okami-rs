@@ -18,14 +18,17 @@ const INSPECTION = new Set(["hello", "snapshot"]);
 /** How many of the last stderr lines to show when the preview stops (cargo's error). */
 const STDERR_LINES = 12;
 
+/** What a file of generators and nothing else ends in (okami-asset's `GeneratorFile::LIBRARIES`). */
+const LIBRARIES = ["gen", "material", "mesh", "texture", "brushes"].map((kind) => `.${kind}.toml`);
+
 /**
- * Whether `file` holds generators: a library (`.gen.toml`) or a scene
+ * Whether `file` holds generators: a library (`LIBRARIES`) or a scene
  * (`.scene.toml` or `.prefab.toml`, beside its entities).
  * @param {string} file
  */
 function holdsGenerators(file) {
   const name = file.toLowerCase().split("#")[0];
-  return name.endsWith(".gen.toml") || isScene(name);
+  return LIBRARIES.some((ending) => name.endsWith(ending)) || isScene(name);
 }
 
 /**

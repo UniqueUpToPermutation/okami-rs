@@ -11,7 +11,7 @@ components; `GpuUploader` turns what content mails into GPU backends.
 // Assets: loaded by content (or made in code), mailed as Loaded<T> / Release<T>
 // Materials are graphs (materials.md): content compiles each, sharing its
 // shader in the registry (`@shaders/<key>`); a material names its slots.
-let lit: Resource<Material> = registry.load(&material_port, "materials.gen.toml#lit.material"); // a generator's output
+let lit: Resource<Material> = registry.load(&material_port, "materials/lit.material.toml"); // a generator's output
 let cube = Mesh::insert(&registry, &mesh_port, "gen:cube", MeshData::cube(1.0));
 let water = (*lit.get().unwrap()).clone()                // a material, changed in code
     .with_texture_named("albedo", checker).with_blend(BlendMode::Alpha)
@@ -99,12 +99,12 @@ let root = runtime::root(&Ecs::new(), Target::offscreen(gpu, offscreen), Passes:
 | `examples/debug_draw.rs` | Debug drawing beside a lit cube and ball: grid, axes, wire sphere and ring, a box on top seen through the cube, points and lines of several sizes, a see-through fan, a line through the near plane (`Example::debug`, sent every frame like a sim's aggregator) |
 | `examples/culling.rs` | Culling: 24 × 24 pillars, the camera in the middle, 4 cascades, a quarter turning, sprites (all three billboards, fixed ones spinning) and numbers (text) above some; `CullingExample<CULL, SHOW>`; tests: culling on/off pixel-identical, the camera's mesh and sprite instances (`Headless::mesh_instances`, `sprite_instances`) = what `Visible` says it sees, fewer glyphs (`glyph_instances`), `golden/culling.bounds.png` (the tree drawn) |
 | `examples/id_pass.rs` | The ID pass: a cube, a sphere behind a soft glow, a cut-out tree, a glass cube, text; its tests pick (`Headless::pick`) and compare the false-coloured ID image with `golden/id_pass.ids.png` |
-| `examples/lights.rs` | Lights and tangents: a sun and three circling point lights over ridged meshes (`materials.gen.toml#lights.material`: a `for_each` over the lights) |
+| `examples/lights.rs` | Lights and tangents: a sun and three circling point lights over ridged meshes (`materials/lights.material.toml`: a `for_each` over the lights) |
 | `examples/cull_camera.rs`, `examples/field/` | `cull_camera`: the culling field drawn from high above, culled through a turning `CullCamera` in its middle (its frustum drawn by `ShowBounds`); tests: the golden image, the pillars drawn are the cull camera's (ahead of it, not behind). `field/mod.rs`: `Field`, the field both culling examples draw (a folder, so Cargo doesn't take it for an example) |
 | `examples/common/mod.rs` | Example harness: `Example`, `Setup` (assets), `Sim`, `Simulation` (an `Engine` with the render workstream), hot reload, helpers |
 | `examples/common/window.rs` | winit window (`ExampleWindow: NativeWindow`), one sim step + one render step per frame (`common::run`) |
 | `examples/common/golden.rs` | Headless golden-image test (test builds only): `Headless<E>` (the example drawn offscreen at `GOLDEN_TIME`: `image`, `pick` (a request and an empty delta, one step), `ids_image` (the whole ID image, entities coloured by first appearance: their IDs vary with what else the test binary spawned), `example`, `visible`, `bounds_len`, `mesh_instances(view)`, `sprite_instances`, `glyph_instances` (the `Visibility`, `BoundsTree` and prep outputs; `shadow_cascades`' and `culling`'s tests)), `assert_golden`, `assert_golden_image(name, image)` |
-| `examples/materials.gen.toml` | The examples' materials, a generator each (`common::graph_material(name, generator, ..)` loads `materials.gen.toml#<generator>.material`; no WGSL: each computes what its hand-written shader did; the golden images didn't change) |
+| `examples/materials/` | The examples' materials, a file each (`common::graph_material(name, generator, ..)` loads `materials/<generator>.material.toml`; no WGSL: each computes what its hand-written shader did; the golden images didn't change) |
 | `examples/golden/*.png` | Committed golden images, one per example |
 | `examples/*_pass.rs` | The examples (the scenes moved to okami-examples, as engine projects): one per pass block, in a workstream with only that pass (`Example::PASSES`): `sky_pass` (covers the target), `mesh_pass` (opaque, alpha, additive, material and instance parameters, a failed texture's checker), `skinned_pass` (rest pose vs posed), `sprite_pass` (the three billboards, `spin`, `uv_rect`), `text_pass` (alignments, lines, missing glyphs, an instance parameter) |
 | `examples/textures/` | Not there: `mesh_pass` loads `missing.png` from it, to show a failed load |

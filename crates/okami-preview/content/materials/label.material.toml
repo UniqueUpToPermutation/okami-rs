@@ -1,0 +1,13 @@
+[generators.label]
+# The names under cards (a node with several textures, one each): plain text
+# in the vertex colour, edges smoothed.
+
+[generators.label.nodes]
+fill = { op = "clamp", x = { op = "add", a = "text_distance", b = 0.5 }, low = 0.0, high = 1.0 }
+
+[generators.label.outputs.material]
+kind = "material"
+domain = "text"
+blend = "alpha"
+color   = "vertex_color.rgb"
+opacity = { op = "mul", a = "fill", b = "vertex_color.a" }

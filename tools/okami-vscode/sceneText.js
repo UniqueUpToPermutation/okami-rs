@@ -1686,7 +1686,7 @@ function dropAsset(text, drop) {
   const { kind, path, point, entity, file } = drop;
   const ref = path.startsWith(`${file}#`) ? path.slice(file.length) : path;
   const [source, part] = path.split("#");
-  const name = (source.split("/").pop() || "asset").replace(/\.(scene|prefab|gen)\.toml$/, "").replace(/\.[^.]*$/, "");
+  const name = (source.split("/").pop() || "asset").replace(/\.(scene|prefab|gen|mesh|material)\.toml$/, "").replace(/\.[^.]*$/, "");
   /** @param {string} base @param {string} component @param {string} key */
   const place = (base, component, key) => {
     const added = addEntity(text, null, base);

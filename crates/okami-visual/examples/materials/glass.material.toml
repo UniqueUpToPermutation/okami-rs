@@ -1,0 +1,27 @@
+[generators.glass]
+# See-through lit surfaces: the draw colour's alpha is the opacity, more
+# where the surface is seen edge-on. Both sides drawn, each lit as facing
+# the eye.
+# Edit and save this file while the example runs: it's compiled again.
+
+[generators.glass.parameters]
+rim = { type = "f32", default = 0.6 }   # extra opacity edge-on
+
+[generators.glass.nodes]
+n       = { op = "select", if = "front_facing", then = "world_normal", else = { op = "neg", x = "world_normal" } }
+diffuse = { op = "add", a = { op = "mul", a = { op = "max", a = { op = "dot", a = "n", b = { op = "normalize", x = [0.4, 1.0, 0.3] } }, b = 0.0 }, b = 0.6 }, b = 0.4 }
+edge    = { op = "sub", a = 1.0, b = { op = "abs", x = { op = "dot", a = "n", b = "view_dir" } } }
+
+[generators.glass.comments]
+# Notes shown in the material inspector: on a node, or free.
+what = { text = "See-through lit surfaces: the draw colour's alpha is the opacity, more where seen edge-on. Both sides drawn, each lit as facing the eye. Edit and save while the example runs: it's compiled again." }
+both_sides = { text = "The back's normal flipped, so the inside is lit as if it faced the eye.", node = "n" }
+edge_on = { text = "0 face-on, 1 edge-on: more opaque at the edges, like glass.", node = "edge" }
+
+[generators.glass.outputs.material]
+kind = "material"
+domain = "mesh"
+blend = "alpha"
+double_sided = true
+color   = { op = "mul", a = "vertex_color.rgb", b = "diffuse" }
+opacity = { op = "clamp", x = { op = "add", a = "vertex_color.a", b = { op = "mul", a = { op = "mul", a = "rim", b = "edge" }, b = "edge" } }, low = 0.0, high = 1.0 }

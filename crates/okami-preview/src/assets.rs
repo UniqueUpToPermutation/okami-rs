@@ -183,7 +183,7 @@ impl Assets {
     }
 
     /// The material `root/<path>` (a generator's output:
-    /// `preview.gen.toml#studio.material`), compiled.
+    /// `materials/studio.material.toml`), compiled.
     pub fn compile(&self, root: &Path, path: &str) -> Result<Material, String> {
         load_file::<MaterialImporter>(root, path, &self.load).map(|(m, _)| m).map_err(|e| e.to_string())
     }

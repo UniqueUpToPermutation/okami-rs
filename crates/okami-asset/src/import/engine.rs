@@ -14,17 +14,17 @@ use crate::graph::{ENGINE, Part};
 
 /// The engine's generator files, by path (without `engine:`).
 pub static ENGINE_FILES: &[(&str, &str)] = &[
-    ("materials/default.gen.toml", include_str!("../../content/materials/default.gen.toml")),
-    ("materials/gltf.gen.toml", include_str!("../../content/materials/gltf.gen.toml")),
+    ("materials/default.material.toml", include_str!("../../content/materials/default.material.toml")),
+    ("materials/gltf.material.toml", include_str!("../../content/materials/gltf.material.toml")),
 ];
 
 /// The material every glTF scene's materials are made from (its textures
 /// and factors set per material: [`super::gltf`]).
-pub const GLTF_MATERIAL: &str = "engine:materials/gltf.gen.toml#pbr.material";
+pub const GLTF_MATERIAL: &str = "engine:materials/gltf.material.toml";
 
 /// The default material: what a mesh with no material of its own is drawn
 /// in (a purple and orange checker).
-pub const DEFAULT_MATERIAL: &str = "engine:materials/default.gen.toml#default.material";
+pub const DEFAULT_MATERIAL: &str = "engine:materials/default.material.toml";
 
 /// Whether `path` names something embedded in the engine.
 pub fn is_engine(path: &str) -> bool {
@@ -35,7 +35,7 @@ pub fn is_engine(path: &str) -> bool {
 /// one that is the output.
 type Made = (Arc<Vec<(String, Arc<[u8]>)>>, String);
 
-/// Load the engine's `path` (`engine:<file>#<generator>.<output>`) as an
+/// Load the engine's `path` (`engine:<file>`, with `#<generator>.<output>` if it makes several) as an
 /// `I`: built the first time (cached), its shared files added to `cx`
 /// (a material's shader is one, loaded through `cx` by its `@` path).
 pub fn load<I: Importer>(path: &str, cx: &LoadContext) -> Result<(I::Asset, <I::Asset as crate::Asset>::Data), ContentError> {
@@ -63,11 +63,14 @@ fn built(path: &str) -> Result<Made, ContentError> {
         .find(|(p, _)| *p == name)
         .map(|(_, text)| *text)
         .ok_or_else(|| ContentError::Invalid(format!("{path}: the engine has no file `{name}`")))?;
-    let Some((generator, output)) = part.and_then(|p| p.split_once('.')) else {
-        return Err(ContentError::Invalid(format!("{path}: name an output of it (`#generator.output`)")));
-    };
     let mut build = GeneratorBuild::new(text, CompileContext::detached(), Vec::new())?;
-    let made = build.build(&Part::here(generator, output))?;
+    let part = match (part, build.outputs().as_slice()) {
+        (Some(part), _) => part.split_once('.').map(|(generator, output)| Part::here(generator, output)),
+        (None, [(only, _)]) => Some(only.clone()),
+        (None, _) => None,
+    }
+    .ok_or_else(|| ContentError::Invalid(format!("{path}: name an output of it (`#generator.output`)")))?;
+    let made = build.build(&part)?;
     let shared: Vec<(String, Arc<[u8]>)> = build.shared().into_iter().map(|(p, b)| (p, b.into())).collect();
     let made = (Arc::new(shared), made.path);
     cache.lock().unwrap_or_else(|p| p.into_inner()).insert(path.to_owned(), made.clone());

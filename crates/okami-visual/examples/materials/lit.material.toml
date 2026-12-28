@@ -1,0 +1,22 @@
+[generators.lit]
+# Textured (`albedo`, set by the example), lit by a fixed light; tinted by
+# the draw's colour.
+# Edit and save this file while the example runs: it's compiled again.
+
+[generators.lit.parameters]
+albedo = { type = "texture" }
+
+[generators.lit.nodes]
+# A fixed light from above, never quite dark.
+diffuse = { op = "add", a = { op = "mul", a = { op = "max", a = { op = "dot", a = "world_normal", b = { op = "normalize", x = [0.4, 1.0, 0.3] } }, b = 0.0 }, b = 0.8 }, b = 0.2 }
+texel   = { op = "sample", texture = "albedo", uv = "uv" }
+
+[generators.lit.comments]
+# Notes shown in the material inspector: on a node, or free.
+what = { text = "Textured (albedo, set by the example), lit by a fixed light, tinted by the draw's colour. Edit and save while the example runs: it's compiled again." }
+fixed_light = { text = "A fixed light from above, never quite dark (0.2 ambient).", node = "diffuse" }
+
+[generators.lit.outputs.material]
+kind = "material"
+domain = "mesh"
+color = { op = "mul", a = { op = "mul", a = "texel.rgb", b = "vertex_color.rgb" }, b = "diffuse" }

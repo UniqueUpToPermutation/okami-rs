@@ -1,0 +1,25 @@
+[generators.wobble]
+# A breathing sphere: displaced along its normal, with a rim glow. Its glow
+# colour and wobble are set by the example each tick.
+# Edit and save this file while the example runs: it's compiled again.
+
+[generators.wobble.parameters]
+glow_color = { type = "vec3", default = [0.0, 0.0, 0.0] }
+wobble     = { type = "f32", default = 0.0 }   # displacement amount
+
+[generators.wobble.nodes]
+wave = { op = "mul", a = { op = "sin", x = { op = "add", a = { op = "mul", a = "time", b = 3.0 }, b = { op = "mul", a = "position.y", b = 8.0 } } }, b = "wobble" }
+rim  = { op = "pow", a = { op = "sub", a = 1.0, b = { op = "max", a = { op = "dot", a = "world_normal", b = "view_dir" }, b = 0.0 } }, b = 3.0 }
+
+[generators.wobble.comments]
+# Notes shown in the material inspector: on a node, or free.
+what = { text = "A breathing sphere: displaced along its normal, with a rim glow; the example sets the glow colour and wobble each tick. Edit and save while it runs: it's compiled again." }
+breathing = { text = "Waves running up the sphere over time; wobble sets how far it moves.", node = "wave" }
+silhouette = { text = "Brightest where the surface turns away from the eye.", node = "rim" }
+displace = { text = "Moved along the normal, in the object's space.", node = "output.material" }
+
+[generators.wobble.outputs.material]
+kind = "material"
+domain = "mesh"
+offset = { op = "mul", a = "normal", b = "wave" }
+color  = { op = "add", a = [0.05, 0.05, 0.08], b = { op = "mul", a = { op = "mul", a = "glow_color", b = "rim" }, b = 2.0 } }

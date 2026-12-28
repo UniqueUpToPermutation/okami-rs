@@ -1,6 +1,6 @@
 //! **Generators** (docs/design/scene-generators.md): graphs in a scene
 //! (`A.scene.toml`, beside its `[[entity]]` tables) or a library
-//! (`A.gen.toml`), each making named assets (its outputs): textures,
+//! (`A.gen.toml`, or by the kind it makes, `A.mesh.toml`), each making named assets (its outputs): textures,
 //! materials and meshes, from one graph. A scene names its own outputs as
 //! `#generator.output`; anything names any file's by path
 //! (`materials.gen.toml#stone.albedo`, `scenes/main.scene.toml#rock.mesh`).
@@ -70,7 +70,7 @@ use super::{
 };
 use crate::{BlendMode, ShaderKind};
 
-/// A `.gen.toml` file: generators and the parameters they read. See the
+/// A generator file: generators and the parameters they read. See the
 /// [module docs](self).
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct GeneratorFile {
@@ -177,7 +177,7 @@ impl OutputKind {
 /// scene).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Part {
-    /// The file's path (`.gen.toml` or `.scene.toml`); `None`: this one.
+    /// The file's path (a library's or a scene's); `None`: this one.
     pub file: Option<String>,
     pub generator: String,
     pub output: String,
@@ -191,7 +191,7 @@ impl Part {
             && !file.is_empty()
             && !GeneratorFile::holds(file)
         {
-            return Err(format!("`{text}`: outputs are another file's by its `.gen.toml`, `.scene.toml` or `.prefab.toml` path"));
+            return Err(format!("`{text}`: `{file}` holds no generators (a `.gen.toml`, `.material.toml`, `.mesh.toml`, `.texture.toml`, `.brushes.toml` or a scene does)"));
         }
         if r.path.len() != 1 {
             return Err(format!("`{text}` isn't an output: `#generator.output`, nothing after it"));
@@ -296,22 +296,37 @@ const JOIN: &str = "__";
 // ---- reading -------------------------------------------------------------------
 
 impl GeneratorFile {
-    /// A library of generators' name ends so: `rock.gen.toml`.
-    pub const SUFFIX: &str = "gen.toml";
-    /// The files generators are written in: libraries (`rock.gen.toml`)
-    /// and scenes (`rock.scene.toml`, `rock.prefab.toml`: beside their
-    /// entities).
-    pub const HOSTS: &[&str] = &[Self::SUFFIX, "scene.toml", "prefab.toml"];
+    /// What a file of generators and nothing else (a library) ends in:
+    /// the kind it makes (`player.mesh.toml`; best one graph a file), or
+    /// `gen.toml` for one making several kinds.
+    pub const LIBRARIES: &[&str] = &["gen.toml", "material.toml", "mesh.toml", "texture.toml", "brushes.toml"];
+    /// The scenes generators may be in, beside their entities.
+    const SCENES: &[&str] = &["scene.toml", "prefab.toml"];
 
     /// Whether `path` (without a part) is a file generators may be in: a
     /// library or a scene.
     pub fn holds(path: &str) -> bool {
-        crate::import::has_extension(path, Self::HOSTS)
+        Self::is_library(path) || crate::import::has_extension(path, Self::SCENES)
     }
 
-    /// Whether `path` is a library of generators (`.gen.toml`).
+    /// Whether `path` is a library of generators ([`Self::LIBRARIES`]).
     pub fn is_library(path: &str) -> bool {
-        crate::import::has_extension(path, &[Self::SUFFIX])
+        crate::import::has_extension(path, Self::LIBRARIES)
+    }
+
+    /// The kind of asset a library's name says it makes: `player.mesh.toml`
+    /// a `mesh`; `None` for a `.gen.toml`, or no library.
+    pub fn named_kind(path: &str) -> Option<&'static str> {
+        let ending = Self::LIBRARIES.iter().find(|ending| crate::import::has_extension(path, &[ending]))?;
+        ending.strip_suffix(".toml").filter(|kind| *kind != "gen")
+    }
+
+    /// Its output, if it makes only one: what the file's path alone names
+    /// (`blocks/player.mesh.toml`).
+    pub fn only_output(&self) -> Option<Part> {
+        let mut parts = self.generators.iter().flat_map(|g| g.outputs.iter().map(|o| Part::here(&g.name, &o.name)));
+        let first = parts.next()?;
+        parts.next().is_none().then_some(first)
     }
 
     /// The top-level keys of a scene's own (its entities, animations and
@@ -531,6 +546,8 @@ fn read_output(name: &str, value: &toml::Value, nodes: &mut Vec<Node>, errors: &
             (OutputKind::Brushes, "tiles") => wire(errors),
             (OutputKind::Brushes, "material") => match value.as_str().map(|m| (m, Part::parse(m))) {
                 Some((m, Ok(_))) => output.material = Some(m.to_owned()),
+                // A file's only output, by its path alone.
+                Some((m, _)) if GeneratorFile::is_library(m) => output.material = Some(m.to_owned()),
                 Some((_, Err(message))) => errors.push(fail(format!("`material`: {message}"))),
                 None => errors.push(fail("`material` names a material output: `\"#tile.material\"`".into())),
             },

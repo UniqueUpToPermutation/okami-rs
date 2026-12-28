@@ -1,0 +1,18 @@
+[generators.card]
+# The card a texture is shown on: the texture, unlit, as it is. A colour
+# texture is decoded when sampled and encoded again on screen; a data
+# texture (`raw` = 1) is shown as its stored numbers, not brightened by the
+# screen's encoding.
+
+[generators.card.parameters]
+image = { type = "texture" }
+raw   = { type = "f32", default = 0.0 }
+
+[generators.card.nodes]
+texel = { op = "sample", texture = "image", uv = "uv" }
+data  = { op = "engine:functions/srgb_to_linear", color = "texel.rgb" }
+
+[generators.card.outputs.material]
+kind = "material"
+domain = "sprite"
+color = { op = "mix", a = "texel.rgb", b = "data.color", t = "raw" }

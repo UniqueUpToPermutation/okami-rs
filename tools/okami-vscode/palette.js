@@ -143,7 +143,8 @@ function csgGroups(editor, keys, toSrc) {
   const materials = [...editor.materials].sort().map((path) => {
     const file = editor.iconFile(path);
     // `rock.gen.toml#rock.material`: rock; a scene's `#stone.material`: stone.
-    const label = (path.split("#")[1] || path).replace(/\.material$/, "");
+    // `blocks/stone.material.toml`, its only one: stone.
+    const label = (path.split("#")[1] || path.split("/").pop() || path).replace(/\.material(\.toml)?$/, "");
     return { kind: materialKind(path), label, image: path, src: file ? toSrc(file) : null, part: null, key: keyOf(materialKind(path)), current: false };
   });
   return [
@@ -212,11 +213,11 @@ const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
  * table, as `N = { name = "<kind>", ... }`; any line naming it if the
  * tables are written otherwise; the generator's header if it isn't
  * there; -1 if the generator isn't either.
- * @param {string} text @param {string} generator @param {string} kind
+ * @param {string} text @param {string | null} generator @param {string} kind
  */
 function brushLine(text, generator, kind) {
   const lines = text.split(/\r?\n/);
-  const gen = escapeRegExp(generator);
+  const gen = generator === null ? "[^.\\]]+" : escapeRegExp(generator);
   const named = new RegExp(`\\bname\\s*=\\s*"${escapeRegExp(kind)}"`);
   const tiles = new RegExp(`^\\s*\\[generators\\.${gen}\\.nodes\\.[^\\]]+\\.tiles\\]`);
   const header = new RegExp(`^\\s*\\[generators\\.${gen}[.\\]]`);
@@ -271,19 +272,23 @@ function rustBrushPatterns(kind) {
 }
 
 /**
- * A content brush set's file and generator from its name
- * (`platformer.gen.toml#tiles.brushes`), or null for a set registered in
- * Rust (`maze`). @param {string | null} set
+ * A content brush set's file, and its generator and output if its name
+ * says them: `rock.gen.toml#tiles.brushes`, or a file's only one,
+ * `platformer/tiles.brushes.toml`. Null for a set registered in Rust
+ * (`maze`). @param {string | null} set
+ * @returns {{ file: string, generator: string | null, output: string | null } | null}
  */
 function contentSet(set) {
   const match = /^([^#]+)#(([^.]+)\..+)$/.exec(set || "");
-  return match ? { file: match[1], generator: match[3], output: match[2] } : null;
+  if (match) return { file: match[1], generator: match[3], output: match[2] };
+  return /.\.brushes\.toml$/i.test(set || "") ? { file: /** @type {string} */ (set), generator: null, output: null } : null;
 }
 
 /**
- * The number of the tile named `kind` in generator `generator`'s
+ * The number of the tile named `kind` in generator `generator`'s (null: the
+ * file's only one's)
  * `tiles` tables (`3 = { name = "coin", ... }`), or null.
- * @param {string} text @param {string} generator @param {string} kind
+ * @param {string} text @param {string | null} generator @param {string} kind
  */
 function brushTile(text, generator, kind) {
   const line = brushLine(text, generator, kind);

@@ -346,7 +346,7 @@ value = { op = "select", if = { op = "lt", a = "uv.y", b = 0.5 }, then = "top", 
 #[test]
 fn the_example_textures_draw() {
     for output in ["cobbles.color", "bricks.color", "clouds.color", "rock.albedo", "rock.normal", "rock.roughness"] {
-        let mut p = preview(&content("static_mesh"), &format!("textures.gen.toml#{output}")).unwrap_or_else(|e| panic!("{output}: {e}"));
+        let mut p = preview(&content("static_mesh"), &format!("textures/{}.texture.toml#{output}", output.split('.').next().unwrap())).unwrap_or_else(|e| panic!("{output}: {e}"));
         let image = settle(&mut p);
         save(&format!("texture_{}", output.replace('.', "_")), &image);
         // Somewhere on the card (a grid over it) isn't the backdrop.
@@ -359,7 +359,7 @@ fn the_example_textures_draw() {
 /// The normal map: blue (straight up) on the whole.
 #[test]
 fn a_data_texture_is_shown_as_stored() {
-    let mut p = preview(&content("static_mesh"), "textures.gen.toml#rock.normal").unwrap();
+    let mut p = preview(&content("static_mesh"), "textures/rock.texture.toml#rock.normal").unwrap();
     let image = settle(&mut p);
     let grid = (0..64).map(|k| at(&image, 0.3 + (k % 8) as f32 * 0.05, 0.3 + (k / 8) as f32 * 0.05));
     let [r, g, b] = grid.fold([0u32; 3], |sum, p| [sum[0] + p[0] as u32, sum[1] + p[1] as u32, sum[2] + p[2] as u32]).map(|s| s / 64);
@@ -433,7 +433,7 @@ fn a_variable_of_a_function_is_seen() {
 /// it; one making no texture is said, and the last bake stays.
 #[test]
 fn a_textures_node_is_seen() {
-    let mut p = preview(&content("static_mesh"), "textures.gen.toml#rock.albedo").unwrap();
+    let mut p = preview(&content("static_mesh"), "textures/rock.texture.toml#rock.albedo").unwrap();
     let all = settle(&mut p);
     p.preview.command(Command::Show { output: None, node: Some("cells".into()) });
     assert_eq!(p.preview.bake_if_asked(), Some(Ok(())), "baked on the fly");

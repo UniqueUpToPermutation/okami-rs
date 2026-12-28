@@ -68,7 +68,7 @@ pub use okami_protocol::preview::PreviewCommand as Command;
 pub use stage::Orbit;
 use stage::{Model, Props, Stage};
 
-/// The preview's own content: its generators (`preview.gen.toml`: the
+/// The preview's own content: its generators (`materials/`: the
 /// backdrop, floor, cards, clay), its font.
 pub fn own_content() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("content")

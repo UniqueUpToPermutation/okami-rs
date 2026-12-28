@@ -1,0 +1,23 @@
+[generators.hdr_ramp]
+# A test sky for tone mapping: patches of light from 1/16 to 64 (a stop
+# apart, left to right) in four bands (white, orange, green, blue, top to
+# bottom), looked at straight along -Z.
+
+[generators.hdr_ramp.nodes]
+# Where on the screen: 0..1 across and up (the tangent of the angle, so
+# patches are evenly wide).
+u = { op = "clamp", x = { op = "add", a = { op = "mul", a = { op = "div", a = "sky_dir.x", b = { op = "mul", a = "sky_dir.z", b = -1.03 } }, b = 0.5 }, b = 0.5 }, low = 0.0, high = 0.999 }
+v = { op = "clamp", x = { op = "add", a = { op = "mul", a = { op = "div", a = "sky_dir.y", b = { op = "mul", a = "sky_dir.z", b = -0.58 } }, b = 0.5 }, b = 0.5 }, low = 0.0, high = 0.999 }
+# Eleven patches: 2^-4 .. 2^6.
+light = { op = "exp2", x = { op = "sub", a = { op = "floor", x = { op = "mul", a = "u", b = 11.0 } }, b = 4.0 } }
+low   = { op = "select", if = { op = "lt", a = "v", b = 0.25 }, then = [0.2, 0.35, 1.0], else = [0.25, 1.0, 0.3] }
+high  = { op = "select", if = { op = "lt", a = "v", b = 0.75 }, then = [1.0, 0.45, 0.1], else = [1.0, 1.0, 1.0] }
+band  = { op = "select", if = { op = "lt", a = "v", b = 0.5 }, then = "low", else = "high" }
+
+[generators.hdr_ramp.comments]
+what = { text = "Light from 1/16 to 64 in stops, in four colours: what each tone mapping does with it." }
+
+[generators.hdr_ramp.outputs.material]
+kind = "material"
+domain = "sky"
+color = { op = "mul", a = "band", b = "light" }

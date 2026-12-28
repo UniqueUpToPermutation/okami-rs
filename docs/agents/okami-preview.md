@@ -314,10 +314,10 @@ preview · <file>`; its session goes when it stops.
 - `src/assets.rs`: `Assets`: what content would do. What's previewed is
   built from the project's content folder (its functions, its pictures
   through `ContentPort::direct_in`, its baked textures from what the
-  build shared), the preview's own materials (`content/preview.gen.toml`:
+  build shared), the preview's own materials (`content/materials/`:
   `studio`, `floor`, `clay` (`material`, `skinned`), `card`, `label`)
   and font from `content/` here, loaded as
-  `preview.gen.toml#<generator>.<output>`; meshes and skeletons made in
+  `materials/<generator>.material.toml#<generator>.<output>`; meshes and skeletons made in
   code, each at a path of its own (`unique`: the registry hands back the
   live asset at a path in use); each `Loaded`
   mailed straight to the render workstream's `GpuUploader`, each dropped

@@ -245,11 +245,29 @@ pub fn output_name<'n>(name: &'n str, kind: &str) -> &'n str {
     }
 }
 
-/// Whether `path` may hold generators: a library (`.gen.toml`) or a scene
+/// Whether `path` may hold generators: a library ([`is_library`]) or a scene
 /// ([`is_scene`]), any case (their textures, materials and meshes; the
 /// inspector shows each output).
 pub fn is_generator(path: &str) -> bool {
-    file_name(path).to_ascii_lowercase().ends_with(".gen.toml") || is_scene(path)
+    is_library(path) || is_scene(path)
+}
+
+/// The kinds of asset a generator makes, as its file's name says them.
+const GENERATED: [&str; 4] = ["material", "mesh", "texture", "brushes"];
+
+/// What a generator file's name says it makes: `player.mesh.toml` a `mesh`
+/// (`rock.gen.toml`, several kinds: `None`).
+pub fn generated_kind(path: &str) -> Option<&'static str> {
+    let name = file_name(path).to_ascii_lowercase();
+    let (stem, kind) = name.strip_suffix(".toml")?.rsplit_once('.')?;
+    GENERATED.into_iter().find(|k| *k == kind && !stem.is_empty())
+}
+
+/// Whether `path` is a file of generators and nothing else (okami-asset's
+/// `GeneratorFile::LIBRARIES`).
+pub fn is_library(path: &str) -> bool {
+    let name = file_name(path).to_ascii_lowercase();
+    generated_kind(path).is_some() || name.strip_suffix(".gen.toml").is_some_and(|stem| !stem.is_empty())
 }
 
 /// Whether `path` is a scene file: `.scene.toml` or `.prefab.toml` (a
@@ -1119,6 +1137,13 @@ impl State {
         self.previews.get(&path).cloned()
     }
 
+    /// Whether library `path` makes more than one asset, as far as its
+    /// thumbnails tell: then its path alone names none of them.
+    fn makes_several(&self, path: &str) -> bool {
+        let prefix = format!("{path}#");
+        self.thumbnails.range(prefix.clone()..).take_while(|(p, _)| p.starts_with(&prefix)).nth(1).is_some()
+    }
+
     /// Go into `path` (a scene or library).
     fn go_inside(&mut self, path: &str) {
         self.folder = parent(path).to_owned();
@@ -1402,7 +1427,10 @@ fn inside_view(ui: &mut Ui, s: &mut State, file: &str) {
                         },
                         |t| t.kind.clone(),
                     ),
-                    None => s.kind_of(target).map_or_else(String::new, |k| k.kind.clone()),
+                    None => match generated_kind(target) {
+                        Some(kind) => kind.to_owned(),
+                        None => s.kind_of(target).map_or_else(String::new, |k| k.kind.clone()),
+                    },
                 };
                 let response = inside_tile(ui, s, reference, kind);
                 let open = |s: &mut State| match part {
@@ -1603,7 +1631,11 @@ fn new_folder_row(ui: &mut Ui, s: &mut State) {
 /// File tiles are recorded as drag sources (a drag out to the Properties
 /// view sets an asset field).
 fn tile(ui: &mut Ui, s: &mut State, path: &str, is_dir: bool) -> egui::Response {
-    let kind = if is_dir { "folder".to_owned() } else { s.kind_of(path).map_or_else(String::new, |k| k.kind.clone()) };
+    let kind = match generated_kind(path) {
+        _ if is_dir => "folder".to_owned(),
+        Some(kind) => kind.to_owned(),
+        None => s.kind_of(path).map_or_else(String::new, |k| k.kind.clone()),
+    };
     // A file by its name without extensions (the kind line tells kinds
     // apart); the Scenes view: every tile is a scene, so no kind line.
     let stem = (!is_dir).then(|| display_name(file_name(path)).to_owned());
@@ -1623,6 +1655,8 @@ fn tile(ui: &mut Ui, s: &mut State, path: &str, is_dir: bool) -> egui::Response 
     };
     let response = assets::tile(ui, path, &look, preview.as_ref());
     if !is_dir {
+        // (A file of several isn't an asset to set a field to.)
+        let kind = if is_library(path) && s.makes_several(path) { "generator".to_owned() } else { kind };
         s.drag_sources.push((response.rect, path.to_owned(), kind));
     }
     response
@@ -1823,6 +1857,11 @@ mod tests {
         assert_eq!(extension("a/b.c/d.PNG"), Some("PNG"));
         assert!(is_generator("scenes/Main.Gen.toml") && !is_generator("m/main.gen.toml.bak"));
         assert!(!is_generator("generators.toml"));
+        assert_eq!(generated_kind("blocks/Player.Mesh.toml"), Some("mesh"));
+        assert_eq!(generated_kind("tiles.brushes.toml"), Some("brushes"));
+        assert_eq!(generated_kind("rock.gen.toml"), None);
+        assert_eq!(generated_kind("mesh.toml"), None, "a folder's settings, if anything");
+        assert!(is_generator("a.mesh.toml") && is_library("a.gen.toml") && !is_library("a.scene.toml"));
         assert!(is_generator("scenes/main.scene.toml"), "a scene holds generators too");
         assert!(is_function("functions/Rim.function.toml") && !is_function("functions.toml"));
     }
@@ -2237,6 +2276,30 @@ mod tests {
             .to_string(),
         );
         b
+    }
+
+    /// Dragged out, a file named by its kind is that asset, unless it
+    /// makes several.
+    #[test]
+    fn a_generator_files_tile_drags_what_it_makes() {
+        let mut b = ContentBrowser::new();
+        let files = ["ball.mesh.toml", "rock.texture.toml"].map(|p| serde_json::json!({ "path": p }));
+        b.receive(&serde_json::json!({ "type": "content", "project": "p", "dirs": [], "files": files }).to_string());
+        b.receive(
+            &serde_json::json!({ "type": "thumbnails", "items": {
+                "ball.mesh.toml": { "file": "b.png", "kind": "mesh" },
+                "ball.mesh.toml#ball.mesh": { "file": "b.png", "kind": "mesh" },
+                "rock.texture.toml#rock.albedo": { "file": "a.png", "kind": "texture" },
+                "rock.texture.toml#rock.normal": { "file": "n.png", "kind": "texture" },
+            }})
+            .to_string(),
+        );
+        let mut out = egui::Context::default().run_ui(egui::RawInput::default(), |ui| b.ui(ui));
+        out.textures_delta.clear();
+        let dragged: Vec<_> = b.drag_sources().into_iter().map(|(_, path, kind)| (path, kind)).collect();
+        let want = [("ball.mesh.toml", "mesh"), ("rock.texture.toml", "generator")];
+        assert_eq!(dragged, want.map(|(p, k)| (p.to_owned(), k.to_owned())));
+        assert_eq!(reads(&mut b), ["@thumbnails/a.png", "@thumbnails/b.png"]);
     }
 
     fn reads(b: &mut ContentBrowser) -> Vec<String> {

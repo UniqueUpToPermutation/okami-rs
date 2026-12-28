@@ -88,9 +88,9 @@ impl Importer for GeneratorImporter {
 
     const KIND: &'static str = "generator";
     const CONFIG: &'static str = "generators.toml";
-    const EXTENSIONS: &'static [&'static str] = &["gen.toml"];
+    const EXTENSIONS: &'static [&'static str] = GeneratorFile::LIBRARIES;
     const OUTPUT: &'static str = "gen";
-    const VERSION: u32 = 6; // 2: shaders with the coverage and ID variants (render-passes.md); 3: meshes with the OKAMIMSH header; 4: lights' attenuation with shadows; 5: materials' `at_once`; 6: the engine's functions in Rust and WGSL
+    const VERSION: u32 = 7; // 2: shaders with the coverage and ID variants (render-passes.md); 3: meshes with the OKAMIMSH header; 4: lights' attenuation with shadows; 5: materials' `at_once`; 6: the engine's functions in Rust and WGSL; 7: a file's only output by its path alone
     const READS: &'static [&'static str] = &["function.toml", "wgsl"];
     /// Its compiled file is the redirect: loading it lists its parts.
     const REDIRECTS: bool = false;
@@ -110,7 +110,12 @@ impl Importer for GeneratorImporter {
         let built = build(text, cx)?;
         let parts: Vec<(String, String)> =
             built.into_iter().map(|b| (format!("{}.{}", b.part.generator, b.part.output), b.path)).collect();
-        Ok(redirect_parts(None, &parts))
+        // Its only output: the file's own path loads it too.
+        let whole = match parts.as_slice() {
+            [(_, path)] => Some(path.as_str()),
+            _ => None,
+        };
+        Ok(redirect_parts(whole, &parts))
     }
 
     fn load(compiled: &[u8], _cx: &LoadContext) -> Result<(Generators, ()), ContentError> {
@@ -118,9 +123,8 @@ impl Importer for GeneratorImporter {
         let mut outputs = Vec::new();
         for line in text.lines().filter(|l| !l.trim().is_empty()) {
             let rest = line.strip_prefix(super::REDIRECT).unwrap_or(line);
-            let Some((path, name)) = rest.split_once(" #") else {
-                return Err(ContentError::Invalid(format!("not a generator file's line: {line:?}")));
-            };
+            // (The line without a part: its only output, listed by name too.)
+            let Some((path, name)) = rest.split_once(" #") else { continue };
             outputs.push((name.trim().to_owned(), path.trim().to_owned()));
         }
         Ok((Generators { outputs }, ()))
@@ -370,14 +374,23 @@ impl Baker<'_> {
     /// output (baked already: outputs come in order), another file's
     /// (baked here), or a picture.
     fn picture(&self, path: &str, baked: &HashMap<Part, Baked>) -> Result<Field, String> {
-        if path.contains('#') {
-            let part = Part::parse(path)?;
+        if path.contains('#') || GeneratorFile::is_library(path) {
+            let part = if path.contains('#') { Part::parse(path)? } else { self.only_output(path)? };
             return match &part.file {
                 None => baked.get(&part).map(|b| b.field.clone()).ok_or_else(|| format!("`{part}` isn't baked yet")),
                 Some(_) => self.other(&part).map(|b| b.field),
             };
         }
         self.cx.read(path).map_err(|err| err.to_string()).and_then(|bytes| picture_field(&bytes))
+    }
+
+    /// What library `path` makes, if it's one asset.
+    fn only_output(&self, path: &str) -> Result<Part, String> {
+        let bytes = self.cx.read(path).map_err(|err| err.to_string())?;
+        let text = String::from_utf8(bytes).map_err(|_| format!("`{path}`: not UTF-8"))?;
+        let file = GeneratorFile::parse(&text).map_err(|e| broken(e).to_string())?;
+        let part = file.only_output().ok_or_else(|| format!("`{path}` makes several: name one (`{path}#generator.output`)"))?;
+        Ok(Part { file: Some(path.to_owned()), ..part })
     }
 
     /// Another generator file's texture output, baked here (with what it
@@ -535,6 +548,39 @@ value = { op = "sphere", radius = 0.5 }
         assert!(matches!(build.made(&Part::here("b", "ball")).unwrap(), Split::Mesh(_)));
         assert!(build.build(&Part::here("b", "nope")).is_err());
         assert!(build.output(&Part::here("a", "grey")).is_some());
+    }
+
+    /// `rock.texture.toml` alone is what it makes, read by another file's
+    /// texture and loaded; when it makes two, one has to be named.
+    #[test]
+    fn a_file_making_one_asset_is_that_asset() {
+        use crate::import::TextureImporter;
+        let root = std::env::temp_dir().join(format!("okami-only-output-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let grey = "[generators.a.outputs.grey]\nkind = \"texture\"\nsize = 4\nsrgb = false\nvalue = 1.0\n";
+        let reads = "[generators.b.parameters]\nimage = { type = \"texture\", default = \"grey.texture.toml\" }\n\
+                     [generators.b.nodes]\ntexel = { op = \"sample\", texture = \"image\", uv = \"uv\" }\n\
+                     [generators.b.outputs.same]\nkind = \"texture\"\nsize = 4\nsrgb = false\nvalue = \"texel.r\"\n";
+        std::fs::write(root.join("grey.texture.toml"), grey).unwrap();
+        std::fs::write(root.join("same.texture.toml"), reads).unwrap();
+        let cx = LoadContext::default();
+        let load = |path: &str| crate::import::load_file::<TextureImporter>(&root, path, &cx);
+        for path in ["grey.texture.toml", "grey.texture.toml#a.grey", "same.texture.toml"] {
+            let (_, data) = load(path).unwrap_or_else(|e| panic!("{path}: {e}"));
+            assert_eq!(data.levels[0][0], 255, "{path}");
+        }
+        let two = grey.to_owned() + "[generators.a.outputs.dark]\nkind = \"texture\"\nsize = 4\nvalue = 0.0\n";
+        std::fs::write(root.join("grey.texture.toml"), two).unwrap();
+        for path in ["grey.texture.toml", "same.texture.toml"] {
+            let why = load(path).unwrap_err().to_string();
+            assert!(why.contains("makes several"), "{path}: {why}");
+        }
+        std::fs::remove_dir_all(&root).ok();
+
+        assert_eq!(GeneratorFile::named_kind("a/Player.Mesh.toml"), Some("mesh"));
+        assert_eq!(GeneratorFile::named_kind("rock.gen.toml"), None);
+        assert_eq!(GeneratorFile::named_kind("mesh.toml"), None, "a folder's settings, if anything");
+        assert!(GeneratorFile::is_library("rock.gen.toml") && !GeneratorFile::is_library("a.scene.toml"));
     }
 
     #[test]

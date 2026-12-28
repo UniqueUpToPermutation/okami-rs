@@ -227,7 +227,7 @@ impl Importer for MaterialImporter {
 
     fn compile(_source: &[u8], _params: &MaterialParams) -> Result<Vec<u8>, ContentError> {
         Err(ContentError::Invalid(
-            "a material is a generator's output (`kind = \"material\"` in a `.gen.toml`), not a file of its own".into(),
+            "a material is a generator's output (`kind = \"material\"` in a `.material.toml`)".into(),
         ))
     }
 

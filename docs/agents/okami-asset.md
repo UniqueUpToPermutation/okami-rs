@@ -117,7 +117,7 @@ depend on this crate and find each other by its tags.
     has several; names made unique) and whose parts are the meshes
     (`@meshes/`, triangles only, normals and tangents made when missing)
     and materials (the engine's `GLTF_MATERIAL`, `engine:materials/
-    gltf.gen.toml#pbr.material`: Cook-Torrance with base colour, normal,
+    gltf.material.toml`: Cook-Torrance with base colour, normal,
     metal/roughness and occlusion maps; its graph's parameter defaults set
     per glTF material, then `compile_parsed` + `share_material`, so every
     glTF material shares one shader). Images become `@textures/<key>.ktx2`
@@ -133,7 +133,7 @@ depend on this crate and find each other by its tags.
   - `import/engine.rs`: other engine files under `engine:` paths
     (`ENGINE_FILES`, `include_str!` of `content/`): `GLTF_MATERIAL` (the
     glTF importer's), `DEFAULT_MATERIAL`,
-    `engine:materials/default.gen.toml#default.material`, a purple and
+    `engine:materials/default.material.toml`, a purple and
     orange checker (lambert) worn by a `MeshDraw` with no `material`.
     Built on first load from the engine alone (`GeneratorBuild`,
     `CompileContext::detached()`), cached for the process; its shared
@@ -192,7 +192,8 @@ depend on this crate and find each other by its tags.
     (`.gen.toml`: `[parameters]` and `[generators.<name>]`, each with
     `[nodes]` and typed `[outputs.<name>]`: `kind` texture, material or
     mesh), in a scene (beside its `[[entity]]` tables, which it skips) or
-    a library (`.gen.toml`). `GeneratorFile::parse` (other top-level keys
+    a library (`GeneratorFile::LIBRARIES`: `.material.toml`, `.mesh.toml`, `.texture.toml`, `.brushes.toml`
+    by the kind it makes, `.gen.toml` for several; its path alone is its only output, `only_output`). `GeneratorFile::parse` (other top-level keys
     refused), `holds(path)` (a scene or a library), `is_library`,
     `section(text)` (the file without entities: what a build checksums).
     `split(functions)` → a `SplitOutput { part, made: Split, reads }` per
@@ -452,7 +453,7 @@ depend on this crate and find each other by its tags.
   `redirect(compiled, part)`): an output whose lines are `okami-redirect
   @<path>` (what its own name loads) and `okami-redirect @<path> #<part>`
   (one of several) means "load that shared file instead". A **part** is
-  named after a `#` (`textures.gen.toml#rock.normal`, `split_part`);
+  named after a `#` (`textures/rock.texture.toml#rock.normal`, `split_part`);
   `load_file`, `import_part` and okami-content's `load` split it off and
   follow the redirect (the target must start with `@`; a part of what
   isn't a redirect, a missing part, or the bare name of what makes

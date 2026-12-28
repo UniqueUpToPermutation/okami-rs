@@ -5,7 +5,7 @@
 //!
 //! Run with:   cargo run -p okami-visual --example skinned_pass
 //!
-//! `examples/materials.gen.toml`\'s `skinned_lit` reloads when saved.
+//! `examples/materials/skinned_lit.material.toml` reloads when saved.
 
 mod common;
 

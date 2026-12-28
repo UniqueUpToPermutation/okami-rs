@@ -33,7 +33,7 @@ fn every_asset_gets_a_thumbnail_once() {
         ("scenes/main.scene.toml", "scene"),
         ("scenes/main.scene.toml#blob.material", "material"),
         ("scenes/main.scene.toml#sphere.mesh", "mesh"),
-        ("textures.gen.toml#rock.albedo", "texture"),
+        ("textures/rock.texture.toml#rock.albedo", "texture"),
         ("textures/checker.png", "picture"),
     ] {
         assert!(kinds.contains(&expected), "{expected:?} in {kinds:?}");

@@ -293,6 +293,11 @@ impl Thumbnails {
     fn next(&mut self) {
         while self.drawing.is_none() {
             let Some(job) = self.jobs.pop_front() else { return };
+            // Drawn already in this run, under its other name.
+            if self.index.items.values().any(|item| item.key == job.key) {
+                self.index.items.insert(job.path.clone(), job.item());
+                continue;
+            }
             let mail = self.mail.clone().expect("made before planning");
             let stage = match job.how {
                 How::Picture => {

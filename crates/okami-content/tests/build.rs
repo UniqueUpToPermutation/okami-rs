@@ -352,17 +352,20 @@ fn generators_build_materials_and_meshes_and_load_what_they_name() {
         &content.join("bad.gen.toml"),
         "[generators.bad.outputs.material]\nkind = \"material\"\ndomain = \"mesh\"\nblend = \"glow\"\ncolor = [1.0, 0.0, 0.0]\n",
     );
-    write(&content.join("meshes/old.mesh.toml"), "primitive = \"cube\"\nsize = 0.5\n");
+    let ball = "[generators.ball.outputs.mesh]\nkind = \"mesh\"\nvalue = { op = \"sphere\", radius = 0.5 }\n";
+    write(&content.join("ball.mesh.toml"), ball);
+    write(&content.join("odd.material.toml"), ball);
 
     let report = run(&content, &out);
-    assert_eq!(report.compiled, ["things.gen.toml"]);
+    assert_eq!(report.compiled, ["ball.mesh.toml", "odd.material.toml", "things.gen.toml"]);
     assert_eq!(report.failed.len(), 1, "bad.gen.toml: {:?}", report.failed);
     assert_eq!(report.warnings.len(), 1, "{:?}", report.warnings);
-    assert!(report.warnings[0].contains("`.mesh.toml` files are gone"), "{:?}", report.warnings);
+    assert!(report.warnings[0].contains("odd.material.toml: named a material's, yet `mesh` is a mesh"), "{:?}", report.warnings);
     // `<name>.gen.toml` compiles to `<name>.gen`: a part per output.
     assert!(out.join("things.gen").is_file());
     let mut written = report.shared_written.clone();
     written.iter_mut().for_each(|w| *w = w.split('/').next().unwrap().to_owned());
+    written.dedup();
     assert_eq!(written, ["@materials", "@meshes", "@shaders"], "{:?}", report.shared_written);
 
     let registry = Registry::new();
@@ -374,6 +377,8 @@ fn generators_build_materials_and_meshes_and_load_what_they_name() {
     let shaders_loaded = engine.listen_tag(Shader::LOADED, Delivery::Queue(8)).unwrap();
 
     let red = registry.load(&materials, "things.gen.toml#red.material");
+    // Making one asset, a file is it.
+    let ball = registry.load(&meshes, "ball.mesh.toml");
     let crate_mesh = registry.load(&meshes, "things.gen.toml#crate.mesh");
     engine.step_all();
     engine.step_all(); // the shader, requested while the material loaded, may wait a step
@@ -382,6 +387,7 @@ fn generators_build_materials_and_meshes_and_load_what_they_name() {
     let shaders: Vec<_> = report.shared_written.iter().filter(|w| w.starts_with("@shaders/")).cloned().collect();
     assert_eq!(shaders_loaded.drain().map(|l| format!("{}.shader", l.path)).collect::<Vec<_>>(), shaders);
     assert_eq!(crate_mesh.get().unwrap().indices, 36);
+    assert!(ball.get().unwrap_or_else(|| panic!("{:?}", ball.error())).indices > 36);
 }
 
 #[test]

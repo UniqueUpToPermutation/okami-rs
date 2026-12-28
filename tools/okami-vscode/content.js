@@ -633,15 +633,20 @@ function displayName(name) {
 
 /**
  * A content file's own icon in `media/icons` (the file icon theme would
- * show TOML's), by its name; undefined: the theme's.
+ * show TOML's), by its name; undefined: the theme's. A generator's
+ * file has its kind's (`player.mesh.toml`), one of several kinds
+ * (`rock.gen.toml`) a generator's.
  * @param {string} name
  */
 function fileIcon(name) {
   if (/\.wgsl$/i.test(name)) return "function";
-  const m = /\.(gen|function|scene|prefab)\.toml$/i.exec(name);
+  const m = /.\.(gen|material|mesh|texture|brushes|function|scene|prefab)\.toml$/i.exec(name);
   if (!m) return undefined;
   const kind = m[1].toLowerCase();
-  return kind === "gen" ? "material" : kind;
+  // Not `material.svg`: that was the generators' graph, and VS Code goes on
+  // showing a picture it has cached by its path.
+  if (kind === "material") return "material-ball";
+  return kind === "gen" ? "generator" : kind;
 }
 
 module.exports = {

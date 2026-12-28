@@ -4531,3 +4531,15 @@ Reverses materials.md's M7 for functions ([materials](../design/materials.md) §
 - **Square still** (owner, 2026-12-04), resized by its bottom-left corner, as its top-right one is pinned.
 - Agent's choices: over every tab, not only Graph (Bindings changes its values); an eye button in the header hides it, as it covers
   part of the graph; a `tileset` node's tile grid stays in Properties.
+
+## 2026-12-28: One graph a file, named by the kind it makes
+
+- **Owner:** first "get rid of the idea of generator collections (e.g., blocks.gen.toml) ... this shouldn't just be done with a folder
+  and individual items", then, on graphs whose outputs share nodes (`rock`'s albedo, normal and roughness): "I don't think we should
+  get rid of the concept of generator collections, I just think by default we should avoid having more than one graph in one file",
+  and "not .material.gen.toml, just material.toml". Every collection became a folder of `.material.toml`, `.mesh.toml`,
+  `.texture.toml` and `.brushes.toml` files ([scene-generators](../design/scene-generators.md) G14).
+- **The format is as it was:** only the names of files are new, so several outputs, several graphs and `.gen.toml` still work.
+- **Scenes keep their own generators** (owner, asked).
+- Agent's choice: a file making one asset is named by its path alone, else `blocks/player.mesh.toml#player.mesh` says it three
+  times. In a node's input, another file's texture is still named by part; a texture parameter's default may be a path alone.

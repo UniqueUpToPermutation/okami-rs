@@ -308,7 +308,7 @@ fn describe_graph(
         // ones when it doesn't plan. (Another output it reads stands in as
         // one white texel here: the blocks are what's shown.)
         let pictures = |picture: &str| {
-            if picture.contains('#') {
+            if picture.contains('#') || GeneratorFile::is_library(picture) {
                 return Ok(Field { ty: Type::Vec4, width: 1, height: 1, data: [1.0; 4].into() });
             }
             let file = picture.split('/').fold(content.to_path_buf(), |dir, part| dir.join(part));

@@ -1135,7 +1135,7 @@ fn csg_geometry_edit_picks_elements(session: &mut Session) {
 }
 
 /// A mesh dropped without a material wears the engine's default one
-/// (`engine:materials/default.gen.toml`): a purple and orange checker,
+/// (`engine:materials/default.material.toml`): a purple and orange checker,
 /// both colours somewhere on the cube.
 fn default_material(session: &mut Session) {
     let plain = SCENE.replace("material = \"#cube.material\"\n", "").replace("color = [1, 0, 0, 1]\n", "");

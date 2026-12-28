@@ -1,0 +1,25 @@
+[generators.note_spark]
+# A glowing spark rising from a struck key (additive). Its tint and energy
+# are set per spark by the example.
+# Edit and save this file while the example runs: it's compiled again.
+
+[generators.note_spark.parameters]
+tint   = { type = "vec3", default = [0.0, 0.0, 0.0], per = "instance" }
+energy = { type = "f32", default = 0.0, per = "instance" }   # 1 when born, fading to 0
+
+[generators.note_spark.nodes]
+# Brightest where the surface faces the camera: a soft ball of light.
+facing = { op = "max", a = { op = "dot", a = "world_normal", b = "view_dir" }, b = 0.0 }
+light  = { op = "mul", a = { op = "mul", a = { op = "mul", a = "tint", b = "energy" }, b = { op = "pow", a = "facing", b = 2.0 } }, b = 2.5 }
+
+[generators.note_spark.comments]
+# Notes shown in the material inspector: on a node, or free.
+what = { text = "A glowing spark rising from a struck key, drawn additively. The example sets its tint and energy per spark. Edit and save while it runs: it's compiled again." }
+soft_ball = { text = "Brightest where the surface faces the camera: a soft ball of light.", node = "facing" }
+additive = { text = "Its energy is also its alpha: it fades out as it dies.", node = "output.material" }
+
+[generators.note_spark.outputs.material]
+kind = "material"
+domain = "mesh"
+blend = "additive"
+color = { op = "append", a = "light", b = "energy" }

@@ -133,6 +133,9 @@ test("a content brush is found at its tile in its generator's tileset", () => {
   assert.strictEqual(palette.brushTile(text, "tiles", "coin"), 6, "its tile's number");
   assert.strictEqual(palette.brushTile(text, "tiles", "ground"), 0);
   assert.strictEqual(palette.brushTile(text, "tiles", "mud"), null, "not a tile: none");
+  assert.deepStrictEqual(palette.contentSet("levels/tiles.brushes.toml"), { file: "levels/tiles.brushes.toml", generator: null, output: null });
+  const alone = text.split("\n").slice(2).join("\n");
+  assert.strictEqual(palette.brushTile(alone, null, "coin"), 6, "the file's only generator's");
   assert.strictEqual(palette.contentSet("maze"), null, "a Rust set");
   assert.strictEqual(palette.contentSet(null), null);
 });

@@ -1,0 +1,25 @@
+[generators.cobbles]
+# Cobblestones: a stone per Voronoi cell, each a little different in
+# colour, dark mortar where cells meet, grime over all.
+size = 256
+
+[generators.cobbles.parameters]
+stones = { type = "f32", default = 6.0 }
+stone  = { type = "vec3", default = [0.2, 0.17, 0.14] }
+mortar = { type = "vec3", default = [0.02, 0.018, 0.015] }
+
+[generators.cobbles.nodes]
+cells = { op = "engine:functions/voronoi", p = { op = "mul", a = "uv", b = "stones" }, jitter = 0.8 }
+grime = { op = "engine:functions/fbm", p = { op = "mul", a = "uv", b = 12.0 } }
+# Each stone lighter or darker, by its cell's id.
+shade = { op = "mix", a = 0.7, b = 1.2, t = "cells.id.x" }
+# Rounded: darker towards the stone's edge.
+round = { op = "smoothstep", low = 0.0, high = 0.25, x = "cells.edge" }
+face  = { op = "mul", a = { op = "mul", a = "stone", b = "shade" }, b = { op = "mix", a = 0.55, b = 1.0, t = "round" } }
+
+[generators.cobbles.comments]
+what = { text = "A stone per Voronoi cell (stones across), each shaded by its id, mortar where cells meet (edge near 0), fbm grime over all." }
+
+[generators.cobbles.outputs.color]
+kind = "texture"
+value = { op = "mul", a = { op = "mix", a = "mortar", b = "face", t = { op = "smoothstep", low = 0.02, high = 0.06, x = "cells.edge" } }, b = { op = "mix", a = 0.75, b = 1.1, t = "grime.value" } }

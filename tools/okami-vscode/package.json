@@ -731,8 +731,68 @@
         ],
         "configuration": "./syntaxes/toml-language-configuration.json",
         "icon": {
-          "light": "./media/icons/material.svg",
-          "dark": "./media/icons/material.svg"
+          "light": "./media/icons/generator.svg",
+          "dark": "./media/icons/generator.svg"
+        }
+      },
+      {
+        "id": "okami-generated-material",
+        "aliases": [
+          "okami Material",
+          "okami-generated-material"
+        ],
+        "filenamePatterns": [
+          "*.material.toml"
+        ],
+        "configuration": "./syntaxes/toml-language-configuration.json",
+        "icon": {
+          "light": "./media/icons/material-ball.svg",
+          "dark": "./media/icons/material-ball.svg"
+        }
+      },
+      {
+        "id": "okami-generated-mesh",
+        "aliases": [
+          "okami Mesh",
+          "okami-generated-mesh"
+        ],
+        "filenamePatterns": [
+          "*.mesh.toml"
+        ],
+        "configuration": "./syntaxes/toml-language-configuration.json",
+        "icon": {
+          "light": "./media/icons/mesh.svg",
+          "dark": "./media/icons/mesh.svg"
+        }
+      },
+      {
+        "id": "okami-generated-texture",
+        "aliases": [
+          "okami Texture",
+          "okami-generated-texture"
+        ],
+        "filenamePatterns": [
+          "*.texture.toml"
+        ],
+        "configuration": "./syntaxes/toml-language-configuration.json",
+        "icon": {
+          "light": "./media/icons/texture.svg",
+          "dark": "./media/icons/texture.svg"
+        }
+      },
+      {
+        "id": "okami-generated-brushes",
+        "aliases": [
+          "okami Brush Set",
+          "okami-generated-brushes"
+        ],
+        "filenamePatterns": [
+          "*.brushes.toml"
+        ],
+        "configuration": "./syntaxes/toml-language-configuration.json",
+        "icon": {
+          "light": "./media/icons/brushes.svg",
+          "dark": "./media/icons/brushes.svg"
         }
       },
       {
@@ -788,6 +848,26 @@
         "path": "./syntaxes/okami-material.tmLanguage.json"
       },
       {
+        "language": "okami-generated-material",
+        "scopeName": "source.okami-material",
+        "path": "./syntaxes/okami-material.tmLanguage.json"
+      },
+      {
+        "language": "okami-generated-mesh",
+        "scopeName": "source.okami-material",
+        "path": "./syntaxes/okami-material.tmLanguage.json"
+      },
+      {
+        "language": "okami-generated-texture",
+        "scopeName": "source.okami-material",
+        "path": "./syntaxes/okami-material.tmLanguage.json"
+      },
+      {
+        "language": "okami-generated-brushes",
+        "scopeName": "source.okami-material",
+        "path": "./syntaxes/okami-material.tmLanguage.json"
+      },
+      {
         "language": "okami-function",
         "scopeName": "source.okami-function",
         "path": "./syntaxes/okami-function.tmLanguage.json"
@@ -810,6 +890,18 @@
         "selector": [
           {
             "filenamePattern": "*.gen.toml"
+          },
+          {
+            "filenamePattern": "*.material.toml"
+          },
+          {
+            "filenamePattern": "*.mesh.toml"
+          },
+          {
+            "filenamePattern": "*.texture.toml"
+          },
+          {
+            "filenamePattern": "*.brushes.toml"
           },
           {
             "filenamePattern": "*.function.toml"

@@ -5,9 +5,6 @@
 //! stands on the floor in clay ([`Model`]); a texture is shown on a card
 //! facing the camera.
 
-/// The preview's own generators (its content folder's).
-pub(crate) const OWN: &str = "preview.gen.toml";
-
 use std::f32::consts::{FRAC_PI_2, TAU};
 
 use okami_ecs::{Entity, World};
@@ -107,9 +104,13 @@ impl Props {
     }
 }
 
-/// The preview's own material `part` (`studio.material`), compiled.
+/// The preview's own material `part` (`studio.material`, in its content
+/// folder's `materials/studio.material.toml`), compiled.
 pub(crate) fn own_material(assets: &Assets, own: &std::path::Path, part: &str) -> Result<Material, String> {
-    assets.compile(own, &format!("{OWN}#{part}")).map_err(|err| format!("the preview's {part}: {err}"))
+    let generator = part.split('.').next().unwrap_or(part);
+    assets
+        .compile(own, &format!("materials/{generator}.material.toml#{part}"))
+        .map_err(|err| format!("the preview's {part}: {err}"))
 }
 
 /// A mesh output, shown: standing on the floor, in clay.

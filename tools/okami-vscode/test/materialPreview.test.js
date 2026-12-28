@@ -145,6 +145,6 @@ test("a hidden preview's frames are held, the newest shown when it's shown again
 test("materials and texture graphs have a preview, functions don't", () => {
   assert.strictEqual(preview.hasPreview("scenes/main.gen.toml"), true);
   assert.strictEqual(preview.hasPreview("textures/Library.Gen.toml"), true);
-  assert.strictEqual(preview.hasPreview("materials/a.material.toml"), false, "not a kind any more");
+  assert.strictEqual(preview.hasPreview("materials/a.material.toml"), true);
   assert.strictEqual(preview.hasPreview("functions/f.function.toml"), false);
 });

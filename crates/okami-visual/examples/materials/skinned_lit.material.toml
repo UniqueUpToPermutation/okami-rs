@@ -1,0 +1,19 @@
+[generators.skinned_lit]
+# Lit skinned meshes, with bands along their length so the bending shows.
+# Edit and save this file while the example runs: it's compiled again.
+
+[generators.skinned_lit.nodes]
+diffuse = { op = "add", a = { op = "mul", a = { op = "max", a = { op = "dot", a = "world_normal", b = { op = "normalize", x = [0.4, 1.0, 0.3] } }, b = 0.0 }, b = 0.75 }, b = 0.25 }
+bands   = { op = "add", a = 0.8, b = { op = "mul", a = 0.2, b = { op = "step", edge = 0.5, x = { op = "fract", x = { op = "mul", a = "uv.y", b = 10.0 } } } } }
+rim     = { op = "pow", a = { op = "sub", a = 1.0, b = { op = "max", a = { op = "dot", a = "world_normal", b = "view_dir" }, b = 0.0 } }, b = 3.0 }
+
+[generators.skinned_lit.comments]
+# Notes shown in the material inspector: on a node, or free.
+what = { text = "Lit skinned meshes, banded along their length. Edit and save while the example runs: it's compiled again." }
+bands = { text = "Stripes along the length (10 over v), so the bending shows.", node = "bands" }
+rim_light = { text = "A rim of the draw's colour where the surface turns away.", node = "rim" }
+
+[generators.skinned_lit.outputs.material]
+kind = "material"
+domain = "skinned"
+color = { op = "add", a = { op = "mul", a = { op = "mul", a = "vertex_color.rgb", b = "diffuse" }, b = "bands" }, b = { op = "mul", a = { op = "mul", a = "vertex_color.rgb", b = "rim" }, b = 0.6 } }

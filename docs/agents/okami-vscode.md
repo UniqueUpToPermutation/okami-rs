@@ -848,7 +848,7 @@ One editor tab per generator file or function (docs/design/materials.md
 §9, docs/design/scene-generators.md), read-only but for where the nodes
 are (saved into `layout`, below). **It is their default editor** (owner,
 2026-12-04): a custom editor, `customEditors` view type `okami.inspector`,
-`priority: "default"` for `*.gen.toml` and `*.function.toml`. A scene's
+`priority: "default"` for generator files (`*.gen.toml`, `*.material.toml`, `*.mesh.toml`, `*.texture.toml`, `*.brushes.toml`) and `*.function.toml`. A scene's
 generators (G13: a scene holds them, beside its entities) open in the
 same inspector under a second view type, `okami.sceneInspector`,
 `priority: "option"` for `*.scene.toml` (the scene editor stays a
@@ -890,13 +890,15 @@ Code keeps one per file and reveals it). `resolveCustomTextEditor` finds
 the file's project and content folder with `projects.locateContent` (the
 nearest folder up that is a project or the okami source, then its
 innermost content folder holding the file); outside any → a page saying
-so. **Icons:** four languages, `okami-material` (`*.gen.toml`: a block graph,
+so. **Icons:** a language each: `okami-generated-material`, `-mesh`, `-texture` and `-brushes` by what a generator file makes (`*.mesh.toml`...; a lit ball, triangles, a checkerboard, a paintbrush; the content browser's glyphs, `file_glyph`, in the same colours), `okami-material` for one of several kinds (`*.gen.toml`: a block graph,
 two blocks wired into a third and its output, orange; owner 2026-12-23),
 `okami-function` (two nodes and a wire, blue), `okami-scene`
 (`*.scene.toml`: a green clapperboard; owner's pick 2026-12-23)
 and `okami-prefab` (`*.prefab.toml`: a blue block with a faint copy behind
 it; its grammar includes the scene's; owner 2026-12-23) (`filenamePatterns`), each with an `icon` (`media/icons/*.svg`), which
-file icon themes show for a language they don't know. Their grammars
+file icon themes show for a language they don't know. Give a changed
+picture a new file name: VS Code can go on showing the old one, cached by
+its path (hence `material-ball.svg`; 2026-12-28). Their grammars
 (`syntaxes/`) just include `source.toml`, so a TOML extension's colours
 still apply, but TOML extensions' checking and formatting no longer do
 (they work on language `toml`): the owner chose real icons over badges
