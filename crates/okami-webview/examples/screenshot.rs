@@ -14,6 +14,9 @@
 //! cargo run -p okami-webview --example screenshot -- behaviours main.scene.toml shot.png [blocks=<message.json>] [x,y clicks…]
 //! ```
 //!
+//! `zoom=<factor>,<x>,<y>` with any graph (material, graph, machines,
+//! behaviours) zooms in on that point before the clicks.
+//!
 //! `material` takes what `okami-content-builder --inspect` prints; `graph`
 //! an `EngineGraph` as JSON (what the extension's snapshot carries);
 //! `properties` a message for the Properties view (`{"type":"entity",
@@ -46,10 +49,20 @@ struct Shot {
     asked: bool,
     /// Points to click (logical pixels), one every few frames before the shot.
     clicks: Vec<egui::Pos2>,
+    /// Zoom in by this much about this point first.
+    zoom: Option<(f32, egui::Pos2)>,
 }
 
 impl eframe::App for Shot {
     fn raw_input_hook(&mut self, _ctx: &egui::Context, input: &mut egui::RawInput) {
+        if let Some((factor, pos)) = self.zoom {
+            // After the view's own fit, before the first click.
+            match self.frames {
+                5 => input.events.push(egui::Event::PointerMoved(pos)),
+                7 => input.events.push(egui::Event::Zoom(factor)),
+                _ => {}
+            }
+        }
         // Click k: moved there at frame 10 + 10k, pressed the next, let go the one after.
         let Some(k) = self.frames.checked_sub(10) else { return };
         let (click, step) = ((k / 10) as usize, k % 10);
@@ -183,12 +196,17 @@ fn main() {
         viewport: egui::ViewportBuilder::default().with_inner_size(size),
         ..Default::default()
     };
-    // `x,y` arguments: points to click first.
+    // `zoom=`, and `x,y` arguments: points to click first.
+    let zoom = rest.iter().find_map(|a| a.strip_prefix("zoom=")).map(|z| {
+        let z: Vec<f32> = z.split(',').map(|n| n.parse().expect("zoom=factor,x,y")).collect();
+        (z[0], egui::pos2(z[1], z[2]))
+    });
     let clicks = rest
         .iter()
+        .filter(|a| !a.starts_with("zoom="))
         .filter_map(|a| a.split_once(','))
         .map(|(x, y)| egui::pos2(x.parse().expect("x"), y.parse().expect("y")))
         .collect();
-    let shot = Shot { view, out: out.into(), frames: 0, asked: false, clicks };
+    let shot = Shot { view, out: out.into(), frames: 0, asked: false, clicks, zoom };
     eframe::run_native("screenshot", options, Box::new(|_| Ok(Box::new(shot)))).expect("runs");
 }

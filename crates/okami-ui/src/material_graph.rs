@@ -2379,11 +2379,8 @@ impl CanvasViewer for Viewer<'_> {
                 ui.spacing_mut().item_spacing.x = 6.0;
                 let (rect, _) = ui.allocate_exact_size(vec2(ICON, PIN_LABEL_SIZE + 4.0), Sense::hover());
                 words.text(rect.center(), Align2::CENTER_CENTER, icons::COMMENT, FontId::proportional(ICON), weak);
-                ui.allocate_ui_with_layout(vec2(COMMENT_WIDTH, f32::INFINITY), egui::Layout::top_down(egui::Align::Min), |ui| {
-                    ui.set_max_width(COMMENT_WIDTH);
-                    let body = egui::RichText::new(&view.title).size(PIN_LABEL_SIZE + 1.0).color(text);
-                    ui.add(egui::Label::new(body).wrap()).on_hover_text(&view.tip);
-                });
+                let font = FontId::proportional(PIN_LABEL_SIZE + 1.0);
+                words.wrapped(ui, &view.title, font, text, COMMENT_WIDTH).on_hover_text(&view.tip);
             });
             return;
         }
@@ -3624,5 +3621,37 @@ mod tests {
         );
         frame(&ctx, &mut view);
         assert_eq!(view.take_events(), [], "once");
+    }
+
+    /// Zoomed in, nothing the graph shows, a wrapped comment included, is a
+    /// stretched (blurry) egui widget: no text is taller than the size it
+    /// was laid out at.
+    #[test]
+    fn no_text_is_stretched_zoomed_in() {
+        let note = "a long note that wraps over a few lines, as it says rather a lot about the node";
+        let comments = vec![InspectedComment { id: "why".into(), text: note.into(), node: None }];
+        let mut view = MaterialGraphView::new();
+        view.set_graph("m", &InspectedGraph { comments, ..graph() }, &GraphContext::default());
+        let ctx = egui::Context::default();
+        let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, vec2(1200.0, 800.0)));
+        let mut output = egui::FullOutput::default();
+        for k in 0..6 {
+            if k > 2 {
+                view.canvas.set_view_rect(Rect::from_min_size(Pos2::ZERO, vec2(400.0, 260.0)));
+            }
+            let input = egui::RawInput { screen_rect, ..Default::default() };
+            output = ctx.run_ui(input, |ui| view.show(ui, &mut NoTextures));
+            output.textures_delta.clear();
+        }
+        let mut words = String::new();
+        for shape in &output.shapes {
+            let egui::Shape::Text(text) = &shape.shape else { continue };
+            let Some(section) = text.galley.job.sections.first() else { continue };
+            for row in &text.galley.rows {
+                assert!(row.size.y < 1.7 * section.format.font_id.size, "stretched: {:?}", text.galley.text());
+            }
+            words += text.galley.text();
+        }
+        assert!(words.contains("a long note"), "{words}");
     }
 }

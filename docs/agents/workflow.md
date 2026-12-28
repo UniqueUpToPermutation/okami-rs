@@ -48,7 +48,8 @@ available.
    shot (unpaced, it came out half transparent).
 
    `x,y` (logical pixels, half a Retina PNG's) are clicked first, one
-   every ten frames (expand a call, open a lane). `engine.json` is an
+   every ten frames (expand a call, open a lane); `zoom=<factor>,<x>,<y>`
+   first zooms a graph about that point. `engine.json` is an
    `EngineGraph` (`serde_json::to_string(&okami_vscode::graph(&engine.snapshot()))`;
    don't step an engine with an `Inspection` in it to get one: its
    reader waits for VS Code). For a change meant to look the same, shoot

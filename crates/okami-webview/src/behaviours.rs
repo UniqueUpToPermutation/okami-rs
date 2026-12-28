@@ -40,7 +40,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use egui::{Color32, Pos2, RichText, Sense, Stroke, Ui, pos2, vec2};
+use egui::{FontId, Color32, Pos2, RichText, Sense, Stroke, Ui, pos2, vec2};
 use okami_behaviour::{
     Choice, Graph, TRANSFORM_FIELDS,
     catalogue::{self, NodeKind, OpInfo, PinInfo, PinKind},
@@ -48,7 +48,7 @@ use okami_behaviour::{
 use okami_ui::{
     canvas::{
         CanvasNode, CanvasText, CanvasViewer, CanvasWire, GraphCanvas, NodeFrame, NodeHeader, NodeState, PinLook,
-        PinRef, PinShape, ROW_HEIGHT, SelectMode, node_stroke,
+        PIN_LABEL_SIZE, PinRef, PinShape, ROW_HEIGHT, SelectMode, node_stroke,
     },
     icons,
 };
@@ -1480,7 +1480,7 @@ impl CanvasViewer for Viewer<'_> {
         header.draw(words, rect.min, ui.visuals().text_color(), ui.visuals().weak_text_color());
     }
 
-    fn input(&mut self, node: usize, input: usize, wired: bool, ui: &mut Ui, _words: &CanvasText) -> PinLook {
+    fn input(&mut self, node: usize, input: usize, wired: bool, ui: &mut Ui, words: &CanvasText) -> PinLook {
         let n = &self.nodes[node];
         let weak = ui.visuals().weak_text_color();
         if n.exec_in() && input == 0 {
@@ -1494,29 +1494,29 @@ impl CanvasViewer for Viewer<'_> {
             Some(value) => format!(" = {}", show(value)),
             None => " (self)".to_owned(),
         };
-        ui.label(RichText::new(format!("{pin}{shown}")).size(12.0));
+        words.label(ui, &format!("{pin}{shown}"), FontId::proportional(PIN_LABEL_SIZE), ui.visuals().text_color());
         let color = data_color(ui.visuals());
         if wired { PinLook::filled(PinShape::Circle, color) } else { PinLook::hollow(PinShape::Circle, weak) }
     }
 
-    fn output(&mut self, node: usize, output: usize, _wired: bool, ui: &mut Ui, _words: &CanvasText) -> PinLook {
+    fn output(&mut self, node: usize, output: usize, _wired: bool, ui: &mut Ui, words: &CanvasText) -> PinLook {
         let n = &self.nodes[node];
         let exec = n.exec_outputs();
         if output < exec.len() {
-            ui.label(RichText::new(exec[output]).size(12.0));
+            words.label(ui, exec[output], FontId::proportional(PIN_LABEL_SIZE), ui.visuals().text_color());
             return PinLook::filled(PinShape::Triangle, exec_color(ui.visuals())).with_tip("Drag to an action: it runs next");
         }
-        ui.label(RichText::new(n.data_outputs()[output - exec.len()]).size(12.0));
+        words.label(ui, n.data_outputs()[output - exec.len()], FontId::proportional(PIN_LABEL_SIZE), ui.visuals().text_color());
         PinLook::filled(PinShape::Circle, data_color(ui.visuals())).with_tip("Drag to a value input")
     }
 
-    fn body(&mut self, node: usize, ui: &mut Ui, _words: &CanvasText) {
+    fn body(&mut self, node: usize, ui: &mut Ui, words: &CanvasText) {
         let n = &self.nodes[node];
         // Those its title shows aren't listed again.
         let (_, _, shown) = n.title();
         for pin in n.text_pins().into_iter().filter(|p| !shown.contains(p)) {
             let value = n.table.get(pin).map(show).unwrap_or_default();
-            ui.label(RichText::new(format!("{pin}: {value}")).size(12.0).weak());
+            words.label(ui, &format!("{pin}: {value}"), FontId::proportional(PIN_LABEL_SIZE), ui.visuals().weak_text_color());
         }
     }
 
@@ -2668,5 +2668,30 @@ halt  = { op = "stop", animation = "spin" }
         assert_eq!(app.scene.machines, ["show"]);
         app.receive(&serde_json::json!({ "type": "show", "name": "nothing" }).to_string());
         assert_eq!(app.shown_name.as_deref(), Some("lamp"));
+    }
+
+    /// Zoomed in, nothing the graph shows is a stretched (blurry) egui
+    /// widget: no text is taller than the size it was laid out at.
+    #[test]
+    fn no_text_is_stretched_zoomed_in() {
+        let mut app = app();
+        let ctx = egui::Context::default();
+        let screen_rect = Some(egui::Rect::from_min_size(Pos2::ZERO, vec2(1200.0, 800.0)));
+        let mut output = egui::FullOutput::default();
+        for _ in 0..3 {
+            app.canvas.set_view_rect(egui::Rect::from_min_size(Pos2::ZERO, vec2(400.0, 260.0)));
+            output = ctx.run_ui(egui::RawInput { screen_rect, ..Default::default() }, |ui| app.ui(ui));
+            output.textures_delta.clear();
+        }
+        let mut texts = Vec::new();
+        for shape in &output.shapes {
+            let egui::Shape::Text(text) = &shape.shape else { continue };
+            let Some(section) = text.galley.job.sections.first() else { continue };
+            for row in &text.galley.rows {
+                assert!(row.size.y < 1.7 * section.format.font_id.size, "stretched: {:?}", text.galley.text());
+            }
+            texts.push(text.galley.text().to_owned());
+        }
+        assert!(texts.iter().any(|t| t.contains("then")), "{texts:?}");
     }
 }

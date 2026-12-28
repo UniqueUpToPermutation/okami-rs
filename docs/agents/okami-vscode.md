@@ -242,13 +242,17 @@ appear only in the tree); column = depth along port links (one pass in
 execution order); rows by execution order. Drawing in an `egui::Scene`
 (pan/zoom). **Canvas text is kept sharp** (`CanvasText`): the Scene zooms
 by scaling its layer's finished shapes, which stretches glyphs laid out
-at zoom 1 (blurry). So text is laid out at its zoomed size (rounded to
-whole points, halves below 8, so the font atlas doesn't fill with sizes;
-below 6 px it's drawn the old way, laid out at zoom 1 on the scene's
-layer and shrunk with it, so nothing disappears zoomed out and its
-proportions stay exact) and placed through the Scene's transform on its own
-untransformed layer, registered as the next sublayer after the Scene's,
-so it's drawn on top. Tests: `canvas_text_is_laid_out_at_the_zoomed_size`,
+at zoom 1 (blurry). So text is drawn on its own untransformed layer,
+registered as the next sublayer after the Scene's (so on top), laid out at
+the next step up of a ladder of sizes (`raster_px`, four to a doubling, so
+the font atlas doesn't fill with sizes) and shrunk to exactly its size and
+place at this zoom, not snapped to pixels: it scales as smoothly as the
+boxes, with no jump between steps (owner: no pop-in). An egui widget with
+text inside a node would blur: use `CanvasText`'s `label`, `wrapped`
+(comments) or `selectable` (a transition's row). Tests:
+`text_scales_smoothly_and_is_never_stretched`,
+`no_text_is_stretched_zoomed_in` (State Machines, Behaviours, materials),
+`canvas_text_is_laid_out_at_the_zoomed_size`,
 `zoomed_far_out_every_text_is_still_drawn`. Edge colours hash the type name, so equal types look alike.
 **Icons** are VS Code's own (Codicons, `okami_ui::icons`, font vendored in
 `third_party/codicons`, CC BY 4.0): a workstream's own icon (`icon`,
