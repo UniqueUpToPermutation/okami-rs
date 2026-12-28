@@ -423,9 +423,17 @@ pub fn degrees_near(rotation: Quat, reference: [f32; 3]) -> [f32; 3] {
 }
 
 /// `q` or `-q` (the same rotation), whichever is nearer `to`: so going
-/// from `to` to it is the short way.
+/// from `to` to it is the short way. Half a turn (as near as
+/// [`Track::check`] takes for one) is as short either way: `q` as it is,
+/// so it goes the way its degrees are written, not by how they round.
 fn align(q: Quat, to: Quat) -> Quat {
-    if q.dot(to) < 0.0 { -q } else { q }
+    if q.dot(to) < -1e-5 { -q } else { q }
+}
+
+/// From `a` to `b` at a steady speed, the way [`align`] says (glam's own
+/// `slerp` turns half a turn by its rounding).
+fn slerp(a: Quat, b: Quat, s: f32) -> Quat {
+    a.slerp_long(align(b, a), s)
 }
 
 /// A unit quaternion's logarithm: half its angle times its axis.
@@ -741,15 +749,15 @@ impl Track {
         let b = align(self.turn(j), a);
         Some(match self.keys[i].interpolation {
             Interpolation::Constant => a,
-            Interpolation::Linear => a.slerp(b, s),
+            Interpolation::Linear => slerp(a, b, s),
             Interpolation::Bezier => {
                 let h = self.keys[j].time - self.keys[i].time;
                 // The handles: a third of the way along each key's velocity.
                 let c1 = a * exp(self.spin(i, cycle) * (h / 3.0));
                 let c2 = b * exp(self.spin(j, cycle) * (-h / 3.0));
-                let (p01, p12, p23) = (a.slerp(c1, s), c1.slerp(c2, s), c2.slerp(b, s));
-                let (p012, p123) = (p01.slerp(p12, s), p12.slerp(p23, s));
-                p012.slerp(p123, s).normalize()
+                let (p01, p12, p23) = (slerp(a, c1, s), slerp(c1, c2, s), slerp(c2, b, s));
+                let (p012, p123) = (slerp(p01, p12, s), slerp(p12, p23, s));
+                slerp(p012, p123, s).normalize()
             }
         })
     }
@@ -1258,6 +1266,30 @@ keys = [{ time = 1, value = 3 }]
                 assert!(got.rotation.unwrap().dot(want.rotation.unwrap()).abs() > 1.0 - 1e-6, "{at}");
                 let (a, b) = (got.scale.unwrap(), want.scale.unwrap());
                 assert!(a.same_shape(&b) && a.as_slice().iter().zip(b.as_slice()).all(|(a, b)| (a - b).abs() < 1e-3), "{at}");
+            }
+        }
+    }
+
+    /// Half a turn is as short either way: it goes the way its degrees are
+    /// written, about any axis, linear or smooth.
+    #[test]
+    fn half_a_turn_goes_the_way_its_written() {
+        for axis in 0..3 {
+            for from in [0.0f32, 90.0, -90.0, 180.0] {
+                // 180.001: the most `check` lets through.
+                for turn in [180.0f32, -180.0, 180.001, -180.001] {
+                    for (how, part) in [(Interpolation::Linear, 0.25), (Interpolation::Bezier, 0.15625)] {
+                        let about = |angle: f32| {
+                            let mut d = [0.0; 3];
+                            d[axis] = angle;
+                            d
+                        };
+                        let track = pose_track(&[(0.0, about(from), how), (2.0, about(from + turn), how)]);
+                        assert!(track.check().is_ok());
+                        let (got, want) = (rotation(&track, 0.5, None), quat(about(from + turn * part)));
+                        assert!(got.dot(want).abs() > 1.0 - 1e-5, "{how:?}, axis {axis}, {from} by {turn}: {:?}", degrees(got));
+                    }
+                }
             }
         }
     }

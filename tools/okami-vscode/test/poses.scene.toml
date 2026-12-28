@@ -2,8 +2,7 @@
 # (its test `poses_as_the_extension_samples_them`, which plays it) and the
 # extension's pose.js (test/pose.test.js, which keys the parts of a Transform
 # that weren't changed). In each animation `want`'s keys are `track`'s values
-# at their times. (No turn of exactly 180°: either way is as short, so which
-# way it goes hangs on rounding.)
+# at their times.
 
 [[animation]]
 name = "uneven"
@@ -12,6 +11,10 @@ name = "uneven"
 name = "circle"
 length = 4
 loop = true
+
+# Turns of exactly 180°: the way they're written.
+[[animation]]
+name = "half turns"
 
 [[track]]
 animation = "uneven"
@@ -69,4 +72,25 @@ keys = [
   { time = 4.4, translation = [0.72480, 0.00000, 0.35200], rotation_degrees = [-0.4550, 38.3230, 0.9219], scale = [1.00000, 1.27520, 1.00000] },
   { time = 5.5, translation = [-0.43704, 0.00000, 0.74074], rotation_degrees = [-169.0052, 53.6605, 173.1014], scale = [1.00000, 2.43704, 1.25926] },
   { time = 6.5, translation = [-1.00000, 0.00000, 0.00000], rotation_degrees = [-160.0000, -20.0000, -180.0000], scale = [1.00000, 3.00000, 2.00000] },
+]
+
+[[track]]
+animation = "half turns"
+entity = "track"
+field = "Transform"
+keys = [
+  { time = 0, translation = [0, 0, 0], rotation_degrees = [0, 0, 0], scale = 1, interpolation = "linear" },
+  { time = 2, translation = [0, 0, 0], rotation_degrees = [0, 180, 0], scale = 1, interpolation = "linear" },
+  { time = 4, translation = [0, 0, 0], rotation_degrees = [0, 0, 0], scale = 1 },
+  { time = 6, translation = [0, 0, 0], rotation_degrees = [-180, 0, 0], scale = 1 },
+]
+
+[[track]]
+animation = "half turns"
+entity = "want"
+field = "Transform"
+keys = [
+  { time = 0.5, translation = [0, 0, 0], rotation_degrees = [0, 45, 0], scale = 1 },
+  { time = 2.5, translation = [0, 0, 0], rotation_degrees = [0, 135, 0], scale = 1 },
+  { time = 4.5, translation = [0, 0, 0], rotation_degrees = [-28.125, 0, 0], scale = 1 },
 ]

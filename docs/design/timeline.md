@@ -104,6 +104,7 @@ keys = [{ time = 0.0, value = [1, 0, 0, 1] }, { time = 2.0, value = [0, 0, 1, 1]
   clamped like the numbers' slopes, still at a turn-back), constant holds.
   Slerp goes the short way, so **consecutive rotation keys differ by at
   most 180° on each axis** (checked); a spin is keyed every 90° or so.
+  Exactly 180° goes the way its degrees are written.
   Tools write new degrees near the neighbouring key
   (`okami_animation::degrees_near`, `nearDegrees` in sceneText.js: the
   same rotation's equivalent Euler angles), so keying never breaks that.

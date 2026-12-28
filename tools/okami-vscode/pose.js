@@ -28,7 +28,7 @@ const inverse = ([x, y, z, w]) => [-x, -y, -z, w];
  * leaves turns the engine takes (at most 180° an axis).
  * @param {Quat} q @param {Quat} to @returns {Quat}
  */
-const align = (q, to) => (dot(q, to) < -1e-6 ? q.map((x) => -x) : q);
+const align = (q, to) => (dot(q, to) < -1e-5 ? q.map((x) => -x) : q);
 
 /** Euler degrees (X, then Y, then Z) as a quaternion. @param {number[]} degrees @returns {Quat} */
 function quat(degrees) {
