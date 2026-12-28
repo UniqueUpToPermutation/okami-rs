@@ -54,8 +54,10 @@ mod generator;
 mod library;
 pub mod ops;
 mod types;
+mod variable;
 mod view;
 mod wgsl;
+mod wgsl_function;
 
 use std::fmt;
 
@@ -76,15 +78,20 @@ pub use file::{
 pub use generator::{
     Generator, GeneratorError, GeneratorFile, GeneratorOutput, OutputKind, Part, Split, SplitOutput,
 };
-pub use library::{ENGINE, ENGINE_FUNCTIONS, EXTENSION, EngineOnly, Folder, FunctionGraphs, FunctionSource, Library};
+pub use library::{
+    ENGINE, ENGINE_FUNCTIONS, EXTENSION, engine_functions, EngineOnly, Folder, FunctionGraphs, FunctionSource, FunctionText,
+    Library, WGSL_EXTENSION, function_files,
+};
 pub use build::{Made, MeshGraph, MeshNode, MeshPlan, plan_mesh};
 pub use bake::{BakeGraph, BakeNode, BakePlan, BakedNode, Encode, Field, Fields, PlannedTexture, plan_bake};
 pub(crate) use bake::srgb_to_linear;
 pub(crate) use compile::fnv1a;
 pub use domain::{Domain, Resolution, TextureOverride, TextureSettings};
 pub use types::{Constant, Type};
-pub use view::{inline_call, view_node};
-pub use wgsl::{has_vertex_stage, output_stage};
+pub use variable::{NOT_REACHED, Variable};
+pub use view::{VARIABLE, inline_call, is_variable, view_node, view_variable};
+pub use wgsl::{LIGHT_HELPERS, has_vertex_stage, output_stage};
+pub use wgsl_function::{OnCpu, WgslFunction};
 
 /// A problem with a graph: the node and input it's about, when it's about
 /// one (`node` is `"output"` for the graph's outputs).

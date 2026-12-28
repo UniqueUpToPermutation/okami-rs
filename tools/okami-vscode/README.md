@@ -7,8 +7,8 @@
   previews (images, fonts) and edit how each file is built in the
   **Properties** view (click a content folder under a project in the **Projects**
   view).
-- **Debug visualizers:** navigation graphs, box colliders and culling bounds
-  drawn over the scene, in running games and the scene editor: tick them
+- **Debug visualizers:** navigation graphs, colliders, culling bounds and the
+  trees of both drawn over the scene, in running games and the scene editor: tick them
   under **okami Debugging** in the activity bar, or run *okami: Debug
   Visualizers…*.
 - **Inspection:** a running okami shows every workstream, its block tree,

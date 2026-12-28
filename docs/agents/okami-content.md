@@ -50,9 +50,9 @@ library and the `okami-content-builder` executable (`src/bin/`).
   above), per source file an optional own override (`a.png.toml`) then a
   compile node. **Every node's upstream comes before it** (dirtiness is
   one pass). Unused TOML files → warnings, except files an importer's
-  compiles read (`Importer::READS`: `function.toml`). A file whose path
+  compiles read (`Importer::READS`: `function.toml`, `wgsl`). A file whose path
   starts with `@` is an error: `@` is the output folder's generated part.
-  A `.wgsl` file is a warning: shaders aren't written by hand any more.
+  A `.wgsl` file is a function materials call, not a shader of its own.
 - `build.rs`: `build(content, out, importers, options)`. Dirty = checksum
   differs from the manifest, or (compile) the output is missing, a file
   it read (`dependencies`) changed or is gone, or a shared output it
@@ -105,6 +105,7 @@ library and the `okami-content-builder` executable (`src/bin/`).
   its generator's layout and comments, then described as a material
   (compiled) or a texture (its bake's blocks); a mesh's generator as
   written); `inspect_function(content, path)` for a `.function.toml`
+  (one in WGSL is seen from a material that calls it: `InspectedFunction::code`)
   (signature, graph, calls, errors; not compiled); `inspect` picks by
   name. Printed by `okami-content-builder --inspect <file[#output]>
   [<content> <out>]` for the inspector (docs/agents/okami-vscode.md). Never fails (errors

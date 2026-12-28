@@ -11,7 +11,7 @@ use okami_ui::icons;
 use serde::Deserialize;
 
 use crate::{
-    content::{FileInfo, Thumbnail, file_name, folders_down_to, parent},
+    content::{FileInfo, Thumbnail, file_name, folders_down_to, output_name, parent},
     inside::{Inside, PartKind, split_part_path},
     history,
     preview::{Preview, Previews},
@@ -318,7 +318,7 @@ pub fn file_glyph(path: &str) -> Option<(char, Color32)> {
         return Some(part_glyph(kind));
     }
     let name = file_name(path).to_ascii_lowercase();
-    if name.ends_with(".function.toml") {
+    if name.ends_with(".function.toml") || name.ends_with(".wgsl") {
         // VS Code's function/method symbol, in its purple (symbolIcon.functionForeground).
         return Some((icons::by_name("symbol-method")?, Color32::from_rgb(0xB1, 0x80, 0xD7)));
     }
@@ -687,7 +687,7 @@ impl AssetPicker {
                         // Where it's from (its kind is the field's).
                         kind: from,
                         selected: path == current,
-                        label: Some(output.name.clone()),
+                        label: Some(output_name(&output.name, kind).to_owned()),
                         ..TileLook::default()
                     };
                     let preview = listing.preview(&asset, previews, reads);
@@ -775,8 +775,11 @@ fn field(
         let (name, from) = match &asset {
             AssetRef::File(_) if none => ("None".to_owned(), String::new()),
             AssetRef::File(path) => (file_name(path).to_owned(), parent(path).to_owned()),
-            AssetRef::Output { file, name } if file == scene => (name.clone(), "this scene".to_owned()),
-            AssetRef::Output { file, name } => (name.clone(), file.clone()),
+            AssetRef::Output { file, name } => {
+                // (One that isn't there has no kind under it.)
+                let name = if found { output_name(name, &kind) } else { name };
+                (name.to_owned(), if file == scene { "this scene".to_owned() } else { file.clone() })
+            }
         };
         if !none {
             art(&painter, square, false, &asset.path(), if found { preview.as_ref() } else { Some(&missing) }, &visuals);

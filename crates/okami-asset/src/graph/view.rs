@@ -12,11 +12,15 @@
 //! `scaled` of the function node `lit` calls ([`inline_call`]: the call
 //! replaced by the function's own nodes, `lit__scaled` and so on, its
 //! inputs given by the call), deeper calls too (`lit/inner/x`).
+//!
+//! **A variable of a function written in code** is seen the same way
+//! ([`view_variable`], `lit/ggx:denom#0`): the call replaced by one of a
+//! copy of the function that gives the variable ([`super::variable`]).
 
-use std::collections::HashSet;
+use std::{collections::HashSet, rc::Rc};
 
 use super::{
-    Constant, Domain, FunctionGraphs, Graph, Input, InputDefault, MaterialGraph, Node, Ref, Stage, Type, check_material,
+    Constant, Domain, FunctionGraph, FunctionGraphs, Functions, Graph, Input, InputDefault, MaterialGraph, Node, Ref, Signature, Stage, Type, check_material,
     is_function_path, ops, output_stage,
 };
 use crate::{BlendMode, ShaderKind};
@@ -81,6 +85,85 @@ pub fn view_node(
     Ok(view)
 }
 
+/// The path a graph changed by [`view_variable`] calls its function at.
+pub const VARIABLE: &str = "okami:variable";
+
+/// Whether `path` names a variable of a function in code (`lit/ggx:denom#0`),
+/// for [`view_variable`], not a node.
+pub fn is_variable(path: &str) -> bool {
+    path.rsplit('/').next().is_some_and(|last| last.contains(':'))
+}
+
+/// `material` drawing a variable of a function written in code as its
+/// colour: `path` is the call, as [`view_node`]'s, then the variable's
+/// [`id`](super::Variable::id), then perhaps which time it's reached,
+/// from 0 (`lit/cook_torrance:n_dot_l#0@1`). With the function the
+/// changed graph calls, at [`VARIABLE`].
+pub fn view_variable(
+    material: &MaterialGraph,
+    functions: &dyn FunctionGraphs,
+    path: &str,
+) -> Result<(MaterialGraph, Rc<FunctionGraph>), String> {
+    let (call, variable) = path.rsplit_once('/').ok_or_else(|| format!("`{path}` names no call"))?;
+    let (id, time) = match variable.split_once('@') {
+        Some((id, time)) => (id, time.parse().map_err(|_| format!("`{time}` isn't a count"))?),
+        None => (variable, 0),
+    };
+    // As the call's own value is seen, but of another function.
+    let (mut graph, at) = inline_call(material, functions, call)?;
+    let node = graph.graph.node(&at).ok_or_else(|| format!("no node `{at}` in the graph"))?.clone();
+    if !is_function_path(&node.op) {
+        return Err(format!("`{call}` isn't a function call"));
+    }
+    let function = functions.function(&node.op)?;
+    let code = function.wgsl.as_ref().ok_or_else(|| format!("`{}` is a graph: it has nodes, not variables", node.op))?;
+    let seeing = Rc::new(code.seeing(&function, id, time)?);
+    let shown = format!("{VIEW}_call");
+    graph.graph.nodes.push(Node { id: shown.clone(), op: VARIABLE.to_owned(), ..node });
+    let mut view = view_node(&graph, &Seeing { functions, function: seeing.clone() }, &shown, None)?;
+    // A sprite keeps its opacity, unless that's what's being computed here:
+    // the value would be seen only where the answer is opaque.
+    if graph.graph.output.iter().any(|(out, input)| out == "opacity" && reads(&graph.graph, input, &at)) {
+        view.graph.output.retain(|(out, _)| out != "opacity");
+    }
+    Ok((view, seeing))
+}
+
+/// Whether `input` is made from node `id`, through others or not.
+fn reads(graph: &Graph, input: &Input, id: &str) -> bool {
+    let mut seen = HashSet::new();
+    let mut next = vec![input];
+    while let Some(input) = next.pop() {
+        let Input::Ref(r) = input else { continue };
+        if r.base == id {
+            return true;
+        }
+        if let Some(node) = graph.node(&r.base).filter(|_| seen.insert(r.base.as_str())) {
+            next.extend(node.inputs.iter().map(|(_, input)| input));
+            next.extend(node.body.iter().flat_map(|b| &b.nodes).flat_map(|n| &n.inputs).map(|(_, input)| input));
+        }
+    }
+    false
+}
+
+/// `functions`, and one at [`VARIABLE`].
+struct Seeing<'a> {
+    functions: &'a dyn FunctionGraphs,
+    function: Rc<FunctionGraph>,
+}
+
+impl Functions for Seeing<'_> {
+    fn signature(&self, path: &str) -> Result<Signature, String> {
+        if path == VARIABLE { Ok(self.function.signature()) } else { self.functions.signature(path) }
+    }
+}
+
+impl FunctionGraphs for Seeing<'_> {
+    fn function(&self, path: &str) -> Result<Rc<FunctionGraph>, String> {
+        if path == VARIABLE { Ok(self.function.clone()) } else { self.functions.function(path) }
+    }
+}
+
 /// `material` with the calls `path` goes through replaced by their
 /// functions' nodes, and the id the node `path` names has there: for
 /// `lit/scaled`, node `lit`'s call inlined (its nodes `lit__<id>`, its
@@ -102,6 +185,13 @@ pub fn inline_call(
             return Err(format!("`{at}` isn't a function call: `{step}` isn't inside it"));
         }
         let function = functions.function(&call.op)?;
+        if function.wgsl.is_some() {
+            return Err(if step.contains(':') {
+                format!("a texture is baked by `{}` compiled as Rust: its variables are seen where a material calls it", call.op)
+            } else {
+                format!("`{}` is written in code: it has no nodes", call.op)
+            });
+        }
         if function.graph.node(step).is_none() {
             return Err(format!("`{}` has no node `{step}`", call.op));
         }

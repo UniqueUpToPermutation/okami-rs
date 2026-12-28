@@ -1,7 +1,7 @@
 //! **The generator preview** (owner, 2026-12-04; every kind 2026-12-07):
 //! one output of a generator file (`.gen.toml`) drawn by the real renderer
 //! on a stand-in scene, for the VS Code inspector: a material on its
-//! domain's (a ball, a swaying tube, sprites, text, the sky), a texture on
+//! domain's (a ball, a swaying tube, a sprite, text, the sky), a texture on
 //! a card, a mesh standing in clay. The extension runs
 //! `okami-material-preview` (this crate's binary) per inspector; it draws
 //! offscreen and streams frames (JPEG) as JSON lines on stdout, and takes
@@ -52,7 +52,7 @@ use okami_visual::{
     TextString,
     okami_asset::{
         Font, Material, Registry, Resource, ShaderKind,
-        graph::{Domain, Folder, GeneratorFile, Library, Made, Part, Split, inline_call, view_node},
+        graph::{Domain, Folder, GeneratorFile, Library, Made, Part, Split, inline_call, is_variable, view_node, view_variable},
         import::{CompileContext, ContentError, GeneratorBuild},
         mesh::MeshGeometry,
     },
@@ -592,11 +592,15 @@ fn drawn(source: &Source, assets: &Assets, props: &Props, cards: &mut Cards) -> 
         Split::Material(graph) => {
             cards.clear();
             assets.add_shared(build.shared());
-            let graph = match viewing {
-                Some(node) => view_node(&graph, &functions, node, None)?,
-                None => graph,
+            let (graph, variable) = match viewing {
+                Some(path) if is_variable(path) => {
+                    let (graph, function) = view_variable(&graph, &functions, path)?;
+                    (graph, Some(function))
+                }
+                Some(node) => (view_node(&graph, &functions, node, None)?, None),
+                None => (graph, None),
             };
-            let material = assets.material(&source.content, &graph)?;
+            let material = assets.material(&source.content, &graph, variable)?;
             let domain = kind_of(&material)?.into();
             Ok(done(material, domain, None))
         }
@@ -700,7 +704,7 @@ fn graph_files(dir: &Path, out: &mut Vec<PathBuf>) {
         } else if path
             .file_name()
             .and_then(|n| n.to_str())
-            .is_some_and(|n| n.ends_with(".function.toml") || GeneratorFile::holds(n))
+            .is_some_and(|n| n.ends_with(".function.toml") || n.ends_with(".wgsl") || GeneratorFile::holds(n))
         {
             out.push(path);
         }

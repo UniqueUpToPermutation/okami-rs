@@ -96,13 +96,15 @@ keys = [{ time = 0.0, value = [1, 0, 0, 1] }, { time = 2.0, value = [0, 0, 1, 1]
   (a number or [x, y, z]), the parts keyed at that time. Each part plays
   over the keys that have it, so a key may move without turning; parts no
   key has keep the base's value, so two animations (one moving, one
-  turning) still combine. `Transform.<part>` tracks are refused.
+  turning) still combine. That is for keys written by hand: the tools key
+  the whole Transform (owner, 2026-12-28; §5). `Transform.<part>` tracks are refused.
 - **Rotations interpolate as rotations**: keys become quaternions; linear
   is a slerp, bezier a cubic Bézier on the sphere (De Casteljau with
   slerps, handles from the neighbours' angular velocity, averaged and
   clamped like the numbers' slopes, still at a turn-back), constant holds.
   Slerp goes the short way, so **consecutive rotation keys differ by at
   most 180° on each axis** (checked); a spin is keyed every 90° or so.
+  Exactly 180° goes the way its degrees are written.
   Tools write new degrees near the neighbouring key
   (`okami_animation::degrees_near`, `nearDegrees` in sceneText.js: the
   same rotation's equivalent Euler angles), so keying never breaks that.
@@ -193,8 +195,8 @@ every one at that time.
   between keys when `linear`, a bar when `constant`, a time ruler (seconds, frame ticks when there's room, shaded
   past the length) with the playhead (drag to scrub), play/pause (Space;
   round again at the length when looping, else stopping there; ←/→ a
-  frame), delete, and the selected key's time, value (a Transform key: its parts,
-  each removable, missing ones added with *+ Move*/*+ Turn*/*+ Scale*) and
+  frame), delete, and the selected key's time, value (a Transform key: its parts;
+  *+ Whole Transform* on one written by hand without all three) and
   interpolation.
   Keys are dragged in time (snapped to frames; Shift: the other way),
   deleted (Delete), added at the playhead (*+ Key*) or by double-clicking
@@ -223,8 +225,9 @@ every one at that time.
   shown value at the playhead. Editing a field that has a track, or
   dragging the gizmo on an animated `Transform`, keys the new value at the
   playhead instead of changing the base. A `Transform` part keys into the
-  entity's Transform track (`keyPose`): set on the key at the playhead,
-  or a new key with only that part.
+  entity's Transform track (`keyPose`), and the key holds the whole
+  Transform: the parts it hasn't yet as they are at the playhead (as the
+  track plays them, else the entity's own).
 - Renaming an entity renames it in its tracks; deleting an entity or
   removing a component deletes their tracks.
 - Properties shows the file's (base) values, not the values at the

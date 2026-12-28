@@ -4454,3 +4454,61 @@ A pull request that changed two features low in the tree (serde's `rc`, syn's `v
 dependencies on every run, as its macOS tests failed and only a run that passed saved the cache. Owner: keep it on a
 failure. Not by `cache-on-failure: true` (2026-12-25: a half-filled cache would stay): the tests are built in
 a step of their own, and saving is allowed after it (`CACHE_ON_FAILURE`, which rust-cache reads at the job's end).
+
+## 2026-12-27: Textures in WGSL functions; triplanar converted
+
+Owner: "can you also convert triplanar?" ([materials](../design/materials.md) §2.4.) No function of the engine's is a graph now.
+
+- **A texture parameter, and `okami_sample(map, uv)`**, rather than WGSL's `textureSample` and the renderer's sampler: a call
+  works per vertex too, as a graph's `sample` does. A shader has both stages, so there the function is written a second time,
+  reading the top mip.
+
+## 2026-12-27: A variable of a function, seen
+
+Owner: functions in code, but "I still like the ability to be able to look at the output of a variable in the properties
+window". ([materials](../design/materials.md) §2.6.)
+
+- **Clicked in the inspector's code, not at the cursor of a text editor**: the inspector knows which material and which call,
+  and the engine's functions have no file to put a cursor in.
+- **A copy of the function that records the value**, not one cut short with a `return` there: a loop's later rounds and a
+  helper called twice can be looked at too, and "not reached" is known.
+- **naga picks the type**: the ways to make a colour of it are tried until one checks, instead of working types out ourselves.
+
+## 2026-12-27: The engine's functions in Rust
+
+Owner: "do the conversion". ([materials](../design/materials.md) §2.5.)
+
+- **One source for the CPU and the GPU**: 17 functions in Rust, their WGSL written by a macro. `blinn_phong` went to WGSL (it needs
+  the lights); `triplanar` stays a graph (it samples).
+- **A macro of our own, not rust-gpu**: no nightly compiler, no SPIR-V to convert for the browser.
+- **Maths with WGSL's types** (`pow` of two vectors), since a macro sees none: rustc then checks what WGSL will take.
+- **The macro makes a `.wgsl` text**, read as a file is, so signatures, defaults, checking and shaders have one path.
+- **Fixed loops are written out**: with wgpu's guard on loops, Metal (macOS 27.3, M6) got 15 of 16 `voronoi` values wrong;
+  without it, or without a loop, none. The guard stays on: a shader that hangs would take the machine with it.
+- **Checked against the graphs they were**: 3750 values, 3652 the same to the last bit, the rest within 0.0000013; and `noise`'s
+  1.4142 is √2 now. No golden image changed.
+- **Lost:** previewing a node inside `voronoi` and the like, and their entries in the content browser.
+
+## 2026-12-27: Functions in WGSL
+
+Owner: a graph isn't the best view of everything; functions can be written in WGSL, and the standard shading models are.
+Reverses materials.md's M7 for functions ([materials](../design/materials.md) §2.4).
+
+- **The signature is WGSL's own**, with `//=` comments for what it can't say (defaults, an output's name), instead of a TOML
+  file beside it: one file, still valid WGSL to every other tool.
+- **Its text goes into the shader as written**, one call one instruction, rather than being turned into graph nodes: `for`,
+  `var` and helpers just work, and the driver optimises them.
+- **Materials stay graphs**: that's where parameters, textures and the inspector's editing are.
+- **Not baked into textures.** That runs on the CPU. Looked at and dropped for now (owner): baking on the GPU, and turning
+  WGSL into Rust (naga-rust), which works at compile time only, not for a project's own files.
+- **The shading models' numbers are checked on the GPU** (okami-visual `tests/shading.rs`), as `graph/eval.rs` can't run them.
+
+## 2026-12-28: The tools key the whole Transform
+
+- **Owner:** "when setting transform in the timeline, we actually set the whole transform and not the translation, rotation, and scale
+  piecemeal". This turns round 2026-12-09's "only the parts it animates" for the Timeline, Properties and the gizmo: a key they
+  make, or set a part of, holds all three, the others as they are at that time.
+- **The file still takes keys with some parts**, played as before: the examples' turn in one animation and bob in another combine
+  only because neither has the other's part. Keying such a track with the tools gives it all three, and then it no longer combines.
+- **The extension samples tracks itself** (pose.js), as keying works with the Timeline closed and no helper running. One file of
+  poses is checked by its tests and okami-animation's, so the two can't part.

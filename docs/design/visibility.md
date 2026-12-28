@@ -326,12 +326,14 @@ not in the scene): always drawn.
 
 ## 5. Seeing it work
 
-VS Code's **Culling bounds** visualizer (the Debugging tab,
-[debug-draw](debug-draw.md) §4): the `ShowBounds` block draws the tree as
-debug drawing, inner boxes tinted by height, the entities' boxes green;
+Two visualizers in VS Code (the Debugging tab,
+[debug-draw](debug-draw.md) §4; apart since 2026-12-27, owner), drawn by the
+`ShowBounds` block as debug drawing: **Culling bounds**, each entity's own
+box, green (`SceneBounds::boxes`); **Culling bounds (TLAS)**, the tree: its
+leaves (those boxes enlarged) yellow, its branches tinted by height;
 `DebugPrep` draws it with the sim's. It isn't a setting: a project always
 culls, and has nothing about it in its config or Project Settings (owner,
-2026-12-26). `VisibilitySettings` (`cull`, `show_bounds`) is for tests and
+2026-12-26). `VisibilitySettings` (`cull`, `show_bounds`, `show_tree`) is for tests and
 examples, in Rust: culling off, the picture is the same.
 Culled boxes aren't drawn apart: what the camera culls is off its screen.
 

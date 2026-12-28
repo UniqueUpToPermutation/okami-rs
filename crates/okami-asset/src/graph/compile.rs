@@ -28,7 +28,7 @@ use std::{
 };
 
 use super::{
-    Constant, FunctionGraphs, GraphError, MaterialGraph, ParamDefault, Per, Type, blocks,
+    Constant, FunctionGraph, FunctionGraphs, GraphError, MaterialGraph, ParamDefault, Per, Type, blocks,
     blocks::{Arg, NodeTerm, Value},
     check_material, ops, wgsl,
 };
@@ -66,6 +66,8 @@ pub struct CompiledMaterial {
     pub uniforms: Vec<Slot>,
     /// Fields of `struct Instance` (`i0`, ..).
     pub instance: Vec<Slot>,
+    /// The functions written in WGSL it calls, by index, in the order met.
+    pub functions: Vec<Arc<FunctionGraph>>,
     /// `texture0`.. in order.
     pub textures: Vec<TextureSlot>,
     /// The canonical text: what identifies the shader.
@@ -127,6 +129,10 @@ pub struct Instr {
 pub enum InstrKind {
     /// A built-in op.
     Op { op: String, args: Vec<Operand> },
+    /// A call of `functions[function]`, which is WGSL: an argument per
+    /// input. An operand reading it, if it returns a struct, starts its
+    /// path with the output.
+    Call { function: u32, args: Vec<Operand> },
     /// Fold `body` over the lights: `acc` starts as `init`, becomes `next`.
     ForEach { init: Operand, body: Vec<Instr>, next: Operand },
     /// `then` or `otherwise`, only the one taken computed.
@@ -227,6 +233,7 @@ pub(crate) fn lower(
         varyings: lowering.varyings.iter().map(|(_, ty)| *ty).collect(),
         uniforms: lowering.uniforms,
         instance: lowering.instance,
+        functions: lowering.functions,
         textures: lowering.textures,
         text: String::new(),
         key: String::new(),
@@ -266,6 +273,7 @@ struct Lowering<'m> {
     nodes: HashMap<String, Arc<NodeTerm>>,
     uniforms: Vec<Slot>,
     instance: Vec<Slot>,
+    functions: Vec<Arc<FunctionGraph>>,
     textures: Vec<TextureSlot>,
     parameters: HashMap<String, Base>,
     constants: HashMap<(String, String), u32>,
@@ -286,6 +294,7 @@ impl<'m> Lowering<'m> {
             nodes,
             uniforms: Vec::new(),
             instance: Vec::new(),
+            functions: Vec::new(),
             textures: Vec::new(),
             parameters: HashMap::new(),
             constants: HashMap::new(),
@@ -462,6 +471,7 @@ impl<'l, 'm> StageLowering<'l, 'm> {
                 add(Role::Then, term.input("then"));
                 add(Role::Else, term.input("else"));
             }
+            blocks::WGSL_CALL => term.inputs.iter().for_each(|(_, value)| add(Role::Plain, Some(value))),
             op => {
                 for name in ops::builtin(op).map(|o| o.inputs).unwrap_or_default() {
                     add(Role::Plain, term.input(name));
@@ -491,10 +501,12 @@ impl<'l, 'm> StageLowering<'l, 'm> {
         for key in order.iter().rev() {
             let mut own = ctx.remove(key).unwrap_or_default();
             let term = self.term(key);
-            // Not into a body it isn't in; a sample not into a branch.
+            // Not into a body it isn't in; a sample (or what else needs a
+            // whole quad of pixels) not into a branch.
+            let quad = term.op == "sample" || wgsl_of(&term).is_some_and(|w| w.derivatives || w.samples);
             let cut = own.iter().position(|c| match c {
                 Ctx::Body(f) => !term.scope.contains(f),
-                Ctx::Then(_) | Ctx::Else(_) => term.op == "sample",
+                Ctx::Then(_) | Ctx::Else(_) => quad,
             });
             if let Some(cut) = cut {
                 own.truncate(cut);
@@ -636,6 +648,40 @@ impl<'l, 'm> StageLowering<'l, 'm> {
                 );
                 Operand::of(Base::Value(id))
             }
+            blocks::WGSL_CALL => {
+                let function = term.wgsl.clone().expect("a call's function");
+                // The call as the graph's file names it (`lit/#wgsl`).
+                let call = key.strip_suffix("/#wgsl").unwrap_or(key);
+                if self.l.material.domain.is_texture() && wgsl_of(&term).is_none_or(|w| w.cpu.is_none()) {
+                    self.l.errors.push(GraphError::node(
+                        call,
+                        "it's written in WGSL, which only a material can call: textures are baked on the CPU, which \
+                         runs graphs (a `.function.toml`) and the engine's functions in Rust",
+                    ));
+                }
+                if self.stage == Stage::Vertex && wgsl_of(&term).is_some_and(|w| w.derivatives) {
+                    self.l.errors.push(GraphError::node(call, "it uses derivatives (`dpdx`, `fwidth`, `textureSample`): only per pixel, not per vertex (`okami_sample` works in both)"));
+                }
+                let args: Vec<Operand> = function.inputs.iter().map(|i| self.input(key, &i.name)).collect();
+                let at = match self.l.functions.iter().position(|f| f.wgsl == function.wgsl) {
+                    Some(at) => at as u32,
+                    None => {
+                        self.l.functions.push(function);
+                        self.l.functions.len() as u32 - 1
+                    }
+                };
+                let signature =
+                    (ctx.clone(), format!("fn{at}({})", args.iter().map(operand_text).collect::<Vec<_>>().join(", ")));
+                match self.merged.get(&signature) {
+                    Some(&id) => Operand::of(Base::Value(id)),
+                    None => {
+                        let id = self.take_id();
+                        self.merged.insert(signature, id);
+                        self.push(&ctx, Instr { id, ty, kind: InstrKind::Call { function: at, args } });
+                        Operand::of(Base::Value(id))
+                    }
+                }
+            }
             op => {
                 // A mesh primitive makes a mesh, never a shader's value
                 // (checking can't let one reach an output; refused here so
@@ -690,6 +736,10 @@ impl<'l, 'm> StageLowering<'l, 'm> {
     }
 }
 
+fn wgsl_of(term: &NodeTerm) -> Option<&super::WgslFunction> {
+    term.wgsl.as_ref()?.wgsl.as_deref()
+}
+
 fn common_prefix(a: &[Ctx], b: &[Ctx]) -> Vec<Ctx> {
     a.iter().zip(b).take_while(|(x, y)| x == y).map(|(x, _)| x.clone()).collect()
 }
@@ -721,6 +771,12 @@ pub fn canonical_text(compiled: &CompiledMaterial) -> String {
             let _ = writeln!(out, "  out {name} = {}", operand_text(operand));
         }
     }
+    // Their whole text: two that differ are two shaders.
+    for (n, function) in compiled.functions.iter().enumerate() {
+        if let Some(wgsl) = &function.wgsl {
+            let _ = writeln!(out, "function fn{n} = {}\n{}", wgsl.name, wgsl.text);
+        }
+    }
     out
 }
 
@@ -732,6 +788,10 @@ fn block_text(out: &mut String, block: &[Instr], depth: usize) {
             InstrKind::Op { op, args } => {
                 let args: Vec<String> = args.iter().map(operand_text).collect();
                 let _ = writeln!(out, "{head}{op}({})", args.join(", "));
+            }
+            InstrKind::Call { function, args } => {
+                let args: Vec<String> = args.iter().map(operand_text).collect();
+                let _ = writeln!(out, "{head}fn{function}({})", args.join(", "));
             }
             InstrKind::ForEach { init, body, next } => {
                 let _ = writeln!(out, "{head}for_each(lights, {}) {{", operand_text(init));

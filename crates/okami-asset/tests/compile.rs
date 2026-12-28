@@ -208,13 +208,17 @@ color = { op = "branch", if = "fancy", then = "dear", else = "cheap" }
 
 #[test]
 fn a_for_each_folds_over_the_lights() {
-    let m = compiled(
+    let text =
         r#"
 domain = "mesh"
 [output]
-color = { op = "engine:functions/lambert", base_color = [0.8, 0.8, 0.8], normal = "world_normal" }
-"#,
-    );
+color = { op = "functions/blinn_phong", base_color = [0.8, 0.8, 0.8], normal = "world_normal" }
+"#;
+    let functions = std::collections::BTreeMap::from([(
+        "functions/blinn_phong".to_owned(),
+        include_str!("files/blinn_phong.function.toml").to_owned(),
+    )]);
+    let m = compile_material(&MaterialGraph::parse(text).unwrap(), &Library::new(functions)).unwrap();
     let for_each = m.fragment.block.iter().find(|i| matches!(i.kind, InstrKind::ForEach { .. }));
     let Some(InstrKind::ForEach { body, .. }) = for_each.map(|i| &i.kind) else { panic!("{}", m.text) };
     assert!(!body.is_empty());

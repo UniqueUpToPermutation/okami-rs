@@ -89,7 +89,8 @@ The owner's choices (2026-12-07):
   ... take textures (or numbers) and run once per texel of their node's
   texture; a function (`engine:functions/fbm`, a project's) runs once per
   texel over its input textures and gives a texture per output
-  (Substance's *pixel processor*). Beside them, **whole-texture ops**:
+  (Substance's *pixel processor*). Not one in a `.wgsl` file (materials.md
+  §2.4): baking is on the CPU. Beside them, **whole-texture ops**:
   - `lookup { x, uv }`: x's texture read at `uv` (smoothly, wrapping), not
     where the texel is: move, tile, turn, warp;
   - `blur { x, radius }`: a Gaussian, radius a part of the size, wrapping;
@@ -167,7 +168,7 @@ How it's built (agent's choices):
 
 ### Built-in functions (shared with materials)
 
-In `crates/okami-asset/content/functions/`, tested by value
+In Rust, `crates/okami-asset/src/functions.rs` (materials.md §2.5), tested by value
 (`tests/builtins.rs`) and as WGSL (okami-visual `tests/material_wgsl.rs`):
 `checker`, `tile` (each tile's uv and cell), `bricks` (brick/mortar,
 cell, uv), `disc`, `hash2`, `fbm` (five octaves of `noise`, `gain`,

@@ -252,14 +252,26 @@ fn the_content_workstream_loads_and_releases_resources() {
 }
 
 #[test]
-fn a_wgsl_file_is_not_content_any_more() {
-    let root = scratch("shaders");
-    let content = root.join("content");
-    write(&content.join("shaders/glow.wgsl"), "// glow\n");
-    let report = run(&content, &root.join("out"));
-    assert!(report.compiled.is_empty() && report.failed.is_empty());
-    assert_eq!(report.warnings.len(), 1);
-    assert!(report.warnings[0].contains("shaders/glow.wgsl: not used: shaders aren't written by hand"), "{report:?}");
+fn a_function_written_in_wgsl_is_read_and_changing_it_rebuilds_what_calls_it() {
+    let root = scratch("wgsl_function");
+    let (content, out) = (root.join("content"), root.join("out"));
+    let glow = |k: &str| format!("fn glow(a: vec3<f32>) -> vec3<f32> {{ return a * {k}; }}\n");
+    write(&content.join("functions/glow.wgsl"), &glow("0.5"));
+    write(
+        &content.join("lib.gen.toml"),
+        "[generators.a.nodes]\ng = { op = \"functions/glow\", a = \"world_normal\" }\n\n[generators.a.outputs.material]\nkind = \"material\"\ndomain = \"mesh\"\ncolor = \"g\"\n",
+    );
+    let first = run(&content, &out);
+    assert!(first.failed.is_empty() && first.warnings.is_empty(), "{first:?}");
+    assert_eq!(first.compiled.len(), 1, "the function itself builds nothing: {first:?}");
+    assert!(run(&content, &out).compiled.is_empty(), "nothing changed");
+    write(&content.join("functions/glow.wgsl"), &glow("0.25"));
+    assert_eq!(run(&content, &out).compiled.len(), 1, "what it's called by is built again");
+    write(&content.join("functions/glow.wgsl"), &glow("b"));
+    let broken = run(&content, &out);
+    assert!(format!("{:?}", broken.failed).contains("line 1: "), "{broken:?}");
+    write(&content.join("functions/glow.function.toml"), "");
+    assert!(format!("{:?}", run(&content, &out).failed).contains("rename one"), "two files of one path");
 }
 
 #[test]

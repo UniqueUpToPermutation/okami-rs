@@ -535,7 +535,8 @@ fn build<'a>(graph: &'a InspectedGraph, cx: &GraphContext<'a>, expanded: &HashSe
 
 impl<'a> Builder<'a, '_> {
     fn function_graph(&self, path: &str) -> Option<&'a InspectedGraph> {
-        self.cx.functions.iter().find(|f| f.path == path)?.graph.as_ref()
+        // One written in code has no nodes to show in its place.
+        self.cx.functions.iter().find(|f| f.path == path && f.code.is_none())?.graph.as_ref()
     }
 
     fn errors_of(&self, id: &str) -> Vec<&'a InspectionError> {
@@ -2379,11 +2380,8 @@ impl CanvasViewer for Viewer<'_> {
                 ui.spacing_mut().item_spacing.x = 6.0;
                 let (rect, _) = ui.allocate_exact_size(vec2(ICON, PIN_LABEL_SIZE + 4.0), Sense::hover());
                 words.text(rect.center(), Align2::CENTER_CENTER, icons::COMMENT, FontId::proportional(ICON), weak);
-                ui.allocate_ui_with_layout(vec2(COMMENT_WIDTH, f32::INFINITY), egui::Layout::top_down(egui::Align::Min), |ui| {
-                    ui.set_max_width(COMMENT_WIDTH);
-                    let body = egui::RichText::new(&view.title).size(PIN_LABEL_SIZE + 1.0).color(text);
-                    ui.add(egui::Label::new(body).wrap()).on_hover_text(&view.tip);
-                });
+                let font = FontId::proportional(PIN_LABEL_SIZE + 1.0);
+                words.wrapped(ui, &view.title, font, text, COMMENT_WIDTH).on_hover_text(&view.tip);
             });
             return;
         }
@@ -2720,6 +2718,8 @@ mod tests {
                 layout: Vec::new(),
                 comments: Vec::new(),
             }),
+            code: None,
+            variables: Vec::new(),
             error: None,
         }]
     }
@@ -2818,6 +2818,17 @@ mod tests {
         assert_eq!(nodes[at("node:lit")].inputs[1].note, "default 2.0");
         // Without the function's graph, it can't expand.
         assert!(matches!(nodes[at("node:lit")].kind, Kind::Op { expandable: false, openable: true, .. }));
+    }
+
+    #[test]
+    fn a_function_in_code_opens_but_doesnt_expand() {
+        let mut functions = functions();
+        functions[0].code = Some("fn glow() {}".into());
+        let cx = GraphContext { functions: &functions, ..Default::default() };
+        // Even if it was expanded while it was a graph.
+        let built = build(&graph(), &cx, &HashSet::from(["node:lit".to_owned()]));
+        let lit = &built.nodes[at(&built, "node:lit")];
+        assert!(matches!(lit.kind, Kind::Op { expandable: false, openable: true, .. }));
     }
 
     #[test]
@@ -3624,5 +3635,37 @@ mod tests {
         );
         frame(&ctx, &mut view);
         assert_eq!(view.take_events(), [], "once");
+    }
+
+    /// Zoomed in, nothing the graph shows, a wrapped comment included, is a
+    /// stretched (blurry) egui widget: no text is taller than the size it
+    /// was laid out at.
+    #[test]
+    fn no_text_is_stretched_zoomed_in() {
+        let note = "a long note that wraps over a few lines, as it says rather a lot about the node";
+        let comments = vec![InspectedComment { id: "why".into(), text: note.into(), node: None }];
+        let mut view = MaterialGraphView::new();
+        view.set_graph("m", &InspectedGraph { comments, ..graph() }, &GraphContext::default());
+        let ctx = egui::Context::default();
+        let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, vec2(1200.0, 800.0)));
+        let mut output = egui::FullOutput::default();
+        for k in 0..6 {
+            if k > 2 {
+                view.canvas.set_view_rect(Rect::from_min_size(Pos2::ZERO, vec2(400.0, 260.0)));
+            }
+            let input = egui::RawInput { screen_rect, ..Default::default() };
+            output = ctx.run_ui(input, |ui| view.show(ui, &mut NoTextures));
+            output.textures_delta.clear();
+        }
+        let mut words = String::new();
+        for shape in &output.shapes {
+            let egui::Shape::Text(text) = &shape.shape else { continue };
+            let Some(section) = text.galley.job.sections.first() else { continue };
+            for row in &text.galley.rows {
+                assert!(row.size.y < 1.7 * section.format.font_id.size, "stretched: {:?}", text.galley.text());
+            }
+            words += text.galley.text();
+        }
+        assert!(words.contains("a long note"), "{words}");
     }
 }

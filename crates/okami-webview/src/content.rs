@@ -235,6 +235,16 @@ pub fn display_name(name: &str) -> &str {
     }
 }
 
+/// A generator's output `name` as the views show it beside its `kind`:
+/// `character.mesh`, a mesh, is `character`; `rock.albedo`, a texture, all
+/// of it (`albedo` says more than its kind does).
+pub fn output_name<'n>(name: &'n str, kind: &str) -> &'n str {
+    match name.rsplit_once('.') {
+        Some((generator, output)) if output == kind && !generator.is_empty() => generator,
+        _ => name,
+    }
+}
+
 /// Whether `path` may hold generators: a library (`.gen.toml`) or a scene
 /// ([`is_scene`]), any case (their textures, materials and meshes; the
 /// inspector shows each output).
@@ -1383,7 +1393,15 @@ fn inside_view(ui: &mut Ui, s: &mut State, file: &str) {
             for reference in &found.references {
                 let (target, part) = okami_split(reference);
                 let kind = match part {
-                    Some(_) => s.thumbnails.get(reference).map_or_else(|| "output".to_owned(), |t| t.kind.clone()),
+                    // Without a thumbnail, as it's named (`tile.material`).
+                    Some(part) => s.thumbnails.get(reference).map_or_else(
+                        || {
+                            let last = part.rsplit('.').next().unwrap_or_default();
+                            let is_kind = matches!(last, "material" | "mesh" | "texture" | "brushes");
+                            if is_kind { last } else { "output" }.to_owned()
+                        },
+                        |t| t.kind.clone(),
+                    ),
                     None => s.kind_of(target).map_or_else(String::new, |k| k.kind.clone()),
                 };
                 let response = inside_tile(ui, s, reference, kind);
@@ -1477,11 +1495,14 @@ fn inside_button(ui: &mut Ui, s: &State, tile: &egui::Response, file: &str) -> b
 
 fn inside_tile(ui: &mut Ui, s: &mut State, path: &str, kind: String) -> egui::Response {
     let (_, part) = okami_split(path);
+    // By its name alone, as everywhere here: the kind is under it, the
+    // whole path its tooltip.
+    let label = part.map_or_else(|| display_name(file_name(path)), |part| output_name(part, &kind)).to_owned();
     let look = assets::TileLook {
         side: s.tile,
         kind,
         selected: s.inside_selected.as_deref() == Some(path),
-        label: part.map(str::to_owned),
+        label: Some(label),
         ..assets::TileLook::default()
     };
     let preview = if part.is_none() && has_preview(path) { s.preview(path).cloned() } else { s.thumbnail(path) };
@@ -2096,6 +2117,11 @@ mod tests {
         assert_eq!(display_name("wall.png"), "wall");
         assert_eq!(display_name(".hidden"), ".hidden");
         assert_eq!(display_name("README"), "README");
+        // An output without its kind, if that's all its last part says.
+        assert_eq!(output_name("character.mesh", "mesh"), "character");
+        assert_eq!(output_name("rock.albedo", "texture"), "rock.albedo");
+        assert_eq!(output_name("clay.skinned", "material"), "clay.skinned");
+        assert_eq!(output_name("mesh.0.0", "mesh"), "mesh.0.0");
     }
 
     #[test]

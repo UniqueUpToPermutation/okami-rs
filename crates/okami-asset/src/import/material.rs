@@ -36,7 +36,7 @@ use serde::{Deserialize, Serialize};
 use super::{CompileContext, ContentError, Importer, LoadContext, check_path, shader};
 use crate::{
     BlendMode, Material, MaterialData, ParamValue,
-    graph::{self, CompiledMaterial, Constant, FunctionSource, GraphError, Library, MaterialGraph},
+    graph::{self, CompiledMaterial, Constant, FunctionSource, FunctionText, GraphError, Library, MaterialGraph},
 };
 
 /// The registry's folder in the output: shader `<key>` is
@@ -100,10 +100,18 @@ fn broken(errors: Vec<GraphError>) -> ContentError {
 /// A material graph already parsed (perhaps changed: [`load_graph`]):
 /// compiled, its shader shared, its material file made.
 pub(crate) fn compile_parsed(material: &MaterialGraph, cx: &CompileContext) -> Result<MaterialFile, ContentError> {
+    compile_with(material, &Library::new(ContextFunctions(cx)), cx)
+}
+
+fn compile_with(
+    material: &MaterialGraph,
+    functions: &Library<ContextFunctions>,
+    cx: &CompileContext,
+) -> Result<MaterialFile, ContentError> {
     let Some(kind) = material.domain.shader() else {
         return Err(ContentError::Invalid(format!("domain `{}` makes a texture, not a material", material.domain)));
     };
-    let compiled = graph::compile_material(material, &Library::new(ContextFunctions(cx))).map_err(broken)?;
+    let compiled = graph::compile_material(material, functions).map_err(broken)?;
     let shader = format!("{SHADERS}/{}", compiled.key);
     cx.share(&format!("{shader}.shader"), shader::compiled_file(kind, registry_source(&compiled))?)?;
 
@@ -172,12 +180,15 @@ fn toml_value(value: &Constant) -> toml::Value {
 pub(crate) struct ContextFunctions<'a>(pub(crate) &'a CompileContext);
 
 impl FunctionSource for ContextFunctions<'_> {
-    fn read(&self, path: &str) -> Result<String, String> {
-        let bytes = self.0.read(&format!("{path}{}", graph::EXTENSION)).map_err(|err| match err {
-            ContentError::Io { .. } => format!("no function at `{path}`"),
-            other => other.to_string(),
-        })?;
-        String::from_utf8(bytes).map_err(|err| format!("`{path}`: not UTF-8: {err}"))
+    fn read(&self, path: &str) -> Result<FunctionText, String> {
+        // Outside a build there's no folder to look in: reading says so.
+        let (file, wgsl) = match self.0.content() {
+            Some(content) => graph::function_files(path, |file| content.join(file).is_file())?,
+            None => (format!("{path}{}", graph::EXTENSION), false),
+        };
+        let bytes = self.0.read(&file).map_err(|err| err.to_string())?;
+        let text = String::from_utf8(bytes).map_err(|err| format!("`{path}`: not UTF-8: {err}"))?;
+        Ok(if wgsl { FunctionText::Wgsl(text) } else { FunctionText::Graph(text) })
     }
 }
 
@@ -212,7 +223,7 @@ impl Importer for MaterialImporter {
     const EXTENSIONS: &'static [&'static str] = &[];
     const OUTPUT: &'static str = "material";
     const VERSION: u32 = 1;
-    const READS: &'static [&'static str] = &["function.toml"];
+    const READS: &'static [&'static str] = &["function.toml", "wgsl"];
 
     fn compile(_source: &[u8], _params: &MaterialParams) -> Result<Vec<u8>, ContentError> {
         Err(ContentError::Invalid(
@@ -247,10 +258,22 @@ impl Importer for MaterialImporter {
 /// `material` (a graph in memory, not a file: the preview's view of a
 /// node, [`graph::view_node`]) compiled with `root`'s functions and loaded
 /// through `cx`, as [`load_file`](super::load_file) loads a file of
-/// `root`: its shader kept in `cx` as a generated file.
-pub fn load_graph(root: &std::path::Path, material: &MaterialGraph, cx: &LoadContext) -> Result<Material, ContentError> {
+/// `root`: its shader kept in `cx` as a generated file. `variable`: the
+/// function it calls at [`graph::VARIABLE`], if it's a view of a variable
+/// ([`graph::view_variable`]).
+pub fn load_graph(
+    root: &std::path::Path,
+    material: &MaterialGraph,
+    variable: Option<std::rc::Rc<graph::FunctionGraph>>,
+    cx: &LoadContext,
+) -> Result<Material, ContentError> {
     let compile = CompileContext::new(root);
-    let file = compile_parsed(material, &compile)?;
+    let mut functions = Library::new(ContextFunctions(&compile));
+    if let Some(variable) = variable {
+        functions = functions.with(graph::VARIABLE, variable);
+    }
+    let file = compile_with(material, &functions, &compile)?;
+    drop(functions);
     for (path, bytes) in compile.finish().shared {
         cx.add_generated(&path, bytes);
     }

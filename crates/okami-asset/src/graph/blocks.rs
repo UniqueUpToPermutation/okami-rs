@@ -88,8 +88,12 @@ pub enum Arg {
 pub struct NodeTerm {
     /// Scoped, as the expansion keyed it: `lit/base_color`, `sum/next`.
     pub key: String,
-    /// A built-in op (`value` for a function's input or output).
+    /// A built-in op (`value` for a function's input or output), or
+    /// [`WGSL_CALL`].
     pub op: String,
+    /// The function a [`WGSL_CALL`] calls; its inputs are all given, in
+    /// the function's order.
+    pub wgsl: Option<Arc<FunctionGraph>>,
     /// Its one output's type.
     pub ty: Type,
     pub inputs: Vec<(String, Value)>,
@@ -101,6 +105,10 @@ pub struct NodeTerm {
     /// slot (M18).
     pub left_to_default: bool,
 }
+
+/// The op of a call of a function written in WGSL: not expanded, one
+/// instruction.
+pub(crate) const WGSL_CALL: &str = "wgsl call";
 
 impl NodeTerm {
     pub fn input(&self, name: &str) -> Option<&Value> {
@@ -187,6 +195,9 @@ enum LeafKind {
     Failed,
     /// A call, checked against its function's signature.
     Call { signature: Signature, ok: bool, site: Sort },
+    /// A call of a function written in WGSL, inside its call's group: what
+    /// it reads are the call's inputs, checked, each a `Value`.
+    Wgsl(Arc<FunctionGraph>),
     /// A function's input or output inside a call: its value, passed on
     /// as a `value` node.
     Value,
@@ -719,6 +730,27 @@ impl Walk<'_, '_> {
         };
         self.graph(&mut inner_root, &inner);
         let mut outputs = Vec::new();
+        if function.wgsl.is_some() {
+            let given = function.inputs.iter().filter_map(|i| {
+                let mut input = linked(&i.name, *inner_root.inputs.get(&i.name)?, "out", key);
+                input.quiet = true;
+                Some(input)
+            });
+            let given = given.collect();
+            let names: Vec<&str> = function.outputs.iter().map(|(n, _)| n.as_str()).collect();
+            // `#`: no input of the function's is called that.
+            let leaf = self.plan.leaf(
+                group,
+                &format!("{key}/#wgsl"),
+                "wgsl",
+                "#wgsl",
+                LeafKind::Wgsl(Arc::new((*function).clone())),
+                given,
+                &names,
+                &bodies,
+            );
+            outputs.extend(names.iter().map(|name| ((*name).to_owned(), leaf, (*name).to_owned())));
+        }
         for (name, input) in &function.graph.output {
             let x = self.input(&mut inner_root, &inner, input, key, name, None);
             let mut x = x;
@@ -1042,6 +1074,7 @@ impl Ports for NodeBlock {
             LeafKind::Op { op, .. } => op.doc,
             LeafKind::Failed => "A node that couldn't be built (see its error): it gives nothing.",
             LeafKind::Call { .. } => "A function call, checked against the function's inputs and outputs.",
+            LeafKind::Wgsl(_) => "A function written in WGSL, called: the shader has its code as its file does.",
             LeafKind::Value => "A function's input (what the call gives, or its default) or output, passed on.",
             LeafKind::Constant(_) => "A number written in the graph: code in the shader, not a slot (M9).",
             LeafKind::Name(..) => "A parameter: a value the material's users set, a slot of the shared shader.",
@@ -1153,6 +1186,10 @@ impl NodeBlock {
                 scope: self.leaf.scope.clone(),
                 body_acc,
                 left_to_default: self.leaf.left_to_default,
+                wgsl: match &self.leaf.kind {
+                    LeafKind::Wgsl(function) => Some(function.clone()),
+                    _ => None,
+                },
             })),
             path: Vec::new(),
         }
@@ -1176,6 +1213,19 @@ impl NodeBlock {
             LeafKind::Name(name, ty) => Some(vec![Some(value(*ty, Arg::Param(name.clone())))]),
             LeafKind::Stage(name, ty, false) => Some(vec![Some(value(*ty, Arg::Stage(name.clone())))]),
             LeafKind::Stage(name, ty, true) => Some(vec![Some(self.term(name, *ty, Vec::new(), None))]),
+            LeafKind::Wgsl(function) => {
+                if !complete {
+                    return None;
+                }
+                let call = self.term(WGSL_CALL, function.outputs.first()?.1, all, None);
+                // Of a struct, each output is a field.
+                let fields = function.wgsl.as_ref()?.returns_struct;
+                let output = |(name, ty): &(String, Type)| {
+                    let path = if fields { vec![name.clone()] } else { Vec::new() };
+                    Some(Value { ty: *ty, arg: call.arg.clone(), path })
+                };
+                Some(function.outputs.iter().map(output).collect())
+            }
             LeafKind::Value => {
                 let x = got.first()?.clone()?;
                 Some(vec![Some(self.term("value", x.ty, vec![("x".to_owned(), x)], None))])

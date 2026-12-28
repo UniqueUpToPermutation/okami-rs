@@ -237,7 +237,26 @@ pub struct InspectedFunction {
     pub outputs: Vec<(String, String)>,
     /// `None` when it couldn't be read or checked (`error` says why).
     pub graph: Option<InspectedGraph>,
+    /// Its code, if it's written in WGSL or Rust (its graph is empty then).
+    pub code: Option<String>,
+    /// The places in `code` whose values can be seen, in order.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub variables: Vec<InspectedVariable>,
     pub error: Option<String>,
+}
+
+/// A variable where it's written in a function's code.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct InspectedVariable {
+    /// What the preview calls it, after the call's path: `lit/<id>`.
+    pub id: String,
+    /// Its name's bytes in the code.
+    pub start: usize,
+    pub end: usize,
+    /// It may be reached more than once (a loop, a helper): `<id>@2` is
+    /// the third time.
+    pub repeats: bool,
 }
 
 /// What the material compiled to.

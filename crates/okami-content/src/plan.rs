@@ -144,11 +144,6 @@ pub(crate) fn plan(content: &Path, out: &Path, importers: &Importers) -> Result<
                 && name[name.len() - ext.len()..].eq_ignore_ascii_case(ext)
         })
     };
-    for rel in files.iter().filter(|f| extension(f).is_some_and(|e| e.eq_ignore_ascii_case("wgsl"))) {
-        warnings.push(format!(
-            "{rel}: not used: shaders aren't written by hand any more (materials.md M7); a material's graph makes its own"
-        ));
-    }
     // Generated assets were files of their own before generator files.
     let moved = |rel: &str| {
         let name = file_name(rel).to_ascii_lowercase();

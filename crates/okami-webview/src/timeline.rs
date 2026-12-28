@@ -93,10 +93,9 @@ pub enum EditKind {
         #[serde(skip_serializing_if = "Option::is_none")]
         interpolation: Option<&'static str>,
     },
-    /// A `Transform` track's key `key`: its part `part` set (`None`: taken
-    /// away; its last: the key goes).
+    /// A `Transform` track's key `key`: its part `part` set.
     #[serde(rename = "set_key")]
-    SetPart { key: usize, part: &'static str, value: Option<TrackValue> },
+    SetPart { key: usize, part: &'static str, value: TrackValue },
     DeleteKey { key: usize },
     DeleteTrack,
 }
@@ -220,6 +219,27 @@ impl Window {
     }
     fn time(&self, lanes: Rect, x: f32) -> f32 {
         self.start + (x - lanes.left()) / self.px_per_s
+    }
+    /// The time between the ruler's numbers: room for each at this zoom.
+    fn step(&self) -> f32 {
+        [0.05, 0.1, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0, 30.0, 60.0]
+            .into_iter()
+            .find(|s| s * self.px_per_s >= 56.0)
+            .unwrap_or(120.0)
+    }
+    /// The vertical stripes over `area`: every other gap between the
+    /// ruler's numbers, from the second.
+    fn bands(&self, area: Rect) -> Vec<Rect> {
+        let step = self.step();
+        let first = (self.start / step).floor().max(0.0) as i64;
+        let last = (self.time(area, area.right()) / step).ceil() as i64;
+        (first..last)
+            .filter(|n| n % 2 == 1)
+            .map(|n| {
+                let x = |n: i64| self.x(area, n as f32 * step).clamp(area.left(), area.right());
+                Rect::from_min_max(pos2(x(n), area.top()), pos2(x(n + 1), area.bottom()))
+            })
+            .collect()
     }
 }
 
@@ -460,24 +480,15 @@ impl TimelineApp {
     }
 
     /// Key track `track`'s own value at `time` (a key where there was
-    /// none): a `Transform` track's every part.
+    /// none). A `Transform`'s: one part is asked for, and the extension
+    /// keys the whole Transform with it (sceneText.js `keyPose`), as one
+    /// edit.
     fn key_at(&mut self, track: usize, time: f32) {
         let Some(row) = self.rows.get(track) else { return };
         let Ok(t) = &row.track else { return };
-        let requests: Vec<TimelineRequest> = self
-            .keyable_at(t, time)
-            .into_iter()
-            .map(|(_, field, value)| TimelineRequest::Key {
-                animation: row.animation.clone(),
-                entity: row.entity.clone(),
-                field,
-                time,
-                value,
-            })
-            .collect();
-        for request in &requests {
-            self.post(request);
-        }
+        let Some((_, field, value)) = self.keyable_at(t, time).into_iter().next() else { return };
+        let request = TimelineRequest::Key { animation: row.animation.clone(), entity: row.entity.clone(), field, time, value };
+        self.post(&request);
     }
 
     /// `t` on the frame grid when snapping (`invert`: Shift held), else to
@@ -693,7 +704,8 @@ impl TimelineApp {
     }
 
     fn toolbar(&mut self, ui: &mut Ui) {
-        ui.horizontal(|ui| {
+        // A whole Transform's key is wide: on to a second line when it must.
+        ui.horizontal_wrapped(|ui| {
             let start = icon("debug-reverse-continue", '⏮');
             if ui.button(start.to_string()).on_hover_text("To the start (Home)").clicked() {
                 self.set_time(0.0);
@@ -748,19 +760,9 @@ impl TimelineApp {
             self.edit(track, EditKind::SetKey { key: k, time: Some(time), value: None, interpolation: None });
         }
         let Some(t) = self.selected_track().cloned() else { return };
-        let parts: Vec<Part> = t.parts().collect();
-        for part in parts {
+        for part in Part::ALL {
             let label = part_label(part);
-            let Some(value) = key.part(part) else {
-                // A part the track has but this key hasn't: add it, as it is there.
-                let add = ui.small_button(format!("{} {label}", icons::ADD)).on_hover_text("Key this part here too, at its value here");
-                if add.clicked()
-                    && let Some((_, _, value)) = self.keyable_at(&t, key.time).into_iter().find(|(p, ..)| *p == part)
-                {
-                    self.edit(track, EditKind::SetPart { key: k, part: part.word(), value: Some(value) });
-                }
-                continue;
-            };
+            let Some(value) = key.part(part) else { continue };
             if !label.is_empty() {
                 ui.label(label);
             }
@@ -796,17 +798,20 @@ impl TimelineApp {
             }
             if done {
                 self.value_edit = None;
-                let value = TrackValue::from_slice(&values);
-                let kind = match part {
-                    Part::Value => EditKind::SetKey { key: k, time: None, value, interpolation: None },
-                    _ => EditKind::SetPart { key: k, part: part.word(), value },
-                };
-                self.edit(track, kind);
+                if let Some(value) = TrackValue::from_slice(&values) {
+                    let kind = match part {
+                        Part::Value => EditKind::SetKey { key: k, time: None, value: Some(value), interpolation: None },
+                        _ => EditKind::SetPart { key: k, part: part.word(), value },
+                    };
+                    self.edit(track, kind);
+                }
             }
-            if part != Part::Value
-                && ui.small_button(icon("close", '×').to_string()).on_hover_text(format!("Take {} out of this key", label.to_lowercase())).clicked()
-            {
-                self.edit(track, EditKind::SetPart { key: k, part: part.word(), value: None });
+        }
+        // Keys made here hold the whole Transform; one written by hand may not.
+        if t.is_pose() && key.parts().count() < 3 {
+            let whole = ui.button(format!("{} Whole Transform", icons::ADD));
+            if whole.on_hover_text("Key the rest of the Transform here too, as it is at this time").clicked() {
+                self.key_at(track, key.time);
             }
         }
         // True or false only holds: nothing to choose.
@@ -864,8 +869,9 @@ impl TimelineApp {
             let t = self.snap(self.window.time(ruler, at.x), shift);
             self.set_time(t);
         }
-        self.draw_ruler(ui, ruler);
+        // First, so the ruler and the rows are drawn by the same window.
         self.zoom_and_pan(ui, ruler);
+        self.draw_ruler(ui, ruler);
 
         // The animation's rows, entities in the order the file first names them.
         let mut order: Vec<usize> = (0..self.rows.len()).filter(|&i| self.rows[i].animation == self.animation).collect();
@@ -874,6 +880,10 @@ impl TimelineApp {
 
         let lanes_top = ui.cursor().top();
         egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+            // Behind the rows, the gaps between them and the room below.
+            let view = ui.clip_rect();
+            let lanes = Rect::from_min_max(pos2(lanes_left, view.top()), pos2(lanes_left + lanes_width, view.bottom()));
+            self.draw_bands(ui.painter(), lanes, ui.visuals());
             let mut last_entity: Option<&str> = None;
             let rows = self.rows.clone();
             for &i in &order {
@@ -924,6 +934,14 @@ impl TimelineApp {
         }
     }
 
+    /// The stripes behind the keys (`Window::bands`), faint in any theme.
+    fn draw_bands(&self, painter: &egui::Painter, area: Rect, visuals: &egui::Visuals) {
+        let color = visuals.text_color().gamma_multiply(0.06);
+        for band in self.window.bands(area) {
+            painter.rect_filled(band, 0.0, color);
+        }
+    }
+
     /// Past the animation's length, in a lane or the ruler: shaded, its end
     /// a line.
     fn shade_past_end(&self, painter: &egui::Painter, area: Rect, visuals: &egui::Visuals) {
@@ -950,10 +968,7 @@ impl TimelineApp {
                 painter.line_segment([pos2(x, ruler.bottom() - 3.0), pos2(x, ruler.bottom())], visuals.widgets.noninteractive.bg_stroke);
             }
         }
-        let step = [0.05, 0.1, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0, 30.0, 60.0]
-            .into_iter()
-            .find(|s| s * self.window.px_per_s >= 56.0)
-            .unwrap_or(120.0);
+        let step = self.window.step();
         let first = (self.window.start / step).floor() as i64;
         let last = (to / step).ceil() as i64;
         for n in first.max(0)..=last {
@@ -1048,6 +1063,7 @@ impl TimelineApp {
         // The lane.
         let painter = ui.painter_at(lane);
         painter.rect_filled(lane, 0.0, visuals.extreme_bg_color.gamma_multiply(if i.is_multiple_of(2) { 1.0 } else { 0.8 }));
+        self.draw_bands(&painter, lane, &visuals);
         let Ok(track) = &row.track else {
             if let Some(error) = &error {
                 painter.text(lane.left_center() + vec2(8.0, 0.0), Align2::LEFT_CENTER, error, FontId::proportional(11.0), visuals.warn_fg_color);
@@ -1323,7 +1339,7 @@ keys = [{ time = 1, value = 3 }, { time = 0.5, value = 1 }]
         app.pick("bounce".into());
         app.take_outgoing();
         app.edit(0, EditKind::SetKey { key: 1, time: Some(1.5), value: None, interpolation: None });
-        app.edit(0, EditKind::SetPart { key: 1, part: "rotation_degrees", value: None });
+        app.edit(0, EditKind::SetPart { key: 1, part: "rotation_degrees", value: TrackValue::vector(&[0.0, 45.0, 0.0]).unwrap() });
         app.key_at(0, 1.0);
         app.set_time(0.25);
         app.edit_animation(AnimationEdit::Set { name: "bounce".into(), length: Some(None), looping: Some(false), autoplay: None });
@@ -1333,10 +1349,9 @@ keys = [{ time = 1, value = 3 }, { time = 0.5, value = 1 }]
             app.take_outgoing(),
             [
                 r#"{"type":"track_edit","edit":{"kind":"set_key","key":1,"time":1.5,"track":0,"entity":"cube","field":"Transform"}}"#,
-                r#"{"type":"track_edit","edit":{"kind":"set_key","key":1,"part":"rotation_degrees","value":null,"track":0,"entity":"cube","field":"Transform"}}"#,
-                // A Transform keyed: each part it has, as it is there.
+                r#"{"type":"track_edit","edit":{"kind":"set_key","key":1,"part":"rotation_degrees","value":[0.0,45.0,0.0],"track":0,"entity":"cube","field":"Transform"}}"#,
+                // A Transform keyed: one part, as it is there; the extension adds the rest.
                 r#"{"type":"key","animation":"bounce","entity":"cube","field":"Transform.translation","time":1.0,"value":[0.0,0.5,0.0]}"#,
-                r#"{"type":"key","animation":"bounce","entity":"cube","field":"Transform.rotation_degrees","time":1.0,"value":[0.0,90.0,0.0]}"#,
                 r#"{"type":"time","seconds":0.25,"animation":"bounce"}"#,
                 r#"{"type":"animation_edit","edit":{"kind":"set","name":"bounce","length":null,"loop":false}}"#,
                 r#"{"type":"animation_edit","edit":{"kind":"rename","name":"bounce","to":"hop"}}"#,
@@ -1396,6 +1411,22 @@ keys = [{ time = 1, value = 3 }, { time = 0.5, value = 1 }]
         assert_eq!((app.playing, app.time), (false, 4.0), "at its length, past its last key");
         app.toggle_play();
         assert_eq!((app.playing, app.time), (true, 0.0), "played at its end: from the start");
+    }
+
+    /// The stripes are every other gap between the ruler's numbers, cut at
+    /// the lanes' edges, at any zoom.
+    #[test]
+    fn stripes_line_up_with_the_rulers_numbers() {
+        let area = Rect::from_min_max(pos2(200.0, 0.0), pos2(1000.0, 90.0));
+        let lefts = |start, px_per_s| -> Vec<(f32, f32)> {
+            Window { start, px_per_s }.bands(area).iter().map(|b| (b.left(), b.right())).collect()
+        };
+        // A number every 0.5 s, 100 px apart; 0 is 50 px in.
+        assert_eq!(lefts(-0.25, 200.0), [(350.0, 450.0), (550.0, 650.0), (750.0, 850.0), (950.0, 1000.0)]);
+        // Panned to 0.75 s: starts inside a stripe (0.5 to 1).
+        assert_eq!(lefts(0.75, 200.0)[..2], [(200.0, 250.0), (350.0, 450.0)]);
+        // Zoomed out, the numbers and the stripes are 1 s apart.
+        assert_eq!(lefts(0.0, 100.0)[0], (300.0, 400.0));
     }
 
     #[test]

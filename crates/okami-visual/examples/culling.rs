@@ -7,11 +7,11 @@
 //! (fixed ones spinning, upright and camera-facing billboards) and
 //! numbers (text), culled the same way.
 //!
-//! `CullingExample<CULL, SHOW>`: culling on or off (`VisibilitySettings`;
-//! the picture is the same), the tree drawn or not
-//! (`show_bounds`). The tests compare the picture with culling on and off,
-//! count what the camera's pass draws, and keep a picture of the tree
-//! (`examples/golden/culling.bounds.png`).
+//! `CullingExample<CULL, BOUNDS, TREE>`: culling on or off
+//! (`VisibilitySettings`; the picture is the same), each thing's box drawn
+//! or not (`show_bounds`), the tree of them too (`show_tree`). The tests compare the picture with culling on and off,
+//! count what the camera's pass draws, and keep a picture of the boxes
+//! and one of the tree (`examples/golden/culling.{bounds,tree}.png`).
 //!
 //! Run with:   cargo run -p okami-visual --example culling
 
@@ -29,15 +29,15 @@ fn main() {
     common::run::<CullingExample>();
 }
 
-struct CullingExample<const CULL: bool = true, const SHOW: bool = false> {
+struct CullingExample<const CULL: bool = true, const BOUNDS: bool = false, const TREE: bool = false> {
     field: Field,
 }
 
-impl<const CULL: bool, const SHOW: bool> Example for CullingExample<CULL, SHOW> {
+impl<const CULL: bool, const BOUNDS: bool, const TREE: bool> Example for CullingExample<CULL, BOUNDS, TREE> {
     const TITLE: &'static str = "culling";
     const PASSES: Passes = Passes { meshes: true, sprites: true, texts: true, debug: true, ..Passes::NONE };
     const SHADOWS: ShadowSettings = ShadowSettings { distance: 60.0, cascades: 4, ..ShadowSettings::DEFAULT };
-    const VISIBILITY: VisibilitySettings = VisibilitySettings { cull: CULL, show_bounds: SHOW };
+    const VISIBILITY: VisibilitySettings = VisibilitySettings { cull: CULL, show_bounds: BOUNDS, show_tree: TREE };
 
     fn init(setup: &mut Setup<'_>) -> Self {
         let field = Field::new(setup);
@@ -70,10 +70,16 @@ mod tests {
         crate::common::assert_golden::<crate::CullingExample>();
     }
 
-    /// The tree drawn over the scene (`show_bounds`).
+    /// Each thing's box drawn over the scene (`show_bounds`).
     #[test]
     fn bounds_match_golden_image() {
         assert_golden_image("culling.bounds", &Headless::<crate::CullingExample<true, true>>::new().image());
+    }
+
+    /// The tree drawn over the scene (`show_tree`).
+    #[test]
+    fn tree_matches_golden_image() {
+        assert_golden_image("culling.tree", &Headless::<crate::CullingExample<true, false, true>>::new().image());
     }
 
     /// Culling only leaves out what nobody would see: the picture with it

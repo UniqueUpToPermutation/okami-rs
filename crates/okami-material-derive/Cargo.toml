@@ -1,0 +1,16 @@
+[package]
+name = "okami-material-derive"
+description = "#[material_functions]: material functions written in Rust, and in WGSL from the same source. Used through okami_asset::functions."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+# A procedural macro is a compiler plugin: Rust requires it to be its own
+# crate of this special type (as okami-block-derive).
+[lib]
+proc-macro = true
+
+[dependencies]
+proc-macro2.workspace = true
+quote.workspace = true
+syn.workspace = true

@@ -251,12 +251,13 @@ fn sim_and_renderer_step_each_other() {
         assert!(Instant::now() < deadline, "only {} frames", frames.load(SeqCst));
         thread::sleep(Duration::from_millis(1));
     }
+    // The frames until now: once stopped, a renderer waiting for a delta goes on without one, and draws its last scene again.
+    let times = times.lock().unwrap().clone();
     sim.stop();
     render.stop();
 
     // Every frame drew a newer scene than the one before, and the clear
     // colour, sent once, stayed.
-    let times = times.lock().unwrap();
     assert!(times.windows(2).all(|w| w[0] < w[1]), "{times:?}");
     let world = scene.world();
     let globals = world.storage::<RenderSceneGlobals>().unwrap().iter().next().unwrap().1;

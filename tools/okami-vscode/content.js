@@ -637,6 +637,7 @@ function displayName(name) {
  * @param {string} name
  */
 function fileIcon(name) {
+  if (/\.wgsl$/i.test(name)) return "function";
   const m = /\.(gen|function|scene|prefab)\.toml$/i.exec(name);
   if (!m) return undefined;
   const kind = m[1].toLowerCase();

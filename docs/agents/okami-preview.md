@@ -43,7 +43,10 @@ OKAMI_PREVIEW_OUT=/some/dir cargo test -p okami-preview   # and save each frame 
   bake staying; a node inside a function is `call/node`, as that call
   computes it (`graph::inline_call` replaces the call by the function's
   nodes, `call__node`: `view_node` does it for a material, `drawn` before
-  a texture's bake); a mesh's nodes aren't shown; all done by
+  a texture's bake); a variable of a function in code is
+  `call/<function>:<name>#<which>@<time>` (`graph::view_variable`: a call
+  of a copy recording it, given to `load_graph` beside the graph; not in
+  textures); a mesh's nodes aren't shown; all done by
   `bake_if_asked`), `quit` (the
   vscode-link workstream says it when stdin
   closes; also accepted on stdin).
@@ -315,8 +318,10 @@ preview · <file>`; its session goes when it stops.
     camera back by its size;
   - **skinned:** a tube on a ten-joint chain, swaying (a tube output on
     a chain of its own joints and length);
-  - **sprite:** a big camera-facing sprite and three small tinted ones,
-    no floor (an additive sprite on a light floor washes out);
+  - **sprite:** one, straight on, filling the frame as a texture does
+    (owner, 2026-12-27; it was a big one and three small tinted ones, for
+    seeing blending; dragging doesn't turn it), no floor (an additive
+    sprite on a light floor washes out);
   - **text:** two lines of Noto Sans;
   - **sky:** the material is the sky, the camera looks out (and turns)
     from the origin;
@@ -351,7 +356,7 @@ preview · <file>`; its session goes when it stops.
 ## Hot reload
 
 Every 250 ms `PreviewMaterial` compares the modified times of the file and
-of every `*.function.toml` and `*.gen.toml` in the content folder (what it
+of every `*.function.toml`, `*.wgsl` and `*.gen.toml` in the content folder (what it
 reads is the build's to say; they're few). A change builds it again and
 mails the new `Loaded<Material>` under the **same key**
 (`Assets::replace_material`): the uploader rebuilds the backend, so the

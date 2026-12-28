@@ -10,6 +10,7 @@
 "use strict";
 
 const path = require("path");
+const pose = require("./pose");
 const projects = require("./projects");
 
 /**
@@ -1457,43 +1458,81 @@ function keyTrack(text, animation, entity, field, time, value) {
 }
 
 /**
+ * Entity `name`'s own Transform's part `part` (as a key writes it), where
+ * nothing animates it; what the file leaves out is the identity's.
+ * Undefined if the entity isn't in the file (a prefab's, a brush's): its
+ * Transform isn't known here.
+ * @param {string} text @param {string} name @param {string} part @returns {number | number[] | undefined}
+ */
+function basePart(text, name, part) {
+  const index = entities(text).findIndex((e) => e.name === name);
+  if (index < 0) return undefined;
+  const lines = text.split("\n");
+  const table = tableRange(lines, entityRanges(lines)[index], TRANSFORM);
+  const written = new Map(table ? tableEntries(lines, table).map((e) => [e.key, e.value]) : []);
+  if (part === "rotation_degrees" && written.has("rotation")) {
+    const q = written.get("rotation");
+    return Array.isArray(q) && q.length === 4 && isValue(q) ? pose.degrees(q) : undefined;
+  }
+  if (!written.has(part)) return part === "scale" ? 1 : [0, 0, 0];
+  const value = written.get(part);
+  return isPart(part, value) ? value : undefined;
+}
+
+/**
  * `text` with part `part` of entity `entity`'s Transform keyed at `time` in
- * `animation`: into its Transform track there (the key at that time
- * getting it, its other parts kept; else a new key with only it), else a
- * new track at the end. A rotation is written near the nearest rotation
- * key's degrees (`nearDegrees`); a scale in the shape the track's have.
+ * `animation`: into its Transform track there, else a new track at the end.
+ * The key holds the whole Transform: the parts it hasn't yet as they are at
+ * that time (as the track plays them, else the entity's own). A rotation is
+ * written near the nearest rotation key's degrees (`nearDegrees`); a scale
+ * in the shape the track's have.
  * @param {string} text @param {string} animation @param {string} entity @param {string} part
  * @param {number} time @param {number | number[]} value @returns {string | null}
  */
 function keyPose(text, animation, entity, part, time, value) {
-  if (part === "scale" && Array.isArray(value) && value.length === 3 && value.every((x) => x === value[0])) value = value[0];
   if (!isPart(part, value)) return null;
   let lines = text.split("\n");
   const track = trackList(lines).find((t) => t.animation === animation && t.entity === entity && t.field === TRANSFORM);
-  if (!track) {
-    while (lines.length && lines[lines.length - 1].trim() === "") lines.pop();
-    const head = ["[[track]]", ...(animation === MAIN ? [] : [line("animation", animation)]), line("entity", entity), line("field", TRANSFORM)];
-    lines = [...lines, ...(lines.length ? [""] : []), ...head, ...keysText([{ time, [part]: value }]), ""];
-    return lines.join("\n");
-  }
-  if (!track.keys) return null;
+  if (track && !track.keys) return null;
   /** @type {any[]} */
-  let keys = track.keys.map((k) => ({ ...k }));
-  const having = keys.filter((k) => k[part] !== undefined);
-  if (part === "rotation_degrees" && having.length) {
-    const nearest = having.reduce((a, b) => (Math.abs(b.time - time) < Math.abs(a.time - time) ? b : a));
-    value = nearDegrees(/** @type {number[]} */ (value), nearest.rotation_degrees);
+  const played = track && track.keys ? track.keys : [];
+  let keys = played.map((k) => ({ ...k }));
+  let key = keys.find((k) => Math.abs(k.time - time) < SAME_TIME);
+  if (!key) keys.push((key = { time }));
+  const at = keys.indexOf(key);
+  const cycle = animationCycle(lines, animation);
+  for (const p of POSE_PARTS) {
+    let v = p === part ? value : key[p] === undefined ? (pose.samplePart(played, /** @type {any} */ (p), key.time, cycle) ?? basePart(text, entity, p)) : undefined;
+    if (v === undefined) continue;
+    const having = played.filter((k) => k[p] !== undefined);
+    if (p === "rotation_degrees" && having.length) {
+      const nearest = having.reduce((a, b) => (Math.abs(b.time - time) < Math.abs(a.time - time) ? b : a));
+      v = nearDegrees(/** @type {number[]} */ (v), nearest.rotation_degrees);
+    }
+    if (p === "scale") {
+      if (Array.isArray(v) && v.every((x) => x === /** @type {number[]} */ (v)[0])) v = v[0];
+      if (having.length && shapeOf(having[0].scale) !== shapeOf(v)) {
+        // The scales take one shape: the new one's, or a list for all.
+        const fitted = fitShape(v, shapeOf(having[0].scale));
+        if (fitted !== null) v = /** @type {number | number[]} */ (fitted);
+        else keys = keys.map((k) => (k.scale === undefined ? k : { ...k, scale: fitShape(k.scale, 3) }));
+      }
+    }
+    keys[at] = { ...keys[at], [p]: v };
   }
-  if (part === "scale" && having.length && shapeOf(having[0].scale) !== shapeOf(value)) {
-    // The scales take one shape: the new one's, or a list for all.
-    const fitted = fitShape(value, shapeOf(having[0].scale));
-    if (fitted !== null) value = fitted;
-    else keys = keys.map((k) => (k.scale === undefined ? k : { ...k, scale: fitShape(k.scale, 3) }));
-  }
-  const same = keys.findIndex((k) => Math.abs(k.time - time) < SAME_TIME);
-  if (same >= 0) keys[same][part] = value;
-  else keys.push({ time, [part]: value });
-  return writeKeys(lines, track, keys).join("\n");
+  if (track) return writeKeys(lines, track, keys).join("\n");
+  while (lines.length && lines[lines.length - 1].trim() === "") lines.pop();
+  const head = ["[[track]]", ...(animation === MAIN ? [] : [line("animation", animation)]), line("entity", entity), line("field", TRANSFORM)];
+  lines = [...lines, ...(lines.length ? [""] : []), ...head, ...keysText(keys), ""];
+  return lines.join("\n");
+}
+
+/** How long animation `name`'s loop is, null if it doesn't loop (okami-animation's `Clip::cycle`). @param {string[]} lines @param {string} name */
+function animationCycle(lines, name) {
+  const found = animationList(lines).find((a) => a.name === name);
+  if (!found || !found.loop) return null;
+  const ends = trackList(lines).filter((t) => t.animation === name).flatMap((t) => (t.keys || []).map((k) => k.time));
+  return (found.length ?? Math.max(0, ...ends)) || null;
 }
 
 /**
@@ -1501,8 +1540,7 @@ function keyPose(text, animation, entity, part, time, value) {
  * still be `entity`'s `field` (else the text changed meanwhile: null):
  * - `set_key { key, time?, value?, part?, interpolation? }`: a key moved
  *   or changed (`interpolation` `bezier`: the default, so not written; a
- *   Transform track's: `value` is part `part`'s, `null` taking it away,
- *   the key going with its last part);
+ *   Transform track's: `value` is part `part`'s);
  * - `delete_key { key }` (its last: the track goes);
  * - `delete_track`.
  * @typedef {{ kind: string, track: number, entity: string, field: string, key?: number, time?: number,
@@ -1540,13 +1578,8 @@ function editTrack(text, edit) {
       if (edit.value !== undefined && track.field === TRANSFORM) {
         const part = edit.part;
         if (typeof part !== "string" || !POSE_PARTS.includes(part)) return null;
-        if (edit.value === null) delete /** @type {any} */ (key)[part];
-        else if (isPart(part, edit.value)) /** @type {any} */ (key)[part] = edit.value;
-        else return null;
-        if (!POSE_PARTS.some((p) => /** @type {any} */ (key)[p] !== undefined)) {
-          keys.splice(at, 1);
-          return writeKeys(lines, track, keys).join("\n");
-        }
+        if (!isPart(part, edit.value)) return null;
+        /** @type {any} */ (key)[part] = edit.value;
       } else if (edit.value !== undefined) {
         const value = isValue(edit.value) && key.value !== undefined ? fitShape(edit.value, shapeOf(key.value)) : null;
         if (value === null) return null;

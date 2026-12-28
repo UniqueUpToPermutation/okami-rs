@@ -19,7 +19,7 @@ use okami_visual::{
     okami_asset::{
         Asset, ContentPort, Contents, Font, Loaded, Material, Mesh, Registry, Release, Resource, Shader, Skeleton,
         Texture, TextureData, TextureFormat,
-        graph::{Constant, Field, MaterialGraph, TextureSettings},
+        graph::{Constant, Field, FunctionGraph, MaterialGraph, TextureSettings},
         import::{FontImporter, LoadContext, MaterialImporter, ShaderImporter, TextureImporter, load_file, material::load_graph},
         mesh::MeshGeometry,
     },
@@ -169,9 +169,15 @@ impl Assets {
 
     /// `graph` (a generator's material, or a node of it viewed) compiled
     /// with `root`'s functions; what it names of what was shared
-    /// ([`add_shared`](Self::add_shared)) found there.
-    pub fn material(&self, root: &Path, graph: &MaterialGraph) -> Result<Material, String> {
-        load_graph(root, graph, &self.load).map_err(|e| e.to_string())
+    /// ([`add_shared`](Self::add_shared)) found there. `variable`: the
+    /// function giving the variable viewed, if one is.
+    pub fn material(
+        &self,
+        root: &Path,
+        graph: &MaterialGraph,
+        variable: Option<std::rc::Rc<FunctionGraph>>,
+    ) -> Result<Material, String> {
+        load_graph(root, graph, variable, &self.load).map_err(|e| e.to_string())
     }
 
     /// Files a generator build shared (`@textures/<key>.ktx2`), for what's

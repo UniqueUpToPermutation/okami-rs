@@ -95,12 +95,14 @@ use egui::{RichText, Ui};
 use std::collections::HashMap;
 
 use okami_protocol::material::{
-    InspectedComment, InspectedGraph, InspectedNode, InspectedParameter, InspectedSlot, InspectedTexture,
-    InspectedValue, InspectionError, MaterialInspection,
+    InspectedComment, InspectedFunction, InspectedGraph, InspectedNode, InspectedParameter, InspectedSlot, InspectedTexture,
+    InspectedValue, InspectedVariable, InspectionError, MaterialInspection,
 };
 use okami_ui::{GraphContext, GraphEvent, GraphView, MaterialGraphView, ParamInfo, Previewed, Textures, icons};
 use serde::{Deserialize, Serialize};
 
+use crate::code_text;
+use crate::content::output_name;
 use crate::live_preview::{LivePreview, PreviewCommand, editable, value_editor};
 use crate::preview::{Preview, Previews};
 
@@ -257,6 +259,16 @@ enum Crumb {
     Body(String),
 }
 
+/// A variable picked in the code of the function stepped into.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PickedVariable {
+    /// Where that function was opened from: it's picked there only.
+    crumbs: Vec<Crumb>,
+    id: String,
+    /// Which time its place is reached, from 0.
+    time: u32,
+}
+
 /// The material inspector's app: see the [module docs](self).
 pub struct MaterialInspector {
     inspection: Option<MaterialInspection>,
@@ -271,6 +283,10 @@ pub struct MaterialInspector {
     /// A node to mark (an error's), in the material's own graph.
     marked: Option<String>,
     view: MaterialGraphView,
+    /// The variable picked in a function's code, seen in Properties.
+    variable: Option<PickedVariable>,
+    /// It was double-clicked: Properties opened on it.
+    variable_opened: bool,
     /// The inspection's blocks (its compile workstream): the Blocks tab,
     /// and the details of the block of the node selected in the graph.
     blocks: GraphView,
@@ -475,6 +491,8 @@ impl Default for MaterialInspector {
             crumbs: Vec::new(),
             marked: None,
             view: MaterialGraphView::new(),
+            variable: None,
+            variable_opened: false,
             blocks: GraphView::new(),
             shown: None,
             stale: true,
@@ -680,7 +698,90 @@ impl MaterialInspector {
         Some(graph)
     }
 
-    /// Step into `node`: its function's graph or its body.
+    /// The code of the function stepped into, if it's written in WGSL or
+    /// Rust: shown in place of a graph.
+    fn code(&self) -> Option<&str> {
+        self.coded()?.code.as_deref()
+    }
+
+    fn coded(&self) -> Option<&InspectedFunction> {
+        let Some(Crumb::Function(path, _)) = self.crumbs.last() else { return None };
+        self.inspection.as_ref()?.functions.iter().find(|f| f.path == *path && f.code.is_some())
+    }
+
+    /// The variables of the code shown that can be picked: a material's
+    /// (a texture is baked by the compiled Rust), where the call it's
+    /// opened from can be previewed.
+    fn variables(&self) -> &[InspectedVariable] {
+        let texture = self.inspection.as_ref().is_some_and(|i| i.domain == "texture");
+        match self.coded() {
+            Some(function) if !texture && self.preview_prefix().is_some() => &function.variables,
+            _ => &[],
+        }
+    }
+
+    /// The one picked, if it's (still) in the code shown.
+    fn picked(&self) -> Option<(usize, &PickedVariable)> {
+        let picked = self.variable.as_ref().filter(|p| p.crumbs == self.crumbs)?;
+        Some((self.variables().iter().position(|v| v.id == picked.id)?, picked))
+    }
+
+    /// What Properties previews while code is shown: the variable picked,
+    /// else what the call makes.
+    fn code_preview(&self) -> Option<NodePreview> {
+        let prefix = self.preview_prefix()?;
+        let node = match self.picked() {
+            Some((i, PickedVariable { id, time, .. })) if self.variables()[i].repeats => format!("{prefix}{id}@{time}"),
+            Some((_, picked)) => format!("{prefix}{}", picked.id),
+            None => prefix.trim_end_matches('/').to_owned(),
+        };
+        Some(NodePreview { node: Some(node), output: None })
+    }
+
+    /// The code shown, its variables to click.
+    fn code_view(&mut self, ui: &mut Ui) {
+        let Some(code) = self.code().map(str::to_owned) else { return };
+        let places: Vec<_> = self.variables().iter().map(|v| v.start..v.end).collect();
+        let picked = self.picked().map(|(i, p)| (i, p.time));
+        let mut time = picked.map_or(0, |(_, t)| t);
+        ui.horizontal(|ui| match picked {
+            None if places.is_empty() => {
+                ui.weak("Its variables can be seen where a material calls it.");
+            }
+            None => {
+                ui.weak("Click a variable to see it in Properties.");
+            }
+            Some((i, _)) => {
+                ui.label(RichText::new(code.get(places[i].clone()).unwrap_or_default()).monospace());
+                if self.variables()[i].repeats {
+                    ui.label("the");
+                    let mut nth = time + 1;
+                    let count = egui::DragValue::new(&mut nth).range(1..=999).speed(0.05).custom_formatter(|n, _| ordinal(n as u32));
+                    ui.add(count.custom_parser(|t| t.trim_end_matches(char::is_alphabetic).parse().ok()))
+                        .on_hover_text("This code runs more than once (a loop, or a helper): which time to show");
+                    time = nth.max(1) - 1;
+                    ui.label("time it's reached.");
+                }
+                ui.weak("Magenta: not reached.");
+            }
+        });
+        let clicked = egui::ScrollArea::both()
+            .auto_shrink(false)
+            .show(ui, |ui| code_text::code_to_pick(ui, &code, &places, picked.map(|(i, _)| i)))
+            .inner;
+        if let Some((i, response)) = clicked {
+            self.variable_opened = response.double_clicked();
+            if picked.map(|(at, _)| at) != Some(i) {
+                time = 0;
+            }
+            let id = self.variables()[i].id.clone();
+            self.variable = Some(PickedVariable { crumbs: self.crumbs.clone(), id, time });
+        } else if let Some(variable) = self.variable.as_mut().filter(|_| picked.is_some()) {
+            variable.time = time;
+        }
+    }
+
+    /// Step into `node`: its function's graph (or code) or its body.
     fn enter(&mut self, node: &InspectedNode) {
         let crumb = if node.body.is_some() {
             Crumb::Body(node.id.clone())
@@ -765,6 +866,11 @@ impl MaterialInspector {
         }
         let went = self.go_to_tile();
         let now = match self.tab {
+            // (The block: still the call's.)
+            Tab::Graph if self.code().is_some() => {
+                let block = self.view.selected_block().and_then(|path| self.block_id(path));
+                (block, self.code_preview(), None)
+            }
             Tab::Graph => {
                 let block = self.view.selected_block().and_then(|path| self.block_id(path));
                 self.blocks.set_selected(block.as_deref());
@@ -796,6 +902,7 @@ impl MaterialInspector {
         }
         let opened = went
             || match self.tab {
+                Tab::Graph if self.code().is_some() => std::mem::take(&mut self.variable_opened),
                 Tab::Graph => self.view.double_clicked(),
                 Tab::Blocks => self.blocks.double_clicked(),
                 _ => false,
@@ -905,7 +1012,7 @@ impl MaterialInspector {
             ui.label(RichText::new(&path).strong());
             // A generator file: which of its outputs (any kind) is shown.
             if !outputs.is_empty() {
-                let shown = |name: &str, kind: &str| format!("{name}  ·  {kind}");
+                let shown = |name: &str, kind: &str| format!("{}  ·  {kind}", output_name(name, kind));
                 let kind = outputs.iter().find(|o| o.name == output).map_or("", |o| o.kind.as_str());
                 egui::ComboBox::from_id_salt("generator-output")
                     .selected_text(shown(&output, kind))
@@ -986,6 +1093,7 @@ impl MaterialInspector {
         // The mode toggle and the way back.
         let (mut mode, mut crumbs) = (self.mode, self.crumbs.len());
         let (saved, mut reset) = (self.layout_target().is_some(), false);
+        let is_code = self.code().is_some();
         ui.horizontal(|ui| {
             // Authored, or a compiled stage: one dropdown.
             let name = |mode: Mode| match mode {
@@ -1035,13 +1143,16 @@ impl MaterialInspector {
             if let Some(Crumb::Function(path, _)) = self.crumbs.last()
                 && !path.contains(':')
             {
-                let file = format!("{path}.function.toml");
-                if icon_button(ui, "inspect", "Open this function in an inspector of its own").clicked() {
+                let file = format!("{path}{}", if is_code { ".wgsl" } else { FUNCTION_FILE });
+                if !is_code && icon_button(ui, "inspect", "Open this function in an inspector of its own").clicked() {
                     self.outgoing.push(request(&MaterialRequest::Open { path: file.clone() }));
                 }
                 if icon_button(ui, "go-to-file", "Open the function's file in a text editor").clicked() {
                     self.outgoing.push(request(&MaterialRequest::OpenFile { path: file }));
                 }
+            }
+            if is_code {
+                return; // code: nothing to fit or lay out
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if icon_button(ui, "screen-full", "Fit: show the whole graph (or double-click the background)").clicked() {
@@ -1068,6 +1179,10 @@ impl MaterialInspector {
         }
         ui.separator();
 
+        if self.code().is_some() {
+            self.code_view(ui);
+            return;
+        }
         let Some(mut graph) = self.graph().cloned() else {
             ui.weak("Nothing to draw: the file didn't parse (see Errors).");
             return;
@@ -1333,7 +1448,7 @@ impl MaterialInspector {
     /// in a body in that). `None` in a compiled stage, or in an engine
     /// function (`engine:…`, not a file here).
     fn layout_target(&self) -> Option<LayoutTarget> {
-        if self.mode != Mode::Authored {
+        if self.mode != Mode::Authored || self.code().is_some() {
             return None;
         }
         let mut target = LayoutTarget { file: None, prefix: String::new() };
@@ -1601,7 +1716,7 @@ impl MaterialInspector {
                  numbered, not named. The comments are this material's names.",
             );
             let text = annotate_wgsl(&compiled.wgsl, &compiled.slots, &compiled.textures);
-            ui.add(egui::Label::new(RichText::new(text).monospace()).selectable(true));
+            ui.add(code_text::code(ui, &text));
         });
     }
 
@@ -1776,6 +1891,18 @@ const TAB_ICON: f32 = 15.0;
 /// Codicon `name`'s glyph (`?` if the font lacks it).
 fn icon(name: &str) -> char {
     icons::by_name(name).unwrap_or('?')
+}
+
+/// `1st`, `2nd`, `11th`.
+fn ordinal(n: u32) -> String {
+    let end = match (n % 100, n % 10) {
+        (11..=13, _) => "th",
+        (_, 1) => "st",
+        (_, 2) => "nd",
+        (_, 3) => "rd",
+        _ => "th",
+    };
+    format!("{n}{end}")
 }
 
 /// A button showing Codicon `name`, saying `tip` on hover.
@@ -2098,6 +2225,32 @@ mod tests {
         assert_eq!(app.crumbs.len(), 1);
         app.receive(&INSPECTION.replace(r#""path":"functions/glow""#, r#""path":"functions/other""#));
         assert!(app.crumbs.is_empty());
+
+        // The function in code: the call seen until a variable's picked.
+        const CODE: &str = r#"[{"path":"functions/glow","graph":{"nodes":[],"outputs":[]},"code":"let é = a;\nlet b = é;","variables":[
+            {"id":"glow:é#0","start":4,"end":6},{"id":"glow:b#0","start":15,"end":16,"repeats":true}]}]"#;
+        let mut coded: serde_json::Value = serde_json::from_str(INSPECTION).unwrap();
+        coded["inspection"]["functions"] = serde_json::from_str(CODE).unwrap();
+        app.receive(&coded.to_string());
+        app.enter(&pre);
+        app.tab = Tab::Graph;
+        let told = |app: &mut MaterialInspector| {
+            frame(&ctx, app);
+            let last = app.take_outgoing().into_iter().rfind(|m| m.starts_with(r#"{"type":"block""#))?;
+            serde_json::from_str::<serde_json::Value>(&last).unwrap()["preview"]["node"].as_str().map(str::to_owned)
+        };
+        assert_eq!(told(&mut app).as_deref(), Some("pre"));
+        let pick = |app: &MaterialInspector, id: &str, time| Some(PickedVariable { crumbs: app.crumbs.clone(), id: id.into(), time });
+        app.variable = pick(&app, "glow:é#0", 0);
+        assert_eq!(told(&mut app).as_deref(), Some("pre/glow:é#0"));
+        app.variable = pick(&app, "glow:b#0", 2);
+        assert_eq!(told(&mut app).as_deref(), Some("pre/glow:b#0@2"));
+        // Edited, it's gone: the call again.
+        app.receive(&coded.to_string().replace("glow:b#0", "glow:c#0"));
+        assert_eq!(told(&mut app).as_deref(), Some("pre"));
+        assert_eq!([1, 2, 3, 11, 12, 21, 113].map(ordinal), ["1st", "2nd", "3rd", "11th", "12th", "21st", "113th"]);
+        app.receive(INSPECTION);
+        app.crumbs.clear();
 
         app.mode = Mode::Compiled(0);
         assert!(app.graph().unwrap().node("v0").is_some());

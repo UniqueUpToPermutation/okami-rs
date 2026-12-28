@@ -142,7 +142,7 @@ fn stage_input(domain: ShaderKind, stage: Stage, name: &str) -> Option<String> {
     }
 }
 
-fn wgsl_type(ty: Type) -> &'static str {
+pub(super) fn wgsl_type(ty: Type) -> &'static str {
     match ty {
         Type::F32 => "f32",
         Type::Vec2 => "vec2<f32>",
@@ -199,6 +199,16 @@ pub fn generate(compiled: &CompiledMaterial) -> String {
     if uses_lights(compiled) {
         out.push_str(LIGHT_HELPERS);
     }
+    let code = || compiled.functions.iter().enumerate().filter_map(|(at, f)| Some((at as u32, f.wgsl.as_ref()?)));
+    if code().any(|(_, f)| f.samples) {
+        out.push_str(SAMPLE_HELPERS);
+    }
+    for (at, wgsl) in code() {
+        let _ = write!(out, "\n{}\n", wgsl.text.trim());
+        if wgsl.samples && compiled.vertex.as_ref().is_some_and(|g| calls(&g.block, at)) {
+            let _ = write!(out, "\n{}\n", wgsl.per_vertex().1.trim());
+        }
+    }
     if uses_stage(compiled, &["world_tangent", "world_bitangent"]) {
         out.push_str(TANGENT_HELPERS);
     }
@@ -216,7 +226,9 @@ pub fn generate(compiled: &CompiledMaterial) -> String {
     out
 }
 
-const LIGHT_HELPERS: &str = "
+/// What the compiler writes into a shader that lights: which way a light
+/// is from a point, and how much of it gets there.
+pub const LIGHT_HELPERS: &str = "
 fn okami_light_direction(light: OkamiLight, position: vec3<f32>) -> vec3<f32> {
     if light.kind == 0u {
         return normalize(-light.direction);
@@ -234,6 +246,28 @@ fn okami_light_attenuation(light: OkamiLight, position: vec3<f32>) -> f32 {
     return fade * fade / (d * d + 1.0);
 }
 ";
+
+/// What functions in WGSL read textures with: `okami_sample`; per vertex,
+/// where there are no derivatives, the top mip.
+pub(super) const SAMPLE_HELPERS: &str = "
+fn okami_sample(image: texture_2d<f32>, uv: vec2<f32>) -> vec4<f32> {
+    return textureSample(image, material_sampler, uv);
+}
+
+fn okami_sample_top(image: texture_2d<f32>, uv: vec2<f32>) -> vec4<f32> {
+    return textureSampleLevel(image, material_sampler, uv, 0.0);
+}
+";
+
+/// Whether `block` calls function `function`.
+fn calls(block: &[Instr], function: u32) -> bool {
+    block.iter().any(|i| match &i.kind {
+        InstrKind::Call { function: called, .. } => *called == function,
+        InstrKind::ForEach { body, .. } => calls(body, function),
+        InstrKind::Branch { then, otherwise, .. } => calls(then, function) || calls(otherwise, function),
+        InstrKind::Op { .. } => false,
+    })
+}
 
 const TANGENT_HELPERS: &str = "
 fn okami_sign(w: f32) -> f32 {
@@ -253,7 +287,7 @@ fn uses_stage(compiled: &CompiledMaterial, names: &[&str]) -> bool {
     }
     fn block(b: &[Instr], names: &[&str]) -> bool {
         b.iter().any(|i| match &i.kind {
-            InstrKind::Op { args, .. } => args.iter().any(|a| operand(a, names)),
+            InstrKind::Op { args, .. } | InstrKind::Call { args, .. } => args.iter().any(|a| operand(a, names)),
             InstrKind::ForEach { init, body, next } => {
                 operand(init, names) || operand(next, names) || block(body, names)
             }
@@ -272,10 +306,12 @@ fn uses_lights(compiled: &CompiledMaterial) -> bool {
         b.iter().any(|i| match &i.kind {
             InstrKind::ForEach { .. } => true,
             InstrKind::Op { op, .. } => op.starts_with("light_"),
+            InstrKind::Call { .. } => false,
             InstrKind::Branch { then, otherwise, .. } => block(then) || block(otherwise),
         })
     }
     compiled.stages().any(|(_, g)| block(&g.block))
+        || compiled.functions.iter().any(|f| f.wgsl.as_ref().is_some_and(|w| w.light_helpers))
 }
 
 /// The fixed varyings of each domain with a vertex stage, then the graph's.
@@ -466,7 +502,7 @@ fn needed<'a>(block: &[Instr], outputs: impl Iterator<Item = &'a Operand>) -> Ve
     }
     fn instr_reads(instr: &Instr, into: &mut HashSet<u32>) {
         match &instr.kind {
-            InstrKind::Op { args, .. } => args.iter().for_each(|a| reads(a, into)),
+            InstrKind::Op { args, .. } | InstrKind::Call { args, .. } => args.iter().for_each(|a| reads(a, into)),
             InstrKind::ForEach { init, body, next } => {
                 reads(init, into);
                 reads(next, into);
@@ -496,27 +532,34 @@ struct Writer<'c> {
     compiled: &'c CompiledMaterial,
     stage: Stage,
     types: HashMap<u32, Type>,
+    /// The instructions giving a struct: which function's.
+    structs: HashMap<u32, u32>,
     out: String,
 }
 
 impl<'c> Writer<'c> {
     fn new(compiled: &'c CompiledMaterial, stage: Stage, graph: &StageGraph) -> Self {
-        fn collect(block: &[Instr], types: &mut HashMap<u32, Type>) {
+        fn collect(block: &[Instr], types: &mut HashMap<u32, Type>, calls: &mut HashMap<u32, u32>) {
             for instr in block {
                 types.insert(instr.id, instr.ty);
                 match &instr.kind {
-                    InstrKind::ForEach { body, .. } => collect(body, types),
+                    InstrKind::ForEach { body, .. } => collect(body, types, calls),
                     InstrKind::Branch { then, otherwise, .. } => {
-                        collect(then, types);
-                        collect(otherwise, types);
+                        collect(then, types, calls);
+                        collect(otherwise, types, calls);
+                    }
+                    InstrKind::Call { function, .. } => {
+                        calls.insert(instr.id, *function);
                     }
                     InstrKind::Op { .. } => {}
                 }
             }
         }
         let mut types = HashMap::new();
-        collect(&graph.block, &mut types);
-        Self { compiled, stage, types, out: String::new() }
+        let mut structs = HashMap::new();
+        collect(&graph.block, &mut types, &mut structs);
+        structs.retain(|_, f| compiled.functions[*f as usize].wgsl.as_ref().is_some_and(|w| w.returns_struct));
+        Self { compiled, stage, types, structs, out: String::new() }
     }
 
     fn block(&mut self, block: &[Instr], depth: usize) {
@@ -528,6 +571,17 @@ impl<'c> Writer<'c> {
                 InstrKind::Op { op, args } => {
                     let expr = self.op(op, args, instr.ty);
                     let _ = writeln!(self.out, "{pad}let {v}: {ty} = {expr};");
+                }
+                InstrKind::Call { function, args } => {
+                    let function = &self.compiled.functions[*function as usize];
+                    let args: Vec<String> =
+                        function.inputs.iter().zip(args).map(|(input, arg)| self.widened(arg, input.ty)).collect();
+                    let name = match &function.wgsl {
+                        Some(w) if w.samples && self.stage == Stage::Vertex => w.per_vertex().0,
+                        Some(w) => w.name.clone(),
+                        None => String::new(),
+                    };
+                    let _ = writeln!(self.out, "{pad}let {v} = {name}({});", args.join(", "));
                 }
                 InstrKind::ForEach { init, body, next } => {
                     let n = format!("n{}", instr.id);
@@ -575,7 +629,16 @@ impl<'c> Writer<'c> {
             Base::Item(f) => (format!("item{f}"), Type::Light),
             Base::Literal(c) => (literal(c), c.ty()),
         };
-        for part in &operand.path {
+        let mut path = operand.path.as_slice();
+        if let (Base::Value(n), Some((output, rest))) = (&operand.base, path.split_first())
+            && let Some(function) = self.structs.get(n)
+        {
+            let outputs = &self.compiled.functions[*function as usize].outputs;
+            ty = outputs.iter().find(|(name, _)| name == output).map_or(Type::F32, |(_, ty)| *ty);
+            e = format!("{e}.{output}");
+            path = rest;
+        }
+        for part in path {
             if ty == Type::Light {
                 ty = ops::light_field(part).unwrap_or(Type::F32);
                 e = format!("{e}.{part}");

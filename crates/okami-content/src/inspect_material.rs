@@ -25,12 +25,12 @@ use okami_asset::{
     graph::{
         self, Base, CompiledMaterial, Constant, Field, FunctionGraph, GeneratorError, GeneratorFile, Split, FunctionGraphs, FunctionSource, Graph, GraphError,
         Input, InputDefault, Instr, InstrKind, Library, MaterialGraph, Node, OUT, Operand, ParamDefault, Per, Ref,
-        Stage, StageGraph, Type, Typed, check_function_partly, check_material_partly, operand_text, ops, output_stage,
+        Stage, StageGraph, Type, Typed, Variable, check_function_partly, check_material_partly, operand_text, ops, output_stage,
     },
     import::{material::SHADERS, texture::picture_field},
 };
 use okami_protocol::material::{
-    CompiledInspection, InspectedComment, InspectedFunction, InspectedGeneratorOutput, InspectedGraph, InspectedNode, InspectedOutput,
+    CompiledInspection, InspectedComment, InspectedFunction, InspectedGeneratorOutput, InspectedGraph, InspectedNode, InspectedOutput, InspectedVariable,
     InspectedParameter, InspectedPort, InspectedSlot, InspectedTexture, InspectedValue, InspectionError,
     MaterialInspection, PortSource,
 };
@@ -692,6 +692,11 @@ fn functions<S: FunctionSource>(graph: &Graph, library: &Library<S>) -> Vec<Insp
                 described.layout = graph_.layout.clone();
                 described.comments = graph_.comments.iter().map(comment).collect();
                 function.graph = Some(described);
+                if let Some(code) = &graph_.wgsl {
+                    function.code = Some(code.source.clone());
+                    let variable = |v: Variable| InspectedVariable { id: v.id, start: v.start, end: v.end, repeats: v.repeats };
+                    function.variables = code.variables().into_iter().map(variable).collect();
+                }
                 calls(&graph_.graph, &mut paths);
             }
             Err(err) => function.error = Some(err),
@@ -726,7 +731,7 @@ fn compiled_inspection(compiled: &CompiledMaterial, out: &Path, path: &str) -> C
         key: compiled.key.clone(),
         text: compiled.text.clone(),
         wgsl: compiled.wgsl.clone(),
-        stages: compiled.stages().map(|(stage, g)| (stage.name().to_owned(), stage_graph(g, &types))).collect(),
+        stages: compiled.stages().map(|(stage, g)| (stage.name().to_owned(), stage_graph(g, &types, &compiled.functions))).collect(),
         slots: compiled.uniforms.iter().chain(&compiled.instance).map(slot).collect(),
         textures: compiled
             .textures
@@ -744,8 +749,8 @@ fn compiled_inspection(compiled: &CompiledMaterial, out: &Path, path: &str) -> C
 
 /// A compiled stage as a graph: an instruction is a node (`v3`), its
 /// arguments its inputs (named as the op names them).
-fn stage_graph(stage: &StageGraph, types: &CompiledTypes) -> InspectedGraph {
-    let mut graph = block(&stage.block, types);
+fn stage_graph(stage: &StageGraph, types: &CompiledTypes, functions: &[std::sync::Arc<FunctionGraph>]) -> InspectedGraph {
+    let mut graph = block(&stage.block, types, functions);
     graph.outputs = stage.outputs.iter().map(|(name, operand)| port(name, operand, types)).collect();
     graph
 }
@@ -757,15 +762,35 @@ struct CompiledTypes {
     uniforms: Vec<Type>,
     instance: Vec<Type>,
     varyings: Vec<Type>,
+    /// The outputs of what gives a struct (a WGSL function's call).
+    outputs: BTreeMap<u32, Vec<(String, Type)>>,
 }
 
 impl CompiledTypes {
     fn new(compiled: &CompiledMaterial) -> Self {
+        fn walk_calls(block: &[Instr], compiled: &CompiledMaterial, into: &mut BTreeMap<u32, Vec<(String, Type)>>) {
+            for instr in block {
+                match &instr.kind {
+                    InstrKind::Op { .. } => {}
+                    InstrKind::Call { function, .. } => {
+                        let function = &compiled.functions[*function as usize];
+                        if function.wgsl.as_ref().is_some_and(|w| w.returns_struct) {
+                            into.insert(instr.id, function.outputs.clone());
+                        }
+                    }
+                    InstrKind::ForEach { body, .. } => walk_calls(body, compiled, into),
+                    InstrKind::Branch { then, otherwise, .. } => {
+                        walk_calls(then, compiled, into);
+                        walk_calls(otherwise, compiled, into);
+                    }
+                }
+            }
+        }
         fn walk(block: &[Instr], values: &mut BTreeMap<u32, Type>) {
             for instr in block {
                 values.insert(instr.id, instr.ty);
                 match &instr.kind {
-                    InstrKind::Op { .. } => {}
+                    InstrKind::Op { .. } | InstrKind::Call { .. } => {}
                     InstrKind::ForEach { body, .. } => walk(body, values),
                     InstrKind::Branch { then, otherwise, .. } => {
                         walk(then, values);
@@ -782,6 +807,7 @@ impl CompiledTypes {
         };
         for (_, stage) in compiled.stages() {
             walk(&stage.block, &mut types.values);
+            walk_calls(&stage.block, compiled, &mut types.outputs);
         }
         types
     }
@@ -798,7 +824,15 @@ impl CompiledTypes {
             Base::Item(_) => Some(Type::Light),
             Base::Literal(c) => Some(c.ty()),
         }?;
-        operand.path.iter().try_fold(base, |ty, part| match ty {
+        let mut path = operand.path.as_slice();
+        let mut base = base;
+        if let (Base::Value(n), Some((output, rest))) = (&operand.base, path.split_first())
+            && let Some(outputs) = self.outputs.get(n)
+        {
+            base = outputs.iter().find(|(name, _)| name == output)?.1;
+            path = rest;
+        }
+        path.iter().try_fold(base, |ty, part| match ty {
             Type::Light => ops::light_field(part),
             _ if ty.width().is_some() => Type::float(part.len()),
             _ => None,
@@ -812,7 +846,11 @@ fn port(name: &str, operand: &Operand, types: &CompiledTypes) -> InspectedPort {
     let own = Operand { base: operand.base.clone(), path: Vec::new() };
     let ty = types.of(&own).map(|t| t.name().to_owned()).unwrap_or_default();
     let from = match &operand.base {
-        Base::Value(n) => PortSource::Node { node: format!("v{n}"), output: OUT.to_owned(), path },
+        Base::Value(n) => {
+            let mut path = path;
+            let output = if types.outputs.contains_key(n) && !path.is_empty() { path.remove(0) } else { OUT.to_owned() };
+            PortSource::Node { node: format!("v{n}"), output, path }
+        }
         Base::Uniform(n) => PortSource::Parameter { name: format!("s{n}"), path },
         Base::Instance(n) => PortSource::Parameter { name: format!("i{n}"), path },
         Base::Texture(n) => PortSource::Parameter { name: format!("texture{n}"), path },
@@ -830,7 +868,7 @@ fn port(name: &str, operand: &Operand, types: &CompiledTypes) -> InspectedPort {
     }
 }
 
-fn block(instrs: &[Instr], types: &CompiledTypes) -> InspectedGraph {
+fn block(instrs: &[Instr], types: &CompiledTypes, functions: &[std::sync::Arc<FunctionGraph>]) -> InspectedGraph {
     let nodes = instrs
         .iter()
         .map(|instr| {
@@ -847,15 +885,20 @@ fn block(instrs: &[Instr], types: &CompiledTypes) -> InspectedGraph {
                         .collect();
                     (op.clone(), inputs, None)
                 }
+                InstrKind::Call { function, args } => {
+                    let function = &functions[*function as usize];
+                    let inputs = function.inputs.iter().zip(args).map(|(i, a)| port(&i.name, a, types)).collect();
+                    (function.wgsl.as_ref().map(|w| w.name.clone()).unwrap_or_default(), inputs, None)
+                }
                 InstrKind::ForEach { init, body, next } => {
-                    let mut inner = block(body, types);
+                    let mut inner = block(body, types, functions);
                     inner.outputs = vec![port("acc", next, types)];
                     let lights = Operand { base: Base::Stage("lights".to_owned()), path: Vec::new() };
                     ("for_each".to_owned(), vec![port("over", &lights, types), port("init", init, types)], Some(inner))
                 }
                 InstrKind::Branch { condition, then, then_value, otherwise, else_value } => {
-                    let mut inner = block(then, types);
-                    inner.nodes.extend(block(otherwise, types).nodes);
+                    let mut inner = block(then, types, functions);
+                    inner.nodes.extend(block(otherwise, types, functions).nodes);
                     inner.outputs = vec![port("then", then_value, types), port("else", else_value, types)];
                     ("branch".to_owned(), vec![port("condition", condition, types)], Some(inner))
                 }
@@ -864,7 +907,12 @@ fn block(instrs: &[Instr], types: &CompiledTypes) -> InspectedGraph {
                 id: format!("v{}", instr.id),
                 doc: ops::builtin(&op).map(|o| o.doc.to_owned()).unwrap_or_default(),
                 op,
-                outputs: vec![InspectedOutput { name: OUT.to_owned(), ty: instr.ty.name().to_owned() }],
+                outputs: match types.outputs.get(&instr.id) {
+                    Some(outputs) => {
+                        outputs.iter().map(|(n, t)| InspectedOutput { name: n.clone(), ty: t.name().to_owned() }).collect()
+                    }
+                    None => vec![InspectedOutput { name: OUT.to_owned(), ty: instr.ty.name().to_owned() }],
+                },
                 inputs,
                 stages: Vec::new(),
                 body: body.map(Box::new),

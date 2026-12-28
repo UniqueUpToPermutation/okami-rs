@@ -100,7 +100,8 @@ The patch editor (egui-snarl) and the `okami` desktop app were removed on
     pin centre to label and title indent; `TITLE_TOP`, `SUBTITLE_TOP`,
     `HEADER_HEIGHT`, `ROW_HEIGHT`), `NodeHeader { icon, title, subtitle }`,
     `node_stroke`, `CanvasText` (sharp text on the zoomed scene; `label`
-    allocates the zoom-1 size and draws it sharp), `draw_curve`, `line`,
+    allocates the zoom-1 size and draws it sharp; `wrapped`, `selectable`:
+    never an egui text widget in a node, it blurs zoomed in), `draw_curve`, `line`,
     `type_color` (the workstream viewer's hash colour per Rust type).
   - **Gotcha:** text has no width in a headless test context (glyphs
     aren't measured yet), so a test that needs sizes allocates fixed ones.

@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 
 use okami_asset::graph::{
-    ENGINE_FUNCTIONS, EngineOnly, FunctionGraph, GraphError, InputDefault, Library, MaterialGraph, check_function,
+    EngineOnly, FunctionGraph, FunctionGraphs, GraphError, InputDefault, Library, MaterialGraph, engine_functions,
     check_material, compile_keys, compile_material,
 };
 
@@ -16,6 +16,9 @@ fn show(errors: &[GraphError]) -> String {
 fn library(files: &[(&str, &str)]) -> Library<BTreeMap<String, String>> {
     Library::new(files.iter().map(|(p, t)| (p.to_string(), t.to_string())).collect())
 }
+
+/// A shading model as a graph, with a `for_each` over the lights.
+const SHADING: (&str, &str) = ("functions/blinn_phong", include_str!("files/blinn_phong.function.toml"));
 
 /// `text` read, checked and compiled: the keys of the blocks compiling it
 /// built (a call's: its function's, prefixed with the call's).
@@ -33,22 +36,24 @@ fn has(keys: &[String], key: &str) -> bool {
 #[test]
 fn the_engines_functions_read_and_check() {
     let library = Library::new(EngineOnly);
-    for (path, text) in ENGINE_FUNCTIONS {
-        let function = FunctionGraph::parse(text).unwrap_or_else(|e| panic!("{path}: {}", show(&e)));
-        check_function(&function, &library).unwrap_or_else(|e| panic!("{path}: {}", show(&e)));
+    let all = engine_functions();
+    assert!(all.len() > 20 && all.contains(&"engine:functions/noise".to_owned()), "{all:?}");
+    for path in &all {
+        let function = library.function(path).unwrap_or_else(|e| panic!("{path}: {e}"));
+        assert!(!function.outputs.is_empty(), "{path}");
     }
     assert!(library.dependencies().is_empty(), "the engine's aren't files");
 }
 
 #[test]
 fn a_call_is_a_composite_of_the_functions_blocks() {
-    let library = Library::new(EngineOnly);
+    let library = library(&[SHADING]);
     let text = r#"
 domain = "mesh"
 [parameters]
 tint = { type = "vec3", default = [1.0, 0.5, 0.25] }
 [nodes]
-lit = { op = "engine:functions/lambert", base_color = "tint", normal = "world_normal" }
+lit = { op = "functions/blinn_phong", base_color = "tint", normal = "world_normal" }
 [output]
 color = "lit.color.rgb"
 "#;
@@ -118,9 +123,10 @@ color = { op = "mul", a = [1.0, 1.0, 1.0], b = { op = "add", a = "pulse", b = "t
 #[test]
 fn functions_call_functions_and_calls_in_bodies_expand() {
     let library = library(&[
+        SHADING,
         (
             "functions/shade",
-            "[inputs]\nc = \"vec3\"\n[outputs]\ncolor = \"vec3\"\n[nodes]\nl = { op = \"engine:functions/lambert\", base_color = \"c\", normal = \"world_normal\" }\n[output]\ncolor = \"l\"\n",
+            "[inputs]\nc = \"vec3\"\n[outputs]\ncolor = \"vec3\"\n[nodes]\nl = { op = \"functions/blinn_phong\", base_color = \"c\", normal = \"world_normal\" }\n[output]\ncolor = \"l\"\n",
         ),
         (
             "functions/split",
@@ -151,7 +157,7 @@ color = "sum"
     assert!(has(&keys, "outer/l/light"), "a call inside a function: two prefixes: {keys:?}");
     assert!(has(&keys, "outer.color"), "{keys:?}");
     assert!(has(&keys, "sum/parts/light") && has(&keys, "sum/parts.cold"), "a call in a body: {keys:?}");
-    assert_eq!(library.dependencies(), ["functions/shade", "functions/split"]);
+    assert_eq!(library.dependencies(), ["functions/blinn_phong", "functions/shade", "functions/split"]);
 }
 
 #[test]
@@ -194,7 +200,9 @@ fn broken_and_missing_functions_are_named() {
         errors("functions/../secret"),
         ["node `x`: `functions/../secret`: `functions/../secret` isn't a path in the content folder"]
     );
-    assert!(errors("engine:functions/fancy")[0].starts_with("node `x`: `engine:functions/fancy`: the engine has no such function (it has engine:functions/unlit, engine:functions/lambert"));
+    assert!(errors("engine:functions/fancy")[0].starts_with("node `x`: `engine:functions/fancy`: the engine has no such function (it has engine:functions/blinn_phong, "));
+    assert!(errors("engine:functions/fancy")[0].contains("engine:functions/lambert"), "those in WGSL too");
+    assert!(errors("engine:functions/fancy")[0].contains("engine:functions/noise"), "and in Rust");
 }
 
 #[test]
