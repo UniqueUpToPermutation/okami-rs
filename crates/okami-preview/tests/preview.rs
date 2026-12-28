@@ -393,6 +393,42 @@ fn a_node_inside_a_textures_function_is_seen() {
     std::fs::remove_dir_all(&folder).ok();
 }
 
+/// A variable of a function in code: drawn on the ball, and again when the
+/// file changes; a texture's functions run as Rust, which says so.
+#[test]
+fn a_variable_of_a_function_is_seen() {
+    let code = "fn lit(a: vec3<f32>, n: vec3<f32>) -> vec3<f32> { //= color\n    let up = n.y * 0.5 + 0.5;\n    return a * up;\n}\n";
+    let dir = folder(
+        "variable",
+        &[
+            ("lit.wgsl", code),
+            ("m.gen.toml", &material("mesh", "", "{ op = \"functions/lit\", a = [1.0, 0.0, 0.0], n = \"world_normal\" }")),
+            ("t.gen.toml", "[generators.a]\nsize = 32\n[generators.a.nodes]\nb = { op = \"engine:functions/noise\", p = \"uv\" }\n[generators.a.outputs.out]\nkind = \"texture\"\nvalue = \"b.value\"\n"),
+        ],
+    );
+    std::fs::create_dir_all(dir.join("functions")).unwrap();
+    std::fs::rename(dir.join("lit.wgsl"), dir.join("functions/lit.wgsl")).unwrap();
+    let mut p = preview(&dir, "m.gen.toml").unwrap();
+    let red = settle(&mut p);
+    let show = |p: &mut _, node: &str| -> Result<(), String> {
+        let p: &mut Previewing = p;
+        p.preview.command(Command::Show { output: None, node: Some(node.into()) });
+        p.preview.bake_if_asked().expect("asked")
+    };
+    assert_eq!(show(&mut p, "output.material.color/lit:up#0"), Ok(()));
+    let up = settle(&mut p);
+    save("variable_up", &up);
+    let ([r, g, b, ..], was) = (at(&up, 0.5, 0.35), at(&red, 0.5, 0.35));
+    assert!(g > 60 && r.abs_diff(g) < 12 && g.abs_diff(b) < 12 && was[1] < 30, "grey where it was red: {r} {g} {b}, {was:?}");
+    let err = show(&mut p, "output.material.color/lit:down#0").unwrap_err();
+    assert!(err.contains("`down` isn't in the code"), "{err}");
+    let mut t = preview(&dir, "t.gen.toml").unwrap();
+    settle(&mut t);
+    let err = show(&mut t, "b/noise:cell#0").unwrap_err();
+    assert!(err.contains("where a material calls it"), "{err}");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 /// A texture's node: baked on its own when asked, a card per output of
 /// it; one making no texture is said, and the last bake stays.
 #[test]

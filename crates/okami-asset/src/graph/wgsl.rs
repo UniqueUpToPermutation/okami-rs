@@ -142,7 +142,7 @@ fn stage_input(domain: ShaderKind, stage: Stage, name: &str) -> Option<String> {
     }
 }
 
-fn wgsl_type(ty: Type) -> &'static str {
+pub(super) fn wgsl_type(ty: Type) -> &'static str {
     match ty {
         Type::F32 => "f32",
         Type::Vec2 => "vec2<f32>",

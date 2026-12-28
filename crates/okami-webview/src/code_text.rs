@@ -3,6 +3,8 @@
 //! telling words apart is all it takes; the colours are VS Code's own
 //! default ones, for its light and dark themes.
 
+use std::ops::Range;
+
 use egui::{Color32, FontId, TextFormat, TextStyle, Ui, Visuals, text::LayoutJob};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,6 +32,39 @@ const TYPES: &[&str] = &["array", "atomic", "bool", "f16", "f32", "i32", "ptr", 
 pub fn code(ui: &Ui, code: &str) -> egui::Label {
     let font = TextStyle::Monospace.resolve(ui.style());
     egui::Label::new(layout(code, font, ui.visuals())).selectable(true)
+}
+
+/// As [`code`], with places in it to click (`places`: their bytes, in
+/// order), one of them `picked`: the place clicked or double-clicked now.
+pub fn code_to_pick(ui: &mut Ui, text: &str, places: &[Range<usize>], picked: Option<usize>) -> Option<(usize, egui::Response)> {
+    let label = code(ui, text).wrap_mode(egui::TextWrapMode::Extend).sense(egui::Sense::click());
+    let (origin, galley, response) = label.layout_in_ui(ui);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, text));
+    let chars = |byte: usize| egui::text::CCursor::new(text.get(..byte).map_or(0, |t| t.chars().count()));
+    let place = |i: usize| {
+        let from = galley.pos_from_cursor(chars(places[i].start));
+        let to = galley.pos_from_cursor(chars(places[i].end));
+        from.union(to).translate(origin.to_vec2())
+    };
+    if let Some(picked) = picked.filter(|p| *p < places.len()) {
+        ui.painter().rect_filled(place(picked).expand2(egui::vec2(2.0, 0.0)), 3.0, ui.visuals().selection.bg_fill);
+    }
+    let under = response.hover_pos().or(response.interact_pointer_pos()).and_then(|pointer| {
+        let at = galley.cursor_from_pos(pointer - origin).index.0;
+        let byte = text.char_indices().nth(at).map_or(text.len(), |(b, _)| b);
+        let i = places.partition_point(|p| p.end < byte);
+        // (Between two names a letter apart, it may be the next one.)
+        (i..places.len().min(i + 2)).find(|i| place(*i).contains(pointer))
+    });
+    if let Some(i) = under {
+        let place = place(i);
+        ui.painter().hline(place.x_range(), place.bottom(), egui::Stroke::new(1.0, ui.visuals().text_color()));
+    }
+    let color = ui.visuals().text_color();
+    egui::text_selection::LabelSelectionState::label_text_selection(ui, &response, origin, galley, color, egui::Stroke::NONE);
+    let i = under?;
+    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    (response.clicked() || response.double_clicked()).then_some((i, response))
 }
 
 fn layout(code: &str, font: FontId, visuals: &Visuals) -> LayoutJob {
@@ -173,6 +208,53 @@ mod tests {
         assert_eq!(kind_of(rust, "in"), Kind::Keyword);
         assert_eq!((kind_of(rust, "0"), kind_of(rust, "5")), (Kind::Number, Kind::Number));
         assert_eq!(kind_of(rust, "default"), Kind::Attribute);
+    }
+
+    /// A click on a name that can be picked gives that one, past letters of
+    /// several bytes too; beside it, nothing.
+    #[test]
+    fn a_name_is_picked_where_its_clicked() {
+        let text = "let é = 1.0;\nlet deep = é * 2.0;";
+        let places: Vec<Range<usize>> = text.match_indices("é").chain(text.match_indices("deep")).map(|(i, m)| i..i + m.len()).collect();
+        let mut places = places;
+        places.sort_by_key(|p| p.start);
+        let ctx = egui::Context::default();
+        let click = |at: egui::Pos2| {
+            let mut got = None;
+            let button = |pressed| egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            };
+            for events in [vec![], vec![egui::Event::PointerMoved(at)], vec![button(true)], vec![button(false)], vec![]] {
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 200.0))),
+                    events,
+                    ..Default::default()
+                };
+                let mut out = ctx.run_ui(input, |ui| {
+                    got = got.take().or(code_to_pick(ui, text, &places, None).map(|(i, _)| i));
+                });
+                out.textures_delta.clear();
+            }
+            got
+        };
+        // Where each letter is: monospace, so by its column.
+        let (mut wide, mut high) = (0.0, 0.0);
+        let mut out = ctx.run_ui(Default::default(), |ui| {
+            let font = TextStyle::Monospace.resolve(ui.style());
+            let galley = ui.painter().layout_no_wrap("m\nm".into(), font, Color32::WHITE);
+            (wide, high) = (galley.size().x, galley.size().y / 2.0);
+        });
+        out.textures_delta.clear();
+        let at = |line: f32, column: f32| egui::pos2((column + 0.5) * wide, (line + 0.5) * high);
+        assert_eq!(click(at(0.0, 4.0)), Some(0));
+        assert_eq!(click(at(1.0, 4.0)), Some(1), "its first letter");
+        assert_eq!(click(at(1.0, 7.0)), Some(1), "its last");
+        assert_eq!(click(at(1.0, 11.0)), Some(2));
+        assert_eq!(click(at(1.0, 1.0)), None, "`let`");
+        assert_eq!(click(at(1.0, 9.0)), None, "`=`");
     }
 
     /// Selecting and copying gives the code itself, however odd it is.

@@ -25,12 +25,12 @@ use okami_asset::{
     graph::{
         self, Base, CompiledMaterial, Constant, Field, FunctionGraph, GeneratorError, GeneratorFile, Split, FunctionGraphs, FunctionSource, Graph, GraphError,
         Input, InputDefault, Instr, InstrKind, Library, MaterialGraph, Node, OUT, Operand, ParamDefault, Per, Ref,
-        Stage, StageGraph, Type, Typed, check_function_partly, check_material_partly, operand_text, ops, output_stage,
+        Stage, StageGraph, Type, Typed, Variable, check_function_partly, check_material_partly, operand_text, ops, output_stage,
     },
     import::{material::SHADERS, texture::picture_field},
 };
 use okami_protocol::material::{
-    CompiledInspection, InspectedComment, InspectedFunction, InspectedGeneratorOutput, InspectedGraph, InspectedNode, InspectedOutput,
+    CompiledInspection, InspectedComment, InspectedFunction, InspectedGeneratorOutput, InspectedGraph, InspectedNode, InspectedOutput, InspectedVariable,
     InspectedParameter, InspectedPort, InspectedSlot, InspectedTexture, InspectedValue, InspectionError,
     MaterialInspection, PortSource,
 };
@@ -692,7 +692,11 @@ fn functions<S: FunctionSource>(graph: &Graph, library: &Library<S>) -> Vec<Insp
                 described.layout = graph_.layout.clone();
                 described.comments = graph_.comments.iter().map(comment).collect();
                 function.graph = Some(described);
-                function.code = graph_.wgsl.as_ref().map(|w| w.source.clone());
+                if let Some(code) = &graph_.wgsl {
+                    function.code = Some(code.source.clone());
+                    let variable = |v: Variable| InspectedVariable { id: v.id, start: v.start, end: v.end, repeats: v.repeats };
+                    function.variables = code.variables().into_iter().map(variable).collect();
+                }
                 calls(&graph_.graph, &mut paths);
             }
             Err(err) => function.error = Some(err),

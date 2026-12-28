@@ -4455,6 +4455,17 @@ dependencies on every run, as its macOS tests failed and only a run that passed 
 failure. Not by `cache-on-failure: true` (2026-12-25: a half-filled cache would stay): the tests are built in
 a step of their own, and saving is allowed after it (`CACHE_ON_FAILURE`, which rust-cache reads at the job's end).
 
+## 2026-12-27: A variable of a function, seen
+
+Owner: functions in code, but "I still like the ability to be able to look at the output of a variable in the properties
+window". ([materials](../design/materials.md) §2.6.)
+
+- **Clicked in the inspector's code, not at the cursor of a text editor**: the inspector knows which material and which call,
+  and the engine's functions have no file to put a cursor in.
+- **A copy of the function that records the value**, not one cut short with a `return` there: a loop's later rounds and a
+  helper called twice can be looked at too, and "not reached" is known.
+- **naga picks the type**: the ways to make a colour of it are tried until one checks, instead of working types out ourselves.
+
 ## 2026-12-27: The engine's functions in Rust
 
 Owner: "do the conversion". ([materials](../design/materials.md) §2.5.)

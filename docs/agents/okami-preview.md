@@ -43,7 +43,10 @@ OKAMI_PREVIEW_OUT=/some/dir cargo test -p okami-preview   # and save each frame 
   bake staying; a node inside a function is `call/node`, as that call
   computes it (`graph::inline_call` replaces the call by the function's
   nodes, `call__node`: `view_node` does it for a material, `drawn` before
-  a texture's bake); a mesh's nodes aren't shown; all done by
+  a texture's bake); a variable of a function in code is
+  `call/<function>:<name>#<which>@<time>` (`graph::view_variable`: a call
+  of a copy recording it, given to `load_graph` beside the graph; not in
+  textures); a mesh's nodes aren't shown; all done by
   `bake_if_asked`), `quit` (the
   vscode-link workstream says it when stdin
   closes; also accepted on stdin).

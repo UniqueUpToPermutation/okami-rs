@@ -2722,6 +2722,7 @@ mod tests {
                 comments: Vec::new(),
             }),
             code: None,
+            variables: Vec::new(),
             error: None,
         }]
     }

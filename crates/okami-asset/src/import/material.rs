@@ -100,10 +100,18 @@ fn broken(errors: Vec<GraphError>) -> ContentError {
 /// A material graph already parsed (perhaps changed: [`load_graph`]):
 /// compiled, its shader shared, its material file made.
 pub(crate) fn compile_parsed(material: &MaterialGraph, cx: &CompileContext) -> Result<MaterialFile, ContentError> {
+    compile_with(material, &Library::new(ContextFunctions(cx)), cx)
+}
+
+fn compile_with(
+    material: &MaterialGraph,
+    functions: &Library<ContextFunctions>,
+    cx: &CompileContext,
+) -> Result<MaterialFile, ContentError> {
     let Some(kind) = material.domain.shader() else {
         return Err(ContentError::Invalid(format!("domain `{}` makes a texture, not a material", material.domain)));
     };
-    let compiled = graph::compile_material(material, &Library::new(ContextFunctions(cx))).map_err(broken)?;
+    let compiled = graph::compile_material(material, functions).map_err(broken)?;
     let shader = format!("{SHADERS}/{}", compiled.key);
     cx.share(&format!("{shader}.shader"), shader::compiled_file(kind, registry_source(&compiled))?)?;
 
@@ -250,10 +258,22 @@ impl Importer for MaterialImporter {
 /// `material` (a graph in memory, not a file: the preview's view of a
 /// node, [`graph::view_node`]) compiled with `root`'s functions and loaded
 /// through `cx`, as [`load_file`](super::load_file) loads a file of
-/// `root`: its shader kept in `cx` as a generated file.
-pub fn load_graph(root: &std::path::Path, material: &MaterialGraph, cx: &LoadContext) -> Result<Material, ContentError> {
+/// `root`: its shader kept in `cx` as a generated file. `variable`: the
+/// function it calls at [`graph::VARIABLE`], if it's a view of a variable
+/// ([`graph::view_variable`]).
+pub fn load_graph(
+    root: &std::path::Path,
+    material: &MaterialGraph,
+    variable: Option<std::rc::Rc<graph::FunctionGraph>>,
+    cx: &LoadContext,
+) -> Result<Material, ContentError> {
     let compile = CompileContext::new(root);
-    let file = compile_parsed(material, &compile)?;
+    let mut functions = Library::new(ContextFunctions(&compile));
+    if let Some(variable) = variable {
+        functions = functions.with(graph::VARIABLE, variable);
+    }
+    let file = compile_with(material, &functions, &compile)?;
+    drop(functions);
     for (path, bytes) in compile.finish().shared {
         cx.add_generated(&path, bytes);
     }

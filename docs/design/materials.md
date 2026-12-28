@@ -535,9 +535,6 @@ fn wrapped(
   chosen by `if`s in one; loops over the scene's lights are right). A
   small fixed loop is safer written out.
 
-**Next:** seeing a variable of the file on the material ball (the cursor
-on a `let`, a preview-only copy of the shader that outputs it).
-
 ### 2.5 The engine's functions in Rust (built, 2026-12-27)
 
 A function that textures use too has to run on the CPU and on the GPU.
@@ -570,7 +567,33 @@ pub fn checker(#[default(uv)] uv: Vec2, #[default([8.0, 8.0])] cells: Vec2) -> f
   what's made of it: it multiplies a sine by 43758, so a last bit that
   differs is another number, and a pattern may differ between a baked
   texture and a material (as it did as a graph).
-- Nothing inside one can be previewed (they have no nodes).
+- Its variables can be seen where a material calls it (§2.6), not where a
+  texture does.
+
+### 2.6 Seeing a variable (built, 2026-12-27)
+
+Step into a call of a function in WGSL or Rust in the inspector and click
+a variable: Properties draws it on the material ball, as that call
+computes it (the call itself, until one is picked). A number or bool is
+grey, a vec2 red and green, a vec3 its colour, a vec4 its rgb.
+
+- **Where it's clicked matters.** Where a statement sets it (`let d =`,
+  `light +=`): its value after that. Where it's read: what's read. A
+  field (`item.color`) can be clicked; a whole struct has no colour.
+- **Which time.** Code in a loop or a helper may run a place more than
+  once: the bar over the code picks the 1st, the 2nd... (in `lambert`, by
+  light). **Magenta**: the code doesn't get there, for that pixel.
+- **How:** a copy of the function records the value where it's written
+  into a private variable, and a function around it returns that instead
+  (okami-asset `graph/variable.rs`; `view_variable`). Only the preview
+  compiles it, and only the call looked at uses it.
+- **In Rust**, a place is matched to the WGSL made from it by counting
+  where its name is written, a fixed `for`'s body once per step; where the
+  counts differ (`TAU`, a number in the WGSL) it can't be clicked.
+- **Not in a texture**: it's baked by the compiled Rust, which has no
+  such copy.
+- It's named by its function, name and count (`lit/ggx:denom#1@0`), so an
+  edit elsewhere in the file keeps it, drawn again when saved.
 
 ## 3. Domains and outputs (Proposal)
 

@@ -127,6 +127,12 @@ impl<S: FunctionSource> Library<S> {
         Self { source, loaded: RefCell::default(), checking: RefCell::default(), read: RefCell::default() }
     }
 
+    /// `function` at `path`, instead of what a file there says.
+    pub fn with(self, path: &str, function: Rc<FunctionGraph>) -> Self {
+        self.loaded.borrow_mut().insert(path.to_owned(), Ok(function));
+        self
+    }
+
     /// The project's function files read so far (`functions/lambert`),
     /// sorted; the engine's aren't files.
     pub fn dependencies(&self) -> Vec<String> {

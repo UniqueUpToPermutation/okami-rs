@@ -7,7 +7,9 @@
 use glam::{Vec2, Vec3, Vec4};
 use okami_asset::{
     env_brdf, functions,
-    graph::{EngineOnly, FunctionGraphs, LIGHT_HELPERS, Library, Type, Value},
+    graph::{
+        EngineOnly, FunctionGraphs, LIGHT_HELPERS, Library, MaterialGraph, Type, Value, WgslFunction, view_variable,
+    },
 };
 use okami_visual::Gpu;
 
@@ -40,6 +42,11 @@ fn vec3(v: Vec3) -> String {
 /// What `function` returns, a surface facing +Y at the origin seen from
 /// straight above, for each of `calls` (its arguments).
 fn run(gpu: &Gpu, function: &str, calls: &[&str], scene: &Scene) -> Vec<Vec3> {
+    let wgsl = Library::new(EngineOnly).function(&format!("engine:functions/{function}")).unwrap().wgsl.clone().unwrap();
+    run_code(gpu, &wgsl, calls, scene)
+}
+
+fn run_code(gpu: &Gpu, wgsl: &WgslFunction, calls: &[&str], scene: &Scene) -> Vec<Vec3> {
     // Read from an array, as the renderer's are: with an `if i == 0u` per
     // light, Metal's compiler (macOS 27) gave every round of the loop the last.
     let lights: String = scene
@@ -57,7 +64,6 @@ fn run(gpu: &Gpu, function: &str, calls: &[&str], scene: &Scene) -> Vec<Vec3> {
             )
         })
         .collect();
-    let wgsl = Library::new(EngineOnly).function(&format!("engine:functions/{function}")).unwrap().wgsl.clone().unwrap();
     let calls: Vec<String> = calls.iter().map(|args| format!("vec4<f32>({}({args}), 0.0)", wgsl.name)).collect();
     let source = format!(
         "struct OkamiLight {{ position: vec3<f32>, kind: u32, color: vec3<f32>, intensity: f32, direction: vec3<f32>, range: f32, shadow: u32 }}
@@ -217,6 +223,57 @@ fn shading_follows_the_lights() {
     let fade = (1.0 - (2.0f32 / 4.0).powi(4)).powi(2) / (4.0 + 1.0);
     assert!(close(lambert(vec![lamp]), Vec3::splat(fade)));
     assert!(close(lambert(vec![Light { range: 1.0, ..lamp }]), Vec3::ZERO), "out of range");
+}
+
+/// Variables of the engine's functions, seen as the inspector does: what
+/// each is, where it's written, which time round.
+#[test]
+fn a_variable_is_seen_as_the_code_computes_it() {
+    let gpu = gpu();
+    let magenta = Vec3::new(1.0, 0.0, 1.0);
+    let of = |function: &str, inputs: &str, variable: &str, args: &str, scene: &Scene| {
+        let text = format!(
+            "domain = \"mesh\"\n[nodes]\nf = {{ op = \"engine:functions/{function}\", {inputs} }}\n[output]\ncolor = [1.0, 1.0, 1.0]\n"
+        );
+        let material = MaterialGraph::parse(&text).unwrap();
+        let (_, seeing) = view_variable(&material, &Library::new(EngineOnly), &format!("f/{function}:{variable}"))
+            .unwrap_or_else(|e| panic!("{function}:{variable}: {e}"));
+        run_code(&gpu, seeing.wgsl.as_ref().unwrap(), &[args], scene)[0]
+    };
+
+    // Two lights: from above, white; turned 60 degrees, red.
+    let red = Light { color: Vec3::X, direction: Vec3::new(0.0, -0.5, 0.866_025_4), ..ABOVE };
+    let scene = Scene { lights: vec![ABOVE, red], ambient: 0.25, table: Vec2::new(0.9, 0.1) };
+    let cook = |variable: &str| {
+        of("cook_torrance", "base_color = [1.0, 0.5, 0.0]", variable, "vec3<f32>(1.0, 0.5, 0.0), 0.0, 0.5, UP, AT, UP, 1.0", &scene)
+    };
+    for (variable, is) in [
+        ("base_color#0", Vec3::new(1.0, 0.5, 0.0)),        // an input
+        ("rough#0", Vec3::splat(0.5)),                     // a number: grey
+        ("table#0", Vec3::new(0.9, 0.1, 0.0)),             // a vec2
+        ("table.y#0", Vec3::splat(0.1)),                   // part of it
+        ("n_dot_l#0@0", Vec3::splat(1.0)),                 // by light
+        ("n_dot_l#0@1", Vec3::splat(0.5)),
+        ("n_dot_l#0@2", magenta),                          // there are two
+        ("item.color#0@1", Vec3::X),                       // a struct's field
+        ("light#0", Vec3::ZERO),                           // as it's declared
+        ("i#0@1", Vec3::splat(1.0)),                       // a loop's own
+    ] {
+        let seen = cook(variable);
+        assert!(close(seen, is), "{variable}: {seen}, not {is}");
+    }
+    // Where it's added to, after; where it's returned, all of it.
+    let (first, both) = (cook("light#1@0"), cook("light#1@1"));
+    assert!(first.x > 0.5 && both.x > first.x && close(both.with_x(0.0), first.with_x(0.0)), "{first}, then red's: {both}");
+    assert!(close(cook("light#2"), both));
+
+    // A function in Rust: the same by its Rust's names, a fixed loop by step.
+    let fbm = |variable: &str| of("fbm", "p = \"uv\"", variable, "vec2<f32>(0.3, 0.6), 0.5, 2.0", &Scene::default());
+    for (step, is) in [1.5, 1.75].into_iter().enumerate() {
+        assert!(close(fbm(&format!("weight#1@{}", step + 1)), Vec3::splat(is)), "after octave {}", step + 1);
+    }
+    assert!(close(fbm("amplitude#2@1"), Vec3::splat(0.5)), "read by the second octave");
+    assert!(close(fbm("weight#1@5"), magenta), "there are five");
 }
 
 /// Each function written in Rust, at 64 points: what its WGSL makes on the

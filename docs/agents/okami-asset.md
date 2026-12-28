@@ -96,6 +96,9 @@ depend on this crate and find each other by its tags.
     the inspector), and `run`, which `eval.rs` calls (`WgslFunction::cpu`).
     `functions/math.rs` is WGSL's maths in Rust, by `eval.rs`'s formulas.
     Changing what one computes: raise `GeneratorImporter::VERSION`.
+  - `variable.rs`: **a variable of a function in code, seen** (materials.md §2.6):
+    `WgslFunction::variables` finds the places, `seeing` makes the copy that records one
+    (`view.rs`'s `view_variable` calls it in place of the function).
   - `wgsl_function.rs`: **functions in WGSL** (materials.md §2.4): `parse` reads the
     signature with naga into a `FunctionGraph` whose `wgsl` is set and whose
     graph is empty. Every consumer of a function's graph must look at `wgsl`

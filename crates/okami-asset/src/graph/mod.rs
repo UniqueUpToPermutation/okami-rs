@@ -54,6 +54,7 @@ mod generator;
 mod library;
 pub mod ops;
 mod types;
+mod variable;
 mod view;
 mod wgsl;
 mod wgsl_function;
@@ -87,7 +88,8 @@ pub(crate) use bake::srgb_to_linear;
 pub(crate) use compile::fnv1a;
 pub use domain::{Domain, Resolution, TextureOverride, TextureSettings};
 pub use types::{Constant, Type};
-pub use view::{inline_call, view_node};
+pub use variable::{NOT_REACHED, Variable};
+pub use view::{VARIABLE, inline_call, is_variable, view_node, view_variable};
 pub use wgsl::{LIGHT_HELPERS, has_vertex_stage, output_stage};
 pub use wgsl_function::{OnCpu, WgslFunction};
 

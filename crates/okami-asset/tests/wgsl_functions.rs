@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 
 use okami_asset::graph::{
-    CompiledMaterial, Constant, FunctionGraph, InputDefault, Library, MaterialGraph, Type, compile_material, view_node,
+    CompiledMaterial, Constant, FunctionGraph, FunctionGraphs, InputDefault, Library, MaterialGraph, Type, VARIABLE, compile_material, view_node, view_variable,
 };
 
 const GLOW: &str = "\
@@ -141,4 +141,98 @@ fn a_calls_output_is_seen_but_nothing_inside() {
     let seen = view_node(&material, &functions, "g", Some("amount")).unwrap();
     assert!(compile_material(&seen, &functions).unwrap().wgsl.contains(".amount"));
     assert!(view_node(&material, &functions, "g/lifted", None).unwrap_err().contains("written in code"));
+}
+
+/// Code with every kind of statement, and what's in each place found.
+#[test]
+fn variables_are_found_where_they_can_be_seen() {
+    let code = "\
+const LIFT: f32 = 0.5;
+struct Pair { a: f32, glow: vec2<f32> };
+fn half(x: f32) -> f32 { return x * LIFT; } // x
+fn glow(tint: vec3<f32>, on: bool) -> vec3<f32> {
+    var pair = Pair(1.0, tint.xy);
+    pair.a += half(tint.x);
+    if on { return tint; } else if pair.a > 2.0 { let deep = pair.glow; pair.a = deep.x; }
+    for (var i = 0u; i < 3u; i++) {
+        switch i { case 1u: { continue; } default: { pair.glow.x = f32(i); } }
+        var n = 2;
+        loop { if n == 0 { break; } n--; continuing { let late = n; } }
+        while n < 2 { n += 1; }
+    }
+    /* tint */ let v = vec4<f32>(tint, pair.a);
+    return v.xyz;
+}
+";
+    let glow = parse(code).unwrap();
+    let wgsl = glow.wgsl.as_ref().unwrap();
+    let found = wgsl.variables();
+    let ids: Vec<&str> = found.iter().map(|v| v.id.as_str()).collect();
+    for v in &found {
+        let what = v.id.split_once(':').unwrap().1.split('#').next().unwrap();
+        assert_eq!(&code[v.start..v.end], what.rsplit('.').next().unwrap(), "{}", v.id);
+    }
+    for id in ["half:x#1", "half:LIFT#0", "glow:tint#0", "glow:on#1", "glow:pair.glow.x#0", "glow:late#0", "glow:i#3", "glow:v.xyz#0"] {
+        assert!(ids.contains(&id), "{id} in {ids:?}");
+    }
+    assert!(!ids.iter().any(|id| id.contains("Pair") || id.contains(":half") || id.contains("vec")), "{ids:?}");
+    let repeats = |id: &str| found.iter().find(|v| v.id == id).unwrap().repeats;
+    assert!(repeats("half:x#1") && repeats("glow:n#0") && repeats("glow:i#0") && !repeats("glow:v#0") && !repeats("glow:deep#0"));
+
+    // Each compiles, but for what isn't a colour.
+    let material = MaterialGraph::parse(
+        "domain = \"mesh\"\n[nodes]\ng = { op = \"functions/glow\", tint = [1.0, 0.0, 0.0], on = true }\n[output]\ncolor = \"g\"\noffset = \"g\"\n",
+    )
+    .unwrap();
+    let files = [("functions/glow.wgsl", code)];
+    let mut refused = Vec::new();
+    for id in &ids {
+        match view_variable(&material, &library(&files), &format!("g/{id}@1")) {
+            Ok((graph, function)) => {
+                let made = compile_material(&graph, &library(&files).with(VARIABLE, function)).unwrap();
+                assert!(made.wgsl.contains("okami_view_left = 1;"), "{id}");
+            }
+            Err(e) => {
+                assert!(e.contains("isn't a number"), "{id}: {e}");
+                refused.push(*id);
+            }
+        }
+    }
+    assert!(!refused.is_empty() && refused.iter().all(|id| id.starts_with("glow:pair#")), "{refused:?}");
+    let gone = view_variable(&material, &library(&files), "g/glow:nope#0").unwrap_err();
+    assert!(gone.contains("`nope` isn't in the code any more"), "{gone}");
+}
+
+/// Every place offered in the engine's functions can be seen.
+#[test]
+fn the_engines_variables_are_seen() {
+    let functions = library(&[]);
+    for path in okami_asset::graph::engine_functions() {
+        let function = functions.function(&path).unwrap();
+        let Some(code) = &function.wgsl else { continue };
+        let given: String = function
+            .inputs
+            .iter()
+            .filter(|i| i.default.is_none())
+            .map(|i| format!(", {} = {}", i.name, ["", "0.5", "[0.5, 0.5]", "[0.5, 0.5, 0.5]"][i.ty.width().unwrap()]))
+            .collect();
+        let material =
+            MaterialGraph::parse(&format!("domain = \"mesh\"\n[nodes]\nf = {{ op = \"{path}\"{given} }}\n[output]\ncolor = [1.0, 1.0, 1.0]\n")).unwrap();
+        let variables = code.variables();
+        assert!(!variables.is_empty(), "{path}");
+        for v in &variables {
+            match view_variable(&material, &functions, &format!("f/{}", v.id)) {
+                Ok(_) => {}
+                // A light, or a struct of the function's.
+                Err(e) => assert!(e.contains("isn't a number"), "{path} {}: {e}", v.id),
+            }
+        }
+        // Rust and its WGSL count the same: nothing's missing but numbers
+        // written in (`TAU`).
+        let inputs = function.inputs.iter().filter(|i| variables.iter().any(|v| v.id.ends_with(&format!(":{}#0", i.name)))).count();
+        assert_eq!(inputs, function.inputs.len(), "{path}");
+        let sets = code.source.matches("let ").count();
+        let set = |v: &&okami_asset::graph::Variable| ["let ", "let mut "].iter().any(|l| code.source[..v.start].ends_with(l));
+        assert_eq!(variables.iter().filter(set).count(), sets, "{path}: every `let`");
+    }
 }

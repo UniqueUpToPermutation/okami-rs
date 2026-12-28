@@ -99,19 +99,7 @@ pub(super) fn parse(name: &str, text: &str) -> Result<FunctionGraph, Vec<GraphEr
     let tokens = tokens(&text);
     let outline = Outline::of(&text, &tokens, name).map_err(|(at, message)| one(format!("line {}: {message}", line(&text, at))))?;
 
-    let whole = format!("{text}\n{DECLARED}{LIGHT_HELPERS}");
-    let module = naga::front::wgsl::parse_str(&whole)
-        .map_err(|e| one(located(&text, e.location(&whole).map(|l| l.line_number), e.message().to_owned())))?;
-    valid::Validator::new(valid::ValidationFlags::all(), valid::Capabilities::default()).validate(&module).map_err(|e| {
-        // What's wrong is in the innermost error; the outer ones say where.
-        let mut message = e.as_inner().to_string();
-        let mut source = std::error::Error::source(e.as_inner());
-        while let Some(inner) = source {
-            message = format!("{message}: {inner}");
-            source = inner.source();
-        }
-        one(located(&text, e.location(&whole).map(|l| l.line_number), message))
-    })?;
+    let module = check(&text).map_err(one)?;
 
     let Some((_, function)) = module.functions.iter().find(|(_, f)| f.name.as_deref() == Some(name)) else {
         return Err(one(format!("no `fn {name}`: the function called is the one named as the file")));
@@ -181,6 +169,25 @@ pub(super) fn parse(name: &str, text: &str) -> Result<FunctionGraph, Vec<GraphEr
     })
 }
 
+/// `text` read and checked by naga, with what a function may use. An error
+/// has its line.
+pub(super) fn check(text: &str) -> Result<naga::Module, String> {
+    let whole = format!("{text}\n{DECLARED}{LIGHT_HELPERS}");
+    let module = naga::front::wgsl::parse_str(&whole)
+        .map_err(|e| located(text, e.location(&whole).map(|l| l.line_number), e.message().to_owned()))?;
+    valid::Validator::new(valid::ValidationFlags::all(), valid::Capabilities::default()).validate(&module).map_err(|e| {
+        // What's wrong is in the innermost error; the outer ones say where.
+        let mut message = e.as_inner().to_string();
+        let mut source = std::error::Error::source(e.as_inner());
+        while let Some(inner) = source {
+            message = format!("{message}: {inner}");
+            source = inner.source();
+        }
+        located(text, e.location(&whole).map(|l| l.line_number), message)
+    })?;
+    Ok(module)
+}
+
 const VALUES: &str = "an f32, a vec2<f32> to vec4<f32> or a bool";
 
 const DERIVATIVES: &[&str] = &[
@@ -227,7 +234,7 @@ fn default(written: &str, ty: Type) -> Option<InputDefault> {
 // ---- the file's outline ---------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Kind {
+pub(super) enum Kind {
     Name,
     Number,
     /// One character.
@@ -237,15 +244,15 @@ enum Kind {
 }
 
 #[derive(Debug, Clone, Copy)]
-struct Token {
-    kind: Kind,
-    start: usize,
-    end: usize,
+pub(super) struct Token {
+    pub kind: Kind,
+    pub start: usize,
+    pub end: usize,
 }
 
 /// The file's words: enough to find its own names and its `//=` notes.
 /// What's wrong with it is naga's to say.
-fn tokens(text: &str) -> Vec<Token> {
+pub(super) fn tokens(text: &str) -> Vec<Token> {
     let bytes = text.as_bytes();
     let mut out = Vec::new();
     let mut i = 0;

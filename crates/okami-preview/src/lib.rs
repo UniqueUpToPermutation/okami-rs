@@ -52,7 +52,7 @@ use okami_visual::{
     TextString,
     okami_asset::{
         Font, Material, Registry, Resource, ShaderKind,
-        graph::{Domain, Folder, GeneratorFile, Library, Made, Part, Split, inline_call, view_node},
+        graph::{Domain, Folder, GeneratorFile, Library, Made, Part, Split, inline_call, is_variable, view_node, view_variable},
         import::{CompileContext, ContentError, GeneratorBuild},
         mesh::MeshGeometry,
     },
@@ -592,11 +592,15 @@ fn drawn(source: &Source, assets: &Assets, props: &Props, cards: &mut Cards) -> 
         Split::Material(graph) => {
             cards.clear();
             assets.add_shared(build.shared());
-            let graph = match viewing {
-                Some(node) => view_node(&graph, &functions, node, None)?,
-                None => graph,
+            let (graph, variable) = match viewing {
+                Some(path) if is_variable(path) => {
+                    let (graph, function) = view_variable(&graph, &functions, path)?;
+                    (graph, Some(function))
+                }
+                Some(node) => (view_node(&graph, &functions, node, None)?, None),
+                None => (graph, None),
             };
-            let material = assets.material(&source.content, &graph)?;
+            let material = assets.material(&source.content, &graph, variable)?;
             let domain = kind_of(&material)?.into();
             Ok(done(material, domain, None))
         }
