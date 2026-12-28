@@ -69,7 +69,7 @@ use std::{any::TypeId, sync::Arc};
 use okami_block::{
     Block, In, InterfaceKind, Io, Mark, Marked, Merge, MergeMode, Out, Phase, PortType, Ports, Registrar, Unlinked,
 };
-use okami_ecs::{Children, Component, Entity, Parent, Query, Store, WorldTransform};
+use okami_ecs::{Children, Component, Entity, Jump, Name, Parent, Query, Store, World, WorldTransform};
 use okami_geometry::{
     Contact, Flow, Hit, Placed, QueryContext, QueryFilter, Ray, Within, contact, shape_cast,
 };
@@ -233,7 +233,7 @@ impl Block for BodyCommandLinks {
 
 /// What a [`KinematicBody`]'s step did, written by [`MoveKinematicBodies`]:
 /// for the game to set the next velocity from.
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct KinematicMotion {
     /// The desired velocity with what blocked it taken out (landing on a
     /// floor takes out the fall; a wall, the push into it).
@@ -267,7 +267,7 @@ impl Component for KinematicMotion {
 }
 
 /// Something a body met in its step ([`KinematicMotion::contacts`]).
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct KinematicContact {
     /// The entity whose collider it met (a body, or a piece of the level).
     pub other: Entity,
@@ -686,7 +686,9 @@ impl<'a> Solver<'a> {
     fn deepest(&self, offset: Vec3, cx: &mut QueryContext) -> Option<(Option<u64>, Contact)> {
         let mut deepest: Option<(Option<u64>, Contact)> = None;
         self.world.contacts(&self.shape.translated(offset), cx, |part, c| {
-            if c.depth > 1e-5 && deepest.is_none_or(|(_, d)| c.depth > d.depth) {
+            // (As deep in two: the lower id, however the level's tree is.)
+            let deeper = |(id, d): (Option<u64>, Contact)| c.depth > d.depth || (c.depth == d.depth && part.last() < id);
+            if c.depth > 1e-5 && deepest.is_none_or(deeper) {
                 deepest = Some((part.last(), c));
             }
             Flow::Continue
@@ -892,18 +894,33 @@ pub struct MoveKinematicBodies {
     pub transforms: Out<Store<Transform>>,
     #[output]
     pub motions: Out<Store<KinematicMotion>>,
+    /// Teleported: put there, not moved (it isn't drawn on its way).
+    #[output]
+    pub jumps: Out<Store<Jump>>,
     /// Velocities: the record of what each goes at.
     #[output]
     pub velocities: Out<Store<KinematicBody>>,
     /// Bodies warned about having no `Collider`, so once each.
     #[state]
     warned: HashSet<Entity>,
+    /// Bodies warned about being local, though a shared one met them: once each.
+    #[state]
+    warned_local: HashSet<Entity>,
+}
+
+/// The bodies a shared one ([`okami_ecs::Server`]) met that are local. Each program moves
+/// its own of those, so they'd be somewhere else in each, and the shared one with them.
+fn local_bodies_met(world: &World, entity: Entity, met: &[KinematicContact]) -> Vec<Entity> {
+    if met.is_empty() || world.is_local(entity) {
+        return Vec::new();
+    }
+    met.iter().map(|c| c.other).filter(|&e| world.get::<KinematicBody>(e).is_some() && world.is_local(e)).collect()
 }
 
 #[okami_block::block]
 impl Block for MoveKinematicBodies {
     fn process(&mut self, io: &Io) {
-        let dt = io.read(self.step).dt;
+        let SimStep { dt, index, .. } = *io.read(self.step);
         let (bodies, parents, children, collision) =
             (io.read(self.bodies), io.read(self.parents), io.read(self.children), io.read(self.collision));
         let (parents, children) = (parents.view(), children.view());
@@ -941,6 +958,7 @@ impl Block for MoveKinematicBodies {
             if let Some(&to) = teleports.get(&entity) {
                 transforms.set(entity, Transform { translation: to, ..*transform });
                 motions.set(entity, KinematicMotion::default());
+                io.write(self.jumps).set(entity, Jump(index));
                 if velocity != body.velocity {
                     velocities.set(entity, KinematicBody { velocity, ..*body });
                 }
@@ -1033,6 +1051,16 @@ impl Block for MoveKinematicBodies {
                 let local = parent_world.inverse().transform_vector3(motion.moved);
                 if local.is_finite() {
                     transforms.set(entity, Transform { translation: transform.translation + local, ..*transform });
+                }
+            }
+            for other in view.world().map_or_else(Vec::new, |world| local_bodies_met(world, entity, &motion.contacts)) {
+                if self.warned_local.insert(other) {
+                    let name = |e| view.world().and_then(|w| w.get::<Name>(e)).map_or_else(|| format!("{e:?}"), |n| format!("{:?}", n.0));
+                    log::warn!(
+                        "kinematic: {} is marked Server and met {}, which moves and isn't: playing together, each program would have it somewhere else. Mark it Server too",
+                        name(entity),
+                        name(other)
+                    );
                 }
             }
             motions.set(entity, motion);
@@ -1170,6 +1198,25 @@ mod tests {
 
     fn contact_with(m: &KinematicMotion, id: u64) -> Option<KinematicContact> {
         m.contacts.iter().copied().find(|c| c.other == Entity::from_bits(id))
+    }
+
+    #[test]
+    fn a_shared_body_that_meets_a_local_one_says_so() {
+        let mut world = World::new();
+        let mut spawn = |server: bool, body: bool| {
+            let e = world.spawn();
+            if server {
+                world.insert(e, okami_ecs::Server::default());
+            }
+            if body {
+                world.insert(e, KinematicBody::default());
+            }
+            e
+        };
+        let (player, crate_, forgotten, wall) = (spawn(true, true), spawn(true, true), spawn(false, true), spawn(false, false));
+        let met = [crate_, forgotten, wall].map(|other| KinematicContact { other, normal: Vec3::X, impulse: 0.0, crushing: false });
+        assert_eq!(local_bodies_met(&world, player, &met), [forgotten]);
+        assert_eq!(local_bodies_met(&world, forgotten, &met), [], "played alone, nothing's marked");
     }
 
     #[test]

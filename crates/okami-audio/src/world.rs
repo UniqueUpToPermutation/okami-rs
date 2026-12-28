@@ -42,10 +42,8 @@ impl AudioWorld {
         self.params.clear();
     }
 
-    /// Wire `from` into `to`: MIDI to MIDI, audio to audio. A `NodeId`
-    /// means its first pin; [`NodeId::SPEAKERS`] is the sound you hear.
-    /// An input takes any number of wires: audio is mixed, MIDI merged in
-    /// time order.
+    /// Wire `from` into `to`. A `NodeId` means its first pin; [`NodeId::SPEAKERS`] is the sound you hear.
+    /// An input takes any number of wires: they're mixed.
     pub fn connect(&mut self, from: impl Into<OutputPin>, to: impl Into<InputPin>) {
         let wire = (from.into(), to.into());
         if !self.wires.contains(&wire) {

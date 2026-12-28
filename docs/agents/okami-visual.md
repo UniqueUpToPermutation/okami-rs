@@ -66,11 +66,11 @@ let root = runtime::root(&Ecs::new(), Target::offscreen(gpu, offscreen), Passes:
 |---|---|
 | `src/lib.rs` | Module list + `pub use` re-exports + crate docs |
 | `src/context.rs` | `RenderContext` (`Arc`, derefs to a `#[doc(hidden)]` `Inner`): GPU, colour/depth formats, every bind group layout, samplers, the white and checker views, one pipeline layout per `ShaderKind`; `GlobalsUniform` |
-| `src/target.rs` | `Target` block (Begin): makes the context, outputs this frame's `FrameTarget` (window: acquire, resize, Suboptimal/Lost/minimised; offscreen: the texture); `WindowSurface` (+ `open`), `OffscreenTarget` (`read_pixels`); tags `CONTEXT`, `TARGET`, `SURFACE` |
+| `src/target.rs` | `AwaitDisplay` block (Begin, first: the window's surface and its next image) and `Target` block (Begin): makes the context, outputs this frame's `FrameTarget` (window: acquire, resize, Suboptimal/Lost/minimised; offscreen: the texture); `WindowSurface` (+ `open`), `OffscreenTarget` (`read_pixels`); tags `CONTEXT`, `TARGET`, `SURFACE` |
 | `src/uploader.rs` | `GpuUploader` block (Begin): 12 inboxes (`Loaded`/`Release` per kind), output `delta: Out<BackendDelta>`; builds backends; materials once their shader and textures are known, rebuilt when one is replaced; pipelines cached per (shader, blend, double-sided) |
 | `src/backend.rs` | The backends (components of the render ECS's asset section; `MeshBackend::bounds`, the mesh's `min`/`max`, for visibility), `Backends`, `BackendDelta`; `Pipelines` (a material's: the main pipeline, and the variants built the first time a pass asks, in `OnceLock`s; shared by materials with the same shader, blend and culling) |
 | `src/frame.rs` | `Frame` block (Parallel): globals uniform, lights uniform (from `LightQuery`), material params packed + uploaded when changed; `FrameInfo` (`views`: a `FrameView` per active view, its target, camera, globals, sky, lights and shadow cascades from its scene; `frustums`: every view's camera frustum then its cascades', `FrustumInfo`, up to `MAX_FRUSTUMS`); `FrameState` keeps GPU state per target; tag `FRAME` |
-| `src/visibility.rs` | Visibility (design/visibility.md): `VisibilitySettings` (`cull`, `show_bounds`: `[modules.render.visibility]`, live through `Frame` into `FrameInfo::visibility`), `ShowBounds` block (the tree as debug drawing, tag `BOUNDS_DRAW`, a second input of `DebugPrep`), `SceneBounds` (plain data: an `okami_geometry::DynamicTree<Entity>` of the world boxes of entities drawing meshes, sprites or text, entity → proxy and the `Source`s its box came from (a mesh, a font), entities waiting for one, every mesh's and font's fingerprint as last seen; `update(changed, assets, drawn)`, `drawn` an entity's `Drawn`: the union of its draws' boxes, or waiting), `BoundsTree` block (six `Changed<..>` (`WorldTransform`, `MeshDraw`, `SkinnedDraw`, `SpriteDraw`, `TextDraw`, `TextString`) + the four kinds' queries + mesh and font backends; keeps `SceneBounds` in its output, tag `BOUNDS`; `mesh_bounds` (skinned grown by `SKINNED_MARGIN`), `SpriteDraw::world_bounds`, `FontLayout::bounds`), `Visible` (a byte per entity index: `TRACKED` + a bit per view; an entity not in the tree is seen by every view), `Visibility` block (`FrameInfo::views` + `BOUNDS` → `Visible`, tag `VISIBLE`; the views' queries side by side on rayon), `MAIN_VIEW`, `cascade_view(i)`, `MAX_VIEWS` |
+| `src/visibility.rs` | Visibility (design/visibility.md): `VisibilitySettings` (`cull`, `show_bounds`: for tests and examples, not in the config; through `Frame` into `FrameInfo::visibility`), `ShowBounds` block (the tree as debug drawing, tag `BOUNDS_DRAW`, a second input of `DebugPrep`), `SceneBounds` (plain data: an `okami_geometry::DynamicTree<Entity>` of the world boxes of entities drawing meshes, sprites or text, entity → proxy and the `Source`s its box came from (a mesh, a font), entities waiting for one, every mesh's and font's fingerprint as last seen; `update(changed, assets, drawn)`, `drawn` an entity's `Drawn`: the union of its draws' boxes, or waiting), `BoundsTree` block (six `Changed<..>` (`WorldTransform`, `MeshDraw`, `SkinnedDraw`, `SpriteDraw`, `TextDraw`, `TextString`) + the four kinds' queries + mesh and font backends; keeps `SceneBounds` in its output, tag `BOUNDS`; `mesh_bounds` (skinned grown by `SKINNED_MARGIN`), `SpriteDraw::world_bounds`, `FontLayout::bounds`), `Visible` (a byte per entity index: `TRACKED` + a bit per view; an entity not in the tree is seen by every view), `Visibility` block (`FrameInfo::views` + `BOUNDS` → `Visible`, tag `VISIBLE`; the views' queries side by side on rayon), `MAIN_VIEW`, `cascade_view(i)`, `MAX_VIEWS` |
 | `src/draws.rs` | `DrawList`: a kind's draws as recorded commands (pipeline, bind groups 1+, buffers, draws), group 0 left to the pass; `replay(encoder, variant)` (a render pass or a bundle's encoder); `PassBundle` and `record` (a list as a bundle for one pass) (a material without the variant draws nothing); `covers_target` (the sky); `entity_id`; tags `SKY_DRAWS`..`TEXT_DRAWS`, `DEBUG_DRAWS`; `Command::Fixed` (a pipeline that isn't a material's: drawn by the main variant only) |
 | `src/debug/mod.rs` | Debug drawing (design/debug-draw.md): `DebugDraw` (only per scene: `scene(root)` → `SceneDraw`, layers `depth_tested`, `on_top`; drawn by the views showing that scene, or the whole world), `DebugLayer` (points, lines, triangles; aabb, box, frustum, axes, circle, sphere, grid), the raw GPU structs; `CollectDebugDraw` (the aggregator: a drained `In<DebugDraw>`, mailed to `DEBUG_DRAW` every step), `DebugDrawLinks` (late: links Parallel `Out<DebugDraw>`s to it), `AwaitDebugDraw` (render Begin: the newest drawing, tag `DEBUG_FRAME`) |
 | `src/debug/prep.rs`, `debug.wgsl` | `DebugPrep` (a prep block, `Passes::debug`): three growing vertex buffers, fixed pipelines (`DrawList::fixed_pipeline`: main variant only), per layer triangles → lines → points; the shader (screen-space line and point quads, antialiased) |
@@ -80,6 +80,7 @@ let root = runtime::root(&Ecs::new(), Target::offscreen(gpu, offscreen), Passes:
 | `src/shadow.rs`, `src/<kind>/renderer.rs` | Shadows (design/render-passes.md, "Shadows"): cascades (`splits` of the camera's view, `cascade`: the light's texel-snapped camera over a slice's sphere, its bias; `MAX_CASCADES`), `ShadowUniform` (every cascade's matrix, far end and bias), `draw_shadow` (a kind's list into each cascade's layer, `Variant::Shadow`), `clear_shadow` (by `Frame`, the layers in use); `<Kind>Renderer` (every kind): a composite of the kind's prep and a sub-block per pass it takes part in (`<Kind>ColorPass`, `<Kind>IdPass`, and for the mesh kinds `MeshShadow`/`SkinnedShadow`, tags `MESH_SHADOW`/`SKINNED_SHADOW`, which `ColorPass` requests) |
 | `src/tonemap.rs`, `src/tonemap.wgsl` | `TonemapPass` block (Parallel, last): a fullscreen triangle reading the HDR image a texel per pixel, times 2^`Camera.exposure`, through `Camera.tonemap` (`none` clips, `reinhard`, `aces`, `agx`, `uncharted2`: Hable's filmic curve, its 2x bias and 11.2 white point), then to the power 1/`Camera.gamma` (1: as tone mapped), into the target, sRGB-encoded by the target if it's an sRGB format, else by the shader; submit, present |
 | `src/runtime.rs` | The `render` engine module (`register`, `RenderModule`, `RenderSettings`), startup block `OpenGpu`, `AwaitDeltas`, `RenderBegin`, `RenderParallel` + `Passes`, `RenderRoot`, `root`, `workstream`/`workstream_with`, `FRAME_DELTA`, `DRAWN` |
+| `src/ticks.rs` | A sim's fixed ticks: `Tick`, `TICKS`, `Playback` (which tick is shown when), how the camera, poses and time blend |
 | `src/scene.rs` | The scene as components (draws, `Pose`, `TextString`, `InstanceValues`, `RenderSceneGlobals` (time, clear colour), `Sky`, `Light`, `MaterialValues` by `(AssetKey, ParamName)`), `RenderSet`, `RenderDelta`, query aliases; `register_components` (scene files: `MeshDraw`, `SkinnedDraw`, `SpriteDraw`, `TextDraw`, `TextString`, `Pose`, `Camera`, `CullCamera`, `Sky`, `Light` by their names, serde with defaults as their `new`; `register` does it for the global registry) |
 | `src/params.rs` | `Param<T>` (`new`, `checked`)/`ParamType`/`ParamKind`/`ParamInfo`; `ParamName` interning, `ParamValue`, `ParamLayout` (naga reflection, `pack`, `write`) + tests |
 | `src/shader.rs` + `material.wgsl` | `GLOBALS_WGSL`, `MATERIAL_WGSL`, `compose`/`compose_with_structs`, `compose_shader(kind, source)` (pub: the whole module a shader compiles as), `reflect_params`, `capture_errors`, `build_shader(ctx, kind, label, source)`, `pipeline(ctx, shader, blend, double_sided, variant)`; `Variant` (`Main`, `Coverage`, `Id`), `ID_FORMAT` |
@@ -149,10 +150,25 @@ see [okami-sim.md](okami-sim.md)), like everything in the scene.
   `okami_ecs::phased(ecs, RenderBegin, RenderParallel, Repeat)`: **the
   scene and the backends live in the workstream's ECS** (the scene a
   mirror of the sim's; the backends in its asset section, by key).
-  - **Begin, `RenderBegin`:** `AwaitDeltas` → `Target` (ordered with
+  - **Begin, `RenderBegin`:** `AwaitDisplay` (the window's next image: up to a refresh of the display, so it comes before what's shown is chosen) → `AwaitDeltas` → `Target` (ordered with
     `r.order`) → `GpuUploader` (linked by the `CONTEXT` tag);
     `AwaitDebugDraw` ordered after `AwaitDeltas` (it looks for the
     debug drawing without waiting: the sim mailed it before the delta).
+    - **With a fixed tick** (a `Tick` came by `TICKS`, `src/ticks.rs`) `AwaitDeltas`
+      doesn't wait for the sim: a frame whenever the display takes one
+      (`SHORTEST_FRAME`, 2 ms, if nothing holds it back), each delta kept in
+      `waiting` until `Playback` says the picture has got to the tick before it.
+      Its `time` output (`WorldTime::between`) says how far between the last two the
+      scene is shown. `root_with_end` has the world keep a frame of history of what
+      moves or fades (`WorldTransform`, `Camera`, `Pose`, `RenderSceneGlobals`, the draws' tints
+      and sizes, `InstanceValues`, `MaterialValues`; and `Jump`), and the
+      queries in `scene.rs` read those as `Shown<T>`: **a new kind reads its transform
+      so too**, or it would jump from tick to tick. How each is blended: `ticks.rs`. A
+      blended `ParamValue` keeps its newest beside (`to`): the world can't know which
+      material a value is for, so `MaterialBackend::pack` takes the newest for the
+      fields that change at once (`at_once`: a parameter's `smooth = false`). Lights'
+      own colours aren't blended yet. Debug drawing is the newest
+      tick's, a little ahead of the scene.
     - `AwaitDeltas` waits for a delta mailed to `FRAME_DELTA`, **with no
       timeout: the thread parks until one comes** (owner, 2026-12-01: no
       redrawing unchanged frames; a resize shows the last frame until the
@@ -582,7 +598,7 @@ globals + parts length. Mapping them back to the user file is a known TODO.
 - Vertices: 4 joints (`u16`) + 4 weights (should sum to 1).
 - Shader: `instance_model(i) * skin_matrix(v, i) * position`; normals the
   same with w = 0 (fine for rotations and uniform scale).
-- A future glTF loader (okami-io) supplies explicit inverse bind matrices.
+- A glTF importer for skins (later, okami-asset) would supply explicit inverse bind matrices.
   `Skeleton` may need an optional override field for them then.
 
 ## Adding a kind

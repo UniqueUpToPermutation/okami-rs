@@ -45,7 +45,7 @@ OKAMI_PREVIEW_OUT=/some/dir cargo test -p okami-preview   # and save each frame 
   nodes, `call__node`: `view_node` does it for a material, `drawn` before
   a texture's bake); a mesh's nodes aren't shown; all done by
   `bake_if_asked`), `quit` (the
-  network workstream says it when stdin
+  vscode-link workstream says it when stdin
   closes; also accepted on stdin).
 - **stdout, events** (`Event`): `loaded { domain, output, outputs }` (at
   the start, after each reload and when another output is shown: the
@@ -79,8 +79,8 @@ OKAMI_PREVIEW_OUT=/some/dir cargo test -p okami-preview   # and save each frame 
   changed. 60 a second at 4K then, measured at the helper's pipes.
 - It runs until stdin closes. Warnings go to stderr (the extension's
   log); `log::error!`s (the renderer's: a shader that doesn't build) are
-  mailed to the network workstream as `error` events by `ErrorLog`
-  (`network.rs`; to stderr before it's up).
+  mailed to the vscode-link workstream as `error` events by `ErrorLog`
+  (`vscode_link.rs`; to stderr before it's up).
 
 ## Workstreams
 
@@ -96,12 +96,12 @@ Code's Workstreams (`src/app.rs`):
  preview  (its own thread, src/blocks.rs)
  ├─ begin     AwaitPreview "await work": commands, frames back, unsent; paces;
  │            frames ──mail──▶ encode
- ├─ parallel  PreviewMaterial "preview material": the Preview; events ──mail──▶ network;
+ ├─ parallel  PreviewMaterial "preview material": the Preview; events ──mail──▶ vscode-link;
  │            assets ──by tag──▶ render's uploader; RenderDelta ──FRAME_DELTA──▶ render
  └─ end       Repeat
  render   (its own thread, src/viewport.rs): the renderer, offscreen, its End
           Readback ──mail──▶ preview; emptied deltas ──DRAWN──▶ PreviewMaterial
- network  (its own thread)
+ vscode-link  (its own thread)
  ├─ begin     AwaitMessages: waits on its one inbox, sorts what came
  ├─ parallel  HandleMessages
  │  ├─ parse commands   ParseCommands ──mail──▶ preview
@@ -110,9 +110,9 @@ Code's Workstreams (`src/app.rs`):
  └─ end       Repeat
  encode   (its own thread)
  ├─ begin     AwaitFrames
- ├─ parallel  JpegEncoder ──mail──▶ network
+ ├─ parallel  JpegEncoder ──mail──▶ vscode-link
  └─ end       Repeat
- stdin    (its own thread)  ReadStdin ──mail──▶ network
+ stdin    (its own thread)  ReadStdin ──mail──▶ vscode-link
 ```
 
 Every thread but the main one is a workstream's (owner, 2026-12-05:
@@ -121,37 +121,37 @@ should be"; reader workstreams chosen over one thread waiting on
 everything, which stdin can't do portably).
 
 - **Shared with the scene editor's helper** (okami-editor, 2026-12-05):
-  the network, stdin and encode workstreams, `Threads` and `ErrorLog`.
+  the link, stdin and encode workstreams, `Threads` and `ErrorLog`.
   Only the command reader is generic (`ParseCommands<C: Commands>`,
-  `add_network::<C>`; `Commands::quit` is what stdin closing says);
-  events travel as JSON lines already made (`NetworkMail::Send(String)`,
-  `NetworkMail::event(&e)`, `NetworkMail::error(message)`), and the encoder
+  `add_vscode_link::<C>`; `Commands::quit` is what stdin closing says);
+  events travel as JSON lines already made (`VsCodeMail::Send(String)`,
+  `VsCodeMail::event(&e)`, `VsCodeMail::error(message)`), and the encoder
   writes `frame` events itself: both programs' `frame` and `error`
   events have the same shape.
-- **network** (`src/network.rs`): everything to and from the outside.
-  One inbox, `NetworkMail`: a block waits on one inbox at a time
+- **vscode-link** (`src/vscode_link.rs`): everything to and from the outside.
+  One inbox, `VsCodeMail`: a block waits on one inbox at a time
   (`Io::wait`), so lines read from stdin, events to write (the
   encoder's frames, the preview's `loaded` and errors) and engine
   snapshots to publish, all come in there. Begin
   waits for mail with no time limit, so the thread sleeps until there's
   work (owner, 2026-12-05: "I don't want the thread to idle"), and sorts
   it onto tagged outputs the Parallel blocks take.
-  `ParseCommands` mails commands through its outbox, `NetworkHandles::commands`:
+  `ParseCommands` mails commands through its outbox, `VsCodeLink::commands`:
   linked to the preview's `AwaitPreview` (the scene editor's helper: its
-  `AwaitEditor`; tests `NetworkHandles::listen`);
+  `AwaitEditor`; tests `VsCodeLink::listen`);
   a line it can't read goes to `WriteStdout` (linked by `HandleMessages`) as an
   `error`; `request_snapshot` isn't a command: it sets `asked` for
   `DescribeEngine`.
 - **stdin** (`ReadStdin`, `add_reader`: the process's stdin, or any
   `BufRead` through `ReadStdin::from(source)`, as the tests' pipes): one line per step, blocked until it
-  comes, mailed as `NetworkMail::Line`; at the end `Closed`, and it stops
+  comes, mailed as `VsCodeMail::Line`; at the end `Closed`, and it stops
   asking for steps. A read of stdin can't be cancelled portably, so
   stopping doesn't wait for this thread (`Threads::start(.., join:
   false)`): it ends with the process.
 - **encode** (`src/encode.rs`): `AwaitFrames` hands on **every** frame
   (not `AwaitMail`, which keeps only the newest: a frame skipped would
   never be acknowledged, and the preview would stall with it in flight).
-  `JpegEncoder` mails each as a `frame` event to the network's inbox
+  `JpegEncoder` mails each as a `frame` event to the link's inbox
   (`engine.connect_mail`); one that fails is an `error` and goes back
   as `unsent`, which `AwaitPreview` counts as acknowledged.
   `EncodeHandles` gives its `frames` inbox and `unsent` outbox, linked
@@ -178,11 +178,11 @@ everything, which stdin can't do portably).
   `WorkstreamThread`s (`Threads`) and mails the engine's snapshot when
   `revision()` changes, until `quit` (set by `AwaitPreview`); then it
   halts every thread (waking waits) and joins all but stdin's.
-- Tests: `network::tests` (lines → commands, a bad line → an error
+- Tests: `vscode_link::tests` (lines → commands, a bad line → an error
   line, closed → `quit` once; the engine on stdout: nothing until
   `request_snapshot`, then `hello` and the snapshot, a new snapshot at
   once, again when asked, no second `hello`), `encode::tests` (every
-  frame encoded and written by the network), `tests/app.rs` (the
+  frame encoded and written by the link), `tests/app.rs` (the
   program built by `app::build` and run, its stdin a pipe: `hello`, a
   snapshot with the five workstreams and **no mail link to outside the
   engine**, `loaded`, 512² frames while acknowledged, no errors, `quit`
@@ -190,11 +190,11 @@ everything, which stdin can't do portably).
 - **VS Code, through the same pipes** (owner, 2026-12-05: "What about
   communication with vscode? That should also be handled in the network
   workstream"; then "Could we do stuff through stdin/stdout?", over a
-  socket of its own): **`DescribeEngine`** in the network's Parallel
+  socket of its own): **`DescribeEngine`** in the link's Parallel
   phase. Quiet until the first `request_snapshot` on stdin (the
   extension writes it when it starts the program, so one run by hand
   prints no snapshots); then `hello` (okami-protocol's `ClientMessage`,
-  app name from `add_network(.., app)`) and the newest snapshot
+  app name from `add_vscode_link(.., app)`) and the newest snapshot
   (`okami_vscode::graph`), a new one whenever the main thread publishes
   one, and the newest again on each `request_snapshot`. Its lines go out
   through `WriteStdout`, among the events. No socket, no reader
@@ -333,7 +333,7 @@ preview · <file>`; its session goes when it stops.
   Every other scene has the studio sky (`studio.material`), a
   key and a fill light. `Orbit::home(domain)` is each domain's start
   (the stage is by `okami_asset::graph::Domain`).
-- `src/network.rs`, `src/encode.rs`: the workstreams (above).
+- `src/vscode_link.rs`, `src/encode.rs`: the workstreams (above).
 - `src/bin/okami-material-preview.rs`: the arguments, the logger,
   `app::build(..).run()`.
 - `tests/preview.rs` (the `Preview` with a render workstream stepped by

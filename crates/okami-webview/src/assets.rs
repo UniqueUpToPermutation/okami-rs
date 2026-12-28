@@ -375,9 +375,9 @@ pub fn part_glyph(kind: PartKind) -> (char, Color32) {
 
 /// A scene part (an animation, state machine or behaviour) as the content
 /// browser and the pickers show one: no preview, so a flat row, its icon
-/// left of its name (its section says what kind it is). `path` (its
-/// [`crate::inside::part_path`]) shows on hover.
-pub fn part_row(ui: &mut Ui, path: &str, kind: PartKind, name: &str, selected: bool, width: f32) -> Response {
+/// left of its name (its section says what kind it is). `tip` (its
+/// [`crate::inside::part_path`], say) shows on hover.
+pub fn part_row(ui: &mut Ui, tip: &str, kind: PartKind, name: &str, selected: bool, width: f32) -> Response {
     let (rect, response) = ui.allocate_exact_size(vec2(width, PART_ROW), Sense::click());
     if ui.is_rect_visible(rect) {
         let visuals = ui.visuals().clone();
@@ -396,7 +396,7 @@ pub fn part_row(ui: &mut Ui, path: &str, kind: PartKind, name: &str, selected: b
         let label = elided(ui, name, FontId::proportional(13.0), text_color, width - 36.0);
         painter.galley(egui::pos2(rect.left() + 28.0, rect.center().y - label.size().y / 2.0), label, text_color);
     }
-    response.on_hover_text(path)
+    response.on_hover_text(tip)
 }
 
 /// A [`part_row`]'s height.
@@ -409,11 +409,27 @@ pub const PART_ROW: f32 = 28.0;
 /// and `none` (its label) when it may be unset. Returns what was chosen:
 /// `Some(Some(name))`, or `Some(None)` for none.
 pub fn part_field(ui: &mut Ui, salt: impl std::hash::Hash + std::fmt::Debug, kind: PartKind, value: Option<&str>, names: &[String], none: Option<&str>) -> Option<Option<String>> {
+    part_field_opening(ui, salt, kind, value, names, none, None).0
+}
+
+/// A [`part_field`] with an open button after the part's name (if the scene has it), `open` its tip:
+/// what was chosen, and whether the button was clicked.
+pub fn part_field_opening(
+    ui: &mut Ui,
+    salt: impl std::hash::Hash + std::fmt::Debug,
+    kind: PartKind,
+    value: Option<&str>,
+    names: &[String],
+    none: Option<&str>,
+    open: Option<&str>,
+) -> (Option<Option<String>>, bool) {
     let height = 30.0;
     let width = ui.available_width().max(120.0);
     let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::click());
     let id = ui.make_persistent_id(("okami-part-field", salt));
     let found = value.is_none_or(|v| names.iter().any(|n| n == v));
+    let open = open.filter(|_| found && value.is_some());
+    let mut named = rect.left() + 28.0; // where its name ends
     if ui.is_rect_visible(rect) {
         let visuals = ui.visuals().clone();
         let widget = visuals.widgets.style(&response);
@@ -424,17 +440,23 @@ pub fn part_field(ui: &mut Ui, salt: impl std::hash::Hash + std::fmt::Debug, kin
         let glyph_color = if value.is_some() { color } else { visuals.weak_text_color() };
         painter.text(glyph_at, Align2::CENTER_CENTER, glyph, FontId::proportional(15.0), glyph_color);
         let left = rect.left() + 28.0;
-        let room = rect.right() - left - 20.0;
+        let room = rect.right() - left - 20.0 - if open.is_some() { OPEN_BUTTON + 4.0 } else { 0.0 };
         let (text, color, font) = match value {
             Some(v) if found => (v.to_owned(), visuals.strong_text_color(), FontId::proportional(13.0)),
             Some(v) => (format!("{v}: no such {} in this scene", kind.word()), visuals.warn_fg_color, FontId::proportional(13.0)),
             None => (none.unwrap_or("none").to_owned(), visuals.weak_text_color(), FontId::proportional(13.0)),
         };
         let text = elided(ui, &text, font, color, room);
+        named = left + text.size().x;
         painter.galley(egui::pos2(left, rect.center().y - text.size().y / 2.0), text, color);
         painter.text(egui::pos2(rect.right() - 10.0, rect.center().y), Align2::CENTER_CENTER, icons::CHEVRON_DOWN, FontId::proportional(12.0), visuals.weak_text_color());
     }
     let response = response.on_hover_text(format!("The scene's {}: click to choose", kind.word()));
+    // After the field, so it's on top: a click on it doesn't open the picker.
+    let opened = open.is_some_and(|tip| {
+        let at = egui::pos2(named + 4.0 + OPEN_BUTTON / 2.0, rect.center().y);
+        open_button(ui, Rect::from_center_size(at, Vec2::splat(OPEN_BUTTON)), id.with("open"), tip)
+    });
     let popup_id = id.with("popup");
     let mut chosen = None;
     egui::Popup::from_toggle_button_response(&response)
@@ -474,7 +496,63 @@ pub fn part_field(ui: &mut Ui, salt: impl std::hash::Hash + std::fmt::Debug, kin
     if chosen.is_some() {
         egui::Popup::close_id(ui.ctx(), popup_id);
     }
-    chosen.filter(|c| c.as_deref() != value)
+    (chosen.filter(|c| c.as_deref() != value), opened)
+}
+
+/// A button `width` wide that opens a list of things to add: `glyph`, `label`, a chevron.
+pub fn add_button(ui: &mut Ui, glyph: char, label: &str, width: f32) -> Response {
+    let button = egui::Button::new(format!("{glyph} {label}")).truncate().right_text(icons::CHEVRON_DOWN.to_string());
+    ui.add_sized(vec2(width, 28.0), button)
+}
+
+/// An [`add_button`] to choose one of `offered` with: a scene's
+/// behaviour graphs, then the game's behaviours in Rust, each under a heading when there are both.
+/// Which was chosen, by its place in `offered`.
+pub fn behaviour_field(ui: &mut Ui, salt: &str, offered: &[crate::entity::Offered], width: f32) -> Option<usize> {
+    let id = ui.make_persistent_id(("okami-behaviour-field", salt));
+    let response = add_button(ui, part_glyph(PartKind::Behaviour).0, "Add behaviour", width);
+    let response = response.on_hover_text("The scene's behaviours, and the game's written in Rust: click to choose");
+    let popup_id = id.with("popup");
+    let mut chosen = None;
+    egui::Popup::from_toggle_button_response(&response)
+        .id(popup_id)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .width(width.max(332.0)) // two columns of rows
+        .show(|ui| {
+            let filter_id = popup_id.with("filter");
+            let mut filter: String = ui.data_mut(|d| d.get_temp(filter_id)).unwrap_or_default();
+            if offered.len() > 6 {
+                ui.add(egui::TextEdit::singleline(&mut filter).hint_text("Filter").desired_width(f32::INFINITY));
+                ui.separator();
+            }
+            let wanted = filter.to_lowercase();
+            egui::ScrollArea::vertical().max_height(300.0).auto_shrink([false, true]).show(ui, |ui| {
+                for (rust, heading) in [(false, "In this scene"), (true, "In Rust")] {
+                    let shown: Vec<_> = offered
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, o)| o.rust == rust && (wanted.is_empty() || o.name.to_lowercase().contains(&wanted)))
+                        .collect();
+                    if shown.is_empty() {
+                        continue;
+                    }
+                    ui.weak(heading);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
+                        for (i, one) in shown {
+                            if part_row(ui, &one.tip, PartKind::Behaviour, &one.name, false, 160.0).clicked() {
+                                chosen = Some(i);
+                            }
+                        }
+                    });
+                }
+            });
+            ui.data_mut(|d| d.insert_temp(filter_id, filter));
+        });
+    if chosen.is_some() {
+        egui::Popup::close_id(ui.ctx(), popup_id);
+    }
+    chosen
 }
 
 /// What kind of asset a file is, by its name (`meshes/cube.mesh.toml` →
@@ -639,10 +717,37 @@ pub struct AssetField {
 /// Clicking it opens an [`AssetPicker`] for assets of the same kind below
 /// it. `drag_hover`: where a drag from outside is (over the field: it's
 /// highlighted, the drop would land there).
-/// A button in it opens the asset itself.
+/// A button after its name opens the asset itself.
 pub fn asset_field(
     ui: &mut Ui,
     value: &str,
+    scene: &str,
+    listing: &Listing,
+    previews: &mut Previews,
+    reads: &mut Vec<String>,
+    drag_hover: Option<egui::Pos2>,
+) -> AssetField {
+    field(ui, value, None, scene, listing, previews, reads, drag_hover)
+}
+
+/// [`asset_field`] for a file of the kind `kind` ([`kind_of`]) that needn't be
+/// one: empty, it says so, and picks one.
+pub fn file_field(
+    ui: &mut Ui,
+    value: &str,
+    kind: &str,
+    listing: &Listing,
+    previews: &mut Previews,
+    reads: &mut Vec<String>,
+) -> AssetField {
+    field(ui, value, Some(kind), "", listing, previews, reads, None)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn field(
+    ui: &mut Ui,
+    value: &str,
+    of: Option<&str>,
     scene: &str,
     listing: &Listing,
     previews: &mut Previews,
@@ -655,8 +760,10 @@ pub fn asset_field(
     let drop_here = drag_hover.is_some_and(|p| rect.contains(p));
     let asset = AssetRef::of(value, listing, scene).unwrap_or_else(|| AssetRef::File(value.to_owned()));
     let found = asset.exists(listing);
-    let kind = asset.kind(listing);
+    let kind = of.map_or_else(|| asset.kind(listing), str::to_owned);
     let preview = listing.preview(&asset, previews, reads).cloned();
+    let none = value.is_empty();
+    let mut named = rect.left() + height + 5.0; // where its name ends
     if ui.is_rect_visible(rect) {
         let visuals = ui.visuals().clone();
         let widget = if drop_here { &visuals.widgets.active } else { visuals.widgets.style(&response) };
@@ -666,22 +773,28 @@ pub fn asset_field(
         let square = Rect::from_min_size(rect.min + vec2(3.0, 3.0), Vec2::splat(height - 6.0));
         let missing = Preview::Failed(String::new());
         let (name, from) = match &asset {
+            AssetRef::File(_) if none => ("None".to_owned(), String::new()),
             AssetRef::File(path) => (file_name(path).to_owned(), parent(path).to_owned()),
             AssetRef::Output { file, name } if file == scene => (name.clone(), "this scene".to_owned()),
             AssetRef::Output { file, name } => (name.clone(), file.clone()),
         };
-        art(&painter, square, false, &asset.path(), if found { preview.as_ref() } else { Some(&missing) }, &visuals);
+        if !none {
+            art(&painter, square, false, &asset.path(), if found { preview.as_ref() } else { Some(&missing) }, &visuals);
+        }
         let left = square.right() + 8.0;
-        let room = rect.right() - left - if found { 48.0 } else { 20.0 };
-        let name = elided(ui, &name, FontId::proportional(13.0), visuals.strong_text_color(), room);
+        let room = rect.right() - left - 20.0;
+        let beside = if found { OPEN_BUTTON + 4.0 } else { 0.0 };
+        let name = elided(ui, &name, FontId::proportional(13.0), visuals.strong_text_color(), room - beside);
+        named = left + name.size().x;
         painter.galley(egui::pos2(left, rect.top() + 4.0), name, visuals.strong_text_color());
         let below = match (&asset, found) {
+            _ if none => format!("Click to choose a {kind}"),
             (_, true) if from.is_empty() => kind.clone(),
             (_, true) => format!("{kind} · {from}"),
             (AssetRef::File(_), false) => "not in the content folder".to_owned(),
             (AssetRef::Output { .. }, false) => format!("no such output in {}", file_name(&from)),
         };
-        let color = if found { visuals.weak_text_color() } else { visuals.warn_fg_color };
+        let color = if found || none { visuals.weak_text_color() } else { visuals.warn_fg_color };
         let below = elided(ui, &below, FontId::proportional(11.0), color, room);
         painter.galley(egui::pos2(left, rect.top() + 21.0), below, color);
         painter.text(
@@ -693,9 +806,9 @@ pub fn asset_field(
         );
     }
     // After the field, so it's on top: a click on it doesn't open the picker.
-    let button = Rect::from_center_size(egui::pos2(rect.right() - 32.0, rect.center().y), Vec2::splat(22.0));
-    let open = found && open_button(ui, button, response.id.with("open"));
-    let response = response.on_hover_text(RichText::new(value).monospace());
+    let button = Rect::from_center_size(egui::pos2(named + 4.0 + OPEN_BUTTON / 2.0, rect.top() + 12.0), Vec2::splat(OPEN_BUTTON));
+    let open = found && open_button(ui, button, response.id.with("open"), "Open it");
+    let response = if none { response } else { response.on_hover_text(RichText::new(value).monospace()) };
 
     let popup_id = egui::Popup::default_response_id(&response);
     let was_open = egui::Popup::is_id_open(ui.ctx(), popup_id);
@@ -722,9 +835,13 @@ pub fn asset_field(
     AssetField { response, chosen: chosen.filter(|c| c != value), open: open.then(|| asset.path()) }
 }
 
-/// A small icon button at `rect` that opens an asset: whether it was clicked.
-fn open_button(ui: &mut Ui, rect: Rect, id: egui::Id) -> bool {
-    let response = ui.interact(rect, id, Sense::click()).on_hover_text("Open it").on_hover_cursor(egui::CursorIcon::PointingHand);
+/// The side of an [`open_button`] beside a name.
+pub const OPEN_BUTTON: f32 = 20.0;
+
+/// A small icon button at `rect`, the arrow up and to the right, that opens what it's
+/// beside: whether it was clicked.
+pub fn open_button(ui: &mut Ui, rect: Rect, id: egui::Id, tip: &str) -> bool {
+    let response = ui.interact(rect, id, Sense::click()).on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand);
     if ui.is_rect_visible(rect) {
         let visuals = ui.visuals();
         let hovered = response.hovered();
@@ -732,7 +849,7 @@ fn open_button(ui: &mut Ui, rect: Rect, id: egui::Id) -> bool {
             ui.painter().rect_filled(rect, 4.0, visuals.selection.bg_fill);
         }
         let color = if hovered { visuals.selection.stroke.color } else { visuals.text_color() };
-        ui.painter().text(rect.center(), Align2::CENTER_CENTER, icons::GO_TO_FILE, FontId::proportional(15.0), color);
+        ui.painter().text(rect.center(), Align2::CENTER_CENTER, icons::LINK_EXTERNAL, FontId::proportional(14.0), color);
     }
     response.clicked()
 }
@@ -865,20 +982,25 @@ mod tests {
         for (value, opened) in [("meshes/cube.mesh.toml", Some("meshes/cube.mesh.toml")), ("meshes/gone.mesh.toml", None)] {
             let ctx = egui::Context::default();
             let (mut previews, mut reads) = (Previews::default(), Vec::new());
-            let (mut open, mut rect, mut popup) = (None, Rect::NOTHING, false);
+            let (mut open, mut at, mut popup) = (None, egui::Pos2::ZERO, false);
             let mut frame = |events: Vec<egui::Event>| {
                 let mut output = ctx.run_ui(egui::RawInput { events, ..Default::default() }, |ui| {
                     icons::install(ui.ctx());
                     let field = asset_field(ui, value, "scenes/a.scene.toml", &l, &mut previews, &mut reads, None);
-                    rect = field.response.rect;
+                    at = field.response.rect.center();
                     open = open.take().or(field.open);
                     popup = egui::Popup::is_any_open(ui.ctx());
                 });
                 output.textures_delta.clear();
-                rect
+                let button = output.shapes.iter().find_map(|clipped| match &clipped.shape {
+                    egui::Shape::Text(text) if text.galley.text() == icons::LINK_EXTERNAL.to_string() => {
+                        Some(text.visual_bounding_rect().center())
+                    }
+                    _ => None,
+                });
+                button.unwrap_or(at)
             };
-            let rect = frame(vec![]);
-            let at = egui::pos2(rect.right() - 32.0, rect.center().y);
+            let at = frame(vec![]);
             let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
             for event in [egui::Event::PointerMoved(at), button(true), button(false)] {
                 frame(vec![event]);

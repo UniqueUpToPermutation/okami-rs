@@ -46,9 +46,11 @@ const LANE_TITLE: f32 = 30.0;
 const LANE_GAP: f32 = 50.0;
 const BAND_TITLE: f32 = 22.0;
 const COLLAPSED_WIDTH: f32 = 420.0;
+/// A block's tooltip: its description.
+const TIP_WIDTH: f32 = 420.0;
 
 /// A read-only view of an engine's compute graph, with pan (drag), zoom
-/// (scroll or pinch) and selection (click a block).
+/// (scroll or pinch) and selection (click a block; anywhere else: none).
 ///
 /// ```ignore
 /// view.set_graph(graph);                 // whenever a new snapshot arrives
@@ -69,8 +71,8 @@ pub struct GraphView {
     jump: Option<String>,
     /// A type whose source was asked for in the details (see `take_open_type`).
     open_type: Option<String>,
-    /// Workstreams (by ID) shown open; the rest are collapsed.
-    expanded: HashSet<u32>,
+    /// Workstreams (by ID) the user closed; the rest are open.
+    closed: HashSet<u32>,
 }
 
 impl Default for GraphView {
@@ -85,7 +87,7 @@ impl Default for GraphView {
             double_clicked: false,
             jump: None,
             open_type: None,
-            expanded: HashSet::new(),
+            closed: HashSet::new(),
         }
     }
 }
@@ -99,7 +101,7 @@ impl GraphView {
     /// where they still make sense; the first graph is fitted to the view.
     pub fn set_graph(&mut self, graph: EngineGraph) {
         self.fit |= self.graph.is_none();
-        self.layout = GraphLayout::new(&graph, &self.expanded);
+        self.layout = GraphLayout::new(&graph, &self.closed);
         if let Some(id) = &self.selected
             && !graph.workstreams.iter().any(|w| w.blocks.iter().any(|b| &b.id == id))
         {
@@ -124,14 +126,14 @@ impl GraphView {
 
     /// Whether workstream `id` is shown open.
     pub fn is_expanded(&self, id: u32) -> bool {
-        self.expanded.contains(&id)
+        !self.closed.contains(&id)
     }
 
     /// Open or close workstream `id`'s lane.
     pub fn set_expanded(&mut self, id: u32, expanded: bool) {
-        let changed = if expanded { self.expanded.insert(id) } else { self.expanded.remove(&id) };
+        let changed = if expanded { self.closed.remove(&id) } else { self.closed.insert(id) };
         if changed && let Some(graph) = &self.graph {
-            self.layout = GraphLayout::new(graph, &self.expanded);
+            self.layout = GraphLayout::new(graph, &self.closed);
         }
     }
 
@@ -242,6 +244,8 @@ impl GraphView {
         self.double_clicked = response.double_clicked.is_some();
         if let Some(block) = clicked {
             self.selected = Some(block);
+        } else if response.background_clicked {
+            self.selected = None;
         }
         if let Some((id, expanded)) = toggled {
             self.set_expanded(id, expanded);
@@ -254,7 +258,8 @@ impl GraphView {
         self.double_clicked
     }
 
-    /// The selected block: identity, interfaces, links.
+    /// The selected block: its type, what it does, its interfaces and their
+    /// links.
     pub fn show_details(&mut self, ui: &mut Ui) {
         crate::icons::install(ui.ctx());
         let Some(graph) = &self.graph else { return };
@@ -268,31 +273,20 @@ impl GraphView {
         };
         ui.heading(format!("{} {}", block_icon(block, Some(ws)), title(block)));
         egui::Grid::new("block").num_columns(2).striped(true).show(ui, |ui| {
-            let mut row = |name: &str, value: String| {
-                ui.weak(name);
-                ui.label(value);
-                ui.end_row();
-            };
-            row("workstream", ws.label.clone());
-            row("path", if block.path.is_empty() { "(root)".into() } else { block.path.clone() });
             ui.weak("type");
             if type_link(ui, egui::RichText::new(&block.type_name), &block.type_name, false) {
                 self.open_type = source_type(&block.type_name, false);
             }
             ui.end_row();
-            let mut row = |name: &str, value: String| {
-                ui.weak(name);
-                ui.label(value);
-                ui.end_row();
-            };
-            // Phase blocks are labelled by what they do: say which phase.
-            if let Some(phase) = PHASES.iter().find(|(p, _)| block.phase.as_deref() == Some(*p)) {
-                row("phase", phase.1.to_owned());
-            }
-            row("runs", format!("#{} of {}", block.order, ws.blocks.len()));
-            row("children", block.children.len().to_string());
-            row("id", block.id.clone());
         });
+        // What it does: its type's doc comment.
+        if !block.doc.is_empty() {
+            ui.add_space(8.0);
+            ui.strong("Description");
+            ui.add_space(2.0);
+            crate::doc_text::show(ui, &block.doc);
+            ui.separator();
+        }
         // Every interface's place, across every workstream: links may end
         // in another one.
         let names: HashMap<&str, End<'_>> = graph
@@ -336,15 +330,6 @@ impl GraphView {
             block.interfaces.iter().partition(|i| is_input(&i.kind));
         interface_table(ui, "Input", &inputs, &links);
         interface_table(ui, "Output", &outputs, &links);
-
-        // What it does: its type's doc comment, at the bottom.
-        if !block.doc.is_empty() {
-            ui.add_space(8.0);
-            ui.separator();
-            ui.strong("Description");
-            ui.add_space(2.0);
-            crate::doc_text::show(ui, &block.doc);
-        }
 
         // A type was clicked: its source, for whoever shows this to open.
         if let Some(name) = links.open_type.into_inner() {
@@ -850,6 +835,18 @@ impl CanvasViewer for BlockViewer<'_> {
         pin_row(ui, words, self.blocks[node].outputs[output])
     }
 
+    fn has_tip(&mut self, node: usize) -> bool {
+        !self.blocks[node].block.doc.is_empty()
+    }
+
+    /// What the block does, or how that begins: all of it is in the details.
+    fn tip(&mut self, node: usize, ui: &mut Ui) {
+        ui.set_max_width(TIP_WIDTH);
+        if crate::doc_text::show_opening(ui, &self.blocks[node].block.doc) {
+            ui.weak("Double-click for the rest.");
+        }
+    }
+
     /// The lanes (a title bar to click) and their phase bands.
     fn background(&mut self, ui: &mut Ui, words: &CanvasText) {
         let painter = ui.painter().clone();
@@ -938,8 +935,8 @@ fn title(block: &BlockNode) -> String {
     if block.label.is_empty() { format!("{} (root)", short_type(&block.type_name)) } else { block.label.clone() }
 }
 
-/// `okami_audio::blocks::Gain` → `Gain`; `a::Events<b::MidiEvent>` →
-/// `Events<MidiEvent>`: every path shortened to its last segment.
+/// `okami_audio::blocks::Gain` → `Gain`; `a::Events<b::KeyEvent>` →
+/// `Events<KeyEvent>`: every path shortened to its last segment.
 pub fn short_type(type_name: &str) -> String {
     let mut out = String::with_capacity(type_name.len());
     let mut token = String::new();
@@ -1125,7 +1122,7 @@ fn drawn(block: &BlockNode) -> bool {
 const PHASES: [(&str, &str); 3] = [("begin", "Begin"), ("parallel", "Parallel"), ("end", "End")];
 
 impl GraphLayout {
-    fn new(graph: &EngineGraph, expanded: &HashSet<u32>) -> Self {
+    fn new(graph: &EngineGraph, closed: &HashSet<u32>) -> Self {
         let mut layout = GraphLayout::default();
         // Interface ID → (block ID, input?, type).
         let mut owner: HashMap<&str, (&str, &InterfaceNode)> = HashMap::new();
@@ -1140,7 +1137,7 @@ impl GraphLayout {
 
         let mut top = 0.0;
         for ws in &graph.workstreams {
-            let open = expanded.contains(&ws.id);
+            let open = !closed.contains(&ws.id);
             let phased = ws.blocks.iter().any(|b| b.phase.is_some());
             let icon = crate::icons::workstream(ws.icon.as_deref(), ws.realtime);
             let realtime = if ws.realtime { " · real-time" } else { "" };
@@ -1409,7 +1406,7 @@ mod tests {
         }
     }
 
-    fn all_open(graph: &EngineGraph) -> HashSet<u32> {
+    fn all(graph: &EngineGraph) -> HashSet<u32> {
         graph.workstreams.iter().map(|w| w.id).collect()
     }
 
@@ -1420,9 +1417,6 @@ mod tests {
         let graph = graph();
         let mut view = GraphView::new();
         view.set_graph(graph.clone());
-        for ws in &graph.workstreams {
-            view.set_expanded(ws.id, true);
-        }
         // An 800×600 view of a 400×300 part of the scene: zoom 2.
         let screen = Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0));
         view.canvas.set_view_rect(Rect::from_center_size(view.layout.bounds.center(), vec2(400.0, 300.0)));
@@ -1456,9 +1450,6 @@ mod tests {
         let count_texts = |zoom: f32| {
             let mut view = GraphView::new();
             view.set_graph(graph.clone());
-            for ws in &graph.workstreams {
-                view.set_expanded(ws.id, true);
-            }
             let screen = Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0));
             view.canvas.set_view_rect(Rect::from_center_size(view.layout.bounds.center(), screen.size() / zoom));
             view.fit = false;
@@ -1478,7 +1469,7 @@ mod tests {
     #[test]
     fn layout_columns_lanes_and_edges() {
         let graph = graph();
-        let layout = GraphLayout::new(&graph, &all_open(&graph));
+        let layout = GraphLayout::new(&graph, &HashSet::new());
         let node = |id: &str| layout.nodes.iter().find(|n| n.block == id).unwrap();
         // The pure composite root isn't a box; the root of `render` is (it
         // has interfaces).
@@ -1499,9 +1490,95 @@ mod tests {
         assert!(layout.bounds.contains_rect(node("c").rect));
     }
 
+    /// The pointer resting on a block shows its description, long ones cut
+    /// short; on a pin, only the pin's.
     #[test]
-    fn lanes_start_closed_and_links_end_at_their_title() {
-        let layout = GraphLayout::new(&graph(), &HashSet::new());
+    fn resting_on_a_block_shows_its_description() {
+        let ctx = egui::Context::default();
+        ctx.all_styles_mut(|style| style.interaction.tooltip_delay = 0.0);
+        let mut view = GraphView::new();
+        let mut graph = graph();
+        let long = "And more. ".repeat(80);
+        for (block, doc) in graph.workstreams[0].blocks.iter_mut().zip(["", "Makes a sound.", &format!("Takes it.\n\n{long}")]) {
+            block.doc = doc.into();
+        }
+        view.set_graph(graph);
+        view.canvas.set_view_rect(Rect::from_min_size(pos2(-100.0, -100.0), vec2(1000.0, 800.0)));
+        view.fit = false;
+        let mut time = 0.0;
+        let mut texts = |view: &mut GraphView, at: Pos2| {
+            let mut texts = String::new();
+            for _ in 0..12 {
+                time += 0.1;
+                let events = vec![egui::Event::PointerMoved(at)];
+                let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, vec2(1000.0, 800.0)));
+                let input = egui::RawInput { events, screen_rect, time: Some(time), ..Default::default() };
+                let mut out = ctx.run_ui(input, |ui| view.show(ui));
+                out.textures_delta.clear();
+                let drawn = out.shapes.iter().filter_map(|s| match &s.shape {
+                    Shape::Text(text) => Some(text.galley.text()),
+                    _ => None,
+                });
+                texts = drawn.collect::<Vec<_>>().join("\n");
+            }
+            texts
+        };
+        let on_screen = vec2(100.0, 100.0);
+        let node = |view: &GraphView, id: &str| view.layout.nodes.iter().find(|n| n.block == id).unwrap().rect;
+        let title = |rect: Rect| pos2(rect.center().x, rect.top() + 8.0) + on_screen;
+        let (a, b) = (node(&view, "a"), node(&view, "b"));
+        let shown = texts(&mut view, title(a));
+        assert!(shown.contains("Makes a sound.") && !shown.contains("Double-click"), "{shown}");
+        let shown = texts(&mut view, title(b));
+        assert!(shown.contains("Takes it.") && !shown.contains("And more.") && shown.contains("Double-click"), "{shown}");
+        let shown = texts(&mut view, pos2(900.0, 780.0));
+        assert!(!shown.contains("Takes it."), "beside every block: {shown}");
+    }
+
+    /// A click on a block selects it, one beside every block selects none;
+    /// one on a lane's title only opens or closes it.
+    #[test]
+    fn clicking_beside_the_blocks_selects_none() {
+        let ctx = egui::Context::default();
+        let mut view = GraphView::new();
+        view.set_graph(graph());
+        assert!(view.is_expanded(0) && view.is_expanded(1), "lanes start open");
+        view.canvas.set_view_rect(Rect::from_min_size(pos2(-100.0, -100.0), vec2(1000.0, 800.0)));
+        view.fit = false;
+        let (block, lane, header) = (view.layout.nodes[0].rect, view.layout.lanes[0].rect, view.layout.lanes[0].header);
+        let click = |view: &mut GraphView, at: Pos2| {
+            let button = |pressed| egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            for events in [vec![], vec![egui::Event::PointerMoved(at)], vec![button(true)], vec![button(false)]] {
+                // As big as the view's rect, and so at zoom 1.
+                let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, vec2(1000.0, 800.0)));
+                let mut out = ctx.run_ui(egui::RawInput { events, screen_rect, ..Default::default() }, |ui| view.show(ui));
+                out.textures_delta.clear();
+            }
+        };
+        let on_screen = vec2(100.0, 100.0);
+        let title = pos2(block.center().x, block.top() + 8.0) + on_screen;
+        click(&mut view, title);
+        assert_eq!(view.selected(), Some("a"));
+        // In the lane, under the block.
+        let beside = pos2(block.center().x, (block.bottom() + lane.bottom()) / 2.0) + on_screen;
+        click(&mut view, beside);
+        assert_eq!(view.selected(), None, "inside the lane");
+        click(&mut view, title);
+        click(&mut view, pos2(500.0, 790.0));
+        assert_eq!(view.selected(), None, "outside every lane");
+        click(&mut view, title);
+        click(&mut view, header.center() + on_screen);
+        assert!(!view.is_expanded(0) && view.selected() == Some("a"));
+    }
+
+    #[test]
+    fn a_closed_lanes_links_end_at_its_title() {
+        let layout = GraphLayout::new(&graph(), &all(&graph()));
         // No boxes, just two title bars.
         assert!(layout.nodes.is_empty());
         assert_eq!(layout.lanes.len(), 2);
@@ -1515,7 +1592,7 @@ mod tests {
         assert_eq!(edge.to, layout.lanes[1].rect.left_center());
 
         // Opening one: its blocks appear, the mail link starts at b's pin.
-        let layout = GraphLayout::new(&graph(), &HashSet::from([0]));
+        let layout = GraphLayout::new(&graph(), &HashSet::from([1]));
         assert_eq!(layout.nodes.len(), 2);
         assert!(layout.edges.iter().any(|e| e.kind == EdgeKind::Engine && e.from_block.as_deref() == Some("b")));
     }
@@ -1554,7 +1631,7 @@ mod tests {
 
     #[test]
     fn phases_are_bands_begin_work_end() {
-        let layout = GraphLayout::new(&phased(), &HashSet::from([7]));
+        let layout = GraphLayout::new(&phased(), &HashSet::new());
         let lane = &layout.lanes[0];
         let titles: Vec<&str> = lane.bands.iter().map(|b| b.title).collect();
         assert_eq!(titles, ["Begin", "Parallel", "End"]);
@@ -1572,8 +1649,8 @@ mod tests {
 
     #[test]
     fn short_type_names() {
-        assert_eq!(short_type("okami_audio::blocks::synth::TestSynth"), "TestSynth");
-        assert_eq!(short_type("okami_block::Events<okami_core::midi::MidiEvent>"), "Events<MidiEvent>");
+        assert_eq!(short_type("okami_audio::blocks::effects::Gain"), "Gain");
+        assert_eq!(short_type("okami_block::Events<okami_core::input::KeyEvent>"), "Events<KeyEvent>");
         assert_eq!(short_type("f32"), "f32");
         assert_eq!(short_type("(f32, alloc::vec::Vec<u8>)"), "(f32, Vec<u8>)");
     }
@@ -1591,7 +1668,7 @@ mod tests {
         );
         assert_eq!(fold_params("Query<(Position,)>"), ("Query".to_owned(), parts(&["Position"])));
         assert_eq!(fold_params("Store<RenderSceneGlobals>"), ("Store".to_owned(), parts(&["RenderSceneGlobals"])));
-        assert_eq!(fold_params("Events<MidiEvent>"), ("Events<MidiEvent>".to_owned(), None), "others keep theirs");
+        assert_eq!(fold_params("Events<KeyEvent>"), ("Events<KeyEvent>".to_owned(), None), "others keep theirs");
         assert_eq!(fold_params("QueryView<A>"), ("QueryView<A>".to_owned(), None), "whole words only");
         assert_eq!(fold_params("Query<(fn() -> A, B)>").1, parts(&["fn() -> A", "B"]));
         assert_eq!(fold_params("Query<(A, B"), ("Query<(A, B".to_owned(), None), "unbalanced: unchanged");

@@ -365,7 +365,7 @@ pub struct Grid<D: Dim> {
     pub cells: Arc<VoxelCells>,
     /// The brush sets (`BrushType::set`) the scene editor paints it with:
     /// its palette shows theirs, and it paints no other. None: every
-    /// brush. An editing aid: the game may set any cell (`SetVoxels`).
+    /// brush. An editing aid: the game may paint any cell (`SignalMail::paint`).
     pub sets: Vec<String>,
     pub _dim: PhantomData<fn() -> D>,
 }

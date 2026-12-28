@@ -1,5 +1,11 @@
 //! `#[derive(BehaviourEnum)]`: a Rust enum as the words scene files write
 //! for it. Documented on the re-export, `okami_behaviour::BehaviourEnum`.
+//!
+//! `#[behaviour]`: a behaviour written in Rust (docs/design/rust-behaviours.md).
+//! Documented on the re-export, `okami_sim::behaviour`.
+
+mod behaviour;
+mod cut;
 
 use proc_macro::TokenStream;
 use proc_macro2::TokenStream as Tokens;
@@ -11,6 +17,12 @@ pub fn derive_behaviour_enum(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as DeriveInput);
     // Errors become `compile_error!`s pointing at the offending code.
     expand(&input).unwrap_or_else(|err| err.to_compile_error()).into()
+}
+
+#[proc_macro_attribute]
+pub fn behaviour(args: TokenStream, item: TokenStream) -> TokenStream {
+    let item = parse_macro_input!(item as syn::Item);
+    behaviour::expand(args.into(), item).unwrap_or_else(|err| err.to_compile_error()).into()
 }
 
 fn expand(input: &DeriveInput) -> syn::Result<Tokens> {
@@ -65,7 +77,7 @@ fn snake_case(name: &str) -> String {
 }
 
 /// The `///` lines, joined.
-fn doc_comment(attrs: &[Attribute]) -> String {
+pub(crate) fn doc_comment(attrs: &[Attribute]) -> String {
     let lines = attrs.iter().filter_map(|attr| match &attr.meta {
         Meta::NameValue(meta) if meta.path.is_ident("doc") => match &meta.value {
             Expr::Lit(ExprLit { lit: Lit::Str(text), .. }) => Some(text.value().trim().to_owned()),

@@ -29,18 +29,18 @@ blocks?"):
   appended to the config. Its `configure` adds the workstreams below and
   links them; the runtime runs each on a thread of its own
   (`Configure::schedule`). Its `update` (the main thread) publishes the
-  engine to VS Code through the network when its revision changes.
+  engine to VS Code through the link when its revision changes.
 - The main thread loops `runtime.update()` until `quit` (an `AtomicBool`
   set by `AwaitEditor`) or the runtime finishes, then `shut_down`.
 
 ```text
- stdin    ReadStdin: a line per step ──mail──▶ network   (started by the module, not joined)
- network  commands ──▶ await editor; events, frames, snapshots ──▶ stdout (okami-preview's)
- editor   an ECS workstream of blocks (blocks/, below), on the play's world
- render   the renderer (offscreen), its End Readback: the frame ──▶ await editor (okami_preview::viewport)
- encode   send frame's frames as JPEG ──▶ network; unsent ──▶ await editor (okami-preview's)
- play     the sim's Play (okami-sim.md): the game's blocks, on the same world, while playing
- content  the project's
+ stdin        ReadStdin: a line per step ──mail──▶ vscode-link   (started by the module, not joined)
+ vscode-link  commands ──▶ await editor; events, frames, snapshots ──▶ stdout (okami-preview's)
+ editor       an ECS workstream of blocks (blocks/, below), on the play's world
+ render       the renderer (offscreen), its End Readback: the frame ──▶ await editor (okami_preview::viewport)
+ encode       send frame's frames as JPEG ──▶ vscode-link; unsent ──▶ await editor (okami-preview's)
+ play         the sim's Play (okami-sim.md): the game's blocks, on the same world, while playing
+ content      the project's
 ```
 
 Reading stdin can't be interrupted on every platform, so the `stdin`
@@ -85,7 +85,8 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
   loading), then 2 a second; never more than two waiting to be shown (the
   scene editor says `frame` for each). **One frame in the renderer at a
   time**: a frame is asked for only once the last came back (or 2 s
-  passed). `Pace::ByHand` (tests): it never waits; a frame is due when
+  passed). `Pace::ByHand` (tests): it waits only for a step
+  asked of the play to come back (so a test reads a still world); a frame is due when
   `ask_frame` is set. It says where Play is (`PlayPhase`) and, through
   `RUN_PARALLEL`, whether the Parallel phase runs (not while the play has
   the world: `PlayPhase::away`); commands for the Parallel phase that come
@@ -318,7 +319,7 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
   frame**: the editor's steps' deltas and the play's steps', appended
   (deltas are never skipped; emptied ones come back on `DRAWN` to be
   filled again). Play's mail goes from here (below).
-- `say`: the step's events ──▶ network. `send frame`: the frames that came
+- `say`: the step's events ──▶ vscode-link. `send frame`: the frames that came
   back ──▶ encode, each naming its tab (the `frame` event's `tab`; none for
   the default).
 
@@ -429,13 +430,14 @@ editor's Parallel phase is skipped and the editor **forwards**
   events are the game's (`GAME_POINTER`: while it looks through); `to game`
   (`input.rs`'s `GameInput`) turns those, the keys and the viewport's size
   into `okami_engine::input`'s `POINTER_INPUT`, `KEY_INPUT`,
-  `WINDOW_INPUT`, `ALL_INPUT`, as a window does in a game; through off lets
+  `WINDOW_INPUT`, `ALL_INPUT`, as a window does in a game (and `WINDOW_EVENTS`,
+  for the game's `controllers`, beside it); through off lets
   go of held buttons and says `Left`. `publish frame` mails the view when
   it changes (`PlayMail::View`: the play's `follow editor view` places the
   editor's camera, or copies the scene camera's lens and placement onto it) and a
   step with each frame (one at a time); the play's steps (`PLAYED`) come
   back with their deltas, appended to the frames'.
-- **StopAsked** (■): held input let go, `PlayMail::Stop`. **Stopping**:
+- **StopAsked** (■): held input let go (the keys by `Focused(false)`), `PlayMail::Stop`. **Stopping**:
   until the stop's step is back (its delta despawns what played).
   **Stopped**: change tracks restart, the scene is made again from the
   text, `view` takes the orbit camera where Play left it, through the
@@ -555,7 +557,7 @@ nearest, so the entity stays under the pointer at any angle.
 - `crates/okami-examples/tests/all/editor_helper.rs`: `run_helper` on a
   thread, its stdin a `std::io::pipe`, its stdout a shared buffer,
   acknowledging frames as VS Code does: `ready`, `hello` and a snapshot
-  with content, network, encode, render and editor (no sim), `loaded`
+  with content, vscode-link, encode, render and editor (no sim), `loaded`
   with 2 entities, a frame the size asked for, no errors; Play: the game
   hears the size, a press, a key, a resize, loses the mouse when the view
   leaves its camera and gets it back; `quit` → success.

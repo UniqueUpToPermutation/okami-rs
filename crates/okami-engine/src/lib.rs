@@ -34,6 +34,7 @@
 mod files;
 mod module;
 mod pace;
+mod controllers;
 pub mod input;
 pub mod modules;
 mod project;
@@ -50,6 +51,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 pub use files::{Bundle, Files};
+pub use controllers::{Controller, Controllers};
 pub use module::{Configure, Context, HostLoop, Module, ModuleError, Registry, Schedule, Stage};
 pub use project::{ENGINE_CONFIG, EngineConfig, MANIFEST, ModuleConfig, Project, ProjectError, Settings};
 pub use pace::{Every, TICK, Tick};

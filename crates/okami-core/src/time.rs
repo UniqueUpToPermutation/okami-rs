@@ -1,7 +1,7 @@
 //! One timeline for every thread: [`Clock`] and [`Timestamp`].
 //!
-//! The MIDI thread stamps events, the audio thread will turn stamps into
-//! sample positions, and the simulation turns them into sim time. That only
+//! The thread an event arrives on stamps it, the audio thread turns stamps
+//! into sample positions, and the simulation turns them into sim time. That only
 //! works if they all measure from the same origin, so create **one** `Clock`
 //! at startup and hand copies of it to everyone (it's `Copy`).
 

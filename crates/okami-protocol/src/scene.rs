@@ -382,6 +382,13 @@ pub enum SceneEvent {
         /// can name.
         #[serde(default)]
         signals: Vec<BehaviourChoice>,
+        /// The game's behaviours in Rust, each a component: what Properties
+        /// offers beside the scene's graphs.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        rust_behaviours: Vec<RustBehaviour>,
+        /// The words of the enums the game defines for the engine's nodes, by what they're for (`find_path`'s `costs`).
+        #[serde(default)]
+        game_enums: BTreeMap<String, Vec<BehaviourChoice>>,
         /// The project's collision layers (`[modules.sim.collision_layers]`),
         /// by bit, and its matrix's rows: what Properties offers fields of
         /// `layer_fields`.
@@ -612,9 +619,24 @@ pub struct BehaviourPin {
     /// A `text` one that's one of the game's signals.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub signal: bool,
+    /// A `text` one that's a word of the game's enum for this; empty: it isn't one.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub game_enum: String,
     /// A `text` one that's one of these words; empty: any.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub choices: Vec<BehaviourChoice>,
+}
+
+/// One of the game's behaviours in Rust: a component's name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RustBehaviour {
+    pub name: String,
+    /// Its struct's doc comment.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub doc: String,
+    /// Its struct's full path (`menu::cards::Card`), to open its code by.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub type_name: String,
 }
 
 /// A word a name pin can have: a Rust enum's variant.

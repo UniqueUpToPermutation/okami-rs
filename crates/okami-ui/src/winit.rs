@@ -17,7 +17,8 @@
 //!  host (main) thread: winit's event loop ─ events ─▶ input inbox ─┐
 //!                      steps `ui` at once, else `rate` times a s.   │
 //!  ui workstream:  Ui (root) └─ window: WindowInput ──▶ pointer / keys / text / window / events
-//!                                     └──▶ other modules' inboxes (connect_mail)
+//!                  │                  └──▶ other modules' inboxes (connect_mail)
+//!                  └─ controllers: the game's, the step's events as its signals ──▶ sim
 //! ```
 //!
 //! - **The host thread runs winit's event loop** ([`Module::host_loop`]):
@@ -74,7 +75,7 @@ use ::winit::{
     window::{Fullscreen, Window, WindowAttributes, WindowId},
 };
 use okami_block::{
-    Block, Child, Engine, Inbox, Io, MailSender, Out, Outbox, Ports, SHOULD_LOOP, Workstream, WorkstreamId,
+    Block, Child, Engine, Inbox, Io, MailSender, Out, Outbox, Ports, Registrar, SHOULD_LOOP, Workstream, WorkstreamId,
 };
 use okami_core::{
     Clock, InputEvent, Instant, Key, KeyEvent, Modifiers, MouseButton, PointerEvent, PointerEventKind, ScrollDelta, TextEvent,
@@ -83,7 +84,7 @@ use okami_core::{
 use serde::Deserialize;
 
 use okami_engine::{
-    Configure, Context, Host, HostLoop, Module, ModuleError, Tick,
+    Configure, Context, Controllers, Host, HostLoop, Module, ModuleError, Tick,
     window::{
         NativeWindow, WINDOW, WindowPort,
         raw_window_handle::{DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, WindowHandle},
@@ -97,7 +98,7 @@ pub const WORKSTREAM: &str = "ui";
 /// a block in another workstream (a game block in the sim) gets it by
 /// asking. They're the engine's: the scene editor provides the same ones
 /// while it plays a scene.
-pub use okami_engine::input::{ALL_INPUT, KEY_INPUT, POINTER_INPUT, TEXT_INPUT, WINDOW_INPUT};
+pub use okami_engine::input::{ALL_INPUT, KEY_INPUT, POINTER_INPUT, TEXT_INPUT, WINDOW_EVENTS, WINDOW_INPUT};
 
 /// `[modules.winit]`.
 #[derive(Debug, Clone, Deserialize)]
@@ -126,8 +127,9 @@ impl Default for WinitSettings {
 /// The window's side of the engine: the `ui` workstream, which passes the
 /// window's keyboard, mouse and resize events on to whoever wants them.
 ///
-/// The `ui` workstream's root. Its children are the UI's parts; for now
-/// only the window's input. Their mailboxes float up, so other
+/// The `ui` workstream's root. Its children are the UI's parts: the
+/// window's input, and the game's controllers, which make its signals of it
+/// ([`Controllers`]). Their mailboxes float up, so other
 /// workstreams connect to them directly.
 #[derive(Ports, Default)]
 pub struct Ui {
@@ -138,10 +140,21 @@ pub struct Ui {
     /// workstream once no block asks any more.
     #[output(initial = true, provides = SHOULD_LOOP)]
     pub should_loop: Out<bool>,
+    controllers: Controllers,
+}
+
+impl Ui {
+    pub fn new(controllers: Controllers) -> Self {
+        Self { controllers, ..Self::default() }
+    }
 }
 
 #[okami_block::block]
-impl Block for Ui {}
+impl Block for Ui {
+    fn register(&mut self, r: &mut Registrar<'_>) {
+        self.controllers.register(r);
+    }
+}
 
 /// The window's input: everything you do in the window (keys, mouse, typed
 /// text, resizing, closing), passed on to other workstreams.
@@ -166,11 +179,16 @@ pub struct WindowInput {
     /// Everything, in the order it happened.
     #[outbox(provides = ALL_INPUT)]
     pub events: Outbox<InputEvent>,
+    /// The same, for the controllers here, in this step.
+    #[output(provides = WINDOW_EVENTS)]
+    pub now: Out<Vec<InputEvent>>,
 }
 
 #[okami_block::block]
 impl Block for WindowInput {
     fn process(&mut self, io: &Io) {
+        let mut now = io.write(self.now);
+        now.clear();
         for event in io.receive(self.input) {
             match &event {
                 InputEvent::Pointer(e) => io.send(self.pointer, *e),
@@ -178,7 +196,8 @@ impl Block for WindowInput {
                 InputEvent::Text(e) => io.send(self.text, e.clone()),
                 InputEvent::Window(e) => io.send(self.window, *e),
             }
-            io.send(self.events, event);
+            io.send(self.events, event.clone());
+            now.push(event);
         }
     }
 }
@@ -325,7 +344,7 @@ impl Module for WinitModule {
             attributes = attributes.with_fullscreen(Some(Fullscreen::Borderless(None)));
         }
 
-        let workstream = Workstream::build(Ui::default())?;
+        let workstream = Workstream::build(Ui::new(cx.controllers().clone()))?;
         let mut engine = cx.engine();
         let id = engine.add(WORKSTREAM, workstream);
         engine.set_icon(id, "record-keys")?;

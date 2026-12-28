@@ -16,7 +16,6 @@ license = "MIT OR Apache-2.0"
 [workspace.dependencies]
 okami-core = { path = "crates/okami-core" }
 okami-asset = { path = "crates/okami-asset" }
-okami-io = { path = "crates/okami-io" }
 okami-audio = { path = "crates/okami-audio" }
 okami-block = { path = "crates/okami-block" }
 okami-block-derive = { path = "crates/okami-block-derive" }
@@ -34,6 +33,7 @@ okami-behaviour-derive = { path = "crates/okami-behaviour-derive" }
 okami-preview = { path = "crates/okami-preview" }
 okami-editor = { path = "crates/okami-editor" }
 okami-geometry = { path = "crates/okami-geometry" }
+okami-net = { path = "crates/okami-net" }
 
 # Procedural macros (okami-block-derive, okami-behaviour-derive). syn 2: already in the tree via
 # other dependencies; "full" parses arbitrary expressions in attributes.
@@ -67,13 +67,11 @@ env_logger = "0.11"
 # field (MSDF) atlas generation.
 ttf-parser = "0.25"
 fdsm = "0.8"
-# MIDI devices (WinMM on Windows, CoreMIDI, ALSA).
-midir = "0.11"
 # Lock-free single-producer/single-consumer ring buffer: the only way data may
 # reach the audio thread, which must never wait on a lock.
 rtrb = "0.3"
-# Bounded lock-free multi-producer queue: MIDI from any number of input
-# threads into the audio thread.
+# Bounded lock-free multi-producer queue: mail from any number of threads
+# into a real-time one.
 crossbeam-queue = "0.3"
 # The thread pool that runs every workstream's Parallel phase (okami-block):
 # work-stealing, on rayon's global pool (sized by `[engine] workers`).
@@ -86,7 +84,8 @@ uuid = { version = "1", features = ["v4", "v5"] }
 # Audio devices on every desktop OS (WASAPI, CoreAudio, ALSA/PipeWire).
 cpal = "0.18"
 # The VS Code inspection protocol (okami-vscode): newline-delimited JSON.
-serde = { version = "1", features = ["derive"] }
+# `rc`: values shared by `Arc` (a signal's text) are written like any other.
+serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
 # Binary data (file previews) inside JSON messages to the webview.
 base64 = "0.22"

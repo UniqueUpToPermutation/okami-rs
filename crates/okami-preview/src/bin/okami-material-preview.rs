@@ -9,11 +9,11 @@
 
 use std::path::PathBuf;
 
-use okami_preview::{app, network::ErrorLog};
+use okami_preview::{app, vscode_link::ErrorLog};
 
 fn main() {
     // Render errors (a shader that doesn't build) are logged by the
-    // renderer: they go to the inspector too (once the network's up).
+    // renderer: they go to the inspector too (once the link's up).
     log::set_logger(&ERRORS).ok();
     log::set_max_level(log::LevelFilter::Warn);
 
@@ -28,7 +28,7 @@ fn main() {
     let input = Box::new(std::io::BufReader::new(std::io::stdin()));
     match app::build(&PathBuf::from(content), &material, Some(input), Box::new(std::io::stdout()), name) {
         Ok(app) => {
-            ERRORS.connect(app.network.clone());
+            ERRORS.connect(app.link.clone());
             app.run();
         }
         Err(message) => {

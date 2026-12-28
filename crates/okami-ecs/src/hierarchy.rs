@@ -71,13 +71,33 @@ pub fn scene_of(entity: Entity, parent: impl Fn(Entity) -> Option<Entity>) -> En
     at
 }
 
-/// A scene that's switched off, on its root: its views aren't drawn (the
-/// scene editor's tabs that aren't visible; docs/design/scene-forest.md).
+/// Switched off, with everything under it: it's in the world, and that's all
+/// ([`World::is_disabled`](crate::World::is_disabled)). Queries and tag look-ups leave it
+/// out, so no block runs it; it hears no signals, doesn't collide and isn't
+/// drawn. (Where it is, is still worked out, and changes to it are still
+/// told: [`Changed`](crate::Changed).) A player nobody plays yet ([`PlayedBy`](crate::PlayedBy)).
+///
+/// ```toml
+/// [entity.Disabled]
+/// ```
+///
+/// **On a scene's root it does less**: the scene's views aren't drawn (the
+/// scene editor's tabs that aren't visible; docs/design/scene-forest.md), and
+/// the editor goes on working on it.
 /// The engine's own marker, not one of a project's tags.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct Disabled;
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Disabled {}
 
 impl Component for Disabled {}
+
+/// On a scene's root: it's being edited, not played (the scene editor's, but for
+/// Play). What's [`Disabled`] in it is drawn and worked on like the rest, to be
+/// selected and put where it starts. The editor's own marker, never in a file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Editing;
+
+impl Component for Editing {}
 
 /// Not drawn, on an entity: it and everything under it (docs/design/csg.md
 /// §9). Unlike [`Disabled`] it's still simulated: its blocks run, it
@@ -225,6 +245,9 @@ impl Block for PropagateTransforms {
     }
 
     fn process(&mut self, io: &Io) {
+        let transforms = io.read(self.transforms);
+        let transforms = transforms.view();
+        let dropped = |e| transforms.world().is_some_and(|world| world.drops::<Transform>(e));
         // This step's transform writes: laid over the world's, then passed on.
         self.overlay.clear();
         if let Some(port) = self.writes {
@@ -232,16 +255,17 @@ impl Block for PropagateTransforms {
             if let Some(writes) = buffer.downcast_mut::<Store<Transform>>() {
                 // In the order they ran: the last write wins, as in database store.
                 // Placeholders aren't entities yet (`place_new`'s).
-                let real = writes.writes().iter().filter(|(e, _)| !e.is_placeholder());
-                self.overlay.extend(real.map(|&(e, t)| (e, t)));
+                // What it drops doesn't count.
+                let real = writes.writes().iter().filter(|w| !w.entity.is_placeholder() && (w.derived || !dropped(w.entity)));
+                self.overlay.extend(real.map(|w| (w.entity, w.value)));
                 io.write(self.moved).drain(writes);
             }
         }
 
         let (roots, groups) = (io.read(self.roots), io.read(self.groups));
-        let (transforms, children) = (io.read(self.transforms), io.read(self.children));
+        let children = io.read(self.children);
         let current = io.read(self.world_transforms);
-        let (transforms, children, current) = (transforms.view(), children.view(), current.view());
+        let (children, current) = (children.view(), current.view());
         let overlay = &self.overlay;
         let local_of = |entity: Entity| match overlay.get(&entity) {
             Some(written) => *written,
@@ -312,6 +336,19 @@ impl World {
                 self.insert(entity, WorldTransform(matrix));
             }
         }
+    }
+
+    /// `moved` were given other transforms between steps: have them, and all under them, where that
+    /// puts them, as if the step before had.
+    pub(crate) fn place_again(&mut self, moved: Vec<Entity>) {
+        let mut stack = moved;
+        while let Some(entity) = stack.pop() {
+            stack.extend(self.get::<Children>(entity).into_iter().flat_map(|c| c.iter()));
+            if self.remove::<WorldTransform>(entity).is_some() && self.get::<Transform>(entity).is_some() {
+                self.storage_mut::<Unplaced>().insert(entity, Unplaced);
+            }
+        }
+        self.place_new();
     }
 
     /// `entity`'s world matrix as it stands: its world transform, else its

@@ -23,6 +23,9 @@ pub trait World {
     fn named(&self, me: Self::Entity, name: &str) -> Option<Self::Entity>;
     /// `me`'s variable `var` (its index in [`Graph::variables`]).
     fn variable(&self, me: Self::Entity, var: usize) -> Value<Self::Entity>;
+    /// Set it: from here on [`variable`](Self::variable) gives this. (The program keeps
+    /// it for good by the run's [`Effect::SetVar`].)
+    fn set_variable(&self, me: Self::Entity, var: usize, value: Value<Self::Entity>);
     /// Where an entity is in the world: translation, rotation, scale.
     fn world_transform(&self, entity: Self::Entity) -> Option<(Vec3, Quat, Vec3)>;
     /// The first child of `entity` tagged `tag`.
@@ -44,26 +47,46 @@ pub enum Arg<E> {
 }
 
 /// What reaches an entity.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Signal<E> {
     /// Every step: the step's length and the scene's time, in seconds, and
     /// its number.
     Tick { dt: f32, time: f32, step: u64 },
     /// The first step the entity has its behaviour.
     Start,
-    /// Sent by a behaviour (`from`), with a value.
-    Named { name: Arc<str>, value: Value<E>, from: E },
+    /// Sent with a value, by an entity (`from`) or by none (a controller).
+    Named { name: Arc<str>, value: Value<E>, from: Option<E> },
     /// The mouse was clicked: the ray from the camera through it.
     Click { button: Button, origin: Vec3, direction: Vec3 },
     /// The mouse, or the camera, moved: the ray from the camera through it,
     /// its origin and direction. `None`: it left the window.
     MouseMove { ray: Option<(Vec3, Vec3)> },
     /// A key went down.
-    Key { key: Key },
+    Key {
+        #[serde(with = "key_name")]
+        key: Key,
+    },
+    /// Text was typed: all of a step's together.
+    Text { text: Arc<str> },
+}
+
+/// A key by its name.
+mod key_name {
+    use okami_core::Key;
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(key: &Key, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(key.name())
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Key, D::Error> {
+        Ok(Key::from_name(&String::deserialize(deserializer)?).unwrap_or(Key::Unknown))
+    }
 }
 
 impl<E> Signal<E> {
-    fn event(&self) -> Event {
+    /// What hears it.
+    pub fn event(&self) -> Event {
         match self {
             Signal::Tick { .. } => Event::Tick,
             Signal::Start => Event::Start,
@@ -71,6 +94,7 @@ impl<E> Signal<E> {
             Signal::Click { button, .. } => Event::Click(*button),
             Signal::MouseMove { .. } => Event::MouseMove,
             Signal::Key { key } => Event::Key(*key),
+            Signal::Text { .. } => Event::Text,
         }
     }
 }
@@ -93,7 +117,7 @@ pub enum Effect<E> {
 
 /// A run waiting at a node that takes time: what's after it runs when the
 /// program says ([`resume`]).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Resume<E> {
     /// The node's index in the graph.
     node: usize,
@@ -107,7 +131,7 @@ impl<E: Copy> Resume<E> {
     pub fn map_entities(&mut self, map: &mut dyn FnMut(E) -> E) {
         if let Signal::Named { value, from, .. } = &mut self.signal {
             *value = std::mem::take(value).map_entity(map);
-            *from = map(*from);
+            *from = from.map(map);
         }
     }
 }
@@ -140,7 +164,7 @@ struct Run<'a, W: World> {
     world: &'a W,
     me: W::Entity,
     signal: &'a Signal<W::Entity>,
-    /// Each pure node's value, once asked for: the same all run long.
+    /// Each pure node's value, once asked for: the same until a variable is set.
     cache: Vec<Option<Value<W::Entity>>>,
     /// Each pure block's outputs, once asked for.
     outputs: Vec<(usize, Vec<Value<W::Entity>>)>,
@@ -172,6 +196,10 @@ impl<'a, W: World> Run<'a, W> {
                 }
                 Kind::SetVar { var, value } => {
                     let value = self.eval(value);
+                    self.world.set_variable(self.me, *var, value.clone());
+                    // What was worked out may have been from what it was.
+                    self.cache.fill(None);
+                    self.outputs.clear();
                     self.effects.push(Effect::SetVar { var: *var, value });
                 }
                 Kind::Play { animation, stop: false } => self.effects.push(Effect::Play { animation: animation.clone() }),
@@ -267,7 +295,8 @@ impl<'a, W: World> Run<'a, W> {
             (EventPin::Time, Signal::Tick { time, .. }) => Value::Number(*time),
             (EventPin::Step, Signal::Tick { step, .. }) => Value::Number(*step as f32),
             (EventPin::Value, Signal::Named { value, .. }) => value.clone(),
-            (EventPin::From, Signal::Named { from, .. }) => Value::Entity(*from),
+            (EventPin::From, Signal::Named { from: Some(from), .. }) => Value::Entity(*from),
+            (EventPin::Text, Signal::Text { text }) => Value::Text(text.clone()),
             (EventPin::Origin, Signal::Click { origin, .. }) => Value::Vec3(*origin),
             (EventPin::Direction, Signal::Click { direction, .. }) => Value::Vec3(*direction),
             (EventPin::Origin, Signal::MouseMove { ray: Some((origin, _)) }) => Value::Vec3(*origin),
@@ -378,6 +407,7 @@ mod tests {
         fn variable(&self, _: usize, var: usize) -> Value<usize> {
             self.vars.get(var).cloned().unwrap_or_default()
         }
+        fn set_variable(&self, _: usize, _: usize, _: Value<usize>) {}
         fn world_transform(&self, e: usize) -> Option<(Vec3, Quat, Vec3)> {
             self.transform(e).map(|(t, r, s)| (t + Vec3::Y, r, s))
         }
@@ -469,7 +499,7 @@ mod tests {
             again = { op = "send", signal = "already", to = "children" }
             "#,
         );
-        let ask = Signal::Named { name: "open".into(), value: Value::None, from: 2 };
+        let ask = Signal::Named { name: "open".into(), value: Value::None, from: Some(2) };
         let out = effects(&g, &world(), 0, ask.clone());
         assert_eq!(
             out,
@@ -578,7 +608,7 @@ mod tests {
             tell = { op = "send", signal = "arrived", to = "asked.from" }
             "#;
         let g = graph(text);
-        let ask = Signal::Named { name: "go".into(), value: Value::Number(3.0), from: 2 };
+        let ask = Signal::Named { name: "go".into(), value: Value::Number(3.0), from: Some(2) };
         let walked = |out: Vec<Effect<usize>>| match out.as_slice() {
             [Effect::Block { op: "test_walk", args, resume: Some(resume) }] => {
                 assert_eq!(args, &[Arg::Value(Value::Number(3.0))]);

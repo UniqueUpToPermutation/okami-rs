@@ -6,9 +6,14 @@
 // editor helper (its `ready { settings }`, kept per project so they show
 // without a scene open); their values are `config/engine.toml`'s text. An
 // edit in Properties comes back as the file's new text (`settings_edit`),
-// written as one edit with its own Undo/Redo; every change of the file
+// written as one edit with its own Undo/Redo (fileEdits.js: only while the
+// file is still the text it was made from); every change of the file
 // (edited here, typed, undone) goes to the project's scene editors
 // (`config { text }`), which show it at once.
+//
+// Its Simulation section (the default scene, the server tick rate) is read from the
+// text, like the collision layers; the scene is picked from the project's
+// content folder, listed while the settings are shown (assetListing.js).
 //
 // Shown by the Projects view's "Project Settings" item and by selecting
 // its config/engine.toml in the Explorer.
@@ -21,11 +26,19 @@ const vscode = require("vscode");
 const properties = require("./propertiesView");
 const { describeSettings } = require("./describeSettings");
 const { helperRun } = require("./sceneText");
+const assetListing = require("./assetListing");
+const content = require("./content");
+const projects = require("./projects");
+const { FileEdits } = require("./fileEdits");
 
 /** Where a project's live settings are. */
 const CONFIG = path.join("config", "engine.toml");
-/** globalState key: each project's last described settings, by folder. */
-const SCHEMAS = "okami.projectSettings.schemas";
+/**
+ * globalState key: each project's last described settings, by folder. The
+ * number goes up when a section is taken away, so none kept from before still
+ * offers it (2: Visibility).
+ */
+const SCHEMAS = "okami.projectSettings.schemas.2";
 
 /** @type {vscode.ExtensionContext} */
 let context;
@@ -33,9 +46,9 @@ let context;
 let log;
 
 /**
- * One per project shown or edited: its Properties source, and its
- * Undo/Redo (texts of the file before and after each edit made here).
- * @typedef {{ dir: string, source: import("./propertiesView").Source, undo: string[], redo: string[] }} Project
+ * One per project shown or edited: its Properties source, its edits (with
+ * their Undo/Redo), and how often it was refreshed.
+ * @typedef {{ dir: string, source: import("./propertiesView").Source, edits: FileEdits, refreshes: number }} Project
  */
 /** @type {Map<string, Project>} by folder */
 const shown = new Map();
@@ -83,13 +96,26 @@ function configProject(file) {
 /** @param {string} dir */
 const configUri = (dir) => vscode.Uri.file(path.join(dir, CONFIG));
 
-/** The file's text, as edited (open) or on disk; "" if there's none. @param {string} dir */
+/** @param {string} text */
+const plain = (text) => text.replace(/\r\n/g, "\n");
+
+/** The config as VS Code has it open, if it does (a tab or not). @param {string} dir */
+const openConfig = (dir) => vscode.workspace.textDocuments.find((d) => d.uri.fsPath === configUri(dir).fsPath);
+
+/**
+ * The file's text: as typed and not saved yet, else on disk (an open one may
+ * not have read the newest change yet); "" if there's none.
+ * @param {string} dir
+ */
 async function configText(dir) {
-  const uri = configUri(dir);
-  const open = vscode.workspace.textDocuments.find((d) => d.uri.fsPath === uri.fsPath);
-  if (open) return open.getText().replace(/\r\n/g, "\n");
+  const open = openConfig(dir);
+  return open && open.isDirty ? plain(open.getText()) : diskText(dir);
+}
+
+/** @param {string} dir */
+async function diskText(dir) {
   try {
-    return Buffer.from(await vscode.workspace.fs.readFile(uri)).toString("utf8").replace(/\r\n/g, "\n");
+    return plain(Buffer.from(await vscode.workspace.fs.readFile(configUri(dir))).toString("utf8"));
   } catch {
     return "";
   }
@@ -143,36 +169,67 @@ function describe(dir) {
     });
 }
 
+/** @param {any} err */
+const failed = (err) => log.appendLine(`project settings: ${err}`);
+
 /** @param {string} dir @returns {Project} */
 function projectFor(dir) {
   let project = shown.get(dir);
   if (project) return project;
   const key = `settings:${dir}`;
+  const root = content.contentDir(dir);
+  const out = projects.outputFolder(dir, content.CONTENT);
+  const list = () => properties.setContext(made.source, assetListing.assets(root, out));
+  /** @type {{ dispose: () => void } | null} */
+  let watching = null;
   /** @type {Project} */
   const made = {
     dir,
-    undo: [],
-    redo: [],
+    edits: new FileEdits({
+      read: () => settledText(dir),
+      write: (text) => write(dir, text),
+      refused: (why) => refused(made, why).catch(failed),
+    }),
+    refreshes: 0,
     source: {
       key,
       state: null,
       handle: (message) => {
-        if (message && message.type === "settings_edit" && typeof message.text === "string") {
-          edit(made, message.text, "undo", true).catch((err) => log.appendLine(`project settings: ${err}`));
+        if (message && message.type === "settings_edit" && typeof message.text === "string" && typeof message.base === "string") {
+          made.edits.edit(message.base, message.text).catch(failed);
+        } else if (message && message.type === "read") {
+          // The default scene's picture, and those in its picker.
+          properties.send(content.readAsset(root, out, message.path));
+        } else if (message && message.type === "open") {
+          require("./contentPanel")
+            .openAsset(dir, content.CONTENT, message.path, message.column)
+            .catch((/** @type {any} */ err) => log.appendLine(`open ${message.path}: ${err}`));
         }
       },
-      undo: () => step(made, "undo"),
-      redo: () => step(made, "redo"),
+      // The content folder's listed and watched only while it can be seen.
+      shown: (on) => {
+        if (watching) watching.dispose();
+        watching = on ? assetListing.watch(root, out, list) : null;
+        if (on) list();
+      },
+      undo: () => void made.edits.undo().catch(failed),
+      redo: () => void made.edits.redo().catch(failed),
     },
   };
   properties.track(made.source);
+  // Changed on disk while it isn't open here (another branch, another editor).
+  const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(dir), "config/engine.toml"));
+  const again = () => void refresh(made).catch(failed);
+  context.subscriptions.push(watcher, watcher.onDidChange(again), watcher.onDidCreate(again), watcher.onDidDelete(again));
   shown.set(dir, made);
   return made;
 }
 
 /** The Properties message for `project`, made again. @param {Project} project */
 async function refresh(project) {
+  const count = ++project.refreshes;
   const text = await configText(project.dir);
+  if (count !== project.refreshes) return; // a newer one is on its way
   properties.update(project.source, {
     type: "settings",
     title: path.basename(project.dir),
@@ -196,15 +253,21 @@ async function show(dir, options = {}) {
 }
 
 /**
- * Write `text` as the project's config (one edit); the old text onto
- * `history` (Undo's, or Redo's when undoing). A `fresh` edit (not an
- * Undo or Redo) clears what Redo had.
- * @param {Project} project @param {string} text @param {"undo" | "redo"} history @param {boolean} [fresh]
+ * The config's text, for an edit to be made from: null while the editor has
+ * another than the disk (it hasn't read a change yet), or none can be read.
+ * What's typed in an editor and not saved counts: the edit saves it.
+ * @param {string} dir @returns {Promise<string | null>}
  */
-async function edit(project, text, history, fresh = false) {
-  const before = await configText(project.dir);
-  if (before === text) return;
-  const uri = configUri(project.dir);
+async function settledText(dir) {
+  const open = openConfig(dir);
+  if (open && open.isDirty) return plain(open.getText());
+  const disk = await diskText(dir);
+  return open && plain(open.getText()) !== disk ? null : disk;
+}
+
+/** Make `text` the project's config, and save it: whether it could. @param {string} dir @param {string} text */
+async function write(dir, text) {
+  const uri = configUri(dir);
   const document = await vscode.workspace.openTextDocument(uri).then(
     (d) => d,
     () => null,
@@ -217,22 +280,16 @@ async function edit(project, text, history, fresh = false) {
     change.createFile(uri, { overwrite: false, ignoreIfExists: true });
     change.insert(uri, new vscode.Position(0, 0), text);
   }
-  if (!(await vscode.workspace.applyEdit(change))) {
-    properties.send({ type: "error", message: "config/engine.toml couldn't be changed." });
-    return;
-  }
-  project[history].push(before);
-  if (fresh) project.redo.length = 0;
+  if (!(await vscode.workspace.applyEdit(change))) return false;
   // Saved: a game run from the Projects page reads it from disk.
-  const saved = vscode.workspace.textDocuments.find((d) => d.uri.fsPath === uri.fsPath);
-  if (saved) await saved.save();
+  const saved = openConfig(dir);
+  return !saved || saved.save();
 }
 
-/** Undo or Redo the last edit made here. @param {Project} project @param {"undo" | "redo"} which */
-function step(project, which) {
-  const text = project[which].pop();
-  if (text === undefined) return;
-  edit(project, text, which === "undo" ? "redo" : "undo").catch((err) => log.appendLine(`project settings: ${err}`));
+/** Properties says `message`, then shows the file as it is (told first, it takes the text whatever it is). @param {Project} project @param {string} message */
+async function refused(project, message) {
+  properties.send({ type: "error", message: `config/engine.toml: ${message}` });
+  await refresh(project);
 }
 
 /** A document changed: if it's a project's config, its editors and Properties told. @param {vscode.TextDocument} document */
@@ -242,7 +299,7 @@ function changed(document) {
   const text = document.getText().replace(/\r\n/g, "\n");
   configChanged.fire({ dir, text });
   const project = shown.get(dir);
-  if (project) refresh(project);
+  if (project) refresh(project).catch(failed);
 }
 
 module.exports = { register, described, configText, show, onConfig: configChanged.event, configProject, CONFIG };

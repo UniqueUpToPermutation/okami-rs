@@ -1,8 +1,8 @@
 //! [`ToGame`]: the viewport's input, the played game's.
 
-use okami_block::{Block, In, Io, Outbox, Ports};
-use okami_core::{InputEvent, KeyEvent, PointerEvent, WindowEvent};
-use okami_engine::input::{ALL_INPUT, KEY_INPUT, POINTER_INPUT, WINDOW_INPUT};
+use okami_block::{Block, In, Io, Out, Outbox, Ports};
+use okami_core::{InputEvent, KeyEvent, PointerEvent, TextEvent, WindowEvent, WindowEventKind};
+use okami_engine::input::{ALL_INPUT, KEY_INPUT, POINTER_INPUT, TEXT_INPUT, WINDOW_EVENTS, WINDOW_INPUT};
 use okami_protocol::scene::{SceneCommand, TabCommand};
 
 use super::{COMMANDS, GAME_POINTER, GamePointer, PLAY_PHASE, Play, PlayPhase, SIZE, commands_for};
@@ -12,7 +12,8 @@ use crate::input::GameInput;
 /// window's has (there's no window here): the mouse while the view is the
 /// scene's camera (the game's: `play view` says which events), the keys
 /// whatever the view, the viewport's size as the window's. What's held is let go when the mouse goes back to
-/// the editor, and before the play stops. In Begin: it runs while the
+/// the editor, and before the play stops (the keys by the window losing them).
+/// The game's controllers read it here too, beside this block. In Begin: it runs while the
 /// editor's Parallel phase doesn't.
 #[derive(Ports, Default)]
 pub struct ToGame {
@@ -29,10 +30,16 @@ pub struct ToGame {
     pub pointer_input: Outbox<PointerEvent>,
     #[outbox(provides = KEY_INPUT)]
     pub key_input: Outbox<KeyEvent>,
+    /// (The viewport sends keys, not yet what they type.)
+    #[outbox(provides = TEXT_INPUT)]
+    pub text_input: Outbox<TextEvent>,
     #[outbox(provides = WINDOW_INPUT)]
     pub window_input: Outbox<WindowEvent>,
     #[outbox(provides = ALL_INPUT)]
     pub all_input: Outbox<InputEvent>,
+    /// The same, for the controllers here, in this step.
+    #[output(provides = WINDOW_EVENTS)]
+    pub now: Out<Vec<InputEvent>>,
 }
 
 impl ToGame {
@@ -41,7 +48,7 @@ impl ToGame {
             InputEvent::Pointer(pointer) => io.send(self.pointer_input, *pointer),
             InputEvent::Window(window) => io.send(self.window_input, *window),
             InputEvent::Key(key) => io.send(self.key_input, *key),
-            InputEvent::Text(_) => {}
+            InputEvent::Text(text) => io.send(self.text_input, text.clone())
         }
         io.send(self.all_input, event);
     }
@@ -77,11 +84,15 @@ impl Block for ToGame {
                 events.extend(self.input.resized(size));
             }
             // Before the stop, whose step takes it: the next play starts clean.
-            PlayPhase::StopAsked => events.extend(self.input.release()),
+            PlayPhase::StopAsked => {
+                events.extend(self.input.release());
+                events.push(self.input.window(WindowEventKind::Focused(false)));
+            }
             _ => {}
         }
-        for event in events {
-            self.send(io, event);
+        for event in &events {
+            self.send(io, event.clone());
         }
+        *io.write(self.now) = events;
     }
 }

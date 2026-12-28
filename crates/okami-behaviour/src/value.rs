@@ -11,7 +11,7 @@ use glam::{Vec3, Vec4};
 /// [`Value::None`] downstream: an action given `None` does nothing. A
 /// behaviour never panics on what it's given.
 // `Default` derived on an enum puts no bound on `E` (entities have no default).
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
 pub enum Value<E> {
     #[default]
     None,

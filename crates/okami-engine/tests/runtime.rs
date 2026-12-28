@@ -2,9 +2,9 @@
 
 use std::time::{Duration, Instant};
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, atomic::{AtomicU32, Ordering}};
 
-use okami_block::{Block, Delivery, In, Inbox, InterfaceKind, Io, MailReceiver, Out, Outbox, Ports, Tag, Workstream};
+use okami_block::{Block, Delivery, In, Inbox, Io, MailReceiver, Out, Outbox, Ports, Tag, Workstream};
 use okami_engine::{
     Configure, EngineConfig, Module, ModuleConfig, ModuleError, Project, Registry, Runtime, Schedule, Settings, Stage, TICK,
     Tick,
@@ -184,37 +184,12 @@ fn audio_module_joins_the_shared_engine() {
     let snapshot = runtime.engine().lock().unwrap().snapshot();
     let labels: Vec<(&str, bool)> = snapshot.workstreams.iter().map(|w| (w.label.as_str(), w.realtime)).collect();
     assert_eq!(labels, [("audio", true), ("clock", false)]);
-    // The synth patch is built: MIDI in → synth → gain → speakers.
+    // Its blocks are there, with nothing to play yet.
     let audio = &snapshot.workstreams[0];
     let types: Vec<&str> = audio.blocks.iter().map(|b| b.type_name.rsplit("::").next().unwrap()).collect();
-    for wanted in ["MidiFilter", "TestSynth", "Gain", "AudioOut"] {
-        assert!(types.contains(&wanted), "{wanted} missing from {types:?}");
-    }
-    assert!(audio.blocks.iter().flat_map(|b| &b.interfaces).any(|i| i.kind == InterfaceKind::Inbox));
+    assert_eq!(types, ["Audio", "Patch", "AudioOut"]);
     // The audio thread isn't a runtime thread: the sound card steps it.
     assert_eq!(runtime.threads().collect::<Vec<_>>(), ["clock"]);
-}
-
-/// Talks to the real MIDI system; fine with no devices attached.
-#[test]
-fn midi_module_feeds_the_audio_synth_from_a_thread_of_its_own() {
-    let listener = Listener::default();
-    let mut runtime = Runtime::start(
-        project(&[("audio", "audio", r#"device = "none""#), ("midi", "midi", r#"only = "no device is called this""#)]),
-        &registry(&listener),
-    );
-    assert!(runtime.failed().is_empty(), "{:?}", runtime.failed());
-    assert!(runtime.startup());
-    assert_eq!(runtime.threads().collect::<Vec<_>>(), ["midi"]);
-    // midi's events outbox → audio's MIDI source inbox, linked by tag.
-    let snapshot = runtime.engine().lock().unwrap().snapshot();
-    let midi = snapshot.workstreams.iter().find(|w| w.label == "midi").unwrap();
-    let events = midi.blocks[0].interfaces.iter().find(|i| i.label == "events").unwrap().id;
-    assert!(snapshot.mail_links.iter().any(|l| l.from == events && l.to.is_some() && l.by_tag));
-    // Its thread sleeps between refreshes; shutting down wakes it.
-    let start = std::time::Instant::now();
-    runtime.shut_down();
-    assert!(start.elapsed() < std::time::Duration::from_secs(2), "took {:?}", start.elapsed());
 }
 
 /// Takes over the host thread's loop: runs `updates` host updates, then
@@ -677,4 +652,52 @@ fn a_workstream_that_needs_a_thread_keeps_it_beside_the_rounds() {
     assert!(runtime.startup());
     assert_eq!(runtime.threads().collect::<Vec<_>>(), ["clock"]);
     assert_eq!(runtime.turns().count(), 0);
+}
+
+/// Asks for a step again (tag `STEP_AGAIN`) until it has made `more`.
+#[derive(Ports)]
+struct More {
+    more: u32,
+    steps: Arc<AtomicU32>,
+    #[output(initial = true, provides = okami_block::SHOULD_LOOP)]
+    on: Out<bool>,
+    #[output(provides = okami_block::STEP_AGAIN)]
+    again: Out<bool>,
+}
+
+#[okami_block::block]
+impl Block for More {
+    fn process(&mut self, io: &Io) {
+        self.steps.fetch_add(1, Ordering::SeqCst);
+        self.more = self.more.saturating_sub(1);
+        *io.write(self.again) = self.more > 0;
+    }
+}
+
+struct Catching(u32, Arc<AtomicU32>);
+
+impl Module for Catching {
+    fn configure(&mut self, cx: &mut Configure<'_>) -> Result<(), ModuleError> {
+        let more = More { more: self.0, steps: self.1.clone(), on: Out::default(), again: Out::default() };
+        cx.add_workstream("catching", Workstream::build(more)?, Schedule::Turn(Stage::Simulate))?;
+        Ok(())
+    }
+}
+
+#[test]
+fn a_workstream_that_asks_steps_again_in_the_same_round_a_few_times() {
+    for (more, rounds) in [(3, [3, 4]), (100, [8, 16])] {
+        let steps = Arc::new(AtomicU32::new(0));
+        let mut registry = Registry::new();
+        let count = steps.clone();
+        registry.add("catching", move |_| Ok(Box::new(Catching(more, count.clone()))));
+        let project = project(&[("catching", "catching", "")]);
+        let config = EngineConfig { threads: false, ..project.engine().clone() };
+        let mut runtime = Runtime::start(Project::in_memory(std::env::temp_dir(), "test", config), &registry);
+        assert!(runtime.startup());
+        for expected in rounds {
+            runtime.round();
+            assert_eq!(steps.load(Ordering::SeqCst), expected, "{more} due");
+        }
+    }
 }

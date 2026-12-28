@@ -1,23 +1,23 @@
 //! The sim workstream's phases: [`SimBegin`], [`SceneClock`], [`Publish`].
 
-use std::{collections::HashMap, sync::Arc};
+use std::{sync::Arc, time::Duration};
 
 use okami_block::{
-    Phase, Block, Child, In, Inbox, Io, LateScope, Out, Outbox, Phased, Ports, RUN_PARALLEL, Registrar, SHOULD_LOOP, Waited, Workstream,
+    Phase, Block, Child, In, Inbox, Io, LateScope, Out, Outbox, Phased, Ports, RUN_PARALLEL, Registrar, SHOULD_LOOP, STEP_AGAIN, Waited, Workstream,
 };
 use okami_core::Instant;
 use okami_ecs::{
-    Assets, Despawn, Ecs, EcsParallel, Entity, Instantiate, Parent, PrefabInstance, PropagateTransforms, Query, Prefab,
-    PrefabBackend, PrefabUploader, Store, Without,
+    Assets, Component, Despawn, Ecs, EcsParallel, Instantiate, Parent, PrefabInstance, PropagateTransforms, Query, Prefab,
+    PrefabBackend, PrefabUploader, Role, Store, Without, WorldTime,
 };
 use okami_visual::{
-    MaterialValues, RenderDelta, RenderSceneGlobals,
+    MaterialValues, RenderDelta, RenderSceneGlobals, TICKS, Tick,
     okami_asset::{ContentPort, Resource, registry},
     runtime::{DRAWN, FRAME_DELTA},
 };
 use glam::Vec4;
 
-use crate::{CHANGE_SCENE, ChangeScene, EMPTY_RENDER_DELTA, SCENE_CHANGED, SCENE_STARTED, SIM_CLOCK, SIM_STEP, START_SCENE, SimSettings, SimStep};
+use crate::{CHANGE_SCENE, ChangeScene, EMPTY_RENDER_DELTA, Follow, FollowHost, HOSTS_STATE, INPUT_SPARE, InputSpare, ROLE, STATE_HELD, SceneState, StateHeld, ScenePlay, ScenePlaying, SCENE_CHANGED, SCENE_PLAYING, SCENE_STARTED, SIM_CLOCK, SIM_STEP, START_SCENE, STEP_KIND, SimSettings, SimStep, StepKind, TIMING, Timing, module::TICK_RATES};
 
 /// The sim workstream, with an ECS of its own (see
 /// [`workstream_with`]).
@@ -48,8 +48,8 @@ pub fn workstream_with_parallel(
     mut parallel: SimParallel,
 ) -> Result<Workstream, okami_block::BuildError> {
     parallel.clear_color = Some(settings.clear_color());
-    let begin = SimBegin::new(settings).with_scene(parallel.scene.take());
-    build(ecs, begin, "pace step", parallel, Publish::new(settings))
+    let begin = SimBegin::new(settings, ecs).with_scene(parallel.scene.take());
+    build(ecs, begin, "pace step", parallel, Publish::default())
 }
 
 /// A sim workstream: `begin` (when a step runs, its time, the scene to
@@ -72,11 +72,15 @@ pub(crate) fn build<B: Block, E: Block>(
 
 /// How a sim's steps are timed, the game's and Play's alike: the first
 /// step is 0 long; each after it as long as it really took (from when the
-/// last began, at most `max_dt`), or `fixed_dt`; `time` their sum.
+/// last began, at most `max_dt`), or `fixed_dt`; `time` their sum. While
+/// they're all as long, a step's time follows from its number alone
+/// ([`go_on_after`](Self::go_on_after)).
 #[derive(Debug, Clone, Default)]
 pub struct StepClock {
     last: Option<Instant>,
     next: SimStep,
+    /// Since when steps have been as long as this: a step's number and time.
+    even: Option<(u64, f64, f32)>,
 }
 
 impl StepClock {
@@ -88,22 +92,73 @@ impl StepClock {
             (Some(_), Some(fixed)) => fixed,
             (Some(last), None) => now.duration_since(last).as_secs_f32().min(max_dt),
         };
+        let index = self.next.index;
+        self.next.time = match fixed_dt.filter(|_| self.last.is_some()) {
+            // Counted from where they began, not added up: the same however
+            // often it's gone back.
+            Some(fixed) => {
+                let (from, time, _) = match self.even {
+                    Some(even) if even.2 == fixed => even,
+                    _ => *self.even.insert((index - 1, self.next.time, fixed)),
+                };
+                time + (index - from) as f64 * f64::from(fixed)
+            }
+            None => {
+                self.even = None;
+                self.next.time + f64::from(dt)
+            }
+        };
         self.last = Some(now);
         self.next.dt = dt;
-        self.next.time += f64::from(dt);
+        self.next.numbered = fixed_dt.is_some();
         let step = self.next;
         self.next.index += 1;
         step
     }
 
-    /// How many steps it has timed.
-    pub fn steps(&self) -> u64 {
-        self.next.index
+    /// The next step is the one after `step`: the world was gone back to it
+    /// ([`okami_ecs::World::load_snapshot`]). Only while steps are all as
+    /// long, and to one since they are; else it goes on as it was.
+    pub fn go_on_after(&mut self, step: u64) {
+        if self.even.is_some_and(|(from, ..)| step >= from) {
+            self.next.index = step + 1;
+        }
+    }
+
+    /// The next step is the one after `step`, whatever it would have been: another's numbers.
+    /// The time goes on.
+    pub fn jump_after(&mut self, step: u64) {
+        self.next.index = step + 1;
+        self.even = None;
     }
 
     /// From 0 again: the next step is the first.
     pub fn restart(&mut self) {
         *self = Self::default();
+    }
+}
+
+/// When a fixed tick is due: exactly a period after the last one, however long
+/// that took. The clock of a sim with [`Timing::Fixed`].
+#[derive(Debug, Clone, Default)]
+pub struct TickClock {
+    /// When the next is due (`None`: the first, at once).
+    next: Option<Instant>,
+}
+
+impl TickClock {
+    /// How long until the next tick (zero: it's due).
+    pub fn wait(&self, now: Instant) -> Duration {
+        self.next.map_or(Duration::ZERO, |next| next.saturating_duration_since(now))
+    }
+
+    /// Take the next tick: when it was due. Behind by more than `most`, those
+    /// missed are given up (the game slows down instead of racing after them,
+    /// ever further behind): it's due now.
+    pub fn take(&mut self, now: Instant, period: Duration, most: Duration) -> Instant {
+        let due = self.next.filter(|&next| now.saturating_duration_since(next) <= most).unwrap_or(now);
+        self.next = Some(due + period);
+        due
     }
 }
 
@@ -224,7 +279,7 @@ impl std::fmt::Debug for BlockFactory {
 
 /// The sim blocks that run in the scene editor too, okami's and the
 /// game's: every one of `game` and of okami's own that can be made apart
-/// (now: the voxel brushes, `voxels`, and CSG objects, `csg keeper`) whose block says so
+/// (now: the voxel brushes, `voxels`, CSG objects, `csg keeper`, and navigation graphs, `nav keeper`) whose block says so
 /// ([`Block::in_editor`]), asked of one made to see.
 pub fn editor_blocks(game: &[BlockFactory], voxels: &crate::voxel::VoxelTypes) -> Vec<BlockFactory> {
     let types = voxels.clone();
@@ -232,6 +287,7 @@ pub fn editor_blocks(game: &[BlockFactory], voxels: &crate::voxel::VoxelTypes) -
     let okami = [
         BlockFactory::new("voxels", move || crate::voxel::VoxelBlocks::new(types.clone())),
         BlockFactory::new("csg keeper", move || crate::CsgKeeper::new(faces.clone())),
+        BlockFactory::new("nav keeper", crate::NavKeeper::default),
     ];
     okami.into_iter().chain(game.iter().cloned()).filter(|f| f.make().in_editor()).collect()
 }
@@ -301,7 +357,14 @@ impl Block for SimParallel {
         // The mouse's clicks, as rays, for their `on_click`.
         r.child("clicks", crate::Clicks::default());
         let blocks = std::mem::take(&mut self.behaviour_blocks);
+        // Who's playing, by number.
+        r.child("players", crate::Players::default());
+        // What the host sends of the scene.
+        r.child("share state", crate::ShareState::default());
+        // The players' signals, before what answers them.
+        r.child("player input", crate::PlayerInput::default());
         r.child("run behaviours", crate::RunBehaviours::with_blocks(blocks));
+        r.child("paint grids", crate::voxel::PaintGrids::default());
         self.animate = r.child("animate", crate::Animate::default());
         // The collision world (tag COLLISION_WORLD): game blocks request it.
         self.collider_changes = r.child("collider changes", crate::ColliderChanges::default());
@@ -311,10 +374,14 @@ impl Block for SimParallel {
         self.kinematic = r.child("move kinematic bodies", crate::MoveKinematicBodies::default());
         // Late: links every block's body commands to it (this step's velocities).
         r.late_child("body command links", crate::BodyCommandLinks, LateScope::Parallel);
+        // Late: links every block's signals to `run behaviours`.
+        r.late_child("signal links", crate::MessageLinks::<crate::SignalMail>::default(), LateScope::Parallel);
         // Voxel brushes: the grids, the game's brush types and chunk generators.
         r.child("voxels", crate::voxel::VoxelBlocks::new(self.voxels.clone()));
         // CSG objects: their meshes, made again when they change.
         r.child("csg keeper", crate::CsgKeeper::new(self.voxels.faces.clone()));
+        // Navigation graphs: what `find_path` searches, from their nodes and edges.
+        r.child("nav keeper", crate::NavKeeper::default());
         // Late: links the game's track control to `animate` (see `TrackControlLinks`).
         r.late_child("track control links", okami_ecs::TrackControlLinks, LateScope::Parallel);
         // What's turned on in VS Code's Debugging tab.
@@ -348,7 +415,7 @@ impl Block for SimParallel {
 ///
 /// The game changes scenes while it runs by mail ([`CHANGE_SCENE`]): see
 /// [`ChangeScene`]. Not in the scene editor's Play, which plays the scene
-/// edited: there it's only logged.
+/// edited: there it's only logged. On a client only the host's changes count.
 #[derive(Ports, Default)]
 pub struct DefaultScene {
     /// A scene to start (from Begin; `None`: no new one).
@@ -369,11 +436,23 @@ pub struct DefaultScene {
     pub started: Out<bool>,
     #[output(provides = SCENE_CHANGED)]
     pub changed: Out<bool>,
+    /// Which play of a scene this is, on its root.
+    #[output]
+    pub plays: Out<Store<ScenePlay>>,
+    /// Each scene as it starts.
+    #[outbox(provides = SCENE_PLAYING)]
+    pub playing: Outbox<ScenePlaying>,
     /// What loads the scenes changed to (`None`: nothing does, or Play's).
     scenes: Option<ContentPort<Prefab>>,
     /// The scene changed to, until it has loaded.
     #[state]
     next: Option<Resource<Prefab>>,
+    /// Which play of it that is, if the host said.
+    #[state]
+    next_play: Option<u64>,
+    /// How many scenes have started here.
+    #[state]
+    played: u64,
     /// The scene, held (so it stays loaded) until it's instantiated: the
     /// instance holds it then.
     #[state]
@@ -388,11 +467,22 @@ impl DefaultScene {
         Self { scenes, ..Self::default() }
     }
 
+    /// Make `scene`: the host's `play`th, or this program's next.
+    fn start(&mut self, io: &Io, scene: &Resource<Prefab>, play: Option<u64>) {
+        self.played = play.unwrap_or(self.played + 1);
+        let root = io.write(self.instantiate).instantiate(scene, None);
+        io.write(self.plays).set(root, ScenePlay { number: self.played, from_host: play.is_some(), in_step: false });
+        io.send(self.playing, ScenePlaying { scene: scene.path().to_string(), play: self.played });
+    }
+
     /// The scene changed to, if it's here now.
     fn arrived(&mut self, io: &Io) -> Option<Resource<Prefab>> {
-        if let Some(ChangeScene { scene }) = io.receive(self.change).last() {
+        let follows = io.read(self.roots).view().world().is_some_and(|w| matches!(w.role(), Role::Client { .. }));
+        if let Some(ChangeScene { scene, from_host }) =
+            io.receive(self.change).filter(|change| change.from_host.is_some() || !follows).last()
+        {
             match &self.scenes {
-                Some(port) => self.next = Some(registry().load(port, &scene)),
+                Some(port) => (self.next, self.next_play) = (Some(registry().load(port, &scene)), from_host),
                 None => log::info!("sim: the game would go to {scene} now; nothing loads scenes here (the editor's Play stays in its own)"),
             }
         }
@@ -403,6 +493,11 @@ impl DefaultScene {
             return None;
         }
         io.read(self.backends).view().get(next.key())?;
+        // A step stepped again changes nothing that's local, and a scene's root is: it would
+        // be gone, and never asked for again. The next new step starts it.
+        if io.read(self.roots).view().world().is_some_and(|w| w.is_again()) {
+            return None;
+        }
         self.next.take()
     }
 }
@@ -417,7 +512,8 @@ impl Block for DefaultScene {
             for (root, _) in io.read(self.roots).view().iter() {
                 despawn.despawn(root); // with all under it
             }
-            io.write(self.instantiate).instantiate(&scene, None);
+            let play = self.next_play.take();
+            self.start(io, &scene, play);
             // One still loading to start with isn't wanted any more.
             (self.scene, self.done) = (None, true);
             *io.write(self.started) = true;
@@ -432,7 +528,8 @@ impl Block for DefaultScene {
                 None => self.done = true,
                 Some(scene) => {
                     if io.read(self.backends).view().get(scene.key()).is_some() {
-                        io.write(self.instantiate).instantiate(scene, None);
+                        let scene = scene.clone();
+                        self.start(io, &scene, None);
                         self.scene = None;
                         self.done = true;
                     }
@@ -443,34 +540,78 @@ impl Block for DefaultScene {
     }
 }
 
-/// The sim's Begin phase: decides when a step starts and provides what it
-/// needs. It's what keeps the sim in step with the renderer: the sim runs
-/// at most a frame or so ahead of what's on screen, never racing on.
+/// The sim's Begin phase: decides when a step starts, how long it is, and
+/// provides what it needs. There are two ways, [`Timing`]; mail to [`TIMING`]
+/// changes it while the game runs, from the next step on.
 ///
-/// - The **first `deltas` steps** start at once, with no delta
-///   (`None` on [`EMPTY_RENDER_DELTA`]): [`Publish`] makes each one.
-/// - **After that**, a step starts when an applied delta comes back from
-///   the renderer ([`DRAWN`]); this parks the sim's thread until one does
-///   (or the engine shuts down). The delta is handed on, by tag, for
-///   `Publish` to take and fill.
-/// - The step's time ([`SIM_CLOCK`]) is measured **after** the wait, so
-///   it counts from when the step really starts; or, with `fixed_dt`,
-///   every step after the first is that long. [`SceneClock`] makes the
-///   scene's step ([`SIM_STEP`]) of it.
+/// **Variable** ([`Timing::Variable`]: how every sim starts, for a game played
+/// alone): a step per frame drawn, in step with the renderer, so there's
+/// little lag.
 ///
-/// The renderer keeps the newest delta it applied until the next comes,
-/// and returns the one it held, so at most `deltas − 1` are ever back
-/// here, which keeps the sim at most `deltas − 1` steps ahead.
+/// - A step starts once the renderer has fewer than `deltas` of the sim's
+///   deltas. The first few start at once; after that, this parks the sim's
+///   thread until an applied one comes back ([`DRAWN`]).
+/// - The renderer keeps the newest until the next comes, so the sim is at
+///   most `deltas − 1` steps ahead of what's drawn.
+/// - A step is as long as the last one really took (at most `max_dt`),
+///   measured after the wait; or `fixed_dt`, if it's set (for tests).
 ///
-/// Without threads (docs/design/web.md) the renderer has always had its turn
-/// by the next step, so a delta is there. If none is (the renderer failed),
-/// nothing may wait for it: the step's Parallel phase is skipped, and the
-/// world stands still.
+/// **Fixed** ([`Timing::Fixed`]: for a server and its clients, who must step
+/// alike): ticks by the clock, whatever the display does
+/// (docs/design/multiplayer.md).
+///
+/// - A tick starts when it's due ([`TickClock`]), without waiting for the
+///   renderer, which draws between the last two. Each is exactly as long:
+///   `server_tick_rate` a second, or the rate mailed.
+/// - On a client, a tick begins by going back to the host's next state ([`HOSTS_STATE`]) and
+///   stepping again from there ([`FollowHost`]): several steps, of which only the last is sent
+///   to the renderer. Ticks come a little faster or slower, to be ahead of the host by what
+///   the network takes ([`INPUT_SPARE`]).
+/// - Until one is due, a step only sleeps: its Parallel phase is skipped
+///   ([`RUN_PARALLEL`]). If another is due already, it asks for one more step
+///   at once ([`STEP_AGAIN`]). Behind by more than `max_dt`, what was missed
+///   is given up.
+///
+/// **Either way** it hands on, by tag:
+///
+/// - the step's number, length and time ([`SIM_CLOCK`]), of which
+///   [`SceneClock`] makes the scene's ([`SIM_STEP`]);
+/// - an emptied delta to fill, if one has come back
+///   ([`EMPTY_RENDER_DELTA`]; else database store makes one);
+/// - what the step is ([`STEP_KIND`]), for [`Publish`].
+///
+/// **While steps are all as long** (fixed, or `fixed_dt`) the world's frames
+/// are numbered by the step, and the world says which is next: one gone back
+/// to ([`okami_ecs::World::load_snapshot`]) goes on from there.
+///
+/// **Without threads** (docs/design/web.md) nothing may wait. The renderer has
+/// always had its turn by the next step, so a delta is back; if none is (it
+/// failed), or no tick is due, the Parallel phase is skipped.
 #[derive(Ports)]
 pub struct SimBegin {
+    ecs: Ecs,
     deltas: usize,
     max_dt: f32,
     fixed_dt: Option<f32>,
+    server_tick_rate: f64,
+    /// How steps are timed from now on: the last one mailed.
+    #[inbox(capacity = 16, provides = TIMING)]
+    pub timing: Inbox<Timing>,
+    /// What this program is to the others playing: the last one mailed.
+    #[inbox(capacity = 16, provides = ROLE)]
+    pub role: Inbox<Role>,
+    /// The host's states, to follow (a client's).
+    #[inbox(capacity = 16, provides = HOSTS_STATE)]
+    pub states: Inbox<SceneState>,
+    /// How early this client's input comes to the host.
+    #[inbox(capacity = 16, provides = INPUT_SPARE)]
+    pub spare: Inbox<InputSpare>,
+    /// Which of them it has, to the host.
+    #[outbox(provides = STATE_HELD)]
+    pub held: Outbox<Option<StateHeld>>,
+    /// What was said of that last.
+    said_held: Option<StateHeld>,
+    follow: FollowHost,
     /// Applied deltas, back from the renderer.
     #[inbox(capacity = self.deltas, provides = DRAWN)]
     pub drawn: Inbox<RenderDelta>,
@@ -486,14 +627,36 @@ pub struct SimBegin {
     /// changes in.
     #[output(initial = true, provides = RUN_PARALLEL)]
     pub run: Out<bool>,
+    /// The step's number is its frame, if steps are all as long. Unlinked: database
+    /// load tells the world.
+    #[output]
+    pub time: Out<WorldTime>,
+    /// What this step is, for `Publish`.
+    #[output(provides = STEP_KIND)]
+    pub kind: Out<StepKind>,
+    /// Whether another tick is due already.
+    #[output(provides = STEP_AGAIN)]
+    pub again: Out<bool>,
     /// Said that no delta came (once is enough).
     stuck: bool,
     /// Deltas back from the renderer, waiting to be filled. Kept across
     /// rebuilds, like the timing: a delta lost would never come back.
     #[state]
     pool: Vec<RenderDelta>,
+    /// How many deltas the renderer has: sent, not come back.
+    #[state]
+    out: usize,
+    /// A tick's length, while they're fixed.
+    #[state]
+    period: Option<Duration>,
+    /// It was just told to stop ticking: the renderer may still have more
+    /// deltas than usual, and gives them back.
+    #[state]
+    settling: bool,
     #[state]
     clock: StepClock,
+    #[state]
+    ticks: TickClock,
     /// The default scene, until it's handed on (kept across rebuilds: it's
     /// started once).
     #[state]
@@ -501,20 +664,51 @@ pub struct SimBegin {
 }
 
 impl SimBegin {
-    pub fn new(settings: &SimSettings) -> Self {
+    /// Of the sim whose world is `ecs`.
+    pub fn new(settings: &SimSettings, ecs: &Ecs) -> Self {
         Self {
+            ecs: ecs.clone(),
             deltas: settings.deltas,
             max_dt: settings.max_dt,
             fixed_dt: settings.fixed_dt,
+            server_tick_rate: settings.server_tick_rate,
+            timing: Inbox::default(),
+            role: Inbox::default(),
+            states: Inbox::default(),
+            spare: Inbox::default(),
+            held: Outbox::default(),
+            said_held: None,
+            follow: FollowHost::default(),
             drawn: Inbox::default(),
             empty_render_delta: Out::default(),
             step: Out::default(),
             start: Out::default(),
             run: Out::default(),
+            time: Out::default(),
+            kind: Out::default(),
+            again: Out::default(),
             stuck: false,
             pool: Vec::with_capacity(settings.deltas),
+            out: 0,
+            period: period(settings.timing, settings.server_tick_rate),
+            settling: false,
             clock: StepClock::default(),
+            ticks: TickClock::default(),
             scene: None,
+        }
+    }
+
+    /// Time the steps as last told, from this one on.
+    fn retime(&mut self, io: &Io) {
+        let Some(timing) = io.receive(self.timing).last() else { return };
+        let period = period(timing, self.server_tick_rate);
+        if period.is_none() && timing != Timing::Variable {
+            log::warn!("sim: {timing:?}: from 1 to 1000 ticks a second; the timing stays as it was");
+        } else if period != self.period {
+            self.settling = period.is_none();
+            self.period = period;
+            // The first tick is due at once, not since it last ticked.
+            self.ticks = TickClock::default();
         }
     }
 
@@ -525,42 +719,146 @@ impl SimBegin {
     }
 
     fn collect(&mut self, io: &Io) {
+        let before = self.pool.len();
         self.pool.extend(io.receive(self.drawn));
+        self.out = self.out.saturating_sub(self.pool.len() - before);
     }
+
+    /// The step beginning now, `fixed` seconds long if they all are.
+    fn step(&mut self, io: &Io, fixed: Option<f32>) -> SimStep {
+        if fixed.is_some()
+            && let Some(frame) = self.ecs.world().frame()
+        {
+            self.clock.go_on_after(frame);
+        }
+        let step = self.clock.tick(self.max_dt, fixed);
+        *io.write(self.time) = WorldTime { frame: fixed.map(|_| step.index), unnumbered: fixed.is_none(), ..WorldTime::default() };
+        *io.write(self.step) = step;
+        step
+    }
+
+    /// Begin the tick that's due, or sleep until one is: a step of its own,
+    /// so that what's pressed meanwhile is in the tick (a step's mail is what
+    /// had come when it began).
+    fn tick(&mut self, io: &Io, period: Duration) {
+        // (A client's steps on the way to a tick are all part of that one.)
+        let wait = if self.follow.is_on_its_way() { Duration::ZERO } else { self.ticks.wait(Instant::now()) };
+        let begins = wait.is_zero();
+        if !begins {
+            let _ = io.sleep(wait);
+        }
+        *io.write(self.run) = begins;
+        *io.write(self.again) = false;
+        *io.write(self.kind) = StepKind::None;
+        *io.write(self.empty_render_delta) = None;
+        if !begins {
+            return;
+        }
+        self.collect(io);
+        // More than usual came back after a stall.
+        self.pool.truncate(MOST_SPARE);
+        let (follow, renumbered) = self.follow.begin(&mut self.ecs.world_mut());
+        let held = self.follow.held();
+        if held != self.said_held {
+            self.said_held = held;
+            io.send(self.held, held);
+        }
+        self.ecs.world_mut().hold_deltas(follow == Follow::Again);
+        if renumbered && let Some(frame) = self.ecs.world().frame() {
+            self.clock.jump_after(frame);
+        }
+        let most = Duration::from_secs_f32(self.max_dt).max(period);
+        match follow {
+            Follow::Tick => {}
+            Follow::Again => {
+                self.step(io, Some(period.as_secs_f32()));
+                *io.write(self.again) = true;
+                *io.write(self.start) = None;
+                return;
+            }
+            Follow::Stand => {
+                self.follow.stood();
+                self.ticks.take(Instant::now(), period, most);
+                *io.write(self.run) = false;
+                return;
+            }
+        }
+        let step = self.step(io, Some(period.as_secs_f32()));
+        // End sends the renderer this step's changes.
+        self.out += 1;
+        let now = Instant::now();
+        let due = self.ticks.take(now, self.follow.next_in(step.index, period), most);
+        *io.write(self.kind) = StepKind::Tick { due, period };
+        *io.write(self.again) = self.ticks.wait(now).is_zero();
+        *io.write(self.empty_render_delta) = self.pool.pop();
+        *io.write(self.start) = self.scene.take();
+    }
+}
+
+/// With a fixed tick, the most emptied deltas kept to use again.
+const MOST_SPARE: usize = 8;
+
+/// A tick's length (`None`: they aren't fixed, or there's no such rate).
+fn period(timing: Timing, server_tick_rate: f64) -> Option<Duration> {
+    let Timing::Fixed { rate } = timing else { return None };
+    let rate = rate.unwrap_or(server_tick_rate);
+    TICK_RATES.contains(&rate).then(|| Duration::from_secs_f64(1.0 / rate))
 }
 
 #[okami_block::block]
 impl Block for SimBegin {
     fn process(&mut self, io: &Io) {
+        self.retime(io);
+        if let Some(role) = io.receive(self.role).last() {
+            self.ecs.world_mut().set_role(role);
+        }
+        io.receive(self.states).for_each(|state| self.follow.hear(state));
+        io.receive(self.spare).for_each(|spare| self.follow.hear_spare(spare));
+        if let Some(period) = self.period {
+            return self.tick(io, period);
+        }
+        *io.write(self.again) = false;
         self.collect(io);
-        let delta = if self.clock.steps() < self.deltas as u64 {
-            None
-        } else {
-            while self.pool.is_empty() {
-                if io.wait(self.drawn, None) == Waited::Interrupted {
-                    // Shutting down, or no thread to wait on: no step to
-                    // take (Publish sends nothing).
-                    if !io.is_interrupted() && !std::mem::replace(&mut self.stuck, true) {
-                        log::warn!("sim: no delta back from the renderer: the scene stands still until one comes");
-                    }
-                    *io.write(self.run) = false;
-                    *io.write(self.empty_render_delta) = None;
-                    return;
+        while self.out >= self.deltas {
+            if io.wait(self.drawn, None) == Waited::Interrupted {
+                // Shutting down, or no thread to wait on: no step to
+                // take (Publish sends nothing).
+                if !io.is_interrupted() && !self.settling && !std::mem::replace(&mut self.stuck, true) {
+                    log::warn!("sim: no delta back from the renderer: the scene stands still until one comes");
                 }
-                self.collect(io);
+                *io.write(self.run) = false;
+                *io.write(self.kind) = StepKind::None;
+                *io.write(self.empty_render_delta) = None;
+                return;
             }
-            self.pool.pop()
-        };
+            self.collect(io);
+        }
+        self.settling = false;
         *io.write(self.run) = true;
-        *io.write(self.empty_render_delta) = delta;
+        *io.write(self.kind) = StepKind::Frame;
+        *io.write(self.empty_render_delta) = self.pool.pop();
         *io.write(self.start) = self.scene.take();
-        *io.write(self.step) = self.clock.tick(self.max_dt, self.fixed_dt);
+        self.step(io, self.fixed_dt);
+        // End sends the renderer this step's changes.
+        self.out += 1;
+        self.ecs.world_mut().hold_deltas(false);
     }
 }
 
 /// Every scene's root (an entity without a parent): placed from a scene
 /// file or not, its globals and its material values.
-pub type SceneRoots = Query<(Option<PrefabInstance>, Option<RenderSceneGlobals>, Option<MaterialValues>, Without<Parent>)>;
+pub type SceneRoots =
+    Query<(Option<PrefabInstance>, Option<RenderSceneGlobals>, Option<MaterialValues>, Option<SceneTime>, Without<Parent>)>;
+
+/// How long a scene has been running, in seconds, on its root
+/// ([`SceneClock`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct SceneTime(pub f64);
+
+impl Component for SceneTime {
+    /// It's how far the steps have come, whoever's the root.
+    const GOES_BACK: bool = true;
+}
 
 /// The scenes' clocks: how much time this step covers, and how long each
 /// scene has been running.
@@ -604,9 +902,8 @@ pub struct SceneClock {
     /// The sim's time when the default scene started.
     #[state]
     start: Option<f64>,
-    /// The sim's time when each scene's root was made.
-    #[state]
-    starts: HashMap<Entity, f64>,
+    #[output]
+    pub times: Out<Store<SceneTime>>,
     /// The clear colour last given every scene: a new one (the settings
     /// changed) is given again; otherwise a scene keeps the game's.
     #[state]
@@ -628,22 +925,27 @@ impl Block for SceneClock {
             self.start = None;
         }
         let step = match (self.start, *io.read(self.started)) {
-            (_, false) => SimStep { index: clock.index, dt: 0.0, time: 0.0 },
+            (_, false) => SimStep { dt: 0.0, time: 0.0, ..clock },
             (None, true) => {
                 self.start = Some(clock.time);
-                SimStep { index: clock.index, dt: 0.0, time: 0.0 }
+                SimStep { dt: 0.0, time: 0.0, ..clock }
             }
             (Some(start), true) => SimStep { time: clock.time - start, ..clock },
         };
-        *io.write(self.step) = step;
         let scenes = io.read(self.scenes);
         let scenes = scenes.view();
-        self.starts.retain(|&root, _| scenes.get(root).is_some_and(|(_, globals, ..)| globals.is_some()));
+        // Played together, the scene's own time: every program's is the same in a tick, and goes
+        // back with it.
+        let shared = scenes.world().filter(|w| w.role() != Role::Alone && clock.numbered && step.time > 0.0);
+        let shared = shared.and_then(|w| w.get::<SceneTime>(w.storage::<ScenePlay>()?.entities().first().copied()?));
+        let step = shared.map_or(step, |time| SimStep { time: time.0, ..step });
+        *io.write(self.step) = step;
         let recolour = self.given != Some(self.clear_color);
         self.given = Some(self.clear_color);
         let mut set = io.write(self.globals);
         let mut values = io.write(self.values);
-        for (root, (prefab, globals, material_values, _)) in scenes.iter() {
+        let mut times = io.write(self.times);
+        for (root, (prefab, globals, material_values, before, _)) in scenes.iter() {
             if prefab.is_none() && globals.is_none() {
                 continue;
             }
@@ -651,8 +953,10 @@ impl Block for SceneClock {
                 values.set(root, MaterialValues::default());
             }
             // Made at the end of the step before: its time 0 then.
-            let start = *self.starts.entry(root).or_insert(clock.time - f64::from(clock.dt));
-            let time = clock.time - start;
+            // (One given globals again after losing them starts again.)
+            let before = before.filter(|_| globals.is_some()).map_or(0.0, |t| t.0);
+            let time = before + f64::from(clock.dt);
+            times.set(root, SceneTime(time));
             let clear_color = match globals {
                 Some(globals) if !recolour => globals.clear_color,
                 _ => self.clear_color,
@@ -670,12 +974,13 @@ impl Block for SceneClock {
 /// Takes this step's delta (what changed in the scene, made by database
 /// store) and mails it to the renderer ([`FRAME_DELTA`]), which applies it
 /// to its own copy of the scene and draws. Hands database store an emptied
-/// delta from Begin to fill next (or, in the first steps, lets it make
+/// delta from Begin to fill next (or, if none has come back, lets it make
 /// one), so the same few deltas circulate and nothing is allocated per
-/// frame. Asks for another step ([`SHOULD_LOOP`]).
-#[derive(Ports)]
+/// frame. Before a fixed tick's delta it mails when the tick was
+/// ([`TICKS`]), so the renderer can draw between two. Sends nothing for a step that did nothing
+/// ([`STEP_KIND`]). Asks for another step ([`SHOULD_LOOP`]).
+#[derive(Ports, Default)]
 pub struct Publish {
-    deltas: usize,
     /// This step's changes to the scene (`RenderSet`). Unlinked: database store
     /// fills it.
     #[input(take)]
@@ -683,43 +988,37 @@ pub struct Publish {
     /// An emptied render delta back from the renderer, to give database store.
     #[input(take, requests = EMPTY_RENDER_DELTA)]
     pub empty_render_delta: In<Option<RenderDelta>>,
+    #[input(requests = STEP_KIND)]
+    pub kind: In<StepKind>,
+    #[input(requests = SIM_CLOCK)]
+    pub step: In<SimStep>,
+    /// When the tick was, mailed to the renderer before its delta.
+    #[outbox(requests = TICKS)]
+    pub ticks: Outbox<Tick>,
     /// The render delta, mailed to the renderer.
     #[outbox(requests = FRAME_DELTA)]
     pub render_delta: Outbox<RenderDelta>,
     #[output(initial = true, provides = SHOULD_LOOP)]
     pub should_loop: Out<bool>,
-    /// How many deltas this sim has made (at most `deltas`).
-    #[state]
-    made: usize,
-}
-
-impl Publish {
-    pub fn new(settings: &SimSettings) -> Self {
-        Self {
-            deltas: settings.deltas,
-            render_changes: In::default(),
-            empty_render_delta: In::default(),
-            render_delta: Outbox::default(),
-            should_loop: Out::default(),
-            made: 0,
-        }
-    }
 }
 
 #[okami_block::block]
 impl Block for Publish {
     fn process(&mut self, io: &Io) {
+        let kind = *io.read(self.kind);
+        if kind == StepKind::None {
+            return; // nothing happened
+        }
         let full = match io.take(self.empty_render_delta) {
             // Database store fills the returned one next step: no allocation.
             Some(empty) => io.replace(self.render_changes, empty),
-            // The first steps: database store makes the deltas that will circulate.
-            None if self.made < self.deltas => {
-                self.made += 1;
-                io.take(self.render_changes)
-            }
-            // Begin was interrupted (shutting down): nothing to publish.
-            None => return,
+            // None is back: database store makes one more to circulate.
+            None => io.take(self.render_changes),
         };
+        if let StepKind::Tick { due, period } = kind {
+            let frame = io.read(self.step).index;
+            io.send(self.ticks, Tick { frame, due, ready: Instant::now(), period });
+        }
         io.send(self.render_delta, full);
     }
 }

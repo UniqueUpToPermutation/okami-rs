@@ -15,13 +15,15 @@ onto blocks.
 - `merge.rs`: `MergeMode {Single, Append, Sum}`, the `Merge` trait (sum for
   numbers, append for `Vec`), `Events<T: Stamped>` (appends sorted by
   timestamp, stably, by insertion: no allocation within capacity).
-  `Stamped` is implemented for `okami_core::MidiEvent`.
+  A message type says when it happened by implementing `Stamped`.
 - `build.rs`: build state, `Registrar`, `LoadContext`, `Linker`,
   interface dictionaries, `LinkError`/`BuildError`.
 - `graph.rs`: `compile` (storage slots, merge steps, execution order,
   the `ParallelPlan`), `Layout`. Every `bool` output tagged
   `SHOULD_LOOP`, anywhere, is in `Layout::should_loop`; every Begin `bool`
-  output tagged `RUN_PARALLEL` in `Layout::run_parallel`.
+  output tagged `RUN_PARALLEL` in `Layout::run_parallel`; every `STEP_AGAIN` one
+  in `Layout::step_again` (`Workstream::step_again()`: another step in the same
+  round, where workstreams take turns).
 - `workstream.rs`: `Workstream::step` (inline, or with Parallel on the pool),
   `Io`, and the control API (`read`, `set`).
 - `parallel.rs`: `configure_parallel_pool(threads)` (sizes rayon's
@@ -128,7 +130,7 @@ even with no annotated fields, because `Ports` is a supertrait.
 - **The struct's doc comment becomes `Ports::doc`** (the `///` lines,
   joined, one leading space stripped), carried by `BlockInfo::doc` and
   `BlockSnapshot::doc` to VS Code, where it's the block's **Description**
-  at the bottom of the details. A hand-written `Ports` impl gets the same
+  under its type in the details. A hand-written `Ports` impl gets the same
   from `#[derive(okami_block::BlockDoc)]` on the struct (an inherent
   `BLOCK_DOC` const) and `fn doc(&self) -> &'static str { Self::BLOCK_DOC }`.
   **Every block has one**: start with a plain sentence saying what it's for
@@ -335,7 +337,7 @@ even with no annotated fields, because `Ports` is a supertrait.
   refuses a port link whose source's phase is later than its target's
   (`BuildError::PhaseOrder`), then picks the ready block with the lowest
   (phase, registration position), so phases run in order.
-  `should_loop_ports`: **every** `bool` output tagged `SHOULD_LOOP`, in
+  `flag_ports`: **every** `bool` output tagged `SHOULD_LOOP`, in
   any block, phased or not (`Layout::should_loop`; owner, 2026-12-02).
 - **Skipping Parallel** (`RUN_PARALLEL`, `run_parallel_ports`): after
   Begin runs, `step_with` reads Begin's `RUN_PARALLEL` outputs; if any is
@@ -432,8 +434,7 @@ Owner, 2026-12-05: "It is fine if main is not part of the blocks system,
 but everything else should be." Three pieces make that possible:
 
 - **`Io::forward(outbox) -> Forwarder<M>`**: sends through a block's own
-  outbox from a thread that can't be a workstream (a driver's callback:
-  midir's MIDI threads). The messages go wherever the outbox is linked,
+  outbox from a thread that can't be a workstream (a driver's callback). The messages go wherever the outbox is linked,
   so the link is in the graph. The workstream keeps a `Forwarding` per
   forwarder (by port index, stable across rebuilds) and hands it the
   port's new typed targets whenever it applies a `Targets` or `Swap`

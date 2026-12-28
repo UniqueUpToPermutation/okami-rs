@@ -261,6 +261,7 @@ component_set!(A 0, B 1, C 2, D 3, E 4, F 5, G 6, H 7, I 8, J 9, K 10, L 11, M 1
 component_set!(A 0, B 1, C 2, D 3, E 4, F 5, G 6, H 7, I 8, J 9, K 10, L 11, M 12, N 13, O 14, P 15, Q 16, R 17);
 component_set!(A 0, B 1, C 2, D 3, E 4, F 5, G 6, H 7, I 8, J 9, K 10, L 11, M 12, N 13, O 14, P 15, Q 16, R 17, S 18);
 component_set!(A 0, B 1, C 2, D 3, E 4, F 5, G 6, H 7, I 8, J 9, K 10, L 11, M 12, N 13, O 14, P 15, Q 16, R 17, S 18, U 19);
+component_set!(A 0, B 1, C 2, D 3, E 4, F 5, G 6, H 7, I 8, J 9, K 10, L 11, M 12, N 13, O 14, P 15, Q 16, R 17, S 18, U 19, V 20);
 
 /// What changed in one world's components of the set `S`, to bring
 /// another world up to date: per type, the values set and removed, and
@@ -284,20 +285,32 @@ component_set!(A 0, B 1, C 2, D 3, E 4, F 5, G 6, H 7, I 8, J 9, K 10, L 11, M 1
 /// wins), types in the set's order, and despawns last. Applying empties a
 /// delta and keeps its memory, so deltas can circulate (sent, applied,
 /// returned) without allocating, except for values that own memory.
+///
+/// If the sender numbers its frames ([`World::set_frame`]), a delta says which
+/// it is, and applying it takes the receiver there: both have the same frames,
+/// so the receiver can keep what was on them ([`World::keep_history`]).
 pub struct DatabaseDelta<S: ComponentSet> {
     columns: S::Columns,
     despawned: Vec<Entity>,
+    frame: Option<u64>,
+    /// Other frames' changes, appended: applied after, in order.
+    later: Vec<Self>,
 }
 
 impl<S: ComponentSet> Default for DatabaseDelta<S> {
     fn default() -> Self {
-        Self { columns: S::Columns::default(), despawned: Vec::new() }
+        Self { columns: S::Columns::default(), despawned: Vec::new(), frame: None, later: Vec::new() }
     }
 }
 
 impl<S: ComponentSet> Clone for DatabaseDelta<S> {
     fn clone(&self) -> Self {
-        Self { columns: self.columns.clone(), despawned: self.despawned.clone() }
+        Self {
+            columns: self.columns.clone(),
+            despawned: self.despawned.clone(),
+            frame: self.frame,
+            later: self.later.clone(),
+        }
     }
 }
 
@@ -306,6 +319,8 @@ impl<S: ComponentSet> std::fmt::Debug for DatabaseDelta<S> {
         f.debug_struct("DatabaseDelta")
             .field("empty", &self.is_empty())
             .field("despawned", &self.despawned.len())
+            .field("frame", &self.frame)
+            .field("later", &self.later.len())
             .finish()
     }
 }
@@ -357,18 +372,54 @@ impl<S: ComponentSet> DatabaseDelta<S> {
 
     /// Nothing changed.
     pub fn is_empty(&self) -> bool {
-        S::is_empty(&self.columns) && self.despawned.is_empty()
+        S::is_empty(&self.columns) && self.despawned.is_empty() && self.later.iter().all(Self::is_empty)
     }
 
     /// Forget every change, keeping the memory.
     pub fn clear(&mut self) {
         S::clear(&mut self.columns);
         self.despawned.clear();
+        self.frame = None;
+        self.later.clear();
+    }
+
+    /// The sender's frame it's of (`None`: they aren't numbered). With others
+    /// appended: the first's.
+    pub fn frame(&self) -> Option<u64> {
+        self.frame
+    }
+
+    pub(crate) fn set_frame(&mut self, frame: Option<u64>) {
+        self.frame = frame;
+    }
+
+    pub(crate) fn take_frame(&mut self) -> Option<u64> {
+        self.frame.take()
+    }
+
+    pub(crate) fn take_later(&mut self) -> Vec<Self> {
+        std::mem::take(&mut self.later)
     }
 
     /// Move `later`'s changes after this one's (`later` is left empty): one
-    /// delta that applies as the two would, in order.
+    /// delta that applies as the two would, in order. Of another frame, they're
+    /// kept apart: [`changes`](Self::changes) are the first frame's.
     pub fn append(&mut self, later: &mut Self) {
+        let nothing = self.frame.is_none() && self.is_empty();
+        if later.frame.is_some() && !nothing && (later.frame != self.frame || !self.later.is_empty()) {
+            let rest = later.take_later();
+            self.later.push(std::mem::take(later));
+            self.later.extend(rest);
+            return;
+        }
+        if let Some(last) = self.later.last_mut() {
+            return last.append(later); // of no frame: the last one's
+        }
+        if nothing {
+            self.frame = later.frame;
+        }
+        later.frame = None;
+        self.later.append(&mut later.later);
         S::append(&mut self.columns, &mut later.columns);
         self.despawned.append(&mut later.despawned);
     }
@@ -409,6 +460,8 @@ pub(crate) struct DeltaInfo {
     pub collect: fn(&mut dyn Any, &mut World),
     /// Apply the (type-erased) delta, emptying it.
     pub apply: fn(&mut dyn Any, &mut World),
+    /// Applied after the others.
+    pub last: bool,
 }
 
 fn watch<S: ComponentSet>(world: &mut World) {
@@ -435,6 +488,7 @@ impl<S: ComponentSet> Marked for DatabaseDelta<S> {
             watch: watch::<S>,
             collect: collect::<S>,
             apply: apply::<S>,
+            last: false,
         };
         Mark { kind: TypeId::of::<DeltaKind>(), info: Arc::new(info) }
     }

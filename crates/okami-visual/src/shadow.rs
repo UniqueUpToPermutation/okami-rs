@@ -23,6 +23,9 @@ use crate::{Light, Variant, camera::PlacedCamera, draws::DrawList, frame::FrameI
 /// The most cascades (the texture array's layers).
 pub const MAX_CASCADES: usize = 4;
 
+/// The shadow map sizes an editor offers ([`ShadowSettings::map_size`]).
+pub const SHADOW_MAP_SIZES: [u32; 4] = [512, 1024, 1024 + 512, 2048];
+
 /// How shadows are drawn: `[modules.render.shadows]` in the project's
 /// `config/engine.toml`. Which light casts them is the scene's
 /// ([`Light::shadows`]).
@@ -36,8 +39,9 @@ pub struct ShadowSettings {
     /// each covers a slice of the view, near ones small and sharp, far ones
     /// large and coarse.
     pub cascades: u32,
-    /// Each map's size, in texels each way (256 to 8192, and at most what
-    /// the GPU allows). Bigger is sharper and costs memory: 4 bytes a
+    /// Each map's size, in texels each way: one of [`SHADOW_MAP_SIZES`] in
+    /// an editor; any from 256 to 8192 works, if the
+    /// GPU allows it. Bigger is sharper and costs memory: 4 bytes a
     /// texel, per cascade.
     pub map_size: u32,
 }

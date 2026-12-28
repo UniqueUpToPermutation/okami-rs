@@ -475,6 +475,10 @@ fn load_scene(compiled: &[u8], cx: &LoadContext, skip_unknown: bool) -> Result<(
                         let known: Vec<&str> = signals.iter().map(|s| s.name).collect();
                         graph.check_signals(&known).map_err(|err| invalid(format!("behaviour `{name}`: {err}")))?;
                     }
+                    if let Some(words) = okami_behaviour::declared_game_enums() {
+                        let known: Vec<(&str, &str)> = words.iter().map(|(what, word)| (*what, word.name)).collect();
+                        graph.check_game_enums(&known).map_err(|err| invalid(format!("behaviour `{name}`: {err}")))?;
+                    }
                     if let Some(err) = graph.tags_used().into_iter().find_map(|t| crate::check_tag(t).err()) {
                         return Err(invalid(format!("behaviour `{name}`: {err}")));
                     }

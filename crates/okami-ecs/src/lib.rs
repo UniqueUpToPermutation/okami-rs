@@ -91,12 +91,17 @@ mod entity;
 mod hierarchy;
 mod query;
 mod registry;
+mod snapshot;
+mod state;
 mod prefab;
 mod animation;
 mod behaviour;
+mod history;
+mod marks;
 mod storage;
 mod store;
 mod tags;
+mod wire;
 mod world;
 
 pub use animation::{Animator, InstanceTracks, Playback, TrackAction, TrackCommand, TrackControl, TrackControlLinks, TriggerCommand};
@@ -107,11 +112,16 @@ pub use choices::{field_choices, field_types};
 pub use delta::{Changes, ComponentSet, DatabaseDelta};
 pub use dynamic::DynamicDelta;
 pub use entity::Entity;
-pub use hierarchy::{Children, Disabled, Hidden, Name, Parent, ParentQuery, PropagateTransforms, WorldTransform, propagate_transforms, scene_of};
+pub use history::{Blend, Jump, Shown, WorldTime};
+pub use marks::{Client, PlayedBy, Role, Server, SpawnedBy};
+pub use hierarchy::{Children, Disabled, Editing, Hidden, Name, Parent, ParentQuery, PropagateTransforms, WorldTransform, propagate_transforms, scene_of};
 pub use query::{AssetView, Assets, ByScene, Query, QueryData, QueryView, Term, With, Without};
 pub use dump::{Dump, dump_world};
 pub use registry::{ComponentError, ComponentRegistry, DynamicValue, MakeFn, WriteFn};
 pub use prefab::{MAX_PREFAB_DEPTH, PrefabInstance, Prefab, PrefabBackend, PrefabUploader, PrefabEntity, PrefabIndex, PrefabImporter, PrefabParams};
+pub use snapshot::Snapshot;
+pub use state::{Corrected, SceneChanges, SharedName, SharedNames, StateReader, StateWriter};
+pub use wire::{from_bytes, to_bytes};
 pub use storage::{AssetSet, SparseSet};
 pub use store::{AssetStore, Despawn, DynamicStore, Instantiate, Spawn, Store};
 pub use tags::{Tagged, TaggedView, Tags, check_tag, declare_tags, declared_tags};
@@ -126,7 +136,27 @@ pub use atomic_refcell::{AtomicRef, AtomicRefMut};
 /// A component: any `Send + Sync + 'static` Rust type, marked with
 /// `impl Component for MyType {}` (the marker is what lets a query say
 /// `Option<T>` or `With<T>` next to plain types).
-pub trait Component: Send + Sync + 'static {
+///
+/// `Clone`, so that a world can be copied whole and gone back to
+/// ([`Snapshot`]): keep what's large in an `Arc`.
+pub trait Component: Clone + Send + Sync + 'static {
+    /// Whether it goes with the step rather than the entity: going back
+    /// ([`World::load_snapshot`]) puts it back, and steps stepped again write it, on
+    /// local entities too (those not [`Server`]). For what the engine or a game keeps
+    /// about a whole scene on its root, like its clock.
+    const GOES_BACK: bool = false;
+
+    /// Whether it says that its entity was made from another's components
+    /// ([`made_from`](Self::made_from)).
+    const MADE: bool = false;
+
+    /// For a component that says its entity was made from another's components (a grid's
+    /// tile): that one, and what tells apart all that's made from it. Each program
+    /// makes those by itself, so they aren't sent, and that's how they're called.
+    fn made_from(&self) -> Option<(Entity, String)> {
+        None
+    }
+
     /// Replace every [`Entity`] this value refers to with `map(entity)`.
     /// Called whenever the value moves to entities it didn't know: a delta
     /// applied to another world, a scene instantiated, a placeholder

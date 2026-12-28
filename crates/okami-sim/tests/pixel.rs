@@ -2,13 +2,14 @@
 //! runtime over two dimensions. A grid makes its brushes and chunks with
 //! 2D cells; neighbours are the 8 around a cell (none above or below),
 //! heard by a block brush; a plain-function one keeps what it made;
-//! `SetPixels` edits at run time; overrides name a pixel by `cell = [x, y]`;
+//! painted while it runs (`SignalMail::paint`); overrides name a pixel by `cell = [x, y]`;
 //! voxel brushes never hear a pixel grid.
 
 use okami_ecs::{Component, Ecs, Entity, Parent};
+use okami_sim::SignalMail;
 use okami_sim::voxel::{
-    BrushMade, BrushOverride, ChunkPolicy, ChunkSettings, MadeEntity, MadeKey, PIXEL_EDITS, PIXEL_EVENTS, PixelChange, PixelEvents,
-    PixelGrid, SetPixels, VoxelMade, VoxelTypes,
+    BrushMade, BrushOverride, ChunkPolicy, ChunkSettings, MadeEntity, MadeKey, PIXEL_EVENTS, PixelChange, PixelEvents,
+    PixelGrid, VoxelMade, VoxelTypes,
 };
 use okami_sim::{SimParallel, SimSettings};
 use okami_visual::{
@@ -65,16 +66,16 @@ impl okami_block::Block for FlagBrush {
 /// Sends the edits the test puts in, at its next step.
 #[derive(okami_block::Ports)]
 struct Editor {
-    #[outbox(requests = PIXEL_EDITS)]
-    edits: okami_block::Outbox<SetPixels>,
-    queue: Arc<Mutex<Vec<SetPixels>>>,
+    #[output]
+    edits: okami_block::Out<okami_sim::Messages<SignalMail>>,
+    queue: Arc<Mutex<Vec<SignalMail>>>,
 }
 
 #[okami_block::block]
 impl okami_block::Block for Editor {
     fn process(&mut self, io: &okami_block::Io) {
         for edit in self.queue.lock().unwrap().drain(..) {
-            io.send(self.edits, edit);
+            io.write(self.edits).send(edit);
         }
     }
 }
@@ -83,7 +84,7 @@ struct Game {
     ecs: Ecs,
     ws: okami_block::Workstream,
     grid: Entity,
-    queue: Arc<Mutex<Vec<SetPixels>>>,
+    queue: Arc<Mutex<Vec<SignalMail>>>,
     log: Log,
 }
 
@@ -105,7 +106,7 @@ fn game(grid: PixelGrid, extra: impl FnOnce(&mut Ecs, Entity)) -> Game {
         e
     };
     extra(&mut ecs, entity);
-    let queue: Arc<Mutex<Vec<SetPixels>>> = Arc::default();
+    let queue: Arc<Mutex<Vec<SignalMail>>> = Arc::default();
     let log: Log = Arc::default();
     let mut types = VoxelTypes::default();
     let l = log.clone();
@@ -129,7 +130,7 @@ fn game(grid: PixelGrid, extra: impl FnOnce(&mut Ecs, Entity)) -> Game {
         vec![MadeEntity::new("ground").with(Count(chunk.chunk, chunk.painted().count()))]
     });
     let settings = SimSettings { deltas: 1000, fixed_dt: Some(0.1), ..SimSettings::default() };
-    let editor = okami_sim::GameBlock::new("editor", Editor { edits: okami_block::Outbox::default(), queue: queue.clone() });
+    let editor = okami_sim::GameBlock::new("editor", Editor { edits: okami_block::Out::default(), queue: queue.clone() });
     let parallel = SimParallel::default().with_voxels(types).with_game([editor]);
     let ws = okami_sim::workstream_with_parallel(&settings, &ecs, parallel).unwrap();
     Game { ecs, ws, grid: entity, queue, log }
@@ -173,12 +174,12 @@ fn a_pixel_grid_makes_its_brushes_and_chunks_in_two_dimensions() {
 }
 
 #[test]
-fn neighbours_in_the_plane_hear_set_pixels() {
+fn neighbours_in_the_plane_hear_whats_painted() {
     let mut g = game(level(), |_, _| {});
     g.ws.step();
     assert_eq!(*g.log.lock().unwrap(), ["Create [9, 9]"]);
     // Diagonally beside the flag and the coin: the flag (a block) hears it.
-    g.queue.lock().unwrap().push(SetPixels { grid: g.grid, cells: vec![(IVec2::new(10, 10), 1), (IVec2::new(6, 2), 1)] });
+    g.queue.lock().unwrap().extend([SignalMail::paint(g.grid, IVec2::new(10, 10).extend(0), 1, g.grid), SignalMail::paint(g.grid, IVec2::new(6, 2).extend(0), 1, g.grid)]);
     g.ws.step();
     g.ws.step();
     assert_eq!(g.ecs.world().get::<PixelGrid>(g.grid).unwrap().kind_at(IVec2::new(6, 2)).map(|k| &**k), Some("ground"));
@@ -189,7 +190,7 @@ fn neighbours_in_the_plane_hear_set_pixels() {
     let coin = made(&g).into_iter().find(|m| m.1 == "coin").unwrap();
     assert_eq!(coin.2, Some(Made(IVec2::new(5, 1), "create".into())));
     // Erased: what it made goes, after it heard.
-    g.queue.lock().unwrap().push(SetPixels { grid: g.grid, cells: vec![(IVec2::new(5, 1), 0), (IVec2::new(9, 9), 0)] });
+    g.queue.lock().unwrap().extend([SignalMail::paint(g.grid, IVec2::new(5, 1).extend(0), 0, g.grid), SignalMail::paint(g.grid, IVec2::new(9, 9).extend(0), 0, g.grid)]);
     g.ws.step();
     g.ws.step();
     assert!(made(&g).iter().all(|m| m.1 != "coin" && m.1 != "flag"));

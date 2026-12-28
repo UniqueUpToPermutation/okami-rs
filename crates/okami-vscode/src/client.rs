@@ -23,7 +23,7 @@
 //!
 //! [`Inspection`] adds both to an engine and runs them: what a program
 //! holds. Programs with a workstream of their own for the outside world
-//! (the material preview's `network`) put [`WriteVsCode`] in it and link
+//! (the material preview's `vscode-link`) put [`WriteVsCode`] in it and link
 //! [`ReadVsCode`] to it instead.
 
 use std::{

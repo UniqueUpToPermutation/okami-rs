@@ -5,4 +5,3 @@
 //! (design/render-delta.md).
 
 pub mod audio;
-pub mod midi;

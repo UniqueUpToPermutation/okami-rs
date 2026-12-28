@@ -5,8 +5,7 @@
 ```
 okami/
 ├── crates/
-│   ├── okami-core/    shared plain types: Clock/Timestamp, MIDI messages  ← exists (no deps)
-│   ├── okami-io/      MIDI in/out (midir) ← exists; asset loading, file watching planned
+│   ├── okami-core/    shared plain types: Clock/Timestamp, input events  ← exists (no deps)
 │   ├── okami-audio/   AudioEngine trait over a block workstream, cpal output  ← exists
 │   ├── okami-plugin/  (planned) VST3 hosting behind a safe API; plugins become audio nodes
 │   ├── okami-visual/  wgpu renderer                                  ← exists
@@ -21,7 +20,7 @@ okami/
 ```
 
 Dependencies only point downward: `okami` → `okami-engine`/`okami-ui` →
-`okami-audio`/`okami-visual`/`okami-io` → `okami-core`. Lower crates never know
+`okami-audio`/`okami-visual` → `okami-core`. Lower crates never know
 about the ECS.
 
 ## Engine and projects
@@ -34,26 +33,23 @@ block `Engine`; each scheduled workstream gets a thread. See
 ## Threads and data flow
 
 ```
-MIDI callback thread ──(mpsc channel)──────▶ ECS / simulation (one step per frame, overlapping the render)
-        │                                          │                  │
-        │ (lock-free ring buffer, lowest latency)  │ commands (rtrb)  │ RenderDelta per tick
-        ▼                                          ▼                  ▼
+window events (ui workstream) ──(mail)─────▶ ECS / simulation (overlapping the render)
+                                                   │                  │
+                                                   │ commands (rtrb)  │ RenderDelta per tick
+                                                   ▼                  ▼
    audio thread (cpal callback)  ◀───────────  okami-audio        render thread (paced by vsync)
    never allocates/locks/blocks   analysis ──▶ (meters, FFT)     render ECS ── pins ──▶ pass blocks
 ```
 
-- Notes go straight from MIDI to audio for latency, and are copied to the
-  ECS for visuals and logic. (Today: the `midi` workstream owns the
-  inputs; each input's callback, on midir's thread, sends through that
-  block's outbox with a `Forwarder`, linked by the `MIDI_IN` tag to the
-  audio engine's `MidiSource` inbox. The sim doesn't listen yet.)
+- MIDI input was removed for now (2026-12-26, [decisions](decisions.md)). It
+  went straight to audio, for latency, by a block's `Forwarder`.
 - **Every thread but the program's main one is a workstream's**
-  (owner, 2026-12-05), except threads a driver owns (midir's callbacks,
-  cpal's, which steps the audio workstream). Something that has to block
+  (owner, 2026-12-05), except threads a driver owns (cpal's
+  callback, which steps the audio workstream). Something that has to block
   where mail can't wake it (a socket read, stdin) is a workstream of its
   own (`Io::blocking`), mailing the one that handles it.
 - One `okami_core::Clock` is created at startup and shared by every thread;
-  events are stamped on arrival (see [okami-io.md](okami-io.md)).
+  events are stamped on arrival (see [okami-core.md](okami-core.md)).
 - Events carry high-resolution timestamps. Don't quantise; the player
   doesn't play to a fixed grid. Rhythm, if needed, is *derived* from what
   they play.
@@ -66,15 +62,6 @@ MIDI callback thread ──(mpsc channel)──────▶ ECS / simulation 
   its ECS, its blocks query that ECS to draw, and the delta goes back to
   be refilled (two circulate, so the sim is at most a frame ahead). No
   interpolation: each frame draws the scene as it is.
-
-## Asset loading (planned, okami-io)
-
-`okami-io` decodes files into CPU-side data types defined in `okami-core`
-(`ImageData`, `SampleData`, `ShaderSource`). The consuming crate uploads them
-(`okami-visual` → GPU texture, `okami-audio` → in-memory sample), so `okami-io`
-never depends on wgpu or cpal. Loading happens off the main thread. Hot
-reload is via `notify`. Feature flags gate formats (`image` with
-`default-features = false`).
 
 ## Windowing
 

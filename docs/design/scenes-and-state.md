@@ -4,8 +4,7 @@ Status: **superseded** (2026-12-23) by [scene-forest](scene-forest.md): the
 owner chose one ECS world whose scenes are roots of its entity tree, with
 blocks keeping their own state. Of this design only the `Prefab` renames (§9)
 and "only blocks without children process" (§2) were kept. Steps 2–3 were
-built on branches (`feat/scenes-in-ecs`, `feat/block-state`,
-`feat/scenes-by-delta`) and dropped. Kept below as it was.
+built on branches, dropped and since deleted. Kept below as it was.
 
 Was: **draft** (2026-12-23). Decided with the owner:
 the words (§1), the two kinds of blocks (§2), several scenes in one ECS

@@ -50,8 +50,6 @@ CI runs the second on every pull request (`Web (compiles)`). It can't catch a
   okami-visual stops compiling (about 200 errors) instead of being wrong.
 - **naga:** a dependency of okami-visual's own; wgpu doesn't re-export it on
   the web, where the browser compiles the WGSL.
-- **MIDI:** okami-io has only the `MIDI_IN` tag there. The `midi` module adds
-  nothing and logs it, so a project's config needn't change.
 
 ## Step 2: taking turns (built, 2026-12-25)
 
@@ -90,7 +88,7 @@ module order (which has `render` before `sim`):
 - What content loads for the sim (a scene) is seen a frame later: fine.
 
 `Schedule::Thread` stays, for a workstream that must have a thread because it
-blocks or is slow (`midi`, the VS Code connection, the preview's). Natively it
+blocks or is slow (the VS Code connection, the preview's). Natively it
 keeps one, beside the round. In the browser it's a startup failure naming the
 workstream, not a hang.
 

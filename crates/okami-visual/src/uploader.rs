@@ -472,6 +472,7 @@ fn material_backend(
         instance_default_bytes: Arc::new(instance_default_bytes),
         names: Arc::new(names),
         parameters: Arc::new(data.parameters.clone()),
+        at_once: Arc::new(data.at_once.iter().map(|field| ParamName::intern(field)).collect()),
         discards: shader.discards,
     })
 }

@@ -17,7 +17,7 @@ blocks, port marks, order edges and `MergeMode::Drain`
 ## Files
 
 - `lib.rs`: crate docs (a full example, run as a doctest), `Component`
-  (marker trait: `impl Component for X {}`, with one default method,
+  (marker trait, `Clone + Send + Sync`: `impl Component for X {}`, with one default method,
   `map_entities(&mut self, map)`: a component that holds `Entity`s (only
   `Parent` so far) overrides it, and it's called wherever a value moves
   to new ids: `apply_store` (placeholders → real),
@@ -35,9 +35,59 @@ blocks, port marks, order edges and `MergeMode::Drain`
   world's membership: per index the generation held and `Held::{No,
   Mirrored, Owned}`; `spawn` allocates (owned), `adopt` mirrors,
   `despawn` releases only owned ids. `Entity::numbered(i)`: a
-  `DynamicDelta`'s own numbering.
+  `DynamicDelta`'s own numbering. While a `Lease` is out (each `Snapshot` has
+  one), ids released since are kept aside instead of freed, for `revive`.
+- `snapshot.rs`: `World::snapshot()` → `Snapshot` (every entity and storage,
+  cloned: no list of types, so none is forgotten; not the asset section),
+  `World::load_snapshot`. Loading logs only what differs, by the storages' stamps, for
+  `Changed` and deltas; keeps the order components are gone through; starts histories
+  over. Cost: a clone of everything each time (nothing is shared yet).
+- `Disabled` (`hierarchy.rs`), below a scene's root: left out of queries, tags and signals
+  (`World::is_left_out`: it, or a scene left out), not drawn, not colliding. `Changed` and
+  `QueryView::get` still give it. On a root only "not looked at". Nothing is disabled in a scene
+  that's edited (`Editing` on its root: the scene editor's, but for Play; it goes to the
+  renderer too, so it's drawn).
+- `state.rs`: `StateWriter` (host) and `StateReader` (client): a scene's `Server` entities as bytes
+  (`wire.rs`: TOML values, compactly), what's changed since the scene was made
+  (design/multiplayer.md §8). `follow` must see the scene in its first step: it notes the stamps to
+  compare with. Bytes are kept per component by stamp, so only what's changed is written again.
+  `write` gives a `SceneChanges` (each component with the tick it last changed); `since(tick)` is what a client that
+  has that tick's state is sent, `since(None)` everything. The reader merges it into all it was told
+  (`has`: the tick it's at) and refuses one that goes on from a state it hasn't got (`can_read`).
+  Types go by their place in the sorted names of `ComponentRegistry::sent()` (`add` and
+  `add_state`), which only the same build agrees on.
+- A scene's `Animator` is sent as its place alone (`SentType::of_animators`: playbacks, machines' states), onto the one the
+  client has from the scene file; one made while playing (`Animator::through`, a timeline) with its poses.
+- What animators make of shared entities (`Animator::makes`) isn't sent: `Is::AsMadeBy` names the animator. The writer compares, to
+  the last digit, so both ends must work it out alike, from what's sent alone.
+- `SpawnedBy { by, key }` (marks.rs) on what's made while playing: its marks are `by`'s, and it has the same name everywhere
+  (`SharedName::By`). A client's own of a name the host doesn't tell of is despawned as a state is read. What a client made
+  without it has no name, and `correct` leaves it alone.
+- `wire.rs` says a value's repeated texts once and packs lists of `f32`s.
+- `World::shared_name(root, e)` and `SharedNames::find`: an entity's name in every program (serde), for
+  anything else that's sent; `to_bytes`/`from_bytes`: any serde value, compactly, safe to read.
+- `StateReader::read` also puts right what the client steps itself, by comparing bytes (`correct`); what the
+  state doesn't mention is as `follow` first saw it. The world must be as of the state's tick. Entities
+  given another `Transform` are placed again (`place_again`), as the step before would have.
+- For steps on the way to one that's drawn: `World::hold_deltas`, `World::resume_frames`.
+- On a client `World::is_followed(e)` (shared, not predicted): database store drops writes of
+  the *sent* types to it, spawns under it and its despawn, but not a block's whose pins are
+  `Store::derived()` (what it only works out from other components). A type
+  that isn't sent may be written: it's each program's own (the grid keeper's notes).
+- `PlayedBy { player }` (`marks.rs`) and `World::role` (`Role`: alone, host, client): on a client, only its own
+  player is predicted (design/multiplayer.md §3).
+- `marks.rs`: `Server { predicted }` and `Client` (design/multiplayer.md §3). Unmarked is
+  local; `Server` goes down the tree, `Client` under it is the way out, the nearest counts
+  (`World::server`, `is_local`, `is_predicted`). `World::is_again`: the frame
+  was stepped already. Then `is_left_alone(entity)` for local ones: the stores drop what's
+  written to them, but for `WorldTransform` and what
+  goes with the step (`Component::GOES_BACK`: the scene's clock), and database store
+  despawns what was spawned local (`Resolve::finish`: only then is it known under what it is).
+  `load_snapshot` leaves local entities as they are. **A test that goes back must mark what
+  it expects back.**
 - `storage.rs`: `SparseSet<T>` (pages of 1024 sparse slots made on first
-  use, dense `entities` and `values`, swap-remove keeps them dense),
+  use, dense `entities`, `values` and `stamps` (which write each is of, unique in the
+  process: equal stamps, equal values), swap-remove keeps them dense),
   `AnyStorage` (the world's type-erased map); `AssetSet<T>` (the asset
   section: `HashMap<AssetKey, slot>` into dense `keys` and `values`).
 - **The asset section** ([design/assets.md](../design/assets.md) §7):
@@ -254,6 +304,19 @@ blocks, port marks, order edges and `MergeMode::Drain`
   `clear`, `is_empty`; `Clone`, so it can be mailed). `Merge` supports
   `Single`/`Drain` (drain = append). `Marked` carries `DeltaInfo { port,
   set, watch, collect, apply }`: one mark for both directions.
+- `history.rs`: **components over time** (design/multiplayer.md §7). A world may number
+  its frames (`set_frame`; a workstream's Begin block says it in an unlinked
+  `Out<WorldTime>`, applied by database load after the deltas). While it does,
+  `keep_history::<T>(n)` keeps what `T` was on the last `n` frames (not `Parent`,
+  `Children` or `Tags`): `get_at(e, frame)` the latest written by then, `written(e)`
+  when it last changed. An entry per change, trimmed as frames pass. `collect`
+  stamps deltas with the frame (`DatabaseDelta::frame`), applying one takes the
+  receiver there; `append` keeps deltas of different frames apart (`changes()` is then
+  the first's only). `show_between(by)`: the world looked at between the previous frame
+  and the newest, read by the query terms `Shown<T>` / `Option<Shown<T>>` (a `Cow`;
+  `T: Blend`); it's the newest without a history, unnumbered, or not told. An entity
+  written on the newest frame is in `Changed<T>` whenever that moves on. `Jump`: put
+  there, not moved: not blended, nor what's under it.
 - `changed.rs`: `Changed<T>` (`set()`, `removed()`; no values: read them
   through a query); `Marked` carries `ChangedInfo { port, component, take }`.
 - `query.rs`: `Term` (a component `T` = required `&T`; `Option<T>`;

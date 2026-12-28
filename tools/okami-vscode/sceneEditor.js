@@ -17,7 +17,7 @@
 "use strict";
 
 const vscode = require("vscode");
-const { isScene, sceneStem } = require("./sceneFiles");
+const { sceneStem } = require("./sceneFiles");
 const path = require("path");
 const fs = require("fs");
 const crypto = require("crypto");
@@ -34,6 +34,7 @@ const properties = require("./propertiesView");
 const recentScenes = require("./recentScenes");
 const content = require("./content");
 const assetDrag = require("./assetDrag");
+const assetListing = require("./assetListing");
 const projectSettings = require("./projectSettings");
 const palette = require("./palette");
 const brushTypes = require("./brushTypes");
@@ -87,6 +88,7 @@ const COMMIT_MS = 400;
  *   behaviourBlocks: any[] | null,
  *   tags: string[],
  *   signals: {name: string, doc?: string}[] | null,
+ *   gameEnums: Record<string, {name: string, doc?: string}[]> | null,
  *   componentFields: Record<string, string[]>,
  * }} SceneEditor
  */
@@ -223,6 +225,8 @@ function attach(context, panel, document, dir, rel, file, log) {
   /** What the helper said: the component names it knows, the words its enum fields take, its last load error. */
   /** @type {string[]} */
   let components = [];
+  /** The game's behaviours in Rust: each a component, with its doc comment. @type {{ name: string, doc?: string, type_name?: string }[]} */
+  let rustBehaviours = [];
   /** @type {Record<string, Record<string, string[]>>} */
   let choices = {};
   /** Its components' fields' defaults (what Properties shows for fields the file leaves out). */
@@ -276,6 +280,11 @@ function attach(context, panel, document, dir, rel, file, log) {
     state: null,
     handle: (message) => {
       if (message && message.type === "entity_change") change(message.entity, message.change);
+      // A behaviour graph's open button: the Behaviours tab, on it.
+      if (message && message.type === "open_behaviour" && typeof message.name === "string") {
+        const sceneParts = require("./sceneParts");
+        if (sceneParts.ask(document.uri.fsPath, "behaviour", message.name)) sceneParts.focus("behaviour");
+      }
       // An asset field's preview (the scene's content folder).
       if (message && message.type === "read") properties.send(content.readAsset(contentRoot, out, message.path));
       // An asset field's open button: beside this scene's tab, not in Properties' column.
@@ -460,6 +469,7 @@ function attach(context, panel, document, dir, rel, file, log) {
     behaviourBlocks: null,
     tags: [],
     signals: null,
+    gameEnums: null,
     componentFields: {},
   };
   /** What's selected, as the helper takes it (`select`). */
@@ -490,40 +500,12 @@ function attach(context, panel, document, dir, rel, file, log) {
   // (Not when it's opened for its tab: the content browser asked.)
   browse(!require("./sceneParts").waiting(document.uri.fsPath));
   // The content folder, for asset fields and their pickers: listed now and
-  // again a little after it changes (the key matches the content
-  // browser's, which its drags carry).
-  // Scenes' and libraries' texts go too (their generators' outputs are
-  // assets to pick: this one's as it is in the editor), and the built
-  // thumbnails' index (outputs' pictures).
+  // again a little after it changes (this scene as it is in the editor).
   const sendAssets = () => {
-    const { dirs, files } = content.scanContent(contentRoot);
-    const generators = (/** @type {string} */ p) => isScene(p) || p.endsWith(".gen.toml");
-    const listed = files.map(({ path: p, size, mtime, text }) => {
-      if (!generators(p)) return { path: p, size, mtime };
-      return { path: p, size, mtime, text: p === file ? textOf(document) : text };
-    });
-    const { items } = content.readThumbnails(out);
-    const listing = { root: projects.pathKey(contentRoot), dirs, files: listed, thumbnails: items };
-    properties.setContext(source, { type: "assets", listing });
+    properties.setContext(source, assetListing.assets(contentRoot, out, { file, text: textOf(document) }));
   };
   sendAssets();
-  /** @type {NodeJS.Timeout | undefined} */
-  let assetsTimer;
-  const assetsSoon = () => {
-    clearTimeout(assetsTimer);
-    assetsTimer = setTimeout(sendAssets, 300);
-  };
-  const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(contentRoot), "**/*"));
-  watcher.onDidCreate(assetsSoon);
-  watcher.onDidDelete(assetsSoon);
-  watcher.onDidChange(assetsSoon);
-  // The thumbnails, again whenever they're drawn (after each build).
-  const thumbnailWatcher = vscode.workspace.createFileSystemWatcher(
-    new vscode.RelativePattern(vscode.Uri.file(out), `${content.THUMBNAILS}/index.json`),
-  );
-  thumbnailWatcher.onDidChange(assetsSoon);
-  thumbnailWatcher.onDidCreate(assetsSoon);
-  thumbnailWatcher.onDidDelete(assetsSoon);
+  const assetsWatch = assetListing.watch(contentRoot, out, sendAssets);
   properties.track(source);
   properties.follow(source);
   panel.onDidChangeViewState(() => {
@@ -575,6 +557,7 @@ function attach(context, panel, document, dir, rel, file, log) {
         file: path.basename(file),
         scene: file,
         available: components,
+        rust_behaviours: rustBehaviours,
         // Load errors are notifications now (notify.js), not shown here.
         error: null,
         playing: editor.playing,
@@ -624,6 +607,7 @@ function attach(context, panel, document, dir, rel, file, log) {
             drops.length = 0; // and won't answer the last one's drops
             dropsAnswered = dropsAsked;
             components = Array.isArray(event.components) ? event.components : [];
+            rustBehaviours = Array.isArray(event.rust_behaviours) ? event.rust_behaviours : [];
             choices = event.choices && typeof event.choices === "object" ? event.choices : {};
             defaults = event.defaults && typeof event.defaults === "object" ? event.defaults : {};
             toolFields = event.tool_fields && typeof event.tool_fields === "object" ? event.tool_fields : {};
@@ -636,6 +620,7 @@ function attach(context, panel, document, dir, rel, file, log) {
             editor.behaviourBlocks = Array.isArray(event.behaviour_blocks) ? event.behaviour_blocks : [];
             editor.tags = Array.isArray(event.tags) ? event.tags : [];
             editor.signals = Array.isArray(event.signals) ? event.signals : null;
+            editor.gameEnums = event.game_enums ?? null;
             editor.componentFields = Object.fromEntries(
               components.map((c) => [c, (Array.isArray(defaults[c]) ? defaults[c] : []).map((/** @type {any} */ d) => d.field)]),
             );
@@ -1105,9 +1090,7 @@ function attach(context, panel, document, dir, rel, file, log) {
     clearTimeout(sendTimer);
     // Values still waiting are written (the document outlives the tab).
     commit();
-    clearTimeout(assetsTimer);
-    watcher.dispose();
-    thumbnailWatcher.dispose();
+    assetsWatch.dispose();
     properties.forget(source);
     stop();
   });

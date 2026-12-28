@@ -19,12 +19,13 @@ black background while the scene loads).
 ## Files
 
 - `lib.rs`: crate docs (the pipeline diagram), `WORKSTREAM = "sim"`,
-  `SimStep { index, dt, time }` (`Describe`), the tags `SIM_CLOCK`
+  `SimStep { index, dt, time, numbered }` (`Describe`), the tags `SIM_CLOCK`
   (Begin's step), `SIM_STEP` (the scene's step, from `SceneClock`: what game
   blocks request), `SCENE_STARTED` (`DefaultScene` → `SceneClock`),
   `START_SCENE` (Begin → `DefaultScene` and `SceneClock`: a scene to start,
   on the one step that starts it), `CHANGE_SCENE` (a game block's mail, or
-  behaviours' `load_scene`, `ChangeScene { scene }` → `DefaultScene`: another scene instead),
+  behaviours' `load_scene`, `ChangeScene { scene }` → `DefaultScene`: another scene instead;
+  `host_game`, `join_game`, `leave_game` → `MULTIPLAYER_REQUESTS`, mailed to okami-net, which answers by `MULTIPLAYER`; `on_text` hears `TEXT_INPUT`),
   `SCENE_CHANGED` (`DefaultScene` → `SceneClock`, that step) and `EMPTY_RENDER_DELTA` (Begin → End),
   `register`, `register_with_game`; `StepClock` re-exported.
 - `lib.rs`'s `EMPTY_RENDER_DELTA` is `Tag<Option<RenderDelta>>`: an emptied delta
@@ -41,7 +42,7 @@ black background while the scene loads).
   section; its tags go unmatched without content, a warning), `default scene`
   (`DefaultScene`), `run behaviours` (`RunBehaviours`, `behaviours.rs`,
   design/behaviours.md §4: every entity's `okami_ecs::Behaviour`; wave 0
-  `start` (first step seen, `#[state] started`) and `tick`, then waves of
+  `start` (first step seen: no `Started` on it yet) and `tick`, then waves of
   the signals sent, each wave's entities in parallel with rayon (`par_iter`
   over a `BTreeMap` in entity order, `collect` keeps it: deterministic),
   reading only start-of-step queries through a `View` implementing
@@ -56,16 +57,22 @@ black background while the scene loads).
   `Store<Behaviour>`, then the timelines its blocks make; added before
   `animate`, whose input its track control is; design/behaviours.md §8:
   `clicks` (`Clicks`, `clicks.rs`: mouse presses as rays, tag `CLICKS`),
-  the `SIGNALS` inbox (the game's signals: `Game::signals::<S>()`, given by
+  the game's signals (`signals.rs`: `In<Messages<SignalMail>>`, for one entity or for
+  each with a component (`To`), from the sim's blocks and from `PlayerInput`, whose
+  `SIGNALS` inbox is for other workstreams; `Game::signals::<S>()`, given by
   the module's `configure` to `okami_behaviour::declare_signals`), and `BehaviourBlocks` (`behaviour_blocks.rs`: the
-  engine's `raycast` and `find_path` (`NavGraph`, `navigation.rs`: nodes, edges
-  with optional costs, A*; design/navigation.md; drawn by `DrawVisualizers`,
+  engine's `raycast`, `own_player` (who's played here) and `find_path` (`navigation.rs`: a `NavGraph`'s `NavNode` and `NavEdge` entities,
+  worked out into a `NavIndex` by `NavKeeper`, A* or Dijkstra (`NavAlgorithm`), the game's `NavCosts` enum; design/navigation.md; drawn by `DrawVisualizers`,
   `visualizers.rs`, when VS Code turns them on) and the game's, run through `World::block` and
   `Effect::Block`). A `NewTimeline` becomes an entity with an
   `Animator::through` and a `TimelineEnd`; `animate` gives what it moves the
   components `NewTimeline::set` timed (`TimelineEnd::passed`), writes that exact
   pose once it's `finished`, and the step after, `RunBehaviours` despawns
-  it and goes on with the run that waited, `TimelineEnd::resume`), `animate` (`Animate`, `animate.rs`: plays every
+  it and goes on with what waited, `TimelineEnd::then`). Behaviours in Rust
+  (`rust_behaviours.rs`, design/rust-behaviours.md): `Game::behaviour::<T>(name)` adds an `Of<T>`, known to
+  `RunBehaviours` as a `Kind`; an entity's is copied out the first time it hears something in a step (`Held`, in `Working`
+  beside the graphs' variables set), changes through the waves and is written at the end if it differs; its waits are in a
+  `Waits<T::Parts>` beside it. Then `animate` (`Animate`, `animate.rs`: plays every
   `okami_ecs::Animator`, its state machines too: the game's triggers
   applied after its other commands, the blended values written, rotations
   kept near the transforms as last shown (its `transforms` query);
@@ -99,7 +106,7 @@ black background while the scene loads).
   never reused) and drop what's gone. The sim's clear colour goes to `SimParallel`
   (`SimSettings::clear_color()`), for `SceneClock`. The three blocks.
 - `module.rs`: `SimSettings` (`deltas`, serde alias `worlds` for old
-  configs; `max_dt`, `fixed_dt: Option<f32>`, `clear_color`, `scene:
+  configs; `max_dt`, `fixed_dt: Option<f32>`, `server_tick_rate: f64` (60), `max_players: u32` (4, the host too; okami-net refuses more) and `timing` (not in the config; both below), `clear_color`, `scene:
   Option<String>`, `paused` (configure runs the game's setup, so its
   components are registered, and adds no workstream: the scene editor's
   helper), `play` (with `paused`: adds the `play` workstream instead,
@@ -167,6 +174,93 @@ n − 1 steps ahead of the renderer.
    `#[state]`). `None` after that: Begin was interrupted, publish nothing.
    Sends it on its `render_delta` outbox (requests `FRAME_DELTA`). Provides `SHOULD_LOOP
    = true`.
+
+## Going back in time
+
+Between steps, `ecs.world().snapshot()` and `ecs.world_mut().load_snapshot(&s)`
+(okami-ecs.md), and the next step is the one after the snapshot's. It needs steps that are
+all as long (`Timing::Fixed` or `fixed_dt`): then the world's frames are the steps' numbers,
+and `SimBegin` asks the world which is next (`StepClock::go_on_after`); a step's time is
+counted from its number, not added up, so it's the same to the last bit.
+
+**What a sim block may keep in fields**: caches made from components, and what the player
+never notices. The rest is on entities: `Started` (had `on_start`), `SceneTime` (on a
+root), `Heard` (what a grid's brushes know of it), `Animator::shown`. **Blocks tell each
+other things with `Messages<T>`** (`messages.rs`: read the step they're sent, linked by a
+late `MessageLinks<T>`), not mail: mail on its way is in no snapshot.
+
+**Played together:** `ShareState` (`share.rs`) mails a host's state after each fixed tick (`SHARED_STATE`, a `SharedScene`: the network
+cuts each client's from it). A client's `SimBegin` says which state it has (`STATE_HELD`). A
+client's `SimBegin` hears them (`HOSTS_STATE`), and `FollowHost` (`follow.rs`) goes back to one as each tick
+begins and steps again from there (design/multiplayer.md §6):
+
+- **Several steps a tick:** `Follow::Again` ones have `StepKind::None` (nothing's published),
+  `World::hold_deltas` (what changed is in the last step's delta) and `World::is_again`. They're not waited
+  for: `STEP_AGAIN`. A block that mails something each step does it in these too.
+- **`Lead`** makes the next tick due sooner or later (`next_in`), or jumps, by `INPUT_SPARE`.
+- **`Prediction`** on the scene's root: how far ahead, how often wrong, by how much; logged every 600 states.
+- `ScenePlay` on the root says which play it is, so a state of the one before isn't taken for this
+  one's, and `in_step` once its ticks are the host's. Nothing is told the host before.
+- **`SimStep::time`** is the scene's own (`SceneTime`) while played together: the same in every program.
+
+A client's `PlayerInput` mails what it records for its own player, and each tick that it's at it
+(`CLIENTS_INPUT`, `remote.rs`); the host's gets it (`PLAYERS_INPUT`), hears it in the tick it's of (`Others`),
+and treats it as its controllers', in the wave it came with.
+
+Not covered: the maze's `Shuttles`; a snapshot from before a `ChangeScene`; a
+chunk generator's count of edits (`rebuild_after` over 1); a brush set still loading
+(`ContentBrushes::waiting`); where the mouse is (`Clicks`).
+
+Tests: `tests/rewind.rs`, and okami-demos' `platformer/tests/rewind.rs` (through
+`Headless::sim()`): a new game should have one like it.
+
+**What enters the predicted entities is recorded** (`signals.rs`, `PlayerInput`;
+design/multiplayer.md §4): from another workstream (`SIGNALS`, wave 0), or sent by a
+local entity's behaviours, in the wave it was heard in (`RunBehaviours` finds those, and
+mails them to the record, `ENTERED`, there when the next step begins). Only what lands on
+a predicted entity (`[entity.Server] predicted = true`): a new game marks its players. A step gone back to gets the signals
+it had, so a test presses keys once. What comes while
+steps are played again waits in the inbox for the next new one. Input by `KEY_INPUT` mail or
+`on_key` isn't recorded: it's for local entities, which aren't stepped again.
+
+**Who's playing** (`players.rs`; design/multiplayer.md §3): a scene holds its players,
+`PlayedBy { player }`, all but the first `Disabled`. `PlayerChange` mail to `PLAYERS` switches
+them (the `Players` block; it goes through the storage, since no query matches what's
+disabled). `Role` mail to `ROLE` (`SimBegin`) says whether this is a host or a client, and which player is its own:
+on a client only that one is predicted, and `To::Each` reaches only it (`World::is_controlled_here`).
+Tests: `Headless::send(tag, mail)`; okami-demos' `platformer/tests/players.rs`.
+
+## Timing: a step per frame, or a fixed tick
+
+`Timing` (design/multiplayer.md §1). **`Variable`**, how every sim starts: a step per frame
+drawn, paced by the deltas the renderer gives back. **`Fixed { rate }`**, for multiplayer:
+the clock paces the sim, not the renderer, at `rate` or the project's `server_tick_rate`.
+A block mails one to `TIMING`; `SimBegin` changes at its next step, there and back:
+
+- Paced by how many deltas the renderer has (`SimBegin::out`, fewer than `deltas` to
+  begin a step), so whatever number ticking made, no more than usual are on their way
+  once it's variable again.
+- Variable steps aren't numbered (`WorldTime::unnumbered`, `World::stop_frames`), so no
+  history is kept, and nothing can be gone back to. The step's index and the scene's time
+  go on through both.
+- The renderer sees it by the deltas: one without a `Tick` ends the drawing between ticks.
+
+With a fixed tick:
+
+1. **`SimBegin`**: if no tick is due (`TickClock`), the step only sleeps until one is
+   (`RUN_PARALLEL` false, `STEP_KIND` `None`; taking turns, it doesn't sleep). A step
+   of its own, so that input that came meanwhile is in the tick. Else it begins it:
+   `dt` exactly the period, `WorldTime { frame: step.index }`, a returned delta if
+   there is one, `STEP_AGAIN` if another is due already.
+2. **`Publish`** mails a `Tick` (its frame, when it was due, when it was ready) to `TICKS`,
+   then the delta, made new if none had come back.
+3. **The renderer** (okami-visual.md, `AwaitDeltas`) lets each delta in when it's due on
+   screen and draws between the last two.
+
+`MoveKinematicBodies` writes `Jump` on a teleported body, so it isn't drawn on its way;
+a block that puts something elsewhere through its `Transform` should write
+`Out<Store<Jump>>` too. Play in the scene editor still steps once a frame. Without a
+renderer the sim ticks on.
 
 ## Gotchas
 
@@ -417,7 +511,7 @@ component's name, its tags, `to3`/`from3`); the voxel names are aliases
 (`VoxelGrid = Grid<Voxels>`, `VoxelKeeper = GridKeeper<Voxels>`, ...).
 `VoxelBlocks` holds a keeper and a collector per dimension (`pixel
 keeper`, `pixel brushes`) on their own tags (`PIXEL_CHANGES`,
-`PIXEL_EVENTS`, `PIXEL_EDITS`), so a voxel brush never hears a pixel
+`PIXEL_EVENTS`), so a voxel brush never hears a pixel
 grid; one spawner takes both. Inside, cells stay 3D (`VoxelCells`, a
 pixel's z = 0; `D::depth` keeps the keeper's neighbour search in the
 plane); a brush sees `IVec2`. `MadeKey::Pixel`, `PixelChunk`: overrides
@@ -434,10 +528,13 @@ chunk build call the grid `now` (was `voxels`). `Scene2D`
   `VoxelGrid` component (file form `VoxelGridFile`: `cell`, `chunk`,
   `palette` with string keys, `cells`), registered as `VoxelGrid` and
   marked `set_generates` (dumps write the made entities, not the grid).
-- `mod.rs`: `voxel keeper` (`VoxelKeeper`: its own copy of each grid;
-  `Changed<VoxelGrid>` diffed by type name (a renumbered palette changes
-  nothing; a new cell size places everything again), then `SetVoxels`
-  mail (`VOXEL_EDITS`) applied and written back; events in the order cells
+- `paint.rs`: `paint grids` (`PaintGrids`, beside `run behaviours`, which hands it the signals for grids): the signal
+  `paint` (`GridSignal`, the engine's own, declared beside the game's) written into the grid's component. The keeper hears
+  in the next step. One that isn't shared is refused while playing together.
+- `mod.rs`: `voxel keeper` (`VoxelKeeper`: a copy of each grid to hand out;
+  `Changed<VoxelGrid>` diffed, from what its brushes last heard (`Heard`, on the
+  grid's entity), by type name (a renumbered palette changes
+  nothing; a new cell size places everything again); events for each cell
   changed: `Remove { by }` to the old type, `Create` to the new, then
   `NeighbourChanged` to painted cells whose type's reach covers it (cells
   changed this step left out); `VoxelChanges` on `VOXEL_CHANGES`, with each
@@ -486,7 +583,7 @@ chunk build call the grid `now` (was `voxels`). `Scene2D`
   transform a step late.
 - Tests: `tests/voxel.rs` (a test game: a block type, a function type with
   reach 1, a chunk generator; made on load, removal heard first, repaint,
-  neighbours remake or keep, `rebuild_after`, run-time `SetVoxels`, a grid
+  neighbours remake or keep, `rebuild_after`, painted at run time, a grid
   gone), the unit tests in `grid.rs` (binary form, re-chunking, diffs,
   file form), and okami-examples' editor test
   `voxels_in_the_editor_and_play`.

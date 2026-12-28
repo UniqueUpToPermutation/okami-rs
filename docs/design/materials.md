@@ -347,6 +347,10 @@ offset = "up"            # vertex: added to the object-space position
 - **Parameters** are `f32`, `vec2`, `vec3`, `vec4` or `texture`, with a
   default. `per = "instance"` makes one a `struct Instance` field (set per
   draw, as `InstanceValues` is now); the default is per material.
+  With a fixed tick, values the game sets are drawn on their way from one
+  tick's to the next's; `smooth = false` makes one change at once (a
+  picture's number, a time), as a `bool` always does. It isn't part of the
+  shader's key: the material says it (`at_once`), the shader is shared.
 - **Constants** (`metallic = 0.0`, `x = 0.0`) are code (M9), as a
   function's are (π, the 0.04 in Fresnel): written into the shader as
   literals. A value meant to differ between materials sharing a shader

@@ -21,9 +21,9 @@
 //!  content      the project's (its own thread)
 //!  editor       commands → the scene; frames asked for when due, the gizmo over each (blocks)
 //!  render       the renderer, offscreen; each frame read back (viewport)
-//!  network      commands in, events out, the engine to VS Code (okami-preview's)
-//!  encode       frames as JPEG, mailed to the network
-//!  stdin        reads stdin, mails the network
+//!  vscode-link  commands in, events out, the engine to VS Code (okami-preview's)
+//!  encode       frames as JPEG, mailed to the link
+//!  stdin        reads stdin, mails the link
 //! ```
 //!
 //! Everything but the main thread is a workstream (the `editor` module,
@@ -54,14 +54,14 @@ use std::{
 use okami_block::{Engine, MailReceiver, MailSender};
 use okami_ecs::{Ecs, Entity, World};
 use okami_engine::{EngineConfig, ModuleConfig, Project, Registry, Runtime, Settings};
-use okami_preview::network::{ErrorLog, NetworkMail, Threads};
+use okami_preview::vscode_link::{ErrorLog, VsCodeMail, Threads};
 use okami_protocol::scene::{CsgMode, Pointer, SceneCommand, SceneEvent, ShownLayer, Snap, TabCommand, TabEvent};
 use okami_visual::{PlacedCamera, glam::Vec3, runtime::RenderSettings};
 
 pub use blocks::{AwaitEditor, EditorBegin, EditorEnd, EditorParallel, EditorRoot, Pace, PublishFrame};
 pub use camera::OrbitCamera;
 pub use gizmo::{Gizmo, Handle};
-pub use module::{EditorHandles, EditorIo, EditorLook, EditorModule, SIZE, add_editor};
+pub use module::{EditorHandles, EditorIo, EditorLook, EditorRun, EditorModule, SIZE, add_editor};
 pub use thumbnails::THUMBNAILS_VAR;
 
 /// Rendered pixels: RGBA8, sRGB, rows top-down.
@@ -472,6 +472,22 @@ pub fn signals() -> Vec<okami_protocol::scene::BehaviourChoice> {
     okami_sim::okami_behaviour::declared_signals().iter().flatten().map(choice).collect()
 }
 
+/// The words of the enums the game defines for the engine's nodes ([`Game::nav_costs`](okami_sim::Game::nav_costs)), by what they're for.
+pub fn game_enums() -> std::collections::BTreeMap<String, Vec<okami_protocol::scene::BehaviourChoice>> {
+    let mut all = std::collections::BTreeMap::<String, Vec<_>>::new();
+    for (what, word) in okami_sim::okami_behaviour::declared_game_enums().iter().flatten() {
+        all.entry((*what).to_owned()).or_default().push(choice(word));
+    }
+    all
+}
+
+/// The game's behaviours in Rust ([`Game::behaviour`](okami_sim::Game::behaviour)).
+pub fn rust_behaviours() -> Vec<okami_protocol::scene::RustBehaviour> {
+    let all = okami_sim::registered_behaviours().into_iter();
+    all.map(|(name, info)| okami_protocol::scene::RustBehaviour { name, doc: info.doc.into(), type_name: info.type_name.into() })
+        .collect()
+}
+
 /// The game's own blocks for behaviours
 /// ([`Game::behaviour_value`](okami_sim::Game::behaviour_value)), described.
 pub fn behaviour_blocks() -> Vec<okami_protocol::scene::BehaviourBlock> {
@@ -482,6 +498,7 @@ pub fn behaviour_blocks() -> Vec<okami_protocol::scene::BehaviourBlock> {
         text: p.kind.is_name(),
         optional: p.optional,
         signal: p.kind == PinKind::Signal,
+        game_enum: if let PinKind::GameEnum(what) = p.kind { what.into() } else { String::new() },
         choices: match p.kind {
             PinKind::Enum(choices) => choices.iter().map(choice).collect(),
             _ => Vec::new(),
@@ -526,7 +543,7 @@ pub struct Session {
     editor: EditorHandles,
     render: okami_block::WorkstreamId,
     commands: MailSender<TabCommand>,
-    events: MailReceiver<NetworkMail>,
+    events: MailReceiver<VsCodeMail>,
     /// What the editor sends to be encoded: every tab's frames.
     frames: MailReceiver<Image>,
     /// The tab commands go to and events are read from (`""`: the
@@ -583,7 +600,8 @@ impl Session {
             let viewport = Viewport::new(SIZE)?;
             let (render, _readback) = okami_preview::viewport::add_render(&mut engine, &viewport, &render_settings.settings)?;
             let quit = Arc::new(AtomicBool::new(false));
-            let editor = add_editor(&mut engine, viewport, scene, &render_settings.name, EditorLook::editing(clear_color), quit, Pace::ByHand)
+            let run = EditorRun { quit, pace: Pace::ByHand, controllers: registry.controllers().clone() };
+            let editor = add_editor(&mut engine, viewport, scene, &render_settings.name, EditorLook::editing(clear_color), run)
                 .map_err(|err| err.to_string())?;
             let delivery = okami_block::Delivery::default();
             let err = |err: okami_block::EngineError| err.to_string();
@@ -664,7 +682,7 @@ impl Session {
             .events
             .drain()
             .filter_map(|mail| match mail {
-                NetworkMail::Send(line) => serde_json::from_str::<TabEvent>(&line).ok(),
+                VsCodeMail::Send(line) => serde_json::from_str::<TabEvent>(&line).ok(),
                 _ => None,
             })
             .filter(|event| event.tab == tab || event.tab.is_empty())
@@ -978,29 +996,20 @@ impl Drop for Session {
 /// ([`live_render_settings`]).
 pub fn live_settings(render_module: &str) -> Vec<okami_protocol::scene::SettingsSection> {
     use okami_content::{PropertiesExt, infer_properties};
-    use okami_protocol::content::PropertyEditor;
+    use okami_protocol::content::{PropertyEditor, PropertyValue};
     let shadows = infer_properties(&okami_visual::ShadowSettings::default())
         .doc("distance", "How far from the camera shadows reach, in world units. Beyond it things are lit (shadows fade out over the last tenth). Smaller is sharper.")
         .doc("cascades", "How many shadow maps share that distance: each covers a slice of the view, near ones small and sharp, far ones large and coarse.")
         .doc("map_size", "Each shadow map's size, in texels each way. Bigger is sharper and uses more memory (4 bytes a texel, per cascade).")
         .editor("distance", PropertyEditor::Float { min: Some(1.0), max: Some(500.0) })
         .editor("cascades", PropertyEditor::Int { min: Some(1), max: Some(okami_visual::MAX_CASCADES as i64) })
-        .editor("map_size", PropertyEditor::Int { min: Some(256), max: Some(8192) });
-    let visibility = infer_properties(&okami_visual::VisibilitySettings::default())
-        .doc("cull", "Draw in each view (the camera, each shadow map) only what it sees. Off: everything is drawn everywhere: the same picture, slower.")
-        .doc("show_bounds", "Draw the bounding volume tree culling uses: inner boxes tinted by height, each mesh's box in green.");
+        .editor("map_size", PropertyEditor::Choice { options: okami_visual::SHADOW_MAP_SIZES.map(|size| PropertyValue::Int(size.into())).into() });
     vec![
         okami_protocol::scene::SettingsSection {
             module: render_module.to_owned(),
             path: vec!["shadows".to_owned()],
             title: "Shadows".to_owned(),
             properties: shadows,
-        },
-        okami_protocol::scene::SettingsSection {
-            module: render_module.to_owned(),
-            path: vec!["visibility".to_owned()],
-            title: "Visibility".to_owned(),
-            properties: visibility,
         },
     ]
 }

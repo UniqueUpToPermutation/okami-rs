@@ -547,6 +547,7 @@ impl Planner<'_> {
                 ty: *ty,
                 default: ParamDefault::Value(zero),
                 range: None,
+                smooth: true,
                 per: Default::default(),
             });
             call.inputs.push((name.clone(), Input::Ref(Ref::to(parameter))));

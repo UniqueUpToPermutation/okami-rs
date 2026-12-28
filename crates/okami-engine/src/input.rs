@@ -9,6 +9,9 @@
 //! (okami-editor's `EditScene`). The game asks for the same either way,
 //! and neither provider depends on the other.
 //!
+//! A game's **controllers** ([`Controllers`](crate::Controllers)) run beside
+//! the provider instead, and read [`WINDOW_EVENTS`] in the step they come.
+//!
 //! The engine links them (only exposed mailboxes, one provider each).
 //! With no provider the request goes unanswered: a warning, and nothing
 //! arrives.
@@ -26,3 +29,7 @@ pub const TEXT_INPUT: Tag<TextEvent> = Tag::named("okami_engine::input::text");
 pub const WINDOW_INPUT: Tag<WindowEvent> = Tag::named("okami_engine::input::window");
 /// Everything, in order.
 pub const ALL_INPUT: Tag<InputEvent> = Tag::named("okami_engine::input::events");
+/// Everything of this step, in order, **within the workstream that has the
+/// input**: what a controller there reads
+/// (`#[input(requests = WINDOW_EVENTS)] events: In<Vec<InputEvent>>`).
+pub const WINDOW_EVENTS: Tag<Vec<InputEvent>> = Tag::named("okami_engine::input::step");

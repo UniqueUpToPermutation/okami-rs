@@ -222,7 +222,7 @@ test("creates a project with okami's tool", { skip: process.env.OKAMI_TEST_CREAT
   assert.ok(projects.isProject(dir));
   const described = projects.describe(dir);
   assert.strictEqual(described.name, "New Show");
-  assert.deepStrictEqual(described.modules, ["winit", "content", "render", "audio", "midi", "sim"]);
+  assert.deepStrictEqual(described.modules, ["winit", "content", "render", "audio", "sim"]);
   // okami is its submodule (cloned from GitHub); no file in it names this
   // machine's folders.
   assert.strictEqual(described.okami, "ready");

@@ -288,7 +288,7 @@ async function showGraph(context, session, background = false) {
 
 /**
  * Open the graph with workstream `wsId`'s lane open and in view (clicked in
- * the tree; lanes start closed), its root selected for the Properties view.
+ * the tree), its root selected for the Properties view.
  */
 async function showWorkstream(context, session, wsId, rootId) {
   const panel = /** @type {any} */ (await showGraph(context, session, true));

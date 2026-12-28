@@ -1,6 +1,6 @@
 //! The scene editor's helper as it runs for VS Code: `run_helper` on a
 //! real project, its commands written to a pipe and what it says read
-//! back, its workstreams (content, network, encode, render, editor, stdin)
+//! back, its workstreams (content, vscode-link, encode, render, editor, stdin)
 //! on threads of their own.
 
 use std::{
@@ -69,10 +69,15 @@ material = "#cube.material"
 [entity.Orbit]
 index = 0
 [entity.NavGraph]
-nodes = [[-1, 0, 0], [1, 0, 0], [0, 1, 0]]
-edges = [[0, 1], [1, 2]]
 [entity.Behaviour]
 graph = "slide"
+
+[[entity]]
+name = "place"
+parent = "cube"
+[entity.Transform]
+translation = [0, 1, 0]
+[entity.NavNode]
 
 [behaviours.slide.nodes]
 tick = { op = "on_tick", then = "go" }
@@ -176,6 +181,7 @@ fn the_helper_runs_as_workstreams_speaking_through_its_pipes() {
     assert_eq!((shadows["module"].as_str(), shadows["path"][0].as_str()), (Some("render"), Some("shadows")), "{ready:#}");
     let names: Vec<_> = shadows["properties"].as_array().unwrap().iter().filter_map(|p| p["name"].as_str()).collect();
     assert_eq!(names, ["distance", "cascades", "map_size"]);
+    assert_eq!(shadows["properties"][2]["options"], serde_json::json!([512, 1024, 1536, 2048]));
     shown.say(serde_json::json!({"type": "request_snapshot"}));
     shown.say(serde_json::json!({"type": "resize", "width": 160, "height": 120}));
     shown.say(serde_json::json!({"type": "scene", "text": SCENE}));
@@ -186,7 +192,7 @@ fn the_helper_runs_as_workstreams_speaking_through_its_pipes() {
     let snapshot = output.wait_for(shown, "a snapshot", |l| is(l, "snapshot"));
     let names: Vec<&str> =
         snapshot["engine"]["workstreams"].as_array().expect("workstreams").iter().filter_map(|w| w["label"].as_str()).collect();
-    for name in ["content", "network", "encode", "render", "editor", "play"] {
+    for name in ["content", "vscode-link", "encode", "render", "editor", "play"] {
         assert!(names.contains(&name), "no {name} in {names:?}");
     }
     assert!(!names.contains(&"sim"), "the sim is paused (its blocks wait in `play`): {names:?}");
@@ -194,7 +200,7 @@ fn the_helper_runs_as_workstreams_speaking_through_its_pipes() {
         snapshot["engine"]["mail_links"].as_array().unwrap().iter().filter(|l| l["to"].is_null()).collect();
     assert!(outside.is_empty(), "mail to outside the engine: {outside:?}");
 
-    output.wait_for(shown, "the scene loaded", |l| is(l, "loaded") && l["entities"] == 2);
+    output.wait_for(shown, "the scene loaded", |l| is(l, "loaded") && l["entities"] == 3);
     output.wait_for(shown, "a frame the new size", |l| is(l, "frame") && l["width"] == 160 && l["height"] == 120);
     let errors: Vec<_> = output.lines().into_iter().filter(|l| is(l, "error")).collect();
     assert!(errors.is_empty(), "{errors:#?}");

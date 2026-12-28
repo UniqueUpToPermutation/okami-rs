@@ -22,7 +22,7 @@ log.workspace = true
 # Its engine shown under Workstreams in VS Code, as a running engine's.
 okami-vscode.workspace = true
 # The protocol (JSON lines) and frames (JPEG, base64); the scene
-# editor's commands too (its helper, okami-editor, shares the network).
+# editor's commands too (its helper, okami-editor, shares the link).
 okami-protocol.workspace = true
 serde.workspace = true
 serde_json.workspace = true

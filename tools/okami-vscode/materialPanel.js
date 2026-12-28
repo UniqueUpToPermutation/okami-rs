@@ -163,7 +163,9 @@ async function inspect(_context, dir, rel, file, _log, column) {
     else wanted.set(key, part);
   }
   const viewType = isScene(name) ? SCENE_VIEW_TYPE : VIEW_TYPE;
-  await vscode.commands.executeCommand("vscode.openWith", vscode.Uri.file(full), viewType, column);
+  // Asked for a column (from Properties): a tab of its own, see `openAsset` (contentPanel.js).
+  const options = column === undefined ? undefined : { viewColumn: column, preview: false };
+  await vscode.commands.executeCommand("vscode.openWith", vscode.Uri.file(full), viewType, options);
 }
 
 /**

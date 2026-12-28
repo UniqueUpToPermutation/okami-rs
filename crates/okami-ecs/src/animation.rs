@@ -7,7 +7,7 @@
 
 use std::{any::TypeId, sync::Arc};
 
-use okami_animation::{Clip, Interpolation, Key, Layer, Machine, MachinePlayer, Pose, Sample, Track, Value, blend_rotations, blend_values};
+use okami_animation::{Clip, Interpolation, Key, Layer, Machine, MachinePlayer, Pose, Running, Sample, Track, Value, blend_rotations, blend_values};
 use okami_block::{Block, InterfaceKind, Mark, Marked, Merge, MergeMode, Phase, PortType, Ports, Registrar, Unlinked};
 
 use okami_asset::import::LoadContext;
@@ -31,6 +31,8 @@ pub struct Animator {
     players: Vec<MachinePlayer>,
     /// The scene's top entity, if it's the one placing the scene.
     placed: Option<Placed>,
+    /// Its values were written at least once.
+    shown: bool,
 }
 
 /// A scene's top entity placed somewhere ([`PrefabInstance`](crate::PrefabInstance)): its
@@ -127,6 +129,24 @@ pub struct Playback {
     pub speed: f32,
 }
 
+/// Where an [`Animator`] is ([`Animator::place_in_time`]): each animation's time, whether it plays
+/// and its speed; each machine's state, its time in it, and the transition under way (none or one:
+/// TOML has no null).
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct PlaceInTime(Vec<(f32, bool, f32)>, Vec<MachinePlace>);
+
+/// An [`Animator`] as others are told of it: where it is and, if it was made while playing
+/// ([`Animator::through`]; none or one), all it is, since the others haven't got it.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct SentAnimator(pub PlaceInTime, pub Vec<MadeThrough>);
+
+/// What [`Animator::through`] made: what it moves, its scale, and its poses (seconds, where, degrees; together, as numbers alone are sent shortest).
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct MadeThrough(pub Entity, pub [f32; 3], pub Vec<[f32; 7]>);
+
+/// A machine's state, its time in it, the transition under way and its time.
+type MachinePlace = (u32, f32, Vec<(u32, f32)>);
+
 impl Component for Animator {
     fn map_entities(&mut self, map: &mut dyn FnMut(Entity) -> Entity) {
         for target in &mut self.targets {
@@ -152,7 +172,7 @@ impl Animator {
             .map(|(c, &owned)| Playback { time: 0.0, playing: c.animation.autoplay && !owned, speed: 1.0 })
             .collect();
         let players = data.machines.iter().map(MachinePlayer::new).collect();
-        Self { data: Arc::new(data), targets, playback, players, placed: None }
+        Self { data: Arc::new(data), targets, playback, players, placed: None, shown: false }
     }
 
     /// An animator made while the game runs, of one entity's `Transform`:
@@ -161,22 +181,34 @@ impl Animator {
     /// the next, its `scale` kept. It plays once, at once. `None` if there
     /// are no poses, their times don't increase from 0, or one isn't finite.
     pub fn through(target: Entity, poses: &[(f32, glam::Vec3, glam::Quat)], scale: glam::Vec3) -> Option<Self> {
+        let pose = |&(time, at, turned): &(f32, glam::Vec3, glam::Quat)| {
+            let [x, y, z] = okami_animation::degrees(turned);
+            [time, at.x, at.y, at.z, x, y, z]
+        };
+        let poses = poses.iter().map(pose).collect();
+        Self::made(&MadeThrough(target, scale.to_array(), poses))
+    }
+
+    /// [`through`](Self::through), its poses as they're kept.
+    fn made(MadeThrough(target, scale, poses): &MadeThrough) -> Option<Self> {
+        let target = *target;
+        let finite = |v: &[f32]| v.iter().all(|x| x.is_finite());
+        let good = finite(scale) && poses.iter().all(|pose| finite(pose));
+        if poses.is_empty() || !good || poses[0][0] < 0.0 || poses.windows(2).any(|w| w[0][0] >= w[1][0]) {
+            return None;
+        }
         let keys: Vec<Key> = poses
             .iter()
             .enumerate()
-            .map(|(i, &(time, at, turned))| Key {
+            .map(|(i, &[time, x, y, z, a, b, c])| Key {
                 time,
                 value: None,
-                translation: Some(at.to_array()),
-                rotation_degrees: Some(okami_animation::degrees(turned)),
-                scale: if i == 0 { Value::vector(&scale.to_array()) } else { None },
+                translation: Some([x, y, z]),
+                rotation_degrees: Some([a, b, c]),
+                scale: if i == 0 { Value::vector(scale) } else { None },
                 interpolation: Interpolation::Linear,
             })
             .collect();
-        let finite = poses.iter().all(|(t, at, turned)| t.is_finite() && at.is_finite() && turned.is_finite());
-        if poses.is_empty() || !finite || !scale.is_finite() || poses[0].0 < 0.0 || poses.windows(2).any(|w| w[0].0 >= w[1].0) {
-            return None;
-        }
         // A name no scene's animation has: a `play` or `stop` never finds it.
         let animation = okami_animation::Animation::new("");
         let track = Track { animation: String::new(), entity: String::new(), field: "Transform".into(), keys };
@@ -195,6 +227,81 @@ impl Animator {
         let mut animator = Self::new(data, vec![target]);
         animator.playback[0].playing = true;
         Some(animator)
+    }
+
+    /// What another program playing the same scene needs to show the same ([`received`](Self::received)).
+    /// `None`: it's of no scene file, nor made [`through`](Self::through) poses.
+    pub(crate) fn sent(&self) -> Option<SentAnimator> {
+        let made = match self.data.load {
+            Some(_) => Vec::new(),
+            None => {
+                let ([track], [target]) = (&self.data.tracks[..], &self.targets[..]) else { return None };
+                let scale = track.keys.first()?.scale.as_ref()?.as_slice();
+                let pose = |k: &Key| {
+                    let ([x, y, z], [a, b, c]) = (k.translation?, k.rotation_degrees?);
+                    Some([k.time, x, y, z, a, b, c])
+                };
+                let poses = track.keys.iter().map(pose).collect::<Option<_>>()?;
+                vec![MadeThrough(*target, scale.try_into().ok()?, poses)]
+            }
+        };
+        Some(SentAnimator(self.place_in_time(), made))
+    }
+
+    /// The animator another program [sent](Self::sent), `here` being this program's own from
+    /// the scene file (`None`: it hasn't one). `None`: there's no such one.
+    pub(crate) fn received(SentAnimator(place, made): SentAnimator, here: Option<&Self>) -> Option<Self> {
+        let mut animator = match made.first() {
+            Some(made) => Self::made(made)?,
+            None => here?.clone(),
+        };
+        animator.go_to(place).then_some(animator)
+    }
+
+    /// Each component its tracks make of an entity `of` lets through, and its registered name: as
+    /// anybody would work it out from the animator alone (a rotation fading out isn't
+    /// [kept near](Self::values_near) what's shown).
+    pub(crate) fn makes<'a>(
+        &'a self,
+        of: impl Fn(Entity) -> bool + 'a,
+    ) -> impl Iterator<Item = (Entity, &'a str, Box<dyn DynamicValue>)> + 'a {
+        let layers = self.layers();
+        let groups = self.data.groups.iter().filter_map(move |group| Some((group, *self.targets.get(group.target)?)));
+        groups.filter(move |(_, target)| of(*target)).filter_map(move |(group, target)| {
+            let value = self.value_of(group, target, &layers, None).ok()?;
+            Some((target, group.component.as_str(), value))
+        })
+    }
+
+    /// Where it is: each animation's playback, each machine's state.
+    fn place_in_time(&self) -> PlaceInTime {
+        let machine = |p: &MachinePlayer| (p.state as u32, p.time, p.running.map(|r| (r.transition as u32, r.time)).into_iter().collect());
+        PlaceInTime(
+            self.playback.iter().map(|p| (p.time, p.playing, p.speed)).collect(),
+            self.players.iter().map(machine).collect(),
+        )
+    }
+
+    /// Be where another program's is (what comes may be anything). Whether there is such a place
+    /// here: else nothing changes.
+    fn go_to(&mut self, PlaceInTime(playback, players): PlaceInTime) -> bool {
+        let mut times = playback.iter().flat_map(|&(time, _, speed)| [time, speed]);
+        let mut in_states = players.iter().flat_map(|(_, time, running)| running.iter().map(|&(_, time)| time).chain([*time]));
+        let there = times.all(f32::is_finite)
+            && in_states.all(f32::is_finite)
+            && playback.len() == self.playback.len()
+            && players.len() == self.players.len()
+            && self.data.machines.iter().zip(&players).all(|(machine, (state, _, running))| {
+                let state_is = (*state as usize) < machine.states.len() || (*state == 0 && machine.states.is_empty());
+                state_is && running.iter().all(|(transition, _)| (*transition as usize) < machine.transitions.len())
+            });
+        if there {
+            self.playback = playback.into_iter().map(|(time, playing, speed)| Playback { time, playing, speed }).collect();
+            let running = |r: Vec<(u32, f32)>| r.first().map(|&(transition, time)| Running { transition: transition as usize, time });
+            let player = |(state, time, r)| MachinePlayer { state: state as usize, time, running: running(r) };
+            self.players = players.into_iter().map(player).collect();
+        }
+        there
     }
 
     /// Whether every animation has played to its end (one that loops never
@@ -240,6 +347,16 @@ impl Animator {
     /// plays its state's animations).
     pub fn moving(&self) -> bool {
         !self.players.is_empty() || self.playback.iter().any(|p| p.playing)
+    }
+
+    /// Whether its values were written at least once ([`set_shown`](Self::set_shown)):
+    /// a new one's are, even when nothing plays.
+    pub fn shown(&self) -> bool {
+        self.shown
+    }
+
+    pub fn set_shown(&mut self) {
+        self.shown = true;
     }
 
     /// Animation `name`'s index (for a [`Layer`]).
@@ -354,15 +471,18 @@ impl Animator {
     ) -> impl Iterator<Item = (Entity, Result<Box<dyn DynamicValue>, String>)> + 'a {
         self.data.groups.iter().filter_map(move |group| {
             let entity = *self.targets.get(group.target)?;
-            let placed = self.placed.filter(|p| p.entity == entity && group.component == "Transform");
-            let near = shown(entity).map(|now| placed.map_or(now, |p| p.turn.inverse() * now));
-            let value = self.data.make(group, self.blend(group, &layers, near)).map(|value| {
-                match placed.zip(value.as_any().downcast_ref::<Transform>()) {
-                    Some((placed, t)) => Box::new(placed.place(t)) as Box<dyn DynamicValue>,
-                    None => value,
-                }
-            });
-            Some((entity, value))
+            Some((entity, self.value_of(group, entity, &layers, shown(entity))))
+        })
+    }
+
+    /// `group`'s component, of `entity`, as `layers` make it (its rotation kept near `shown`).
+    fn value_of(&self, group: &Group, entity: Entity, layers: &[Layer], shown: Option<glam::Quat>) -> Result<Box<dyn DynamicValue>, String> {
+        let placed = self.placed.filter(|p| p.entity == entity && group.component == "Transform");
+        let near = shown.map(|now| placed.map_or(now, |p| p.turn.inverse() * now));
+        let value = self.data.make(group, self.blend(group, layers, near))?;
+        Ok(match placed.zip(value.as_any().downcast_ref::<Transform>()) {
+            Some((placed, t)) => Box::new(placed.place(t)),
+            None => value,
         })
     }
 
@@ -512,6 +632,7 @@ pub(crate) fn set_field(table: &mut toml::Table, field: &str, value: toml::Value
 pub struct TrackControl {
     commands: Vec<TrackCommand>,
     triggers: Vec<TriggerCommand>,
+    cancelled: Vec<Entity>,
 }
 
 /// A trigger fired in a scene's state machine (docs/design/state-machines.md).
@@ -581,6 +702,18 @@ impl TrackControl {
         &self.triggers
     }
 
+    /// The timelines a behaviour made that move `entity` are gone, from this step on: it stays as it is, and what
+    /// waited for their end never runs.
+    pub fn cancel(&mut self, entity: Entity) -> &mut Self {
+        self.cancelled.push(entity);
+        self
+    }
+
+    /// What's [`cancel`](Self::cancel)led.
+    pub fn cancelled(&self) -> &[Entity] {
+        &self.cancelled
+    }
+
     /// The same, for one instance's animations only.
     pub fn on(&mut self, instance: Entity) -> InstanceTracks<'_> {
         InstanceTracks { control: self, instance }
@@ -592,7 +725,7 @@ impl TrackControl {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.commands.is_empty() && self.triggers.is_empty()
+        self.commands.is_empty() && self.triggers.is_empty() && self.cancelled.is_empty()
     }
 
     /// Take the commands out, leaving it empty.
@@ -684,11 +817,13 @@ impl Merge for TrackControl {
     fn clear(&mut self) {
         self.commands.clear();
         self.triggers.clear();
+        self.cancelled.clear();
     }
     /// Never called: copying isn't supported (see `supports`).
     fn merge(&mut self, _other: &Self, _mode: MergeMode) {}
     fn drain(&mut self, other: &mut Self) {
         self.commands.append(&mut other.commands);
         self.triggers.append(&mut other.triggers);
+        self.cancelled.append(&mut other.cancelled);
     }
 }

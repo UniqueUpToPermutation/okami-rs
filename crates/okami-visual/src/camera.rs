@@ -304,7 +304,7 @@ pub fn active_views(
         if off(entity, scene) || views.iter().any(|v| v.target == view.target) {
             continue;
         }
-        views.push(ActiveView { camera: Some(entity), placed: placed(camera, world), target: view.target.clone(), scene });
+        views.push(ActiveView { camera: Some(entity), placed: placed(&camera, world.as_deref()), target: view.target.clone(), scene });
     }
     if !any {
         let first = cameras.iter().next();
@@ -313,7 +313,7 @@ pub fn active_views(
                 let scene = own_scene(entity);
                 (!off(entity, scene)).then(|| ActiveView {
                     camera: Some(entity),
-                    placed: placed(camera, world),
+                    placed: placed(&camera, world.as_deref()),
                     target: MAIN_TARGET.to_owned(),
                     scene,
                 })
@@ -458,16 +458,16 @@ mod tests {
             [(inside, MAIN_TARGET.to_owned(), Some(one)), (editor, "tab".to_owned(), Some(two))],
             "`other` draws into main too: the first wins"
         );
-        ecs.world_mut().insert(one, Disabled);
-        ecs.world_mut().insert(two, Disabled);
+        ecs.world_mut().insert(one, Disabled {});
+        ecs.world_mut().insert(two, Disabled {});
         assert_eq!(active(), [(other, MAIN_TARGET.to_owned(), None)], "a camera at the top: the whole world");
         // A camera at the top showing no scene of its own is its own
         // scene's root: disabled, it draws nothing (the editor's tab
         // before its scene is placed would draw the whole world).
-        ecs.world_mut().insert(other, Disabled);
+        ecs.world_mut().insert(other, Disabled {});
         assert_eq!(active(), [], "a disabled camera at the top");
         // One showing a scene goes by that scene's root, not its own.
-        ecs.world_mut().insert(editor, Disabled);
+        ecs.world_mut().insert(editor, Disabled {});
         ecs.world_mut().remove::<Disabled>(two);
         assert_eq!(active(), [(editor, "tab".to_owned(), Some(two))], "its shown scene's root decides");
     }

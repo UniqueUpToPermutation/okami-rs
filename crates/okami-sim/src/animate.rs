@@ -1,9 +1,7 @@
 //! [`Animate`]: plays scenes' animation tracks (docs/design/timeline.md §3).
 
-use std::collections::HashSet;
-
 use okami_block::{Block, In, Io, Out, Ports};
-use okami_ecs::{Animator, DynamicStore, Entity, Parent, Query, Store, TrackControl};
+use okami_ecs::{Animator, Despawn, DynamicStore, Parent, Query, Store, TrackControl};
 use okami_visual::Transform;
 
 use crate::{SIM_STEP, SimStep, behaviours::TimelineEnd};
@@ -48,10 +46,9 @@ pub struct Animate {
     /// Every other animated component.
     #[output]
     pub components: Out<DynamicStore>,
-    /// The animators written at least once (a new one writes its values
-    /// even when nothing plays).
-    #[state]
-    seen: HashSet<Entity>,
+    /// The timelines called off ([`TrackControl::cancel`]).
+    #[output]
+    pub despawn: Out<Despawn>,
 }
 
 #[okami_block::block]
@@ -66,17 +63,19 @@ impl Block for Animate {
         let shown = shown.view();
         let (mut set_animators, mut transforms, mut components) =
             (io.write(self.set_animators), io.write(self.transforms), io.write(self.components));
-        let mut present = HashSet::new();
         for (entity, (animator, parent, end)) in view.iter() {
-            present.insert(entity);
+            if end.is_some_and(|end| control.cancelled().contains(&end.target)) {
+                io.write(self.despawn).despawn(entity);
+                continue;
+            }
             let instance = parent.map(|p| p.get());
             let mine: Vec<_> = commands.iter().filter(|c| c.instance.is_none() || c.instance == instance).collect();
             let fired: Vec<_> = control.triggers().iter().filter(|c| c.instance.is_none() || c.instance == instance).collect();
-            if !animator.moving() && mine.is_empty() && fired.is_empty() && self.seen.contains(&entity) {
+            if !animator.moving() && mine.is_empty() && fired.is_empty() && animator.shown() {
                 continue; // nothing moves
             }
-            self.seen.insert(entity);
             let mut animator = animator.clone();
+            animator.set_shown();
             let before = animator.playback(0).map_or(0.0, |p| p.time);
             // Moved on first: an animation started this step starts from
             // where it is; one sought shows the time asked for.
@@ -92,7 +91,9 @@ impl Block for Animate {
             if let Some(end) = end {
                 let now = animator.playback(0).map_or(0.0, |p| p.time);
                 for set in end.passed(before, now, animator.finished()) {
-                    components.set(end.target, (set.make)());
+                    if let Some(value) = (set.make)() {
+                        components.set(end.target, value);
+                    }
                 }
             }
             // A behaviour's timeline, over: exactly where it ends (its keys
@@ -112,6 +113,5 @@ impl Block for Animate {
             }
             set_animators.set(entity, animator);
         }
-        self.seen.retain(|e| present.contains(e));
     }
 }

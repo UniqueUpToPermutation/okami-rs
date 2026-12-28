@@ -86,6 +86,10 @@ pub struct Material {
     /// name reaches its field (materials.md §4.8). A name not listed is a
     /// field's own.
     pub parameters: Vec<(String, String)>,
+    /// The fields whose values change at once, not shown on their way
+    /// between a sim's fixed ticks (a parameter's `smooth = false`: which
+    /// picture, when something began).
+    pub at_once: Vec<String>,
 }
 
 impl Material {
@@ -99,6 +103,7 @@ impl Material {
             defaults: Vec::new(),
             instance_defaults: Vec::new(),
             parameters: Vec::new(),
+            at_once: Vec::new(),
         }
     }
 
@@ -160,6 +165,13 @@ impl Material {
         self
     }
 
+    /// Values of the shader's field `field` change at once
+    /// ([`at_once`](Self::at_once)).
+    pub fn with_at_once(mut self, field: &str) -> Self {
+        self.at_once.push(field.to_owned());
+        self
+    }
+
     /// What the backends need: the same, by key.
     pub fn data(&self) -> MaterialData {
         MaterialData {
@@ -170,6 +182,7 @@ impl Material {
             defaults: self.defaults.clone(),
             instance_defaults: self.instance_defaults.clone(),
             parameters: self.parameters.clone(),
+            at_once: self.at_once.clone(),
         }
     }
 
@@ -194,6 +207,7 @@ pub struct MaterialData {
     pub defaults: Vec<(String, ParamValue)>,
     pub instance_defaults: Vec<(String, ParamValue)>,
     pub parameters: Vec<(String, String)>,
+    pub at_once: Vec<String>,
 }
 
 impl Asset for Material {

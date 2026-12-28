@@ -9,7 +9,7 @@ use std::{
 
 use serde::{Serialize, de::DeserializeOwned};
 
-use crate::{Component, DynamicDelta, Entity, World};
+use crate::{Animator, Component, DynamicDelta, Entity, World, animation::SentAnimator};
 
 /// Reads a value of one registered type into a delta.
 type SetFn = fn(&mut DynamicDelta, Entity, toml::Value) -> Result<(), toml::de::Error>;
@@ -61,6 +61,111 @@ fn make<T: Component + DeserializeOwned>(value: toml::Value) -> Result<Box<dyn D
     value.try_into::<T>().map(|v| Box::new(v) as Box<dyn DynamicValue>).map_err(|e| e.message().to_owned())
 }
 
+/// Writes `entity`'s value of one type for others, the entities it refers to replaced
+/// by what the function gives.
+type SendFn = fn(&World, Entity, &mut dyn FnMut(Entity) -> Entity) -> Option<Result<toml::Value, String>>;
+
+fn send<T: Component + Serialize>(
+    world: &World,
+    entity: Entity,
+    map: &mut dyn FnMut(Entity) -> Entity,
+) -> Option<Result<toml::Value, String>> {
+    let mut value = world.get::<T>(entity)?.clone();
+    value.map_entities(map);
+    Some(toml::Value::try_from(value).map_err(|e| e.to_string()))
+}
+
+/// Gives `entity` a value another program sent, likewise.
+type ReceiveFn = fn(&mut World, Entity, toml::Value, &mut dyn FnMut(Entity) -> Entity) -> Result<(), String>;
+
+fn receive<T: Component + DeserializeOwned>(
+    world: &mut World,
+    entity: Entity,
+    value: toml::Value,
+    map: &mut dyn FnMut(Entity) -> Entity,
+) -> Result<(), String> {
+    let mut value = value.try_into::<T>().map_err(|e| e.message().to_owned())?;
+    value.map_entities(map);
+    world.insert(entity, value);
+    Ok(())
+}
+
+/// A type whose values are sent to others playing ([`crate::state`]).
+#[derive(Clone)]
+pub(crate) struct SentType {
+    pub name: String,
+    pub component: TypeId,
+    type_name: &'static str,
+    /// [`Component::GOES_BACK`].
+    pub goes_back: bool,
+    pub write: SendFn,
+    pub read: ReceiveFn,
+    /// A value by itself, of this type, as TOML (`None`: it isn't of it); and back. (None of an `Animator`.)
+    pub to: fn(&dyn DynamicValue) -> Option<toml::Value>,
+    make: MakeFn,
+    pub remove: fn(&mut World, Entity),
+    /// For what changes by itself every tick (an animation runs on): what a value of `Entity`'s is
+    /// some ticks later, each so many seconds, if nothing else happens to it. Only what
+    /// it isn't by then is sent.
+    pub runs_on: Option<RunOnFn>,
+}
+
+/// (`Entity`: `None` if it isn't here yet. Any entity in the value stays as it is.)
+type RunOnFn = fn(&World, Option<Entity>, toml::Value, u64, f32) -> Option<toml::Value>;
+
+impl SentType {
+    fn of<T: Component + Serialize + DeserializeOwned>(name: &str) -> Self {
+        Self {
+            name: name.into(),
+            component: TypeId::of::<T>(),
+            type_name: std::any::type_name::<T>(),
+            goes_back: T::GOES_BACK,
+            write: send::<T>,
+            read: receive::<T>,
+            to: |value| toml::Value::try_from(value.as_any().downcast_ref::<T>()?).ok(),
+            make: make::<T>,
+            remove: |world, entity| {
+                world.remove::<T>(entity);
+            },
+            runs_on: None,
+        }
+    }
+
+    /// Where animations and state machines are. A scene file's [`Animator`] every program has, so that's
+    /// all; one made while playing (a timeline) is sent with all it is.
+    fn of_animators() -> Self {
+        Self {
+            name: "Animator".into(),
+            component: TypeId::of::<Animator>(),
+            type_name: std::any::type_name::<Animator>(),
+            goes_back: false,
+            write: |world, entity, map| {
+                let mut sent = world.get::<Animator>(entity)?.sent()?;
+                sent.1.iter_mut().for_each(|made| made.0 = map(made.0));
+                Some(toml::Value::try_from(sent).map_err(|e| e.to_string()))
+            },
+            read: |world, entity, value, map| {
+                let mut sent: SentAnimator = value.try_into().map_err(|e| e.message().to_owned())?;
+                sent.1.iter_mut().for_each(|made| made.0 = map(made.0));
+                let animator = Animator::received(sent, world.get(entity)).ok_or("it isn't the same scene's")?;
+                world.insert(entity, animator);
+                Ok(())
+            },
+            to: |_| None,
+            make: |_| Err("an animator isn't made by itself".into()),
+            remove: |_, _| {},
+            runs_on: Some(|world, entity, value, ticks, dt| {
+                let mut animator = Animator::received(value.try_into().ok()?, entity.and_then(|e| world.get(e)))?;
+                // (One by one, as they were: to the last digit. Not for ever, whatever comes.)
+                let steps = ticks.min(1000);
+                (0..steps).for_each(|_| animator.advance(dt));
+                animator.advance(dt * (ticks - steps) as f32);
+                toml::Value::try_from(animator.sent()?).ok()
+            }),
+        }
+    }
+}
+
 struct Entry {
     component: TypeId,
     type_name: &'static str,
@@ -70,6 +175,7 @@ struct Entry {
     /// A dump leaves it out: what it makes is in the world already
     /// ([`set_generates`](ComponentRegistry::set_generates)).
     generates: bool,
+    sent: SentType,
     choices: fn() -> BTreeMap<String, Vec<String>>,
     /// Its newtype fields' type names (`field_types`).
     types: fn() -> BTreeMap<String, &'static str>,
@@ -119,6 +225,8 @@ pub enum ComponentError {
 #[derive(Default)]
 pub struct ComponentRegistry {
     by_name: HashMap<String, Entry>,
+    /// The types only made while playing ([`add_state`](Self::add_state)).
+    state: BTreeMap<String, SentType>,
 }
 
 static GLOBAL: LazyLock<RwLock<ComponentRegistry>> = LazyLock::new(|| RwLock::new(ComponentRegistry::with_builtins()));
@@ -129,7 +237,7 @@ impl ComponentRegistry {
         Self::default()
     }
 
-    /// okami-ecs's own types: `Transform`, `PrefabInstance`, `Tags`.
+    /// okami-ecs's own types: `Transform`, `PrefabInstance`, `Tags`, `Client`, `Server`, `PlayedBy`, `Disabled`.
     pub fn with_builtins() -> Self {
         let mut registry = Self::new();
         registry.add::<okami_asset::Transform>("Transform").expect("an empty registry");
@@ -138,7 +246,60 @@ impl ComponentRegistry {
         registry.set_defaults("Transform", transform).expect("registered just now");
         registry.add::<crate::PrefabInstance>("PrefabInstance").expect("an empty registry");
         registry.add::<crate::Tags>("Tags").expect("an empty registry");
+        registry.add_with_defaults::<crate::Client>("Client").expect("an empty registry");
+        registry.add_with_defaults::<crate::Server>("Server").expect("an empty registry");
+        registry.add_with_defaults::<crate::PlayedBy>("PlayedBy").expect("an empty registry");
+        registry.add_with_defaults::<crate::Disabled>("Disabled").expect("an empty registry");
+        registry.add_state::<crate::Jump>("Jump").expect("an empty registry");
+        registry.state.insert("Animator".into(), SentType::of_animators());
         registry
+    }
+
+    /// Register `T`, a component that's made while playing (how a jump goes, who's been
+    /// hit), so that it's sent to others playing with the rest of a shared entity
+    /// ([`Server`](crate::Server)). Scene files can't hold it, and editors don't list it;
+    /// a type registered with [`add`](Self::add) is sent anyway. It may refer to entities, if its
+    /// [`map_entities`](Component::map_entities) says which.
+    ///
+    /// `Serialize` must write what `Deserialize` reads, exactly.
+    pub fn add_state<T: Component + Serialize + DeserializeOwned>(&mut self, name: &str) -> Result<(), ComponentError> {
+        let taken = self.by_name.get(name).map(|e| &e.sent).or(self.state.get(name));
+        match taken {
+            Some(taken) if taken.component != TypeId::of::<T>() => {
+                Err(ComponentError::NameTaken { name: name.into(), registered: taken.type_name })
+            }
+            Some(_) => Ok(()),
+            None => {
+                self.state.insert(name.into(), SentType::of::<T>(name));
+                Ok(())
+            }
+        }
+    }
+
+    /// Every type the process's registry has that's sent, in the order of their names: the
+    /// same in every program of the same build.
+    pub(crate) fn sent() -> Vec<SentType> {
+        let registry = Self::global().read().unwrap_or_else(|p| p.into_inner());
+        let mut all: Vec<SentType> = registry.by_name.values().map(|e| &e.sent).chain(registry.state.values()).cloned().collect();
+        all.sort_by(|a, b| a.name.cmp(&b.name));
+        all
+    }
+
+    /// `value` as others are sent it: its type's registered name (by [`add`](Self::add) or
+    /// [`add_state`](Self::add_state)), and the value. `None`: it isn't registered. For a component kept
+    /// inside another's; it mustn't refer to entities.
+    pub fn sent_value(value: &dyn DynamicValue) -> Option<(String, toml::Value)> {
+        let registry = Self::global().read().unwrap_or_else(|p| p.into_inner());
+        let ty = value.as_any().type_id();
+        let mut all = registry.by_name.values().map(|e| &e.sent).chain(registry.state.values());
+        let sent = all.find(|sent| sent.component == ty)?;
+        Some((sent.name.clone(), (sent.to)(value)?))
+    }
+
+    /// What makes a value of the type `name` out of what [`sent_value`](Self::sent_value) gave.
+    pub fn sent_maker(name: &str) -> Option<MakeFn> {
+        let registry = Self::global().read().unwrap_or_else(|p| p.into_inner());
+        registry.by_name.get(name).map(|e| &e.sent).or(registry.state.get(name)).map(|sent| sent.make)
     }
 
     /// The process's registry, with the builtins. Read it to load a file,
@@ -168,6 +329,7 @@ impl ComponentRegistry {
             make: make::<T>,
             write: write::<T>,
             generates: false,
+            sent: SentType::of::<T>(name),
             choices: crate::field_choices::<T>,
             types: crate::field_types::<T>,
             fields: crate::choices::field_names::<T>,

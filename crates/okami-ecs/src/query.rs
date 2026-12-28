@@ -15,6 +15,10 @@ pub trait Term: 'static {
     type Item<'w>;
     /// `entity`'s part, or `None` if it doesn't match.
     fn fetch(world: &World, entity: Entity) -> Option<Self::Item<'_>>;
+    /// Whether `entity` matches, without making its part.
+    fn matches(world: &World, entity: Entity) -> bool {
+        Self::fetch(world, entity).is_some()
+    }
     /// The entities that can match, if this part narrows them down (a
     /// required component: those that have it).
     fn candidates(world: &World) -> Option<&[Entity]> {
@@ -67,6 +71,8 @@ impl<T: Component> Term for Without<T> {
 pub trait QueryData: 'static {
     type Item<'w>;
     fn fetch(world: &World, entity: Entity) -> Option<Self::Item<'_>>;
+    /// Whether `entity` matches, without making its item.
+    fn matches(world: &World, entity: Entity) -> bool;
     /// The smallest set of entities that can match (`None`: all of them).
     fn candidates(world: &World) -> Option<&[Entity]>;
 }
@@ -77,6 +83,9 @@ macro_rules! tuple_query {
             type Item<'w> = ($($t::Item<'w>,)+);
             fn fetch(world: &World, entity: Entity) -> Option<Self::Item<'_>> {
                 Some(($($t::fetch(world, entity)?,)+))
+            }
+            fn matches(world: &World, entity: Entity) -> bool {
+                $($t::matches(world, entity))&&+
             }
             fn candidates(world: &World) -> Option<&[Entity]> {
                 [$($t::candidates(world)),+].into_iter().flatten().min_by_key(|c| c.len())
@@ -151,8 +160,8 @@ impl<Q: QueryData> Query<Q> {
             self.ecs = Some(ecs.clone());
         }
         self.matches.clear();
-        // Scenes left out (World::exclude_scenes) aren't matched.
-        let keep = |e: Entity| Q::fetch(world, e).is_some() && !world.is_excluded(e);
+        // What's disabled, and scenes left out (World::exclude_scenes), aren't matched.
+        let keep = |e: Entity| Q::matches(world, e) && !world.is_left_out(e);
         match Q::candidates(world) {
             Some(candidates) => self.matches.extend(candidates.iter().copied().filter(|&e| keep(e))),
             None => self.matches.extend(world.entities().filter(|&e| keep(e))),
@@ -179,8 +188,8 @@ impl<Q: QueryData> QueryView<'_, Q> {
     }
 
     /// `entity`'s parts, if it matches (any entity, not only the listed
-    /// ones: the world doesn't change during the step; one of a scene left
-    /// out too).
+    /// ones: the world doesn't change during the step; one left out
+    /// too: [`World::is_left_out`]).
     pub fn get(&self, entity: Entity) -> Option<Q::Item<'_>> {
         Q::fetch(self.world.as_deref()?, entity)
     }

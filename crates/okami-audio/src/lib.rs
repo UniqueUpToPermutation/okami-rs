@@ -6,25 +6,21 @@
 //!   application (sim tick, an editor)             audio thread (sound card callback)
 //!   ────────────────────────────────────          ──────────────────────────────────
 //!   create_node / update / destroy ──┐
-//!   AudioWorld (wires, params) ──────┼─▶ AudioEngine::submit ──▶ swapped in between two steps
-//!                                    │                           (nodes keep their state)
-//!   MIDI threads ──▶ MidiSender ─────┴───────────────────────▶ played at its exact frame
+//!   AudioWorld (wires, params) ──────┴─▶ AudioEngine::submit ──▶ swapped in between two steps
+//!                                                                (nodes keep their state)
 //! ```
 //!
 //! * [`AudioEngine`] is the interface: node creation (returning IDs), named
-//!   parameters, live MIDI, and `submit`. [`BlockAudioEngine`] is the
+//!   parameters, and `submit`. [`BlockAudioEngine`] is the
 //!   implementation; [`OutputDevice`] picks the sound card it plays on.
-//! * **Nodes** ([`NodeDesc`]) are the resources: a synth, a filter, a
-//!   "MIDI in". Created up front, referred to by `Copy` [`NodeId`]s.
+//! * **Nodes** ([`NodeDesc`]) are the resources: a filter, a
+//!   delay, a gain. (None makes sound of its own yet.) Created up front, referred to by `Copy` [`NodeId`]s.
 //! * **Per tick**, the application describes the wiring and parameter
 //!   values in an [`AudioWorld`]: plain data. The engine works out what
 //!   changed. Wiring is a free graph: any output into any input of the same
 //!   [`Signal`], ending at [`NodeId::SPEAKERS`].
 //! * **Named parameters**: [`AudioEngine::param`] gives a checked
 //!   [`Param`] handle, set per tick with [`AudioWorld::set_param`].
-//! * **Live MIDI** doesn't wait for a tick: a [`MidiSender`] posts it
-//!   straight to the audio thread, which plays it at the frame matching its
-//!   timestamp.
 //!
 //! Underneath, nodes are blocks of the block platform (`okami-block`;
 //! `docs/design/blocks.md`) in a real-time workstream. That's private.
@@ -44,15 +40,17 @@ mod patch;
 mod world;
 
 #[cfg(test)]
+mod engine_tests;
+#[cfg(test)]
 mod tests;
 
 pub use context::AudioConfig;
 // Internal names, used by the blocks (`crate::AudioBuf`).
 pub(crate) use buffer::{AudioBuf, CHANNELS};
-pub(crate) use context::{AudioContext, BlockEvent, MidiEvents, midi_events};
+pub(crate) use context::AudioContext;
 pub use device::{AudioStream, DeviceError, OutputDevice, output_device_names};
 pub use driver::Stats;
-pub use engine::{AudioError, BlockAudioEngine, MidiSender};
+pub use engine::{AudioError, BlockAudioEngine};
 /// What [`BlockAudioEngine::snapshot`] returns: plain data describing the
 /// blocks underneath, for inspection only.
 pub use okami_block::EngineSnapshot;
@@ -70,8 +68,6 @@ pub use world::{AudioWorld, ParamSetting};
 ///   next [`submit`](Self::submit).
 /// * **Each tick**, [`submit`](Self::submit) is given an [`AudioWorld`]:
 ///   how nodes are wired, and parameter values.
-/// * **Live MIDI** goes through [`midi_sender`](Self::midi_sender), not
-///   through ticks, to keep latency minimal.
 ///
 /// Code that only describes patches (an editor, a simulation,
 /// tests) can be written against this trait (`fn setup(a: &mut impl
@@ -130,11 +126,6 @@ pub trait AudioEngine {
         let pins = self.node_outputs(node).ok_or(AudioError::UnknownNode(node))?;
         find_pin(pins, node, name, "output").map(|index| OutputPin { node, index })
     }
-
-    // ---- live input ----
-
-    /// Where live MIDI goes (to every "MIDI in" node whose filter matches).
-    fn midi_sender(&self) -> MidiSender;
 
     // ---- the tick ----
 

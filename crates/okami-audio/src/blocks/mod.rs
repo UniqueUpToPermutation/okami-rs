@@ -1,18 +1,12 @@
 //! The audio blocks. Each is an `okami_block::Block` that reads its step's
 //! timing from `io.context::<AudioContext>()`.
 //!
-//! - [`MidiSource`] → [`MidiFilter`] / [`Transpose`]: MIDI in and around.
-//! - [`TestSynth`]: MIDI → audio.
 //! - [`LowPass`], [`Delay`], [`Gain`]: audio → audio, with knobs.
 //! - [`AudioOut`]: where the device listens.
 
 mod effects;
-mod midi;
-mod synth;
 
-pub use effects::{Delay, Gain, LowPass, Transpose};
-pub use midi::{MidiFilter, MidiSource};
-pub use synth::TestSynth;
+pub use effects::{Delay, Gain, LowPass};
 
 use okami_block::{Block, In, Out, Ports, SHOULD_LOOP};
 

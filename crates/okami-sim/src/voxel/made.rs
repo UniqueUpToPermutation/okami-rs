@@ -195,6 +195,12 @@ pub struct BrushMade {
 }
 
 impl Component for BrushMade {
+    const MADE: bool = true;
+
+    fn made_from(&self) -> Option<(Entity, String)> {
+        Some((self.grid, format!("{:?} {}", self.key, self.name)))
+    }
+
     fn map_entities(&mut self, map: &mut dyn FnMut(Entity) -> Entity) {
         self.grid = map(self.grid);
     }
@@ -300,20 +306,20 @@ pub struct BrushSpawner {
     pub existing: In<Query<(BrushMade,)>>,
     #[input]
     pub overrides: In<Query<(BrushOverride, Parent)>>,
-    #[output]
+    #[output(initial = Spawn::derived())]
     pub spawn: Out<Spawn>,
-    #[output]
+    #[output(initial = Despawn::derived())]
     pub despawn: Out<Despawn>,
-    #[output]
+    #[output(initial = Store::derived())]
     pub parents: Out<Store<Parent>>,
-    #[output]
+    #[output(initial = Store::derived())]
     pub marks: Out<Store<BrushMade>>,
     /// Made `Transform`s, typed: `propagate transforms` takes these (not a
     /// `DynamicStore`'s), so a made entity's world transform is right the
     /// step it's made (an override entity, which exists already, too).
-    #[output]
+    #[output(initial = Store::derived())]
     pub transforms: Out<Store<Transform>>,
-    #[output]
+    #[output(initial = DynamicStore::derived())]
     pub components: Out<DynamicStore>,
     /// Overrides that matched nothing, said once.
     #[state]

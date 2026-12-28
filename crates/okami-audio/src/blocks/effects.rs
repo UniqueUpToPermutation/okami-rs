@@ -1,11 +1,10 @@
-//! Simple effects and MIDI processors. Their settings are knobs:
+//! Simple effects. Their settings are knobs:
 //! unconnected `In<f32>` inputs, set from outside with `Engine::set`, and
 //! smoothed here so changes never click.
 
 use okami_block::{Block, In, Io, Out, Ports};
-use okami_core::MidiMessage;
 
-use crate::{AudioBuf, AudioConfig, AudioContext, CHANNELS, MidiEvents, blocks::Smoothed, midi_events};
+use crate::{AudioBuf, AudioConfig, AudioContext, CHANNELS, blocks::Smoothed};
 
 fn db_to_gain(db: f32) -> f32 {
     if db <= -60.0 { 0.0 } else { 10f32.powf(db / 20.0) }
@@ -213,68 +212,6 @@ impl Block for Delay {
                 out[f] = x[c] * (1.0 - mix) + delayed * mix;
             }
             self.write = (self.write + 1) % len;
-        }
-    }
-}
-
-// ---- transpose (MIDI) ---------------------------------------------------------------
-
-/// Shifts MIDI notes up or down by `semitones` (rounded: 12 is an octave
-/// up, -7 a fifth down). Notes pushed off the keyboard's range are dropped;
-/// other messages pass unchanged.
-///
-/// It remembers each sounding note's shift, so a note-off releases the
-/// note that actually started even if the knob moved in between (and
-/// across rebuilds): no stuck notes.
-#[derive(Ports)]
-pub struct Transpose {
-    #[input(name = "in", default = midi_events(), merge = Append)]
-    pub input: In<MidiEvents>,
-    #[input(default = 0.0)]
-    pub semitones: In<f32>,
-    #[output(initial = midi_events())]
-    pub out: Out<MidiEvents>,
-    /// Per channel and key: the shifted key now sounding, if any.
-    #[state]
-    sounding: [[Option<u8>; 128]; 16],
-}
-
-impl Transpose {
-    pub fn new() -> Self {
-        Self { input: In::default(), semitones: In::default(), out: Out::default(), sounding: [[None; 128]; 16] }
-    }
-}
-
-impl Default for Transpose {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-#[okami_block::block]
-impl Block for Transpose {
-    fn process(&mut self, io: &Io) {
-        let shift = io.read(self.semitones).round() as i32;
-        let input = io.read(self.input);
-        let mut out = io.write(self.out);
-        out.clear();
-        for event in input.as_slice() {
-            let message = match event.message {
-                MidiMessage::NoteOn { channel, key, velocity } => {
-                    let Some(shifted) = u8::try_from(i32::from(key) + shift).ok().filter(|k| *k <= 127) else {
-                        continue;
-                    };
-                    self.sounding[usize::from(channel.index())][usize::from(key)] = Some(shifted);
-                    MidiMessage::NoteOn { channel, key: shifted, velocity }
-                }
-                MidiMessage::NoteOff { channel, key, velocity } => {
-                    let entry = &mut self.sounding[usize::from(channel.index())][usize::from(key)];
-                    let Some(shifted) = entry.take() else { continue };
-                    MidiMessage::NoteOff { channel, key: shifted, velocity }
-                }
-                other => other,
-            };
-            out.push(crate::BlockEvent { message, ..*event });
         }
     }
 }

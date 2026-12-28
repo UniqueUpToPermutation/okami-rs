@@ -93,7 +93,7 @@ fn the_preview_runs_as_workstreams_with_nothing_outside_the_engine() {
     let mut labels: Vec<&str> =
         engine["workstreams"].as_array().unwrap().iter().map(|w| w["label"].as_str().unwrap()).collect();
     labels.sort();
-    assert_eq!(labels, ["encode", "network", "preview", "render", "stdin"]);
+    assert_eq!(labels, ["encode", "preview", "render", "stdin", "vscode-link"]);
     let outside: Vec<_> = engine["mail_links"].as_array().unwrap().iter().filter(|l| l["to"].is_null()).collect();
     assert!(outside.is_empty(), "mail to outside the engine: {outside:?}");
 

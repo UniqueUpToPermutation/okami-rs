@@ -11,7 +11,6 @@ okami-block.workspace = true
 okami-core.workspace = true
 # Workstreams with an ECS (`ecs = true` in a module's settings).
 okami-ecs.workspace = true
-okami-io.workspace = true
 okami-vscode.workspace = true
 log.workspace = true
 # okami_engine::window: the window interface between modules.

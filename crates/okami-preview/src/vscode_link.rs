@@ -1,4 +1,4 @@
-//! The **network** workstream (owner, 2026-12-05: "move everything related
+//! The **vscode-link** workstream (owner, 2026-12-05: "move everything related
 //! to networking into a networking workstream with blocks"): everything
 //! the preview says to and hears from the outside, as blocks, so it shows
 //! under VS Code's Workstreams. And the **stdin** workstream that feeds it
@@ -6,19 +6,19 @@
 //! system).
 //!
 //! ```text
-//!  network (Phased)
+//!  vscode-link (Phased)
 //!  ├── begin     AwaitMessages: waits for messages (one inbox), sorts them
 //!  ├── parallel  HandleMessages
 //!  │   ├── parse commands   ParseCommands: stdin's lines → commands, mailed to the program
 //!  │   ├── describe engine  DescribeEngine: the engine's structure → lines, once asked
 //!  │   └── write stdout     WriteStdout: events, errors and those lines → stdout
 //!  └── end       Repeat
-//!  stdin            ReadStdin: one line per step ──mail──▶ network
+//!  stdin            ReadStdin: one line per step ──mail──▶ vscode-link
 //! ```
 //!
 //! **VS Code's Workstreams view is fed through the same pipes** (owner,
 //! 2026-12-05, over a socket of its own): the extension started this
-//! process, so it writes `request_snapshot` to its stdin, and the network
+//! process, so it writes `request_snapshot` to its stdin, and the link
 //! answers on stdout with the inspection protocol's `hello` and
 //! `snapshot` lines (okami-protocol's `ClientMessage`), among the events,
 //! then a snapshot whenever the engine changes. Not asked (run by hand),
@@ -27,9 +27,9 @@
 //! Shared by the material preview and the scene editor's helper
 //! (okami-editor): what each reads from stdin is its own [`Commands`] type;
 //! what it writes goes through here as JSON lines already made
-//! ([`NetworkMail::event`]), so only the reader is generic.
+//! ([`VsCodeMail::event`]), so only the reader is generic.
 //!
-//! Everything comes in through **one inbox** ([`NetworkMail`]), because a
+//! Everything comes in through **one inbox** ([`VsCodeMail`]), because a
 //! block waits on one inbox at a time (`Io::wait`): lines read from stdin,
 //! events to write (frames from the encoder, the preview's own), engine
 //! snapshots to publish, and what VS Code said. Reading stdin or the VS
@@ -74,20 +74,20 @@ impl Commands for okami_protocol::scene::TabCommand {
     }
 }
 
-/// What goes through the network workstream.
+/// What goes through the vscode-link workstream.
 #[derive(Debug, Clone)]
-pub enum NetworkMail {
+pub enum VsCodeMail {
     /// A line read from stdin (a command, as JSON).
     Line(String),
     /// Stdin closed: the inspector is gone.
     Closed,
-    /// A line to write to stdout: an event, as JSON ([`NetworkMail::event`]).
+    /// A line to write to stdout: an event, as JSON ([`VsCodeMail::event`]).
     Send(String),
     /// The engine's structure, for VS Code (written once it has asked).
     Publish(Arc<EngineSnapshot>),
 }
 
-impl NetworkMail {
+impl VsCodeMail {
     /// `event` (one of the program's events), to be written as a line.
     pub fn event(event: &impl Serialize) -> Self {
         match serde_json::to_string(event) {
@@ -121,12 +121,12 @@ const SNAPSHOT: Tag<Option<Arc<EngineSnapshot>>> = Tag::named("okami_preview::sn
 /// preview's engine), then sorts it for
 /// the blocks that handle each kind.
 ///
-/// The `network` workstream's Begin phase. Everything reaches it through
+/// The `vscode-link` workstream's Begin phase. Everything reaches it through
 /// its one `messages` inbox, so a single wait covers them all.
 #[derive(Ports, Default)]
 pub struct AwaitMessages {
     #[inbox]
-    pub messages: Inbox<NetworkMail>,
+    pub messages: Inbox<VsCodeMail>,
     /// Lines read from stdin this step.
     #[output(provides = LINES)]
     pub received_lines: Out<Vec<String>>,
@@ -151,10 +151,10 @@ impl Block for AwaitMessages {
         let (mut lines, mut events) = (io.write(self.received_lines), io.write(self.lines_to_write));
         for mail in io.receive(self.messages) {
             match mail {
-                NetworkMail::Line(line) => lines.push(line),
-                NetworkMail::Closed => *io.write(self.stdin_closed) = true,
-                NetworkMail::Send(event) => events.push(event),
-                NetworkMail::Publish(snapshot) => *io.write(self.newest_snapshot) = Some(snapshot),
+                VsCodeMail::Line(line) => lines.push(line),
+                VsCodeMail::Closed => *io.write(self.stdin_closed) = true,
+                VsCodeMail::Send(event) => events.push(event),
+                VsCodeMail::Publish(snapshot) => *io.write(self.newest_snapshot) = Some(snapshot),
             }
         }
     }
@@ -216,7 +216,7 @@ impl<C: Commands> Block for ParseCommands<C> {
             match serde_json::from_str::<C>(&line) {
                 Ok(command) => io.send(self.commands, command),
                 Err(err) => {
-                    if let NetworkMail::Send(line) = NetworkMail::error(format!("a command that can't be read: {err}")) {
+                    if let VsCodeMail::Send(line) = VsCodeMail::error(format!("a command that can't be read: {err}")) {
                         errors.push(line);
                     }
                 }
@@ -344,7 +344,7 @@ impl Block for WriteStdout {
 /// The program's talk with the outside: commands in, frames and events
 /// out, and its own graph to VS Code's Workstreams view.
 ///
-/// The `network` workstream's Parallel phase: [`ParseCommands`],
+/// The `vscode-link` workstream's Parallel phase: [`ParseCommands`],
 /// [`DescribeEngine`] and [`WriteStdout`].
 #[derive(Ports)]
 pub struct HandleMessages<C: Commands> {
@@ -372,8 +372,8 @@ impl<C: Commands> Block for HandleMessages<C> {
 /// and writes its commands to the process's standard input, one per line.
 ///
 /// The `stdin` workstream's root: reads one line per step (blocked until
-/// it comes) and mails it to the network; once stdin closes, mails
-/// [`NetworkMail::Closed`] and stops asking for steps.
+/// it comes) and mails it to the link; once stdin closes, mails
+/// [`VsCodeMail::Closed`] and stops asking for steps.
 ///
 /// Reading stdin can't be interrupted on every platform, so stopping the
 /// preview doesn't wait for this one: it ends with the process (or
@@ -385,7 +385,7 @@ impl<C: Commands> Block for HandleMessages<C> {
 pub struct ReadStdin {
     source: Box<dyn BufRead + Send>,
     #[outbox]
-    pub lines: Outbox<NetworkMail>,
+    pub lines: Outbox<VsCodeMail>,
     #[output(provides = SHOULD_LOOP)]
     pub again: Out<bool>,
 }
@@ -409,12 +409,12 @@ impl Block for ReadStdin {
         let mut line = String::new();
         match self.source.read_line(&mut line) {
             Ok(0) | Err(_) => {
-                io.send(self.lines, NetworkMail::Closed);
+                io.send(self.lines, VsCodeMail::Closed);
                 *io.write(self.again) = false;
             }
             Ok(_) => {
                 let line = line.trim_end_matches(['\n', '\r']).to_owned();
-                io.send(self.lines, NetworkMail::Line(line));
+                io.send(self.lines, VsCodeMail::Line(line));
                 *io.write(self.again) = true;
             }
         }
@@ -423,20 +423,20 @@ impl Block for ReadStdin {
 
 type Root<C> = Phased<AwaitMessages, HandleMessages<C>, Repeat>;
 
-/// The network workstream, added to an engine: how to reach it.
-pub struct NetworkHandles<C: Commands> {
+/// The vscode-link workstream, added to an engine: how to reach it.
+pub struct VsCodeLink<C: Commands> {
     pub id: WorkstreamId,
     /// Its one inbox.
-    pub inbox: Inbox<NetworkMail>,
+    pub inbox: Inbox<VsCodeMail>,
     /// For a program's main thread to post to it: the engine's snapshots,
     /// logged errors.
-    pub mail: MailSender<NetworkMail>,
+    pub mail: MailSender<VsCodeMail>,
     /// The outbox the commands it reads go out of: link it to a block's
     /// inbox (or, in tests, [`listen`](Self::listen)).
     pub commands: Outbox<C>,
 }
 
-impl<C: Commands> NetworkHandles<C> {
+impl<C: Commands> VsCodeLink<C> {
     /// The commands it reads, outside the engine (tests: a program links
     /// them to a block).
     pub fn listen(&self, engine: &mut Engine) -> Result<MailReceiver<C>, String> {
@@ -444,14 +444,14 @@ impl<C: Commands> NetworkHandles<C> {
     }
 }
 
-/// Add the network workstream to `engine`: commands read as `C`s, events
+/// Add the vscode-link workstream to `engine`: commands read as `C`s, events
 /// written to `out`, and once VS Code asks, the engine's structure too
 /// (shown there as `app`).
-pub fn add_network<C: Commands>(
+pub fn add_vscode_link<C: Commands>(
     engine: &mut Engine,
     out: Box<dyn Write + Send>,
     app: impl Into<String>,
-) -> Result<NetworkHandles<C>, String> {
+) -> Result<VsCodeLink<C>, String> {
     let app = app.into();
     let work = HandleMessages::<C> {
         out: Some(out),
@@ -461,19 +461,19 @@ pub fn add_network<C: Commands>(
         write: Child::default(),
     };
     let root = Phased::new(AwaitMessages::default(), work, Repeat::default());
-    let id = engine.add("network", Workstream::build(root).map_err(|err| err.to_string())?);
+    let id = engine.add("vscode-link", Workstream::build(root).map_err(|err| err.to_string())?);
     engine.set_icon(id, "globe").map_err(|err| err.to_string())?;
     let root = engine.root::<Root<C>>(id).map_err(|err| err.to_string())?;
     let inbox = engine.get(root.begin).map_err(|err| err.to_string())?.messages;
     let read = engine.get(root.parallel).map_err(|err| err.to_string())?.parse;
     let commands = engine.get(read).map_err(|err| err.to_string())?.commands;
     let mail = engine.sender(inbox).map_err(|err| err.to_string())?;
-    Ok(NetworkHandles { id, inbox, mail, commands })
+    Ok(VsCodeLink { id, inbox, mail, commands })
 }
 
 /// Add the `stdin` workstream (see [`ReadStdin`]: the process's stdin,
-/// or [`ReadStdin::from`] another source), mailing the network (`inbox`).
-pub fn add_reader(engine: &mut Engine, inbox: Inbox<NetworkMail>, reader: ReadStdin) -> Result<WorkstreamId, String> {
+/// or [`ReadStdin::from`] another source), mailing the link (`inbox`).
+pub fn add_reader(engine: &mut Engine, inbox: Inbox<VsCodeMail>, reader: ReadStdin) -> Result<WorkstreamId, String> {
     let id = engine.add("stdin", Workstream::build(reader).map_err(|err| err.to_string())?);
     engine.set_icon(id, "terminal").map_err(|err| err.to_string())?;
     let lines = engine.root::<ReadStdin>(id).map_err(|err| err.to_string())?.lines;
@@ -518,18 +518,18 @@ impl Threads {
 }
 
 /// Errors logged (by the renderer: a shader that doesn't build), said as
-/// `error` events through the network workstream once [`ErrorLog::connect`]ed;
+/// `error` events through the vscode-link workstream once [`ErrorLog::connect`]ed;
 /// warnings (and errors before then) to stderr, the extension's log.
 ///
 /// ```ignore
 /// static ERRORS: ErrorLog = ErrorLog::new();
 /// log::set_logger(&ERRORS).ok();
 /// log::set_max_level(log::LevelFilter::Warn);
-/// // ... once the network is up:
-/// ERRORS.connect(network.mail.clone());
+/// // ... once the link is up:
+/// ERRORS.connect(link.mail.clone());
 /// ```
 pub struct ErrorLog {
-    mail: Mutex<Option<MailSender<NetworkMail>>>,
+    mail: Mutex<Option<MailSender<VsCodeMail>>>,
 }
 
 impl ErrorLog {
@@ -537,7 +537,7 @@ impl ErrorLog {
         Self { mail: Mutex::new(None) }
     }
 
-    pub fn connect(&self, mail: MailSender<NetworkMail>) {
+    pub fn connect(&self, mail: MailSender<VsCodeMail>) {
         *self.mail.lock().unwrap_or_else(|e| e.into_inner()) = Some(mail);
     }
 }
@@ -557,7 +557,7 @@ impl log::Log for ErrorLog {
         if record.level() == log::Level::Error {
             let mail = self.mail.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(mail) = mail.as_ref() {
-                mail.send(NetworkMail::error(record.args().to_string()));
+                mail.send(VsCodeMail::error(record.args().to_string()));
                 return;
             }
         }
@@ -567,7 +567,7 @@ impl log::Log for ErrorLog {
     fn flush(&self) {}
 }
 
-/// A writer tests can read afterwards (what the network wrote).
+/// A writer tests can read afterwards (what the link wrote).
 #[cfg(test)]
 #[derive(Clone, Default)]
 pub(crate) struct Written(Arc<std::sync::Mutex<Vec<u8>>>);
@@ -599,11 +599,11 @@ mod tests {
     fn lines_become_commands_and_events_lines() {
         let out = Written::default();
         let mut engine = Engine::new();
-        let network = add_network::<Command>(&mut engine, Box::new(out.clone()), "test").unwrap();
-        let commands = network.listen(&mut engine).unwrap();
-        network.mail.send(NetworkMail::Line(r#"{"type":"orbit","yaw":0.5,"pitch":0.0}"#.into()));
-        network.mail.send(NetworkMail::Line("nonsense".into()));
-        network.mail.send(NetworkMail::event(&Event::Loaded { domain: "mesh".into(), output: "ball.material".into(), outputs: Vec::new() }));
+        let link = add_vscode_link::<Command>(&mut engine, Box::new(out.clone()), "test").unwrap();
+        let commands = link.listen(&mut engine).unwrap();
+        link.mail.send(VsCodeMail::Line(r#"{"type":"orbit","yaw":0.5,"pitch":0.0}"#.into()));
+        link.mail.send(VsCodeMail::Line("nonsense".into()));
+        link.mail.send(VsCodeMail::event(&Event::Loaded { domain: "mesh".into(), output: "ball.material".into(), outputs: Vec::new() }));
         engine.step_all();
         assert_eq!(commands.drain().collect::<Vec<_>>(), [Command::Orbit { yaw: 0.5, pitch: 0.0 }]);
         let lines = out.lines();
@@ -612,31 +612,31 @@ mod tests {
         assert_eq!(lines[1], r#"{"type":"loaded","domain":"mesh","output":"ball.material","outputs":[]}"#);
 
         // Stdin closed: `quit`, once.
-        network.mail.send(NetworkMail::Closed);
+        link.mail.send(VsCodeMail::Closed);
         engine.step_all();
-        network.mail.send(NetworkMail::Line(r#"{"type":"home"}"#.into()));
+        link.mail.send(VsCodeMail::Line(r#"{"type":"home"}"#.into()));
         engine.step_all();
         assert_eq!(commands.drain().collect::<Vec<_>>(), [Command::Quit, Command::Home]);
-        assert!(engine.workstream(network.id).unwrap().failures().is_empty());
+        assert!(engine.workstream(link.id).unwrap().failures().is_empty());
     }
 
     #[test]
     fn the_engine_goes_out_on_stdout_once_vscode_asks() {
         let out = Written::default();
         let mut engine = Engine::new();
-        let network = add_network::<Command>(&mut engine, Box::new(out.clone()), "material preview · test").unwrap();
-        let commands = network.listen(&mut engine).unwrap();
+        let link = add_vscode_link::<Command>(&mut engine, Box::new(out.clone()), "material preview · test").unwrap();
+        let commands = link.listen(&mut engine).unwrap();
         let parsed = |out: &Written| -> Vec<serde_json::Value> {
             out.lines().iter().map(|line| serde_json::from_str(line).unwrap()).collect()
         };
 
         // Not asked (run by hand): no snapshots.
-        network.mail.send(NetworkMail::Publish(Arc::new(engine.snapshot())));
+        link.mail.send(VsCodeMail::Publish(Arc::new(engine.snapshot())));
         engine.step_all();
         assert!(out.lines().is_empty(), "{:?}", out.lines());
 
         // Asked: hello, then the newest snapshot; not a command.
-        network.mail.send(NetworkMail::Line(r#"{"type":"request_snapshot"}"#.into()));
+        link.mail.send(VsCodeMail::Line(r#"{"type":"request_snapshot"}"#.into()));
         engine.step_all();
         let lines = parsed(&out);
         assert_eq!(lines.len(), 2, "{lines:?}");
@@ -644,16 +644,16 @@ mod tests {
         assert_eq!(lines[1]["type"], "snapshot");
         let labels: Vec<&str> =
             lines[1]["engine"]["workstreams"].as_array().unwrap().iter().map(|w| w["label"].as_str().unwrap()).collect();
-        assert_eq!(labels, ["network"], "no reader workstream");
+        assert_eq!(labels, ["vscode-link"], "no reader workstream");
         assert!(commands.drain().next().is_none(), "request_snapshot isn't a command");
 
         // A new snapshot: out at once; asked again: again (no second hello).
-        network.mail.send(NetworkMail::Publish(Arc::new(engine.snapshot())));
+        link.mail.send(VsCodeMail::Publish(Arc::new(engine.snapshot())));
         engine.step_all();
-        network.mail.send(NetworkMail::Line(r#"{"type":"request_snapshot"}"#.into()));
+        link.mail.send(VsCodeMail::Line(r#"{"type":"request_snapshot"}"#.into()));
         engine.step_all();
         let types: Vec<String> = parsed(&out).iter().map(|l| l["type"].as_str().unwrap().to_owned()).collect();
         assert_eq!(types, ["hello", "snapshot", "snapshot", "snapshot"]);
-        assert!(engine.workstream(network.id).unwrap().failures().is_empty());
+        assert!(engine.workstream(link.id).unwrap().failures().is_empty());
     }
 }

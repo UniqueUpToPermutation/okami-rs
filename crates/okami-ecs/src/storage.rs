@@ -1,7 +1,11 @@
 //! [`SparseSet`]: one component type's storage (design E3); [`AssetSet`]:
 //! the same in the asset section.
 
-use std::{any::Any, collections::HashMap};
+use std::{
+    any::Any,
+    collections::HashMap,
+    sync::atomic::{AtomicU64, Ordering},
+};
 
 use okami_asset::AssetKey;
 
@@ -16,15 +20,28 @@ const EMPTY: u32 = u32::MAX;
 /// One component type's values: a paged sparse array (entity index →
 /// dense slot) and dense arrays of entities and values. Insert, remove
 /// and lookup are O(1); iterating walks the dense arrays.
+#[derive(Clone)]
 pub struct SparseSet<T> {
     pages: Vec<Option<Box<[u32; PAGE]>>>,
     entities: Vec<Entity>,
     values: Vec<T>,
+    /// Which write each value is of: no two writes of the process have the
+    /// same, so equal stamps mean an equal value (how a snapshot knows what
+    /// changed since, without comparing values).
+    stamps: Vec<u64>,
+}
+
+/// The next write's stamp.
+static NEXT_STAMP: AtomicU64 = AtomicU64::new(0);
+
+fn stamp() -> u64 {
+    // Only unique, in no order: nothing else is read by it.
+    NEXT_STAMP.fetch_add(1, Ordering::Relaxed)
 }
 
 impl<T> Default for SparseSet<T> {
     fn default() -> Self {
-        Self { pages: Vec::new(), entities: Vec::new(), values: Vec::new() }
+        Self { pages: Vec::new(), entities: Vec::new(), values: Vec::new(), stamps: Vec::new() }
     }
 }
 
@@ -53,7 +70,11 @@ impl<T> SparseSet<T> {
     /// `entity`'s value, to change in place.
     pub fn get_mut(&mut self, entity: Entity) -> Option<&mut T> {
         let slot = self.slot(entity.index())?;
-        (self.entities[slot] == entity).then(|| &mut self.values[slot])
+        if self.entities[slot] != entity {
+            return None;
+        }
+        self.stamps[slot] = stamp();
+        Some(&mut self.values[slot])
     }
 
     pub fn contains(&self, entity: Entity) -> bool {
@@ -61,18 +82,44 @@ impl<T> SparseSet<T> {
     }
 
     /// Give `entity` a value, replacing any it had (or a stale entity's
-    /// with the same index).
-    pub fn insert(&mut self, entity: Entity, value: T) {
+    /// with the same index). Returns the one it had.
+    pub fn insert(&mut self, entity: Entity, value: T) -> Option<T> {
         match self.slot(entity.index()) {
             Some(slot) => {
-                self.entities[slot] = entity;
-                self.values[slot] = value;
+                let was = std::mem::replace(&mut self.entities[slot], entity);
+                let old = std::mem::replace(&mut self.values[slot], value);
+                self.stamps[slot] = stamp();
+                (was == entity).then_some(old)
             }
             None => {
                 self.set_slot(entity.index(), self.entities.len() as u32);
                 self.entities.push(entity);
                 self.values.push(value);
+                self.stamps.push(stamp());
+                None
             }
+        }
+    }
+
+    /// Which write `entity`'s value is of.
+    fn stamp_of(&self, entity: Entity) -> Option<u64> {
+        let slot = self.slot(entity.index())?;
+        (self.entities[slot] == entity).then(|| self.stamps[slot])
+    }
+
+    /// Give `entity` what it has in `other`, as the same write: its value, or
+    /// none.
+    fn copy_from(&mut self, other: &Self, entity: Entity)
+    where
+        T: Clone,
+    {
+        let Some(slot) = other.slot(entity.index()).filter(|&slot| other.entities[slot] == entity) else {
+            self.remove(entity);
+            return;
+        };
+        self.insert(entity, other.values[slot].clone());
+        if let Some(at) = self.slot(entity.index()) {
+            self.stamps[at] = other.stamps[slot];
         }
     }
 
@@ -85,6 +132,7 @@ impl<T> SparseSet<T> {
         }
         self.set_slot(entity.index(), EMPTY);
         self.entities.swap_remove(slot);
+        self.stamps.swap_remove(slot);
         let value = self.values.swap_remove(slot);
         if let Some(&moved) = self.entities.get(slot) {
             self.set_slot(moved.index(), slot as u32);
@@ -114,6 +162,28 @@ impl<T> SparseSet<T> {
 pub(crate) trait AnyStorage: Send + Sync {
     fn remove_entity(&mut self, entity: Entity);
     fn contains_entity(&self, entity: Entity) -> bool;
+    /// [`Component::GOES_BACK`].
+    fn goes_back(&self) -> bool;
+    /// Which write `entity`'s is of ([`SparseSet::stamp_of`]).
+    fn stamp(&self, entity: Entity) -> Option<u64>;
+    /// [`Component::made_from`].
+    fn made_from(&self, entity: Entity) -> Option<(Entity, String)>;
+    /// Every entity [made](Component::made_from) from another's.
+    fn each_made(&self, each: &mut dyn FnMut(Entity, (Entity, String)));
+    /// [`Component::MADE`].
+    fn is_made(&self) -> bool;
+    fn type_name(&self) -> &'static str;
+    /// Give `entity` what it has in `other` (one of the same type).
+    fn copy_entity(&mut self, other: &dyn AnyStorage, entity: Entity);
+    /// A copy, its values in the same order.
+    fn clone_box(&self) -> Box<dyn AnyStorage>;
+    /// One of the same type, with nothing in it.
+    fn empty_box(&self) -> Box<dyn AnyStorage>;
+    /// Each entity whose value isn't the one it had `then` (one of the same
+    /// type, or `None`: nothing), and whether it has one here.
+    fn differences(&self, then: Option<&dyn AnyStorage>, each: &mut dyn FnMut(Entity, bool));
+    /// Whether `then` has the same entities, in the same order.
+    fn same_order(&self, then: &dyn AnyStorage) -> bool;
     fn as_any(&self) -> &dyn Any;
     fn as_any_mut(&mut self) -> &mut dyn Any;
 }
@@ -124,6 +194,56 @@ impl<T: Component> AnyStorage for SparseSet<T> {
     }
     fn contains_entity(&self, entity: Entity) -> bool {
         self.contains(entity)
+    }
+    fn goes_back(&self) -> bool {
+        T::GOES_BACK
+    }
+    fn stamp(&self, entity: Entity) -> Option<u64> {
+        self.stamp_of(entity)
+    }
+    fn made_from(&self, entity: Entity) -> Option<(Entity, String)> {
+        self.get(entity)?.made_from()
+    }
+    fn each_made(&self, each: &mut dyn FnMut(Entity, (Entity, String))) {
+        self.iter().for_each(|(e, value)| {
+            if let Some(from) = value.made_from() {
+                each(e, from);
+            }
+        });
+    }
+    fn is_made(&self) -> bool {
+        T::MADE
+    }
+    fn type_name(&self) -> &'static str {
+        std::any::type_name::<T>()
+    }
+    fn copy_entity(&mut self, other: &dyn AnyStorage, entity: Entity) {
+        if let Some(other) = other.as_any().downcast_ref::<Self>() {
+            self.copy_from(other, entity);
+        }
+    }
+    fn clone_box(&self) -> Box<dyn AnyStorage> {
+        Box::new(self.clone())
+    }
+    fn empty_box(&self) -> Box<dyn AnyStorage> {
+        Box::new(Self::default())
+    }
+    fn differences(&self, then: Option<&dyn AnyStorage>, each: &mut dyn FnMut(Entity, bool)) {
+        let then = then.and_then(|t| t.as_any().downcast_ref::<Self>());
+        for (&entity, &stamp) in then.into_iter().flat_map(|t| t.entities.iter().zip(&t.stamps)) {
+            let now = self.stamp_of(entity);
+            if now != Some(stamp) {
+                each(entity, now.is_some());
+            }
+        }
+        for &entity in &self.entities {
+            if !then.is_some_and(|t| t.contains(entity)) {
+                each(entity, true);
+            }
+        }
+    }
+    fn same_order(&self, then: &dyn AnyStorage) -> bool {
+        then.as_any().downcast_ref::<Self>().is_some_and(|t| t.entities == self.entities)
     }
     fn as_any(&self) -> &dyn Any {
         self

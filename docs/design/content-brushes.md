@@ -185,7 +185,7 @@ texture's name (for icons).
   `P`) and tile. An event whose grid's sets haven't loaded yet waits (kept
   in order, never dropped); a kind no set has is warned of once, as an
   unknown kind is now.
-- Events, overrides, chunk generators and `SetPixels` are unchanged: a
+- Events, overrides, chunk generators and painting at run time are unchanged: a
   content brush is a kind like any other.
 
 ## 5. The editor

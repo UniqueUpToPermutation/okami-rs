@@ -7,7 +7,8 @@
 use std::path::PathBuf;
 
 use okami_ecs::{Component, Ecs, Entity};
-use okami_sim::voxel::{BrushMade, MadeKey, PIXEL_EDITS, PixelGrid, SetPixels, VoxelTypes};
+use okami_sim::SignalMail;
+use okami_sim::voxel::{BrushMade, MadeKey, PixelGrid, VoxelTypes};
 use okami_sim::{Collider2D, ColliderShape2D, SimParallel, SimSettings};
 use okami_visual::{
     Transform,
@@ -51,16 +52,16 @@ impl Component for Coin {}
 
 #[derive(okami_block::Ports)]
 struct Editor {
-    #[outbox(requests = PIXEL_EDITS)]
-    edits: okami_block::Outbox<SetPixels>,
-    queue: Arc<Mutex<Vec<SetPixels>>>,
+    #[output]
+    edits: okami_block::Out<okami_sim::Messages<SignalMail>>,
+    queue: Arc<Mutex<Vec<SignalMail>>>,
 }
 
 #[okami_block::block]
 impl okami_block::Block for Editor {
     fn process(&mut self, io: &okami_block::Io) {
         for edit in self.queue.lock().unwrap().drain(..) {
-            io.send(self.edits, edit);
+            io.write(self.edits).send(edit);
         }
     }
 }
@@ -113,8 +114,8 @@ fn a_grids_content_brushes_make_what_their_types_make() {
     assert!(infos[1].properties.contains_key("layers") && infos[1].properties.contains_key("color"));
     assert_eq!(infos[0].grid, "pixels");
     types.set_brush_sets(Some(ContentPort::direct::<BrushesImporter>(&root, |_| {})));
-    let queue: Arc<Mutex<Vec<SetPixels>>> = Arc::default();
-    let editor = okami_sim::GameBlock::new("editor", Editor { edits: okami_block::Outbox::default(), queue: queue.clone() });
+    let queue: Arc<Mutex<Vec<SignalMail>>> = Arc::default();
+    let editor = okami_sim::GameBlock::new("editor", Editor { edits: okami_block::Out::default(), queue: queue.clone() });
     let settings = SimSettings { deltas: 1000, fixed_dt: Some(0.1), ..SimSettings::default() };
     let parallel = SimParallel::default().with_voxels(types).with_game([editor]);
     let mut ws = okami_sim::workstream_with_parallel(&settings, &ecs, parallel).unwrap();
@@ -150,7 +151,7 @@ fn a_grids_content_brushes_make_what_their_types_make() {
         seen.iter().find(|m| m.0 == MadeKey::Pixel(cell)).map(|m| m.3)
     };
     let (grass, ground) = (entity_at(&seen, IVec2::new(7, 0)).unwrap(), entity_at(&seen, IVec2::new(0, 0)).unwrap());
-    queue.lock().unwrap().push(SetPixels { grid: entity, cells: vec![(IVec2::new(7, 1), 1), (IVec2::new(1, 0), 1)] });
+    queue.lock().unwrap().extend([SignalMail::paint(entity, IVec2::new(7, 1).extend(0), 1, entity), SignalMail::paint(entity, IVec2::new(1, 0).extend(0), 1, entity)]);
     ws.step();
     ws.step();
     let seen = made(&ecs);
@@ -160,7 +161,7 @@ fn a_grids_content_brushes_make_what_their_types_make() {
     assert_eq!(entity_at(&seen, IVec2::new(0, 0)), Some(ground), "a collider is kept as it was");
 
     // Erased: what it made goes.
-    queue.lock().unwrap().push(SetPixels { grid: entity, cells: vec![(IVec2::new(3, 1), 0)] });
+    queue.lock().unwrap().extend([SignalMail::paint(entity, IVec2::new(3, 1).extend(0), 0, entity)]);
     ws.step();
     ws.step();
     assert!(made(&ecs).iter().all(|m| m.2.is_none()), "the coin is gone");

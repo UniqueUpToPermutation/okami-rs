@@ -122,10 +122,10 @@ impl Block for SpritePrep {
             let Some(material) = materials.get(material_key).filter(|m| m.kind == ShaderKind::Sprite) else {
                 continue;
             };
-            let values = values.map_or(&[][..], |v| &v.0);
+            let values = values.as_ref().map_or(&[][..], |v| &v.0[..]);
             let key = BatchKey { blended: material.blended(), shader: material.shader, material: material_key, mesh: () };
             let world = transform.map_or(Mat4::IDENTITY, |w| w.matrix());
-            let instance = SpriteRaw::new(draw, world, crate::draws::entity_id(entity));
+            let instance = SpriteRaw::new(&draw, world, crate::draws::entity_id(entity));
             // Back to front for the first view that sees it.
             let camera = frame.views[frame.frustums[seen.trailing_zeros() as usize].view].view;
             let depth = -camera.transform_point3(draw.world_bounds(world).center()).z;

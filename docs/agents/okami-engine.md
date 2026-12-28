@@ -22,6 +22,12 @@ runtime and its threads, the project template.
 - `input.rs`: the player's input by tag (`POINTER_INPUT`, `KEY_INPUT`,
   `TEXT_INPUT`, `WINDOW_INPUT`, `ALL_INPUT`): provided by okami-ui's
   window, or by the scene editor's viewport while it plays a scene.
+  `WINDOW_EVENTS` is the same as an output, for that workstream's own blocks.
+- `controllers.rs`: `Controllers`, the game's blocks that make its signals of the input
+  (each a `Controller`: `type Controls`, the component its signals reach;
+  `Registry::controller(label, make)`, `Context::controllers()`; design/multiplayer.md
+  §4). Whatever provides `WINDOW_EVENTS` calls `Controllers::register` beside it: okami-ui's
+  `Ui`, the editor's Begin, `Headless`. `okami_core::KeysHeld` helps one know what's held.
 - `window.rs`: the window between modules: `NativeWindow`
   (raw-window-handle traits + `size()`), `WindowPort =
   Option<Arc<dyn NativeWindow>>` and the `WINDOW` tag. okami-ui's `winit`
@@ -73,7 +79,8 @@ runtime and its threads, the project template.
   [web](../design/web.md) step 2): workstreams on `Schedule::Turn(Stage)` (the
   sim, content, the renderer) are stepped by `Runtime::round`, once each in
   stage order (`Simulate`, `Load`, `Draw`); `Host::round` from the window's
-  redraws, or `run`'s own loop, 60 a second. Nothing may wait in a round
+  redraws, or `run`'s own loop, 60 a second. One whose `STEP_AGAIN` output is `true`
+  (a sim with several ticks due) steps again first, 8 times a round at most. Nothing may wait in a round
   (`Workstream::take_turns`). `Schedule::Thread` keeps its thread natively, and
   fails startup in the browser. `Runtime::round_failures`: blocks switched off.
 - **Threads** (okami-block's `WorkstreamThread`): step back to back until
@@ -100,17 +107,11 @@ runtime and its threads, the project template.
   `Runtime`, because a browser's loop outlives the call that starts it: there
   `Runtime::spawn` hands the `Host` to `HostLoop::spawn` and returns
   (design/web.md, step 3).
-- `modules/audio.rs`: `AudioModule` (`device`, `patch`, `gain_db`):
+- `modules/audio.rs`: `AudioModule` (`device`):
   `BlockAudioEngine::in_engine` with the shared engine; opens the device
   in `configure` (for its sample rate) and plays in `start`. No device →
-  silent, not a failure. Its MIDI comes from the `midi` module (the
-  patch's `MidiSource` inbox provides okami-io's `MIDI_IN`).
-- `modules/midi.rs`: `MidiModule` (`only`): okami-io's `MidiDevices` as the
-  `midi` workstream on its own thread (icon `piano`): opens every input,
-  hot-plugs every 0.5 s (`Io::sleep`, so shutdown wakes it), and each
-  input's callback sends through its `events` outbox, linked by tag to
-  audio. Was the audio module's `update` (host thread) until 2026-12-05.
-  In the template's module list after `audio`.
+  silent, not a failure. It has no nodes, so it plays silence until
+  something creates them.
 - `template.rs` + `template/`: `create_project(dir, name, repository)`
   ([design/projects.md](../design/projects.md)). `{{name}}` substituted;
   `*.toml.in` → `*.toml`; then git: `init --initial-branch=main`, `-c

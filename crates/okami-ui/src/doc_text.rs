@@ -1,5 +1,5 @@
 //! A block's doc comment (Markdown, as `#[derive(Ports)]` captured it from
-//! its `///` lines), drawn at the bottom of the details: the subset doc
+//! its `///` lines), drawn near the top of the details: the subset doc
 //! comments use.
 //!
 //! - Paragraphs: lines joined (doc comments wrap at ~75 columns; the view
@@ -220,9 +220,41 @@ fn wrapped(ui: &mut Ui, mut job: LayoutJob, width: f32) {
     ui.label(galley);
 }
 
+/// The first of `doc`'s parts, about `length` characters' worth (at least
+/// one, whole), and whether that's not all.
+fn opening(doc: &str, length: usize) -> (Vec<Part>, bool) {
+    let mut parts = parts(doc);
+    let all = parts.len();
+    let mut taken = 0;
+    let fits = parts.iter().take_while(|part| {
+        let (Part::Heading(text) | Part::Paragraph(text) | Part::Item(_, text) | Part::Code(text)) = part;
+        let first = taken == 0;
+        taken += text.chars().count();
+        first || taken <= length
+    });
+    let mut keep = fits.count();
+    // Not a heading with nothing under it.
+    while keep > 1 && keep < all && matches!(parts[keep - 1], Part::Heading(_)) {
+        keep -= 1;
+    }
+    parts.truncate(keep);
+    (parts, keep < all)
+}
+
+/// Draw how `doc` begins, for a tooltip; `true` if there's more of it.
+pub(crate) fn show_opening(ui: &mut Ui, doc: &str) -> bool {
+    let (parts, more) = opening(doc, 600);
+    show_parts(ui, parts);
+    more
+}
+
 /// Draw `doc` (see the [module docs](self)), wrapping at the visible
 /// width.
 pub(crate) fn show(ui: &mut Ui, doc: &str) {
+    show_parts(ui, parts(doc));
+}
+
+fn show_parts(ui: &mut Ui, parts: Vec<Part>) {
     let body = egui::TextStyle::Body.resolve(ui.style());
     let mono = egui::TextStyle::Monospace.resolve(ui.style());
     let color = ui.visuals().text_color();
@@ -241,7 +273,7 @@ pub(crate) fn show(ui: &mut Ui, doc: &str) {
         }
         job
     };
-    for part in parts(doc) {
+    for part in parts {
         match part {
             Part::Heading(text) => {
                 ui.add_space(4.0);
@@ -291,6 +323,16 @@ mod tests {
                 Part::Paragraph("last".into()),
             ]
         );
+    }
+
+    #[test]
+    fn an_opening_is_whole_parts_and_says_if_theres_more() {
+        assert_eq!(opening("Short.", 3), (vec![Part::Paragraph("Short.".into())], false), "at least one, whole");
+        let doc = "One.\n\n- two\n- three\n\n# Four\nfive";
+        assert_eq!(opening(doc, 100).0.len(), 5);
+        let (parts, more) = opening(doc, 16);
+        assert!(more && parts.len() == 3, "the heading isn't left alone: {parts:?}");
+        assert_eq!(opening("", 10), (vec![], false));
     }
 
     /// In a narrow view, below something wider than it (a long ID), every

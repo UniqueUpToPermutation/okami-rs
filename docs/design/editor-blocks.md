@@ -84,14 +84,14 @@ editor   Begin     (none of it touches the world: it runs during Play)
                      publish frame  when a frame is due: the debug drawing, a pick, the delta
                                     (the play's steps' too) ──▶ render; else kept for the next (§3);
                                     Play's start, view, steps, stop ──▶ play
-                     say            the step's events ──▶ network
+                     say            the step's events ──▶ vscode-link
                      send frame     the frame drawn ──▶ encode
-render, encode, network, content: as before
+render, encode, vscode-link, content: as before
 ```
 
 Each block keeps its own state (`#[state]`) and reads the commands it
 cares about from `AwaitEditor`'s `COMMANDS` (read, not taken: several
-blocks read each). Events go to the network from whichever block makes
+blocks read each). Events go to the link from whichever block makes
 them, as `EditScene`'s do now.
 
 **What's shared, and how:**

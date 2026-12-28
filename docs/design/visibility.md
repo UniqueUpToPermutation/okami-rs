@@ -326,13 +326,13 @@ not in the scene): always drawn.
 
 ## 5. Seeing it work
 
-**Settings** (`[modules.render.visibility]`, live: the scene editor's
-Properties shows them as "Visibility"): `cull` (default on; off, every
-view draws everything, the same picture) and `show_bounds` (default off:
-the `ShowBounds` block draws the tree as debug drawing, inner boxes tinted
-by height, the entities' boxes green; `DebugPrep` draws it with the sim's).
-VS Code's *Culling bounds* visualizer draws it too, without the setting
-([debug-draw](debug-draw.md) §4).
+VS Code's **Culling bounds** visualizer (the Debugging tab,
+[debug-draw](debug-draw.md) §4): the `ShowBounds` block draws the tree as
+debug drawing, inner boxes tinted by height, the entities' boxes green;
+`DebugPrep` draws it with the sim's. It isn't a setting: a project always
+culls, and has nothing about it in its config or Project Settings (owner,
+2026-12-26). `VisibilitySettings` (`cull`, `show_bounds`) is for tests and
+examples, in Rust: culling off, the picture is the same.
 Culled boxes aren't drawn apart: what the camera culls is off its screen.
 
 - **The `culling` example** (okami-visual): 24 × 24 pillars on a floor,

@@ -30,6 +30,8 @@ B1. **Writes land at the end of the step.** Every behaviour reads the
     and applied once, after the last wave. Two writes to the same field in
     one step: the later wave wins, ties by entity order. (Like the rest of
     the ECS: start-of-step reads, staged stores.)
+    **But a behaviour's own variables change at once** (2026-12-27): what follows in the run,
+    and what the entity hears later in the step, finds them so.
 B2. **A signal is sent to an entity**: itself, its parent, its children, an
     entity of its scene by name, or an entity it was given (a signal's
     payload). The receiver handles it if its behaviour has that input;
@@ -144,19 +146,23 @@ from the world, not from the block graph.
 3. Signals sent become the next wave's; **waves go on until none are
    pending** (the brief's policy), at most 64 a step: past that the rest
    are dropped and it says so once (a behaviour pinging itself forever
-   must not hang the sim).
+   must not hang the sim). A step stepped again hears what local entities (not `Server`) sent
+   from the record, each signal in the wave it was in, before that wave's others
+   (multiplayer.md §4).
 4. **After the last wave** the effects are applied in order (wave, then
    entity, then the order a run made them): `Store<Transform>`, a
    `DynamicStore` for other components, `TrackControl` to `Animate` (for
    the behaviour's own scene instance), and the `Behaviour`s' variables.
 
 Each run is a pure function of (graph, entity, signal, start-of-step
-world), so the order runs happen in can't change the result: the
+world, the entity's own variables), so the order runs happen in can't change the result: the
 parallelism is free, and a step is deterministic.
 
-One consequence of B1 worth knowing: a variable read twice in one step
-reads its start-of-step value both times, so a behaviour counting the
-signals it gets in one step counts one.
+Variables are the exception to B1 (since 2026-12-27): `set_var` is seen by whatever
+runs after it on that entity, in the same run too, so a behaviour counting the signals it
+gets in one step counts them all. An action that uses a variable's old value goes before the `set_var`.
+
+**Behaviours in Rust** run in the same waves: [rust-behaviours](rust-behaviours.md).
 
 ## 5. Where the code lives (Proposal)
 
@@ -178,7 +184,7 @@ signals it gets in one step counts one.
   different fields of one component in one step both land, but a value
   set by game code is overwritten. Reading any registered component
   through the registry is later.
-- No timers (`delay`), loops over entities, or events from MIDI
+- No timers (`delay`: behaviours in Rust have `cx.wait`), loops over entities, or events from MIDI
   yet (the mouse and keys: §8).
 
 ## 7. Steps
@@ -240,11 +246,17 @@ The owner's brief, for a game whose cube rolls where you click:
 | `on_mouse_move` | Event: what the mouse points at may have changed (it moved, or the camera did), once a step at most. `origin`, `direction` as `on_click`'s; none once it leaves the window, so a `raycast` from it misses |
 | `on_key { key }` | Event: a key pressed, once however long it's held. By its place on a US keyboard, spelt as okami's `Key` (and the web's `KeyboardEvent.code`): `KeyA`, `ArrowLeft`, `Space` |
 | `mouse_ray` | Pure: `origin`, `direction` of what the mouse points at now, for any event (a key, a tick): `on_mouse_move`'s ray, there every step. None while it's outside the window |
+| `own_player` | Pure: this scene's player that's played here (`PlayedBy`; [multiplayer](multiplayer.md) §3), none for a program that only watches. For entities that aren't shared, as a controller: it's another in each program |
 | `raycast { origin, direction }` | Pure: `hit`, `point`, `normal`, `entity`, `distance` of the first `Collider` (the collision world as the step began) |
-| `find_path { graph, from, to }` | Pure: `found`, `path`, `cost`: the shortest way through the `NavGraph` on `graph` ([navigation](navigation.md)) |
+| `find_path { graph, from, to, mover?, costs?, algorithm? }` | Pure: `found`, `path`, `cost`: the cheapest way for `mover` through the `NavGraph` on `graph`, each edge costing what the game's rule `costs` says ([navigation](navigation.md)) |
 | `child { of?, tag }` | Pure: the child with a tag ([tags](tags.md)) |
 | `get` of `WorldTransform` | Where an entity is in the world |
 | `load_scene { scene }` | Action: play another scene instead, from its start (owner, 2026-12-25: "I want a load scene node", for okami-demos' menu made of behaviours). A content path, or a variable holding one, so entities can share a graph and each name its own. This scene goes on until that one has loaded; then every entity goes and it's made (the sim's `ChangeScene`). In the editor's Play it's only logged |
+| `view_ray { x, y }` | Pure: the ray from the scene's camera through a place in the window (0 to 1, from its top left), as `mouse_ray` for the mouse. In a 2D scene its `origin` is what's seen there: to keep something in a corner |
+| `on_text` | Event: text typed, as the keyboard's layout makes it; output `text`, all of the step's together. Backspace and Enter are `on_key`'s |
+| `text { text }`, `join_text { a, b }`, `drop_last { text }`, `text_length { text }` | Pure: these words (a text in a data pin otherwise names a node); two texts or numbers as one; a text without its last character; how long it is |
+| `host_game`, `join_game { address }`, `leave_game` | Action: play with others, or alone again (the `network` module: okami-net.md). Alone, the sim steps once per frame; with others, by the tick |
+| `multiplayer` | Pure: how that goes: `available` (not in a browser), `on`, `hosting`, `joined` (in the host's game), `address`, `players`, `limit` (how many can play), `problem` (empty: none) |
 | `in_state { machine, state }` | Pure: whether the scene's [state machine](state-machines.md) is in a state, or on its way to it (as the step began) |
 
 **What a behaviour remembers can be a state machine** (owner, 2026-12-11:
@@ -314,11 +326,18 @@ read. Two of one type reached in the same step leave the last, so one that
 mustn't miss any says all there has been (the game's `Standing` lists every
 face landed on so far).
 
+What it gives at 0 is there as soon as it's made, in the same step. A game's block
+can call timelines off (`TrackControl::cancel(entity)`): the entity stays as it is
+that step, and what waited never runs.
+
 Its last pose is written exactly, not through its rounded keys, so a cube
 rolled a thousand times is still square.
 
-**From Rust:** a game's block signals a behaviour by mail:
-`#[outbox(requests = SIGNALS)] signals: Outbox<SignalMail>`.
+**From Rust:** a game's block signals a behaviour with
+`#[output] signals: Out<Messages<SignalMail>>`, heard the same step. A block of another
+workstream (the window's) mails it: `#[outbox(requests = SIGNALS)] signals: Outbox<SignalMail>`.
+Either is for one entity (`SignalMail::to`) or for each with a component (`To::Each`:
+players' controllers, `SignalMail::from_controller`, multiplayer.md §4).
 
 ## 9. Signals and enums, defined in Rust (2026-12-11)
 
@@ -341,8 +360,8 @@ game.signals::<Signal>();
 Files write them in `snake_case` (`signal = "roll_done"`). They're all
 there are: a scene naming another doesn't load, and the message says the
 node and the signals there are (a misspelt one reached nobody, silently).
-Rust sends the variant, never a string: `SignalMail { signal:
-Signal::Move.into(), .. }`.
+Rust sends the variant, never a string: `SignalMail::to(player,
+Signal::Move, value, from)`.
 
 **A block's pins** can be:
 
@@ -364,3 +383,8 @@ signal is typed.
 
 **A program without the game** (the content build, thumbnails) has declared
 no signals, so it lets any by, as it does tags and unknown blocks.
+
+**An enum the game defines for the engine's node** (2026-12-27): `find_path` can't know the enum its `costs` takes, as the game
+defines it. Such a pin is `catalogue::game_enum(pin, what)`; the game's enum implements the engine's trait for it (`NavCosts`) and
+is given with `Game::nav_costs::<E>()`. Its words are checked as signals are: as the scene loads (`Graph::check_game_enums`), and
+in the editor, which lists them (`ready { game_enums }`).

@@ -594,11 +594,7 @@ impl MaterialInspector {
         if !same {
             self.blocks.clear();
         }
-        let workstreams: Vec<u32> = blocks.workstreams.iter().map(|w| w.id).collect();
         self.blocks.set_graph(blocks);
-        for id in workstreams {
-            self.blocks.set_expanded(id, true);
-        }
     }
 
     /// The id of the block at `path` in the inspection's blocks.

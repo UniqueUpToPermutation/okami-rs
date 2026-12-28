@@ -5,11 +5,32 @@
 //! that text (`[modules.<module>.<path>]`); an edit makes the file's new
 //! text here, with `toml_edit` (its comments and layout kept), and posts
 //! it back for the extension to write: one edit, one undo there.
+//!
+//! Above those, two sections read from the text alone: **Simulation** (the
+//! sim module's `scene`, `server_tick_rate` and `max_players`, which a game reads as it starts) and
+//! **Collision Layers**.
 
 use egui::{RichText, Ui};
 use okami_protocol::{content::PropertyValue, scene::SettingsSection};
 use okami_ui::{Property, PropertyChange, PropertyInspector, icons};
 use toml_edit::{DocumentMut, Item, Table, Value};
+
+use crate::{assets::file_field, entity::AssetsAt};
+
+/// The engine's `server_tick_rate`, for a project that says none.
+const SERVER_TICK_RATE: f64 = 60.0;
+/// Its `max_players`, and how many that may be.
+const MAX_PLAYERS: i64 = 4;
+const PLAYER_LIMITS: std::ops::RangeInclusive<i64> = 1..=32;
+
+/// An edit of `config/engine.toml`: its text before, and after. Written only
+/// while the file is still `base`, so an old copy never overwrites changes
+/// made elsewhere (the extension's fileEdits.js).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ConfigEdit {
+    pub base: String,
+    pub text: String,
+}
 
 /// The project's live settings, as Properties shows them.
 pub struct SettingsView {
@@ -23,10 +44,16 @@ pub struct SettingsView {
     /// Shown while there are no sections: they're being read, or why not.
     note: Option<String>,
     doc: DocumentMut,
-    /// New texts for the file, made by edits since last taken.
-    edits: Vec<String>,
+    /// Made since last taken.
+    edits: Vec<ConfigEdit>,
+    /// What edits made the file, not heard back yet, oldest first.
+    sent: Vec<String>,
     /// A collision layer's name being typed, to add.
     new_layer: String,
+    /// The tick rate being typed or dragged, until it's let go.
+    rate: Option<f64>,
+    /// The player limit, likewise.
+    players: Option<i64>,
 }
 
 impl SettingsView {
@@ -39,7 +66,10 @@ impl SettingsView {
             note,
             doc: DocumentMut::new(),
             edits: Vec::new(),
+            sent: Vec::new(),
             new_layer: String::new(),
+            rate: None,
+            players: None,
         };
         view.set_text(text);
         view
@@ -51,7 +81,22 @@ impl SettingsView {
         self.title = title;
         self.sections = sections;
         self.note = note;
+        // An edit made here, heard back while later ones (a drag's) are
+        // still on their way: those stay, or the next would be made from an
+        // old text, and refused.
+        if text != self.text
+            && let Some(heard) = self.sent.iter().position(|sent| *sent == text)
+        {
+            self.sent.drain(..=heard);
+            return;
+        }
+        self.sent.clear();
         self.set_text(text);
+    }
+
+    /// An edit wasn't written: the file as it is comes next, and is taken.
+    pub fn refused(&mut self) {
+        self.sent.clear();
     }
 
     fn set_text(&mut self, text: String) {
@@ -65,11 +110,11 @@ impl SettingsView {
         self.text = text;
     }
 
-    pub fn take_edits(&mut self) -> Vec<String> {
+    pub fn take_edits(&mut self) -> Vec<ConfigEdit> {
         std::mem::take(&mut self.edits)
     }
 
-    pub fn ui(&mut self, ui: &mut Ui) {
+    pub fn ui(&mut self, ui: &mut Ui, assets: &mut AssetsAt<'_>) {
         ui.label(RichText::new(&self.title).heading());
         ui.weak("Project settings: config/engine.toml");
         ui.separator();
@@ -78,6 +123,7 @@ impl SettingsView {
             return;
         }
         // Read from the text: shown whether the helper has said the rest yet.
+        self.simulation_ui(ui, assets);
         self.collision_layers_ui(ui);
         if self.sections.is_empty() {
             ui.weak(self.note.as_deref().unwrap_or("This project's settings haven't been read yet."));
@@ -111,6 +157,75 @@ impl SettingsView {
         for (i, change) in changes {
             let section = self.sections[i].clone();
             self.apply(&section, &change);
+        }
+    }
+
+    /// How the game runs (`[modules.<sim>]`): the scene it starts with, and
+    /// how fast its servers tick.
+    fn simulation_ui(&mut self, ui: &mut Ui, assets: &mut AssetsAt<'_>) {
+        let sim = Simulation::read(&self.doc);
+        let mut change = None;
+        egui::CollapsingHeader::new(RichText::new("Simulation").strong()).id_salt("simulation").default_open(true).show(ui, |ui| {
+            ui.weak("Used the next time the game starts.");
+            ui.horizontal(|ui| {
+                ui.label("Default scene").on_hover_text("The scene the game starts with (`scene`). ▶ in the scene editor plays the scene that's open.");
+                let clear = egui::Button::new(icons::CLOSE.to_string()).small();
+                if !sim.scene.is_empty() && ui.add(clear).on_hover_text("Start with no scene").clicked() {
+                    change = Some(PropertyChange::Reset { name: "scene".into() });
+                }
+            });
+            match assets.listing {
+                Some(listing) => {
+                    let shown = file_field(ui, &sim.scene, "scene", listing, assets.previews, &mut assets.reads);
+                    assets.open = assets.open.take().or(shown.open);
+                    if let Some(scene) = shown.chosen {
+                        change = Some(PropertyChange::Set { name: "scene".into(), value: PropertyValue::Text(scene) });
+                    }
+                }
+                // Its content folder isn't listed yet.
+                None => {
+                    ui.monospace(if sim.scene.is_empty() { "None" } else { &sim.scene });
+                }
+            }
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                let tip = "Ticks a second in multiplayer, unless a server says another (`server_tick_rate`). Played alone, the game steps once per frame drawn instead: less lag.";
+                ui.label("Server tick rate").on_hover_text(tip);
+                let rate = sim.server_tick_rate.unwrap_or(SERVER_TICK_RATE);
+                let mut value = self.rate.unwrap_or(rate);
+                let drag = egui::DragValue::new(&mut value).range(1.0..=1000.0).speed(0.5).max_decimals(3).suffix(" Hz");
+                let drag = ui.add(drag.update_while_editing(false)).on_hover_text(tip);
+                if drag.changed() {
+                    self.rate = Some(value);
+                }
+                // One edit (and one undo) once it's let go, not one a pixel.
+                if !drag.dragged() && !drag.has_focus()
+                    && let Some(value) = self.rate.take()
+                    && value != rate
+                {
+                    change = Some(PropertyChange::Set { name: "server_tick_rate".into(), value: PropertyValue::Float(value) });
+                }
+            });
+            ui.horizontal(|ui| {
+                let tip = "How many can play together, whoever hosts too (`max_players`). Another who asks to join is told that it's full.";
+                ui.label("Maximum players").on_hover_text(tip);
+                let limit = sim.max_players.unwrap_or(MAX_PLAYERS);
+                let mut value = self.players.unwrap_or(limit);
+                let drag = egui::DragValue::new(&mut value).range(PLAYER_LIMITS).speed(0.05);
+                let drag = ui.add(drag.update_while_editing(false)).on_hover_text(tip);
+                if drag.changed() {
+                    self.players = Some(value);
+                }
+                if !drag.dragged() && !drag.has_focus()
+                    && let Some(value) = self.players.take()
+                    && value != limit
+                {
+                    change = Some(PropertyChange::Set { name: "max_players".into(), value: PropertyValue::Int(value) });
+                }
+            });
+        });
+        if let Some(change) = change {
+            self.apply(&simulation(&self.doc), &change);
         }
     }
 
@@ -172,10 +287,7 @@ impl SettingsView {
             let mut doc = self.doc.clone();
             edit_layers(&mut doc, &change);
             let text = doc.to_string();
-            if text != self.text {
-                self.set_text(text.clone());
-                self.edits.push(text);
-            }
+            self.edited(text);
         }
     }
 
@@ -183,12 +295,45 @@ impl SettingsView {
     fn apply(&mut self, section: &SettingsSection, change: &PropertyChange) {
         let mut doc = self.doc.clone();
         edit(&mut doc, section, change);
-        let text = doc.to_string();
+        self.edited(doc.to_string());
+    }
+
+    /// The file becomes `text`, if the extension finds it's still what it was here.
+    fn edited(&mut self, text: String) {
         if text != self.text {
+            let base = std::mem::replace(&mut self.text, text.clone());
             self.set_text(text.clone());
-            self.edits.push(text);
+            self.sent.push(text.clone());
+            self.edits.push(ConfigEdit { base, text });
         }
     }
+}
+
+/// The Simulation section's values, as the file has them.
+#[derive(Debug, Default, PartialEq)]
+struct Simulation {
+    /// Empty: none.
+    scene: String,
+    /// `None`: the engine's.
+    server_tick_rate: Option<f64>,
+    max_players: Option<i64>,
+}
+
+impl Simulation {
+    fn read(doc: &DocumentMut) -> Self {
+        let Some(table) = section_table(doc, &simulation(doc)) else { return Self::default() };
+        let number = |name: &str| table.get(name).and_then(|i| i.as_float().or_else(|| Some(i.as_integer()? as f64)));
+        Self {
+            scene: table.get("scene").and_then(Item::as_str).unwrap_or_default().to_owned(),
+            server_tick_rate: number("server_tick_rate"),
+            max_players: table.get("max_players").and_then(Item::as_integer),
+        }
+    }
+}
+
+/// The sim module's own table, as a section to edit.
+fn simulation(doc: &DocumentMut) -> SettingsSection {
+    SettingsSection { module: sim_module(doc), path: Vec::new(), title: "Simulation".into(), properties: Vec::new() }
 }
 
 /// The collision matrix as the file has it.
@@ -465,6 +610,32 @@ mod tests {
         doc.to_string()
     }
 
+    /// A drag's edits are heard back one by one while it goes on.
+    #[test]
+    fn hearing_an_older_edit_back_keeps_the_newer_ones() {
+        let config = |distance: u32| format!("[modules.render.shadows]\ndistance = {distance}\n");
+        let mut view = SettingsView::new(String::new(), vec![shadows()], config(1), None);
+        let drag = |view: &mut SettingsView, to: u32| {
+            view.apply(&shadows(), &PropertyChange::Set { name: "distance".into(), value: PropertyValue::Int(to.into()) });
+            view.take_edits().remove(0)
+        };
+        let hear = |view: &mut SettingsView, distance: u32| view.set(String::new(), vec![shadows()], config(distance), None);
+        drag(&mut view, 2);
+        drag(&mut view, 3);
+        hear(&mut view, 2);
+        assert_eq!(drag(&mut view, 4), ConfigEdit { base: config(3), text: config(4) });
+        hear(&mut view, 4);
+        // Undone, or changed elsewhere: taken.
+        hear(&mut view, 3);
+        assert_eq!(view.text, config(3));
+        // Refused: the file as it is is taken, one of these edits or not.
+        drag(&mut view, 5);
+        drag(&mut view, 6);
+        view.refused();
+        hear(&mut view, 5);
+        assert_eq!(view.text, config(5));
+    }
+
     #[test]
     fn a_missing_table_is_made_under_the_others() {
         let text = "[engine]\nmodules = [\"render\"]\n\n[modules.render]\nvsync = true\n";
@@ -513,10 +684,44 @@ mod tests {
 
         let mut view = view;
         view.apply(&shadows(), &PropertyChange::Set { name: "cascades".into(), value: PropertyValue::Int(2) });
-        assert_eq!(view.take_edits(), ["[modules.render.shadows]\ndistance = 40\ncascades = 2\n"]);
+        let after = "[modules.render.shadows]\ndistance = 40\ncascades = 2\n";
+        assert_eq!(view.take_edits(), [ConfigEdit { base: text.into(), text: after.into() }]);
+        // The next is made from that one.
+        view.apply(&shadows(), &PropertyChange::Set { name: "cascades".into(), value: PropertyValue::Int(3) });
+        assert_eq!(view.take_edits()[0].base, after);
+        view.apply(&shadows(), &PropertyChange::Set { name: "cascades".into(), value: PropertyValue::Int(2) });
+        view.take_edits();
         // The same value again changes nothing: no edit.
         view.apply(&shadows(), &PropertyChange::Set { name: "cascades".into(), value: PropertyValue::Int(2) });
         assert!(view.take_edits().is_empty());
+    }
+
+    #[test]
+    fn the_default_scene_and_the_tick_are_the_sim_modules() {
+        let change = |text: &str, change: PropertyChange| {
+            let mut doc: DocumentMut = text.parse().unwrap();
+            let section = simulation(&doc);
+            edit(&mut doc, &section, &change);
+            doc.to_string()
+        };
+        let set = |name: &str, value| PropertyChange::Set { name: name.into(), value };
+        let read = |text: &str| Simulation::read(&text.parse().unwrap());
+        let text = "[modules.game]\nkind = \"sim\"\nscene = \"scenes/a.scene.toml\" # first\nmax_dt = 0.05\n";
+        assert_eq!(read(text), Simulation { scene: "scenes/a.scene.toml".into(), ..Default::default() });
+        let text = change(text, set("scene", PropertyValue::Text("scenes/b.scene.toml".into())));
+        let text = change(&text, set("server_tick_rate", PropertyValue::Float(30.0)));
+        assert_eq!(text, "[modules.game]\nkind = \"sim\"\nscene = \"scenes/b.scene.toml\" # first\nmax_dt = 0.05\nserver_tick_rate = 30.0\n");
+        assert_eq!(read(&text).server_tick_rate, Some(30.0));
+        // The engine's again, and no scene: gone from the file.
+        let text = change(&text, PropertyChange::Reset { name: "server_tick_rate".into() });
+        let text = change(&text, PropertyChange::Reset { name: "scene".into() });
+        assert_eq!(text, "[modules.game]\nkind = \"sim\"\nmax_dt = 0.05\n");
+        // Written by hand as a whole number.
+        assert_eq!(read("[modules.sim]\nserver_tick_rate = 30\n").server_tick_rate, Some(30.0));
+        assert_eq!(read(""), Simulation::default());
+        let text = change("[modules.sim]\nmax_players = 4 # with the host\n", set("max_players", PropertyValue::Int(8)));
+        assert_eq!(text, "[modules.sim]\nmax_players = 8 # with the host\n");
+        assert_eq!(read(&text).max_players, Some(8));
     }
 
     #[test]

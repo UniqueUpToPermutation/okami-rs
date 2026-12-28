@@ -14,6 +14,12 @@ use okami_ecs::Entity;
 
 use crate::{BehaviourBlocks, BlockArgs, BlockContext, BlockWrites, NewTimeline, SimParallel, WORKSTREAM};
 
+/// The ticks a second there can be.
+pub(crate) const TICK_RATES: std::ops::RangeInclusive<f64> = 1.0..=1000.0;
+
+/// How many players a game can be set to take.
+pub const PLAYER_LIMITS: std::ops::RangeInclusive<u32> = 1..=32;
+
 /// `[modules.sim]`.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields, default)]
@@ -32,6 +38,20 @@ pub struct SimSettings {
     /// it really took (`None`: as long as it took, up to `max_dt`). For
     /// tests and recordings: the same steps give the same scene.
     pub fixed_dt: Option<f32>,
+    /// How many ticks a second a server runs at, unless it's told another
+    /// ([`Timing::Fixed`](crate::Timing), docs/design/multiplayer.md §1).
+    /// Nothing to a game played alone: it steps once per frame drawn. With
+    /// ticks, `deltas` and `fixed_dt` don't apply; behind by more than
+    /// `max_dt`, the game slows down.
+    pub server_tick_rate: f64,
+    /// How many can play together, whoever hosts too: another who asks to join is told that
+    /// it's full (docs/design/multiplayer.md §8). A scene with fewer players in it than that has the
+    /// rest watch.
+    pub max_players: u32,
+    /// How its steps are timed until it's told otherwise ([`crate::TIMING`]).
+    /// Not in the config: it's what the game is doing, not a setting.
+    #[serde(skip)]
+    pub timing: crate::Timing,
     /// Linear RGB, behind everything (the scene's starting clear colour).
     pub clear_color: [f32; 3],
     /// The scene to start with, a path in the content folder
@@ -62,6 +82,9 @@ impl Default for SimSettings {
             deltas: 2,
             max_dt: 0.1,
             fixed_dt: None,
+            server_tick_rate: 60.0,
+            max_players: 4,
+            timing: crate::Timing::Variable,
             clear_color: [0.0; 3],
             scene: None,
             tags: Vec::new(),
@@ -95,6 +118,12 @@ impl SimSettings {
         {
             return Err(format!("fixed_dt must be a positive number of seconds, not {fixed}"));
         }
+        if !TICK_RATES.contains(&self.server_tick_rate) {
+            return Err(format!("server_tick_rate must be from 1 to 1000 ticks a second, not {}", self.server_tick_rate));
+        }
+        if !PLAYER_LIMITS.contains(&self.max_players) {
+            return Err(format!("max_players must be from {} to {}, not {}", PLAYER_LIMITS.start(), PLAYER_LIMITS.end(), self.max_players));
+        }
         if let Some(scene) = &self.scene {
             check_path(scene).map_err(|err| format!("scene: {err}"))?;
         }
@@ -110,9 +139,12 @@ pub type GameFn = Rc<dyn Fn(&mut Game<'_>) -> Result<(), ModuleError>>;
 /// blocks go (the sim's Parallel phase, [`SimParallel`]).
 pub struct Game<'a> {
     cx: &'a Context<'a>,
+    ecs: okami_ecs::Ecs,
     blocks: Vec<crate::BlockFactory>,
     behaviour_blocks: BehaviourBlocks,
     signals: Vec<Choice>,
+    /// The words of the enums it defines for the engine's nodes, by what they're for.
+    game_enums: Vec<(&'static str, okami_behaviour::Choice)>,
     voxels: crate::voxel::VoxelTypes,
 }
 
@@ -120,6 +152,12 @@ impl<'a> Game<'a> {
     /// The sim module's context: the project, the engine.
     pub fn context(&self) -> &Context<'a> {
         self.cx
+    }
+
+    /// The sim's world: to look into it from outside, between steps (a
+    /// test). Blocks reach it by their queries and stores.
+    pub fn ecs(&self) -> &okami_ecs::Ecs {
+        &self.ecs
     }
 
     /// Add a block to the sim's Parallel phase, labelled `label`, made by
@@ -267,6 +305,21 @@ impl<'a> Game<'a> {
         self
     }
 
+    /// The game's rules for what going somewhere costs, an enum ([`NavCosts`](crate::NavCosts)): `find_path`'s `costs`
+    /// takes its variants. All there are (with those of any more enums given): a scene naming another doesn't load.
+    pub fn nav_costs<C: crate::NavCosts>(&mut self) -> Result<&mut Self, ModuleError> {
+        self.behaviour_blocks.add_nav_costs::<C>()?;
+        self.game_enums.extend(C::CHOICES.iter().map(|&word| ("costs", word)));
+        Ok(self)
+    }
+
+    /// A behaviour written in Rust ([`behaviour`](macro@crate::behaviour)): scene files give it to an entity as
+    /// `[entity.<name>]`, its fields its variables. An entity with several runs them in the order they're given here.
+    pub fn behaviour<T: crate::RustBehaviour>(&mut self, name: &str) -> Result<&mut Self, ModuleError> {
+        self.behaviour_blocks.add_behaviour::<T>(name)?;
+        Ok(self)
+    }
+
     /// A block of the game's own for its behaviours, computing values:
     /// `info` ([`OpInfo::pure`]) names it and its pins, `run` gives its
     /// outputs, in their order. It only reads, from any thread: behaviours
@@ -338,11 +391,14 @@ impl Module for SimModule {
                 Some(registry().load(&port, path))
             }
         };
+        let ecs = okami_ecs::Ecs::new();
         let mut game = Game {
             cx,
+            ecs: ecs.clone(),
             blocks: Vec::new(),
             behaviour_blocks: BehaviourBlocks::default(),
             signals: Vec::new(),
+            game_enums: Vec::new(),
             voxels: {
                 // The engine's content brush types, and what loads brush
                 // sets (content's, if it's there).
@@ -356,7 +412,8 @@ impl Module for SimModule {
         }
         crate::voxel::note_content_types(game.voxels.content_type_infos());
         crate::csg::note_face_types(game.voxels.faces.infos());
-        okami_behaviour::declare_signals(std::mem::take(&mut game.signals));
+        okami_behaviour::declare_signals(crate::voxel::GridSignal::CHOICES.iter().copied().chain(std::mem::take(&mut game.signals)));
+        okami_behaviour::declare_game_enums(std::mem::take(&mut game.game_enums));
         if self.settings.paused {
             if self.settings.play {
                 // The game waits for the editor's Play.
@@ -366,7 +423,7 @@ impl Module for SimModule {
                     .with_behaviour_blocks(game.behaviour_blocks)
                     .with_voxels(game.voxels)
                     .with_editor_blocks(editor);
-                let workstream = crate::play::play_workstream(&self.settings, &okami_ecs::Ecs::new(), parallel)?;
+                let workstream = crate::play::play_workstream(&self.settings, &ecs, parallel)?;
                 let id = cx.add_workstream(crate::play::WORKSTREAM, workstream, Schedule::Thread)?;
                 cx.engine().set_icon(id, "play")?;
             }
@@ -378,7 +435,7 @@ impl Module for SimModule {
             .with_game(game.blocks.iter().map(crate::BlockFactory::make))
             .with_behaviour_blocks(game.behaviour_blocks)
             .with_voxels(game.voxels);
-        let workstream = crate::workstream_with_parallel(&self.settings, &okami_ecs::Ecs::new(), parallel)?;
+        let workstream = crate::workstream_with_parallel(&self.settings, &ecs, parallel)?;
         let id = cx.add_workstream(WORKSTREAM, workstream, Schedule::Turn(Stage::Simulate))?;
         cx.engine().set_icon(id, "globe")?;
         Ok(())

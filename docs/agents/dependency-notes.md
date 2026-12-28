@@ -16,7 +16,6 @@ instead of guessing.
 | bytemuck | 1 (`derive`) | Pod structs for GPU buffers |
 | egui / eframe | 0.37 | Must match wgpu 30 / winit 0.30. eframe's default features use the wgpu backend |
 | cpal | 0.18 | |
-| midir | 0.11 | 0.10 linked an older ALSA than cpal 0.18 (`links` conflict) |
 
 ## egui 0.37 / eframe 0.37 API facts (verified)
 

@@ -514,8 +514,8 @@ only, so an engine with none (audio only) runs until stopped.
 **2026-12-01: the graph view starts closed.** (Owner.) The graph tab no
 longer opens when okami connects (`okami.openGraphOnConnect` defaults to
 `false`); clicking a workstream in the Workstreams view opens it with that
-workstream's lane open. Lanes start closed (title bar only) and open or
-close on a click; phased workstreams show Begin, Work and End as bands.
+workstream's lane open. Lanes start closed (title bar only; open since
+2026-12-26, owner) and open or close on a click; phased workstreams show Begin, Work and End as bands.
 
 **2026-12-01: Begin waits for mail.** (Owner asked.) `Io::wait(inbox,
 timeout)` parks the workstream's thread until the inbox has mail (taken
@@ -4081,3 +4081,376 @@ scene its card names; and `Camera.width` in place of a block that kept the
 cards in view. The chosen card is where the highlight is, not a variable: one
 thing to move, and cards ask it. The arrows are raycasts from card to card, so
 a new card needs no wiring.
+
+## 2026-12-26: multiplayer, the design started
+
+The owner's plan ([multiplayer](../design/multiplayer.md)): a server and clients
+that predict, from one gameplay made of behaviours and signals. Decided so far:
+state that affects gameplay is always in the ECS (blocks' fields survive a
+rewind); client and server need a fixed tick; whole snapshots are the truth, and
+at first a client always goes back to them; the platformer first. That makes
+components stored across time, where the plan began, something for later:
+loading a snapshot is the rewind.
+
+What crosses the network went back and forth that day. Signals alone would leave
+a client unable to tell it's wrong; state alone loses what happens once. So both:
+the server sends state, which is what's true, and the signals the world sent to
+players (hits, deaths), numbered so each is shown once and never guessed. Clients
+send input, as signals: the ui workstream's to the sim, of the game's own type,
+recorded for each tick, sent and kept for stepping again. Clients predict other
+players as well, so that two can bump into each other: a hard case the owner wants
+tested from the start.
+
+A jump pad showed that "player or not" was the wrong line: its signal comes from the
+world, yet must act at once. The owner's answer: mark entities `Predicted`, players
+and pads alike, and draw the barrier round those. It replaced marking signal types,
+because what decides is whether both ends are guessed, not what the signal says.
+
+Then the fixed tick (step 1). I had begun blending in a renderer block that kept its
+own last two values; the owner: "the way the renderer should blend is by being able
+to access previous states in the ECS". So history came first after all, in the
+world itself: past values by frame, for the types asked for. The renderer keeps one
+frame of it; snapshots and rewinding will keep more. It costs a sim that doesn't
+number its frames nothing.
+
+What else was chosen, and why:
+
+- **`Shown<T>` as a query term**, not a blended copy of the transforms: a copy
+  would be stale by a frame, or have to be made before every query.
+- **Deltas say their frame**, and several joined in one step stay apart, each applied
+  on its own frame: merged, "the frame before" would be lost.
+- **The picture lags by as long as ticks really take**, not by a fixed margin: a
+  margin is either wasted or, on a slow machine, too short.
+- **A step that sleeps does nothing else.** A step's mail is what had come when it
+  began, so a tick begun after the sleep would have missed the keys pressed in it.
+- **`STEP_AGAIN`** rather than stepping several ticks inside one step: each tick
+  stays a step, with its own frame, delta and mail.
+
+The default scene and the tick are edited in Project Settings (owner: "please make
+that editable and also default scene"), in a section drawn from the config's text
+like the collision layers. They aren't live settings: those are shown at once by the
+scene editor, and the sim reads these only as it starts, which the section says.
+
+Material values fade between ticks (the platformer's win rings had jumped: they were
+debug drawing, which has no "same line a tick ago"). Blended by default, with
+`smooth = false` on a material's parameter to opt out: the material knows that a
+number is a picture's, neither the engine nor every block that sets it does. The world
+blends without knowing materials, so a blended value carries its newest, and packing
+picks.
+
+Visibility left the config and Project Settings (owner: "the visibility stuff should
+be removed from the properties window and the config, though I still want to keep the
+debug option"). Culling off was only for comparing, which tests do in Rust; the bounds
+were a visualizer in the Debugging tab already.
+
+**2026-12-26: MIDI removed for now.** (Owner: "can we remove all of the midi stuff? We
+will return to that later.") Gone: the okami-io crate (which was only MIDI) and midir,
+okami-core's message types, the `midi` module, the `MidiIn` and `Transpose` nodes and
+`AudioEngine::midi_sender`. The test synth went too: only notes could play it. So the
+audio engine has effects and an output but nothing to play (the owner chose this over
+keeping the synth, or removing audio as well), and `[modules.audio]` lost `patch` and
+`gain_db`, which only set the synth up.
+
+- **To bring it back:** `67b43dc` is the last commit with it. Its
+  `docs/agents/okami-io.md` has what was learnt about devices (WinMM's one program per
+  input, CoreMIDI's slow first start). midir must be 0.11 or newer: 0.10 linked another
+  ALSA than cpal.
+- **What stays for it:** `Io::forward`, `Events`/`Stamped`, `AudioContext::frame_of`
+  and `Signal`, all useful to other sources as well.
+- The public-interface tests moved into the crate, for a source only tests have
+  (`NodeDesc::Constant`). `no_alloc.rs` renders silence, through the same code.
+- A config that still names `midi`, `patch` or `gain_db` doesn't start, and says which.
+
+**2026-12-26: Snapshots are the whole world** (multiplayer.md step 2). `Component` is
+`Clone` now, so `World::snapshot` copies every storage. The alternative was a list of the
+types that are gameplay state, which someone would forget to add to. It costs a copy of
+everything a tick; sharing what didn't change can come when it's too slow.
+
+- **Loading is a change like any other**: caches (the collision world, a grid's tiles, the
+  renderer's scene) follow through `Changed` and deltas, so none needs to know of going
+  back. Each write has a stamp, so only what really differs is reported, without asking
+  components for `PartialEq`.
+- **`Messages<T>` instead of mail between the sim's blocks**: `VOXEL_EDITS` and
+  `PIXEL_EDITS` are gone, `SIGNALS` is for other workstreams. A coin is erased a step
+  sooner. The price: a block can't send to one it hears from.
+- **The keeper's copy of a grid can't be what's compared with** after going back: its
+  tiles would be made again, as new entities. What the brushes last heard is on the
+  grid (`Heard`).
+
+**2026-12-26: The timing isn't a setting, it's what the game is doing** (owner: "when
+someone is not playing multiplayer we should use variable tick rate because there is less
+latency"). `tick_rate` in the config, which chose it for good, is gone: a sim starts with
+a step per frame and is told by mail to tick (`Timing`, `TIMING`), and back. The config
+only has `server_tick_rate` (60). A config that still says `tick_rate` doesn't start.
+
+- **The price: gameplay runs with both kinds of step.** A game must give the same result
+  whatever `dt` is, or it plays differently alone and online. Tests at one `fixed_dt`
+  don't show that.
+- **Deltas are counted by what the renderer has**, not by how many were made: ticking
+  makes as many as it needs, and coming back they'd otherwise all be on their way at once,
+  each a frame of lag.
+- A tick may be longer than `max_dt` now: refusing it would make one setting's default
+  depend on the other.
+
+**2026-12-26: Bodies are moved by their average velocity over a step** (the platformer's
+`Stride`, multiplayer.md step 3). Moved by the velocity at the step's end, its runner
+jumped 2.29 tiles high at 36 steps a second and 2.14 at 240: the same keys took it over
+the bricks at one and into them at the other. The game's job, since gravity is the
+game's: it sends the solver the average, keeps the velocity at the end in a component,
+and goes on from the solver's where something was in the way. `Pace::Rounds` has a `step`,
+to play a project at several rates and compare.
+
+**2026-12-26: Players' input is the game's signals, made beside the window** (owner:
+"several blocks in the ui workstream that take in the output of window and process them
+and send out signals to the sim workstream. Each scene has a separate controller").
+`Controllers` (okami-engine), `SIGNALS`, `PlayerInput` (okami-sim).
+The platformer and the maze have one; the blocks puzzle and the menu are clicks and
+`on_key` in behaviours still: what's under the mouse is asked of the sim's own world.
+
+- **A controller names the component type it controls** (`Controller::Controls`), and its
+  signals reach the entities with one (owner). Tried first: a `Controlled` component naming
+  its controller (one more thing to put on an entity that's a `Runner` already), then
+  signals heard by whoever uses them (two controllers couldn't both have a `jump`).
+- **A signal is for one entity or for each with a component** (`To`), and that's the only
+  difference: one `SignalMail`, one inbox from outside (`SIGNALS`), which is recorded.
+  Whom it's for is worked out in the step, not recorded: it depends on the world stepped.
+- **Registered with the `Registry`, not with `Game`**: the window is configured before
+  the sim, and the scene editor has no window but the same controllers.
+- **They read `WINDOW_EVENTS`, an output, not the window's mail**, which would reach a
+  block of its own workstream a step later.
+- **Losing the keyboard lets every key go** (`KeysHeld`): a window isn't told of a key
+  let go while another has it, and the runner ran on.
+- **`Headless` has a `ui` workstream** (`Headless::key`, `input`), so tests press keys as
+  the window does. A block in the sim that provides `KEY_INPUT` would be a second one.
+
+**2026-12-26: What a client sends is what enters its predicted entities from outside**
+(owner): signals from another workstream, or from a client-only entity. So the blocks
+scene's controller (mouse, ray, hints) can be client-only, and `move` is what's sent.
+Recording is by that crossing, not by the inbox it came through (multiplayer.md §4).
+
+- **With the wave it was heard in** (owner), so a step stepped again, and the server's,
+  hear it in the same one. Rather than run all client-only behaviours first: they can
+  answer the predicted ones within the tick.
+- **`Client` entities are left alone by a step stepped again**, in one place: database
+  store drops writes to them, and a snapshot loaded leaves them as they are. A game's own
+  blocks needn't know.
+- **The record is mailed, not shared**: `RunBehaviours` runs after `PlayerInput`, so what
+  it found entering is in the record when the next step begins, soon enough.
+
+**2026-12-26: Players are in the scene, by number; a client's keys reach only its own**
+(owner; multiplayer.md §3, "Players"). `PlayedBy { player }`, `Disabled` until somebody joins.
+Whoever joins when every player's taken spectates.
+
+- **Other players aren't predicted any more.** Replaces "other players are predicted too": it's
+  simpler, and nobody jumps about for a wrong guess; only pushing somebody feels late.
+- **It's in the delivery rule, not a switched-off controller component**: the server's
+  snapshots, where every player is on, would switch them on again each time.
+- **`Disabled` now means disabled** on any entity but a scene's root (csg.md §9 had left it
+  to do): left out where scenes left out are (`World::is_left_out`: queries, tags,
+  signals), and by the collision world and the renderer. On a root it stays "nobody looks at it",
+  since the editor works on hidden tabs. `Changed` still lists it, so what's made from
+  components stays right. Not while a scene's edited (`Editing` on its root, but for
+  Play), or a player who's off couldn't be seen or placed.
+- **`PlayedBy`, not `Player`**: the blocks demo has a `Player`; such a name is a game's.
+- **Who's own is the world's, not a component's**: a snapshot would overwrite it.
+
+**2026-12-26: The helpers' `network` workstream is `vscode-link`** (owner: "rename this to
+vscode-link maybe and have networking on a separate workstream"). It carries VS Code's
+commands, events and frames, over stdin and stdout; nothing of it is a network. `network` is
+kept for the game's own, multiplayer's: the scene editor's helper plays the game too, so both
+can be in one engine. In code: `okami_preview::vscode_link` (`VsCodeMail`, `VsCodeLink`,
+`add_vscode_link`). A game's own connection stays `vscode-writer` and `vscode-reader`.
+(An older `vscode-link`, 2026-12-05, was what's now `vscode-reader`.)
+
+**2026-12-26: Playing together is tested with two programs, over UDP** (owner: "I want to test
+host/client"; "I thought games used udp?"; multiplayer.md §8). Replaces a server and two
+clients in one process, and the agent's first proposal, TCP.
+
+- **The host's sim is the server's**: one sim a program. Two in one would have needed every tag
+  linked per sim, and the host's player would have had lag of their own making.
+- **`Role` in place of `own_player`**: a host steps everybody, but its keys must reach only its
+  own player, which `None` couldn't say.
+- **`OKAMI_HOST=1` hears only this computer.** Being reachable from a network is asked for by
+  its address.
+- **JSON for now**: what's said is small. The snapshots will need bytes.
+- **The host decides the scene**: a client's own menu and Esc change nothing.
+
+**2026-12-26: Entities are local unless they're marked `Server`** (owner: "by default we have all
+entities be "client" … server is an explicit flag that the user has to toggle on an entity";
+multiplayer.md §3). Replaces `Predicted` and everything else being shared.
+
+- **`predicted` is a field of `Server`**, so nothing can be predicted without being shared.
+- **`Client` stays**, only as the way out under a server entity.
+- **What it costs:** a forgotten mark is quiet: each program goes its own way. Hence the sim's
+  warning (a shared body meets a local one that moves) and the marks in the Scene panel.
+- **The scene's clock goes back though its root is local** (`Component::GOES_BACK`), and the
+  platformer's level state moved from the root to an entity of its own.
+
+**2026-12-26: A host lets in only the same build** (owner: "check that the server and client have the
+same binary somehow"; multiplayer.md §8). The MD5 of the program's file, compared only
+between equal platforms (macOS and Windows never make the same file), and of the content
+and the sim's settings. Not a version number: nobody would remember to change it.
+
+**2026-12-26: The host sends the state of what's shared, whole, every tick** (owner: "why can you not
+just send server entity state across the udp connection?"; multiplayer.md §8).
+
+- **Changes since the scene was made**, which both sides made alike: small, and yet no state needs
+  the one before it. Changes since the last one a client has would be smaller, and need
+  confirming: step 4.
+- **Components are registered to be sent** (`add_state`), by name in the registry like those of scene
+  files, not marked beside each type: one place in a game says it. Not registered: named in the log.
+- **As TOML values in bytes**: every component can be written so already, and it's a few hundred
+  bytes more than by hand. No new dependency.
+- **A client's blocks run over everything still**, and what they write to the host's is dropped, so a
+  game's blocks needn't know. A test that steps another's runner must be the host.
+
+**2026-12-26: Clients' input is sent before clients run ahead** (multiplayer.md §8). The order of two
+steps: with it both players are seen in both windows, which can be tried by hand, and the client's
+tick (§6) then only changes when it's heard and what the client does with the host's answer.
+
+- **Its own confirmation** (`Got`), not one in the state: input matters most when states are lost.
+- **The host keeps signals as far apart as they were sent**, by a small wait, instead of hearing
+  each as it comes: a jump is as high as it was held.
+
+**2026-12-26: A client is as far ahead as its input needs** (owner: "can we have the amount the client runs
+ahead depend on the latency?"; multiplayer.md §6).
+
+- **By how early its input comes to the host**, not by a measured latency: that's what matters, and it has
+  the unevenness, the host's own delay and the clocks' drift in it.
+- **Slowly by the ticks' length** (5%), at once only when far too late: a jump is seen.
+- **Always going back**, right or wrong (owner, earlier: "at the beginning we should just always rewind for
+  testing"), but every other tick only for a program too slow for it.
+- **What the host doesn't mention is as the scene was made**, rather than the host sending its players whole:
+  a state stays small.
+- Replaces the wait at the host that kept signals apart: with the same numbers a tick is a tick.
+
+**2026-12-26: The display is waited for before choosing what to show** (owner: "I would like to minimize the
+amount of latency between player input and what shows up on screen"). `Target` got the window's next image after
+`AwaitDeltas` had chosen the moment between two ticks: with vsync that wait is up to a refresh, and the
+picture was that much older. Now `AwaitDisplay` is first. Offscreen targets are still looked up last: the editor resizes them.
+
+**2026-12-26: Two things met at the same distance: the lower id** (`comes_first` in okami-geometry's `world.rs`,
+`Solver::deepest`). It was whichever the tree had first, and a tree gone back to has another order: steps played
+again reported another tile of the same wall (`KinematicMotion::contacts`; platformer's `rewind` test).
+
+**2026-12-27: What's worked out from other components is never dropped** (`Store::derived`, okami-ecs; multiplayer.md §3,
+Brushes). A client of the CSG scene had no courtyard: its keeper hears of a new scene in a step stepped again, always,
+and what it spawned was dropped as local.
+
+- **Why anything is:** what goes on from its last value (a fall, a timer, a camera's easing) would go on several times
+  a tick, as local entities don't go back. A brush comes to the same in any step, and hears of a change once.
+- **It's the writer that says so, on its pins** (`#[output(initial = Store::derived())]`), not the entity written to. By entity
+  (whatever is `Component::MADE`) missed a tile edited in the scene, which is there before its brush fills it in.
+- **Dropped:** telling changes of local entities again until a new step (built four times to keep one); letting local
+  entities go back too (they depend on what isn't recorded, like the mouse, and sounds would start again).
+- **Owner:** brushes change by signals that only write the ECS, aren't predicted, and are made again once, in the
+  same tick as at the host. Changing one that isn't shared is refused while playing together.
+
+**2026-12-27: Grids are painted by a signal, and what's made is sent once it changes** (multiplayer.md §3).
+
+- **`SetVoxels`/`SetPixels` are gone** (owner: "the mechanism for changing brushes during gameplay is through signals"): the
+  engine's signal `paint` writes the grid's component, and its brushes hear in the next step, on a client in the same tick
+  as at the host. A block that hears a grid's events can paint it now: no loop.
+- **The state says what happened to a made thing since it was made** (a pushed crate, a lit goal): it was left out whole, so
+  each program had its own crates.
+- **A snapshot keeps the changes no `Changed` had told of yet.** A step stepped again from one heard less than the first
+  time: a grid painted just before it was never made.
+- **State that both must agree on is compared to the last digit**: no "close enough, don't write it" (the maze's `Facing`
+  was put right every tick for a rotation 6e-8 off).
+
+**2026-12-27: The blocks level for up to four** (okami-demos; multiplayer.md §4).
+
+- **`own_player`, an engine block for behaviours**: the scene's player that's played here. A tag (`child { tag = "player" }`)
+  finds the first of several.
+- **The controller asks each step instead of waiting for an answer.** `arrived` and `refused` are gone, and its state machine: the
+  host has no such entity to answer, and the way from where the player is is right after a correction too.
+- **The grid is `Server`, not predicted**, as brushes are: a face is painted a round trip after its cube lands on it.
+- **The cube's body is `Client`**: it only shows the player. Its breathing isn't in the state, so it was put right every tick.
+- **A predicted entity the host makes was marked and unmarked every tick on a client** (`StateReader::read`): what the state says of
+  one that becomes the client's own while it's read is now what the client's own is compared with.
+- **State machines are in the state** (owner: "the server should tell its clients when something shared enters a different
+  state"): the other players' cubes weren't squashed as they rolled, their machines never having left `idle` on a client.
+  Dropped: a `rolling` of the game's own beside the machine, which would say the same twice, in every game.
+
+**2026-12-27: States are sent until they're acknowledged** (multiplayer.md §8; owner: "I think states should only be sent
+until there's an acknowledgement").
+
+- **Each client is told what changed since the state it says it has**, not everything each tick: 145 to 419 bytes instead of
+  1,005 to 3,333 in the four games. The confirmation goes in the input datagram, which is sent every tick anyway.
+- **Not a message per change, each confirmed by itself**: states would mix ticks. A state is still all of one tick once read.
+- **The client merges it into everything the host has said**, and goes on from that as before: correcting didn't change.
+- **A state machine that runs on hasn't changed**, or it'd be sent every tick for its time alone.
+
+**2026-12-27: Timelines are sent, not what they move** (multiplayer.md §8; owner: "it would make more sense for the host to send the
+timeline it generates rather than samples from that timeline").
+
+- **The host checks what it leaves out**: it works out what a client will, and says the value where that's not it. So any block may still
+  write an animated component, and nothing has to declare where a write came from.
+- **Matched by who made it and in which step** (`SpawnedBy`), not by comparing timelines. A client's roll begun in another tick than the
+  host's was put right each tick and moved back by its own timeline; now it's replaced.
+- **Marks go up through who made it**, instead of `Server` or `Client` copied onto each timeline: another player's timeline was marked
+  predicted on every client.
+- **A rotation of length 1 is read as it's written** (`Transform`): normalized again, it was off in the last digit.
+- **It isn't smaller for the blocks** (about 330 bytes a state instead of 145): a way of several rolls is longer than its cube's
+  samples in a round trip. It's right on its way, which samples weren't.
+
+**2026-12-27: Navigation graphs are made of entities, and the game's rules say what going costs** (navigation.md; owner: "store the NavGraph
+nodes and edges as entities and have the corresponding data types stored as components in the ECS").
+
+- **What's searched is worked out from them** (`NavIndex`, by `nav keeper`): A* over components one by one would be slow, and a list kept by hand
+  beside them would go out of step.
+- **The rules are an enum of the game's** (owner), as its signals are: `find_path`'s `costs` takes a variant, and a `match` in Rust says what each
+  means. Dropped: functions registered one by one under names, with a trait for kinds of them. An enum has the list, the names and the docs in
+  one place, and the compiler says when a rule has no meaning.
+- **A rule is in two parts**, so what holds for the whole search is worked out once, and each edge is only asked about when the search comes to it.
+- **A rule gives a cost, infinity being "can't go"** (owner), instead of yes or no: one kind of rule for both, and it can depend on who goes.
+- **`algorithm` is the scene's choice, `a_star` unless it says `dijkstra`** (owner: a cost function "at their own risk"). A*'s guess of what's ahead goes by
+  the edges' own costs, so a rule that only makes edges dearer or shuts them is safe; one that makes them cheaper can get a dearer way than there is.
+  It's never wrong in another way: it ends, and all programs find the same.
+- **The inline `nodes`/`edges` lists are gone**: nothing but tests used them. Edges in files wait for components that name entities.
+
+**2026-12-27: No two cubes share a cell** (okami-demos, `ways.rs`).
+
+- **A cube has its whole way as it sets out** (owner: two blocks can't occupy the same place in the graph), and the corners it swings through; each cell is free
+  once left. Claiming only the next cell could leave two cubes facing each other, both stuck.
+- **What's taken is worked out in the search from the cubes** (`PlayerState`, `Way`), not written onto the nodes: that would be a step late, and a second place to say it.
+- **Two that set out in the same step** can't have known: the lowest number goes, the others' timelines are called off before they move
+  (`TrackControl::cancel`, new; a despawn alone still let that step's pose through).
+
+**2026-12-27: A game hosts, joins and leaves while it runs, asked by behaviours** (okami-net; owner: a singleplayer/multiplayer switch
+in okami-demos' menu, "as much of this as possible through behaviours").
+
+- **Nodes for what only the engine can do** (`host_game`, `join_game`, `leave_game`, `multiplayer`, `on_text` and a few for texts); how a menu looks
+  and what it says stays in the scene.
+- **The network's workstreams are always there**, with both ends in them, instead of workstreams added when asked: nothing is linked again
+  while a game runs. Each end starts afresh when the link's number changes.
+- **`multiplayer` is read from the engine, not kept by the menu**, so its switch is right after a demo, when the menu is a new scene.
+- **Asked from a menu, hosting is on every network** (`0.0.0.0`): that's what the player asks for. `OKAMI_HOST=1` still hears only this computer.
+- **A client changes scene only in a new step**: a scene that had loaded by a step stepped again was started in it, and its root, being local, was gone
+  with that step. On a slow network a guest stayed behind about 4 times in 10.
+- **`max_players` is a game setting** (owner), 4 unless it says otherwise, beside `server_tick_rate`; it was 33, fixed in the code.
+- **`view_ray`** (for the menu's players, in the corner) instead of a way to anchor entities to the window: one more node, and it does for 3D too.
+- **Esc in another's game leaves it first**: on a client `load_scene` does nothing, the host decides the scene.
+
+**2026-12-27: Behaviours in Rust** (owner; [rust-behaviours](../design/rust-behaviours.md)).
+
+- **A behaviour is a component whose functions hear signals**, not a new kind of thing: variables, files, Properties, snapshots
+  and what's sent to others came with that.
+- **`async fn`, cut by a macro into plain data** (owner: "async is very nice"), instead of real futures: those can't be copied,
+  gone back to or sent. The other ways looked at were closures (`cx.then(|me, cx| ...)`: the same trouble) and a function
+  per step, which is what the macro writes.
+- **Types written for what's kept over a wait**: a macro sees no types. It asks only for those needed after one, and says which.
+- **`for` is refused around a wait** rather than half supported: its iterator can't be kept. A `while` can.
+- **Graphs' variables change at once too**, so both kinds go by one rule. okami-demos' camera cleared a variable before using it, relying
+  on the old one; its order is turned round.
+- **One list of behaviours in Properties** (owner), graphs and Rust alike, outside the `Behaviour` section: whoever adds one
+  needn't know that a graph is run by a component and one in Rust is a component.
+- **okami-demos' menu went from graphs to Rust** (owner): behaviours read each other's components, so the entities that only held
+  a number for others (`chosen`, `row`, `typed`) are gone.
+
+## 2026-12-27: CI keeps what it compiled when a test fails
+
+A pull request that changed two features low in the tree (serde's `rc`, syn's `visit`) recompiled most
+dependencies on every run, as its macOS tests failed and only a run that passed saved the cache. Owner: keep it on a
+failure. Not by `cache-on-failure: true` (2026-12-25: a half-filled cache would stay): the tests are built in
+a step of their own, and saving is allowed after it (`CACHE_ON_FAILURE`, which rust-cache reads at the job's end).

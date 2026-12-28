@@ -228,9 +228,9 @@ through `build_with`/`rebuild`, which are generic over `R: Block`).
 `GraphView::set_graph`, `show` (canvas), `show_details`, `set_selected`.
 Read-only. Drawn on okami-ui's graph canvas (`canvas::GraphCanvas`, shared
 with the material graph; see [okami-ui.md](okami-ui.md)): the layout below
-gives each box's place and size, the canvas draws it. Layout is pure (unit-tested): one lane per workstream, **closed
-by default** (just its title bar, with a chevron; clicking it opens or
-closes the lane: `set_expanded`, `is_expanded`; `show_workstream(id)` opens
+gives each box's place and size, the canvas draws it. Layout is pure (unit-tested): one lane per workstream, **open
+by default** (a title bar with a chevron over it; clicking that closes or
+opens the lane, until the tab is closed: `set_expanded`, `is_expanded`; `show_workstream(id)` opens
 and frames one, `select(block)` opens the block's). Links with a hidden
 end are drawn to the closed lane's title bar (inputs left, outputs
 right); links inside one closed lane aren't drawn. A workstream with
@@ -262,7 +262,12 @@ sidebar), ports `sign-in` / `sign-out`, mailboxes `mail` / `send`. The
 font is a lowest-priority fallback of the normal families (its glyphs are
 in the private use area), installed by every `show*` call (egui skips a
 font it has), so icons are just characters in strings.
-`show_details`: identity grid, then **Input** and **Output** (the
+The pointer resting on a block shows its description as a tooltip (`CanvasViewer::tip`,
+`doc_text::show_opening`: about 600 characters of it, whole paragraphs).
+A click selects a block; one anywhere else but a lane's title selects none (the
+Properties view then shows no block).
+`show_details`: its name and type, its **Description**, then **Input** and
+**Output** (owner, 2026-12-26: only the type, and the description first; the
 block's interfaces, split by `is_input`). Each interface's links are
 listed right under it (`link_rows`; owner, 2026-12-01), one row per link
 showing only the **other end**, as boxes (blocks › **interface**, led by
@@ -277,7 +282,7 @@ mail, accent between workstreams; hover says which). A link from the
 block to itself shows under both its ends. **Clicking the other end's
 bold box goes to its block** (owner, 2026-12-01): the view selects it
 and brings it into view (`select`), and `take_jump()` hands it out once.
-Last comes the block's **Description**, when it has one
+The **Description** is there when the block has one
 (`BlockNode::doc`: the block type's doc comment, see
 [okami-block.md](okami-block.md#deriveports-crate-okami-block-derive);
 omitted from the JSON when empty), drawn by `okami-ui/src/doc_text.rs`:
@@ -323,7 +328,8 @@ the last segment, struct/enum/trait/alias kinds, else a text search of
 the workspace's `.rs` files (`definitionsIn`); the file matching most of
 the path's crate and modules wins (`rank`: `okami_visual` ↔
 `okami-visual/`, `scene` ↔ `scene.rs` / `scene/`), opened in the column
-that isn't the Properties tab's. Not found (a library type, say): an
+that isn't the Properties tab's, never as a preview tab: that would replace the
+column's preview tab, which may be the scene shown, and closing it clears Properties. Not found (a library type, say): an
 information message. Tests: `queries_and_deltas_are_shown_without_their_parameters`,
 `a_clicked_type_opens_its_outermost_path_or_past_wrappers` (okami-ui),
 the end of `links_come_before_an_opened_type` (okami-webview),
@@ -430,13 +436,25 @@ the scene editor's Properties, asked the first time a face is selected). `brushT
   reads each value at `[modules.<module>.<path>]` (unset: the schema's
   default) and an edit makes the file's new text with `toml_edit` (tables
   made as headers, comments kept; a reset removes the key), posted as
-  `settings_edit { text, source }`; the extension writes it as one edit,
-  saves it, and keeps its own Undo/Redo (texts before and after). Every
+  `settings_edit { base, text, source }`; the extension writes it as one edit,
+  saves it, and keeps its own Undo/Redo (texts before and after), **only while
+  the file is still `base`** (`fileEdits.js`; undo and redo likewise): the view
+  once held the text from before a branch change and wrote it all back. Else
+  nothing is written, the view shows the file as it is, and says why. The
+  file is watched on disk too, since VS Code only tells of documents that are open. Every
   change of that file, however made, goes to the project's scene editors
   as `config { text }` (also after their helper's `ready`), shown at
   once. Shown by the Projects view's **Project Settings** item
   (`okami.projectSettings`) and making a project's `config/engine.toml` the active editor (the Explorer).
-  Above the sections, always (read from the text, not described), **Collision
+  Above the sections, always (read from the text, not described), two more.
+  **Simulation** (`simulation_ui`): the sim module's `scene`, `server_tick_rate` and `max_players`,
+  which a game reads only as it starts, so they aren't live settings. The
+  default scene is an asset tile (`assets::file_field`: an `asset_field` that
+  may be empty) with its picker of scenes, ✕ removing the key; **Server tick
+  rate** (60 if the file has none) and **Maximum players** (4) are written
+  once a drag or typing ends, one Undo each. Its `assets` listing is made by
+  `assetListing.js`, shared with the scene editor, and the content folder is
+  watched only while Properties shows the settings (`shown`). **Collision
   Layers**: the sim module's `collision_layers` (the module of kind `sim`,
   `sim_module`) as a triangle of checkboxes (`LayerMatrix`: a pair hits if
   either row names the other; ticked, the row names the column; unticked,
@@ -1866,8 +1884,8 @@ Design: [design/behaviours.md](../design/behaviours.md) §7 step 2.
 - **The game's own blocks** come from the helper's `ready`
   (`behaviour_blocks`, okami-editor's `behaviour_blocks()`), kept on the
   scene editor (`editor.behaviourBlocks`) and posted before the scene as
-  `blocks { blocks, tags, signals, fields }` (what name pins' drop-downs
-  offer: the project's tags, the game's signals, each component's fields;
+  `blocks { blocks, tags, signals, game_enums, fields }` (what name pins' drop-downs
+  offer: the project's tags, the game's signals, the enums it defines for the engine's nodes, each component's fields;
   `BehavioursApp::options`, sent on as each pin's `options`). The view registers them in its catalogue (its menu
   group *Game*); until they come, a node it doesn't know has no pins and
   isn't called a mistake.

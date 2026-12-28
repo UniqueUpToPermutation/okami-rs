@@ -8,7 +8,7 @@
 //!   sim ECS ── RenderDelta ──┐             Loaded<T>, Release<T> ──┐
 //!   (database store: what    │                                     │
 //!    changed)                ▼                                     ▼
-//!   render  Begin:    AwaitDeltas ─▶ Target ─▶ GpuUploader (backends, by asset key)
+//!   render  Begin:    AwaitDisplay ─▶ AwaitDeltas ─▶ Target ─▶ GpuUploader (backends, by asset key)
 //!           Parallel: database load (the scene and the backends, into the render ECS)
 //!                     Frame ─▶ a renderer per kind (SkyRenderer, MeshRenderer, ...):
 //!                              its prep, then a sub-block per pass it takes part in
@@ -79,6 +79,7 @@ pub mod static_mesh;
 mod shadow;
 mod target;
 pub mod text;
+mod ticks;
 mod tonemap;
 mod visibility;
 
@@ -104,7 +105,8 @@ pub use gpu::{Gpu, GpuError};
 pub use light::{Ambient, Light, LightKind, MAX_LIGHTS};
 pub use id_pass::{IdPass, IdRegion, PICK, PICKED, PickRequest, Picked, Picks};
 pub use color_pass::{ColorPass, HDR, HdrImage};
-pub use shadow::{MAX_CASCADES, ShadowSettings, ShadowTarget};
+pub use shadow::{MAX_CASCADES, SHADOW_MAP_SIZES, ShadowSettings, ShadowTarget};
+pub use ticks::{TICKS, Tick};
 pub use tonemap::TonemapPass;
 pub use visibility::{
     BOUNDS, BOUNDS_DRAW, BoundsTree, Drawn, MAX_FRUSTUMS, SKINNED_MARGIN, SceneBounds, ShowBounds, Source,
@@ -123,7 +125,7 @@ pub use skinned_mesh::{
 pub use sky::{SKY_COLOR, SkyColorPass, SkyPrep, SkyRenderer};
 pub use sprite::{SPRITE_COLOR, SPRITE_ID, SpriteColorPass, SpriteIdPass, SpritePrep, SpriteRenderer};
 pub use static_mesh::{MESH_COLOR, MESH_ID, MESH_SHADOW, MeshColorPass, MeshIdPass, MeshPrep, MeshRenderer, MeshShadow};
-pub use target::{CONTEXT, FrameTarget, FrameTargets, OffscreenTarget, SURFACE, TARGET, TARGETS, Target, TargetMail, WindowSurface};
+pub use target::{AwaitDisplay, CONTEXT, FrameTarget, FrameTargets, OffscreenTarget, SURFACE, TARGET, TARGETS, Target, TargetMail, WINDOW_IMAGE, WindowImage, WindowSurface};
 pub use text::{TEXT_COLOR, TEXT_ID, TextColorPass, TextIdPass, TextPrep, TextRenderer};
 
 /// Make the `render` module available to `config/engine.toml` (see

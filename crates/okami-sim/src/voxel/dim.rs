@@ -9,7 +9,7 @@ use std::{fmt::Debug, hash::Hash, sync::Arc};
 use glam::{IVec2, IVec3, UVec2, UVec3, Vec2, Vec3};
 use okami_block::Tag;
 
-use super::{BrushEvents, GridChanges, MadeKey, SetCells};
+use super::{BrushEvents, GridChanges, MadeKey};
 
 /// A grid's dimension: its cell type, how a cell is kept (as an `IVec3`),
 /// its tags and its made entities' keys. Implemented by [`Voxels`] and
@@ -27,8 +27,6 @@ pub trait Dim: Copy + Eq + Debug + Default + Send + Sync + 'static {
     const CHANGES: Tag<GridChanges<Self>>;
     /// The collector's output, for brush types' blocks.
     const EVENTS: Tag<BrushEvents<Self>>;
-    /// The keeper's inbox, for run-time edits.
-    const EDITS: Tag<SetCells<Self>>;
 
     /// `cell` as it's kept.
     fn to3(cell: Self::Cell) -> IVec3;
@@ -64,7 +62,6 @@ impl Dim for Voxels {
     const AXES: usize = 3;
     const CHANGES: Tag<GridChanges<Self>> = Tag::named("okami_sim::voxel_changes");
     const EVENTS: Tag<BrushEvents<Self>> = Tag::named("okami_sim::voxel_events");
-    const EDITS: Tag<SetCells<Self>> = Tag::named("okami_sim::voxel_edits");
 
     fn to3(cell: IVec3) -> IVec3 {
         cell
@@ -99,7 +96,6 @@ impl Dim for Pixels {
     const AXES: usize = 2;
     const CHANGES: Tag<GridChanges<Self>> = Tag::named("okami_sim::pixel_changes");
     const EVENTS: Tag<BrushEvents<Self>> = Tag::named("okami_sim::pixel_events");
-    const EDITS: Tag<SetCells<Self>> = Tag::named("okami_sim::pixel_edits");
 
     fn to3(cell: IVec2) -> IVec3 {
         cell.extend(0)

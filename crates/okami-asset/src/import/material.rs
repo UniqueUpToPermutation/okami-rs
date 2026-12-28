@@ -72,6 +72,9 @@ pub(crate) struct MaterialFile {
     /// A graph material's: its `struct Instance` fields' defaults (`i0`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     instance: BTreeMap<String, toml::Value>,
+    /// A graph material's: the slots of its parameters that aren't smooth.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    at_once: Vec<String>,
 }
 
 impl MaterialFile {
@@ -112,6 +115,7 @@ pub(crate) fn compile_parsed(material: &MaterialGraph, cx: &CompileContext) -> R
         defaults: BTreeMap::new(),
         parameters: BTreeMap::new(),
         instance: BTreeMap::new(),
+        at_once: Vec::new(),
     };
     // Textures by slot; one without a default is "" (white), and trailing
     // ones are left out.
@@ -134,6 +138,8 @@ pub(crate) fn compile_parsed(material: &MaterialGraph, cx: &CompileContext) -> R
             file.parameters.insert(name.clone(), slot.field.clone());
         }
     }
+    let sudden = material.parameters.iter().filter(|p| !p.smooth && p.ty != graph::Type::Texture);
+    file.at_once = sudden.filter_map(|p| file.parameters.get(&p.name).cloned()).collect();
     Ok(file)
 }
 
@@ -230,6 +236,9 @@ impl Importer for MaterialImporter {
         for (name, field) in &file.parameters {
             material = material.with_parameter(name, field);
         }
+        for field in &file.at_once {
+            material = material.with_at_once(field);
+        }
         let data = material.data();
         Ok((material, data))
     }
@@ -273,6 +282,16 @@ mod tests {
         let file = MaterialFile::read(&compile(text).unwrap()).unwrap();
         assert_eq!(file.textures, ["", "b.png"], "a gap before, none after");
         assert_eq!(file.parameters["c"], "texture2");
+    }
+
+    #[test]
+    fn what_isnt_smooth_is_said_by_slot() {
+        let text = "domain = \"mesh\"\n[parameters]\nglow = { type = \"f32\" }\npicture = { type = \"f32\", smooth = false }\nlit = { type = \"bool\" }\nbegan = { type = \"f32\", per = \"instance\", smooth = false }\n[output]\ncolor = { op = \"vec3\", x = { op = \"add\", a = \"glow\", b = \"picture\" }, y = \"began\", z = { op = \"select\", if = \"lit\", then = 1.0, else = 0.0 } }\n";
+        let file = MaterialFile::read(&compile(text).unwrap()).unwrap();
+        let sudden = |name: &str| file.at_once.contains(&file.parameters[name]);
+        assert_eq!(["glow", "picture", "lit", "began"].map(sudden), [false, true, true, true], "{:?}", file.at_once);
+        let err = compile(&text.replace("type = \"bool\"", "type = \"bool\", smooth = true")).unwrap_err().to_string();
+        assert!(err.contains("`smooth`"), "{err}");
     }
 
     #[test]

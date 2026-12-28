@@ -76,6 +76,8 @@ its runners cost nothing):
   segfault kills the whole process without naming the test. Each test
   alone, a crash fails one test by name. Locally `cargo test --workspace`
   stays the way (nextest optional: `cargo install cargo-nextest`).
+  Tests that go by the clock are listed there to run alone (`threads-required`): a lock in the test
+  program only holds back tests of the same process.
 - **When:** pull requests into `main`, and by hand (`workflow_dispatch`:
   Actions ▸ CI ▸ Run workflow, on any branch). A newer push to a pull
   request cancels its older run. `main`'s ruleset requires the check
@@ -97,13 +99,14 @@ its runners cost nothing):
   GPU's. Locally the strict check stays. A failure uploads the
   `.actual.png` and `.diff.png` images as the run's artifact
   `golden-failures-<os>`.
-- **Linux packages:** `libasound2-dev` (cpal, midir), `libudev-dev`,
+- **Linux packages:** `libasound2-dev` (cpal), `libudev-dev`,
   `pkg-config`.
 - Debug info and incremental builds are off in CI (smaller, faster), and
   `Swatinem/rust-cache` keeps the compiled dependencies between runs (not
   okami's own crates). CI also runs on every push to `main` (each merge) to fill
   that cache: a pull request can use `main`'s caches, never another pull
-  request's.
+  request's. A run whose tests fail saves it too, one that fails to compile doesn't (`Keep what's
+  compiled`). Other features of a dependency are another build of it and of all that depends on it.
 
 ## Shell quirks
 

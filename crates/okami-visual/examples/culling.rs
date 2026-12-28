@@ -7,8 +7,8 @@
 //! (fixed ones spinning, upright and camera-facing billboards) and
 //! numbers (text), culled the same way.
 //!
-//! `CullingExample<CULL, SHOW>`: culling on or off (`[modules.render.
-//! visibility] cull`; the picture is the same), the tree drawn or not
+//! `CullingExample<CULL, SHOW>`: culling on or off (`VisibilitySettings`;
+//! the picture is the same), the tree drawn or not
 //! (`show_bounds`). The tests compare the picture with culling on and off,
 //! count what the camera's pass draws, and keep a picture of the tree
 //! (`examples/golden/culling.bounds.png`).

@@ -59,6 +59,10 @@ pub struct Parameter {
     /// For an editor's slider (`range = [0.0, 1.0]`).
     pub range: Option<[f32; 2]>,
     pub per: Per,
+    /// Between a sim's fixed ticks, a value the game set is drawn on its way
+    /// from the last tick's (`smooth = false`: it changes at once, as a
+    /// bool always does).
+    pub smooth: bool,
 }
 
 /// A parameter's default: a value, or a texture by path (`None`: white).
@@ -523,7 +527,7 @@ pub(super) fn read_parameters(table: &toml::Table, errors: &mut Vec<GraphError>)
                 continue;
             }
         };
-        let mut parameter = Parameter { name: name.clone(), ty, default: zero(ty), range: None, per: Per::Material };
+        let mut parameter = Parameter { name: name.clone(), ty, default: zero(ty), range: None, per: Per::Material, smooth: ty != Type::Bool };
         for (key, value) in t {
             match key.as_str() {
                 "type" => {}
@@ -544,7 +548,11 @@ pub(super) fn read_parameters(table: &toml::Table, errors: &mut Vec<GraphError>)
                     Some("instance") if ty != Type::Texture => parameter.per = Per::Instance,
                     _ => errors.push(fail("`per` is \"material\" or \"instance\" (not for textures)".into())),
                 },
-                other => errors.push(fail(format!("unknown key `{other}` (type, default, range, per)"))),
+                "smooth" => match value.as_bool() {
+                    Some(smooth) if !matches!(ty, Type::Bool | Type::Texture) => parameter.smooth = smooth,
+                    _ => errors.push(fail("`smooth` is true or false, for numbers (a bool or a texture never is)".into())),
+                },
+                other => errors.push(fail(format!("unknown key `{other}` (type, default, range, per, smooth)"))),
             }
         }
         out.push(parameter);

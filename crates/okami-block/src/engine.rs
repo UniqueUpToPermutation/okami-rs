@@ -68,7 +68,7 @@ struct Entry {
 /// let meter = engine.get(engine.root::<AudioRoot>(audio)?.meter)?;
 /// let visuals = engine.get(engine.root::<RenderRoot>(render)?.visuals)?;
 /// engine.connect_mail(meter.level, visuals.level)?;      // typed handles
-/// let midi = engine.sender(meter.notes)?;                 // for the MIDI thread
+/// let commands = engine.sender(meter.commands)?;          // for a thread outside the engine
 /// let audio_runner = engine.take(audio).unwrap();         // move to its thread
 ///
 /// // Later, while it runs:
@@ -215,7 +215,7 @@ impl Engine {
     }
 
     /// A handle for sending into an inbox from outside any block, e.g. from
-    /// a MIDI callback thread.
+    /// a device driver's callback.
     pub fn sender<M: Message>(&self, inbox: Inbox<M>) -> Result<MailSender<M>, EngineError> {
         let (ws, port) = self.locate(&inbox)?;
         self.sender_port(ws, port)
@@ -232,8 +232,8 @@ impl Engine {
     }
 
     /// A sender into the inbox that provides `tag`, from outside any block
-    /// (e.g. a MIDI thread finding the synth's MIDI inbox without knowing
-    /// where it is). Exactly one exposed inbox must provide it.
+    /// (e.g. a driver's callback finding the inbox that wants its events without
+    /// knowing where it is). Exactly one exposed inbox must provide it.
     pub fn sender_tag<M: Message>(&self, tag: Tag<M>) -> Result<MailSender<M>, EngineError> {
         let (ws, port) = self.only_provider(tag.id(), tag.name(), InterfaceKind::Inbox)?;
         self.sender_port(ws, port)

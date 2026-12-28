@@ -489,9 +489,9 @@ A new engine component, beside `Disabled`:
 - **`Hidden`**: the entity and everything under it **aren't drawn**, and
   **can't be picked** (no clicking what you can't see), but they're
   **simulated** as before: their blocks run, **they collide**.
-- **`Disabled`**: not simulated either. *As built it does less*: on a
-  scene root, the scene's views aren't drawn, and nothing else. Making it
-  stop simulation (queries and blocks leaving it out) is its own step.
+- **`Disabled`**: not simulated either. (Built since, 2026-12-26: no
+  query matches it; multiplayer.md §3.) On a scene root it does less: the
+  scene's views aren't drawn, and nothing else.
 
 The renderer leaves hidden entities out where it leaves out a disabled
 scene (visibility, the ID pass): an entity is hidden if it or an ancestor

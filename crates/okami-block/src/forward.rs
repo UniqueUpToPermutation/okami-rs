@@ -4,8 +4,8 @@
 //! - [`Forwarder`]: send through a block's **own outbox** from such a
 //!   thread ([`Io::forward`](crate::Io::forward)). The messages go where
 //!   the outbox is linked (by tag, by its parent, by the engine), so the
-//!   link shows in the graph like any other: a MIDI input's callback
-//!   posting straight into the synth's inbox, without a hop through the
+//!   link shows in the graph like any other: a device's callback
+//!   posting straight into another workstream's inbox, without a hop through the
 //!   block's own thread.
 //! - [`WorkstreamThread`]: a workstream stepped on a thread of its own,
 //!   until it finishes or is stopped. What `okami-engine`'s runtime does

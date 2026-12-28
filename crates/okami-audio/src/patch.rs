@@ -2,7 +2,7 @@
 //!
 //! ```text
 //! audio  Audio        the workstream's root: links the patch to the output
-//! ├─ patch  Patch     data-defined (design §6) from a PatchSpec: MIDI source + nodes
+//! ├─ patch  Patch     data-defined (design §6) from a PatchSpec: the nodes
 //! └─ output AudioOut  what the device plays; sums everything linked to it
 //! ```
 //!
@@ -13,7 +13,7 @@ use okami_block::{Block, BlockId, Child, InterfaceId, Key, LinkError, Linker, Po
 
 use crate::{
     AudioConfig, NodeDesc,
-    blocks::{AudioOut, Delay, Gain, LowPass, MidiFilter, MidiSource, TestSynth, Transpose},
+    blocks::{AudioOut, Delay, Gain, LowPass},
 };
 
 /// One end of a wire.
@@ -39,8 +39,7 @@ pub(crate) struct PatchSpec {
 ///
 /// Real-time: nothing in this workstream may allocate, lock or wait.
 /// Changing the patch builds a new tree elsewhere and swaps it in between
-/// two buffers; blocks that stay keep their state (sounding notes, echo
-/// tails).
+/// two buffers; blocks that stay keep their state (echo tails).
 #[derive(Ports)]
 pub(crate) struct Audio {
     config: AudioConfig,
@@ -77,23 +76,17 @@ impl Block for Audio {
     }
 }
 
-/// The patch: the nodes placed by whoever drives the engine (or the module's
-/// built-in synth patch), wired as you wired them, and the
-/// [`MidiSource`] where live MIDI enters. Each "MIDI in" node is a filter
-/// fed from that source. Its wires to the speakers are made by the root.
+/// The patch: the nodes placed by whoever drives the engine , wired
+/// as you wired them. Its wires to the speakers are made by the root.
 #[derive(Ports)]
 pub(crate) struct Patch {
     config: AudioConfig,
     spec: PatchSpec,
-    #[child]
-    pub source: Child<MidiSource>,
-    /// "MIDI in" nodes: fed from `source`.
-    filters: Vec<Child<MidiFilter>>,
 }
 
 impl Patch {
     pub fn new(config: AudioConfig, spec: PatchSpec) -> Self {
-        Self { config, spec, source: Child::default(), filters: Vec::new() }
+        Self { config, spec }
     }
 }
 
@@ -104,11 +97,8 @@ impl Block for Patch {
         for &(id, desc) in &self.spec.nodes {
             let label = desc.title();
             match desc {
-                NodeDesc::MidiIn { port, channel } => {
-                    self.filters.push(r.child_with_id(id, label, MidiFilter::new(port, channel)));
-                }
-                NodeDesc::TestSynth => drop(r.child_with_id(id, label, TestSynth::new(config))),
-                NodeDesc::Transpose => drop(r.child_with_id(id, label, Transpose::new())),
+                #[cfg(test)]
+                NodeDesc::Constant => drop(r.child_with_id(id, label, crate::tests::Constant::new([0.5, 0.5]))),
                 NodeDesc::Gain => drop(r.child_with_id(id, label, Gain::new(config))),
                 NodeDesc::LowPass => drop(r.child_with_id(id, label, LowPass::new(config))),
                 NodeDesc::Delay => drop(r.child_with_id(id, label, Delay::new(config))),
@@ -117,9 +107,6 @@ impl Block for Patch {
     }
 
     fn link(&mut self, l: &mut Linker) -> Result<(), LinkError> {
-        for &filter in &self.filters {
-            l.connect(l[self.source].out, l[filter].input)?;
-        }
         for &(from, to) in &self.spec.wires {
             // Speaker wires were taken out by `Audio::new`.
             let (Endpoint::Pin(fb, fk), Endpoint::Pin(tb, tk)) = (from, to) else { continue };

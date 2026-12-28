@@ -205,6 +205,13 @@ fn game_blocks_run_in_the_sim_and_its_world_transforms_follow() {
 fn settings_are_checked() {
     let check = |s: SimSettings| s.check();
     assert!(check(SimSettings { fixed_dt: Some(0.0), ..SimSettings::default() }).unwrap_err().contains("fixed_dt"));
+    let ticks = |rate: f64| SimSettings { server_tick_rate: rate, ..SimSettings::default() };
+    assert!(check(ticks(5.0)).is_ok());
+    assert!([0.0, f64::NAN, 5000.0].iter().all(|&rate| check(ticks(rate)).unwrap_err().contains("server_tick_rate")));
+    let players = |max_players: u32| SimSettings { max_players, ..SimSettings::default() };
+    assert_eq!(SimSettings::default().max_players, 4);
+    assert!(check(players(1)).is_ok() && check(players(32)).is_ok());
+    assert!([0, 33].iter().all(|&n| check(players(n)).unwrap_err().contains("max_players")));
     assert!(check(SimSettings { scene: Some("../x.scene.toml".into()), ..SimSettings::default() }).is_err());
     let parsed: SimSettings = toml::from_str("fixed_dt = 0.25\nscene = \"scenes/main.scene.toml\"").unwrap();
     assert_eq!((parsed.fixed_dt, parsed.scene.as_deref()), (Some(0.25), Some("scenes/main.scene.toml")));

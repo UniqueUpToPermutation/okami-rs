@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use okami_block::Workstream;
-use okami_ecs::{Behaviour, Component, ComponentRegistry, Ecs, Entity, Name, PrefabBackend, PrefabImporter, PrefabParams};
+use okami_ecs::{Behaviour, Component, ComponentRegistry, Ecs, Entity, Name, PrefabBackend, PrefabImporter, PrefabParams, Role};
 use okami_sim::{SimParallel, SimSettings};
 use okami_visual::{
     Transform,
@@ -28,7 +28,7 @@ impl Component for Level {}
 ///   `done` to its parent; `lamp` then plays `bob` (`button` rising).
 ///   Four waves, one step.
 /// - `pinger` pings itself forever: cut off, the rest unharmed; its count
-///   reads the start-of-step value every time (writes land at the end).
+///   goes on from the ping before (a variable changes at once).
 const SCENE: &str = r#"
 [[entity]]
 name = "spinner"
@@ -107,6 +107,7 @@ fn load(text: &str) -> Result<(okami_ecs::Prefab, okami_ecs::DynamicDelta), Stri
     ComponentRegistry::global().write().unwrap().add::<Level>("Level").unwrap();
     ComponentRegistry::global().write().unwrap().add::<okami_sim::Collider>("Collider").unwrap();
     ComponentRegistry::global().write().unwrap().add::<okami_sim::NavGraph>("NavGraph").unwrap();
+    ComponentRegistry::global().write().unwrap().add::<okami_sim::NavNode>("NavNode").unwrap();
     ComponentRegistry::global().write().unwrap().add::<okami_visual::Camera>("Camera").unwrap();
     let cx = LoadContext::new(Registry::new());
     let compiled = PrefabImporter::compile(text.as_bytes(), &PrefabParams::default()).map_err(|e| e.to_string())?;
@@ -150,8 +151,8 @@ fn signals_run_in_waves_and_land_at_the_end_of_the_step() {
         assert_eq!(world.get::<Level>(lamp), Some(&Level { value: 3.0 }), "press → lamp, wave 2");
         assert_eq!(world.get::<Transform>(bulb).unwrap().scale.x, 2.0, "lit → bulb, wave 3");
         assert_eq!(world.get::<Behaviour>(lamp).unwrap().variable(0, 0), okami_behaviour::Value::Number(1.0));
-        // Pinged MAX_WAVES − 1 times, each reading n = 0 as the step began.
-        assert_eq!(world.get::<Behaviour>(pinger).unwrap().variable(0, 0), okami_behaviour::Value::Number(1.0));
+        // Pinged MAX_WAVES − 1 times, each counting on from the last.
+        assert_eq!(world.get::<Behaviour>(pinger).unwrap().variable(0, 0), okami_behaviour::Value::Number(63.0));
         assert_eq!(world.get::<Transform>(button).unwrap().translation.y, 0.0, "bob starts from 0");
     }
     // Step 3: spinner on; nothing pressed again (start is once); bob plays.
@@ -402,7 +403,7 @@ impl okami_block::Block for Looker {
             return;
         };
         let value = okami_behaviour::Value::Vec3(okami_visual::glam::Vec3::new(1.0, 5.0, 0.0));
-        io.send(self.press, okami_sim::SignalMail { to: asker, signal: GameSignal::Look.into(), value, from: asker });
+        io.send(self.press, okami_sim::SignalMail::to(asker, GameSignal::Look, value, asker));
     }
 }
 
@@ -544,6 +545,73 @@ tell = { op = "send", signal = "arrived", to = "go.from" }
     );
     assert!(scale.abs_diff_eq(Vec3::splat(2.0), 1e-5), "its scale kept");
     assert_eq!(answered(&ecs), okami_behaviour::Value::Bool(true), "told back");
+}
+
+/// Calls off the timeline moving whoever has a `Passed`.
+#[derive(okami_block::Ports, Default)]
+struct CallOff {
+    #[input]
+    passed: okami_block::In<okami_ecs::Query<(Passed,)>>,
+    #[output]
+    control: okami_block::Out<okami_ecs::TrackControl>,
+}
+
+#[okami_block::block]
+impl okami_block::Block for CallOff {
+    fn process(&mut self, io: &okami_block::Io) {
+        for (entity, _) in io.read(self.passed).view().iter() {
+            io.write(self.control).cancel(entity);
+        }
+    }
+}
+
+/// A timeline called off: what it moves stays where it was that step, and nothing after it runs. What it gives
+/// at 0 is there as soon as it's made.
+#[test]
+fn a_timeline_can_be_called_off() {
+    use okami_behaviour::catalogue::{OpInfo, data};
+    use okami_visual::glam::{Quat, Vec3};
+    static SLIDE: OpInfo = OpInfo::timeline("slide_off", &[data("in")], "Slide a unit along x in 10 seconds.");
+    let mut blocks = okami_sim::BehaviourBlocks::default();
+    blocks
+        .add_timeline(&SLIDE, |cx, args| {
+            let poses = vec![(0.0, Vec3::ZERO, Quat::IDENTITY), (10.0, Vec3::X, Quat::IDENTITY)];
+            Some(okami_sim::NewTimeline::new(cx.me(), args.entity("in")?, poses).set(0.0, Passed(vec![0])))
+        })
+        .unwrap();
+    let text = r#"
+[[entity]]
+name = "beside"
+[[entity]]
+name = "slider"
+[entity.Transform]
+[entity.Behaviour]
+graph = "slide"
+[behaviours.slide.variables]
+there = false
+[behaviours.slide.nodes]
+start = { op = "on_start", then = "go" }
+go = { op = "slide_off", in = { op = "parent" }, then = "arrived" }
+arrived = { op = "set_var", var = "there", value = true }
+"#;
+    let ecs = Ecs::new();
+    let parallel = SimParallel::default()
+        .with_behaviour_blocks(blocks)
+        .with_game(vec![okami_sim::GameBlock::new("call off", CallOff::default())]);
+    let mut ws = sim_with(&ecs, text, parallel);
+    let timelines = |ecs: &Ecs| ecs.world().storage::<okami_sim::TimelineEnd>().map_or(0, |s| s.len());
+    let mut steps = 0;
+    while timelines(&ecs) == 0 {
+        ws.step();
+        steps += 1;
+        assert!(steps < 10, "a timeline is made");
+    }
+    let slider = named(&ecs, "slider");
+    assert!(ecs.world().get::<Passed>(slider).is_some());
+    (0..30).for_each(|_| ws.step());
+    assert_eq!(timelines(&ecs), 0);
+    assert_eq!(ecs.world().get::<Transform>(slider).unwrap().translation, Vec3::ZERO);
+    assert_eq!(ecs.world().get::<Behaviour>(slider).unwrap().variable(0, 0), okami_behaviour::Value::Bool(false));
 }
 
 #[test]
@@ -726,6 +794,81 @@ impl okami_block::Block for FakeKeys {
     }
 }
 
+/// Somebody types, a few letters in one step; and the network says how it goes.
+#[derive(okami_block::Ports, Default)]
+struct FakeTyping {
+    #[outbox(provides = okami_engine::input::TEXT_INPUT)]
+    text: okami_block::Outbox<okami_core::TextEvent>,
+    #[outbox(requests = okami_sim::MULTIPLAYER)]
+    network: okami_block::Outbox<okami_sim::Multiplayer>,
+    #[inbox(requests = okami_sim::MULTIPLAYER_REQUESTS)]
+    asked: okami_block::Inbox<okami_sim::MultiplayerRequest>,
+    all: Arc<std::sync::Mutex<Vec<okami_sim::MultiplayerRequest>>>,
+    #[state]
+    step: u32,
+}
+
+#[okami_block::block]
+impl okami_block::Block for FakeTyping {
+    fn process(&mut self, io: &okami_block::Io) {
+        self.step += 1;
+        let typed: &[&str] = match self.step {
+            3 => &["1", "0", "\u{8}", "."],
+            4 => &["ü"],
+            _ => &[],
+        };
+        for text in typed {
+            io.send(self.text, okami_core::TextEvent { time: Default::default(), text: (*text).into() });
+        }
+        if self.step == 1 {
+            let doing = okami_sim::MultiplayerMode::Hosting;
+            io.send(self.network, okami_sim::Multiplayer { available: true, doing, address: "10.0.0.2".into(), players: 3, limit: 4, problem: String::new() });
+        }
+        self.all.lock().unwrap().extend(io.receive(self.asked));
+    }
+}
+
+/// What's typed comes as text, all of a step's at once; texts are put together and shortened;
+/// and playing with others is asked for, and how it goes read.
+#[test]
+fn text_is_typed_and_a_game_joined() {
+    let text = r#"
+[[entity]]
+name = "field"
+[entity.Behaviour]
+graph = "field"
+
+[behaviours.field.variables]
+typed = ""
+shown = ""
+length = 0
+short = ""
+
+[behaviours.field.nodes]
+on_text = { op = "on_text", then = ["type", "join"] }
+type = { op = "set_var", var = "typed", value = { op = "join_text", a = "typed", b = "on_text.text" } }
+join = { op = "join_game", address = "on_text.text" }
+tick = { op = "on_tick", then = ["show", "count", "cut"] }
+others = { op = "multiplayer" }
+line = { op = "join_text", a = { op = "text", text = "at " }, b = "others.address" }
+show = { op = "set_var", var = "shown", value = { op = "join_text", a = "line", b = "others.players" } }
+count = { op = "set_var", var = "length", value = { op = "text_length", text = "typed" } }
+cut = { op = "set_var", var = "short", value = { op = "drop_last", text = "typed" } }
+"#;
+    let ecs = Ecs::new();
+    let typing = FakeTyping::default();
+    let asked = typing.all.clone();
+    let mut ws = sim_with(&ecs, text, SimParallel::default().with_game(vec![okami_sim::GameBlock::new("typing", typing)]));
+    (0..10).for_each(|_| ws.step());
+    let field = named(&ecs, "field");
+    let var = |i| ecs.world().get::<Behaviour>(field).unwrap().variable(0, i);
+    let words = |text: &str| okami_behaviour::Value::Text(text.into());
+    // (In name order: length, short, shown, typed.)
+    assert_eq!([var(0), var(1), var(2), var(3)], [okami_behaviour::Value::Number(4.0), words("10."), words("at 10.0.0.23"), words("10.ü")]);
+    use okami_sim::MultiplayerRequest::Join;
+    assert_eq!(*asked.lock().unwrap(), [Join("10.".into()), Join("ü".into())]);
+}
+
 /// `on_key` runs once a press, for its own key.
 #[test]
 fn a_key_reaches_the_behaviours_that_name_it() {
@@ -759,10 +902,189 @@ count = { op = "set_var", var = "presses", value = { op = "add", a = "presses", 
     assert!(load(&bad).unwrap_err().contains("no key is named `A`"));
 }
 
+/// What a [`Says`] controls, of two kinds.
+#[derive(Clone)]
+struct Controlled<const KIND: usize>;
+
+impl okami_ecs::Component for Controlled<1> {}
+impl okami_ecs::Component for Controlled<2> {}
+
+/// A controller that says `look` once, its value its `KIND`.
+#[derive(okami_block::Ports, Default)]
+struct Says<const KIND: usize> {
+    #[outbox(requests = okami_sim::SIGNALS)]
+    signals: okami_block::Outbox<okami_sim::SignalMail>,
+    #[state]
+    step: u32,
+}
+
+#[okami_block::block]
+impl<const KIND: usize> okami_block::Block for Says<KIND>
+where
+    Controlled<KIND>: okami_ecs::Component,
+{
+    fn process(&mut self, io: &okami_block::Io) {
+        self.step += 1;
+        if self.step == 4 {
+            let value = okami_behaviour::Value::Number(KIND as f32);
+            io.send(self.signals, okami_sim::SignalMail::from_controller::<Self>(GameSignal::Look, value));
+        }
+    }
+}
+
+impl<const KIND: usize> okami_engine::Controller for Says<KIND>
+where
+    Controlled<KIND>: okami_ecs::Component,
+{
+    type Controls = Controlled<KIND>;
+}
+
+/// Two controllers with the same signal: each reaches every entity with the
+/// component it controls, and no other that listens for it.
+#[test]
+fn a_controllers_signals_reach_those_with_its_component() {
+    let entity = |name: &str| format!("[[entity]]\nname = \"{name}\"\n[entity.Transform]\n[entity.Behaviour]\ngraph = \"listen\"\n");
+    let text = ["one", "two", "also two", "neither"].map(entity).concat()
+        + r#"
+[behaviours.listen.variables]
+heard = 0
+[behaviours.listen.nodes]
+look = { op = "on", signal = "look", then = "add" }
+add = { op = "set_var", var = "heard", value = { op = "add", a = "heard", b = "look.value" } }
+"#;
+    let ecs = Ecs::new();
+    let game = vec![
+        okami_sim::GameBlock::new("first", Says::<1>::default()),
+        okami_sim::GameBlock::new("second", Says::<2>::default()),
+    ];
+    let mut ws = sim_with(&ecs, &text, SimParallel::default().with_game(game));
+    for _ in 0..2 {
+        ws.step();
+    }
+    let [one, two, also_two] = ["one", "two", "also two"].map(|name| named(&ecs, name));
+    ecs.world_mut().insert(one, Controlled::<1>);
+    ecs.world_mut().insert(two, Controlled::<2>);
+    ecs.world_mut().insert(also_two, Controlled::<2>);
+    for _ in 0..10 {
+        ws.step();
+    }
+    let heard = ["one", "two", "also two", "neither"]
+        .map(|name| ecs.world().get::<Behaviour>(named(&ecs, name)).unwrap().variable(0, 0));
+    assert_eq!(heard, [1.0, 2.0, 2.0, 0.0].map(okami_behaviour::Value::Number));
+}
+
+/// What a local entity sends a predicted one is recorded with its wave:
+/// stepped again, the predicted one hears the same in the same wave, and the
+/// client's own goes on from where it is.
+#[test]
+fn what_enters_the_predicted_is_heard_in_its_wave_again() {
+    // The controller asks itself first, so its `look` is heard in wave 2. The
+    // player's own, a hundred, in the same wave, after it: that's the last.
+    enters_again("ask", |last| last == 100.0);
+    // Or in wave 1, before it.
+    enters_again("tell", |last| last < 100.0);
+}
+
+fn enters_again(tick: &str, last: fn(f32) -> bool) {
+    let text = r#"
+[[entity]]
+name = "controller"
+[entity.Transform]
+[entity.Behaviour]
+graph = "control"
+
+[[entity]]
+name = "player"
+[entity.Transform]
+[entity.Server]
+predicted = true
+[entity.Behaviour]
+graph = "play"
+
+[behaviours.control.variables]
+steps = 0
+[behaviours.control.nodes]
+tick = { op = "on_tick", then = ["count", "ask"] }
+count = { op = "set_var", var = "steps", value = { op = "add", a = "steps", b = 1 } }
+ask = { op = "send", signal = "arrived", to = "self" }
+asked = { op = "on", signal = "arrived", then = "tell" }
+player = { op = "entity", name = "player" }
+tell = { op = "send", signal = "look", to = "player", value = "steps" }
+
+[behaviours.play.variables]
+sum = 0
+last = 0
+first = 0
+[behaviours.play.nodes]
+tick = { op = "on_tick", then = "TICK" }
+ask = { op = "send", signal = "arrived", to = "self" }
+asked = { op = "on", signal = "arrived", then = "tell" }
+tell = { op = "send", signal = "look", to = "self", value = 100 }
+look = { op = "on", signal = "look", then = ["keep", "which"] }
+keep = { op = "set_var", var = "last", value = "look.value" }
+which = { op = "branch", if = { op = "lt", a = "look.value", b = 100 }, then = "add" }
+add = { op = "set_var", var = "sum", value = { op = "add", a = "sum", b = "look.value" } }
+"#;
+    let ecs = Ecs::new();
+    let mut ws = sim_of(&ecs, &text.replace("TICK", tick));
+    let var = |name: &str, var| match ecs.world().get::<Behaviour>(named(&ecs, name)).unwrap().variable(0, var) {
+        okami_behaviour::Value::Number(n) => n,
+        other => panic!("{other:?}"),
+    };
+    // Variables are in the order of their names.
+    let player = || (var("player", 1), var("player", 2));
+    (0..4).for_each(|_| ws.step());
+    let snapshot = ecs.world().snapshot();
+    let (steps, before) = (var("controller", 0), player());
+    let after: Vec<_> = (0..5).map(|_| { ws.step(); player() }).collect();
+    assert_eq!(var("controller", 0), steps + 5.0);
+    assert!(after[4].1 > before.1 + 5.0, "it was told something: {after:?}");
+    assert!(after.iter().all(|a| last(a.0)), "{tick}: {after:?}");
+
+    for _ in 0..2 {
+        ecs.world_mut().load_snapshot(&snapshot);
+        assert_eq!(player(), before);
+        for (i, after) in after.iter().enumerate() {
+            ws.step();
+            assert_eq!(player(), *after, "step {i} again");
+            assert_eq!(var("controller", 0), steps + 5.0, "it isn't stepped again");
+        }
+    }
+    // A new one: it goes on.
+    ws.step();
+    assert_eq!(var("controller", 0), steps + 6.0);
+    assert_eq!(player().1, after[4].1 + steps + 6.0, "counted, then told");
+}
+
 #[test]
 fn a_node_no_block_does_fails_the_load() {
     let e = load("[[entity]]\nname = \"a\"\n[entity.Behaviour]\ngraph = \"b\"\n[behaviours.b.nodes]\nt = { op = \"on_tick\", then = \"x\" }\nx = { op = \"teleport\", to = 1 }").unwrap_err();
     assert!(e.contains("no node does `teleport`"), "{e}");
+}
+
+/// Nodes right under `graph`, and edges between them (by their place in the list), as a game makes them.
+fn join(ecs: &Ecs, graph: Entity, nodes: &[[f32; 3]], edges: &[(usize, usize)]) -> (Vec<Entity>, Vec<Entity>) {
+    let mut world = ecs.world_mut();
+    let nodes: Vec<Entity> = nodes
+        .iter()
+        .map(|&at| {
+            let node = world.spawn();
+            world.insert(node, okami_ecs::Parent::new(graph));
+            world.insert(node, Transform::from_translation(at.into()));
+            world.insert(node, okami_sim::NavNode {});
+            node
+        })
+        .collect();
+    let edges = edges
+        .iter()
+        .map(|&(a, b)| {
+            let edge = world.spawn();
+            world.insert(edge, okami_ecs::Parent::new(graph));
+            world.insert(edge, okami_sim::NavEdge { a: nodes[a], b: nodes[b], cost: None });
+            edge
+        })
+        .collect();
+    (nodes, edges)
 }
 
 /// `find_path` through a scene's `NavGraph`, its entity moved and turned:
@@ -776,8 +1098,6 @@ name = "map"
 translation = [10.0, 0.0, 0.0]
 rotation_degrees = [0.0, 90.0, 0.0]
 [entity.NavGraph]
-nodes = [[0, 0, 0], [1, 0, 0], [2, 0, 0], [0, 5, 0], [9, 9, 9]]
-edges = [[0, 1], [1, 2], [0, 3], [3, 2]]
 
 [[entity]]
 name = "walker"
@@ -798,6 +1118,9 @@ keep_none = { op = "set_var", var = "none", value = "no_graph.found" }
 "#;
     let ecs = Ecs::new();
     let mut ws = sim_of(&ecs, text);
+    ws.step();
+    let nodes = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [2.0, 0.0, 0.0], [0.0, 5.0, 0.0], [9.0, 9.0, 9.0]];
+    join(&ecs, named(&ecs, "map"), &nodes, &[(0, 1), (1, 2), (0, 3), (3, 2)]);
     for _ in 0..4 {
         ws.step();
     }
@@ -818,8 +1141,156 @@ keep_none = { op = "set_var", var = "none", value = "no_graph.found" }
     assert_eq!(var("none"), okami_behaviour::Value::Bool(false), "no graph on it");
 }
 
+/// Shut to all but the one it's for.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct KeptFor(Entity);
+impl okami_ecs::Component for KeptFor {}
+
+#[derive(Clone, Copy, okami_sim::BehaviourEnum)]
+enum Kept {
+    /// Only where nobody else's kept place is.
+    Unkept,
+}
+
+impl okami_sim::NavCosts for Kept {
+    fn begin<'a>(self, cx: &okami_sim::BlockContext<'a>, search: &okami_sim::NavSearch) -> okami_sim::StepCost<'a> {
+        let Kept::Unkept = self;
+        let (cx, mover) = (*cx, search.mover);
+        Box::new(move |step| match cx.get::<KeptFor>(step.to) {
+            Some(kept) if kept.0 != mover => f32::INFINITY,
+            _ => step.cost,
+        })
+    }
+}
+
+/// A graph changed while the game runs, and `costs`: a rule of the game's, asked of each step for `mover`.
+#[test]
+fn a_nav_graph_changes_while_the_game_runs() {
+    let text = r#"
+[[entity]]
+name = "map"
+[entity.Transform]
+[entity.NavGraph]
+
+[[entity]]
+name = "walker"
+[entity.Behaviour]
+graph = "walk"
+
+[[entity]]
+name = "guide"
+[entity.Behaviour]
+graph = "guide"
+
+[behaviours.walk.nodes]
+tick = { op = "on_tick", then = "keep" }
+map = { op = "entity", name = "map" }
+way = { op = "find_path", graph = "map", from = [0, 0, 0], to = [2, 0, 0], costs = "unkept", algorithm = "dijkstra" }
+keep = { op = "set_var", var = "cost", value = "way.cost" }
+
+[behaviours.guide.nodes]
+tick = { op = "on_tick", then = "keep" }
+map = { op = "entity", name = "map" }
+walker = { op = "entity", name = "walker" }
+way = { op = "find_path", graph = "map", from = [0, 0, 0], to = [2, 0, 0], mover = "walker", costs = "unkept" }
+keep = { op = "set_var", var = "cost", value = "way.cost" }
+"#;
+    let ecs = Ecs::new();
+    let mut blocks = okami_sim::BehaviourBlocks::default();
+    blocks.add_nav_costs::<Kept>().unwrap();
+    assert!(blocks.add_nav_costs::<Kept>().is_err(), "there's an `unkept` already");
+    let mut ws = sim_with(&ecs, text, SimParallel::default().with_behaviour_blocks(blocks));
+    ws.step();
+    let (map, walker, guide) = (named(&ecs, "map"), named(&ecs, "walker"), named(&ecs, "guide"));
+    let (nodes, edges) = join(&ecs, map, &[[0.0; 3], [1.0, 0.0, 0.0], [2.0, 0.0, 0.0], [0.0, 3.0, 0.0]], &[(0, 1), (1, 2), (0, 3), (3, 2)]);
+    // What each finds: the keeper hears of a change, then it's searched, then it's written.
+    let mut costs = || {
+        (0..3).for_each(|_| ws.step());
+        let cost = |e| match ecs.world().get::<Behaviour>(e).unwrap().variable(0, 0) {
+            okami_behaviour::Value::Number(cost) => Some(cost),
+            _ => None,
+        };
+        (cost(walker), cost(guide))
+    };
+    let both = |cost: f32| (Some(cost), Some(cost));
+    let round = 3.0 + 13f32.sqrt();
+    assert_eq!(costs(), both(2.0));
+
+    // A node kept for the walker: for its guide too, who looks for it. Then for the guide.
+    ecs.world_mut().insert(nodes[1], KeptFor(walker));
+    assert_eq!(costs(), both(2.0));
+    ecs.world_mut().insert(nodes[1], KeptFor(guide));
+    assert_eq!(costs(), both(round));
+    ecs.world_mut().remove::<KeptFor>(nodes[1]);
+    assert_eq!(costs(), both(2.0));
+
+    // Moved, its edges are longer.
+    ecs.world_mut().insert(nodes[1], Transform::from_translation([1.0, 1.0, 0.0].into()));
+    assert_eq!(costs(), both(8f32.sqrt()));
+    // Disabled it's out of the graph, its edges waiting for it.
+    ecs.world_mut().insert(nodes[1], okami_ecs::Disabled {});
+    assert_eq!(costs(), both(round));
+    assert!(ecs.world().contains(edges[0]));
+    ecs.world_mut().remove::<okami_ecs::Disabled>(nodes[1]);
+    assert_eq!(costs(), both(8f32.sqrt()));
+    // Despawned, they go with it.
+    ecs.world_mut().despawn(nodes[1]);
+    assert_eq!(costs(), both(round));
+    assert!(!ecs.world().contains(edges[0]) && !ecs.world().contains(edges[1]) && ecs.world().contains(edges[2]));
+    // An edge between two that are there.
+    let edge = ecs.world_mut().spawn();
+    ecs.world_mut().insert(edge, okami_sim::NavEdge { a: nodes[0], b: nodes[2], cost: Some(0.5) });
+    assert_eq!(costs(), both(0.5));
+    // No longer a graph: nothing to search.
+    ecs.world_mut().remove::<okami_sim::NavGraph>(map);
+    costs();
+    assert!(ecs.world().get::<okami_sim::NavIndex>(map).is_none());
+}
+
 /// `load_scene`: the path in the node, or in a variable (an entity's own
 /// value); asked of content, as a game's `ChangeScene` is.
+/// A controller finds the player that's played here, whoever else is playing.
+#[test]
+fn own_player_is_the_one_played_here() {
+    let player = |n: u32| format!("[[entity]]\nname = \"player {n}\"\n[entity.Transform]\n[entity.Server]\npredicted = true\n[entity.PlayedBy]\nplayer = {n}\n");
+    let text = format!(
+        r#"{}{}{}
+[entity.Disabled]
+[[entity]]
+name = "controller"
+[entity.Transform]
+[entity.Behaviour]
+graph = "find"
+
+[behaviours.find.nodes]
+tick = {{ op = "on_tick", then = "note" }}
+player = {{ op = "own_player" }}
+one = {{ op = "equals", a = "player", b = {{ op = "entity", name = "player 1" }} }}
+two = {{ op = "equals", a = "player", b = {{ op = "entity", name = "player 2" }} }}
+at = {{ op = "vec3", x = {{ op = "select", if = "one", a = 1, b = 0 }}, y = {{ op = "select", if = "two", a = 1, b = 0 }}, z = 0 }}
+note = {{ op = "set", component = "Transform", field = "translation", value = "at" }}
+"#,
+        player(1),
+        player(2),
+        player(3)
+    );
+    let found = |role| {
+        let ecs = Ecs::new();
+        ecs.world_mut().set_role(role);
+        let mut ws = sim_of(&ecs, &text);
+        for _ in 0..4 {
+            ws.step();
+        }
+        let controller = named(&ecs, "controller");
+        ecs.world().get::<Transform>(controller).unwrap().translation.to_array()
+    };
+    assert_eq!(found(Role::Alone), [1.0, 0.0, 0.0]);
+    assert_eq!(found(Role::Host { player: 1 }), [1.0, 0.0, 0.0]);
+    assert_eq!(found(Role::Client { player: 2 }), [0.0, 1.0, 0.0]);
+    assert_eq!(found(Role::Client { player: 3 }), [0.0; 3], "switched off");
+    assert_eq!(found(Role::Client { player: 5 }), [0.0; 3], "it only watches");
+}
+
 #[test]
 fn load_scene_asks_for_the_scene_named_or_a_variables() {
     let asked = |text: &str| {
@@ -865,4 +1336,40 @@ go = { op = "load_scene", scene = "to" }
     assert!(misspelt.contains("no node or variable is named `named`"), "{misspelt}");
     let kind = load(&variable.replace("to = \"scenes/own.scene.toml\"", "to = 1")).unwrap_err();
     assert!(kind.contains("`to` is text"), "{kind}");
+}
+
+/// A scene's own behaviour paints a grid of it: the cell, then the palette's number.
+#[test]
+fn a_behaviour_paints_a_grid() {
+    let text = r#"
+[[entity]]
+name = "tiles"
+[entity.VoxelGrid]
+cell = [1, 1, 1]
+chunk = [4, 4, 4]
+palette = { 1 = "wall", 2 = "door" }
+
+[[entity]]
+name = "builder"
+[entity.Behaviour]
+graph = "build"
+
+[behaviours.build.nodes]
+start = { op = "on_start", then = "wall" }
+wall = { op = "send", signal = "paint", to = { op = "entity", name = "tiles" }, value = [1, 0, -2, 1], then = "door" }
+door = { op = "send", signal = "paint", to = { op = "entity", name = "tiles" }, value = [1, 0, -2, 2] }
+"#;
+    {
+        let mut registry = ComponentRegistry::global().write().unwrap();
+        registry.add::<okami_sim::voxel::VoxelGrid>("VoxelGrid").unwrap();
+    }
+    let ecs = Ecs::new();
+    let mut ws = sim_of(&ecs, text);
+    ws.step();
+    ws.step();
+    let tiles = named(&ecs, "tiles");
+    let world = ecs.world();
+    let grid = world.get::<okami_sim::voxel::VoxelGrid>(tiles).unwrap();
+    let cells: Vec<_> = grid.painted().collect();
+    assert_eq!(cells, [(okami_visual::glam::IVec3::new(1, 0, -2), 2)], "both, in order");
 }

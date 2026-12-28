@@ -9,8 +9,8 @@
 //! play and the editor), for each dimension:
 //!
 //! - **`voxel keeper`** / **`pixel keeper`** ([`GridKeeper`]) keeps every
-//!   grid's cells; from the grids' changes (a file loaded, edited) and
-//!   [`SetCells`] mail it says what happened to which brush
+//!   grid's cells; from the grids' changes (a file loaded, edited, a cell
+//!   painted while it's played: [`GridSignal::Paint`]) it says what happened to which brush
 //!   ([`GridChanges`], tag [`Dim::CHANGES`]).
 //! - **`voxel brushes`** / **`pixel brushes`** ([`GridBrushes`]) sorts
 //!   those events by type ([`BrushEvents`], tag [`Dim::EVENTS`]) for the
@@ -29,6 +29,7 @@ pub(crate) use content::note_content_types;
 mod dim;
 mod grid;
 mod made;
+mod paint;
 
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
@@ -37,7 +38,7 @@ use std::{
 };
 
 use glam::{IVec3, UVec3};
-use okami_block::{Block, In, Inbox, Io, LateScope, Out, Ports, Registrar, Tag};
+use okami_block::{Block, In, Io, LateScope, Out, Ports, Registrar, Tag};
 use okami_ecs::{Changed, Component, Entity, Query, Store};
 use okami_visual::okami_asset::{ContentPort, import::BrushSet};
 use serde::de::DeserializeOwned;
@@ -50,6 +51,8 @@ pub use content::{
 };
 pub use dim::{Dim, Pixels, Voxels};
 pub use grid::{Grid, MAX_CHUNK, Palette, PixelGrid, VoxelCells, VoxelGrid, VoxelHit};
+pub(crate) use paint::{GRID_SIGNALS, GridSignals};
+pub use paint::{GridSignal, PaintGrids};
 pub use made::{BrushMade, BrushOverride, BrushSpawner, Made, MadeEntity, MadeKey, VoxelMade, VoxelMadeLinks};
 
 /// The tag of the voxel keeper's output: what happened to the voxel grids this step.
@@ -57,29 +60,10 @@ pub const VOXEL_CHANGES: Tag<VoxelChanges> = Voxels::CHANGES;
 /// The tag of the voxel collector's output: a voxel brush type's block's
 /// `#[input(requests = VOXEL_EVENTS)] events: In<VoxelEvents>`.
 pub const VOXEL_EVENTS: Tag<VoxelEvents> = Voxels::EVENTS;
-/// The tag of the voxel keeper's inbox: a game block's
-/// `#[outbox(requests = VOXEL_EDITS)] edits: Outbox<SetVoxels>`.
-pub const VOXEL_EDITS: Tag<SetVoxels> = Voxels::EDITS;
 /// The pixel grids' [`VOXEL_CHANGES`].
 pub const PIXEL_CHANGES: Tag<PixelChanges> = Pixels::CHANGES;
 /// The pixel grids' [`VOXEL_EVENTS`]: `In<PixelEvents>`.
 pub const PIXEL_EVENTS: Tag<PixelEvents> = Pixels::EVENTS;
-/// The pixel grids' [`VOXEL_EDITS`]: `Outbox<SetPixels>`.
-pub const PIXEL_EDITS: Tag<SetPixels> = Pixels::EDITS;
-
-/// A run-time edit: paint `cells` of `grid` with palette numbers (0:
-/// erase). Applied in order, between steps' reads: its brushes hear it the
-/// step it arrives, and the grid's component is written too.
-#[derive(Debug, Clone)]
-pub struct SetCells<D: Dim> {
-    pub grid: Entity,
-    pub cells: Vec<(D::Cell, u32)>,
-}
-
-/// A run-time edit of a voxel grid.
-pub type SetVoxels = SetCells<Voxels>;
-/// A run-time edit of a pixel grid.
-pub type SetPixels = SetCells<Pixels>;
 
 /// What happened to a brush (design/brushes.md §3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -165,6 +149,20 @@ pub type VoxelChanges = GridChanges<Voxels>;
 /// The pixel keeper's output.
 pub type PixelChanges = GridChanges<Pixels>;
 
+/// On a grid's entity: the grid as its brushes last heard of it, so what
+/// they've made is of. In the world, not the keeper's own, so it's always
+/// of the same moment as what they made: a world gone back to
+/// ([`okami_ecs::Snapshot`]) has both, and nothing is made again.
+pub struct Heard<D: Dim>(pub Grid<D>);
+
+impl<D: Dim> Clone for Heard<D> {
+    fn clone(&self) -> Self {
+        Self(self.0.clone())
+    }
+}
+
+impl<D: Dim> Component for Heard<D> {}
+
 /// Keeps every grid's cells (by entity), and says what changed: see the
 /// [module docs](self). A grid it hasn't seen whose made entities are
 /// there already (`BrushMade`: the editor made them before Play, or a
@@ -177,20 +175,20 @@ pub struct GridKeeper<D: Dim> {
     pub grids: In<Query<(Grid<D>,)>>,
     #[input]
     pub made: In<Query<(BrushMade,)>>,
-    /// Run-time edits ([`Dim::EDITS`]).
-    #[inbox(provides = D::EDITS)]
-    pub edits: Inbox<SetCells<D>>,
+    #[input]
+    pub heard: In<Query<(Heard<D>,)>>,
     #[output(provides = D::CHANGES)]
     pub changes: Out<GridChanges<D>>,
-    /// The grids, written back after run-time edits.
-    #[output(name = "grids")]
-    pub write_grids: Out<Store<Grid<D>>>,
+    /// Those whose brushes heard something this step.
+    #[output(name = "heard", initial = Store::derived())]
+    pub write_heard: Out<Store<Heard<D>>>,
     /// Each brush type's reach (none: `others`).
     #[state]
     reach: HashMap<Arc<str>, u32>,
     /// The reach of kinds no brush type has (content brushes').
     #[state]
     others: u32,
+    /// Every grid, as it is: a copy, to hand out.
     #[state]
     kept: HashMap<Entity, Grid<D>>,
     /// `kept` as last output (shared, not copied, while nothing changes).
@@ -211,9 +209,9 @@ impl<D: Dim> GridKeeper<D> {
             changed: In::default(),
             grids: In::default(),
             made: In::default(),
-            edits: Inbox::default(),
+            heard: In::default(),
             changes: Out::default(),
-            write_grids: Out::default(),
+            write_heard: Out::default(),
             reach,
             others: 0,
             kept: HashMap::new(),
@@ -255,9 +253,8 @@ impl<D: Dim> GridKeeper<D> {
 impl<D: Dim> Block for GridKeeper<D> {
     fn process(&mut self, io: &Io) {
         let changed = io.read(self.changed);
-        let mails: Vec<SetCells<D>> = io.receive(self.edits).collect();
         let mut out = GridChanges::<D>::default();
-        if changed.set().is_empty() && changed.removed().is_empty() && mails.is_empty() {
+        if changed.set().is_empty() && changed.removed().is_empty() {
             out.grids = self.snapshot.clone();
             *io.write(self.changes) = out;
             return;
@@ -269,14 +266,20 @@ impl<D: Dim> Block for GridKeeper<D> {
         }
         let grids = io.read(self.grids);
         let grids = grids.view();
+        let heard = io.read(self.heard);
+        let heard = heard.view();
         let made = io.read(self.made);
         let adopted: HashSet<Entity> = made.view().iter().map(|(_, (m,))| m.grid).collect();
         let mut changes: Vec<CellChange> = Vec::new();
         let mut fresh: Vec<Entity> = Vec::new();
         for &grid in changed.set() {
             let Some((now,)) = grids.get(grid) else { continue };
-            match self.kept.insert(grid, now.clone()) {
-                Some(before) => changes.extend(Self::diff(&before, now).into_iter().map(|(c, w, n)| (grid, c, w, n))),
+            // New to this keeper with nothing made: another's brushes may have
+            // heard of it and still be waiting for their brush set (the
+            // editor's, as Play begins), so all is made here.
+            let known = self.kept.insert(grid, now.clone()).is_some() || adopted.contains(&grid);
+            match heard.get(grid).filter(|_| known) {
+                Some((Heard(before),)) => changes.extend(Self::diff(before, now).into_iter().map(|(c, w, n)| (grid, c, w, n))),
                 None if adopted.contains(&grid) => {}
                 None => {
                     fresh.push(grid);
@@ -284,26 +287,10 @@ impl<D: Dim> Block for GridKeeper<D> {
                 }
             }
         }
-        // Run-time edits, in order, after the file's.
-        let mut written: HashSet<Entity> = HashSet::new();
-        for SetCells { grid, cells } in mails {
-            let Some(kept) = self.kept.get_mut(&grid) else {
-                log::warn!("{}: an edit for {grid:?}, which has none: dropped", D::COMPONENT);
-                continue;
-            };
-            for (cell, id) in cells {
-                let cell = D::to3(cell);
-                let was = Arc::make_mut(&mut kept.cells).set(cell, id);
-                if was != id {
-                    changes.push((grid, cell, was, id));
-                    written.insert(grid);
-                }
-            }
-        }
-        if !written.is_empty() {
-            let mut store = io.write(self.write_grids);
-            for &grid in &written {
-                store.set(grid, self.kept[&grid].clone());
+        let mut store = io.write(self.write_heard);
+        for grid in changed.set() {
+            if let Some(now) = self.kept.get(grid) {
+                store.set(*grid, Heard(now.clone()));
             }
         }
         // The events, in the order the cells changed.

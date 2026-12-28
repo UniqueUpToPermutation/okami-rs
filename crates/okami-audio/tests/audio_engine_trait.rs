@@ -2,16 +2,12 @@
 //! blocks, so code that builds patches can be written once against the
 //! trait and tested anywhere.
 
-use std::{
-    collections::HashMap,
-    sync::{Arc, Mutex},
-};
+use std::collections::HashMap;
 
 use okami_audio::{
-    AudioConfig, AudioEngine, AudioError, AudioWorld, MidiSender, NodeDesc, NodeId, ParamInfo, PinInfo,
-    SPEAKER_INPUTS, Stats,
+    AudioConfig, AudioEngine, AudioError, AudioWorld, NodeDesc, NodeId, ParamInfo, PinInfo, SPEAKER_INPUTS,
+    Stats,
 };
-use okami_core::{Channel, MidiEvent, MidiMessage, PortId, Timestamp};
 
 /// A fake engine that records what it was asked to do.
 #[derive(Default)]
@@ -19,7 +15,6 @@ struct Recording {
     nodes: HashMap<NodeId, NodeDesc>,
     /// Wire count of each submitted world.
     submits: Vec<usize>,
-    midi: Arc<Mutex<Vec<MidiEvent>>>,
 }
 
 impl AudioEngine for Recording {
@@ -50,10 +45,6 @@ impl AudioEngine for Recording {
     fn node_params(&self, node: NodeId) -> Option<&[ParamInfo]> {
         self.nodes.get(&node).map(|d| d.params())
     }
-    fn midi_sender(&self) -> MidiSender {
-        let midi = self.midi.clone();
-        MidiSender::new(move |event| midi.lock().unwrap().push(event))
-    }
     fn submit(&mut self, world: &AudioWorld) -> Result<(), AudioError> {
         self.submits.push(world.wires().len());
         Ok(())
@@ -65,12 +56,12 @@ impl AudioEngine for Recording {
 
 /// Patch-building code written against the trait.
 fn build_patch(audio: &mut impl AudioEngine, world: &mut AudioWorld) -> Result<NodeId, AudioError> {
-    let midi_in = audio.create_node(&NodeDesc::MidiIn { port: None, channel: None })?;
-    let synth = audio.create_node(&NodeDesc::TestSynth)?;
+    let gain = audio.create_node(&NodeDesc::Gain)?;
+    let delay = audio.create_node(&NodeDesc::Delay)?;
     let filter = audio.create_node(&NodeDesc::LowPass)?;
     let cutoff = audio.param::<f32>(filter, "cutoff")?;
-    world.connect(midi_in, audio.input(synth, "midi")?);
-    world.connect(synth, filter);
+    world.connect(gain, audio.input(delay, "input")?);
+    world.connect(delay, filter);
     world.connect(audio.output(filter, "out")?, NodeId::SPEAKERS);
     world.set_param(filter, cutoff, 1200.0);
     audio.submit(world)?;
@@ -91,11 +82,6 @@ fn patches_can_be_built_against_the_trait() {
     // Default methods check names against the fake's lists.
     assert!(matches!(fake.param::<f32>(filter, "nope"), Err(AudioError::UnknownParam { .. })));
     assert!(matches!(fake.param::<f32>(NodeId::next(), "cutoff"), Err(AudioError::UnknownNode(_))));
-
-    let sender = fake.midi_sender();
-    let message = MidiMessage::NoteOn { channel: Channel::new(0).unwrap(), key: 60, velocity: 1 };
-    sender.send(MidiEvent { time: Timestamp::ZERO, port: PortId(0), message });
-    assert_eq!(fake.midi.lock().unwrap().len(), 1);
 }
 
 #[test]

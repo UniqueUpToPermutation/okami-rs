@@ -809,6 +809,7 @@ impl GeneratorFile {
                         default: ParamDefault::Texture(Some(part.to_string())),
                         range: None,
                         per: Per::Material,
+                        smooth: false,
                     });
                     if !reads.contains(&part) {
                         reads.push(part);

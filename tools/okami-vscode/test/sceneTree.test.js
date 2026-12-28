@@ -160,3 +160,21 @@ test("what brushes made is under its grid, a group per cell or chunk; choosing o
   view.choose([boxElement]);
   assert.deepStrictEqual(chosen, [lid], "shown, not chosen");
 });
+
+test("what a grid's brushes made isn't shown under another entity that has its place now; a mark says so", () => {
+  const editor = {
+    // An entity written before the grid, which the helper hasn't loaded.
+    document: { text: SCENE.replace('[[entity]]\nname = "grid"', '[[entity]]\nname = "player 2"\n[entity.Server]\npredicted = true\n[entity.Disabled]\n\n[[entity]]\nname = "grid"'), uri: { path: "/x/main.scene.toml" } },
+    selected: null,
+    selection: [],
+    made: null,
+    madeList: [{ made: { grid: 1, cell: [0, 0, 2], name: "box" } }],
+    selectMade() {},
+    selectMany() {},
+    select() {},
+  };
+  const { provider } = load(editor).made;
+  const [camera, player, grid] = provider.getChildren(undefined);
+  assert.deepStrictEqual([camera, player, grid].map((e) => provider.getChildren(e).length), [0, 0, 0]);
+  assert.deepStrictEqual([camera, player].map((e) => provider.getTreeItem(e).description), [undefined, "server, disabled"]);
+});

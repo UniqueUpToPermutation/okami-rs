@@ -22,7 +22,7 @@ okami-geometry.workspace = true
 okami-visual.workspace = true
 # The scene editor's commands and events.
 okami-protocol.workspace = true
-# The network, encode and stdin workstreams, shared with the material preview.
+# The link, encode and stdin workstreams, shared with the material preview.
 okami-preview.workspace = true
 okami-vscode.workspace = true
 glam.workspace = true

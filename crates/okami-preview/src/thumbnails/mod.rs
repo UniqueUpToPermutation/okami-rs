@@ -47,7 +47,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     Image,
-    network::Threads,
+    vscode_link::Threads,
     viewport::{Viewport, add_render},
 };
 use blocks::{AwaitThumbnail, Thumbnails, ThumbnailsRoot};

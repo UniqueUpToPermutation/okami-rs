@@ -107,6 +107,9 @@ pub struct GameNames {
     /// The game's signals; `None`: it isn't up, or too old to say.
     #[serde(default)]
     signals: Option<Vec<BehaviourChoice>>,
+    /// The words of the enums it defines for the engine's nodes, by what they're for; `None`, likewise.
+    #[serde(default)]
+    game_enums: Option<BTreeMap<String, Vec<BehaviourChoice>>>,
     /// Each component's fields.
     #[serde(default)]
     fields: BTreeMap<String, Vec<String>>,
@@ -247,6 +250,8 @@ impl Node {
             "child" => (text("tag"), "child tagged".into(), vec!["tag"]),
             "on_click" => ("click".into(), format!("{} button", text("button")), vec!["button"]),
             "on_key" => (text("key"), "key pressed".into(), vec!["key"]),
+            "text" => (format!("“{}”", self.table.get("text").and_then(|v| v.as_str()).unwrap_or_default()), op.into(), vec!["text"]),
+            "on_text" => ("text typed".into(), "what's typed".into(), vec![]),
             "on_mouse_move" => ("mouse move".into(), "what it points at".into(), vec![]),
             // Its `then` is when it's over.
             _ if self.info.is_some_and(|i| i.waits) => (op.into(), "takes time, then goes on".into(), vec![]),
@@ -508,6 +513,11 @@ impl BehavioursApp {
                 .or_else(|| {
                     let signals = self.names.signals.as_ref()?;
                     graph.check_signals(&signals.iter().map(|s| s.name.as_str()).collect::<Vec<_>>()).err()
+                })
+                .or_else(|| {
+                    let enums = self.names.game_enums.as_ref()?.iter();
+                    let known: Vec<_> = enums.flat_map(|(what, all)| all.iter().map(move |w| (what.as_str(), w.name.as_str()))).collect();
+                    graph.check_game_enums(&known).err()
                 }),
         };
         let mut shown = Shown { error, ..Shown::default() };
@@ -719,6 +729,7 @@ impl BehavioursApp {
         let said = |pin: &str| node.table.get(pin).and_then(|v| v.as_str()).unwrap_or("");
         match (pin.kind, node.op.as_str(), pin.name) {
             (PinKind::Signal, ..) => self.names.signals.clone().unwrap_or_default(),
+            (PinKind::GameEnum(what), ..) => self.names.game_enums.iter().filter_map(|e| e.get(what)).flatten().cloned().collect(),
             (PinKind::Enum(choices), ..) => {
                 choices.iter().map(|c| BehaviourChoice { name: c.name.into(), doc: c.doc.into() }).collect()
             }
@@ -1772,7 +1783,8 @@ fn same_kind(kind: PinKind, pin: &BehaviourPin) -> bool {
     match kind {
         PinKind::Data => !pin.text,
         PinKind::Signal => pin.signal,
-        PinKind::Text => pin.text && !pin.signal && pin.choices.is_empty(),
+        PinKind::GameEnum(what) => pin.game_enum == what,
+        PinKind::Text => pin.text && !pin.signal && pin.game_enum.is_empty() && pin.choices.is_empty(),
         PinKind::Enum(choices) => {
             pin.text && choices.iter().map(|c| (c.name, c.doc)).eq(pin.choices.iter().map(|c| (c.name.as_str(), c.doc.as_str())))
         }
@@ -1801,6 +1813,7 @@ fn register(block: &BehaviourBlock) {
         kind: match p {
             BehaviourPin { text: false, .. } => PinKind::Data,
             BehaviourPin { signal: true, .. } => PinKind::Signal,
+            BehaviourPin { game_enum, .. } if !game_enum.is_empty() => PinKind::GameEnum(keep(game_enum)),
             BehaviourPin { choices, .. } if choices.is_empty() => PinKind::Text,
             BehaviourPin { choices, .. } => {
                 PinKind::Enum(Box::leak(choices.iter().map(|c| Choice { name: keep(&c.name), doc: keep(&c.doc) }).collect()))
@@ -2474,12 +2487,14 @@ halt  = { op = "stop", animation = "spin" }
             turn = { op = \"test_choose\", way = \"left\", signal = \"done\" }\n\
             fire = { op = \"fire\", machine = \"m\", trigger = \"roll\" }\n\
             set = { op = \"set\", component = \"Standing\", field = \"on\", value = 1 }\n\
-            state = { op = \"in_state\", machine = \"m\", state = \"a\" }\n";
+            state = { op = \"in_state\", machine = \"m\", state = \"a\" }\n\
+            way = { op = \"find_path\", graph = \"self\", from = 0, to = 0, costs = \"dry\" }\n";
         app.receive(&serde_json::json!({ "type": "scene", "file": "a.scene.toml", "text": text }).to_string());
         assert_eq!(app.shown.error, None, "the game isn't up: nobody knows its signals");
         app.receive(
             &serde_json::json!({ "type": "blocks", "tags": ["player"],
                 "signals": [{ "name": "move", "doc": "Go there." }, { "name": "done" }],
+                "game_enums": { "costs": [{ "name": "dry" }, { "name": "open" }] },
                 "fields": { "Standing": ["on"], "Transform": [] },
                 "blocks": [{ "op": "test_choose", "action": true, "inputs": [
                     { "name": "way", "text": true, "choices": [{ "name": "left" }, { "name": "right" }] },
@@ -2499,6 +2514,8 @@ halt  = { op = "stop", animation = "spin" }
         assert_eq!(options(&mut app, "state", "state"), ["a"], "its machine's");
         assert_eq!(options(&mut app, "set", "component"), ["Standing", "Transform"]);
         assert_eq!(options(&mut app, "set", "field"), ["on"]);
+        assert_eq!(options(&mut app, "way", "costs"), ["dry", "open"]);
+        assert_eq!(options(&mut app, "way", "algorithm"), ["a_star", "dijkstra"]);
 
         // A new node has one there is.
         app.take_outgoing();

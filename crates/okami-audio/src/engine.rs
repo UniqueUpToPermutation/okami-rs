@@ -6,7 +6,7 @@ use std::{
 };
 
 use okami_block::{BlockId, BuildError, Engine, EngineError, EngineSnapshot, InterfaceId, Key, Workstream, WorkstreamId};
-use okami_core::{Clock, MidiEvent, Timestamp};
+use okami_core::{Clock, Timestamp};
 
 use crate::{
     AudioConfig, AudioEngine, AudioStream, AudioWorld, DeviceError, NodeDesc, NodeId, OutputDevice, ParamInfo,
@@ -45,35 +45,9 @@ pub enum AudioError {
     Device(#[from] DeviceError),
 }
 
-/// Sends live MIDI to an [`AudioEngine`], from any thread (MIDI input
-/// threads, the UI). Clone it freely. Events are played at their
-/// timestamps: stamp them with the clock the engine was started with.
-#[derive(Clone)]
-pub struct MidiSender(Arc<dyn Fn(MidiEvent) + Send + Sync>);
-
-impl MidiSender {
-    /// A sender calling `send` for every event (engines build theirs
-    /// with this; a test fake can record).
-    pub fn new(send: impl Fn(MidiEvent) + Send + Sync + 'static) -> Self {
-        Self(Arc::new(send))
-    }
-
-    /// Never blocks. If the engine's queue is full, the oldest waiting
-    /// event is dropped.
-    pub fn send(&self, event: MidiEvent) {
-        (self.0)(event)
-    }
-}
-
-impl std::fmt::Debug for MidiSender {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("MidiSender")
-    }
-}
-
 struct Node {
     /// The UUID of the node's block: stable for the node's lifetime, so
-    /// the block keeps its state (voices, echoes) across rewiring.
+    /// the block keeps its state (echoes) across rewiring.
     block: BlockId,
     desc: NodeDesc,
 }
@@ -98,7 +72,6 @@ pub struct BlockAudioEngine {
     /// Until `start` moves it to the audio thread.
     driver: Option<AudioDriver>,
     stats: StatsHandle,
-    midi: MidiSender,
     nodes: BTreeMap<NodeId, Node>,
     /// The spec the workstream was last rebuilt from.
     applied: PatchSpec,
@@ -131,11 +104,8 @@ impl BlockAudioEngine {
         // the parallel pool leaves it a core.
         guard.set_heavy_thread(id, true).expect("just added");
         let root = guard.root::<Audio>(id).expect("just added");
-        let (patch, output) = (root.patch, root.output);
-        let source = guard.get(patch).expect("built").source;
-        let inbox = guard.get(source).expect("built").input;
+        let output = root.output;
         let output = guard.get(output).expect("built").input;
-        let mail = guard.sender(inbox).expect("the root exposes its MIDI source");
         let driver = AudioDriver::new(guard.take(id).expect("just added"), output, config);
         drop(guard);
         Self {
@@ -144,7 +114,6 @@ impl BlockAudioEngine {
             engine,
             workstream: id,
             driver: Some(driver),
-            midi: MidiSender::new(move |event| mail.send(event)),
             nodes: BTreeMap::new(),
             applied,
             failed: None,
@@ -154,7 +123,7 @@ impl BlockAudioEngine {
 
     /// Play on `device`: the audio computation moves to its thread. Sound
     /// stops when the returned stream is dropped. `clock` must be the clock
-    /// MIDI events are stamped with. Can be done once; if the device fails
+    /// the program's events are stamped with. Can be done once; if the device fails
     /// to start (other than a sample-rate mismatch, checked first), the
     /// engine can't be started again.
     pub fn start(&mut self, device: OutputDevice, clock: Clock) -> Result<AudioStream, AudioError> {
@@ -338,10 +307,6 @@ impl AudioEngine for BlockAudioEngine {
             return Some(&[]);
         }
         self.nodes.get(&node).map(|n| n.desc.params())
-    }
-
-    fn midi_sender(&self) -> MidiSender {
-        self.midi.clone()
     }
 
     fn submit(&mut self, world: &AudioWorld) -> Result<(), AudioError> {

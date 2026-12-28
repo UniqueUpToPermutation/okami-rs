@@ -1,0 +1,25 @@
+[package]
+name = "okami-net"
+description = "Playing together: a game hosts others or joins one, over UDP, as workstreams of blocks."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+okami-block.workspace = true
+okami-core.workspace = true
+okami-engine.workspace = true
+# The role a world has (`Role`).
+okami-ecs.workspace = true
+# Who the network talks to: the sim's timing, scene and players.
+okami-sim.workspace = true
+serde.workspace = true
+# Messages, until a snapshot needs something smaller.
+serde_json.workspace = true
+log.workspace = true
+# Whether two programs are the same build.
+md-5.workspace = true
+
+[dev-dependencies]
+okami-asset.workspace = true
+toml.workspace = true

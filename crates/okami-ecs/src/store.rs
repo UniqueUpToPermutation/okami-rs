@@ -13,30 +13,62 @@ use okami_asset::Resource;
 /// step: [`set`](Self::set) adds or replaces, [`remove`](Self::remove)
 /// takes it away. Blocks write it each step; database store empties it (it
 /// drains every writer), so it starts each step empty.
+///
+/// # What's derived
+///
+/// Some writes don't count where repeating them, or overruling the host, would be wrong
+/// (docs/design/multiplayer.md §3): in a step stepped again to a local entity
+/// ([`World::is_left_alone`]), and on a client to what follows the host ([`World::is_followed`]). That's for
+/// what goes on from what it was: a fall, a timer.
+///
+/// A block that only **works out** things from other components when those change (a grid's brushes) comes to
+/// the same in any step, and hears of a change only once. Its writes always count, if its pins say so:
+///
+/// ```ignore
+/// #[output(initial = Store::derived())]
+/// pub transforms: Out<Store<Transform>>,
+/// ```
+///
+/// So do [`Spawn`], [`Despawn`] and [`DynamicStore`].
 pub struct Store<T> {
-    writes: Vec<(Entity, Option<T>)>,
+    writes: Vec<StoreWrite<T>>,
+    derived: bool,
+}
+
+/// One write of a [`Store`].
+pub(crate) struct StoreWrite<T> {
+    pub entity: Entity,
+    /// `None`: a removal.
+    pub value: Option<T>,
+    /// By a block that derives it: never dropped.
+    pub derived: bool,
 }
 
 impl<T> Default for Store<T> {
     fn default() -> Self {
-        Self { writes: Vec::new() }
+        Self { writes: Vec::new(), derived: false }
     }
 }
 
 impl<T: Component> Store<T> {
+    /// One whose writes are [derived](Self#whats-derived): a pin's `initial`.
+    pub fn derived() -> Self {
+        Self { derived: true, ..Self::default() }
+    }
+
     /// Give `entity` this `T` (added, or replacing its value). `entity` may
     /// be a placeholder spawned this step.
     pub fn set(&mut self, entity: Entity, value: T) {
-        self.writes.push((entity, Some(value)));
+        self.writes.push(StoreWrite { entity, value: Some(value), derived: self.derived });
     }
 
     /// Take `entity`'s `T` away.
     pub fn remove(&mut self, entity: Entity) {
-        self.writes.push((entity, None));
+        self.writes.push(StoreWrite { entity, value: None, derived: self.derived });
     }
 
-    /// Writes staged so far this step, in order (`None`: a removal).
-    pub(crate) fn writes(&self) -> &[(Entity, Option<T>)] {
+    /// Writes staged so far this step, in order.
+    pub(crate) fn writes(&self) -> &[StoreWrite<T>] {
         &self.writes
     }
 
@@ -56,13 +88,19 @@ impl<T: Component> Store<T> {
 /// [`Store`]s (last writer wins among them too).
 #[derive(Default)]
 pub struct DynamicStore {
-    writes: Vec<(Entity, Box<dyn DynamicValue>)>,
+    writes: Vec<(Entity, Box<dyn DynamicValue>, bool)>,
+    derived: bool,
 }
 
 impl DynamicStore {
+    /// One whose writes are [derived](Store#whats-derived).
+    pub fn derived() -> Self {
+        Self { derived: true, ..Self::default() }
+    }
+
     /// Give `entity` this value (added, or replacing its type's).
     pub fn set(&mut self, entity: Entity, value: Box<dyn DynamicValue>) {
-        self.writes.push((entity, value));
+        self.writes.push((entity, value, self.derived));
     }
 
     pub fn len(&self) -> usize {
@@ -112,14 +150,20 @@ impl<T: Component> AssetStore<T> {
 /// any write.
 #[derive(Default)]
 pub struct Spawn {
-    spawned: Vec<Entity>,
+    spawned: Vec<(Entity, bool)>,
+    derived: bool,
 }
 
 impl Spawn {
+    /// One that makes what's [derived](Store#whats-derived).
+    pub fn derived() -> Self {
+        Self { derived: true, ..Self::default() }
+    }
+
     /// A new entity (a placeholder until the end of the step).
     pub fn spawn(&mut self) -> Entity {
         let entity = Entity::placeholder();
-        self.spawned.push(entity);
+        self.spawned.push((entity, self.derived));
         entity
     }
 
@@ -166,12 +210,18 @@ impl Instantiate {
 /// step are dropped.
 #[derive(Default)]
 pub struct Despawn {
-    entities: Vec<Entity>,
+    entities: Vec<(Entity, bool)>,
+    derived: bool,
 }
 
 impl Despawn {
+    /// One that takes away what's [derived](Store#whats-derived).
+    pub fn derived() -> Self {
+        Self { derived: true, ..Self::default() }
+    }
+
     pub fn despawn(&mut self, entity: Entity) {
-        self.entities.push(entity);
+        self.entities.push((entity, self.derived));
     }
 
     pub fn len(&self) -> usize {
@@ -234,26 +284,41 @@ pub(crate) struct StoreInfo {
     pub apply: ApplyFn,
 }
 
-/// This step's placeholders and the real entities they became.
+/// This step's placeholders and the real entities they became, each with whether it's
+/// [derived](Store#whats-derived).
 #[derive(Default)]
-pub(crate) struct Resolve(HashMap<Entity, Entity>);
+pub(crate) struct Resolve(HashMap<Entity, (Entity, bool)>);
 
 impl Resolve {
     pub fn clear(&mut self) {
         self.0.clear();
     }
 
+    /// Everything written: what a step stepped again made that's local goes, since it was
+    /// made the first time, and stayed; and on a client, what the host makes. (Not what's
+    /// [derived](Store#whats-derived).)
+    pub fn finish(&self, world: &mut World) {
+        if world.is_again() || matches!(world.role(), crate::Role::Client { .. }) {
+            let extra: Vec<Entity> = self.0.values().filter(|&&(e, derived)| !derived && world.is_out_of_reach(e)).map(|&(e, _)| e).collect();
+            extra.into_iter().for_each(|e| {
+                world.despawn(e);
+            });
+        }
+    }
+
     /// The entity a write is for (`None`: a placeholder not spawned this
     /// step).
     fn real(&self, entity: Entity) -> Option<Entity> {
-        if entity.is_placeholder() { self.0.get(&entity).copied() } else { Some(entity) }
+        if entity.is_placeholder() { self.0.get(&entity).map(|&(e, _)| e) } else { Some(entity) }
     }
 }
 
 fn apply_store<T: Component>(buffer: &mut dyn Any, world: &mut World, resolve: &mut Resolve) {
     let Some(store) = buffer.downcast_mut::<Store<T>>() else { return };
-    for (entity, value) in store.writes.drain(..) {
-        let applied = match (resolve.real(entity), value) {
+    for StoreWrite { entity: written, value, derived } in store.writes.drain(..) {
+        let applied = match (resolve.real(written), value) {
+            // (One just spawned isn't known to be anybody's yet: `finish`.)
+            (Some(entity), _) if !derived && !written.is_placeholder() && world.drops::<T>(entity) => continue,
             (Some(entity), Some(mut value)) => {
                 // A value may refer to placeholders too (a `Parent`).
                 value.map_entities(&mut |e| resolve.real(e).unwrap_or(e));
@@ -273,8 +338,13 @@ fn apply_store<T: Component>(buffer: &mut dyn Any, world: &mut World, resolve: &
 
 fn apply_dynamic_store(buffer: &mut dyn Any, world: &mut World, resolve: &mut Resolve) {
     let Some(store) = buffer.downcast_mut::<DynamicStore>() else { return };
-    for (entity, value) in store.writes.drain(..) {
-        if !resolve.real(entity).is_some_and(|entity| value.insert_into(world, entity)) {
+    for (entity, value, derived) in store.writes.drain(..) {
+        let counts = derived || entity.is_placeholder();
+        let entity = resolve.real(entity);
+        if !counts && entity.is_some_and(|entity| world.drops_type(entity, (*value).as_any().type_id(), false)) {
+            continue;
+        }
+        if !entity.is_some_and(|entity| value.insert_into(world, entity)) {
             world.count_dropped();
         }
     }
@@ -294,9 +364,9 @@ fn apply_asset_store<T: Component>(buffer: &mut dyn Any, world: &mut World, _res
 
 fn apply_spawn(buffer: &mut dyn Any, world: &mut World, resolve: &mut Resolve) {
     let Some(spawn) = buffer.downcast_mut::<Spawn>() else { return };
-    for placeholder in spawn.spawned.drain(..) {
+    for (placeholder, derived) in spawn.spawned.drain(..) {
         let entity = world.spawn();
-        resolve.0.insert(placeholder, entity);
+        resolve.0.insert(placeholder, (entity, derived));
     }
 }
 
@@ -305,10 +375,10 @@ fn apply_instantiate(buffer: &mut dyn Any, world: &mut World, resolve: &mut Reso
     // Every instance's entity first: one may be another's parent.
     for (placeholder, ..) in &instantiate.instances {
         let entity = world.spawn();
-        resolve.0.insert(*placeholder, entity);
+        resolve.0.insert(*placeholder, (entity, false));
     }
     for (placeholder, scene, parent) in instantiate.instances.drain(..) {
-        let entity = resolve.0[&placeholder];
+        let (entity, _) = resolve.0[&placeholder];
         world.insert(entity, PrefabInstance::new(scene));
         if let Some(parent) = parent
             && !resolve.real(parent).is_some_and(|parent| world.insert(entity, Parent::new(parent)))
@@ -320,8 +390,12 @@ fn apply_instantiate(buffer: &mut dyn Any, world: &mut World, resolve: &mut Reso
 
 fn apply_despawn(buffer: &mut dyn Any, world: &mut World, resolve: &mut Resolve) {
     let Some(despawn) = buffer.downcast_mut::<Despawn>() else { return };
-    for entity in despawn.entities.drain(..) {
-        let gone = resolve.real(entity).is_some_and(|entity| world.despawn(entity));
+    for (entity, derived) in despawn.entities.drain(..) {
+        let entity = resolve.real(entity);
+        if !derived && entity.is_some_and(|entity| world.is_out_of_reach(entity)) {
+            continue;
+        }
+        let gone = entity.is_some_and(|entity| world.despawn(entity));
         if !gone {
             world.count_dropped();
         }

@@ -227,7 +227,7 @@ pub enum ViewMessage {
         block: String,
     },
     /// Open a workstream's lane and bring it into view (clicked in VS
-    /// Code's sidebar tree). Lanes start closed.
+    /// Code's sidebar tree). Lanes start open.
     ShowWorkstream {
         id: u32,
     },

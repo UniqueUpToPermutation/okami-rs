@@ -8,7 +8,7 @@ use okami_block::{
 const DT: Tag<f32> = Tag::named("dt");
 const ENV: Tag<f32> = Tag::named("env");
 const MIX: Tag<f32> = Tag::named("mix");
-const MIDI: Tag<u32> = Tag::named("midi");
+const NOTES: Tag<u32> = Tag::named("notes");
 
 // ---- small blocks -------------------------------------------------------------------
 
@@ -335,10 +335,10 @@ fn a_provider_of_another_type_is_an_error() {
 
 // ---- mailboxes ------------------------------------------------------------------------
 
-/// Sends the step number every step, to whoever provides `midi`.
+/// Sends the step number every step, to whoever provides `notes`.
 #[derive(Ports, Default)]
 struct Sender {
-    #[outbox(requests = MIDI)]
+    #[outbox(requests = NOTES)]
     out: Outbox<u32>,
 }
 #[okami_block::block]
@@ -348,10 +348,10 @@ impl Block for Sender {
     }
 }
 
-/// Counts what arrives in its `midi` inbox.
+/// Counts what arrives in its `notes` inbox.
 #[derive(Ports, Default)]
 struct Receiver {
-    #[inbox(capacity = 16, provides = MIDI)]
+    #[inbox(capacity = 16, provides = NOTES)]
     input: Inbox<u32>,
     #[output]
     total: Out<u32>,
@@ -438,7 +438,7 @@ fn an_unanswered_mailbox_request_is_a_warning_in_the_engine() {
     engine.add("tx", Workstream::build(TxRoot::default()).unwrap());
     let warnings = engine.unresolved_tags();
     assert_eq!(warnings.len(), 1);
-    assert_eq!((warnings[0].path.as_str(), warnings[0].tag), ("tx/tx/out", "midi"));
+    assert_eq!((warnings[0].path.as_str(), warnings[0].tag), ("tx/tx/out", "notes"));
     engine.check_tags().unwrap();
 }
 
@@ -450,13 +450,13 @@ fn two_workstreams_providing_a_tag_are_an_error() {
     engine.add("rx2", Workstream::build(RxRoot::default()).unwrap());
     match engine.check_tags() {
         Err(EngineError::AmbiguousTag { tag, candidates }) => {
-            assert_eq!(tag, "midi");
+            assert_eq!(tag, "notes");
             assert_eq!(candidates, ["rx1/rx/input", "rx2/rx/input"]);
         }
         other => panic!("expected AmbiguousTag, got {other:?}"),
     }
     // And outside senders can't choose either.
-    assert!(matches!(engine.sender_tag(MIDI), Err(EngineError::AmbiguousTag { .. })));
+    assert!(matches!(engine.sender_tag(NOTES), Err(EngineError::AmbiguousTag { .. })));
 }
 
 #[test]
@@ -464,7 +464,7 @@ fn outside_senders_find_inboxes_by_tag() {
     let mut engine = Engine::new();
     let rx = engine.add("rx", Workstream::build(RxRoot::default()).unwrap());
     assert!(matches!(engine.sender_tag(Tag::<u32>::named("nope")), Err(EngineError::UnknownTag("nope"))));
-    let sender = engine.sender_tag(MIDI).unwrap();
+    let sender = engine.sender_tag(NOTES).unwrap();
     sender.send(1);
     sender.send(2);
     engine.step_all();

@@ -22,6 +22,8 @@ use std::{
 use glam::{Mat4, Vec3};
 use okami_asset::AssetKey;
 use okami_block::{Block, In, Inbox, Io, Out, Ports, Tag};
+use std::borrow::Cow;
+
 use okami_ecs::{Assets, Changed, Entity, WorldTransform};
 use okami_engine::visualizers::{self, VISUALIZERS, Visualizers};
 use okami_geometry::{Aabb, DynamicTree, Frustum, ProxyId, QueryStack};
@@ -47,11 +49,9 @@ pub const BOUNDS_DRAW: Tag<DebugDraw> = Tag::named("okami_visual::render::bounds
 /// camera and cascades, a bit each in a [`Visible`] mask.
 pub const MAX_FRUSTUMS: usize = 64;
 
-/// How visibility works: `[modules.render.visibility]` in the project's
-/// `config/engine.toml`, changeable while running (the scene editor's
-/// Properties).
-#[derive(Debug, Clone, Copy, PartialEq, serde::Deserialize, serde::Serialize)]
-#[serde(deny_unknown_fields, default)]
+/// How visibility works, for tests and examples: a project always culls, and
+/// shows the bounds by VS Code's *Culling bounds* visualizer.
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct VisibilitySettings {
     /// Draw in each view only what it sees. Off: every view draws
     /// everything (to compare: the picture is the same, only slower).
@@ -386,7 +386,7 @@ impl Block for BoundsTree {
         let assets = (meshes.iter().map(|(key, mesh)| (Source::Mesh(key), mesh_fingerprint(mesh.bounds))))
             // A font's layout is shared (an `Arc`): a new one, a new font.
             .chain(fonts.iter().map(|(key, font)| (Source::Font(key), Arc::as_ptr(&font.layout) as u64)));
-        let world = |t: Option<&WorldTransform>| t.map_or(Mat4::IDENTITY, |w| w.matrix());
+        let world = |t: Option<Cow<'_, WorldTransform>>| t.map_or(Mat4::IDENTITY, |w| w.matrix());
 
         let parents = io.read(self.parents);
         let parents = parents.view();
@@ -587,8 +587,8 @@ fn drawn_entities(world: &okami_ecs::World) -> impl Iterator<Item = (Entity, Ent
     world.entities().filter(|&e| !world.is_hidden(e)).map(|e| (e, world.scene_of(e)))
 }
 
-/// Draws the bounding volume tree, when the project asks
-/// ([`VisibilitySettings::show_bounds`]) or VS Code's Debugging tab does: every inner box, tinted by its
+/// Draws the bounding volume tree while VS Code's Debugging tab has *Culling
+/// bounds* on (or [`VisibilitySettings::show_bounds`]): every inner box, tinted by its
 /// height (blue low, magenta high), and every entity's box in green; and,
 /// whenever the scene has a [`CullCamera`](crate::CullCamera), the
 /// frustum it culls with, in orange. As debug drawing (output tag

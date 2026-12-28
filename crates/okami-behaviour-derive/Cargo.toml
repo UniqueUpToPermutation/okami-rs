@@ -1,6 +1,6 @@
 [package]
 name = "okami-behaviour-derive"
-description = "#[derive(BehaviourEnum)] for okami-behaviour. Use it through okami_behaviour::BehaviourEnum."
+description = "#[derive(BehaviourEnum)] and #[behaviour]. Use them through okami_behaviour::BehaviourEnum and okami_sim::behaviour."
 edition.workspace = true
 version.workspace = true
 license.workspace = true
@@ -13,4 +13,5 @@ proc-macro = true
 [dependencies]
 proc-macro2.workspace = true
 quote.workspace = true
-syn.workspace = true
+# (`visit`, `visit-mut`: `#[behaviour]` goes through a function's code.)
+syn = { workspace = true, features = ["visit", "visit-mut"] }

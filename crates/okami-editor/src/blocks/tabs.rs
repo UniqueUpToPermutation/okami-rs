@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 
 use okami_block::{Block, In, Io, Out, Ports};
-use okami_ecs::{Despawn, Disabled, EditorOnly, Entity, Parent, Query, Spawn, Store, WorldTransform};
+use okami_ecs::{Despawn, Disabled, EditorOnly, Entity, Parent, Query, Spawn, Store};
 use okami_protocol::scene::{SceneCommand, TabCommand};
 use okami_visual::{Camera, PlacedCamera, Transform, View, glam::Mat4};
 
@@ -79,7 +79,7 @@ impl Play {
 pub fn tab_view(cameras: &okami_visual::CameraQuery, tab: Entity) -> PlacedCamera {
     let cameras = cameras.view();
     match cameras.get(tab) {
-        Some((camera, world, _)) => PlacedCamera::new(*camera, world.map_or(Mat4::IDENTITY, WorldTransform::matrix)),
+        Some((camera, world, _)) => PlacedCamera::new(*camera, world.map_or(Mat4::IDENTITY, |w| w.matrix())),
         None => PlacedCamera::default(),
     }
 }
@@ -133,7 +133,7 @@ impl Block for TabsBlock {
                     io.write(self.cameras).set(tab, Camera::default());
                     io.write(self.transforms).set(tab, Transform::default());
                     io.write(self.views).set(tab, View { target: target_name(&command.tab), shows: None });
-                    io.write(self.disabled).set(tab, Disabled);
+                    io.write(self.disabled).set(tab, Disabled {});
                     opened.push(command.tab.clone());
                 }
                 SceneCommand::Close => {

@@ -113,6 +113,21 @@ pub fn declare_signals(signals: impl IntoIterator<Item = Choice>) {
     *SIGNALS.write().unwrap_or_else(|p| p.into_inner()) = Some(list);
 }
 
+/// The words of the enums games give the engine's pins ([`PinKind::GameEnum`](crate::catalogue::PinKind::GameEnum)),
+/// each with the pin's name for it; `None`: nobody said, so any goes.
+static GAME_ENUMS: RwLock<Option<Vec<(&'static str, Choice)>>> = RwLock::new(None);
+
+/// Say which words the games' enums have, each with what it's for (`"costs"`), replacing any said before: from
+/// now on a scene naming another doesn't load.
+pub fn declare_game_enums(words: Vec<(&'static str, Choice)>) {
+    *GAME_ENUMS.write().unwrap_or_else(|p| p.into_inner()) = Some(words);
+}
+
+/// The words there are ([`declare_game_enums`]); `None`: nobody said.
+pub fn declared_game_enums() -> Option<Vec<(&'static str, Choice)>> {
+    GAME_ENUMS.read().unwrap_or_else(|p| p.into_inner()).clone()
+}
+
 /// The game's signals ([`declare_signals`]); `None`: nobody said.
 pub fn declared_signals() -> Option<Vec<Choice>> {
     SIGNALS.read().unwrap_or_else(|p| p.into_inner()).clone()

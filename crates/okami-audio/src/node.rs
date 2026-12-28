@@ -10,8 +10,6 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
-use okami_core::{Channel, PortId};
-
 // ---- IDs ----------------------------------------------------------------------------
 
 /// A node of the audio graph, from
@@ -40,7 +38,6 @@ impl NodeId {
 /// What flows through a pin. Wires only connect pins of the same signal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Signal {
-    Midi,
     Audio,
 }
 
@@ -48,18 +45,13 @@ pub enum Signal {
 /// configuration of a live node is
 /// [`AudioEngine::update_node`](crate::AudioEngine::update_node).
 ///
-/// Planned: VST3 instruments and effects, and a MIDI sequencer (it will be a
-/// node too, so it runs on the audio thread with no added latency).
+/// Nothing here makes sound yet, only changes it. Planned: sound files, and
+/// VST3 instruments and effects.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NodeDesc {
-    /// Live MIDI (everything sent through the engine's
-    /// [`MidiSender`](crate::MidiSender)), optionally only from one device
-    /// or on one channel.
-    MidiIn { port: Option<PortId>, channel: Option<Channel> },
-    /// Shifts notes by its `semitones` parameter.
-    Transpose,
-    /// A small polyphonic synthesizer: MIDI in, sound out.
-    TestSynth,
+    /// The sound source of this crate's own tests: 0.5 on both channels.
+    #[cfg(test)]
+    Constant,
     /// Volume in decibels.
     Gain,
     /// A resonant low-pass filter.
@@ -140,9 +132,6 @@ const fn logarithmic(
 }
 
 // Pin and parameter names are the field names of the blocks behind them.
-const MIDI_OUT: &[PinInfo] = &[pin("out", Signal::Midi)];
-const MIDI_IN: &[PinInfo] = &[pin("input", Signal::Midi)];
-const SYNTH_IN: &[PinInfo] = &[pin("midi", Signal::Midi)];
 const AUDIO_IN: &[PinInfo] = &[pin("input", Signal::Audio)];
 const AUDIO_OUT: &[PinInfo] = &[pin("out", Signal::Audio)];
 
@@ -151,7 +140,6 @@ pub const SPEAKER_INPUTS: &[PinInfo] = AUDIO_IN;
 
 use crate::blocks::{Delay, Gain, LowPass};
 
-const TRANSPOSE_PARAMS: &[ParamInfo] = &[param("semitones", "shift", (-24.0, 24.0), 0.0, " st")];
 const GAIN_PARAMS: &[ParamInfo] = &[param("db", "volume", (-60.0, 12.0), Gain::DEFAULT_DB, " dB")];
 const LOW_PASS_PARAMS: &[ParamInfo] = &[
     logarithmic("cutoff", "cutoff", (20.0, 20_000.0), LowPass::DEFAULT_CUTOFF, " Hz"),
@@ -166,9 +154,8 @@ const DELAY_PARAMS: &[ParamInfo] = &[
 impl NodeDesc {
     pub fn title(&self) -> &'static str {
         match self {
-            NodeDesc::MidiIn { .. } => "MIDI in",
-            NodeDesc::Transpose => "Transpose",
-            NodeDesc::TestSynth => "Test synth",
+            #[cfg(test)]
+            NodeDesc::Constant => "Constant",
             NodeDesc::Gain => "Gain",
             NodeDesc::LowPass => "Low-pass filter",
             NodeDesc::Delay => "Delay",
@@ -178,9 +165,8 @@ impl NodeDesc {
     /// Input pins; the first is what connecting the bare `NodeId` uses.
     pub fn inputs(&self) -> &'static [PinInfo] {
         match self {
-            NodeDesc::MidiIn { .. } => &[],
-            NodeDesc::Transpose => MIDI_IN,
-            NodeDesc::TestSynth => SYNTH_IN,
+            #[cfg(test)]
+            NodeDesc::Constant => &[],
             NodeDesc::Gain | NodeDesc::LowPass | NodeDesc::Delay => AUDIO_IN,
         }
     }
@@ -188,18 +174,19 @@ impl NodeDesc {
     /// Output pins; the first is what connecting the bare `NodeId` uses.
     pub fn outputs(&self) -> &'static [PinInfo] {
         match self {
-            NodeDesc::MidiIn { .. } | NodeDesc::Transpose => MIDI_OUT,
-            NodeDesc::TestSynth | NodeDesc::Gain | NodeDesc::LowPass | NodeDesc::Delay => AUDIO_OUT,
+            #[cfg(test)]
+            NodeDesc::Constant => AUDIO_OUT,
+            NodeDesc::Gain | NodeDesc::LowPass | NodeDesc::Delay => AUDIO_OUT,
         }
     }
 
     pub fn params(&self) -> &'static [ParamInfo] {
         match self {
-            NodeDesc::Transpose => TRANSPOSE_PARAMS,
             NodeDesc::Gain => GAIN_PARAMS,
             NodeDesc::LowPass => LOW_PASS_PARAMS,
             NodeDesc::Delay => DELAY_PARAMS,
-            NodeDesc::MidiIn { .. } | NodeDesc::TestSynth => &[],
+            #[cfg(test)]
+            NodeDesc::Constant => &[],
         }
     }
 }

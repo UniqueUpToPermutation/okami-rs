@@ -2,14 +2,15 @@
 //! makes its brushes when it's there; erased and repainted cells' brushes
 //! hear it before what they made goes; neighbours within reach hear
 //! changes and keep or make themselves again; chunks build after
-//! `rebuild_after` edits; `SetVoxels` edits at run time.
+//! `rebuild_after` edits; painted while it runs (`SignalMail::paint`).
 
 use std::sync::{Arc, Mutex};
 
-use okami_block::{Block, In, Io, Out, Outbox, Ports};
+use okami_block::{Block, In, Io, Out, Ports};
 use okami_ecs::{Component, Ecs, Entity, Parent, Query};
+use okami_sim::SignalMail;
 use okami_sim::voxel::{
-    BrushMade, BrushOverride, ChunkPolicy, ChunkSettings, MadeEntity, MadeKey, SetVoxels, VOXEL_EDITS, VOXEL_EVENTS, VoxelChange,
+    BrushMade, BrushOverride, ChunkPolicy, ChunkSettings, MadeEntity, MadeKey, VOXEL_EVENTS, VoxelChange,
     VoxelEvents, VoxelGrid, VoxelMade, VoxelTypes,
 };
 use okami_sim::{SimParallel, SimSettings};
@@ -93,16 +94,16 @@ impl Block for CrateBrush {
 /// Sends the edits the test puts in, at its next step.
 #[derive(Ports)]
 struct Editor {
-    #[outbox(requests = VOXEL_EDITS)]
-    edits: Outbox<SetVoxels>,
-    queue: Arc<Mutex<Vec<SetVoxels>>>,
+    #[output]
+    edits: okami_block::Out<okami_sim::Messages<SignalMail>>,
+    queue: Arc<Mutex<Vec<SignalMail>>>,
 }
 
 #[okami_block::block]
 impl Block for Editor {
     fn process(&mut self, io: &Io) {
         for edit in self.queue.lock().unwrap().drain(..) {
-            io.send(self.edits, edit);
+            io.write(self.edits).send(edit);
         }
     }
 }
@@ -112,7 +113,7 @@ struct Game {
     ws: okami_block::Workstream,
     grid: Entity,
     log: Log,
-    queue: Arc<Mutex<Vec<SetVoxels>>>,
+    queue: Arc<Mutex<Vec<SignalMail>>>,
 }
 
 fn game(grid: VoxelGrid, rebuild_after: u32) -> Game {
@@ -126,7 +127,7 @@ fn game(grid: VoxelGrid, rebuild_after: u32) -> Game {
         e
     };
     let log: Log = Arc::default();
-    let queue: Arc<Mutex<Vec<SetVoxels>>> = Arc::default();
+    let queue: Arc<Mutex<Vec<SignalMail>>> = Arc::default();
     let mut types = VoxelTypes::default();
     let l = log.clone();
     types.brush("crate", 1, move || CrateBrush {
@@ -139,7 +140,7 @@ fn game(grid: VoxelGrid, rebuild_after: u32) -> Game {
     types.brush_fn("wall", 1, |e| vec![MadeEntity::new("cube").with(Made(e.cell, 1))]);
     types.chunk_generator::<Walls>(|_, chunk| vec![MadeEntity::new("count").with(Count(chunk.painted().count()))]);
     let settings = SimSettings { deltas: 1000, fixed_dt: Some(0.1), ..SimSettings::default() };
-    let editor = okami_sim::GameBlock::new("editor", Editor { edits: Outbox::default(), queue: queue.clone() });
+    let editor = okami_sim::GameBlock::new("editor", Editor { edits: okami_block::Out::default(), queue: queue.clone() });
     let parallel = SimParallel::default().with_voxels(types).with_game([editor]);
     let ws = okami_sim::workstream_with_parallel(&settings, &ecs, parallel).unwrap();
     Game { ecs, ws, grid: entity, log, queue }
@@ -237,15 +238,15 @@ fn neighbours_within_reach_hear_changes_and_make_themselves_again() {
     let mut g = game(maze(), 1);
     g.ws.step();
     // Next to the crate (reach 1): it hears it and makes itself again.
-    g.queue.lock().unwrap().push(SetVoxels { grid: g.grid, cells: vec![(IVec3::new(6, 1, 5), 1)] });
+    g.queue.lock().unwrap().extend([SignalMail::paint(g.grid, IVec3::new(6, 1, 5), 1, g.grid)]);
     g.ws.step(); // the editor block sends
-    g.ws.step(); // the keeper applies it
+    g.ws.step(); // its brushes hear of it
     let log = g.log.lock().unwrap().clone();
     assert_eq!(log.last().unwrap(), "NeighbourChanged { at: IVec3(6, 1, 5), was: 0, now: 1 } [5, 0, 5]", "{log:?}");
     assert_eq!(of_cell(&g, IVec3::new(5, 0, 5), "box"), Some(Made(IVec3::new(5, 0, 5), 2)));
     assert!(of_cell(&g, IVec3::new(6, 1, 5), "cube").is_some());
     // Out of reach: not heard.
-    g.queue.lock().unwrap().push(SetVoxels { grid: g.grid, cells: vec![(IVec3::new(7, 0, 5), 1)] });
+    g.queue.lock().unwrap().extend([SignalMail::paint(g.grid, IVec3::new(7, 0, 5), 1, g.grid)]);
     g.ws.step();
     g.ws.step();
     assert_eq!(g.log.lock().unwrap().len(), log.len());
@@ -260,7 +261,7 @@ fn chunks_build_after_rebuild_after_edits() {
     g.ws.step();
     assert_eq!(count(&g), [3], "a new grid builds every chunk");
     let edit = |g: &mut Game, cell: IVec3| {
-        g.queue.lock().unwrap().push(SetVoxels { grid: g.grid, cells: vec![(cell, 1)] });
+        g.queue.lock().unwrap().extend([SignalMail::paint(g.grid, cell, 1, g.grid)]);
         g.ws.step();
         g.ws.step();
     };
@@ -316,7 +317,7 @@ fn an_override_is_the_made_entity_and_its_own_components_win() {
     assert_eq!(lid.2, o, "the lid under the override");
 
     // Made again (a neighbour changed): the same entity, still its own Made.
-    g.queue.lock().unwrap().push(SetVoxels { grid: g.grid, cells: vec![(IVec3::new(6, 0, 5), 1)] });
+    g.queue.lock().unwrap().extend([SignalMail::paint(g.grid, IVec3::new(6, 0, 5), 1, g.grid)]);
     g.ws.step();
     g.ws.step();
     assert!(g.log.lock().unwrap().last().unwrap().starts_with("NeighbourChanged"));
@@ -325,7 +326,7 @@ fn an_override_is_the_made_entity_and_its_own_components_win() {
     assert_eq!(made(&g).into_iter().filter(|m| m.1 == "box" || m.1 == "lid").count(), 2);
 
     // Erased at run time: it goes with its cell.
-    g.queue.lock().unwrap().push(SetVoxels { grid: g.grid, cells: vec![(IVec3::new(5, 0, 5), 0)] });
+    g.queue.lock().unwrap().extend([SignalMail::paint(g.grid, IVec3::new(5, 0, 5), 0, g.grid)]);
     g.ws.step();
     g.ws.step();
     assert!(!g.ecs.world().contains(o));

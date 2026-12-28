@@ -1,8 +1,9 @@
 //! The **simulation** (design/blocks.md §8, decision 27): the `sim`
 //! workstream, on a thread of its own, steps the world (an ECS) and mails
 //! a [`RenderDelta`] (what changed in the scene since its previous one) to
-//! the render workstream each step. It runs one step ahead of the
-//! renderer: sim step N+1 runs while frame N is drawn.
+//! the render workstream each step. Played alone ([`Timing::Variable`], drawn
+//! here) it runs one step ahead of the renderer: sim step N+1 runs while frame
+//! N is drawn.
 //!
 //! ```text
 //!  sim thread                                             render thread
@@ -29,6 +30,10 @@
 //!   n − 1 steps ahead of the renderer. Nothing allocates per step once
 //!   they all exist (but values that own memory): applied deltas come back
 //!   emptied and are refilled.
+//! - **Two timings** ([`Timing`]), changed while it runs by mail to
+//!   [`TIMING`]: a step per frame drawn, or, for multiplayer, ticks by the
+//!   clock (`server_tick_rate`), the renderer drawing between them. What's said
+//!   here of circulating and pacing is the first's.
 //! - **Pacing is the return mail:** vsync slows the renderer, which
 //!   returns deltas more slowly, which slows the sim. The sim's rate
 //!   follows the display's.
@@ -47,9 +52,14 @@
 //! deltas = 2                       # deltas in circulation: the sim runs up to deltas − 1 steps ahead
 //! max_dt = 0.1                     # longest step, in seconds (a stall doesn't become one huge step)
 //! fixed_dt = 0.02                  # optional: every step this long, whatever the clock says
+//! server_tick_rate = 60.0          # ticks a second in multiplayer, unless a server says another
+//! max_players = 4                  # how many can play together, whoever hosts too
 //! scene = "scenes/main.scene.toml" # optional: the scene to start with (content must come first)
 //! clear_color = [0.02, 0.02, 0.04] # linear RGB behind everything
 //! ```
+
+// `#[behaviour]`'s code names this crate `::okami_sim`: here too.
+extern crate self as okami_sim;
 
 mod animate;
 mod behaviour_blocks;
@@ -60,21 +70,29 @@ pub mod collision;
 pub mod csg;
 pub mod kinematic;
 pub mod layers;
+mod messages;
 mod module;
+mod multiplayer;
 mod navigation;
+mod players;
 pub mod play;
+mod remote;
 mod scene2d;
+mod follow;
+mod share;
+mod rust_behaviours;
+mod signals;
 pub mod visualizers;
 pub mod voxel;
 
 pub use animate::Animate;
 pub use behaviour_blocks::{BehaviourBlocks, BlockArgs, BlockContext, BlockWrites, NewTimeline};
-pub use behaviours::{MAX_WAVES, RunBehaviours, SIGNALS, SignalMail, TimelineEnd};
+pub use behaviours::{MAX_WAVES, RunBehaviours, Started, TimelineEnd};
 pub use blocks::{
-    BlockFactory, DefaultScene, GameBlock, Publish, SimBegin, SimParallel, SimRoot, SceneClock, StepClock, workstream, workstream_with,
+    BlockFactory, DefaultScene, GameBlock, Publish, SimBegin, SimParallel, SimRoot, SceneClock, SceneTime, StepClock, TickClock, workstream, workstream_with,
     workstream_with_parallel,
 };
-pub use clicks::{CLICKS, Click, Clicks, MOUSE_MOVE, MOUSE_RAY, MouseMove};
+pub use clicks::{CLICKS, Click, Clicks, MOUSE_MOVE, MOUSE_RAY, SEEN_THROUGH, MouseMove};
 pub use collision::{
     ALL_LAYERS, COLLIDER_CHANGES, COLLISION_WORLD, Collider, Collider2D, ColliderChanges, ColliderShape, ColliderShape2D,
     Collision, CollisionWorldKeeper, DEPTH_2D, RayHit, SceneCollision, effective_collider, flattened,
@@ -83,12 +101,89 @@ pub use layers::{
     CollisionLayers, LayerSettings, MAX_COLLISION_LAYERS, declare_collision_layers, declared_collision_layers, default_mask,
 };
 pub use kinematic::{BodyInput, KinematicBody, KinematicContact, KinematicMotion, MoveKinematicBodies, move_bodies, BodyCommand, BodyCommandLinks, BodyCommands};
+pub use messages::{MessageLinks, Messages};
 pub use module::{Game, GameFn, SimModule, SimSettings};
 pub use csg::{object_solid, object_solid_cached, registered_face_types, Csg, CsgKeeper, CsgMade, HIDE_BRUSH_MADE, CsgShape, Face, FaceBrush, FaceBrushTypes, FaceMade, FaceUv, MaterialBrush};
-pub use navigation::{NavEdge, NavGraph, NavPath};
+pub use multiplayer::{MULTIPLAYER, MULTIPLAYER_REQUESTS, Multiplayer, MultiplayerMode, MultiplayerRequest};
+pub use navigation::{NavCosts, NavEdge, NavGraph, NavIndex, NavKeeper, NavNode, NavPath, NavSearch, NavStep, StepCost};
 pub use scene2d::Scene2D;
+pub use rust_behaviours::{registered_behaviours, BehaviourData, BehaviourInfo, Cx, FromSignal, Heard, Keep, Later, Playing, RustBehaviour, Sender, Then, Until};
+pub use remote::{CLIENTS_INPUT, PLAYERS_INPUT, PlayersInput, StepInput};
+pub use follow::{Follow, FollowHost, INPUT_SPARE, InputSpare, Prediction};
+pub use share::{HOSTS_STATE, SHARED_STATE, STATE_HELD, SceneState, ShareState, SharedScene, StateHeld};
+pub use players::{PLAYERS, PlayerChange, Players, ROLE};
+pub use signals::{PLAYER_INPUT, PlayerInput, PlayerSignals, SIGNALS, SignalMail, To};
+/// For `#[behaviour]`'s code.
+#[doc(hidden)]
+pub use {okami_ecs, serde};
+/// `#[behaviour]`: a behaviour written in Rust (docs/design/rust-behaviours.md), instead of as a
+/// graph in a scene file. It goes on a struct, and on its `impl`:
+///
+/// ```
+/// use okami_sim::{BehaviourEnum, Cx, Sender, behaviour};
+///
+/// #[derive(Debug, Clone, Copy, PartialEq, Eq, BehaviourEnum)]
+/// enum Signal {
+///     Open,
+///     Opened,
+///     Close,
+/// }
+///
+/// /// Opens when it's told to, and closes by itself.
+/// #[behaviour]
+/// pub struct Door {
+///     /// Seconds it stays open.
+///     pub open_for: f32,
+///     #[state]
+///     open: bool,
+/// }
+///
+/// impl Default for Door {
+///     fn default() -> Self {
+///         Self { open_for: 2.0, open: false }
+///     }
+/// }
+///
+/// #[behaviour]
+/// impl Door {
+///     #[on(Signal::Open)]
+///     async fn open(&mut self, cx: &mut Cx, by: Sender) {
+///         if self.open {
+///             return;
+///         }
+///         self.open = true;
+///         cx.play_animation("open");
+///         cx.wait(self.open_for).await;
+///         cx.play_animation("close");
+///         self.open = false;
+///         cx.send(by.0, Signal::Opened);
+///     }
+/// }
+/// ```
+///
+/// Given to the sim by [`Game::behaviour`] (`game.behaviour::<Door>("Door")?`), an entity has one by
+/// `[entity.Door]`, with `open_for = 3.0` or whatever else isn't as its `Default` has it.
+///
+/// **The struct** is a component. Its fields are the behaviour's variables, each something it can
+/// [`Keep`]; those marked `#[state]` are for itself, and editors don't show them. It gets `Clone`, `PartialEq`,
+/// `Serialize`, `Deserialize` and `Component` from this; `Default` is for you to write or derive.
+///
+/// **Its functions** are `fn name(&mut self, cx: &mut Cx, ...)`. `#[on(...)]` says what calls one: `start` (once, first),
+/// `tick` (every step), `click`, `mouse_move`, `key`, `text`, or a signal of the game's. The rest of its
+/// arguments are read from what it hears ([`FromSignal`]). Any others are its own.
+///
+/// **An `async fn`** can wait: `.await` a time ([`Cx::wait`]), a timeline ([`Cx::play`]) or a signal
+/// ([`Cx::signal`]). When it goes on, `self` and what `cx` reads are as they are by then. Several can
+/// be waiting at once, also of one function. If the entity goes, what's left never runs. Calling one (`self.open(cx, by)`)
+/// starts it, up to its first wait. There's no future in it: the macro cuts it at its waits into plain data, so
+/// that a wait can be gone back to and sent to others playing. Hence what's asked of it:
+///
+/// - a wait stands by itself: `x.await;` or `let by: Entity = x.await;`;
+/// - a variable needed after one has its type written, one that can be [kept](Keep) (no references);
+/// - `if`, `match`, `while` and `loop` can have waits in them, `for` can't.
+pub use okami_behaviour::behaviour;
 /// What a game's behaviour blocks are described and given with.
-pub use okami_behaviour::{self, BehaviourEnum, SignalName, Value as BehaviourValue, catalogue as behaviour_catalogue};
+pub use okami_behaviour::{self, BehaviourEnum, NavAlgorithm, SignalName, Value as BehaviourValue, catalogue as behaviour_catalogue};
 
 use okami_block::Tag;
 use okami_visual::RenderDelta;
@@ -104,10 +199,13 @@ pub struct SimStep {
     pub index: u64,
     /// Seconds since the previous step began (0 for the first step),
     /// measured after waiting for a delta and clamped to `max_dt` (or
-    /// `fixed_dt`).
+    /// `fixed_dt`, or a tick's).
     pub dt: f32,
     /// The sum of every step's `dt`, in seconds.
     pub time: f64,
+    /// Steps are all as long now (a fixed tick), so one gone back to is this
+    /// `index` again. Else each is only itself.
+    pub numbered: bool,
 }
 
 /// The scene's step: what game blocks request, with
@@ -136,14 +234,53 @@ pub const CHANGE_SCENE: Tag<ChangeScene> = Tag::named("okami_sim::change_scene")
 /// What's playing goes on until the scene has loaded; then, in one step, every
 /// entity goes and the scene is made. One that doesn't load changes nothing
 /// (the log says why).
+///
+/// Which scene is played is the host's to say: on its clients
+/// ([`okami_ecs::Role::Client`]) the game's own changes do nothing, only the
+/// host's ([`from_host`](Self::from_host)).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChangeScene {
     pub scene: String,
+    /// The host plays it now, and it's the scene's play of that number ([`ScenePlay`]).
+    pub from_host: Option<u64>,
 }
+
+/// On a scene's root: which play of a scene it is, counted from the program's start; on a
+/// client, as the host counts. The same scene started again is another, so what's
+/// said of the one before isn't taken for this one's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ScenePlay {
+    pub number: u64,
+    /// It follows a host's, whose number that is.
+    pub from_host: bool,
+    /// Its ticks are numbered as the host's: from the host's first state of it on.
+    pub in_step: bool,
+}
+
+impl okami_ecs::Component for ScenePlay {}
+
+/// A scene started being played.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScenePlaying {
+    /// Its content path.
+    pub scene: String,
+    /// Which play that is ([`ScenePlay`]).
+    pub play: u64,
+}
+
+/// Each scene as it starts being played: from
+/// [`DefaultScene`], for whoever asks (`#[inbox(requests = SCENE_PLAYING)]`: the
+/// network, to tell who joined).
+pub const SCENE_PLAYING: Tag<ScenePlaying> = Tag::named("okami_sim::scene_playing");
 
 impl ChangeScene {
     pub fn to(scene: impl Into<String>) -> Self {
-        Self { scene: scene.into() }
+        Self { scene: scene.into(), from_host: None }
+    }
+
+    /// The host's: the one its clients follow, its `play`th.
+    pub fn from_host(scene: impl Into<String>, play: u64) -> Self {
+        Self { scene: scene.into(), from_host: Some(play) }
     }
 }
 
@@ -161,6 +298,43 @@ pub const START_SCENE: Tag<Option<okami_visual::okami_asset::Resource<okami_ecs:
 /// End phase, which hands it to database store to fill next (`None`: one of the
 /// first steps, before any came back).
 pub const EMPTY_RENDER_DELTA: Tag<Option<RenderDelta>> = Tag::named("okami_sim::empty_render_delta");
+
+/// When the sim steps ([`SimBegin`]); changed while it runs by mail to [`TIMING`].
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub enum Timing {
+    /// A step per frame drawn, as long as the last really took: the least
+    /// lag. For a game played alone.
+    #[default]
+    Variable,
+    /// Ticks by the clock, each exactly as long, whatever the display does;
+    /// the renderer draws between the last two (docs/design/multiplayer.md
+    /// §1). For a server and its clients, who must step alike.
+    Fixed {
+        /// Ticks a second, from 1 to 1000: a client's are its server's.
+        /// `None`: the project's (`[modules.sim] server_tick_rate`).
+        rate: Option<f64>,
+    },
+}
+
+/// Where the sim hears how to time its steps from now on: a game that joins
+/// or leaves a server mails a [`Timing`]
+/// (`#[outbox(requests = TIMING)] timing: Outbox<Timing>`).
+pub const TIMING: Tag<Timing> = Tag::named("okami_sim::timing");
+
+/// What a step is, from the Begin phase to the End phase ([`STEP_KIND`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub enum StepKind {
+    /// Nothing to do: no tick is due, or no delta came back.
+    #[default]
+    None,
+    /// One for the next frame drawn ([`Timing::Variable`]).
+    Frame,
+    /// A tick ([`Timing::Fixed`]): when it was due, and how long they are.
+    Tick { due: okami_core::Instant, period: std::time::Duration },
+}
+
+/// What this step is, for the End phase, which tells the renderer.
+pub const STEP_KIND: Tag<StepKind> = Tag::named("okami_sim::step_kind");
 
 /// Make the `sim` module available to `config/engine.toml`.
 pub fn register(registry: &mut okami_engine::Registry) {
@@ -186,6 +360,9 @@ pub fn register_components() {
     if let Err(err) = registry.add_with_defaults::<NavGraph>("NavGraph") {
         log::warn!("NavGraph: {err}");
     }
+    if let Err(err) = registry.add_with_defaults::<NavNode>("NavNode") {
+        log::warn!("NavNode: {err}");
+    }
     if let Err(err) = registry.add_with_defaults::<voxel::VoxelGrid>("VoxelGrid") {
         log::warn!("VoxelGrid: {err}");
     }
@@ -204,6 +381,9 @@ pub fn register_components() {
     if let Err(err) = registry.add::<voxel::BrushOverride>("BrushOverride") {
         log::warn!("BrushOverride: {err}");
     }
+    // Made while playing, and sent to others.
+    let state = [registry.add_state::<KinematicMotion>("KinematicMotion"), registry.add_state::<SceneTime>("SceneTime"), registry.add_state::<TimelineEnd>("TimelineEnd"), registry.add_state::<NavEdge>("NavEdge")];
+    state.into_iter().filter_map(Result::err).for_each(|err| log::warn!("{err}"));
     // Dumps write what the brushes made, not the grid (it would make them
     // again on load: design/brushes.md §5).
     // Painted, not typed: Properties doesn't show them (design/brushes.md §4).

@@ -116,7 +116,7 @@ impl Block for MeshPrep {
             if !meshes.get(mesh_key).is_some_and(|m| !m.skinned) {
                 continue;
             }
-            let values = values.map_or(&[][..], |v| &v.0);
+            let values = values.as_ref().map_or(&[][..], |v| &v.0[..]);
             let key =
                 BatchKey { blended: material.blended(), shader: material.shader, material: material_key, mesh: mesh_key };
             let instance = InstanceRaw {

@@ -75,6 +75,9 @@ struct Instance {
     module: Box<dyn Module>,
 }
 
+/// The most steps a workstream takes in a round.
+const STEPS_A_ROUND: usize = 8;
+
 /// A workstream stepped in rounds ([`Schedule::Turn`]).
 struct Turn {
     stage: Stage,
@@ -152,6 +155,8 @@ pub struct Runtime {
     project: Project,
     clock: Clock,
     engine: Arc<Mutex<Engine>>,
+    /// The registry's.
+    controllers: crate::Controllers,
     modules: Vec<Instance>,
     failed: Vec<ModuleFailure>,
     /// Workstreams waiting for their threads (until startup succeeded).
@@ -184,6 +189,7 @@ impl Runtime {
             project,
             clock: Clock::new(),
             engine: Arc::new(Mutex::new(Engine::new())),
+            controllers: registry.controllers().clone(),
             modules: Vec::new(),
             failed: Vec::new(),
             scheduled: Vec::new(),
@@ -391,10 +397,18 @@ impl Runtime {
 
     /// One round: step every workstream that
     /// takes turns once, in order, on this thread. What the sim sends is
-    /// drawn in the same round. Those that have finished are left out.
+    /// drawn in the same round. Those that have finished are left out. One
+    /// that asks ([`STEP_AGAIN`](okami_block::STEP_AGAIN): a sim with several
+    /// ticks due) steps again before the next, a few times at most: if its
+    /// steps take longer than they stand for, it would never be done.
     pub fn round(&mut self) {
         for turn in self.turns.iter_mut().filter(|turn| !turn.is_finished()) {
-            turn.workstream.step();
+            for _ in 0..STEPS_A_ROUND {
+                turn.workstream.step();
+                if !turn.workstream.step_again() {
+                    break;
+                }
+            }
         }
     }
 
@@ -571,7 +585,7 @@ impl Runtime {
     }
 
     fn context<'a>(&'a self, name: &'a str) -> Context<'a> {
-        Context { name, project: &self.project, clock: self.clock, engine: &self.engine }
+        Context { name, project: &self.project, clock: self.clock, engine: &self.engine, controllers: &self.controllers }
     }
 
     fn fail(&mut self, module: &str, phase: &str, error: String) {

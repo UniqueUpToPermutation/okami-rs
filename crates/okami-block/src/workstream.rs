@@ -331,7 +331,18 @@ impl Workstream {
     /// block, phased or not, is `true`. Without one: `false`, the
     /// workstream has finished. Never allocates.
     pub fn should_loop(&self) -> bool {
-        self.graph.layout.should_loop.iter().any(|&port| {
+        self.any_true(&self.graph.layout.should_loop)
+    }
+
+    /// Whether the last step asked for another in the same round: a `bool`
+    /// output tagged [`STEP_AGAIN`](crate::STEP_AGAIN) is `true`. For whoever
+    /// steps workstreams in turn.
+    pub fn step_again(&self) -> bool {
+        self.any_true(&self.graph.layout.step_again)
+    }
+
+    fn any_true(&self, ports: &[u32]) -> bool {
+        ports.iter().any(|&port| {
             let Some(slot) = self.graph.slots.get(self.graph.port_slot[port as usize] as usize) else { return false };
             slot.try_borrow().ok().and_then(|v| v.downcast_ref::<bool>().copied()).unwrap_or(false)
         })

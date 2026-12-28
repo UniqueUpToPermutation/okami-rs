@@ -3,16 +3,16 @@
 //! okami-engine's `Runtime`, each on a thread of its own, as a game's are.
 //!
 //! ```text
-//!  stdin    ReadStdin: a line per step ──mail──▶ network            (not joined: see below)
-//!  network  commands in, events and snapshots out (okami-preview's)
-//!  editor   AwaitEditor → database load, the editor's blocks, database store → PublishFrame
-//!           (crate::blocks), on the play's world
-//!  render   the renderer, offscreen, ending in Readback (okami_preview::viewport)
-//!  encode   frames as JPEG ──mail──▶ network (okami-preview's)
+//!  stdin        ReadStdin: a line per step ──mail──▶ vscode-link            (not joined: see below)
+//!  vscode-link  commands in, events and snapshots out (okami-preview's)
+//!  editor       AwaitEditor → database load, the editor's blocks, database store → PublishFrame
+//!               (crate::blocks), on the play's world
+//!  render       the renderer, offscreen, ending in Readback (okami_preview::viewport)
+//!  encode       frames as JPEG ──mail──▶ vscode-link (okami-preview's)
 //! ```
 //!
 //! Its [`update`](Module::update), on the main thread, publishes the
-//! engine's structure to VS Code (through the network) when it changes, as
+//! engine's structure to VS Code (through the link) when it changes, as
 //! the runtime does for a game.
 //!
 //! Reading stdin can't be interrupted on every platform, so the `stdin`
@@ -29,10 +29,10 @@ use std::{
 
 use okami_block::{Engine, In, Inbox, Outbox, Phase, Phased, Workstream, WorkstreamId};
 use okami_ecs::{Ecs, EcsParallel, Prefab};
-use okami_engine::{Configure, Context, Module, ModuleError, Schedule};
+use okami_engine::{Configure, Context, Controllers, Module, ModuleError, Schedule};
 use okami_preview::{
     encode::add_encoder,
-    network::{ReadStdin, Threads, NetworkMail, add_network, add_reader},
+    vscode_link::{ReadStdin, Threads, VsCodeMail, add_vscode_link, add_reader},
 };
 use okami_protocol::scene::TabCommand;
 use okami_visual::{
@@ -60,8 +60,8 @@ pub struct EditorHandles {
     /// The tabs' pictures, added and taken away: to the renderer's
     /// `Target` (`render_ports`' `targets`).
     pub targets: Outbox<okami_visual::TargetMail>,
-    /// What it says, for the network.
-    pub events: Outbox<NetworkMail>,
+    /// What it says, for the link.
+    pub events: Outbox<VsCodeMail>,
     /// The frames drawn, for the encoder.
     pub drawn: Outbox<Image>,
     /// By hand: ask for a frame this step.
@@ -74,16 +74,14 @@ pub struct EditorHandles {
 /// `""` first (`None`: none, tabs come by `open`), its scenes' background
 /// and whether it shows icons (`look`). It's built on the play workstream's world,
 /// if the engine has one (the sim's, `play`: ▶ hands it the world), else
-/// on a world of its own (nothing to play). `quit`: set when the scene
-/// editor says `quit`.
+/// on a world of its own (nothing to play).
 pub fn add_editor(
     engine: &mut Engine,
     viewport: Viewport,
     scene: Option<&str>,
     render_module: &str,
     look: EditorLook,
-    quit: Arc<AtomicBool>,
-    pace: Pace,
+    run: EditorRun,
 ) -> Result<EditorHandles, ModuleError> {
     let play = engine.workstreams().find(|(_, label)| *label == okami_sim::play::WORKSTREAM).map(|(id, _)| id);
     let play_parts = play.and_then(|id| {
@@ -119,7 +117,7 @@ pub fn add_editor(
         clear_color: { let [r, g, b] = look.clear_color; Vec4::new(r, g, b, 1.0) },
     };
     let root = Phased::new(
-        EditorBegin::new(AwaitEditor::new(quit, pace, ecs.clone(), can_play, scene.filter(|s| !s.is_empty()).map(str::to_owned)), viewport, render_module.to_owned(), voxel_kinds),
+        EditorBegin::new(AwaitEditor::new(run.quit, run.pace, ecs.clone(), can_play, scene.filter(|s| !s.is_empty()).map(str::to_owned)), viewport, render_module.to_owned(), voxel_kinds, run.controllers),
         EcsParallel::new(&ecs, EditorParallel::new(parts)),
         EditorEnd::new(PublishFrame::new(ecs.clone())),
     )
@@ -138,6 +136,15 @@ pub fn add_editor(
     let events = engine.get(say)?.mail;
     let drawn = engine.get(send)?.frames;
     Ok(EditorHandles { id, ecs, commands, frames, unsent, targets, events, drawn, ask_frame })
+}
+
+/// How the editor runs.
+pub struct EditorRun {
+    /// Set when the scene editor says `quit`.
+    pub quit: Arc<AtomicBool>,
+    pub pace: Pace,
+    /// The game's, for what's played.
+    pub controllers: Controllers,
 }
 
 /// How the editor's scenes look: their background, and the editor's icons.
@@ -174,7 +181,7 @@ const JPEG_QUALITY: u8 = 85;
 /// What the module talks through, and what it tells the helper.
 pub struct EditorIo {
     /// Where commands come from (stdin; `None`: nothing reads, for tests
-    /// that post to the network themselves).
+    /// that post to the link themselves).
     pub input: Option<Box<dyn BufRead + Send>>,
     /// Where events, frames and snapshots go (stdout).
     pub output: Box<dyn Write + Send>,
@@ -198,8 +205,8 @@ pub struct EditorIo {
 /// See the [module docs](self).
 pub struct EditorModule {
     io: Option<EditorIo>,
-    /// The network's inbox, for snapshots and logged errors.
-    mail: Option<okami_block::MailSender<NetworkMail>>,
+    /// The link's inbox, for snapshots and logged errors.
+    mail: Option<okami_block::MailSender<VsCodeMail>>,
     published: Option<u64>,
     stdin: Option<WorkstreamId>,
     threads: Threads,
@@ -226,12 +233,13 @@ impl Module for EditorModule {
         let viewport = Viewport::new(SIZE)?;
         let mut engine = cx.engine();
         let (render, _readback) = add_render(&mut engine, &viewport, &io.render.settings)?;
-        if let Some(run) = io.thumbnails {
+        if let Some(thumbnails) = io.thumbnails {
             // The scene thumbnails: the driver in VS Code's place, the
             // scenes as the game draws them (no icons).
             let look = EditorLook { clear_color: io.clear_color, icons: false };
-            let editor = add_editor(&mut engine, viewport, None, &io.render.name, look, io.quit.clone(), Pace::Live)?;
-            let shots = crate::thumbnails::add_shots(&mut engine, run, io.quit)?;
+            let run = EditorRun { quit: io.quit.clone(), pace: Pace::Live, controllers: cx.controllers().clone() };
+            let editor = add_editor(&mut engine, viewport, None, &io.render.name, look, run)?;
+            let shots = crate::thumbnails::add_shots(&mut engine, thumbnails, io.quit)?;
             let ports = okami_preview::viewport::render_ports(&engine, render)?;
             engine.connect_mail(ports.views, editor.frames)?;
             engine.connect_mail(editor.targets, ports.targets)?;
@@ -244,30 +252,31 @@ impl Module for EditorModule {
             }
             return Ok(());
         }
-        let network = add_network::<TabCommand>(&mut engine, io.output, io.app)?;
-        let encoder = add_encoder(&mut engine, JPEG_QUALITY, network.inbox)?;
+        let link = add_vscode_link::<TabCommand>(&mut engine, io.output, io.app)?;
+        let encoder = add_encoder(&mut engine, JPEG_QUALITY, link.inbox)?;
         if let Some(input) = io.input {
-            self.stdin = Some(add_reader(&mut engine, network.inbox, ReadStdin::from(input))?);
+            self.stdin = Some(add_reader(&mut engine, link.inbox, ReadStdin::from(input))?);
         }
 
         // Content and the sim (its play) are configured already: the
         // editor loads through one, and plays on the other's world.
+        let run = EditorRun { quit: io.quit, pace: Pace::Live, controllers: cx.controllers().clone() };
         let editor =
-            add_editor(&mut engine, viewport, Some(&io.scene), &io.render.name, EditorLook::editing(io.clear_color), io.quit, Pace::Live)?;
+            add_editor(&mut engine, viewport, Some(&io.scene), &io.render.name, EditorLook::editing(io.clear_color), run)?;
         let id = editor.id;
-        engine.connect_mail(network.commands, editor.commands)?;
+        engine.connect_mail(link.commands, editor.commands)?;
         let ports = okami_preview::viewport::render_ports(&engine, render)?;
         engine.connect_mail(ports.views, editor.frames)?;
         engine.connect_mail(editor.targets, ports.targets)?;
         engine.connect_mail(encoder.unsent, editor.unsent)?;
-        engine.connect_mail(editor.events, network.inbox)?;
+        engine.connect_mail(editor.events, link.inbox)?;
         engine.connect_mail(editor.drawn, encoder.frames)?;
 
-        crate::ERRORS.connect(network.mail.clone());
-        self.mail = Some(network.mail);
-        let (network, encoder) = (network.id, encoder.id);
+        crate::ERRORS.connect(link.mail.clone());
+        self.mail = Some(link.mail);
+        let (link, encoder) = (link.id, encoder.id);
         drop(engine);
-        for (label, id) in [("network", network), ("encode", encoder), ("render", render), ("editor", id)] {
+        for (label, id) in [("vscode-link", link), ("encode", encoder), ("render", render), ("editor", id)] {
             cx.schedule(label, id, Schedule::Thread);
         }
         Ok(())
@@ -287,7 +296,7 @@ impl Module for EditorModule {
             && self.published != Some(engine.revision())
         {
             self.published = Some(engine.revision());
-            mail.send(NetworkMail::Publish(Arc::new(engine.snapshot())));
+            mail.send(VsCodeMail::Publish(Arc::new(engine.snapshot())));
         }
     }
 

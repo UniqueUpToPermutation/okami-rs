@@ -20,7 +20,7 @@
 use std::collections::HashMap;
 
 use okami_asset::{AssetKey, Material, Resource};
-use okami_ecs::{Component, ComponentError, ComponentRegistry, DatabaseDelta, Query, WorldTransform};
+use okami_ecs::{Component, ComponentError, ComponentRegistry, DatabaseDelta, Query, Shown, WorldTransform};
 use glam::Vec4;
 
 use crate::{
@@ -135,6 +135,7 @@ pub fn register_components(registry: &mut ComponentRegistry) -> Result<(), Compo
     registry.add::<TextDraw>("TextDraw")?;
     registry.add::<TextString>("TextString")?;
     registry.add::<Pose>("Pose")?;
+    registry.add_state::<InstanceValues>("InstanceValues")?;
     registry.add_with_defaults::<Camera>("Camera")?;
     registry.add_with_defaults::<CullCamera>("CullCamera")?;
     registry.add::<Sky>("Sky")?;
@@ -225,6 +226,24 @@ impl InstanceValues {
 }
 
 impl Component for InstanceValues {}
+
+/// Each field by its name, and its numbers (one to four): for the state sent to others.
+impl serde::Serialize for InstanceValues {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_map(self.0.iter().map(|(name, value)| (name.text(), &value.data[..value.kind.components()])))
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for InstanceValues {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let fields = std::collections::BTreeMap::<String, Vec<f32>>::deserialize(deserializer)?;
+        let field = |(name, numbers): (String, Vec<f32>)| {
+            let value = ParamValue::from_numbers(&numbers).ok_or_else(|| serde::de::Error::invalid_length(numbers.len(), &"1 to 4 numbers"))?;
+            Ok((ParamName::intern(&name), value))
+        };
+        fields.into_iter().map(field).collect::<Result<_, _>>().map(Self)
+    }
+}
 
 /// What belongs to the whole scene, kept by the sim: one entity has it (a
 /// scene without one draws with the defaults). The camera and the sky are
@@ -318,10 +337,12 @@ pub type RenderSet = (
     crate::View,
     okami_ecs::Disabled,
     okami_ecs::Hidden,
+    okami_ecs::Editing,
     CullCamera,
     Sky,
     Light,
     Ambient,
+    okami_ecs::Jump,
 );
 
 /// What changed in the scene since the previous frame: the message from
@@ -330,28 +351,32 @@ pub type RenderSet = (
 pub type RenderDelta = DatabaseDelta<RenderSet>;
 
 // ---- what the renderer reads ----------------------------------------------------
+//
+// What moves or fades is read as it's `Shown`: between a sim's last two ticks, if they're
+// fixed (docs/design/multiplayer.md §1). Else, and in any other world, as it is.
 
 /// The scene-wide values (one match: the entity with them).
-pub type GlobalsQuery = Query<(RenderSceneGlobals, Option<MaterialValues>)>;
+pub type GlobalsQuery = Query<(Shown<RenderSceneGlobals>, Option<Shown<MaterialValues>>)>;
 /// Cameras, where their entities are, and which is chosen to look
 /// through ([`looked_through`](crate::looked_through)).
-pub type CameraQuery = Query<(Camera, Option<WorldTransform>, Option<crate::View>)>;
+pub type CameraQuery = Query<(Shown<Camera>, Option<Shown<WorldTransform>>, Option<crate::View>)>;
 /// Cameras culled from instead of the scene's (the first is used).
-pub type CullCameraQuery = Query<(CullCamera, Option<WorldTransform>)>;
+pub type CullCameraQuery = Query<(CullCamera, Option<Shown<WorldTransform>>)>;
 /// Skies (the first is drawn).
 pub type SkyQuery = Query<(Sky,)>;
 /// Ambient lights (the first is used).
 pub type AmbientQuery = Query<(Ambient,)>;
 /// Lights, where their entities are.
-pub type LightQuery = Query<(Light, Option<WorldTransform>)>;
+pub type LightQuery = Query<(Light, Option<Shown<WorldTransform>>)>;
 /// Static meshes.
-pub type MeshQuery = Query<(MeshDraw, Option<WorldTransform>, Option<InstanceValues>)>;
+pub type MeshQuery = Query<(Shown<MeshDraw>, Option<Shown<WorldTransform>>, Option<Shown<InstanceValues>>)>;
 /// Skinned meshes.
-pub type SkinnedQuery = Query<(SkinnedDraw, Option<WorldTransform>, Option<Pose>, Option<InstanceValues>)>;
+pub type SkinnedQuery =
+    Query<(Shown<SkinnedDraw>, Option<Shown<WorldTransform>>, Option<Shown<Pose>>, Option<Shown<InstanceValues>>)>;
 /// Sprites.
-pub type SpriteQuery = Query<(SpriteDraw, Option<WorldTransform>, Option<InstanceValues>)>;
+pub type SpriteQuery = Query<(Shown<SpriteDraw>, Option<Shown<WorldTransform>>, Option<Shown<InstanceValues>>)>;
 /// Texts (those that have a string).
-pub type TextQuery = Query<(TextDraw, TextString, Option<WorldTransform>, Option<InstanceValues>)>;
+pub type TextQuery = Query<(Shown<TextDraw>, TextString, Option<Shown<WorldTransform>>, Option<Shown<InstanceValues>>)>;
 
 #[cfg(test)]
 mod tests {
