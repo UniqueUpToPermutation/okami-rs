@@ -1775,6 +1775,9 @@ Design: [design/timeline.md](../design/timeline.md) §5.
   at a fixed width (`steady`: their widest text), so the bar doesn't
   jump. The names column is `names_width`, dragged
   by an edge hit-box over the ruler and rows.
+- **Stripes** (owner: as Blender's): every other gap between the ruler's
+  numbers is a faint vertical band behind the keys (`Window::bands`, by the
+  ruler's own `Window::step`), so they follow zoom and pan.
 - **Asks by kind:** `time { seconds, animation }` (the editor's
   `setTime`: sent to the helper as `time`, again when it restarts; a
   switch redraws Properties, whose `animated` marks are per animation),

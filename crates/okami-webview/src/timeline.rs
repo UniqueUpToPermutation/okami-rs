@@ -221,6 +221,27 @@ impl Window {
     fn time(&self, lanes: Rect, x: f32) -> f32 {
         self.start + (x - lanes.left()) / self.px_per_s
     }
+    /// The time between the ruler's numbers: room for each at this zoom.
+    fn step(&self) -> f32 {
+        [0.05, 0.1, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0, 30.0, 60.0]
+            .into_iter()
+            .find(|s| s * self.px_per_s >= 56.0)
+            .unwrap_or(120.0)
+    }
+    /// The vertical stripes over `area`: every other gap between the
+    /// ruler's numbers, from the second.
+    fn bands(&self, area: Rect) -> Vec<Rect> {
+        let step = self.step();
+        let first = (self.start / step).floor().max(0.0) as i64;
+        let last = (self.time(area, area.right()) / step).ceil() as i64;
+        (first..last)
+            .filter(|n| n % 2 == 1)
+            .map(|n| {
+                let x = |n: i64| self.x(area, n as f32 * step).clamp(area.left(), area.right());
+                Rect::from_min_max(pos2(x(n), area.top()), pos2(x(n + 1), area.bottom()))
+            })
+            .collect()
+    }
 }
 
 /// A key being dragged: where it is now.
@@ -864,8 +885,9 @@ impl TimelineApp {
             let t = self.snap(self.window.time(ruler, at.x), shift);
             self.set_time(t);
         }
-        self.draw_ruler(ui, ruler);
+        // First, so the ruler and the rows are drawn by the same window.
         self.zoom_and_pan(ui, ruler);
+        self.draw_ruler(ui, ruler);
 
         // The animation's rows, entities in the order the file first names them.
         let mut order: Vec<usize> = (0..self.rows.len()).filter(|&i| self.rows[i].animation == self.animation).collect();
@@ -874,6 +896,10 @@ impl TimelineApp {
 
         let lanes_top = ui.cursor().top();
         egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+            // Behind the rows, the gaps between them and the room below.
+            let view = ui.clip_rect();
+            let lanes = Rect::from_min_max(pos2(lanes_left, view.top()), pos2(lanes_left + lanes_width, view.bottom()));
+            self.draw_bands(ui.painter(), lanes, ui.visuals());
             let mut last_entity: Option<&str> = None;
             let rows = self.rows.clone();
             for &i in &order {
@@ -924,6 +950,14 @@ impl TimelineApp {
         }
     }
 
+    /// The stripes behind the keys (`Window::bands`), faint in any theme.
+    fn draw_bands(&self, painter: &egui::Painter, area: Rect, visuals: &egui::Visuals) {
+        let color = visuals.text_color().gamma_multiply(0.06);
+        for band in self.window.bands(area) {
+            painter.rect_filled(band, 0.0, color);
+        }
+    }
+
     /// Past the animation's length, in a lane or the ruler: shaded, its end
     /// a line.
     fn shade_past_end(&self, painter: &egui::Painter, area: Rect, visuals: &egui::Visuals) {
@@ -950,10 +984,7 @@ impl TimelineApp {
                 painter.line_segment([pos2(x, ruler.bottom() - 3.0), pos2(x, ruler.bottom())], visuals.widgets.noninteractive.bg_stroke);
             }
         }
-        let step = [0.05, 0.1, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0, 30.0, 60.0]
-            .into_iter()
-            .find(|s| s * self.window.px_per_s >= 56.0)
-            .unwrap_or(120.0);
+        let step = self.window.step();
         let first = (self.window.start / step).floor() as i64;
         let last = (to / step).ceil() as i64;
         for n in first.max(0)..=last {
@@ -1048,6 +1079,7 @@ impl TimelineApp {
         // The lane.
         let painter = ui.painter_at(lane);
         painter.rect_filled(lane, 0.0, visuals.extreme_bg_color.gamma_multiply(if i.is_multiple_of(2) { 1.0 } else { 0.8 }));
+        self.draw_bands(&painter, lane, &visuals);
         let Ok(track) = &row.track else {
             if let Some(error) = &error {
                 painter.text(lane.left_center() + vec2(8.0, 0.0), Align2::LEFT_CENTER, error, FontId::proportional(11.0), visuals.warn_fg_color);
@@ -1396,6 +1428,22 @@ keys = [{ time = 1, value = 3 }, { time = 0.5, value = 1 }]
         assert_eq!((app.playing, app.time), (false, 4.0), "at its length, past its last key");
         app.toggle_play();
         assert_eq!((app.playing, app.time), (true, 0.0), "played at its end: from the start");
+    }
+
+    /// The stripes are every other gap between the ruler's numbers, cut at
+    /// the lanes' edges, at any zoom.
+    #[test]
+    fn stripes_line_up_with_the_rulers_numbers() {
+        let area = Rect::from_min_max(pos2(200.0, 0.0), pos2(1000.0, 90.0));
+        let lefts = |start, px_per_s| -> Vec<(f32, f32)> {
+            Window { start, px_per_s }.bands(area).iter().map(|b| (b.left(), b.right())).collect()
+        };
+        // A number every 0.5 s, 100 px apart; 0 is 50 px in.
+        assert_eq!(lefts(-0.25, 200.0), [(350.0, 450.0), (550.0, 650.0), (750.0, 850.0), (950.0, 1000.0)]);
+        // Panned to 0.75 s: starts inside a stripe (0.5 to 1).
+        assert_eq!(lefts(0.75, 200.0)[..2], [(200.0, 250.0), (350.0, 450.0)]);
+        // Zoomed out, the numbers and the stripes are 1 s apart.
+        assert_eq!(lefts(0.0, 100.0)[0], (300.0, 400.0));
     }
 
     #[test]
