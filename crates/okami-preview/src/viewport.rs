@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use okami_block::{Block, Engine, In, Io, Out, Outbox, Ports, SHOULD_LOOP, Workstream, WorkstreamId};
 use okami_visual::{
-    FRAME, FrameInfo, FrameTargets, Gpu, OffscreenTarget, Passes, TARGET, Target,
+    FRAME, FrameInfo, FrameTargets, Gpu, OffscreenTarget, Passes, TARGET, Target, Wanted,
     runtime::{RenderSettings, root_with_end},
     wgpu,
 };
@@ -46,6 +46,9 @@ impl Viewport {
     }
 }
 
+/// What the inspector's previews' targets' names start with (`preview:<tab>`).
+pub const PREVIEW: &str = "preview:";
+
 /// Sends each frame the renderer drew back to whoever asked for it, as
 /// pixels.
 ///
@@ -58,7 +61,10 @@ impl Viewport {
 ///
 /// Every step it also mails `views`: the picture of every target a view
 /// was drawn into this step, named (the scene editor's tabs, each a named
-/// target: `TargetMail`); empty when none was drawn.
+/// target: `TargetMail`); empty when none was drawn. The inspector's
+/// previews' (targets named [`PREVIEW`]…) go out of `previews` instead, and
+/// a step that was only asked for the one's mails the other nothing, so
+/// neither is woken by the other's frames.
 #[derive(Ports)]
 pub struct Readback {
     viewport: Viewport,
@@ -72,6 +78,9 @@ pub struct Readback {
     /// Every drawn target's picture, once a step.
     #[outbox]
     pub views: Outbox<Vec<Image>>,
+    /// The previews' pictures, when any was asked for.
+    #[outbox]
+    pub previews: Outbox<Vec<Image>>,
     #[output(provides = SHOULD_LOOP)]
     pub again: Out<bool>,
 }
@@ -84,6 +93,7 @@ impl Readback {
             targets: In::default(),
             frames: Outbox::default(),
             views: Outbox::default(),
+            previews: Outbox::default(),
             again: Out::default(),
         }
     }
@@ -121,7 +131,22 @@ impl Block for Readback {
         if let Some(main) = main {
             io.send(self.frames, main);
         }
-        io.send(self.views, views);
+        let preview = |name: &str| name.starts_with(PREVIEW);
+        let (previews, views): (Vec<_>, Vec<_>) = views.into_iter().partition(|image| image.target.as_deref().is_some_and(preview));
+        let (mut asked, mut asked_previews, mut on_demand) = (false, false, false);
+        for (name, target) in targets.iter() {
+            on_demand |= target.wanted != Wanted::Always;
+            if target.wanted == Wanted::Asked {
+                *(if preview(name) { &mut asked_previews } else { &mut asked }) = true;
+            }
+        }
+        if asked_previews || !previews.is_empty() {
+            io.send(self.previews, previews);
+        }
+        // Without targets drawn on demand every step is an answer.
+        if asked || !on_demand || !views.is_empty() {
+            io.send(self.views, views);
+        }
     }
 }
 
@@ -155,14 +180,17 @@ pub fn add_render(
 /// the inbox named targets are added to and taken from ([`TargetMail`](okami_visual::TargetMail)).
 pub struct RenderPorts {
     pub views: Outbox<Vec<Image>>,
+    /// The previews' pictures ([`Readback::previews`]).
+    pub previews: Outbox<Vec<Image>>,
     pub targets: okami_block::Inbox<okami_visual::TargetMail>,
 }
 
 /// The [`RenderPorts`] of the render workstream `id` (made by [`add_render`]).
 pub fn render_ports(engine: &Engine, id: WorkstreamId) -> Result<RenderPorts, String> {
     let root = engine.root::<RenderRoot>(id).map_err(|err| err.to_string())?;
-    let views = engine.get(root.end).map_err(|err| err.to_string())?.views;
+    let end = engine.get(root.end).map_err(|err| err.to_string())?;
+    let (views, previews) = (end.views, end.previews);
     let begin = engine.get(root.begin).map_err(|err| err.to_string())?;
     let targets = engine.get(begin.target).map_err(|err| err.to_string())?.targets;
-    Ok(RenderPorts { views, targets })
+    Ok(RenderPorts { views, previews, targets })
 }

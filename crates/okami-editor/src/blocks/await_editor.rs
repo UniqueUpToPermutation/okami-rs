@@ -15,7 +15,7 @@ use okami_protocol::scene::{SceneCommand, SceneEvent, TabCommand, TabEvent};
 use okami_sim::play::{PLAYED, PlayFrame};
 
 use super::{
-    BEGIN_EVENTS, COMMANDS, DRAWN_FRAME, DUMP_PLAY, FRAME_DUE, PLAY_PHASE, PLAYED_CAMERA, PLAYED_FRAMES, Play, PlayPhase,
+    BEGIN_EVENTS, COMMANDS, DRAWN_FRAME, DUMP_PLAY, FRAME_DUE, FRAME_TABS, PLAY_PHASE, PLAYED_CAMERA, PLAYED_FRAMES, Play, PlayPhase,
     STEP_PLAY, tab_of_target,
 };
 use crate::Image;
@@ -76,8 +76,9 @@ pub enum Pace {
 /// **Tabs.** Every command names its tab ([`TabCommand`]). Each tab is
 /// paced on its own ([`TabPace`]: busy after its changes, idle every
 /// [`IDLE`], at most [`IN_FLIGHT`] frames not yet shown, none while
-/// hidden); a render step is due when any tab's frame is, and draws every
-/// tab (one step draws every view), but only the due tabs' pictures go
+/// hidden); a render step is due when any tab's frame is, and draws the
+/// due tabs (their targets are drawn on demand: `publish frame` asks for
+/// them), one a click picks in too, but only the due tabs' pictures go
 /// on. A tab's `open` is passed on at once (Begin's `viewport size` makes
 /// its picture, `tabs` its entity) and again with the tab's other commands
 /// of that step on the next, once its entity is in the world. ▶ plays
@@ -109,6 +110,8 @@ pub struct AwaitEditor {
     pub received: Out<Vec<TabCommand>>,
     #[output(provides = FRAME_DUE)]
     pub frame_due: Out<bool>,
+    #[output(provides = FRAME_TABS)]
+    pub frame_tabs: Out<Vec<String>>,
     #[output(provides = DRAWN_FRAME)]
     pub drawn: Out<Vec<Image>>,
     #[output(provides = PLAY_PHASE)]
@@ -211,6 +214,7 @@ impl AwaitEditor {
             ask_frame: In::default(),
             received: Out::default(),
             frame_due: Out::default(),
+            frame_tabs: Out::default(),
             drawn: Out::default(),
             phase: Out::default(),
             played_frames: Out::default(),
@@ -317,7 +321,7 @@ impl Block for AwaitEditor {
             for TabCommand { tab, command } in incoming {
                 let global = matches!(
                     command,
-                    SceneCommand::Quit | SceneCommand::Unknown | SceneCommand::Config { .. } | SceneCommand::Visualizers { .. }
+                    SceneCommand::Quit | SceneCommand::Unknown | SceneCommand::Preview { .. } | SceneCommand::Config { .. } | SceneCommand::Visualizers { .. }
                 );
                 let spawn = self.tabs.get(&tab).map(|pace| pace.spawn);
                 if !global && spawn != Some(Spawn::Yes) {
@@ -366,7 +370,8 @@ impl Block for AwaitEditor {
                         self.quitting = true;
                         self.quit.store(true, Ordering::SeqCst);
                     }
-                    SceneCommand::Unknown => {}
+                    // (The link mails a preview's to the previews.)
+                    SceneCommand::Unknown | SceneCommand::Preview { .. } => {}
                     SceneCommand::Open { path } => {
                         let command = TabCommand { tab: tab.clone(), command: SceneCommand::Open { path } };
                         if self.play.away() {
@@ -534,6 +539,16 @@ impl Block for AwaitEditor {
             }
         };
         *io.write(self.frame_due) = due;
+        {
+            let mut tabs = io.write(self.frame_tabs);
+            tabs.clear();
+            if due {
+                tabs.extend(match self.pace {
+                    Pace::ByHand => self.tabs.keys().cloned().collect::<Vec<_>>(),
+                    Pace::Live => self.asked.iter().cloned().collect(),
+                });
+            }
+        }
         // A step of the play with each frame, one at a time.
         let step = self.play == PlayPhase::On && due && !self.stepping;
         *io.write(self.step_play) = step;

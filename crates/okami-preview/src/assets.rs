@@ -12,15 +12,16 @@ use std::{
         Arc,
         atomic::{AtomicU32, Ordering},
     },
+    time::{Duration, Instant},
 };
 
 use okami_block::{Engine, Forwarder, MailSender, Message, WorkstreamId};
 use okami_visual::{
     okami_asset::{
-        Asset, ContentPort, Contents, Font, Loaded, Material, Mesh, Registry, Release, Resource, Shader, Skeleton,
+        Asset, ContentPort, Contents, Dependency, Font, Loaded, Material, Mesh, Registry, Release, Resource, Shader, Skeleton,
         Texture, TextureData, TextureFormat,
         graph::{Constant, Field, FunctionGraph, MaterialGraph, TextureSettings},
-        import::{FontImporter, LoadContext, MaterialImporter, ShaderImporter, TextureImporter, load_file, material::load_graph},
+        import::{ContentError, FontImporter, LoadContext, MaterialImporter, ShaderImporter, TextureImporter, load_file, material::load_graph},
         mesh::MeshGeometry,
     },
 };
@@ -74,6 +75,11 @@ pub struct AssetMail {
     pub material_releases: Mail<Release<Material>>,
 }
 
+/// Goes nowhere.
+pub(crate) fn nowhere<M>() -> Mail<M> {
+    Arc::new(|_| {})
+}
+
 impl AssetMail {
     /// Straight to the uploader of the render workstream `render` in
     /// `engine` (one [`add_render`](crate::viewport::add_render) added),
@@ -115,10 +121,20 @@ pub(crate) struct Assets {
     skeletons: ContentPort<Skeleton>,
     materials: ContentPort<Material>,
     mail: AssetMail,
+    /// What its own assets' paths start with (`gen:preview/3`): a registry
+    /// hands back the live asset at a path in use, and several previews may
+    /// share one.
+    prefix: String,
     /// How many meshes and skeletons were made: each made gets a path of
-    /// its own (the registry hands back the live asset at a path in use).
+    /// its own.
     made: AtomicU32,
+    /// Whether it announces what the registry dropped (else content does:
+    /// the helper's registry is the project's).
+    releases: bool,
 }
+
+/// How long to wait for an asset someone else is loading.
+const LOADING: Duration = Duration::from_secs(10);
 
 /// `value` (1 to 4 numbers set in the inspector) as a constant (`None`:
 /// none or too many). A parameter of another type ignores it.
@@ -144,12 +160,15 @@ impl Assets {
     /// `content`, fonts from `own` (the preview's content).
     /// Its assets in `registry` (asset keys are a registry's: whatever
     /// mails one renderer shares one).
-    pub fn new_in(registry: Registry, mail: AssetMail, content: &Path, own: &Path) -> Self {
+    /// `releases`: whether it announces what the registry drops.
+    pub fn new_in(registry: Registry, mail: AssetMail, content: &Path, own: &Path, releases: bool) -> Self {
+        static PREVIEWS: AtomicU32 = AtomicU32::new(0);
+        let prefix = format!("gen:preview/{}", PREVIEWS.fetch_add(1, Ordering::Relaxed));
         let load = LoadContext::new(registry.clone());
         load.set_port(ContentPort::direct_in::<ShaderImporter>(content, &load, mailing(&mail.shaders)));
         load.set_port(ContentPort::direct_in::<TextureImporter>(content, &load, mailing(&mail.textures)));
         Self {
-            fonts: ContentPort::direct_in::<FontImporter>(own, &load, mailing(&mail.fonts)),
+            fonts: ContentPort::loading_in(&load, own_font(own), mailing(&mail.fonts)),
             textures: ContentPort::made_in_code(mailing(&mail.textures)),
             meshes: ContentPort::made_in_code(mailing(&mail.meshes)),
             skeletons: ContentPort::made_in_code(mailing(&mail.skeletons)),
@@ -157,7 +176,9 @@ impl Assets {
             mail,
             registry,
             load,
+            prefix,
             made: AtomicU32::new(0),
+            releases,
         }
     }
 
@@ -177,7 +198,15 @@ impl Assets {
         graph: &MaterialGraph,
         variable: Option<std::rc::Rc<FunctionGraph>>,
     ) -> Result<Material, String> {
-        load_graph(root, graph, variable, &self.load).map_err(|e| e.to_string())
+        let (material, named) = LoadContext::recording(|| load_graph(root, graph, variable, &self.load));
+        // Its own ports load at once, but content may be loading one of the
+        // same (a scene open beside the inspector): its shader says how
+        // it's drawn, so that's waited for.
+        let until = Instant::now() + LOADING;
+        while !named.iter().all(Dependency::is_settled) && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        material.map_err(|e| e.to_string())
     }
 
     /// Files a generator build shared (`@textures/<key>.ktx2`), for what's
@@ -199,7 +228,7 @@ impl Assets {
             srgb: texture.format == TextureFormat::Rgba8UnormSrgb,
             mips: texture.mips > 1,
         };
-        Ok((self.registry.insert(&self.textures, &format!("gen:preview/{name}"), texture, data), settings))
+        Ok((self.registry.insert(&self.textures, &self.named(name), texture, data), settings))
     }
 
     /// A texture a texture output's node made, mailed to the renderer as
@@ -209,7 +238,7 @@ impl Assets {
         let format = if srgb { TextureFormat::Rgba8UnormSrgb } else { TextureFormat::Rgba8Unorm };
         let texture = Texture::d2(format, field.width, field.height, 1);
         let data = TextureData { levels: vec![field.rgba8(srgb)] };
-        let resource = self.registry.insert(&self.textures, &format!("gen:preview/{name}"), texture, data);
+        let resource = self.registry.insert(&self.textures, &self.named(name), texture, data);
         (resource, TextureSettings { width: field.width, height: field.height, srgb, mips: false })
     }
 }
@@ -222,9 +251,9 @@ pub(crate) fn constants(values: &BTreeMap<String, Vec<f32>>) -> Vec<(String, Con
 
 impl Assets {
 
-    /// `material`, mailed to the renderer as material `name` (`gen:preview/<name>`).
+    /// `material`, mailed to the renderer as this preview's material `name`.
     pub fn insert_material(&self, name: &str, material: Material) -> Resource<Material> {
-        material.insert(&self.registry, &self.materials, &format!("gen:preview/{name}"))
+        material.insert(&self.registry, &self.materials, &self.named(name))
     }
 
     /// `material` mailed again as `resource` (compiled again: its shader
@@ -247,19 +276,36 @@ impl Assets {
         skeleton.insert(&self.registry, &self.skeletons, &self.unique(name)).map_err(|e| e.to_string())
     }
 
+    fn named(&self, name: &str) -> String {
+        format!("{}/{name}", self.prefix)
+    }
+
     fn unique(&self, name: &str) -> String {
-        format!("gen:preview/{name}-{}", self.made.fetch_add(1, Ordering::Relaxed))
+        format!("{}/{name}-{}", self.prefix, self.made.fetch_add(1, Ordering::Relaxed))
     }
 
     /// A font of the preview's own content (`fonts/<file>`).
     pub fn font(&self, file: &str) -> Resource<Font> {
-        self.registry.load(&self.fonts, &format!("fonts/{file}"))
+        self.registry.load(&self.fonts, &format!("{OWN_FONTS}{file}"))
     }
 
-    /// Announce what was dropped since the last call.
+    /// Announce what was dropped since the last call, if that's its job.
     pub fn release_dropped(&self) {
+        if !self.releases {
+            return;
+        }
         release_dropped(&self.registry, &self.mail);
     }
+}
+
+/// Where the preview's own fonts are in a registry: apart from a project's
+/// `fonts/`.
+const OWN_FONTS: &str = "gen:preview/fonts/";
+
+/// Loads a font at [`OWN_FONTS`] from `own`'s `fonts/`.
+fn own_font(own: &Path) -> impl Fn(&str, &LoadContext) -> Result<(Font, <Font as Asset>::Data), ContentError> + Send + Sync + 'static {
+    let own = own.to_owned();
+    move |path, cx| load_file::<FontImporter>(&own, &format!("fonts/{}", path.strip_prefix(OWN_FONTS).unwrap_or(path)), cx)
 }
 
 /// Announce what `registry` dropped since the last call, through `mail`.

@@ -6,7 +6,7 @@
 //! okami-content-builder --inspect "scenes/main.scene.toml#cube.material" <content> <out> > inspection.json
 //! cargo run -p okami-webview --example screenshot -- material inspection.json shot.png
 //! cargo run -p okami-webview --example screenshot -- graph engine.json shot.png [a workstream's id to show…]
-//! cargo run -p okami-webview --example screenshot -- material inspection.json shot.png 847,353   # click first
+//! cargo run -p okami-webview --example screenshot -- material inspection.json shot.png [select=<node>] [preview=<file.jpg>] 847,353   # click first
 //! cargo run -p okami-webview --example screenshot -- properties message.json shot.png
 //! cargo run -p okami-webview --example screenshot -- content messages.json shot.png [folder=<dir>] [inside=<file>]
 //! cargo run -p okami-webview --example screenshot -- timeline main.scene.toml shot.png [x,y clicks…]
@@ -30,6 +30,7 @@
 
 use std::path::PathBuf;
 
+use base64::Engine as _;
 use okami_webview::{BehavioursApp, Inspector, MachinesApp, MaterialInspector, PropertiesApp, TimelineApp, content::ContentBrowser};
 
 enum View {
@@ -127,6 +128,14 @@ fn main() {
         "material" => {
             let mut app = MaterialInspector::new();
             app.receive(&format!(r#"{{"type":"inspection","inspection":{json}}}"#));
+            // `preview=<file.jpg>`: that picture in its live preview.
+            if let Some(file) = rest.iter().find_map(|a| a.strip_prefix("preview=")) {
+                let jpeg = base64::engine::general_purpose::STANDARD.encode(std::fs::read(file).expect("the picture"));
+                app.receive(r#"{"type":"preview","event":{"type":"starting"}}"#);
+                app.receive(&format!(
+                    r#"{{"type":"preview","event":{{"type":"frame","width":1,"height":1,"jpeg":"{jpeg}"}}}}"#
+                ));
+            }
             // `select=<node>`: that node selected (the wires not touching it greyed out).
             if let Some(node) = rest.iter().find_map(|a| a.strip_prefix("select=")) {
                 app.select_node(node);

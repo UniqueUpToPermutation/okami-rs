@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize};
 
 pub mod content;
 pub mod material;
+pub mod preview;
 pub mod scene;
 
 /// Sent in [`ClientMessage::Hello`]. Bump on incompatible changes.

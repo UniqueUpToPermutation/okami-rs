@@ -2,16 +2,16 @@
 //! one output of a generator file (`.gen.toml`) drawn by the real renderer
 //! on a stand-in scene, for the VS Code inspector: a material on its
 //! domain's (a ball, a swaying tube, a sprite, text, the sky), a texture on
-//! a card, a mesh standing in clay. The extension runs
-//! `okami-material-preview` (this crate's binary) per inspector; it draws
-//! offscreen and streams frames (JPEG) as JSON lines on stdout, and takes
-//! commands as JSON lines on stdin ([`Command`], [`Event`]).
+//! a card, a mesh standing in clay. It runs in the project's
+//! helper, the one process the scene editor's tabs share too (okami-editor),
+//! which streams frames (JPEG) as JSON lines and takes commands
+//! ([`Command`], [`Event`]), each naming its inspector's tab.
 //!
-//! Everything runs as blocks ([`blocks`], [`app`]): the scene is kept in a
-//! sim ECS world by the `preview` workstream's [`PreviewMaterial`]
-//! block, and what changes in it each frame is mailed as a `RenderDelta`
-//! to a `render` workstream of its own, drawing offscreen
-//! ([`viewport`]). The output is built from the project's content folder
+//! Everything runs as blocks ([`blocks`]): the helper's `preview`
+//! workstream keeps every open preview's scene in a world of its own
+//! ([`Previews`]), and what changes in them is mailed as a `RenderDelta` to
+//! the helper's `render` workstream, which draws each into a target of its
+//! own ([`viewport`]) beside the editor's tabs. The output is built from the project's content folder
 //! (`okami_asset::import::GeneratorBuild`: the textures it reads baked
 //! first) and mailed again when its file, a function file or another
 //! generator file changes: **hot reload**, a new shader too when its
@@ -28,7 +28,6 @@
 //! per-instance one on the drawn things' `InstanceValues`. Nothing is
 //! written to the file.
 
-pub mod app;
 mod assets;
 pub mod blocks;
 pub mod encode;
@@ -46,10 +45,10 @@ use std::{
     time::SystemTime,
 };
 
-use okami_ecs::{Ecs, Entity, World, WorldTransform};
+use okami_ecs::{Ecs, Entity, Parent, World, WorldTransform};
 use okami_visual::{
     InstanceValues, MaterialValues, Param, RenderDelta, RenderSceneGlobals, Transform,
-    TextString,
+    TextString, View,
     okami_asset::{
         Font, Material, Registry, Resource, ShaderKind,
         graph::{Domain, Folder, GeneratorFile, Library, Made, Part, Split, inline_call, is_variable, view_node, view_variable},
@@ -60,11 +59,12 @@ use okami_visual::{
     text::{TextAlign, TextDraw},
     glam::{Vec2, Vec3, Vec4},
 };
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 use assets::{Assets, NamedTexture};
 pub use assets::{AssetMail, Mail, Post, mail};
-pub use blocks::{AwaitPreview, PreviewMaterial};
+pub use blocks::{AwaitPreviews, PreviewHandles, Previews, add_previews};
+pub use okami_protocol::preview::PreviewCommand as Command;
 pub use stage::Orbit;
 use stage::{Model, Props, Stage};
 
@@ -72,39 +72,6 @@ use stage::{Model, Props, Stage};
 /// backdrop, floor, cards, clay), its font.
 pub fn own_content() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("content")
-}
-
-/// What the inspector asks (stdin, one JSON object per line).
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub enum Command {
-    /// The last frame was shown: send the next.
-    Frame,
-    /// Preview parameter `name` with `value` (1 to 4 numbers).
-    Set { name: String, value: Vec<f32> },
-    /// Back to the file's value: parameter `name`, or every one.
-    Reset {
-        #[serde(default)]
-        name: Option<String>,
-    },
-    /// Turn the camera (radians: around the vertical, up).
-    Orbit { yaw: f32, pitch: f32 },
-    /// The camera back where it started.
-    Home,
-    /// What to show: output `output` (`rock.albedo`; none: as before),
-    /// and in it node `node`'s value (a material drawn with it as its
-    /// colour; a texture's node's textures, a card each); no node: the
-    /// output.
-    Show {
-        #[serde(default)]
-        output: Option<String>,
-        #[serde(default)]
-        node: Option<String>,
-    },
-    /// Stop (the vscode-link workstream says it when stdin closes).
-    Quit,
-    #[serde(other)]
-    Unknown,
 }
 
 /// What the preview says (stdout, one JSON object per line).
@@ -196,7 +163,7 @@ struct Card {
 impl Cards {
     /// The cards in `world` as last baked and asked for: made, changed or
     /// taken away.
-    fn show(&mut self, assets: &Assets, world: &mut World) {
+    fn show(&mut self, assets: &Assets, world: &mut World, scene: Entity) {
         if !std::mem::take(&mut self.changed) {
             return;
         }
@@ -225,8 +192,10 @@ impl Cards {
             if k == self.shown.len() {
                 let material = assets.insert_material(&format!("card-{}-{k}", self.bakes), material);
                 let card = world.spawn();
+                world.insert(card, Parent::new(scene));
                 world.insert(card, stage::sprite(&material, 1.0, Vec4::ONE));
                 let label = world.spawn();
+                world.insert(label, Parent::new(scene));
                 let draw = TextDraw::new(self.font.clone(), self.label.clone())
                     .with_color(Vec4::new(0.85, 0.87, 0.9, 1.0))
                     .with_align(TextAlign::Center);
@@ -289,13 +258,17 @@ struct Drawn {
 /// The preview of one generator file's output: its stand-in scene, in a
 /// world of its own, and what the inspector set. Each
 /// [`frame`](Self::frame) is what changed in it, for the renderer. Owned
-/// by [`PreviewMaterial`].
+/// by [`Previews`].
 pub struct Preview {
     source: Source,
     assets: Assets,
     sim: Ecs,
-    /// The entity with what belongs to the whole scene.
+    /// The scene's root, with what belongs to all of it: every other
+    /// entity is under it, so a renderer drawing other scenes too keeps
+    /// them apart.
     scene: Entity,
+    /// Its camera, drawn into the preview's target.
+    camera: Entity,
     props: Props,
     cards: Cards,
     material: Resource<Material>,
@@ -329,7 +302,19 @@ impl Preview {
     /// after another for one renderer share one (thumbnails), so their
     /// assets' keys never meet.
     pub fn new_in(registry: Registry, mail: AssetMail, content: &Path, path: &str) -> Result<Self, String> {
-        let assets = Assets::new_in(registry, mail, content, &own_content());
+        Self::make(Assets::new_in(registry, mail, content, &own_content(), true), content, path, View::default())
+    }
+
+    /// [`new`](Self::new) beside other scenes: its assets in the project's
+    /// registry (content announces what's dropped), drawn into the
+    /// renderer's target named `target`.
+    pub fn new_beside(mail: AssetMail, content: &Path, path: &str, target: String) -> Result<Self, String> {
+        let registry = okami_visual::okami_asset::registry().clone();
+        let assets = Assets::new_in(registry, mail, content, &own_content(), false);
+        Self::make(assets, content, path, View { target, shows: None })
+    }
+
+    fn make(assets: Assets, content: &Path, path: &str, view: View) -> Result<Self, String> {
         let props = Props::new(&assets, &own_content())?;
         let mut cards = Cards::new(&assets)?;
         let (file, output) = match path.split_once('#') {
@@ -347,13 +332,16 @@ impl Preview {
         let material = assets.insert_material("material", drawn.material.clone());
 
         let sim = Ecs::new();
-        let (scene, stage) = {
+        let (scene, camera, stage) = {
             let mut world = sim.world_mut();
             let scene = world.spawn();
             world.insert(scene, RenderSceneGlobals::default());
             world.insert(scene, MaterialValues::default());
+            let camera = world.spawn();
+            world.insert(camera, Parent::new(scene));
+            world.insert(camera, view);
             let stage = Stage::new(drawn.domain, &material, drawn.model.as_ref(), &props, &assets, &mut world, scene)?;
-            (scene, stage)
+            (scene, camera, stage)
         };
         Ok(Self {
             watched: watch(content, &source.path),
@@ -361,6 +349,7 @@ impl Preview {
             assets,
             sim,
             scene,
+            camera,
             props,
             cards,
             material,
@@ -422,7 +411,7 @@ impl Preview {
                     self.again = true;
                 }
             }
-            Command::Set { .. } | Command::Frame | Command::Quit | Command::Unknown => {}
+            Command::Set { .. } | Command::Open { .. } | Command::Close | Command::Frame | Command::Size { .. } | Command::Unknown => {}
         }
     }
 
@@ -490,8 +479,8 @@ impl Preview {
             if world.get::<MaterialValues>(self.scene) != Some(&material_values) {
                 world.insert(self.scene, material_values);
             }
-            self.cards.show(&self.assets, &mut world);
-            self.stage.update(&mut world, self.scene, time, self.orbit, &instance_values);
+            self.cards.show(&self.assets, &mut world, self.scene);
+            self.stage.update(&mut world, self.camera, time, self.orbit, &instance_values);
             world.get_mut::<RenderSceneGlobals>(self.scene).expect("made with it").time = time;
             world_transforms(&mut world);
             world.collect(delta);
@@ -715,8 +704,8 @@ fn modified(path: &Path) -> Option<SystemTime> {
     std::fs::metadata(path).and_then(|m| m.modified()).ok()
 }
 
-/// What a sim's `PropagateTransforms` does, for a scene without a
-/// hierarchy: each `Transform` as a `WorldTransform`, written only when it
+/// What a sim's `PropagateTransforms` does, for a scene whose entities are
+/// all right under its root, which isn't moved: each `Transform` as a `WorldTransform`, written only when it
 /// changed, so deltas carry only what moved.
 fn world_transforms(world: &mut World) {
     let Some(transforms) = world.storage::<Transform>() else { return };

@@ -4,11 +4,11 @@ use okami_block::{Block, In, Inbox, Io, Out, Outbox, Ports, SHOULD_LOOP};
 use okami_ecs::Ecs;
 use okami_sim::play::{PLAY, PlayFrame, PlayMail};
 use okami_visual::{
-    DEBUG_DRAW, DebugDraw, PICK, PickRequest, RenderDelta,
+    DEBUG_DRAW, DebugDraw, PICK, PickRequest, RenderDelta, TARGETS, TargetMail,
     runtime::{DRAWN, FRAME_DELTA},
 };
 
-use super::{DUMP_PLAY, FRAME_DRAW, FRAME_DUE, PICK_REQUEST, PLAY_PHASE, PLAY_VIEW, PLAYED_FRAMES, Play, PlayPhase, STEP_PLAY};
+use super::{DUMP_PLAY, FRAME_DRAW, FRAME_DUE, FRAME_TABS, PICK_REQUEST, PLAY_PHASE, PLAY_VIEW, PLAYED_FRAMES, Play, PlayPhase, STEP_PLAY};
 use okami_sim::play::EditorView;
 
 /// Emptied deltas kept to be filled again, at most.
@@ -45,6 +45,8 @@ pub struct PublishFrame {
     pub step_play: In<bool>,
     #[input(requests = DUMP_PLAY)]
     pub dump_play: In<bool>,
+    #[input(requests = FRAME_TABS)]
+    pub frame_tabs: In<Vec<String>>,
     #[input(requests = PLAY_VIEW)]
     pub play_view: In<Option<EditorView>>,
     #[input(take, requests = PLAYED_FRAMES)]
@@ -57,6 +59,9 @@ pub struct PublishFrame {
     pub returned: Inbox<RenderDelta>,
     #[outbox(requests = FRAME_DELTA)]
     pub delta: Outbox<RenderDelta>,
+    /// To the renderer's `Target`: the tabs to draw.
+    #[outbox(requests = TARGETS)]
+    pub targets: Outbox<TargetMail>,
     #[outbox(requests = PICK)]
     pub pick: Outbox<PickRequest>,
     #[outbox(requests = DEBUG_DRAW)]
@@ -80,12 +85,14 @@ impl PublishFrame {
             phase: In::default(),
             step_play: In::default(),
             dump_play: In::default(),
+            frame_tabs: In::default(),
             play_view: In::default(),
             played: In::default(),
             pick_request: In::default(),
             frame_draw: In::default(),
             returned: Inbox::default(),
             delta: Outbox::default(),
+            targets: Outbox::default(),
             pick: Outbox::default(),
             debug: Outbox::default(),
             play: Outbox::default(),
@@ -136,6 +143,10 @@ impl Block for PublishFrame {
         if !phase.away() {
             io.send(self.debug, draw);
         }
+        // The due tabs, and one a click picks in (its picture not due yet).
+        let mut names: Vec<String> = io.read(self.frame_tabs).iter().map(|tab| super::target_name(tab)).collect();
+        names.extend(pick.iter().filter_map(|pick| pick.target.clone()));
+        io.send(self.targets, TargetMail::Draw { names });
         // Before the delta: the renderer's step this delta wakes takes it
         // if it came before that step began, else the next one does.
         for pick in pick {

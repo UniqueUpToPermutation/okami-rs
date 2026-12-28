@@ -15,7 +15,7 @@ use crate::{
     light::LightsUniform,
     shadow::{MAX_CASCADES, SHADOW_FORMAT, ShadowSettings, ShadowTarget, ShadowUniform, cascades, clear_shadow},
     runtime::{LiveRenderSettings, RENDER_SETTINGS},
-    target::{CONTEXT, FrameTargets, TARGET},
+    target::{CONTEXT, FrameTargets, TARGET, Wanted},
 };
 
 /// The tag of [`Frame`]'s output: every prep block and pass requests it.
@@ -324,11 +324,12 @@ impl Block for Frame {
         };
         let mut views = Vec::new();
         let mut frustums = Vec::new();
-        // The material values of the first view's scene (one buffer per
-        // material: a view of another scene draws with them too).
-        let mut values = None;
+        // The material values of every scene drawn (one buffer per
+        // material, so of two scenes setting one's field, the first view's
+        // counts).
+        let mut values = Vec::new();
         for active in active {
-            let Some(target) = targets.get(&active.target) else { continue };
+            let Some(target) = targets.get(&active.target).filter(|target| target.wanted != Wanted::No) else { continue };
             let cascades_wanted = (self.shadows.cascades as usize).min(MAX_CASCADES);
             if frustums.len() + 1 + cascades_wanted > crate::MAX_FRUSTUMS {
                 log::warn!("render: more views than {} frustums: {:?} isn't drawn", crate::MAX_FRUSTUMS, active.target);
@@ -348,9 +349,7 @@ impl Block for Frame {
                 Some((scene, scene_values)) => (scene.into_owned(), scene_values),
                 None => (RenderSceneGlobals::default(), None),
             };
-            if views.is_empty() {
-                values = scene_values;
-            }
+            values.extend(scene_values);
             let time = scene.time;
             let delta_time = gpu.last_time.map_or(0.0, |last| (time - last).max(0.0));
             gpu.last_time = Some(time);
@@ -445,7 +444,8 @@ impl Block for Frame {
         let materials = materials.view();
         state.uploaded.retain(|key, _| materials.contains(*key));
         for (key, material) in materials.iter() {
-            let set = values.iter().flat_map(|v| v.0.iter()).filter(|((m, _), _)| *m == key);
+            // The last one packed wins: the first view's.
+            let set = values.iter().rev().flat_map(|v| v.0.iter()).filter(|((m, _), _)| *m == key);
             material.pack(set.map(|((_, name), value)| (*name, value)), &mut state.scratch);
             let uploaded = state.uploaded.entry(key).or_default();
             if *uploaded != state.scratch {

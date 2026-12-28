@@ -10,7 +10,7 @@ use crate::{
     ID_FORMAT, MESH_ID, MeshQuery, SKINNED_ID, SPRITE_ID, SkinnedQuery, SpriteQuery, TEXT_ID, TextQuery,
     draws::{PassBundle, entity_id},
     frame::{FRAME, FrameInfo},
-    target::{FrameTargets, TARGET},
+    target::{FrameTargets, TARGET, Wanted},
 };
 
 /// The tag of [`Picks`]'s inbox: an asker's outbox requests it.
@@ -114,14 +114,19 @@ impl Block for Picks {
         }
         self.waiting.extend(io.receive(self.requests));
         // One target a frame (the ID pass draws one view); a pick for a
-        // target no view draws now is dropped.
+        // target no view draws now is dropped, for one not asked for this
+        // step (drawn on demand) it waits.
         let views = &frame.as_ref().expect("ready").views;
         let drawn = |pick: &PickRequest| match pick.target.as_deref() {
             Some(target) => views.iter().any(|view| view.target == target),
             None => true,
         };
-        self.waiting.retain(|pick| drawn(pick));
-        let Some(first) = self.waiting.front().map(|pick| pick.target.clone()) else { return };
+        let targets = io.read(self.target);
+        let asleep = |pick: &PickRequest| {
+            pick.target.as_deref().and_then(|name| targets.get(name)).is_some_and(|target| target.wanted == Wanted::No)
+        };
+        self.waiting.retain(|pick| drawn(pick) || asleep(pick));
+        let Some(first) = self.waiting.iter().find(|pick| drawn(pick)).map(|pick| pick.target.clone()) else { return };
         let (now, later): (Vec<_>, Vec<_>) = self.waiting.drain(..).partition(|pick| pick.target == first);
         picks.extend(now);
         self.waiting.extend(later);

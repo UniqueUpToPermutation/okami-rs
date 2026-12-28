@@ -42,25 +42,28 @@
 //! extension → view   undo, redo                    (Ctrl+Z, Ctrl+Shift+Z / Ctrl+Y: the
 //!                                                   changes made here, taken back or made
 //!                                                   again, as `edit`s)
-//! view → extension   block { block?, preview? }    (the selected block's id in the
+//! view → extension   block { block? }              (the selected block's id in the
 //!                                                   inspection's blocks, for the
-//!                                                   Properties tab; none: nothing;
-//!                                                   `preview { node? , output? }`: the
-//!                                                   selected node, previewed there)
+//!                                                   Properties tab; none: nothing)
 //! extension → view   select_block { block }        (go to that block: the Blocks tab)
-//! view → extension   preview { command }           (for the preview process: Bindings'
-//!                                                   `set { name, value }`, `reset { name? }`)
+//! extension → view   preview { event }             (from the preview's process: `starting`,
+//!                                                   `loaded`, `frame`, `error`, `stopped`)
+//! view → extension   preview { command }           (for it: a frame shown, the camera, what
+//!                                                   to show, Bindings' `set { name, value }`,
+//!                                                   `reset { name? }`)
+//!                    preview_start                 (start it again)
 //! ```
 //!
-//! **The preview** is in VS Code's Properties tab (owner, 2026-12-07:
-//! "move the preview window into the properties panel";
-//! [`crate::properties`]): the material drawn by the real renderer on a
-//! stand-in scene for its domain, redrawn when the file (or a function)
-//! is saved, or the selected node. The extension runs its process for a
-//! material or texture graph (not a function) while the inspector is
-//! open. The values of Bindings' parameters can be changed here for the
-//! preview (not the file): [`LivePreview`] keeps them (only them, here),
-//! and its `set` / `reset` go to the process.
+//! **The preview** is a square pinned to the view's top-right corner,
+//! resized by its bottom-left one ([`LivePreview::window`]), over every tab
+//! (owner, 2026-12-28; from 2026-12-07 until then in the Properties tab):
+//! the output drawn by the real renderer on a stand-in scene for its
+//! domain, redrawn when the file (or a function) is saved, or the node
+//! selected on the Graph tab (one of the file's own, or inside a function
+//! opened from it). The extension runs its process for a generator's
+//! output (not a function) while the inspector is open; its first
+//! `starting` shows it, a button in the header hides it. The values of
+//! Bindings' parameters can be changed here for the preview (not the file).
 //!
 //! **The graph tab** is okami-ui's [`MaterialGraphView`] (on okami-ui's graph
 //! canvas): every
@@ -84,12 +87,7 @@
 //! "move the properties window out into the properties window in its own
 //! vscode tab"): `block { block }` tells the extension, which shows its
 //! details there; a link's other end clicked there comes back as
-//! `select_block { block }`, selected in the Blocks tab. A node selected
-//! on the Graph tab that can be previewed (one of the file's own, as
-//! right-click *Preview*) is also previewed there (owner: "show this in
-//! the properties window when I select a node"): `block`'s `preview`; the
-//! extension runs a second preview process for it, its frames going to
-//! the Properties tab.
+//! `select_block { block }`, selected in the Blocks tab.
 
 use egui::{RichText, Ui};
 use std::collections::HashMap;
@@ -103,7 +101,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::code_text;
 use crate::content::output_name;
-use crate::live_preview::{LivePreview, PreviewCommand, editable, value_editor};
+use crate::live_preview::{LivePreview, PreviewCommand, PreviewEvent, Showing, editable, value_editor};
 use crate::preview::{Preview, Previews};
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -135,6 +133,10 @@ pub enum MaterialMessage {
         #[serde(default)]
         path: Option<String>,
         text: String,
+    },
+    /// From the live preview's process ([`LivePreview`]).
+    Preview {
+        event: PreviewEvent,
     },
     /// Whether what was changed here (in this file or a function's) is
     /// still unsaved (after a change, a save, an undo).
@@ -194,21 +196,21 @@ pub enum MaterialRequest {
     Log {
         message: String,
     },
+    /// For the live preview's process.
     Preview {
         command: PreviewCommand,
     },
+    /// Start the live preview again (it stopped).
+    PreviewStart,
     /// Inspect (and preview) the file's output `output` instead
     /// (`rock.normal`), picked in the header.
     Output {
         output: String,
     },
     /// The selected block (its id in the inspection's blocks), shown in
-    /// the Properties tab; `None`: nothing selected. `preview`: the
-    /// selected node, previewed there too.
+    /// the Properties tab; `None`: nothing selected.
     Block {
         block: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        preview: Option<NodePreview>,
         /// The selected node, when it's a `tileset`: its tile grid, shown
         /// (and edited) in the Properties tab.
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -216,18 +218,6 @@ pub enum MaterialRequest {
     },
     /// A node or block was double-clicked: open the Properties tab on it.
     ShowProperties,
-}
-
-/// What the Properties tab previews of the selected node: the preview
-/// process's `show { output?, node? }`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct NodePreview {
-    /// A node of the file's own graph.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub node: Option<String>,
-    /// Another output to show (none: the one the inspector shows).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub output: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -283,7 +273,7 @@ pub struct MaterialInspector {
     /// A node to mark (an error's), in the material's own graph.
     marked: Option<String>,
     view: MaterialGraphView,
-    /// The variable picked in a function's code, seen in Properties.
+    /// The variable picked in a function's code, seen in the preview.
     variable: Option<PickedVariable>,
     /// It was double-clicked: Properties opened on it.
     variable_opened: bool,
@@ -314,12 +304,12 @@ pub struct MaterialInspector {
     /// A text field had the keyboard last frame (a comment being
     /// written): Ctrl+Z is its own then.
     typing: bool,
-    /// Bindings' values for the preview (in the Properties tab): its
-    /// values only, never turned on here.
+    /// The live preview, over the view's top-right corner, with
+    /// Bindings' values for it.
     live: LivePreview,
-    /// The block (and node to preview) the Properties tab was last told
-    /// of (`None`: not yet).
-    told_block: Option<(Option<String>, Option<NodePreview>, Option<crate::tileset::TilesetModel>)>,
+    /// The block (and tileset) the Properties tab was last told of
+    /// (`None`: not yet).
+    told_block: Option<(Option<String>, Option<crate::tileset::TilesetModel>)>,
     /// A tile asked for (`SelectTile`) and the output it's in, until that
     /// output's tileset node is drawn.
     wanted_tile: Option<(u32, Option<String>)>,
@@ -588,6 +578,7 @@ impl MaterialInspector {
                     self.changed_under();
                 }
             }
+            Ok(MaterialMessage::Preview { event }) => self.live.receive(event),
             Ok(MaterialMessage::Undo) => self.undo(),
             Ok(MaterialMessage::Redo) => self.redo(),
             Ok(MaterialMessage::SelectBlock { block }) => {
@@ -726,16 +717,16 @@ impl MaterialInspector {
         Some((self.variables().iter().position(|v| v.id == picked.id)?, picked))
     }
 
-    /// What Properties previews while code is shown: the variable picked,
+    /// What's previewed while code is shown: the variable picked,
     /// else what the call makes.
-    fn code_preview(&self) -> Option<NodePreview> {
+    fn code_preview(&self) -> Option<Showing> {
         let prefix = self.preview_prefix()?;
         let node = match self.picked() {
             Some((i, PickedVariable { id, time, .. })) if self.variables()[i].repeats => format!("{prefix}{id}@{time}"),
             Some((_, picked)) => format!("{prefix}{}", picked.id),
             None => prefix.trim_end_matches('/').to_owned(),
         };
-        Some(NodePreview { node: Some(node), output: None })
+        Some(Showing::Node(node))
     }
 
     /// The code shown, its variables to click.
@@ -749,7 +740,7 @@ impl MaterialInspector {
                 ui.weak("Its variables can be seen where a material calls it.");
             }
             None => {
-                ui.weak("Click a variable to see it in Properties.");
+                ui.weak("Click a variable to see it in the preview.");
             }
             Some((i, _)) => {
                 ui.label(RichText::new(code.get(places[i].clone()).unwrap_or_default()).monospace());
@@ -810,7 +801,11 @@ impl MaterialInspector {
         // A text field (a comment being written), not just any focus.
         self.typing = ui.ctx().text_edit_focused();
         egui::Panel::top("material-header").show(ui, |ui| self.header(ui));
+        // What the preview is pinned in: below the header, and below the
+        // Graph tab's own bar.
+        let mut within = egui::Rect::NOTHING;
         egui::CentralPanel::default().show(ui, |ui| {
+            within = ui.available_rect_before_wrap();
             if let Some(err) = &self.error {
                 ui.colored_label(ui.visuals().error_fg_color, err);
             }
@@ -824,7 +819,7 @@ impl MaterialInspector {
                 return;
             }
             match self.tab {
-                Tab::Graph => self.graph_tab(ui),
+                Tab::Graph => within.min.y = self.graph_tab(ui),
                 Tab::Blocks => self.blocks_tab(ui),
                 Tab::Bindings => {
                     egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| self.bindings_tab(ui));
@@ -837,6 +832,9 @@ impl MaterialInspector {
             }
         });
         self.tell_block();
+        if self.live.window(ui.ctx(), within) {
+            self.post(&MaterialRequest::PreviewStart);
+        }
     }
 
     /// What a node of the graph shown is previewed as, before its id: ``
@@ -854,8 +852,8 @@ impl MaterialInspector {
         })
     }
 
-    /// The Properties tab told of the selected block when it changed: the
-    /// selected node's on the Graph tab, the one selected in Blocks there
+    /// The selected node previewed, and the Properties tab told of the
+    /// selected block when it changed: the selected node's on the Graph tab, the one selected in Blocks there
     /// (on other tabs, what it last was).
     fn tell_block(&mut self) {
         if let Some(node) = self.wanted_node.take() {
@@ -865,7 +863,7 @@ impl MaterialInspector {
             }
         }
         let went = self.go_to_tile();
-        let now = match self.tab {
+        let (block, preview, tileset) = match self.tab {
             // (The block: still the call's.)
             Tab::Graph if self.code().is_some() => {
                 let block = self.view.selected_block().and_then(|path| self.block_id(path));
@@ -877,9 +875,9 @@ impl MaterialInspector {
                 let prefix = self.preview_prefix();
                 let preview = self.view.selected_preview().zip(prefix).and_then(|(previewed, prefix)| match previewed {
                     // Inside an opened function: the path through the calls.
-                    Previewed::Node(node) => Some(NodePreview { node: Some(format!("{prefix}{node}")), output: None }),
+                    Previewed::Node(node) => Some(Showing::Node(format!("{prefix}{node}"))),
                     // The output's own box: the output.
-                    Previewed::Output(_) if prefix.is_empty() => Some(NodePreview { node: None, output: None }),
+                    Previewed::Output(_) if prefix.is_empty() => Some(Showing::All),
                     Previewed::Output(_) => None,
                 });
                 let tileset = match self.view.selected_preview() {
@@ -895,10 +893,12 @@ impl MaterialInspector {
             Tab::Blocks => (self.blocks.selected().map(str::to_owned), None, None),
             _ => return,
         };
+        self.live.pin(preview);
+        let now = (block, tileset);
         if self.told_block.as_ref() != Some(&now) {
             self.told_block = Some(now.clone());
-            let (block, preview, tileset) = now;
-            self.post(&MaterialRequest::Block { block, preview, tileset });
+            let (block, tileset) = now;
+            self.post(&MaterialRequest::Block { block, tileset });
         }
         let opened = went
             || match self.tab {
@@ -1026,7 +1026,7 @@ impl MaterialInspector {
                     .response
                     .on_hover_text(
                         "The output shown: the graph making it (only the nodes it reads), and in the \
-                         preview (Properties) a material on its stand-in scene, a texture on a card, a \
+                         preview a material on its stand-in scene, a texture on a card, a \
                          mesh in clay",
                     );
             }
@@ -1039,6 +1039,13 @@ impl MaterialInspector {
                 }
                 if icon_button(ui, "go-to-file", "Open the file in a text editor").clicked() {
                     self.post(&MaterialRequest::OpenFile { path: path.clone() });
+                }
+                if self.live.is_on() {
+                    let open = self.live.open_mut();
+                    let (name, tip) = if *open { ("eye", "Hide the preview") } else { ("eye-closed", "Show the preview") };
+                    if icon_button(ui, name, tip).clicked() {
+                        *open = !*open;
+                    }
                 }
                 if self.busy {
                     ui.spinner();
@@ -1086,8 +1093,10 @@ impl MaterialInspector {
         });
     }
 
-    fn graph_tab(&mut self, ui: &mut Ui) {
-        let Some(inspection) = &self.inspection else { return };
+    /// The Graph tab: its bar, then the graph (or a function's code).
+    /// Returns where that starts, down the view.
+    fn graph_tab(&mut self, ui: &mut Ui) -> f32 {
+        let Some(inspection) = &self.inspection else { return ui.cursor().top() };
         let stages: Vec<String> =
             inspection.compiled.as_ref().map(|c| c.stages.iter().map(|(s, _)| s.clone()).collect()).unwrap_or_default();
         // The mode toggle and the way back.
@@ -1179,13 +1188,14 @@ impl MaterialInspector {
         }
         ui.separator();
 
+        let top = ui.cursor().top();
         if self.code().is_some() {
             self.code_view(ui);
-            return;
+            return top;
         }
         let Some(mut graph) = self.graph().cloned() else {
             ui.weak("Nothing to draw: the file didn't parse (see Errors).");
-            return;
+            return top;
         };
         // A body's places are in its file's `[layout]` too, under its
         // node's id (`light/diffuse`).
@@ -1237,6 +1247,7 @@ impl MaterialInspector {
         }
         let mut textures = PreviewTextures { previews: &mut self.previews, outgoing: &mut self.outgoing };
         let view = &mut self.view;
+        view.keep_clear(self.live.covers());
         egui::Frame::canvas(ui.style()).inner_margin(0).show(ui, |ui| {
             ui.set_min_size(ui.available_size());
             view.show(ui, &mut textures);
@@ -1252,6 +1263,7 @@ impl MaterialInspector {
                 event @ (GraphEvent::SetComment { .. } | GraphEvent::RemoveComment { .. }) => self.save_comment(event),
             }
         }
+        top
     }
 
     /// The Blocks tab: the compile workstream (the selected block's
@@ -1609,7 +1621,7 @@ impl MaterialInspector {
         if inspection.parameters.is_empty() {
             ui.weak("None.");
         } else {
-            ui.weak("Changing a value changes the preview (in the Properties tab) only; the file keeps its defaults.");
+            ui.weak("Changing a value changes the preview only; the file keeps its defaults.");
         }
         egui::Grid::new("parameters").striped(true).show(ui, |ui| {
             for p in &inspection.parameters {
@@ -2152,14 +2164,16 @@ mod tests {
         assert_eq!(app.blocks.selected(), Some("b"), "selected in Blocks too");
         assert_eq!(
             told(&mut app),
-            [r#"{"type":"block","block":"b","preview":{"node":"base"}}"#],
-            "its details in the Properties tab, and the node previewed there"
+            [r#"{"type":"block","block":"b"}"#],
+            "its details in the Properties tab"
         );
+        assert_eq!(app.live.shown(), &Showing::Node("base".into()), "and the node previewed");
         frame(&ctx, &mut app);
         assert!(told(&mut app).is_empty(), "told once");
         app.tab = Tab::Blocks;
         frame(&ctx, &mut app);
-        assert_eq!(told(&mut app), [r#"{"type":"block","block":"b"}"#], "the same block, no node in Blocks");
+        assert!(told(&mut app).is_empty(), "the same block");
+        assert_eq!(app.live.shown(), &Showing::All, "no node in Blocks");
         // A link's other end clicked in the Properties tab: that block, in
         // Blocks.
         app.tab = Tab::Graph;
@@ -2208,8 +2222,8 @@ mod tests {
         app.take_outgoing();
         app.view.select_node("output.y");
         frame(&ctx, &mut app);
-        let told: Vec<String> = app.take_outgoing().into_iter().filter(|m| m.starts_with(r#"{"type":"block""#)).collect();
-        assert!(told.iter().any(|m| m.contains(r#""preview":{"node":"pre/output.y"}"#)), "{told:?}");
+        let told = app.take_outgoing();
+        assert!(told.iter().any(|m| m == r#"{"type":"preview","command":{"type":"show","node":"pre/output.y"}}"#), "{told:?}");
         // A body, or a compiled stage: nothing previewed there.
         app.crumbs.push(Crumb::Body("each".into()));
         assert_eq!(app.preview_prefix(), None);
@@ -2236,8 +2250,10 @@ mod tests {
         app.tab = Tab::Graph;
         let told = |app: &mut MaterialInspector| {
             frame(&ctx, app);
-            let last = app.take_outgoing().into_iter().rfind(|m| m.starts_with(r#"{"type":"block""#))?;
-            serde_json::from_str::<serde_json::Value>(&last).unwrap()["preview"]["node"].as_str().map(str::to_owned)
+            match app.live.shown() {
+                Showing::Node(node) => Some(node.clone()),
+                Showing::All => None,
+            }
         };
         assert_eq!(told(&mut app).as_deref(), Some("pre"));
         let pick = |app: &MaterialInspector, id: &str, time| Some(PickedVariable { crumbs: app.crumbs.clone(), id: id.into(), time });
@@ -2647,11 +2663,46 @@ mod tests {
         assert_eq!(comments_under(&all, ""), [comment("top", "base")]);
     }
 
+    /// The preview's over the graph: its frames acknowledged, and a drag on
+    /// it turns its camera, not the graph under it.
+    #[test]
+    fn the_preview_is_over_the_graph_until_hidden() {
+        let ctx = egui::Context::default();
+        let mut app = MaterialInspector::new();
+        app.receive(INSPECTION);
+        frame(&ctx, &mut app);
+        assert!(!app.live.is_on(), "none until the extension starts one (a function has none)");
+        app.receive(r#"{"type":"preview","event":{"type":"starting"}}"#);
+        app.receive(r#"{"type":"preview","event":{"type":"loaded","domain":"mesh"}}"#);
+        frame(&ctx, &mut app);
+        frame(&ctx, &mut app);
+        let window = ctx.memory(|m| m.area_rect(crate::live_preview::window_id())).expect("shown");
+        app.take_outgoing();
+        drag(&ctx, &mut app, window.center(), window.center() + egui::vec2(40.0, 0.0));
+        let out = app.take_outgoing();
+        assert!(!out.is_empty() && out.iter().all(|m| m.contains(r#""type":"orbit""#)), "{out:?}");
+
+        let mut picture = Vec::new();
+        image::DynamicImage::ImageRgb8(image::RgbImage::new(8, 8))
+            .write_to(&mut std::io::Cursor::new(&mut picture), image::ImageFormat::Jpeg)
+            .unwrap();
+        use base64::Engine as _;
+        let jpeg = base64::engine::general_purpose::STANDARD.encode(picture);
+        let event = format!(r#"{{"type":"preview","event":{{"type":"frame","width":8,"height":8,"jpeg":"{jpeg}"}}}}"#);
+        app.receive(&event);
+        frame(&ctx, &mut app);
+        assert_eq!(app.take_outgoing(), [r#"{"type":"preview","command":{"type":"frame"}}"#]);
+        *app.live.open_mut() = false;
+        app.receive(&event);
+        frame(&ctx, &mut app);
+        assert!(app.take_outgoing().is_empty(), "hidden: the process waits");
+    }
+
     #[test]
     fn links_ask_the_extension() {
         let mut app = MaterialInspector::new();
         app.receive(INSPECTION);
-        assert!(app.take_outgoing().is_empty(), "the preview is the extension's to start (in the Properties tab)");
+        assert!(app.take_outgoing().is_empty(), "the preview is the extension's to start");
         // What Bindings' editor does: the value to the process.
         app.live.set("tint", vec![0.0, 1.0, 0.0]);
         assert_eq!(

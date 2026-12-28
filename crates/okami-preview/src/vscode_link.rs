@@ -47,6 +47,7 @@ use okami_block::{
     Block, Child, Engine, EngineSnapshot, In, Inbox, Io, LinkError, Linker, MailReceiver, MailSender, Out, Outbox,
     Phased, Ports, Repeat, SHOULD_LOOP, Tag, Workstream, WorkstreamId, WorkstreamThread,
 };
+use okami_protocol::preview::TabPreview;
 use okami_vscode::protocol::{ClientMessage, PROTOCOL_VERSION};
 use serde::{Serialize, de::DeserializeOwned};
 
@@ -54,11 +55,11 @@ use serde::{Serialize, de::DeserializeOwned};
 pub trait Commands: DeserializeOwned + Clone + Send + std::fmt::Debug + 'static {
     /// What to do when stdin closes: stop.
     fn quit() -> Self;
-}
 
-impl Commands for crate::Command {
-    fn quit() -> Self {
-        Self::Quit
+    /// Itself, or the inspector's preview's command it wraps: mailed to the
+    /// previews instead (their acknowledging each frame wakes nobody else).
+    fn route(self) -> Result<Self, TabPreview> {
+        Ok(self)
     }
 }
 
@@ -71,6 +72,13 @@ impl Commands for okami_protocol::scene::SceneCommand {
 impl Commands for okami_protocol::scene::TabCommand {
     fn quit() -> Self {
         Self::default_tab(okami_protocol::scene::SceneCommand::Quit)
+    }
+
+    fn route(self) -> Result<Self, TabPreview> {
+        match self.command {
+            okami_protocol::scene::SceneCommand::Preview { command } => Err(TabPreview { tab: self.tab, command }),
+            command => Ok(Self { tab: self.tab, command }),
+        }
     }
 }
 
@@ -175,6 +183,9 @@ pub struct ParseCommands<C: Commands> {
     pub stdin_closed: In<bool>,
     #[outbox]
     pub commands: Outbox<C>,
+    /// The inspector's previews' ([`Commands::route`]).
+    #[outbox]
+    pub previews: Outbox<TabPreview>,
     /// Lines it couldn't read, said (by [`WriteStdout`]).
     #[output]
     pub error_lines: Out<Vec<String>>,
@@ -191,6 +202,7 @@ impl<C: Commands> Default for ParseCommands<C> {
             received_lines: In::default(),
             stdin_closed: In::default(),
             commands: Outbox::default(),
+            previews: Outbox::default(),
             error_lines: Out::default(),
             snapshot_requested: Out::default(),
             quit: false,
@@ -214,7 +226,10 @@ impl<C: Commands> Block for ParseCommands<C> {
                 continue;
             }
             match serde_json::from_str::<C>(&line) {
-                Ok(command) => io.send(self.commands, command),
+                Ok(command) => match command.route() {
+                    Ok(command) => io.send(self.commands, command),
+                    Err(preview) => io.send(self.previews, preview),
+                },
                 Err(err) => {
                     if let VsCodeMail::Send(line) = VsCodeMail::error(format!("a command that can't be read: {err}")) {
                         errors.push(line);
@@ -434,6 +449,8 @@ pub struct VsCodeLink<C: Commands> {
     /// The outbox the commands it reads go out of: link it to a block's
     /// inbox (or, in tests, [`listen`](Self::listen)).
     pub commands: Outbox<C>,
+    /// The same, of the commands that are the inspector's previews'.
+    pub previews: Outbox<TabPreview>,
 }
 
 impl<C: Commands> VsCodeLink<C> {
@@ -466,9 +483,10 @@ pub fn add_vscode_link<C: Commands>(
     let root = engine.root::<Root<C>>(id).map_err(|err| err.to_string())?;
     let inbox = engine.get(root.begin).map_err(|err| err.to_string())?.messages;
     let read = engine.get(root.parallel).map_err(|err| err.to_string())?.parse;
-    let commands = engine.get(read).map_err(|err| err.to_string())?.commands;
+    let parse = engine.get(read).map_err(|err| err.to_string())?;
+    let (commands, previews) = (parse.commands, parse.previews);
     let mail = engine.sender(inbox).map_err(|err| err.to_string())?;
-    Ok(VsCodeLink { id, inbox, mail, commands })
+    Ok(VsCodeLink { id, inbox, mail, commands, previews })
 }
 
 /// Add the `stdin` workstream (see [`ReadStdin`]: the process's stdin,
@@ -594,18 +612,23 @@ impl Write for Written {
 mod tests {
     use super::*;
     use crate::{Command, Event};
+    use okami_protocol::scene::{SceneCommand, TabCommand};
 
     #[test]
     fn lines_become_commands_and_events_lines() {
         let out = Written::default();
         let mut engine = Engine::new();
-        let link = add_vscode_link::<Command>(&mut engine, Box::new(out.clone()), "test").unwrap();
+        let link = add_vscode_link::<TabCommand>(&mut engine, Box::new(out.clone()), "test").unwrap();
         let commands = link.listen(&mut engine).unwrap();
-        link.mail.send(VsCodeMail::Line(r#"{"type":"orbit","yaw":0.5,"pitch":0.0}"#.into()));
+        let previews = engine.listen(link.previews, okami_block::Delivery::default()).unwrap();
+        link.mail.send(VsCodeMail::Line(r#"{"type":"visible","on":true,"tab":"t1"}"#.into()));
+        // An inspector's preview's: to the previews only.
+        link.mail.send(VsCodeMail::Line(r#"{"type":"preview","tab":"t2","command":{"type":"home"}}"#.into()));
         link.mail.send(VsCodeMail::Line("nonsense".into()));
         link.mail.send(VsCodeMail::event(&Event::Loaded { domain: "mesh".into(), output: "ball.material".into(), outputs: Vec::new() }));
         engine.step_all();
-        assert_eq!(commands.drain().collect::<Vec<_>>(), [Command::Orbit { yaw: 0.5, pitch: 0.0 }]);
+        assert_eq!(commands.drain().collect::<Vec<_>>(), [TabCommand { tab: "t1".into(), command: SceneCommand::Visible { on: true } }]);
+        assert_eq!(previews.drain().collect::<Vec<_>>(), [TabPreview { tab: "t2".into(), command: Command::Home }]);
         let lines = out.lines();
         assert_eq!(lines.len(), 2, "{lines:?}");
         assert!(lines[0].starts_with(r#"{"type":"error","message":"a command that can't be read"#), "{lines:?}");
@@ -616,7 +639,7 @@ mod tests {
         engine.step_all();
         link.mail.send(VsCodeMail::Line(r#"{"type":"home"}"#.into()));
         engine.step_all();
-        assert_eq!(commands.drain().collect::<Vec<_>>(), [Command::Quit, Command::Home]);
+        assert_eq!(commands.drain().collect::<Vec<_>>(), [SceneCommand::Quit, SceneCommand::Home].map(TabCommand::default_tab));
         assert!(engine.workstream(link.id).unwrap().failures().is_empty());
     }
 
@@ -624,7 +647,7 @@ mod tests {
     fn the_engine_goes_out_on_stdout_once_vscode_asks() {
         let out = Written::default();
         let mut engine = Engine::new();
-        let link = add_vscode_link::<Command>(&mut engine, Box::new(out.clone()), "material preview · test").unwrap();
+        let link = add_vscode_link::<TabCommand>(&mut engine, Box::new(out.clone()), "material preview · test").unwrap();
         let commands = link.listen(&mut engine).unwrap();
         let parsed = |out: &Written| -> Vec<serde_json::Value> {
             out.lines().iter().map(|line| serde_json::from_str(line).unwrap()).collect()

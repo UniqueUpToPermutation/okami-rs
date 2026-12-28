@@ -151,7 +151,7 @@ impl Block for ViewportSize {
                     let (width, height) = crate::module::SIZE;
                     let format = self.viewport.offscreen.format();
                     let texture = Arc::new(OffscreenTarget::new(&self.viewport.gpu, width, height, format));
-                    io.send(self.targets, TargetMail::Add { name: target_name(tab), texture: texture.clone() });
+                    io.send(self.targets, TargetMail::Add { name: target_name(tab), texture: texture.clone(), on_demand: true });
                     self.pictures.insert(tab.clone(), texture);
                 }
                 SceneCommand::Close => {

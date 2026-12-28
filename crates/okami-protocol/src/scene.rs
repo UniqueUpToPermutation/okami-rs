@@ -11,6 +11,8 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::preview::PreviewCommand;
+
 /// An animation shown blended ([`SceneCommand::Layers`]): seconds since it
 /// started, and how much of it (0 to 1).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -166,6 +168,9 @@ pub enum SceneCommand {
     },
     /// The tab closes: its scene leaves the world, its frames stop.
     Close,
+    /// For the inspector's live preview `tab` is, not a scene: the helper's
+    /// previews' ([`crate::preview`]), nothing of the editor's.
+    Preview { command: PreviewCommand },
     /// Anything this version doesn't know (ignored).
     #[serde(other)]
     Unknown,

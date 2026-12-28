@@ -1605,6 +1605,8 @@ pub struct MaterialGraphView {
     fresh: bool,
     /// Show every node on the next frame they've all been drawn in.
     fit_pending: bool,
+    /// How much of the top-right corner is covered ([`Self::keep_clear`]).
+    covered: f32,
     /// Where each node the file's `[layout]` can name was when last built
     /// or reported moved (by key): one elsewhere, with the pointer let go,
     /// is a move to report ([`GraphEvent::Moved`]).
@@ -1643,6 +1645,7 @@ impl Default for MaterialGraphView {
             as_drawn: false,
             fresh: false,
             fit_pending: false,
+            covered: 0.0,
             settled: HashMap::new(),
             attached: Vec::new(),
             editing: None,
@@ -1825,6 +1828,12 @@ impl MaterialGraphView {
         *self = Self::default();
     }
 
+    /// Something `covered` points wide and high is drawn over the view's
+    /// top-right corner: fitting the graph keeps clear of it.
+    pub fn keep_clear(&mut self, covered: f32) {
+        self.covered = covered;
+    }
+
     /// Show the whole graph again (once it's drawn).
     pub fn fit(&mut self) {
         self.fit_pending = true;
@@ -1910,7 +1919,7 @@ impl MaterialGraphView {
             && self.rects.len() == self.nodes.len()
             && let Some(bounds) = self.bounds()
         {
-            self.canvas.set_view_rect(bounds.expand(40.0));
+            self.canvas.fit_clear_of(bounds.expand(40.0), ui.available_size(), self.covered);
             self.fit_pending = false;
         }
         self.keep_comments_on_their_boxes();

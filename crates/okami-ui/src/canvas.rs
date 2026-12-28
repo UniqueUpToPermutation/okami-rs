@@ -659,6 +659,21 @@ impl GraphCanvas {
         self.fit = false;
     }
 
+    /// Show all of `bounds` (graph space) from the next frame, in a canvas
+    /// of `size`, clear of a square `covered` wide over its top-right corner
+    /// (both in points): beside it or below it, whichever is larger.
+    pub fn fit_clear_of(&mut self, bounds: Rect, size: Vec2, covered: f32) {
+        // (Never more than half: something's left to fit it in.)
+        let covered = covered.clamp(0.0, size.min_elem().max(0.0) / 2.0);
+        let zoom = |room: Vec2| (room / bounds.size()).min_elem().clamp(self.zoom.min, self.zoom.max);
+        let (beside, below) = (size - vec2(covered, 0.0), size - vec2(0.0, covered));
+        let (room, corner) = if zoom(beside) >= zoom(below) { (beside, Vec2::ZERO) } else { (below, vec2(0.0, covered)) };
+        let zoom = zoom(room);
+        // `bounds` centred in that room; the view, all the canvas.
+        let min = bounds.center() - (corner + room / 2.0) / zoom;
+        self.set_view_rect(Rect::from_min_size(min, size / zoom));
+    }
+
     /// Show every node (and some room around) once they're drawn.
     pub fn fit(&mut self) {
         self.fit = true;
@@ -987,6 +1002,25 @@ impl GraphCanvas {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A fitted graph is wholly seen, beside what covers the canvas's
+    /// top-right corner (a tall one) or below it (a wide one).
+    #[test]
+    fn fitting_keeps_clear_of_a_covered_corner() {
+        let size = vec2(1000.0, 600.0);
+        for (graph, covered) in [(vec2(300.0, 900.0), 300.0), (vec2(2000.0, 300.0), 300.0), (vec2(500.0, 500.0), 0.0)] {
+            let bounds = Rect::from_min_size(pos2(70.0, -40.0), graph);
+            let mut canvas = GraphCanvas::new("fit");
+            canvas.fit_clear_of(bounds, size, covered);
+            let view = canvas.view_rect();
+            let zoom = size.x / view.width();
+            assert!((size.y / view.height() - zoom).abs() < 1e-3, "the canvas's shape");
+            let drawn = Rect::from_min_size(((bounds.min - view.min) * zoom).to_pos2(), graph * zoom);
+            assert!(Rect::from_min_size(Pos2::ZERO, size).expand(0.1).contains_rect(drawn), "{drawn:?}");
+            let corner = Rect::from_min_size(pos2(size.x - covered, 0.0), vec2(covered, covered));
+            assert!(!corner.shrink(0.1).intersects(drawn), "{drawn:?} under {corner:?}");
+        }
+    }
 
     /// Two pins a side, each row's label `label` wide; no header. (Text
     /// isn't measured in a headless test: glyphs have no width yet.)

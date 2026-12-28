@@ -69,9 +69,8 @@ client retries every 2 s. Several okami processes can connect at once
 the network.
 
 **Piped sessions** (owner, 2026-12-05: "Could we do stuff through
-stdin/stdout?"). The processes a panel starts, the material preview and
-the scene editor's helper, don't connect: they speak the same protocol
-on the pipes the panel already has. `materialPreview.startPreview` asks
+stdin/stdout?"). The helper (scene tabs and live previews) doesn't connect: it speaks the same protocol
+on the pipes the extension already has. `materialPreview.startPreview` asks
 `inspection.pipe(write)` (inspection.js: the window's current server,
 set by extension.js, again on restart) for a session:
 `SessionServer.pipe` makes one whose link writes to the process's stdin
@@ -911,7 +910,7 @@ handler), or *Inspect* above a function's graph opened from a material
 (`open { path: "<fn>.function.toml" }`). A function in WGSL has no graph:
 stepping into its call shows its code (coloured, as the Shader tab's:
 okami-webview's `code_text.rs`, with VS Code's default colours), and the arrow opens the `.wgsl` as text;
-a variable clicked there is previewed in Properties (`preview { node:
+a variable clicked there is previewed (`show { node:
 "lit/ggx:denom#1@0" }`, materials.md §2.6; the places come with the
 inspection, `InspectedFunction::variables`). `--inspect` on a function fills
 `MaterialInspection::function` (path, inputs, outputs); `parameters` are
@@ -956,47 +955,44 @@ argument `{ project: { path }, content, file }`; hidden from the palette
   (`error { message }`, cargo's last lines) keeps the last inspection.
 - **The live preview** (owner, 2026-12-04; `materialPreview.js`,
   `okami-webview/src/live_preview.rs`, the process: docs/agents/okami-preview.md)
-  is in the **Properties tab** (owner, 2026-12-07: "move the preview
-  window into the properties panel"; it had been a movable, resizable
-  `egui::Window` over the graph, then a second process previewed the
-  selected node in the Properties tab: one process again, there).
+  is a square over the inspector's own view, **pinned to its top-right
+  corner** and resized by its bottom-left one (owner, 2026-12-28: "in the
+  graph viewer … a resizable window pinned to the top right"; from
+  2026-12-07 until then in the Properties tab).
   materialPanel.js runs it for a generator file (a function has none)
-  from the view's `ready` until the panel closes: `cargo run --quiet
-  --manifest-path <.okami's> -p okami-preview --bin okami-material-preview
-  -- <content folder> <file[#output]>` in the project; its
-  engine shows under Workstreams as `material preview · <file>` through
-  its pipes (a piped session, below) (`startPreview`: JSON lines each
-  way, `Lines` splitting chunks). The inspector is a Properties source
-  (`block { engine, block?, live: true, preview? }`, an empty engine
-  until the first inspection; the tab revealed beside when it opens,
-  `okami.properties.revealOnSelect`). Its events (plus the panel's own
+  from the view's `ready` until the panel closes, as a tab of the project's
+  helper (`sharedHelper.attachPreview`, 2026-12-28: it was a process per
+  inspector): its commands wrapped as `preview { command }`, its `opening`
+  (`open { path: file#output }`, Bindings' values) asked again whenever the
+  helper starts again. The inspector is a Properties source for the
+  selected block's details only, so opening it doesn't open that tab. The
+  preview's events (plus the panel's own
   `starting` and `stopped { message? }`, the last stderr lines: cargo's
-  build error; a replaced process's dropped) go to the tab as `preview {
-  event }` through `propertiesView.stream`, only while the tab follows
-  this inspector. Otherwise **it's paused, not stopped** (`HeldFrames`:
-  its frames held, not shown nor acknowledged, so it stops drawing after
-  the two in flight; stopping it had ended its session, so a workstream's
-  graph opened over the inspector lost it, owner 2026-12-05). Followed
-  again (`shown(true)`), the tab is told `starting` (its `LivePreview`
-  may have shown another inspector's: it says again what to show), then
-  the last `loaded`, an error or stop, the newest held frame (the rest
-  acknowledged). The tab's `preview { command }` (`frame`, `orbit`,
-  `home`, `show`) and `preview_start` (*Start again*) go to the process;
-  the inspector's `preview { command }` is Bindings' `set` / `reset`,
-  kept by the panel (given again to a restarted process).
-  `PropertiesApp` draws `LivePreview` as a square as wide as the tab (up
-  to 320 points), centred across the tab, untitled (owner, 2026-12-07:
-  "remove the title from the preview window": the inspector's header
-  names the output), over the selected block's details. While the process bakes or compiles (`working` …
+  build error; a replaced process's dropped) go to the view as `preview {
+  event }`. While the inspector's tab is hidden **it's paused, not
+  stopped** (`HeldFrames`: its frames held, not shown nor acknowledged, so
+  it stops drawing after the two in flight); shown again, the view gets the
+  newest and the rest are acknowledged. The view's `preview { command }`
+  (`frame`, `orbit`, `home`, `size`, `show`, Bindings' `set` / `reset`;
+  the last `size` and `show` and the values kept by the panel for a
+  restarted process) and `preview_start` (*Start again*) go to
+  the process. `LivePreview::window` draws it: an `egui::Area` over the
+  tab's contents (on the Graph tab, below its bar), always square, never
+  larger than fits, untitled (owner, 2026-12-07: "remove the title from the
+  preview window": the inspector's header names the output); the header's
+  eye button hides it. Fitting the graph keeps it clear of the window
+  (`GraphCanvas::fit_clear_of`: beside or below it, whichever draws it
+  larger). A function has none: it appears with the
+  extension's first `starting`. While the process bakes or compiles (`working` …
   `done`, `loaded` or `error`; owner, 2026-12-07: "a spinning loading
   circle while it is computing something") the frame is dimmed under a
-  spinner (`LivePreview::working`; replayed to a tab that comes back).
+  spinner (`LivePreview::working`).
   Starting, stopped (with *Start again*) and errors are
   drawn over the frame in a child `Ui` that takes no room (`new_child`,
   clipped). It decodes the newest JPEG into one texture each frame and
   then acknowledges it (`frame`), so the process draws only as fast as
-  frames are shown (not drawn, `begin_update`/`drawn`: nothing is
-  acknowledged, so it waits); dragging the image sends `orbit`, a
+  frames are shown (hidden: nothing is acknowledged, so it waits;
+  frames replaced unseen are acknowledged with the next one drawn); dragging the image sends `orbit`, a
   double-click `home`. Which output is shown (`loaded`'s `output`) is
   the inspector header's choice (the preview's own output
   dropdown went with texture graphs, 2026-12-07: one picker). **The
@@ -1005,8 +1001,7 @@ argument `{ project: { path }, content, file }`; hidden from the palette
   window when I select a node"): on the Graph tab, the one node selected
   (`GraphContext::previews`; an op, and a texture graph's outputs, each a
   node; `MaterialGraphView::selected_preview`, `okami_ui::Previewed`)
-  goes with the block as
-  `preview { node? }`, and `LivePreview::pin` shows it until
+  is given to `LivePreview::pin`, which shows it until
   deselected (the output's own box: the output): a material drawn with
   the node's value as its colour, a texture's node baked then (`show {
   node? }`, told when it changes, again to a restarted process; a node
@@ -1350,7 +1345,7 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   `okami.sceneEditor`; *Reopen Editor With… → Text Editor* for the TOML).
   `projects.locateContent` finds the project (an example project inside
   the okami source counts as one).
-- **The helper** is **one per project, shared by its scene tabs**
+- **The helper** is **one per project, shared by its scene tabs and its inspectors' previews**
   (`sharedHelper.js`; scene-forest step 3d), through
   `materialPreview.startPreview` (`label`: its name in the log):
   `sceneText.helperRun(dir)` is `cargo run --quiet -p app` in the project,

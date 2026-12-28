@@ -125,3 +125,45 @@ test("restart opens every tab in a new helper; a helper that stops tells every t
   assert.strictEqual(made.length, 3, "the next tab starts another");
   shared.stopAll();
 });
+
+test("an inspector's preview is a tab of the same helper, its commands wrapped", () => {
+  shared.stopAll();
+  const { made, start } = fakes();
+  /** @type {any[]} */
+  const a = [];
+  /** @type {any[]} */
+  const p = [];
+  let output = "rock.normal";
+  const scene = shared.attach({ key: "/p", run: {}, path: "a", onEvent: (e) => a.push(e), start });
+  const preview = shared.attachPreview({
+    key: "/p",
+    run: {},
+    opening: () => [{ type: "open", path: `g.gen.toml#${output}` }, { type: "set", name: "size", value: [2] }],
+    onEvent: (e) => p.push(e),
+    start,
+  });
+  assert.strictEqual(made.length, 1, "one process");
+  const opened = (/** @type {string} */ path) => [
+    { type: "preview", command: { type: "open", path }, tab: preview.id },
+    { type: "preview", command: { type: "set", name: "size", value: [2] }, tab: preview.id },
+  ];
+  assert.deepStrictEqual(made[0].sent.slice(1), opened("g.gen.toml#rock.normal"));
+  preview.send({ type: "home" });
+  assert.deepStrictEqual(made[0].sent.at(-1), { type: "preview", command: { type: "home" }, tab: preview.id });
+
+  // Its own events, and of those naming no tab only what concerns it.
+  made[0].say({ type: "ready" });
+  made[0].say({ type: "loaded", tab: preview.id });
+  made[0].say({ type: "error", message: "render: mesh scenes/x failed to load" });
+  made[0].say({ type: "error", message: "render: shader @shaders/ab: no" });
+  assert.deepStrictEqual(p.map((e) => e.type), ["loaded", "error"]);
+  assert.deepStrictEqual(a.map((e) => e.type), ["ready", "error", "error"]);
+
+  // A new helper: opened as it is now.
+  output = "rock.albedo";
+  scene.restart();
+  assert.deepStrictEqual(made[1].sent.slice(1), opened("g.gen.toml#rock.albedo"));
+  preview.stop();
+  assert.deepStrictEqual(made[1].sent.at(-1), { type: "preview", command: { type: "close" }, tab: preview.id });
+  shared.stopAll();
+});

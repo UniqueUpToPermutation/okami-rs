@@ -1,43 +1,60 @@
-//! The **preview** workstream: the inspector's commands applied to the
-//! previewed material's scene, frames asked of the renderer when due and
-//! passed on to be encoded, the material's files watched.
+//! The **preview** workstream: every open inspector's preview, in the
+//! project's helper beside the scene editor's tabs (one process, one GPU,
+//! one renderer, one asset registry a project). The inspectors' commands
+//! applied to their scenes, frames asked of the renderer when due and
+//! passed on to be encoded, the previewed files watched.
 //!
 //! ```text
-//!  vscode-link ──Command──▶ preview (Phased)
-//!                       ├─ begin     AwaitPreview: sleeps until a command, a frame drawn, a
+//!  vscode-link ──TabPreview──▶ preview (Phased)
+//!                       ├─ begin     AwaitPreviews: sleeps until a command, frames drawn, a
 //!                       │            frame due or the files' check; frames ──▶ encode
-//!                       ├─ parallel  PreviewMaterial: the Preview (scene, values, camera, reload);
-//!                       │            events ──▶ vscode-link; assets ──▶ render's uploader (by tag);
-//!                       │            RenderDelta ──FRAME_DELTA──▶ render
+//!                       ├─ parallel  Previews: a Preview per tab (scene, values, camera, reload);
+//!                       │            events ──▶ vscode-link; assets ──▶ render's uploader;
+//!                       │            targets, RenderDelta ──▶ render
 //!                       └─ end       Repeat
-//!  render (its own thread) … Readback ──Image──▶ AwaitPreview;  AwaitDeltas ──DRAWN──▶ PreviewMaterial
-//!  encode ──unsent──▶ AwaitPreview
+//!  render (the editor's too) … Readback ──previews──▶ AwaitPreviews;  encode ──unsent──▶ AwaitPreviews
 //! ```
 //!
-//! **One frame in the renderer at a time** (a delta goes only once the
-//! last frame came back), at most 60 a second, and **at most two drawn
-//! and not yet shown** (the inspector says `frame` for each it showed; a
-//! hidden one doesn't, so the preview stops drawing). The renderer's first
-//! step draws a frame nobody asked for: dropped.
+//! A workstream of its own, not the editor's: baking a texture or compiling
+//! a material takes as long as it takes, and no scene tab waits for it; and
+//! the previews go on while a scene plays.
+//!
+//! **Each preview draws into a target of its own** (`preview:<tab>`), drawn
+//! only when asked for ([`TargetMail::Draw`]), so its 60 frames a second
+//! don't draw the scene tabs again, nor theirs it. **One render step asked
+//! for at a time**, for every preview whose frame is due; at most 60 a
+//! second each, and **at most two drawn and not yet shown** (the inspector
+//! says `frame` for each it showed; a hidden one doesn't, so its preview
+//! stops drawing).
 
 use std::{
+    collections::{BTreeMap, HashMap, HashSet},
     path::PathBuf,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::Arc,
     time::{Duration, Instant, SystemTime},
 };
 
-use okami_block::{Block, In, Inbox, Io, Out, Outbox, Phased, Ports, Repeat, Tag, Waited};
+use okami_block::{Block, Engine, In, Inbox, Io, Out, Outbox, Phase, Phased, Ports, Repeat, Tag, Waited, Workstream, WorkstreamId};
+use okami_protocol::preview::TabPreview;
 use okami_visual::{
-    RenderDelta,
-    okami_asset::{Asset, Font, Loaded, Material, Mesh, Release, Shader, Skeleton, Texture},
-    runtime::{DRAWN, FRAME_DELTA},
+    OffscreenTarget, RenderDelta, TARGETS, TargetMail,
+    okami_asset::{Font, Loaded, Material, Mesh, Shader, Skeleton, Texture},
+    runtime::FRAME_DELTA,
 };
 
-use crate::{AssetMail, Command, Event, Image, Preview, mail, vscode_link::VsCodeMail, watch};
+use crate::{
+    AssetMail, Command, Event, Image, Preview,
+    assets::nowhere,
+    mail,
+    viewport::{PREVIEW, RenderRoot, Viewport, render_ports},
+    vscode_link::VsCodeMail,
+    watch,
+};
 
+/// Pixels on a side until the inspector says its window's (`size`).
+pub const SIZE: u32 = 512;
+/// What it can ask for (a larger window's frames are scaled up).
+const SIZES: std::ops::RangeInclusive<u32> = 16..=2048;
 /// At most this many frames a second (and only while fewer than
 /// [`IN_FLIGHT`] wait to be shown).
 const FPS: f64 = 60.0;
@@ -46,214 +63,261 @@ const FPS: f64 = 60.0;
 const IN_FLIGHT: u32 = 2;
 /// How often to look for changed files.
 const WATCH: Duration = Duration::from_millis(250);
-/// A frame that hasn't come back by then won't (nothing was drawn: the
-/// material never loaded, or it couldn't be read): ask for the next.
+/// A frame that hasn't come back by then won't (it couldn't be read): ask
+/// for the next.
 const RENDER_TIMEOUT: Duration = Duration::from_secs(2);
 
-/// [`AwaitPreview`] → [`PreviewMaterial`].
-const COMMANDS: Tag<Vec<Command>> = Tag::named("okami_preview::commands");
-const FRAME_DUE: Tag<bool> = Tag::named("okami_preview::frame_due");
+/// [`AwaitPreviews`] → [`Previews`].
+const COMMANDS: Tag<Vec<TabPreview>> = Tag::named("okami_preview::commands");
+const FRAMES_DUE: Tag<Vec<String>> = Tag::named("okami_preview::frames_due");
 const WATCH_DUE: Tag<bool> = Tag::named("okami_preview::watch_due");
+/// [`Previews`] → [`AwaitPreviews`]: a preview built, or that isn't (its tab).
+const BUILT: Tag<(String, bool)> = Tag::named("okami_preview::built");
 
-/// Keeps the preview asleep until there's something to do: a command from
-/// the inspector, a frame back from the renderer, the next frame due, or
-/// the time to look at the material's files. Decides when a frame is due
+/// The renderer's target the preview of `tab` draws into.
+fn target_name(tab: &str) -> String {
+    format!("{PREVIEW}{tab}")
+}
+
+/// A preview's pacing.
+struct Pace {
+    next_frame: Instant,
+    /// Frames sent to be shown, not yet shown.
+    in_flight: u32,
+    /// There's something to draw (its file built).
+    built: bool,
+}
+
+impl Pace {
+    /// When it wants its next frame, if it can have one.
+    fn wants(&self) -> Option<Instant> {
+        (self.built && self.in_flight < IN_FLIGHT).then_some(self.next_frame)
+    }
+}
+
+/// Keeps the previews asleep until there's something to do: a command from
+/// an inspector, frames back from the renderer, the next frame due, or
+/// the time to look at the files. Decides which previews' frames are due
 /// (see the [module docs](self)), and passes each frame drawn on to the
-/// encoder.
+/// encoder, naming its tab.
 ///
 /// The preview workstream's Begin: waits on its inboxes
-/// ([`Io::wait_any`]). `quit` (or stdin closing) sets the flag the
-/// program's main thread watches, and stops the frames.
-#[derive(Ports)]
-pub struct AwaitPreview {
-    quit: Arc<AtomicBool>,
-    /// From the link (its `ParseCommands`).
+/// ([`Io::wait_any`]); with no preview open, only for one to be.
+#[derive(Ports, Default)]
+pub struct AwaitPreviews {
+    /// From the link (its `ParseCommands`' `previews`).
     #[inbox]
-    pub commands: Inbox<Command>,
-    /// From the render workstream (its `Readback`).
+    pub commands: Inbox<TabPreview>,
+    /// From the render workstream (its `Readback`'s `previews`).
     #[inbox]
-    pub drawn: Inbox<Image>,
-    /// From the encoder: frames it couldn't encode (as good as shown).
+    pub drawn: Inbox<Vec<Image>>,
+    /// From the encoder: frames it couldn't encode (as good as shown), by
+    /// their tab.
     #[inbox]
     pub unsent: Inbox<Option<String>>,
-    /// This step's commands, for [`PreviewMaterial`] (not `frame` or `quit`).
+    #[inbox(provides = BUILT)]
+    pub built: Inbox<(String, bool)>,
+    /// This step's commands, for [`Previews`] (not `frame`).
     #[output(provides = COMMANDS)]
-    pub received: Out<Vec<Command>>,
-    /// Ask the renderer for a frame this step.
-    #[output(provides = FRAME_DUE)]
-    pub frame_due: Out<bool>,
-    /// Look whether the material's files changed this step.
+    pub received: Out<Vec<TabPreview>>,
+    /// The tabs to ask the renderer for a frame of this step.
+    #[output(provides = FRAMES_DUE)]
+    pub frames_due: Out<Vec<String>>,
+    /// Look whether the previewed files changed this step.
     #[output(provides = WATCH_DUE)]
     pub watch_due: Out<bool>,
     /// To the encoder: each frame drawn.
     #[outbox]
     pub frames: Outbox<Image>,
-    next_frame: Instant,
-    next_watch: Instant,
-    /// Frames sent to be shown, not yet shown.
-    in_flight: u32,
-    /// When the frame being drawn was asked for, if one is.
+    tabs: HashMap<String, Pace>,
+    next_watch: Option<Instant>,
+    /// When the frames being drawn were asked for, if any are, and whose.
     rendering: Option<Instant>,
-    quitting: bool,
+    asked: HashSet<String>,
 }
 
-impl AwaitPreview {
-    /// `quit`: set when the inspector says `quit` (or stdin closes).
-    pub fn new(quit: Arc<AtomicBool>) -> Self {
+impl AwaitPreviews {
+    fn wait(&self, io: &Io) -> Waited {
         let now = Instant::now();
-        Self {
-            quit,
-            commands: Inbox::default(),
-            drawn: Inbox::default(),
-            unsent: Inbox::default(),
-            received: Out::default(),
-            frame_due: Out::default(),
-            watch_due: Out::default(),
-            frames: Outbox::default(),
-            next_frame: now,
-            next_watch: now + WATCH,
-            in_flight: 0,
-            rendering: None,
-            quitting: false,
+        let frame = match self.rendering {
+            Some(asked) => Some(asked + RENDER_TIMEOUT),
+            None => self.tabs.values().filter_map(Pace::wants).min(),
+        };
+        let until = [frame, self.next_watch].into_iter().flatten().min();
+        let timeout = until.map(|until| until.saturating_duration_since(now));
+        io.wait_any(&[self.commands.into(), self.drawn.into(), self.unsent.into(), self.built.into()], timeout)
+    }
+
+    /// One of `tab`'s frames is done with.
+    fn shown(&mut self, tab: &str) {
+        if let Some(pace) = self.tabs.get_mut(tab) {
+            pace.in_flight = pace.in_flight.saturating_sub(1);
         }
     }
 }
 
 #[okami_block::block]
-impl Block for AwaitPreview {
+impl Block for AwaitPreviews {
     fn process(&mut self, io: &Io) {
-        *io.write(self.frame_due) = false;
+        io.write(self.frames_due).clear();
         *io.write(self.watch_due) = false;
-        let now = Instant::now();
-        let frame = match self.rendering {
-            Some(asked) => Some(asked + RENDER_TIMEOUT),
-            None if self.in_flight < IN_FLIGHT && !self.quitting => Some(self.next_frame),
-            None => None, // no frame until something comes
-        };
-        let until = frame.map_or(self.next_watch, |frame| frame.min(self.next_watch));
-        let timeout = Some(until.saturating_duration_since(now));
-        if io.wait_any(&[self.commands.into(), self.drawn.into(), self.unsent.into()], timeout) == Waited::Interrupted {
+        if self.wait(io) == Waited::Interrupted {
             return; // shutting down
         }
         let now = Instant::now();
-        {
-            let mut received = io.write(self.received);
-            for command in io.receive(self.commands) {
-                match command {
-                    Command::Frame => self.in_flight = self.in_flight.saturating_sub(1),
-                    Command::Quit => {
-                        self.quitting = true;
-                        self.quit.store(true, Ordering::SeqCst);
-                    }
-                    Command::Unknown => {}
-                    command => received.push(command),
+        for TabPreview { tab, command } in io.receive(self.commands) {
+            match command {
+                Command::Frame => {
+                    self.shown(&tab);
+                    continue;
                 }
+                Command::Unknown => continue,
+                Command::Open { .. } => {
+                    self.tabs.insert(tab.clone(), Pace { next_frame: now, in_flight: 0, built: false });
+                }
+                Command::Close => {
+                    self.tabs.remove(&tab);
+                }
+                _ => {}
+            }
+            io.write(self.received).push(TabPreview { tab, command });
+        }
+        for (tab, built) in io.receive(self.built) {
+            if let Some(pace) = self.tabs.get_mut(&tab) {
+                pace.built = built;
             }
         }
-        for _ in io.receive(self.unsent) {
-            self.in_flight = self.in_flight.saturating_sub(1);
+        for tab in io.receive(self.unsent).flatten() {
+            self.shown(&tab);
         }
-        for frame in io.receive(self.drawn) {
-            // Only the answer to the frame asked for.
-            if self.rendering.take().is_some() {
-                self.in_flight += 1;
-                io.send(self.frames, frame);
+        for images in io.receive(self.drawn) {
+            // Only the answer to the frames asked for.
+            let answer = self.rendering.take().is_some();
+            for mut image in images {
+                let Some(tab) = image.target.as_deref().and_then(|name| name.strip_prefix(PREVIEW)).map(str::to_owned) else { continue };
+                if let Some(pace) = self.tabs.get_mut(&tab).filter(|_| answer && self.asked.contains(&tab)) {
+                    pace.in_flight += 1;
+                    image.target = Some(tab);
+                    io.send(self.frames, image);
+                }
             }
         }
         if self.rendering.is_some_and(|asked| now >= asked + RENDER_TIMEOUT) {
             self.rendering = None;
         }
-        if now >= self.next_watch {
-            self.next_watch = now + WATCH;
-            *io.write(self.watch_due) = true;
+        self.next_watch = match self.next_watch {
+            _ if self.tabs.is_empty() => None,
+            Some(at) if now >= at => {
+                *io.write(self.watch_due) = true;
+                Some(now + WATCH)
+            }
+            at => at.or(Some(now + WATCH)),
+        };
+        if self.rendering.is_none() {
+            self.asked.clear();
+            for (tab, pace) in &mut self.tabs {
+                if pace.wants().is_some_and(|at| now >= at) {
+                    // A frame behind: from now, not a burst.
+                    pace.next_frame = (pace.next_frame + Duration::from_secs_f64(1.0 / FPS)).max(now);
+                    self.asked.insert(tab.clone());
+                }
+            }
+            if !self.asked.is_empty() {
+                self.rendering = Some(now);
+                io.write(self.frames_due).extend(self.asked.iter().cloned());
+            }
         }
-        let due = self.rendering.is_none() && self.in_flight < IN_FLIGHT && !self.quitting && now >= self.next_frame;
-        if due {
-            self.rendering = Some(now);
-            // A frame behind: from now, not a burst.
-            self.next_frame = (self.next_frame + Duration::from_secs_f64(1.0 / FPS)).max(now);
-        }
-        *io.write(self.frame_due) = due;
     }
 }
 
-/// The previewed material ([`Preview`]): its stand-in scene, the values
-/// and camera the inspector sets, reloaded when its files change; says
-/// what came of it (`loaded`, errors), and when a frame is due, mails the
-/// renderer what changed (a `RenderDelta`, tagged `FRAME_DELTA`).
-///
-/// The material and the preview's own assets (meshes, its font, the
-/// shaders and textures the material names) go to the renderer's uploader
-/// through its outboxes, linked by tag. Made on its first step (its
-/// outboxes mail them); one that doesn't load is said, and tried again
-/// when its files change.
-#[derive(Ports)]
-pub struct PreviewMaterial {
-    content: PathBuf,
+/// An open inspector's preview.
+struct Tab {
+    /// The generator file, `#<generator>.<output>` after it for that
+    /// output first.
     path: String,
     start: Instant,
+    /// Its target, and the side its next frame is to have.
+    texture: Arc<OffscreenTarget>,
+    side: u32,
+    /// `None`: not built yet, or it doesn't build.
     preview: Option<Preview>,
-    /// The files as they were when it last failed to load.
+    /// The files as they were when it last failed to.
     failed: Option<Vec<(PathBuf, Option<SystemTime>)>>,
-    /// Where its assets go (its outboxes), once made.
-    mail: Option<AssetMail>,
-    /// Deltas back from the renderer, emptied.
-    pool: Vec<RenderDelta>,
-    #[input(take, requests = COMMANDS)]
-    pub commands: In<Vec<Command>>,
-    #[input(requests = FRAME_DUE)]
-    pub frame_due: In<bool>,
-    #[input(requests = WATCH_DUE)]
-    pub watch_due: In<bool>,
-    #[inbox(provides = DRAWN)]
-    pub returned: Inbox<RenderDelta>,
-    /// To the link: events for the inspector.
-    #[outbox]
-    pub events: Outbox<VsCodeMail>,
-    #[outbox(requests = FRAME_DELTA)]
-    pub delta: Outbox<RenderDelta>,
-    #[outbox(provides = Texture::LOADED)]
-    pub textures: Outbox<Loaded<Texture>>,
-    #[outbox(provides = Font::LOADED)]
-    pub fonts: Outbox<Loaded<Font>>,
-    #[outbox(provides = Shader::LOADED)]
-    pub shaders: Outbox<Loaded<Shader>>,
-    #[outbox(provides = Mesh::LOADED)]
-    pub meshes: Outbox<Loaded<Mesh>>,
-    #[outbox(provides = Skeleton::LOADED)]
-    pub skeletons: Outbox<Loaded<Skeleton>>,
-    #[outbox(provides = Material::LOADED)]
-    pub materials: Outbox<Loaded<Material>>,
-    #[outbox(provides = Texture::RELEASE)]
-    pub texture_releases: Outbox<Release<Texture>>,
-    #[outbox(provides = Font::RELEASE)]
-    pub font_releases: Outbox<Release<Font>>,
-    #[outbox(provides = Shader::RELEASE)]
-    pub shader_releases: Outbox<Release<Shader>>,
-    #[outbox(provides = Mesh::RELEASE)]
-    pub mesh_releases: Outbox<Release<Mesh>>,
-    #[outbox(provides = Skeleton::RELEASE)]
-    pub skeleton_releases: Outbox<Release<Skeleton>>,
-    #[outbox(provides = Material::RELEASE)]
-    pub material_releases: Outbox<Release<Material>>,
+    /// Commands that came before it was built, for once it is.
+    held: Vec<Command>,
 }
 
-impl PreviewMaterial {
-    /// Preview the material `path` of the content folder `content`.
-    pub fn new(content: impl Into<PathBuf>, path: impl Into<String>) -> Self {
+/// Every open inspector's [`Preview`]: its stand-in scene, the values and
+/// camera the inspector sets, reloaded when its files change; says what
+/// came of it (`loaded`, errors), and when frames are due, mails the
+/// renderer what changed (one `RenderDelta`, tagged `FRAME_DELTA`) and
+/// which targets to draw.
+///
+/// What's previewed and the previews' own assets (meshes, a font, the
+/// shaders and textures a material names) go to the renderer's uploader
+/// through its outboxes ([`add_previews`] connects them: content provides
+/// their tags in the helper). One that doesn't build is said, and tried
+/// again when its files change or another output is shown.
+#[derive(Ports)]
+pub struct Previews {
+    content: PathBuf,
+    viewport: Viewport,
+    tabs: BTreeMap<String, Tab>,
+    /// Where their assets go (its outboxes), once made.
+    mail: Option<AssetMail>,
+    #[input(take, requests = COMMANDS)]
+    pub commands: In<Vec<TabPreview>>,
+    #[input(requests = FRAMES_DUE)]
+    pub frames_due: In<Vec<String>>,
+    #[input(requests = WATCH_DUE)]
+    pub watch_due: In<bool>,
+    #[outbox(requests = BUILT)]
+    pub built: Outbox<(String, bool)>,
+    /// To the link: events for the inspectors, each naming its tab.
+    #[outbox]
+    pub events: Outbox<VsCodeMail>,
+    /// To the renderer's `Target`: the previews' pictures.
+    #[outbox(requests = TARGETS)]
+    pub targets: Outbox<TargetMail>,
+    #[outbox(requests = FRAME_DELTA)]
+    pub delta: Outbox<RenderDelta>,
+    #[outbox]
+    pub textures: Outbox<Loaded<Texture>>,
+    #[outbox]
+    pub fonts: Outbox<Loaded<Font>>,
+    #[outbox]
+    pub shaders: Outbox<Loaded<Shader>>,
+    #[outbox]
+    pub meshes: Outbox<Loaded<Mesh>>,
+    #[outbox]
+    pub skeletons: Outbox<Loaded<Skeleton>>,
+    #[outbox]
+    pub materials: Outbox<Loaded<Material>>,
+}
+
+/// `{"type":"loaded","tab":"t3",...}`.
+#[derive(serde::Serialize)]
+struct Said<'a> {
+    tab: &'a str,
+    #[serde(flatten)]
+    event: Event,
+}
+
+impl Previews {
+    /// Previews of the generator files of the content folder `content`,
+    /// their pictures made with `viewport`'s device.
+    pub fn new(content: impl Into<PathBuf>, viewport: Viewport) -> Self {
         Self {
             content: content.into(),
-            path: path.into(),
-            start: Instant::now(),
-            preview: None,
-            failed: None,
+            viewport,
+            tabs: BTreeMap::new(),
             mail: None,
-            pool: Vec::new(),
             commands: In::default(),
-            frame_due: In::default(),
+            frames_due: In::default(),
             watch_due: In::default(),
-            returned: Inbox::default(),
+            built: Outbox::default(),
             events: Outbox::default(),
+            targets: Outbox::default(),
             delta: Outbox::default(),
             textures: Outbox::default(),
             fonts: Outbox::default(),
@@ -261,17 +325,12 @@ impl PreviewMaterial {
             meshes: Outbox::default(),
             skeletons: Outbox::default(),
             materials: Outbox::default(),
-            texture_releases: Outbox::default(),
-            font_releases: Outbox::default(),
-            shader_releases: Outbox::default(),
-            mesh_releases: Outbox::default(),
-            skeleton_releases: Outbox::default(),
-            material_releases: Outbox::default(),
         }
     }
 
     /// Its asset outboxes, as mail the importers can send from inside a
-    /// compile (made once: a forwarder keeps up with relinking).
+    /// compile (a forwarder keeps up with relinking). What's dropped is
+    /// content's to say.
     fn asset_mail(&self, io: &Io) -> AssetMail {
         AssetMail {
             textures: mail(io.forward(self.textures)),
@@ -280,92 +339,204 @@ impl PreviewMaterial {
             meshes: mail(io.forward(self.meshes)),
             skeletons: mail(io.forward(self.skeletons)),
             materials: mail(io.forward(self.materials)),
-            texture_releases: mail(io.forward(self.texture_releases)),
-            font_releases: mail(io.forward(self.font_releases)),
-            shader_releases: mail(io.forward(self.shader_releases)),
-            mesh_releases: mail(io.forward(self.mesh_releases)),
-            skeleton_releases: mail(io.forward(self.skeleton_releases)),
-            material_releases: mail(io.forward(self.material_releases)),
+            texture_releases: nowhere(),
+            font_releases: nowhere(),
+            shader_releases: nowhere(),
+            mesh_releases: nowhere(),
+            skeleton_releases: nowhere(),
+            material_releases: nowhere(),
         }
     }
 
-    /// Make the preview (first step, or again once its files changed).
-    fn start_preview(&mut self, io: &Io) {
-        let mail = match &self.mail {
-            Some(mail) => mail.clone(),
-            None => self.mail.insert(self.asset_mail(io)).clone(),
-        };
+    fn say(&self, io: &Io, tab: &str, event: Event) {
+        io.send(self.events, VsCodeMail::event(&Said { tab, event }));
+    }
+
+    /// What `tab` was told to do; what it took out of the scene into `gone`.
+    fn command(&mut self, io: &Io, tab: String, command: Command, gone: &mut RenderDelta) {
+        match command {
+            Command::Open { path } => {
+                self.close(io, &tab, gone);
+                let format = self.viewport.offscreen.format();
+                let texture = Arc::new(OffscreenTarget::new(&self.viewport.gpu, SIZE, SIZE, format));
+                io.send(self.targets, TargetMail::Add { name: target_name(&tab), texture: texture.clone(), on_demand: true });
+                let start = Instant::now();
+                self.tabs.insert(tab, Tab { path, start, texture, side: SIZE, preview: None, failed: None, held: Vec::new() });
+            }
+            Command::Close => self.close(io, &tab, gone),
+            command => {
+                let Some(open) = self.tabs.get_mut(&tab) else { return };
+                if let Command::Size { side } = command {
+                    open.side = side.clamp(*SIZES.start(), *SIZES.end());
+                    return;
+                }
+                match &mut open.preview {
+                    Some(preview) => preview.command(command),
+                    None => {
+                        // Another output may build where this one doesn't.
+                        if let Command::Show { output: Some(output), .. } = &command {
+                            let file = open.path.split('#').next().unwrap_or_default();
+                            open.path = format!("{file}#{output}");
+                            open.failed = None;
+                        }
+                        open.held.push(command);
+                    }
+                }
+            }
+        }
+    }
+
+    fn close(&mut self, io: &Io, tab: &str, gone: &mut RenderDelta) {
+        let Some(open) = self.tabs.remove(tab) else { return };
+        if let Some(mut preview) = open.preview {
+            let mut delta = RenderDelta::default();
+            preview.clear(&mut delta);
+            gone.append(&mut delta);
+        }
+        io.send(self.targets, TargetMail::Remove { name: target_name(tab) });
+    }
+
+    /// Build the preview of `name` (first, or again once its files
+    /// changed).
+    fn build(&self, io: &Io, mail: AssetMail, name: &str, tab: &mut Tab) {
         // Its files before it loads them: a change while it loads is seen.
-        let files = watch(&self.content, &self.path);
-        self.say(io, Event::Working);
-        match Preview::new(mail, &self.content, &self.path) {
-            Ok(preview) => {
-                self.say(io, preview.loaded());
-                self.preview = Some(preview);
-                self.failed = None;
+        let files = watch(&self.content, &tab.path);
+        self.say(io, name, Event::Working);
+        match Preview::new_beside(mail, &self.content, &tab.path, target_name(name)) {
+            Ok(mut preview) => {
+                self.say(io, name, preview.loaded());
+                for command in tab.held.drain(..) {
+                    preview.command(command);
+                }
+                tab.preview = Some(preview);
+                tab.failed = None;
             }
             Err(message) => {
-                self.say(io, Event::Error { message });
-                self.failed = Some(files);
+                self.say(io, name, Event::Error { message });
+                tab.failed = Some(files);
             }
         }
+        io.send(self.built, (name.to_owned(), tab.preview.is_some()));
     }
 
-    fn say(&self, io: &Io, event: Event) {
-        io.send(self.events, VsCodeMail::event(&event));
-    }
-}
-
-#[okami_block::block]
-impl Block for PreviewMaterial {
-    fn process(&mut self, io: &Io) {
-        self.pool.extend(io.receive(self.returned));
-        let watch_due = *io.read(self.watch_due);
-        match &self.failed {
-            None if self.preview.is_none() => self.start_preview(io),
-            Some(files) if watch_due && *files != watch(&self.content, &self.path) => self.start_preview(io),
-            _ => {}
-        }
-        let Some(preview) = &mut self.preview else {
-            io.take(self.commands); // nothing to apply them to
-            return;
-        };
-        for command in io.take(self.commands) {
-            preview.command(command);
-        }
+    /// Build what changed again: asked for, or (`watch_due`) in its files.
+    fn rebuild(&self, io: &Io, name: &str, preview: &mut Preview, watch_due: bool) {
         // A texture's values changed, another output or node is shown:
         // built again now (not at the next watch), so dragging a value
         // shows at once.
         // (`working` first, sent at once: the inspector's spinner turns
         // while it bakes.)
         if preview.asked() {
-            io.send(self.events, VsCodeMail::event(&Event::Working));
+            self.say(io, name, Event::Working);
         }
         let before = preview.loaded();
         match preview.bake_if_asked() {
             // Another output: what it is said again.
-            Some(Ok(())) if preview.loaded() != before => io.send(self.events, VsCodeMail::event(&preview.loaded())),
-            Some(Ok(())) => io.send(self.events, VsCodeMail::event(&Event::Done)),
-            Some(Err(message)) => io.send(self.events, VsCodeMail::event(&Event::Error { message })),
+            Some(Ok(())) if preview.loaded() != before => self.say(io, name, preview.loaded()),
+            Some(Ok(())) => self.say(io, name, Event::Done),
+            Some(Err(message)) => self.say(io, name, Event::Error { message }),
             None => {}
         }
         if watch_due && preview.files_changed() {
-            io.send(self.events, VsCodeMail::event(&Event::Working));
-        }
-        if watch_due {
+            self.say(io, name, Event::Working);
             match preview.reload_if_changed() {
-                Some(Ok(())) => io.send(self.events, VsCodeMail::event(&preview.loaded())),
-                Some(Err(message)) => io.send(self.events, VsCodeMail::event(&Event::Error { message })),
+                Some(Ok(())) => self.say(io, name, preview.loaded()),
+                Some(Err(message)) => self.say(io, name, Event::Error { message }),
                 None => {}
             }
-        }
-        if *io.read(self.frame_due) {
-            let mut delta = self.pool.pop().unwrap_or_default();
-            preview.frame(self.start.elapsed().as_secs_f64(), &mut delta);
-            io.send(self.delta, delta);
         }
     }
 }
 
+#[okami_block::block]
+impl Block for Previews {
+    fn process(&mut self, io: &Io) {
+        let mail = match &self.mail {
+            Some(mail) => mail.clone(),
+            None => self.mail.insert(self.asset_mail(io)).clone(),
+        };
+        let mut delta = RenderDelta::default();
+        for TabPreview { tab, command } in io.take(self.commands) {
+            self.command(io, tab, command, &mut delta);
+        }
+        let watch_due = *io.read(self.watch_due);
+        let due = io.read(self.frames_due);
+        let mut names = Vec::new();
+        let mut tabs = std::mem::take(&mut self.tabs);
+        for (name, tab) in &mut tabs {
+            match &tab.failed {
+                None if tab.preview.is_none() => self.build(io, mail.clone(), name, tab),
+                Some(files) if watch_due && *files != watch(&self.content, &tab.path) => self.build(io, mail.clone(), name, tab),
+                _ => {}
+            }
+            let Some(preview) = &mut tab.preview else { continue };
+            self.rebuild(io, name, preview, watch_due);
+            if due.contains(name) {
+                // Now, not when it's told: no frame of it is being drawn or
+                // read back (one's asked for at a time).
+                tab.texture.resize(&self.viewport.gpu, tab.side, tab.side);
+                let mut changed = RenderDelta::default();
+                preview.frame(tab.start.elapsed().as_secs_f64(), &mut changed);
+                delta.append(&mut changed);
+                names.push(target_name(name));
+            }
+        }
+        self.tabs = tabs;
+        if names.is_empty() && delta.is_empty() {
+            return;
+        }
+        // Before the delta: the step it wakes draws them.
+        if !names.is_empty() {
+            io.send(self.targets, TargetMail::Draw { names });
+        }
+        io.send(self.delta, delta);
+    }
+}
+
 /// The preview workstream's root.
-pub type PreviewRoot = Phased<AwaitPreview, PreviewMaterial, Repeat>;
+pub type PreviewRoot = Phased<AwaitPreviews, Previews, Repeat>;
+
+/// The preview workstream as [`add_previews`] made it: its id, and what's
+/// left to connect.
+pub struct PreviewHandles {
+    pub id: WorkstreamId,
+    /// The inspectors' commands (the link's `previews`).
+    pub commands: Inbox<TabPreview>,
+    /// The encoder's.
+    pub unsent: Inbox<Option<String>>,
+    /// The frames drawn, for the encoder.
+    pub frames: Outbox<Image>,
+    /// What the previews say, for the link.
+    pub events: Outbox<VsCodeMail>,
+}
+
+/// Add the preview workstream to `engine`, previewing the generator files
+/// of the content folder `content` with the renderer `render` (made by
+/// [`add_render`](crate::viewport::add_render) with `viewport`): connected
+/// to it, not to the link and the encoder.
+pub fn add_previews(engine: &mut Engine, render: WorkstreamId, viewport: Viewport, content: impl Into<PathBuf>) -> Result<PreviewHandles, String> {
+    let err = |err: okami_block::EngineError| err.to_string();
+    let root = Phased::new(AwaitPreviews::default(), Previews::new(content, viewport), Repeat::default())
+        .named(Phase::Begin, "await work")
+        .named(Phase::Parallel, "previews");
+    let id = engine.add("preview", Workstream::build(root).map_err(|err| err.to_string())?);
+    engine.set_icon(id, "symbol-color").map_err(err)?;
+    let root = engine.root::<PreviewRoot>(id).map_err(err)?;
+    let begin = engine.get(root.begin).map_err(err)?;
+    let (commands, drawn, unsent, frames) = (begin.commands, begin.drawn, begin.unsent, begin.frames);
+    let previews = engine.get(root.parallel).map_err(err)?;
+    let events = previews.events;
+    let (textures, fonts, shaders) = (previews.textures, previews.fonts, previews.shaders);
+    let (meshes, skeletons, materials) = (previews.meshes, previews.skeletons, previews.materials);
+    let uploader = engine.get(engine.root::<RenderRoot>(render).map_err(err)?.begin).map_err(err)?.uploader;
+    let uploader = engine.get(uploader).map_err(err)?;
+    let to = (uploader.textures, uploader.fonts, uploader.shaders, uploader.meshes, uploader.skeletons, uploader.materials);
+    engine.connect_mail(textures, to.0).map_err(err)?;
+    engine.connect_mail(fonts, to.1).map_err(err)?;
+    engine.connect_mail(shaders, to.2).map_err(err)?;
+    engine.connect_mail(meshes, to.3).map_err(err)?;
+    engine.connect_mail(skeletons, to.4).map_err(err)?;
+    engine.connect_mail(materials, to.5).map_err(err)?;
+    engine.connect_mail(render_ports(engine, render)?.previews, drawn).map_err(err)?;
+    Ok(PreviewHandles { id, commands, unsent, frames, events })
+}

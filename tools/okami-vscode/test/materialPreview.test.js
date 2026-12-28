@@ -1,19 +1,11 @@
 // @ts-check
-// `npm test`: the material preview's process side (materialPreview.js),
-// with Node standing in for okami-material-preview.
+// `npm test`: the live preview's process side (materialPreview.js), with
+// Node standing in for the project's helper.
 "use strict";
 
 const test = require("node:test");
 const assert = require("node:assert");
 const preview = require("../materialPreview");
-
-test("runs the project's okami-material-preview on the material", () => {
-  const args = preview.previewArgs("scenes/main.gen.toml#blob.material", "/p/content", undefined);
-  assert.deepStrictEqual(args.slice(-6), [
-    "okami-preview", "--bin", "okami-material-preview", "--", "/p/content", "scenes/main.gen.toml#blob.material",
-  ]);
-  assert.strictEqual(args[0], "run");
-});
 
 test("lines come whole, however they're split", () => {
   const lines = new preview.Lines();

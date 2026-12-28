@@ -4512,3 +4512,22 @@ Reverses materials.md's M7 for functions ([materials](../design/materials.md) §
   only because neither has the other's part. Keying such a track with the tools gives it all three, and then it no longer combines.
 - **The extension samples tracks itself** (pose.js), as keying works with the Timeline closed and no helper running. One file of
   poses is checked by its tests and okami-animation's, so the two can't part.
+
+## 2026-12-28: The live preview runs in the project's helper
+
+- **Owner:** "The material preview seems to use its own codepath, can we modify it so that it uses the single helper process?"
+  An `okami-material-preview` per inspector was a second GPU device, renderer, registry and link each; now the previews are tabs of
+  the helper ([okami-preview](okami-preview.md)), and that program is gone.
+- **A `preview` workstream of its own**, sharing the renderer, rather than blocks of the editor's: a bake doesn't hold up a scene
+  tab, and previews go on during ▶.
+- **Offscreen targets drawn on demand**, for the editor's tabs too: with one renderer, a preview at 60 frames a second would
+  otherwise draw and read back every open scene as often.
+- **The cost:** a preview needs the project's Rust to compile, as the scene editor does. Before, it needed only okami's.
+
+## 2026-12-28: The live preview is in the graph viewer again
+
+- **Owner:** "I think the preview window makes more sense in the graph viewer. Could we have it there as a resizable window pinned to
+  the top right." This turns round 2026-12-07's move into the Properties tab, so opening an inspector no longer opens Properties.
+- **Square still** (owner, 2026-12-04), resized by its bottom-left corner, as its top-right one is pinned.
+- Agent's choices: over every tab, not only Graph (Bindings changes its values); an eye button in the header hides it, as it covers
+  part of the graph; a `tileset` node's tile grid stays in Properties.

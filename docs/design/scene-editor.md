@@ -83,7 +83,7 @@ E7. **The first slice** (2026-12-05): the tree, properties and viewport;
   when `OKAMI_EDITOR` names a scene. The extension starts it with the
   project's run command (`cargo run -p app`; a project may name another
   in `okami.toml`, as the examples do) and talks JSON lines over its stdin
-  and stdout, as with `okami-material-preview`. It shows under
+  and stdout, as the inspector's live preview did (now in this same helper). It shows under
   Workstreams too, and draws the debug visualizers turned on there
   ([debug-draw](debug-draw.md) §4).
 

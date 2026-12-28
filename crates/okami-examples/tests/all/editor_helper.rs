@@ -115,11 +115,14 @@ impl Output {
         let began = Instant::now();
         while began.elapsed() < Duration::from_secs(60) {
             let lines = self.lines();
-            let frames = lines.iter().filter(|line| is(line, "frame")).count();
-            for _ in shown.frames..frames {
-                shown.say(serde_json::json!({"type": "frame"}));
+            let frames: Vec<_> = lines.iter().filter(|line| is(line, "frame")).collect();
+            for frame in &frames[shown.frames..] {
+                match frame["tab"].as_str() {
+                    Some(preview) => shown.preview(preview, serde_json::json!({"type": "frame"})),
+                    None => shown.say(serde_json::json!({"type": "frame"})),
+                }
             }
-            shown.frames = frames;
+            shown.frames = frames.len();
             if let Some(line) = lines.into_iter().find(|line| found(line)) {
                 return line;
             }
@@ -138,6 +141,11 @@ struct Shown {
 impl Shown {
     fn say(&mut self, line: serde_json::Value) {
         writeln!(self.commands, "{line}").expect("the helper reads");
+    }
+
+    /// To the inspector's preview `tab`.
+    fn preview(&mut self, tab: &str, command: serde_json::Value) {
+        self.say(serde_json::json!({"type": "preview", "tab": tab, "command": command}));
     }
 }
 
@@ -192,7 +200,7 @@ fn the_helper_runs_as_workstreams_speaking_through_its_pipes() {
     let snapshot = output.wait_for(shown, "a snapshot", |l| is(l, "snapshot"));
     let names: Vec<&str> =
         snapshot["engine"]["workstreams"].as_array().expect("workstreams").iter().filter_map(|w| w["label"].as_str()).collect();
-    for name in ["content", "vscode-link", "encode", "render", "editor", "play"] {
+    for name in ["content", "vscode-link", "encode", "render", "editor", "play", "preview"] {
         assert!(names.contains(&name), "no {name} in {names:?}");
     }
     assert!(!names.contains(&"sim"), "the sim is paused (its blocks wait in `play`): {names:?}");
@@ -280,6 +288,72 @@ fn the_helper_runs_as_workstreams_speaking_through_its_pipes() {
     let errors: Vec<_> = output.lines().into_iter().filter(|l| is(l, "error")).collect();
     assert_eq!(errors.len(), 1, "only the bad config's: {errors:#?}");
 
+    previews(&output, shown);
+
     shown.say(serde_json::json!({"type": "quit"}));
     assert!(helper.join().expect("the helper doesn't panic"), "the helper failed");
+}
+
+/// The inspectors' live previews, in the same helper beside its scene.
+fn previews(output: &Output, shown: &mut Shown) {
+    use serde_json::json;
+    let of = |tab: &'static str, kind: &'static str| move |l: &serde_json::Value| is(l, kind) && l["tab"] == tab;
+    let frames = |tab: &'static str| output.lines().into_iter().filter(of(tab, "frame")).collect::<Vec<_>>();
+    // The newest picture, once what was asked has had time to show.
+    let picture = |shown: &mut Shown, tab: &'static str| {
+        let before = frames(tab).len();
+        output.wait_for(shown, "a preview's frames", |_| frames(tab).len() >= before + 5);
+        frames(tab).pop().unwrap()
+    };
+    shown.preview("p1", json!({"type": "open", "path": "scenes/main.scene.toml#blob.material"}));
+    shown.preview("p2", json!({"type": "open", "path": "scenes/main.scene.toml#cube.mesh"}));
+    let loaded = output.wait_for(shown, "a material loaded", of("p1", "loaded"));
+    assert_eq!((loaded["domain"].as_str(), loaded["output"].as_str()), (Some("mesh"), Some("blob.material")));
+    assert_eq!(output.wait_for(shown, "a mesh loaded", of("p2", "loaded"))["output"], "cube.mesh");
+    let (blob, cube) = (picture(shown, "p1"), picture(shown, "p2"));
+    assert_eq!((blob["width"].as_u64(), cube["height"].as_u64()), (Some(512), Some(512)));
+    assert_ne!(blob["jpeg"], cube["jpeg"], "each its own scene");
+    if let Some(dir) = std::env::var_os("OKAMI_PREVIEW_OUT") {
+        for (name, image) in [("helper-blob", &blob), ("helper-cube", &cube)] {
+            std::fs::write(PathBuf::from(&dir).join(name), image["jpeg"].as_str().unwrap()).unwrap();
+        }
+    }
+
+    // A command is one preview's: the other's picture stays.
+    shown.preview("p2", json!({"type": "orbit", "yaw": 1.0, "pitch": 0.0}));
+    assert_ne!(picture(shown, "p2")["jpeg"], cube["jpeg"], "turned");
+    shown.preview("p2", json!({"type": "home"}));
+    assert_eq!(picture(shown, "p2")["jpeg"], cube["jpeg"], "and back");
+
+    // Drawn at the size its window has; the other's as it was.
+    shown.preview("p1", json!({"type": "size", "side": 300}));
+    let sizes = |l: &serde_json::Value| (l["width"].as_u64(), l["height"].as_u64());
+    output.wait_for(shown, "a frame of that size", |l| of("p1", "frame")(l) && sizes(l) == (Some(300), Some(300)));
+    let resized = picture(shown, "p1");
+    assert_eq!(sizes(&resized), (Some(300), Some(300)), "and so from then on");
+    assert_eq!(sizes(&picture(shown, "p2")), (Some(512), Some(512)));
+
+    // They go on while the scene plays.
+    shown.say(json!({"type": "play", "on": true}));
+    let plays = |on: bool| output.lines().iter().filter(|l| is(l, "playing") && l["on"] == on).count();
+    output.wait_for(shown, "playing again", |_| plays(true) >= 2);
+    picture(shown, "p1");
+    shown.preview("p2", json!({"type": "show", "output": "blob.material"}));
+    output.wait_for(shown, "the other output", |l| of("p2", "loaded")(l) && l["output"] == "blob.material");
+    let stops = plays(false);
+    shown.say(json!({"type": "play", "on": false}));
+    output.wait_for(shown, "stopped again", |_| plays(false) > stops);
+
+    // One that can't be built says so, by its tab; shown something that
+    // can, it's built.
+    shown.preview("p3", json!({"type": "open", "path": "scenes/nowhere.scene.toml#a.b"}));
+    output.wait_for(shown, "an error", of("p3", "error"));
+    // Closed: no more of its frames; the other's keep coming.
+    shown.preview("p1", json!({"type": "close"}));
+    picture(shown, "p2");
+    let last = frames("p1").len();
+    picture(shown, "p2");
+    assert_eq!(frames("p1").len(), last, "closed");
+    let errors: Vec<_> = output.lines().into_iter().filter(|l| is(l, "error") && l["tab"] != "p3").collect();
+    assert_eq!(errors.len(), 1, "still only the bad config's: {errors:#?}");
 }

@@ -48,8 +48,12 @@ impl Rendering {
     }
 
     fn add(&self, name: &str, size: u32) {
+        self.add_as(name, size, false);
+    }
+
+    fn add_as(&self, name: &str, size: u32, on_demand: bool) {
         let texture = Arc::new(OffscreenTarget::new(&self.gpu, size, size, wgpu::TextureFormat::Rgba8UnormSrgb));
-        self.targets.send(TargetMail::Add { name: name.into(), texture });
+        self.targets.send(TargetMail::Add { name: name.into(), texture, on_demand });
     }
 }
 
@@ -127,4 +131,45 @@ fn named_targets_are_drawn_by_their_views_each_its_own_scene() {
     let mut delta = RenderDelta::default();
     delta.remove::<Disabled>(blue);
     assert_eq!(targets(&r.step(delta)), ["blue"], "a removed target isn't drawn; the enabled one is");
+}
+
+#[test]
+fn a_target_on_demand_is_drawn_only_when_asked_for() {
+    let mut r = Rendering::new();
+    let previews = {
+        let ports = render_ports(&r.engine, r.render).unwrap();
+        r.engine.listen(ports.previews, Delivery::default()).unwrap()
+    };
+    r.add_as("tab:a", 16, true);
+    r.add_as("preview:b", 16, true);
+    let ecs = Ecs::new();
+    let mut spawn = || ecs.world_mut().spawn();
+    let mut delta = RenderDelta::default();
+    scene(&mut delta, &mut spawn, Vec4::new(1.0, 0.0, 0.0, 1.0), "tab:a");
+    scene(&mut delta, &mut spawn, Vec4::new(0.0, 0.0, 1.0, 1.0), "preview:b");
+    let step = |r: &mut Rendering, delta: RenderDelta, names: &[&str]| {
+        r.targets.send(TargetMail::Draw { names: names.iter().map(|n| (*n).to_owned()).collect() });
+        r.deltas.send(delta);
+        r.engine.workstream_mut(r.render).unwrap().step();
+        let named = |mail: Vec<Vec<Image>>| mail.iter().map(|images| targets(images).join(" ")).collect::<Vec<_>>();
+        (named(r.views.drain().collect()), named(previews.drain().collect()))
+    };
+    let none: Vec<String> = Vec::new();
+    // Not asked: nothing drawn, nobody told.
+    assert_eq!(step(&mut r, delta, &[]), (none.clone(), none.clone()));
+    // Each asked for alone: the other's side hears nothing.
+    assert_eq!(step(&mut r, RenderDelta::default(), &["tab:a"]), (vec!["tab:a".to_owned()], none.clone()));
+    assert_eq!(step(&mut r, RenderDelta::default(), &["preview:b"]), (none.clone(), vec!["preview:b".to_owned()]));
+    assert_eq!(step(&mut r, RenderDelta::default(), &["tab:a", "preview:b"]), (vec!["tab:a".to_owned()], vec!["preview:b".to_owned()]));
+    // For one step only.
+    assert_eq!(step(&mut r, RenderDelta::default(), &[]), (none.clone(), none));
+
+    // A pick in one not asked for waits until it's drawn.
+    let picked = r.engine.listen_tag(okami_visual::PICKED, Delivery::default()).unwrap();
+    let pick = okami_visual::PickRequest { x: 2, y: 2, radius: 0, target: Some("tab:a".into()) };
+    r.engine.sender_tag(okami_visual::PICK).unwrap().send(pick);
+    step(&mut r, RenderDelta::default(), &["preview:b"]);
+    assert!(picked.drain().next().is_none(), "not drawn yet");
+    step(&mut r, RenderDelta::default(), &["tab:a"]);
+    assert_eq!(picked.drain().count(), 1, "answered once it is");
 }

@@ -1,16 +1,15 @@
 //! The inspector's **live preview**: frames of a generator's output (a
-//! material, a texture, a mesh) drawn by the real renderer, from a process
-//! the extension runs beside the inspector (`okami-material-preview`,
-//! crates/okami-preview). The engine
+//! material, a texture, a mesh) drawn by the real renderer, from the
+//! project's helper, which the extension runs for its scene tabs too
+//! (crates/okami-preview). The engine
 //! can't run in the webview (the webview draws with WebGL2; the renderer
 //! needs wgpu's native backends, and threads), so it draws offscreen there
-//! and streams JPEG frames. The Properties tab shows them, turns the camera
-//! and shows the selected node instead ([`crate::properties`]); which
-//! output is the inspector's to pick (the extension tells the process). The
-//! inspector sends the
-//! parameter values edited in Bindings (the preview's only: nothing is
-//! written to the file). Both use a `LivePreview`: the inspector's for its
-//! values only.
+//! and streams JPEG frames. The inspector ([`crate::material`]) shows them in
+//! a square pinned to its top-right corner ([`LivePreview::window`]), turns
+//! the camera, shows the selected node instead, and sends the parameter
+//! values edited in Bindings (the preview's only: nothing is written to the
+//! file); which output is its header's to pick (the extension tells the
+//! process).
 //!
 //! The extension forwards the process's events as `preview { event }`
 //! (plus its own `starting` and `stopped`), and the commands as
@@ -21,7 +20,7 @@
 use std::collections::BTreeMap;
 
 use base64::Engine as _;
-use egui::{RichText, TextureHandle, Ui};
+use egui::{RichText, TextureHandle, Ui, emath::GuiRounding as _};
 use okami_protocol::material::InspectedParameter;
 use serde::{Deserialize, Serialize};
 
@@ -84,6 +83,8 @@ pub enum PreviewCommand {
     Orbit { yaw: f32, pitch: f32 },
     /// The camera back where it started.
     Home,
+    /// Draw frames of this many pixels a side: the window's.
+    Size { side: u32 },
     /// What to show: output `output` (none: the one shown), and in it node
     /// `node`'s value (a material drawn with it as its colour; a texture's
     /// node's textures); no node: the output.
@@ -117,10 +118,20 @@ pub enum Showing {
 
 /// Radians the camera turns per point dragged.
 const TURN: f32 = 0.01;
-/// The preview's side until it's set ([`LivePreview::set_side`]), and at
-/// least (points).
+/// The window's side until it's resized, and at least (points).
 const SIDE: f32 = 280.0;
 const MIN_SIDE: f32 = 120.0;
+/// Between the window and the edges of what it's pinned in (points).
+const MARGIN: f32 = 12.0;
+/// The side of the corner that resizes it (points).
+const GRIP: f32 = 18.0;
+/// How round its corners are (points).
+const ROUND: u8 = 8;
+
+/// The window's id: a view has one preview.
+pub(crate) fn window_id() -> egui::Id {
+    egui::Id::unique("live-preview")
+}
 
 /// What's wrong, over the bottom of the frame, on a dark band.
 fn overlay(ui: &mut Ui, contents: impl FnOnce(&mut Ui)) {
@@ -135,10 +146,17 @@ fn overlay(ui: &mut Ui, contents: impl FnOnce(&mut Ui)) {
 /// The live preview's state: see the [module docs](self).
 pub struct LivePreview {
     status: Status,
-    /// The square's side (points), as set by the tab it's in.
+    /// Whether the window is shown (its button in the inspector's header).
+    open: bool,
+    /// The window's side (points), as it was last resized.
     side: f32,
-    /// Whether the window was drawn in the last update.
-    drawn: bool,
+    /// While its corner is dragged: how much longer the side is than the
+    /// pointer says (it isn't grabbed at its very corner).
+    grab: f32,
+    /// The window's side in pixels, as the process was last told.
+    sized: Option<u32>,
+    /// Frames replaced before they were shown, still to be acknowledged.
+    unseen: usize,
     /// The last frame's bytes, not yet decoded (decoding needs the UI's
     /// context).
     jpeg: Option<Vec<u8>>,
@@ -163,8 +181,11 @@ impl Default for LivePreview {
     fn default() -> Self {
         Self {
             status: Status::Off,
+            open: true,
             side: SIDE,
-            drawn: false,
+            grab: 0.0,
+            sized: None,
+            unseen: 0,
             jpeg: None,
             texture: None,
             error: None,
@@ -180,31 +201,22 @@ impl Default for LivePreview {
 }
 
 impl LivePreview {
-    /// The square's side (points), set by what it's in.
-    pub fn set_side(&mut self, side: f32) {
-        self.side = side;
+    /// Whether the window is shown, to change (hidden, no frame is
+    /// acknowledged, so the process waits).
+    pub fn open_mut(&mut self) -> &mut bool {
+        &mut self.open
     }
 
-    /// An update begins: the window isn't drawn until [`Self::ui`] is.
-    pub fn begin_update(&mut self) {
-        self.drawn = false;
+    /// How much of the top-right corner the window covers, its margins
+    /// included (points; zero: hidden, or none).
+    pub fn covers(&self) -> f32 {
+        if self.is_on() && self.open { self.side + 2.0 * MARGIN } else { 0.0 }
     }
 
-    /// Whether the preview is shown (asked for, running or not).
+    /// Whether there's a preview (the extension started one, running or
+    /// not): a function has none.
     pub fn is_on(&self) -> bool {
         self.status != Status::Off
-    }
-
-    /// Asked for (the inspector tells the extension to start it).
-    pub fn turn_on(&mut self) {
-        self.status = Status::Starting;
-        self.error = None;
-    }
-
-    /// Not shown any more (the inspector tells the extension to stop it).
-    pub fn turn_off(&mut self) {
-        self.status = Status::Off;
-        self.jpeg = None;
     }
 
     pub fn receive(&mut self, event: PreviewEvent) {
@@ -218,6 +230,7 @@ impl LivePreview {
                     self.commands.push(PreviewCommand::Set { name: name.clone(), value: value.clone() });
                 }
                 self.told = (None, None);
+                self.sized = None;
                 self.tell();
             }
             PreviewEvent::Loaded { output, .. } => {
@@ -230,11 +243,11 @@ impl LivePreview {
             PreviewEvent::Frame { jpeg, .. } => match base64::engine::general_purpose::STANDARD.decode(jpeg) {
                 Ok(bytes) => {
                     // Two frames between two updates: the first is never
-                    // shown, but it was sent, so it's acknowledged too (the
-                    // process keeps two in flight), if the window is drawn
-                    // at all (else the process waits, as it should).
-                    if self.jpeg.replace(bytes).is_some() && self.drawn {
-                        self.commands.push(PreviewCommand::Frame);
+                    // shown, but it was sent, so it's acknowledged with the
+                    // second (the process keeps two in flight). Not before:
+                    // while the window isn't drawn, the process waits.
+                    if self.jpeg.replace(bytes).is_some() {
+                        self.unseen += 1;
                     }
                 }
                 Err(err) => {
@@ -338,23 +351,91 @@ impl LivePreview {
         }
     }
 
-    /// The preview: one square, `side` points (up to `max_side`), centred
-    /// across the space it's in, the frame in it and what's wrong over it
+    /// The preview as a window over `within`, pinned to its top-right
+    /// corner and resized by its bottom-left one, square, never larger than
+    /// `within`. Nothing if there's no preview or it's hidden. Returns
+    /// whether "Start again" was clicked.
+    pub fn window(&mut self, ctx: &egui::Context, within: egui::Rect) -> bool {
+        if !self.is_on() || !self.open {
+            return false;
+        }
+        let most = (within.size().min_elem() - 2.0 * MARGIN).max(1.0);
+        // (Shown smaller in a small tab, and as it was once there's room.)
+        let side = self.side.clamp(MIN_SIDE.min(most), most);
+        let pinned = within.right_top() + egui::vec2(-MARGIN, MARGIN);
+        // On whole pixels, and frames drawn at just that many: a pixel of
+        // the frame is a pixel of the screen.
+        let scale = ctx.pixels_per_point();
+        let rect = egui::Rect::from_two_pos(pinned, pinned + egui::vec2(-side, side)).round_to_pixels(scale);
+        let pixels = (rect.width() * scale).round() as u32;
+        if self.sized != Some(pixels) {
+            self.sized = Some(pixels);
+            self.commands.push(PreviewCommand::Size { side: pixels });
+        }
+        egui::Area::new(window_id())
+            .order(egui::Order::Middle)
+            .fixed_pos(rect.min)
+            .constrain(false)
+            .show(ctx, |ui| {
+                let shadow = egui::Shadow { offset: [0, 3], blur: 14, spread: 0, color: egui::Color32::from_black_alpha(70) };
+                let border = ui.visuals().widgets.noninteractive.bg_stroke;
+                ui.painter().add(shadow.as_shape(rect, ROUND));
+                let again = ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| self.ui(ui)).inner;
+                ui.painter().rect_stroke(rect, ROUND, border, egui::StrokeKind::Outside);
+                self.grip(ui, rect, most);
+                again
+            })
+            .inner
+    }
+
+    /// The window's bottom-left corner, dragged to resize it.
+    fn grip(&mut self, ui: &mut Ui, rect: egui::Rect, most: f32) {
+        let corner = rect.left_bottom();
+        let grip = egui::Rect::from_two_pos(corner, corner + egui::vec2(GRIP, -GRIP));
+        let response = ui
+            .interact(grip, ui.scope_id().with("grip"), egui::Sense::drag())
+            .on_hover_and_drag_cursor(egui::CursorIcon::ResizeNeSw);
+        if let Some(pointer) = response.interact_pointer_pos() {
+            // Square: the mean of what the pointer says of each side.
+            let says = (rect.right() - pointer.x + pointer.y - rect.top()) / 2.0;
+            if response.drag_started() {
+                self.grab = rect.width() - says;
+            }
+            if response.dragged() {
+                self.side = (says + self.grab).clamp(MIN_SIDE.min(most), most);
+            }
+        }
+        // Two lines across the corner while the pointer's on the window, on
+        // dark ones: seen on any picture.
+        if !response.dragged() && !ui.rect_contains_pointer(rect) {
+            return;
+        }
+        let strong = response.hovered() || response.dragged();
+        let line = egui::Color32::from_white_alpha(if strong { 255 } else { 170 });
+        for (width, color) in [(3.0, egui::Color32::from_black_alpha(140)), (1.25, line)] {
+            for at in [6.0, 11.0] {
+                let ends = [corner + egui::vec2(3.0, -at - 2.0), corner + egui::vec2(at + 2.0, -3.0)];
+                ui.painter().line_segment(ends, (width, color));
+            }
+        }
+    }
+
+    /// The preview: one square, as wide as the space it's in, the frame in
+    /// it and what's wrong over it
     /// (no title: the inspector's header names the output). Returns
     /// whether "Start again" was clicked.
-    pub fn ui(&mut self, ui: &mut Ui, max_side: f32) -> bool {
-        self.drawn = true;
+    pub fn ui(&mut self, ui: &mut Ui) -> bool {
         self.decode(ui.ctx());
-        let side = self.side.clamp(MIN_SIDE, max_side.max(MIN_SIDE));
-        let (rect, response) = ui
-            .vertical_centered(|ui| ui.allocate_exact_size(egui::vec2(side, side), egui::Sense::click_and_drag()))
-            .inner;
+        let side = ui.available_width();
+        let (rect, response) = ui.allocate_exact_size(egui::vec2(side, side), egui::Sense::click_and_drag());
         match &self.texture {
             Some(texture) => {
-                egui::Image::new(egui::load::SizedTexture::new(texture.id(), rect.size())).paint_at(ui, rect);
+                egui::Image::new(egui::load::SizedTexture::new(texture.id(), rect.size()))
+                    .corner_radius(ROUND)
+                    .paint_at(ui, rect);
             }
             None => {
-                ui.painter().rect_filled(rect, 0.0, ui.visuals().extreme_bg_color);
+                ui.painter().rect_filled(rect, ROUND, ui.visuals().extreme_bg_color);
             }
         }
         let drag = response.drag_delta();
@@ -385,7 +466,7 @@ impl LivePreview {
             // the last frame, dimmed (owner, 2026-12-07: "a spinning
             // loading circle while it is computing something").
             Status::Starting | Status::Running if self.working => {
-                ui.painter().rect_filled(rect, 0.0, egui::Color32::from_black_alpha(90));
+                ui.painter().rect_filled(rect, ROUND, egui::Color32::from_black_alpha(90));
                 over.vertical_centered(|ui| {
                     ui.add_space(ui.available_height() / 2.0 - 16.0);
                     ui.add(egui::Spinner::new().size(32.0).color(egui::Color32::WHITE));
@@ -431,7 +512,9 @@ impl LivePreview {
             }
             Err(err) => self.error = Some(format!("a frame that isn't a JPEG: {err}")),
         }
-        self.commands.push(PreviewCommand::Frame);
+        for _ in 0..=std::mem::take(&mut self.unseen) {
+            self.commands.push(PreviewCommand::Frame);
+        }
     }
 }
 
@@ -497,7 +580,8 @@ mod tests {
     fn the_output_shown_or_a_node_of_it() {
         let ctx = egui::Context::default();
         let mut live = LivePreview::default();
-        live.turn_on();
+        live.receive(PreviewEvent::Starting);
+        live.take_commands();
         live.receive(event(
             r#"{"type":"loaded","domain":"texture","output":"rock.albedo","outputs":[{"name":"rock.albedo","kind":"texture"},{"name":"rock.mesh","kind":"mesh"}]}"#,
         ));
@@ -520,7 +604,7 @@ mod tests {
         assert_eq!(live.take_commands(), [show(None, Some("cells"))]);
         // Drawn (and asks nothing by itself).
         let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
-            live.ui(ui, 300.0);
+            live.ui(ui);
         });
         out.textures_delta.clear();
         assert!(live.take_commands().is_empty());
@@ -532,7 +616,8 @@ mod tests {
     fn computing_shows_a_spinner() {
         let ctx = egui::Context::default();
         let mut live = LivePreview::default();
-        live.turn_on();
+        live.receive(PreviewEvent::Starting);
+        live.take_commands();
         live.receive(event(r#"{"type":"loaded","domain":"texture"}"#));
         for (said, working) in [("working", true), ("done", false), ("working", true)] {
             live.receive(event(&format!(r#"{{"type":"{said}"}}"#)));
@@ -540,7 +625,7 @@ mod tests {
         }
         // Drawn with it (and asks nothing by itself).
         let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
-            live.ui(ui, 300.0);
+            live.ui(ui);
         });
         out.textures_delta.clear();
         live.receive(event(r#"{"type":"error","message":"no node `x`"}"#));
@@ -554,12 +639,13 @@ mod tests {
     fn a_frame_is_shown_then_acknowledged() {
         let ctx = egui::Context::default();
         let mut live = LivePreview::default();
-        live.turn_on();
+        live.receive(PreviewEvent::Starting);
+        live.take_commands();
         live.receive(event(r#"{"type":"loaded","domain":"mesh"}"#));
         live.receive(PreviewEvent::Frame { width: 8, height: 8, jpeg: jpeg() });
         assert!(live.take_commands().is_empty(), "not shown yet");
         let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
-            live.ui(ui, 300.0);
+            live.ui(ui);
         });
         out.textures_delta.clear();
         assert_eq!(live.texture.as_ref().map(|t| t.size()), Some([8, 8]));
@@ -569,7 +655,7 @@ mod tests {
         // A broken frame: said, and acknowledged all the same.
         live.receive(PreviewEvent::Frame { width: 8, height: 8, jpeg: "AAAA".into() });
         let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
-            live.ui(ui, 300.0);
+            live.ui(ui);
         });
         out.textures_delta.clear();
         assert!(live.error.is_some());
@@ -577,61 +663,132 @@ mod tests {
     }
 
     #[test]
-    fn a_frame_replaced_unseen_is_acknowledged_only_while_drawn() {
+    fn a_frame_replaced_unseen_is_acknowledged_once_the_window_is_drawn() {
         let ctx = egui::Context::default();
         let mut live = LivePreview::default();
-        live.turn_on();
-        let update = |live: &mut LivePreview, draw: bool| {
-            live.begin_update();
-            if draw {
-                let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
-                    live.ui(ui, 300.0);
-                });
-                out.textures_delta.clear();
-            }
+        live.receive(PreviewEvent::Starting);
+        live.take_commands();
+        let update = |live: &mut LivePreview| {
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                live.window(ui.ctx(), ui.max_rect());
+            });
+            out.textures_delta.clear();
         };
-        update(&mut live, true);
-        // Two between updates: the first acknowledged on arrival, the
-        // second once shown.
-        live.receive(PreviewEvent::Frame { width: 8, height: 8, jpeg: jpeg() });
-        live.receive(PreviewEvent::Frame { width: 8, height: 8, jpeg: jpeg() });
-        assert_eq!(live.take_commands(), [PreviewCommand::Frame]);
-        update(&mut live, true);
-        assert_eq!(live.take_commands(), [PreviewCommand::Frame]);
-        // Not drawn (another tab): nothing, so the process waits.
-        update(&mut live, false);
+        update(&mut live);
+        live.take_commands();
+        // Two between updates: both acknowledged once the second is shown.
         live.receive(PreviewEvent::Frame { width: 8, height: 8, jpeg: jpeg() });
         live.receive(PreviewEvent::Frame { width: 8, height: 8, jpeg: jpeg() });
         assert!(live.take_commands().is_empty());
+        update(&mut live);
+        assert_eq!(live.take_commands(), [PreviewCommand::Frame, PreviewCommand::Frame]);
+        // Hidden: nothing, so the process waits; shown again, it goes on
+        // with as many in flight as before.
+        *live.open_mut() = false;
+        live.receive(PreviewEvent::Frame { width: 8, height: 8, jpeg: jpeg() });
+        live.receive(PreviewEvent::Frame { width: 8, height: 8, jpeg: jpeg() });
+        update(&mut live);
+        assert!(live.take_commands().is_empty());
+        *live.open_mut() = true;
+        update(&mut live);
+        assert_eq!(live.take_commands(), [PreviewCommand::Frame, PreviewCommand::Frame]);
+    }
+
+    /// Pinned top right, resized by its bottom-left corner, square, within
+    /// what it's in; a drag anywhere else on it turns the camera.
+    #[test]
+    fn the_window_is_pinned_top_right_and_resized_from_its_corner() {
+        use egui::{Event, Modifiers, PointerButton, Pos2, Rect, pos2, vec2};
+        let ctx = egui::Context::default();
+        let screen = Rect::from_min_size(Pos2::ZERO, vec2(900.0, 600.0));
+        let mut live = LivePreview::default();
+        live.receive(PreviewEvent::Starting);
+        live.receive(event(r#"{"type":"loaded","domain":"mesh"}"#));
+        let update = |live: &mut LivePreview, screen: Rect, events: Vec<Event>| {
+            let input = egui::RawInput { screen_rect: Some(screen), events, ..Default::default() };
+            let mut out = ctx.run_ui(input, |ui| {
+                live.window(ui.ctx(), screen);
+            });
+            out.textures_delta.clear();
+            ctx.memory(|m| m.area_rect(window_id())).unwrap()
+        };
+        let button = |pos, pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+        let drag = |live: &mut LivePreview, from: Pos2, to: Pos2| {
+            update(live, screen, vec![Event::PointerMoved(from)]);
+            update(live, screen, vec![button(from, true)]);
+            for k in 1..=10 {
+                update(live, screen, vec![Event::PointerMoved(from + (to - from) * (k as f32 / 10.0))]);
+            }
+            update(live, screen, vec![button(to, false)]);
+            update(live, screen, vec![])
+        };
+        let square = |side: f32| Rect::from_min_size(pos2(900.0 - MARGIN - side, MARGIN), vec2(side, side));
+        update(&mut live, screen, vec![]);
+        assert_eq!(update(&mut live, screen, vec![]), square(SIDE));
+        let size = |side: f32| PreviewCommand::Size { side: side as u32 };
+        assert_eq!(live.take_commands(), [size(SIDE)], "frames of its size, told once");
+
+        let corner = |side: f32| square(side).left_bottom() + vec2(5.0, -5.0);
+        assert_eq!(drag(&mut live, corner(SIDE), corner(SIDE) + vec2(-100.0, 100.0)), square(SIDE + 100.0));
+        let sent = live.take_commands();
+        assert_eq!(sent.last(), Some(&size(SIDE + 100.0)));
+        assert!(sent.iter().all(|c| matches!(c, PreviewCommand::Size { .. })), "resizing doesn't turn the camera: {sent:?}");
+        // No larger than there's room for, no smaller than can be used.
+        let most = 600.0 - 2.0 * MARGIN;
+        assert_eq!(drag(&mut live, corner(SIDE + 100.0), pos2(0.0, 600.0)), square(most));
+        assert_eq!(drag(&mut live, corner(most), pos2(890.0, 5.0)), square(MIN_SIDE));
+        live.take_commands();
+
+        let middle = square(MIN_SIDE).center();
+        assert_eq!(drag(&mut live, middle, middle + vec2(30.0, 0.0)), square(MIN_SIDE));
+        let sent = live.take_commands();
+        assert!(matches!(sent[..], [PreviewCommand::Orbit { .. }, ..]), "{sent:?}");
+        // A small tab: smaller still, and as it was in a large one again.
+        live.side = 400.0;
+        let small = Rect::from_min_size(Pos2::ZERO, vec2(200.0, 300.0));
+        assert_eq!(update(&mut live, small, vec![]).width(), 200.0 - 2.0 * MARGIN);
+        live.take_commands();
+        // Physical pixels (a Retina screen's two a point); a new process is told again.
+        ctx.set_pixels_per_point(2.0);
+        update(&mut live, screen, vec![]);
+        update(&mut live, screen, vec![]);
+        assert_eq!(live.take_commands().last(), Some(&size(800.0)));
+        live.receive(PreviewEvent::Starting);
+        update(&mut live, screen, vec![]);
+        assert_eq!(live.take_commands(), [size(800.0)]);
+        ctx.set_pixels_per_point(1.0);
+        update(&mut live, screen, vec![]);
+        assert_eq!(update(&mut live, screen, vec![]), square(400.0));
     }
 
     #[test]
-    fn a_small_preview_is_square_whatever_it_says() {
+    fn the_preview_is_a_square_across_the_width_whatever_it_says() {
         let ctx = egui::Context::default();
-        let mut live = LivePreview { side: MIN_SIDE, ..LivePreview::default() };
-        for status in [Status::Starting, Status::Stopped(Some("error: ".repeat(40)))] {
+        let mut live = LivePreview::default();
+        let stopped = Status::Stopped(Some("error: ".repeat(40)));
+        for (status, space) in [(Status::Starting, 120.0), (stopped.clone(), 120.0), (stopped, 900.0)] {
             live.status = status;
             live.error = Some("a long error ".repeat(20));
             let (mut size, mut width) = (egui::Vec2::ZERO, 0.0);
             let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
-                ui.set_max_width(400.0);
+                ui.set_max_width(space);
                 ui.vertical(|ui| {
                     width = ui.available_width();
-                    live.ui(ui, 300.0);
+                    live.ui(ui);
                     size = ui.min_rect().size();
                 });
             });
             out.textures_delta.clear();
-            // Its row: the square's height (whatever's said over it),
-            // across the width (the square centred in it).
-            assert_eq!(size, egui::vec2(width, MIN_SIDE), "{:?}", live.status);
+            assert_eq!(width, space);
+            assert_eq!(size, egui::vec2(width, width), "{:?}", live.status);
         }
     }
 
     #[test]
     fn values_are_sent_again_to_a_new_process_and_dropped_with_their_parameter() {
         let mut live = LivePreview::default();
-        live.turn_on();
+        live.receive(PreviewEvent::Starting);
+        live.take_commands();
         live.set("tint", vec![0.0, 1.0, 0.0]);
         live.set("rough", vec![0.5]);
         assert_eq!(live.take_commands().len(), 2);
