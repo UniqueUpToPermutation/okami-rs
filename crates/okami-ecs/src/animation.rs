@@ -447,6 +447,11 @@ impl Animator {
         self.data.groups.iter().any(|g| g.component == component && self.targets.get(g.target) == Some(&entity))
     }
 
+    /// The components its tracks set fields of: whose, and their registered names.
+    pub fn animated(&self) -> impl Iterator<Item = (Entity, &str)> {
+        self.data.groups.iter().filter_map(|g| Some((*self.targets.get(g.target)?, g.component.as_str())))
+    }
+
     /// This one, with `base` as `entity`'s `component` as the file has it:
     /// what the fields its tracks don't set are (an edit in the scene
     /// editor). It plays on from where it is. `None`: it doesn't

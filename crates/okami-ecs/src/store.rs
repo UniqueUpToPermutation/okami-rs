@@ -6,7 +6,7 @@ use std::{any::Any, collections::HashMap, sync::Arc};
 use okami_asset::AssetKey;
 use okami_block::{Mark, Marked, Merge, MergeMode, PortType};
 
-use crate::{Component, DynamicValue, Entity, Parent, PrefabInstance, Prefab, World};
+use crate::{Component, DynamicValue, Entity, Parent, PrefabInstance, Prefab, RemoveFn, World};
 use okami_asset::Resource;
 
 /// Staged writes of component `T`, applied by database store at the end of the
@@ -88,8 +88,13 @@ impl<T: Component> Store<T> {
 /// [`Store`]s (last writer wins among them too).
 #[derive(Default)]
 pub struct DynamicStore {
-    writes: Vec<(Entity, Box<dyn DynamicValue>, bool)>,
+    writes: Vec<(Entity, DynamicWrite, bool)>,
     derived: bool,
+}
+
+enum DynamicWrite {
+    Set(Box<dyn DynamicValue>),
+    Remove(RemoveFn),
 }
 
 impl DynamicStore {
@@ -100,7 +105,13 @@ impl DynamicStore {
 
     /// Give `entity` this value (added, or replacing its type's).
     pub fn set(&mut self, entity: Entity, value: Box<dyn DynamicValue>) {
-        self.writes.push((entity, value, self.derived));
+        self.writes.push((entity, DynamicWrite::Set(value), self.derived));
+    }
+
+    /// Take away `entity`'s value of the type `remove` is of
+    /// ([`ComponentRegistry::remover`](crate::ComponentRegistry::remover)).
+    pub fn remove(&mut self, entity: Entity, remove: RemoveFn) {
+        self.writes.push((entity, DynamicWrite::Remove(remove), self.derived));
     }
 
     pub fn len(&self) -> usize {
@@ -338,13 +349,27 @@ fn apply_store<T: Component>(buffer: &mut dyn Any, world: &mut World, resolve: &
 
 fn apply_dynamic_store(buffer: &mut dyn Any, world: &mut World, resolve: &mut Resolve) {
     let Some(store) = buffer.downcast_mut::<DynamicStore>() else { return };
-    for (entity, value, derived) in store.writes.drain(..) {
+    for (entity, write, derived) in store.writes.drain(..) {
         let counts = derived || entity.is_placeholder();
+        let component = match &write {
+            DynamicWrite::Set(value) => (**value).as_any().type_id(),
+            DynamicWrite::Remove(remove) => remove.component,
+        };
         let entity = resolve.real(entity);
-        if !counts && entity.is_some_and(|entity| world.drops_type(entity, (*value).as_any().type_id(), false)) {
+        if !counts && entity.is_some_and(|entity| world.drops_type(entity, component, false)) {
             continue;
         }
-        if !entity.is_some_and(|entity| value.insert_into(world, entity)) {
+        let applied = entity.is_some_and(|entity| match write {
+            DynamicWrite::Set(mut value) => {
+                value.map_entities_in(&mut |e| resolve.real(e).unwrap_or(e));
+                value.insert_into(world, entity)
+            }
+            DynamicWrite::Remove(remove) => {
+                (remove.remove)(world, entity);
+                world.contains(entity)
+            }
+        });
+        if !applied {
             world.count_dropped();
         }
     }

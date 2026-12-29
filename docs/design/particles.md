@@ -104,7 +104,7 @@ its `rate` to 0 first: removing the entity removes its particles.
 A game's particles and materials go by **their scene's time** (`RenderSceneGlobals::time`): they stand still while it's paused. A
 scene being **looked at, not played** goes by **the renderer's own clock** (`RenderSceneGlobals::time_from = TimeFrom::Renderer`:
 owner, 2026-12-29): real time between the frames drawn, at most 0.1 s a frame, whether or not anything steps the scene. The scene
-editor's `scene text` says so (not for ▶, where the scene's own time is back) and so do the inspector's previews. On that clock:
+editor's `apply edits` says so (not for ▶, where the scene's own time is back) and so do the inspector's previews. On that clock:
 
 - there is **one clock for every scene**, so an edit, which places the scene again, doesn't set materials back to 0;
 - an emitter **edited** is the same emitter (the editor puts the edited component on its entity, scene-editor.md), so its particles go

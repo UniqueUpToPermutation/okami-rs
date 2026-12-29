@@ -61,8 +61,8 @@ scene opens), every event a `TabEvent`. `open { path }` makes a tab: `viewport s
 (Begin) an offscreen picture added to the renderer as target `tab:<id>`
 (`TargetMail`), the `tabs` block an editor-only entity (`EditorTab { id }`)
 that is the tab's camera (`View` into its target, `Disabled` until
-`scene text` gives it a scene); `close` takes both away. **A tab's state
-is components on its entity** (`SceneTextState`, `ViewState`,
+`apply edits` gives it a scene); `close` takes both away. **A tab's state
+is components on its entity** (`EditedSceneState`, `ViewState`,
 `GizmoState`, `SelectionState`, `PickState`, `PlayheadState`,
 `PaintState`, `MadeListState`): each block loops over the tabs, takes the
 tab's commands (`commands_for`), and writes its state back; per-tab pins
@@ -117,41 +117,28 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
 **Parallel** (`EditorParallel`, between database load and store):
 
 - `scene uploader`: the scenes content loaded (nested prefabs), as the sim's.
-- `scene text` (`SceneText`): **an edit of components only** (`components
-  { text, components }`) is put on the entities there are (`emplace`:
-  made by the registry's maker, staged in a `DynamicStore`, `Transform`s
-  typed): nothing is made again, and what follows from a component follows
-  its `Changed<T>` as in a game. An animated one changes its `Animator`'s
-  base instead (`with_base`; the playhead makes the component). Not so,
-  but the text placed anew: a component taken away, `PrefabInstance`,
-  `BrushOverride` (and what its entity has), types that `generate`
-  (grids), a value that doesn't load. **A scene from text** is read as a file is
-  (`PrefabImporter::load`, through a `LoadContext` whose ports are
-  content's; unsaved text never touches disk), registered as a scene made
-  in code (`editor:scene/<n>`), its data set in the world's asset section
-  and **placed by a `PrefabInstance`** on a root of its own: database store expands
-  it as the game's are, and gives each entity it makes a `PrefabIndex {
-  instance, index }` (the file's `[[entity]]` `index`: how the protocol
-  names entities). The old scene's root is despawned, its data removed
-  once nothing is placed from it. **An edit's scene is swapped in
-  without a blank frame** (`SceneTextState::showing`): the new root is
-  `Disabled` and the tab's `View` stays on the old one until the new
-  root has had its entities a step (they come a step or two after: its
-  data is set in the asset section, then database store expands it; the
-  step they're there, what's made of them is made: the CSG keeper's
-  meshes, the selection's marks, the playhead's poses). Then the view
-  moves to it and the old root goes. Not on ▶, ■ or `close`: those swap at
-  once (two scenes must never play). A text that doesn't load is an `error`;
-  the last stays. Says `loaded { entities }`. `EDITED` is the edited scene
-  for the others (its root, its count, a generation per text): **always
-  the scene on screen**, an edit's coming one its `pending` meanwhile.
-  What looks or draws (the view's scene camera and its exposure, the
-  gizmo, the outline, picks) goes on with the old; what readies the new
-  (`selection`'s marks, `playhead`, `hide made`) does both. When the
-  blocks were told the new root at once, the view lost the scene camera
-  for a frame (the orbit camera's own exposure and tone mapping: the
-  whole picture flickered) and the gizmo and outline went. Made again
-  from the text on ▶ and after ■; texts that come meanwhile wait.
+- **The scene** ([scene-session](../design/scene-session.md)), four blocks:
+  - `scene files` (`SceneFiles`): `load_file { file, path, backup }` and `reload`: the file read into a `SceneModel` (`SCENE_READ`). A
+    file the editor just wrote is known by its hash and left alone.
+  - `apply edits` (`ApplyEdits`): the only one that changes what the scene is. State on the tab (`EditedSceneState`): the model, the
+    model the world has (`placed`), the `EditHistory`. `edit`, `paste`, `undo`, `redo`, a file read and what the tools did are done to
+    a copy of the model, checked by the game's own loader (`PrefabImporter::load_table`; `refused` if a file of it wouldn't load), and
+    then `sync` puts what differs (`SceneDiff`) in the world, its values taken from the loader's `DynamicDelta`. Opening is the same
+    from an empty world. About 0.5 ms an edit (menu, 45 entities).
+    - **The root is the editor's own** (`EditedRoot`), above the file's top entities, with no `PrefabInstance`: a game makes a file's
+      only top entity the root, and a second one added would be under it. Only ▶ places the scene as a game does.
+    - `PrefabIndex.index` is the entity's `SceneId`; the `Animator`'s entity has `u32::MAX`. During Play it's the place in the file.
+    - Made again, with what's under it: an entity whose `PrefabInstance`, `BrushOverride` or generating component (grids) changed.
+    - All `Behaviour`s and the `Animator` are set anew with every edit: they hold every entity's id and name. A component a track let
+      go of gets its written value back.
+  - `save scene` (`SaveScene`): `save`, `backup`; after `apply edits`, so it has the step's edits. `SceneFileState`: which entity each
+    of the file's is, and its hash.
+  - `describe scene` (`DescribeScene`): `scene_opened`, then `scene_changed` with only what did, compared with what it last told.
+  - `scene { text }` and `components` (VS Code until it's moved over, thumbnails, tests) go the same way: the text's entities
+    recognized (`recognize`), what differs applied, the ids then renumbered to places. Nothing is told, `loaded` aside.
+- `tool edits` (`ToolEdits`): what the gizmo, painting and CSG tools said (`TOOLS_DID`), kept on the tab for `apply edits`, which runs
+  before them: it takes them at the next step (`scene/tools.rs`), as one undo step. The world has their values already, so `placed` gets
+  them too. An animated `Transform` dragged is keyed at the playhead (only the parts dragged); a brush's entity gets an override.
 - `gizmo` (`GizmoBlock`): the mode, snapping, the pointer on the gizmo:
   drags → `Store<Transform>`, `moving`/`moved` (below); drawn on top
   (`DebugDraw`); the pointer events it didn't take go to `view`
@@ -439,7 +426,7 @@ editor's Parallel phase is skipped and the editor **forwards**
 (design/editor-blocks.md §4). By `PlayPhase`, one a step:
 
 - **Starting** (▶; "can't play" if the program has no play workstream):
-  `scene text` makes the scene again from its text (no playhead values,
+  `apply edits` places the scene as a game does (no playhead values,
   no icons). **Handing**: `view` mails its view to `play view`
   (`VIEW_HANDOVER`; the view starts through the scene's camera); `publish
   frame` restarts the world's change tracks and mails `PlayMail::Start`.
@@ -490,7 +477,7 @@ place (`EditorIo::thumbnails`; `add_shots`): `scene thumbnails` = `await
 frame` (`AwaitShot`: the editor's `drawn` and `events`, or a 250 ms
 timeout) → `draw scenes` (`Shots`). Per scene of `okami_preview::thumbnails::plan`
 (kind `Scene`, prefabs too): `scene { text, path }` (the protocol's
-`path`: another file's `#gen.out`s; `scene text` reloads), `loaded` →
+`path`: another file's `#gen.out`s; `apply edits` opens it), `loaded` →
 `home` (its camera, else all of it), every frame answered with `frame`,
 kept once 8 are in and 3 in a row are the same (or after 20 s); one that
 changes by itself (`Image::animated`) plays 1.5 s, then a loop of it is
@@ -586,10 +573,11 @@ nearest, so the entity stays under the pointer at any angle.
 
 ## The scene as data (`src/scene/`)
 
-Step 1 of [scene-session](../design/scene-session.md), not used by a block yet:
+What `apply edits` works on ([scene-session](../design/scene-session.md)):
 
 - `SceneModel`: entities by `SceneId` (`Authored`: name, parent, components as TOML tables), their order, and the file's other tables
-  (`parts`). `apply(&[Change])` does all or nothing and returns `Applied`: what changed, and the `Change`s that undo it.
+  (`parts`). `apply(&[Change])` does all or nothing and returns the `Change`s that undo it.
+- `SceneDiff::between(old, new)`: what differs: how the world and VS Code are brought up to date.
 - `EditHistory`: those by step; edits with the last one's `step` join it.
 - `file::read`, `file::write(text, ids, scene)`: writing changes only values that differ, with `toml_edit`. `ids` are the entities the
   file has, in order (from when it was read or last written).

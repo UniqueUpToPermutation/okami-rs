@@ -119,7 +119,9 @@ impl Behaviour {
         self.instance
     }
 
-    pub(crate) fn set_instance(&mut self, instance: Entity) {
+    /// Say it's in the instance `instance` ([`instance`](Self::instance)):
+    /// whoever makes a scene's entities without a `PrefabInstance`.
+    pub fn set_instance(&mut self, instance: Entity) {
         self.instance = Some(instance);
     }
 

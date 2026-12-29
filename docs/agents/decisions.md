@@ -4609,3 +4609,13 @@ Reverses materials.md's M7 for functions ([materials](../design/materials.md) §
   is for those.
 - An animated component's edit changes its `Animator`'s base (`with_base`), and the playhead makes the component from it.
 - Icons were given once; they now follow what they're of (a light's colour).
+
+## The scene edited by messages: the helper's blocks (2026-12-29)
+
+- **Owner:** nothing an edit does should make the scene again; a block applies VS Code's changes; undo in the ECS; no text kept.
+- **One path:** an edit, undo, a file changed on disk and opening all change a `SceneModel`, and what differs from what the world has is
+  put there. Rather than a way for each change into the ECS: those would each have to be right, and undo's too.
+- **Every edit is checked by the game's loader**, whole: a scene the editor holds can always be loaded. About 0.5 ms.
+- **The root is the editor's own**, not the file's only top entity.
+- Deleting an entity a behaviour names is refused; renaming one renames it in tracks and behaviours.
+- Replaces `SceneText`, its hidden swap and `emplace`.

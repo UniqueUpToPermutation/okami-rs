@@ -1221,12 +1221,12 @@ fn components_are_put_on_their_entities(session: &mut Session) {
     session.render().unwrap();
     assert_eq!(color(session), [0.0, 1.0, 0.0, 1.0], "the edit, though the scene was made again");
 
-    // Taken away: made again, without it (and its icon).
+    // Taken away: off its entity, with its icon; nothing is made again.
     let before = all(session);
     let dark = scene(&green, "[entity.Transform]\n", "scale = 2");
     send(session, &dark, vec![edit(2, "Light", None)]);
     let after = all(session);
-    assert_ne!(after, before);
+    assert_eq!(after, before);
     assert!(session.world().get::<SpriteDraw>(after[2]).is_none());
 }
 

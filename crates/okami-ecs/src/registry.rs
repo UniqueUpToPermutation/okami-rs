@@ -67,6 +67,18 @@ fn make<T: Component + DeserializeOwned>(value: toml::Value) -> Result<Box<dyn D
     value.try_into::<T>().map(|v| Box::new(v) as Box<dyn DynamicValue>).map_err(|e| e.message().to_owned())
 }
 
+/// Takes away an entity's value of one registered type
+/// ([`ComponentRegistry::remover`]).
+#[derive(Clone, Copy)]
+pub struct RemoveFn {
+    pub(crate) component: TypeId,
+    pub(crate) remove: fn(&mut World, Entity),
+}
+
+fn remove<T: Component>(world: &mut World, entity: Entity) {
+    world.remove::<T>(entity);
+}
+
 /// Writes `entity`'s value of one type for others, the entities it refers to replaced
 /// by what the function gives.
 type SendFn = fn(&World, Entity, &mut dyn FnMut(Entity) -> Entity) -> Option<Result<toml::Value, String>>;
@@ -177,6 +189,7 @@ struct Entry {
     type_name: &'static str,
     set: SetFn,
     make: MakeFn,
+    remove: fn(&mut World, Entity),
     write: WriteFn,
     /// A dump leaves it out: what it makes is in the world already
     /// ([`set_generates`](ComponentRegistry::set_generates)).
@@ -333,6 +346,7 @@ impl ComponentRegistry {
             type_name: std::any::type_name::<T>(),
             set: set::<T>,
             make: make::<T>,
+            remove: remove::<T>,
             write: write::<T>,
             generates: false,
             sent: SentType::of::<T>(name),
@@ -441,6 +455,16 @@ impl ComponentRegistry {
     /// without the registry (each step, for an animated component).
     pub fn maker(&self, name: &str) -> Option<MakeFn> {
         self.by_name.get(name).map(|entry| entry.make)
+    }
+
+    /// What takes `name`'s type off an entity ([`DynamicStore::remove`](crate::DynamicStore::remove)).
+    pub fn remover(&self, name: &str) -> Option<RemoveFn> {
+        self.by_name.get(name).map(|entry| RemoveFn { component: entry.component, remove: entry.remove })
+    }
+
+    /// The type registered as `name`.
+    pub fn component_type(&self, name: &str) -> Option<TypeId> {
+        self.by_name.get(name).map(|entry| entry.component)
     }
 
     /// Every registered name, sorted.

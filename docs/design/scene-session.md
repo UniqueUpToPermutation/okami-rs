@@ -1,7 +1,7 @@
 # Design: the editor holds the scene
 
-**Status:** being built (2026-12-29). Step 1 in part: the scene as data, its edits, undo and the file written back (okami-editor
-`src/scene/`, `tests/scene_model.rs`); no block uses it yet. Replaces decision E5 of [scene-editor.md](scene-editor.md) ("the `.scene.toml` is the
+**Status:** being built (2026-12-29). The helper's half of step 1 works (`tests/all/scene_session.rs` in okami-examples): the blocks of
+§2, edits, undo, saving, the tools. VS Code still sends the whole text (`scene`, `components`): next. Replaces decision E5 of [scene-editor.md](scene-editor.md) ("the `.scene.toml` is the
 truth") while a scene is open, and `SceneCommand::Scene`/`Components` with their `text`.
 
 ## Owner's brief (2026-12-29)
@@ -26,8 +26,9 @@ truth") while a scene is open, and `SceneCommand::Scene`/`Components` with their
 
 | Block | Does |
 |---|---|
-| `scene files` | `open`, `save`, `backup`; notices the file changing. Reads through `PrefabImporter` |
+| `scene files` | Reads the file (`load_file`, and `reload` when VS Code sees it change) |
 | `apply edits` | The only one that changes what the scene is: takes edits, writes the world, records what was there; `undo`, `redo` |
+| `save scene` | `save`, `backup`: apart from reading, so what's saved has the edits sent with it |
 | `describe scene` | Tells VS Code what the scene is, then only what changed |
 
 The gizmo, the paint tool and the CSG tools stop asking VS Code to write what they did (`moved`, `voxels_painted`): they hand
@@ -39,6 +40,12 @@ The gizmo, the paint tool and the CSG tools stop asking VS Code to write what th
 - `Authored`: its components as the file would have them (name → TOML table), in order. Not the live values: an animated `Transform` is
   where the playhead put it. The live component is made from this one.
 - On the scene's root, `AuthoredScene`: the tracks, animations, machines, behaviours and generators, the same way.
+
+**As built:** the three are one `SceneModel` on the tab's entity, not a component on each: the tab stays while ▶ and ■ throw the scene's
+entities away, and an edit is done to a copy of it or not at all. `SceneId` is in each entity's `PrefabIndex`.
+
+The scene's root is an entity of the editor's own. (A game makes a file's only top entity the root: a second one added while editing
+would have been under the first.)
 
 ## 4. Edits
 
@@ -62,11 +69,11 @@ Deleting an entity takes its tracks too; one that a behaviour names is refused (
 
 ## 5. Undo and redo
 
-`EditHistory`, on the scene's root: a list of steps, each the `Authored` values it replaced (none: there was nothing) by `SceneId`.
+`EditHistory`, on the scene's root: a list of steps, each the changes that undo it, by `SceneId`.
 Undoing puts them back through the same code as an edit, and keeps what it replaced for redo. As the time stamps' history
 (`okami_ecs::history`), an entry per change; unlike it, numbered by edit rather than frame and not trimmed after a few.
 
-- A deleted entity's id is kept while a step names it, so undo brings back the same entity (`Snapshot`'s lease does this).
+- A deleted entity's `SceneId` is never another's, so undo brings it back as itself (another ECS entity: nothing keeps those).
 - **Ctrl+Z stays VS Code's:** the scene is a `CustomDocument`, not a text document. For each step VS Code is given an `undo` and a `redo`
   to call, which send the messages. So there is one list, with the unsaved mark, Save All and revert as in any editor.
 

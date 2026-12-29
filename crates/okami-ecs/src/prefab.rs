@@ -168,9 +168,16 @@ type FileBehaviours = Vec<(String, Graph)>;
 
 /// The file's entities, tracks and behaviours, checked, and the file's text
 /// without anything else (its generators, built by the generator importer).
-fn read(bytes: &[u8]) -> Result<(toml::Table, Vec<FileEntity>, FileAnimations, FileBehaviours), ContentError> {
+fn read(bytes: &[u8]) -> Result<FileScene, ContentError> {
     let text = std::str::from_utf8(bytes).map_err(|err| invalid(format!("not UTF-8: {err}")))?;
-    let mut table: toml::Table = toml::from_str(text).map_err(|err| invalid(err.message()))?;
+    read_table(toml::from_str(text).map_err(|err| invalid(err.message()))?)
+}
+
+/// What a scene file says ([`read`]): its own tables, entities, animations and behaviours.
+type FileScene = (toml::Table, Vec<FileEntity>, FileAnimations, FileBehaviours);
+
+/// [`read`], of a file parsed already.
+fn read_table(mut table: toml::Table) -> Result<FileScene, ContentError> {
     // A scene's own tables (shared with the generator file's reader, which skips them).
     let own = okami_asset::graph::GeneratorFile::SCENE_KEYS;
     if let Some(key) = table.keys().find(|k| !own.contains(&k.as_str()) && !matches!(k.as_str(), "generators" | "parameters")) {
@@ -418,7 +425,7 @@ impl Importer for PrefabImporter {
     }
 
     fn load(compiled: &[u8], cx: &LoadContext) -> Result<(Prefab, DynamicDelta), ContentError> {
-        load_scene(compiled, cx, false).map(|(scene, delta, _)| (scene, delta))
+        load_scene(read(compiled)?, cx, false).map(|(scene, delta, _)| (scene, delta))
     }
 }
 
@@ -427,15 +434,20 @@ impl PrefabImporter {
     /// program doesn't know (a game's, in a tool that has only the
     /// engine's: thumbnails); their names, in file order, without repeats.
     pub fn load_known(compiled: &[u8], cx: &LoadContext) -> Result<(Prefab, DynamicDelta, Vec<String>), ContentError> {
-        load_scene(compiled, cx, true)
+        load_scene(read(compiled)?, cx, true)
+    }
+
+    /// [`load`](Importer::load), of a scene that's no text (the scene
+    /// editor's, being edited): the table a file of it would parse to.
+    pub fn load_table(scene: toml::Table, cx: &LoadContext) -> Result<(Prefab, DynamicDelta), ContentError> {
+        load_scene(read_table(scene)?, cx, false).map(|(scene, delta, _)| (scene, delta))
     }
 }
 
 /// A compiled scene, loaded; with `skip_unknown`, components nobody
 /// registered skipped (named) rather than failing it.
-fn load_scene(compiled: &[u8], cx: &LoadContext, skip_unknown: bool) -> Result<(Prefab, DynamicDelta, Vec<String>), ContentError> {
+fn load_scene((_, file, tracks, behaviours): FileScene, cx: &LoadContext, skip_unknown: bool) -> Result<(Prefab, DynamicDelta, Vec<String>), ContentError> {
     {
-        let (_, file, tracks, behaviours) = read(compiled)?;
         let mut skipped: Vec<String> = Vec::new();
         let mut delta = DynamicDelta::new();
         let ids: Vec<Entity> = file.iter().map(|_| delta.spawn()).collect();

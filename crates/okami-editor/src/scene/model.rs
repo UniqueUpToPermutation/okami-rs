@@ -64,22 +64,51 @@ pub enum Change {
     /// A table of the scene's own (`track`, `behaviours`, `generators`...),
     /// all of it. `None`: none.
     SetPart { part: String, value: Option<Value> },
+    /// Another state of the scene, whole (its file, changed on disk).
+    Replace(Box<SceneModel>),
 }
 
-/// What [`SceneModel::apply`] did.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct Applied {
-    /// What undoes it: apply them in this order.
-    pub undo: Vec<Change>,
-    /// The entities added.
+/// What differs between two states of a scene.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct SceneDiff {
     pub spawned: BTreeSet<SceneId>,
     pub despawned: BTreeSet<SceneId>,
-    /// Those that are there and were, and changed: by entity, the
-    /// components that did.
+    /// Of those in both, by entity: the components set or taken away.
     pub components: BTreeMap<SceneId, BTreeSet<String>>,
-    /// Those whose name or parent changed.
+    /// Of those in both: whose name or parent differs.
     pub heads: BTreeSet<SceneId>,
     pub parts: BTreeSet<String>,
+    /// The entities are listed in another order.
+    pub order: bool,
+}
+
+impl SceneDiff {
+    pub fn between(old: &SceneModel, new: &SceneModel) -> Self {
+        let mut diff = Self { order: old.order != new.order, ..Self::default() };
+        diff.despawned.extend(old.entities.keys().filter(|id| !new.entities.contains_key(id)));
+        for (&id, entity) in &new.entities {
+            let Some(was) = old.entities.get(&id) else {
+                diff.spawned.insert(id);
+                continue;
+            };
+            if (&was.name, was.parent) != (&entity.name, entity.parent) {
+                diff.heads.insert(id);
+            }
+            let set = entity.components.iter().filter(|(name, value)| was.component(name) != Some(value));
+            let gone = was.components.iter().filter(|(name, _)| entity.component(name).is_none());
+            let changed: BTreeSet<String> = set.chain(gone).map(|(name, _)| name.clone()).collect();
+            if !changed.is_empty() {
+                diff.components.insert(id, changed);
+            }
+        }
+        let parts = old.parts.keys().chain(new.parts.keys());
+        diff.parts.extend(parts.filter(|part| old.parts.get(*part) != new.parts.get(*part)).cloned());
+        diff
+    }
+
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 /// A scene as its file would say it.
@@ -115,6 +144,66 @@ impl SceneModel {
         self.entities.get_mut(&id).ok_or_else(|| format!("there's no entity {}", id.0))
     }
 
+    /// The table its file would parse to.
+    pub fn to_table(&self) -> Table {
+        let mut table = self.parts.clone();
+        let entities: Vec<Value> = self.order.iter().filter_map(|id| self.entities.get(id)).map(|e| Value::Table(self.entity_table(e))).collect();
+        if !entities.is_empty() {
+            table.insert("entity".into(), Value::Array(entities));
+        }
+        table
+    }
+
+    /// `entity` as its table in the file.
+    pub(super) fn entity_table(&self, entity: &Authored) -> Table {
+        let mut table: Table = entity.components.iter().map(|(name, c)| (name.clone(), Value::Table(c.clone()))).collect();
+        if let Some(name) = &entity.name {
+            table.insert("name".into(), Value::String(name.clone()));
+        }
+        if let Some(parent) = entity.parent.and_then(|p| self.entities.get(&p)).and_then(|p| p.name.clone()) {
+            table.insert("parent".into(), Value::String(parent));
+        }
+        table
+    }
+
+    /// Itself with its entities renumbered: each `id` as `to` has it.
+    pub fn renumbered(&self, to: &BTreeMap<SceneId, SceneId>) -> Self {
+        let map = |id: &SceneId| to.get(id).copied().unwrap_or(*id);
+        let entities: BTreeMap<SceneId, Authored> =
+            self.entities.iter().map(|(id, e)| (map(id), Authored { parent: e.parent.as_ref().map(map), ..e.clone() })).collect();
+        let next = entities.keys().map(|id| id.0 + 1).max().unwrap_or(0);
+        Self { entities, order: self.order.iter().map(map).collect(), parts: self.parts.clone(), next }
+    }
+
+    /// `read`, the same scene from its file, with this one's ids for the
+    /// entities that are this one's: those of the same name; without one, or
+    /// renamed, the one listed at the same place. The others get new ones.
+    pub fn recognize(&self, read: &SceneModel) -> SceneModel {
+        let mut ids: BTreeMap<SceneId, SceneId> = BTreeMap::new();
+        let mut free: BTreeSet<SceneId> = self.order.iter().copied().collect();
+        for id in &read.order {
+            let name = read.entities.get(id).and_then(|e| e.name.as_deref());
+            if let Some(ours) = name.and_then(|name| self.named(name)) {
+                ids.insert(*id, ours);
+                free.remove(&ours);
+            }
+        }
+        let mut next = self.next.max(read.next);
+        for (place, id) in read.order.iter().enumerate() {
+            if ids.contains_key(id) {
+                continue;
+            }
+            let ours = self.order.get(place).copied().filter(|ours| free.remove(ours)).unwrap_or_else(|| {
+                next += 1;
+                SceneId(next - 1)
+            });
+            ids.insert(*id, ours);
+        }
+        let mut scene = read.renumbered(&ids);
+        scene.next = next;
+        scene
+    }
+
     /// The entity named `name`.
     pub fn named(&self, name: &str) -> Option<SceneId> {
         self.entities.iter().find(|(_, e)| e.name.as_deref() == Some(name)).map(|(id, _)| *id)
@@ -139,36 +228,22 @@ impl SceneModel {
     }
 
     /// Do `changes`, in order: all of them, or none (the message: which
-    /// couldn't be, and why).
-    pub fn apply(&mut self, changes: &[Change]) -> Result<Applied, String> {
+    /// couldn't be, and why). What undoes them, in the order to do it.
+    pub fn apply(&mut self, changes: &[Change]) -> Result<Vec<Change>, String> {
         let mut after = self.clone();
-        let mut applied = Applied::default();
+        let mut undo = Vec::new();
         for change in changes {
             // The last done is the first undone.
-            let mut undo = after.change(change, &mut applied)?;
-            undo.append(&mut applied.undo);
-            applied.undo = undo;
+            let mut before = after.change(change)?;
+            before.append(&mut undo);
+            undo = before;
         }
-        // One added and deleted at once was never there; one deleted and
-        // back is new to whoever shows it, all of it.
-        let brief: Vec<SceneId> = applied.spawned.iter().copied().filter(|id| !after.entities.contains_key(id)).collect();
-        for id in brief {
-            applied.spawned.remove(&id);
-            if !self.entities.contains_key(&id) {
-                applied.despawned.remove(&id);
-            }
-        }
-        applied.despawned.retain(|id| self.entities.contains_key(id));
-        let (spawned, despawned) = (applied.spawned.clone(), applied.despawned.clone());
-        let stays = |id: &SceneId| !spawned.contains(id) && !despawned.contains(id);
-        applied.components.retain(|id, _| stays(id));
-        applied.heads.retain(stays);
         *self = after;
-        Ok(applied)
+        Ok(undo)
     }
 
     /// Do one change, or say why not; what undoes it.
-    fn change(&mut self, change: &Change, applied: &mut Applied) -> Result<Vec<Change>, String> {
+    fn change(&mut self, change: &Change) -> Result<Vec<Change>, String> {
         match change {
             Change::Set { entity, component, value, at } => {
                 if component.is_empty() || matches!(component.as_str(), "name" | "parent") {
@@ -187,24 +262,22 @@ impl SceneModel {
                         Change::Remove { entity: id, component: component.clone() }
                     }
                 };
-                applied.components.entry(id).or_default().insert(component.clone());
                 Ok(vec![undo])
             }
             Change::SetField { entity, component, path, value } => {
                 let mut table = self.get(*entity)?.component(component).cloned().unwrap_or_default();
                 set_path(&mut table, path, value.clone()).map_err(|err| format!("{component}: {err}"))?;
-                self.change(&Change::Set { entity: *entity, component: component.clone(), value: table, at: None }, applied)
+                self.change(&Change::Set { entity: *entity, component: component.clone(), value: table, at: None })
             }
             Change::Remove { entity: id, component } => {
                 let entity = self.get_mut(*id)?;
                 let at = entity.place(component).ok_or_else(|| format!("{} has no {component}", who(*id, entity)))?;
                 let (component, value) = entity.components.remove(at);
-                applied.components.entry(*id).or_default().insert(component.clone());
                 Ok(vec![Change::Set { entity: *id, component, value, at: Some(at) }])
             }
-            Change::Spawn(new) => self.spawn(new, applied),
-            Change::Despawn(id) => self.despawn(*id, applied),
-            Change::Rename { entity, name } => self.rename(*entity, name.as_deref(), applied),
+            Change::Spawn(new) => self.spawn(new),
+            Change::Despawn(id) => self.despawn(*id),
+            Change::Rename { entity, name } => self.rename(*entity, name.as_deref()),
             Change::Reparent { entity: id, parent } => {
                 let before = self.get(*id)?.parent;
                 if let Some(parent) = *parent {
@@ -214,10 +287,14 @@ impl SceneModel {
                     }
                 }
                 self.get_mut(*id)?.parent = *parent;
-                applied.heads.insert(*id);
                 let mut undo = vec![Change::Reparent { entity: *id, parent: before }];
-                undo.extend(self.name_parent(*parent, applied)?);
+                undo.extend(self.name_parent(*parent)?);
                 Ok(undo)
+            }
+            Change::Replace(scene) => {
+                let next = self.next.max(scene.next);
+                let old = std::mem::replace(self, SceneModel { next, ..(**scene).clone() });
+                Ok(vec![Change::Replace(Box::new(old))])
             }
             Change::SetPart { part, value } => {
                 if part == "entity" {
@@ -227,20 +304,19 @@ impl SceneModel {
                     Some(value) => self.parts.insert(part.clone(), value.clone()),
                     None => self.parts.remove(part),
                 };
-                applied.parts.insert(part.clone());
                 Ok(vec![Change::SetPart { part: part.clone(), value: old }])
             }
         }
     }
 
     /// A file names an entity's parent: `parent` gets a name if it has none.
-    fn name_parent(&mut self, parent: Option<SceneId>, applied: &mut Applied) -> Result<Vec<Change>, String> {
+    fn name_parent(&mut self, parent: Option<SceneId>) -> Result<Vec<Change>, String> {
         let Some(parent) = parent.filter(|p| self.entities.get(p).is_some_and(|e| e.name.is_none())) else { return Ok(Vec::new()) };
         let name = unique_name("entity", |n| self.named(n).is_some());
-        self.rename(parent, Some(&name), applied)
+        self.rename(parent, Some(&name))
     }
 
-    fn spawn(&mut self, new: &NewEntity, applied: &mut Applied) -> Result<Vec<Change>, String> {
+    fn spawn(&mut self, new: &NewEntity) -> Result<Vec<Change>, String> {
         let id = new.id.unwrap_or(SceneId(self.next));
         if self.entities.contains_key(&id) {
             return Err(format!("there's an entity {} already", id.0));
@@ -258,13 +334,12 @@ impl SceneModel {
         self.order.insert(at, id);
         self.entities.insert(id, new.entity.clone());
         self.next = self.next.max(id.0.saturating_add(1));
-        applied.spawned.insert(id);
         let mut undo = vec![Change::Despawn(id)];
-        undo.extend(self.name_parent(new.entity.parent, applied)?);
+        undo.extend(self.name_parent(new.entity.parent)?);
         Ok(undo)
     }
 
-    fn despawn(&mut self, id: SceneId, applied: &mut Applied) -> Result<Vec<Change>, String> {
+    fn despawn(&mut self, id: SceneId) -> Result<Vec<Change>, String> {
         self.get(id)?;
         let gone = self.under(id);
         let names: BTreeSet<String> = gone.iter().filter_map(|e| self.entities[e].name.clone()).collect();
@@ -280,7 +355,6 @@ impl SceneModel {
             let before = self.order.get(at + 1).copied();
             self.order.retain(|&o| o != e);
             let Some(mut entity) = self.entities.remove(&e) else { continue };
-            applied.despawned.insert(e);
             if let Some(parent) = entity.parent.take() {
                 parents.push(Change::Reparent { entity: e, parent: Some(parent) });
             }
@@ -293,7 +367,7 @@ impl SceneModel {
         {
             let kept: Vec<Value> = tracks.iter().filter(|t| !of_theirs(t)).cloned().collect();
             let value = (!kept.is_empty()).then_some(Value::Array(kept));
-            undo.extend(self.change(&Change::SetPart { part: "track".into(), value }, applied)?);
+            undo.extend(self.change(&Change::SetPart { part: "track".into(), value })?);
         }
         Ok(undo)
     }
@@ -309,7 +383,7 @@ impl SceneModel {
     }
 
     /// `id` named `name`, and the tracks and behaviours naming it, too.
-    fn rename(&mut self, id: SceneId, name: Option<&str>, applied: &mut Applied) -> Result<Vec<Change>, String> {
+    fn rename(&mut self, id: SceneId, name: Option<&str>) -> Result<Vec<Change>, String> {
         let old = self.get(id)?.name.clone();
         if let Some(name) = name {
             self.check_name(id, name)?;
@@ -336,14 +410,13 @@ impl SceneModel {
                             }),
                         }
                         if self.parts.get(part) != Some(&value) {
-                            undo.extend(self.change(&Change::SetPart { part: part.into(), value: Some(value) }, applied)?);
+                            undo.extend(self.change(&Change::SetPart { part: part.into(), value: Some(value) })?);
                         }
                     }
                 }
             }
         }
         self.get_mut(id)?.name = name.map(str::to_owned);
-        applied.heads.insert(id);
         // The tracks go back with the name, once: put back as they were
         // after it (undoing the name renames them, too).
         undo.insert(0, Change::Rename { entity: id, name: old });

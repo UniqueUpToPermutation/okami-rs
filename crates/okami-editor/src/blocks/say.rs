@@ -7,7 +7,7 @@ use okami_preview::{vscode_link::VsCodeMail, viewport::Viewport};
 use okami_protocol::scene::{SceneCommand, TabCommand, TabEvent};
 use okami_visual::{DebugDraw, OffscreenTarget, TARGETS, TargetMail};
 
-use super::{BEGIN_EVENTS, COMMANDS, DRAWN_FRAME, EDIT_EVENTS, FRAME_DRAW, FRAME_DUE, HELLO_EVENTS, PLAY_EVENTS, SIZE, tab_of_target, target_name};
+use super::{BEGIN_EVENTS, COMMANDS, DRAWN_FRAME, EDIT_EVENTS, FRAME_DRAW, FRAME_DUE, HELLO_EVENTS, PLAY_EVENTS, SIZE, TOOLS_DID, tab_of_target, target_name};
 use crate::{Image, MAX_SIZE};
 
 /// The Parallel blocks' events, in the order they ran, for [`Say`].
@@ -18,13 +18,19 @@ pub struct CollectEvents {
     pub events: In<Vec<TabEvent>>,
     #[output(provides = EDIT_EVENTS)]
     pub collected: Out<Vec<TabEvent>>,
+    /// Those that say what a tool did to the scene, for `tool edits`.
+    #[output(provides = TOOLS_DID)]
+    pub tools: Out<Vec<TabEvent>>,
 }
 
 #[okami_block::block]
 impl Block for CollectEvents {
     fn process(&mut self, io: &Io) {
         // Drained into it each step: read, not taken.
-        io.write(self.collected).extend(io.read(self.events).iter().cloned());
+        let events = io.read(self.events);
+        // (Read, not taken: this step's alone.)
+        *io.write(self.tools) = events.iter().filter(|e| super::tool_edits::is_edit(&e.event)).cloned().collect();
+        io.write(self.collected).extend(events.iter().cloned());
     }
 }
 

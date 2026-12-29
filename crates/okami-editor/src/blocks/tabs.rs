@@ -91,8 +91,8 @@ pub fn in_scene(parents: &Query<(Parent,)>, entity: Entity, root: Option<Entity>
 
 /// Opens and closes tabs: `open` makes the tab's entity (editor-only, a
 /// camera with a [`View`] into the tab's target, [`Disabled`] itself so
-/// it draws nothing until it shows its scene: `scene text` gives it one);
-/// `close` despawns it (its scene goes with `scene text`'s).
+/// it draws nothing until it shows its scene: `apply edits` gives it one);
+/// `close` despawns it (its scene goes with `apply edits`'s).
 #[derive(Ports, Default)]
 pub struct TabsBlock {
     #[input(requests = COMMANDS)]
@@ -150,7 +150,7 @@ impl Block for TabsBlock {
 /// The scene tab `id` shows, by its root, in `world` (as the step began).
 pub fn tab_scene(world: &okami_ecs::World, id: &str) -> Option<Entity> {
     let tab = world.storage::<EditorTab>()?.iter().find(|(_, tab)| tab.id == id).map(|(e, _)| e)?;
-    world.get::<super::SceneTextState>(tab)?.edited().root
+    world.get::<super::EditedSceneState>(tab)?.edited().root
 }
 
 /// What a play of tab `playing` leaves alone: every other tab, its entity
@@ -158,6 +158,6 @@ pub fn tab_scene(world: &okami_ecs::World, id: &str) -> Option<Entity> {
 pub fn other_tabs(world: &okami_ecs::World, playing: &str) -> Vec<Entity> {
     let Some(tabs) = world.storage::<EditorTab>() else { return Vec::new() };
     let others = tabs.iter().filter(|(_, tab)| tab.id != playing).map(|(e, _)| e);
-    others.flat_map(|tab| std::iter::once(tab).chain(world.get::<super::SceneTextState>(tab).and_then(|s| s.edited().root))).collect()
+    others.flat_map(|tab| std::iter::once(tab).chain(world.get::<super::EditedSceneState>(tab).and_then(|s| s.edited().root))).collect()
 }
 

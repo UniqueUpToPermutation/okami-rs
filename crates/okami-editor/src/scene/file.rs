@@ -86,7 +86,7 @@ pub fn write(text: &str, ids: &[SceneId], scene: &SceneModel) -> Result<String, 
         return Err("the file's entities aren't those it had: it changed on disk".into());
     }
 
-    let entities = scene.order.iter().map(|id| Ok((*id, entity_table(scene, scene.get(*id)?)))).collect::<Result<Vec<_>, String>>()?;
+    let entities = scene.order.iter().map(|id| Ok((*id, scene.entity_table(scene.get(*id)?)))).collect::<Result<Vec<_>, String>>()?;
     let unchanged = entities.len() == ids.len() && entities.iter().zip(ids.iter().zip(&old_entities)).all(|((id, new), (was, old))| id == was && old.as_table() == Some(new));
     if !unchanged {
         let mut theirs: BTreeMap<SceneId, (toml_edit::Table, &Value)> = BTreeMap::new();
@@ -147,18 +147,6 @@ pub fn write(text: &str, ids: &[SceneId], scene: &SceneModel) -> Result<String, 
     }
     sync(document.as_table_mut(), &old, &scene.parts, 2)?;
     Ok(document.to_string())
-}
-
-/// `entity` as the file's table.
-fn entity_table(scene: &SceneModel, entity: &Authored) -> Table {
-    let mut table: Table = entity.components.iter().map(|(name, c)| (name.clone(), Value::Table(c.clone()))).collect();
-    if let Some(name) = &entity.name {
-        table.insert("name".into(), Value::String(name.clone()));
-    }
-    if let Some(parent) = entity.parent.and_then(|p| scene.entities.get(&p)).and_then(|p| p.name.clone()) {
-        table.insert("parent".into(), Value::String(parent));
-    }
-    table
 }
 
 /// Make `table`, which says `old`, say `new`. Tables added down to `depth`

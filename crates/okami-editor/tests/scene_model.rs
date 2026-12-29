@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use okami_editor::scene::{Authored, Change, EditHistory, NewEntity, SceneId, SceneModel, file};
+use okami_editor::scene::{Authored, Change, EditHistory, NewEntity, SceneDiff, SceneId, SceneModel, file};
 use toml::{Table, Value};
 
 const SCENE: &str = r#"# A yard at night.
@@ -162,8 +162,9 @@ fn an_entity_added_or_deleted_leaves_the_rest_as_written() {
 fn deleting_takes_what_is_under_and_undo_brings_it_back_in_place() {
     let (mut scene, mut history) = (scene(), EditHistory::default());
     let before = said(&scene);
-    let applied = history.edit(&mut scene, 1, &[Change::Despawn(GATE)]).unwrap();
-    assert_eq!(applied.despawned.into_iter().collect::<Vec<_>>(), [GATE, HINGE]);
+    let was = scene.clone();
+    history.edit(&mut scene, 1, &[Change::Despawn(GATE)]).unwrap();
+    assert_eq!(SceneDiff::between(&was, &scene).despawned.into_iter().collect::<Vec<_>>(), [GATE, HINGE]);
     assert_eq!(scene.parts["track"].as_array().unwrap().len(), 1, "its track went with it");
     history.undo(&mut scene).unwrap().unwrap();
     assert_eq!(said(&scene), before);
@@ -216,6 +217,30 @@ fn an_edit_that_cannot_be_done_does_nothing() {
         assert_eq!(scene, before);
         assert_eq!(history.at(), None);
     }
+}
+
+#[test]
+fn a_file_changed_elsewhere_keeps_the_entities_it_shares() {
+    let scene = scene();
+    // An entity first, the gate gone with its hinge, the lamp moved, the yard renamed.
+    let text = SCENE
+        .replacen("[[entity]] # what", "[[entity]]\nname = \"new\"\n\n[[entity]] # what", 1)
+        .replace("[0.0, 2.0, 0.0]", "[0.0, 5.0, 0.0]");
+    let read = scene.recognize(&file::read(&text).unwrap());
+    let diff = SceneDiff::between(&scene, &read);
+    assert_eq!(diff.spawned.len(), 1, "{diff:?}");
+    assert!(diff.despawned.is_empty() && diff.heads.is_empty(), "{diff:?}");
+    assert_eq!(diff.components.keys().collect::<Vec<_>>(), [&LAMP]);
+
+    let read = scene.recognize(&file::read(&SCENE.replace("\"yard\"", "\"garden\"")).unwrap());
+    let diff = SceneDiff::between(&scene, &read);
+    assert!(diff.spawned.is_empty() && diff.despawned.is_empty(), "renamed: {diff:?}");
+    assert_eq!(diff.heads.into_iter().collect::<Vec<_>>(), [YARD]);
+
+    let (mut now, mut history) = (scene.clone(), EditHistory::default());
+    history.edit(&mut now, 1, &[Change::Replace(Box::new(read))]).unwrap();
+    history.undo(&mut now).unwrap().unwrap();
+    assert_eq!(said(&now), said(&scene));
 }
 
 /// The scenes of both repositories (okami-demos' if this is its submodule).

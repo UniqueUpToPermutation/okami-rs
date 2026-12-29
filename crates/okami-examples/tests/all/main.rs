@@ -9,6 +9,7 @@ mod between;
 mod editor;
 mod editor_helper;
 mod golden;
+mod scene_session;
 mod turns;
 
 use std::{sync::{Mutex, MutexGuard}, time::{Duration, Instant}};

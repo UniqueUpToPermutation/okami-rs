@@ -1,5 +1,11 @@
 # Design: the scene editor as blocks (an ECS workstream, handed to Play)
 
+> **Since 2026-12-29** `scene text` is gone: `scene files`, `apply edits`,
+> `save scene` and `describe scene` hold the scene and change it in place
+> ([scene-session](scene-session.md)). Where this page says `scene text`
+> makes the scene from its text, `apply edits` now does it from the scene
+> it holds, and only for ▶ and ■; an edit never makes it again.
+
 Status: **decided** (2026-12-20); **steps 1–4 built** (2026-12-21): the editor is an ECS
 workstream of blocks; during Play the world is the play's and the editor **forwards** (§4,
 owner 2026-12-21: "Maybe during play, we should have the editor forward instructions rather

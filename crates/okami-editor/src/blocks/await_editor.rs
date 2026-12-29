@@ -314,7 +314,7 @@ impl Block for AwaitEditor {
                 received.append(&mut self.held);
             }
             // Tabs whose entity was asked for last step have it now: their
-            // waiting commands (their `open` again, for `scene text`) go on.
+            // waiting commands (their `open` again, for `apply edits`) go on.
             if !self.play.away() {
                 for pace in self.tabs.values_mut().filter(|pace| pace.spawn == Spawn::Asked) {
                     pace.spawn = Spawn::Yes;
@@ -405,7 +405,7 @@ impl Block for AwaitEditor {
                             pace.busy_until = now + SETTLE;
                             pace.next_frame = now;
                         }
-                        // `scene text` disables its scene: not while played.
+                        // `apply edits` disables its scene: not while played.
                         let command = TabCommand { tab, command: SceneCommand::Visible { on } };
                         match self.play.away() {
                             true => self.held.push(command),
