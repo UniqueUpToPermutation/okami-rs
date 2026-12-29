@@ -216,6 +216,10 @@ Tangents from the projection, for normal maps.
   f64, `PLANE_EPSILON` 1e-6. Faces oriented away from the primitive's
   middle, so a mirroring transform works; a primitive with no volume or
   not finite is left out; no union: empty.
+- **Always done** (2026-12-29): a node keeps the polygon it has its plane
+  from without testing it, so a tree of `n` polygons ends; one a hair off
+  its own plane went from child to child for ever. And a primitive whose
+  faces the `grid` would bend (a tilted box's) isn't snapped to it.
 - **Only what's near is split** (2026-12-24): a BSP plane is infinite,
   so csg.js splits every polygon a primitive's plane crosses, however far
   away (a post on a floor's corner cut its bottom and sides). Each tree

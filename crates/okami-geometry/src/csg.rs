@@ -285,7 +285,21 @@ impl CsgPrimitive {
     /// Its faces as polygons in the solid's space, corners snapped to
     /// `grid` (0: not snapped), each facing out. None if it has no volume
     /// (a zero size, a flattening transform) or isn't finite.
+    ///
+    /// Not snapped if that would bend a face, as it does a tilted box's: a
+    /// polygon off its own plane can't be cut right. The grid is for what's
+    /// lined up with it, to meet exactly.
     fn polygons(&self, grid: f64) -> Option<Vec<CsgPolygon>> {
+        let snapped = self.polygons_at(grid);
+        let flat = |p: &CsgPolygon| p.vertices.iter().all(|&v| p.plane.distance(v).abs() <= PLANE_EPSILON);
+        if grid > 0.0 && !snapped.as_ref().is_some_and(|all| all.iter().all(flat)) {
+            return self.polygons_at(0.0);
+        }
+        snapped
+    }
+
+    /// [`polygons`](Self::polygons), snapped whatever comes of it.
+    fn polygons_at(&self, grid: f64) -> Option<Vec<CsgPolygon>> {
         let size = self.shape.size();
         if !(size.is_finite() && size.min_element() > 0.0 && self.transform.is_finite()) {
             return None;
@@ -612,8 +626,21 @@ impl Bsp {
             if polygons.is_empty() {
                 continue;
             }
-            let plane = *self.nodes[at].plane.get_or_insert(polygons[0].plane);
             let (mut on, mut front, mut back) = (Vec::new(), Vec::new(), Vec::new());
+            let mut polygons = polygons.into_iter();
+            let plane = match self.nodes[at].plane {
+                Some(plane) => plane,
+                None => {
+                    // The polygon a node has its plane from stays there,
+                    // unasked: a hair off its own plane (rounding), it would
+                    // go to a child, whose plane it'd be again, for ever.
+                    let Some(first) = polygons.next() else { continue };
+                    let plane = first.plane;
+                    self.nodes[at].plane = Some(plane);
+                    on.push(first);
+                    plane
+                }
+            };
             for polygon in polygons {
                 split(&plane, polygon, (To::Node, To::Node), |to, p| match to {
                     To::Node => on.push(p),
@@ -951,6 +978,36 @@ fn close(mut polygons: Vec<CsgPolygon>) -> Vec<CsgPolygon> {
 mod tests {
     use super::*;
     use glam::Quat;
+
+    /// Boxes tilted every way across each other (logs in a fire): built, at
+    /// a grid that would bend their faces, and as big as not snapped.
+    #[test]
+    fn tilted_boxes_build() {
+        let logs: Vec<CsgPrimitive> = (1..13u8)
+            .map(|i| {
+                let turn = Quat::from_euler(glam::EulerRot::XYZ, 0.1 * f32::from(i), 0.9 * f32::from(i), 0.15);
+                CsgPrimitive {
+                    id: u64::from(i),
+                    shape: PrimitiveShape::Box { size: Vec3::new(1.3, 0.16, 0.16) },
+                    transform: Mat4::from_rotation_translation(turn, Vec3::new(0.0, 0.03 * f32::from(i), 0.0)),
+                    op: if i % 4 == 3 { CsgOp::Subtract } else { CsgOp::Union },
+                }
+            })
+            .collect();
+        let volume = |grid| CsgSolid::build(&logs, grid).volume();
+        assert!(volume(0.0) > 0.05, "{}", volume(0.0));
+        assert!((volume(1.0 / 64.0) - volume(0.0)).abs() < 1e-3, "{} and {}", volume(1.0 / 64.0), volume(0.0));
+    }
+
+    /// A polygon off its own plane (more than rounding would put it) ends
+    /// up in a node all the same: the tree's made, and has it once.
+    #[test]
+    fn a_bent_polygon_ends_somewhere() {
+        let vertices = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0], [0.0, 1.0, 0.01]].map(DVec3::from).to_vec();
+        let plane = Plane { normal: DVec3::Z, w: 0.001 };
+        let bent = CsgPolygon { vertices, holes: Vec::new(), plane, face: FaceId { primitive: 1, face: 0 } };
+        assert_eq!(Bsp::new(vec![bent]).all_polygons().len(), 1);
+    }
 
     #[test]
     fn faces_pushed_move_their_corners() {
