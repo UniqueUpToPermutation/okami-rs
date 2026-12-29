@@ -329,6 +329,7 @@ pub fn file_glyph(path: &str) -> Option<(char, Color32)> {
             Some("material") => ("circle-large-filled", [0xE8, 0x95, 0x4A]),
             Some("mesh") => ("symbol-structure", [0xA9, 0x8B, 0xF0]),
             Some("texture") => ("file-media", [0xD4, 0x5A, 0x97]),
+            Some("particles") => ("sparkle", [0x6C, 0xC4, 0xE0]),
             Some("brushes") => ("paintcan", [0xF0, 0xC9, 0x4A]),
             _ => ("type-hierarchy-sub", [0xE8, 0x95, 0x4A]),
         };

@@ -34,9 +34,9 @@ use okami_ecs::{Component, Ecs, Entity, World, WorldTransform};
 use okami_visual::{
     Camera, DEBUG_DRAW, DebugDraw, MaterialValues, Passes, RenderDelta, RenderSceneGlobals, SceneDraw, Sky, Target, Transform,
     okami_asset::{
-        Asset, Contents, ContentPort, Font, Loaded, Material, Mesh, Registry, Release, Resource, Shader, Skeleton,
+        Asset, Contents, ContentPort, Font, Loaded, Material, Mesh, ParticleSystem, Registry, Release, Resource, Shader, Skeleton,
         Texture, TextureData, TextureFormat,
-        import::{LoadContext, MaterialImporter, ShaderImporter, TextureImporter, load_file},
+        import::{LoadContext, MaterialImporter, ParticlesImporter, ShaderImporter, TextureImporter, load_file},
         mesh::MeshGeometry,
     },
     glam::Vec4,
@@ -171,6 +171,16 @@ impl Setup<'_> {
         material
     }
 
+    /// `examples/particles/<name>.particles.toml`'s effect. In the window
+    /// its settings and WGSL are read again when a file in that folder is
+    /// saved (its material isn't); a broken edit logs the error and keeps
+    /// the previous version running.
+    pub fn particles(&mut self, name: &str) -> Resource<ParticleSystem> {
+        let effect = self.assets.registry.load(&self.assets.particle_files, &format!("particles/{name}.particles.toml"));
+        self.assets.effects.push(effect.clone());
+        effect
+    }
+
     /// Load `examples/textures/<file>` (an image, through the texture
     /// importer). A file that's missing or broken fails: drawn as the
     /// magenta/black checker.
@@ -221,10 +231,16 @@ struct Assets {
     meshes: ContentPort<Mesh>,
     skeletons: ContentPort<Skeleton>,
     materials: ContentPort<Material>,
+    /// Effects from files, in `examples/`.
+    particle_files: ContentPort<ParticleSystem>,
     /// For hot reload.
     material_mail: MailSender<Loaded<Material>>,
+    particle_mail: MailSender<Loaded<ParticleSystem>>,
     releases: Releases,
     watched: Vec<WatchedGraph>,
+    /// Read again once a file in `examples/particles/` is newer than this.
+    effects: Vec<Resource<ParticleSystem>>,
+    effects_read: SystemTime,
     last_check: Option<Instant>,
 }
 
@@ -235,6 +251,7 @@ struct Releases {
     meshes: MailSender<Release<Mesh>>,
     skeletons: MailSender<Release<Skeleton>>,
     materials: MailSender<Release<Material>>,
+    particles: MailSender<Release<ParticleSystem>>,
 }
 
 /// A port of kind `T` whose `Loaded`s go straight into `mail`.
@@ -257,6 +274,9 @@ impl Assets {
         load.set_port(ContentPort::direct_in::<ShaderImporter>(examples_dir(), &load, mailing(shader_mail)));
         let texture_files = ContentPort::direct_in::<TextureImporter>(&textures_dir, &load, mailing(texture_mail.clone()));
         load.set_port(texture_files.clone());
+        load.set_port(ContentPort::direct_in::<MaterialImporter>(examples_dir(), &load, mailing(material_mail.clone())));
+        let particle_mail = engine.sender(uploader.particles).unwrap();
+        let particle_files = ContentPort::direct_in::<ParticlesImporter>(examples_dir(), &load, mailing(particle_mail.clone()));
         Self {
             registry,
             load,
@@ -267,6 +287,8 @@ impl Assets {
             skeletons: ContentPort::made_in_code(mailing(engine.sender(uploader.skeletons).unwrap())),
             materials: ContentPort::made_in_code(mailing(material_mail.clone())),
             material_mail,
+            particle_files,
+            particle_mail,
             releases: Releases {
                 textures: engine.sender(uploader.texture_releases).unwrap(),
                 fonts: engine.sender(uploader.font_releases).unwrap(),
@@ -274,8 +296,11 @@ impl Assets {
                 meshes: engine.sender(uploader.mesh_releases).unwrap(),
                 skeletons: engine.sender(uploader.skeleton_releases).unwrap(),
                 materials: engine.sender(uploader.material_releases).unwrap(),
+                particles: engine.sender(uploader.particle_releases).unwrap(),
             },
             watched: Vec::new(),
+            effects: Vec::new(),
+            effects_read: SystemTime::now(),
             last_check: None,
         }
     }
@@ -288,6 +313,7 @@ impl Assets {
             }
         }
         let (r, s) = (&self.registry, &self.releases);
+        mail(r, &s.particles);
         mail(r, &s.materials);
         mail(r, &s.textures);
         mail(r, &s.fonts);
@@ -302,6 +328,23 @@ impl Assets {
         load_file::<MaterialImporter>(&examples_dir(), path, &self.load).map(|(m, _)| m).map_err(|e| e.to_string())
     }
 
+    fn reload_effects(&mut self) {
+        let files = std::fs::read_dir(examples_dir().join("particles")).into_iter().flatten().flatten();
+        let newest = files.filter_map(|f| modified_time(&f.path())).max();
+        let Some(newest) = newest.filter(|&t| t > self.effects_read && !self.effects.is_empty()) else { return };
+        self.effects_read = newest;
+        for effect in &self.effects {
+            match load_file::<ParticlesImporter>(&examples_dir(), effect.path(), &self.load) {
+                Ok((front, data)) => {
+                    let result = Ok(Contents { data: Arc::new(data), front: Arc::new(front) });
+                    self.particle_mail.send(Loaded { key: effect.key(), path: effect.path().into(), result });
+                    log::info!("reloading {}", effect.path());
+                }
+                Err(err) => log::error!("{}: {err}", effect.path()),
+            }
+        }
+    }
+
     /// Check (at most 4 times a second) for edited material graphs, and
     /// mail each material again: its shader may be another (loaded through
     /// `load`), its slots too; the uploader rebuilds it.
@@ -310,6 +353,7 @@ impl Assets {
             return;
         }
         self.last_check = Some(Instant::now());
+        self.reload_effects();
         for i in 0..self.watched.len() {
             let path = self.watched[i].path.clone();
             let modified = modified_time(&examples_dir().join(okami_visual::okami_asset::import::split_part(&path).0));

@@ -253,7 +253,7 @@ pub fn is_generator(path: &str) -> bool {
 }
 
 /// The kinds of asset a generator makes, as its file's name says them.
-const GENERATED: [&str; 4] = ["material", "mesh", "texture", "brushes"];
+const GENERATED: [&str; 5] = ["material", "mesh", "texture", "brushes", "particles"];
 
 /// What a generator file's name says it makes: `player.mesh.toml` a `mesh`
 /// (`rock.gen.toml`, several kinds: `None`).
@@ -1422,7 +1422,7 @@ fn inside_view(ui: &mut Ui, s: &mut State, file: &str) {
                     Some(part) => s.thumbnails.get(reference).map_or_else(
                         || {
                             let last = part.rsplit('.').next().unwrap_or_default();
-                            let is_kind = matches!(last, "material" | "mesh" | "texture" | "brushes");
+                            let is_kind = GENERATED.contains(&last);
                             if is_kind { last } else { "output" }.to_owned()
                         },
                         |t| t.kind.clone(),

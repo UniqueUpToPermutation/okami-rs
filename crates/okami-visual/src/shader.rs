@@ -232,7 +232,7 @@ pub(crate) fn capture_errors<T>(device: &wgpu::Device, label: &str, build: impl 
 /// browser, whose own answer comes too late ([`capture_errors`]), so that a
 /// broken shader isn't used there either.
 #[cfg(any(test, target_arch = "wasm32"))]
-fn check_source(label: &str, source: &str) -> Result<(), RenderError> {
+pub(crate) fn check_source(label: &str, source: &str) -> Result<(), RenderError> {
     use naga::valid::{Capabilities, ValidationFlags, Validator};
     let failed = |message| RenderError::ShaderCompile { label: label.to_owned(), message };
     let module = naga::front::wgsl::parse_str(source).map_err(|e| failed(e.emit_to_string(source)))?;

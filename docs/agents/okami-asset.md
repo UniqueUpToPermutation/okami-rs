@@ -192,8 +192,8 @@ depend on this crate and find each other by its tags.
     (`.gen.toml`: `[parameters]` and `[generators.<name>]`, each with
     `[nodes]` and typed `[outputs.<name>]`: `kind` texture, material or
     mesh), in a scene (beside its `[[entity]]` tables, which it skips) or
-    a library (`GeneratorFile::LIBRARIES`: `.material.toml`, `.mesh.toml`, `.texture.toml`, `.brushes.toml`
-    by the kind it makes, `.gen.toml` for several; its path alone is its only output, `only_output`). `GeneratorFile::parse` (other top-level keys
+    a library (`GeneratorFile::LIBRARIES`: `.material.toml`, `.mesh.toml`, `.texture.toml`, `.brushes.toml`, `.particles.toml`
+    by the kind it makes, `.gen.toml` for several; its path alone is its main output, `main_output`: its only one, or the one its others are for). `GeneratorFile::parse` (other top-level keys
     refused), `holds(path)` (a scene or a library), `is_library`,
     `section(text)` (the file without entities: what a build checksums).
     `split(functions)` → a `SplitOutput { part, made: Split, reads }` per
@@ -402,6 +402,14 @@ depend on this crate and find each other by its tags.
   config `skeletons.toml`): `primitive = "chain"`, `joints`, `length`
   (`Skeleton::chain`, pairs with the `tube` mesh); compiling checks and
   keeps the TOML, loading builds the skeleton and its `data()`.
+  - `particles.rs`: `ParticlesImporter` (no source extensions: a
+  generator's `particles` output; docs/design/particles.md): loads
+  `@particles/<fnv>.toml` as a `ParticleSystem` (its material loaded), its
+  data the WGSL. `graph::compile_particles` (graph/particles.rs) makes
+  that: the `start` and `update` files (`wgsl_function::parse_particle`),
+  `content/particles/helpers.wgsl`, `struct OkamiValues` (each other input a
+  setting) and `okami_start`/`okami_update` calling them, checked by naga
+  in a compute stage. The renderer adds the entry point.
   - `brushes.rs`: `BrushesImporter` (no source extensions: a brush set
   is a generator's `brushes` output; docs/design/content-brushes.md):
   `build_brushes` reads the split graph's one output, a `tileset` node

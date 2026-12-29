@@ -13,6 +13,7 @@ use okami_ecs::{Component, DatabaseDelta};
 use crate::{
     ParamInfo, RenderContext, Variant,
     params::{ParamLayout, ParamName, ParamValue},
+    particles::ParticleBackend,
     skinned_mesh::Skeleton,
     text::FontLayout,
 };
@@ -241,7 +242,7 @@ impl Component for SkeletonBackend {}
 impl Component for MaterialBackend {}
 
 /// Every backend: what GpuUploader's delta carries.
-pub type Backends = (TextureBackend, FontBackend, ShaderBackend, MeshBackend, SkeletonBackend, MaterialBackend);
+pub type Backends = (TextureBackend, FontBackend, ShaderBackend, MeshBackend, SkeletonBackend, MaterialBackend, ParticleBackend);
 
 /// Backends made and dropped this frame, by asset key: from GpuUploader to
 /// database load (applied before the scene's delta's queries are refreshed).

@@ -7,7 +7,7 @@ use okami_asset::ShaderKind;
 use okami_block::{Block, In, Io, Out, Ports, Tag};
 use okami_ecs::{Assets, Entity, ParentQuery};
 
-use super::ParticleEmitter;
+use super::ParticleBackend;
 use crate::{
     EmitterQuery, GlobalsQuery, MaterialBackend, RenderContext,
     draws::DrawList,
@@ -34,18 +34,8 @@ struct EmitterUniform {
     world: [[f32; 4]; 4],
     before: [f32; 3],
     dt: f32,
-    gravity: [f32; 3],
-    time: f32,
-    color: [f32; 4],
-    end_color: [f32; 4],
     lifetime: [f32; 2],
-    speed: [f32; 2],
-    size: [f32; 2],
-    cos_spread: f32,
-    radius: f32,
-    drag: f32,
-    turbulence: f32,
-    turbulence_scale: f32,
+    time: f32,
     scale: f32,
     first: u32,
     births: u32,
@@ -57,8 +47,8 @@ struct EmitterUniform {
     pad: u32,
 }
 
-/// `Particle` in `step.wgsl`.
-const PARTICLE_SIZE: u64 = 32;
+/// `Particle` (okami-asset, `content/particles/helpers.wgsl`).
+const PARTICLE_SIZE: u64 = 64;
 
 /// Gets the scene's particles (sparks, smoke, dust) ready to draw, once a
 /// frame: says how many each emitter gives off, and has the GPU move them.
@@ -66,11 +56,11 @@ const PARTICLE_SIZE: u64 = 32;
 /// Per [`ParticleEmitter`]: a ring of slots in a buffer on the GPU, enough
 /// for its rate and longest life. Births take the next slots (the oldest
 /// particles'), so there's no list of free ones to keep. One compute pass
-/// (`step.wgsl`) sets up the newborn, moves the rest and writes each as a
-/// sprite's instance, drawn with the emitter's `sprite` material, oldest
-/// first; the emitters blended ones last, back to front. Output `list`
+/// runs each effect's shader (its `start` and `update`, `step.wgsl`): it sets
+/// up the newborn, moves the rest and writes each as a sprite's instance,
+/// drawn with the effect's `sprite` material, oldest first; the emitters blended ones last, back to front. Output `list`
 /// (tag [`PARTICLE_DRAWS`]). They move by their scene's time: not at all
-/// while it stands. Emitters whose material has no backend yet wait for it.
+/// while it stands. Emitters whose effect or material has no backend yet wait for it.
 /// They aren't culled by the camera.
 #[derive(Ports, Default)]
 pub struct ParticlePrep {
@@ -87,10 +77,10 @@ pub struct ParticlePrep {
     pub parents: In<ParentQuery>,
     #[input]
     pub materials: In<Assets<MaterialBackend>>,
+    #[input]
+    pub systems: In<Assets<ParticleBackend>>,
     #[output(provides = PARTICLE_DRAWS)]
     pub list: Out<DrawList>,
-    #[state]
-    pipeline: Option<Pipeline>,
     /// Each emitter's particles. Only a picture: nothing of the game's.
     #[state]
     emissions: HashMap<Entity, Emission>,
@@ -100,42 +90,12 @@ pub struct ParticlePrep {
     seeds: u32,
 }
 
-struct Pipeline {
-    layout: wgpu::BindGroupLayout,
-    step: wgpu::ComputePipeline,
-}
-
-impl Pipeline {
-    fn new(device: &wgpu::Device) -> Self {
-        let buffer = |binding, ty| wgpu::BindGroupLayoutEntry {
-            binding,
-            visibility: wgpu::ShaderStages::COMPUTE,
-            ty: wgpu::BindingType::Buffer { ty, has_dynamic_offset: false, min_binding_size: None },
-            count: None,
-        };
-        let written = wgpu::BufferBindingType::Storage { read_only: false };
-        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("particles"),
-            entries: &[buffer(0, wgpu::BufferBindingType::Uniform), buffer(1, written), buffer(2, written)],
-        });
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("particles"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("step.wgsl").into()),
-        });
-        let step = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-            label: Some("particles"),
-            layout: Some(&device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                label: Some("particles"),
-                bind_group_layouts: &[Some(&layout)],
-                immediate_size: 0,
-            })),
-            module: &module,
-            entry_point: Some("step_particles"),
-            compilation_options: Default::default(),
-            cache: None,
-        });
-        Self { layout, step }
-    }
+/// What an emitter gives off, when and for how long.
+#[derive(Debug, Clone, Copy)]
+struct Gives {
+    rate: f32,
+    burst: u32,
+    lifetime: [f32; 2],
 }
 
 /// How many are born when: an emitter's bookkeeping, apart from the GPU.
@@ -166,30 +126,30 @@ struct Born {
 }
 
 impl Births {
-    /// The slots `emitter` needs, so that none goes before its time.
-    fn needed(emitter: &ParticleEmitter) -> u32 {
-        let steady = emitter.rate.max(0.0) * longest(emitter);
+    /// The slots needed, so that none goes before its time.
+    fn needed(gives: &Gives) -> u32 {
+        let steady = gives.rate.max(0.0) * longest(gives);
         // (`as` keeps to what a u32 holds, whatever a file says.)
-        ((steady * 1.1) as u32).saturating_add(emitter.burst).saturating_add(16).clamp(64, MAX_PARTICLES).next_power_of_two()
+        ((steady * 1.1) as u32).saturating_add(gives.burst).saturating_add(16).clamp(64, MAX_PARTICLES).next_power_of_two()
     }
 
-    fn step(&mut self, emitter: &ParticleEmitter, dt: f32) -> Born {
-        let burst = if self.burst { 0 } else { emitter.burst.min(self.capacity) };
+    fn step(&mut self, gives: &Gives, dt: f32) -> Born {
+        let burst = if self.burst { 0 } else { gives.burst.min(self.capacity) };
         self.burst = true;
-        self.owed += emitter.rate.max(0.0) * dt;
+        self.owed += gives.rate.max(0.0) * dt;
         let steady = (self.owed as u32).min(self.capacity - burst);
         self.owed = self.owed.fract();
         let born = Born { first: self.next, count: burst + steady, burst, number: self.number };
         self.next = (self.next + born.count) % self.capacity;
         self.number = self.number.wrapping_add(born.count);
-        self.alive = if born.count > 0 { longest(emitter) } else { (self.alive - dt).max(0.0) };
+        self.alive = if born.count > 0 { longest(gives) } else { (self.alive - dt).max(0.0) };
         born
     }
 }
 
-/// The longest one of `emitter`'s may live.
-fn longest(emitter: &ParticleEmitter) -> f32 {
-    emitter.lifetime[0].max(emitter.lifetime[1]).max(0.0)
+/// The longest one may live.
+fn longest(gives: &Gives) -> f32 {
+    gives.lifetime[0].max(gives.lifetime[1]).max(0.0)
 }
 
 /// One emitter's particles, on the GPU.
@@ -201,13 +161,15 @@ struct Emission {
     uniform: wgpu::Buffer,
     sprites: wgpu::Buffer,
     step: wgpu::BindGroup,
+    /// The effect's settings (`struct OkamiValues`).
+    values: wgpu::Buffer,
     /// The material's `struct Instance`: one, for all of them.
     params: wgpu::Buffer,
     params_group: wgpu::BindGroup,
 }
 
 impl Emission {
-    fn new(context: &RenderContext, pipeline: &Pipeline, capacity: u32, params: &[u8]) -> Self {
+    fn new(context: &RenderContext, capacity: u32, params: &[u8], values: &[u8]) -> Self {
         let device = &context.gpu().device;
         let buffer = |label, size: u64, usage| {
             device.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size, usage, mapped_at_creation: false })
@@ -222,6 +184,8 @@ impl Emission {
             size_of::<EmitterUniform>() as u64,
             wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         );
+        let settings = wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST;
+        let values = buffer("particle settings", values.len() as u64, settings);
         let params = buffer("particle parameters", params.len() as u64, storage | wgpu::BufferUsages::COPY_DST);
         let group = |label, layout, buffers: &[&wgpu::Buffer]| {
             let entries: Vec<_> = buffers
@@ -235,9 +199,10 @@ impl Emission {
             seed: 0,
             births: Births { capacity, ..Births::default() },
             last: None,
-            step: group("particles", &pipeline.layout, &[&uniform, &particles, &sprites]),
+            step: group("particles", &context.particles_layout, &[&uniform, &particles, &sprites, &values]),
             params_group: group("particle parameters", &context.instance_params_layout, &[&params]),
             uniform,
+            values,
             sprites,
             params,
         }
@@ -259,36 +224,46 @@ impl Block for ParticlePrep {
         }
         let context = &frame.context;
         let gpu = context.gpu();
-        let pipeline = self.pipeline.get_or_insert_with(|| Pipeline::new(&gpu.device));
-        let (globals, parents, materials) = (io.read(self.globals), io.read(self.parents), io.read(self.materials));
+        let (globals, parents) = (io.read(self.globals), io.read(self.parents));
+        let (materials, systems) = (io.read(self.materials), io.read(self.systems));
+        let systems = systems.view();
         let (globals, parents, materials) = (globals.view(), parents.view(), materials.view());
         let visible = io.read(self.visible);
 
         let mut encoder = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("particles") });
         let mut pass =
             encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("particles"), timestamp_writes: None });
-        pass.set_pipeline(&pipeline.step);
         // Those to draw: blended, how far away, whose, in which frustums.
         let mut drawn = Vec::new();
-        let mut params = Vec::new();
+        let (mut params, mut settings) = (Vec::new(), Vec::new());
         for (entity, (emitter, transform, values)) in emitters.iter() {
-            let Some(material) = materials.get(emitter.material.key()).filter(|m| m.kind == ShaderKind::Sprite) else {
+            let Some(system) = systems.get(emitter.particles.key()) else { continue };
+            let Some(material) = materials.get(system.material).filter(|m| m.kind == ShaderKind::Sprite) else {
                 continue;
             };
+            let gives = Gives { rate: emitter.rate.unwrap_or(system.rate), burst: system.burst, lifetime: system.lifetime };
+            // Both get the emitter's own, and its entity's (which may
+            // change as the game goes, shown between its steps).
+            let mut own = emitter.values.0.clone();
+            own.extend(values.iter().flat_map(|v| v.0.iter().copied()));
+            system.pack(&own, &mut settings);
             params.clear();
-            material.pack_instance(values.as_ref().map_or(&[][..], |v| &v.0[..]), &mut params);
+            material.pack_instance(&own, &mut params);
             params.resize(params.len().max(16).next_multiple_of(16), 0); // a buffer isn't empty
 
-            // More slots, or another material's parameters: begun again (its burst isn't given twice).
-            let needed = Births::needed(emitter);
-            let fits = |e: &Emission| e.births.capacity >= needed && e.params.size() == params.len() as u64;
+            // More slots, or other settings: begun again (its burst isn't given twice).
+            let needed = Births::needed(&gives);
+            let fits = |e: &Emission| {
+                e.births.capacity >= needed && e.params.size() == params.len() as u64
+                && e.values.size() == settings.len() as u64
+            };
             let mut begun = None;
             if let Some(old) = self.emissions.get(&entity).filter(|e| !fits(e)) {
                 begun = Some((old.seed, old.births.burst, old.births.number, old.last));
                 self.emissions.remove(&entity);
             }
             let emission = self.emissions.entry(entity).or_insert_with(|| {
-                let mut new = Emission::new(context, pipeline, needed, &params);
+                let mut new = Emission::new(context, needed, &params, &settings);
                 match begun {
                     Some((seed, burst, number, last)) => {
                         (new.seed, new.births.burst, new.births.number, new.last) = (seed, burst, number, last);
@@ -308,28 +283,19 @@ impl Block for ParticlePrep {
             let (before, place_before) = emission.last.replace((time, place)).unwrap_or((time, place));
             // (Back in time, a client put right by its host: they stand still.)
             let dt = ((time - before) as f32).clamp(0.0, LONGEST_STEP);
-            let born = emission.births.step(emitter, dt);
+            let born = emission.births.step(&gives, dt);
             if emission.births.alive <= 0.0 {
                 continue; // all gone
             }
             gpu.queue.write_buffer(&emission.params, 0, &params);
+            gpu.queue.write_buffer(&emission.values, 0, &settings);
             let uniform = EmitterUniform {
                 world: world.to_cols_array_2d(),
                 before: place_before.to_array(),
                 dt,
-                gravity: emitter.gravity.to_array(),
+                lifetime: gives.lifetime,
                 // Kept small: a sine of a big f32 is rough.
                 time: (time % 3600.0) as f32,
-                color: emitter.color.to_array(),
-                end_color: emitter.end_color.to_array(),
-                lifetime: emitter.lifetime,
-                speed: emitter.speed,
-                size: emitter.size,
-                cos_spread: emitter.spread.clamp(0.0, 180.0).to_radians().cos(),
-                radius: emitter.radius,
-                drag: emitter.drag,
-                turbulence: emitter.turbulence,
-                turbulence_scale: emitter.turbulence_scale,
                 scale: world.y_axis.truncate().length(),
                 first: born.first,
                 births: born.count,
@@ -341,6 +307,7 @@ impl Block for ParticlePrep {
                 pad: 0,
             };
             gpu.queue.write_buffer(&emission.uniform, 0, bytemuck::bytes_of(&uniform));
+            pass.set_pipeline(&system.pipeline);
             pass.set_bind_group(0, &emission.step, &[]);
             pass.dispatch_workgroups(emission.births.capacity.div_ceil(64), 1, 1);
 
@@ -376,21 +343,16 @@ impl Block for ParticlePrep {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use okami_asset::{ContentPort, Material, Registry};
 
-    fn emitter() -> ParticleEmitter {
-        let registry = Registry::new();
-        let port = ContentPort::<Material>::from_fn(|_| {});
-        ParticleEmitter::new(registry.load(&port, "a.material"))
-    }
+    const STREAM: Gives = Gives { rate: 20.0, burst: 0, lifetime: [1.0, 2.0] };
 
     #[test]
     fn a_stream_keeps_its_rate_whatever_the_frame_rate() {
-        let emitter = ParticleEmitter { rate: 50.0, ..emitter() };
+        let gives = Gives { rate: 50.0, ..STREAM };
         for fps in [24, 60, 144] {
-            let mut births = Births { capacity: Births::needed(&emitter), ..Births::default() };
+            let mut births = Births { capacity: Births::needed(&gives), ..Births::default() };
             for _ in 0..fps * 2 {
-                births.step(&emitter, 1.0 / fps as f32);
+                births.step(&gives, 1.0 / fps as f32);
             }
             assert!((99..=100).contains(&births.number), "{} at {fps}", births.number);
         }
@@ -398,21 +360,21 @@ mod tests {
 
     #[test]
     fn a_burst_comes_once_and_is_over_after_its_life() {
-        let emitter = ParticleEmitter { rate: 0.0, burst: 30, lifetime: [0.2, 0.5], ..emitter() };
+        let gives = Gives { rate: 0.0, burst: 30, lifetime: [0.2, 0.5] };
         let mut births = Births { capacity: 64, next: 50, ..Births::default() };
         // Even in a frame that takes no time; round the end of the ring.
-        assert_eq!(births.step(&emitter, 0.0), Born { first: 50, count: 30, burst: 30, number: 0 });
+        assert_eq!(births.step(&gives, 0.0), Born { first: 50, count: 30, burst: 30, number: 0 });
         assert_eq!((births.next, births.alive), (16, 0.5));
-        assert_eq!(births.step(&emitter, 0.1).count, 0);
+        assert_eq!(births.step(&gives, 0.1).count, 0);
         for _ in 0..5 {
-            births.step(&emitter, 0.1);
+            births.step(&gives, 0.1);
         }
         assert_eq!(births.alive, 0.0);
     }
 
     #[test]
     fn whatever_a_file_says_the_slots_are_enough_or_the_most() {
-        let needed = |rate, burst, life| Births::needed(&ParticleEmitter { rate, burst, lifetime: [0.0, life], ..emitter() });
+        let needed = |rate, burst, life| Births::needed(&Gives { rate, burst, lifetime: [0.0, life] });
         assert_eq!(needed(0.0, 0, 1.0), 64);
         assert!(needed(1000.0, 0, 2.0) >= 2000);
         for (rate, burst, life) in [(f32::MAX, 0, 1.0), (1.0, u32::MAX, 1.0), (1.0, 0, f32::INFINITY)] {
@@ -421,7 +383,7 @@ mod tests {
         assert_eq!(needed(f32::NAN, 0, f32::NAN), 64);
         assert_eq!(needed(-5.0, 0, -1.0), 64);
         // More than it holds in a frame: as many as there are slots.
-        let emitter = ParticleEmitter { rate: 1e9, burst: 100, ..emitter() };
-        assert_eq!(Births { capacity: 64, ..Births::default() }.step(&emitter, 0.1).count, 64);
+        let gives = Gives { rate: 1e9, burst: 100, ..STREAM };
+        assert_eq!(Births { capacity: 64, ..Births::default() }.step(&gives, 0.1).count, 64);
     }
 }

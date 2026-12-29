@@ -642,6 +642,7 @@ fn drawn(source: &Source, assets: &Assets, props: &Props, cards: &mut Cards) -> 
         }
         // Its tiles are shown in the Properties view, the tileset node's
         // tile grid (docs/design/content-brushes.md §5).
+        Split::Particles { .. } => Err("particles aren't drawn here yet: see them in a scene (an entity with a ParticleEmitter)".into()),
         Split::Brushes { .. } => Err("a brush set isn't drawn here: select its `tileset` node to see its tiles".into()),
     }
 }

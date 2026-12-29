@@ -1,12 +1,16 @@
 # Particles
 
-Step 1 built, 2026-12-27: a basic particle system, moved by a compute shader.
+Built: a basic particle system, moved by a compute shader (2026-12-27); effects as assets, their motion in WGSL (2026-12-28, step 1
+of *Effects as assets* below).
 
 ## Owner's brief (2026-12-27)
 
 "Could we build something such that a compute shader updates the particles?" Then, on scrubbing them on the timeline:
 "Too complicated, we can just live with the fact that we can't scrub a particle system for now. Can we throw together a
 basic particle system then?"
+
+2026-12-28: "I think we should now add particle assets in the form of generators, the particle in particular includes a compute
+shader for the particle update as well as a material for the sprites."
 
 ## How it works
 
@@ -17,28 +21,79 @@ basic particle system then?"
 - **`ParticlePrep`** counts the births (`rate` a second, `burst` once, when the emitter appears) and gives them the next slots of
   a ring in the emitter's buffer, the oldest particles'. The ring is big enough for the rate and the longest life, so there's no
   list of free slots, and drawing it from the oldest on costs nothing. At most `MAX_PARTICLES` (65536) an emitter.
-- **`step.wgsl`**, one compute pass a frame: the newborn set up (a stream's spread through the frame and along the emitter's way, so a
-  fast one leaves no clumps), the rest moved (`gravity`, `turbulence`, `drag`), and each written **as a sprite's instance**
-  (`SpriteIn`). So the sprite pipelines draw them: any material of domain `sprite` works, and there's no new shader kind.
+- **One compute pass a frame** runs each effect's shader: the newborn set up (a stream's spread through the frame and along the
+  emitter's way, so a fast one leaves no clumps), the rest moved, and each written **as a sprite's instance** (`SpriteIn`). So the
+  sprite pipelines draw them: any material of domain `sprite` works, and there's no new shader kind.
 - Their randomness comes from each one's number and its emitter's seed, so a run is the same each time (the golden image).
-- **`turbulence`** is an ABC flow at two sizes, pushing neighbours alike: it goes round and gathers nothing.
+- **`okami_swirl`** (the engine's `turbulence`) is an ABC flow at two sizes, pushing neighbours alike: it goes round and gathers nothing.
 - They're born in the entity's space (up its +Y, by its scale) and move in the world's.
 - A click on one picks its emitter.
 
+## Effects as assets
+
+An effect is a generator's `particles` output, usually beside the material it's drawn with:
+
 ```toml
-[[entity]]
-name = "embers"
-[entity.ParticleEmitter]
-material = "#glow.material"     # domain = "sprite", blend = "additive"
-rate = 90.0
-lifetime = [1.5, 3.0]
-speed = [0.3, 0.9]
-spread = 40.0                   # degrees from up
-turbulence = 2.5
-size = [0.09, 0.02]             # at birth, at death
-color = [1.0, 0.7, 0.25, 1.0]
-end_color = [1.0, 0.1, 0.0, 0.0]
+# effects/embers.particles.toml
+[generators.embers.parameters]                 # read by both outputs
+heat   = { type = "f32", default = 1.0 }
+swirls = { type = "f32", default = 2.5 }
+
+[generators.embers.nodes]
+dot = { op = "effects/soft_dot" }              # a function in WGSL
+
+[generators.embers.outputs.particles]
+kind     = "particles"
+rate     = 90.0                                # born a second (20)
+burst    = 0                                   # at once, when an emitter appears (0)
+lifetime = [1.5, 3.0]                          # seconds, between the two ([1.0, 2.0])
+update   = "effects/embers_update"             # WGSL; left out: the engine's (so too `start`)
+material = "material"                          # the output below, or any sprite material by its path
+
+[generators.embers.outputs.material]
+kind    = "material"
+domain  = "sprite"
+blend   = "additive"
+color   = { op = "mul", a = "vertex_color.rgb", b = "heat" }
+opacity = { op = "mul", a = "vertex_color.a", b = "dot" }
 ```
+
+```wgsl
+// effects/embers_update.wgsl
+fn embers_update(p: Particle, dt: f32, time: f32, heat: f32, swirls: f32) -> Particle {
+    var q = p;
+    q.velocity += (vec3<f32>(0.0, heat, 0.0) + swirls * okami_swirl(q.position, time)) * dt;
+    q.position += q.velocity * dt;
+    q.size = mix(0.09, 0.02, q.age / q.life);
+    return q;
+}
+```
+
+```toml
+[entity.ParticleEmitter]                       # in a scene
+particles = "effects/embers.particles.toml"
+rate = 40.0                                    # instead of the effect's
+values = { heat = 1.5 }                        # instead of its settings' own
+```
+
+- **`start`** makes a particle, in the emitter's own axes (+Y its up); the engine then puts it in the world: the entity's scale spreads
+  them out and makes them bigger, not faster. **`update`** moves one by a frame, in the world. Each a `.wgsl` file whose function is
+  named as it, `Particle` first, giving a `Particle`.
+- A `Particle` (okami-asset `content/particles/helpers.wgsl`): `position`, `velocity`, `age`, `life`, `color` (the material's
+  `vertex_color`), `size`, `spin`, `seed`. The engine keeps `age` and `seed`; `update` may lower `life` to end one early. A `life` past the
+  longest `lifetime` is cut to it (its slot is taken by then).
+- They may call `okami_random(p.seed, which)` (0 to 1, always the same for one particle and `which`, 0 to 15; the engine's `start` uses
+  0 to 7), `okami_cone`, `okami_ball` and `okami_swirl`.
+- **Every other input is a setting**: `dt` and `time` are given; the rest have the generator's parameter of that name as their
+  default, else the one on their line (`//= 1.0`). None: an error. A parameter nothing reads is one too (most likely misspelt).
+- The engine's own `start` (`speed`, `spread`, `radius`) and `update` (`gravity`, `drag`, `turbulence`, `turbulence_scale`, `size`, `color`,
+  `end_color`) are functions like any (`engine:particles/start`, `engine:particles/update`), so a simple effect is only parameters.
+- **An emitter's `values`** reach the functions and the material alike: beside particles, a generator's material's parameters are per
+  instance. The entity's `InstanceValues`, if it has them, go over them (a game changing one as it goes).
+- **The file's path alone is the effect**: of several outputs, the one no other uses (`GeneratorFile::main_output`).
+- Content checks the WGSL (naga, in a compute stage), naming the line in the function's file, and shares the result:
+  `@particles/<key>.toml` (`ParticlesImporter`, loaded as a `ParticleSystem`). `GpuUploader` adds the renderer's half (`step.wgsl`: bindings,
+  births, the sprites written) and makes the pipeline: a `ParticleBackend`. One that fails is logged; the last good one stays.
 
 A one-off (a pickup, an explosion): an entity with a `burst` and `rate = 0`, removed after its `lifetime`. To end a stream softly, set
 its `rate` to 0 first: removing the entity removes its particles.
@@ -51,9 +106,14 @@ its `rate` to 0 first: removing the entity removes its particles.
   and before text. Additive and cut-out ones need no order.
 - **Not culled**, no shadows, no collisions.
 - They move once a frame by its length (at most 0.1 s), so `turbulence` differs a little with the frame rate.
-- An emitter whose `rate` or `lifetime` grows past its slots, or whose material changes to one with other parameters, begins again.
+- An emitter whose `rate` or `lifetime` grows past its slots, or whose effect or material changes to one with other settings, begins again.
+
+## Next (decided)
+
+2. The generator inspector's live preview of an effect, read again as its WGSL is saved; an icon and a thumbnail for `.particles.toml`
+   (until then VS Code opens one as text, and the inspector shows its settings and errors).
+3. *Add Entity ▸ Particles*, and emitters running in the scene editor without ▶.
 
 ## Later, maybe
 
-A preview while editing and the emitter's shape drawn; a behaviour node that fires a burst; sorting on the GPU; custom motion as a WGSL
-function; sprite sheets, spin; bounds to cull by.
+The emitter's shape drawn; a behaviour node that fires a burst; sorting on the GPU; sprite sheets; bounds to cull by.

@@ -152,7 +152,11 @@ pub(crate) fn plan(content: &Path, out: &Path, importers: &Importers) -> Result<
         // doesn't read fails its build, which says why.)
         if let Some(kind) = GeneratorFile::named_kind(rel)
             && let Some(file) = text.as_deref().and_then(|t| GeneratorFile::parse(t).ok())
-            && let Some(other) = file.generators.iter().flat_map(|g| &g.outputs).find(|o| o.kind.name() != kind)
+            // (An effect is its particles and what they're drawn with.)
+            && let Some(other) = file.generators.iter().flat_map(|g| &g.outputs).find(|o| {
+                let made = o.kind.name();
+                made != kind && !(kind == "particles" && matches!(made, "material" | "texture"))
+            })
         {
             let made = other.kind.name();
             warnings.push(format!("{rel}: named a {kind}'s, yet `{}` is a {made}: a file making several kinds is a `.gen.toml`", other.name));

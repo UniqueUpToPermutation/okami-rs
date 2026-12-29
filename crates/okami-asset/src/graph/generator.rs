@@ -1,7 +1,7 @@
 //! **Generators** (docs/design/scene-generators.md): graphs in a scene
 //! (`A.scene.toml`, beside its `[[entity]]` tables) or a library
 //! (`A.gen.toml`, or by the kind it makes, `A.mesh.toml`), each making named assets (its outputs): textures,
-//! materials and meshes, from one graph. A scene names its own outputs as
+//! materials, meshes, brush sets and particles, from one graph. A scene names its own outputs as
 //! `#generator.output`; anything names any file's by path
 //! (`materials.gen.toml#stone.albedo`, `scenes/main.scene.toml#rock.mesh`).
 //!
@@ -65,7 +65,7 @@ use super::file::{
 };
 use super::view::rewrite_node;
 use super::{
-    Comment, Domain, Functions, Graph, GraphError, Input, MaterialGraph, Node, ParamDefault, Parameter, Per,
+    Comment, Domain, Functions, ParticlesOutput, Graph, GraphError, Input, MaterialGraph, Node, ParamDefault, Parameter, Per,
     Ref, TextureOverride, TextureSettings, Type, check_material, is_identifier,
 };
 use crate::{BlendMode, ShaderKind};
@@ -144,6 +144,15 @@ pub struct GeneratorOutput {
     /// A brush set's `material`: what draws its tiles, as written
     /// (`#tile.material`, another file's by its path).
     pub material: Option<String>,
+    /// Particles' settings.
+    pub particles: Option<Box<ParticlesOutput>>,
+}
+
+impl GeneratorOutput {
+    /// The material a brush set or particles name, as written.
+    fn drawn_with(&self) -> Option<&str> {
+        self.material.as_deref().or(self.particles.as_ref()?.material.as_deref())
+    }
 }
 
 /// What an output is, with its own settings.
@@ -158,6 +167,9 @@ pub enum OutputKind {
     /// A brush set: its tileset's tiles as brushes, written when the
     /// content builds (docs/design/content-brushes.md).
     Brushes,
+    /// Particles: how they're born, move and look, its settings
+    /// [`GeneratorOutput::particles`] (docs/design/particles.md).
+    Particles,
 }
 
 impl OutputKind {
@@ -168,6 +180,7 @@ impl OutputKind {
             Self::Material { .. } => "material",
             Self::Mesh => "mesh",
             Self::Brushes => "brushes",
+            Self::Particles => "particles",
         }
     }
 }
@@ -191,7 +204,7 @@ impl Part {
             && !file.is_empty()
             && !GeneratorFile::holds(file)
         {
-            return Err(format!("`{text}`: `{file}` holds no generators (a `.gen.toml`, `.material.toml`, `.mesh.toml`, `.texture.toml`, `.brushes.toml` or a scene does)"));
+            return Err(format!("`{text}`: `{file}` holds no generators (a `.gen.toml`, `.material.toml`, `.mesh.toml`, `.texture.toml`, `.brushes.toml`, `.particles.toml` or a scene does)"));
         }
         if r.path.len() != 1 {
             return Err(format!("`{text}` isn't an output: `#generator.output`, nothing after it"));
@@ -278,13 +291,17 @@ pub enum Split {
     /// A brush set's graph (domain `brushes`): its tileset node, wired to
     /// its one output (named as the output is); `material` as written.
     Brushes { graph: MaterialGraph, material: Option<String> },
+    /// Particles: their settings (`material` in full: `#embers.material`).
+    /// `graph` (domain `particles`) has only their generator's parameters;
+    /// `elsewhere`: the names its other outputs read.
+    Particles { graph: MaterialGraph, particles: Box<ParticlesOutput>, elsewhere: BTreeSet<String> },
 }
 
 impl Split {
     /// The graph that makes it.
     pub fn graph(&self) -> &MaterialGraph {
         match self {
-            Self::Texture(graph) | Self::Material(graph) | Self::Mesh(graph) | Self::Brushes { graph, .. } => graph,
+            Self::Texture(graph) | Self::Material(graph) | Self::Mesh(graph) | Self::Brushes { graph, .. } | Self::Particles { graph, .. } => graph,
         }
     }
 }
@@ -299,7 +316,7 @@ impl GeneratorFile {
     /// What a file of generators and nothing else (a library) ends in:
     /// the kind it makes (`player.mesh.toml`; best one graph a file), or
     /// `gen.toml` for one making several kinds.
-    pub const LIBRARIES: &[&str] = &["gen.toml", "material.toml", "mesh.toml", "texture.toml", "brushes.toml"];
+    pub const LIBRARIES: &[&str] = &["gen.toml", "material.toml", "mesh.toml", "texture.toml", "brushes.toml", "particles.toml"];
     /// The scenes generators may be in, beside their entities.
     const SCENES: &[&str] = &["scene.toml", "prefab.toml"];
 
@@ -321,10 +338,34 @@ impl GeneratorFile {
         ending.strip_suffix(".toml").filter(|kind| *kind != "gen")
     }
 
-    /// Its output, if it makes only one: what the file's path alone names
-    /// (`blocks/player.mesh.toml`).
-    pub fn only_output(&self) -> Option<Part> {
-        let mut parts = self.generators.iter().flat_map(|g| g.outputs.iter().map(|o| Part::here(&g.name, &o.name)));
+    /// What the file's path alone names (`blocks/player.mesh.toml`): its
+    /// only output, or the only one no other of its outputs uses (an
+    /// effect's particles, beside the material they're drawn with).
+    pub fn main_output(&self) -> Option<Part> {
+        let mut used = BTreeSet::new();
+        for generator in &self.generators {
+            let here = |output: &str| Part::here(&generator.name, output);
+            let mut refs: Vec<Ref> = generator.graph.nodes.iter().flat_map(node_refs).collect();
+            for output in &generator.outputs {
+                refs.extend(output.inputs.iter().filter_map(|(_, input)| match input {
+                    Input::Ref(r) => Some(r.clone()),
+                    _ => None,
+                }));
+                if let Some(material) = output.drawn_with() {
+                    let part = if is_identifier(material) { Some(here(material)) } else { Part::parse(material).ok() };
+                    used.extend(part.filter(|p| p.file.is_none()));
+                }
+            }
+            used.extend(refs.iter().filter_map(|r| match Part::of(r) {
+                Some(part) => part.file.is_none().then_some(part),
+                None => generator.output(&r.base).map(|o| here(&o.name)),
+            }));
+        }
+        let mut parts = self
+            .generators
+            .iter()
+            .flat_map(|g| g.outputs.iter().map(|o| Part::here(&g.name, &o.name)))
+            .filter(|part| !used.contains(part));
         let first = parts.next()?;
         parts.next().is_none().then_some(first)
     }
@@ -521,12 +562,14 @@ fn read_output(name: &str, value: &toml::Value, nodes: &mut Vec<Node>, errors: &
         Some("material") => OutputKind::Material { domain: ShaderKind::Mesh, blend: BlendMode::default(), double_sided: false },
         Some("mesh") => OutputKind::Mesh,
         Some("brushes") => OutputKind::Brushes,
+        Some("particles") => OutputKind::Particles,
         _ => {
-            errors.push(fail("`kind` is \"texture\", \"material\", \"mesh\" or \"brushes\"".into()));
+            errors.push(fail("`kind` is \"texture\", \"material\", \"mesh\", \"brushes\" or \"particles\"".into()));
             return None;
         }
     };
-    let mut output = GeneratorOutput { name: name.to_owned(), kind, inputs: Vec::new(), material: None };
+    let mut output = GeneratorOutput { name: name.to_owned(), kind, inputs: Vec::new(), material: None, particles: None };
+    let mut particles = ParticlesOutput::default();
     let mut has_domain = false;
     for (key, value) in table {
         let mut wire = |errors: &mut Vec<GraphError>| {
@@ -553,6 +596,15 @@ fn read_output(name: &str, value: &toml::Value, nodes: &mut Vec<Node>, errors: &
             },
             (OutputKind::Brushes, other) => {
                 errors.push(fail(format!("unknown key `{other}` (a brush set has kind, tiles, material)")))
+            }
+            (OutputKind::Particles, "material") => match value.as_str() {
+                Some(m) if is_identifier(m) || GeneratorFile::is_library(m) || Part::parse(m).is_ok() => particles.material = Some(m.to_owned()),
+                _ => errors.push(fail("`material` names a sprite material: an output beside it (`\"material\"`), or one by its path (`\"materials/glow.material.toml\"`)".into())),
+            },
+            (OutputKind::Particles, _) => {
+                if let Err(message) = particles.read(key, value) {
+                    errors.push(fail(message));
+                }
             }
             (OutputKind::Material { domain, .. }, "domain") => {
                 has_domain = true;
@@ -581,6 +633,12 @@ fn read_output(name: &str, value: &toml::Value, nodes: &mut Vec<Node>, errors: &
             (OutputKind::Mesh, other) => errors.push(fail(format!("unknown key `{other}` (a mesh has kind, value)"))),
             (OutputKind::Material { .. }, other) => errors.push(fail(format!("`{other}` isn't a name"))),
         }
+    }
+    if matches!(output.kind, OutputKind::Particles) {
+        if particles.material.is_none() && !table.contains_key("material") {
+            errors.push(fail("no `material`: the sprite material they're drawn with".into()));
+        }
+        output.particles = Some(Box::new(particles));
     }
     if matches!(output.kind, OutputKind::Brushes)
         && output.inputs.is_empty()
@@ -673,6 +731,12 @@ impl GeneratorFile {
         for (output, nodes) in generator.outputs.iter().zip(&reaches) {
             let part = Part::here(name, &output.name);
             let mut reads = Vec::new();
+            if let Some(particles) = &output.particles {
+                if let Some(made) = self.particles_of(generator, output, particles, &mut fail) {
+                    out.push(SplitOutput { part, made, reads });
+                }
+                continue;
+            }
             let Some(made) = self.graph_of(generator, output, nodes, &mut reads, &mut fail) else { continue };
             if let Err(found) = check_material(made.graph(), functions) {
                 for error in found {
@@ -682,6 +746,49 @@ impl GeneratorFile {
             out.push(SplitOutput { part, made, reads });
         }
         out
+    }
+
+    /// Particles: their settings, the material they name in full, checked
+    /// if it's this file's.
+    fn particles_of(
+        &self,
+        generator: &Generator,
+        output: &GeneratorOutput,
+        particles: &ParticlesOutput,
+        fail: &mut dyn FnMut(GraphError),
+    ) -> Option<Split> {
+        let mut particles = particles.clone();
+        let named = particles.material.take()?;
+        let named = if is_identifier(&named) { Part::here(&generator.name, &named).to_string() } else { named };
+        if let Ok(part) = Part::parse(&named)
+            && part.file.is_none()
+        {
+            let wrong = match self.output(&part).map(|o| o.kind) {
+                Some(OutputKind::Material { domain: ShaderKind::Sprite, .. }) => None,
+                Some(OutputKind::Material { domain, .. }) => Some(format!("a `{domain}` material: particles are drawn as sprites (`domain = \"sprite\"`)")),
+                Some(other) => Some(format!("a {}, not a material", other.name())),
+                None => Some("no generator makes it".into()),
+            };
+            if let Some(wrong) = wrong {
+                fail(GraphError::at("output", &output.name, format!("`material`: `{part}`: {wrong}")));
+                return None;
+            }
+        }
+        particles.material = Some(named);
+        let others = generator.outputs.iter().filter(|o| o.name != output.name);
+        let elsewhere = others.flat_map(|o| generator.names_read(o)).collect();
+        let graph = MaterialGraph {
+            domain: Domain::Particles,
+            blend: BlendMode::default(),
+            double_sided: false,
+            texture: generator.texture,
+            texture_outputs: BTreeMap::new(),
+            parameters: generator.parameters.clone(),
+            graph: Graph::default(),
+            layout: Vec::new(),
+            comments: Vec::new(),
+        };
+        Some(Split::Particles { graph, particles: Box::new(particles), elsewhere })
     }
 
     /// The graph that makes texture or material `output`: its nodes, its
@@ -696,6 +803,11 @@ impl GeneratorFile {
         fail: &mut dyn FnMut(GraphError),
     ) -> Option<Split> {
         let mut parameters = generator.parameters.clone();
+        // Beside particles, each emitter's own: what it sets reaches its
+        // particles' functions and what they're drawn with alike.
+        if matches!(output.kind, OutputKind::Material { .. }) && generator.outputs.iter().any(|o| o.particles.is_some()) {
+            parameters.iter_mut().filter(|p| p.ty != Type::Texture).for_each(|p| p.per = Per::Instance);
+        }
         let found = RefCell::new(Vec::<(String, Named)>::new());
         let problems = RefCell::new(Vec::<String>::new());
         let rename = |input: &Input, shadow: &HashSet<String>| -> Result<Input, String> {
@@ -840,6 +952,7 @@ impl GeneratorFile {
                 OutputKind::Material { domain, .. } => Domain::Shader(domain),
                 OutputKind::Mesh => Domain::Geometry,
                 OutputKind::Brushes => Domain::Brushes,
+                OutputKind::Particles => Domain::Particles,
                 OutputKind::Texture(_) => Domain::Texture,
             },
             blend: match output.kind {
@@ -862,6 +975,7 @@ impl GeneratorFile {
             OutputKind::Mesh => Split::Mesh(made),
             OutputKind::Brushes => Split::Brushes { graph: made, material: output.material.clone() },
             OutputKind::Texture(_) => Split::Texture(made),
+            OutputKind::Particles => return None, // `particles_of`'s
         })
     }
 }
@@ -949,7 +1063,7 @@ fn order(made: &[SplitOutput], errors: &mut Vec<GeneratorError>) -> Vec<usize> {
         Split::Texture(_) => 0,
         Split::Mesh(_) => 1,
         Split::Material(_) => 2,
-        Split::Brushes { .. } => 3,
+        Split::Brushes { .. } | Split::Particles { .. } => 3,
     };
     let mut starts: Vec<usize> = (0..made.len()).collect();
     starts.sort_by_key(|&i| rank(&made[i]));

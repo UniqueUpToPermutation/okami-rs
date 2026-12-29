@@ -4552,3 +4552,14 @@ Reverses materials.md's M7 for functions ([materials](../design/materials.md) §
 - **Scenes keep their own generators** (owner, asked).
 - Agent's choice: a file making one asset is named by its path alone, else `blocks/player.mesh.toml#player.mesh` says it three
   times. In a node's input, another file's texture is still named by part; a texture parameter's default may be a path alone.
+
+## 2026-12-28: Particle effects are generators, moved by WGSL functions
+
+- **Owner:** "add particle assets in the form of generators, the particle in particular includes a compute shader for the particle
+  update as well as a material for the sprites"; the design below was shown and agreed. ([particles](../design/particles.md).)
+- **One generator, two outputs**, `particles` and `material`, sharing parameters; the motion functions in WGSL, not nodes; the
+  engine keeps births, slots and buffers. `ParticleEmitter` lost its 14 settings: they're the inputs of the engine's own two functions.
+- Agent's choices: a function's inputs are the settings, matched by name with the generator's parameters (nothing listed twice); a
+  parameter nothing reads is an error; `values` reach the material too, so its parameters are per instance beside particles; a
+  file's path alone is its output that no other uses, so an effect needs no `#embers.particles`; the random numbers are the old ones,
+  so the golden image checked the move before the embers got their own function.

@@ -1,0 +1,17 @@
+[generators.fountain]
+# Thrown up, pulled down by gravity. Moved by the engine's own functions
+# (`engine:particles/start` and `update`), given these:
+
+[generators.fountain.parameters]
+speed     = { type = "vec2", default = [5.0, 6.0] }
+spread    = { type = "f32", default = 9.0 }
+gravity   = { type = "vec3", default = [0.0, -8.0, 0.0] }
+size      = { type = "vec2", default = [0.14, 0.05] }
+color     = { type = "vec4", default = [0.25, 0.5, 1.0, 0.9] }
+end_color = { type = "vec4", default = [0.1, 0.2, 0.8, 0.3] }
+
+[generators.fountain.outputs.particles]
+kind = "particles"
+rate = 400.0
+lifetime = [1.2, 1.5]
+material = "particles/glow.material.toml"

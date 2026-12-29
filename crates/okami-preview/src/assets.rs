@@ -18,7 +18,7 @@ use std::{
 use okami_block::{Engine, Forwarder, MailSender, Message, WorkstreamId};
 use okami_visual::{
     okami_asset::{
-        Asset, ContentPort, Contents, Dependency, Font, Loaded, Material, Mesh, Registry, Release, Resource, Shader, Skeleton,
+        Asset, ContentPort, Contents, Dependency, Font, Loaded, Material, Mesh, ParticleSystem, Registry, Release, Resource, Shader, Skeleton,
         Texture, TextureData, TextureFormat,
         graph::{Constant, Field, FunctionGraph, MaterialGraph, TextureSettings},
         import::{ContentError, FontImporter, LoadContext, MaterialImporter, ShaderImporter, TextureImporter, load_file, material::load_graph},
@@ -67,12 +67,14 @@ pub struct AssetMail {
     pub meshes: Mail<Loaded<Mesh>>,
     pub skeletons: Mail<Loaded<Skeleton>>,
     pub materials: Mail<Loaded<Material>>,
+    pub particles: Mail<Loaded<ParticleSystem>>,
     pub texture_releases: Mail<Release<Texture>>,
     pub font_releases: Mail<Release<Font>>,
     pub shader_releases: Mail<Release<Shader>>,
     pub mesh_releases: Mail<Release<Mesh>>,
     pub skeleton_releases: Mail<Release<Skeleton>>,
     pub material_releases: Mail<Release<Material>>,
+    pub particle_releases: Mail<Release<ParticleSystem>>,
 }
 
 /// Goes nowhere.
@@ -99,12 +101,14 @@ impl AssetMail {
             meshes: mail(engine.sender(u.meshes).map_err(to("meshes"))?),
             skeletons: mail(engine.sender(u.skeletons).map_err(to("skeletons"))?),
             materials: mail(engine.sender(u.materials).map_err(to("materials"))?),
+            particles: mail(engine.sender(u.particles).map_err(to("particles"))?),
             texture_releases: mail(engine.sender(u.texture_releases).map_err(to("releases"))?),
             font_releases: mail(engine.sender(u.font_releases).map_err(to("releases"))?),
             shader_releases: mail(engine.sender(u.shader_releases).map_err(to("releases"))?),
             mesh_releases: mail(engine.sender(u.mesh_releases).map_err(to("releases"))?),
             skeleton_releases: mail(engine.sender(u.skeleton_releases).map_err(to("releases"))?),
             material_releases: mail(engine.sender(u.material_releases).map_err(to("releases"))?),
+            particle_releases: mail(engine.sender(u.particle_releases).map_err(to("releases"))?),
         })
     }
 }
@@ -316,6 +320,7 @@ pub(crate) fn release_dropped(registry: &Registry, mail: &AssetMail) {
         }
     }
     let (r, m) = (registry, mail);
+    release(r, &m.particle_releases);
     release(r, &m.material_releases);
     release(r, &m.texture_releases);
     release(r, &m.font_releases);

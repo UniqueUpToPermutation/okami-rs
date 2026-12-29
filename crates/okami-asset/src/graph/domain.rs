@@ -22,6 +22,10 @@ pub enum Domain {
     /// content builds (docs/design/content-brushes.md). Not in
     /// [`ALL`](Self::ALL).
     Brushes,
+    /// Particles: a `particles` output, moved by functions in WGSL, not
+    /// nodes (docs/design/particles.md): its graph is empty. Not in
+    /// [`ALL`](Self::ALL).
+    Particles,
 }
 
 impl Domain {
@@ -42,6 +46,7 @@ impl Domain {
             Self::Texture => "texture",
             Self::Geometry => "geometry",
             Self::Brushes => "brushes",
+            Self::Particles => "particles",
         }
     }
 
@@ -49,7 +54,7 @@ impl Domain {
     pub fn shader(self) -> Option<ShaderKind> {
         match self {
             Self::Shader(kind) => Some(kind),
-            Self::Texture | Self::Geometry | Self::Brushes => None,
+            Self::Texture | Self::Geometry | Self::Brushes | Self::Particles => None,
         }
     }
 
@@ -65,6 +70,11 @@ impl Domain {
     /// A `brushes` output's graph.
     pub fn is_brushes(self) -> bool {
         self == Self::Brushes
+    }
+
+    /// A `particles` output's.
+    pub fn is_particles(self) -> bool {
+        self == Self::Particles
     }
 }
 

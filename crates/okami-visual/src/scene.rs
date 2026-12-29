@@ -163,7 +163,6 @@ const DRAW_DEFAULTS: &[(&str, &str)] = &[
         "size = [1.0, 1.0]\nanchor = [0.5, 0.5]\nspin = 0.0\nuv_rect = [0.0, 0.0, 1.0, 1.0]\ncolor = [1.0, 1.0, 1.0, 1.0]\nbillboard = \"fixed\"",
     ),
     ("TextDraw", "color = [1.0, 1.0, 1.0, 1.0]\nsize = 1.0\nalign = \"left\""),
-    ("ParticleEmitter", crate::particles::DEFAULTS),
 ];
 
 impl TextString {
@@ -239,8 +238,21 @@ impl serde::Serialize for InstanceValues {
 
 impl<'de> serde::Deserialize<'de> for InstanceValues {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let fields = std::collections::BTreeMap::<String, Vec<f32>>::deserialize(deserializer)?;
-        let field = |(name, numbers): (String, Vec<f32>)| {
+        // As files have them too: `lift = 1.5`, `lit = true`, `tint = [1.0, 0.5, 0.0]`.
+        #[derive(serde::Deserialize)]
+        #[serde(untagged)]
+        enum Written {
+            Number(f32),
+            Flag(bool),
+            Numbers(Vec<f32>),
+        }
+        let fields = std::collections::BTreeMap::<String, Written>::deserialize(deserializer)?;
+        let field = |(name, written): (String, Written)| {
+            let numbers = match written {
+                Written::Number(x) => vec![x],
+                Written::Flag(on) => vec![if on { 1.0 } else { 0.0 }],
+                Written::Numbers(numbers) => numbers,
+            };
             let value = ParamValue::from_numbers(&numbers).ok_or_else(|| serde::de::Error::invalid_length(numbers.len(), &"1 to 4 numbers"))?;
             Ok((ParamName::intern(&name), value))
         };
@@ -405,16 +417,19 @@ mod tests {
         let cx = okami_asset::import::LoadContext::new(okami_asset::Registry::new());
         cx.set_port(okami_asset::ContentPort::<okami_asset::Mesh>::made_in_code(|_| {}));
         cx.set_port(okami_asset::ContentPort::<Material>::made_in_code(|_| {}));
+        cx.set_port(okami_asset::ContentPort::<okami_asset::ParticleSystem>::made_in_code(|_| {}));
         cx.set_port(okami_asset::ContentPort::<okami_asset::Font>::made_in_code(|_| {}));
         cx.enter(|| {
             let mesh = "mesh = \"a.mesh\"\nmaterial = \"a.material\"";
             assert_eq!(with("MeshDraw", mesh).try_into::<MeshDraw>().unwrap(), bare(mesh).try_into::<MeshDraw>().unwrap());
             let sprite = "material = \"a.material\"";
             assert_eq!(with("SpriteDraw", sprite).try_into::<SpriteDraw>().unwrap(), bare(sprite).try_into::<SpriteDraw>().unwrap());
-            assert_eq!(
-                with("ParticleEmitter", sprite).try_into::<ParticleEmitter>().unwrap(),
-                bare(sprite).try_into::<ParticleEmitter>().unwrap()
-            );
+            let embers = "particles = \"embers.particles.toml\"\nvalues = { lift = 2, tint = [1.0, 0.5, 0.0] }";
+            let emitter = bare(embers).try_into::<ParticleEmitter>().unwrap();
+            let numbers: Vec<usize> = emitter.values.0.iter().map(|(_, v)| v.kind.components()).collect();
+            assert_eq!((emitter.rate, numbers.iter().sum::<usize>()), (None, 4));
+            // As it's written (a dump, another player's program), read again.
+            assert_eq!(toml::Value::try_from(&emitter).unwrap().try_into::<ParticleEmitter>().unwrap(), emitter);
             let text = "font = \"a.font\"\nmaterial = \"a.material\"";
             assert_eq!(with("TextDraw", text).try_into::<TextDraw>().unwrap(), bare(text).try_into::<TextDraw>().unwrap());
         });

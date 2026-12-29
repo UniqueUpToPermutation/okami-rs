@@ -60,7 +60,7 @@ G13. **A scene's generators are in its `.scene.toml`; libraries are
 G14. **One graph a file, named by its kind** (owner, 2026-12-28): outside
     scenes, assets are files in folders, `blocks/player.mesh.toml` and
     `blocks/player.material.toml`, not a file of many (`blocks.gen.toml`).
-    `.material.toml`, `.mesh.toml`, `.texture.toml` and `.brushes.toml` are
+    `.material.toml`, `.mesh.toml`, `.texture.toml`, `.brushes.toml` and `.particles.toml` are
     libraries as `.gen.toml` is, with the same text. Such a file making
     one asset is named by its path alone (`mesh =
     "blocks/player.mesh.toml"`); one graph making several of a kind keeps

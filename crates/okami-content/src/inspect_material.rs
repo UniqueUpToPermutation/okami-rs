@@ -176,6 +176,17 @@ pub fn inspect_generator(content: &Path, out: &Path, path: &str) -> MaterialInsp
             graph.comments = comments;
             describe_graph(&mut inspection, &graph, &library, content, out, name);
         }
+        // No graph: its functions' settings, and what's wrong with them.
+        Some(Split::Particles { graph, particles, .. }) => {
+            inspection.domain = graph.domain.name().to_owned();
+            inspection.parameters = graph.parameters.iter().map(parameter).collect();
+            if let Err(errors) = graph::compile_particles(&particles, &graph.parameters, &graph::Folder(content.to_path_buf())) {
+                inspection.errors.extend(errors.iter().map(inspection_error));
+            }
+            let mut nothing = InspectedGraph { layout: generator.layout.clone(), ..Default::default() };
+            nothing.comments = comments.iter().map(comment).collect();
+            inspection.graph = Some(nothing);
+        }
         // A graph that didn't split: the nodes it reads as written (not
         // its generator's other outputs'), typed as far as they check.
         None => {
@@ -415,7 +426,7 @@ fn inspection_error(err: &GraphError) -> InspectionError {
 
 /// How it's blended (`""` for a texture: it isn't drawn).
 fn blend_name(material: &MaterialGraph) -> String {
-    if material.domain.is_texture() || material.domain.is_geometry() || material.domain.is_brushes() {
+    if material.domain.is_texture() || material.domain.is_geometry() || material.domain.is_brushes() || material.domain.is_particles() {
         return String::new();
     }
     match material.blend {

@@ -18,7 +18,7 @@ use okami_visual::{
     okami_asset::{
         ContentPort, Loaded, Registry,
         import::{
-            ContentError, FontImporter, Importer, LoadContext, MaterialImporter, MeshImporter, ShaderImporter,
+            ContentError, FontImporter, Importer, LoadContext, MaterialImporter, MeshImporter, ParticlesImporter, ShaderImporter,
             SkeletonImporter, TextureImporter,
         },
     },
@@ -183,6 +183,7 @@ fn loading(registry: &Registry, mail: &AssetMail, out: &Path) -> (LoadContext, N
     load.set_port(port::<MeshImporter>(&load, out, Some(mail.meshes.clone())));
     load.set_port(port::<SkeletonImporter>(&load, out, Some(mail.skeletons.clone())));
     load.set_port(port::<MaterialImporter>(&load, out, Some(mail.materials.clone())));
+    load.set_port(port::<ParticlesImporter>(&load, out, Some(mail.particles.clone())));
     let nested: Nested = Arc::new(Mutex::new(Vec::new()));
     let keep = nested.clone();
     load.set_port(port::<PrefabImporter>(

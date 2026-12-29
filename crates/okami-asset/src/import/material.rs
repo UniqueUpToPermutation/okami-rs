@@ -167,7 +167,7 @@ fn registry_source(compiled: &CompiledMaterial) -> String {
 
 /// A slot's value in a material file: a number, or two to four (a bool is
 /// 0 or 1, as the shader stores it).
-fn toml_value(value: &Constant) -> toml::Value {
+pub(super) fn toml_value(value: &Constant) -> toml::Value {
     match value {
         Constant::Bool(b) => toml::Value::Float(if *b { 1.0 } else { 0.0 }),
         Constant::F32(v) => toml::Value::Float(f64::from(*v)),
@@ -193,7 +193,7 @@ impl FunctionSource for ContextFunctions<'_> {
 }
 
 /// A default's value: a number, or two to four.
-fn param(name: &str, value: &toml::Value) -> Result<ParamValue, ContentError> {
+pub(super) fn param(name: &str, value: &toml::Value) -> Result<ParamValue, ContentError> {
     let number = |v: &toml::Value| match v {
         toml::Value::Float(f) => Some(*f as f32),
         toml::Value::Integer(i) => Some(*i as f32),

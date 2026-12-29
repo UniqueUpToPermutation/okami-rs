@@ -30,7 +30,7 @@ use std::{
 use okami_block::{Block, In, Inbox, Io, Out, Outbox, Phased, Ports, Repeat, Tag, Waited};
 use okami_visual::{
     RenderDelta,
-    okami_asset::{Asset, Font, Loaded, Material, Mesh, Registry, Release, Shader, Skeleton, Texture},
+    okami_asset::{Asset, Font, Loaded, Material, Mesh, ParticleSystem, Registry, Release, Shader, Skeleton, Texture},
     glam::Vec4,
     runtime::{DRAWN, FRAME_DELTA},
 };
@@ -171,6 +171,8 @@ pub struct Thumbnails {
     pub skeletons: Outbox<Loaded<Skeleton>>,
     #[outbox(provides = Material::LOADED)]
     pub materials: Outbox<Loaded<Material>>,
+    #[outbox(provides = ParticleSystem::LOADED)]
+    pub particles: Outbox<Loaded<ParticleSystem>>,
     #[outbox(provides = Texture::RELEASE)]
     pub texture_releases: Outbox<Release<Texture>>,
     #[outbox(provides = Font::RELEASE)]
@@ -183,6 +185,8 @@ pub struct Thumbnails {
     pub skeleton_releases: Outbox<Release<Skeleton>>,
     #[outbox(provides = Material::RELEASE)]
     pub material_releases: Outbox<Release<Material>>,
+    #[outbox(provides = ParticleSystem::RELEASE)]
+    pub particle_releases: Outbox<Release<ParticleSystem>>,
 }
 
 impl Thumbnails {
@@ -213,12 +217,14 @@ impl Thumbnails {
             meshes: Outbox::default(),
             skeletons: Outbox::default(),
             materials: Outbox::default(),
+            particles: Outbox::default(),
             texture_releases: Outbox::default(),
             font_releases: Outbox::default(),
             shader_releases: Outbox::default(),
             mesh_releases: Outbox::default(),
             skeleton_releases: Outbox::default(),
             material_releases: Outbox::default(),
+            particle_releases: Outbox::default(),
         }
     }
 
@@ -231,12 +237,14 @@ impl Thumbnails {
             meshes: mail(io.forward(self.meshes)),
             skeletons: mail(io.forward(self.skeletons)),
             materials: mail(io.forward(self.materials)),
+            particles: mail(io.forward(self.particles)),
             texture_releases: mail(io.forward(self.texture_releases)),
             font_releases: mail(io.forward(self.font_releases)),
             shader_releases: mail(io.forward(self.shader_releases)),
             mesh_releases: mail(io.forward(self.mesh_releases)),
             skeleton_releases: mail(io.forward(self.skeleton_releases)),
             material_releases: mail(io.forward(self.material_releases)),
+            particle_releases: mail(io.forward(self.particle_releases)),
         }
     }
 

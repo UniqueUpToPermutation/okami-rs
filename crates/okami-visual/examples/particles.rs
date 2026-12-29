@@ -1,24 +1,27 @@
-//! Particles (docs/design/particles.md): each a `ParticleEmitter`, its
-//! particles moved by the GPU and drawn with a `sprite` material.
+//! Particles (docs/design/particles.md): each effect a generator file in
+//! `examples/particles/`, given off by an entity with a `ParticleEmitter`,
+//! moved by the GPU and drawn with a `sprite` material.
 //!
 //! * a **fountain**: thrown up, pulled down by gravity;
-//! * **embers** over a fire: slow, carried about by swirling air
-//!   (`turbulence`);
-//! * **smoke**: big, blended, growing as it fades, slowed by `drag`;
+//! * **embers** over a fire: slow, carried about by swirling air;
+//! * **smoke**: big, blended, growing as it fades;
 //! * a **comet**: a moving emitter, its trail left behind;
-//! * a **burst** now and then: an emitter with a `burst` and no `rate`,
-//!   removed once its particles are gone.
+//! * a **burst** now and then: an emitter whose effect has a `burst` and no
+//!   `rate`, each given a colour of its own (`values`), removed once its
+//!   particles are gone.
+//!
+//! The effects' settings and WGSL reload when saved.
 //!
 //! Run with:   cargo run -p okami-visual --example particles
 
 mod common;
 
-use common::{Example, Setup, Sim, hue, soft_dot_pixels};
+use common::{Example, Setup, Sim, hue};
 use okami_ecs::Entity;
 use okami_visual::{
-    BlendMode, Camera, ParticleEmitter, Passes, Transform,
+    Camera, InstanceValues, Param, ParticleEmitter, Passes, Transform,
     glam::{Vec3, Vec4},
-    okami_asset::{Material, Resource},
+    okami_asset::{ParticleSystem, Resource},
 };
 
 fn main() {
@@ -30,7 +33,7 @@ const BURST_EVERY: f64 = 1.5;
 const BURST_LIFE: f64 = 1.4;
 
 struct ParticlesExample {
-    glow: Resource<Material>,
+    burst_effect: Resource<ParticleSystem>,
     #[cfg(test)]
     fountain: Entity,
     comet: Entity,
@@ -49,79 +52,30 @@ impl Example for ParticlesExample {
     const PASSES: Passes = Passes { particles: true, ..Passes::NONE };
 
     fn init(setup: &mut Setup<'_>) -> Self {
-        let (w, h, pixels) = soft_dot_pixels(64);
-        let dot = setup.texture("soft dot", w, h, pixels);
-        let [glow, puff] = [("glow", BlendMode::Additive), ("puff", BlendMode::Alpha)].map(|(name, blend)| {
-            let dot = dot.clone();
-            setup.graph_material(name, "sprite", move |m| m.with_blend(blend).with_texture_named("image", dot.clone()))
-        });
+        let [fountain, embers, smoke, comet, burst_effect] = ["fountain", "embers", "smoke", "comet", "burst"].map(|n| setup.particles(n));
         let sim = &mut setup.sim;
         sim.globals().clear_color = Vec4::new(0.02, 0.025, 0.05, 1.0);
         sim.set_camera(Camera::default(), Vec3::new(0.0, 2.0, 5.6), Vec3::new(0.0, 1.75, 0.0));
 
-        let mut emit = |x: f32, emitter: ParticleEmitter| {
+        let mut emit = |x: f32, effect: Resource<ParticleSystem>| {
             let entity = sim.spawn();
-            sim.set(entity, emitter);
+            sim.set(entity, ParticleEmitter::new(effect));
             sim.set(entity, Transform::from_translation(Vec3::new(x, 0.0, 0.0)));
             entity
         };
-        // The fountain.
-        let _fountain = emit(-2.8, ParticleEmitter {
-            rate: 400.0,
-            lifetime: [1.2, 1.5],
-            speed: [5.0, 6.0],
-            spread: 9.0,
-            gravity: Vec3::Y * -8.0,
-            size: [0.14, 0.05],
-            color: Vec4::new(0.25, 0.5, 1.0, 0.9),
-            end_color: Vec4::new(0.1, 0.2, 0.8, 0.3),
-            ..ParticleEmitter::new(glow.clone())
-        });
-        // The embers.
-        emit(0.0, ParticleEmitter {
-            rate: 90.0,
-            lifetime: [1.5, 3.0],
-            speed: [0.3, 0.9],
-            spread: 40.0,
-            radius: 0.35,
-            gravity: Vec3::Y * 0.8,
-            drag: 0.8,
-            turbulence: 2.5,
-            turbulence_scale: 4.0,
-            size: [0.09, 0.02],
-            color: Vec4::new(1.0, 0.7, 0.25, 1.0),
-            end_color: Vec4::new(1.0, 0.1, 0.0, 0.0),
-            ..ParticleEmitter::new(glow.clone())
-        });
-        // The smoke.
-        emit(2.8, ParticleEmitter {
-            rate: 25.0,
-            lifetime: [2.0, 3.0],
-            speed: [1.2, 1.8],
-            spread: 12.0,
-            radius: 0.1,
-            drag: 0.4,
-            turbulence: 0.3,
-            size: [0.3, 1.6],
-            color: Vec4::new(0.6, 0.6, 0.65, 0.5),
-            end_color: Vec4::new(0.3, 0.3, 0.35, 0.0),
-            ..ParticleEmitter::new(puff)
-        });
-        let comet = emit(0.0, ParticleEmitter {
-            rate: 250.0,
-            lifetime: [0.4, 0.9],
-            speed: [0.0, 0.25],
-            spread: 180.0,
-            size: [0.16, 0.0],
-            color: Vec4::new(0.6, 1.0, 0.7, 1.0),
-            end_color: Vec4::new(0.1, 0.5, 0.9, 0.0),
-            ..ParticleEmitter::new(glow.clone())
-        });
+        let _fountain = emit(-2.8, fountain);
+        emit(0.0, embers);
+        emit(2.8, smoke);
+        let comet = emit(0.0, comet);
         sim.set(comet, comet_at(0.0));
         Self {
             #[cfg(test)]
             fountain: _fountain,
-            glow, comet, burst: None, bursts: 0 }
+            burst_effect,
+            comet,
+            burst: None,
+            bursts: 0,
+        }
     }
 
     fn simulate(&mut self, time: f64, sim: &mut Sim<'_>) {
@@ -134,19 +88,10 @@ impl Example for ParticlesExample {
             self.bursts += 1;
             let color = hue(self.bursts as f32 * 0.3 + 0.55);
             let entity = sim.spawn();
-            sim.set(entity, ParticleEmitter {
-                rate: 0.0,
-                burst: 200,
-                lifetime: [0.8, 1.3],
-                speed: [1.5, 3.0],
-                spread: 180.0,
-                gravity: Vec3::Y * -1.5,
-                drag: 1.0,
-                size: [0.12, 0.03],
-                color,
-                end_color: color.truncate().extend(0.0),
-                ..ParticleEmitter::new(self.glow.clone())
-            });
+            let values = InstanceValues::new()
+                .with(Param::new("color"), color)
+                .with(Param::new("end_color"), color.truncate().extend(0.0));
+            sim.set(entity, ParticleEmitter { values, ..ParticleEmitter::new(self.burst_effect.clone()) });
             sim.set(entity, Transform::from_translation(Vec3::new(1.2, 3.2, -0.5)));
             self.burst = Some(entity);
         }

@@ -125,7 +125,7 @@ pub use skinned_mesh::{
 };
 pub use sky::{SKY_COLOR, SkyColorPass, SkyPrep, SkyRenderer};
 pub use particles::{
-    PARTICLE_COLOR, PARTICLE_ID, ParticleColorPass, ParticleEmitter, ParticleIdPass, ParticlePrep, ParticleRenderer,
+    PARTICLE_COLOR, PARTICLE_ID, ParticleBackend, ParticleColorPass, ParticleEmitter, ParticleIdPass, ParticlePrep, ParticleRenderer,
 };
 pub use sprite::{SPRITE_COLOR, SPRITE_ID, SpriteColorPass, SpriteIdPass, SpritePrep, SpriteRenderer};
 pub use static_mesh::{MESH_COLOR, MESH_ID, MESH_SHADOW, MeshColorPass, MeshIdPass, MeshPrep, MeshRenderer, MeshShadow};

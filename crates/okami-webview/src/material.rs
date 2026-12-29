@@ -1124,6 +1124,7 @@ impl MaterialInspector {
                     _ if inspection.function.is_some() => "(a function compiles only inside a material)",
                     "texture" => "(baked, not compiled)",
                     "geometry" => "(built, not compiled)",
+                    "particles" => "(moved by functions in WGSL, not a graph)",
                     "brushes" => "(cut into brushes, not compiled)",
                     _ => "(not compiled)",
                 });
