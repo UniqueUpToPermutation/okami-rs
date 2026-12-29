@@ -4563,3 +4563,15 @@ Reverses materials.md's M7 for functions ([materials](../design/materials.md) §
   parameter nothing reads is an error; `values` reach the material too, so its parameters are per instance beside particles; a
   file's path alone is its output that no other uses, so an effect needs no `#embers.particles`; the random numbers are the old ones,
   so the golden image checked the move before the embers got their own function.
+
+## 2026-12-29: What's looked at plays by the renderer's clock; thumbnails that move
+
+- **Owner:** "have the playback of the particles live solely in the renderer [...] an editor flag that will simply play the particles
+  with the correct delta time regardless of whether or not the underlying scene has actually stepped [...] likewise for materials
+  that depend on time"; controlled by a timeline: later. ([particles](../design/particles.md), Whose clock.)
+- **The flag is on the scene** (`RenderSceneGlobals::time_from`), not on the renderer: the editor draws the played scene and edited
+  ones with one renderer, and ▶ must follow the game's time (paused is paused).
+- Agent's choices: one clock for all such scenes, and emitters placed again take over the particles there were, since every edit
+  places its scene anew; bursts come again; the editor idles unless the renderer says the picture changes by itself (`Animated`).
+- **Owner:** "make it so that the thumbnails are animated". Animated PNGs: one file as before, no index to change, decoded by the
+  `image` crate already in the webview; written with `png`, which `image` uses (it can't write them itself).

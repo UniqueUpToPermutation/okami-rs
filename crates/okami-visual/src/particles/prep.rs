@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use glam::{Mat4, Vec3};
-use okami_asset::ShaderKind;
+use okami_asset::{AssetKey, ShaderKind};
 use okami_block::{Block, In, Io, Out, Ports, Tag};
 use okami_ecs::{Assets, Entity, ParentQuery};
 
@@ -11,7 +11,8 @@ use super::ParticleBackend;
 use crate::{
     EmitterQuery, GlobalsQuery, MaterialBackend, RenderContext,
     draws::DrawList,
-    frame::{FRAME, FrameInfo},
+    TimeFrom,
+    frame::{FRAME, FrameInfo, LONGEST_STEP},
     instancing::ViewRanges,
     sprite::INSTANCE_SIZE,
     visibility::{VISIBLE, Visible},
@@ -23,9 +24,9 @@ pub const PARTICLE_DRAWS: Tag<DrawList> = Tag::named("okami_visual::render::draw
 /// The most particles one emitter has at once: past it, the oldest go.
 pub const MAX_PARTICLES: u32 = 65536;
 
-/// The longest a frame moves them, in seconds: after a pause they go on,
-/// instead of leaping.
-const LONGEST_STEP: f32 = 0.1;
+/// How long after an effect that's only a burst it comes again, on the
+/// renderer's clock.
+const REST: f32 = 0.5;
 
 /// `Emitter` in `step.wgsl`.
 #[repr(C)]
@@ -60,7 +61,10 @@ const PARTICLE_SIZE: u64 = 64;
 /// up the newborn, moves the rest and writes each as a sprite's instance,
 /// drawn with the effect's `sprite` material, oldest first; the emitters blended ones last, back to front. Output `list`
 /// (tag [`PARTICLE_DRAWS`]). They move by their scene's time: not at all
-/// while it stands. Emitters whose effect or material has no backend yet wait for it.
+/// while it stands; or by the renderer's own clock
+/// ([`TimeFrom::Renderer`]: a scene being edited), where a scene placed
+/// again by an edit goes on with the particles it had, and an effect that
+/// is only a burst comes again. Emitters whose effect or material has no backend yet wait for it.
 /// They aren't culled by the camera.
 #[derive(Ports, Default)]
 pub struct ParticlePrep {
@@ -114,6 +118,8 @@ struct Births {
     burst: bool,
     /// For how long some may still live, in seconds.
     alive: f32,
+    /// For how long there have been none.
+    none: f32,
 }
 
 /// A frame's births: `count` in the slots from `first`, of them `burst` at once.
@@ -143,7 +149,16 @@ impl Births {
         self.next = (self.next + born.count) % self.capacity;
         self.number = self.number.wrapping_add(born.count);
         self.alive = if born.count > 0 { longest(gives) } else { (self.alive - dt).max(0.0) };
+        self.none = if self.alive > 0.0 { 0.0 } else { self.none + dt };
         born
+    }
+
+    /// An effect that's only a burst, over for a while: the next step gives
+    /// it again.
+    fn repeat(&mut self, gives: &Gives) {
+        if gives.rate <= 0.0 && self.none >= REST {
+            self.burst = false;
+        }
     }
 }
 
@@ -154,6 +169,8 @@ fn longest(gives: &Gives) -> f32 {
 
 /// One emitter's particles, on the GPU.
 struct Emission {
+    /// Its effect.
+    system: AssetKey,
     seed: u32,
     births: Births,
     /// Its scene's time and its place, a frame ago.
@@ -169,7 +186,7 @@ struct Emission {
 }
 
 impl Emission {
-    fn new(context: &RenderContext, capacity: u32, params: &[u8], values: &[u8]) -> Self {
+    fn new(context: &RenderContext, system: AssetKey, capacity: u32, params: &[u8], values: &[u8]) -> Self {
         let device = &context.gpu().device;
         let buffer = |label, size: u64, usage| {
             device.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size, usage, mapped_at_creation: false })
@@ -196,6 +213,7 @@ impl Emission {
             device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some(label), layout, entries: &entries })
         };
         Self {
+            system,
             seed: 0,
             births: Births { capacity, ..Births::default() },
             last: None,
@@ -218,7 +236,8 @@ impl Block for ParticlePrep {
         let Some(frame) = &*frame else { return };
         let emitters = io.read(self.emitters);
         let emitters = emitters.view();
-        self.emissions.retain(|&entity, _| emitters.get(entity).is_some());
+        let mut gone: Vec<Emission> =
+            self.emissions.extract_if(|&entity, _| emitters.get(entity).is_none()).map(|(_, emission)| emission).collect();
         if emitters.iter().next().is_none() {
             return;
         }
@@ -262,8 +281,25 @@ impl Block for ParticlePrep {
                 begun = Some((old.seed, old.births.burst, old.births.number, old.last));
                 self.emissions.remove(&entity);
             }
+            let world = transform.map_or(Mat4::IDENTITY, |w| w.matrix());
+            let place = world.w_axis.truncate();
+            let scene = globals.get(parents.scene_of(entity)).or_else(|| globals.iter().next().map(|(_, found)| found));
+            let time = scene.as_ref().map_or(0.0, |(scene, _)| frame.time(scene));
+            let live = scene.is_some_and(|(scene, _)| scene.time_from == TimeFrom::Renderer);
+            // An edit placed the scene again: the nearest one that went, of
+            // the same effect, was this one.
+            if live && begun.is_none() && !self.emissions.contains_key(&entity) {
+                let from = |e: &Emission| e.last.map_or(f32::MAX, |(_, at)| at.distance_squared(place));
+                let same = gone.iter().enumerate().filter(|(_, e)| e.system == emitter.particles.key() && fits(e));
+                if let Some((nearest, _)) = same.min_by(|(_, a), (_, b)| from(a).total_cmp(&from(b))) {
+                    let mut old = gone.swap_remove(nearest);
+                    // (Moved at once: none are born on the way.)
+                    old.last = old.last.map(|(time, _)| (time, place));
+                    self.emissions.insert(entity, old);
+                }
+            }
             let emission = self.emissions.entry(entity).or_insert_with(|| {
-                let mut new = Emission::new(context, needed, &params, &settings);
+                let mut new = Emission::new(context, emitter.particles.key(), needed, &params, &settings);
                 match begun {
                     Some((seed, burst, number, last)) => {
                         (new.seed, new.births.burst, new.births.number, new.last) = (seed, burst, number, last);
@@ -276,13 +312,12 @@ impl Block for ParticlePrep {
                 new
             });
 
-            let world = transform.map_or(Mat4::IDENTITY, |w| w.matrix());
-            let place = world.w_axis.truncate();
-            let scene = globals.get(parents.scene_of(entity)).or_else(|| globals.iter().next().map(|(_, found)| found));
-            let time = scene.map_or(0.0, |(scene, _)| scene.time);
             let (before, place_before) = emission.last.replace((time, place)).unwrap_or((time, place));
             // (Back in time, a client put right by its host: they stand still.)
             let dt = ((time - before) as f32).clamp(0.0, LONGEST_STEP);
+            if live {
+                emission.births.repeat(&gives);
+            }
             let born = emission.births.step(&gives, dt);
             if emission.births.alive <= 0.0 {
                 continue; // all gone
@@ -370,6 +405,22 @@ mod tests {
             births.step(&gives, 0.1);
         }
         assert_eq!(births.alive, 0.0);
+    }
+
+    #[test]
+    fn a_burst_looked_at_comes_again() {
+        let gives = Gives { rate: 0.0, burst: 30, lifetime: [0.2, 0.5] };
+        let bursts = |gives: &Gives| {
+            let mut births = Births { capacity: 64, ..Births::default() };
+            let step = |_| {
+                births.repeat(gives);
+                births.step(gives, 0.1).burst
+            };
+            (0..25).map(step).filter(|&n| n > 0).count()
+        };
+        // Half a second of life, half of rest.
+        assert_eq!(bursts(&gives), 3);
+        assert_eq!(bursts(&Gives { rate: 5.0, ..gives }), 1, "one that streams too doesn't");
     }
 
     #[test]

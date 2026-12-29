@@ -347,14 +347,16 @@ pub fn art(painter: &Painter, square: Rect, is_dir: bool, path: &str, preview: O
     if is_dir {
         return icon(icons::FOLDER, visuals.weak_text_color());
     }
+    if let Some((texture, size)) = preview.and_then(|p| p.picture(painter.ctx())) {
+        let fit = Vec2::new(size[0] as f32, size[1] as f32);
+        let scale = (square.width() / fit.x).min(square.height() / fit.y);
+        let image = Rect::from_center_size(square.center(), fit * scale);
+        let uv = Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+        painter.image(texture, image, uv, Color32::WHITE);
+        return;
+    }
     match preview {
-        Some(Preview::Image { texture, size }) => {
-            let fit = Vec2::new(size[0] as f32, size[1] as f32);
-            let scale = (square.width() / fit.x).min(square.height() / fit.y);
-            let image = Rect::from_center_size(square.center(), fit * scale);
-            let uv = Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
-            painter.image(texture.id(), image, uv, Color32::WHITE);
-        }
+        Some(Preview::Image { .. } | Preview::Loop { .. }) => {} // drawn
         Some(Preview::Font { family }) => {
             let font = FontId::new(side * 0.38, family.clone());
             painter.text(square.center(), Align2::CENTER_CENTER, "Aa", font, visuals.strong_text_color());

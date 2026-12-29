@@ -98,10 +98,30 @@ values = { heat = 1.5 }                        # instead of its settings' own
 A one-off (a pickup, an explosion): an entity with a `burst` and `rate = 0`, removed after its `lifetime`. To end a stream softly, set
 its `rate` to 0 first: removing the entity removes its particles.
 
+## Whose clock
+
+A game's particles and materials go by **their scene's time** (`RenderSceneGlobals::time`): they stand still while it's paused. A
+scene being **looked at, not played** goes by **the renderer's own clock** (`RenderSceneGlobals::time_from = TimeFrom::Renderer`:
+owner, 2026-12-29): real time between the frames drawn, at most 0.1 s a frame, whether or not anything steps the scene. The scene
+editor's `scene text` says so (not for ▶, where the scene's own time is back) and so do the inspector's previews. On that clock:
+
+- there is **one clock for every scene**, so an edit, which places the scene again, doesn't set materials back to 0;
+- an emitter placed again **goes on with the particles it had** (the nearest one gone in that frame, of the same effect, if its
+  settings still fit its slots);
+- an effect that's **only a burst comes again**, half a second after it's over;
+- `Animated` (okami-visual) says which views would change by themselves, and the scene editor draws those at 60 a second instead
+  of 2. A scene with nothing moving still idles.
+
+## Seen in VS Code
+
+- **The inspector's preview**: the effect rising from a checkered floor in a dim room, its functions' settings and its material's
+  parameters in Bindings; read again as the file, its WGSL or its material is saved, the particles in the air going on. A node of
+  its material is shown on a sprite. An emitter that must move to show anything (a comet's trail) is a small glow.
+- **Its thumbnail moves**: a loop of two seconds (a burst: its whole life), an animated PNG (okami-preview.md, Thumbnails).
+
 ## What it doesn't do
 
-- **No scrubbing** on the timeline (owner). In the editor they move while the scene plays (▶), not while it's edited: time stands
-  still there.
+- **No scrubbing** on the timeline (owner): in the editor they go by the renderer's clock, whatever the playhead says.
 - **Blended ones aren't sorted** within an emitter (oldest first); emitters are, back to front. Particles draw after all sprites
   and before text. Additive and cut-out ones need no order.
 - **Not culled**, no shadows, no collisions.
@@ -110,9 +130,7 @@ its `rate` to 0 first: removing the entity removes its particles.
 
 ## Next (decided)
 
-2. The generator inspector's live preview of an effect, read again as its WGSL is saved; an icon and a thumbnail for `.particles.toml`
-   (until then VS Code opens one as text, and the inspector shows its settings and errors).
-3. *Add Entity ▸ Particles*, and emitters running in the scene editor without ▶.
+3. *Add Entity ▸ Particles*; an emitter's `rate` and `values` in Properties.
 
 ## Later, maybe
 

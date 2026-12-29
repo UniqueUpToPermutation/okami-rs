@@ -787,7 +787,9 @@ in a project. Builds go to `target/<rel>` of the okami folder
   `@thumbnails/<file>` from the output folder (`content.readAsset`); a tile
   with no preview of its own (not a picture or font) shows its asset's, a
   library its first output's, each asked for once (named by what it's
-  drawn from). **Going inside** (owner, 2026-12-07, "Go inside"):
+  drawn from). One that moves (an animated PNG: an effect's) plays while
+  its tile is on screen (`Preview::picture` asks for the next frame when
+  it's due). **Going inside** (owner, 2026-12-07, "Go inside"):
   the open folder in the corner of a scene's or library's tile (`is_generator`;
   `inside_button`, `assets::corner_button`: an `interact` made after the
   tile, so it's on top), or *Go Inside* in
@@ -890,7 +892,7 @@ Code keeps one per file and reveals it). `resolveCustomTextEditor` finds
 the file's project and content folder with `projects.locateContent` (the
 nearest folder up that is a project or the okami source, then its
 innermost content folder holding the file); outside any → a page saying
-so. **Icons:** a language each: `okami-generated-material`, `-mesh`, `-texture` and `-brushes` by what a generator file makes (`*.mesh.toml`...; a lit ball, triangles, a checkerboard, a paintbrush; the content browser's glyphs, `file_glyph`, in the same colours), `okami-material` for one of several kinds (`*.gen.toml`: a block graph,
+so. **Icons:** a language each: `okami-generated-material`, `-mesh`, `-texture`, `-brushes` and `-particles` by what a generator file makes (`*.mesh.toml`...; a lit ball, triangles, a checkerboard, a paintbrush, sparks; the content browser's glyphs, `file_glyph`, in the same colours), `okami-material` for one of several kinds (`*.gen.toml`: a block graph,
 two blocks wired into a third and its output, orange; owner 2026-12-23),
 `okami-function` (two nodes and a wire, blue), `okami-scene`
 (`*.scene.toml`: a green clapperboard; owner's pick 2026-12-23)

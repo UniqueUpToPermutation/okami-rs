@@ -496,5 +496,6 @@ fn material_backend(
         parameters: Arc::new(data.parameters.clone()),
         at_once: Arc::new(data.at_once.iter().map(|field| ParamName::intern(field)).collect()),
         discards: shader.discards,
+        reads_time: shader.reads_time,
     })
 }

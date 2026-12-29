@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use okami_block::{Engine, MailReceiver, MailSender, WorkstreamId};
 use okami_preview::{AssetMail, Command, Event, Image, Preview, domain_name, viewport::{Viewport, add_render}};
-use okami_visual::{RenderDelta, runtime::FRAME_DELTA};
+use okami_visual::{RenderDelta, okami_asset::graph::Domain, runtime::FRAME_DELTA};
 
 const SIZE: (u32, u32) = (256, 256);
 
@@ -517,4 +517,90 @@ color = "texel.rgb"
     let [r, g, b] = at(&image, 0.5, 0.45);
     assert!(b > 200 && r < 40 && g < 40, "the baked blue: {:?}", [r, g, b]);
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The renderer's own example effects.
+fn effects() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../okami-visual/examples")
+}
+
+/// How much of the picture differs from `from`, 0 to 1.
+fn changed(image: &Image, from: &Image) -> f32 {
+    let pixels = image.pixels.chunks(4).zip(from.pixels.chunks(4));
+    let other = pixels.filter(|(a, b)| a[..3].iter().zip(&b[..3]).any(|(a, b)| a.abs_diff(*b) > 24)).count();
+    other as f32 / (image.width * image.height) as f32
+}
+
+/// `p` played for `seconds` from `from`.
+fn play(p: &mut Previewing, from: f64, seconds: f64) -> Image {
+    let steps = (seconds * 20.0) as u32;
+    (1..=steps).map(|k| p.render(from + f64::from(k) / 20.0)).last().unwrap()
+}
+
+/// An effect's particles rise from the floor, and follow the inspector.
+#[test]
+fn an_effect_plays() {
+    for effect in ["embers", "fountain", "smoke", "comet", "burst"] {
+        let mut p = preview(&effects(), &format!("particles/{effect}.particles.toml")).unwrap();
+        let okami_preview::Event::Loaded { domain, output, .. } = p.preview.loaded() else { panic!("loaded") };
+        assert_eq!((domain.as_str(), output), ("particles", format!("{effect}.particles")));
+        assert!(p.preview.plays_for() > 0.3);
+        let still = p.render(0.0);
+        p.render(0.0);
+        let for_a_while = p.preview.plays_for();
+        // (The comet is a trail: standing still, a small glow.)
+        let image = play(&mut p, 0.0, for_a_while);
+        save(&format!("effect_{effect}"), &image);
+        assert!(changed(&image, &still) > 0.001, "{effect}: {}", changed(&image, &still));
+    }
+
+    // `heat` is read by its motion and its material: dark, they add nothing.
+    let mut p = preview(&effects(), "particles/embers.particles.toml").unwrap();
+    let still = p.render(0.0);
+    p.render(0.0);
+    p.preview.command(Command::Set { name: "heat".into(), value: vec![0.0] });
+    let dark = play(&mut p, 0.0, 1.5);
+    assert!(changed(&dark, &still) < 0.001, "{}", changed(&dark, &still));
+
+    // A node of its material: on a sprite; and back.
+    p.preview.command(Command::Show { output: None, node: Some("dot".into()) });
+    p.preview.bake_if_asked().unwrap().unwrap();
+    assert_eq!(p.preview.domain(), okami_visual::okami_asset::ShaderKind::Sprite);
+    p.preview.command(Command::Show { output: None, node: None });
+    p.preview.bake_if_asked().unwrap().unwrap();
+    assert_eq!(p.preview.domain(), Domain::Particles);
+}
+
+/// Its WGSL saved: it moves by the new one, the particles there going on;
+/// broken, it's said and the last good one stays.
+#[test]
+fn an_effects_functions_reload() {
+    let dir = std::env::temp_dir().join(format!("okami-effect-reload-{}", std::process::id()));
+    let folder = dir.join("particles");
+    std::fs::create_dir_all(&folder).unwrap();
+    for file in ["embers.particles.toml", "embers_update.wgsl", "soft_dot.wgsl"] {
+        std::fs::copy(effects().join("particles").join(file), folder.join(file)).unwrap();
+    }
+    let function = folder.join("embers_update.wgsl");
+    let good = std::fs::read_to_string(&function).unwrap();
+    let mut p = preview(&dir, "particles/embers.particles.toml").unwrap();
+    let still = p.render(0.0);
+    p.render(0.0);
+    let playing = play(&mut p, 0.0, 1.5);
+
+    std::fs::write(&function, "nonsense").unwrap();
+    let error = p.preview.reload().unwrap_err();
+    assert!(error.contains("embers_update"), "{error}");
+    let image = p.render(1.55);
+    assert!(changed(&image, &still) > 0.5 * changed(&playing, &still), "the last good one goes on");
+
+    // Every one flung far away as soon as it moves.
+    let last = good.rfind("return").expect("it gives the particle back");
+    let returned = good[last..].split(';').next().unwrap()["return".len()..].trim().to_owned();
+    let away = format!("{}var moved = {returned}; moved.position.y += 1000.0; return moved;{}", &good[..last], good[last..].split_once(';').unwrap().1);
+    std::fs::write(&function, away).unwrap();
+    p.preview.reload().unwrap();
+    let image = play(&mut p, 1.55, 0.2);
+    assert!(changed(&image, &still) < 0.3 * changed(&playing, &still), "moved by the new one");
+    let _ = std::fs::remove_dir_all(&dir);
 }

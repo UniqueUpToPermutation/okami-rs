@@ -25,7 +25,7 @@ use super::{
     material::{ContextFunctions, param, toml_value},
 };
 use crate::{
-    Material, ParticleSystem, ParticleSystemData,
+    Material, ParticleSystem, ParticleSystemData, Resource,
     graph::{self, Parameter, ParticlesOutput, Type},
 };
 
@@ -80,10 +80,28 @@ impl Importer for ParticlesImporter {
     }
 
     fn load(compiled: &[u8], cx: &LoadContext) -> Result<(ParticleSystem, ParticleSystemData), ContentError> {
-        let text = std::str::from_utf8(compiled).map_err(|_| ContentError::Invalid("not UTF-8".into()))?;
-        let file: ParticlesFile =
-            toml::from_str(text).map_err(|err| ContentError::Invalid(format!("not a particle system (rebuild the content): {err}")))?;
+        let file = ParticlesFile::read(compiled)?;
         let material = cx.load::<Material>(&file.material)?;
+        file.system(material)
+    }
+}
+
+impl ParticlesImporter {
+    /// What `compiled` is, drawn with `material` in place of the one it
+    /// names (a preview's, compiled again as it's edited).
+    pub fn load_drawn_with(compiled: &[u8], material: Resource<Material>) -> Result<(ParticleSystem, ParticleSystemData), ContentError> {
+        ParticlesFile::read(compiled)?.system(material)
+    }
+}
+
+impl ParticlesFile {
+    fn read(compiled: &[u8]) -> Result<Self, ContentError> {
+        let text = std::str::from_utf8(compiled).map_err(|_| ContentError::Invalid("not UTF-8".into()))?;
+        toml::from_str(text).map_err(|err| ContentError::Invalid(format!("not a particle system (rebuild the content): {err}")))
+    }
+
+    fn system(self, material: Resource<Material>) -> Result<(ParticleSystem, ParticleSystemData), ContentError> {
+        let file = self;
         let mut values = Vec::new();
         for value in file.values {
             let default = param(&value.name, &value.default)?;

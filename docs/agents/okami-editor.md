@@ -83,7 +83,9 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
   (`TabPace`; one render step draws every tab, only the due tabs' pictures
   go on, `frame` acknowledging one of its tab's; a hidden tab none): 60 a
   second for 2 s after any command (what a text names may still be
-  loading), then 2 a second; never more than two waiting to be shown (the
+  loading) and while its picture changes by itself (`Image::animated`, what
+  the renderer's `Animated` says: particles and materials reading the time
+  go by the renderer's clock in a scene being edited), else 2 a second; never more than two waiting to be shown (the
   scene editor says `frame` for each). **One frame in the renderer at a
   time**: a frame is asked for only once the last came back (or 2 s
   passed). `Pace::ByHand` (tests): it waits only for a step
@@ -475,8 +477,9 @@ timeout) → `draw scenes` (`Shots`). Per scene of `okami_preview::thumbnails::p
 (kind `Scene`, prefabs too): `scene { text, path }` (the protocol's
 `path`: another file's `#gen.out`s; `scene text` reloads), `loaded` →
 `home` (its camera, else all of it), every frame answered with `frame`,
-kept once 8 are in and 3 in a row are the same (or after 20 s: an animated
-one), made small (`small_png`) into `<out>/@thumbnails/game/` with its own
+kept once 8 are in and 3 in a row are the same (or after 20 s); one that
+changes by itself (`Image::animated`) plays 1.5 s, then a loop of it is
+recorded in real time (`thumbnails::looping`); made small (`small_png`) into `<out>/@thumbnails/game/` with its own
 `index.json`; a frame of one colour (nothing drawn: a controller prefab)
 isn't kept, so okami's (its icons) stays. Keys: okami's for the scene plus
 the app's build (`app_stamp`: the executable's size and time), so a code

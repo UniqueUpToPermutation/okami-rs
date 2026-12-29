@@ -194,6 +194,12 @@ pub(crate) fn mentions(source: &str, word: &str) -> bool {
     })
 }
 
+/// Whether `source` reads the time (outside line comments).
+fn reads_time(source: &str) -> bool {
+    let code = |line: &str| line.split("//").next().unwrap_or("").replace(' ', "");
+    source.lines().map(code).any(|line| line.contains("globals.time") || line.contains("globals.delta_time"))
+}
+
 /// Read the parameter struct bound at `@group(group) @binding(0)` from a
 /// composed shader source.
 pub(crate) fn reflect_params(label: &str, source: &str, group: u32) -> Result<ParamLayout, RenderError> {
@@ -306,6 +312,7 @@ pub(crate) fn build_shader(
         instance_layout,
         discards: mentions(source, "discard"),
         variants: mentions(source, "fs_coverage") && mentions(source, "fs_id"),
+        reads_time: reads_time(source),
     };
     pipeline(ctx, &backend, BlendMode::Opaque, false, Variant::Main)?;
     Ok(backend)
@@ -521,6 +528,12 @@ mod tests {
         assert!(!mentions("let discarded = 1.0;", "discard"));
         // Inside block comments it errs towards "yes", the safe answer.
         assert!(mentions("/* discard */", "discard"));
+    }
+
+    #[test]
+    fn a_shader_reading_the_time_is_known() {
+        assert!(reads_time("let t = globals.time * 2.0;") && reads_time("x += globals . delta_time;"));
+        assert!(!reads_time("let t = globals.resolution.x; // not globals.time"));
     }
 
     /// The browser's check, which stands in for the GPU's there.

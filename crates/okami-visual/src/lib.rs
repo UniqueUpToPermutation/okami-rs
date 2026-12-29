@@ -53,6 +53,7 @@
 //! * **In an engine**, the `render` module ([`runtime`], [`register`]) adds
 //!   a `render` workstream that draws into the window module's window.
 
+mod animated;
 mod backend;
 mod uploader;
 mod camera;
@@ -86,6 +87,7 @@ mod visibility;
 
 // Re-exports: the crate's public API, flattened so users write
 // `okami_visual::GpuUploader` instead of `okami_visual::uploader::GpuUploader`.
+pub use animated::{ANIMATED, Animated};
 pub use backend::{
     BackendDelta, Backends, FontBackend, MaterialBackend, MeshBackend, ShaderBackend, SkeletonBackend, TextureBackend,
 };
@@ -118,6 +120,7 @@ pub use runtime::{Passes, RenderBegin, RenderParallel};
 pub use scene::{
     AmbientQuery, CameraQuery, CullCameraQuery, GlobalsQuery, InstanceValues, LightQuery, MaterialValues, MeshQuery, Pose, RenderDelta, RenderSceneGlobals,
     EmitterQuery, RenderSet, SkinnedQuery, Sky, SkyQuery, SpriteQuery, TextQuery, TextString, register_components,
+    TimeFrom,
 };
 pub use shader::{GLOBALS_WGSL, ID_FORMAT, Variant, compose_shader};
 pub use skinned_mesh::{

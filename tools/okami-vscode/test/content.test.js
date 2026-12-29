@@ -313,6 +313,7 @@ test("content views show names without extensions, and okami files their icons",
   assert.strictEqual(content.displayName("player.mesh.toml"), "player");
   assert.strictEqual(content.fileIcon("platformer.gen.toml"), "generator");
   assert.strictEqual(content.fileIcon("player.material.toml"), "material-ball");
+  assert.strictEqual(content.fileIcon("embers.particles.toml"), "particles");
   for (const kind of ["mesh", "texture", "brushes"]) {
     assert.strictEqual(content.fileIcon(`player.${kind}.toml`), kind);
   }

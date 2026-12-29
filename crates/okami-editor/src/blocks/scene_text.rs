@@ -10,7 +10,7 @@ use std::{
 
 use okami_block::{Block, In, Io, Out, Ports};
 use okami_content::Importer;
-use okami_visual::{RenderSceneGlobals, View};
+use okami_visual::{RenderSceneGlobals, TimeFrom, View};
 use okami_ecs::{AssetStore, Despawn, Entity, PrefabInstance, Query, Prefab, PrefabBackend, PrefabImporter, Spawn, Store};
 use okami_protocol::scene::{SceneCommand, SceneEvent, TabCommand, TabEvent};
 use okami_visual::okami_asset::{ContentPort, Resource, import::LoadContext};
@@ -175,7 +175,10 @@ impl SceneText {
         if !played {
             io.write(self.editing).set(root, okami_ecs::Editing);
         }
-        io.write(self.globals).set(root, RenderSceneGlobals { time: 0.0, clear_color: self.clear_color });
+        // Looked at: its materials and particles play by the renderer's clock.
+        // Played: by its own time, which the sim keeps.
+        let time_from = if played { TimeFrom::Scene } else { TimeFrom::Renderer };
+        io.write(self.globals).set(root, RenderSceneGlobals { time: 0.0, time_from, clear_color: self.clear_color });
         // An edit's, over one shown: hidden a step, the old shown meanwhile.
         let swap = edit && !state.hidden && (state.edited.root.is_some() || state.showing);
         if swap && !state.showing {

@@ -21,7 +21,7 @@ use okami_visual::{
         Asset, ContentPort, Contents, Dependency, Font, Loaded, Material, Mesh, ParticleSystem, Registry, Release, Resource, Shader, Skeleton,
         Texture, TextureData, TextureFormat,
         graph::{Constant, Field, FunctionGraph, MaterialGraph, TextureSettings},
-        import::{ContentError, FontImporter, LoadContext, MaterialImporter, ShaderImporter, TextureImporter, load_file, material::load_graph},
+        import::{ContentError, FontImporter, LoadContext, MaterialImporter, ParticlesImporter, ShaderImporter, TextureImporter, load_file, material::load_graph},
         mesh::MeshGeometry,
     },
 };
@@ -124,6 +124,7 @@ pub(crate) struct Assets {
     meshes: ContentPort<Mesh>,
     skeletons: ContentPort<Skeleton>,
     materials: ContentPort<Material>,
+    particles: ContentPort<ParticleSystem>,
     mail: AssetMail,
     /// What its own assets' paths start with (`gen:preview/3`): a registry
     /// hands back the live asset at a path in use, and several previews may
@@ -177,6 +178,7 @@ impl Assets {
             meshes: ContentPort::made_in_code(mailing(&mail.meshes)),
             skeletons: ContentPort::made_in_code(mailing(&mail.skeletons)),
             materials: ContentPort::made_in_code(mailing(&mail.materials)),
+            particles: ContentPort::made_in_code(mailing(&mail.particles)),
             mail,
             registry,
             load,
@@ -268,6 +270,27 @@ impl Assets {
             path: resource.path().into(),
             result: Ok(Contents { data: Arc::new(material.data()), front: Arc::new(material.clone()) }),
         });
+    }
+
+    /// The effect `compiled` (a `particles` output, as built), drawn with
+    /// `material`: mailed again as `before`, if there is one (its
+    /// particles go on), else as a new one.
+    pub fn effect(
+        &self,
+        compiled: &[u8],
+        material: &Resource<Material>,
+        before: Option<&Resource<ParticleSystem>>,
+    ) -> Result<Resource<ParticleSystem>, String> {
+        let (front, data) = ParticlesImporter::load_drawn_with(compiled, material.clone()).map_err(|e| e.to_string())?;
+        let Some(before) = before else {
+            return Ok(self.registry.insert(&self.particles, &self.unique("effect"), front, data));
+        };
+        (self.mail.particles)(Loaded {
+            key: before.key(),
+            path: before.path().into(),
+            result: Ok(Contents { data: Arc::new(data), front: Arc::new(front) }),
+        });
+        Ok(before.clone())
     }
 
     /// `geometry` mailed as a mesh named `name` (and a number: each one

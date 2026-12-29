@@ -13,7 +13,8 @@
 //!
 //! **One frame at a time:** a delta goes with an `asked`, and the next only
 //! once that frame came back. Each asset is drawn [`FRAMES`] times (its
-//! assets reach the GPU on the first steps), the last kept. Before the
+//! assets reach the GPU on the first steps), the last kept; one that may
+//! change by itself some more, and if it does, a loop of them. Before the
 //! next asset, everything the last put in the scene is taken away (the
 //! renderer keeps what deltas made).
 
@@ -35,13 +36,20 @@ use okami_visual::{
     runtime::{DRAWN, FRAME_DELTA},
 };
 
-use super::{How, Index, Job, Report, SceneView, VERSION, folder, picture_png, plan, read_index, small_png, INDEX};
+use super::{How, Index, Job, Report, SceneView, VERSION, folder, picture_png, plan, read_index, looping, INDEX};
 use crate::{AssetMail, Image, Preview, assets::release_dropped, mail};
 
 /// Frames drawn of each asset; the last is kept.
 pub const FRAMES: u32 = 6;
 /// The time the assets are drawn at (seconds): the same every run.
 const TIME: f64 = 1.0;
+/// What may change by itself goes on by this much a frame, in seconds, once
+/// [`FRAMES`] have been drawn: a loop's frames.
+const STEP: f64 = 1.0 / looping::RATE as f64;
+/// Frames recorded before one that hasn't changed is taken to be still.
+const STILL: usize = 5;
+/// Frames of a burst's loop after it is over.
+const REST: usize = 5;
 /// A frame that hasn't come back by then won't: ask again.
 const RENDER_TIMEOUT: Duration = Duration::from_secs(5);
 /// Asked again this many times, then the asset fails.
@@ -100,10 +108,26 @@ enum Stage {
 }
 
 impl Stage {
-    fn frame(&mut self, delta: &mut RenderDelta) {
+    /// How long it lasts, if it's only a burst.
+    fn burst(&self) -> Option<f64> {
         match self {
-            Stage::Output(preview) => preview.frame(TIME, delta),
-            Stage::Scene(scene) => scene.frame(TIME, delta),
+            Stage::Output(preview) => preview.burst(),
+            Stage::Scene(_) => None,
+        }
+    }
+
+    /// For how many seconds it plays before it's kept.
+    fn plays_for(&self) -> f64 {
+        match self {
+            Stage::Output(preview) => preview.plays_for(),
+            Stage::Scene(scene) => scene.plays_for(),
+        }
+    }
+
+    fn frame(&mut self, time: f64, delta: &mut RenderDelta) {
+        match self {
+            Stage::Output(preview) => preview.frame_swaying(time, TIME, delta),
+            Stage::Scene(scene) => scene.frame(time, delta),
         }
     }
 
@@ -118,10 +142,41 @@ impl Stage {
 struct Drawing {
     job: Job,
     stage: Stage,
+    /// How many frames it plays for before the first kept.
+    plays: u32,
+    /// The frames kept so far, small.
+    kept: Vec<image::RgbaImage>,
+    /// It may change by itself: a loop is kept, if it does.
+    may_move: bool,
+    /// A burst, and for how many frames: all of it is kept, from its start.
+    burst: Option<usize>,
     /// Frames back.
     back: u32,
     /// Frames that didn't come back.
     missed: u32,
+}
+
+impl Drawing {
+    /// `image` kept; if that was the last one wanted, its thumbnail.
+    fn keep(&mut self, image: &Image) -> Option<Result<Vec<u8>, String>> {
+        match looping::small(image) {
+            Ok(small) => self.kept.push(small),
+            Err(why) => return Some(Err(why)),
+        }
+        let n = self.kept.len();
+        if !self.may_move || (n >= STILL && !looping::moves(&self.kept)) {
+            return Some(looping::png(&self.kept[..1]));
+        }
+        if let Some(life) = self.burst {
+            // A moment without it, then again; shown first well out.
+            return (n >= life + REST).then(|| {
+                self.kept.rotate_left(life * 2 / 5);
+                looping::png(&self.kept)
+            });
+        }
+        (n >= looping::FRAMES + looping::FADE)
+            .then(|| looping::png(&looping::come_round(std::mem::take(&mut self.kept), looping::FADE)))
+    }
 }
 
 /// Draws every asset of a content folder, one after another, and saves
@@ -319,7 +374,12 @@ impl Thumbnails {
                 How::Model => SceneView::model(&self.registry, &mail, &self.out, &job.path, self.clear).map(|scene| Stage::Scene(Box::new(scene))),
             };
             match stage {
-                Ok(stage) => self.drawing = Some(Drawing { job, stage, back: 0, missed: 0 }),
+                Ok(stage) => {
+                    let burst = stage.burst().map(|life| (life / STEP).ceil() as usize);
+                    let plays = if burst.is_some() { 0 } else { (stage.plays_for() / STEP).ceil() as u32 };
+                    let may_move = matches!(job.kind.as_str(), "particles" | "material" | "scene");
+                    self.drawing = Some(Drawing { job, stage, plays, kept: Vec::new(), may_move, burst, back: 0, missed: 0 });
+                }
                 Err(why) => self.fail(&job, why),
             }
         }
@@ -364,9 +424,14 @@ impl Block for Thumbnails {
                 Some(_) => drawing.back += 1,
                 None => drawing.missed += 1,
             }
-            if drawing.back >= FRAMES {
+            let mut done = None;
+            if drawing.back >= FRAMES + drawing.plays
+                && let Some(image) = &back
+            {
+                done = drawing.keep(image);
+            }
+            if let Some(png) = done {
                 let job = drawing.job.clone();
-                let png = small_png(back.as_ref().expect("counted above"));
                 self.save(&job, png);
                 self.put_away(io);
             } else if drawing.missed > MISSES {
@@ -379,7 +444,9 @@ impl Block for Thumbnails {
         match &mut self.drawing {
             Some(drawing) => {
                 let mut delta = self.pool.pop().unwrap_or_default();
-                drawing.stage.frame(&mut delta);
+                // Still until its assets are there, then on, a step a frame.
+                let time = TIME + f64::from((drawing.back + 1).saturating_sub(FRAMES)) * STEP;
+                drawing.stage.frame(time, &mut delta);
                 io.send(self.delta, delta);
                 io.send(self.asked, ());
             }

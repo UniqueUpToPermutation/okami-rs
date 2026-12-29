@@ -108,7 +108,7 @@ pub fn inspect_function(content: &Path, path: &str) -> MaterialInspection {
 
 /// Describe output `#<generator>.<output>` of the generator file at
 /// `path` (relative to `content`, `/` separated; `scenes/main.gen.toml#blob.material`;
-/// no output named, or one it doesn't make: its first), with every output
+/// no output named, or one it doesn't make: its main one, else its first), with every output
 /// the file makes: the graph making it (only the nodes it reads), typed; a
 /// material's compile (its blocks and shader), a texture's bake (its
 /// blocks); a mesh's generator as written. `out` is the build's output
@@ -145,8 +145,10 @@ pub fn inspect_generator(content: &Path, out: &Path, path: &str) -> MaterialInsp
             })
         })
         .collect();
+    let main = parsed.main_output().map(|part| format!("{}.{}", part.generator, part.output));
     let shown = asked
         .and_then(|asked| inspection.outputs.iter().find(|o| o.name == asked))
+        .or_else(|| inspection.outputs.iter().find(|o| Some(&o.name) == main.as_ref()))
         .or(inspection.outputs.first())
         .cloned();
     let Some(shown) = shown else {

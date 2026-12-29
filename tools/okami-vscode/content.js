@@ -640,7 +640,7 @@ function displayName(name) {
  */
 function fileIcon(name) {
   if (/\.wgsl$/i.test(name)) return "function";
-  const m = /.\.(gen|material|mesh|texture|brushes|function|scene|prefab)\.toml$/i.exec(name);
+  const m = /.\.(gen|material|mesh|texture|brushes|particles|function|scene|prefab)\.toml$/i.exec(name);
   if (!m) return undefined;
   const kind = m[1].toLowerCase();
   // Not `material.svg`: that was the generators' graph, and VS Code goes on

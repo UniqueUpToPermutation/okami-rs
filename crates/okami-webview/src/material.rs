@@ -1027,7 +1027,7 @@ impl MaterialInspector {
                     .on_hover_text(
                         "The output shown: the graph making it (only the nodes it reads), and in the \
                          preview a material on its stand-in scene, a texture on a card, a \
-                         mesh in clay",
+                         mesh in clay, an effect's particles rising",
                     );
             }
             ui.weak(facts.join(" · "));

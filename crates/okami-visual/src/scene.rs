@@ -268,6 +268,8 @@ impl<'de> serde::Deserialize<'de> for InstanceValues {
 pub struct RenderSceneGlobals {
     /// Simulation time, in seconds (`globals.time` in shaders).
     pub time: f64,
+    /// What its materials and particles go by: `time`, or not.
+    pub time_from: TimeFrom,
     /// Linear RGBA, visible wherever nothing is drawn. Unused while a sky
     /// covers the screen.
     pub clear_color: Vec4,
@@ -275,11 +277,25 @@ pub struct RenderSceneGlobals {
 
 impl Default for RenderSceneGlobals {
     fn default() -> Self {
-        Self { time: 0.0, clear_color: Vec4::new(0.0, 0.0, 0.0, 1.0) }
+        Self { time: 0.0, time_from: TimeFrom::Scene, clear_color: Vec4::new(0.0, 0.0, 0.0, 1.0) }
     }
 }
 
 impl Component for RenderSceneGlobals {}
+
+/// Whose time a scene's materials and particles go by.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum TimeFrom {
+    /// The scene's ([`RenderSceneGlobals::time`]): they stand still while
+    /// it does. A game's.
+    #[default]
+    Scene,
+    /// The renderer's own clock: they play by themselves, in real time,
+    /// whether or not anything steps the scene. For a scene being looked
+    /// at, not played (the scene editor's, the preview's); an effect that
+    /// is only a burst comes again and again.
+    Renderer,
+}
 
 /// The sky: a material whose shader is of kind `sky`, drawn behind
 /// everything (once it has a backend). The first entity's with one.

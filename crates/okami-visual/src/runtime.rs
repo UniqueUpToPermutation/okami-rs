@@ -95,7 +95,7 @@ use okami_engine::{
 use serde::Deserialize;
 
 use crate::{
-    BoundsTree, ColorPass, Frame, GpuUploader, IdPass, ParticleRenderer, Picks, ShadowSettings, ShowBounds, TonemapPass, Visibility,
+    Animated, BoundsTree, ColorPass, Frame, GpuUploader, IdPass, ParticleRenderer, Picks, ShadowSettings, ShowBounds, TonemapPass, Visibility,
     VisibilitySettings,
     debug::{AwaitDebugDraw, DebugRenderer}, RenderDelta, SkyRenderer, SpriteRenderer, Target, TextRenderer,
     skinned_mesh::{SkinnedDraw, SkinnedRenderer}, static_mesh::{MeshDraw, MeshRenderer},
@@ -501,6 +501,8 @@ pub struct RenderParallel {
     pub particles: Option<Child<ParticleRenderer>>,
     pub debug: Option<Child<DebugRenderer>>,
     pub color: Child<ColorPass>,
+    /// Says which views play by themselves (tag `ANIMATED`).
+    pub animated: Child<Animated>,
     /// Brings the colour pass's HDR picture to the target, and shows it.
     pub tonemap: Child<TonemapPass>,
     /// Takes the `PickRequest`s mailed (tag `PICK`).
@@ -532,6 +534,7 @@ impl RenderParallel {
             particles: None,
             debug: None,
             color: Child::default(),
+            animated: Child::default(),
             tonemap: Child::default(),
             picks: Child::default(),
             ids: Child::default(),
@@ -569,6 +572,7 @@ impl Block for RenderParallel {
         self.particles = passes.particles.then(|| r.child("particles", ParticleRenderer::default()));
         self.debug = passes.debug.then(|| r.child("debug drawing", DebugRenderer::default()));
         self.color = r.child("color pass", ColorPass::default());
+        self.animated = r.child("animated", Animated::default());
         self.tonemap = r.child("tone mapping", TonemapPass::default());
         self.picks = r.child("picks", Picks::default());
         self.ids = r.child("id pass", IdPass::default());
