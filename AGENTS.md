@@ -219,6 +219,8 @@ cargo doc -p okami-visual --no-deps --open           # browse the public API
   struct (a component: its fields the variables) and its `impl` (`#[on(Signal::Open)]`, `tick`, `key`, ...), run in the
   graphs' waves; `async fn`s that `.await` a time, a timeline or a signal, cut by the macro into plain data, so a wait is
   gone back to and sent like any state
+- [design/scene-session.md](docs/design/scene-session.md): **the editor holds the scene** (draft, 2026-12-29): no text kept
+  while a scene is open; blocks load, edit and save it, VS Code sends messages and is told what changed; undo in the ECS
 - [design/timeline.md](docs/design/timeline.md): **animation tracks and the timeline** (decided,
   2026-12-08; first step built): Blender-like tracks on any number/vector field (`Transform` too) in the
   `.scene.toml` in named animations (each its length, looping or not), seconds, a frame rate to snap to,
