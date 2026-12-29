@@ -867,3 +867,61 @@ paint = "blue"
   const after = entityModel(copied, 0);
   assert.deepEqual(after?.components.find((c) => c.name === "Transform")?.fields.map((f) => f.text), ["[0, 0.5, 0]", "[0.86, 0.86, 0.06]"]);
 });
+
+const EMITTERS = `[[entity]]
+name = "fire"
+[entity.ParticleEmitter]
+particles = "effects/embers.particles.toml"
+rate = 25.0   # fewer
+values = { color = [0.4, 0.85, 1.0, 1.0], heat = 1.0, old = 2.0 }
+
+[[entity]]
+name = "plain"
+[entity.ParticleEmitter]
+particles = "#sparks.particles"
+
+[[entity]]
+name = "table"
+[entity.ParticleEmitter]
+particles = "#sparks.particles"
+[entity.ParticleEmitter.values]
+heat = 2.0
+`;
+const EFFECTS = {
+  "effects/embers.particles.toml": { rate: "45.0", values: [{ field: "color", value: "[1.0, 0.7, 0.25, 1.0]" }, { field: "heat", value: "1.0" }, { field: "swirls", value: "2.5" }] },
+  "scenes/a.scene.toml#sparks.particles": { rate: "10.0", values: [{ field: "heat", value: "1.0" }] },
+};
+
+test("an emitter's settings: its effect's own where it sets none, one it hasn't warned of", () => {
+  const { entityModel, withEffects, valuesElsewhere } = require("../sceneText");
+  const fields = (/** @type {number} */ i, effects = EFFECTS) => {
+    const model = entityModel(EMITTERS, i);
+    assert.ok(model);
+    return withEffects(model, effects, "scenes/a.scene.toml", valuesElsewhere(EMITTERS, i)).components[0].fields;
+  };
+  const short = fields(0).map((/** @type {any} */ f) => [f.key, f.value, !!f.default, !!f.warning]);
+  assert.deepEqual(short, [
+    ["particles", "effects/embers.particles.toml", false, false],
+    ["rate", 25, false, false],
+    ["values.color", [0.4, 0.85, 1, 1], false, false],
+    ["values.heat", 1, false, false],
+    ["values.swirls", 2.5, true, false],
+    ["values.old", 2, false, true],
+  ]);
+  // An output of the scene's own, nothing set.
+  assert.deepEqual(fields(1).map((/** @type {any} */ f) => [f.key, f.value, !!f.default]).slice(1), [["rate", 10, true], ["values.heat", 1, true]]);
+  // Not loaded: as the file has it. Its values a table: not shown as if it had none.
+  assert.deepEqual(fields(0, /** @type {any} */ ({})).map((/** @type {any} */ f) => f.key), ["particles", "rate", "values"]);
+  assert.deepEqual(fields(2).map((/** @type {any} */ f) => f.key), ["particles", "rate", "values"]);
+});
+
+test("a setting changed or given back leaves the others as written", () => {
+  const { setEffectValue } = require("../sceneText");
+  assert.match(setEffectValue(EMITTERS, 0, "heat", 2, "1.0") ?? "", /values = \{ color = \[0\.4, 0\.85, 1\.0, 1\.0\], heat = 2\.0, old = 2\.0 \}/);
+  assert.match(setEffectValue(EMITTERS, 0, "color", null) ?? "", /values = \{ heat = 1\.0, old = 2\.0 \}/);
+  const first = setEffectValue(EMITTERS, 1, "heat", 0.5, "1.0") ?? "";
+  assert.match(first, /values = \{ heat = 0\.5 \}\nparticles = "#sparks\.particles"/);
+  assert.equal(setEffectValue(first, 1, "heat", null), EMITTERS, "the last one given back: no `values` left");
+  assert.equal(setEffectValue(EMITTERS, 2, "heat", 1), null, "a table of its own isn't rewritten");
+  assert.equal(setEffectValue(EMITTERS, 0, "a b", 1), null);
+});

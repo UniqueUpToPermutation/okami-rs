@@ -128,9 +128,17 @@ editor's `scene text` says so (not for ▶, where the scene's own time is back) 
 - They move once a frame by its length (at most 0.1 s), so `turbulence` differs a little with the frame rate.
 - An emitter whose `rate` or `lifetime` grows past its slots, or whose effect or material changes to one with other settings, begins again.
 
-## Next (decided)
+## Placing and tuning one in VS Code (2026-12-29)
 
-3. *Add Entity ▸ Particles*; an emitter's `rate` and `values` in Properties.
+- **Added** in the viewport's menu, *Add Entity ▸ Particles ▸* the project's effects (`*.particles.toml`): an emitter of the one
+  picked, where the click was; or an effect dragged there from the content browser. (*Add component ▸ ParticleEmitter* starts with
+  the first effect: an emitter without one doesn't load.)
+- **Properties** lists all its effect lets it set: `rate`, its functions' inputs and its material's parameters. One the emitter
+  doesn't set is at the effect's value, dimmed; editing it writes it into the emitter's `values`, ↺ takes it out again. A value
+  the effect has no setting for (another effect chosen, a parameter renamed) has a warning; it's kept, as it changes nothing.
+  Which settings there are the helper says (`effects`, okami-editor's `EffectSettings`), again when the effect is saved.
+- `values` is written as an inline table on one line; one written as a table of its own is shown, and edited, only in the text.
+- An emitter's settings aren't keyed on the Timeline.
 
 ## Later, maybe
 

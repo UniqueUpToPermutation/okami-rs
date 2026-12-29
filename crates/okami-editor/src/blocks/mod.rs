@@ -66,6 +66,7 @@ mod hello;
 mod hide_made;
 mod icons;
 mod outline;
+mod effects;
 mod made_list;
 mod paint;
 mod pick;
@@ -98,6 +99,7 @@ pub use hello::Hello;
 pub use hide_made::{HideMade, HideMadeState};
 pub use icons::Icons;
 pub use outline::Outline;
+pub use effects::{EffectSettings, EffectSettingsState};
 pub use made_list::{MadeList, MadeListState};
 pub use paint::{Paint, PaintState};
 pub use pick::{Pick, PickState};
@@ -448,6 +450,7 @@ pub struct EditorParallel {
     pub paint: Child<Paint>,
     pub hide_made: Child<HideMade>,
     pub made_list: Child<MadeList>,
+    pub effects: Child<EffectSettings>,
     pub pick: Child<Pick>,
     pub selection: Child<SelectionBlock>,
     pub elements: Child<Elements>,
@@ -472,6 +475,7 @@ impl EditorParallel {
             paint: Child::default(),
             hide_made: Child::default(),
             made_list: Child::default(),
+            effects: Child::default(),
             pick: Child::default(),
             selection: Child::default(),
             elements: Child::default(),
@@ -508,6 +512,7 @@ impl Block for EditorParallel {
         self.paint = r.child("paint", Paint::new(parts.voxel_sets.clone(), Some(parts.load.clone())));
         self.hide_made = r.child("hide made", HideMade::default());
         self.made_list = r.child("made list", MadeList::default());
+        self.effects = r.child("effects", EffectSettings::default());
         self.pick = r.child("pick", Pick::default());
         self.elements = r.child("elements", Elements::default());
         self.selection = r.child("selection", SelectionBlock::default());
@@ -539,6 +544,7 @@ impl Block for EditorParallel {
             l[self.view].events,
             l[self.paint].events,
             l[self.made_list].events,
+            l[self.effects].events,
             l[self.pick].events,
             l[self.selection].events,
             l[self.elements].events,

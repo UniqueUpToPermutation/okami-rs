@@ -1674,7 +1674,7 @@ function editAnimation(text, edit) {
  * `text` with an asset from the content browser dropped into the scene
  * editor's viewport: a scene placed (a new entity with a `PrefabInstance`), a mesh
  * placed (a new entity with a `MeshDraw`, no material: the engine's
- * default), at `point`; a material put on the entity under the pointer
+ * default), a particle effect placed (one with a `ParticleEmitter`), at `point`; a material put on the entity under the pointer
  * (`entity`: its `MeshDraw` or `SkinnedDraw`). `file`: this scene's path
  * in the content folder (its own outputs are written `#gen.out`). The new
  * text and the entity to select, or why it can't be dropped.
@@ -1686,7 +1686,7 @@ function dropAsset(text, drop) {
   const { kind, path, point, entity, file } = drop;
   const ref = path.startsWith(`${file}#`) ? path.slice(file.length) : path;
   const [source, part] = path.split("#");
-  const name = (source.split("/").pop() || "asset").replace(/\.(scene|prefab|gen|mesh|material)\.toml$/, "").replace(/\.[^.]*$/, "");
+  const name = (source.split("/").pop() || "asset").replace(/\.(scene|prefab|gen|mesh|material|particles)\.toml$/, "").replace(/\.[^.]*$/, "");
   /** @param {string} base @param {string} component @param {string} key */
   const place = (base, component, key) => {
     const added = addEntity(text, null, base);
@@ -1703,6 +1703,8 @@ function dropAsset(text, drop) {
     case "mesh":
       // An output's generator names it (`#rock.mesh`: rock).
       return place(part ? part.split(".")[0] : name, "MeshDraw", "mesh");
+    case "particles":
+      return place(part ? part.split(".")[0] : name, EMITTER, "particles");
     case "material": {
       const target = entity === null ? undefined : entities(text)[entity];
       if (!target) return { error: "Drop a material onto an object in the scene." };
@@ -1720,7 +1722,7 @@ function dropAsset(text, drop) {
       return next ? { text: next, index: /** @type {number} */ (entity) } : { error: "Couldn't set its material." };
     }
     default:
-      return { error: `A ${kind || "file like that"} can't be dropped into the scene (scenes, meshes and materials can).` };
+      return { error: `A ${kind || "file like that"} can't be dropped into the scene (scenes, meshes, materials and particle effects can).` };
   }
 }
 
@@ -2056,8 +2058,8 @@ function addCsgShape(text, what, point, entity) {
  * point light, a camera, a voxel or pixel grid (the component with its
  * defaults), a CSG object (with a box) or a CSG box or wedge (under the
  * CSG object `entity`, the entity clicked, is or is part of: {@link addCsgShape}),
- * or a prefab placed (`what` "prefab", `path` its path in the content
- * folder; as a dropped scene). `file`: this scene's path. The new text and
+ * or a prefab placed, or an emitter of a particle effect (`what` "prefab",
+ * "particles", `path` its path in the content folder; as one dropped). `file`: this scene's path. The new text and
  * the entity to select, or why it can't be added.
  * @param {string} text
  * @param {{ what: string, path?: string, point: number[], file: string, entity?: number | null }} add
@@ -2075,6 +2077,10 @@ function addAt(text, add) {
     if (typeof add.path !== "string") return { error: "No prefab named." };
     return dropAsset(text, { kind: "scene", path: add.path, point, entity: null, file });
   }
+  if (what === "particles") {
+    if (typeof add.path !== "string") return { error: "No effect named." };
+    return dropAsset(text, { kind: "particles", path: add.path, point, entity: null, file });
+  }
   const made = Object.prototype.hasOwnProperty.call(ADDED, what) ? ADDED[/** @type {keyof typeof ADDED} */ (what)] : null;
   if (!made) return { error: `Nothing called ${what} can be added.` };
   const added = addEntity(text, null, made.base);
@@ -2083,6 +2089,143 @@ function addAt(text, add) {
   let next = setTransform(added.text, added.index, { translation: at, ...(rotation ? { rotation_degrees: rotation } : {}) });
   next = next && addComponent(next, added.index, made.component, "body" in made ? made.body : "");
   return next ? { text: next, index: added.index } : { error: `Couldn't add the ${made.component}.` };
+}
+
+// ---- particle emitters (docs/design/particles.md) ----------------------------------------
+
+/** The component that gives off particles. */
+const EMITTER = "ParticleEmitter";
+
+/**
+ * An inline table's text (`{ a = 1.0, b = [1, 2] }`) as its keys and their
+ * values' text, as written. Null if it isn't one, or has a comment.
+ * @param {string} source @returns {{ key: string, text: string }[] | null}
+ */
+function inlineEntries(source) {
+  const text = source.trim();
+  if (!text.startsWith("{") || !text.endsWith("}") || parseValue(text, true) === undefined || stripComment(text) !== text) return null;
+  /** @type {string[]} */
+  const parts = [""];
+  let depth = 0;
+  let quote = "";
+  for (let i = 1; i < text.length - 1; i++) {
+    const c = text[i];
+    if (quote) {
+      if (c === "\\" && quote === '"') parts[parts.length - 1] += text[i++];
+      else if (c === quote) quote = "";
+    } else if (c === '"' || c === "'") quote = c;
+    else if (c === "[" || c === "{") depth++;
+    else if (c === "]" || c === "}") depth--;
+    else if (c === "," && depth === 0) {
+      parts.push("");
+      continue;
+    }
+    parts[parts.length - 1] += text[i];
+  }
+  const entries = parts.filter((p) => p.trim() !== "").map((p) => ({ key: keyOf(p), text: p.slice(p.indexOf("=") + 1).trim() }));
+  return entries.every((e) => e.key !== null) ? /** @type {{ key: string, text: string }[]} */ (entries) : null;
+}
+
+/** Whether entity `index`'s emitter has its `values` written as a table of their own, or dotted (`values.color = ...`): not ours to rewrite. @param {string} text @param {number} index */
+function valuesElsewhere(text, index) {
+  const lines = text.split("\n");
+  const range = entityRanges(lines)[index];
+  if (!range) return false;
+  const table = tableRange(lines, range, EMITTER);
+  return (
+    lines.slice(...range).some((l) => /^\s*\[\s*entity\s*\.\s*ParticleEmitter\s*\.\s*values\s*\]/.test(l)) ||
+    (table !== null && lines.slice(...table).some((l) => /^\s*values\s*\./.test(l)))
+  );
+}
+
+/**
+ * A particle effect's settings, as the helper says them (`effects`): its
+ * rate and what an emitter's `values` can set, as TOML text.
+ * @typedef {{ rate: string, values: FieldDefault[] }} EffectInfo
+ */
+
+/**
+ * Properties' `model` with a `ParticleEmitter`'s fields those of its
+ * effect (`effects`, by path): the rate, and each setting a field
+ * (`values.<name>`), at the effect's own value, dimmed, where the emitter
+ * sets none. A value the effect has no setting for has a warning. As the
+ * file has them while the effect isn't known (still loading, or it doesn't
+ * build), and when `elsewhere` (`valuesElsewhere`).
+ * `file`: the scene's path (what `#gen.out` is an output of).
+ * @template {{ components: { name: string, fields: any[] }[] }} M
+ * @param {M} model @param {Record<string, EffectInfo>} effects @param {string} file @param {boolean} [elsewhere]
+ * @returns {M}
+ */
+function withEffects(model, effects, file, elsewhere = false) {
+  const components = model.components.map((component) => {
+    if (component.name !== EMITTER) return component;
+    const named = component.fields.find((f) => f.key === "particles");
+    if (!named || typeof named.value !== "string") return component;
+    const path = named.value.startsWith("#") ? file + named.value : named.value;
+    const info = Object.prototype.hasOwnProperty.call(effects, path) ? effects[path] : null;
+    const values = component.fields.find((f) => f.key === "values");
+    const own = values ? inlineEntries(values.text) : [];
+    if (!info || !Array.isArray(info.values) || own === null) return component;
+    const rate = component.fields.find((f) => f.key === "rate");
+    /** @type {any[]} */
+    const fields = [
+      named,
+      rate ? { ...rate, inherited: true } : { key: "rate", value: parseValue(info.rate), text: info.rate, default: true, inherited: true },
+    ];
+    if (elsewhere) {
+      fields.push({ key: "values", text: "written as a table: edit it in the text" });
+      return { ...component, fields };
+    }
+    for (const { field, value } of info.values) {
+      const set = own.find((e) => e.key === field);
+      const shown = set ? set.text : value;
+      const row = { key: `values.${field}`, label: field, value: parseValue(shown), text: shown, inherited: true };
+      const length = (/** @type {any} */ v) => (Array.isArray(v) ? v.length : 1);
+      if (!set) fields.push({ ...row, default: true });
+      else if (length(row.value) === length(parseValue(value))) fields.push(row);
+      else fields.push({ ...row, warning: `The effect takes a value like ${value}: this one changes nothing.` });
+    }
+    for (const { key, text } of own) {
+      if (info.values.some((v) => v.field === key)) continue;
+      const warning = "The effect has no setting of this name: it changes nothing.";
+      fields.push({ key: `values.${key}`, label: key, value: parseValue(text), text, inherited: true, warning });
+    }
+    return { ...component, fields };
+  });
+  return { ...model, components };
+}
+
+/**
+ * `text` with entity `index`'s emitter setting `name` of its effect to
+ * `value` (null: the effect's own again), the other `values` as they were
+ * written; `like`: how its number is written (the effect's). Null if
+ * there's no emitter, or its `values` aren't an inline table.
+ * @param {string} text @param {number} index @param {string} name @param {any} value @param {string} [like]
+ * @returns {string | null}
+ */
+function setEffectValue(text, index, name, value, like = "") {
+  const entity = entities(text)[index];
+  if (!entity || !entity.components.includes(EMITTER) || !/^[A-Za-z0-9_-]+$/.test(name) || valuesElsewhere(text, index)) return null;
+  const lines = text.split("\n");
+  const table = /** @type {[number, number]} */ (tableRange(lines, entityRanges(lines)[index], EMITTER));
+  const at = lines.findIndex((l, i) => i > table[0] && i < table[1] && keyOf(l) === "values");
+  let entries = [];
+  if (at >= 0) {
+    const written = lines.slice(at, at + valueLines(lines.slice(at, table[1]))).join("\n");
+    const found = inlineEntries(stripComment(written.slice(written.indexOf("=") + 1)));
+    if (found === null) return null;
+    entries = found;
+  }
+  if (value === null) entries = entries.filter((e) => e.key !== name);
+  else {
+    const shown = formatValue(value, like);
+    if (shown === null) return null;
+    const old = entries.find((e) => e.key === name);
+    if (old) old.text = shown;
+    else entries.push({ key: name, text: shown });
+  }
+  if (entries.length === 0) return removeComponentKey(text, index, EMITTER, "values");
+  return setComponentKey(text, index, EMITTER, "values", `{ ${entries.map((e) => `${e.key} = ${e.text}`).join(", ")} }`);
 }
 
 // ---- state machines (docs/design/state-machines.md) -------------------------------------
@@ -2492,6 +2635,9 @@ module.exports = {
   subtree,
   addEntity,
   addAt,
+  withEffects,
+  setEffectValue,
+  valuesElsewhere,
   deleteEntity,
   renameEntity,
   reparentEntity,

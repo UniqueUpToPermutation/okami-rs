@@ -232,6 +232,11 @@ function attach(context, panel, document, dir, rel, file, log) {
   /** Its components' fields' defaults (what Properties shows for fields the file leaves out). */
   /** @type {Record<string, import("./sceneText").FieldDefault[]>} */
   let defaults = {};
+  /** The scene's particle effects' settings, by path (`effects`): shown under their emitters. @type {Record<string, import("./sceneText").EffectInfo>} */
+  let effects = {};
+  /** `model` with its emitter's settings, if it has one. @template {{ components: { name: string, fields: any[] }[] }} M @param {M} model @param {string} text @returns {M} */
+  const withEffects = (model, text) =>
+    sceneText.withEffects(model, effects, file, !editor.made && editor.selected !== null && sceneText.valuesElsewhere(text, editor.selected));
   /** Its components' fields a tool writes (Properties leaves them out). @type {Record<string, string[]>} */
   let toolFields = {};
   // The project's collision layers (names, each one's row of the matrix)
@@ -553,7 +558,7 @@ function attach(context, panel, document, dir, rel, file, log) {
       type: "entity",
       source: source.key,
       model: model && {
-        ...sceneText.withLayers(withChoices(sceneText.withoutToolFields(model, toolFields), choices), layerFields, collisionLayers),
+        ...sceneText.withLayers(withChoices(withEffects(sceneText.withoutToolFields(model, toolFields), text), choices), layerFields, collisionLayers),
         file: path.basename(file),
         scene: file,
         available: components,
@@ -614,6 +619,7 @@ function attach(context, panel, document, dir, rel, file, log) {
             collisionLayers = sceneText.layersInfo(event.collision_layers);
             layerFields = event.layer_fields && typeof event.layer_fields === "object" ? event.layer_fields : {};
             brushComponents = null; // the new helper says them again
+            effects = {};
             loadError = null;
             notify.errors().settled(`scene ${file}`);
             // The game's own blocks and tags, for the Behaviours view.
@@ -751,6 +757,11 @@ function attach(context, panel, document, dir, rel, file, log) {
             // A notification, if it's still wrong in a moment (typing the
             // text is wrong at almost every keystroke); once per error.
             if (loadError !== null) notify.errors().later(`scene ${file}`, `${path.basename(file)}: ${loadError}`, ERROR_DELAY_MS);
+            break;
+          case "effects":
+            // The scene's effects' settings, loaded or changed.
+            effects = event.effects && typeof event.effects === "object" ? event.effects : {};
+            showEntity();
             break;
           case "collision_layers":
             // The config's layers edited: offered at once.
@@ -963,6 +974,17 @@ function attach(context, panel, document, dir, rel, file, log) {
       commitTimer = setTimeout(commit, COMMIT_MS);
       return;
     }
+    /** `after` drawn at once, written once changes pause. @param {string} after */
+    const later = (after) => {
+      pending = after;
+      if (helper && ready) helper.send({ type: "scene", text: after });
+      clearTimeout(commitTimer);
+      commitTimer = setTimeout(commit, COMMIT_MS);
+    };
+    const firstEffect = () => {
+      const [first] = sceneMenu.listEffects(contentRoot);
+      return first ? `particles = ${JSON.stringify(first)}` : "";
+    };
     // A component an override has from its brush, not the file: copied whole first.
     if ((change.kind === "set" || change.kind === "key") && typeof change.component === "string") {
       text = withBrushCopy(text, index, change.component);
@@ -979,6 +1001,15 @@ function attach(context, panel, document, dir, rel, file, log) {
     let after = null;
     switch (change.kind) {
       case "set": {
+        const setting = change.component === "ParticleEmitter" && typeof change.key === "string" && /^values\.(.+)$/.exec(change.key);
+        if (setting) {
+          // A setting of its effect: one of its `values` (null: the effect's again).
+          const info = Object.values(effects).flatMap((e) => e.values).find((v) => v.field === setting[1]);
+          after = sceneText.setEffectValue(text, index, setting[1], change.value, info ? info.value : "");
+          if (after === null) break;
+          later(after);
+          return;
+        }
         if (change.value === null && typeof change.key === "string") {
           // Taken out of the file (a mask back to the collision matrix's).
           after = sceneText.removeComponentKey(text, index, String(change.component), change.key);
@@ -994,23 +1025,13 @@ function attach(context, panel, document, dir, rel, file, log) {
             ? // Animated: keyed at the playhead, the entity's own value kept.
               sceneText.keyTrack(text, editor.animation, model.name, `${change.component}.${change.key}`, editor.time, change.value)
             : sceneText.setComponentKey(text, index, change.component, change.key, value);
-        if (after !== null) {
-          pending = after;
-          if (helper && ready) helper.send({ type: "scene", text: after });
-          clearTimeout(commitTimer);
-          commitTimer = setTimeout(commit, COMMIT_MS);
-        }
+        if (after !== null) later(after);
         return;
       }
       case "behaviours": {
         // The behaviours it runs (Properties' Behaviour section): drawn at once, written once changes pause.
         after = sceneText.setBehaviours(text, index, change.runs);
-        if (after !== null) {
-          pending = after;
-          if (helper && ready) helper.send({ type: "scene", text: after });
-          clearTimeout(commitTimer);
-          commitTimer = setTimeout(commit, COMMIT_MS);
-        }
+        if (after !== null) later(after);
         return;
       }
       case "rename":
@@ -1018,7 +1039,8 @@ function attach(context, panel, document, dir, rel, file, log) {
         if (after === null) vscode.window.showWarningMessage(`"${change.name}" is empty or another entity's name.`);
         break;
       case "add_component":
-        after = sceneText.addComponent(text, index, String(change.component));
+        // (An emitter gives off something: the project's first effect, to change.)
+        after = sceneText.addComponent(text, index, String(change.component), change.component === "ParticleEmitter" ? firstEffect() : "");
         break;
       case "remove_component":
         after = sceneText.removeComponent(text, index, String(change.component));
@@ -1139,8 +1161,9 @@ function attach(context, panel, document, dir, rel, file, log) {
       case "add_entity": {
         // Picked in the menu: placed on the ground under the click, as a drop is.
         const what = String(message.what || "");
-        const prefab = what === "prefab" && typeof message.path === "string" ? message.path : undefined;
-        if (what === "prefab" && !prefab) return;
+        const named = what === "prefab" || what === "particles";
+        const asset = named && typeof message.path === "string" ? message.path : undefined;
+        if (named && !asset) return;
         if (editor.playing) {
           vscode.window.showInformationMessage(PLAYING);
           return;
@@ -1149,7 +1172,7 @@ function attach(context, panel, document, dir, rel, file, log) {
           vscode.window.showInformationMessage("The scene editor's helper isn't running yet: try again once the scene shows.");
           return;
         }
-        drops.push({ kind: "add", what, path: prefab });
+        drops.push({ kind: "add", what, path: asset });
         helper.send({ type: "place", x: Number(message.x) || 0, y: Number(message.y) || 0 });
         return;
       }

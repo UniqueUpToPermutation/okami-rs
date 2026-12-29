@@ -505,6 +505,11 @@ pub enum SceneEvent {
     /// file's, as a file writes them; Properties shows those the file
     /// doesn't write. Said when it's selected and whenever they change.
     MadeComponents { entity: usize, components: Vec<ComponentText> },
+    /// The settings of the scene's particle effects, by the effect's path:
+    /// what Properties shows under an emitter of one, at the effect's own
+    /// values where the emitter sets none. Said once they've loaded, and
+    /// all again when one changes.
+    Effects { effects: BTreeMap<String, EffectInfo> },
     /// Where a drop asked about ([`SceneCommand::Place`]) lands: `point`,
     /// where the pixel's ray meets the ground (y = 0), else in front of
     /// the camera at its target's distance; `entity`, the file's entity
@@ -731,6 +736,15 @@ pub struct MadeRef {
 pub struct ComponentText {
     pub name: String,
     pub text: String,
+}
+
+/// A particle effect's settings ([`SceneEvent::Effects`]).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct EffectInfo {
+    /// How many are born a second (TOML).
+    pub rate: String,
+    /// What an emitter's `values` can set, each at the effect's own value.
+    pub values: Vec<FieldDefault>,
 }
 
 /// A component field's default ([`SceneEvent::Ready`]).

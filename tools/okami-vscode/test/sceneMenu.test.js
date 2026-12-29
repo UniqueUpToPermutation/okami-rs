@@ -8,7 +8,7 @@ const assert = require("node:assert");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
-const { listPrefabs, prefabItems, KINDS } = require("../sceneMenu");
+const { listPrefabs, listEffects, effectItems, menu, prefabItems, KINDS } = require("../sceneMenu");
 const sceneText = require("../sceneText");
 
 test("every prefab of the content folder, wherever it is", () => {
@@ -81,4 +81,21 @@ test("CSG: an object with a box, and boxes and wedges added to the object clicke
   const alone = sceneText.addAt(scene, { what: "csg_box", point: [0, 0, 0], file: "x", entity: 0 });
   assert.ok(!("error" in alone));
   assert.strictEqual(sceneText.entities(alone.text)[alone.index].parent, "csg object");
+});
+
+test("particles: the project's effects, an emitter of the one picked where the click was", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "okami-menu-"));
+  const submenu = () => /** @type {any} */ (menu(root, null).kinds.find((k) => k.label === "Particles")).items;
+  assert.strictEqual(submenu()[0].what, undefined, "none yet: a row that says so");
+  fs.mkdirSync(path.join(root, "effects"));
+  fs.writeFileSync(path.join(root, "effects/embers.particles.toml"), "");
+  assert.deepStrictEqual(listEffects(root), ["effects/embers.particles.toml"]);
+  const item = { what: "particles", label: "embers", detail: "effects", path: "effects/embers.particles.toml" };
+  assert.deepStrictEqual(submenu(), [item]);
+  assert.strictEqual(effectItems(Array(100).fill("a.particles.toml")).items.length, 24);
+  const scene = "[[entity]]\nname = \"ground\"\n";
+  const added = sceneText.addAt(scene, { ...item, point: [1, 0, 2], file: "scenes/a.scene.toml" });
+  assert.ok(!("error" in added));
+  assert.match(added.text, /name = "embers"\n\[entity\.Transform\]\ntranslation = \[1, 0, 2\]\n\[entity\.ParticleEmitter\]\nparticles = "effects\/embers\.particles\.toml"/);
+  assert.ok("error" in sceneText.addAt(scene, { what: "particles", point: [0, 0, 0], file: "x" }));
 });

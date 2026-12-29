@@ -4575,3 +4575,12 @@ Reverses materials.md's M7 for functions ([materials](../design/materials.md) §
   places its scene anew; bursts come again; the editor idles unless the renderer says the picture changes by itself (`Animated`).
 - **Owner:** "make it so that the thumbnails are animated". Animated PNGs: one file as before, no index to change, decoded by the
   `image` crate already in the webview; written with `png`, which `image` uses (it can't write them itself).
+
+## 2026-12-29: An emitter's settings in Properties
+
+- The **helper says** what an effect lets an emitter set (`SceneEvent::Effects`): they're its functions' inputs and its material's
+  parameters, known once both are loaded, and VS Code reads neither. Said for the scene's emitters only.
+- **An inherited value is dimmed, an own one has ↺**, as a behaviour's variables have; a value the effect doesn't know is kept with a
+  warning, so trying another effect loses nothing.
+- **Particles in the menu is a list of effects**, not an empty emitter: `particles` has no default an emitter could load with.
+- A colour with an alpha is edited unmultiplied: picking one at alpha 0 made it black.

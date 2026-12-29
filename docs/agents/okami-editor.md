@@ -247,6 +247,12 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
   icons }`: each set's brush names, and their tiles as icons (the set's
   texture, the tile's cell as the part); kept with the game's sets so
   `allowed` lets them be painted.
+- `effects` (`EffectSettings`): `effects { effects }`, by path, what each
+  particle effect of the scene's emitters lets one set (`EffectInfo`: `rate`,
+  `values`, as TOML at the effect's own values): its functions' inputs and
+  its material's per-instance parameters by name; once loaded, again when one
+  changes; those no emitter has now stay in it. Properties' fields
+  `values.<name>` (`sceneText.withEffects`, `setEffectValue`).
 - `made list` (`MadeList`): `made { entities }`, every entity a brush or
   chunk generator made in the file's grids but overrides, with the made
   entity it's under; said when it changes, not while playing (the Scene
