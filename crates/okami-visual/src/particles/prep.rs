@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use glam::{Mat4, Vec3};
 use okami_asset::{AssetKey, ShaderKind};
 use okami_block::{Block, In, Io, Out, Ports, Tag};
-use okami_ecs::{Assets, Entity, ParentQuery};
+use okami_ecs::{Assets, Disabled, Entity, ParentQuery, Query};
 
 use super::ParticleBackend;
 use crate::{
@@ -65,6 +65,8 @@ const PARTICLE_SIZE: u64 = 64;
 /// ([`TimeFrom::Renderer`]: a scene being edited), where a scene placed
 /// again by an edit goes on with the particles it had, and an effect that
 /// is only a burst comes again. Emitters whose effect or material has no backend yet wait for it.
+/// So do those of a scene that isn't drawn (its root
+/// [`Disabled`]), as an edit's is until it takes the old one's place.
 /// They aren't culled by the camera.
 #[derive(Ports, Default)]
 pub struct ParticlePrep {
@@ -79,6 +81,9 @@ pub struct ParticlePrep {
     pub globals: In<GlobalsQuery>,
     #[input]
     pub parents: In<ParentQuery>,
+    /// The scenes not drawn, by their roots.
+    #[input]
+    pub disabled: In<Query<(Disabled,)>>,
     #[input]
     pub materials: In<Assets<MaterialBackend>>,
     #[input]
@@ -153,6 +158,17 @@ impl Births {
         born
     }
 
+    /// The slots in order, from the oldest's: the end of the ring, its start.
+    fn ring(&self) -> [std::ops::Range<u32>; 2] {
+        [self.next..self.capacity, 0..self.next]
+    }
+
+    /// The same births in `capacity` slots (no fewer), the ring copied to
+    /// their start from the oldest on: the next takes the slot after.
+    fn moved(self, capacity: u32) -> Self {
+        Self { next: self.capacity % capacity, capacity, ..self }
+    }
+
     /// An effect that's only a burst, over for a while: the next step gives
     /// it again.
     fn repeat(&mut self, gives: &Gives) {
@@ -176,6 +192,7 @@ struct Emission {
     /// Its scene's time and its place, a frame ago.
     last: Option<(f64, Vec3)>,
     uniform: wgpu::Buffer,
+    particles: wgpu::Buffer,
     sprites: wgpu::Buffer,
     step: wgpu::BindGroup,
     /// The effect's settings (`struct OkamiValues`).
@@ -193,7 +210,8 @@ impl Emission {
         };
         // (New buffers are all 0: particles never born.)
         let storage = wgpu::BufferUsages::STORAGE;
-        let particles = buffer("particles", u64::from(capacity) * PARTICLE_SIZE, storage);
+        let copied = wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST; // `refit`
+        let particles = buffer("particles", u64::from(capacity) * PARTICLE_SIZE, storage | copied);
         let sprites =
             buffer("particle instances", u64::from(capacity) * INSTANCE_SIZE, storage | wgpu::BufferUsages::VERTEX);
         let uniform = buffer(
@@ -220,10 +238,33 @@ impl Emission {
             step: group("particles", &context.particles_layout, &[&uniform, &particles, &sprites, &values]),
             params_group: group("particle parameters", &context.instance_params_layout, &[&params]),
             uniform,
+            particles,
             values,
             sprites,
             params,
         }
+    }
+
+    /// Whether it has the slots and the room for settings of these sizes.
+    fn fits(&self, needed: u32, params: &[u8], values: &[u8]) -> bool {
+        self.births.capacity >= needed && self.params.size() == params.len() as u64 && self.values.size() == values.len() as u64
+    }
+
+    /// New buffers that fit, the particles there are copied over (by
+    /// `encoder`): a change of settings doesn't begin them again.
+    fn refit(&mut self, context: &RenderContext, encoder: &mut wgpu::CommandEncoder, needed: u32, params: &[u8], values: &[u8]) {
+        let capacity = self.births.capacity.max(needed);
+        let new = Self::new(context, self.system, capacity, params, values);
+        let mut to = 0;
+        for slots in self.births.ring() {
+            let size = slots.len() as u64 * PARTICLE_SIZE;
+            if size > 0 {
+                encoder.copy_buffer_to_buffer(&self.particles, u64::from(slots.start) * PARTICLE_SIZE, &new.particles, to, size);
+                to += size;
+            }
+        }
+        let births = std::mem::take(&mut self.births).moved(capacity);
+        *self = Self { seed: self.seed, births, last: self.last, ..new };
     }
 }
 
@@ -252,10 +293,19 @@ impl Block for ParticlePrep {
         let mut encoder = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("particles") });
         let mut pass =
             encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("particles"), timestamp_writes: None });
+        // Particles copied into bigger rings, before the pass moves them.
+        let mut copies: Option<wgpu::CommandEncoder> = None;
         // Those to draw: blended, how far away, whose, in which frustums.
         let mut drawn = Vec::new();
         let (mut params, mut settings) = (Vec::new(), Vec::new());
+        let disabled = io.read(self.disabled);
+        let disabled = disabled.view();
         for (entity, (emitter, transform, values)) in emitters.iter() {
+            // Not drawn: nothing begun either. An edit's new scene is there a
+            // few frames before the old one goes, whose particles it takes over.
+            if disabled.get(parents.scene_of(entity)).is_some() {
+                continue;
+            }
             let Some(system) = systems.get(emitter.particles.key()) else { continue };
             let Some(material) = materials.get(system.material).filter(|m| m.kind == ShaderKind::Sprite) else {
                 continue;
@@ -270,17 +320,7 @@ impl Block for ParticlePrep {
             material.pack_instance(&own, &mut params);
             params.resize(params.len().max(16).next_multiple_of(16), 0); // a buffer isn't empty
 
-            // More slots, or other settings: begun again (its burst isn't given twice).
             let needed = Births::needed(&gives);
-            let fits = |e: &Emission| {
-                e.births.capacity >= needed && e.params.size() == params.len() as u64
-                && e.values.size() == settings.len() as u64
-            };
-            let mut begun = None;
-            if let Some(old) = self.emissions.get(&entity).filter(|e| !fits(e)) {
-                begun = Some((old.seed, old.births.burst, old.births.number, old.last));
-                self.emissions.remove(&entity);
-            }
             let world = transform.map_or(Mat4::IDENTITY, |w| w.matrix());
             let place = world.w_axis.truncate();
             let scene = globals.get(parents.scene_of(entity)).or_else(|| globals.iter().next().map(|(_, found)| found));
@@ -288,9 +328,9 @@ impl Block for ParticlePrep {
             let live = scene.is_some_and(|(scene, _)| scene.time_from == TimeFrom::Renderer);
             // An edit placed the scene again: the nearest one that went, of
             // the same effect, was this one.
-            if live && begun.is_none() && !self.emissions.contains_key(&entity) {
+            if live && !self.emissions.contains_key(&entity) {
                 let from = |e: &Emission| e.last.map_or(f32::MAX, |(_, at)| at.distance_squared(place));
-                let same = gone.iter().enumerate().filter(|(_, e)| e.system == emitter.particles.key() && fits(e));
+                let same = gone.iter().enumerate().filter(|(_, e)| e.system == emitter.particles.key());
                 if let Some((nearest, _)) = same.min_by(|(_, a), (_, b)| from(a).total_cmp(&from(b))) {
                     let mut old = gone.swap_remove(nearest);
                     // (Moved at once: none are born on the way.)
@@ -298,19 +338,23 @@ impl Block for ParticlePrep {
                     self.emissions.insert(entity, old);
                 }
             }
+            // Another effect: its own particles, from none.
+            if self.emissions.get(&entity).is_some_and(|e| e.system != emitter.particles.key()) {
+                self.emissions.remove(&entity);
+            }
             let emission = self.emissions.entry(entity).or_insert_with(|| {
                 let mut new = Emission::new(context, emitter.particles.key(), needed, &params, &settings);
-                match begun {
-                    Some((seed, burst, number, last)) => {
-                        (new.seed, new.births.burst, new.births.number, new.last) = (seed, burst, number, last);
-                    }
-                    None => {
-                        self.seeds = self.seeds.wrapping_add(1);
-                        new.seed = self.seeds;
-                    }
-                }
+                self.seeds = self.seeds.wrapping_add(1);
+                new.seed = self.seeds;
                 new
             });
+            // Its rate needs more slots, or its effect has other settings now.
+            if !emission.fits(needed, &params, &settings) {
+                let copies = copies.get_or_insert_with(|| {
+                    gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("particles kept") })
+                });
+                emission.refit(context, copies, needed, &params, &settings);
+            }
 
             let (before, place_before) = emission.last.replace((time, place)).unwrap_or((time, place));
             // (Back in time, a client put right by its host: they stand still.)
@@ -354,7 +398,7 @@ impl Block for ParticlePrep {
         }
         drop(pass);
         // Before any pass that draws them: they wait for `list`.
-        gpu.queue.submit([encoder.finish()]);
+        gpu.queue.submit(copies.into_iter().chain([encoder]).map(wgpu::CommandEncoder::finish));
 
         // Opaque ones, then the blended, the farthest (lowest z) first.
         drawn.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)).then(a.2.cmp(&b.2)));
@@ -365,8 +409,7 @@ impl Block for ParticlePrep {
             list.bind_group(2, &emission.params_group);
             list.vertex_buffer(0, &emission.sprites);
             // Round the ring from the oldest.
-            let Births { next, capacity, .. } = emission.births;
-            for part in [next..capacity, 0..next] {
+            for part in emission.births.ring() {
                 let mut ranges = ViewRanges::default();
                 (0..frame.frustums.len()).filter(|f| seen & (1 << f) != 0).for_each(|f| ranges.set(f, part.clone()));
                 list.draw(0..6, ranges);
@@ -405,6 +448,19 @@ mod tests {
             births.step(&gives, 0.1);
         }
         assert_eq!(births.alive, 0.0);
+    }
+
+    #[test]
+    fn a_bigger_ring_goes_on_after_the_newest() {
+        let births = Births { capacity: 64, next: 10, number: 74, owed: 0.5, burst: true, alive: 1.0, none: 0.0 };
+        assert_eq!(births.ring(), [10..64, 0..10], "the oldest first");
+        let mut births = births.moved(128);
+        assert_eq!((births.next, births.capacity, births.number, births.burst), (64, 128, 74, true));
+        // Not begun again: no burst, what was owed still is.
+        let born = births.step(&Gives { rate: 10.0, burst: 5, ..STREAM }, 0.05);
+        assert_eq!(born, Born { first: 64, count: 1, burst: 0, number: 74 });
+        // As many slots (only the settings' size changed): round to the oldest.
+        assert_eq!(Births { capacity: 64, next: 10, ..Births::default() }.moved(64).next, 0);
     }
 
     #[test]

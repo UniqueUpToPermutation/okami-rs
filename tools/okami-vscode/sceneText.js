@@ -2596,7 +2596,77 @@ function withBrushComponents(model, components, defaults = {}) {
   return { ...model, components: [...model.components, ...added] };
 }
 
+/** A component's table, or one in it: `[entity.Name]`, `[entity.Name.more]`. */
+const PART = /^\s*\[\s*entity\s*\.\s*([A-Za-z_][A-Za-z0-9_]*)\s*(?:\.\s*([^\]]*?)\s*)?\]\s*(#.*)?$/;
+
+/**
+ * A scene's text in parts, to compare: what isn't an entity's, and each
+ * entity's head and components (their lines under `[entity.X]`, a table
+ * `[entity.X.y]` as `[y]`). Without blank lines and comments. Null: written
+ * in a way this doesn't take apart.
+ * @param {string} text @returns {{ rest: string, entities: { head: string, components: Map<string, string> }[] } | null}
+ */
+function sceneParts(text) {
+  if (/"""|'''/.test(text)) return null; // a blank line or a `#` may be in one
+  const lines = text.split(/\r?\n/);
+  const said = (/** @type {string[]} */ some) => some.filter((line) => !/^\s*(#.*)?$/.test(line));
+  const rest = [];
+  const list = [];
+  let from = 0;
+  for (const [start, end] of entityRanges(lines)) {
+    rest.push(...lines.slice(from, start));
+    from = end;
+    /** @type {string[]} */
+    const head = [];
+    /** @type {Map<string, string[]>} */
+    const components = new Map();
+    let into = head;
+    for (const line of said(lines.slice(start + 1, end))) {
+      if (!COMPONENT.test(line)) {
+        into.push(line);
+        continue;
+      }
+      const part = line.match(PART);
+      if (!part) return null;
+      const known = components.get(part[1]);
+      into = known ?? [];
+      if (part[2] !== undefined) into.push(`[${part[2]}]`);
+      else if (known) return null; // its own lines after a table's of it
+      components.set(part[1], into);
+    }
+    list.push({ head: head.join("\n"), components: new Map([...components].map(([name, body]) => [name, body.join("\n")])) });
+  }
+  rest.push(...lines.slice(from));
+  return { rest: said(rest).join("\n"), entities: list };
+}
+
+/**
+ * What an edit from `before` to `after` changed, if it's only entities'
+ * components: each with its text as it is now (null: taken away). Null if
+ * anything else changed too (an entity, its name or parent, a track, a
+ * generator): the whole scene is sent then.
+ * @param {string} before @param {string} after
+ * @returns {{ entity: number, component: string, value: string | null }[] | null}
+ */
+function componentEdits(before, after) {
+  const [old, now] = [sceneParts(before), sceneParts(after)];
+  if (!old || !now || old.rest !== now.rest || old.entities.length !== now.entities.length) return null;
+  const edits = [];
+  for (const [entity, { head, components }] of now.entities.entries()) {
+    const was = old.entities[entity];
+    if (was.head !== head) return null;
+    for (const [component, value] of components) {
+      if (was.components.get(component) !== value) edits.push({ entity, component, value });
+    }
+    for (const component of was.components.keys()) {
+      if (!components.has(component)) edits.push({ entity, component, value: null });
+    }
+  }
+  return edits;
+}
+
 module.exports = {
+  componentEdits,
   removeComponentKey,
   csgObjectOf,
   faceBrushes,

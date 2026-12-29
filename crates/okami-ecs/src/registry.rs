@@ -28,6 +28,9 @@ fn set<T: Component + Clone + DeserializeOwned>(
 pub trait DynamicValue: Any + Send + Sync {
     /// Give it to `entity` (`false`: the world has no such entity).
     fn insert_into(self: Box<Self>, world: &mut World, entity: Entity) -> bool;
+    /// The entities it refers to replaced by what `map` gives
+    /// ([`Component::map_entities`]).
+    fn map_entities_in(&mut self, map: &mut dyn FnMut(Entity) -> Entity);
     /// As `Any`, to take a known type out (`downcast`).
     fn into_any(self: Box<Self>) -> Box<dyn Any>;
     /// As `Any`, to look at a known type (`downcast_ref`).
@@ -37,6 +40,9 @@ pub trait DynamicValue: Any + Send + Sync {
 impl<T: Component> DynamicValue for T {
     fn insert_into(self: Box<Self>, world: &mut World, entity: Entity) -> bool {
         world.insert(entity, *self)
+    }
+    fn map_entities_in(&mut self, map: &mut dyn FnMut(Entity) -> Entity) {
+        self.map_entities(map);
     }
     fn into_any(self: Box<Self>) -> Box<dyn Any> {
         self
@@ -363,6 +369,12 @@ impl ComponentRegistry {
         let entry = self.by_name.get_mut(name).ok_or_else(|| ComponentError::Unknown(name.into()))?;
         entry.generates = true;
         Ok(())
+    }
+
+    /// Whether `name` makes entities of its own
+    /// ([`set_generates`](Self::set_generates)).
+    pub fn generates(&self, name: &str) -> bool {
+        self.by_name.get(name).is_some_and(|entry| entry.generates)
     }
 
     /// The registered names a dump writes, sorted, each with the function

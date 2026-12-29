@@ -44,6 +44,11 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let pixels = max(RANGE / max(max(texels.x, texels.y), 0.0001), 4.0);
     let glyph = saturate(distance * pixels + 0.5);
     let edge = saturate((distance + EDGE) * pixels + 0.5);
+    // Its depth is written (nothing drawn later covers it): not where it
+    // isn't.
+    if edge * in.color.a < 0.02 {
+        discard;
+    }
     return vec4<f32>(mix(vec3<f32>(0.02), in.color.rgb, glyph), edge * in.color.a);
 }
 

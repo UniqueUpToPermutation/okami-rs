@@ -22,6 +22,19 @@ pub struct ShownLayer {
     pub weight: f32,
 }
 
+/// A component as an edit left it ([`SceneCommand::Components`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ComponentEdit {
+    /// The file's entity, by its place.
+    pub entity: usize,
+    /// Its registered name (`ParticleEmitter`).
+    pub component: String,
+    /// All of it as the file has it now, TOML: the lines under its
+    /// `[entity.X]`, a table `[entity.X.y]` as `[y]`. None: taken away.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<String>,
+}
+
 /// The scene editor → the helper.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -36,6 +49,13 @@ pub enum SceneCommand {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         path: Option<String>,
     },
+    /// Only components changed since the last text: each is put on its
+    /// entity as it is in the world, so what's drawn of it goes on (an
+    /// emitter's particles). `text`: the whole file as it is now, kept for
+    /// ▶ and ■. What can't be changed so (a prefab placed, a grid, a
+    /// component taken away) has the helper make the scene again, as
+    /// [`Scene`](Self::Scene) does.
+    Components { text: String, components: Vec<ComponentEdit> },
     /// What's selected: `entities` (none: nothing), the gizmo on `entity`,
     /// the active one (last picked; one of them). Without `entities`, just
     /// `entity`.

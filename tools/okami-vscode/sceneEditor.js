@@ -199,6 +199,8 @@ function attach(context, panel, document, dir, rel, file, log) {
   let helper;
   /** The helper said `ready`: it takes the scene. */
   let ready = false;
+  /** The text the helper has (`showText`); null: none, or not known. @type {string | null} */
+  let shown = null;
   /** The helper shows a preview's layers, not the playhead (`showLayers`). */
   let layered = false;
   /**
@@ -571,9 +573,18 @@ function attach(context, panel, document, dir, rel, file, log) {
     properties.update(source, state);
   };
 
-  const sendScene = () => {
-    if (helper && ready) helper.send({ type: "scene", text: textOf(document) });
+  /**
+   * The scene as it is now, to the helper: the components an edit changed,
+   * put on their entities there; all of it, made again, if it changed more.
+   * @param {string} text
+   */
+  const showText = (text) => {
+    if (!helper || !ready || text === shown) return;
+    const components = shown === null ? null : sceneText.componentEdits(shown, text);
+    helper.send(components ? { type: "components", text, components } : { type: "scene", text });
+    shown = text;
   };
+  const sendScene = () => showText(textOf(document));
   const start = () => {
     if (helper || disposed) return;
     ready = false;
@@ -644,6 +655,7 @@ function attach(context, panel, document, dir, rel, file, log) {
             if (csgEdit) handle.send(csgEdit);
             if (paint) handle.send(paint);
             if (!panel.visible) handle.send({ type: "visible", on: false });
+            shown = null; // a new helper has none
             sendScene();
             // Always: without it the helper draws every animation's
             // tracks, while a gizmo move is keyed only into the Timeline's
@@ -753,6 +765,7 @@ function attach(context, panel, document, dir, rel, file, log) {
             break;
           }
           case "error":
+            shown = null; // it kept the last good text
             loadError = typeof event.message === "string" ? event.message : null;
             // A notification, if it's still wrong in a moment (typing the
             // text is wrong at almost every keystroke); once per error.
@@ -945,7 +958,7 @@ function attach(context, panel, document, dir, rel, file, log) {
       editor.selected = index;
       editor.selection = [index];
       editor.elements = [];
-      if (helper && ready) helper.send({ type: "scene", text: added.text });
+      showText(added.text);
       if (helper && ready) helper.send({ type: "select", entity: index, entities: [index] });
       picked.fire({ editor, index });
     }
@@ -969,7 +982,7 @@ function attach(context, panel, document, dir, rel, file, log) {
         return;
       }
       pending = after;
-      if (helper && ready) helper.send({ type: "scene", text: after });
+      showText(after);
       clearTimeout(commitTimer);
       commitTimer = setTimeout(commit, COMMIT_MS);
       return;
@@ -977,7 +990,7 @@ function attach(context, panel, document, dir, rel, file, log) {
     /** `after` drawn at once, written once changes pause. @param {string} after */
     const later = (after) => {
       pending = after;
-      if (helper && ready) helper.send({ type: "scene", text: after });
+      showText(after);
       clearTimeout(commitTimer);
       commitTimer = setTimeout(commit, COMMIT_MS);
     };

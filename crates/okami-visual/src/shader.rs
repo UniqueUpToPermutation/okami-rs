@@ -391,7 +391,7 @@ pub(crate) fn pipeline(
     };
     let blend_state = match blend {
         BlendMode::Opaque => wgpu::BlendState::REPLACE,
-        BlendMode::Alpha => wgpu::BlendState::ALPHA_BLENDING,
+        BlendMode::Alpha | BlendMode::AlphaDepth => wgpu::BlendState::ALPHA_BLENDING,
         BlendMode::Additive => {
             let add = wgpu::BlendComponent {
                 src_factor: wgpu::BlendFactor::SrcAlpha,
@@ -411,7 +411,7 @@ pub(crate) fn pipeline(
                 blend: Some(blend_state),
                 write_mask: wgpu::ColorWrites::ALL,
             })],
-            blend == BlendMode::Opaque,
+            matches!(blend, BlendMode::Opaque | BlendMode::AlphaDepth),
             None,
         ),
         Variant::Coverage | Variant::Shadow => ("fs_coverage", vec![], true, Some(blend)),

@@ -4584,3 +4584,28 @@ Reverses materials.md's M7 for functions ([materials](../design/materials.md) §
   warning, so trying another effect loses nothing.
 - **Particles in the menu is a list of effects**, not an empty emitter: `particles` has no default an emitter could load with.
 - A colour with an alpha is edited unmultiplied: picking one at alpha 0 made it black.
+
+## 2026-12-29: Emitters keep their particles through edits, and have an icon
+
+- **Owner:** particles shouldn't "restart when a value changes [...] the particles should keep their values". They did when a rate
+  needed more slots, or an effect got other settings. Now the ring is copied into a bigger one on the GPU, never made anew. A ring
+  doesn't shrink: a few empty slots cost less than another copy. And every edit did, in the live editor: the new scene's emitters
+  began while it was still hidden, so none were left to take over the old ones' particles. Emitters of a scene not drawn now wait.
+  (A test of an edit must draw frames between the editor's steps: `Session::scene` runs them all at once, which hid this.)
+- **Owner:** "give particles an icon in the scene viewer [...] like sparks": the scene editor's `icons` gives emitters one.
+- Icons write depth (`BlendMode::AlphaDepth`, made in code only, not a word in files): particles are drawn after sprites and
+  covered them. Drawing sprites last instead would have changed how games look.
+
+## 2026-12-29: An edited component is put on its entity
+
+- **Owner:** "vscode sends the edited component to the editor workstream and the editor emplaces it onto the entity (after which the
+  renderer picks it up and the renderer can decide how it wants to handle this, but the best thing to do is not to recreate any
+  resources unless it needs to)". Before, every edit had the whole scene made again from its text and swapped in, which
+  restarted everything that goes by entity, particles first.
+- `SceneCommand::Components { text, components }`. VS Code compares the text with the last it sent (`componentEdits`), so undo, typing
+  and gizmo drags go the same way as Properties. `text` comes too: ▶, ■ and a scene made again are from it.
+- **Made again still**, from the text: entities added, removed, renamed or reparented; tracks, behaviours and generators edited; a
+  component taken away; `PrefabInstance`, grids and brush overrides (what they made is there already). The emitters' hand-over
+  is for those.
+- An animated component's edit changes its `Animator`'s base (`with_base`), and the playhead makes the component from it.
+- Icons were given once; they now follow what they're of (a light's colour).

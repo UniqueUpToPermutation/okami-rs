@@ -408,6 +408,7 @@ fn a_scene_from_text_is_drawn_and_its_entities_moved_turned_and_scaled_with_the_
     csg_geometry_edit_picks_elements(&mut session);
     default_material(&mut session);
     icons_show(&mut session);
+    components_are_put_on_their_entities(&mut session);
     visualizers_in_play(&mut session);
     voxels_in_the_editor_and_play(&mut session);
     made_entities_are_picked_and_moved(&mut session);
@@ -1157,6 +1158,76 @@ fn default_material(session: &mut Session) {
         }
     }
     assert!(purple > 20 && orange > 20, "a purple and orange checker: {purple} purple, {orange} orange");
+}
+
+/// An edit of components (`components`) is put on the entities there are:
+/// nothing is made again, and what follows from them (an icon, an animated
+/// value) follows. What can't be is the scene made again from the text.
+fn components_are_put_on_their_entities(session: &mut Session) {
+    use okami_protocol::scene::ComponentEdit;
+    use okami_visual::{Transform, glam::Vec3, sprite::SpriteDraw, static_mesh::MeshDraw};
+
+    let scene = |cube: &str, light: &str, slider: &str| {
+        format!(
+            "[[entity]]\nname = \"camera\"\n[entity.Transform]\ntranslation = [0, 0, 4]\n[entity.Camera]\n\n\
+             [[entity]]\nname = \"cube\"\n[entity.Transform]\n[entity.MeshDraw]\n{cube}\n\n\
+             [[entity]]\nname = \"lamp\"\n{light}\n\
+             [[entity]]\nname = \"slider\"\n[entity.Transform]\n{slider}\n\n\
+             [[track]]\nentity = \"slider\"\nfield = \"Transform\"\nkeys = [{{ time = 0, translation = [1, 2, 3] }}]\n"
+        )
+    };
+    let mesh = |color: &str| format!("mesh = \"#cube.mesh\"\nmaterial = \"#cube.material\"\ncolor = {color}");
+    let (red, green, lamp) = (mesh("[1, 0, 0, 1]"), mesh("[0, 1, 0, 1]"), "[entity.Transform]\n[entity.Light]\ncolor = [1, 0, 0]\n");
+    assert_eq!(session.scene(&scene(&red, lamp, "scale = 1")), Ok(4));
+    session.render().unwrap();
+    session.render().unwrap();
+    let all = |s: &Session| (0..4).map(|i| s.entity(i).unwrap()).collect::<Vec<_>>();
+    let before = all(session);
+    let edit = |entity, component: &str, value: Option<&str>| ComponentEdit {
+        entity,
+        component: component.into(),
+        value: value.map(str::to_owned),
+    };
+    let send = |s: &mut Session, text: &str, components: Vec<ComponentEdit>| {
+        let said = s.command(SceneCommand::Components { text: text.into(), components });
+        (0..3).for_each(|_| drop(s.render().unwrap()));
+        said
+    };
+
+    let blue_lamp = lamp.replace("[1, 0, 0]", "[0, 0, 1]");
+    let edited = scene(&green, &blue_lamp, "scale = 2");
+    let light = edit(2, "Light", Some("color = [0, 0, 1]"));
+    let said = send(session, &edited, vec![edit(1, "MeshDraw", Some(&green)), light, edit(3, "Transform", Some("scale = 2"))]);
+    assert!(said.contains(&SceneEvent::Loaded { entities: 4 }), "{said:?}");
+    assert_eq!(all(session), before, "the same entities");
+    {
+        let world = session.world();
+        assert_eq!(world.get::<MeshDraw>(before[1]).unwrap().color.to_array(), [0.0, 1.0, 0.0, 1.0]);
+        assert_eq!(world.get::<SpriteDraw>(before[2]).unwrap().color.to_array(), [0.0, 0.0, 1.0, 1.0], "the lamp's icon too");
+        let slider = world.get::<Transform>(before[3]).unwrap();
+        assert_eq!((slider.scale, slider.translation), (Vec3::splat(2.0), Vec3::new(1.0, 2.0, 3.0)), "where its track has it, as big as the file says");
+    }
+
+    // One that doesn't load: said, and nothing changes.
+    let wrong = scene(&mesh("\"green\""), &blue_lamp, "scale = 2");
+    let said = send(session, &wrong, vec![edit(1, "MeshDraw", Some(&mesh("\"green\"")))]);
+    assert!(matches!(&said[..], [SceneEvent::Error { message }] if message.contains("cube")), "{said:?}");
+    assert_eq!(all(session), before);
+
+    // Played: what's on screen, from the text kept; and after it.
+    let color = |s: &Session| s.world().get::<MeshDraw>(s.entity(1).unwrap()).unwrap().color.to_array();
+    assert!(session.play());
+    session.stop_play();
+    session.render().unwrap();
+    assert_eq!(color(session), [0.0, 1.0, 0.0, 1.0], "the edit, though the scene was made again");
+
+    // Taken away: made again, without it (and its icon).
+    let before = all(session);
+    let dark = scene(&green, "[entity.Transform]\n", "scale = 2");
+    send(session, &dark, vec![edit(2, "Light", None)]);
+    let after = all(session);
+    assert_ne!(after, before);
+    assert!(session.world().get::<SpriteDraw>(after[2]).is_none());
 }
 
 /// An entity with an `EditorIcon` (here behind the cube) is drawn as it, in

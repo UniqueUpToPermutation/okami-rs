@@ -433,7 +433,7 @@ fn blend_name(material: &MaterialGraph) -> String {
     }
     match material.blend {
         okami_asset::BlendMode::Opaque => "opaque",
-        okami_asset::BlendMode::Alpha => "alpha",
+        okami_asset::BlendMode::Alpha | okami_asset::BlendMode::AlphaDepth => "alpha",
         okami_asset::BlendMode::Additive => "additive",
     }
     .to_owned()

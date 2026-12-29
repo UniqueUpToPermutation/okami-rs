@@ -11,8 +11,13 @@ use std::{
 use okami_block::{Block, In, Io, Out, Ports};
 use okami_content::Importer;
 use okami_visual::{RenderSceneGlobals, TimeFrom, View};
-use okami_ecs::{AssetStore, Despawn, Entity, PrefabInstance, Query, Prefab, PrefabBackend, PrefabImporter, Spawn, Store};
-use okami_protocol::scene::{SceneCommand, SceneEvent, TabCommand, TabEvent};
+use okami_ecs::{
+    Animator, AssetStore, ComponentRegistry, Despawn, DynamicStore, DynamicValue, Entity, Prefab, PrefabBackend, PrefabImporter, PrefabIndex,
+    PrefabInstance, Query, Spawn, Store,
+};
+use okami_protocol::scene::{ComponentEdit, SceneCommand, SceneEvent, TabCommand, TabEvent};
+use okami_sim::voxel::BrushOverride;
+use okami_visual::Transform;
 use okami_visual::okami_asset::{ContentPort, Resource, import::LoadContext};
 
 use super::{COMMANDS, EDITED, EditorTab, Edited, PLAY_PHASE, PerTab, Play, PlayPhase, commands_for, target_name};
@@ -74,6 +79,11 @@ impl SceneTextState {
 /// scene's globals, and the tab's camera shows it; while the tab is
 /// hidden (`visible`) the root is `Disabled`. `close` takes it away.
 ///
+/// An edit of components only (`components`: Properties, a gizmo's drag,
+/// undo) makes no new scene: each is put on the entity it's of, and what's
+/// drawn of it changes as a game's would (`emplace`). What can't be done
+/// so is the text placed anew, as above.
+///
 /// On ▶, and when the play stops, it makes the played tab's scene again
 /// from the text (the play's world is thrown away); texts that come while
 /// playing wait until then.
@@ -97,8 +107,24 @@ pub struct SceneText {
     /// Whose roots have their entities (an edit's scene is shown then).
     #[input]
     pub children: In<Query<(okami_ecs::Children,)>>,
+    /// Where each entity is in the file (an edited component's).
+    #[input]
+    pub indices: In<Query<(PrefabIndex,)>>,
+    #[input]
+    pub animators: In<Query<(Animator,)>>,
+    #[input]
+    pub overrides: In<Query<(BrushOverride,)>>,
     #[output]
     pub states: Out<Store<SceneTextState>>,
+    /// Components edited.
+    #[output]
+    pub components: Out<DynamicStore>,
+    /// Edited `Transform`s: typed, so their worlds are right the same step.
+    #[output]
+    pub moves: Out<Store<Transform>>,
+    /// Animators, with an edited component as what isn't animated of it.
+    #[output]
+    pub rebased: Out<Store<Animator>>,
     #[output]
     pub spawn: Out<Spawn>,
     #[output]
@@ -135,7 +161,13 @@ impl SceneText {
             tabs: In::default(),
             roots: In::default(),
             children: In::default(),
+            indices: In::default(),
+            animators: In::default(),
+            overrides: In::default(),
             states: Out::default(),
+            components: Out::default(),
+            moves: Out::default(),
+            rebased: Out::default(),
             spawn: Out::default(),
             prefabs: Out::default(),
             globals: Out::default(),
@@ -158,6 +190,63 @@ impl SceneText {
             None => load(),
         };
         loaded.map_err(|err| err.to_string())
+    }
+
+    /// Put `edits` on the entities they're of, in the scene on screen.
+    /// `false`, and nothing done, if that isn't the same as the text placed
+    /// anew: one taken away; a prefab placed (its entities are there
+    /// already); a grid or a brush's override (brushes made them); a value
+    /// that doesn't load (placing the text says what's wrong).
+    fn emplace(&self, io: &Io, state: &SceneTextState, edits: &[ComponentEdit]) -> bool {
+        if state.showing || state.edited.root.is_none() {
+            return false; // its entities aren't there yet
+        }
+        let (indices, animators, overrides) = (io.read(self.indices), io.read(self.animators), io.read(self.overrides));
+        let (animators, overrides) = (animators.view(), overrides.view());
+        let registry = ComponentRegistry::global().read().unwrap_or_else(|p| p.into_inner());
+        let mut values: Vec<(Entity, Box<dyn DynamicValue>)> = Vec::new();
+        let mut rebased: Vec<(Entity, Animator)> = Vec::new();
+        for ComponentEdit { entity, component, value } in edits {
+            let (Some(value), Some(make)) = (value, registry.maker(component)) else { return false };
+            let Some(entity) = state.edited.entity(&indices, *entity) else { return false };
+            if matches!(component.as_str(), "PrefabInstance" | "BrushOverride")
+                || registry.generates(component)
+                || overrides.get(entity).is_some()
+            {
+                return false;
+            }
+            let Ok(table) = toml::from_str::<toml::Table>(value) else { return false };
+            let made = self.load.reenter(state.path.as_deref(), || make(toml::Value::Table(table.clone())));
+            let Ok(mut made) = made else { return false };
+            made.map_entities_in(&mut |e| match e.generation() {
+                0 => state.edited.entity(&indices, e.index() as usize).unwrap_or(e),
+                _ => e,
+            });
+            // Animated: `playhead` makes it, from what the file has.
+            let Some((at, (animator,))) = animators.iter().find(|(_, (a,))| a.animates(entity, component)) else {
+                values.push((entity, made));
+                continue;
+            };
+            if indices.view().get(at).map(|(i,)| i.instance) != state.edited.root {
+                return false; // a placed prefab's own, from where it's placed
+            }
+            let known = rebased.iter().position(|(e, _)| *e == at);
+            let from = known.map_or(animator, |i| &rebased[i].1);
+            let Some(new) = from.with_base(entity, component, table) else { return false };
+            match known {
+                Some(i) => rebased[i].1 = new,
+                None => rebased.push((at, new)),
+            }
+        }
+        let (mut components, mut moves, mut animators) = (io.write(self.components), io.write(self.moves), io.write(self.rebased));
+        for (entity, value) in values {
+            match value.as_any().downcast_ref::<Transform>() {
+                Some(transform) => moves.set(entity, *transform),
+                None => components.set(entity, value),
+            }
+        }
+        rebased.into_iter().for_each(|(entity, animator)| animators.set(entity, animator));
+        true
     }
 
     /// Place `text`'s scene for the tab `(tab, id)`: a new root, the old one
@@ -219,11 +308,19 @@ impl Block for SceneText {
             let mut state = state.cloned().unwrap_or_default();
             let phase = play.of(id);
             let event = |event| TabEvent::new(id.clone(), event);
-            let mut closed = false;
+            let (mut closed, mut placed) = (false, false);
             for command in commands_for(&commands, id) {
-                match command {
-                    SceneCommand::Open { path } => state.path = path.clone(),
-                    SceneCommand::Close => closed = true,
+                let (text, path, edits) = match command {
+                    SceneCommand::Scene { text, path } => (text, path.as_ref(), None),
+                    SceneCommand::Components { text, components } => (text, None, Some(components)),
+                    SceneCommand::Open { path } => {
+                        state.path = path.clone();
+                        continue;
+                    }
+                    SceneCommand::Close => {
+                        closed = true;
+                        continue;
+                    }
                     SceneCommand::Visible { on } => {
                         state.hidden = !on;
                         if let Some(root) = state.edited.root {
@@ -232,39 +329,47 @@ impl Block for SceneText {
                                 false => io.write(self.disabled).set(root, okami_ecs::Disabled {}),
                             }
                         }
+                        continue;
                     }
-                    SceneCommand::Scene { text, path } => {
-                        // Another file: its own generators' outputs, and made anew.
-                        if let Some(path) = path
-                            && state.path.as_ref() != Some(path)
-                        {
-                            state.path = Some(path.clone());
-                            state.text = None;
+                    _ => continue,
+                };
+                // Another file: its own generators' outputs, and made anew.
+                if let Some(path) = path
+                    && state.path.as_ref() != Some(path)
+                {
+                    state.path = Some(path.clone());
+                    state.text = None;
+                }
+                if state.text.as_deref() == Some(text.as_str()) {
+                    events.push(event(SceneEvent::Loaded { entities: state.entities }));
+                    continue;
+                }
+                if phase.playing() {
+                    // Kept for when the play stops (edits are locked meanwhile).
+                    match self.read(state.path.as_deref(), text) {
+                        Ok((front, _)) => {
+                            state.text = Some(text.clone());
+                            events.push(event(SceneEvent::Loaded { entities: front.entities.len() }));
                         }
-                        if state.text.as_deref() == Some(text.as_str()) {
-                            events.push(event(SceneEvent::Loaded { entities: state.entities }));
-                            continue;
-                        }
-                        if phase.playing() {
-                            // Kept for when the play stops (edits are locked meanwhile).
-                            match self.read(state.path.as_deref(), text) {
-                                Ok((front, _)) => {
-                                    state.text = Some(text.clone());
-                                    events.push(event(SceneEvent::Loaded { entities: front.entities.len() }));
-                                }
-                                Err(message) => events.push(event(SceneEvent::Error { message })),
-                            }
-                            continue;
-                        }
-                        match self.place(io, (tab, id), &mut state, text, false, true) {
-                            Ok(entities) => {
-                                state.text = Some(text.clone());
-                                events.push(event(SceneEvent::Loaded { entities }));
-                            }
-                            Err(message) => events.push(event(SceneEvent::Error { message })),
-                        }
+                        Err(message) => events.push(event(SceneEvent::Error { message })),
                     }
-                    _ => {}
+                    continue;
+                }
+                if let Some(edits) = edits
+                    && !placed
+                    && self.emplace(io, &state, edits)
+                {
+                    state.text = Some(text.clone());
+                    events.push(event(SceneEvent::Loaded { entities: state.entities }));
+                    continue;
+                }
+                match self.place(io, (tab, id), &mut state, text, false, true) {
+                    Ok(entities) => {
+                        placed = true;
+                        state.text = Some(text.clone());
+                        events.push(event(SceneEvent::Loaded { entities }));
+                    }
+                    Err(message) => events.push(event(SceneEvent::Error { message })),
                 }
             }
             if closed {

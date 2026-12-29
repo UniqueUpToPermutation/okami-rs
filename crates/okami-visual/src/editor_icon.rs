@@ -83,6 +83,7 @@ icons! {
     DeviceCameraVideo "device-camera-video" '\u{EAD9}',
     Lightbulb "lightbulb" '\u{EA61}',
     Flame "flame" '\u{EAF2}',
+    SparkleFilled "sparkle-filled" '\u{EC21}',
     Music "music" '\u{EC1B}',
     Mic "mic" '\u{EC12}',
     Unmute "unmute" '\u{EB75}',

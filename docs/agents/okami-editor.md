@@ -117,7 +117,15 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
 **Parallel** (`EditorParallel`, between database load and store):
 
 - `scene uploader`: the scenes content loaded (nested prefabs), as the sim's.
-- `scene text` (`SceneText`): **a scene from text** is read as a file is
+- `scene text` (`SceneText`): **an edit of components only** (`components
+  { text, components }`) is put on the entities there are (`emplace`:
+  made by the registry's maker, staged in a `DynamicStore`, `Transform`s
+  typed): nothing is made again, and what follows from a component follows
+  its `Changed<T>` as in a game. An animated one changes its `Animator`'s
+  base instead (`with_base`; the playhead makes the component). Not so,
+  but the text placed anew: a component taken away, `PrefabInstance`,
+  `BrushOverride` (and what its entity has), types that `generate`
+  (grids), a value that doesn't load. **A scene from text** is read as a file is
   (`PrefabImporter::load`, through a `LoadContext` whose ports are
   content's; unsaved text never touches disk), registered as a scene made
   in code (`editor:scene/<n>`), its data set in the world's asset section
@@ -286,7 +294,8 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
   `time` shows the playhead again. Not from ▶ on.
 - `icons` (`Icons`): sprites for `EditorIcon`s, lights without one (a sun,
   a bulb, in their colour), voxel grids without one (`table`, a grid, at
-  the grid's origin: its cell 0's corner) and the scene's cameras (their
+  the grid's origin: its cell 0's corner), particle emitters without one
+  (sparks) and the scene's cameras (their
   own icon, else a camera), not for one within 1.5 units of the view's eye (from Home the
   view is there); not while playing (the game gets none).
 - `outline` (`Outline`, on top, 3 px): a box round each selected entity,

@@ -20,7 +20,8 @@ shader for the particle update as well as a material for the sprites."
   back in time doesn't move them back (they stand still until time is past where it was).
 - **`ParticlePrep`** counts the births (`rate` a second, `burst` once, when the emitter appears) and gives them the next slots of
   a ring in the emitter's buffer, the oldest particles'. The ring is big enough for the rate and the longest life, so there's no
-  list of free slots, and drawing it from the oldest on costs nothing. At most `MAX_PARTICLES` (65536) an emitter.
+  list of free slots, and drawing it from the oldest on costs nothing. A rate (or life) that needs more slots gets a bigger ring, the
+  particles there are copied over: no change of settings begins an emitter again (owner, 2026-12-29). At most `MAX_PARTICLES` (65536) an emitter.
 - **One compute pass a frame** runs each effect's shader: the newborn set up (a stream's spread through the frame and along the
   emitter's way, so a fast one leaves no clumps), the rest moved, and each written **as a sprite's instance** (`SpriteIn`). So the
   sprite pipelines draw them: any material of domain `sprite` works, and there's no new shader kind.
@@ -106,8 +107,10 @@ owner, 2026-12-29): real time between the frames drawn, at most 0.1 s a frame, w
 editor's `scene text` says so (not for ▶, where the scene's own time is back) and so do the inspector's previews. On that clock:
 
 - there is **one clock for every scene**, so an edit, which places the scene again, doesn't set materials back to 0;
-- an emitter placed again **goes on with the particles it had** (the nearest one gone in that frame, of the same effect, if its
-  settings still fit its slots);
+- an emitter **edited** is the same emitter (the editor puts the edited component on its entity, scene-editor.md), so its particles go
+  on; one placed again, by an edit that has its scene made again, **goes on with the particles it had** (the nearest one gone in that frame, of the same effect).
+  A scene that isn't drawn (`Disabled` on its root) begins none: an edit's new scene is in the world a few frames before it's
+  shown and the old one goes;
 - an effect that's **only a burst comes again**, half a second after it's over;
 - `Animated` (okami-visual) says which views would change by themselves, and the scene editor draws those at 60 a second instead
   of 2. A scene with nothing moving still idles.

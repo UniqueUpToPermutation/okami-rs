@@ -137,7 +137,7 @@ impl EditorIcons {
             Ok((texture, data)) => {
                 let path = format!("gen:editor-icon/{name}");
                 let texture = self.registry.insert(&self.textures, &path, texture, data);
-                let material = Material::new(self.shader.clone()).with_texture(texture).with_blend(BlendMode::Alpha);
+                let material = Material::new(self.shader.clone()).with_texture(texture).with_blend(BlendMode::AlphaDepth);
                 Some(material.insert(&self.registry, &self.materials, &path))
             }
             Err(err) => {
