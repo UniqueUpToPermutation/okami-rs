@@ -3128,8 +3128,10 @@ dependencies = [
  "okami-sim",
  "okami-visual",
  "okami-vscode",
+ "serde",
  "serde_json",
  "toml",
+ "toml_edit",
 ]
 
 [[package]]

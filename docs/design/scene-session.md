@@ -1,6 +1,7 @@
 # Design: the editor holds the scene
 
-**Status:** draft (2026-12-29), nothing built. Replaces decision E5 of [scene-editor.md](scene-editor.md) ("the `.scene.toml` is the
+**Status:** being built (2026-12-29). Step 1 in part: the scene as data, its edits, undo and the file written back (okami-editor
+`src/scene/`, `tests/scene_model.rs`); no block uses it yet. Replaces decision E5 of [scene-editor.md](scene-editor.md) ("the `.scene.toml` is the
 truth") while a scene is open, and `SceneCommand::Scene`/`Components` with their `text`.
 
 ## Owner's brief (2026-12-29)
@@ -56,6 +57,8 @@ A component that made other entities (`PrefabInstance`, a grid, an override's br
 else. `Csg` and face brushes do so already, by `Changed`.
 
 Generators' outputs are assets: a change to one builds and reloads that asset; the scene isn't touched.
+
+Deleting an entity takes its tracks too; one that a behaviour names is refused (the scene wouldn't load), saying which behaviour.
 
 ## 5. Undo and redo
 

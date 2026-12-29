@@ -583,3 +583,15 @@ nearest, so the entity stays under the pointer at any angle.
 - By hand: `OKAMI_EDITOR=scenes/main.scene.toml
   target/debug/okami-examples static_mesh`, JSON lines on stdin
   (`{"type":"request_snapshot"}` for its engine, as VS Code asks).
+
+## The scene as data (`src/scene/`)
+
+Step 1 of [scene-session](../design/scene-session.md), not used by a block yet:
+
+- `SceneModel`: entities by `SceneId` (`Authored`: name, parent, components as TOML tables), their order, and the file's other tables
+  (`parts`). `apply(&[Change])` does all or nothing and returns `Applied`: what changed, and the `Change`s that undo it.
+- `EditHistory`: those by step; edits with the last one's `step` join it.
+- `file::read`, `file::write(text, ids, scene)`: writing changes only values that differ, with `toml_edit`. `ids` are the entities the
+  file has, in order (from when it was read or last written).
+- `toml_edit` writes tables by their `position`, not by their place in the document: a table added in the middle is given the next
+  one's position, or it lands at the end.

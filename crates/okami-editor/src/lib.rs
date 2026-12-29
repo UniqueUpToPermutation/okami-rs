@@ -36,6 +36,7 @@ mod camera;
 mod gizmo;
 mod input;
 mod module;
+pub mod scene;
 pub mod thumbnails;
 
 use std::{
