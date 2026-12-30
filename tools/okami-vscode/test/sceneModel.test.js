@@ -148,6 +148,16 @@ test("fields of collision layers are given the project's; those a tool writes ar
   const grid = model.entityModel(scene([["grid", null, { VoxelGrid: 'cell = [1, 1, 1]\nchunk = [8, 8, 8]\ncells = "AQgAAA"', BrushSets: 'sets = ["blocks"]\npalette = { 1 = "block" }' }]]), 0);
   assert.deepEqual(model.withoutToolFields(grid, { VoxelGrid: ["cells"], BrushSets: ["palette"] }).components.map((c) => c.fields.map((f) => f.key)), [["cell", "chunk"], ["sets"]]);
   assert.deepEqual(model.withoutToolFields(grid, {}), grid);
+
+  // The Timeline's entities, each its icon in the scene tree.
+  const yard = scene([["yard", null, {}], ["lamp", 0, { Light: "" }], ["box", 0, {}], [null, null, { Camera: "" }]]);
+  assert.deepEqual(model.entityIcons(yard), { yard: "symbol-namespace", lamp: "lightbulb", box: "symbol-misc" });
+
+  // One the helper says is a colour is told so; a range changes nothing here.
+  const lamp = model.entityModel(scene([["lamp", null, { Lamp: "glow = [1, 0, 0]\npower = 2" }]]), 0);
+  const marked = model.withColors(lamp, { Lamp: { glow: { kind: "color" }, power: { kind: "range", min: 0, max: 5 } } });
+  assert.deepEqual(marked.components[0].fields.map((f) => f.color), [true, undefined]);
+  assert.deepEqual(model.withColors(lamp, {}), lamp);
 });
 
 test("an entity has the same icon in Properties as in the scene tree", () => {

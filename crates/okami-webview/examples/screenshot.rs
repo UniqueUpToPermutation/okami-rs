@@ -15,7 +15,7 @@
 //! ```
 //!
 //! `zoom=<factor>,<x>,<y>` with any graph (material, graph, machines,
-//! behaviours) zooms in on that point before the clicks.
+//! behaviours) zooms in on that point before the clicks. `right=x,y` is a right-click.
 //!
 //! `material` takes what `okami-content-builder --inspect` prints; `graph`
 //! an `EngineGraph` as JSON (what the extension's snapshot carries);
@@ -49,7 +49,7 @@ struct Shot {
     frames: u32,
     asked: bool,
     /// Points to click (logical pixels), one every few frames before the shot.
-    clicks: Vec<egui::Pos2>,
+    clicks: Vec<(egui::Pos2, egui::PointerButton)>,
     /// Zoom in by this much about this point first.
     zoom: Option<(f32, egui::Pos2)>,
 }
@@ -67,10 +67,10 @@ impl eframe::App for Shot {
         // Click k: moved there at frame 10 + 10k, pressed the next, let go the one after.
         let Some(k) = self.frames.checked_sub(10) else { return };
         let (click, step) = ((k / 10) as usize, k % 10);
-        let Some(&pos) = self.clicks.get(click) else { return };
+        let Some(&(pos, with)) = self.clicks.get(click) else { return };
         let button = |pressed| egui::Event::PointerButton {
             pos,
-            button: egui::PointerButton::Primary,
+            button: with,
             pressed,
             modifiers: egui::Modifiers::NONE,
         };
@@ -158,7 +158,14 @@ fn main() {
         "timeline" => {
             let mut app = TimelineApp::new();
             let file = std::path::Path::new(input).file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
-            app.receive(&serde_json::json!({ "type": "scene", "file": file, "text": json, "time": 0.5 }).to_string());
+            // The engine's own marks (some of them): the helper says them all.
+            let marks = serde_json::json!({
+                "Light": { "color": { "kind": "color" } },
+                "SpriteDraw": { "anchor": { "kind": "range", "min": 0, "max": 1 } },
+            });
+            app.receive(&serde_json::json!({ "type": "scene", "file": file, "text": json, "time": 0.5, "marks": marks,
+                "entity_icons": { "lamp": "lightbulb" },
+                "component_icons": { "Transform": "move", "Light": "lightbulb", "SpriteDraw": "file-media", "MeshDraw": "symbol-structure" } }).to_string());
             View::Timeline(Box::new(app))
         }
         "machines" => {
@@ -213,8 +220,14 @@ fn main() {
     let clicks = rest
         .iter()
         .filter(|a| !a.starts_with("zoom="))
-        .filter_map(|a| a.split_once(','))
-        .map(|(x, y)| egui::pos2(x.parse().expect("x"), y.parse().expect("y")))
+        .filter_map(|a| {
+            let (at, with) = match a.strip_prefix("right=") {
+                Some(at) => (at, egui::PointerButton::Secondary),
+                None => (a.as_str(), egui::PointerButton::Primary),
+            };
+            let (x, y) = at.split_once(',')?;
+            Some((egui::pos2(x.parse().expect("x"), y.parse().expect("y")), with))
+        })
         .collect();
     let shot = Shot { view, out: out.into(), frames: 0, asked: false, clicks, zoom };
     eframe::run_native("screenshot", options, Box::new(|_| Ok(Box::new(shot)))).expect("runs");

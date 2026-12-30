@@ -395,4 +395,16 @@ fn components_tell_editors_their_defaults() {
     let read: okami_asset::Transform = toml::Value::Table(table).try_into().unwrap();
     assert_eq!(read, okami_asset::Transform::default());
     assert!(registry.defaults("PrefabInstance").is_empty(), "none given");
+
+    // What its numbers mean, too; a mark that can't be is refused.
+    use okami_ecs::FieldMark;
+    registry.set_range("Spin", "speed", 0.0..=10.0).unwrap();
+    registry.set_color("Spin", "axis").unwrap();
+    let marks: Vec<_> = registry.marks("Spin").into_iter().collect();
+    assert_eq!(marks, [("axis".to_owned(), FieldMark::Color), ("speed".to_owned(), FieldMark::Range { min: 0.0, max: 10.0 })]);
+    assert!(registry.set_range("Spin", "sped", 0.0..=1.0).unwrap_err().to_string().contains("speed, axis"));
+    for range in [1.0..=1.0, 2.0..=1.0, 0.0..=f32::INFINITY, f32::NAN..=1.0] {
+        assert!(registry.set_range("Spin", "speed", range).is_err());
+    }
+    assert!(registry.set_color("Nothing", "x").is_err());
 }

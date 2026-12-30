@@ -14,13 +14,16 @@
 //            ──animation_edit { edit }───────▶ `animation`
 //            ──fps { fps }───────────────────▶ `fps`
 //            ──undo · redo───────────────────▶ the scene editor's undo
-//            ◀─scene { file, text, time, animation } · clear── whenever the editor or its scene changes (`text`: its tracks and animations)
+//            ◀─scene { file, text, time, animation, marks, entity_icons, component_icons } · clear── whenever the editor or its scene changes
+//                (`text`: its tracks and animations; `marks`: which fields are colours or have a range, from the helper;
+//                the icons: Codicons, the entities' as in the scene tree)
 "use strict";
 
 const vscode = require("vscode");
 const path = require("path");
 const { webviewHtml } = require("./webviewHtml");
 const sceneEditor = require("./sceneEditor");
+const sceneModel = require("./sceneModel");
 const sceneParts = require("./sceneParts");
 
 /** The scene's own tables it shows. */
@@ -63,7 +66,17 @@ function attach(view, log) {
       return;
     }
     const file = path.basename(editor.document.uri.fsPath);
-    post({ type: "scene", file, text: sceneEditor.partsOf(editor.document, PARTS), time: editor.time, animation: editor.animation });
+    const { copy } = editor.document.session;
+    post({
+      type: "scene",
+      file,
+      text: sceneEditor.partsOf(editor.document, PARTS),
+      time: editor.time,
+      animation: editor.animation,
+      marks: editor.fieldMarks,
+      entity_icons: copy ? sceneModel.entityIcons(copy) : {},
+      component_icons: editor.componentIcons,
+    });
     // What the content browser asked to see, once this scene is shown.
     const asked = ready ? sceneParts.take("animation", editor.document.uri.fsPath) : null;
     if (asked !== null) post({ type: "show", name: asked });

@@ -70,6 +70,8 @@ R1. **A behaviour is a component, and its fields its variables.** So
     of a graph is two entities, or one behaviour with a list.
 R2. **`#[state]`** marks a field that's the behaviour's own memory: editors
     don't show it. (A scene file may still have it: a dump does.)
+    `#[range(0.0..=1.0)]` and `#[color]` say what its numbers mean, for the
+    Timeline ([timeline](timeline.md) T12).
 R3. **The same scheduling as graphs**: `RunBehaviours`' waves
     ([behaviours](behaviours.md) §4). It reads the world as the step began, what it
     does lands at the step's end, a signal is heard in the next wave, and graphs and Rust signal

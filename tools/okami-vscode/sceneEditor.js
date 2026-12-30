@@ -88,6 +88,8 @@ const PLAYING = "The scene is playing: stop it (■ in the scene editor's toolba
  *   behaviourBlocks: any[] | null,
  *   tags: string[],
  *   signals: {name: string, doc?: string}[] | null,
+ *   fieldMarks: import("./sceneModel").FieldMarks,
+ *   componentIcons: Record<string, string>,
  *   gameEnums: Record<string, {name: string, doc?: string}[]> | null,
  *   componentFields: Record<string, string[]>,
  * }} SceneEditor
@@ -236,8 +238,6 @@ function attach(context, panel, document, dir, rel, file, log) {
   let defaults = {};
   /** The scene's particle effects' settings, by path (`effects`): shown under their emitters. @type {Record<string, import("./sceneModel").EffectInfo>} */
   let effects = {};
-  /** Its components' icons (Codicon names), for Properties. @type {Record<string, string>} */
-  let componentIcons = {};
   /** Its components' fields a tool writes (Properties leaves them out). @type {Record<string, string[]>} */
   let toolFields = {};
   // The project's collision layers (names, each one's row of the matrix)
@@ -468,6 +468,8 @@ function attach(context, panel, document, dir, rel, file, log) {
     behaviourBlocks: null,
     tags: [],
     signals: null,
+    fieldMarks: {},
+    componentIcons: {},
     gameEnums: null,
     componentFields: {},
   };
@@ -557,11 +559,11 @@ function attach(context, panel, document, dir, rel, file, log) {
       type: "entity",
       source: source.key,
       model: model && {
-        ...sceneModel.withLayers(withChoices(sceneModel.withEffects(withSets(sceneModel.withoutToolFields(sceneModel.withNotes(model, toolFields, defaults), toolFields)), effects, file), choices), layerFields, collisionLayers),
+        ...sceneModel.withLayers(withChoices(sceneModel.withEffects(sceneModel.withColors(withSets(sceneModel.withoutToolFields(sceneModel.withNotes(model, toolFields, defaults), toolFields)), editor.fieldMarks), effects, file), choices), layerFields, collisionLayers),
         file: path.basename(file),
         scene: file,
         available: components,
-        component_icons: componentIcons,
+        component_icons: editor.componentIcons,
         rust_behaviours: rustBehaviours,
         // Load errors are notifications now (notify.js), not shown here.
         error: null,
@@ -617,7 +619,7 @@ function attach(context, panel, document, dir, rel, file, log) {
             rustBehaviours = Array.isArray(event.rust_behaviours) ? event.rust_behaviours : [];
             choices = event.choices && typeof event.choices === "object" ? event.choices : {};
             defaults = event.defaults && typeof event.defaults === "object" ? event.defaults : {};
-            componentIcons = event.component_icons && typeof event.component_icons === "object" ? event.component_icons : {};
+            editor.componentIcons = event.component_icons && typeof event.component_icons === "object" ? event.component_icons : {};
             toolFields = event.tool_fields && typeof event.tool_fields === "object" ? event.tool_fields : {};
             collisionLayers = sceneModel.layersInfo(event.collision_layers);
             layerFields = event.layer_fields && typeof event.layer_fields === "object" ? event.layer_fields : {};
@@ -630,6 +632,7 @@ function attach(context, panel, document, dir, rel, file, log) {
             editor.tags = Array.isArray(event.tags) ? event.tags : [];
             editor.signals = Array.isArray(event.signals) ? event.signals : null;
             editor.gameEnums = event.game_enums ?? null;
+            editor.fieldMarks = event.field_marks && typeof event.field_marks === "object" ? event.field_marks : {};
             editor.componentFields = Object.fromEntries(
               components.map((c) => [c, (Array.isArray(defaults[c]) ? defaults[c] : []).map((/** @type {any} */ d) => d.field)]),
             );

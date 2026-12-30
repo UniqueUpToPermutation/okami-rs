@@ -29,7 +29,7 @@ fn data(mut item: ItemStruct) -> Result<Tokens> {
     let Fields::Named(fields) = &mut item.fields else {
         return Err(Error::new_spanned(&item.ident, "a behaviour's fields have names: `struct Name { ... }`, or `struct Name {}`"));
     };
-    let (mut names, mut state) = (Vec::new(), Vec::new());
+    let (mut names, mut state, mut marks) = (Vec::new(), Vec::new(), Vec::new());
     for field in &mut fields.named {
         let name = field.ident.clone().expect("named");
         let before = field.attrs.len();
@@ -37,6 +37,21 @@ fn data(mut item: ItemStruct) -> Result<Tokens> {
         if field.attrs.len() != before {
             state.push(name.to_string());
         }
+        for attr in &field.attrs {
+            if attr.path().is_ident("color") {
+                attr.meta.require_path_only()?;
+                let key = name.to_string();
+                marks.push(quote!((#key, ::okami_sim::okami_ecs::FieldMark::Color)));
+            } else if attr.path().is_ident("range") {
+                let range: syn::ExprRange = attr.parse_args()?;
+                let (Some(min), syn::RangeLimits::Closed(_), Some(max)) = (&range.start, &range.limits, &range.end) else {
+                    return Err(Error::new_spanned(range, "#[range(...)] takes both ends: `#[range(0.0..=1.0)]`"));
+                };
+                let key = name.to_string();
+                marks.push(quote!((#key, ::okami_sim::okami_ecs::FieldMark::Range { min: #min, max: #max })));
+            }
+        }
+        field.attrs.retain(|attr| !attr.path().is_ident("color") && !attr.path().is_ident("range"));
         names.push(name);
     }
     let ident = &item.ident;
@@ -58,6 +73,7 @@ fn data(mut item: ItemStruct) -> Result<Tokens> {
 
         impl ::okami_sim::BehaviourData for #ident {
             const STATE: &'static [&'static str] = &[#(#state),*];
+            const MARKS: &'static [(&'static str, ::okami_sim::okami_ecs::FieldMark)] = &[#(#marks),*];
             const DOC: &'static str = #doc;
         }
     })

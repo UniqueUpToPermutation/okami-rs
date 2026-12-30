@@ -464,6 +464,8 @@ impl CollisionLayersInfo {
 /// The helper → the scene editor.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
+// (`Ready` is big, but said once by a helper.)
+#[allow(clippy::large_enum_variant)]
 pub enum SceneEvent {
     /// Up: every component name scene files can use in this program, and
     /// for each its fields that take one of a list of words (an enum, like
@@ -483,6 +485,10 @@ pub enum SceneEvent {
         /// show them.
         #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
         tool_fields: BTreeMap<String, Vec<String>>,
+        /// For each component that has them, what its fields' numbers mean
+        /// (a colour, a range): the Timeline draws them by it.
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        field_marks: FieldMarks,
         /// The components' icons, those that have one: VS Code's
         /// (Codicons), by name. Shown beside them in Properties.
         #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -890,6 +896,19 @@ pub struct EffectInfo {
     pub rate: String,
     /// What an emitter's `values` can set, each at the effect's own value.
     pub values: Vec<FieldDefault>,
+}
+
+/// Components' marked fields, by component and field ([`SceneEvent::Ready`]).
+pub type FieldMarks = BTreeMap<String, BTreeMap<String, FieldMark>>;
+
+/// What a field's numbers mean (okami-ecs's `FieldMark`).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum FieldMark {
+    /// A colour: linear RGB or RGBA.
+    Color,
+    /// Normally from `min` to `max`.
+    Range { min: f32, max: f32 },
 }
 
 /// A component field's default ([`SceneEvent::Ready`]).

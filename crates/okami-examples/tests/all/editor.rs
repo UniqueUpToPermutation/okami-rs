@@ -256,6 +256,10 @@ fn a_scene_from_text_is_drawn_and_its_entities_moved_turned_and_scaled_with_the_
     // isn't told of them.
     assert_eq!(okami_editor::tool_fields()["VoxelGrid"], ["cells", "channels"]);
     assert_eq!(okami_editor::tool_fields()["BrushSets"], ["palette"]);
+    use okami_protocol::scene::FieldMark;
+    let marks = okami_editor::field_marks();
+    assert_eq!(marks["Light"]["color"], FieldMark::Color);
+    assert_eq!(marks["SpriteDraw"]["anchor"], FieldMark::Range { min: 0.0, max: 1.0 });
     every_component_has_an_icon();
     let grid: Vec<_> = okami_editor::defaults()["VoxelGrid"].iter().map(|d| d.field.clone()).collect();
     assert!(!grid.iter().any(|f| f == "sets" || f == "cells"), "{grid:?}");

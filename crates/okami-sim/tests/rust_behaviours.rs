@@ -28,7 +28,10 @@ enum Signal {
 #[behaviour]
 #[derive(Debug)]
 struct Door {
+    #[range(-1.0..=10.0)]
     wait: f32,
+    #[color]
+    light: Vec3,
     #[state]
     open: bool,
     #[state]
@@ -37,7 +40,7 @@ struct Door {
 
 impl Default for Door {
     fn default() -> Self {
-        Self { wait: 1.0, open: false, times: 0 }
+        Self { wait: 1.0, light: Vec3::ONE, open: false, times: 0 }
     }
 }
 
@@ -361,4 +364,13 @@ show = { op = "set", component = "Transform", field = "translation", value = { o
     (0..4).for_each(|_| ws.step());
     let a = named(&ecs, "a");
     assert_eq!(ecs.world().get::<Transform>(a).unwrap().translation, Vec3::new(2.0, 3.0, 0.0));
+}
+
+/// `#[range]` and `#[color]` say what a field's numbers mean, for editors.
+#[test]
+fn a_behaviours_marked_fields() {
+    use okami_ecs::FieldMark;
+    use okami_sim::BehaviourData;
+    assert_eq!(Door::MARKS, [("wait", FieldMark::Range { min: -1.0, max: 10.0 }), ("light", FieldMark::Color)]);
+    assert_eq!(Door::STATE, ["open", "times"]);
 }

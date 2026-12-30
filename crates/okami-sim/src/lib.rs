@@ -153,6 +153,7 @@ pub use {okami_ecs, serde};
 /// #[behaviour]
 /// pub struct Door {
 ///     /// Seconds it stays open.
+///     #[range(0.0..=10.0)]
 ///     pub open_for: f32,
 ///     #[state]
 ///     open: bool,
@@ -185,7 +186,9 @@ pub use {okami_ecs, serde};
 /// `[entity.Door]`, with `open_for = 3.0` or whatever else isn't as its `Default` has it.
 ///
 /// **The struct** is a component. Its fields are the behaviour's variables, each something it can
-/// [`Keep`]; those marked `#[state]` are for itself, and editors don't show them. It gets `Clone`, `PartialEq`,
+/// [`Keep`]; those marked `#[state]` are for itself, and editors don't show them. `#[range(0.0..=10.0)]` says what
+/// a number (or each of a vector's) is normally within, and `#[color]` that a `Vec3` or `Vec4` is a colour: the
+/// Timeline draws one's animation as a curve, the other's as a gradient. It gets `Clone`, `PartialEq`,
 /// `Serialize`, `Deserialize` and `Component` from this; `Default` is for you to write or derive.
 ///
 /// **Its functions** are `fn name(&mut self, cx: &mut Cx, ...)`. `#[on(...)]` says what calls one: `start` (once, first),

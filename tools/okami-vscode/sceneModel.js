@@ -114,6 +114,16 @@ function entityIcon(components, children) {
 }
 
 /**
+ * Every named entity's icon, by name (the Timeline names a track's entity).
+ * @param {SceneCopy} copy @returns {Record<string, string>}
+ */
+function entityIcons(copy) {
+  const parents = new Set([...copy.entities.values()].map((e) => e.parent));
+  const named = [...copy.entities.values()].filter((e) => e.name);
+  return Object.fromEntries(named.map((e) => [e.name, entityIcon(e.components.map((c) => c.name), parents.has(e.id))]));
+}
+
+/**
  * Entity `id` as the Properties view shows it; null: there's none.
  * @param {SceneCopy | null} copy @param {number | null} id
  * @param {string} [animation] the one whose tracks count as animating it (any: `undefined`)
@@ -214,6 +224,26 @@ function withNotes(model, toolFields, defaults) {
       return { ...component, note: `${count} ${count === 1 ? mesh[1] : mesh[2]}, edited in the viewport` };
     }
     return Array.isArray(defaults[component.name]) ? { ...component, note: "" } : component;
+  });
+  return { ...model, components };
+}
+
+/**
+ * What fields' numbers mean, by component and field, as the helper's
+ * `ready` gives them (`field_marks`).
+ * @typedef {Record<string, Record<string, { kind: string, min?: number, max?: number }>>} FieldMarks
+ */
+
+/**
+ * `model` with each field marked a colour saying so (`color`), for a swatch.
+ * @template {{ components: { name: string, fields: { key: string }[] }[] }} M
+ * @param {M} model @param {FieldMarks} marks @returns {M}
+ */
+function withColors(model, marks) {
+  const components = model.components.map((component) => {
+    const marked = marks[component.name];
+    if (!marked) return component;
+    return { ...component, fields: component.fields.map((f) => (marked[f.key]?.kind === "color" ? { ...f, color: true } : f)) };
   });
   return { ...model, components };
 }
@@ -593,7 +623,9 @@ module.exports = {
   behaviourInfo,
   behaviourRuns,
   entityIcon,
+  entityIcons,
   withoutToolFields,
+  withColors,
   withNotes,
   layersInfo,
   withLayers,

@@ -48,6 +48,22 @@ T10. **The frame rate is the scene's** (`[timeline] fps`, default 24; "or
     and the Timeline **snaps** them and the playhead to its frames, on by
     default.
 T11. The Timeline's names column is resizable.
+T12. **A field marked with a range shows its curve in its row, and a colour
+    its gradient** (2026-12-30: "for fields that are marked as having a
+    finite range, I would like to be able to see the animation curve in the
+    timeline as one might see an automation curve in a DAW. For vec4
+    quantities that are marked as colors, please show a gradient"). **Any
+    single number gets a curve**: over its range if it's marked with one,
+    else over what it goes through in the animation ("we'll just use the
+    range of the quantity over the animation. But if range is set, then it
+    should use that range").
+
+T13. **Entities and the components in them open and close** in the Timeline
+    (2026-12-30: "make it so that I can expand entities and components
+    within those entities"), each with its icon: an entity's as in the
+    scene tree, a component's as in Properties, a field's by its type.
+T14. **A track is deleted from its right-click menu** (2026-12-30), on its
+    name or its lane; on a key, the menu deletes the key too. No button a row.
 
 ## 1. The file (Proposal)
 
@@ -190,8 +206,9 @@ every one at that time.
   animation of the active scene editor at a time, picked in its bar, where
   it's also added, renamed (its tracks follow), deleted (with its tracks),
   and its length (auto: its last key), loop and autoplay set; the scene's
-  frame rate and **Snap** (on by default). Its tracks a row each grouped by
-  entity (a `Transform` row lists its parts), keys as diamonds, a line
+  frame rate and **Snap** (on by default). Its tracks a row each, under their
+  component's row and that under its entity's: a click on either closes or opens it
+  (all start open; closed, its lane shows where its tracks have keys) (a `Transform` row lists its parts), keys as diamonds, a line
   between keys when `linear`, a bar when `constant`, a time ruler (seconds, frames when zoomed in; frame ticks when there's room, shaded
   past the length) with the playhead (drag to scrub), play/pause (Space;
   round again at the length when looping, else stopping there; ←/→ a
@@ -203,6 +220,19 @@ every one at that time.
   a row. The names column's edge drags. A track that doesn't check shows
   why on its row. A scene newly shown opens on the editor's animation if
   the file has it, else its first.
+- **Curves and gradients** (T12). The marks are the component registry's
+  (`set_range(component, field, 0.0..=1.0)`, `set_color(component, field)`;
+  on a Rust behaviour's field, `#[range(0.0..=1.0)]`, `#[color]`), sent in
+  the helper's `ready { field_marks }`. They say how to show a field, not
+  what it may be: a value outside still loads, and is drawn at the lane's
+  edge. A curve's row is taller: a line, filled
+  under it, with its keys on it (a vector with a range: a line each for x, y, z and w,
+  keys in the middle; one without: only its keys), the ends' values at the right. A colour, RGB or
+  RGBA, is its gradient as the screen shows it, over a checkerboard where
+  see-through. A field with `color` in its name counts as one unmarked, as
+  Properties has it. Both are sampled with okami-animation, so they are what
+  plays, and follow a key as it's dragged. True or false, and a
+  `Transform`, show only their keys.
 - **The animation picked is the scene editor's** (beside its playhead):
   the helper draws that animation, and keying from Properties and the
   gizmo goes into it (a value is "animated" there if it has a track in
@@ -234,7 +264,7 @@ every one at that time.
 
 ## 6. Not yet
 
-Curve view with handle editing; tracks on nested prefabs' entities; beats
+Dragging a key up and down its curve; a curve view with handle editing; tracks on nested prefabs' entities; beats
 as a clock; events/markers; blending several tracks on one field;
 animating other types (integers, assets) with `constant` keys.
 
