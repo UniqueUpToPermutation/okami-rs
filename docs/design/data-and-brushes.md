@@ -1,6 +1,6 @@
 # Data components, brush sets, CSG
 
-Draft plan, 2026-12-30: nothing built. One model under the voxel and pixel
+Decided, 2026-12-30 (§6): nothing built. One model under the voxel and pixel
 brushes ([brushes](brushes.md), [2d](2d.md)), the content brushes
 ([content-brushes](content-brushes.md)) and the CSG face brushes
 ([csg](csg.md)), which today are two separate runtimes.
@@ -128,9 +128,14 @@ pub struct Brush { kind: Arc<str>, properties: toml::Table }
 | Data | Set brushes run on |
 |---|---|
 | Pixels, voxels | The changed cells, and painted cells within their type's `reach` (as today) |
-| Faces | Changed faces (a corner moved, the outline or number changed), and those across an edge from one |
-| Edges | Changed edges, and those sharing a vertex |
-| Points | Changed points, and those joined by an edge; alone, only themselves |
+| Faces | Changed faces (added, a corner moved, the outline or a channel changed), and those across an edge from one |
+| Edges | Changed edges (added, an end moved, a channel changed), and those sharing an end with one |
+| Points | Changed points (added, moved, a channel changed), and those joined to one by an edge; without edges, only themselves |
+
+The number is a channel too. What's removed loses what it made, and its
+neighbours run again. **Point, edge and face brush types have a `reach`** like
+the grids': 1, their neighbours, unless they say 0, only themselves (a lamp on
+each point needn't look around; a fence's joints must).
 
 Only the matching **items** run again, not every item with that number,
 unless the brush is over `All`.
@@ -240,10 +245,8 @@ changed), edge smoothing, navigation graphs as point and edge data.
 
 - **Face brushes are a palette on the `Csg`**, its children's faces storing
   numbers (§4).
+- **A brush triggered again may keep what it made** (`Output::Keep`, §3).
+- **Edges and points trigger as grids and faces do**: what changed and its
+  immediate neighbours, by §3's table, each type with a `reach`.
 
-## 7. To decide (owner)
-
-1. **`Keep`:** may a brush leave what it made (this plan), or is output always
-   replaced, and state like a crate's position kept elsewhere?
-2. **Edges and points:** are the trigger rules in §3's table right? The brief
-   gives them only for grids and faces.
+Nothing open.

@@ -4543,3 +4543,17 @@ Reverses materials.md's M7 for functions ([materials](../design/materials.md) §
 - **Scenes keep their own generators** (owner, asked).
 - Agent's choice: a file making one asset is named by its path alone, else `blocks/player.mesh.toml#player.mesh` says it three
   times. In a node's input, another file's texture is still named by part; a texture parameter's default may be a path alone.
+
+## 2026-12-30: One model for brushes: data components and brush sets
+
+Owner's model, planned in [data-and-brushes](../design/data-and-brushes.md); nothing built yet.
+
+- **Owner:** data components (points, edges, faces, pixel and voxel grids) with channels; a brush a function from a scene and what
+  changed to a frame delta; a brush set numbers its brushes, a global brush has no number; a CSG object's children composed into a
+  mesh on it, which its brushes run on.
+- **Face brushes are a palette on the `Csg`** (owner, asked), its children's faces storing numbers, as grids do. Turns round
+  2026-12-24's brushes inline on faces ([csg](../design/csg.md), decision 5): one edit changes every face with a brush.
+- **A brush triggered again may keep what it made** (owner, asked): a crate pushed stays pushed when a neighbour changes, so brushes
+  aren't quite pure functions.
+- **Edges and points trigger their neighbours too** (owner, asked): edges sharing an end, points joined by an edge; a joint needs
+  both sides. A type may say it doesn't look (`reach` 0).

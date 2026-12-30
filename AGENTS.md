@@ -272,6 +272,10 @@ cargo doc -p okami-visual --no-deps --open           # browse the public API
   each face of the solid keeps its identity and is finished by a face brush (the brush-type
   system; first the `material` type: one mesh per material, planar UVs); a triangle-mesh collider
   by default
+- [design/data-and-brushes.md](docs/design/data-and-brushes.md): **data components, brush sets, CSG** (decided,
+  2026-12-30; nothing built): one model under the grids' and the CSG faces' brushes: points, half-edge
+  edges and faces, and grids as components with channels; a brush set numbers brushes, global brushes have
+  no number; what a change triggers, by data type; the CSG's composite mesh kept on the `Csg`, its face brushes a palette there
 - [design/tags.md](docs/design/tags.md): **tags** (built, 2026-12-11): the project's collection, hash
   sets of entities in the world, `child { tag }` in behaviours
 - [design/projects.md](docs/design/projects.md): **projects with okami as a submodule** (built,
