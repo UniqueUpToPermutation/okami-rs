@@ -499,38 +499,102 @@ mod tests {
         checked("two boxes sharing a corner", &CsgSolid::build(&[cuboid(1, [1.0; 3], [0.0; 3], Union), cuboid(2, [1.0; 3], [1.0; 3], Union)], 1.0 / 64.0));
     }
 
-    /// Boxes and wedges anywhere, turned and combined anyhow. (A few of these
-    /// solids have gaps, most with an intersection: `CsgSolid::build`'s to mend.)
-    #[test]
-    fn any_solid_is_a_mesh() {
-        let mut seed = 7u32;
+    /// How a random solid's primitives are placed.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Placing {
+        /// Whole sizes and places, so that faces and edges coincide.
+        Coarse,
+        /// Turned anyhow, corners where that puts them.
+        Turned,
+        /// Turned, corners then snapped to the grid, which bends their faces.
+        Snapped,
+        /// Turned a hair and snapped: faces almost coincide.
+        AlmostStraight,
+    }
+
+    /// Boxes and wedges anywhere, combined anyhow.
+    fn random_primitives(seed: u32, placing: Placing) -> Vec<CsgPrimitive> {
+        let mut state = seed.wrapping_mul(2_654_435_761).wrapping_add(12_345 + placing as u32 * 77);
         let mut random = move |most: f32| {
-            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-            (seed >> 8) as f32 / (1 << 24) as f32 * most
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (state >> 8) as f32 / (1 << 24) as f32 * most
         };
-        for round in 0..400 {
-            let primitives: Vec<CsgPrimitive> = (0..2 + round % 7)
-                .map(|id| {
-                    let mut three = |most: f32| Vec3::new(random(most), random(most), random(most));
-                    // Half of them on a coarse grid, so that faces and edges coincide.
-                    let coarse = round % 2 == 0;
-                    let place = |v: Vec3| if coarse { v.round() } else { v };
-                    let (size, at) = (place(three(3.0)).max(Vec3::ONE), place(three(4.0)));
-                    let turn = if coarse { Quat::IDENTITY } else { Quat::from_scaled_axis(three(3.0)) };
-                    let shape = if random(1.0) < 0.7 { PrimitiveShape::Box { size } } else { PrimitiveShape::Wedge { size } };
-                    let op = match random(1.0) {
-                        _ if id == 0 => Union,
-                        r if r < 0.6 => Union,
-                        r if r < 0.9 => Subtract,
-                        _ => Intersect,
-                    };
-                    CsgPrimitive { id, shape, transform: Mat4::from_rotation_translation(turn, at), op }
-                })
-                .collect();
-            // Turned ones not snapped to a grid: that bends their faces, and
-            // `CsgSolid::build` may then never end (found by this test).
-            let solid = CsgSolid::build(&primitives, if round % 2 == 0 { 1.0 / 64.0 } else { 0.0 });
-            checked(&format!("round {round}"), &solid);
+        (0..2 + u64::from(seed % 7))
+            .map(|id| {
+                let mut three = |most: f32| Vec3::new(random(most), random(most), random(most));
+                let whole = matches!(placing, Placing::Coarse | Placing::AlmostStraight);
+                let place = |v: Vec3| if whole { v.round() } else { v };
+                let (size, at) = (place(three(3.0)).max(Vec3::ONE), place(three(4.0)));
+                let turn = match placing {
+                    Placing::Coarse => Quat::IDENTITY,
+                    Placing::Turned | Placing::Snapped => Quat::from_scaled_axis(three(3.0)),
+                    Placing::AlmostStraight => Quat::from_scaled_axis(three(0.02)),
+                };
+                let shape = if random(1.0) < 0.7 { PrimitiveShape::Box { size } } else { PrimitiveShape::Wedge { size } };
+                let op = match random(1.0) {
+                    _ if id == 0 => Union,
+                    r if r < 0.6 => Union,
+                    r if r < 0.9 => Subtract,
+                    _ => Intersect,
+                };
+                CsgPrimitive { id, shape, transform: Mat4::from_rotation_translation(turn, at), op }
+            })
+            .collect()
+    }
+
+    /// Whether `p` is in the solid `primitives` make, by their shapes alone;
+    /// none within 0.03 of a surface (snapping may have moved it).
+    fn inside(primitives: &[CsgPrimitive], p: Vec3) -> Option<bool> {
+        let (mut filled, mut cut) = (false, false);
+        for primitive in primitives {
+            let p = primitive.transform.inverse().transform_point3(p);
+            let size = primitive.shape.size();
+            let mut depth = (size * 0.5 - p.abs()).min_element();
+            if let PrimitiveShape::Wedge { .. } = primitive.shape {
+                depth = depth.min(-Vec3::new(0.0, size.z, size.y).normalize().dot(p));
+            }
+            if depth.abs() < 0.03 {
+                return None;
+            }
+            match primitive.op {
+                Union => filled |= depth > 0.0,
+                Subtract => cut |= depth > 0.0,
+                Intersect => cut |= depth < 0.0,
+            }
+        }
+        Some(filled && !cut)
+    }
+
+    /// How many times more a ray from `p` leaves the solid than enters it.
+    fn windings(solid: &CsgSolid, p: Vec3) -> i32 {
+        let (from, along) = (p.as_dvec3(), glam::DVec3::new(0.5377, 0.7133, 0.4491));
+        let crossings = solid.polygons.iter().map(|polygon| {
+            let facing = polygon.plane.normal.dot(along);
+            let t = (polygon.plane.w - polygon.plane.normal.dot(from)) / facing;
+            if t.is_finite() && t > 0.0 && polygon.contains(from + along * t) { facing.signum() as i32 } else { 0 }
+        });
+        crossings.sum()
+    }
+
+    /// Any solid is closed, a mesh, and in the right places. (The one kind
+    /// found that isn't: a turned primitive only a grid step or two across,
+    /// which snapping folds flat, so that it's no solid itself.)
+    #[test]
+    fn any_solid_is_a_closed_mesh() {
+        for placing in [Placing::Coarse, Placing::Turned, Placing::Snapped, Placing::AlmostStraight] {
+            for seed in 0..500 {
+                let name = format!("{placing:?} {seed}");
+                let primitives = random_primitives(seed, placing);
+                let solid = CsgSolid::build(&primitives, if placing == Placing::Turned { 0.0 } else { 1.0 / 64.0 });
+                assert_eq!(gaps(&solid), 0, "{name}: closed");
+                checked(&name, &solid);
+                for i in 0..64u8 {
+                    let p = Vec3::new((i % 4) as f32, (i / 4 % 4) as f32, (i / 16) as f32) * 1.13 + 0.31;
+                    if let Some(inside) = inside(&primitives, p) {
+                        assert_eq!(windings(&solid, p), i32::from(inside), "{name}: at {p}");
+                    }
+                }
+            }
         }
     }
 

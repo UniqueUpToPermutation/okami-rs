@@ -102,12 +102,14 @@ faces.slope = { type = "material", material = "materials/planks.material.toml", 
 
 okami-geometry, plain data (glam), no ECS:
 
-- A primitive is **convex: a set of planes** (6 for a box, 5 for a wedge),
-  each plane tagged with its face's id `(primitive, face)`, in the CSG
+- A primitive is **its faces as convex polygons** (6 for a box, 5 for a
+  wedge; two triangles for one that snapping bends), each tagged with its
+  face's id `(primitive, face)`, in the CSG
   object's space (the primitive's `Transform` relative to the object).
-- **Polygons and a BSP** (the classic csg.js method): each primitive's
-  faces as convex polygons; union, subtract and intersect by clipping
-  polygons against the other's BSP. **f64**, positions snapped to the
+- **Polygons and BSPs**: each primitive's faces cut by the BSPs of the
+  others, and kept where there's solid on one side alone (first built
+  with csg.js's clipping of one solid by another; see "Closed, and
+  always finished"). **f64**, positions snapped to the
   object's `grid`, a plane epsilon; split polygons keep their face id, so
   every output polygon knows the face it came from.
 - Output: `CsgSolid { faces: Vec<SolidFace> }`, a `SolidFace` per face id
@@ -212,18 +214,44 @@ Tangents from the projection, for normal maps.
   `CsgSolid::build(&primitives, grid)` → `polygons` (`CsgPolygon {
   vertices, plane, face: FaceId { primitive, face } }`), `faces()` (by
   face id), `triangles()` (`CsgTriangle`), `volume()`.
-- csg.js's operations on an arena BSP (nodes in a `Vec`, explicit stacks),
-  f64, `PLANE_EPSILON` 1e-6. Faces oriented away from the primitive's
+- An arena BSP per primitive (nodes in a `Vec`, explicit stacks), f64,
+  on a plane within 1e-9 when corners are snapped, `PLANE_EPSILON` (1e-6,
+  as transforms are f32s) when they aren't. Faces oriented away from the primitive's
   middle, so a mirroring transform works; a primitive with no volume or
   not finite is left out; no union: empty.
 - **Only what's near is split** (2026-12-24): a BSP plane is infinite,
   so csg.js splits every polygon a primitive's plane crosses, however far
   away (a post on a floor's corner cut its bottom and sides). Each tree
-  keeps a box its solid is inside (`Bsp::bounds`, set again by union and
-  intersection) and whether it's inside out: a polygon clipped against a
-  tree whose box it's clear of (`BOX_MARGIN`, 1e-4) is wholly outside the
-  solid, kept whole (dropped, if the tree is inside out) without going
-  through it. The results are the same; fewer pieces.
+  keeps the box round its primitive (`Bsp::bounds`): a polygon clear of it
+  (`BOX_MARGIN`, 1e-4) is wholly outside, whole, without going through the
+  tree. One the tree cuts into pieces that are all alike is kept whole too.
+- **Closed, and always finished** (2026-12-30). Two bugs and what they
+  taught:
+  - *It never ended* on some turned boxes: snapping a turned quad's corners
+    bends it off its own plane, the tree cut it by that plane, and its
+    pieces, having the same plane, again for ever. Now a face bent by
+    snapping is split into two triangles, along the diagonal that bulges
+    out, so a box stays convex (a mesh's face: its triangles), all with the
+    face's `FaceId`; and `Bsp::new` always keeps the polygon that gave a
+    node its plane there, so it ends for any polygons.
+  - *Gaps*, and at times the wrong shape. As in csg.js, each operation
+    added B's polygons to the tree of A. A leaf of A's tree wholly inside B
+    gets no polygon, so it went on saying outside, and the next operation
+    was wrong there: a box cut away entirely, then cut again, left faces.
+    Building the tree anew each time mended nearly all, but a solid made so
+    far is only right to a rounding, and one sliver on the wrong side of a
+    plane turned a whole region inside out. So only primitives have trees
+    (`boundary`): each face is cut by every other primitive near it, and a
+    piece is surface where the solid is on one side of it alone. Where
+    several primitives have a face there, it's that of the last to make it
+    surface, as before (a hole's ceiling in the plane of a buried box's top
+    is the cutter's).
+  - What follows keeps it closed: a vertex is dropped from every polygon
+    that has it or none (`drop_straight`), and corners two faces at a
+    shallow angle put a little apart are stitched (`stitch`, up to 1e-3,
+    open sides only; needed about once in 20,000 unsnapped solids).
+  - Twice as fast on a wall of 300 overlapping boxes, the same on a floor
+    with 400 posts.
 - **Islands** (2026-12-24): primitives whose boxes touch (directly or
   through others) make an island; islands never meet, so each is built
   alone (`CsgSolid::build_cached`) and its solid kept in a `CsgCache`
@@ -236,20 +264,19 @@ Tangents from the projection, for normal maps.
   touches one floor is one island: chunks (cutting the solid by a grid of
   boxes, csg's locality making each chunk exact) are the next step if
   such levels get slow, and would cut their meshes for culling too.
-- Closing: vertices welded (1e-6), then every vertex lying on another
-  polygon's edge inserted into it. O(edges × vertices) with a box test:
-  fine for rooms; a spatial hash if levels grow large.
+- Closing (`csg_faces::close`): vertices welded (1e-6), then every vertex
+  lying on another polygon's edge inserted into it (looked for in a grid),
+  then what's still open stitched.
 - **One polygon per face** (`csg_faces`, 2026-12-24): the BSP cuts a face
   along the planes of everything near it, wherever they reach, and never
   joins the pieces again (the courtyard's floor top was 54 pieces, the
   whole object 1009 polygons and 2278 triangles). Once closed, each
   face's pieces are merged: the edges two pieces share appear once each
   way and cancel; what's left is traced into loops (the face on the left,
-  turning furthest left where loops touch at a point), vertices along
-  straight stretches dropped, loops sorted into outlines (anticlockwise)
-  and holes (clockwise, each in the smallest outline around it). Then
-  T-junctions are mended again against what's left, so only real corners
-  of neighbours go back into edges. A `CsgPolygon` is then a region of
+  turning furthest left where loops touch at a point), loops sorted into
+  outlines (anticlockwise) and holes (clockwise, each in the smallest
+  outline around it). Then vertices along straight stretches are dropped,
+  but where they're a corner of a neighbour. A `CsgPolygon` is then a region of
   a face, convex or not, with `holes`. A merge whose triangles don't
   cover the pieces' area keeps the pieces. The courtyard: 85 polygons,
   288 triangles, the floor's top one polygon with 5 holes.
@@ -260,7 +287,8 @@ Tangents from the projection, for normal maps.
 - Tests: volumes of union, subtract, intersect; a wedge's slope; a hole's
   faces are the cutter's, facing into it; subtractions after unions
   whatever the order; T-junctions mended (every edge meets its reverse);
-  turned, mirrored, snapped; nothing to build; determinism; 60 boxes.
+  turned, mirrored, snapped; nothing to build; determinism; 60 boxes;
+  2,000 random solids closed, and solid just where their shapes say.
 
 ## As built (step 2, okami-sim `csg.rs`)
 
@@ -615,7 +643,7 @@ faces.top = { type = "material", material = "#stone.material" }
 - **A box or wedge turns into a mesh** the first time an edit can't keep
   it one (an edge or vertex moved, a face tilted). Its face names carry
   over, so its face brushes stay.
-- **The CSG needs nothing new in kind:** the BSP (csg.js's) works on any
+- **The CSG needs nothing new in kind:** the BSP works on any
   closed solid, convex or not. A mesh primitive is its faces as polygons,
   each keeping its `FaceId` (the face's index).
 - **It must stay a solid:** closed, every edge shared by exactly two

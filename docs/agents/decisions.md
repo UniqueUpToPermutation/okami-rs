@@ -4575,3 +4575,19 @@ Owner's model, planned in [data-and-brushes](../design/data-and-brushes.md).
 - **Step 4, mesh data:** no `twin` array, against the plan: an edge's halves are `2e` and `2e + 1`. Where two pieces of solid touch
   along a line there's an edge for each, its faces paired by the angle round the line. A mesh with gaps is one all the same (a
   half-edge of no face), since the CSG builder leaves some. Components in no registry, so in no file or shared state.
+
+## 2026-12-30: The CSG judges faces by primitives alone
+
+`CsgSolid::build` left some solids open, and never ended on some turned
+boxes (csg.md, "Closed, and always finished"). The gaps came from csg.js's
+way of adding each operation's polygons to the tree of the solid so far.
+Making that tree anew after each operation was the small change, and mended
+the first 4,000 random solids; of turned and snapped ones 1 in 30,000 was
+still open with a real patch missing, since a tree made of rounded pieces can be
+wrong about a whole region. So no tree is made of results: every face is cut
+by the other primitives, as given. Union, subtract, intersect and turning
+solids inside out all went, for one rule (solid on one side alone), and it's
+faster. Not chosen: exact arithmetic (corners on a grid allow it, but nothing
+ordinary is left that needs it), and filling gaps with polygons afterwards
+(it would hide a wrong solid). A face keeps the owner it had, checked face by
+face against the old build on 6,000 random solids.

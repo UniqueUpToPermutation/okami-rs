@@ -108,12 +108,16 @@ The last two are non-manifold: four faces round one edge. The builder makes
 that two edges, pairing the faces round the same piece of solid; the points
 stay one.
 
-**Not every composite is closed** (found building step 4): of 2,000 random
-ones, 71 had gaps, 63 of them with an intersection. An edge at a gap has a
-face on one side only, so what reads a composite mustn't count on two. And
-`CsgSolid::build` never ends on some turned primitives snapped to the grid
-(two unit boxes, one turned 50° about Y and 35° about X). Both are the CSG
-builder's, older than this design, and still to be mended.
+**Every composite is closed** (mended 2026-12-30; csg.md, "Closed, and
+always finished"). Building step 4 found that of 2,000 random ones 71 had
+gaps, and that `CsgSolid::build` never ended on some turned primitives
+snapped to the grid. Now none of 210,000 random solids has a gap (boxes,
+wedges and L-shaped meshes; whole coordinates, turned, turned and snapped,
+turned by a hair), and `any_solid_is_a_closed_mesh` asserts it for 2,000. One kind
+can still be open: with a turned primitive a grid step or two across, which
+snapping can fold flat, so that it's no solid itself (1 of 30,000 objects
+made only of such). A `MeshShape` may be open too, so what reads mesh data
+still handles an edge with a face on one side only.
 
 ## 3. Brushes
 
