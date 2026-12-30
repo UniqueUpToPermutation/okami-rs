@@ -2,6 +2,7 @@
 
 use okami_block::{Block, In, Io, Out, Ports};
 use okami_ecs::{Entity, Hidden, Parent, PrefabIndex, Query, Store};
+use okami_geometry::Points;
 use okami_protocol::scene::{SceneCommand, TabCommand};
 use okami_sim::{
     Csg, HIDE_BRUSH_MADE,
@@ -25,10 +26,8 @@ pub type HideTabs = Query<(EditorTab, Option<HideMadeState>, Option<SelectionSta
 /// selected one, or the one the selected primitive is in (docs/design/csg.md
 /// §9). None: nothing selected, or no CSG object.
 pub(super) fn brush_csg(root: Option<Entity>, selected: &Query<(Selected,)>, parents: &Query<(Parent,)>, csgs: &Query<(Csg,)>) -> Option<Entity> {
-    let root = root?;
+    let mut at = Some(active_in(root?, selected, parents)?);
     let (parents, csgs) = (parents.view(), csgs.view());
-    let active = selected.view().iter().find(|&(e, (s,))| s.active && parents.scene_of(e) == root).map(|(e, _)| e)?;
-    let mut at = Some(active);
     while let Some(entity) = at {
         if csgs.get(entity).is_some() {
             return Some(entity);
@@ -36,6 +35,31 @@ pub(super) fn brush_csg(root: Option<Entity>, selected: &Query<(Selected,)>, par
         at = parents.get(entity).map(|(p,)| p.get());
     }
     None
+}
+
+/// Entities with mesh data: the least of it, points.
+pub type Pointed = Query<(Points,)>;
+
+/// What geometry edit works on in the scene rooted at `root`: the CSG
+/// object brush mode does ([`brush_csg`]), else the active entity, if it
+/// has mesh data of its own.
+pub(super) fn edited_mesh(
+    root: Option<Entity>,
+    selected: &Query<(Selected,)>,
+    parents: &Query<(Parent,)>,
+    csgs: &Query<(Csg,)>,
+    pointed: &Pointed,
+) -> Option<Entity> {
+    brush_csg(root, selected, parents, csgs).or_else(|| {
+        let active = active_in(root?, selected, parents)?;
+        pointed.view().get(active).map(|_| active)
+    })
+}
+
+/// The active entity of the scene rooted at `root`.
+fn active_in(root: Entity, selected: &Query<(Selected,)>, parents: &Query<(Parent,)>) -> Option<Entity> {
+    let parents = parents.view();
+    selected.view().iter().find(|&(e, (s,))| s.active && parents.scene_of(e) == root).map(|(e, _)| e)
 }
 
 /// The CSG object the file's entity `index` is or is in, in the scene

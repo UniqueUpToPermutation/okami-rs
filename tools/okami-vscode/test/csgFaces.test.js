@@ -149,6 +149,8 @@ test("a selected face is a section of Properties: its number, then that brush's 
   // A number the palette lacks is said as it is.
   assert.strictEqual(sceneText.faceModel(SCENE.replace("faces.top = 1", "faces.top = 7"), 1, "top", []).fields[0].value, "7");
   assert.strictEqual(sceneText.faceModel(SCENE, 0, "top", []), null, "not a primitive");
+  const alone = '[[entity]]\nname = "box"\n[entity.CsgShape]\n';
+  assert.strictEqual(sceneText.faceModel(alone, 0, "top", []), null, "a shape of no object: no palette");
 });
 
 test("a face's fields edited change its brush for every face that has it; made unique, for it alone", () => {

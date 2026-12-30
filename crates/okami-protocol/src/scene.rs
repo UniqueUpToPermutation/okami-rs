@@ -265,6 +265,9 @@ pub enum BrushBase {
     /// A CSG object (selected, or one of its primitives): its geometry
     /// edited, what its face brushes made hidden.
     Csg,
+    /// An entity with mesh data of its own, of no CSG object: its points,
+    /// edges and faces selected (and its `CsgShape` edited, if it has one).
+    Mesh,
 }
 
 /// What a drag of the painting tool paints, on the plane it began on.
@@ -654,10 +657,10 @@ pub struct BehaviourChoice {
 }
 
 /// An entity a brush made, which the file doesn't have (design/brushes.md
-/// A vertex, edge or face of a CSG primitive (csg.md §9): the file's
+/// A vertex, edge or face of a CSG primitive (csg.md §9) or another mesh: the file's
 /// entity of the primitive (`entity`) and which of its parts, a corner by
 /// index (`vertex`), an edge by its two corners (`edge`, the smaller
-/// first), or a face by name (`face`). JSON: `{"entity":3,"face":"top"}`.
+/// first), or a face by name (`face`; its number, where faces have no names). JSON: `{"entity":3,"face":"top"}`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct CsgElement {
     pub entity: usize,

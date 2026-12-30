@@ -273,7 +273,7 @@ cargo doc -p okami-visual --no-deps --open           # browse the public API
   system; first the `material` type: one mesh per material, planar UVs); a triangle-mesh collider
   by default
 - [design/data-and-brushes.md](docs/design/data-and-brushes.md): **data components, brush sets, CSG** (decided,
-  2026-12-30; steps 1–7 built: the names, the model on grids, channels, mesh data, CSG composites, the `Csg` palette, face brushes on the grids' runtime): one model under the grids' and the CSG faces' brushes: points, half-edge
+  2026-12-30; steps 1–8 built: the names, the model on grids, channels, mesh data, CSG composites, the `Csg` palette, face brushes on the grids' runtime, the editor's element tools on mesh data): one model under the grids' and the CSG faces' brushes: points, half-edge
   edges and faces, and grids as components with channels; a brush set numbers brushes, global brushes have
   no number; what a change triggers, by data type; the CSG's composite mesh kept on the `Csg`, its face brushes a palette there
 - [design/tags.md](docs/design/tags.md): **tags** (built, 2026-12-11): the project's collection, hash

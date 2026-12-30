@@ -330,7 +330,7 @@ function setMode(next) {
 
 /** Brush mode on: kept across the page's reloads. */
 let brush = !!(vscode.getState() || {}).brush || (vscode.getState() || {}).mode === "paint";
-/** What brush mode works on (`voxels`, `pixels`, `csg`; null: nothing selected for it). @type {string | null} */
+/** What brush mode works on (`voxels`, `pixels`, `csg`, `mesh`; null: nothing selected for it). @type {string | null} */
 let brushBase = null;
 /** Whether clicks paint now: brush mode on, a grid selected, not playing (a CSG object: the gizmo edits it, clicks select). */
 const paintingNow = () => brush && (brushBase === "voxels" || brushBase === "pixels") && !play.classList.contains("on");
@@ -368,8 +368,8 @@ const CSG_MODES = ["object", "face", "vertex"];
 /** The mode, and vertex mode's X-ray (on unless turned off): kept across the page's reloads. */
 let csgMode = CSG_MODES.includes((vscode.getState() || {}).csgMode) ? (vscode.getState() || {}).csgMode : "object";
 let csgXray = (vscode.getState() || {}).csgXray !== false;
-/** Whether brush mode is on a CSG object now (not playing). */
-const csgNow = () => brush && brushBase === "csg" && !play.classList.contains("on");
+/** Whether brush mode is on a CSG object, or a mesh of its own, now (not playing): they share the modes. */
+const csgNow = () => brush && (brushBase === "csg" || brushBase === "mesh") && !play.classList.contains("on");
 /** @param {string} mode @param {boolean} xray */
 function setCsgEdit(mode, xray = csgXray) {
   csgMode = mode;
@@ -399,7 +399,7 @@ window.addEventListener("keydown", (e) => {
 // Face mode: a number key finishes the selected face with the palette's
 // brush of that number (the extension knows which).
 window.addEventListener("keydown", (e) => {
-  if (!/^[1-9]$/.test(e.key) || e.ctrlKey || e.metaKey || e.altKey || e.repeat || !csgNow() || csgMode !== "face") return;
+  if (!/^[1-9]$/.test(e.key) || e.ctrlKey || e.metaKey || e.altKey || e.repeat || !csgNow() || brushBase !== "csg" || csgMode !== "face") return;
   if (e.target instanceof HTMLInputElement) return;
   e.preventDefault();
   vscode.postMessage({ type: "face-brush-key", digit: e.key });

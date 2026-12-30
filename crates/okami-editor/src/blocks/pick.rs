@@ -4,10 +4,9 @@ use std::collections::VecDeque;
 
 use okami_block::{Block, In, Inbox, Io, Out, Ports};
 use okami_ecs::{Entity, Parent, Query, PrefabIndex, Store};
-use okami_ecs::{Children, WorldTransform};
-use okami_sim::{Csg, CsgShape, object_solid, brush::BrushMade};
+use okami_ecs::{WorldTransform};
+use okami_sim::{CsgComposite, CsgShape, brush::BrushMade};
 use okami_visual::{
-    Transform,
     glam::{Mat4, Vec3},
 };
 use okami_protocol::scene::{SceneEvent, TabEvent};
@@ -63,7 +62,7 @@ pub struct Pick {
     #[input]
     pub csg_objects: In<CsgObjects>,
     #[input]
-    pub csg_shapes: In<Query<(CsgShape, Option<Transform>)>>,
+    pub csg_shapes: In<Query<(CsgShape,)>>,
     /// What the renderer picked.
     #[inbox(capacity = 8, requests = PICKED)]
     pub picked: Inbox<Picked>,
@@ -141,26 +140,22 @@ impl Block for Pick {
     }
 }
 
-/// A CSG object, its primitives (in order) and where it is.
-type CsgObjects = Query<(Csg, Option<Children>, Option<WorldTransform>)>;
+/// What a CSG object's children make, and where it is.
+type CsgObjects = Query<(CsgComposite, Option<WorldTransform>)>;
 
 impl Pick {
     /// If `picked` is a mesh a CSG object made: the primitive whose face
-    /// `ray` (world) enters first, and the face's name. The object's solid
-    /// is built again for it (a click is rare; the keeper keeps no solid).
+    /// `ray` (world) enters first, and the face's name.
     fn csg_face(&self, io: &Io, picked: Option<Entity>, ray: Option<(Vec3, Vec3)>) -> Option<(Entity, String)> {
         let (made, objects, shapes) = (io.read(self.mades), io.read(self.csg_objects), io.read(self.csg_shapes));
         let (shapes, objects) = (shapes.view(), objects.view());
         let object = Some(made.view().get(picked?)?.0).filter(|made| made.key.is_faces())?.grid;
-        let (csg, children, world) = objects.get(object)?;
+        let (composite, world) = objects.get(object)?;
         let (origin, direction) = ray?;
         let to_local = world.map_or(Mat4::IDENTITY, |w| w.matrix()).inverse();
-        let children = children.map(|c| c.as_slice()).unwrap_or_default();
-        let solid = object_solid(csg, children, |e| shapes.get(e));
-        let (face, _) = solid.raycast(to_local.transform_point3(origin), to_local.transform_vector3(direction))?;
-        let primitive = Entity::from_bits(face.primitive);
-        let (shape, _) = shapes.get(primitive)?;
-        Some((primitive, shape.face_name(face.face).to_owned()))
+        let (face, _) = composite.solid.raycast(to_local.transform_point3(origin), to_local.transform_vector3(direction))?;
+        let primitive = composite.child(face.primitive)?;
+        Some((primitive, super::face_name(shapes.get(primitive).map(|(shape,)| shape), face.face)))
     }
 }
 

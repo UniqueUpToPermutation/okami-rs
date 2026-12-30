@@ -1,14 +1,14 @@
-//! [`Elements`]: geometry edit on a CSG object: a click picks a vertex, an
-//! edge or a face of a primitive, a box the vertices or edges wholly inside
+//! [`Elements`]: geometry edit on a CSG object, or any entity with mesh
+//! data: a click picks a vertex, an edge or a face of a primitive (or of the mesh), a box the vertices or edges wholly inside
 //! it, and a face dragged is pushed (docs/design/csg.md §9).
 
-use std::collections::HashMap;
+use std::{borrow::Cow, collections::HashMap};
 
 use okami_block::{Block, In, Io, Out, Ports};
-use okami_ecs::{Children, Entity, Parent, PrefabIndex, Query, Store, WorldTransform};
-use okami_geometry::{CsgCache, CsgSolid, PrimitiveShape};
+use okami_ecs::{Entity, Parent, PrefabIndex, Query, QueryView, Store, WorldTransform};
+use okami_geometry::{CsgPolygon, CsgSolid, EdgeTopology, FaceId, FaceTopology, MeshData, Points};
 use okami_protocol::scene::{CsgElement, CsgMode, ElementPart, Pointer, PointerButton, PointerKind, SceneEvent, TabEvent};
-use okami_sim::{Csg, CsgShape, csg::ShapeKind, object_solid_cached};
+use okami_sim::{Csg, CsgComposite, CsgShape, csg::ShapeKind};
 use okami_visual::{
     DebugDraw, PlacedCamera, Transform,
     debug::DebugLayer,
@@ -86,12 +86,10 @@ struct FaceDrag {
 }
 
 impl FaceDrag {
-    /// A press at `at` on face `face` of `primitive`, hit at `point`.
-    fn start(sight: &Sight, shapes: &CsgShapes, primitive: Entity, index: usize, face: u32, point: Vec3, at: Vec2) -> Option<Self> {
-        let shapes = shapes.view();
-        let (shape, transform) = shapes.get(primitive)?;
-        let start = transform.copied().unwrap_or_default();
-        let to_world = sight.world * start.to_matrix();
+    /// A press at `at` on face `face` of `part` (which `start` places),
+    /// hit at `point`; none if the file has no shape for it.
+    fn start(sight: &Sight, part: &Part, start: Transform, index: usize, face: u32, point: Vec3, at: Vec2) -> Option<Self> {
+        let (primitive, shape, to_world) = (part.entity, part.shape?, part.to_world);
         let (_, normal) = shape.primitive().face_frame(face)?;
         // The normal in the world (normals go by the inverse transpose),
         // and how far a unit along the face's own normal goes along it.
@@ -188,12 +186,13 @@ impl okami_ecs::Component for ElementsState {}
 /// The tabs: their views (brush mode, the camera), their selections (the
 /// elements selected), and this block's state.
 type ElementTabs = Query<(EditorTab, Option<ViewState>, Option<SelectionState>, Option<GizmoState>, Option<ElementsState>)>;
-/// CSG objects: their primitives (in order), where they are.
-type CsgObjects = Query<(Csg, Option<Children>, Option<WorldTransform>)>;
-/// A primitive's shape and where its object places it.
-type CsgShapes = Query<(CsgShape, Option<Transform>)>;
-/// What a solid was built from: the object's grid, each primitive as it was.
-type SolidKey = (u32, Vec<(Entity, CsgShape, Option<Transform>)>);
+/// What has mesh data: a CSG object, whose children's are edited, or a mesh
+/// of its own; where it is.
+type Meshes = Query<MeshItem>;
+type MeshItem = (Points, Option<EdgeTopology>, Option<FaceTopology>, Option<Csg>, Option<CsgComposite>, Option<WorldTransform>);
+/// What the file's shapes are, where edits go; and where their object places them.
+type CsgShapes = Query<ShapeItem>;
+type ShapeItem = (CsgShape, Option<Transform>);
 
 /// Face and vertex mode: brush mode on a CSG object
 /// ([`super::hide_made::brush_csg`]) with `csg_edit { mode }`. A click
@@ -221,8 +220,12 @@ type SolidKey = (u32, Vec<(Entity, CsgShape, Option<Transform>)>);
 /// [`EDGE_PX`]'s) fewest pixels and at most their most. A box takes the
 /// vertices inside it and seen (see [`box_pick`]). With X-ray
 /// (`csg_edit { xray }`, vertex mode) every vertex and edge is drawn
-/// faintly and picked, seen or not. The solid
-/// is kept, built again when a primitive changes.
+/// faintly and picked, seen or not.
+///
+/// All of it is read from mesh data (docs/design/data-and-brushes.md §2):
+/// a CSG object's as composed ([`CsgComposite`]), a step behind a drag, or
+/// an entity's own points, edges and faces, whichever it has. Edits are
+/// written to its [`CsgShape`]: mesh data without one are only selected.
 #[derive(Ports, Default)]
 pub struct Elements {
     #[input(requests = ELEMENT_ASK)]
@@ -243,8 +246,11 @@ pub struct Elements {
     pub parents: In<Query<(Parent,)>>,
     #[input]
     pub csgs: In<Query<(Csg,)>>,
+    /// What has mesh data of its own: geometry edit's too.
     #[input]
-    pub objects: In<CsgObjects>,
+    pub pointed: In<super::hide_made::Pointed>,
+    #[input]
+    pub meshes: In<Meshes>,
     #[input]
     pub shapes: In<CsgShapes>,
     #[input]
@@ -262,9 +268,6 @@ pub struct Elements {
     pub moves: Out<Store<Transform>>,
     #[output]
     pub events: Out<Vec<TabEvent>>,
-    /// Each object's solid, as last built, and what from; its islands
-    /// (only those changed built again, as a primitive is dragged).
-    solids: HashMap<Entity, (SolidKey, CsgSolid, CsgCache)>,
 }
 
 #[okami_block::block]
@@ -273,9 +276,9 @@ impl Block for Elements {
         let play = io.read(self.phase).clone();
         let (asks, pointers, sizes, edited_all) = (io.read(self.ask), io.read(self.pointers), io.read(self.size), io.read(self.edited));
         let (tabs, selected, parents, csgs) = (io.read(self.tabs), io.read(self.selected), io.read(self.parents), io.read(self.csgs));
-        let (objects, shapes, entities) = (io.read(self.objects), io.read(self.shapes), io.read(self.entities));
+        let (meshes, shapes, entities) = (io.read(self.meshes), io.read(self.shapes), io.read(self.entities));
+        let (meshes, shapes, pointed) = (meshes.view(), shapes.view(), io.read(self.pointed));
         let mut picks = PerTab::new();
-        let mut used = Vec::new();
         let mut events = Vec::new();
         for (tab, (EditorTab { id }, view, selection, gizmo, state)) in tabs.view().iter() {
             let mut state = state.cloned().unwrap_or_default();
@@ -291,13 +294,12 @@ impl Block for Elements {
             }
             let edited = edited_all.get(&tab).copied().unwrap_or_default();
             let on = on_now(view, &play, id);
-            let object = super::hide_made::brush_csg(edited.root, &selected, &parents, &csgs).filter(|_| on);
+            let object = super::hide_made::edited_mesh(edited.root, &selected, &parents, &csgs, &pointed).filter(|_| on);
             let (Some(object), Some(view), Some(root)) = (object, view, edited.root) else {
                 state.drag = None;
                 io.write(self.states).set(tab, state);
                 continue;
             };
-            used.push(object);
             let (width, height) = sizes.get(id).copied().unwrap_or(crate::module::SIZE);
             let size = Vec2::new(width as f32, height as f32);
             let camera = view.view();
@@ -306,26 +308,27 @@ impl Block for Elements {
                 state.drag = None;
             }
             let xray = mode == CsgMode::Vertex && view.xray();
-            let Some(sight) = sight(&mut self.solids, object, &objects, &shapes, &camera, size, xray) else {
+            let Some(sight) = sight(object, &meshes, &shapes, &camera, size, xray) else {
                 state.drag = None;
                 io.write(self.states).set(tab, state);
                 continue;
             };
-            let in_file = |found: Vec<(Entity, ElementPart)>| -> Vec<CsgElement> {
-                found
-                    .into_iter()
-                    .filter_map(|(primitive, part)| Some(CsgElement { entity: edited.file_index(&entities, &parents, Some(primitive))?, part }))
-                    .collect()
+            // (Not what's only under one of the file's: a block's, a brush's.)
+            let in_file = |entity: Entity| {
+                edited.file_index(&entities, &parents, Some(entity)).filter(|&index| edited.entity(&entities, index) == Some(entity))
+            };
+            let elements_of = |found: Vec<(Entity, ElementPart)>| -> Vec<CsgElement> {
+                found.into_iter().filter_map(|(entity, part)| Some(CsgElement { entity: in_file(entity)?, part })).collect()
             };
             match asks.get(&tab).copied() {
                 Some(ElementAsk::Box { .. }) if mode != CsgMode::Vertex => state.rect = None,
                 Some(ElementAsk::Click { x, y, toggle }) => {
-                    let elements = in_file(pick(&sight, Vec2::new(x, y), mode).into_iter().collect());
+                    let elements = elements_of(pick(&sight, Vec2::new(x, y), mode).into_iter().collect());
                     picks.insert(tab, ElementPick { elements, how: if toggle { ElementHow::Toggle } else { ElementHow::Replace } });
                 }
                 Some(ElementAsk::Box { from, to, how, done: true }) => {
                     state.rect = None;
-                    picks.insert(tab, ElementPick { elements: in_file(box_pick(&sight, from, to)), how });
+                    picks.insert(tab, ElementPick { elements: elements_of(box_pick(&sight, from, to)), how });
                 }
                 Some(ElementAsk::Box { from, to, done: false, .. }) => state.rect = Some((from, to)),
                 Some(ElementAsk::Cancel) => state.rect = None,
@@ -339,9 +342,9 @@ impl Block for Elements {
                     PointerKind::Down
                         if mode == CsgMode::Face && pointer.button == PointerButton::Left && !pointer.shift && !pointer.space =>
                     {
-                        state.drag = sight.face_hit(at).and_then(|(primitive, face, point)| {
-                            let index = edited.file_index(&entities, &parents, Some(primitive))?;
-                            FaceDrag::start(&sight, &shapes, primitive, index, face, point, at)
+                        state.drag = sight.face_hit(at).and_then(|(part, face, point)| {
+                            let start = shapes.get(part.entity).and_then(|(_, t)| t.copied()).unwrap_or_default();
+                            FaceDrag::start(&sight, part, start, in_file(part.entity)?, face, point, at)
                         });
                     }
                     PointerKind::Move => {
@@ -367,44 +370,31 @@ impl Block for Elements {
             // While a box or a face is dragged nothing is hovered.
             let hover = state.pointer.filter(|_| state.rect.is_none() && state.drag.is_none()).and_then(|at| pick(&sight, at, mode));
 
-            let (shapes, objects) = (shapes.view(), objects.view());
-            let world = objects.get(object).and_then(|(_, _, w)| w.copied()).map_or(Mat4::IDENTITY, |w| w.matrix());
             let mut draw = io.write(self.draw);
             let layer = &mut draw.scene(root).on_top;
-            let to_world = |primitive: Entity| {
-                let (shape, transform) = shapes.get(primitive)?;
-                Some((shape, world * transform.map_or(Mat4::IDENTITY, Transform::to_matrix)))
-            };
             if xray {
-                for (_, shape, corners, _) in sight.corners() {
-                    for [a, b] in shape.edges() {
-                        layer.line_width(corners[a], corners[b], XRAY_EDGE, XRAY);
+                for part in &sight.parts {
+                    for (a, b) in part.edges().filter_map(|[a, b]| part.point(a).zip(part.point(b))) {
+                        layer.line_width(a, b, XRAY_EDGE, XRAY);
                     }
-                    for &at in &corners {
+                    for &at in &part.points {
                         layer.square(at, VERTEX_SIZE * 0.75, XRAY);
                     }
                 }
             }
             for element in selection.map(SelectionState::elements).unwrap_or_default() {
-                let Some(primitive) = edited.entity(&entities, element.entity) else { continue };
-                if let Some((shape, to_world)) = to_world(primitive) {
-                    let made = Made { solid: sight.solid, world, primitive };
-                    draw_element(layer, shape, to_world, made, &element.part, SELECTED, SELECTED_FILL);
+                if let Some(entity) = edited.entity(&entities, element.entity) {
+                    draw_element(layer, &sight, entity, &element.part, SELECTED, SELECTED_FILL);
                 }
             }
-            if let Some((primitive, part)) = hover
-                && let Some((shape, to_world)) = to_world(primitive)
-            {
-                let made = Made { solid: sight.solid, world, primitive };
-                draw_element(layer, shape, to_world, made, &part, HOVER, HOVER_FILL);
+            if let Some((entity, part)) = hover {
+                draw_element(layer, &sight, entity, &part, HOVER, HOVER_FILL);
             }
             if let Some((from, to)) = state.rect {
                 draw_box(layer, &camera, size, from, to);
             }
             io.write(self.states).set(tab, state);
         }
-        // Objects no tab works on: their solids go.
-        self.solids.retain(|object, _| used.contains(object));
         *io.write(self.picked) = picks;
         io.write(self.events).extend(events);
     }
@@ -416,11 +406,35 @@ fn on_now(view: Option<&ViewState>, play: &Play, id: &str) -> bool {
     view.is_some_and(|v| v.painting() && v.geometry()) && !play.of(id).playing()
 }
 
-/// One CSG object as a view sees it: its primitives (each its shape and
-/// where it is in the world), its solid, the camera.
+/// Mesh data geometry edit works on: a CSG object's child's, or an entity's own.
+struct Part<'a> {
+    entity: Entity,
+    mesh: MeshData,
+    /// From its own space to the world.
+    to_world: Mat4,
+    /// The shape the file has for it (none: no edit has anywhere to go).
+    shape: Option<&'a CsgShape>,
+    /// Its points in the world.
+    points: Vec<Vec3>,
+}
+
+impl Part<'_> {
+    /// Its edges, each the points it's between, the smaller first.
+    fn edges(&self) -> impl Iterator<Item = [u32; 2]> + '_ {
+        let edges = &self.mesh.edges;
+        (0..edges.len() as u32).filter_map(|edge| edges.ends(edge)).map(|[a, b]| [a.min(b), a.max(b)])
+    }
+
+    fn point(&self, point: u32) -> Option<Vec3> {
+        self.points.get(point as usize).copied()
+    }
+}
+
+/// What's edited as a view sees it: its parts, its surface, the camera.
 struct Sight<'a> {
-    primitives: Vec<(Entity, CsgShape, Mat4)>,
-    solid: &'a CsgSolid,
+    parts: Vec<Part<'a>>,
+    /// The surface, each face by its part's place in `parts` and its number there.
+    solid: Cow<'a, CsgSolid>,
     camera: &'a PlacedCamera,
     size: Vec2,
     view_proj: Mat4,
@@ -430,34 +444,39 @@ struct Sight<'a> {
     xray: bool,
 }
 
-/// `object` as seen through `camera` in a view of `size`; its solid kept in
-/// `solids`, built again only if a primitive changed.
+/// `object` as seen through `camera` in a view of `size` (none: it isn't
+/// composed yet, or what it has isn't a mesh).
 fn sight<'a>(
-    solids: &'a mut HashMap<Entity, (SolidKey, CsgSolid, CsgCache)>,
     object: Entity,
-    objects: &CsgObjects,
-    shapes: &CsgShapes,
+    meshes: &'a QueryView<'_, MeshItem>,
+    shapes: &'a QueryView<'_, ShapeItem>,
     camera: &'a PlacedCamera,
     size: Vec2,
     xray: bool,
 ) -> Option<Sight<'a>> {
-    let (objects, shapes) = (objects.view(), shapes.view());
-    let (csg, children, world) = objects.get(object)?;
+    let (points, edges, faces, csg, composite, world) = meshes.get(object)?;
     let world = world.map_or(Mat4::IDENTITY, |w| w.matrix());
-    let children = children.map(|c| c.as_slice()).unwrap_or_default();
-    let key: SolidKey = (
-        csg.grid.to_bits(),
-        children.iter().filter_map(|&c| shapes.get(c).map(|(s, t)| (c, s.clone(), t.copied()))).collect(),
-    );
-    let held = solids.entry(object).or_insert_with(|| ((u32::MAX, Vec::new()), CsgSolid::default(), CsgCache::default()));
-    if held.0 != key {
-        held.1 = object_solid_cached(csg, children, |e| shapes.get(e), &mut held.2);
-        held.0 = key.clone();
-    }
-    let primitives = key.1.into_iter().map(|(e, shape, t)| (e, shape, world * t.map_or(Mat4::IDENTITY, |t| t.to_matrix()))).collect();
+    let part = |entity: Entity, mesh: MeshData, to_world: Mat4| Part {
+        entity,
+        points: mesh.points.positions.iter().map(|&p| to_world.transform_point3(p)).collect(),
+        mesh,
+        to_world,
+        shape: shapes.get(entity).map(|(shape, _)| shape),
+    };
+    let (parts, solid) = if csg.is_some() {
+        let composite = composite?;
+        let parts = composite.parts().map(|(child, mesh, transform)| part(child, mesh.clone(), world * transform)).collect();
+        (parts, Cow::Borrowed(&composite.solid))
+    } else {
+        let edges = edges.cloned().unwrap_or_default();
+        let faces = faces.cloned().unwrap_or_else(|| FaceTopology::none(&edges));
+        let mesh = MeshData { points: points.clone(), edges, faces };
+        let solid = CsgSolid::of_mesh(mesh.view().ok()?, 0);
+        (vec![part(object, mesh, world)], Cow::Owned(solid))
+    };
     Some(Sight {
-        primitives,
-        solid: &solids.get(&object)?.1,
+        parts,
+        solid,
         camera,
         size,
         view_proj: camera.view_proj(size.x / size.y.max(1.0)),
@@ -472,21 +491,20 @@ impl Sight<'_> {
         screen(self.view_proj, self.size, p)
     }
 
-    /// The face seen at pixel `at`: its primitive and index. Only the
-    /// solid's (a cutter's where it cuts; elsewhere it has no surface).
-    fn face_at(&self, at: Vec2) -> Option<(Entity, u32)> {
-        let (origin, direction) = super::view::world_ray(self.camera, self.size, at)?;
-        let (origin, direction) = (self.to_local.transform_point3(origin), self.to_local.transform_vector3(direction));
-        self.solid.raycast(origin, direction).map(|(face, _)| (Entity::from_bits(face.primitive), face.face))
+    /// The part of `entity`.
+    fn part(&self, entity: Entity) -> Option<&Part<'_>> {
+        self.parts.iter().find(|part| part.entity == entity)
     }
 
-    /// The face seen at pixel `at`, as [`face_at`](Self::face_at), and
-    /// where it's hit (world).
-    fn face_hit(&self, at: Vec2) -> Option<(Entity, u32, Vec3)> {
+    /// The face seen at pixel `at`: its part, its number, and where it's hit
+    /// (world). Only the surface's (a cutter's where it cuts; elsewhere it
+    /// has none).
+    fn face_hit(&self, at: Vec2) -> Option<(&Part<'_>, u32, Vec3)> {
         let (origin, direction) = super::view::world_ray(self.camera, self.size, at)?;
         let (local, along) = (self.to_local.transform_point3(origin), self.to_local.transform_vector3(direction));
         let (face, t) = self.solid.raycast(local, along)?;
-        Some((Entity::from_bits(face.primitive), face.face, self.world.transform_point3(local + along * t)))
+        let part = self.parts.get(face.primitive as usize)?;
+        Some((part, face.face, self.world.transform_point3(local + along * t)))
     }
 
     /// Whether `p` (world) is in sight: nothing of the solid in front of it
@@ -502,22 +520,9 @@ impl Sight<'_> {
         self.solid.raycast(origin, direction).is_none_or(|(_, t)| t >= along * (1.0 - 1e-3) - 1e-4)
     }
 
-    /// Face `face` of `primitive` as an element (by its name).
-    fn face(&self, primitive: Entity, face: u32) -> Option<(Entity, ElementPart)> {
-        let (_, shape, _) = self.primitives.iter().find(|(e, ..)| *e == primitive)?;
-        let name = shape.face_name(face);
-        (!name.is_empty()).then(|| (primitive, ElementPart::Face(name.to_owned())))
-    }
-
-    /// Each primitive: its entity, its shape's kind, its corners in the
-    /// world and on screen.
-    fn corners(&self) -> impl Iterator<Item = (Entity, PrimitiveShape, Vec<Vec3>, Vec<Option<Vec2>>)> + '_ {
-        self.primitives.iter().map(|(entity, shape, to_world)| {
-            let kind = shape.primitive();
-            let corners: Vec<Vec3> = kind.corners().into_iter().map(|c| to_world.transform_point3(c)).collect();
-            let on_screen = corners.iter().map(|&c| self.screen(c)).collect();
-            (*entity, kind, corners, on_screen)
-        })
+    /// `part`'s points on screen (none: behind the eye).
+    fn on_screen(&self, part: &Part) -> Vec<Option<Vec2>> {
+        part.points.iter().map(|&p| self.screen(p)).collect()
     }
 }
 
@@ -526,28 +531,30 @@ impl Sight<'_> {
 /// reach of the pointer, in sight, else the nearest such edge; in face
 /// mode the face seen there.
 fn pick(sight: &Sight, pointer: Vec2, mode: CsgMode) -> Option<(Entity, ElementPart)> {
-    let hit = sight.face_at(pointer);
+    let hit = sight.face_hit(pointer).map(|(part, face, _)| (part, face));
     match mode {
         CsgMode::Object => None,
-        CsgMode::Vertex => [true, false].into_iter().find_map(|vertices| nearest(sight, pointer, hit, vertices)),
+        CsgMode::Vertex => [true, false].into_iter().find_map(|vertices| nearest(sight, pointer, hit.map(|(part, _)| part.entity), vertices)),
         CsgMode::Face => {
-            let (primitive, face) = hit?;
-            sight.face(primitive, face)
+            let (part, face) = hit?;
+            let name = super::face_name(part.shape, face);
+            (!name.is_empty()).then_some((part.entity, ElementPart::Face(name)))
         }
     }
 }
 
 /// The nearest vertex (`vertices`) or edge within reach of `pointer`, in
 /// sight; a primitive's whose face is under it (`hit`) a little preferred.
-fn nearest(sight: &Sight, pointer: Vec2, hit: Option<(Entity, u32)>, vertices: bool) -> Option<(Entity, ElementPart)> {
+fn nearest(sight: &Sight, pointer: Vec2, hit: Option<Entity>, vertices: bool) -> Option<(Entity, ElementPart)> {
     let right = sight.camera.rotation * Vec3::X;
     let reach = |p: Vec3, world: f32, bounds: (f32, f32)| reach(sight.view_proj, sight.size, right, p, world, bounds);
     // (pixels from the pointer, less a little for the primitive under
     // it: of corners two primitives share, its), the element
     let mut best: Option<Candidate> = None;
     let better = |found: &Option<Candidate>, d: f32| found.as_ref().is_none_or(|(best, ..)| d < *best);
-    for (child, shape, corners, on_screen) in sight.corners() {
-        let bias = if hit.is_some_and(|(p, _)| p == child) { 0.5 } else { 0.0 };
+    for part in &sight.parts {
+        let (child, corners, on_screen) = (part.entity, &part.points, sight.on_screen(part));
+        let bias = if hit == Some(child) { 0.5 } else { 0.0 };
         if vertices {
             for (i, &at) in on_screen.iter().enumerate() {
                 let Some(at) = at else { continue };
@@ -560,15 +567,16 @@ fn nearest(sight: &Sight, pointer: Vec2, hit: Option<(Entity, u32)>, vertices: b
                 }
             }
         } else {
-            for [a, b] in shape.edges() {
-                let (Some(sa), Some(sb)) = (on_screen[a], on_screen[b]) else { continue };
+            for [a, b] in part.edges() {
+                let at = |p: u32| Some((part.point(p)?, (*on_screen.get(p as usize)?)?));
+                let (Some((wa, sa)), Some((wb, sb))) = (at(a), at(b)) else { continue };
                 let (d, t) = segment_closest(pointer, sa, sb);
-                let near = corners[a].lerp(corners[b], t);
+                let near = wa.lerp(wb, t);
                 if d > reach(near, EDGE_WORLD, EDGE_PX) || !sight.seen(near) {
                     continue;
                 }
                 if better(&best, d - bias) {
-                    best = Some((d - bias, child, ElementPart::Edge([a as u32, b as u32])));
+                    best = Some((d - bias, child, ElementPart::Edge([a, b])));
                 }
             }
         }
@@ -582,10 +590,10 @@ fn box_pick(sight: &Sight, from: Vec2, to: Vec2) -> Vec<(Entity, ElementPart)> {
     let (low, high) = (from.min(to), from.max(to));
     let inside = |p: Vec2| p.cmpge(low).all() && p.cmple(high).all();
     let mut found = Vec::new();
-    for (child, _, corners, on_screen) in sight.corners() {
-        for (i, at) in on_screen.iter().enumerate() {
-            if at.is_some_and(inside) && sight.seen(corners[i]) {
-                found.push((child, ElementPart::Vertex(i as u32)));
+    for part in &sight.parts {
+        for (i, at) in sight.on_screen(part).into_iter().enumerate() {
+            if at.is_some_and(inside) && sight.seen(part.points[i]) {
+                found.push((part.entity, ElementPart::Vertex(i as u32)));
             }
         }
     }
@@ -607,39 +615,26 @@ fn draw_box(layer: &mut DebugLayer, camera: &PlacedCamera, size: Vec2, from: Vec
     }
 }
 
-/// The object's solid a face is drawn from: placed by `world`, the face
-/// `primitive`'s.
-#[derive(Clone, Copy)]
-struct Made<'a> {
-    solid: &'a CsgSolid,
-    world: Mat4,
-    primitive: Entity,
-}
-
-/// Draws `part` of a primitive of shape `shape` placed by `to_world`: a
-/// corner's square, an edge, or a face: what's left of it in the solid
-/// (`made`), filled with `fill`, its outline and holes; the primitive's
-/// whole face only if none of it is left.
-fn draw_element(layer: &mut DebugLayer, shape: &CsgShape, to_world: Mat4, made: Made, part: &ElementPart, color: Vec4, fill: Vec4) {
-    let kind: PrimitiveShape = shape.primitive();
-    let corners: Vec<Vec3> = kind.corners().into_iter().map(|c| to_world.transform_point3(c)).collect();
+/// Draws `part` of `entity`: a point's square, an edge, or a face: what's
+/// left of it in the surface, filled with `fill`, its outline and holes; the
+/// whole face as its own mesh has it only if none of it is left.
+fn draw_element(layer: &mut DebugLayer, sight: &Sight, entity: Entity, part: &ElementPart, color: Vec4, fill: Vec4) {
+    let Some(of) = sight.part(entity) else { return };
     match part {
         ElementPart::Vertex(i) => {
-            if let Some(&at) = corners.get(*i as usize) {
+            if let Some(at) = of.point(*i) {
                 layer.square(at, VERTEX_SIZE, color);
             }
         }
         ElementPart::Edge([a, b]) => {
-            if let (Some(&a), Some(&b)) = (corners.get(*a as usize), corners.get(*b as usize)) {
+            if let (Some(a), Some(b)) = (of.point(*a), of.point(*b)) {
                 layer.line_width(a, b, EDGE_WIDTH, color);
             }
         }
         ElementPart::Face(name) => {
-            let Some(face) = shape.face_index(name) else { return };
-            let id = okami_geometry::FaceId { primitive: made.primitive.to_bits(), face };
-            let mut drawn = false;
-            for polygon in made.solid.polygons.iter().filter(|p| p.face == id) {
-                let place = |v: okami_visual::glam::DVec3| made.world.transform_point3(v.as_vec3());
+            let Some(face) = super::face_number(of.shape, name) else { return };
+            let mut draw = |polygon: &CsgPolygon, to_world: Mat4| {
+                let place = |v: okami_visual::glam::DVec3| to_world.transform_point3(v.as_vec3());
                 for [a, b, c] in polygon.triangles() {
                     layer.triangle(place(a), place(b), place(c), fill);
                 }
@@ -648,19 +643,14 @@ fn draw_element(layer: &mut DebugLayer, shape: &CsgShape, to_world: Mat4, made: 
                         layer.line_width(place(a), place(ring[(i + 1) % ring.len()]), FACE_EDGE_WIDTH, color);
                     }
                 }
-                drawn = true;
-            }
-            if drawn {
-                return;
-            }
-            let loops = kind.face_loops();
-            let Some(face_loop) = loops.get(face as usize) else { return };
-            let points: Vec<Vec3> = face_loop.iter().map(|&i| corners[i]).collect();
-            for i in 1..points.len().saturating_sub(1) {
-                layer.triangle(points[0], points[i], points[i + 1], fill);
-            }
-            for (i, &a) in points.iter().enumerate() {
-                layer.line_width(a, points[(i + 1) % points.len()], FACE_EDGE_WIDTH, color);
+            };
+            let ours = |id: FaceId| id.face == face && sight.parts.get(id.primitive as usize).is_some_and(|p| p.entity == entity);
+            let mut left = sight.solid.polygons.iter().filter(|p| ours(p.face)).peekable();
+            if left.peek().is_some() {
+                left.for_each(|polygon| draw(polygon, sight.world));
+            } else if let Ok(mesh) = of.mesh.view() {
+                let whole = CsgSolid::of_mesh(mesh, 0);
+                whole.polygons.iter().filter(|p| p.face.face == face).for_each(|polygon| draw(polygon, of.to_world));
             }
         }
     }

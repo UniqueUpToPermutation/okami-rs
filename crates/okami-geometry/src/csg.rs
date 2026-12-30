@@ -26,7 +26,7 @@ use glam::{DVec3, Mat4, Vec3};
 
 use crate::csg_faces;
 use crate::csg_mesh::{MeshShape, SplitFaces};
-use crate::{MeshData, MeshDataProblem};
+use crate::{MeshData, MeshDataProblem, MeshRef};
 
 /// How far from a plane a point still counts as on it (world units).
 pub const PLANE_EPSILON: f64 = 1e-6;
@@ -911,6 +911,22 @@ impl CsgSolid {
         let faces: Vec<Vec<Vec<u32>>> =
             self.polygons.iter().map(|p| p.rings().map(|ring| ring.iter().map(&mut number).collect()).collect()).collect();
         MeshData::from_loops(points, &faces)
+    }
+
+    /// `mesh`'s faces as polygons, to cast rays at and cut into triangles:
+    /// face `i` is `FaceId { primitive, face: i }`. One with no area is left
+    /// out. Nothing says it's closed.
+    pub fn of_mesh(mesh: MeshRef, primitive: u64) -> Self {
+        let ring = |half: u32| -> Vec<DVec3> {
+            mesh.round(half).filter_map(|h| mesh.points().positions.get(mesh.from(h)? as usize)).map(|p| p.as_dvec3()).collect()
+        };
+        let polygons = (0..mesh.faces().len() as u32).filter_map(|face| {
+            let mut rings = mesh.faces().loops(face).iter().map(|&half| ring(half));
+            let vertices = rings.next()?;
+            let plane = Plane::through(&vertices)?;
+            Some(CsgPolygon { vertices, holes: rings.collect(), plane, face: FaceId { primitive, face } })
+        });
+        Self { polygons: polygons.collect() }
     }
 
     /// Its volume (positive for a solid facing out).

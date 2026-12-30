@@ -1,6 +1,6 @@
 # Data components, brush sets, CSG
 
-Decided, 2026-12-30 (§6): steps 1–7 built. One model under the voxel and pixel
+Decided, 2026-12-30 (§6): steps 1–8 built. One model under the voxel and pixel
 brushes ([brushes](brushes.md), [2d](2d.md)), the content brushes
 ([content-brushes](content-brushes.md)) and the CSG face brushes
 ([csg](csg.md)), which were two separate runtimes until step 7.
@@ -287,7 +287,8 @@ Each is one pull request into okami-rs, and the engine works after each.
    The riskiest step: the editor (`pick`, `hide made`) reads `CsgMade`.
 8. **Editors by data, not by component.** Element selection reads `MeshRef`,
    so the point, edge and face tools work on whatever has that data; painting
-   a face goes through the brush set. Edits are written to the source.
+   a face goes through the brush set. Edits are written to the source. (Built:
+   mesh data with no source in the file are selected, not dragged.)
 9. **Point and edge brushes**, point and edge sets of their own in scene
    files, BVH components. *Done when:* an example of each.
 

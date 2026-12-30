@@ -4599,3 +4599,6 @@ Owner's model, planned in [data-and-brushes](../design/data-and-brushes.md).
   theirs anew, and a snapshot takes them back. `face_brush_type` has reach 1 (owner: neighbours by default);
   `face_brush_output` takes a reach and may keep. What faces make can now be told apart by programs playing together, as a
   grid's tiles are: a change the host makes to one is sent. An object's meshes and collider still aren't.
+- **Step 8, editors by data:** picking, outlines and element editing read composites and mesh data; nothing in the editor builds a
+  solid any more. Vertex and face mode work on any entity with `Points` (and edges, faces), a CSG object or not. Edits go to the
+  source in the file, so data a block made can be selected, not dragged: a drag that no file keeps would be lost at the next edit.

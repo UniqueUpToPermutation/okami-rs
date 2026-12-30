@@ -178,6 +178,7 @@ test("the palette asks for a grid until brush mode has one to paint", () => {
   assert.match(palette.paletteEmpty({ paintBase: "csg", csgMode: "vertex" }, [{}]), /^Vertex mode/);
   assert.match(palette.paletteEmpty({ paintBase: "csg", csgMode: "face", elements: [] }, [{}]), /^Click a face/);
   assert.match(palette.paletteEmpty({ paintBase: "csg", csgMode: "face", elements: [{ entity: 1, face: "top" }] }, [{}]), /^A face selected/);
+  assert.match(palette.paletteEmpty({ paintBase: "mesh", csgMode: "face" }, []), /no brushes/);
   assert.strictEqual(palette.paletteEmpty({ paintBase: "pixels", paintSets: ["walls"] }, []), "No brushes in this grid's sets.");
   assert.strictEqual(palette.paletteEmpty({ paintBase: "voxels", paintSets: [] }, []), "The game has no brushes.");
 });

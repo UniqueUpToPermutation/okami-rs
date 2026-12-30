@@ -100,6 +100,12 @@ pub struct FaceTopology {
 }
 
 impl FaceTopology {
+    /// No faces, over `edges`: to read edges alone as a mesh.
+    pub fn none(edges: &EdgeTopology) -> Self {
+        let halves: Arc<[u32]> = vec![NONE; edges.to.len()].into();
+        Self { next: halves.clone(), face: halves, loops: Arc::default(), face_loops: Arc::default(), channels: Channels::new(0) }
+    }
+
     /// How many faces there are.
     pub fn len(&self) -> usize {
         self.face_loops.len().saturating_sub(1)
@@ -553,5 +559,23 @@ mod tests {
         let edges = EdgeTopology::from_pairs(&[[0, 1], [1, 2]]);
         assert_eq!((edges.len(), edges.ends(1), edges.ends(2)), (2, Some([1, 2]), None));
         assert_eq!((EdgeTopology::twin(3), EdgeTopology::edge_of(3)), (2, 1));
+        // Read as a mesh all the same.
+        let (points, faces) = (Points::new(vec![Vec3::ZERO, Vec3::X, Vec3::Y]), FaceTopology::none(&edges));
+        let mesh = MeshRef::new(&points, &edges, &faces).unwrap();
+        assert!(mesh.faces().is_empty() && mesh.next(0).is_none());
+        assert!(CsgSolid::of_mesh(mesh, 0).is_empty());
+    }
+
+    #[test]
+    fn a_mesh_is_a_solid_again() {
+        let made = CsgSolid::build(&[cuboid(1, [4.0, 1.0, 4.0], [0.0; 3], Union), cuboid(2, [1.0, 2.0, 1.0], [0.0; 3], Subtract)], 0.0);
+        let data = made.mesh().unwrap();
+        let again = CsgSolid::of_mesh(data.view().unwrap(), 7);
+        assert_eq!(again.polygons.len(), made.polygons.len());
+        assert!((again.volume() - 15.0).abs() < 1e-6, "its hole too: {}", again.volume());
+        // The top, beside the hole and over it (through: nothing).
+        let (face, t) = again.raycast(Vec3::new(1.5, 5.0, 0.0), Vec3::NEG_Y).unwrap();
+        assert_eq!((face.primitive, made.polygons[face.face as usize].plane.normal.y, t), (7, 1.0, 4.5));
+        assert_eq!(again.raycast(Vec3::new(0.0, 5.0, 0.0), Vec3::NEG_Y), None);
     }
 }

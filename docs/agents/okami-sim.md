@@ -482,8 +482,8 @@ Objects don't nest: a `Csg` under a `Csg` isn't composed into it, and a
 `CsgShape` on a `Csg` is left out with a warning (`shape data` gives it no
 `CsgOp`, and leaves the mesh data there to the composer).
 
-The scene editor's picking and outlines still work an object's solid out
-for themselves (`object_solid`), from the `CsgShape`s.
+The scene editor's picking, outlines and element editing read these too
+(`Composite::parts`, `solid`), a step behind a drag.
 
 Brushes on an object's faces (`csg/faces.rs`) run as the grids' do:
 

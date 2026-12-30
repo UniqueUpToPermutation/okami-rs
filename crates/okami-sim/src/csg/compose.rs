@@ -82,6 +82,12 @@ impl Composite {
         self.parts.iter().map(|part| part.child)
     }
 
+    /// The children it's made of, in order, each with its mesh data (as it
+    /// was then) and what places it in the object.
+    pub fn parts(&self) -> impl ExactSizeIterator<Item = (Entity, &MeshData, Mat4)> + '_ {
+        self.parts.iter().map(|part| (part.child, &part.shape.mesh, part.transform))
+    }
+
     /// The number of `face`'s brush in the object's palette, as its child's
     /// mesh data have it ([`BRUSH`] channel; 0: none).
     pub fn face_brush(&self, face: FaceId) -> u32 {

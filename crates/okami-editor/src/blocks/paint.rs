@@ -370,6 +370,9 @@ pub struct Paint {
     /// CSG objects: brush mode's other base (no painting; `paint_sets` says it).
     #[input]
     pub csgs: In<Query<(okami_sim::Csg,)>>,
+    /// What has mesh data of its own: geometry edit's too.
+    #[input]
+    pub pointed: In<super::hide_made::Pointed>,
     #[input]
     pub selected: In<Query<(Selected,)>>,
     #[input]
@@ -785,8 +788,10 @@ impl Paint {
                     None => (Some(BrushBase::Pixels), pixel_grids.view().get(e).map(|(g, ..)| g.sets.clone()).unwrap_or_default()),
                 },
                 None => {
-                    let csg = super::hide_made::brush_csg(edited.root, &io.read(self.selected), &io.read(self.parents), &io.read(self.csgs));
-                    (csg.map(|_| BrushBase::Csg), Vec::new())
+                    let (selected, parents, csgs) = (io.read(self.selected), io.read(self.parents), io.read(self.csgs));
+                    let csg = super::hide_made::brush_csg(edited.root, &selected, &parents, &csgs).map(|_| BrushBase::Csg);
+                    let mesh = || super::hide_made::edited_mesh(edited.root, &selected, &parents, &csgs, &io.read(self.pointed));
+                    (csg.or_else(|| mesh().map(|_| BrushBase::Mesh)), Vec::new())
                 }
             };
             // Something chosen but not marked yet (the scene placed again

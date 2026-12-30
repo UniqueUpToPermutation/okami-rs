@@ -245,8 +245,7 @@ Tangents from the projection, for normal maps.
   only the islands whose primitives changed (moving a box rebuilds its
   island and the one it joins or leaves). An object with an intersecting
   primitive is one island (an intersection takes away everything outside
-  it). The keeper keeps a cache per object (`object_solid_cached`), the
-  editor's `elements` one per object it edits. A level where everything
+  it). The composer keeps a cache per object; the editor reads what it made. A level where everything
   touches one floor is one island: chunks (cutting the solid by a grid of
   boxes, csg's locality making each chunk exact) are the next step if
   such levels get slow, and would cut their meshes for culling too.
@@ -396,8 +395,8 @@ Tangents from the projection, for normal maps.
   edges, and its object's subtract and intersect primitives as red and
   blue wireframes (they have no faces of their own). The selected face is
   drawn filled and edged: the polygons of the object's solid that carry
-  its `FaceId`, i.e. what's left of it after the cuts, rebuilt by
-  `object_solid` only while a face is selected.
+  its `FaceId`, i.e. what's left of it after the cuts, from the object's
+  `CsgComposite`.
 - **Properties**: the selected face is a section of its own, first,
   `Face: <name>` (sceneText.js `faceModel`):
   - `brush` is a drop-down: `object` (no number: the object's own), each of

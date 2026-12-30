@@ -187,6 +187,9 @@ pub struct GizmoBlock {
     /// vertices and edges (`elements` drags its faces).
     #[input]
     pub csgs: In<Query<(okami_sim::Csg,)>>,
+    /// What has mesh data of its own: geometry edit's too.
+    #[input]
+    pub pointed: In<super::hide_made::Pointed>,
     #[input]
     pub shapes: In<CsgShapes>,
     #[input]
@@ -254,7 +257,8 @@ impl GizmoState {
     /// a face's corners) at their centre in the world, along the world's
     /// axes; and the primitives they're of. A face's gizmo moves its
     /// corners as if they were selected; a press on the face itself, off
-    /// the gizmo, is still `elements`' push along its normal.
+    /// the gizmo, is still `elements`' push along its normal. Only what has
+    /// a [`CsgShape`], which the file has: other mesh data are only selected.
     fn points(&self, scene: &Scene, elements: &[CsgElement], shapes: &CsgShapes) -> Option<(Gizmo, Vec<HeldPoints>)> {
         let (shapes, worlds) = (shapes.view(), scene.worlds.view());
         let mut held: Vec<HeldPoints> = Vec::new();
@@ -635,7 +639,7 @@ impl Block for GizmoBlock {
             // edges (its clicks pick elements, its faces are dragged).
             let geometry = state.brush
                 && state.geometry
-                && super::hide_made::brush_csg(edited.root, &io.read(self.marks), &parents, &io.read(self.csgs)).is_some();
+                && super::hide_made::edited_mesh(edited.root, &io.read(self.marks), &parents, &io.read(self.csgs), &io.read(self.pointed)).is_some();
             let painting = geometry
                 || state.brush
                     && super::paint::brush_grid(&edited, &io.read(self.grids), &io.read(self.pixel_grids), &io.read(self.marks), &parents).is_some();

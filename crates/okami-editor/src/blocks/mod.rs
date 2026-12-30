@@ -555,6 +555,16 @@ impl Block for EditorParallel {
     }
 }
 
+/// What a face of mesh data is called: as its shape names it, else its number.
+pub(crate) fn face_name(shape: Option<&okami_sim::CsgShape>, face: u32) -> String {
+    shape.map_or_else(|| face.to_string(), |shape| shape.face_name(face).to_owned())
+}
+
+/// The number of the face called `name` ([`face_name`]).
+pub(crate) fn face_number(shape: Option<&okami_sim::CsgShape>, name: &str) -> Option<u32> {
+    shape.map_or_else(|| name.parse().ok(), |shape| shape.face_index(name))
+}
+
 /// What geometry edit made of a CSG primitive (its place in the file
 /// `index`), as the extension is told it: a box or wedge `resized` (its
 /// size, its `Transform`'s `translation`), or a mesh `reshaped` (its

@@ -68,6 +68,7 @@ function paletteEmpty(editor, groups) {
       ? "A face selected: click a brush (or press its number) to finish it with it, Ctrl/Cmd-click to take its brush away."
       : "Click a face, then a brush or its number. Hover a tile and press 1–9 to give it a number.";
   }
+  if (editor.paintBase === "mesh") return "This mesh is in no CSG object: it has no brushes.";
   if (groups.length) return null;
   return (editor.paintSets || []).length ? "No brushes in this grid's sets." : "The game has no brushes.";
 }

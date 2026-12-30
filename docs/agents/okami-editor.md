@@ -161,7 +161,11 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
   them as it makes it (no frame shown on a rebuild); only a tab's current
   scene un-hidden (an edit's old one keeps its marks while still shown). `paint` says `paint_sets { base: csg }` then (no
   painting; the gizmo edits the primitives).
-- `elements` (`Elements`, csg.md §9 step 3): face and vertex mode (brush
+- `elements` (`Elements`, csg.md §9 step 3): reads mesh data, not shapes
+  (`edited_mesh`: the CSG object, else the active entity if it has
+  `Points`, said as `paint_sets { base: mesh }`); without a `CsgShape` to
+  write edits to, its elements are only selected. A face without a name goes
+  by its number (`face_name`). Face and vertex mode (brush
   mode on a CSG object, `brush_csg`, with `csg_edit { mode, xray }`:
   `ViewState::csg_mode`, `geometry()`, `xray()`), a left press is the
   view's, as painting's is (`ElementPress`: the right button turns the
@@ -179,8 +183,8 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
   corners too) is the gizmo's before the view sees it;
   not a pick:
   picked on the CPU, no ID pass (only the object matters, and hovering
-  needs an answer every step): the ray cast at the object's solid (kept in
-  the block, built again when a primitive or the grid changes) for the
+  needs an answer every step): the ray cast at the object's solid (its
+  `CsgComposite`'s; a mesh's own, `CsgSolid::of_mesh`) for the
   face seen (a cutter's only where it cuts: its own box, sticking out of a
   wall or lidding a pit, has no surface; owner, 2026-12-24); first, though, the nearest
   corner of any primitive within reach (on the object or past its
@@ -225,7 +229,7 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
   painted is `brush_grid`'s (the selected one, or the one holding what's
   selected; nothing else: nothing painted, clicks select, the view and
   the gizmo asking the same function), said with its sets as
-  `paint_sets { sets, base }` (`base`: `voxels`, `pixels`, none; held
+  `paint_sets { sets, base }` (`base`: `voxels`, `pixels`, `csg`, `mesh`, none; held
   while the selection is marked again after an edit), the ray through its cells
   (`VoxelGrid::raycast`), the cell a click would change drawn as a ghost
   with the face it grows from, its layer's grid and a line to the floor;
@@ -295,9 +299,8 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
   face (`Selected { face }`; clicks no longer set it: a click selects the
   primitive whole, and geometry edit selects faces, drawn by `elements`
   from the solid's merged polygons; from a click: `pick` casts the click's ray at
-  the object's solid, built again by `okami_sim::object_solid`) is drawn
-  filled and edged: the solid's polygons carrying its `FaceId`, rebuilt
-  each frame only while a face is selected. The selection keeps the face
+  the object's `CsgComposite`) is drawn
+  filled and edged: the composite's polygons carrying its `FaceId`. The selection keeps the face
   by name (`SelectionState::face`, `picked { face }`, `select { face }`).
 - `visualize`: nav graphs and colliders, as VS Code's Debugging tab says.
 - **The sim blocks that run in the editor too**: every one whose

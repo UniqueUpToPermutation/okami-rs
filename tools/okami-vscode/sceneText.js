@@ -2082,8 +2082,10 @@ function faceModel(text, index, face, faceTypes) {
   const entity = entities(text)[index];
   if (!entity || !entity.components.includes("CsgShape")) return null;
   const object = csgObjectOf(text, index);
-  const palette = object === null ? {} : csgPalette(text, object);
-  const uses = object === null ? { faces: {}, own: 0 } : brushUses(text, object);
+  // (A shape of no object: no palette to number its faces by.)
+  if (object === null) return null;
+  const palette = csgPalette(text, object);
+  const uses = brushUses(text, object);
   const number = faceNumbers(text, index)[face];
   const brush = palette[number] || null;
   /** @param {string} n */

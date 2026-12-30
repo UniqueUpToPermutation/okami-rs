@@ -46,6 +46,7 @@ fn session() -> Session {
     // now its motion is tracks; text's game needs nothing loaded.
     okami_sim::register_with_game(&mut registry, |game| {
         okami_examples::text::game(game)?;
+        game.add("mesh data in the editor", MeshOfItsOwn::default);
         // One block runs in the editor too, one only when played (sim_blocks_in_the_editor).
         game.add("marks in the editor", || Marks { editor: true, ..Marks::default() });
         game.add("marks when played", Marks::default);
@@ -93,6 +94,39 @@ fn session() -> Session {
             .expect("the helper starts");
     session.resize(WIDTH, HEIGHT);
     session
+}
+
+/// Gives every entity with an `Orbit` that draws nothing a
+/// pyramid's mesh data, as a game's block may.
+#[derive(okami_block::Ports, Default)]
+struct MeshOfItsOwn {
+    #[input]
+    orbits: okami_block::In<okami_ecs::Query<(okami_examples::Orbit, okami_ecs::Without<okami_visual::static_mesh::MeshDraw>, okami_ecs::Without<okami_geometry::Points>)>>,
+    #[output(initial = okami_ecs::Store::derived())]
+    points: okami_block::Out<okami_ecs::Store<okami_geometry::Points>>,
+    #[output(initial = okami_ecs::Store::derived())]
+    edges: okami_block::Out<okami_ecs::Store<okami_geometry::EdgeTopology>>,
+    #[output(initial = okami_ecs::Store::derived())]
+    faces: okami_block::Out<okami_ecs::Store<okami_geometry::FaceTopology>>,
+}
+
+#[okami_block::block]
+impl okami_block::Block for MeshOfItsOwn {
+    fn in_editor(&self) -> bool {
+        true
+    }
+
+    fn process(&mut self, io: &okami_block::Io) {
+        use okami_visual::glam::Vec3;
+        for (entity, _) in io.read(self.orbits).view().iter() {
+            let points = [Vec3::new(-2.0, 0.0, 2.0), Vec3::new(2.0, 0.0, 2.0), Vec3::new(0.0, 0.0, -2.0), Vec3::Y];
+            let faces = [[0u32, 1, 3], [1, 2, 3], [2, 0, 3], [0, 2, 1]].map(|f| vec![f.to_vec()]);
+            let mesh = okami_geometry::MeshData::from_loops(points.to_vec(), &faces).unwrap();
+            io.write(self.points).set(entity, mesh.points);
+            io.write(self.edges).set(entity, mesh.edges);
+            io.write(self.faces).set(entity, mesh.faces);
+        }
+    }
 }
 
 /// Which blocks marked an entity: one that runs in the editor too, or one
@@ -406,6 +440,7 @@ fn a_scene_from_text_is_drawn_and_its_entities_moved_turned_and_scaled_with_the_
     csg_faces_picked(&mut session);
     csg_brush_mode_hides_what_faces_made(&mut session);
     csg_geometry_edit_picks_elements(&mut session);
+    meshes_of_no_object_are_edited(&mut session);
     default_material(&mut session);
     icons_show(&mut session);
     visualizers_in_play(&mut session);
@@ -746,6 +781,72 @@ fn csg_faces_picked(session: &mut Session) {
             assert_ne!(pixel(&image, floor), background, "edit {scale}, frame {frame}: the floor isn't drawn");
         }
     }
+}
+
+/// Vertex and face mode on mesh data of no CSG object: a shape on its own
+/// (edited, as an object's are), and what a block gave its mesh (selected
+/// only: the file has nothing to write its edits to).
+fn meshes_of_no_object_are_edited(session: &mut Session) {
+    use okami_protocol::scene::{CsgElement, CsgMode, ElementPart};
+    use okami_visual::glam::Vec3;
+    // `entity`, second in a scene, its elements edited in `mode`.
+    let open = |session: &mut Session, entity: &str, mode| {
+        let scene = format!(
+            "[[entity]]\nname = \"camera\"\n[entity.Transform]\ntranslation = [0, 7, 9]\nrotation_degrees = [-38, 0, 0]\n[entity.Camera]\n\n\
+             [[entity]]\n{entity}# {mode:?}\n"
+        );
+        assert_eq!(session.scene(&scene), Ok(2));
+        session.select(None);
+        session.home();
+        session.set_brush(true);
+        session.select(Some(1));
+        session.set_csg_edit(mode, false);
+        for _ in 0..6 {
+            session.render().unwrap();
+        }
+        assert_eq!(session.paint_bases.last(), Some(&Some(BrushBase::Mesh)));
+    };
+    // A press where `p` is drawn, let go `up` pixels above: what it picked,
+    // and what was said of it dragged.
+    let press = |session: &mut Session, p: Vec3, up: f32| {
+        let clip = session.view().view_proj(WIDTH as f32 / HEIGHT as f32) * p.extend(1.0);
+        let at = Vec2::new((clip.x / clip.w + 1.0) * 0.5 * WIDTH as f32, (1.0 - clip.y / clip.w) * 0.5 * HEIGHT as f32);
+        session.picked_elements.clear();
+        let mut said = session.pointer(pointer(PointerKind::Down, at));
+        for part in [0.5, 1.0].into_iter().filter(|_| up > 0.0) {
+            said.extend(session.pointer(pointer(PointerKind::Move, at - Vec2::new(0.0, up * part))));
+        }
+        said.extend(session.pointer(pointer(PointerKind::Up, at - Vec2::new(0.0, up))));
+        for _ in 0..4 {
+            session.render().unwrap();
+        }
+        (session.picked_elements.last().cloned().unwrap_or_default(), said)
+    };
+    let element = |part| CsgElement { entity: 1, part };
+
+    let floor = "name = \"floor\"\n[entity.Transform]\ntranslation = [0, -0.5, 0]\n[entity.CsgShape]\nshape = { box = { size = [6, 1, 6] } }\n";
+    open(session, floor, CsgMode::Face);
+    let (picked, said) = press(session, Vec3::new(-1.5, 0.0, -1.0), 30.0);
+    assert_eq!(picked, [element(ElementPart::Face("top".into()))], "the top, by its shape's name");
+    let Some(SceneEvent::Resized { entity: 1, size, translation, .. }) = said.last() else { panic!("pushed: {said:?}") };
+    assert!(size[1] > 1.2 && (translation[1] - (size[1] * 0.5 - 1.0)).abs() < 1e-4, "taller, its bottom put: {size:?} {translation:?}");
+
+    let pyramid = "name = \"pyramid\"\n[entity.Transform]\n[entity.Orbit]\nindex = 0\n";
+    open(session, pyramid, CsgMode::Face);
+    let (picked, said) = press(session, Vec3::new(0.0, 0.3, 1.4), 30.0);
+    assert_eq!(picked, [element(ElementPart::Face("0".into()))], "a face without a name, by its number");
+    assert!(said.is_empty(), "not pushed: {said:?}");
+    open(session, pyramid, CsgMode::Vertex);
+    assert_eq!(press(session, Vec3::new(2.0, 0.0, 2.0), 0.0).0, [element(ElementPart::Vertex(1))]);
+    assert!(session.gizmo().is_none(), "no gizmo: nothing to write its moves to");
+    assert_eq!(press(session, Vec3::new(0.0, 0.0, 2.0), 0.0).0, [element(ElementPart::Edge([0, 1]))]);
+
+    session.set_csg_edit(CsgMode::Object, false);
+    session.set_brush(false);
+    session.select(None);
+    session.picks.clear();
+    session.picked_faces.clear();
+    session.picked_elements.clear();
 }
 
 /// Brush mode on a CSG object (csg.md §9): what its face brushes made is

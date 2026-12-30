@@ -51,7 +51,7 @@ use crate::{layers::CollisionLayers, brush::{ContentTypeInfo, MadeEntity}};
 use glam::{Mat4, Vec2, Vec3};
 use okami_block::{Block, Ports, Registrar, Tag};
 use okami_ecs::{Changed, Component, Entity};
-use okami_geometry::{ChannelValue, Channels, CsgCache, CsgOp, CsgPrimitive, CsgSolid, MeshShape, PrimitiveShape};
+use okami_geometry::{ChannelValue, Channels, CsgOp, CsgPrimitive, MeshShape, PrimitiveShape};
 use okami_visual::{
     Transform,
     okami_asset::{
@@ -239,33 +239,6 @@ impl CsgShape {
         let transform = transform.map_or(Mat4::IDENTITY, Transform::to_matrix);
         CsgPrimitive { id, shape: self.primitive(), transform, op: self.op.into() }
     }
-}
-
-/// A CSG object's solid, worked out here and now: of `children` those
-/// `shape_of` gives a [`CsgShape`] (and their `Transform`), in order, each
-/// numbered by its entity's bits. For the editor's picking too.
-pub fn object_solid<'a>(
-    csg: &Csg,
-    children: &[Entity],
-    shape_of: impl Fn(Entity) -> Option<(&'a CsgShape, Option<&'a Transform>)>,
-) -> CsgSolid {
-    object_solid_cached(csg, children, shape_of, &mut CsgCache::default())
-}
-
-/// As [`object_solid`], its islands kept in `cache` (the object's own):
-/// only islands whose primitives changed since are built again
-/// ([`CsgSolid::build_cached`]).
-pub fn object_solid_cached<'a>(
-    csg: &Csg,
-    children: &[Entity],
-    shape_of: impl Fn(Entity) -> Option<(&'a CsgShape, Option<&'a Transform>)>,
-    cache: &mut CsgCache,
-) -> CsgSolid {
-    let primitives: Vec<CsgPrimitive> = children
-        .iter()
-        .filter_map(|&child| shape_of(child).map(|(shape, transform)| shape.as_primitive(child.to_bits(), transform)))
-        .collect();
-    CsgSolid::build_cached(&primitives, csg.grid, cache)
 }
 
 /// A primitive's shape, centred on its entity (a mesh's: where its
@@ -743,6 +716,8 @@ fn both<T>(changed: &Changed<T>) -> impl Iterator<Item = Entity> + '_ {
 
 #[cfg(test)]
 mod tests {
+    use okami_geometry::CsgSolid;
+
     use super::*;
 
     #[test]

@@ -53,7 +53,7 @@ function register(context, log) {
     const toSrc = (/** @type {string} */ file) => webview.asWebviewUri(vscode.Uri.file(file)).toString();
     // A CSG object: its palette's face brushes, and the types of new ones;
     // a grid: its brush types.
-    const found = !editor.paintBase
+    const found = !editor.paintBase || editor.paintBase === "mesh"
       ? []
       : editor.paintBase === "csg"
         ? palette.csgGroups({ faceTypes: editor.faceTypeNames(), brushes: editor.objectBrushes(), iconFile: editor.iconFile }, keys, toSrc)
@@ -91,7 +91,7 @@ function register(context, log) {
             case "pick":
               if (!editor || typeof message.kind !== "string") return;
               if (editor.paintBase === "csg") await editor.applyFaceBrush(message.kind, !!message.remove);
-              else editor.pickKind(message.kind);
+              else if (editor.paintBase !== "mesh") editor.pickKind(message.kind);
               return;
             case "open":
               if (editor && typeof message.kind === "string" && message.kind.startsWith("brush:")) {
