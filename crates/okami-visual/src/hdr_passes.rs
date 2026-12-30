@@ -2,7 +2,11 @@
 //! post-processing, into the HDR image; [`DisplayPasses`], those after it,
 //! over the picture as the screen shows it.
 
-use std::{collections::HashMap, ops::Deref};
+use std::{
+    collections::HashMap,
+    ops::Deref,
+    sync::atomic::{AtomicU64, Ordering},
+};
 
 use okami_block::{Block, In, Io, Out, Ports, Registrar, Tag};
 
@@ -27,8 +31,8 @@ pub struct HdrImage {
     pub(crate) view: wgpu::TextureView,
     /// The depth of what's drawn in it.
     pub(crate) depth: wgpu::TextureView,
-    /// Changes whenever the image is made again (a new size), so a reader
-    /// knows to bind it again.
+    /// No other image's: a reader binds the image again when it changes (a
+    /// new size, another image in turn).
     pub(crate) generation: u64,
 }
 
@@ -138,7 +142,8 @@ fn play(
 /// image of its own (the target's size) and a depth buffer, and
 /// submits. As few render passes of the GPU's as can be: another begins only
 /// where a pass clears something, so the default stack is one. Output `hdr`
-/// (tag [`HDR`]): [`TonemapPass`](crate::TonemapPass) brings it to the target.
+/// (tag [`HDR`]): effects are drawn over it ([`PostEffects`](crate::PostEffects)),
+/// then [`TonemapPass`](crate::TonemapPass) brings it to the target.
 ///
 /// When the sky covers the target, its pixels replace whatever was there,
 /// so the image isn't cleared first (the fastest load op on every GPU).
@@ -217,13 +222,13 @@ impl Block for HdrPasses {
 /// Draws what comes after post-processing (a HUD): plays the passes of the
 /// project's stack that come after `post`, over the tone mapped picture.
 ///
-/// In Parallel, after [`TonemapPass`](crate::TonemapPass), only in a project
-/// whose stack has such passes: as [`HdrPasses`] does (one render pass unless
+/// In Parallel, after [`TonemapPass`](crate::TonemapPass) and the effects
+/// over what it made: as [`HdrPasses`] does (one render pass unless
 /// a pass clears the depth, which is still the one before `post`), into the
-/// image tone mapping made (input `image`): the screen's colours, linear, in
+/// image they made (input `image`): the screen's colours, linear, in
 /// the format every pipeline draws into, so exposure and the curve don't
 /// touch what's drawn here. What's over everything (the editor's gizmo) is
-/// drawn here too. A view with nothing to draw after `post`
+/// drawn here too. A view with nothing to draw once it's tone mapped
 /// ([`FrameView::display`]) went straight to its target. Output `drawn`:
 /// [`Present`](crate::Present) brings it to the target.
 #[derive(Ports, Default)]
@@ -236,7 +241,7 @@ pub struct DisplayPasses {
     pub frame: In<Option<FrameInfo>>,
     #[input(requests = DEBUG_COLOR)]
     pub debug: In<DebugBundles>,
-    /// Each view's tone mapped picture, linked from [`TonemapPass`](crate::TonemapPass).
+    /// Each view's tone mapped picture, linked by [`RenderParallel`](crate::RenderParallel).
     #[input]
     pub image: In<Vec<Option<HdrImage>>>,
     #[output]
@@ -285,13 +290,13 @@ impl Images {
     /// `target`'s, `size` big; with `depth` for its depth buffer, or one of its own.
     pub(crate) fn of(&mut self, frame: &FrameInfo, target: &str, size: (u32, u32), depth: Option<&wgpu::TextureView>) -> HdrImage {
         let size = (size.0.max(1), size.1.max(1));
-        let generation = match self.0.get(target) {
-            Some((had, image)) if *had == size => {
-                return HdrImage { depth: depth.unwrap_or(&image.depth).clone(), ..image.clone() };
-            }
-            Some((_, image)) => image.generation + 1,
-            None => 0,
-        };
+        if let Some((had, image)) = self.0.get(target)
+            && *had == size
+        {
+            return HdrImage { depth: depth.unwrap_or(&image.depth).clone(), ..image.clone() };
+        }
+        static MADE: AtomicU64 = AtomicU64::new(0);
+        let generation = MADE.fetch_add(1, Ordering::Relaxed);
         let gpu = frame.context.gpu();
         let texture = |label, format, usage| {
             gpu.device
@@ -308,7 +313,8 @@ impl Images {
                 .create_view(&Default::default())
         };
         let usage = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING;
-        let own_depth = || texture("okami depth", frame.context.depth_format, wgpu::TextureUsages::RENDER_ATTACHMENT);
+        // (Effects read it: fog.)
+        let own_depth = || texture("okami depth", frame.context.depth_format, usage);
         let image = HdrImage {
             view: texture("okami hdr", frame.context.color_format, usage),
             depth: depth.cloned().unwrap_or_else(own_depth),

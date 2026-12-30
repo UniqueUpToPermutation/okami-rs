@@ -1,0 +1,20 @@
+[generators.glow]
+# What's brighter than the screen can show spills over onto what's round it
+# (functions/spill.wgsl). Before tone mapping: after it nothing is brighter
+# than white.
+
+[generators.glow.parameters]
+strength = { type = "f32", default = 0.6, per = "instance" }
+radius   = { type = "f32", default = 0.05, per = "instance" }   # of the picture's height
+
+[generators.glow.nodes]
+picture = { op = "picture", uv = "screen_uv" }
+spill   = { op = "functions/spill", uv = "screen_uv", radius = "radius" }
+
+[generators.glow.comments]
+what = { text = "Glow: the light past white round each pixel, added to it." }
+
+[generators.glow.outputs.material]
+kind = "material"
+domain = "post"
+color = { op = "add", a = "picture.rgb", b = { op = "mul", a = "spill", b = "strength" } }

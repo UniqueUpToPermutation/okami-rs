@@ -1,8 +1,8 @@
 # Design: the render stack (layers, passes, transparency)
 
-**Status:** steps 1 to 4 built (2026-12-30: sorted transparency, §4; the
+**Status:** steps 1 to 5 built (2026-12-30: sorted transparency, §4; the
 stack as settings, §2 and §5; layers and their cameras, §3; passes after
-`post`, §5); the rest a draft. What the owner decided is
+`post`, §5; post-processing, §5); depth passes a draft. What the owner decided is
 under *Decisions*; the rest is the agent's **proposal**, and **Open** marks
 questions left. Continues [render-passes.md](render-passes.md) (kinds and
 passes) and [visibility.md](visibility.md) (frustums).
@@ -254,8 +254,10 @@ render parallel
 ├─ a renderer per kind: prep, shadow, and a sub-block per pass of the stack
 ├─ "scene color", "scene transparent", ...   one block per pass: its bundles, its clears
 ├─ hdr passes          plays those before tone mapping
+├─ post effects        the camera's effects, over light
 ├─ tone mapping
-├─ display passes      plays those after it (only if the stack has any)
+├─ screen effects      its effects over the screen's colours
+├─ display passes      plays the passes after it, and on-top debug drawing
 └─ present
 ```
 
@@ -315,24 +317,38 @@ prefab = "prefabs/post.prefab.toml"
 name = "post"
 [entity.PostProcess]
 effects = [                      # in order
-  { material = "post/bloom.material.toml" },
-  { material = "post/vignette.material.toml", after_tonemap = true },
+  { material = "post/fog.material.toml#fog.material", values = { density = 0.05 } },
+  { material = "post/vignette.material.toml#vignette.material", after_tonemap = true },
 ]
 ```
 
 - A view uses the **nearest `PostProcess` under its camera** (the camera's
-  own, else its descendants' in the order they're in); a second is ignored
-  with a warning. None: tone mapping only. Two cameras can so differ, and a
+  own, else the least deep under it, the first of those); another is ignored
+  with a warning. One under a second camera is that one's; a hidden or
+  disabled one doesn't count, which switches it off. None: tone mapping only. Two cameras can so differ, and a
   prefab made for many scenes is changed in one place.
 - `exposure`, `tonemap` and `gamma` stay on the `Camera`. Tone mapping comes
   after the effects, but for those marked `after_tonemap`: before it they see
   light, after it screen colours.
 - An effect is a full-screen triangle with a material of a new domain,
-  `post`, whose graph reads the picture below, and the depth if it asks.
+  `post`, whose graph reads the picture so far: the ops `picture` (its
+  colour at a `uv`) and `picture_distance` (how far in front of the camera
+  what's there is), the inputs `screen_uv`, `world_position`, `view_dir` and
+  `texture_size`; in WGSL functions `okami_picture(uv)` and the like
+  (okami-visual `post/prelude.wgsl`). Refused in any other domain.
+- Its `per = "instance"` parameters are the effect's own, set in `values`; an
+  `InstanceValues` on the same entity goes over them (a game fading the fog).
+- **The two images take turns** (`PostEffects`, twice in the graph): each
+  effect reads one and draws into the other. No effects: no second image, no
+  copy. An effect whose material isn't loaded, or isn't `post`, is left out.
+- A view with effects draws what's on top (the gizmo) after them and after
+  tone mapping (`FrameView::display`), so they don't fog it. A HUD in passes
+  after `post` isn't touched either.
 - It's plain data in `RenderSet`: a game can change it while it runs, and
   prefab overrides work on it as on anything else.
 - **One place in the stack.** Effects that need the scene's depth (fog, SSAO,
-  depth of field) belong before a weapon that clears it: O4.
+  depth of field) belong before a weapon that clears it: O4. Until then,
+  with such a weapon the scene behind it reads as infinitely far (all fog).
 - **The orbit view** isn't the scene's camera: it takes the scene camera's
   `PostProcess`, as it takes its exposure and tone mapping.
 
@@ -362,7 +378,9 @@ Each step is usable alone and leaves the workspace's tests passing.
 4. **Passes after tone mapping** (§5; **built**): the second image and
    `present`. Golden example: a HUD whose colours don't change with exposure
    (`hud`). *After post*, a checkbox per layer in Project Settings.
-5. **Post-processing**: `PostProcess` and `post` materials (§5).
+5. **Post-processing** (§5; **built**): `PostProcess` and `post` materials.
+   Golden examples: fog and a vignette (`post`, okami-visual), and a project
+   whose effects are a prefab under the camera (okami-examples' `post`).
 6. **Depth passes**, measured on a scene with heavy overlap before
    recommending them.
 
@@ -384,3 +402,11 @@ Each step is usable alone and leaves the workspace's tests passing.
 - **O4. Effects on the scene only.** One `post` in the stack means fog can't
   come before the weapon and bloom after it. Proposal: a second `post` with a
   name (`{ type = "post", name = "scene" }`), which an effect may ask for.
+- **O5. Wide blurs.** An effect is one full-size pass, so a glow reads as many
+  places as it's wide: fine for a small one (`projects/post`), slow for a wide
+  bloom or a good depth of field. Those want the picture made smaller, blurred
+  and made larger again. Proposal: a `bloom` built into the renderer (an
+  effect without a material), as every game wants the same one, rather than
+  steps at several sizes in material files.
+- **O6. Editing `effects` in Properties.** A list of tables, shown there as
+  text that only the file edits. Proposal: rows like behaviours'.

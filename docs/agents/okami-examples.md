@@ -5,7 +5,9 @@ scenes.md step 5): `static_mesh`, `sky`, `tentacles`, `text`, `sprites`,
 `notes`, `signals` (design/behaviours.md: a conductor's beat along five
 cubes, each cube its own `place` and the last its own `lit` colour (its
 behaviour's variables, set per entity), the ball spun between beats; all
-behaviours, no game blocks), and
+behaviours, no game blocks), `post` (design/render-stack.md §5: lanterns down
+a street; fog, glow and a vignette from `prefabs/post.prefab.toml` under the
+camera), and
 `lights` (materials.md step 4: a sun (casting shadows: the only engine example that does, drawn as its `config/engine.toml`'s `[modules.render.shadows]` says) and three lamps, all
 `[entity.Light]`s in the scene file; each lamp an entity with a bulb
 `MeshDraw` and a point `Light`, circled by the game; ridged shapes lit

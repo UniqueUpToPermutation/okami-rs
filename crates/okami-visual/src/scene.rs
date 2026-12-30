@@ -143,7 +143,7 @@ pub(crate) fn white() -> glam::Vec4 {
 
 /// Register the scene's components that scene files can hold
 /// (`MeshDraw`, `SkinnedDraw`, `SpriteDraw`, `TextDraw`, `TextString`, `ParticleEmitter`,
-/// `Pose`, `Camera`, `CullCamera`, `Sky`, `SortOffset`, `Layer`, `LayerCamera`, `EditorIcon`) in `registry`, under their type names. [`register`](crate::register)
+/// `Pose`, `Camera`, `CullCamera`, `Sky`, `SortOffset`, `Layer`, `LayerCamera`, `PostProcess`, `EditorIcon`) in `registry`, under their type names. [`register`](crate::register)
 /// does it for the global one.
 pub fn register_components(registry: &mut ComponentRegistry) -> Result<(), ComponentError> {
     registry.add::<MeshDraw>("MeshDraw")?;
@@ -162,6 +162,7 @@ pub fn register_components(registry: &mut ComponentRegistry) -> Result<(), Compo
     registry.add_with_defaults::<SortOffset>("SortOffset")?;
     registry.add_with_defaults::<Layer>("Layer")?;
     registry.add_with_defaults::<LayerCamera>("LayerCamera")?;
+    registry.add_with_defaults::<crate::PostProcess>("PostProcess")?;
     registry.add_with_defaults::<EditorIcon>("EditorIcon")?;
     // What editors show for fields a file leaves out (the asset fields
     // have none): as the types' `Deserialize` fills them in
@@ -397,6 +398,7 @@ pub type RenderSet = (
     SortOffset,
     Layer,
     LayerCamera,
+    crate::PostProcess,
 );
 
 /// What changed in the scene since the previous frame: the message from

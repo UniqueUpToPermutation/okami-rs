@@ -312,7 +312,7 @@ M18. **An input a material leaves to a function's default is a slot**
 
 ```toml
 # content/materials/brick.material.toml
-domain = "mesh"          # the pass: mesh, skinned, sprite, text, sky
+domain = "mesh"          # the pass: mesh, skinned, sprite, text, sky, post
 blend = "opaque"         # as now; double_sided = false too
 
 [parameters]             # the knobs: set by name, from files and from code
@@ -608,6 +608,7 @@ grey, a vec2 red and green, a vec3 its colour, a vec4 its rgb.
 | `mesh`, `skinned` | `offset`, `normal` (vertex); `color` (vec4, or vec3 with `opacity`) (fragment) |
 | `sprite`, `text` | `color`, `opacity` (fragment) |
 | `sky` | `color` (fragment) |
+| `post` | `color` (fragment): an effect over the picture so far ([render-stack.md](render-stack.md) §5) |
 
 The prelude of each domain stays the contract: it fixes the vertex
 inputs and the stage inputs. The generated `vs_main` and `fs_main`

@@ -41,6 +41,16 @@ fn compile(text: &str, files: &[(&str, &str)]) -> Result<CompiledMaterial, Strin
         .map_err(|errors| errors.iter().map(ToString::to_string).collect::<Vec<_>>().join("\n"))
 }
 
+/// One reading the picture so far works in an effect, nowhere else.
+#[test]
+fn a_function_reading_the_picture_is_an_effects() {
+    let soft = ("functions/soft.wgsl", "fn soft(uv: vec2<f32>) -> vec3<f32> { return okami_picture(uv + 1.0 / okami_picture_size()).rgb; }");
+    let text = |domain: &str| format!("domain = \"{domain}\"\n[output]\ncolor = {{ op = \"functions/soft\", uv = \"screen_uv\" }}\n");
+    assert!(compile(&text("post"), &[soft]).unwrap().wgsl.contains("okami_picture("));
+    let error = compile(&text("mesh"), &[soft]).unwrap_err();
+    assert!(error.contains("`okami_picture` reads the picture so far"), "{error}");
+}
+
 #[test]
 fn a_files_signature_is_the_nodes_inputs_and_outputs() {
     let glow = parse(GLOW).unwrap();

@@ -41,6 +41,8 @@ enum Rule {
     Sample,
     /// A light and a `vec3` position: this type.
     Light(Type),
+    /// A `vec2` on the picture so far: this type (a post material's).
+    Picture(Type),
     /// No inputs: a value of the stage (`uv`, `time`).
     Stage(Type),
     /// A texture graph's op on a whole texture (asset-graphs.md): its
@@ -143,6 +145,14 @@ pub static OPS: &[Op] = &[
         Rule::Construct,
         "how much a GGX surface reflects of light from everywhere: F0 × x + y (a table, by n·v and roughness)",
     ),
+    // a post material's: the picture so far (render-stack.md §5)
+    op("picture", &["uv"], Rule::Picture(Type::Vec4), "post: the picture so far at uv (`screen_uv`: this pixel), past its edges its edge"),
+    op(
+        "picture_distance",
+        &["uv"],
+        Rule::Picture(Type::F32),
+        "post: how far in front of the camera what's seen at uv is (the camera's `far`, where nothing is)",
+    ),
     // a texture graph's: on whole textures (asset-graphs.md)
     op(
         "lookup",
@@ -205,7 +215,7 @@ pub static OPS: &[Op] = &[
     op("vertex_color", &[], Rule::Stage(Type::Vec4), "the draw's colour (or the vertex's)"),
     op("screen_uv", &[], Rule::Stage(Type::Vec2), "where on screen, 0 to 1 (fragment only)"),
     op("pixel", &[], Rule::Stage(Type::Vec2), "texture: the texel's coordinates, its centre (0.5, 0.5 for the first)"),
-    op("texture_size", &[], Rule::Stage(Type::Vec2), "texture: texels across and down"),
+    op("texture_size", &[], Rule::Stage(Type::Vec2), "texture: texels across and down; post: the picture's pixels"),
     op("time", &[], Rule::Stage(Type::F32), "the scene's time, in seconds"),
     op("delta_time", &[], Rule::Stage(Type::F32), "the time since the last frame"),
     op("lights", &[], Rule::Stage(Type::Lights), "the scene's lights, for a for_each"),
@@ -228,6 +238,12 @@ pub static OPS: &[Op] = &[
     ),
     op("front_facing", &[], Rule::Stage(Type::Bool), "whether the front of the surface is seen (fragment only)"),
 ];
+
+/// What's wrong with `op`, which [reads the picture](Op::reads_picture),
+/// anywhere but in a post material.
+pub(crate) fn no_picture(op: &str) -> String {
+    format!("`{op}` reads the picture so far: only a material of the `post` domain (an effect) can")
+}
 
 /// The ops making a mesh (a mesh output's primitives).
 pub const MESH_PRIMITIVES: [&str; 4] = ["cube", "quad", "sphere", "tube"];
@@ -264,6 +280,11 @@ impl Op {
         matches!(self.rule, Rule::Texture { .. })
     }
 
+    /// It reads the picture so far (a post material's only).
+    pub fn reads_picture(&self) -> bool {
+        matches!(self.rule, Rule::Picture(_))
+    }
+
     /// It makes a mesh (a mesh output's own nodes only).
     pub fn makes_mesh(&self) -> bool {
         matches!(self.rule, Rule::Mesh)
@@ -286,6 +307,10 @@ impl Op {
         let named = || self.inputs.iter().copied().zip(inputs.iter().copied());
         match self.rule {
             Rule::Stage(ty) => Ok(ty),
+            Rule::Picture(ty) => {
+                expect_all(named(), Type::Vec2)?;
+                Ok(ty)
+            }
             Rule::Identity => Ok(inputs[0]),
             Rule::Mesh => {
                 expect_all(named(), Type::F32)?;

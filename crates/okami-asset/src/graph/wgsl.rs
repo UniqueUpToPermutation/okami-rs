@@ -7,7 +7,7 @@
 //! sky's is always its prelude's).
 //!
 //! **Variants** (design/render-passes.md §3): beside `fs_main`, every
-//! domain but the sky gets `fs_coverage` (only what decides whether a
+//! domain but the sky and `post` gets `fs_coverage` (only what decides whether a
 //! fragment is there: `discard`, and `opacity` below the pipeline's
 //! `okami_cutoff`) and `fs_id` (the same, then the instance's `entity`), for
 //! the passes that draw coverage (depth, shadows) and entity IDs. They
@@ -25,6 +25,12 @@
 //! vec3<f32>`, and the environment BRDF table
 //! `okami_env_brdf(n_dot_v: f32, roughness: f32) -> vec2<f32>`
 //! ([`crate::env_brdf`]), declared there too.
+//!
+//! **The picture so far** (docs/design/render-stack.md §5), in a `post`
+//! material only: `okami_picture(uv) -> vec4<f32>`,
+//! `okami_picture_distance(uv) -> f32`, `okami_picture_position(uv) ->
+//! vec3<f32>` (what's seen there, in the world) and `okami_picture_size()
+//! -> vec2<f32>`, its prelude's.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -44,10 +50,10 @@ fn kind(compiled: &CompiledMaterial) -> ShaderKind {
 /// Texture slots a material has (`texture0`..`texture3`).
 pub const MAX_TEXTURES: usize = 4;
 
-/// Whether `domain` has a vertex stage the compiler writes (the sky's is
-/// its prelude's: an `interpolate` there is computed per pixel).
+/// Whether `domain` has a vertex stage the compiler writes (the sky's and
+/// `post`'s are their preludes': an `interpolate` there is computed per pixel).
 pub fn has_vertex_stage(domain: Domain) -> bool {
-    !matches!(domain, Domain::Shader(ShaderKind::Sky) | Domain::Texture | Domain::Geometry | Domain::Brushes | Domain::Particles)
+    domain.shader().is_some_and(|kind| !kind.fullscreen())
 }
 
 /// The stage a material output belongs to.
@@ -94,6 +100,13 @@ fn stage_input(domain: ShaderKind, stage: Stage, name: &str) -> Option<String> {
         (Sky, Fragment, "sky_dir") => s("normalize(in.view_dir)"),
         (Sky, Fragment, "screen_uv") => s("in.uv"),
         (Sky, ..) => None,
+        // An effect over the picture: one fragment stage, about what the
+        // picture shows there.
+        (Post, Fragment, "uv" | "screen_uv") => s("in.uv"),
+        (Post, Fragment, "texture_size") => s("okami_picture_size()"),
+        (Post, Fragment, "world_position") => s("okami_picture_position(in.uv)"),
+        (Post, Fragment, "view_dir") => s("normalize(globals.camera_position.xyz - okami_picture_position(in.uv))"),
+        (Post, ..) => None,
         // Every other domain's fragment stage reads what its vertex stage wrote.
         (_, Fragment, "uv") => s("in.uv"),
         (_, Fragment, "world_position") => s("in.world_position"),
@@ -220,7 +233,7 @@ pub fn generate(compiled: &CompiledMaterial) -> String {
         out.push_str(&vertex(compiled, graph));
     }
     out.push_str(&fragment(compiled));
-    if kind(compiled) != ShaderKind::Sky {
+    if !kind(compiled).fullscreen() {
         out.push_str(&variants(compiled));
     }
     out
@@ -380,7 +393,7 @@ fn vertex(compiled: &CompiledMaterial, graph: &StageGraph) -> String {
             // graph read `world` (as a mesh's reads the unmoved vertex).
             "    let placed = model * vec4<f32>(corner.position + (OFFSET).xy, 0.0, 1.0);\n    var out: VsOut;\n    out.clip = globals.view_proj * placed;\n    out.world_position = placed.xyz;\n    out.world_normal = normalize(model[2].xyz);\n    out.uv = corner.uv;\n    out.color = glyph.color;\n    out.param_slot = glyph.param_slot;\n    out.entity = glyph.entity;\n    out.glyph = f32(glyph.index);\n".to_owned(),
         ),
-        ShaderKind::Sky => unreachable!("the sky's vertex stage is its prelude's"),
+        ShaderKind::Sky | ShaderKind::Post => unreachable!("its vertex stage is its prelude's"),
     };
     out.push_str(&head);
     let mut writer = Writer::new(compiled, Stage::Vertex, graph);
@@ -411,7 +424,12 @@ fn without_unused_instance(function: String) -> String {
 
 /// The fragment stage's parameters.
 fn fragment_input(compiled: &CompiledMaterial) -> String {
-    let mut input = if kind(compiled) == ShaderKind::Sky { "in: SkyIn" } else { "in: VsOut" }.to_owned();
+    let mut input = match kind(compiled) {
+        ShaderKind::Sky => "in: SkyIn",
+        ShaderKind::Post => "in: PostIn",
+        _ => "in: VsOut",
+    }
+    .to_owned();
     if uses_stage(compiled, &["front_facing"]) {
         input.push_str(", @builtin(front_facing) front: bool");
     }
@@ -704,6 +722,7 @@ impl<'c> Writer<'c> {
                 }
             }
             "env_brdf" => call("okami_env_brdf", raw().into_iter().map(|(e, _)| e).collect()),
+            "picture" | "picture_distance" => call(&format!("okami_{op}"), raw().into_iter().map(|(e, _)| e).collect()),
             "light_direction" | "light_attenuation" => {
                 call(&format!("okami_{op}"), raw().into_iter().map(|(e, _)| e).collect())
             }

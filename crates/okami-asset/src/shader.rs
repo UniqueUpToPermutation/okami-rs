@@ -24,10 +24,18 @@ pub enum ShaderKind {
     Sprite,
     /// Text, from a font's atlas.
     Text,
+    /// The whole picture once drawn: an effect over it (post-processing).
+    Post,
 }
 
 impl ShaderKind {
-    pub const ALL: [ShaderKind; 5] = [Self::Mesh, Self::Skinned, Self::Sky, Self::Sprite, Self::Text];
+    pub const ALL: [ShaderKind; 6] = [Self::Mesh, Self::Skinned, Self::Sky, Self::Sprite, Self::Text, Self::Post];
+
+    /// One triangle over the whole screen, from the renderer's own vertex
+    /// stage: no geometry, no coverage or ID variants, no blending.
+    pub fn fullscreen(self) -> bool {
+        matches!(self, Self::Sky | Self::Post)
+    }
 
     /// As written in TOML: `"sprite"`.
     pub fn name(self) -> &'static str {
@@ -37,6 +45,7 @@ impl ShaderKind {
             Self::Sky => "sky",
             Self::Sprite => "sprite",
             Self::Text => "text",
+            Self::Post => "post",
         }
     }
 }

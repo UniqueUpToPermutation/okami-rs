@@ -24,7 +24,8 @@ pub const MAX_TEXTURES: usize = 4;
 /// Bind groups by number, per kind (see each kind's `PRELUDE`):
 /// 0 globals, 1 material; then, for meshes and sprites, 2 instance params;
 /// for skinned meshes, 2 joints and 3 instance params; for text, 2 the
-/// font and 3 instance params. The sky has only 0 and 1.
+/// font and 3 instance params; for an effect (`post`), 2 the picture and 3
+/// its own values. The sky has only 0 and 1.
 pub(crate) const MATERIAL_GROUP: u32 = 1;
 
 /// Shared by the render blocks (cheap to clone: an `Arc`). Made by the
@@ -56,6 +57,8 @@ pub struct Inner {
     pub(crate) joints_layout: wgpu::BindGroupLayout,
     /// A font's atlas, sampler and info (text).
     pub(crate) font_layout: wgpu::BindGroupLayout,
+    /// The picture so far, a sampler and its depth (post effects).
+    pub(crate) picture_layout: wgpu::BindGroupLayout,
     /// What moving particles binds: the emitter, its particles, their
     /// sprites, the effect's settings (`particles/step.wgsl`).
     pub(crate) particles_layout: wgpu::BindGroupLayout,
@@ -76,7 +79,7 @@ pub struct Inner {
     /// squares, impossible to miss (assets.md A14).
     pub(crate) checker: wgpu::TextureView,
     /// Per kind, in [`ShaderKind::ALL`] order.
-    pipeline_layouts: [wgpu::PipelineLayout; 5],
+    pipeline_layouts: [wgpu::PipelineLayout; ShaderKind::ALL.len()],
 }
 
 impl std::ops::Deref for RenderContext {
@@ -199,6 +202,24 @@ impl RenderContext {
         );
         let font_layout = layout("font layout", &[texture(0, fragment), sampler(1, fragment), uniform(2, fragment, None)]);
 
+        let picture_layout = layout(
+            "picture layout",
+            &[
+                texture(0, fragment),
+                sampler(1, fragment),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: fragment,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Depth,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+            ],
+        );
+
         let compute = |binding, ty| wgpu::BindGroupLayoutEntry {
             binding,
             visibility: wgpu::ShaderStages::COMPUTE,
@@ -286,6 +307,7 @@ impl RenderContext {
                 ShaderKind::Mesh | ShaderKind::Sprite => groups.push(Some(&instance_params_layout)),
                 ShaderKind::Skinned => groups.extend([Some(&joints_layout), Some(&instance_params_layout)]),
                 ShaderKind::Text => groups.extend([Some(&font_layout), Some(&instance_params_layout)]),
+                ShaderKind::Post => groups.extend([Some(&picture_layout), Some(&instance_params_layout)]),
             }
             device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some(kind.name()),
@@ -304,6 +326,7 @@ impl RenderContext {
             instance_params_layout,
             joints_layout,
             font_layout,
+            picture_layout,
             particles_layout,
             material_sampler,
             font_sampler,

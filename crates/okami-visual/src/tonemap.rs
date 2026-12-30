@@ -7,7 +7,7 @@ use okami_block::{Block, In, Io, Out, Ports};
 
 use crate::{
     frame::{FRAME, FrameInfo},
-    hdr_passes::{HDR, HdrImage, Images},
+    hdr_passes::{HdrImage, Images},
     target::{FrameTargets, TARGET},
 };
 
@@ -58,23 +58,25 @@ fn made<'a>(gpu: &'a mut Option<Fullscreen>, device: &wgpu::Device, format: wgpu
 
 /// Turns the HDR picture (light) into the screen's colours, as the camera says.
 ///
-/// In Parallel, after [`HdrPasses`](crate::HdrPasses): one fullscreen
-/// triangle reading the HDR image (tag [`HDR`]), scaled by the camera's
+/// In Parallel, after [`HdrPasses`](crate::HdrPasses) and the
+/// effects over light ([`PostEffects`](crate::PostEffects)): one fullscreen
+/// triangle reading the HDR image, scaled by the camera's
 /// exposure, tone mapped as its [`Tonemap`](crate::Tonemap) says and
 /// raised to 1 / its gamma, into the target (sRGB-encoded by the target if
-/// it's an sRGB format, else by the shader); then submits. If passes after
-/// `post` have something to draw in the view
+/// it's an sRGB format, else by the shader); then submits. If something is
+/// drawn after it in the view (an effect, a HUD)
 /// ([`FrameView::display`](crate::FrameView::display)), into an image of its
 /// own instead, for them to draw over: output `image`, with the depth of the
-/// passes before, linked to [`DisplayPasses`](crate::DisplayPasses) or
-/// [`Present`].
+/// passes before, linked to the effects
+/// after tone mapping.
 #[derive(Ports, Default)]
 pub struct TonemapPass {
     #[input(requests = FRAME)]
     pub frame: In<Option<FrameInfo>>,
     #[input(requests = TARGET)]
     pub target: In<FrameTargets>,
-    #[input(requests = HDR)]
+    /// The HDR picture, its effects drawn: linked by [`RenderParallel`](crate::RenderParallel).
+    #[input]
     pub hdr: In<Vec<Option<HdrImage>>>,
     /// By view: `None`, its picture is in the target.
     #[output]

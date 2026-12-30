@@ -1,6 +1,7 @@
 //! The stand-in scene a material is previewed on, by its domain (which pass
 //! draws it): a material ball on a floor (mesh), a swaying tube (skinned),
-//! one sprite filling the frame (sprite), sample text (text), or the sky itself (sky). An
+//! one sprite filling the frame (sprite), sample text (text), the sky itself (sky), or the ball again, seen
+//! through it (post). A particle
 //! effect's particles rise from the floor. Lit by
 //! a key and a fill light, before a soft studio backdrop. A mesh output
 //! stands on the floor in clay ([`Model`]); a texture is shown on a card
@@ -10,7 +11,7 @@ use std::f32::consts::{FRAC_PI_2, TAU};
 
 use okami_ecs::{Entity, World};
 use okami_visual::{
-    Ambient, Camera, InstanceValues, Light, ParticleEmitter, PlacedCamera, RenderSceneGlobals, Pose, Sky, TextString, Transform,
+    Ambient, Camera, InstanceValues, Light, ParticleEmitter, PlacedCamera, PostEffect, PostProcess, RenderSceneGlobals, Pose, Sky, TextString, Transform,
     okami_asset::{
         Material, ParticleSystem, Resource, ShaderKind, Skeleton,
         graph::Domain,
@@ -44,7 +45,7 @@ impl Orbit {
     pub fn home(domain: Domain) -> Self {
         match domain {
             // (A mesh output is drawn in clay, a mesh material: as one.)
-            Domain::Shader(ShaderKind::Mesh | ShaderKind::Skinned) | Domain::Geometry => Self { yaw: 0.6, pitch: 0.35 },
+            Domain::Shader(ShaderKind::Mesh | ShaderKind::Skinned | ShaderKind::Post) | Domain::Geometry => Self { yaw: 0.6, pitch: 0.35 },
             Domain::Shader(ShaderKind::Text) => Self { yaw: 0.0, pitch: 0.08 },
             Domain::Shader(ShaderKind::Sky) => Self { yaw: 0.0, pitch: 0.25 },
             Domain::Texture | Domain::Brushes | Domain::Particles | Domain::Shader(ShaderKind::Sprite) => Self { yaw: 0.0, pitch: 0.0 },
@@ -74,6 +75,8 @@ pub(crate) struct Stage {
     /// What draws the material, or gives off the particles (instance values
     /// go on these).
     pub drawn: Vec<Entity>,
+    /// The material as an effect over the picture, `post` only.
+    effect: Option<Resource<Material>>,
     /// The tube's skeleton (it sways), skinned only.
     sway: Option<(Entity, Resource<Skeleton>)>,
     /// What the camera looks at, and from how far.
@@ -174,7 +177,7 @@ impl Stage {
         scene: Entity,
     ) -> Result<Self, String> {
         let mut stage =
-            Self { domain, entities: Vec::new(), drawn: Vec::new(), sway: None, focus: Vec3::ZERO, distance: 3.0 };
+            Self { domain, entities: Vec::new(), drawn: Vec::new(), effect: None, sway: None, focus: Vec3::ZERO, distance: 3.0 };
         let mut spawn = |world: &mut World, transform: Transform| {
             let entity = world.spawn();
             world.insert(entity, okami_ecs::Parent::new(scene));
@@ -281,6 +284,15 @@ impl Stage {
                 }
                 (stage.focus, stage.distance) = (Vec3::new(0.0, 0.72, 0.0), 4.2);
             }
+            ShaderKind::Post => {
+                // The clay ball on its floor, seen through it.
+                floor(world, &mut spawn);
+                let ball = spawn(world, Transform::IDENTITY);
+                let clay = assets.insert_material("clay ball", props.clay.clone());
+                world.insert(ball, MeshDraw::new(props.ball.clone(), clay));
+                stage.effect = Some(material.clone());
+                (stage.focus, stage.distance) = (Vec3::new(0.0, 0.62, 0.0), 3.0);
+            }
             ShaderKind::Sky => {
                 world.insert(scene, Sky::new(material.clone()));
                 // The camera turns where it stands: `distance` is how far
@@ -319,6 +331,18 @@ impl Stage {
         };
         world.insert(camera, placed.camera);
         world.insert(camera, placed.transform());
+        match &self.effect {
+            Some(material) => {
+                let effects = vec![PostEffect::new(material.clone()).with_values(instance.clone())];
+                let post = PostProcess { effects };
+                if world.get::<PostProcess>(camera) != Some(&post) {
+                    world.insert(camera, post);
+                }
+            }
+            None => {
+                world.remove::<PostProcess>(camera);
+            }
+        }
         for &entity in &self.drawn {
             if world.get::<InstanceValues>(entity) != Some(instance) {
                 world.insert(entity, instance.clone());

@@ -4827,3 +4827,20 @@ mapping into a second image, the passes after `post` over it, `Present`.
 - **The depth buffer goes on past `post`**, so `keep` means the same there.
 - **Clicks on a HUD aren't built** (O2): the sim doesn't know the stack's
   order, and where it should learn it is the owner's to decide.
+
+## 2026-12-30: Post-processing is a component under the camera
+
+Step 5 of [render-stack.md](../design/render-stack.md). The owner: effects are
+components on entities, not project settings; usually a prefab, a child of the
+camera.
+
+- **`PostProcess` lists materials** of a new domain, `post`, so an effect is a
+  graph (or WGSL functions) like any material, with the inspector, preview, hot
+  reload and per-use values that brings.
+- **Reading the picture is two ops** (`picture`, `picture_distance`), not stage
+  inputs, as an effect reads other places than its own pixel.
+- **Two images taking turns, one block type used twice.** No effects, no cost.
+- **Images have unique generations**: tone mapping keeps its bind group by
+  them, and the image it reads now depends on how many effects there are.
+- **The orbit view takes the scene camera's effects**, as its exposure.
+- **No built-in bloom yet** (O5): a wide one needs smaller images.

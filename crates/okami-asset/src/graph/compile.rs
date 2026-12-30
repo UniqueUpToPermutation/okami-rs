@@ -662,6 +662,11 @@ impl<'l, 'm> StageLowering<'l, 'm> {
                 if self.stage == Stage::Vertex && wgsl_of(&term).is_some_and(|w| w.derivatives) {
                     self.l.errors.push(GraphError::node(call, "it uses derivatives (`dpdx`, `fwidth`, `textureSample`): only per pixel, not per vertex (`okami_sample` works in both)"));
                 }
+                if self.l.material.domain != ShaderKind::Post
+                    && let Some(op) = wgsl_of(&term).and_then(|w| w.picture)
+                {
+                    self.l.errors.push(GraphError::node(call, ops::no_picture(op)));
+                }
                 let args: Vec<Operand> = function.inputs.iter().map(|i| self.input(key, &i.name)).collect();
                 let at = match self.l.functions.iter().position(|f| f.wgsl == function.wgsl) {
                     Some(at) => at as u32,
@@ -698,6 +703,9 @@ impl<'l, 'm> StageLowering<'l, 'm> {
                              material, nor a function (a texture graph runs a function once per texel)"
                         ),
                     ));
+                }
+                if self.l.material.domain != ShaderKind::Post && ops::builtin(op).is_some_and(|o| o.reads_picture()) {
+                    self.l.errors.push(GraphError::node(key, ops::no_picture(op)));
                 }
                 let inputs = ops::builtin(op).map(|o| o.inputs).unwrap_or_default();
                 let args: Vec<Operand> = inputs.iter().map(|name| self.input(key, name)).collect();

@@ -117,6 +117,9 @@ fn project() -> PathBuf {
     text.push_str("\n[modules.render]\nlayers = [\"scene\", \"weapon\"]\npasses = [{ type = \"color\" }, { type = \"transparent\" }, ");
     text.push_str("{ type = \"color\", layer = \"weapon\", depth = \"clear\" }, { type = \"transparent\", layer = \"weapon\" }]\n");
     std::fs::write(config, text).unwrap();
+    // An effect (the_orbit_view_has_the_scene_cameras_effects): only the green.
+    let effect = "[generators.green.nodes]\npicture = { op = \"picture\", uv = \"screen_uv\" }\n[generators.green.outputs.material]\nkind = \"material\"\ndomain = \"post\"\ncolor = { op = \"vec3\", x = 0.0, y = \"picture.x\", z = 0.0 }\n";
+    std::fs::write(to.join("content/green.material.toml"), effect).unwrap();
     to
 }
 
@@ -465,6 +468,7 @@ fn a_scene_from_text_is_drawn_and_its_entities_moved_turned_and_scaled_with_the_
     several_move(&mut session);
     clicks_pick(&mut session);
     layers_are_edited_where_they_are_seen(&mut session);
+    the_orbit_view_has_the_scene_cameras_effects(&mut session);
     clicks_add_and_take_away(&mut session);
     drops_place(&mut session);
     csg_faces_picked(&mut session);
@@ -1563,6 +1567,30 @@ fn clicks_pick(session: &mut Session) {
     assert!(click(session, centre, centre + Vec2::new(30.0, 0.0)).is_empty());
     assert_ne!(session.orbit().camera().eye, view.eye, "the view turned");
     assert_eq!(session.selected(), None);
+}
+
+/// The orbit camera isn't the scene's, but its picture is drawn through the
+/// scene camera's effects: the red cube comes out green.
+fn the_orbit_view_has_the_scene_cameras_effects(session: &mut Session) {
+    let post = "\n[[entity]]\nname = \"post\"\nparent = \"camera\"\n[entity.PostProcess]\neffects = [{ material = \"green.material.toml#green.material\" }]\n";
+    let centre = Vec2::new(WIDTH as f32 / 2.0, HEIGHT as f32 / 2.0);
+    assert_eq!(session.scene(SCENE), Ok(2));
+    session.select(None);
+    session.home();
+    render_until_drawn(session);
+    let [r, g, _] = pixel(&session.render().unwrap(), centre);
+    assert!(r > 100 && g < 60, "red: {r} {g}");
+    assert_eq!(session.scene(&format!("{SCENE}{post}")), Ok(3));
+    render_until_drawn(session);
+    // (Its material may still be loading.)
+    for _ in 0..200 {
+        let [r, g, _] = pixel(&session.render().unwrap(), centre);
+        if g > 100 && r < 10 {
+            return;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    panic!("the effect isn't drawn: {:?}", pixel(&session.render().unwrap(), centre));
 }
 
 /// An entity in a layer over the scene, behind a wall and through a lens of

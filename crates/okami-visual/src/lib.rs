@@ -15,8 +15,10 @@
 //!                           ─▶ TransparentSort (every kind's blended draws, back to front)
 //!                           ─▶ ColorPass, TransparentPass: a block per pass of the project's stack
 //!                           ─▶ HdrPasses (plays them in one render pass, HDR)
-//!                           ─▶ TonemapPass (to the target; to an image, if passes come after it)
-//!                           ─▶ DisplayPasses (those passes, if the stack has any: a HUD)
+//!                           ─▶ PostEffects (the camera's effects over light)
+//!                           ─▶ TonemapPass (to the target; to an image, if something comes after it)
+//!                           ─▶ PostEffects (its effects over the screen's colours)
+//!                           ─▶ DisplayPasses (the stack's passes after `post`: a HUD)
 //!                           ─▶ Present
 //! ```
 //!
@@ -49,7 +51,7 @@
 //!   ([`runtime::Passes`]).
 //! * **Shaders** are written against their kind's contract, a WGSL
 //!   prelude prepended to your code (see [`static_mesh::PRELUDE`],
-//!   [`skinned_mesh::PRELUDE`], [`sky::PRELUDE`], [`sprite::PRELUDE`],
+//!   [`skinned_mesh::PRELUDE`], [`sky::PRELUDE`], [`post::PRELUDE`], [`sprite::PRELUDE`],
 //!   [`text::PRELUDE`]); a shader's kind is its TOML setting.
 //! * **Named parameters**: a shader declares `struct Material { .. }` and/or
 //!   `struct Instance { .. }`; their layouts are reflected, and you set
@@ -79,6 +81,7 @@ mod hdr_passes;
 mod stack;
 mod params;
 pub mod particles;
+pub mod post;
 pub mod runtime;
 mod scene;
 mod shader;
@@ -122,6 +125,7 @@ pub use hdr_passes::{HDR, HdrImage, HdrPasses, DisplayPasses};
 pub use stack::{Below, Clears, DrawnPass, Draws, LayerPass, RenderStack, StackPass};
 pub use shadow::{MAX_CASCADES, SHADOW_MAP_SIZES, ShadowSettings, ShadowTarget};
 pub use ticks::{TICKS, Tick};
+pub use post::{PostEffect, PostEffects, PostProcess, PostQuery, ViewEffect};
 pub use tonemap::{Present, TonemapPass};
 pub use visibility::{
     BOUNDS, BOUNDS_DRAW, BoundsTree, Drawn, MAX_FRUSTUMS, SKINNED_MARGIN, SceneBounds, SeenBy, ShowBounds, Source,

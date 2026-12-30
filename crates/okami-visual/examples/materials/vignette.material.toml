@@ -1,0 +1,19 @@
+[generators.vignette]
+# An effect (docs/design/render-stack.md §5): the picture darker towards its
+# corners. Meant for after tone mapping.
+
+[generators.vignette.parameters]
+strength = { type = "f32", default = 0.5, per = "instance" }   # how dark the corners are: 1, black
+
+[generators.vignette.nodes]
+picture = { op = "picture", uv = "screen_uv" }
+out     = { op = "distance", a = "screen_uv", b = [0.5, 0.5] }
+dark    = { op = "mul", a = "strength", b = { op = "smoothstep", low = 0.25, high = 0.7071, x = "out" } }
+
+[generators.vignette.comments]
+what = { text = "A vignette: the picture darker towards its corners." }
+
+[generators.vignette.outputs.material]
+kind = "material"
+domain = "post"
+color = { op = "mul", a = "picture.rgb", b = { op = "sub", a = 1.0, b = "dark" } }

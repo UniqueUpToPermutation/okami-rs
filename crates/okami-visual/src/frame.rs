@@ -122,8 +122,12 @@ pub struct FrameView {
     pub exposure: f32,
     pub tonemap: crate::Tonemap,
     pub gamma: f32,
-    /// Whether a pass after `post` may draw something in it: tone mapping
-    /// then leaves the target to [`Present`](crate::Present), after them.
+    /// Its camera's post-processing, in order ([`PostProcess`](crate::PostProcess)).
+    pub effects: Vec<crate::ViewEffect>,
+    /// Whether something is drawn once it's tone mapped: a pass after `post`
+    /// with something in its layer, an effect, or what's over everything (the
+    /// editor's gizmo) where there are effects, for them to leave alone. Tone
+    /// mapping then leaves the target to [`Present`](crate::Present), after them.
     pub display: bool,
     /// Its shadow maps, when a light of its scene casts shadows.
     pub shadow: Option<ShadowTarget>,
@@ -171,6 +175,9 @@ pub struct Frame {
     /// Scenes switched off: their views aren't drawn.
     #[input]
     pub disabled: In<okami_ecs::Query<(okami_ecs::Disabled,)>>,
+    /// Post-processing.
+    #[input]
+    pub posts: In<crate::PostQuery>,
     /// Which scene each entity is in: a view draws its scene's.
     #[input]
     pub parents: In<okami_ecs::ParentQuery>,
@@ -198,6 +205,9 @@ pub struct Frame {
     /// Layers the scene names that the project hasn't got, said once each.
     #[state]
     unknown: HashSet<String>,
+    /// The [`PostProcess`](crate::PostProcess)es that aren't used, said once each.
+    #[state]
+    ignored: HashSet<okami_ecs::Entity>,
     /// How visibility works, given once.
     visibility: crate::VisibilitySettings,
     /// The renderer's own clock, and when it was last moved on.
@@ -452,7 +462,8 @@ impl Block for Frame {
         // and its scene's globals, sky, lights and ambient light.
         let parents = io.read(self.parents);
         let parents = parents.view();
-        let active = crate::active_views(&io.read(self.cameras), &parents, &io.read(self.disabled).view());
+        let scene_cameras = io.read(self.cameras);
+        let active = crate::active_views(&scene_cameras, &parents, &io.read(self.disabled).view());
         let layer_cameras = io.read(self.layer_cameras);
         let layer_cameras = layer_cameras.view();
         let (globals, skies, lights, ambients, cull_cameras) = (
@@ -467,6 +478,8 @@ impl Block for Frame {
         let placed = |camera: &Camera, world: Option<&WorldTransform>| {
             PlacedCamera::new(*camera, world.map_or(glam::Mat4::IDENTITY, |w| w.matrix()))
         };
+        let posts = io.read(self.posts);
+        let mut ignored = Vec::new();
         let mut views = Vec::new();
         let mut frustums = Vec::new();
         // The material values of every scene drawn (one buffer per
@@ -596,6 +609,13 @@ impl Block for Frame {
                 clear_shadow(context.gpu(), &gpu.shadow_layers[..cascades.len()]);
                 ShadowTarget { cascades: drawn }
             });
+            // A camera from elsewhere (the editor's): the scene's camera's.
+            let effects = active.camera.zip(parents.world()).map(|(camera, world)| {
+                let elsewhere = active.scene.is_some_and(|root| world.scene_of(camera) != root);
+                let camera = if elsewhere { scene_camera(&scene_cameras, in_scene).unwrap_or(camera) } else { camera };
+                crate::post::effects_of(&posts, world, camera, &mut ignored)
+            });
+            let effects = effects.unwrap_or_default();
             views.push(FrameView {
                 target: active.target,
                 width: target.width,
@@ -607,12 +627,18 @@ impl Block for Frame {
                 exposure: camera.camera.exposure,
                 tonemap: camera.camera.tonemap,
                 gamma: camera.camera.gamma,
-                display: layers.iter().enumerate().any(|(layer, seen)| seen.is_some() && self.display & (1 << layer) != 0),
+                display: !effects.is_empty() || layers.iter().enumerate().any(|(layer, seen)| seen.is_some() && self.display & (1 << layer) != 0),
+                effects,
                 shadow,
                 frustum,
                 layers,
                 cull_camera,
             });
+        }
+        for entity in ignored {
+            if self.ignored.insert(entity) {
+                log::warn!("render: a camera has more than one `PostProcess`: only the nearest is used, not {entity:?}'s");
+            }
         }
         // Targets gone: their views' GPU state with them.
         state.views.retain(|name, _| targets.get(name).is_some());
@@ -634,6 +660,15 @@ impl Block for Frame {
 
         *io.write(self.frame) = Some(FrameInfo { context: context.clone(), visibility: self.visibility, views, frustums, layers: self.layers.clone(), clock });
     }
+}
+
+/// The camera a scene is seen through: the first of its cameras with a
+/// [`View`](crate::View), else its first.
+fn scene_camera(cameras: &CameraQuery, in_scene: impl Fn(okami_ecs::Entity) -> bool) -> Option<okami_ecs::Entity> {
+    let cameras = cameras.view();
+    let mut its = cameras.iter().filter(|&(e, _)| in_scene(e)).map(|(e, (_, _, view, _))| (e, view.is_some()));
+    let first = its.next()?;
+    if first.1 { Some(first.0) } else { Some(its.find(|(_, viewed)| *viewed).unwrap_or(first).0) }
 }
 
 /// The shadow maps' size `shadows` asks for, kept to 256..8192 and what the

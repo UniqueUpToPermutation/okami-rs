@@ -192,6 +192,8 @@ impl Planner<'_> {
                 Some(format!("`{}`: a mesh graph doesn't call functions yet", node.op))
             } else if node.op == "sample" || ops::builtin(&node.op).is_some_and(|o| o.whole_texture()) {
                 Some(format!("`{}` works on textures: a mesh graph doesn't read textures yet", node.op))
+            } else if ops::builtin(&node.op).is_some_and(|o| o.reads_picture()) {
+                Some(ops::no_picture(&node.op))
             } else if node.inputs.is_empty() && ops::stage_input(&node.op).is_some() {
                 Some(stage_message(&node.op))
             } else {

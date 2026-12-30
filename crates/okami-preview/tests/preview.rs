@@ -138,6 +138,24 @@ fn each_domain_draws_its_stand_in_scene() {
     }
 }
 
+/// An effect is seen over the ball: here the picture inverted, or by how
+/// much its `per = "instance"` value says.
+#[test]
+fn an_effect_over_the_picture_draws_the_ball_through_it() {
+    let color = "{ op = \"mix\", a = \"p.rgb\", b = [0.0, 1.0, 0.0], t = \"strength\" }";
+    let file = |strength: f32| {
+        material("post", &format!("strength = {{ type = \"f32\", default = {strength:?}, per = \"instance\" }}\n[generators.m.nodes]\np = {{ op = \"picture\", uv = \"screen_uv\" }}"), color)
+    };
+    let dir = folder("post", &[("clear.gen.toml", &file(0.0)), ("green.gen.toml", &file(1.0))]);
+    let clear = settle(&mut preview(&dir, "clear.gen.toml").unwrap());
+    save("post", &clear);
+    assert!(drawn_above_the_horizon(&clear) > 0.01, "the ball");
+    let green = settle(&mut preview(&dir, "green.gen.toml").unwrap());
+    let [r, g, b] = at(&green, 0.5, 0.5);
+    assert!(g > 180 && r < 60 && b < 60, "all green: {r} {g} {b}");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 /// A mesh output stands on the floor in clay: a static one, and a skinned
 /// one (the tentacles' tube) swaying on a chain.
 #[test]
