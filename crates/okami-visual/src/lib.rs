@@ -15,7 +15,9 @@
 //!                           ─▶ TransparentSort (every kind's blended draws, back to front)
 //!                           ─▶ ColorPass, TransparentPass: a block per pass of the project's stack
 //!                           ─▶ HdrPasses (plays them in one render pass, HDR)
-//!                           ─▶ TonemapPass (to the target, present)
+//!                           ─▶ TonemapPass (to the target; to an image, if passes come after it)
+//!                           ─▶ DisplayPasses (those passes, if the stack has any: a HUD)
+//!                           ─▶ Present
 //! ```
 //!
 //! * **The scene is ECS components** ([`WorldTransform`](okami_ecs::WorldTransform),
@@ -116,11 +118,11 @@ pub use layers::{Layer, LayerCamera, LayerPlace, Layers, MAX_LAYERS, seen_from};
 pub use light::{Ambient, Light, LightKind, MAX_LIGHTS};
 pub use id_pass::{IdBundles, IdPass, IdRegion, PICK, PICKED, PickRequest, Picked, Picks};
 pub use color_pass::{ColorPass, PassDraws, TransparentPass};
-pub use hdr_passes::{HDR, HdrImage, HdrPasses};
+pub use hdr_passes::{HDR, HdrImage, HdrPasses, DisplayPasses};
 pub use stack::{Below, Clears, DrawnPass, Draws, LayerPass, RenderStack, StackPass};
 pub use shadow::{MAX_CASCADES, SHADOW_MAP_SIZES, ShadowSettings, ShadowTarget};
 pub use ticks::{TICKS, Tick};
-pub use tonemap::TonemapPass;
+pub use tonemap::{Present, TonemapPass};
 pub use visibility::{
     BOUNDS, BOUNDS_DRAW, BoundsTree, Drawn, MAX_FRUSTUMS, SKINNED_MARGIN, SceneBounds, SeenBy, ShowBounds, Source,
     Sources, VISIBLE, Visibility, VisibilityScratch, VisibilitySettings, Visible, mesh_bounds,

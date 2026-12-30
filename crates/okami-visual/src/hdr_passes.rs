@@ -1,4 +1,8 @@
-//! [`HdrPasses`]: the stack's passes before post-processing, into the HDR image.
+//! The blocks that play the stack's passes: [`HdrPasses`], those before
+//! post-processing, into the HDR image; [`DisplayPasses`], those after it,
+//! over the picture as the screen shows it.
+
+use std::{collections::HashMap, ops::Deref};
 
 use okami_block::{Block, In, Io, Out, Ports, Registrar, Tag};
 
@@ -6,23 +10,121 @@ use crate::{
     DEBUG_COLOR,
     color_pass::PassDraws,
     debug::DebugBundles,
-    frame::{FRAME, FrameInfo},
-    stack::{Clears, DrawnPass, runs},
+    frame::{FRAME, FrameInfo, FrameView},
+    stack::{Clears, DrawnPass, runs_over},
     target::{FrameTargets, TARGET},
 };
 
 /// The tag of [`HdrPasses`]'s output: the frame drawn in HDR.
 pub const HDR: Tag<Vec<Option<HdrImage>>> = Tag::named("okami_visual::render::hdr");
 
-/// The frame as the passes before post-processing drew it: linear light in
-/// [`HDR_FORMAT`](crate::HDR_FORMAT), the target's size. `None` when
-/// nothing was drawn.
+/// A view's picture on its way to the target, in
+/// [`HDR_FORMAT`](crate::HDR_FORMAT), the target's size: linear light, as the
+/// passes before post-processing drew it, or, tone mapped, the screen's
+/// linear colours. Every material's pipelines draw into either.
 #[derive(Clone, Debug)]
 pub struct HdrImage {
     pub(crate) view: wgpu::TextureView,
+    /// The depth of what's drawn in it.
+    pub(crate) depth: wgpu::TextureView,
     /// Changes whenever the image is made again (a new size), so a reader
     /// knows to bind it again.
     pub(crate) generation: u64,
+}
+
+/// What's played, in order.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Step {
+    /// A pass of the stack, by index among those on its side of `post`.
+    Pass(usize),
+    /// A layer's debug drawing: behind what it's behind of, or on top.
+    Debug { layer: usize, on_top: bool },
+}
+
+/// The steps of `stack` over `layers` layers, before `post` and after it: a
+/// layer's depth-tested debug drawing right after its last pass (at the end
+/// if none draws it); what's on top after everything. `display`: whether
+/// anything is drawn after `post` ([`FrameView::display`]); if not, all of it
+/// comes before.
+fn steps(stack: &[DrawnPass], layers: usize, display: bool) -> [Vec<Step>; 2] {
+    let last = |layer: usize| stack.iter().rposition(|pass| pass.layer == layer);
+    let mut steps = [Vec::new(), Vec::new()];
+    let mut passes = [0, 0];
+    for (i, pass) in stack.iter().enumerate().filter(|(_, pass)| display || !pass.display) {
+        let side = usize::from(pass.display);
+        steps[side].push(Step::Pass(passes[side]));
+        passes[side] += 1;
+        if last(pass.layer) == Some(i) {
+            steps[side].push(Step::Debug { layer: pass.layer, on_top: false });
+        }
+    }
+    let end = &mut steps[usize::from(display)];
+    end.extend((0..layers).filter(|&l| last(l).is_none()).map(|layer| Step::Debug { layer, on_top: false }));
+    end.extend((0..layers).map(|layer| Step::Debug { layer, on_top: true }));
+    steps
+}
+
+/// Plays `steps` of view number `index` into `image`, over what's there but
+/// for what's `due` to be cleared, in as few render passes as can be.
+fn play(
+    encoder: &mut wgpu::CommandEncoder,
+    label: &str,
+    (index, view): (usize, &FrameView),
+    steps: &[Step],
+    (passes, debug): (&[impl Deref<Target = PassDraws>], &DebugBundles),
+    image: &HdrImage,
+    due: Clears,
+) {
+    // What each step clears and plays.
+    let played = |step: &Step| match *step {
+        Step::Pass(p) => passes[p].views.get(index).map_or(&[][..], |draws| &draws.bundles),
+        Step::Debug { layer, on_top } => {
+            let frustum = view.layers.get(layer).copied().flatten();
+            frustum.and_then(|f| debug.of(on_top).frustum(f)).map_or(&[][..], std::slice::from_ref)
+        }
+    };
+    let clears = |step: &Step| match *step {
+        Step::Pass(p) => passes[p].clears,
+        Step::Debug { .. } => Clears::default(),
+    };
+    for run in runs_over(due, steps.iter().map(|step| (clears(step), !played(step).is_empty()))) {
+        let covers = match run.passes.first().map(|&s| steps[s]) {
+            Some(Step::Pass(p)) => passes[p].views.get(index).is_some_and(|first| first.covers),
+            _ => false,
+        };
+        let color_load = match run.clears.color {
+            // SAFETY: the sky draws first, as a fullscreen triangle with
+            // REPLACE blending, from a shader without `discard`, so every
+            // pixel is written before anything reads, blends with or stores it.
+            true if covers => wgpu::LoadOp::DontCare(unsafe { wgpu::LoadOpDontCare::enabled() }),
+            true => {
+                let c = view.clear_color.as_dvec4();
+                wgpu::LoadOp::Clear(wgpu::Color { r: c.x, g: c.y, b: c.z, a: c.w })
+            }
+            false => wgpu::LoadOp::Load,
+        };
+        let depth_load = if run.clears.depth { wgpu::LoadOp::Clear(1.0) } else { wgpu::LoadOp::Load };
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some(label),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &image.view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations { load: color_load, store: wgpu::StoreOp::Store },
+            })],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: &image.depth,
+                depth_ops: Some(wgpu::Operations { load: depth_load, store: wgpu::StoreOp::Store }),
+                stencil_ops: None,
+            }),
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        for &step in &run.passes {
+            pass.execute_bundles(played(&steps[step]));
+        }
+    }
 }
 
 /// Draws the picture in HDR: plays the passes of the project's stack
@@ -32,7 +134,8 @@ pub struct HdrImage {
 /// [`TransparentPass`](crate::TransparentPass)) has gathered its render
 /// bundles: plays them in the stack's order, each layer's depth-tested debug
 /// drawing after its last pass (its depth is there), what's drawn on top
-/// after everything, into an HDR image of its own (the target's size) and a depth buffer, and
+/// after everything (after [`DisplayPasses`]' if they draw), into an HDR
+/// image of its own (the target's size) and a depth buffer, and
 /// submits. As few render passes of the GPU's as can be: another begins only
 /// where a pass clears something, so the default stack is one. Output `hdr`
 /// (tag [`HDR`]): [`TonemapPass`](crate::TonemapPass) brings it to the target.
@@ -41,9 +144,9 @@ pub struct HdrImage {
 /// so the image isn't cleared first (the fastest load op on every GPU).
 #[derive(Ports, Default)]
 pub struct HdrPasses {
-    /// The passes, in order: an input each.
+    /// The project's passes, in order, those after `post` too.
     stack: Vec<DrawnPass>,
-    /// What each pass draws, linked by [`RenderParallel`](crate::RenderParallel).
+    /// What each of those before `post` draws, linked by [`RenderParallel`](crate::RenderParallel).
     pub passes: Vec<In<PassDraws>>,
     #[input(requests = FRAME)]
     pub frame: In<Option<FrameInfo>>,
@@ -61,54 +164,28 @@ pub struct HdrPasses {
     /// Each view's picture, by view ([`FrameInfo::views`]).
     #[output(provides = HDR)]
     pub hdr: Out<Vec<Option<HdrImage>>>,
-    /// Each target's depth buffer and HDR image, by name, remade when its
+    /// Each target's HDR image and depth buffer, by name, remade when its
     /// size changes.
     #[state]
-    images: std::collections::HashMap<String, Images>,
+    images: Images,
 }
 
 impl HdrPasses {
-    /// Playing `stack`, in that order.
+    /// Playing those of `stack` that come before `post`.
     pub fn new(stack: Vec<DrawnPass>) -> Self {
         Self { stack, ..Self::default() }
     }
 }
 
-/// What's played, in order.
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Step {
-    /// A pass of the stack, by index.
-    Pass(usize),
-    /// A layer's debug drawing: behind what it's behind of, or on top.
-    Debug { layer: usize, on_top: bool },
-}
-
-/// The steps of `stack` over `layers` layers: a layer's depth-tested debug
-/// drawing right after its last pass (at the end if none draws it).
-fn steps(stack: &[DrawnPass], layers: usize) -> Vec<Step> {
-    let last = |layer: usize| stack.iter().rposition(|pass| pass.layer == layer);
-    let mut steps = Vec::new();
-    for (i, pass) in stack.iter().enumerate() {
-        steps.push(Step::Pass(i));
-        if last(pass.layer) == Some(i) {
-            steps.push(Step::Debug { layer: pass.layer, on_top: false });
-        }
-    }
-    steps.extend((0..layers).filter(|&l| last(l).is_none()).map(|layer| Step::Debug { layer, on_top: false }));
-    steps.extend((0..layers).map(|layer| Step::Debug { layer, on_top: true }));
-    steps
-}
-
-struct Images {
-    size: (u32, u32),
-    depth: wgpu::TextureView,
-    image: HdrImage,
+/// An input for each of `stack`'s passes after `post` (`display`) or before it.
+fn inputs(r: &mut Registrar, stack: &[DrawnPass], display: bool) -> Vec<In<PassDraws>> {
+    stack.iter().filter(|pass| pass.display == display).map(|pass| r.input(pass.name.as_str(), PassDraws::default())).collect()
 }
 
 #[okami_block::block]
 impl Block for HdrPasses {
     fn register(&mut self, r: &mut Registrar) {
-        self.passes = self.stack.iter().map(|pass| r.input(pass.name.as_str(), PassDraws::default())).collect();
+        self.passes = inputs(r, &self.stack, false);
     }
 
     fn process(&mut self, io: &Io) {
@@ -119,7 +196,6 @@ impl Block for HdrPasses {
         let gpu = frame.context.gpu();
         let passes: Vec<_> = self.passes.iter().map(|&pass| io.read(pass)).collect();
         let debug = io.read(self.debug);
-        let steps = steps(&self.stack, frame.layers.len());
         let mut encoder =
             gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("okami frame") });
         for (i, view) in frame.views.iter().enumerate() {
@@ -127,71 +203,95 @@ impl Block for HdrPasses {
                 out.push(None);
                 continue;
             };
-            let size = (target.width.max(1), target.height.max(1));
-            let images = self.images.entry(view.target.clone()).or_insert_with(|| Images::new(frame, size, 0));
-            if images.size != size {
-                *images = Images::new(frame, size, images.image.generation + 1);
-            }
-            // What each step clears and plays.
-            let played = |step: &Step| match *step {
-                Step::Pass(p) => passes[p].views.get(i).map_or(&[][..], |draws| &draws.bundles),
-                Step::Debug { layer, on_top } => {
-                    let frustum = view.layers.get(layer).copied().flatten();
-                    frustum.and_then(|f| debug.of(on_top).frustum(f)).map_or(&[][..], std::slice::from_ref)
-                }
-            };
-            let clears = |step: &Step| match *step {
-                Step::Pass(p) => passes[p].clears,
-                Step::Debug { .. } => Clears::default(),
-            };
-            for run in runs(steps.iter().map(|step| (clears(step), !played(step).is_empty()))) {
-                let covers = match run.passes.first().map(|&s| steps[s]) {
-                    Some(Step::Pass(p)) => passes[p].views.get(i).is_some_and(|first| first.covers),
-                    _ => false,
-                };
-                let color_load = match run.clears.color {
-                    // SAFETY: the sky draws first, as a fullscreen triangle with
-                    // REPLACE blending, from a shader without `discard`, so every
-                    // pixel is written before anything reads, blends with or stores it.
-                    true if covers => wgpu::LoadOp::DontCare(unsafe { wgpu::LoadOpDontCare::enabled() }),
-                    true => {
-                        let c = view.clear_color.as_dvec4();
-                        wgpu::LoadOp::Clear(wgpu::Color { r: c.x, g: c.y, b: c.z, a: c.w })
-                    }
-                    false => wgpu::LoadOp::Load,
-                };
-                let depth_load = if run.clears.depth { wgpu::LoadOp::Clear(1.0) } else { wgpu::LoadOp::Load };
-                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                    label: Some("okami hdr passes"),
-                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                        view: &images.image.view,
-                        depth_slice: None,
-                        resolve_target: None,
-                        ops: wgpu::Operations { load: color_load, store: wgpu::StoreOp::Store },
-                    })],
-                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                        view: &images.depth,
-                        depth_ops: Some(wgpu::Operations { load: depth_load, store: wgpu::StoreOp::Store }),
-                        stencil_ops: None,
-                    }),
-                    timestamp_writes: None,
-                    occlusion_query_set: None,
-                    multiview_mask: None,
-                });
-                for &step in &run.passes {
-                    pass.execute_bundles(played(&steps[step]));
-                }
-            }
-            out.push(Some(images.image.clone()));
+            let image = self.images.of(frame, &view.target, (target.width, target.height), None);
+            let [steps, _] = steps(&self.stack, frame.layers.len(), view.display);
+            let nothing_there = Clears { color: true, depth: true };
+            play(&mut encoder, "okami hdr passes", (i, view), &steps, (&passes, &debug), &image, nothing_there);
+            out.push(Some(image));
         }
         gpu.queue.submit([encoder.finish()]);
-        // Targets gone: their images with them.
-        self.images.retain(|name, _| targets.get(name).is_some());
+        self.images.retain(&targets);
     }
 }
 
+/// Draws what comes after post-processing (a HUD): plays the passes of the
+/// project's stack that come after `post`, over the tone mapped picture.
+///
+/// In Parallel, after [`TonemapPass`](crate::TonemapPass), only in a project
+/// whose stack has such passes: as [`HdrPasses`] does (one render pass unless
+/// a pass clears the depth, which is still the one before `post`), into the
+/// image tone mapping made (input `image`): the screen's colours, linear, in
+/// the format every pipeline draws into, so exposure and the curve don't
+/// touch what's drawn here. What's over everything (the editor's gizmo) is
+/// drawn here too. A view with nothing to draw after `post`
+/// ([`FrameView::display`]) went straight to its target. Output `drawn`:
+/// [`Present`](crate::Present) brings it to the target.
+#[derive(Ports, Default)]
+pub struct DisplayPasses {
+    /// The project's passes, in order, those before `post` too.
+    stack: Vec<DrawnPass>,
+    /// What each of those after `post` draws, linked by [`RenderParallel`](crate::RenderParallel).
+    pub passes: Vec<In<PassDraws>>,
+    #[input(requests = FRAME)]
+    pub frame: In<Option<FrameInfo>>,
+    #[input(requests = DEBUG_COLOR)]
+    pub debug: In<DebugBundles>,
+    /// Each view's tone mapped picture, linked from [`TonemapPass`](crate::TonemapPass).
+    #[input]
+    pub image: In<Vec<Option<HdrImage>>>,
+    #[output]
+    pub drawn: Out<Vec<Option<HdrImage>>>,
+}
+
+impl DisplayPasses {
+    /// Playing those of `stack` that come after `post`.
+    pub fn new(stack: Vec<DrawnPass>) -> Self {
+        Self { stack, ..Self::default() }
+    }
+}
+
+#[okami_block::block]
+impl Block for DisplayPasses {
+    fn register(&mut self, r: &mut Registrar) {
+        self.passes = inputs(r, &self.stack, true);
+    }
+
+    fn process(&mut self, io: &Io) {
+        let (frame, images) = (io.read(self.frame), io.read(self.image));
+        io.write(self.drawn).clone_from(&images);
+        let Some(frame) = &*frame else { return };
+        if images.iter().all(Option::is_none) {
+            return;
+        }
+        let gpu = frame.context.gpu();
+        let passes: Vec<_> = self.passes.iter().map(|&pass| io.read(pass)).collect();
+        let debug = io.read(self.debug);
+        let mut encoder =
+            gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("okami display passes") });
+        for (i, (view, image)) in frame.views.iter().zip(images.iter()).enumerate() {
+            let Some(image) = image else { continue };
+            let [_, steps] = steps(&self.stack, frame.layers.len(), true);
+            play(&mut encoder, "okami display passes", (i, view), &steps, (&passes, &debug), image, Clears::default());
+        }
+        gpu.queue.submit([encoder.finish()]);
+    }
+}
+
+/// An image per target, by name, made again when its size changes.
+#[derive(Default)]
+pub(crate) struct Images(HashMap<String, ((u32, u32), HdrImage)>);
+
 impl Images {
-    fn new(frame: &FrameInfo, size: (u32, u32), generation: u64) -> Self {
+    /// `target`'s, `size` big; with `depth` for its depth buffer, or one of its own.
+    pub(crate) fn of(&mut self, frame: &FrameInfo, target: &str, size: (u32, u32), depth: Option<&wgpu::TextureView>) -> HdrImage {
+        let size = (size.0.max(1), size.1.max(1));
+        let generation = match self.0.get(target) {
+            Some((had, image)) if *had == size => {
+                return HdrImage { depth: depth.unwrap_or(&image.depth).clone(), ..image.clone() };
+            }
+            Some((_, image)) => image.generation + 1,
+            None => 0,
+        };
         let gpu = frame.context.gpu();
         let texture = |label, format, usage| {
             gpu.device
@@ -207,10 +307,20 @@ impl Images {
                 })
                 .create_view(&Default::default())
         };
-        let depth = texture("okami depth", frame.context.depth_format, wgpu::TextureUsages::RENDER_ATTACHMENT);
         let usage = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING;
-        let image = HdrImage { view: texture("okami hdr", frame.context.color_format, usage), generation };
-        Self { size, depth, image }
+        let own_depth = || texture("okami depth", frame.context.depth_format, wgpu::TextureUsages::RENDER_ATTACHMENT);
+        let image = HdrImage {
+            view: texture("okami hdr", frame.context.color_format, usage),
+            depth: depth.cloned().unwrap_or_else(own_depth),
+            generation,
+        };
+        self.0.insert(target.to_owned(), (size, image.clone()));
+        image
+    }
+
+    /// Targets gone: their images with them.
+    pub(crate) fn retain(&mut self, targets: &FrameTargets) {
+        self.0.retain(|name, _| targets.get(name).is_some());
     }
 }
 
@@ -218,15 +328,41 @@ impl Images {
 mod tests {
     use super::*;
 
+    fn pass(layer: usize, display: bool) -> DrawnPass {
+        DrawnPass { name: String::new(), layer, draws: crate::Draws::Opaque, clears: Clears::default(), display }
+    }
+
+    fn debug(layer: usize) -> Step {
+        Step::Debug { layer, on_top: false }
+    }
+
+    fn top(layer: usize) -> Step {
+        Step::Debug { layer, on_top: true }
+    }
+
     #[test]
     fn a_layers_debug_drawing_comes_while_its_depth_is_there() {
-        let pass = |layer| DrawnPass { name: String::new(), layer, draws: crate::Draws::Opaque, clears: Clears::default() };
-        let debug = |layer| Step::Debug { layer, on_top: false };
-        let top = |layer| Step::Debug { layer, on_top: true };
-        assert_eq!(steps(&[pass(0), pass(0)], 1), [Step::Pass(0), Step::Pass(1), debug(0), top(0)]);
+        let before = |stack: &[usize], layers| {
+            let stack: Vec<_> = stack.iter().map(|&layer| pass(layer, false)).collect();
+            let [before, after] = steps(&stack, layers, false);
+            assert_eq!(after, []);
+            before
+        };
+        assert_eq!(before(&[0, 0], 1), [Step::Pass(0), Step::Pass(1), debug(0), top(0)]);
         assert_eq!(
-            steps(&[pass(0), pass(1), pass(1)], 3),
+            before(&[0, 1, 1], 3),
             [Step::Pass(0), debug(0), Step::Pass(1), Step::Pass(2), debug(1), debug(2), top(0), top(1), top(2)]
         );
+    }
+
+    #[test]
+    fn whats_on_top_comes_after_what_post_doesnt_touch() {
+        let stack = [pass(0, false), pass(1, true), pass(1, true)];
+        assert_eq!(
+            steps(&stack, 2, true),
+            [vec![Step::Pass(0), debug(0)], vec![Step::Pass(0), Step::Pass(1), debug(1), top(0), top(1)]]
+        );
+        // Nothing of layer 1 in the scene: as if those passes weren't there.
+        assert_eq!(steps(&stack, 2, false), [vec![Step::Pass(0), debug(0), top(0), top(1)], vec![]]);
     }
 }

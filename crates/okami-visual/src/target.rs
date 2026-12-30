@@ -84,12 +84,12 @@ impl WindowSurface {
 }
 
 /// This frame's target: a view to draw into and its size. A window's
-/// surface texture rides along, for [`TonemapPass`](crate::TonemapPass) to present.
+/// surface texture rides along, for [`Present`](crate::Present).
 pub struct FrameTarget {
     pub view: wgpu::TextureView,
     pub width: u32,
     pub height: u32,
-    /// Taken (and presented) by TonemapPass.
+    /// Taken (and presented) by `Present`.
     pub(crate) present: Mutex<Option<wgpu::SurfaceTexture>>,
     /// An offscreen target's texture, to read the frame back from.
     pub offscreen: Option<Arc<OffscreenTarget>>,

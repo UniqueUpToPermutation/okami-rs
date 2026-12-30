@@ -121,6 +121,11 @@ test = true
 name = "layers"
 test = true
 
+# Passes after `post`: a HUD whose colours the exposure doesn't touch.
+[[example]]
+name = "hud"
+test = true
+
 [[example]]
 name = "id_pass"
 test = true

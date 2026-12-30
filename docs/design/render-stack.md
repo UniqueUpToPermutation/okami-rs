@@ -1,7 +1,8 @@
 # Design: the render stack (layers, passes, transparency)
 
-**Status:** steps 1 to 3 built (2026-12-30: sorted transparency, §4; the
-stack as settings, §2 and §5; layers and their cameras, §3); the rest a draft. What the owner decided is
+**Status:** steps 1 to 4 built (2026-12-30: sorted transparency, §4; the
+stack as settings, §2 and §5; layers and their cameras, §3; passes after
+`post`, §5); the rest a draft. What the owner decided is
 under *Decisions*; the rest is the agent's **proposal**, and **Open** marks
 questions left. Continues [render-passes.md](render-passes.md) (kinds and
 passes) and [visibility.md](visibility.md) (frustums).
@@ -110,10 +111,10 @@ name = "weapon"
 ### Mistakes in a stack
 
 Checked when the settings are read: an unknown layer, type or field, two
-`post`s, a pass listed twice for a layer, a `transparent` before its own
+`post`s, a `color = "clear"` after `post` (it would throw the picture away), a pass listed twice for a layer, a `transparent` before its own
 layer's `color`. At start that is a configuration error; while the scene
 editor is showing the project, the stack it has stays and the error is
-reported. What isn't built yet (passes after `post`, `depth` passes) is
+reported. What isn't built yet (`depth` passes) is
 refused the same way, saying so. A layer no pass draws is a
 warning. An entity naming a layer that doesn't exist is drawn in the first
 one, with a warning once per name. Never a panic. A stack without `post`
@@ -254,7 +255,7 @@ render parallel
 ├─ "scene color", "scene transparent", ...   one block per pass: its bundles, its clears
 ├─ hdr passes          plays those before tone mapping
 ├─ tone mapping
-├─ display passes      plays those after it (only if there are any)
+├─ display passes      plays those after it (only if the stack has any)
 └─ present
 ```
 
@@ -275,14 +276,22 @@ render parallel
 **After tone mapping.** Material pipelines are made for `HDR_FORMAT` only.
 Rather than a second set for the target's format, tone mapping writes into a
 second image in `HDR_FORMAT` holding screen colours (0..1, linear), passes
-draw into that, and `present` copies it to the target, encoding sRGB if the
-target doesn't. HUD colours come out as authored, untouched by exposure and
-bloom. With nothing after it, tone mapping writes to the target as now.
+draw into that (`DisplayPasses`), and `Present` copies it to the target,
+encoding sRGB if the target doesn't. HUD colours come out as authored,
+untouched by exposure, `gamma` and bloom.
+
+- It's decided per view and frame (`FrameView::display`): where nothing in
+  the scene is in a layer drawn after `post`, tone mapping writes to the
+  target as without such passes, and the second image isn't made.
+- The depth buffer is the one the passes before used: `depth = "keep"` after
+  `post` still means what's in front of the scene.
+- The sky is never drawn after `post`, even if nothing comes before it.
 
 **Debug drawing** isn't listed in a stack. It's a scene's first layer's
 unless it says another (`DebugDraw::layer(scene, "weapon")`). Depth-tested
 drawing comes after its layer's last pass, while that depth is there; on-top
-drawing (the gizmo) after the last geometry pass, over weapon and HUD. So a
+drawing (the gizmo) after the last geometry pass, over weapon and HUD (after
+`post` too, so its colours aren't tone mapped then). So a
 kind of its own records two bundles (`DebugBundles`).
 
 **Post-processing** (S6, S7) is a component on an entity under the camera,
@@ -350,8 +359,9 @@ Each step is usable alone and leaves the workspace's tests passing.
    Golden example: a weapon inside a wall (`layers`). `Layer` as a drop-down in
    Properties, `layers` in Project Settings (which writes a new layer's two
    passes before `post`; their order is edited in the file).
-4. **Passes after tone mapping**: the second image and `present`. Golden
-   example: a HUD whose colours don't change with exposure.
+4. **Passes after tone mapping** (§5; **built**): the second image and
+   `present`. Golden example: a HUD whose colours don't change with exposure
+   (`hud`). *After post*, a checkbox per layer in Project Settings.
 5. **Post-processing**: `PostProcess` and `post` materials (§5).
 6. **Depth passes**, measured on a scene with heavy overlap before
    recommending them.
@@ -364,7 +374,10 @@ Each step is usable alone and leaves the workspace's tests passing.
 - **O2. Clicks in the game** (`on_click`) are rays through the scene's
   camera in the collision world, so a HUD's buttons, seen through another,
   aren't hit. Proposal: a click tries the layers from the top down, each
-  through its camera; to be designed with step 4.
+  through its camera. The sim doesn't know the stack, so either `layers` moves
+  to where both read it, or the renderer mails the order it draws them in;
+  and a layer with another camera needs its hits kept to what's in it, or a
+  HUD's ray would go on into the scene. Not built: the owner to decide.
 - **O3. Hiding a layer in the editor.** With the full stack in the orbit view
   a HUD covers the scene being edited. Proposal: a menu of layers to hide in
   the viewport, saved nowhere.

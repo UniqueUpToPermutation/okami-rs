@@ -42,7 +42,8 @@ pub struct Inner {
     /// pipeline is built for it.
     pub(crate) color_format: wgpu::TextureFormat,
     /// The target's colour format (the window surface's, or the offscreen
-    /// texture's): only [`TonemapPass`](crate::TonemapPass) writes it.
+    /// texture's): only [`TonemapPass`](crate::TonemapPass) and
+    /// [`Present`](crate::Present) write it.
     pub(crate) output_format: wgpu::TextureFormat,
     pub(crate) depth_format: wgpu::TextureFormat,
     /// `@group(0)`: the frame's globals.
@@ -325,7 +326,7 @@ impl RenderContext {
         self.0.color_format
     }
 
-    /// The target's format, which [`TonemapPass`](crate::TonemapPass) writes.
+    /// The target's format, which [`TonemapPass`](crate::TonemapPass) or [`Present`](crate::Present) writes.
     pub fn output_format(&self) -> wgpu::TextureFormat {
         self.0.output_format
     }

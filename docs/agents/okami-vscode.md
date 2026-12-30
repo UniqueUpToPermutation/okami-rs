@@ -417,7 +417,8 @@ inspector's live preview):
   settings file. Undo/Redo here is the shared history (below).
 - **project settings** (`projectSettings.js`, `project_settings.rs`; its Render
   Layers section `render_layers.rs`: a layer added with its two passes before
-  `post`, removed with them, `casts shadows` a checkbox; comments stay with their
+  `post`, removed with them, `casts shadows` and `after post` (its passes moved
+  past `post`: a HUD) checkboxes; comments stay with their
   passes): a
   project's **live settings** (owner, 2026-12-10: "project globals ...
   editable via the properties window"): `settings { title, sections,

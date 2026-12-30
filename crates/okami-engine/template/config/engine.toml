@@ -37,6 +37,7 @@ vsync = true         # wait for the display: no tearing, up to a frame more late
 # passes = [{ type = "color" }, { type = "transparent" }, { type = "post" }]
 # What a pass draws is a layer, the first of these if it names none. A weapon's, drawn over the
 # scene and never inside a wall: { type = "color", layer = "weapon", depth = "clear" }
+# A pass after `post` draws in the screen's own colours, whatever the exposure: a HUD's.
 # layers = ["scene"]
 
 [modules.render.shadows]   # how a light with `shadows = true` draws them

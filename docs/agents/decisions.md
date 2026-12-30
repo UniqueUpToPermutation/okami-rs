@@ -4813,3 +4813,17 @@ settled while building it:
   picking): nobody edits levels in a layer with another lens.
 - **A layer added in Project Settings brings its passes**, or it would be a
   layer that isn't drawn; the order of passes stays the text file's.
+
+## 2026-12-30: Passes after tone mapping
+
+Step 4 of [render-stack.md](../design/render-stack.md), as designed: tone
+mapping into a second image, the passes after `post` over it, `Present`.
+
+- **Whether a view needs the second image is worked out each frame**
+  (`FrameView::display`), so a project with a HUD layer pays nothing in scenes
+  without a HUD.
+- **`Present` is a block in every stack**, even where it only shows the window:
+  one place presents, last, whatever comes before it.
+- **The depth buffer goes on past `post`**, so `keep` means the same there.
+- **Clicks on a HUD aren't built** (O2): the sim doesn't know the stack's
+  order, and where it should learn it is the owner's to decide.

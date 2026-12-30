@@ -40,7 +40,9 @@
 //!                                                       ─▶ TransparentSort: the kinds' blended draws, back to front
 //!                                                       ─▶ the stack: a block per pass (ColorPass, TransparentPass)
 //!                                                       ─▶ HdrPasses: their bundles, one render pass (HDR)
-//!                                                       ─▶ TonemapPass: to the target, present
+//!                                                       ─▶ TonemapPass: to the target
+//!                                                       ─▶ DisplayPasses: the stack's passes after `post`, if any
+//!                                                       ─▶ Present
 //!                                                       ─▶ IdPass (on a click): the ID bundles, read back
 //!                                                     End: Repeat
 //! ```
@@ -104,7 +106,7 @@ use okami_engine::{
 use serde::Deserialize;
 
 use crate::{
-    Animated, BoundsTree, ColorPass, Draws, Frame, GpuUploader, HdrPasses, IdPass, ParticleRenderer, Picks, RenderStack, ShadowSettings, ShowBounds, StackPass, TonemapPass, TransparentPass, TransparentSort, Visibility,
+    Animated, BoundsTree, ColorPass, DisplayPasses, Draws, Frame, GpuUploader, HdrPasses, IdPass, ParticleRenderer, Picks, Present, RenderStack, ShadowSettings, ShowBounds, StackPass, TonemapPass, TransparentPass, TransparentSort, Visibility,
     VisibilitySettings,
     debug::{AwaitDebugDraw, DebugRenderer}, RenderDelta, SkyRenderer, SpriteRenderer, Target, TextRenderer,
     skinned_mesh::{SkinnedDraw, SkinnedRenderer}, static_mesh::{MeshDraw, MeshRenderer},
@@ -531,7 +533,8 @@ pub enum StackBlock {
 /// [`TransparentSort`] puts the blended draws of them all in order, back to front;
 /// each pass of the project's stack ([`RenderStack`]) has a block that gathers what it
 /// draws ([`ColorPass`], [`TransparentPass`]), [`HdrPasses`] plays them in HDR,
-/// [`TonemapPass`] brings that to the target, and on a click ([`Picks`])
+/// [`TonemapPass`] brings that to the target, [`DisplayPasses`] plays the passes after it
+/// (a HUD's), [`Present`] shows it, and on a click ([`Picks`])
 /// [`IdPass`] plays their IDs. They're linked by tag, so each runs as soon
 /// as what it reads is ready.
 #[derive(okami_block::BlockDoc)]
@@ -558,12 +561,16 @@ pub struct RenderParallel {
     pub transparent: Child<TransparentSort>,
     /// The stack's passes that draw, in order.
     pub stack_passes: Vec<StackBlock>,
-    /// Plays them, into the HDR picture.
+    /// Plays those before `post`, into the HDR picture.
     pub hdr: Child<HdrPasses>,
     /// Says which views play by themselves (tag `ANIMATED`).
     pub animated: Child<Animated>,
-    /// Brings the HDR picture to the target, and shows it.
+    /// Brings the HDR picture to the target.
     pub tonemap: Child<TonemapPass>,
+    /// Plays the stack's passes after `post`, if it has any.
+    pub display: Option<Child<DisplayPasses>>,
+    /// Shows the target.
+    pub present: Child<Present>,
     /// Takes the `PickRequest`s mailed (tag `PICK`).
     pub picks: Child<Picks>,
     /// Draws entity IDs when a `PickRequest` arrives.
@@ -598,6 +605,8 @@ impl RenderParallel {
             hdr: Child::default(),
             animated: Child::default(),
             tonemap: Child::default(),
+            display: None,
+            present: Child::default(),
             picks: Child::default(),
             ids: Child::default(),
         }
@@ -651,20 +660,28 @@ impl Block for RenderParallel {
         self.hdr = r.child("hdr passes", HdrPasses::new(drawn.clone()));
         self.animated = r.child("animated", Animated::default());
         self.tonemap = r.child("tone mapping", TonemapPass::default());
+        self.display = drawn.iter().any(|pass| pass.display).then(|| r.child("display passes", DisplayPasses::new(drawn.clone())));
+        self.present = r.child("present", Present::default());
         self.picks = r.child("picks", Picks::default());
         self.ids = r.child("id pass", IdPass::new(drawn));
     }
 
     fn link(&mut self, l: &mut Linker) -> Result<(), LinkError> {
         // By handle, not by tag: there are several of a type, in order.
-        let inputs = l[self.hdr].passes.clone();
+        let mut inputs = l[self.hdr].passes.clone();
+        inputs.extend(self.display.iter().flat_map(|&display| l[display].passes.clone()));
         for (&pass, input) in self.stack_passes.iter().zip(inputs) {
             match pass {
                 StackBlock::Color(pass) => l.connect(l[pass].draws, input)?,
                 StackBlock::Transparent(pass) => l.connect(l[pass].draws, input)?,
             }
         }
-        Ok(())
+        let mut picture = l[self.tonemap].image;
+        if let Some(display) = self.display {
+            l.connect(picture, l[display].image)?;
+            picture = l[display].drawn;
+        }
+        l.connect(picture, l[self.present].image)
     }
 }
 

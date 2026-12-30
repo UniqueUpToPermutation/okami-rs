@@ -122,6 +122,9 @@ pub struct FrameView {
     pub exposure: f32,
     pub tonemap: crate::Tonemap,
     pub gamma: f32,
+    /// Whether a pass after `post` may draw something in it: tone mapping
+    /// then leaves the target to [`Present`](crate::Present), after them.
+    pub display: bool,
     /// Its shadow maps, when a light of its scene casts shadows.
     pub shadow: Option<ShadowTarget>,
     /// Its camera's frustum ([`FrameInfo::frustums`]): the first layer's.
@@ -190,6 +193,8 @@ pub struct Frame {
     /// The project's layers, and those a pass of its stack draws (a bit each).
     layers: Layers,
     drawn: u64,
+    /// Those one after `post` does.
+    display: u64,
     /// Layers the scene names that the project hasn't got, said once each.
     #[state]
     unknown: HashSet<String>,
@@ -206,8 +211,10 @@ impl Frame {
     /// A frame block with the project's settings that can change while
     /// running (shadows), how it culls, and the project's stack: its layers.
     pub fn with_settings(settings: LiveRenderSettings, visibility: crate::VisibilitySettings, stack: &RenderStack) -> Self {
-        let drawn = stack.drawn().iter().fold(0, |mask, pass| mask | 1 << pass.layer);
-        Self { shadows: settings.shadows, visibility, layers: stack.layers().into(), drawn, ..Self::default() }
+        let passes = stack.drawn();
+        let mask = |of: &dyn Fn(&crate::DrawnPass) -> bool| passes.iter().filter(|p| of(p)).fold(0, |mask, pass| mask | 1 << pass.layer);
+        let (drawn, display) = (mask(&|_| true), mask(&|pass| pass.display));
+        Self { shadows: settings.shadows, visibility, layers: stack.layers().into(), drawn, display, ..Self::default() }
     }
 
     /// The layers something in the scene is in (but the first), with the
@@ -600,6 +607,7 @@ impl Block for Frame {
                 exposure: camera.camera.exposure,
                 tonemap: camera.camera.tonemap,
                 gamma: camera.camera.gamma,
+                display: layers.iter().enumerate().any(|(layer, seen)| seen.is_some() && self.display & (1 << layer) != 0),
                 shadow,
                 frustum,
                 layers,
