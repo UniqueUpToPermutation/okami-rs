@@ -70,6 +70,7 @@ mod frame;
 mod id_pass;
 mod gpu;
 mod instancing;
+mod layers;
 mod light;
 mod color_pass;
 mod hdr_passes;
@@ -108,11 +109,12 @@ pub use editor_icon::{EditorIcon, Icon};
 pub use error::RenderError;
 pub use debug::{DEBUG_DRAW, DebugDraw, DebugLayer, SceneDraw};
 pub use draws::{DEBUG_DRAWS, DrawList, MESH_DRAWS, PassBundle, SKINNED_DRAWS, SKY_DRAWS, SPRITE_DRAWS, TEXT_DRAWS};
-pub use debug::{DEBUG_COLOR, DebugColorPass, DebugRenderer};
+pub use debug::{DEBUG_COLOR, DebugBundles, DebugColorPass, DebugRenderer};
 pub use frame::{FRAME, Frame, FrameInfo};
 pub use gpu::{Gpu, GpuError};
+pub use layers::{Layer, LayerCamera, LayerPlace, Layers, MAX_LAYERS, seen_from};
 pub use light::{Ambient, Light, LightKind, MAX_LIGHTS};
-pub use id_pass::{IdPass, IdRegion, PICK, PICKED, PickRequest, Picked, Picks};
+pub use id_pass::{IdBundles, IdPass, IdRegion, PICK, PICKED, PickRequest, Picked, Picks};
 pub use color_pass::{ColorPass, PassDraws, TransparentPass};
 pub use hdr_passes::{HDR, HdrImage, HdrPasses};
 pub use stack::{Below, Clears, DrawnPass, Draws, LayerPass, RenderStack, StackPass};
@@ -120,13 +122,13 @@ pub use shadow::{MAX_CASCADES, SHADOW_MAP_SIZES, ShadowSettings, ShadowTarget};
 pub use ticks::{TICKS, Tick};
 pub use tonemap::TonemapPass;
 pub use visibility::{
-    BOUNDS, BOUNDS_DRAW, BoundsTree, Drawn, MAX_FRUSTUMS, SKINNED_MARGIN, SceneBounds, ShowBounds, Source,
+    BOUNDS, BOUNDS_DRAW, BoundsTree, Drawn, MAX_FRUSTUMS, SKINNED_MARGIN, SceneBounds, SeenBy, ShowBounds, Source,
     Sources, VISIBLE, Visibility, VisibilityScratch, VisibilitySettings, Visible, mesh_bounds,
 };
 pub use params::{Param, ParamInfo, ParamKind, ParamType};
 pub use runtime::{Passes, RenderBegin, RenderParallel};
 pub use scene::{
-    AmbientQuery, CameraQuery, CullCameraQuery, GlobalsQuery, InstanceValues, LightQuery, MaterialValues, MeshQuery, Pose, RenderDelta, RenderSceneGlobals,
+    AmbientQuery, CameraQuery, CullCameraQuery, LayerCameraQuery, GlobalsQuery, InstanceValues, LightQuery, MaterialValues, MeshQuery, Pose, RenderDelta, RenderSceneGlobals,
     EmitterQuery, RenderSet, SkinnedQuery, SortOffset, SortOffsetQuery, Sky, SkyQuery, SpriteQuery, TextQuery, TextString, register_components,
     TimeFrom,
 };

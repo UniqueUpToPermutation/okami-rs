@@ -24,7 +24,7 @@ use okami_ecs::{Component, ComponentError, ComponentRegistry, DatabaseDelta, Que
 use glam::Vec4;
 
 use crate::{
-    Ambient, Camera, CullCamera, EditorIcon, Light, Param, ParamType, Transform,
+    Ambient, Camera, CullCamera, EditorIcon, Layer, LayerCamera, Light, Param, ParamType, Transform,
     params::{ParamName, ParamValue},
     particles::ParticleEmitter,
     skinned_mesh::SkinnedDraw,
@@ -143,7 +143,7 @@ pub(crate) fn white() -> glam::Vec4 {
 
 /// Register the scene's components that scene files can hold
 /// (`MeshDraw`, `SkinnedDraw`, `SpriteDraw`, `TextDraw`, `TextString`, `ParticleEmitter`,
-/// `Pose`, `Camera`, `CullCamera`, `Sky`, `SortOffset`, `EditorIcon`) in `registry`, under their type names. [`register`](crate::register)
+/// `Pose`, `Camera`, `CullCamera`, `Sky`, `SortOffset`, `Layer`, `LayerCamera`, `EditorIcon`) in `registry`, under their type names. [`register`](crate::register)
 /// does it for the global one.
 pub fn register_components(registry: &mut ComponentRegistry) -> Result<(), ComponentError> {
     registry.add::<MeshDraw>("MeshDraw")?;
@@ -160,6 +160,8 @@ pub fn register_components(registry: &mut ComponentRegistry) -> Result<(), Compo
     registry.add_with_defaults::<Light>("Light")?;
     registry.add_with_defaults::<Ambient>("Ambient")?;
     registry.add_with_defaults::<SortOffset>("SortOffset")?;
+    registry.add_with_defaults::<Layer>("Layer")?;
+    registry.add_with_defaults::<LayerCamera>("LayerCamera")?;
     registry.add_with_defaults::<EditorIcon>("EditorIcon")?;
     // What editors show for fields a file leaves out (the asset fields
     // have none): as the types' `Deserialize` fills them in
@@ -393,6 +395,8 @@ pub type RenderSet = (
     okami_ecs::Jump,
     ParticleEmitter,
     SortOffset,
+    Layer,
+    LayerCamera,
 );
 
 /// What changed in the scene since the previous frame: the message from
@@ -407,9 +411,11 @@ pub type RenderDelta = DatabaseDelta<RenderSet>;
 
 /// The scene-wide values (one match: the entity with them).
 pub type GlobalsQuery = Query<(Shown<RenderSceneGlobals>, Option<Shown<MaterialValues>>)>;
-/// Cameras, where their entities are, and which is chosen to look
-/// through ([`looked_through`](crate::looked_through)).
-pub type CameraQuery = Query<(Shown<Camera>, Option<Shown<WorldTransform>>, Option<crate::View>)>;
+/// Scenes' cameras, where their entities are, and which is chosen to look
+/// through ([`looked_through`](crate::looked_through)): not layers' own.
+pub type CameraQuery = Query<(Shown<Camera>, Option<Shown<WorldTransform>>, Option<crate::View>, okami_ecs::Without<LayerCamera>)>;
+/// Layers' own cameras, and where their entities are.
+pub type LayerCameraQuery = Query<crate::layers::LayerCameraData>;
 /// Cameras culled from instead of the scene's (the first is used).
 pub type CullCameraQuery = Query<(CullCamera, Option<Shown<WorldTransform>>)>;
 /// Skies (the first is drawn).

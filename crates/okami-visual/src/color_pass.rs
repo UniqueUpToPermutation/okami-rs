@@ -30,15 +30,18 @@ pub(crate) struct ViewDraws {
 
 impl PassDraws {
     /// This frame's: `kinds`' bundles in order, the sky before them if the
-    /// pass clears the picture (it's the background, as the clear colour is).
-    fn gather(&mut self, clears: Clears, frame: Option<&FrameInfo>, sky: Option<&PassBundle>, kinds: &[&PassBundle]) {
+    /// pass clears the picture (it's the background, as the clear colour is:
+    /// through the view's own camera, whatever the layer).
+    fn gather(&mut self, layer: usize, clears: Clears, frame: Option<&FrameInfo>, sky: Option<&PassBundle>, kinds: &[&PassBundle]) {
         self.clears = clears;
         self.views.clear();
         let Some(frame) = frame else { return };
-        self.views.extend(frame.views.iter().enumerate().map(|(i, view)| {
+        self.views.extend(frame.views.iter().map(|view| {
             let sky = sky.filter(|_| clears.color && view.sky.is_some());
-            let covers = sky.is_some_and(|sky| sky.covers_target && sky.view(i).is_some());
-            let bundles = sky.into_iter().chain(kinds.iter().copied()).filter_map(|bundle| bundle.view(i).cloned()).collect();
+            let covers = sky.is_some_and(|sky| sky.covers_target && sky.frustum(view.frustum).is_some());
+            let frustum = view.layers.get(layer).copied().flatten();
+            let of_layer = frustum.into_iter().flat_map(|f| kinds.iter().filter_map(move |bundle| bundle.frustum(f)));
+            let bundles = sky.and_then(|sky| sky.frustum(view.frustum)).into_iter().chain(of_layer).cloned().collect();
             ViewDraws { bundles, covers }
         }));
     }
@@ -55,6 +58,8 @@ impl PassDraws {
 /// example testing one) draw nothing.
 #[derive(Ports, Default)]
 pub struct ColorPass {
+    /// By index ([`FrameInfo::layers`]).
+    layer: usize,
     clears: Clears,
     #[input(requests = FRAME)]
     pub frame: In<Option<FrameInfo>>,
@@ -75,8 +80,9 @@ pub struct ColorPass {
 }
 
 impl ColorPass {
-    pub fn new(clears: Clears) -> Self {
-        Self { clears, ..Self::default() }
+    /// Drawing the layer number `layer`.
+    pub fn new(layer: usize, clears: Clears) -> Self {
+        Self { layer, clears, ..Self::default() }
     }
 }
 
@@ -85,7 +91,7 @@ impl Block for ColorPass {
     fn process(&mut self, io: &Io) {
         let kinds = [self.meshes, self.skinned, self.sprites, self.particles, self.texts].map(|b| io.read(b));
         let kinds = kinds.each_ref().map(|b| &**b);
-        io.write(self.draws).gather(self.clears, io.read(self.frame).as_ref(), Some(&io.read(self.sky)), &kinds);
+        io.write(self.draws).gather(self.layer, self.clears, io.read(self.frame).as_ref(), Some(&io.read(self.sky)), &kinds);
     }
 }
 
@@ -97,6 +103,8 @@ impl Block for ColorPass {
 /// Output `draws`, linked to [`HdrPasses`](crate::HdrPasses), which plays it.
 #[derive(Ports, Default)]
 pub struct TransparentPass {
+    /// By index ([`FrameInfo::layers`]).
+    layer: usize,
     clears: Clears,
     #[input(requests = FRAME)]
     pub frame: In<Option<FrameInfo>>,
@@ -110,8 +118,9 @@ pub struct TransparentPass {
 }
 
 impl TransparentPass {
-    pub fn new(clears: Clears) -> Self {
-        Self { clears, ..Self::default() }
+    /// Drawing the layer number `layer`.
+    pub fn new(layer: usize, clears: Clears) -> Self {
+        Self { layer, clears, ..Self::default() }
     }
 }
 
@@ -119,6 +128,6 @@ impl TransparentPass {
 impl Block for TransparentPass {
     fn process(&mut self, io: &Io) {
         let (sky, transparent) = (io.read(self.sky), io.read(self.transparent));
-        io.write(self.draws).gather(self.clears, io.read(self.frame).as_ref(), Some(&sky), &[&transparent]);
+        io.write(self.draws).gather(self.layer, self.clears, io.read(self.frame).as_ref(), Some(&sky), &[&transparent]);
     }
 }

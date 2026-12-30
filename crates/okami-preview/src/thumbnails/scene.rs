@@ -144,7 +144,9 @@ impl SceneView {
         }
         let globals = root;
         world.insert(globals, RenderSceneGlobals { clear_color: clear, ..Default::default() });
-        let cameras = world.storage::<Camera>().map_or(0, |s| s.iter().count());
+        // (A layer's doesn't show the scene.)
+        let of_layer = |e| world.get::<okami_visual::LayerCamera>(e).is_some();
+        let cameras = world.storage::<Camera>().map_or(0, |s| s.iter().filter(|&(e, _)| !of_layer(e)).count());
         if cameras == 0 {
             let (camera, framing) = (world.spawn(), framing(&world));
             world.insert(camera, Parent::new(root));

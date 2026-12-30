@@ -410,7 +410,7 @@ impl Block for ParticlePrep {
             }
         }
         let mut order = Vec::new();
-        for frustum in frame.views.iter().map(|view| view.frustum) {
+        for frustum in frame.cameras() {
             order.clear();
             let sees = rings.iter().enumerate().filter(|(_, (_, seen, _))| seen & (1 << frustum) != 0);
             order.extend(sees.map(|(i, (at, ..))| (at.depth(frame, frustum), i)));

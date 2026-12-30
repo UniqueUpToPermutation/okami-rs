@@ -256,7 +256,7 @@ pub fn looked_through_entity(cameras: &crate::CameraQuery) -> Option<(okami_ecs:
     let view = cameras.view();
     let mut viewed = None;
     let mut first = None;
-    for (entity, (camera, world, chosen)) in view.iter() {
+    for (entity, (camera, world, chosen, _)) in view.iter() {
         let placed = PlacedCamera::new(*camera, world.map_or(glam::Mat4::IDENTITY, |w| w.matrix()));
         match chosen {
             Some(chosen) if chosen.target == MAIN_TARGET => return Some((entity, placed)),
@@ -297,7 +297,7 @@ pub fn active_views(
     };
     let mut views: Vec<ActiveView> = Vec::new();
     let mut any = false;
-    for (entity, (camera, world, view)) in cameras.iter() {
+    for (entity, (camera, world, view, _)) in cameras.iter() {
         let Some(view) = view else { continue };
         any = true;
         let scene = view.shows.or_else(|| own_scene(entity));
@@ -309,7 +309,7 @@ pub fn active_views(
     if !any {
         let first = cameras.iter().next();
         let view = match first {
-            Some((entity, (camera, world, _))) => {
+            Some((entity, (camera, world, ..))) => {
                 let scene = own_scene(entity);
                 (!off(entity, scene)).then(|| ActiveView {
                     camera: Some(entity),

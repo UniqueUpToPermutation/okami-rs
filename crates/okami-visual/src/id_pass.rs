@@ -8,8 +8,9 @@ use okami_ecs::Entity;
 
 use crate::{
     EmitterQuery, ID_FORMAT, MESH_ID, MeshQuery, PARTICLE_ID, SKINNED_ID, SPRITE_ID, SkinnedQuery, SpriteQuery, TEXT_ID, TextQuery,
-    draws::{PassBundle, entity_id},
+    draws::{DrawList, PassBundle, Recorded, entity_id, record},
     frame::{FRAME, FrameInfo},
+    stack::{Clears, DrawnPass, Draws, runs},
     target::{FrameTargets, TARGET, Wanted},
 };
 
@@ -67,6 +68,27 @@ impl IdRegion {
             return 0;
         }
         self.ids[(dy * self.width + dx) as usize]
+    }
+}
+
+/// A kind's IDs, recorded per camera of the picked view.
+#[derive(Clone, Debug, Default)]
+pub struct IdBundles {
+    opaque: PassBundle,
+    blended: PassBundle,
+}
+
+impl IdBundles {
+    pub(crate) fn record(frame: &FrameInfo, list: &DrawList, view: usize, label: &str) -> Self {
+        let of = |draws| record(frame, list, &Recorded { variant: crate::Variant::Id, draws, color_format: ID_FORMAT, view: Some(view) }, label);
+        Self { opaque: of(Draws::Opaque), blended: of(Draws::Blended) }
+    }
+
+    fn of(&self, draws: Draws) -> &PassBundle {
+        match draws {
+            Draws::Opaque => &self.opaque,
+            Draws::Blended => &self.blended,
+        }
     }
 }
 
@@ -142,12 +164,16 @@ impl Block for Picks {
 /// but with each material's [`Variant::Id`](crate::Variant::Id): only what
 /// covers a pixel (a blended material's fragments below half opacity are
 /// left out: a sprite's transparent corners pick what's behind). This
-/// block plays them into an [`ID_FORMAT`] image the size of the target,
+/// block plays them as the project's stack of passes does, each layer
+/// through its camera and clearing what its passes clear, so what's seen on
+/// top is what's picked, into an [`ID_FORMAT`] image the size of the target,
 /// with its own depth buffer; then only the squares asked about are copied
 /// back. It waits for them in the same step (a few milliseconds), so the
 /// answer is mailed in the step that drew it.
 #[derive(Ports, Default)]
 pub struct IdPass {
+    /// The project's passes, in order.
+    stack: Vec<DrawnPass>,
     #[input(requests = FRAME)]
     pub frame: In<Option<FrameInfo>>,
     #[input(requests = TARGET)]
@@ -155,15 +181,15 @@ pub struct IdPass {
     #[input(requests = PICKS)]
     pub picks: In<Vec<PickRequest>>,
     #[input(requests = MESH_ID)]
-    pub meshes: In<PassBundle>,
+    pub meshes: In<IdBundles>,
     #[input(requests = SKINNED_ID)]
-    pub skinned: In<PassBundle>,
+    pub skinned: In<IdBundles>,
     #[input(requests = SPRITE_ID)]
-    pub sprites: In<PassBundle>,
+    pub sprites: In<IdBundles>,
     #[input(requests = TEXT_ID)]
-    pub texts: In<PassBundle>,
+    pub texts: In<IdBundles>,
     #[input(requests = PARTICLE_ID)]
-    pub particles: In<PassBundle>,
+    pub particles: In<IdBundles>,
     /// The drawing entities, to turn an ID back into one.
     #[input]
     pub mesh_draws: In<MeshQuery>,
@@ -194,6 +220,13 @@ struct Images {
     depth: wgpu::TextureView,
 }
 
+impl IdPass {
+    /// Drawing as `stack` does.
+    pub fn new(stack: Vec<DrawnPass>) -> Self {
+        Self { stack, ..Self::default() }
+    }
+}
+
 #[okami_block::block]
 impl Block for IdPass {
     fn process(&mut self, io: &Io) {
@@ -211,7 +244,20 @@ impl Block for IdPass {
         let images = self.images.as_ref().expect("made above");
 
         let mut encoder = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("okami ids") });
-        {
+        let kinds = [self.meshes, self.skinned, self.sprites, self.particles, self.texts].map(|b| io.read(b));
+        let layers = &frame.views[picked].layers;
+        let bundles: Vec<Vec<&wgpu::RenderBundle>> = self
+            .stack
+            .iter()
+            .map(|pass| {
+                let frustum = layers.get(pass.layer).copied().flatten();
+                frustum.into_iter().flat_map(|f| kinds.iter().filter_map(move |kind| kind.of(pass.draws).frustum(f))).collect()
+            })
+            .collect();
+        for run in runs(self.stack.iter().zip(&bundles).map(|(pass, bundles)| (pass.clears, !bundles.is_empty()))) {
+            let Clears { color, depth } = run.clears;
+            let ids = if color { wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT) } else { wgpu::LoadOp::Load };
+            let depth = if depth { wgpu::LoadOp::Clear(1.0) } else { wgpu::LoadOp::Load };
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("okami id pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -219,19 +265,18 @@ impl Block for IdPass {
                     depth_slice: None,
                     resolve_target: None,
                     // 0: nothing.
-                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT), store: wgpu::StoreOp::Store },
+                    ops: wgpu::Operations { load: ids, store: wgpu::StoreOp::Store },
                 })],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                     view: &images.depth,
-                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Discard }),
+                    depth_ops: Some(wgpu::Operations { load: depth, store: wgpu::StoreOp::Store }),
                     stencil_ops: None,
                 }),
                 timestamp_writes: None,
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            let bundles = [self.meshes, self.skinned, self.sprites, self.particles, self.texts].map(|b| io.read(b));
-            pass.execute_bundles(bundles.iter().filter_map(|b| b.view(picked)));
+            pass.execute_bundles(run.passes.iter().flat_map(|&p| bundles[p].iter().copied()));
         }
 
         // Each request's square, clipped, copied into a buffer of its own.

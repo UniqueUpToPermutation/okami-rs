@@ -466,6 +466,9 @@ pub struct EditorParts {
     /// Whether lights, cameras, grids and `EditorIcon`s get their icons
     /// (not in scene thumbnails).
     pub icons: bool,
+    /// The project's layers: the gizmo and outlines are drawn in what they're
+    /// on's ([`okami_visual::Layer`]).
+    pub layers: okami_visual::Layers,
     /// The edited scene's background: its root's [`RenderSceneGlobals`](okami_visual::RenderSceneGlobals).
     pub clear_color: glam::Vec4,
 }
@@ -550,7 +553,7 @@ impl Block for EditorParallel {
         self.apply_edits = r.child("apply edits", ApplyEdits::new(parts.load.clone(), parts.clear_color));
         self.save_scene = r.child("save scene", SaveScene::default());
         self.describe_scene = r.child("describe scene", DescribeScene::default());
-        self.gizmo = r.child("gizmo", GizmoBlock::default());
+        self.gizmo = r.child("gizmo", GizmoBlock::new(parts.layers.clone()));
         self.view = r.child("view", View::default());
         self.paint = r.child("paint", Paint::new(parts.voxel_sets.clone(), Some(parts.load.clone())));
         self.hide_made = r.child("hide made", HideMade::default());
@@ -561,7 +564,7 @@ impl Block for EditorParallel {
         self.selection = r.child("selection", SelectionBlock::default());
         self.playhead = r.child("playhead", Playhead::default());
         self.icons = r.child("icons", Icons::new(icons));
-        self.outline = r.child("outline", Outline::default());
+        self.outline = r.child("outline", Outline::new(parts.layers.clone()));
         self.visualize = r.child("visualize", Visualize::default());
         self.frame_drawing = r.child("frame drawing", FrameDrawing::default());
         self.collect_events = r.child("collect events", CollectEvents::default());

@@ -1,10 +1,10 @@
 //! [`View`]: where the scene is seen from.
 
 use okami_block::{Block, In, Io, Out, Outbox, Ports};
-use okami_ecs::{EditorOnly, Entity, Parent, Query, PrefabIndex, Store, WorldTransform};
+use okami_ecs::{EditorOnly, Entity, Parent, Query, PrefabIndex, Store, Without, WorldTransform};
 use okami_protocol::scene::{CsgMode, PointerButton, PointerKind, SceneCommand, SceneEvent, TabCommand, TabEvent};
 use okami_visual::{
-    Camera, PlacedCamera, Transform,
+    Camera, LayerCamera, PlacedCamera, Transform,
     glam::{Mat4, Vec2, Vec3},
     skinned_mesh::SkinnedDraw,
     static_mesh::MeshDraw,
@@ -18,8 +18,9 @@ use super::{
 use crate::camera::{CLICK_SLOP, Looked, Looking, OrbitCamera};
 
 /// Every camera: its lens, where it is, whether it's the file's (and
-/// which), and whether it's the editor's own.
-type SceneCameras = Query<(Camera, Option<WorldTransform>, Option<PrefabIndex>, Option<EditorOnly>)>;
+/// which), and whether it's the editor's own. Not a layer's: the scene isn't
+/// seen through it.
+type SceneCameras = Query<(Camera, Option<WorldTransform>, Option<PrefabIndex>, Option<EditorOnly>, Without<LayerCamera>)>;
 
 /// What's placed in the world, for the view: everything with a world
 /// transform, what it draws, and whether it's a camera or the editor's own.
@@ -336,10 +337,10 @@ impl ViewState {
         let root = edited.root?;
         let own = cameras
             .iter()
-            .filter_map(|(e, (_, _, index, _))| index.filter(|i| i.instance == root && (i.index as usize) < edited.entities).map(|i| (i.index, e)))
+            .filter_map(|(e, (_, _, index, ..))| index.filter(|i| i.instance == root && (i.index as usize) < edited.entities).map(|i| (i.index, e)))
             .min()
             .map(|(_, e)| e);
-        let nested = || cameras.iter().filter(|&(e, (_, _, _, editor))| editor.is_none() && scene.has(e)).map(|(e, _)| e).min();
+        let nested = || cameras.iter().filter(|&(e, (_, _, _, editor, _))| editor.is_none() && scene.has(e)).map(|(e, _)| e).min();
         own.or_else(nested).and_then(placed)
     }
 

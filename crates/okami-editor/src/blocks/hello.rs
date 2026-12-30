@@ -67,7 +67,7 @@ impl Block for Hello {
         if !std::mem::replace(&mut self.greeted, true) {
             events.push(SceneEvent::Ready {
                 components: crate::components(),
-                choices: crate::choices(),
+                choices: crate::choices(self.render.settings.stack.layers()),
                 defaults: crate::defaults(),
                 tool_fields: crate::tool_fields(),
                 voxel_kinds: self.voxel_kinds.kinds.clone(),

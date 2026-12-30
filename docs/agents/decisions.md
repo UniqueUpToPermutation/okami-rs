@@ -4796,3 +4796,20 @@ Step 2 of [render-stack.md](../design/render-stack.md).
   when it's built (`track_also`), and the render thread may have it.
 - **`RenderSettings` is checked as it's read** (`#[serde(try_from)]`): a
   `RenderStack` that exists can be drawn, so nothing downstream checks again.
+
+## 2026-12-30: Render layers and their cameras
+
+Step 3 of [render-stack.md](../design/render-stack.md), as designed. What was
+settled while building it:
+
+- **A frustum carries all that depends on the camera** (its layers' bits, view
+  matrix, group 0), and bundles and blended runs are kept by frustum, not by
+  view: prep blocks and passes needed no notion of layers, only which frustum.
+- **A layer takes a frustum only when something in the scene names it**, so a
+  project's layers cost nothing in scenes without them.
+- **Debug drawing says its layer** and is recorded as two bundles: what's
+  depth-tested must be drawn while its layer's depth is there, the gizmo last.
+- **The CPU tools keep the scene's camera** (painting, geometry edit, CSG
+  picking): nobody edits levels in a layer with another lens.
+- **A layer added in Project Settings brings its passes**, or it would be a
+  layer that isn't drawn; the order of passes stays the text file's.

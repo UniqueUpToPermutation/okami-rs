@@ -5,9 +5,9 @@ use okami_block::{Block, In, Io, Out, Ports, Registrar, Tag};
 use crate::{
     DEBUG_COLOR,
     color_pass::PassDraws,
-    draws::PassBundle,
+    debug::DebugBundles,
     frame::{FRAME, FrameInfo},
-    stack::{Clears, runs},
+    stack::{Clears, DrawnPass, runs},
     target::{FrameTargets, TARGET},
 };
 
@@ -30,8 +30,9 @@ pub struct HdrImage {
 ///
 /// In Parallel, once each pass's block ([`ColorPass`](crate::ColorPass),
 /// [`TransparentPass`](crate::TransparentPass)) has gathered its render
-/// bundles: plays them in the stack's order, then debug drawing over them,
-/// into an HDR image of its own (the target's size) and a depth buffer, and
+/// bundles: plays them in the stack's order, each layer's depth-tested debug
+/// drawing after its last pass (its depth is there), what's drawn on top
+/// after everything, into an HDR image of its own (the target's size) and a depth buffer, and
 /// submits. As few render passes of the GPU's as can be: another begins only
 /// where a pass clears something, so the default stack is one. Output `hdr`
 /// (tag [`HDR`]): [`TonemapPass`](crate::TonemapPass) brings it to the target.
@@ -40,17 +41,17 @@ pub struct HdrImage {
 /// so the image isn't cleared first (the fastest load op on every GPU).
 #[derive(Ports, Default)]
 pub struct HdrPasses {
-    /// The passes' names, in order: an input each.
-    names: Vec<String>,
+    /// The passes, in order: an input each.
+    stack: Vec<DrawnPass>,
     /// What each pass draws, linked by [`RenderParallel`](crate::RenderParallel).
     pub passes: Vec<In<PassDraws>>,
     #[input(requests = FRAME)]
     pub frame: In<Option<FrameInfo>>,
     #[input(requests = TARGET)]
     pub target: In<FrameTargets>,
-    /// Debug drawing: last, over everything.
+    /// Debug drawing: each layer's after it, and what's over everything.
     #[input(requests = DEBUG_COLOR)]
-    pub debug: In<PassBundle>,
+    pub debug: In<DebugBundles>,
     /// Each kind's shadows, drawn into the shadow map: shaders read it,
     /// so it's drawn first.
     #[input(requests = crate::static_mesh::MESH_SHADOW)]
@@ -67,10 +68,35 @@ pub struct HdrPasses {
 }
 
 impl HdrPasses {
-    /// Playing the passes called `names`, in that order.
-    pub fn new(names: Vec<String>) -> Self {
-        Self { names, ..Self::default() }
+    /// Playing `stack`, in that order.
+    pub fn new(stack: Vec<DrawnPass>) -> Self {
+        Self { stack, ..Self::default() }
     }
+}
+
+/// What's played, in order.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Step {
+    /// A pass of the stack, by index.
+    Pass(usize),
+    /// A layer's debug drawing: behind what it's behind of, or on top.
+    Debug { layer: usize, on_top: bool },
+}
+
+/// The steps of `stack` over `layers` layers: a layer's depth-tested debug
+/// drawing right after its last pass (at the end if none draws it).
+fn steps(stack: &[DrawnPass], layers: usize) -> Vec<Step> {
+    let last = |layer: usize| stack.iter().rposition(|pass| pass.layer == layer);
+    let mut steps = Vec::new();
+    for (i, pass) in stack.iter().enumerate() {
+        steps.push(Step::Pass(i));
+        if last(pass.layer) == Some(i) {
+            steps.push(Step::Debug { layer: pass.layer, on_top: false });
+        }
+    }
+    steps.extend((0..layers).filter(|&l| last(l).is_none()).map(|layer| Step::Debug { layer, on_top: false }));
+    steps.extend((0..layers).map(|layer| Step::Debug { layer, on_top: true }));
+    steps
 }
 
 struct Images {
@@ -82,7 +108,7 @@ struct Images {
 #[okami_block::block]
 impl Block for HdrPasses {
     fn register(&mut self, r: &mut Registrar) {
-        self.passes = self.names.iter().map(|name| r.input(name.as_str(), PassDraws::default())).collect();
+        self.passes = self.stack.iter().map(|pass| r.input(pass.name.as_str(), PassDraws::default())).collect();
     }
 
     fn process(&mut self, io: &Io) {
@@ -93,6 +119,7 @@ impl Block for HdrPasses {
         let gpu = frame.context.gpu();
         let passes: Vec<_> = self.passes.iter().map(|&pass| io.read(pass)).collect();
         let debug = io.read(self.debug);
+        let steps = steps(&self.stack, frame.layers.len());
         let mut encoder =
             gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("okami frame") });
         for (i, view) in frame.views.iter().enumerate() {
@@ -105,11 +132,23 @@ impl Block for HdrPasses {
             if images.size != size {
                 *images = Images::new(frame, size, images.image.generation + 1);
             }
-            // Debug drawing is one more pass, after the stack's.
-            let drawn = passes.iter().map(|pass| (pass.clears, pass.views.get(i).is_some_and(|v| !v.bundles.is_empty())));
-            for run in runs(drawn.chain([(Clears::default(), debug.view(i).is_some())])) {
-                let covers =
-                    run.passes.first().and_then(|&p| passes.get(p)?.views.get(i)).is_some_and(|first| first.covers);
+            // What each step clears and plays.
+            let played = |step: &Step| match *step {
+                Step::Pass(p) => passes[p].views.get(i).map_or(&[][..], |draws| &draws.bundles),
+                Step::Debug { layer, on_top } => {
+                    let frustum = view.layers.get(layer).copied().flatten();
+                    frustum.and_then(|f| debug.of(on_top).frustum(f)).map_or(&[][..], std::slice::from_ref)
+                }
+            };
+            let clears = |step: &Step| match *step {
+                Step::Pass(p) => passes[p].clears,
+                Step::Debug { .. } => Clears::default(),
+            };
+            for run in runs(steps.iter().map(|step| (clears(step), !played(step).is_empty()))) {
+                let covers = match run.passes.first().map(|&s| steps[s]) {
+                    Some(Step::Pass(p)) => passes[p].views.get(i).is_some_and(|first| first.covers),
+                    _ => false,
+                };
                 let color_load = match run.clears.color {
                     // SAFETY: the sky draws first, as a fullscreen triangle with
                     // REPLACE blending, from a shader without `discard`, so every
@@ -139,11 +178,8 @@ impl Block for HdrPasses {
                     occlusion_query_set: None,
                     multiview_mask: None,
                 });
-                for &p in &run.passes {
-                    match passes.get(p) {
-                        Some(draws) => pass.execute_bundles(draws.views.get(i).into_iter().flat_map(|v| &v.bundles)),
-                        None => pass.execute_bundles(debug.view(i)),
-                    }
+                for &step in &run.passes {
+                    pass.execute_bundles(played(&steps[step]));
                 }
             }
             out.push(Some(images.image.clone()));
@@ -175,5 +211,22 @@ impl Images {
         let usage = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING;
         let image = HdrImage { view: texture("okami hdr", frame.context.color_format, usage), generation };
         Self { size, depth, image }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_layers_debug_drawing_comes_while_its_depth_is_there() {
+        let pass = |layer| DrawnPass { name: String::new(), layer, draws: crate::Draws::Opaque, clears: Clears::default() };
+        let debug = |layer| Step::Debug { layer, on_top: false };
+        let top = |layer| Step::Debug { layer, on_top: true };
+        assert_eq!(steps(&[pass(0), pass(0)], 1), [Step::Pass(0), Step::Pass(1), debug(0), top(0)]);
+        assert_eq!(
+            steps(&[pass(0), pass(1), pass(1)], 3),
+            [Step::Pass(0), debug(0), Step::Pass(1), Step::Pass(2), debug(1), debug(2), top(0), top(1), top(2)]
+        );
     }
 }

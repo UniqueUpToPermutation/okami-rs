@@ -192,6 +192,9 @@ impl TryFrom<SettingsFile> for RenderSettings {
 
     fn try_from(file: SettingsFile) -> Result<Self, String> {
         let stack = RenderStack::new(file.layers, file.passes)?;
+        if let Some(name) = file.shadows.layers.iter().flatten().find(|name| !stack.layers().contains(name)) {
+            return Err(format!("`shadows.layers`: no layer \"{name}\" in `layers` ({})", stack.layers().join(", ")));
+        }
         Ok(Self { vsync: file.vsync, shadows: file.shadows, stack, ..Self::default() })
     }
 }
@@ -199,7 +202,7 @@ impl TryFrom<SettingsFile> for RenderSettings {
 impl RenderSettings {
     /// The settings that can change while it runs.
     pub fn live(&self) -> LiveRenderSettings {
-        LiveRenderSettings { shadows: self.shadows }
+        LiveRenderSettings { shadows: self.shadows.clone() }
     }
 }
 
@@ -211,7 +214,7 @@ pub const RENDER_SETTINGS: Tag<LiveRenderSettings> = Tag::named("okami_visual::r
 /// (the project's "globals": the scene editor's Properties edits them):
 /// mailed to [`Frame`] (tag [`RENDER_SETTINGS`]), applied at its next step.
 /// The rest (`vsync`, the stack of passes: a block each) is read once, at start.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct LiveRenderSettings {
     pub shadows: ShadowSettings,
 }
@@ -619,7 +622,7 @@ impl Ports for RenderParallel {
 impl Block for RenderParallel {
     fn register(&mut self, r: &mut Registrar) {
         let Some(passes) = self.passes.take() else { return };
-        self.frame = r.child("frame", Frame::with_settings(self.live, self.culling));
+        self.frame = r.child("frame", Frame::with_settings(self.live.clone(), self.culling, &self.stack));
         self.bounds = r.child("bounds tree", BoundsTree::default());
         self.visibility = r.child("visibility", Visibility::default());
         self.show_bounds = r.child("show bounds", ShowBounds::default());
@@ -635,18 +638,21 @@ impl Block for RenderParallel {
         if drawn.is_empty() {
             log::warn!("[modules.render]: no pass in `passes` draws anything");
         }
+        for layer in self.stack.undrawn() {
+            log::warn!("[modules.render]: no pass in `passes` draws the layer {layer:?}: what's in it isn't seen");
+        }
         self.stack_passes = drawn
             .iter()
             .map(|pass| match pass.draws {
-                Draws::Opaque => StackBlock::Color(r.child(pass.name.as_str(), ColorPass::new(pass.clears))),
-                Draws::Blended => StackBlock::Transparent(r.child(pass.name.as_str(), TransparentPass::new(pass.clears))),
+                Draws::Opaque => StackBlock::Color(r.child(pass.name.as_str(), ColorPass::new(pass.layer, pass.clears))),
+                Draws::Blended => StackBlock::Transparent(r.child(pass.name.as_str(), TransparentPass::new(pass.layer, pass.clears))),
             })
             .collect();
-        self.hdr = r.child("hdr passes", HdrPasses::new(drawn.into_iter().map(|pass| pass.name).collect()));
+        self.hdr = r.child("hdr passes", HdrPasses::new(drawn.clone()));
         self.animated = r.child("animated", Animated::default());
         self.tonemap = r.child("tone mapping", TonemapPass::default());
         self.picks = r.child("picks", Picks::default());
-        self.ids = r.child("id pass", IdPass::default());
+        self.ids = r.child("id pass", IdPass::new(drawn));
     }
 
     fn link(&mut self, l: &mut Linker) -> Result<(), LinkError> {
@@ -764,5 +770,24 @@ mod tests {
         assert_eq!(drawn.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["world color", "world transparent"]);
         let err = toml::from_str::<RenderSettings>("passes = [{ type = \"color\", layer = \"hud\" }]\n").unwrap_err().to_string();
         assert!(err.contains("no layer \"hud\""), "{err}");
+
+        // As VS Code's Project Settings writes them (okami-webview's render_layers.rs).
+        let written = r#"layers = ["scene", "weapon"]
+passes = [
+  { type = "color" },
+  { type = "transparent" },
+  { type = "color", layer = "weapon", depth = "clear" },
+  { type = "transparent", layer = "weapon" },
+  { type = "post" },
+]
+shadows = { layers = [] }
+"#;
+        let settings: RenderSettings = toml::from_str(written).unwrap();
+        assert_eq!((settings.stack.drawn().len(), settings.stack.undrawn().count()), (4, 0));
+        assert_eq!(settings.shadows.layers, Some(Vec::new()), "nothing casts");
+
+        let cast = |names: &str| toml::from_str::<RenderSettings>(&format!("layers = [\"a\", \"b\"]\n[shadows]\nlayers = {names}\n"));
+        assert_eq!(cast("[\"a\", \"b\"]").unwrap().shadows.layers, Some(vec!["a".into(), "b".into()]));
+        assert!(cast("[\"c\"]").unwrap_err().to_string().contains("no layer \"c\""));
     }
 }

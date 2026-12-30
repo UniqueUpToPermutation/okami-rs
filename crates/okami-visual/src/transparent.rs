@@ -4,7 +4,7 @@
 //! Blended things write no depth, so what's behind must be drawn first,
 //! whatever kind it is. Each kind hands over its own already in order
 //! ([`TransparentDraws`]); here they are merged, and recorded as one bundle
-//! per view, which the colour pass plays after everything opaque.
+//! per camera, which its layer's transparent pass plays after everything opaque.
 //!
 //! They're sorted as wholes, by the middle of each one's box: how far it is
 //! along the way the camera looks (not from its eye: this is right for what
@@ -29,24 +29,26 @@ pub const TRANSPARENT: Tag<PassBundle> = Tag::named("okami_visual::render::color
 #[derive(Clone, Debug, Default)]
 pub struct TransparentDraws {
     batches: Vec<BlendedBatch>,
-    /// By view: the instances its camera sees, the farthest first.
-    views: Vec<Vec<BlendedRun>>,
+    /// By frustum: the instances its camera sees, the farthest first.
+    frustums: Vec<Vec<BlendedRun>>,
 }
 
 impl TransparentDraws {
-    /// What `list` has of them, for `frame`'s views (keeping its memory).
+    /// What `list` has of them, for `frame`'s cameras (keeping its memory).
     pub(crate) fn set(&mut self, frame: Option<&FrameInfo>, list: &DrawList) {
         self.batches.clear();
         self.batches.extend_from_slice(list.blended());
-        self.views.resize_with(frame.map_or(0, |f| f.views.len()), Vec::new);
-        for (runs, view) in self.views.iter_mut().zip(frame.iter().flat_map(|f| &f.views)) {
-            runs.clear();
-            runs.extend(list.runs().iter().filter(|run| run.frustum == view.frustum).cloned());
+        self.frustums.resize_with(frame.map_or(0, |f| f.frustums.len()), Vec::new);
+        self.frustums.iter_mut().for_each(Vec::clear);
+        for run in list.runs() {
+            if let Some(runs) = self.frustums.get_mut(run.frustum) {
+                runs.push(run.clone());
+            }
         }
     }
 
-    fn view(&self, view: usize) -> &[BlendedRun] {
-        self.views.get(view).map_or(&[], Vec::as_slice)
+    fn frustum(&self, frustum: usize) -> &[BlendedRun] {
+        self.frustums.get(frustum).map_or(&[], Vec::as_slice)
     }
 }
 
@@ -86,9 +88,9 @@ fn merge(kinds: &[&[BlendedRun]], order: &mut Vec<(usize, usize)>, out: &mut Vec
 ///
 /// In Parallel, once each kind's transparent pass sub-block
 /// ([`MeshTransparent`](crate::MeshTransparent), ...) has handed over its
-/// blended draws: merges them per view, by how far the middle of each is
-/// from its camera ([`SortOffset`](crate::SortOffset) moves one), and
-/// records them as a render bundle per view. Output `bundle` (tag
+/// blended draws: merges them per camera (each view's, each of its layers'), by how far the middle of each is
+/// from it ([`SortOffset`](crate::SortOffset) moves one), and
+/// records them as a render bundle each. Output `bundle` (tag
 /// [`TRANSPARENT`]): the stack's [`TransparentPass`](crate::TransparentPass) comes after the
 /// opaque ones, so nothing opaque is drawn over what's in front of it.
 #[derive(Ports, Default)]
@@ -118,20 +120,21 @@ pub struct TransparentSort {
 impl Block for TransparentSort {
     fn process(&mut self, io: &Io) {
         let mut out = io.write(self.bundle);
-        out.views.clear();
+        out.frustums.clear();
         let frame = io.read(self.frame);
         let Some(frame) = &*frame else { return };
         // Equally far ones are drawn in this order.
         let kinds = [self.meshes, self.skinned, self.sprites, self.particles, self.texts].map(|k| io.read(k));
-        for (i, view) in frame.views.iter().enumerate() {
-            let runs = kinds.each_ref().map(|k| k.view(i));
+        for (f, frustum) in frame.frustums.iter().enumerate() {
+            // (None in a shadow cascade's.)
+            let runs = kinds.each_ref().map(|k| k.frustum(f));
             merge(&runs, &mut self.order, &mut self.sorted);
             if self.sorted.is_empty() {
-                out.views.push(None);
+                out.frustums.push(None);
                 continue;
             }
             let mut encoder = crate::draws::bundle_encoder(&frame.context, frame.context.color_format, "okami transparent");
-            encoder.set_bind_group(0, Some(&view.globals), &[]);
+            encoder.set_bind_group(0, Some(&frustum.globals), &[]);
             let mut last = None;
             for draw in &self.sorted {
                 let batch = &kinds[draw.kind].batches[draw.batch];
@@ -142,7 +145,7 @@ impl Block for TransparentSort {
                     Elements::Vertices(vertices) => encoder.draw(vertices.clone(), draw.instances.clone()),
                 }
             }
-            out.views.push(Some(encoder.finish(&wgpu::RenderBundleDescriptor { label: Some("okami transparent") })));
+            out.frustums.push(Some(encoder.finish(&wgpu::RenderBundleDescriptor { label: Some("okami transparent") })));
         }
     }
 }

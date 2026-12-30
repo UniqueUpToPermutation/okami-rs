@@ -478,17 +478,17 @@ impl Visible {
         f < MAX_FRUSTUMS && self.mask(entity) & (1 << f) != 0
     }
 
-    /// Recompute for `frustums` (each with the scene its view shows, `None`:
-    /// every scene): `entities` every entity with its scene's root;
+    /// Recompute for `frustums`: `entities` every entity with its scene's
+    /// root and its layer;
     /// `cull`: walk each frustum's scene's tree in `bounds` (each frustum's
     /// hits in `scratch`, kept between frames), else every frustum sees
     /// all of its scene.
     pub fn compute(
         &mut self,
         bounds: &SceneBounds,
-        frustums: &[(Frustum, Option<Entity>)],
+        frustums: &[SeenBy],
         cull: bool,
-        entities: impl IntoIterator<Item = (Entity, Entity)>,
+        entities: impl IntoIterator<Item = (Entity, Entity, usize)>,
         scratch: &mut VisibilityScratch,
     ) {
         let frustums = &frustums[..frustums.len().min(MAX_FRUSTUMS)];
@@ -497,7 +497,11 @@ impl Visible {
         // Which frustums each scene's entities are seen by at all.
         let mut everywhere = 0u64;
         scratch.scenes.clear();
-        for (f, (_, scene)) in frustums.iter().enumerate() {
+        let mut layers = [0u64; crate::MAX_LAYERS];
+        for (f, SeenBy { scene, layers: seen, .. }) in frustums.iter().enumerate() {
+            for (layer, mask) in layers.iter_mut().enumerate() {
+                *mask |= (seen >> layer & 1) << f;
+            }
             match scene {
                 Some(root) => *scratch.scenes.entry(*root).or_default() |= 1 << f,
                 None => everywhere |= 1 << f,
@@ -506,9 +510,20 @@ impl Visible {
         if cull {
             scratch.hits.fill(0);
             scratch.per_frustum.resize_with(frustums.len(), Default::default);
+            // Layers through one camera share its walk: the first's.
+            scratch.walked.clear();
+            scratch.walked.extend((0..frustums.len()).map(|f| {
+                let same = |a: &SeenBy, b: &SeenBy| a.frustum == b.frustum && a.scene == b.scene;
+                (0..f).find(|&g| same(&frustums[g], &frustums[f])).unwrap_or(f)
+            }));
+            let walked = &scratch.walked;
             // The frustums side by side: each walks its scene's tree (or all).
-            scratch.per_frustum[..frustums.len()].par_iter_mut().zip(frustums).for_each(|((stack, hits), (frustum, scene))| {
+            scratch.per_frustum[..frustums.len()].par_iter_mut().zip(frustums).enumerate().for_each(|(f, ((stack, hits), by))| {
                 hits.clear();
+                if walked[f] != f {
+                    return;
+                }
+                let SeenBy { frustum, scene, .. } = by;
                 let mut walk = |tree: &DynamicTree<Entity>| tree.query_frustum(frustum, stack, |_, entity| hits.push(entity));
                 match scene {
                     // Its scene's tree, and the top's (its root may draw).
@@ -517,13 +532,15 @@ impl Visible {
                 }
             });
             for (f, (_, hits)) in scratch.per_frustum[..frustums.len()].iter().enumerate() {
+                let sharing = scratch.walked.iter().enumerate().filter(|&(_, &w)| w == f).fold(0u64, |mask, (g, _)| mask | 1 << g);
                 for &entity in hits {
-                    *slot(&mut scratch.hits, entity) |= 1 << f;
+                    *slot(&mut scratch.hits, entity) |= sharing;
                 }
             }
         }
-        for (entity, root) in entities {
+        for (entity, root, layer) in entities {
             let mut mask = everywhere | scratch.scenes.get(&root).copied().unwrap_or(0);
+            mask &= layers.get(layer).copied().unwrap_or(0);
             if cull && bounds.contains(entity) {
                 mask &= scratch.hits.get(entity.index() as usize).copied().unwrap_or(0);
             }
@@ -532,6 +549,16 @@ impl Visible {
             }
         }
     }
+}
+
+/// A frustum, and what it could see ([`Visible::compute`]).
+#[derive(Clone, Copy, Debug)]
+pub struct SeenBy {
+    pub frustum: Frustum,
+    /// The scene its view shows, by its root (`None`: every scene).
+    pub scene: Option<Entity>,
+    /// The layers, a bit each ([`Layers`](crate::Layers)).
+    pub layers: u64,
 }
 
 /// `entity`'s mask, the masks grown to hold it. (A function, not a
@@ -548,6 +575,8 @@ fn slot(masks: &mut Vec<u64>, entity: Entity) -> &mut u64 {
 #[derive(Default)]
 pub struct VisibilityScratch {
     per_frustum: Vec<(QueryStack, Vec<Entity>)>,
+    /// By frustum: whose walk is its.
+    walked: Vec<usize>,
     /// By entity index: the frustums whose walk hit it.
     hits: Vec<u64>,
     /// By scene root: the frustums of the views showing it.
@@ -559,7 +588,9 @@ pub struct VisibilityScratch {
 /// bounds tree once per frustum, the frustums side by side, and outputs
 /// [`Visible`] (tag [`VISIBLE`]). One block for every frustum: how many
 /// views and cascades there are can change while running. With culling off
-/// ([`VisibilitySettings::cull`]), every frustum sees all of its scene.
+/// ([`VisibilitySettings::cull`]), every frustum sees all of its scene. Of
+/// its layers, always: a camera's one ([`Layer`](crate::Layer)), and those
+/// casting shadows in a cascade's.
 #[derive(Ports, Default)]
 pub struct Visibility {
     #[input(requests = FRAME)]
@@ -584,10 +615,17 @@ impl Block for Visibility {
             *visible = Visible::default();
             return;
         };
-        let frustums: Vec<_> = frame.frustums.iter().map(|f| (f.frustum, frame.views[f.view].scene)).collect();
+        let frustums: Vec<_> = frame
+            .frustums
+            .iter()
+            .map(|f| SeenBy { frustum: f.frustum, scene: frame.views[f.view].scene, layers: f.layers })
+            .collect();
         let parents = io.read(self.parents);
         let parents = parents.view();
-        let entities = parents.world().into_iter().flat_map(drawn_entities);
+        let entities = parents
+            .world()
+            .into_iter()
+            .flat_map(|world| drawn_entities(world).map(|(entity, root)| (entity, root, frame.layers.of(world, entity))));
         visible.compute(&io.read(self.bounds), &frustums, frame.visibility.cull, entities, &mut self.scratch);
     }
 }
@@ -871,6 +909,32 @@ mod tests {
         assert_eq!(drawn(&world).len(), 4, "drawn again");
     }
 
+    fn by(frustum: Frustum, scene: Option<Entity>) -> SeenBy {
+        SeenBy { frustum, scene, layers: 1 }
+    }
+
+    /// Two layers through one camera, and a cascade only the first casts in.
+    #[test]
+    fn a_frustum_sees_only_its_layers() {
+        let mut world = World::new();
+        let [wall, weapon, behind] = std::array::from_fn(|_| world.spawn());
+        let mut scene = Scene::default();
+        scene.meshes.insert(key(1), unit());
+        let places = [(wall, at(0.0)), (weapon, at(0.0)), (behind, Mat4::from_translation(Vec3::Z * 20.0))];
+        scene.placed.extend(places.map(|(e, world)| (e, (key(1), world))));
+        let mut bounds = SceneBounds::default();
+        scene.update(&mut bounds, places.map(|(e, _)| e));
+        let frustums = [0b01, 0b10, 0b01].map(|layers| SeenBy { layers, ..by(camera(), None) });
+        let (mut visible, mut scratch) = (Visible::default(), VisibilityScratch::default());
+        for cull in [true, false] {
+            visible.compute(&bounds, &frustums, cull, [(wall, wall, 0), (weapon, weapon, 1), (behind, behind, 1)], &mut scratch);
+            assert_eq!((visible.mask(wall), visible.mask(weapon)), (0b101, 0b010), "cull: {cull}");
+            assert_eq!(visible.mask(behind), if cull { 0 } else { 0b010 });
+        }
+        visible.compute(&bounds, &frustums, true, [(wall, wall, 99)], &mut scratch);
+        assert_eq!(visible.mask(wall), 0, "a layer there isn't");
+    }
+
     #[test]
     fn each_view_sees_what_is_in_its_frustum() {
         let mut world = World::new();
@@ -892,8 +956,8 @@ mod tests {
         assert_eq!(bounds.trees().count(), 1, "every entity at the top: one tree, the top's");
         // Every entity at the top: each its own scene, the frustums
         // showing them all.
-        let all = [seen, beside, behind, untracked].map(|e| (e, e));
-        visible.compute(&bounds, &[(camera(), None), (side, None)], true, all, &mut scratch);
+        let all = [seen, beside, behind, untracked].map(|e| (e, e, 0));
+        visible.compute(&bounds, &[by(camera(), None), by(side, None)], true, all, &mut scratch);
         assert_eq!(visible.frustums(), 2);
         assert_eq!(visible.mask(seen), 0b01);
         assert_eq!(visible.mask(beside), 0b10);
@@ -902,11 +966,11 @@ mod tests {
         assert!(visible.sees(0, seen) && !visible.sees(0, beside));
 
         // Next frame, one frustum: nothing left over from the last.
-        visible.compute(&bounds, &[(side, None)], true, all, &mut scratch);
+        visible.compute(&bounds, &[by(side, None)], true, all, &mut scratch);
         assert_eq!((visible.mask(seen), visible.mask(beside)), (0, 0b01));
 
         // Culling off: each frustum sees all of what it shows.
-        visible.compute(&bounds, &[(camera(), None)], false, all, &mut scratch);
+        visible.compute(&bounds, &[by(camera(), None)], false, all, &mut scratch);
         assert_eq!(visible.mask(behind), 0b01);
     }
 
@@ -924,10 +988,10 @@ mod tests {
         bounds.update_in([a, b], scene.assets(), |e| scene.drawn(e), scene_of, false);
         assert_eq!(bounds.trees().count(), 2, "a tree per scene");
         assert!(bounds.tree(None).is_none(), "no root draws");
-        let entities = [a, b].map(|e| (e, scene_of(e)));
+        let entities = [a, b].map(|e| (e, scene_of(e), 0));
         let (mut visible, mut scratch) = (Visible::default(), VisibilityScratch::default());
         for cull in [true, false] {
-            visible.compute(&bounds, &[(camera(), Some(here)), (camera(), Some(there))], cull, entities, &mut scratch);
+            visible.compute(&bounds, &[by(camera(), Some(here)), by(camera(), Some(there))], cull, entities, &mut scratch);
             assert_eq!((visible.mask(a), visible.mask(b)), (0b01, 0b10), "cull: {cull}");
         }
         // `b` moves to `here`'s scene: into its tree.

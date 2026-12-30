@@ -4,13 +4,17 @@
 //!
 //! ```toml
 //! [modules.render]
-//! layers = ["scene"]
+//! layers = ["scene", "weapon"]
 //! passes = [
-//!   { type = "color" },                          # what's opaque
-//!   { type = "transparent", depth = "clear" },   # what's blended, over all of it
-//!   { type = "post" },                           # post-processing: tone mapping
+//!   { type = "color" },                                      # the first layer's opaque things
+//!   { type = "transparent" },                                # its blended ones
+//!   { type = "color", layer = "weapon", depth = "clear" },   # the weapon, whatever it's inside of
+//!   { type = "transparent", layer = "weapon" },
+//!   { type = "post" },                                       # post-processing: tone mapping
 //! ]
 //! ```
+//!
+//! What's in which layer is the scene's to say ([`Layer`](crate::Layer)).
 
 use serde::Deserialize;
 
@@ -67,6 +71,8 @@ pub enum Draws {
 pub struct DrawnPass {
     /// Its block's name: `scene color`.
     pub name: String,
+    /// Which layer, by index.
+    pub layer: usize,
     pub draws: Draws,
     /// The first of the stack clears both, whatever it says.
     pub clears: Clears,
@@ -95,8 +101,11 @@ impl RenderStack {
         if let Some((i, twice)) = layers.iter().enumerate().find(|(i, layer)| layers[..*i].contains(layer)) {
             return Err(format!("`layers`: \"{twice}\" is there twice (again as number {})", i + 1));
         }
-        if layers.len() > 1 {
-            return Err("`layers`: only one layer can be drawn so far".into());
+        if layers.len() > crate::MAX_LAYERS {
+            return Err(format!("`layers`: {} of them, at most {}", layers.len(), crate::MAX_LAYERS));
+        }
+        if layers.iter().any(String::is_empty) {
+            return Err("`layers`: a layer without a name".into());
         }
         // (layer, what of it) drawn so far.
         let mut drawn: Vec<(&str, Draws)> = Vec::new();
@@ -154,12 +163,19 @@ impl RenderStack {
                 StackPass::Transparent(settings) => (settings, Draws::Blended, "transparent"),
                 StackPass::Post {} => continue,
             };
-            let layer = settings.layer.as_ref().or(self.layers.first()).map_or("", String::as_str);
+            let layer = settings.layer.as_ref().and_then(|name| self.layers.iter().position(|l| l == name)).unwrap_or(0);
+            let of = self.layers.get(layer).map_or("", String::as_str);
             let first = drawn.is_empty();
             let clears = Clears { color: first || settings.color == Below::Clear, depth: first || settings.depth == Below::Clear };
-            drawn.push(DrawnPass { name: format!("{layer} {what}"), draws, clears });
+            drawn.push(DrawnPass { name: format!("{of} {what}"), layer, draws, clears });
         }
         drawn
+    }
+
+    /// The layers no pass draws: nothing in them is seen.
+    pub fn undrawn(&self) -> impl Iterator<Item = &str> {
+        let drawn = self.drawn();
+        self.layers.iter().enumerate().filter(move |(i, _)| drawn.iter().all(|pass| pass.layer != *i)).map(|(_, name)| name.as_str())
     }
 }
 
@@ -254,7 +270,22 @@ mod tests {
         let layers = |names: &[&str]| RenderStack::new(names.iter().map(|&n| n.into()).collect(), Vec::new()).unwrap_err();
         assert!(layers(&[]).contains("empty"));
         assert!(layers(&["a", "a"]).contains("twice"));
-        assert!(layers(&["a", "b"]).contains("only one layer"));
+        assert!(layers(&["a", ""]).contains("without a name"));
+        let many: Vec<String> = (0..=crate::MAX_LAYERS).map(|i| format!("l{i}")).collect();
+        assert!(RenderStack::new(many, Vec::new()).unwrap_err().contains("at most"));
+    }
+
+    #[test]
+    fn a_pass_draws_its_layer() {
+        let file: File = toml::from_str(
+            r#"passes = [{ type = "color" }, { type = "color", layer = "weapon", depth = "clear" }, { type = "transparent", layer = "weapon" }]"#,
+        )
+        .unwrap();
+        let stack = RenderStack::new(["scene", "weapon", "hud"].map(String::from).into(), file.passes).unwrap();
+        let drawn = stack.drawn();
+        let passes: Vec<_> = drawn.iter().map(|p| (p.name.as_str(), p.layer, p.clears.depth)).collect();
+        assert_eq!(passes, [("scene color", 0, true), ("weapon color", 1, true), ("weapon transparent", 1, false)]);
+        assert_eq!(stack.undrawn().collect::<Vec<_>>(), ["hud"]);
     }
 
     #[test]

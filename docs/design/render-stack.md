@@ -1,7 +1,7 @@
 # Design: the render stack (layers, passes, transparency)
 
-**Status:** steps 1 and 2 built (2026-12-30: sorted transparency, §4; the
-stack as settings, §2 and §5, with one layer); the rest a draft. What the owner decided is
+**Status:** steps 1 to 3 built (2026-12-30: sorted transparency, §4; the
+stack as settings, §2 and §5; layers and their cameras, §3); the rest a draft. What the owner decided is
 under *Decisions*; the rest is the agent's **proposal**, and **Open** marks
 questions left. Continues [render-passes.md](render-passes.md) (kinds and
 passes) and [visibility.md](visibility.md) (frustums).
@@ -83,6 +83,10 @@ layers = ["scene"]                    # who casts (S3)
   background, as `clear_color` is.
 - **Left out, the stack is** `color`, `transparent`, `post` over one
   layer, `scene`: today's picture, but for the sorting.
+- **At most 16 layers** (`MAX_LAYERS`), none without a name.
+- `shadows.layers` left out: only the first layer casts; `[]`: none does. It
+  can change while the scene editor shows the project; `layers` and `passes`
+  can't (§5).
 - **Shadow maps aren't in the stack.** They are drawn per light and cascade,
   not per layer of the picture, always before it.
 
@@ -109,7 +113,7 @@ Checked when the settings are read: an unknown layer, type or field, two
 `post`s, a pass listed twice for a layer, a `transparent` before its own
 layer's `color`. At start that is a configuration error; while the scene
 editor is showing the project, the stack it has stays and the error is
-reported. What isn't built yet (a second layer, passes after `post`) is
+reported. What isn't built yet (passes after `post`, `depth` passes) is
 refused the same way, saying so. A layer no pass draws is a
 warning. An entity naming a layer that doesn't exist is drawn in the first
 one, with a warning once per name. Never a panic. A stack without `post`
@@ -143,12 +147,15 @@ place = "view"      # or "entity"
   are chosen by distance from the view's camera, which means nothing there.
   A `place = "view"` layer receives them as the scene does.
 
-**Layers are frustums.** `FrameInfo::frustums` becomes, per view, one per
-layer that has something to draw, then the cascades. `Visibility` clears an
+**Layers are frustums.** `FrameInfo::frustums` is, per view, one per
+layer that something in its scene names (the first layer's always), then the
+cascades; each `FrustumInfo` with its layers' bits, its view matrix and its
+group 0. A layer no pass draws gets none. `Visibility` clears an
 entity's bit in every frustum not of its layer, and in the cascades' unless
 its layer casts (S3). The instance sections and
 `DrawList::replay(.., frustum)` then work per layer unchanged. Two layers
-through the same camera share one walk of the tree.
+through the same camera share one walk of the tree. Bundles (`PassBundle`)
+and blended runs are kept by frustum, so a pass picks its layer's.
 
 `MAX_FRUSTUMS` is 64: with three layers and four cascades a view takes
 seven, so nine views fit at once. Layers with nothing in a scene take none.
@@ -162,7 +169,9 @@ seven, so nine views fit at once. Layers with nothing in a scene take none.
   each through its own camera and clearing depth where the stack does, so
   what's seen on top is what's picked;
 - the gizmo, outlines and icons use the camera of the selected entity's
-  layer.
+  layer. The tools that work on the CPU don't: painting grids and geometry
+  edit look through the scene's camera, so they're off in a layer with another
+  lens. The *Culling bounds* visualizer draws every box through it too.
 
 ## 4. Transparency
 
@@ -270,9 +279,11 @@ draw into that, and `present` copies it to the target, encoding sRGB if the
 target doesn't. HUD colours come out as authored, untouched by exposure and
 bloom. With nothing after it, tone mapping writes to the target as now.
 
-**Debug drawing** isn't listed in a stack. Depth-tested drawing comes after
-the first layer's last pass, while its depth is there. On-top drawing (the
-gizmo) comes after the last geometry pass, over weapon and HUD.
+**Debug drawing** isn't listed in a stack. It's a scene's first layer's
+unless it says another (`DebugDraw::layer(scene, "weapon")`). Depth-tested
+drawing comes after its layer's last pass, while that depth is there; on-top
+drawing (the gizmo) after the last geometry pass, over weapon and HUD. So a
+kind of its own records two bundles (`DebugBundles`).
 
 **Post-processing** (S6, S7) is a component on an entity under the camera,
 usually from a prefab placed there:
@@ -335,9 +346,10 @@ Each step is usable alone and leaves the workspace's tests passing.
    change where kinds overlap: each looked at.
 2. **The stack as settings** (§2, §5; **built**) with one layer; the default stack
    gives step 1's images exactly.
-3. **Layers and their cameras** (§3), shadow layers, picking, the gizmo.
-   Golden example: a weapon inside a wall. `Layer` as a drop-down in
-   Properties, `layers` in Project Settings.
+3. **Layers and their cameras** (§3; **built**), shadow layers, picking, the gizmo.
+   Golden example: a weapon inside a wall (`layers`). `Layer` as a drop-down in
+   Properties, `layers` in Project Settings (which writes a new layer's two
+   passes before `post`; their order is edited in the file).
 4. **Passes after tone mapping**: the second image and `present`. Golden
    example: a HUD whose colours don't change with exposure.
 5. **Post-processing**: `PostProcess` and `post` materials (§5).

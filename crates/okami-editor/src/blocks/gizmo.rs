@@ -9,7 +9,7 @@ use okami_protocol::scene::{
     CsgElement, ElementPart, GizmoMode, Pointer, PointerButton, PointerKind, SceneCommand, SceneEvent, Snap, TabCommand, TabEvent,
 };
 use okami_visual::{
-    CameraQuery, DebugDraw, PlacedCamera, Transform,
+    CameraQuery, DebugDraw, LayerCameraQuery, Layers, PlacedCamera, Transform,
     glam::{EulerRot, Mat4, Quat, Vec2, Vec3},
 };
 
@@ -106,6 +106,8 @@ struct Scene<'a> {
     transforms: &'a Query<(Transform,)>,
     parents: &'a Query<(Parent,)>,
     worlds: &'a Query<(WorldTransform,)>,
+    /// What the gizmo is seen through: the camera of the layer the active
+    /// entity is in (geometry edit: the view's, as its picking is).
     view: PlacedCamera,
     size: Vec2,
     /// A 2D scene: the gizmo's flat.
@@ -149,9 +151,13 @@ type Selections = Query<(EditorTab, Option<SelectionState>, Option<EditedSceneSt
 /// in its tab only, its handle under the pointer or dragged highlighted.
 /// Pointer events it doesn't take go on to the view. None on what the
 /// view is at (there's no seeing it from inside), and none while playing.
+/// On an entity in a layer with a camera of its own
+/// ([`LayerCamera`](okami_visual::LayerCamera)), it's seen and dragged through that one.
 /// Its state a [`GizmoState`] on the tab.
 #[derive(Ports, Default)]
 pub struct GizmoBlock {
+    /// The project's.
+    layers: Layers,
     #[input(requests = COMMANDS)]
     pub commands: In<Vec<TabCommand>>,
     #[input(requests = SIZE)]
@@ -197,6 +203,8 @@ pub struct GizmoBlock {
     pub worlds: In<Query<(WorldTransform,)>>,
     #[input]
     pub cameras: In<CameraQuery>,
+    #[input]
+    pub layer_cameras: In<LayerCameraQuery>,
     #[output]
     pub states: Out<Store<GizmoState>>,
     #[output]
@@ -214,6 +222,22 @@ pub struct GizmoBlock {
     pub draw: Out<DebugDraw>,
     #[output]
     pub events: Out<Vec<TabEvent>>,
+}
+
+impl GizmoBlock {
+    pub fn new(layers: Layers) -> Self {
+        Self { layers, ..Self::default() }
+    }
+
+    /// Where the active entity of the scene whose root is `root` is seen from
+    /// in a view from `view`, and what the scene calls its layer.
+    fn seen(&self, io: &Io, selected: &SelectedQuery, parents: &Query<(Parent,)>, root: Option<Entity>, view: PlacedCamera) -> (PlacedCamera, String) {
+        let parents = parents.view();
+        let active = selected.view().iter().find(|&(e, (s, ..))| s.active && Some(parents.scene_of(e)) == root).map(|(e, _)| e);
+        let (Some(root), Some(active), Some(world)) = (root, active, parents.world()) else { return (view, String::new()) };
+        let camera = okami_visual::seen_from(&self.layers, world, &io.read(self.layer_cameras), root, active, view);
+        (camera, self.layers.name_of(world, active).to_owned())
+    }
 }
 
 impl GizmoState {
@@ -622,6 +646,15 @@ impl Block for GizmoBlock {
                 state.hover = None;
             }
             let (width, height) = sizes.get(id).copied().unwrap_or(crate::module::SIZE);
+            // Painting a grid (brush mode on, a grid selected): no gizmo,
+            // every pointer event the view's and the painting tool's.
+            // Geometry edit on a CSG object: on the selected vertices and
+            // edges (its clicks pick elements, its faces are dragged).
+            let geometry = state.brush
+                && state.geometry
+                && super::hide_made::edited_mesh(edited.root, &io.read(self.marks), &parents, &io.read(self.csgs), &io.read(self.pointed)).is_some();
+            let view = super::tab_view(&cameras, tab);
+            let (view, layer) = if geometry { (view, String::new()) } else { self.seen(io, &selected, &parents, edited.root, view) };
             let scene = Scene {
                 selected: &selected,
                 root: edited.root,
@@ -631,17 +664,10 @@ impl Block for GizmoBlock {
                 transforms: &transforms,
                 parents: &parents,
                 worlds: &worlds,
-                view: super::tab_view(&cameras, tab),
+                view,
                 size: Vec2::new(width as f32, height as f32),
                 flat: edited.is_2d(&scenes_2d),
             };
-            // Painting a grid (brush mode on, a grid selected): no gizmo,
-            // every pointer event the view's and the painting tool's.
-            // Geometry edit on a CSG object: on the selected vertices and
-            // edges (its clicks pick elements, its faces are dragged).
-            let geometry = state.brush
-                && state.geometry
-                && super::hide_made::edited_mesh(edited.root, &io.read(self.marks), &parents, &io.read(self.csgs), &io.read(self.pointed)).is_some();
             let painting = geometry
                 || state.brush
                     && super::paint::brush_grid(&edited, &io.read(self.grids), &io.read(self.pixel_grids), &io.read(self.marks), &parents).is_some();
@@ -738,7 +764,7 @@ impl Block for GizmoBlock {
                 None => state.current,
             };
             if let (Some(gizmo), Some(root)) = (shown, edited.root) {
-                gizmo.debug(&mut io.write(self.draw).scene(root).on_top, state.active_handle());
+                gizmo.debug(&mut io.write(self.draw).layer(root, &layer).on_top, state.active_handle());
             }
             io.write(self.states).set(tab, state);
         }

@@ -116,6 +116,7 @@ pub fn add_editor(
         sim_blocks,
         voxel_sets: voxel_kinds.sets.clone(),
         icons: look.icons,
+        layers: render.settings.stack.layers().into(),
         clear_color: { let [r, g, b] = look.clear_color; Vec4::new(r, g, b, 1.0) },
     };
     let root = Phased::new(

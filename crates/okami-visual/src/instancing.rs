@@ -112,8 +112,7 @@ pub(crate) struct SortPoint {
 impl SortPoint {
     /// How far in front of the camera of `frustum` it counts as.
     pub(crate) fn depth(&self, frame: &FrameInfo, frustum: usize) -> f32 {
-        let view = &frame.views[frame.frustums[frustum].view].view;
-        -view.transform_point3(self.center).z - self.towards_camera
+        -frame.frustums[frustum].to_view.transform_point3(self.center).z - self.towards_camera
     }
 }
 
@@ -290,8 +289,8 @@ impl<S: Ord + Copy, M: Ord + Copy, I: InstanceData> InstanceBatches<S, M, I> {
 
         // The blended ones again, per camera, back to front.
         if self.batches.last().is_some_and(|b| b.key.blended) {
-            for view in &frame.views {
-                self.add_back_to_front(frame, view.frustum);
+            for frustum in frame.cameras() {
+                self.add_back_to_front(frame, frustum);
             }
         }
 

@@ -29,7 +29,7 @@ pub const SHADOW_MAP_SIZES: [u32; 4] = [512, 1024, 1024 + 512, 2048];
 /// How shadows are drawn: `[modules.render.shadows]` in the project's
 /// `config/engine.toml`. Which light casts them is the scene's
 /// ([`Light::shadows`]).
-#[derive(Debug, Clone, Copy, PartialEq, serde::Deserialize, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct ShadowSettings {
     /// How far from the camera shadows reach, in world units: beyond it,
@@ -44,11 +44,15 @@ pub struct ShadowSettings {
     /// GPU allows it. Bigger is sharper and costs memory: 4 bytes a
     /// texel, per cascade.
     pub map_size: u32,
+    /// Which of the project's layers cast shadows (`[modules.render]
+    /// layers`; every lit layer still gets them). `None`: the first only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub layers: Option<Vec<String>>,
 }
 
 impl ShadowSettings {
     /// The defaults, usable in a `const` (`Default::default` isn't).
-    pub const DEFAULT: Self = Self { distance: 30.0, cascades: 4, map_size: 1024 };
+    pub const DEFAULT: Self = Self { distance: 30.0, cascades: 4, map_size: 1024, layers: None };
 
     /// The cascades, kept to 1 to [`MAX_CASCADES`].
     pub(crate) fn cascade_count(&self) -> usize {
@@ -184,12 +188,12 @@ pub(crate) fn cascade(settings: &ShadowSettings, world: Mat4, camera: &PlacedCam
 
 /// A view's shadow maps this frame, made (and cleared) by
 /// [`Frame`](crate::Frame) when a light of its scene casts shadows: per
-/// cascade, its layer, group 0 through its camera (with a stand-in shadow
-/// map: the real one is being drawn), and its frustum
-/// ([`FrameInfo::frustums`]).
+/// cascade, its layer of the texture and its frustum
+/// ([`FrameInfo::frustums`]; group 0 through it has a stand-in shadow map:
+/// the real one is being drawn).
 #[derive(Clone, Debug)]
 pub struct ShadowTarget {
-    pub(crate) cascades: Vec<(wgpu::TextureView, wgpu::BindGroup, usize)>,
+    pub(crate) cascades: Vec<(wgpu::TextureView, usize)>,
 }
 
 /// Draw `list` into this frame's shadow maps, each view's that has them: a
@@ -207,7 +211,7 @@ pub(crate) fn draw_shadow(frame: &FrameInfo, list: &DrawList, label: &str) -> bo
     }
     let gpu = frame.context.gpu();
     let mut encoder = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some(label) });
-    for (view, globals, frustum) in shadows.flat_map(|shadow| shadow.cascades.iter()) {
+    for (view, frustum) in shadows.flat_map(|shadow| shadow.cascades.iter()) {
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some(label),
             color_attachments: &[],
@@ -220,8 +224,8 @@ pub(crate) fn draw_shadow(frame: &FrameInfo, list: &DrawList, label: &str) -> bo
             occlusion_query_set: None,
             multiview_mask: None,
         });
-        pass.set_bind_group(0, globals, &[]);
-        list.replay(&mut pass, Variant::Shadow, *frustum);
+        pass.set_bind_group(0, &frame.frustums[*frustum].globals, &[]);
+        list.replay(&mut pass, Variant::Shadow, None, *frustum);
     }
     gpu.queue.submit([encoder.finish()]);
     true

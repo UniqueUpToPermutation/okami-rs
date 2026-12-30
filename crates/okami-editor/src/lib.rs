@@ -380,15 +380,18 @@ pub fn components() -> Vec<String> {
 }
 
 /// For each component scene files can use, the words its enum fields take
-/// (`okami_ecs::field_choices`); components with none left out.
-pub fn choices() -> BTreeMap<String, BTreeMap<String, Vec<String>>> {
+/// (`okami_ecs::field_choices`); components with none left out. Where a
+/// field names one of the project's render `layers`, those.
+pub fn choices(layers: &[String]) -> BTreeMap<String, BTreeMap<String, Vec<String>>> {
     let registry = okami_ecs::ComponentRegistry::global().read().unwrap_or_else(|p| p.into_inner());
-    registry
-        .names()
-        .into_iter()
-        .map(|name| (name.to_owned(), registry.choices(name)))
-        .filter(|(_, fields)| !fields.is_empty())
-        .collect()
+    let mut choices: BTreeMap<_, _> = registry.names().into_iter().map(|name| (name.to_owned(), registry.choices(name))).collect();
+    for (component, field) in [("Layer", "name"), ("LayerCamera", "layer")] {
+        if let Some(fields) = choices.get_mut(component) {
+            fields.insert(field.to_owned(), layers.to_vec());
+        }
+    }
+    choices.retain(|_, fields| !fields.is_empty());
+    choices
 }
 
 /// For each component scene files can use that has them, its fields'

@@ -3,7 +3,7 @@
 
 use okami_block::{Block, In, Io, Out, Ports};
 
-use super::{DEBUG_FRAME, DebugDraw, DebugLayer, LineRaw, PointRaw, VertexRaw};
+use super::{DEBUG_FRAME, DebugDraw, DebugLayer, LineRaw, PointRaw, Scope, VertexRaw};
 use crate::{
     RenderContext,
     draws::{DEBUG_DRAWS, DrawList},
@@ -25,9 +25,9 @@ const POINT_ATTRIBUTES: [wgpu::VertexAttribute; 3] =
     wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32, 2 => Float32x4];
 
 /// The debug drawing this frame shows ([`AwaitDebugDraw`](super::AwaitDebugDraw)'s):
-/// its points, lines and triangles uploaded, listed for its colour pass sub-block (output `list`, linked by
-/// [`DebugRenderer`](super::DebugRenderer)); [`HdrPasses`](crate::HdrPasses) draws it last, over the scene. The depth-tested layer, then the
-/// one on top; in each, triangles, then lines, then points. Blended by
+/// its points, lines and triangles uploaded, listed for its colour pass sub-block (outputs `list`,
+/// depth-tested, and `on_top`, linked by [`DebugRenderer`](super::DebugRenderer));
+/// [`HdrPasses`](crate::HdrPasses) draws the first after what's in its layer, the second over everything. In each, triangles, then lines, then points. Blended by
 /// their alpha, writing no depth. Shaders of the renderer's own, not
 /// materials; not in the ID pass (nothing to pick).
 #[derive(Ports, Default)]
@@ -41,6 +41,8 @@ pub struct DebugPrep {
     pub bounds: In<DebugDraw>,
     #[output(provides = DEBUG_DRAWS)]
     pub list: Out<DrawList>,
+    #[output]
+    pub on_top: Out<DrawList>,
     /// Made with the first frame (for its target's formats).
     #[state]
     pipelines: Option<Pipelines>,
@@ -61,8 +63,8 @@ struct Pipelines {
 #[okami_block::block]
 impl Block for DebugPrep {
     fn process(&mut self, io: &Io) {
-        let mut list = io.write(self.list);
-        list.clear();
+        let mut lists = [io.write(self.list), io.write(self.on_top)];
+        lists.iter_mut().for_each(|list| list.clear());
         let frame = io.read(self.frame);
         let Some(frame) = &*frame else { return };
         let (draw, bounds) = (io.read(self.draw), io.read(self.bounds));
@@ -84,12 +86,9 @@ impl Block for DebugPrep {
 
         // Depth-tested, then on top: the sim's and the renderer's each,
         // each scene's (drawn by its views, and those of the whole world).
-        let ((draw_depth, draw_top), (bounds_depth, bounds_top)) = (draw.scoped_layers(), bounds.scoped_layers());
-        let layers: Vec<(okami_ecs::Entity, &DebugLayer, usize)> = draw_depth
+        let layers: Vec<(&Scope, &DebugLayer, usize)> = [false, true]
             .into_iter()
-            .chain(bounds_depth)
-            .map(|(s, l)| (s, l, 0))
-            .chain(draw_top.into_iter().chain(bounds_top).map(|(s, l)| (s, l, 1)))
+            .flat_map(|top| draw.scoped(top).chain(bounds.scoped(top)).map(move |(scope, layer)| (scope, layer, usize::from(top))))
             .collect();
         let gpu = context.gpu();
         let mut upload = |slot: usize, bytes: Vec<u8>| -> Option<wgpu::Buffer> {
@@ -118,17 +117,21 @@ impl Block for DebugPrep {
             upload(2, layers.iter().flat_map(|(_, l, _)| bytemuck::cast_slice::<VertexRaw, u8>(&l.vertices).to_vec()).collect());
 
         // A layer's instances `range` in the views that draw it: those
-        // showing its scene, or the whole world.
-        let in_views = |scene: okami_ecs::Entity, range: std::ops::Range<u32>| -> ViewRanges {
+        // showing its scene, or the whole world, through its layer's camera.
+        let in_views = |scope: &Scope, range: std::ops::Range<u32>| -> ViewRanges {
             let mut ranges = ViewRanges::default();
-            for view in frame.views.iter().filter(|view| view.scene.is_none_or(|s| s == scene)) {
-                ranges.set(view.frustum, range.clone());
+            for view in frame.views.iter().filter(|view| view.scene.is_none_or(|s| s == scope.scene)) {
+                // (One nothing is in: nothing to draw it over.)
+                if let Some(frustum) = view.layers.get(frame.layers.index(&scope.layer).unwrap_or(0)).copied().flatten() {
+                    ranges.set(frustum, range.clone());
+                }
             }
             ranges
         };
         // Each layer's range in each buffer.
         let mut starts = [0u32; 3];
         for &(scene, layer, on_top) in &layers {
+            let list = &mut lists[on_top];
             let (p, l, v) = (layer.points.len() as u32, layer.lines.len() as u32, layer.vertices.len() as u32);
             if let Some(buffer) = vertices.as_ref().filter(|_| v > 0) {
                 list.fixed_pipeline(&pipelines.triangles[on_top]);

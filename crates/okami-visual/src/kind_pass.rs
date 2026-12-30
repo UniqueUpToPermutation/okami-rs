@@ -37,9 +37,13 @@ macro_rules! color_pass {
             fn process(&mut self, io: &okami_block::Io) {
                 let frame = io.read(self.frame);
                 let bundle = frame.as_ref().map(|frame| {
-                    let label = concat!("okami ", $kind, " colour");
-                    let format = frame.context.color_format;
-                    $crate::draws::record(frame, &io.read(self.list), $crate::Variant::Main, format, label, None)
+                    let what = $crate::draws::Recorded {
+                        variant: $crate::Variant::Main,
+                        draws: $crate::Draws::Opaque,
+                        color_format: frame.context.color_format,
+                        view: None,
+                    };
+                    $crate::draws::record(frame, &io.read(self.list), &what, concat!("okami ", $kind, " colour"))
                 });
                 *io.write(self.bundle) = bundle.unwrap_or_default();
             }
@@ -51,13 +55,14 @@ macro_rules! color_pass {
 macro_rules! id_pass {
     ($name:ident, $tag:ident, $kind:literal, $what:literal) => {
         #[doc = concat!("The tag of [`", stringify!($name), "`]'s bundle: the ID pass plays it.")]
-        pub const $tag: okami_block::Tag<$crate::draws::PassBundle> =
+        pub const $tag: okami_block::Tag<$crate::id_pass::IdBundles> =
             okami_block::Tag::named(concat!("okami_visual::render::id::", $kind));
 
         #[doc = concat!("Draws ", $what, " in the ID pass, only in a frame with a click to \
             answer (input `picks`): records the kind's list (input `list`, linked by its \
-            renderer) as a render bundle for [`IdPass`](crate::IdPass) (the ID image, \
-            through the scene's camera, each material's ID shader). Output `bundle`.")]
+            renderer) as render bundles for [`IdPass`](crate::IdPass) (the ID image, \
+            through the same cameras as the picture, each material's ID shader), what's \
+            opaque and what's blended apart, as the stack's passes are. Output `bundles`.")]
         #[derive(okami_block::Ports, Default)]
         pub struct $name {
             #[input(requests = $crate::frame::FRAME)]
@@ -67,7 +72,7 @@ macro_rules! id_pass {
             #[input]
             pub list: okami_block::In<$crate::draws::DrawList>,
             #[output(provides = $tag)]
-            pub bundle: okami_block::Out<$crate::draws::PassBundle>,
+            pub bundles: okami_block::Out<$crate::id_pass::IdBundles>,
         }
 
         #[okami_block::block]
@@ -75,12 +80,11 @@ macro_rules! id_pass {
             fn process(&mut self, io: &okami_block::Io) {
                 let frame = io.read(self.frame);
                 let picks = io.read(self.picks);
-                let bundle = frame.as_ref().and_then(|frame| {
+                let bundles = frame.as_ref().and_then(|frame| {
                     let view = $crate::id_pass::picked_view(frame, &picks)?;
-                    let label = concat!("okami ", $kind, " ids");
-                    Some($crate::draws::record(frame, &io.read(self.list), $crate::Variant::Id, $crate::ID_FORMAT, label, Some(view)))
+                    Some($crate::id_pass::IdBundles::record(frame, &io.read(self.list), view, concat!("okami ", $kind, " ids")))
                 });
-                *io.write(self.bundle) = bundle.unwrap_or_default();
+                *io.write(self.bundles) = bundles.unwrap_or_default();
             }
         }
     };
@@ -95,7 +99,7 @@ macro_rules! transparent_pass {
 
         #[doc = concat!("Hands ", $what, " whose material is blended to the transparent pass: \
             the draws of the kind's list (input `list`, linked by its renderer), and which of \
-            their instances each view's camera sees, back to front. Output `draws`, for \
+            their instances each camera sees, back to front. Output `draws`, for \
             [`TransparentSort`](crate::TransparentSort) to put in order with the other kinds'.")]
         #[derive(okami_block::Ports, Default)]
         pub struct $name {
