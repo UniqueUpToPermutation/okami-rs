@@ -192,36 +192,38 @@ test("an emitter's settings: its effect's own where it sets none, one it hasn't 
   assert.deepEqual(fields(0, {}).map((f) => f.key), ["particles", "rate", "values"], "not loaded: as the scene has it");
 });
 
-const FLOOR = 'faces = { top = { type = "material", material = "#tiles.material", uv = { scale = 2.0 } }, left = { type = "lamp", color = [1, 0.5, 0.2] } }\nshape = { box = { size = [6, 1, 6] } }';
+const ROOM = 'brush = 1\npalette = { 1 = { type = "material", material = "#tiles.material", uv = { scale = 2.0 } }, 2 = { type = "lamp", color = [1, 0.5, 0.2] } }';
+const FLOOR = { Csg: 'op = "union"', FaceTopology: 'faces = [[0, 2, 4], [6, 8, 10], [1, 3, 5], [7, 9, 11]]\nnames = ["top", "bottom", "left", "front"]\nbrush = [1, 0, 2, 7]' };
 const LAMP = { name: "lamp", grid: "faces", properties: { color: [1, 1, 1], intensity: 4, range: 6 } };
 
-test("a selected face is a section of Properties: its type, then its brush's fields", () => {
-  const copy = scene([["room", null, { Csg: "" }], ["floor", 0, { CsgShape: FLOOR }]]);
-  assert.deepEqual(model.entityModel(copy, 1).components[0].fields.map((f) => f.key), ["shape"], "the faces are shown one at a time");
+test("a selected face is a section of Properties: its number, then that brush's fields", () => {
+  const copy = scene([["room", null, { Csg: ROOM }], ["floor", 0, FLOOR], ["ball", null, { FaceTopology: FLOOR.FaceTopology }]]);
   const face = (name) => model.faceModel(copy, 1, name, [LAMP]);
   const byKey = (m) => Object.fromEntries(m.fields.map((f) => [f.key, f]));
   const top = byKey(face("top"));
   assert.equal(face("top").name, "Face: top");
-  assert.deepEqual([top.type.choices, top.type.value, top.material.value], [["object", "material", "lamp"], "material", "#tiles.material"]);
+  assert.deepEqual([top.brush.value, top.brush.choices], ["1: tiles (the object's, 1 face)", ["object", "1: tiles (the object's, 1 face)", "2: lamp (1 face)", "make unique"]]);
+  assert.deepEqual([top.type.choices, top.type.value, top.material.value], [["material", "lamp"], "material", "#tiles.material"]);
   assert.ok(top["uv.scale"].value === 2 && !top["uv.scale"].default, "written");
   assert.ok(top.emit.default && top.emit.value === true, "unwritten: the default, dimmed");
   // A game type's: its properties' defaults where not written.
   const left = byKey(face("left"));
   assert.deepEqual(left.color.value, [1, 0.5, 0.2]);
   assert.ok(left.intensity.default && left.intensity.value === 4);
-  // No brush: the object's.
-  assert.deepEqual(face("bottom").fields.map((f) => [f.key, f.value, !!f.default]), [["type", "object", true]]);
-  assert.equal(model.faceModel(copy, 0, "top", []), null, "not a primitive");
+  // No number: the object's. One the palette lacks: said as it is.
+  assert.deepEqual(face("bottom").fields.map((f) => [f.key, f.value, !!f.default]), [["brush", "object", true]]);
+  assert.deepEqual(face("front").fields.map((f) => f.value), ["7"]);
+  assert.equal(face("back"), null, "no such face");
+  assert.equal(model.faceModel(copy, 0, "top", []), null, "the object itself");
+  assert.equal(model.faceModel(copy, 2, "top", []), null, "a mesh of no object");
 });
 
-test("the palette's materials are the object's own: its brush's and its faces'", () => {
-  const faces = 'faces = { top = { type = "material", material = "materials/tiles.material.toml" }, left = { type = "lamp" }, right = { material = "#stone.material" } }';
-  const copy = scene([
-    ["room", null, { Csg: 'brush = { type = "material", material = "#stone.material" }' }],
-    ["floor", 0, { CsgShape: faces }],
-    ["lamp", null, { Light: "" }],
-  ]);
-  const of = (id) => model.csgMaterials(copy, id, "scenes/a.scene.toml");
-  const want = ["scenes/a.scene.toml#stone.material", "materials/tiles.material.toml"];
-  assert.deepEqual([of(0), of(1), of(2), of(null)], [want, want, [], []], "the object, a primitive: its object's, neither, nothing");
+test("the Brush Palette's own brushes are the object's, whichever of its pieces is selected", () => {
+  const copy = scene([["room", null, { Csg: ROOM }], ["floor", 0, FLOOR], ["lamp", null, { Light: "" }]]);
+  const of = (id) => model.csgBrushes(copy, id, "scenes/a.scene.toml");
+  const want = [
+    { number: 1, label: "tiles", type: "material", material: "scenes/a.scene.toml#tiles.material" },
+    { number: 2, label: "lamp", type: "lamp", material: null },
+  ];
+  assert.deepEqual([of(0), of(1), of(2), of(null)], [want, want, [], []]);
 });

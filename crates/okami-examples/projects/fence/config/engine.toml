@@ -1,0 +1,22 @@
+# A fence made of points and edges, and a gate whose edges are trimmed:
+# point and edge brushes (docs/design/data-and-brushes.md).
+# cargo run -p okami-examples -- fence
+
+[engine]
+modules = ["winit", "content", "render", "sim"]
+
+[modules.winit]
+title = "fence"
+width = 1280
+height = 720
+
+[modules.content]
+out = "target/content"
+
+[modules.sim]
+clear_color = [0.35, 0.45, 0.6]
+scene = "scenes/main.scene.toml"
+
+[modules.render.shadows]
+distance = 25.0
+cascades = 2

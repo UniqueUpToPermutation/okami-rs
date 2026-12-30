@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use glam::{IVec2, UVec2, Vec2};
 use okami_block::{Block, In, Io, Out, Ports, Workstream};
 use okami_ecs::{Component, Ecs, Entity, Parent, Query, Role, Server, Store};
-use okami_sim::voxel::{BrushMade, BrushOverride, MadeEntity, PixelGrid, Pixels, VoxelTypes};
+use okami_sim::brush::{BrushMade, BrushOverride, MadeEntity, PixelGrid, Pixels, BrushTypes};
 use okami_sim::{GameBlock, Messages, SIM_STEP, SceneTime, SignalMail, SimParallel, SimSettings, SimStep};
 use okami_visual::RenderSceneGlobals;
 
@@ -73,7 +73,7 @@ fn sim() -> Sim {
         world.insert(tiles, Server::default());
         root
     };
-    let mut types = VoxelTypes::default();
+    let mut types = BrushTypes::default();
     types.brush_fn_of::<Pixels>("lamp", 0, |_| vec![MadeEntity::new("lamp").with(Lit(0.0))]);
     let steps: Arc<Mutex<Vec<SimStep>>> = Arc::default();
     let settings = SimSettings { deltas: 1000, fixed_dt: Some(0.1), ..SimSettings::default() };

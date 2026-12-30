@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use okami_block::{Block, In, Io, Out, Ports};
 use okami_ecs::{EditorOnly, Entity, Parent, Query, Store, WorldTransform};
 use okami_preview::icons::EditorIcons;
-use okami_sim::voxel::{PixelGrid, VoxelGrid};
+use okami_sim::brush::{PixelGrid, VoxelGrid};
 use okami_visual::{Camera, CameraQuery, EditorIcon, Icon, Light, ParticleEmitter, glam::{Vec3, Vec4}, sprite::SpriteDraw};
 
 use super::{EDITED, Edited, ICONS, PLAY_PHASE, PerTab, Play};

@@ -13,7 +13,7 @@ const opened = () => ({
   entities: [
     { id: 0, name: "yard", components: [] },
     { id: 4, name: "lamp", parent: 0, components: [{ name: "Transform", text: "translation = [0, 2, 0]" }, { name: "Light", text: 'kind = "point"\nintensity = 4.0' }] },
-    { id: 2, name: "wall", parent: 0, components: [{ name: "CsgShape", text: 'faces = { top = { type = "material", uv = { scale = 2 } } }\nshape = { box = { size = [1, 1, 1] } }' }] },
+    { id: 2, name: "wall", parent: 0, components: [{ name: "Csg", text: 'palette = { 1 = { type = "material", uv = { scale = 2 } } }' }] },
   ],
   parts: { track: '[[track]]\nentity = "lamp"\nfield = "Light.intensity"\nkeys = [{ time = 0.0, value = 4.0 }]\n', generators: "[generators.rock.outputs.material]\nin = 1\n" },
 });

@@ -3,7 +3,7 @@
 //! (`platformer.gen.toml#tiles.brushes`), whose brushes are tiles given a
 //! name, a **brush type** and properties. A brush type is the game's Rust
 //! (or the engine's: `sprite`, `collider`), registered with the struct its
-//! properties are read as ([`VoxelTypes::content_type_of`],
+//! properties are read as ([`BrushTypes::content_type_of`],
 //! [`Game::pixel_brush_type`](crate::Game::pixel_brush_type)).
 //!
 //! The collector hands [`ContentBrushes`] every event whose kind no Rust
@@ -24,14 +24,14 @@ use okami_visual::{
     Transform,
     okami_asset::{
         ContentPort, LoadState, Material, Resource,
-        import::{BrushSet, ContentBrush, Piece, Quarter, TileVariant, is_content_set},
+        import::{BrushLibrary, ContentBrush, Piece, Quarter, TileVariant, is_content_set},
         registry,
     },
     sprite::SpriteDraw,
 };
 use serde::de::DeserializeOwned;
 
-use super::{BrushEvent, BrushEvents, Change, Dim, Grid, MadeEntity, Pixels, VoxelMade};
+use super::{BrushEvent, BrushEvents, Change, Dim, Grid, MadeEntity, Pixels, BrushOutputs};
 use crate::Collider2D;
 
 /// One content brush's tile, as its type is given it: the brush (its
@@ -41,7 +41,7 @@ use crate::Collider2D;
 #[derive(Clone, Copy)]
 pub struct Tile<'a> {
     pub brush: &'a ContentBrush,
-    pub set: &'a BrushSet,
+    pub set: &'a BrushLibrary,
     pub look: TileLook,
 }
 
@@ -297,12 +297,12 @@ pub struct ContentBrushes<D: Dim> {
     #[input(requests = D::EVENTS)]
     pub events: In<BrushEvents<D>>,
     #[output]
-    pub made: Out<VoxelMade>,
+    pub made: Out<BrushOutputs>,
     types: HashMap<Arc<str>, ContentFn<D>>,
-    port: Option<ContentPort<BrushSet>>,
+    port: Option<ContentPort<BrushLibrary>>,
     /// The sets loaded or loading, by the path a grid names.
     #[state]
-    sets: HashMap<String, Resource<BrushSet>>,
+    sets: HashMap<String, Resource<BrushLibrary>>,
     /// Events whose grid's sets are still loading, in order.
     #[state]
     waiting: Vec<BrushEvent<D>>,
@@ -317,7 +317,7 @@ pub struct ContentBrushes<D: Dim> {
 impl<D: Dim> ContentBrushes<D> {
     /// With the content brush types of `D` (`types`: [`ContentFn<D>`]s),
     /// loading sets through `port` (none: content brushes make nothing).
-    pub fn new(types: impl IntoIterator<Item = (Arc<str>, Arc<dyn Any + Send + Sync>)>, port: Option<ContentPort<BrushSet>>) -> Self {
+    pub fn new(types: impl IntoIterator<Item = (Arc<str>, Arc<dyn Any + Send + Sync>)>, port: Option<ContentPort<BrushLibrary>>) -> Self {
         let types = types.into_iter().filter_map(|(name, f)| f.downcast_ref::<ContentFn<D>>().map(|f| (name, f.clone()))).collect();
         Self {
             events: In::default(),
@@ -339,7 +339,7 @@ impl<D: Dim> ContentBrushes<D> {
 
     /// The grid's content sets (those naming a part: `file#gen.out`),
     /// requested if new; `None` while any is loading.
-    fn sets_of(&mut self, grid: &Grid<D>) -> Option<Vec<Resource<BrushSet>>> {
+    fn sets_of(&mut self, grid: &Grid<D>) -> Option<Vec<Resource<BrushLibrary>>> {
         let mut out = Vec::new();
         for path in grid.sets.iter().filter(|s| is_content_set(s)) {
             let resource = match self.sets.get(path) {
@@ -369,7 +369,7 @@ impl<D: Dim> ContentBrushes<D> {
     }
 
     /// Make what `event` makes, if its sets have loaded (else `false`).
-    fn make(&mut self, event: &BrushEvent<D>, made: &mut VoxelMade) -> bool {
+    fn make(&mut self, event: &BrushEvent<D>, made: &mut BrushOutputs) -> bool {
         let Some(sets) = self.sets_of(&event.now) else { return false };
         let kind = &event.kind;
         let found = sets.iter().find_map(|r| {
@@ -441,7 +441,7 @@ mod tests {
     use okami_visual::okami_asset::import::{Neighbour, Subtiles};
 
     use super::*;
-    use crate::voxel::PixelGrid;
+    use crate::brush::PixelGrid;
 
     fn brush(name: &str, tile: u32) -> ContentBrush {
         ContentBrush {

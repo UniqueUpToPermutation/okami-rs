@@ -19,8 +19,10 @@ const TRANSFORM = "Transform";
 const POSE_PARTS = ["translation", "rotation_degrees", "scale"];
 /** The component that gives off particles. */
 const EMITTER = "ParticleEmitter";
-/** A CSG primitive's, whose `faces` are shown one at a time ({@link faceModel}). */
-const CSG_SHAPE = "CsgShape";
+/** A CSG object's, and its pieces'. */
+const CSG = "Csg";
+/** A mesh's faces: their names, their brush numbers. */
+const FACES = "FaceTopology";
 
 /** @param {{ components: ComponentText[] } | undefined} entity @param {string} name @returns {ComponentText | undefined} */
 const componentOf = (entity, name) => entity?.components.find((c) => c.name === name);
@@ -84,9 +86,8 @@ function shownComponents(components, defaults, animated = new Set()) {
       ...(unwritten ? { default: true } : {}),
       ...(animated.has(`${name}.${key}`) ? { animated: true } : {}),
     });
-    const shown = (/** @type {string} */ key) => name !== CSG_SHAPE || key !== "faces";
-    const written = new Map(entries(text).filter((e) => shown(e.key)).map((e) => [e.key, field(e.key, e.text, false)]));
-    const given = (Array.isArray(defaults[name]) ? defaults[name] : []).filter((d) => shown(d.field));
+    const written = new Map(entries(text).map((e) => [e.key, field(e.key, e.text, false)]));
+    const given = Array.isArray(defaults[name]) ? defaults[name] : [];
     const has = new Set(given.map((d) => d.field));
     const fields = [...written.values()].filter((f) => !has.has(f.key));
     for (const d of given) {
@@ -310,8 +311,10 @@ function withBrushComponents(model, components, defaults = {}) {
 
 /** The Properties section of a selected face: `Face: <name>`. */
 const FACE_SECTION = "Face: ";
-/** A face's `type` when it has no brush of its own: the object's. */
+/** A face's `brush` when it has no number: the object's. */
 const OBJECT_BRUSH = "object";
+/** The `brush` choice giving a face a copy of its brush, under a number of its own. */
+const MAKE_UNIQUE = "make unique";
 /** The `material` brush's fields as Properties shows them, and their defaults (okami-sim's `MaterialBrush`). */
 const MATERIAL_FIELDS = [
   ["material", ""],
@@ -327,39 +330,136 @@ function getPath(table, key) {
 }
 
 /**
- * A CSG primitive's face brushes, by face name (each a brush: `type` and its
- * properties).
- * @param {ComponentText | undefined} shape its `CsgShape` @returns {Record<string, Record<string, any>>}
+ * The CSG object entity `id` is, or is a piece of: up to the first entity
+ * with a `Csg`, and on while its parent has one too. Null: none.
+ * @param {SceneCopy} copy @param {number | null} id @returns {number | null}
  */
-function faceBrushes(shape) {
-  const faces = valueOf(shape, "faces");
-  return faces && typeof faces === "object" && !Array.isArray(faces) ? faces : {};
+function csgObjectOf(copy, id) {
+  let object = null;
+  let at = id === null ? undefined : copy.entities.get(id);
+  for (let hops = 0; at && hops <= copy.order.length; hops++) {
+    if (componentOf(at, CSG)) object = at.id;
+    else if (object !== null) break;
+    at = at.parent === undefined ? undefined : copy.entities.get(at.parent);
+  }
+  return object;
+}
+
+/** The CSG object entity `id` is a piece of; null: it's none's. @param {SceneCopy} copy @param {number} id @returns {number | null} */
+function objectOfPiece(copy, id) {
+  const object = componentOf(copy.entities.get(id), CSG) ? csgObjectOf(copy, id) : null;
+  return object !== null && copy.entities.get(id)?.parent === object ? object : null;
+}
+
+/** CSG object `id`'s palette: its face brushes by number, each `type` and its properties. @param {SceneCopy} copy @param {number} id @returns {Record<string, Record<string, any>>} */
+function csgPalette(copy, id) {
+  const palette = valueOf(componentOf(copy.entities.get(id), CSG), "palette");
+  return palette && typeof palette === "object" && !Array.isArray(palette) ? palette : {};
+}
+
+/** Entity `id`'s faces' brush numbers, in their order (0: none; not said: empty). @param {SceneCopy} copy @param {number} id @returns {number[]} */
+function faceNumbers(copy, id) {
+  const brush = valueOf(componentOf(copy.entities.get(id), FACES), "brush");
+  return Array.isArray(brush) ? brush.map((n) => (Number.isInteger(n) && n > 0 ? n : 0)) : [];
+}
+
+/** The place of entity `id`'s face `face`: by its name, else its number; -1: it has none. @param {SceneCopy} copy @param {number} id @param {string} face */
+function faceIndex(copy, id, face) {
+  const faces = componentOf(copy.entities.get(id), FACES);
+  const names = valueOf(faces, "names");
+  const named = Array.isArray(names) ? names.indexOf(face) : -1;
+  if (named >= 0) return named;
+  return /^\d+$/.test(face) && Number(face) < faceCount(copy, id) ? Number(face) : -1;
+}
+
+/** How many faces entity `id`'s mesh has. @param {SceneCopy} copy @param {number} id */
+function faceCount(copy, id) {
+  const faces = valueOf(componentOf(copy.entities.get(id), FACES), "faces");
+  return Array.isArray(faces) ? faces.length : 0;
+}
+
+/**
+ * How many faces of CSG object `id` have each number of its palette, and
+ * the object's own (`brush`, 0: none).
+ * @param {SceneCopy} copy @param {number} id @returns {{ faces: Record<string, number>, own: number }}
+ */
+function brushUses(copy, id) {
+  /** @type {Record<string, number>} */
+  const faces = {};
+  for (const piece of copy.entities.values()) {
+    if (piece.parent !== id || !componentOf(piece, CSG)) continue;
+    for (const number of faceNumbers(copy, piece.id)) if (number) faces[number] = (faces[number] || 0) + 1;
+  }
+  const own = valueOf(componentOf(copy.entities.get(id), CSG), "brush");
+  return { faces, own: Number.isInteger(own) ? own : 0 };
+}
+
+/** What to call a face brush: its material's name, else its type. @param {Record<string, any>} brush @returns {string} */
+function brushLabel(brush) {
+  if (brush.type !== "material") return String(brush.type);
+  if (typeof brush.material !== "string") return "material";
+  // `rock.gen.toml#rock.material`: rock; a scene's `#stone.material`: stone;
+  // `blocks/stone.material.toml`, its only one: stone.
+  const path = brush.material;
+  return (path.split("#")[1] || path.split("/").pop() || path).replace(/\.material(\.toml)?$/, "");
+}
+
+/**
+ * The palette of the CSG object entity `id` is or is a piece of, for the
+ * Brush Palette: each brush's number, what to call it, its type, and a
+ * `material` one's material (a scene's own, `#stone.material`, as the
+ * content path `<file>#stone.material`).
+ * @param {SceneCopy | null} copy @param {number | null} id @param {string} file
+ * @returns {{ number: number, label: string, type: string, material: string | null }[]}
+ */
+function csgBrushes(copy, id, file) {
+  const object = copy && csgObjectOf(copy, id);
+  if (!copy || object === null) return [];
+  return Object.entries(csgPalette(copy, object)).map(([number, brush]) => {
+    const path = brush.type === "material" && typeof brush.material === "string" ? brush.material : null;
+    return { number: Number(number), label: brushLabel(brush), type: String(brush.type), material: path?.startsWith("#") ? file + path : path };
+  });
 }
 
 /**
  * Entity `id`'s face `face` as a section of Properties (`Face: <face>`,
- * shown when geometry edit selects one face of a CSG primitive): its brush's
- * `type` (a drop-down: `object`, its object's brush; `material`; the game's
- * face brush types, `faceTypes`) and its properties (unwritten ones
- * dimmed, at their defaults: the material brush's, else the type's). Null
- * if it has no `CsgShape`.
+ * shown when geometry edit selects one face of a CSG object's piece): its
+ * `brush`, a drop-down (`object`, its object's own; each of the object's
+ * palette, with how many faces have it; `make unique`, a copy under a new
+ * number), then that palette brush's `type` (`material`; the game's face
+ * brush types, `faceTypes`) and properties (unwritten ones dimmed, at their
+ * defaults: the material brush's, else the type's). Null if it's no piece's.
  * @param {SceneCopy} copy @param {number} id @param {string} face
  * @param {{ name: string, properties: Record<string, any> }[]} faceTypes
  */
 function faceModel(copy, id, face, faceTypes) {
-  const shape = componentOf(copy.entities.get(id), CSG_SHAPE);
-  if (!shape) return null;
-  const brush = faceBrushes(shape)[face] || null;
-  const type = brush && typeof brush.type === "string" ? brush.type : brush ? "material" : OBJECT_BRUSH;
-  const choices = [OBJECT_BRUSH, "material", ...faceTypes.map((t) => t.name).filter((n) => n !== "material")];
-  if (!choices.includes(type)) choices.push(type);
+  const object = objectOfPiece(copy, id);
+  const at = faceIndex(copy, id, face);
+  if (object === null || at < 0) return null;
+  const palette = csgPalette(copy, object);
+  const uses = brushUses(copy, object);
+  const number = faceNumbers(copy, id)[at] || 0;
+  const brush = palette[number] || null;
+  /** @param {string} n */
+  const choice = (n) => {
+    const count = uses.faces[n] || 0;
+    const users = [...(uses.own === Number(n) ? ["the object's"] : []), ...(count ? [`${count} face${count > 1 ? "s" : ""}`] : [])];
+    return `${n}: ${brushLabel(palette[n])} (${users.join(", ") || "unused"})`;
+  };
   /** @param {string} key @param {any} value @param {boolean} unwritten */
   const field = (key, value, unwritten) => {
     const shown = formatValue(value, "") ?? JSON.stringify(value);
     return unwritten ? { key, value, text: shown, default: true } : { key, value, text: shown };
   };
-  const fields = [{ ...field("type", type, !brush), choices }];
+  // (A number the palette lacks: shown as it is, none of the choices.)
+  const current = !number ? OBJECT_BRUSH : brush ? choice(String(number)) : String(number);
+  /** @type {any[]} */
+  const fields = [{ ...field("brush", current, !number), choices: [OBJECT_BRUSH, ...Object.keys(palette).map(choice), MAKE_UNIQUE] }];
   if (brush) {
+    const type = String(brush.type);
+    const types = ["material", ...faceTypes.map((t) => t.name).filter((n) => n !== "material")];
+    if (!types.includes(type)) types.push(type);
+    fields.push({ ...field("type", type, false), choices: types });
     const known = faceTypes.find((t) => t.name === type);
     const defaults =
       type === "material" ? MATERIAL_FIELDS : Object.entries(known ? known.properties : {}).map(([k, v]) => [k, v]);
@@ -377,43 +477,14 @@ function faceModel(copy, id, face, faceTypes) {
   return { name: FACE_SECTION + face, fields };
 }
 
-/**
- * The CSG object entity `id` is, or is a primitive of (its parent, if
- * that has a `Csg`): its id, else null.
- * @param {SceneCopy} copy @param {number | null} id @returns {number | null}
- */
-function csgObjectOf(copy, id) {
-  const entity = id === null ? undefined : copy.entities.get(id);
-  if (!entity) return null;
-  if (componentOf(entity, "Csg")) return entity.id;
-  const parent = componentOf(entity, CSG_SHAPE) && entity.parent !== undefined ? copy.entities.get(entity.parent) : undefined;
-  return parent && componentOf(parent, "Csg") ? parent.id : null;
-}
-
-/**
- * The materials the CSG object entity `id` is or is part of is finished
- * with: its own `brush`'s and its primitives' face brushes', each once, in
- * the order met. A scene's own material (`#stone.material`) as the content
- * path the palette uses, `<file>#stone.material`.
- * @param {SceneCopy | null} copy @param {number | null} id @param {string} file @returns {string[]}
- */
-function csgMaterials(copy, id, file) {
-  const object = copy && csgObjectOf(copy, id);
-  if (!copy || object === null) return [];
-  const parts = copy.order.map((i) => copy.entities.get(i)).filter((e) => e?.parent === object);
-  const brushes = [valueOf(componentOf(copy.entities.get(object), "Csg"), "brush"), ...parts.flatMap((e) => Object.values(faceBrushes(componentOf(e, CSG_SHAPE))))];
-  const paths = brushes
-    .filter((b) => b && typeof b.material === "string" && (b.type === undefined || b.type === "material"))
-    .map((b) => (b.material.startsWith("#") ? file + b.material : b.material));
-  return [...new Set(paths)];
-}
-
 module.exports = {
   MAIN,
   EMITTER,
-  CSG_SHAPE,
+  CSG,
+  FACES,
   FACE_SECTION,
   OBJECT_BRUSH,
+  MAKE_UNIQUE,
   componentOf,
   valueOf,
   trackFields,
@@ -427,8 +498,13 @@ module.exports = {
   withEffects,
   madeModel,
   withBrushComponents,
-  faceBrushes,
-  faceModel,
   csgObjectOf,
-  csgMaterials,
+  objectOfPiece,
+  csgPalette,
+  faceNumbers,
+  faceIndex,
+  faceCount,
+  brushUses,
+  csgBrushes,
+  faceModel,
 };

@@ -179,6 +179,13 @@ impl Component for EditorOnly {}
 /// write this impl.
 impl Component for okami_asset::Transform {}
 
+/// Mesh data, for the same reason.
+impl Component for okami_geometry::Points {}
+impl Component for okami_geometry::EdgeTopology {}
+impl Component for okami_geometry::FaceTopology {}
+impl Component for okami_geometry::PointBvh {}
+impl Component for okami_geometry::FaceBvh {}
+
 /// One workstream's ECS: its [`World`], shared by its database load (reading,
 /// from any pool thread) and database store (writing, at End, when nothing else
 /// runs). Cheap to clone (shared).

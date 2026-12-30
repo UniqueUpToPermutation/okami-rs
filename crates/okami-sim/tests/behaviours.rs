@@ -1361,7 +1361,7 @@ door = { op = "send", signal = "paint", to = { op = "entity", name = "tiles" }, 
 "#;
     {
         let mut registry = ComponentRegistry::global().write().unwrap();
-        registry.add::<okami_sim::voxel::VoxelGrid>("VoxelGrid").unwrap();
+        registry.add::<okami_sim::brush::VoxelGrid>("VoxelGrid").unwrap();
     }
     let ecs = Ecs::new();
     let mut ws = sim_of(&ecs, text);
@@ -1369,7 +1369,7 @@ door = { op = "send", signal = "paint", to = { op = "entity", name = "tiles" }, 
     ws.step();
     let tiles = named(&ecs, "tiles");
     let world = ecs.world();
-    let grid = world.get::<okami_sim::voxel::VoxelGrid>(tiles).unwrap();
+    let grid = world.get::<okami_sim::brush::VoxelGrid>(tiles).unwrap();
     let cells: Vec<_> = grid.painted().collect();
     assert_eq!(cells, [(okami_visual::glam::IVec3::new(1, 0, -2), 2)], "both, in order");
 }

@@ -7,8 +7,8 @@ use okami_ecs::{Entity, Parent, Query, PrefabIndex, Store, WorldTransform};
 use okami_protocol::scene::{
     BrushBase, PaintShape, Pointer, PointerButton, PointerKind, SceneCommand, SceneEvent, TabCommand, TabEvent, VoxelIcon, VoxelSet,
 };
-use okami_sim::voxel::{BrushOverride, PixelGrid, VoxelGrid, VoxelHit};
-use okami_visual::okami_asset::{Resource, import::{BrushSet, LoadContext, is_content_set}};
+use okami_sim::brush::{BrushOverride, PixelGrid, VoxelGrid, VoxelHit};
+use okami_visual::okami_asset::{Resource, import::{BrushLibrary, LoadContext, is_content_set}};
 use okami_visual::{
     CameraQuery, DebugDraw, DebugLayer, PlacedCamera, SceneDraw,
     glam::{IVec3, Mat4, Vec2, Vec3, Vec4},
@@ -71,6 +71,7 @@ fn as_voxels(grid: &PixelGrid) -> VoxelGrid {
         cell: grid.cell,
         palette: grid.palette.clone(),
         cells: grid.cells.clone(),
+        channels: grid.channels.clone(),
         sets: grid.sets.clone(),
         _dim: std::marker::PhantomData,
     }
@@ -82,6 +83,7 @@ fn as_pixels(grid: &VoxelGrid) -> PixelGrid {
         cell: grid.cell,
         palette: grid.palette.clone(),
         cells: grid.cells.clone(),
+        channels: grid.channels.clone(),
         sets: grid.sets.clone(),
         _dim: std::marker::PhantomData,
     }
@@ -348,7 +350,7 @@ pub struct Paint {
     load: Option<LoadContext>,
     /// Content sets named by the painted grids, as loaded or loading, and
     /// what was last said of each (`brush_sets`, to every tab).
-    content: Vec<(String, Resource<BrushSet>, Option<VoxelSet>)>,
+    content: Vec<(String, Resource<BrushLibrary>, Option<VoxelSet>)>,
     #[input(requests = COMMANDS)]
     pub commands: In<Vec<TabCommand>>,
     #[input(requests = POINTER_LEFT)]
@@ -368,6 +370,9 @@ pub struct Paint {
     /// CSG objects: brush mode's other base (no painting; `paint_sets` says it).
     #[input]
     pub csgs: In<Query<(okami_sim::Csg,)>>,
+    /// What has mesh data of its own: geometry edit's too.
+    #[input]
+    pub pointed: In<super::hide_made::Pointed>,
     #[input]
     pub selected: In<Query<(Selected,)>>,
     #[input]
@@ -438,7 +443,7 @@ impl Paint {
                 continue;
             }
             let Some(load) = &self.load else { continue };
-            match load.load::<BrushSet>(name) {
+            match load.load::<BrushLibrary>(name) {
                 Ok(set) => self.content.push((name.clone(), set, None)),
                 Err(err) => log::warn!("brush set `{name}`: {err}"),
             }
@@ -783,8 +788,10 @@ impl Paint {
                     None => (Some(BrushBase::Pixels), pixel_grids.view().get(e).map(|(g, ..)| g.sets.clone()).unwrap_or_default()),
                 },
                 None => {
-                    let csg = super::hide_made::brush_csg(edited.root, &io.read(self.selected), &io.read(self.parents), &io.read(self.csgs));
-                    (csg.map(|_| BrushBase::Csg), Vec::new())
+                    let (selected, parents, csgs) = (io.read(self.selected), io.read(self.parents), io.read(self.csgs));
+                    let csg = super::hide_made::brush_csg(edited.root, &selected, &parents, &csgs).map(|_| BrushBase::Csg);
+                    let mesh = || super::hide_made::edited_mesh(edited.root, &selected, &parents, &csgs, &io.read(self.pointed));
+                    (csg.or_else(|| mesh().map(|_| BrushBase::Mesh)), Vec::new())
                 }
             };
             // Something chosen but not marked yet (the scene placed again

@@ -4654,3 +4654,101 @@ Reverses materials.md's M7 for functions ([materials](../design/materials.md) §
 
 - **Bug (Windows CI):** `toml_edit` writes `\n` whatever it read, so saving a scene checked out with CRLF changed its every line.
   `scene::file::write` gives back CRLF to a file that had it; the tests write every scene both ways, on every system.
+
+## 2026-12-30: One model for brushes: data components and brush sets
+
+Owner's model, planned in [data-and-brushes](../design/data-and-brushes.md).
+
+- **Owner:** data components (points, edges, faces, pixel and voxel grids) with channels; a brush a function from a scene and what
+  changed to a frame delta; a brush set numbers its brushes, a global brush has no number; a CSG object's children composed into a
+  mesh on it, which its brushes run on.
+- **Face brushes are a palette on the `Csg`** (owner, asked), its children's faces storing numbers, as grids do. Turns round
+  2026-12-24's brushes inline on faces ([csg](../design/csg.md), decision 5): one edit changes every face with a brush.
+- **A brush triggered again may keep what it made** (owner, asked): a crate pushed stays pushed when a neighbour changes, so brushes
+  aren't quite pure functions.
+- **Edges and points trigger their neighbours too** (owner, asked): edges sharing an end, points joined by an edge; a joint needs
+  both sides. A type may say it doesn't look (`reach` 0).
+- **Step 1, the names:** okami-sim's `voxel` module is `brush`; `VoxelTypes`, `VoxelMade`, `VoxelBlocks` are `BrushTypes`,
+  `BrushOutputs`, `BrushBlocks`; the asset `BrushSet` is `BrushLibrary`. The old names are deprecated aliases until okami-demos moves
+  (`BrushSet`'s until step 2 takes the name). Names that are the 3D grids' own (`VoxelGrid`, `VoxelEvent`, `Game::voxel_brush`)
+  stay, as do scene files, messages to the editor and `with_voxels`.
+- **Step 2, the model on grids:** `Data`, `DataDelta`, `Trigger` and one `DataKeeper` (`brush/data.rs`); a grid's palette is a
+  `BrushSet`; set brushes and chunk generators one list, by what a run covers. Games' own words (`VoxelEvent`, `cell`) stay, made
+  from the triggers by the collector, so okami-demos builds as it is.
+- **No brush in a set brush's key**, against the plan: an item has one number, so its key can't clash, and with it a cell's
+  `BrushOverride` would go when it's repainted. `Over::All` and a brush's properties wait for the steps that use them (7, 6).
+- **Fixed on the way:** a removal was looked up in the new palette, so a number taken out left what its cells made behind, and one
+  given another brush told the wrong type. The keeper reads the palette the cell had.
+- **Step 3, channels:** `Channels` in okami-geometry (whole arrays, for the mesh data of step 4) and, on grids, `GridChannel`, a
+  sparse `VoxelCells` per 32-bit word of the values: one tested form of chunks for both, at a look-up per word. A value is its
+  cell's, and stays when the cell is painted or erased (a height map isn't the walls' on it). A brush whose own value changed
+  hears `ValueChanged`, not removed and created, so it may keep what it made. Painting values in the editor isn't built.
+- **Step 4, mesh data:** no `twin` array, against the plan: an edge's halves are `2e` and `2e + 1`. Where two pieces of solid touch
+  along a line there's an edge for each, its faces paired by the angle round the line. A mesh with gaps is one all the same (a
+  half-edge of no face), since the CSG builder leaves some. Components in no registry, so in no file or shared state.
+- **Step 5, CSG composes:** `shape data` → `csg composer` → `csg keeper`, by tags within a step and in the world after it. What
+  was composed is kept with its inputs in the world (`CsgComposite`), not in the composer: a snapshot can hold a moved
+  primitive with the meshes from before it, and a block remembering only its last build would leave them. The keeper draws from
+  the exact (`f64`) solid there, so what's drawn is as it was. A child is known by its place in the object, not its entity.
+- **Step 6, the `Csg` palette:** `palette.<n>` on the `Csg`, `faces.<name> = <n>` on its children, `brush = <n>` for the rest;
+  inline brushes fail to load, saying where they go now. A face's number is its mesh data's `brush` channel, the same as a
+  grid's cells'. In Properties a face's `brush` drop-down holds *make unique* as a choice, so nothing new was needed between
+  the page and the extension; every other field edits the palette's entry, for all its faces, and each choice says how many
+  that is. Painting or dropping a material on a face changes that face only: the brush is found in the palette by value, or
+  added. Copied primitives carry their brushes in a comment, so the clipboard is still scene text.
+- **No nesting** of `Csg` objects (owner): a `Csg` under another isn't composed into it, and a `CsgShape` beside a `Csg` is
+  ignored with a warning; before, the two wrote the same mesh components over each other.
+- **Step 7, face brushes on the grids' runtime:** faces are a `Data`, over the same `Keeping` and `brush spawner`; `CsgKeeper` and
+  `CsgMade` are gone. The keeper's core is a struct, not the block, because composites come by tag in the step they're made:
+  read from the world, every drag would lag a step. A `BrushSet` has properties (`P`), so faces compare brushes by value with
+  their materials, not a text of them. Looks are kept per face on the object, in the world: only the brushes that ran know
+  theirs anew, and a snapshot takes them back. `face_brush_type` has reach 1 (owner: neighbours by default);
+  `face_brush_output` takes a reach and may keep. What faces make can now be told apart by programs playing together, as a
+  grid's tiles are: a change the host makes to one is sent. An object's meshes and collider still aren't.
+- **Step 8, editors by data:** picking, outlines and element editing read composites and mesh data; nothing in the editor builds a
+  solid any more. Vertex and face mode work on any entity with `Points` (and edges, faces), a CSG object or not. Edits go to the
+  source in the file, so data a block made can be selected, not dragged: a drag that no file keeps would be lost at the next edit.
+
+## 2026-12-30: The CSG judges faces by primitives alone
+
+`CsgSolid::build` left some solids open, and never ended on some turned
+boxes (csg.md, "Closed, and always finished"). The gaps came from csg.js's
+way of adding each operation's polygons to the tree of the solid so far.
+Making that tree anew after each operation was the small change, and mended
+the first 4,000 random solids; of turned and snapped ones 1 in 30,000 was
+still open with a real patch missing, since a tree made of rounded pieces can be
+wrong about a whole region. So no tree is made of results: every face is cut
+by the other primitives, as given. Union, subtract, intersect and turning
+solids inside out all went, for one rule (solid on one side alone), and it's
+faster. Not chosen: exact arithmetic (corners on a grid allow it, but nothing
+ordinary is left that needs it), and filling gaps with polygons afterwards
+(it would hide a wrong solid). A face keeps the owner it had, checked face by
+face against the old build on 6,000 random solids.
+
+## 2026-12-30: One `Csg`, its pieces mesh data; point and edge brushes
+
+- **A piece is a `Csg` and mesh data** (owner: "it should just hold a mesh",
+  then "`CsgShape` should just hold the operation, and the mesh should be stored
+  in point, line, and face data", renamed `Csg`). Boxes and wedges are only
+  what the editor starts one from. Files are longer; in return there's one
+  shape for the file, the world, the editor's tools and the brushes, and no
+  `shape data` block. A `Csg` is a piece if it's under another, else an object:
+  no field says which, so none can disagree with the tree.
+- **Brush numbers are an array beside the faces** (owner), not a table by face
+  name: it is the `brush` channel, written shortly. Same for points and edges.
+- **An object's own mesh data aren't written or sent**
+  (`set_worked_out_by`): they're its pieces', combined again by each program.
+- **Old scenes don't load** (`CsgShape` is unknown): the three there were (the
+  `csg` example, okami-demos' courtyard and its particles' camp) are
+  converted. No reader for the old form, as nobody else has one.
+- **A piece moved or pasted takes its brushes along** in the helper
+  (`okami-editor/src/scene/csg.rs`), since `main` moved scene editing there: one
+  undo step, the numbers looked up by the brush's value.
+- **Point and edge brushes** (step 10) are one generic implementation. Items
+  are told by index, as a list has no other name for them. What cutting makes
+  has number 0: a set's own `brush` takes it. Channels aren't interpolated,
+  since a brush number between two others means nothing.
+- **Trees are components asked for** by adding one, a step behind the data:
+  within the step they'd have to be handed on by tag, and nothing needs that yet.
+- **Not built:** painting point and edge numbers in the editor, listing their
+  types there, and global brushes of a game's own over mesh data.

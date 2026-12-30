@@ -12,11 +12,13 @@
 //! - [`animations`], [`machines`]: what an edit of those makes of the
 //!   scene's own tables.
 //! - [`tools`]: what the gizmo and the other tools did, as changes.
+//! - [`csg`]: pieces of CSG objects moved between them.
 //! - [`wire`]: as the messages to and from VS Code have it.
 //! - [`file`]: read from a file, and written back into it with its
 //!   comments and layout kept.
 
 mod animations;
+pub mod csg;
 pub mod file;
 mod history;
 mod machines;

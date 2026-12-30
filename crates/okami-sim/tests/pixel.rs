@@ -7,9 +7,9 @@
 
 use okami_ecs::{Component, Ecs, Entity, Parent};
 use okami_sim::SignalMail;
-use okami_sim::voxel::{
+use okami_sim::brush::{
     BrushMade, BrushOverride, ChunkPolicy, ChunkSettings, MadeEntity, MadeKey, PIXEL_EVENTS, PixelChange, PixelEvents,
-    PixelGrid, VoxelMade, VoxelTypes,
+    PixelGrid, BrushOutputs, BrushTypes,
 };
 use okami_sim::{SimParallel, SimSettings};
 use okami_visual::{
@@ -45,7 +45,7 @@ struct FlagBrush {
     #[input(requests = PIXEL_EVENTS)]
     events: okami_block::In<PixelEvents>,
     #[output]
-    made: okami_block::Out<VoxelMade>,
+    made: okami_block::Out<BrushOutputs>,
     log: Log,
 }
 
@@ -108,25 +108,26 @@ fn game(grid: PixelGrid, extra: impl FnOnce(&mut Ecs, Entity)) -> Game {
     extra(&mut ecs, entity);
     let queue: Arc<Mutex<Vec<SignalMail>>> = Arc::default();
     let log: Log = Arc::default();
-    let mut types = VoxelTypes::default();
+    let mut types = BrushTypes::default();
     let l = log.clone();
-    types.brush_of::<okami_sim::voxel::Pixels, _>("flag", 1, move || FlagBrush {
+    types.brush_of::<okami_sim::brush::Pixels, _>("flag", 1, move || FlagBrush {
         events: okami_block::In::default(),
         made: okami_block::Out::default(),
         log: l.clone(),
     });
-    types.brush_fn_of::<okami_sim::voxel::Pixels>("coin", 1, |e| {
+    types.brush_fn_of::<okami_sim::brush::Pixels>("coin", 1, |e| {
         let heard = match e.change {
             PixelChange::Create => "create".to_owned(),
+            PixelChange::ValueChanged => "value".to_owned(),
             PixelChange::NeighbourChanged { at, .. } => format!("neighbour {at}"),
             PixelChange::Remove { .. } => return vec![],
         };
         vec![MadeEntity::new("coin").with(Transform::from_translation(e.now.centre(e.cell))).with(Made(e.cell, heard))]
     });
-    types.brush_fn_of::<okami_sim::voxel::Pixels>("ground", 0, |_| vec![]);
+    types.brush_fn_of::<okami_sim::brush::Pixels>("ground", 0, |_| vec![]);
     // A voxel brush of the same palette name never hears a pixel grid.
     types.brush_fn("coin3d", 1, |_| panic!("a voxel brush heard a pixel grid"));
-    types.chunk_generator_of::<Ground, okami_sim::voxel::Pixels>(|_, chunk| {
+    types.chunk_generator_of::<Ground, okami_sim::brush::Pixels>(|_, chunk| {
         vec![MadeEntity::new("ground").with(Count(chunk.chunk, chunk.painted().count()))]
     });
     let settings = SimSettings { deltas: 1000, fixed_dt: Some(0.1), ..SimSettings::default() };

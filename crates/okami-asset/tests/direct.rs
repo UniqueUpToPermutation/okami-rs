@@ -277,7 +277,7 @@ color = { op = "sample", texture = "image", uv = "uv" }
 
 #[test]
 fn a_tilesets_tiles_load_as_a_brush_set() {
-    use okami_asset::import::{BrushSet, BrushesImporter};
+    use okami_asset::import::{BrushLibrary, BrushesImporter};
     let root = folder("brushes");
     image::RgbaImage::from_pixel(64, 32, image::Rgba([0, 255, 0, 255])).save(root.join("sheet.png")).unwrap();
     write(&root, "level.gen.toml", TILES);
@@ -287,7 +287,7 @@ fn a_tilesets_tiles_load_as_a_brush_set() {
     cx.set_port(ContentPort::direct_in::<TextureImporter>(&root, &cx, |_| {}));
     cx.set_port(ContentPort::direct_in::<MaterialImporter>(&root, &cx, |_| {}));
     cx.set_port(ContentPort::direct_in::<BrushesImporter>(&root, &cx, |_| {}));
-    let set = cx.load::<BrushSet>("level.gen.toml#tiles.brushes").unwrap();
+    let set = cx.load::<BrushLibrary>("level.gen.toml#tiles.brushes").unwrap();
     let set = set.get().unwrap_or_else(|| panic!("{:?}", set.error()));
     assert_eq!((set.columns, set.rows, set.texture.as_str()), (4, 2, "sheet.png"));
     let names: Vec<_> = set.brushes.iter().map(|b| (&*b.name, &*b.kind, b.tile)).collect();
@@ -313,7 +313,7 @@ fn a_tilesets_tiles_load_as_a_brush_set() {
 
 #[test]
 fn a_subtile_brush_takes_its_quarters_from_its_block() {
-    use okami_asset::import::{BrushSet, BrushesImporter, Piece, Quarter};
+    use okami_asset::import::{BrushLibrary, BrushesImporter, Piece, Quarter};
     let root = folder("brushes_subtiles");
     image::RgbaImage::from_pixel(64, 48, image::Rgba([0, 255, 0, 255])).save(root.join("sheet.png")).unwrap();
     let text = TILES
@@ -330,7 +330,7 @@ fn a_subtile_brush_takes_its_quarters_from_its_block() {
     cx.set_port(ContentPort::direct_in::<TextureImporter>(&root, &cx, |_| {}));
     cx.set_port(ContentPort::direct_in::<MaterialImporter>(&root, &cx, |_| {}));
     cx.set_port(ContentPort::direct_in::<BrushesImporter>(&root, &cx, |_| {}));
-    let set = cx.load::<BrushSet>("level.gen.toml#tiles.brushes").unwrap();
+    let set = cx.load::<BrushLibrary>("level.gen.toml#tiles.brushes").unwrap();
     let set = set.get().unwrap_or_else(|| panic!("{:?}", set.error()));
     let ground = set.brush("ground").unwrap();
     assert!(ground.joins("ground") && ground.joins("coin") && !ground.joins("dirt"), "its own and what it joins");
@@ -355,14 +355,14 @@ fn a_subtile_brush_takes_its_quarters_from_its_block() {
 
 #[test]
 fn a_broken_tileset_says_what_is_wrong() {
-    use okami_asset::import::{BrushSet, BrushesImporter};
+    use okami_asset::import::{BrushLibrary, BrushesImporter};
     let root = folder("brushes_broken");
     image::RgbaImage::from_pixel(8, 8, image::Rgba([0, 0, 0, 255])).save(root.join("sheet.png")).unwrap();
     let error = |text: &str| {
         write(&root, "level.gen.toml", text);
         let cx = LoadContext::new(Registry::new());
         cx.set_port(ContentPort::direct_in::<BrushesImporter>(&root, &cx, |_| {}));
-        let set = cx.load::<BrushSet>("level.gen.toml#tiles.brushes").unwrap();
+        let set = cx.load::<BrushLibrary>("level.gen.toml#tiles.brushes").unwrap();
         set.error().unwrap_or_else(|| panic!("loaded: {text}")).to_string()
     };
     let base = TILES.split("[generators.look").next().unwrap().replace("material = \"#look.material\"\n", "");

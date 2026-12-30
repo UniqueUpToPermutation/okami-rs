@@ -1,7 +1,7 @@
 //! Brush sets (docs/design/content-brushes.md): a generator's `brushes`
 //! output, its `tileset` node's tiles as brushes, compiles to a TOML file
 //! listing them, `@brushes/<key>.toml`, which this loads as a
-//! [`BrushSet`]. Brush sets have no source files of their own: a
+//! [`BrushLibrary`]. Brush sets have no source files of their own: a
 //! generator file makes them.
 //!
 //! ```toml
@@ -84,10 +84,11 @@ use crate::{
 /// The registry's folder of built brush sets: `@brushes/<key>.toml`.
 pub const BRUSHES: &str = "@brushes";
 
-/// A brush set, loaded: its brushes, what draws their tiles, and the
-/// texture they're cut from (for icons).
+/// A content file's brush set, loaded: a library of brushes, which grids
+/// name in their palettes (the numbering is the grid's). Its brushes, what
+/// draws their tiles, and the texture they're cut from (for icons).
 #[derive(Debug, Clone)]
-pub struct BrushSet {
+pub struct BrushLibrary {
     /// What draws a tile: a sprite material reading [`texture`](Self::texture).
     /// `None`: the set names none.
     pub material: Option<Resource<Material>>,
@@ -100,7 +101,7 @@ pub struct BrushSet {
     pub brushes: Vec<ContentBrush>,
 }
 
-impl BrushSet {
+impl BrushLibrary {
     /// The brush named `name`.
     pub fn brush(&self, name: &str) -> Option<&ContentBrush> {
         self.brushes.iter().find(|b| &*b.name == name)
@@ -281,7 +282,7 @@ impl Neighbour {
     }
 }
 
-impl Asset for BrushSet {
+impl Asset for BrushLibrary {
     type Data = ();
     const KIND: &'static str = "brushes";
     const LOAD: Tag<LoadRequest<Self>> = Tag::named("okami_asset::brushes::load");
@@ -341,7 +342,7 @@ pub struct BrushesParams {}
 
 impl Importer for BrushesImporter {
     type Params = BrushesParams;
-    type Asset = BrushSet;
+    type Asset = BrushLibrary;
 
     const KIND: &'static str = "brushes";
     const CONFIG: &'static str = "brushes.toml";
@@ -356,13 +357,13 @@ impl Importer for BrushesImporter {
         ))
     }
 
-    fn load(compiled: &[u8], cx: &LoadContext) -> Result<(BrushSet, ()), ContentError> {
+    fn load(compiled: &[u8], cx: &LoadContext) -> Result<(BrushLibrary, ()), ContentError> {
         let text = std::str::from_utf8(compiled).map_err(|_| ContentError::Invalid("a brush set isn't UTF-8".into()))?;
         let file: BrushFile =
             toml::from_str(text).map_err(|err| ContentError::Invalid(format!("not a brush set (rebuild the content): {err}")))?;
         let full = |name: &str| if name.starts_with('#') { LoadContext::resolve(name) } else { Ok(name.to_owned()) };
         let material = file.material.as_deref().map(|m| cx.load::<Material>(m)).transpose()?;
-        let set = BrushSet {
+        let set = BrushLibrary {
             material,
             texture: full(&file.texture).unwrap_or(file.texture.clone()),
             columns: file.columns,

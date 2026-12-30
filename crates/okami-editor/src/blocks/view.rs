@@ -182,6 +182,9 @@ pub struct View {
     /// a click picks a vertex, edge or face of it.
     #[input]
     pub csgs: In<Query<(okami_sim::Csg,)>>,
+    /// What has mesh data of its own: geometry edit's too.
+    #[input]
+    pub pointed: In<super::hide_made::Pointed>,
     #[output]
     pub states: Out<Store<ViewState>>,
     #[output]
@@ -446,11 +449,11 @@ impl Block for View {
                 && !phase.playing()
                 && super::paint::brush_grid(&edited, &io.read(self.grids), &io.read(self.pixel_grids), &io.read(self.selected), &io.read(self.parents))
                     .is_some();
-            // Face or vertex mode (brush mode on a CSG object): clicks pick its elements.
+            // Face or vertex mode (brush mode on a CSG object or a mesh): clicks pick its elements.
             let elements = state.painting
                 && state.csg_mode.geometry()
                 && !phase.playing()
-                && super::hide_made::brush_csg(edited.root, &io.read(self.selected), &io.read(self.parents), &io.read(self.csgs)).is_some();
+                && super::hide_made::edited_mesh(edited.root, &io.read(self.selected), &io.read(self.parents), &io.read(self.csgs), &io.read(self.pointed)).is_some();
             if !elements && let Some(press) = state.element_press.take()
                 && press.boxing
             {

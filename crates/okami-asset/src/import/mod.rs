@@ -26,7 +26,7 @@ use serde::{Serialize, de::DeserializeOwned};
 
 use crate::Asset;
 
-pub use brushes::{BrushSet, BrushesImporter, BrushesParams, ContentBrush, Neighbour, Piece, Quarter, Subtiles, TileVariant, is_content_set};
+pub use brushes::{BrushLibrary, BrushesImporter, BrushesParams, ContentBrush, Neighbour, Piece, Quarter, Subtiles, TileVariant, is_content_set};
 pub use compile_context::{CompileContext, CompileExtras};
 pub use context::LoadContext;
 pub use font::{FontImporter, FontParams};

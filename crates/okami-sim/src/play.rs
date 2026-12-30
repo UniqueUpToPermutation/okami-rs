@@ -61,15 +61,15 @@ pub enum PlayMail {
 
 /// The scene a world holds, as a scene file ([`okami_ecs::dump_world`],
 /// with the process's [`ComponentRegistry`]): every entity but the
-/// editor's own ([`EditorOnly`]), what CSG objects made ([`CsgMade`](crate::CsgMade):
-/// made again from the objects) and those of scenes left out
+/// editor's own ([`EditorOnly`]), what brushes on meshes made
+/// (made again from those) and those of scenes left out
 /// ([`World::exclude_scenes`]); with `only`, only that scene's (by its
 /// root). To keep the state a bug left the game in, and load it again.
 pub fn dump_scene(world: &World, only: Option<Entity>) -> Dump {
     let registry = ComponentRegistry::global().read().unwrap_or_else(|p| p.into_inner());
     okami_ecs::dump_world(world, &registry, |world, e| {
         world.get::<EditorOnly>(e).is_none()
-            && world.get::<crate::CsgMade>(e).is_none()
+            && world.get::<crate::brush::BrushMade>(e).is_none_or(|made| !made.key.is_of_mesh())
             && !world.is_excluded(e) && only.is_none_or(|root| world.scene_of(e) == root)
     })
 }
@@ -192,7 +192,7 @@ pub struct AwaitPlay {
     /// The game's voxel brush types.
     voxel_kinds: Vec<String>,
     /// Their icons, for the palette (those that have one).
-    voxel_icons: Vec<(String, crate::voxel::BrushIcon)>,
+    voxel_icons: Vec<(String, crate::brush::BrushIcon)>,
     /// The brush sets: each its name and brush types.
     voxel_sets: Vec<(String, Vec<String>)>,
 }
@@ -230,13 +230,13 @@ impl AwaitPlay {
         &self.voxel_kinds
     }
 
-    fn with_voxel_icons(mut self, icons: Vec<(String, crate::voxel::BrushIcon)>) -> Self {
+    fn with_voxel_icons(mut self, icons: Vec<(String, crate::brush::BrushIcon)>) -> Self {
         self.voxel_icons = icons;
         self
     }
 
     /// The brush types' icons: the scene editor's palette.
-    pub fn voxel_icons(&self) -> &[(String, crate::voxel::BrushIcon)] {
+    pub fn voxel_icons(&self) -> &[(String, crate::brush::BrushIcon)] {
         &self.voxel_icons
     }
 

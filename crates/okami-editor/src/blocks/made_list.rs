@@ -3,7 +3,7 @@
 use okami_block::{Block, In, Io, Out, Ports};
 use okami_ecs::{Parent, Query, PrefabIndex, Store};
 use okami_protocol::scene::{MadeItem, SceneEvent, TabEvent};
-use okami_sim::voxel::BrushMade;
+use okami_sim::brush::BrushMade;
 
 use super::{EDITED, EditorTab, Edited, PLAY_PHASE, PerTab, Play};
 

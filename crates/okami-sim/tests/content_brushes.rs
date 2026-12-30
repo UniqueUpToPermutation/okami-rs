@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 use okami_ecs::{Component, Ecs, Entity};
 use okami_sim::SignalMail;
-use okami_sim::voxel::{BrushMade, MadeKey, PixelGrid, VoxelTypes};
+use okami_sim::brush::{BrushMade, MadeKey, PixelGrid, BrushTypes};
 use okami_sim::{Collider2D, ColliderShape2D, SimParallel, SimSettings};
 use okami_visual::{
     Transform,
@@ -99,10 +99,10 @@ fn a_grids_content_brushes_make_what_their_types_make() {
         world.insert(e, grid);
         e
     };
-    let mut types = VoxelTypes::with_engine_types();
-    types.content_type_of::<okami_sim::voxel::Pixels, Pickup>("pickup", |p, tile, event| {
+    let mut types = BrushTypes::with_engine_types();
+    types.content_type_of::<okami_sim::brush::Pixels, Pickup>("pickup", |p, tile, event| {
         assert!(tile.material().is_none(), "the set names none");
-        vec![okami_sim::voxel::MadeEntity::new("coin")
+        vec![okami_sim::brush::MadeEntity::new("coin")
             .with(Transform::from_translation(event.now.centre(event.cell)))
             .with(Coin(p.value, tile.number()))]
     });

@@ -13,7 +13,10 @@ along their tangents), and `chess` (a glTF scene, `models/ABeautifulGame.glb`,
 placed whole by a `PrefabInstance` under a low sun with shadows; the model isn't in
 the repository: `cargo xtask models` downloads it into the git-ignored
 `content/models/`, credits in `CREDITS.md` there; without it the golden
-test says it skipped and passes). Each is a project folder (content: a scene file, materials,
+test says it skipped and passes). `csg` (csg.md: a
+room of combined pieces, face brushes), and `fence` (data-and-brushes.md: a fence of
+points and edges, posts and rails made by point and edge brushes, `src/fence.rs`; a
+CSG gate with a beam along each edge its cutting leaves). Each is a project folder (content: a scene file, materials,
 meshes, skeletons, textures, fonts, material functions) plus a module of
 **game blocks** in the sim.
 

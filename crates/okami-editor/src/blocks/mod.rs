@@ -95,7 +95,7 @@ use okami_engine::Controllers;
 use okami_ecs::{Component, Entity, PropagateTransforms, Query, PrefabIndex, PrefabUploader};
 use okami_preview::viewport::Viewport;
 use okami_protocol::scene::{ComponentText, MadeRef, Pointer, TabCommand, TabEvent};
-use okami_sim::voxel::{BrushMade, MadeKey};
+use okami_sim::brush::{BrushMade, MadeKey};
 use okami_sim::play::PlayFrame;
 use okami_visual::{DebugDraw, PickRequest, glam::{Vec2, Vec3}, okami_asset::import::LoadContext};
 
@@ -396,7 +396,8 @@ pub struct PickedFile {
 
 /// How the protocol names `made` (an entity a brush made): its grid's
 /// place in the edited file, and what an override of it names. None if
-/// its grid isn't the file's.
+/// its grid isn't the file's, or it's a mesh (what brushes on those make isn't
+/// overridden).
 pub fn made_ref(edited: &Edited, indices: &Query<(PrefabIndex,)>, made: &BrushMade) -> Option<MadeRef> {
     let root = edited.root?;
     let at = *indices.view().get(made.grid)?.0;
@@ -409,6 +410,7 @@ pub fn made_ref(edited: &Edited, indices: &Query<(PrefabIndex,)>, made: &BrushMa
         MadeKey::Pixel(cell) => (Some(cell.to_array().to_vec()), None, None),
         MadeKey::Chunk { generator, chunk } => (None, Some(chunk.to_array().to_vec()), Some(generator.to_string())),
         MadeKey::PixelChunk { generator, chunk } => (None, Some(chunk.to_array().to_vec()), Some(generator.to_string())),
+        MadeKey::Face { .. } | MadeKey::AllFaces { .. } | MadeKey::Point { .. } | MadeKey::Edge { .. } => return None,
     };
     Some(MadeRef { grid, cell, chunk, generator, name: made.name.clone() })
 }
@@ -429,10 +431,15 @@ pub fn component_texts(world: &okami_ecs::World, entity: Entity) -> Vec<Componen
     let mut texts = Vec::new();
     for (name, write) in registry.writers() {
         let Some(Ok(toml::Value::Table(table))) = write(world, entity) else { continue };
-        let lines: Vec<String> = table.iter().map(|(key, value)| format!("{key} = {}", crate::toml_text(value))).collect();
-        texts.push(ComponentText { name: name.to_owned(), text: lines.join("\n") });
+        texts.push(ComponentText { name: name.to_owned(), text: component_lines(&table) });
     }
     texts
+}
+
+/// A component's values, a line each.
+fn component_lines(table: &toml::Table) -> String {
+    let lines: Vec<String> = table.iter().map(|(key, value)| format!("{key} = {}", crate::toml_text(value))).collect();
+    lines.join("\n")
 }
 
 /// On the file's entities that are selected: the active one's (the
@@ -442,7 +449,7 @@ pub fn component_texts(world: &okami_ecs::World, entity: Entity) -> Vec<Componen
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Selected {
     pub active: bool,
-    pub face: Option<u8>,
+    pub face: Option<u32>,
 }
 
 impl Component for Selected {}
@@ -599,30 +606,25 @@ impl Block for EditorParallel {
     }
 }
 
-/// What geometry edit made of a CSG primitive (its place in the file
-/// `index`), as the extension is told it: a box or wedge `resized` (its
-/// size, its `Transform`'s `translation`), or a mesh `reshaped` (its
-/// vertices, faces and names; `made`: faces split off, each with the face
-/// whose brush it takes).
-pub(crate) fn shape_said(index: usize, shape: &okami_sim::CsgShape, translation: okami_visual::glam::Vec3, made: &[(String, String)], more: bool) -> okami_protocol::scene::SceneEvent {
-    use okami_protocol::scene::SceneEvent;
-    use okami_sim::csg::ShapeKind;
-    match &shape.shape {
-        ShapeKind::Box { size } => {
-            SceneEvent::Resized { entity: index, shape: "box".into(), size: size.to_array(), translation: translation.to_array(), more }
-        }
-        ShapeKind::Wedge { size } => {
-            SceneEvent::Resized { entity: index, shape: "wedge".into(), size: size.to_array(), translation: translation.to_array(), more }
-        }
-        ShapeKind::Mesh { vertices, faces, names } => SceneEvent::Reshaped {
-            entity: index,
-            vertices: vertices.iter().map(|v| v.to_array()).collect(),
-            faces: faces.clone(),
-            names: names.clone(),
-            made: made.iter().map(|(new, from)| [new.clone(), from.clone()]).collect(),
-            more,
-        },
-    }
+/// The mesh data `mesh` geometry edit made of an entity (its place in the
+/// file `index`), as `reshaped` says it.
+pub(crate) fn mesh_said(index: usize, mesh: &okami_geometry::MeshData, more: bool) -> okami_protocol::scene::SceneEvent {
+    let text = |name: &str, value: Result<toml::Value, toml::ser::Error>| {
+        let table = value.ok().and_then(|value| value.as_table().cloned()).unwrap_or_default();
+        ComponentText { name: name.into(), text: component_lines(&table) }
+    };
+    let components = vec![
+        text("Points", toml::Value::try_from(&mesh.points)),
+        text("EdgeTopology", toml::Value::try_from(&mesh.edges)),
+        text("FaceTopology", toml::Value::try_from(&mesh.faces)),
+    ];
+    okami_protocol::scene::SceneEvent::Reshaped { entity: index, components, more }
+}
+
+/// Whether the file gives its entity `index` a mesh: geometry edit's to change.
+pub(crate) fn mesh_in_file(scene: &EditedSceneState, index: usize) -> bool {
+    let entity = scene.scene().get(crate::scene::SceneId(index as u32));
+    entity.is_ok_and(|entity| entity.component("FaceTopology").is_some())
 }
 
 /// The editor workstream's Begin: see the [module docs](self). None of it

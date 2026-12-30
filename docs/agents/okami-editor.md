@@ -154,15 +154,19 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
 - `hide made` (`HideMade`): brush mode on (`brush { on }`, per tab in
   `HideMadeState`) with a CSG object selected (`brush_csg`: the selected
   one, or the one a selected primitive is in), what its face brushes made
-  (`CsgMade { by_brush }`) gets `Hidden`; worked out from the world every
-  step (made entities are made anew with each rebuild), only the marks
+  (`MadeKey::Face`) gets `Hidden`; worked out from the world every
+  step (a face's are made anew when it changes), only the marks
   that differ change; the object found by the selection's file index (the
   marks lag a step after an edit); the objects provided as
-  `HIDE_BRUSH_MADE` to the `csg keeper`, which hides what it makes for
+  `HIDE_BRUSH_MADE` to the sim's `face brushes`, which hides what it makes for
   them as it makes it (no frame shown on a rebuild); only a tab's current
   scene un-hidden (an edit's old one keeps its marks while still shown). `paint` says `paint_sets { base: csg }` then (no
   painting; the gizmo edits the primitives).
-- `elements` (`Elements`, csg.md §9 step 3): face and vertex mode (brush
+- `elements` (`Elements`, csg.md §9 step 3): reads mesh data, not shapes
+  (`edited_mesh`: the CSG object, else the active entity if it has
+  `Points`, said as `paint_sets { base: mesh }`); a mesh with
+  none in the file to write edits to is only selected. A face without a name goes
+  by its number (`face_name`). Face and vertex mode (brush
   mode on a CSG object, `brush_csg`, with `csg_edit { mode, xray }`:
   `ViewState::csg_mode`, `geometry()`, `xray()`), a left press is the
   view's, as painting's is (`ElementPress`: the right button turns the
@@ -180,8 +184,8 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
   corners too) is the gizmo's before the view sees it;
   not a pick:
   picked on the CPU, no ID pass (only the object matters, and hovering
-  needs an answer every step): the ray cast at the object's solid (kept in
-  the block, built again when a primitive or the grid changes) for the
+  needs an answer every step): the ray cast at the object's solid (its
+  `CsgComposite`'s; a mesh's own, `CsgSolid::of_mesh`) for the
   face seen (a cutter's only where it cuts: its own box, sticking out of a
   wall or lidding a pit, has no surface; owner, 2026-12-24); first, though, the nearest
   corner of any primitive within reach (on the object or past its
@@ -216,17 +220,17 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
   the press's ray), how far it went up in pixels over the pixels a unit
   across the normal there; snapped to the move step (the tab's
   `GizmoState::snap`, Ctrl/Cmd inverting), through okami-geometry's
-  `PrimitiveShape::push`, the primitive's `CsgShape` (`resized`) and
+  push, the primitive's mesh data and
   `Transform` (`moves`) written as it goes; a push leaving a side under
   `LEAST_SIDE` keeps the last valid place. Let go (or the pointer gone):
-  `resized { entity, shape, size, translation }`, written into the
+  `reshaped { entity, components }` (each its TOML), written into the
   scene (`tool edits`). Nothing hovered meanwhile.
 - `paint` (`Paint`): the painting tool (brushes.md, "As built (step
   4)"), on while brush mode is (`brush { on }`, csg.md §9): the grid
   painted is `brush_grid`'s (the selected one, or the one holding what's
   selected; nothing else: nothing painted, clicks select, the view and
   the gizmo asking the same function), said with its sets as
-  `paint_sets { sets, base }` (`base`: `voxels`, `pixels`, none; held
+  `paint_sets { sets, base }` (`base`: `voxels`, `pixels`, `csg`, `mesh`, none; held
   while the selection is marked again after an edit), the ray through its cells
   (`VoxelGrid::raycast`), the cell a click would change drawn as a ghost
   with the face it grows from, its layer's grid and a line to the floor;
@@ -303,9 +307,8 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
   face (`Selected { face }`; clicks no longer set it: a click selects the
   primitive whole, and geometry edit selects faces, drawn by `elements`
   from the solid's merged polygons; from a click: `pick` casts the click's ray at
-  the object's solid, built again by `okami_sim::object_solid`) is drawn
-  filled and edged: the solid's polygons carrying its `FaceId`, rebuilt
-  each frame only while a face is selected. The selection keeps the face
+  the object's `CsgComposite`) is drawn
+  filled and edged: the composite's polygons carrying its `FaceId`. The selection keeps the face
   by name (`SelectionState::face`, `picked { face }`, `select { face }`).
 - `visualize`: nav graphs and colliders, as VS Code's Debugging tab says.
 - **The sim blocks that run in the editor too**: every one whose
@@ -378,19 +381,17 @@ No gizmo on a camera the view is at.
 selected (`SelectionState::elements`; an edge its two ends; faces are
 dragged by `elements`, above), `GizmoState::points` puts the gizmo of
 the mode (W/E/R) on their centre in the world, along the world's axes,
-and holds each primitive they're of (`HeldPoints`: its shape as a mesh,
-`PrimitiveShape::to_mesh`, a box's or wedge's corners keeping their
-numbers so the selection stays; its own space to the world and back). A
+and holds each primitive they're of (`HeldPoints`: its mesh data then;
+its own space to the world and back). A
 drag is the same `Drag` (`points` set, `held` empty, `start` the
 identity: its scale the snapping base), its `Change` (move, turn, scale,
 snapped as any) applied to each vertex in the world about the gizmo,
 then back in the primitive's space; each mesh `settled` (okami-geometry:
 bent faces split, `SplitFaces`; checked a solid); if any isn't, all stay
 where they last were. Written into the world as it goes (`reshaped`, a
-`Store<CsgShape>`; a mesh now, its `Transform` untouched); let go:
-`reshaped { entity, vertices, faces, names, made }` per primitive, all
-but the last `more` (`shape_said`, shared with `elements`' push, which
-says `reshaped` for a mesh's face and `resized` for a box's or wedge's).
+store per part of the mesh data, its `Transform` untouched; a face split takes its
+brush and other channels along); let go: `reshaped { entity, components }` per
+primitive, all but the last `more`, as `elements`' push says it.
 A press on the gizmo takes it, so a click right beside a selected vertex
 grabs the gizmo rather than picking.
 

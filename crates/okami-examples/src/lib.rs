@@ -23,6 +23,7 @@ use glam::Vec4;
 pub mod headless;
 pub mod chess;
 pub mod csg;
+pub mod fence;
 pub mod lights;
 pub mod notes;
 pub mod signals;
@@ -51,6 +52,7 @@ pub struct Example {
 pub const EXAMPLES: &[Example] = &[
     Example { name: "chess", about: "A chess set imported from glTF, under a low sun", game: chess::game },
     Example { name: "csg", about: "A room made of boxes and a wedge: walls, a doorway, a window, a ramp", game: csg::game },
+    Example { name: "fence", about: "A fence made of points and edges, and a gate with beams along its edges", game: fence::game },
     Example { name: "lights", about: "A sun and three coloured lamps over ridged shapes", game: lights::game },
     Example { name: "notes", about: "A twelve-key keyboard playing a melody", game: notes::game },
     Example { name: "signals", about: "A conductor's beat running along a row of cubes, all behaviours", game: signals::game },

@@ -159,20 +159,23 @@ wall_height = 1.4                 # its own settings, as any component
 
 ## 3. Messages and blocks
 
-**Plain data** (okami-sim `voxel` module):
+**Plain data** (okami-sim `brush` module):
 
 - `VoxelCells`: the sparse map of chunks of `u32`s, shared as an `Arc`
   snapshot (a brush reads the whole grid without copying it; a changed
   chunk is copied, the others shared: an `Arc` per chunk).
 - **What a brush hears**, `VoxelEvent`s, each with `grid: Entity`, `cell:
   IVec3`, `kind: Arc<str>` (the brush's type), `cells: Arc<VoxelCells>`
-  and `palette: Arc<Palette>` (the grid as it is now), and what happened:
+  and `palette: Arc<BrushSet>` (the grid as it is now), and what happened:
   - `Create`: its cell was painted with its type: make yourself.
   - `Remove { by: u32 }`: its cell was erased (`by` 0) or repainted
     (another type's number): you're going. What it made is still in the
     world this step (readable through queries, by its `BrushMade`
     marker); the spawner despawns it at the end of the step. A repaint is
     a `Remove` for the old type, then a `Create` for the new one.
+  - `ValueChanged`: its cell has another value in one of the grid's other
+    channels ([data-and-brushes](data-and-brushes.md) §2): answer as for a
+    neighbour's change.
   - `NeighbourChanged { at: IVec3, was: u32, now: u32 }`: a cell within
     its type's reach changed. Answer with a `Made` to generate again, or
     with nothing to keep what it made.
@@ -190,7 +193,7 @@ wall_height = 1.4                 # its own settings, as any component
 - `SignalMail::paint(grid, cell, id, from)` (by palette number; a run-time edit): the signal
   `paint`, a vec4 of the cell and the number, which behaviours can send too.
 
-**Blocks** (Parallel; linked by tags; a composite `VoxelBlocks` added to
+**Blocks** (Parallel; linked by tags; a composite `BrushBlocks` added to
 the sim's, the play's and the editor's Parallel phase):
 
 1. **`voxel keeper`**: keeps every grid's `VoxelCells` (by entity), and
@@ -254,10 +257,10 @@ pub fn game(game: &mut Game<'_>) -> Result<(), ModuleError> {
 
 ## 5. Where it runs
 
-- **The game and Play**: `VoxelBlocks` in `SimParallel`, so in the sim and
+- **The game and Play**: `BrushBlocks` in `SimParallel`, so in the sim and
   the play alike. A grid in a scene the game loads makes its brushes the
   step it's there.
-- **The editor**: `VoxelBlocks` in `EditorParallel`, as a sim block that
+- **The editor**: `BrushBlocks` in `EditorParallel`, as a sim block that
   says it runs in the editor too (`Block::in_editor`; the game's blocks
   may say so as well). The grid's `palette` and `cells` are never
   edited as text: Properties doesn't show them (`set_tool_fields`); the
@@ -355,7 +358,7 @@ pub fn game(game: &mut Game<'_>) -> Result<(), ModuleError> {
 1. **The runtime** (the first slice, decision 14): `VoxelGrid` (its file
    form, `VoxelCells`), the messages (`VoxelEvent`s: create, remove,
    neighbour changed), `voxel keeper`, `voxel brushes`,
-   `brush spawner`, `Game::voxel_brush`/`chunk_generator`, `VoxelBlocks`
+   `brush spawner`, `Game::voxel_brush`/`chunk_generator`, `BrushBlocks`
    in the sim's, the play's and the editor's Parallel phases. Tests: a
    test game's types and a chunk generator; a grid loads and makes its
    brushes; a removed brush reacts before what it made goes; a changed cell's
@@ -459,7 +462,7 @@ Where the code differs from the plan above, and why:
 - **The toolbar's brush (B)**: a fourth mode beside move, rotate and scale
   (`GizmoMode::Paint`: no gizmo; since csg.md §9 step 1, brush mode: a
   toggle, `brush { on }`, painting only a selected grid), shown only when the game registered
-  brush types (`ready { voxel_kinds }`: `VoxelTypes::kinds`, carried by
+  brush types (`ready { voxel_kinds }`: `BrushTypes::kinds`, carried by
   the play's `AwaitPlay::voxel_kinds` as its editor blocks are). While
   painting, the toolbar shows a replace toggle; the kind is picked in the
   Brush Palette (`paint { kind, replace }`).
@@ -522,7 +525,7 @@ Where the code differs from the plan above, and why:
   bare entity of its own components) are listed in `voxels_painted`'s
   `gone` (their file indices) and deleted by the extension with the
   cells; a type whose last cell it erased or repainted leaves the
-  palette (`Palette::remove`; types no cell used before the stroke are
+  palette (`BrushSet::remove`; types no cell used before the stroke are
   left alone). One undo brings all back. A chunk generator's overrides
   stay: a chunk outlives its cells.
 - Tests: the raycast and palette in okami-sim; in the editor test

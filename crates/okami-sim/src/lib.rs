@@ -61,6 +61,7 @@
 // `#[behaviour]`'s code names this crate `::okami_sim`: here too.
 extern crate self as okami_sim;
 
+mod bvh;
 mod animate;
 mod behaviour_blocks;
 mod behaviours;
@@ -83,7 +84,25 @@ mod share;
 mod rust_behaviours;
 mod signals;
 pub mod visualizers;
-pub mod voxel;
+pub mod brush;
+
+/// [`brush`]'s old name, and its types' old names, so projects written
+/// with them still build (docs/design/data-and-brushes.md, step 1).
+#[deprecated(note = "renamed: use `okami_sim::brush`")]
+pub mod voxel {
+    pub use crate::brush::*;
+
+    #[deprecated(note = "renamed: use `okami_sim::brush::BrushTypes`")]
+    pub type VoxelTypes = crate::brush::BrushTypes;
+    #[deprecated(note = "renamed: use `okami_sim::brush::BrushOutputs`")]
+    pub type VoxelMade = crate::brush::BrushOutputs;
+    #[deprecated(note = "renamed: use `okami_sim::brush::BrushBlocks`")]
+    pub type VoxelBlocks = crate::brush::BrushBlocks;
+    #[deprecated(note = "renamed: use `okami_sim::brush::BrushOutputLinks`")]
+    pub type VoxelMadeLinks = crate::brush::BrushOutputLinks;
+    #[deprecated(note = "renamed: use `okami_sim::brush::BrushSet`")]
+    pub type Palette = crate::brush::BrushSet;
+}
 
 pub use animate::Animate;
 pub use behaviour_blocks::{BehaviourBlocks, BlockArgs, BlockContext, BlockWrites, NewTimeline};
@@ -103,7 +122,8 @@ pub use layers::{
 pub use kinematic::{BodyInput, KinematicBody, KinematicContact, KinematicMotion, MoveKinematicBodies, move_bodies, BodyCommand, BodyCommandLinks, BodyCommands};
 pub use messages::{MessageLinks, Messages};
 pub use module::{Game, GameFn, SimModule, SimSettings};
-pub use csg::{object_solid, object_solid_cached, registered_face_types, Csg, CsgKeeper, CsgMade, HIDE_BRUSH_MADE, CsgShape, Face, FaceBrush, FaceBrushTypes, FaceMade, FaceUv, MaterialBrush};
+pub use bvh::BvhKeeper;
+pub use csg::{registered_face_types, Csg, CsgBlocks, CsgComposite, HIDE_BRUSH_MADE, Face, FaceBrush, FacePalette, FaceBrushTypes, FaceChange, FaceMade, FaceOutput, FaceUv, MaterialBrush, Neighbour};
 pub use multiplayer::{MULTIPLAYER, MULTIPLAYER_REQUESTS, Multiplayer, MultiplayerMode, MultiplayerRequest};
 pub use navigation::{NavCosts, NavEdge, NavGraph, NavIndex, NavKeeper, NavNode, NavPath, NavSearch, NavStep, StepCost};
 pub use scene2d::Scene2D;
@@ -363,10 +383,10 @@ pub fn register_components() {
     if let Err(err) = registry.add_with_defaults::<NavNode>("NavNode") {
         log::warn!("NavNode: {err}");
     }
-    if let Err(err) = registry.add_with_defaults::<voxel::VoxelGrid>("VoxelGrid") {
+    if let Err(err) = registry.add_with_defaults::<brush::VoxelGrid>("VoxelGrid") {
         log::warn!("VoxelGrid: {err}");
     }
-    if let Err(err) = registry.add_with_defaults::<voxel::PixelGrid>("PixelGrid") {
+    if let Err(err) = registry.add_with_defaults::<brush::PixelGrid>("PixelGrid") {
         log::warn!("PixelGrid: {err}");
     }
     if let Err(err) = registry.add_with_defaults::<Scene2D>("Scene2D") {
@@ -375,10 +395,8 @@ pub fn register_components() {
     if let Err(err) = registry.add_with_defaults::<Csg>("Csg") {
         log::warn!("Csg: {err}");
     }
-    if let Err(err) = registry.add_with_defaults::<CsgShape>("CsgShape") {
-        log::warn!("CsgShape: {err}");
-    }
-    if let Err(err) = registry.add::<voxel::BrushOverride>("BrushOverride") {
+    register_mesh_data(&mut registry).unwrap_or_else(|err| log::warn!("mesh data: {err}"));
+    if let Err(err) = registry.add::<brush::BrushOverride>("BrushOverride") {
         log::warn!("BrushOverride: {err}");
     }
     // Made while playing, and sent to others.
@@ -391,10 +409,31 @@ pub fn register_components() {
         if let Err(err) = registry.set_generates(grid) {
             log::warn!("{grid}: {err}");
         }
-        if let Err(err) = registry.set_tool_fields(grid, &["palette", "cells"]) {
+        if let Err(err) = registry.set_tool_fields(grid, &["palette", "cells", "channels"]) {
             log::warn!("{grid}: {err}");
         }
     }
+}
+
+/// Points, edges and faces, in files as `Points`, `EdgeTopology` and `FaceTopology`;
+/// the brush sets on points and edges; the trees over them.
+fn register_mesh_data(registry: &mut okami_ecs::ComponentRegistry) -> Result<(), okami_ecs::ComponentError> {
+    use okami_geometry::{EdgeTopology, FaceTopology, Points};
+    registry.add_with_defaults::<Points>("Points")?;
+    registry.add_with_defaults::<EdgeTopology>("EdgeTopology")?;
+    registry.add_with_defaults::<FaceTopology>("FaceTopology")?;
+    registry.add_with_defaults::<brush::PointBrushes>("PointBrushes")?;
+    registry.add_with_defaults::<brush::EdgeBrushes>("EdgeBrushes")?;
+    registry.add_with_defaults::<okami_geometry::PointBvh>("PointBvh")?;
+    registry.add_with_defaults::<okami_geometry::FaceBvh>("FaceBvh")?;
+    // A CSG object's are its pieces' combined.
+    registry.set_worked_out_by::<Points, CsgComposite>("Points")?;
+    registry.set_worked_out_by::<EdgeTopology, CsgComposite>("EdgeTopology")?;
+    registry.set_worked_out_by::<FaceTopology, CsgComposite>("FaceTopology")?;
+    // Edited in the viewport, not typed.
+    registry.set_tool_fields("Points", &["positions", "brush", "channels"])?;
+    registry.set_tool_fields("EdgeTopology", &["edges", "brush", "channels"])?;
+    registry.set_tool_fields("FaceTopology", &["faces", "names", "brush", "channels"])
 }
 
 /// Make the `sim` module available, with the game's blocks: `game` adds

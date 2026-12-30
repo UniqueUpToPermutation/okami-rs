@@ -2,7 +2,7 @@
 //! [`Change`]s of the scene.
 
 use okami_animation::{Part, TRANSFORM, Value as KeyValue, edit::KeyEdit};
-use okami_protocol::scene::SceneEvent;
+use okami_protocol::scene::{ComponentText, SceneEvent};
 use toml::{Table, Value};
 
 use super::{Change, SceneId, SceneModel, animations, number};
@@ -21,6 +21,18 @@ fn vector(v: &[f32; 3]) -> Value {
 fn scale(v: &[f32; 3]) -> Value {
     let [x, y, z] = v.map(number);
     if x == y && y == z { x } else { Value::Array(vec![x, y, z]) }
+}
+
+/// The numbers in `value` as a person would write them: rounded if they're
+/// lengths, else each as short as still says the same `f32`.
+fn tidy(value: &mut Value, lengths: bool) {
+    match value {
+        Value::Float(x) if lengths => *value = number(*x as f32),
+        Value::Float(x) => *x = (*x as f32).to_string().parse().unwrap_or(*x),
+        Value::Array(items) => items.iter_mut().for_each(|item| tidy(item, lengths)),
+        Value::Table(table) => table.iter_mut().for_each(|(_, item)| tidy(item, lengths)),
+        _ => {}
+    }
 }
 
 fn field(entity: SceneId, component: &str, path: &[&str], value: Value) -> Change {
@@ -42,28 +54,13 @@ pub fn values(scene: &SceneModel, event: &SceneEvent) -> Vec<Change> {
             }
             changes
         }
-        SceneEvent::Resized { entity, shape, size, translation, .. } => {
-            let id = SceneId(*entity as u32);
-            let shape = Table::from_iter([(shape.clone(), Value::Table(Table::from_iter([("size".to_owned(), vector(size))])))]);
-            vec![field(id, "CsgShape", &["shape"], Value::Table(shape)), field(id, "Transform", &["translation"], vector(translation))]
-        }
-        SceneEvent::Reshaped { entity, vertices, faces, names, made, .. } => {
-            let id = SceneId(*entity as u32);
-            let loops = faces.iter().map(|f| Value::Array(f.iter().map(|&i| Value::Integer(i.into())).collect()));
-            let mesh = Table::from_iter([
-                ("vertices".to_owned(), Value::Array(vertices.iter().map(vector).collect())),
-                ("faces".to_owned(), Value::Array(loops.collect())),
-                ("names".to_owned(), Value::Array(names.iter().cloned().map(Value::String).collect())),
-            ]);
-            let mut changes = vec![field(id, "CsgShape", &["shape"], Value::Table(Table::from_iter([("mesh".to_owned(), Value::Table(mesh))])))];
-            // Faces a bent one split into are finished as it was.
-            let brushes = scene.get(id).ok().and_then(|e| e.component("CsgShape")?.get("faces")?.as_table());
-            for [new, from] in made {
-                if let Some(brush) = brushes.filter(|b| !b.contains_key(new)).and_then(|b| b.get(from)) {
-                    changes.push(field(id, "CsgShape", &["faces", new], brush.clone()));
-                }
-            }
-            changes
+        SceneEvent::Reshaped { entity, components, .. } => {
+            let set = |text: &ComponentText| {
+                let mut value = text.text.parse::<Table>().ok()?;
+                value.iter_mut().for_each(|(key, value)| tidy(value, key == "positions"));
+                Some(Change::Set { entity: SceneId(*entity as u32), component: text.name.clone(), value, at: None })
+            };
+            components.iter().filter_map(set).collect()
         }
         SceneEvent::VoxelsPainted { grid, component, palette, cells, .. } => {
             let id = SceneId(*grid as u32);

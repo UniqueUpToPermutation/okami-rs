@@ -33,7 +33,7 @@ impl SignalMail {
 }
 
 /// The step's signals to grids ([`RunBehaviours`](crate::RunBehaviours)'s).
-pub(crate) const GRID_SIGNALS: Tag<GridSignals> = Tag::named("okami_sim::voxel::grid_signals");
+pub(crate) const GRID_SIGNALS: Tag<GridSignals> = Tag::named("okami_sim::brush::grid_signals");
 
 /// In the order they were heard.
 #[derive(Debug, Default)]

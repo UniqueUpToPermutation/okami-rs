@@ -38,6 +38,8 @@ toml.workspace = true
 log.workspace = true
 
 [dev-dependencies]
+# Mesh data a test's block makes.
+okami-geometry.workspace = true
 # The scene editor's helper test: a game block hearing the mouse.
 # Golden images: reading, comparing, writing the diff.
 image.workspace = true

@@ -87,7 +87,7 @@ black background while the scene loads).
   blocks (`with_game(GameBlock…)`, added with `child_boxed` under their
   labels; `Game::add(label, make)` keeps a `BlockFactory`, so the sim,
   Play and the editor each make their own; `editor_blocks` picks those
-  whose block says `in_editor()` (okami's `VoxelBlocks` among them),
+  whose block says `in_editor()` (okami's `BrushBlocks` among them),
   carried by `SimParallel::with_editor_blocks` to `AwaitPlay::editor_blocks()`; `with_scene(Option<Resource<Prefab>>)` for the default scene:
   the builder hands it to `SimBegin`, which outputs it on `START_SCENE` on
   its first step); `with_scenes(Option<ContentPort<Prefab>>)`: what loads
@@ -445,71 +445,120 @@ Parallel phase is skipped, `RUN_PARALLEL`).
 
 ## CSG objects (`csg.rs`)
 
-A primitive's `CsgShape.shape` is a `box`, a `wedge`, or (csg.md §9 step
-5) a `mesh { vertices, faces, names }`: faces loops of vertices,
-anticlockwise from outside, each named (`face_names`, `face_name`,
-`face_index` work on all three; `primitive()` gives okami-geometry's
-`PrimitiveShape`, `MeshShape` for a mesh). The CSG build takes a mesh's
-faces as they turn (all reversed under a mirroring transform) and
-triangulates any face not flat and convex, each piece keeping its
-`FaceId`.
+A `Csg` under another is a piece: `op`, and its shape as `Points`,
+`EdgeTopology`, `FaceTopology` (their file form: data-and-brushes.md §2). One
+that isn't is the object. The CSG build takes a mesh's faces as they turn (all
+reversed under a mirroring transform) and triangulates any face not flat and
+convex, each piece keeping its `FaceId`.
 
-`csg keeper` (`CsgKeeper`, one leaf block, `in_editor`) sits in
-`SimParallel` and in `editor_blocks`. It rebuilds an object whenever its
-`Csg`, or one of its primitives' `CsgShape`, `Transform` or `Parent`,
-changes; the solid's islands are kept per object (`caches`, a
-`CsgCache`, `#[state]`), so only those whose primitives changed are
-built again (csg.md §3, "Islands"); its meshes and collider are still
-made again whole. On a rebuild it despawns what it made before (`CsgMade`) and makes
-one `MeshDraw` entity per material under the object, each marked
-`CsgMade { object, by_brush: false }` (its collider's too); what face
-brush types make is `by_brush: true` (what the scene editor's brush mode
-hides, `Hidden`; csg.md §9: for the objects named by `HIDE_BRUSH_MADE`,
-an input only the editor provides, it sets `Hidden` on them as it makes
-them). Its meshes are
-inserted into the registry through a `ContentPort::from_fn` that queues the
-requests, then sent through the block's `Outbox<LoadRequest<Mesh>>` (which
-requests `Mesh::LOAD`), so content passes them on to the renderer.
+`csg` (`CsgBlocks`, a composite, `in_editor`) sits in `SimParallel` and in
+`editor_blocks`. Its blocks hand on in one step, by tag; what they make is
+in the world from the next:
 
-A face whose brush is a game's type (`Game::face_brush_type`, kept in
-`VoxelTypes::faces`) is made by calling the type in the keeper:
-`FaceMade` gives the face's look and entities, spawned under the object
-like the meshes (typed `Transform`s, the rest through `Out<DynamicStore>`).
+- `csg composer` (`CsgComposer`; tag `COMPOSITES_MADE`): the pieces
+  of a `Csg` with mesh data → the object's own `Points`,
+  `EdgeTopology`, `FaceTopology` (its faces' channels the children's, and
+  `source_child`, `source_face`) and `CsgComposite` (the exact solid, the
+  children by place). A child's data, `Transform` or `Parent` changing makes it
+  look; it composes only if what the `CsgComposite` in the world was made of
+  differs. Its own writes come back to it as changes a step later: that
+  comparison is what ends it. Islands are kept per object (`caches`, a
+  `CsgCache`), so only those whose primitives changed are built again
+  (csg.md §3, "Islands").
+- `face keeper`, `face brushes`, `csg meshes`, `csg collider`: below.
 
-It also makes the object's collider: every face's triangles welded into a
-`CollisionMesh` (sent through `Outbox<LoadRequest<CollisionMesh>>`), on its
-own `CsgMade` entity with a `Collider` on the `Csg`'s `layers`/`mask`.
+A face's brush is a number of its object's palette (`Csg::palette`,
+`FacePalette`, from 1), in the `brush` channel of its piece's faces, which the
+composite carries; `Composite::face_brush` reads it. 0 (or no channel) is the
+object's `Csg::brush`, 0 again the default material. A brush written where its
+number goes fails to load, saying where it belongs. Objects don't nest: a
+piece's own children aren't combined. The object's own mesh data are left out
+of dumps and what's sent to other programs
+(`ComponentRegistry::set_worked_out_by::<Points, CsgComposite>` and so on).
+A piece's corner and edge channels carry over too (`compose.rs`'s `carried`);
+corners and edges the cutting made have 0.
+
+The scene editor's picking, outlines and element editing read these too
+(`Composite::parts`, `solid`), a step behind a drag.
+
+Brushes on an object's faces (`csg/faces.rs`) run as the grids' do:
+
+- `face keeper` (`FaceKeeper`, tag `Faces::CHANGES`): `Faces` is a `Data`, its
+  view `FaceData` (the composite, the palette as a `BrushSet<FaceBrush>`, the
+  object's default number), its item a `FaceId` (the child's place, the
+  face's number there; all its pieces). It uses the grids' `Keeping`, but takes
+  composites from `COMPOSITES_MADE`, so all is in the step they're composed in.
+  A face changed if its outline did (`same_region`), its brush by value, or a
+  value in a channel; `near` is the faces across an edge, by reach.
+- `face brushes` (`FaceBrushes`): runs the triggered ones: `material` (a look
+  only), and the game's types (`Game::face_brush_type`: reach 1;
+  `face_brush_output`: any reach, may answer `FaceOutput::Keep`; kept in
+  `BrushTypes::faces`). A `Face` says why it runs (`change`), its
+  `neighbours` and its channels' values (`value`). Entities go to the `brush spawner` as
+  `Made` under `MadeKey::Face`; looks into `FaceLooks` on the object (tag
+  `LOOKS_MADE` in the step). Objects named by `HIDE_BRUSH_MADE` (only the
+  editor provides it; csg.md §9) have theirs made `Hidden`.
+- `csg meshes` (`CsgMeshes`): a global brush, one `MeshDraw` entity per
+  material under `MadeKey::AllFaces { brush: "meshes" }`, again when a shape or
+  a look changed. Its meshes are inserted into the registry through a
+  `ContentPort::from_fn` that queues the requests, then sent through the
+  block's `Outbox<LoadRequest<Mesh>>`, so content passes them on to the renderer.
+- `csg collider` (`CsgCollider`): another, every face's triangles welded into
+  a `CollisionMesh` on one entity, on the `Csg`'s `layers`/`mask`; built again
+  only when a shape changed (other layers take the same mesh).
+
+What they make is marked `BrushMade`, its `grid` the object
+(`MadeKey::is_of_mesh`). Faces have no overrides, and the editor doesn't list
+what they made.
 
 Gotchas:
 
 - `tests/collision.rs` checks no tag with "collision" in it goes
-  unanswered, except the keeper's `collision_mesh::load` (no content there).
+  unanswered, except `csg collider`'s `collision_mesh::load` (no content there).
 - A mesh path is new for every build (`csg:<object>/<build>/<n>`):
   `Registry::insert` returns the live resource when the path is taken.
 - Without content (sim tests), those outboxes go unanswered: `tests/sim.rs`
-  expects `csg keeper/` among the unresolved tags.
-- `dump_scene` leaves out `CsgMade` entities.
+  expects `csg/` ones among the unresolved tags.
+- `dump_scene` leaves out what faces' brushes made.
 
 Tests: `tests/csg.rs`. The `csg` example in okami-examples has a golden
 image. Design: docs/design/csg.md.
 
-## Voxel brushes (`voxel/`)
+## Point and edge brushes, trees (`brush/elements.rs`, `bvh.rs`)
 
-design/brushes.md (§8 step 1 built, 2026-12-22). `VoxelBlocks` (a
+`mesh brushes` (`MeshBrushBlocks`) sits beside `csg`: `point keeper` →
+`point brushes`, `edge keeper` → `edge brushes`, on any entity with
+`PointBrushes` or `EdgeBrushes` and the mesh data. One generic pair over
+`Element` (`AtPoints`, `OnEdges`), on the grids' `Keeping`; a composite is
+taken from `COMPOSITES_MADE`, so all is in the step it's composed in. Types:
+`Game::point_brush_type`, `edge_brush_type` (a `reach`, may answer
+`Output::Keep`; `BrushTypes::points`, `edges`). Items are told by index
+(`MadeKey::Point`, `Edge`); no overrides, and dumps leave them out, as faces'
+(`MadeKey::is_of_mesh`).
+
+`mesh trees` (`BvhKeeper`) brings `PointBvh` and `FaceBvh` up to the mesh data
+of the entities that have one: in the world a step after the data.
+
+Tests: `tests/elements.rs`; the `fence` example, with a golden image.
+
+## Brushes (`brush/`)
+
+design/brushes.md (§8 step 1 built, 2026-12-22). `BrushBlocks` (a
 composite, child `voxels`) sits in `SimParallel`, so in the sim and in
-Play, and in the editor's `EditorParallel` (`VoxelBlocks::in_editor` is true:
+Play, and in the editor's `EditorParallel` (`BrushBlocks::in_editor` is true:
 the editor makes its own from `AwaitPlay::editor_blocks()`, as any sim
 block that says so). The game adds types through `Game::voxel_brush`
 (a block factory), `voxel_brush_fn` (a function, wrapped in `FnBrush`) and
 `chunk_generator::<C>` (a function of its component and a `BuildChunk`);
-they become `VoxelTypes`, factories so each workstream makes its own
+`voxel_brush_output` is a function that answers its neighbours' changes too
+(`Output::Keep` or `Replace`); they become `BrushTypes`, factories so each workstream makes its own
 blocks.
 
 **Pixel grids** (design/2d.md step 1): everything below is generic over a
 `Dim` (`dim.rs`: `Voxels`, `Pixels`: the cell and size types, the
 component's name, its tags, `to3`/`from3`); the voxel names are aliases
-(`VoxelGrid = Grid<Voxels>`, `VoxelKeeper = GridKeeper<Voxels>`, ...).
-`VoxelBlocks` holds a keeper and a collector per dimension (`pixel
+(`VoxelGrid = Grid<Voxels>`, `VoxelKeeper = DataKeeper<Voxels>`, ...).
+`BrushBlocks` holds a keeper and a collector per dimension (`pixel
 keeper`, `pixel brushes`) on their own tags (`PIXEL_CHANGES`,
 `PIXEL_EVENTS`), so a voxel brush never hears a pixel
 grid; one spawner takes both. Inside, cells stay 3D (`VoxelCells`, a
@@ -524,46 +573,61 @@ chunk build call the grid `now` (was `voxels`). `Scene2D`
   made by painting and dropped when emptied; clones share chunks, a
   changed one is copied by `Arc::make_mut`; `changes_from` skips chunks
   both share; `encode`/`decode`: the binary base64 form, re-chunked when
-  the file's `chunk` differs, broken text an error), `Palette`, and the
+  the file's `chunk` differs, broken text an error), and the
   `VoxelGrid` component (file form `VoxelGridFile`: `cell`, `chunk`,
   `palette` with string keys, `cells`), registered as `VoxelGrid` and
   marked `set_generates` (dumps write the made entities, not the grid).
 - `paint.rs`: `paint grids` (`PaintGrids`, beside `run behaviours`, which hands it the signals for grids): the signal
   `paint` (`GridSignal`, the engine's own, declared beside the game's) written into the grid's component. The keeper hears
   in the next step. One that isn't shared is refused while playing together.
-- `mod.rs`: `voxel keeper` (`VoxelKeeper`: a copy of each grid to hand out;
+- `channel.rs`: a grid's other channels (`GridChannel`: a `u32`, `i32`, `f32` or
+  `vec2`–`vec4` per cell, a `VoxelCells` of bits per word; `Grid::value`,
+  `set_value`; `brush` is the cells), in the file's `channels` table, left out
+  when there are none. A value changed runs its cell's brush again
+  (`ValueChanged`: `voxel_brush_fn`'s makes itself again) and tells those near.
+  A chunk with values alone is a chunk generator's too (`Grid::chunks`). No signal sets
+  one yet (`paint` is the brush number's): a block writes the grid.
+- `set.rs`: `BrushSet`, a `Brush` per nonzero number: a grid's `palette`.
+- `data.rs` ([data-and-brushes](../design/data-and-brushes.md) §3): the model, for
+  any kind of data. `Data` (its component, items, set, `diff`, `near`, `key`;
+  every `Dim` is one, in `dim.rs`), and `voxel keeper` / `pixel keeper`
+  (`DataKeeper<D>`: a copy of each grid to hand out;
   `Changed<VoxelGrid>` diffed, from what its brushes last heard (`Heard`, on the
-  grid's entity), by type name (a renumbered palette changes
-  nothing; a new cell size places everything again); events for each cell
-  changed: `Remove { by }` to the old type, `Create` to the new, then
-  `NeighbourChanged` to painted cells whose type's reach covers it (cells
+  grid's entity), brushes by value (a renumbered palette changes
+  nothing; a new cell size places everything again); a `Trigger` for each item
+  changed: `Removed { by }` to the brush it had (by the palette it had it from),
+  `Created` to the new, or `Changed` (the same brush, another value in a channel), then
+  `Touched` to numbered items whose type's reach covers it (items
   changed this step left out); `VoxelChanges` on `VOXEL_CHANGES`, with each
-  grid's `GridEdits` and every grid's snapshot). **A grid it hasn't seen
+  grid's `DataDelta` (`All`, `Items`, `Gone`: what global brushes read) and
+  every grid's snapshot). **A grid it hasn't seen
   whose `BrushMade` entities exist is adopted**, not made again: that's
   how ▶ plays what the editor made, and why the editor and the play don't
-  make things twice in their shared world. `voxel brushes`
-  (`VoxelBrushes`): the events by type (`VoxelEvents::of(kind)`,
+  make things twice in their shared world.
+- `mod.rs`: `voxel brushes`
+  (`VoxelBrushes`): the triggers as events (`Remove`, `Create`, `ValueChanged`,
+  `NeighbourChanged`), by type (`VoxelEvents::of(kind)`,
   `VOXEL_EVENTS`); a kind no Rust type has goes to `content` (for the
   content brushes). `ChunkGeneratorBlock<C>`:
   counts edits per (grid, chunk), builds a chunk once `rebuild_after` are
   reached, every chunk of a new grid or of one whose `C` changed; keyed
   `MadeKey::Chunk { generator: C's type name, chunk }`.
 - `content.rs` (docs/design/content-brushes.md): content brush types
-  (`VoxelTypes::content_type_of::<D, P>`, `Game::pixel_brush_type`: a
+  (`BrushTypes::content_type_of::<D, P>`, `Game::pixel_brush_type`: a
   `ContentFn<D>`, the brush's TOML properties read as `P`, its default when
   it has none; kept as `Arc<dyn Any>` and downcast by dimension), the
-  engine's `sprite` and `collider` (`VoxelTypes::with_engine_types`, which
+  engine's `sprite` and `collider` (`BrushTypes::with_engine_types`, which
   the sim module starts from; `SpriteBrush`, `ColliderBrush`), `Tile`
   (`number`, `uv_rect`, `material`, `sprite(event)`/`tinted`), and
   `ContentBrushes<D>` (`voxel content brushes`, `pixel content brushes`):
   every `content` event's grid's sets that name a part (`#`) loaded through
-  the module's `ContentPort<BrushSet>` (`VoxelTypes::set_brush_sets`, from
+  the module's `ContentPort<BrushLibrary>` (`BrushTypes::set_brush_sets`, from
   content); a grid's events wait in order while any of its sets is
   pending; a waiting `Create` whose cell has been painted over since is
   dropped; a kind no set has, a type the game hasn't, properties that
   don't read: warned once, nothing made.
-- `made.rs`: `Made`/`MadeEntity` (descriptions), `VoxelMade` (Marked,
-  drained; `VoxelMadeLinks`, late, links every block's `Out<VoxelMade>` to
+- `made.rs`: `Made`/`MadeEntity` (descriptions), `BrushOutputs` (Marked,
+  drained; `BrushOutputLinks`, late, links every block's `Out<BrushOutputs>` to
   the spawner), `BrushMade` (on every made entity), `brush spawner`
   (`BrushSpawner`): the last description of a key this step wins; it
   despawns what the key made (found by `BrushMade` in the step's start

@@ -1,0 +1,162 @@
+# A fence, and the gate it leads to (docs/design/data-and-brushes.md).
+#
+# `fence` is points and edges, no faces: its brushes, this example's own
+# types (src/fence.rs), make a post at each point and rails along each
+# edge. Move a point in the scene editor and its post and rails follow,
+# and only they. `gate` is a CSG object with a brush on its edges: a beam
+# along each edge of the wall and the hole once they're combined, but not
+# those on the ground, which the wall's own edges give another brush.
+
+[[entity]]
+name = "camera"
+[entity.Transform]
+translation = [0.5, 4.2, 9]
+rotation_degrees = [-24, 0, 0]
+[entity.Camera]
+
+[[entity]]
+name = "sun"
+[entity.Transform]
+rotation_degrees = [-45.0, -35.0, 0.0]
+[entity.Light]
+kind = "directional"
+color = [1.0, 0.85, 0.7]
+intensity = 0.8
+shadows = true
+[entity.Ambient]
+color = [0.6, 0.7, 1.0]
+intensity = 0.15
+
+[[entity]]
+name = "ground"
+[entity.Transform]
+rotation_degrees = [-90.0, 0.0, 0.0]
+[entity.MeshDraw]
+mesh = "#ground.mesh"
+material = "#ground.material"
+
+[[entity]]
+name = "fence"
+[entity.Transform]
+[entity.Points]
+positions = [[-1.6, 0, -2], [-3.4, 0, -1.6], [-4.4, 0, 0.2], [-3.2, 0, 2], [-1, 0, 2.6], [1.4, 0, 2.6], [3.6, 0, 1.8], [4.4, 0, 0], [3.4, 0, -1.6], [1.6, 0, -2]]
+brush = [0, 0, 2, 0, 0, 2, 0, 0, 0, 0]
+channels.height = { type = "f32", values = [1.2, 1, 1, 1, 1, 1, 1, 1, 1, 1.2] }
+[entity.EdgeTopology]
+edges = [[0, 1], [1, 2], [2, 3], [3, 4], [5, 6], [6, 7], [7, 8], [8, 9]]
+[entity.PointBrushes]
+brush = 1
+palette.1 = { type = "post" }
+palette.2 = { type = "post", lamp = [1.0, 0.6, 0.25] }
+[entity.EdgeBrushes]
+brush = 1
+palette.1 = { type = "rails", count = 2 }
+
+[[entity]]
+name = "gate"
+[entity.Transform]
+translation = [0, 0, -2]
+[entity.Csg]
+brush = 1
+palette.1 = { type = "material", material = "#stone.material", uv = { scale = 2.0 } }
+[entity.EdgeBrushes]
+brush = 1
+palette.1 = { type = "beam", width = 0.12 }
+palette.2 = { type = "bare" }
+
+[[entity]]
+name = "wall"
+parent = "gate"
+[entity.Transform]
+translation = [0, 1.2, 0]
+[entity.Csg]
+[entity.Points]
+positions = [[-1.5, -1.2, -0.3], [1.5, -1.2, -0.3], [-1.5, 1.2, -0.3], [1.5, 1.2, -0.3], [-1.5, -1.2, 0.3], [1.5, -1.2, 0.3], [-1.5, 1.2, 0.3], [1.5, 1.2, 0.3]]
+[entity.EdgeTopology]
+edges = [[6, 7], [7, 3], [3, 2], [2, 6], [0, 1], [1, 5], [5, 4], [4, 0], [4, 6], [2, 0], [1, 3], [7, 5]]
+brush = [0, 0, 0, 0, 2, 2, 2, 2, 0, 0, 0, 0]
+[entity.FaceTopology]
+faces = [[0, 2, 4, 6], [8, 10, 12, 14], [16, 7, 18, 15], [20, 3, 22, 11], [13, 23, 1, 17], [5, 21, 9, 19]]
+names = ["top", "bottom", "left", "right", "front", "back"]
+
+[[entity]]
+name = "way through"
+parent = "gate"
+[entity.Transform]
+translation = [0, 0.8, 0]
+[entity.Csg]
+op = "subtract"
+[entity.Points]
+positions = [[-0.7, -0.9, -1], [0.7, -0.9, -1], [-0.7, 0.9, -1], [0.7, 0.9, -1], [-0.7, -0.9, 1], [0.7, -0.9, 1], [-0.7, 0.9, 1], [0.7, 0.9, 1]]
+[entity.EdgeTopology]
+edges = [[6, 7], [7, 3], [3, 2], [2, 6], [0, 1], [1, 5], [5, 4], [4, 0], [4, 6], [2, 0], [1, 3], [7, 5]]
+[entity.FaceTopology]
+faces = [[0, 2, 4, 6], [8, 10, 12, 14], [16, 7, 18, 15], [20, 3, 22, 11], [13, 23, 1, 17], [5, 21, 9, 19]]
+names = ["top", "bottom", "left", "right", "front", "back"]
+
+# ------------------------------------------------------------------------
+[generators.stone]
+# Grey stone blocks.
+
+[generators.stone.nodes]
+bricks = { op = "engine:functions/bricks", count = [2.0, 4.0], mortar = 0.015 }
+base   = { op = "mix", a = [0.25, 0.24, 0.22], b = [0.62, 0.6, 0.56], t = "bricks.brick" }
+lit    = { op = "engine:functions/lambert", base_color = "base" }
+
+[generators.stone.outputs.material]
+kind = "material"
+domain = "mesh"
+color = { op = "add", a = "lit.color", b = { op = "mul", a = "base", b = 0.15 } }
+
+# ------------------------------------------------------------------------
+[generators.wood]
+# Wood: posts, rails and beams.
+
+[generators.wood.nodes]
+boards = { op = "engine:functions/bricks", count = [1.0, 6.0], mortar = 0.01, offset = 0.37 }
+base   = { op = "mix", a = [0.25, 0.14, 0.07], b = [0.6, 0.38, 0.2], t = "boards.brick" }
+lit    = { op = "engine:functions/lambert", base_color = "base" }
+
+[generators.wood.outputs.material]
+kind = "material"
+domain = "mesh"
+color = { op = "add", a = "lit.color", b = { op = "mul", a = "base", b = 0.15 } }
+
+# ------------------------------------------------------------------------
+[generators.ground]
+# Grass, in soft patches.
+
+[generators.ground.nodes]
+squares = { op = "engine:functions/checker", cells = [10.0, 10.0] }
+base    = { op = "mix", a = [0.16, 0.28, 0.12], b = [0.19, 0.32, 0.14], t = "squares.value" }
+lit     = { op = "engine:functions/lambert", base_color = "base" }
+
+[generators.ground.outputs.material]
+kind = "material"
+domain = "mesh"
+color = { op = "add", a = "lit.color", b = { op = "mul", a = "base", b = 0.15 } }
+
+[generators.ground.outputs.mesh]
+kind = "mesh"
+value = { op = "quad", size = 16.0 }
+
+# ------------------------------------------------------------------------
+[generators.bulb]
+# A lamp's bulb: its draw colour, unlit (it is the light).
+
+[generators.bulb.outputs.material]
+kind = "material"
+domain = "mesh"
+color = "vertex_color.rgb"
+
+[generators.bulb.outputs.mesh]
+kind = "mesh"
+value = { op = "sphere", radius = 0.13, segments = 16, rings = 8 }
+
+# ------------------------------------------------------------------------
+[generators.cube]
+# What posts, rails and beams are, stretched.
+
+[generators.cube.outputs.mesh]
+kind = "mesh"
+value = { op = "cube", size = 1.0 }

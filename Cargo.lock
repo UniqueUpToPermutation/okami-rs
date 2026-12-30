@@ -3105,6 +3105,7 @@ dependencies = [
  "okami-asset",
  "okami-behaviour",
  "okami-block",
+ "okami-geometry",
  "serde",
  "thiserror 2.0.21",
  "toml",
@@ -3172,6 +3173,7 @@ dependencies = [
  "okami-ecs",
  "okami-editor",
  "okami-engine",
+ "okami-geometry",
  "okami-net",
  "okami-protocol",
  "okami-sim",
@@ -3188,6 +3190,8 @@ version = "0.1.0"
 dependencies = [
  "earcut",
  "glam 0.34.2",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

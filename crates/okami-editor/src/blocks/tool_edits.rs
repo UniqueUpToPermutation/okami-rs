@@ -19,11 +19,11 @@ impl okami_ecs::Component for ToolEditsState {}
 
 /// Whether `event` says what a tool did to the scene.
 pub(super) fn is_edit(event: &SceneEvent) -> bool {
-    matches!(event, SceneEvent::Moved { .. } | SceneEvent::Resized { .. } | SceneEvent::Reshaped { .. } | SceneEvent::VoxelsPainted { .. })
+    matches!(event, SceneEvent::Moved { .. } | SceneEvent::Reshaped { .. } | SceneEvent::VoxelsPainted { .. })
 }
 
 /// Notes what the gizmo, the painting tool and the CSG tools did (`moved`,
-/// `resized`, `reshaped`, `voxels_painted`), so `apply edits`, which runs
+/// `reshaped`, `voxels_painted`), so `apply edits`, which runs
 /// before them, has it at the next step.
 #[derive(Ports, Default)]
 pub struct ToolEdits {

@@ -245,22 +245,8 @@ impl Block for IdPass {
             .collect();
         gpu.queue.submit([encoder.finish()]);
 
-        // Mapping is asynchronous: the callbacks fire during `poll`.
-        let (tx, rx) = mpsc::channel();
-        for (i, (_, _, buffer)) in reads.iter().enumerate() {
-            if let Some((buffer, _)) = buffer {
-                let tx = tx.clone();
-                buffer.map_async(wgpu::MapMode::Read, .., move |result| {
-                    let _ = tx.send((i, result.is_ok()));
-                });
-            }
-        }
-        drop(tx);
-        let polled = gpu.device.poll(wgpu::PollType::wait_indefinitely());
-        if let Err(e) = &polled {
-            log::error!("render: picking: {e}");
-        }
-        let mapped: Vec<usize> = rx.try_iter().filter(|(_, ok)| *ok).map(|(i, _)| i).collect();
+        let buffers: Vec<Option<&wgpu::Buffer>> = reads.iter().map(|(_, _, copy)| copy.as_ref().map(|(b, _)| b)).collect();
+        let mapped = map_and_wait(&gpu.device, &buffers);
 
         let (meshes, skinned, sprites, texts) =
             (io.read(self.mesh_draws), io.read(self.skinned_draws), io.read(self.sprite_draws), io.read(self.text_draws));
@@ -274,7 +260,7 @@ impl Block for IdPass {
                 .or_else(|| emitters.view().iter().map(|(e, _)| e).find(matches))
         };
         for (i, (request, mut region, buffer)) in reads.into_iter().enumerate() {
-            if let Some((buffer, padded_row)) = buffer.filter(|_| mapped.contains(&i)) {
+            if let Some((buffer, padded_row)) = buffer.filter(|_| mapped[i]) {
                 region.ids = read(&buffer, &region, padded_row);
             }
             let entity = nearest(&region, &request).and_then(entity);
@@ -357,6 +343,41 @@ fn copy(device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder, images: &Imag
     (buffer, padded_row)
 }
 
+/// Map `buffers` for reading and wait until each is: which were (a `None`
+/// never is).
+///
+/// `poll` returning doesn't mean the callbacks have run. Every
+/// `queue.submit` takes the device's finished mappings too, and calls their
+/// callbacks once it has let go of wgpu's locks; so a block submitting on
+/// another thread meanwhile (the colour pass) may have taken ours and not
+/// called them yet when our `poll` returns. So after it, wait for them.
+fn map_and_wait(device: &wgpu::Device, buffers: &[Option<&wgpu::Buffer>]) -> Vec<bool> {
+    let (tx, rx) = mpsc::channel();
+    for (i, buffer) in buffers.iter().enumerate() {
+        if let Some(buffer) = buffer {
+            let tx = tx.clone();
+            buffer.map_async(wgpu::MapMode::Read, .., move |result| {
+                let _ = tx.send((i, result.is_ok()));
+            });
+        }
+    }
+    // Ours: with it gone, `rx` ends once every callback has run.
+    drop(tx);
+    let polled = device.poll(wgpu::PollType::wait_indefinitely());
+    if let Err(e) = &polled {
+        log::error!("render: picking: {e}");
+    }
+    let mut mapped = vec![false; buffers.len()];
+    // A failed `poll` (the GPU lost) may leave callbacks nobody will call,
+    // and a browser calls them only once this returns: take what came.
+    let answers: Vec<(usize, bool)> =
+        if polled.is_ok() && !cfg!(target_arch = "wasm32") { rx.iter().collect() } else { rx.try_iter().collect() };
+    for (i, ok) in answers {
+        mapped[i] = ok;
+    }
+    mapped
+}
+
 /// The IDs of a mapped readback `buffer`, without the rows' padding (none
 /// if it can't be read).
 fn read(buffer: &wgpu::Buffer, region: &IdRegion, padded_row: u32) -> Arc<[u32]> {
@@ -416,6 +437,41 @@ mod tests {
         assert_eq!((r.x, r.y, r.width, r.height), (0, 95, 5, 5));
         let outside = square(&PickRequest::at(150, 10, 2), (100, 100));
         assert_eq!(outside.width, 0);
+    }
+
+    /// While other threads submit (as the colour pass does beside the ID
+    /// pass), whose `submit` may take our mappings' callbacks and call them
+    /// after our `poll` has returned.
+    #[test]
+    fn mapping_waits_for_callbacks_another_thread_took() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let gpu = crate::Gpu::new_blocking(crate::Gpu::create_instance(), None).expect("this test needs a GPU adapter");
+        let buffer = |usage| {
+            gpu.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: 256, usage, mapped_at_creation: false })
+        };
+        let source = buffer(wgpu::BufferUsages::COPY_SRC);
+        let done = AtomicBool::new(false);
+        let missed = std::thread::scope(|scope| {
+            for _ in 0..2 {
+                scope.spawn(|| {
+                    while !done.load(Ordering::Relaxed) {
+                        gpu.queue.submit([]);
+                    }
+                });
+            }
+            let missed = (0..1000)
+                .filter(|_| {
+                    let read = buffer(wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ);
+                    let mut encoder = gpu.device.create_command_encoder(&Default::default());
+                    encoder.copy_buffer_to_buffer(&source, 0, &read, 0, 256);
+                    gpu.queue.submit([encoder.finish()]);
+                    map_and_wait(&gpu.device, &[None, Some(&read)]) != [false, true]
+                })
+                .count();
+            done.store(true, Ordering::Relaxed);
+            missed
+        });
+        assert_eq!(missed, 0, "mappings not waited for, of 1000");
     }
 
     #[test]

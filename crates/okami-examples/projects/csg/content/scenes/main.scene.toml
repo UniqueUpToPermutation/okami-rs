@@ -1,7 +1,8 @@
 # A room as a CSG object (docs/design/csg.md): `room` is the object, its
-# children with a CsgShape its primitives, combined unions first, then
+# children with a Csg and a mesh its pieces, combined unions first, then
 # subtractions. The meshes are made when the game starts, one per
-# material: the object's brush (stone) wherever a face names none.
+# material: the object's brush (1, stone) wherever a face says no number
+# of its palette.
 
 [[entity]]
 name = "camera"
@@ -27,32 +28,54 @@ intensity = 0.15
 name = "room"
 [entity.Transform]
 [entity.Csg]
-brush = { type = "material", material = "#stone.material", uv = { scale = 2.0 } }
+brush = 1
+palette.1 = { type = "material", material = "#stone.material", uv = { scale = 2.0 } }
+palette.2 = { type = "material", material = "#tiles.material", uv = { scale = 2.0 } }
+palette.3 = { type = "material", material = "#planks.material", uv = { scale = 2.0, rotation = 90 } }
+palette.4 = { type = "material", material = "#planks.material" }
 
 [[entity]]
 name = "floor"
 parent = "room"
 [entity.Transform]
 translation = [0, -0.25, 0]
-[entity.CsgShape]
-shape = { box = { size = [8, 0.5, 8] } }
-faces.top = { type = "material", material = "#tiles.material", uv = { scale = 2.0 } }
+[entity.Csg]
+[entity.Points]
+positions = [[-4, -0.25, -4], [4, -0.25, -4], [-4, 0.25, -4], [4, 0.25, -4], [-4, -0.25, 4], [4, -0.25, 4], [-4, 0.25, 4], [4, 0.25, 4]]
+[entity.EdgeTopology]
+edges = [[6, 7], [7, 3], [3, 2], [2, 6], [0, 1], [1, 5], [5, 4], [4, 0], [4, 6], [2, 0], [1, 3], [7, 5]]
+[entity.FaceTopology]
+faces = [[0, 2, 4, 6], [8, 10, 12, 14], [16, 7, 18, 15], [20, 3, 22, 11], [13, 23, 1, 17], [5, 21, 9, 19]]
+names = ["top", "bottom", "left", "right", "front", "back"]
+brush = [2, 0, 0, 0, 0, 0]
 
 [[entity]]
 name = "back wall"
 parent = "room"
 [entity.Transform]
 translation = [0, 1.5, -3.8]
-[entity.CsgShape]
-shape = { box = { size = [8, 3, 0.4] } }
+[entity.Csg]
+[entity.Points]
+positions = [[-4, -1.5, -0.2], [4, -1.5, -0.2], [-4, 1.5, -0.2], [4, 1.5, -0.2], [-4, -1.5, 0.2], [4, -1.5, 0.2], [-4, 1.5, 0.2], [4, 1.5, 0.2]]
+[entity.EdgeTopology]
+edges = [[6, 7], [7, 3], [3, 2], [2, 6], [0, 1], [1, 5], [5, 4], [4, 0], [4, 6], [2, 0], [1, 3], [7, 5]]
+[entity.FaceTopology]
+faces = [[0, 2, 4, 6], [8, 10, 12, 14], [16, 7, 18, 15], [20, 3, 22, 11], [13, 23, 1, 17], [5, 21, 9, 19]]
+names = ["top", "bottom", "left", "right", "front", "back"]
 
 [[entity]]
 name = "left wall"
 parent = "room"
 [entity.Transform]
 translation = [-3.8, 1.5, 0]
-[entity.CsgShape]
-shape = { box = { size = [0.4, 3, 8] } }
+[entity.Csg]
+[entity.Points]
+positions = [[-0.2, -1.5, -4], [0.2, -1.5, -4], [-0.2, 1.5, -4], [0.2, 1.5, -4], [-0.2, -1.5, 4], [0.2, -1.5, 4], [-0.2, 1.5, 4], [0.2, 1.5, 4]]
+[entity.EdgeTopology]
+edges = [[6, 7], [7, 3], [3, 2], [2, 6], [0, 1], [1, 5], [5, 4], [4, 0], [4, 6], [2, 0], [1, 3], [7, 5]]
+[entity.FaceTopology]
+faces = [[0, 2, 4, 6], [8, 10, 12, 14], [16, 7, 18, 15], [20, 3, 22, 11], [13, 23, 1, 17], [5, 21, 9, 19]]
+names = ["top", "bottom", "left", "right", "front", "back"]
 
 # The door, a step above the floor: the hole's faces are the cutter's, so
 # its sill is planks.
@@ -61,19 +84,31 @@ name = "doorway"
 parent = "room"
 [entity.Transform]
 translation = [0.5, 1.2, -3.8]
-[entity.CsgShape]
-shape = { box = { size = [1.2, 2.2, 1] } }
+[entity.Csg]
 op = "subtract"
-faces.bottom = { type = "material", material = "#planks.material" }
+[entity.Points]
+positions = [[-0.6, -1.1, -0.5], [0.6, -1.1, -0.5], [-0.6, 1.1, -0.5], [0.6, 1.1, -0.5], [-0.6, -1.1, 0.5], [0.6, -1.1, 0.5], [-0.6, 1.1, 0.5], [0.6, 1.1, 0.5]]
+[entity.EdgeTopology]
+edges = [[6, 7], [7, 3], [3, 2], [2, 6], [0, 1], [1, 5], [5, 4], [4, 0], [4, 6], [2, 0], [1, 3], [7, 5]]
+[entity.FaceTopology]
+faces = [[0, 2, 4, 6], [8, 10, 12, 14], [16, 7, 18, 15], [20, 3, 22, 11], [13, 23, 1, 17], [5, 21, 9, 19]]
+names = ["top", "bottom", "left", "right", "front", "back"]
+brush = [0, 4, 0, 0, 0, 0]
 
 [[entity]]
 name = "window"
 parent = "room"
 [entity.Transform]
 translation = [-3.8, 1.7, -0.5]
-[entity.CsgShape]
-shape = { box = { size = [1, 1, 1.6] } }
+[entity.Csg]
 op = "subtract"
+[entity.Points]
+positions = [[-0.5, -0.5, -0.8], [0.5, -0.5, -0.8], [-0.5, 0.5, -0.8], [0.5, 0.5, -0.8], [-0.5, -0.5, 0.8], [0.5, -0.5, 0.8], [-0.5, 0.5, 0.8], [0.5, 0.5, 0.8]]
+[entity.EdgeTopology]
+edges = [[6, 7], [7, 3], [3, 2], [2, 6], [0, 1], [1, 5], [5, 4], [4, 0], [4, 6], [2, 0], [1, 3], [7, 5]]
+[entity.FaceTopology]
+faces = [[0, 2, 4, 6], [8, 10, 12, 14], [16, 7, 18, 15], [20, 3, 22, 11], [13, 23, 1, 17], [5, 21, 9, 19]]
+names = ["top", "bottom", "left", "right", "front", "back"]
 
 # A ramp up towards the back wall, its slope planks.
 [[entity]]
@@ -81,9 +116,15 @@ name = "ramp"
 parent = "room"
 [entity.Transform]
 translation = [2.4, 0.6, 0.6]
-[entity.CsgShape]
-shape = { wedge = { size = [1.6, 1.2, 3] } }
-faces.slope = { type = "material", material = "#planks.material", uv = { scale = 2.0, rotation = 90 } }
+[entity.Csg]
+[entity.Points]
+positions = [[-0.8, -0.6, 1.5], [0.8, -0.6, 1.5], [-0.8, -0.6, -1.5], [0.8, -0.6, -1.5], [-0.8, 0.6, -1.5], [0.8, 0.6, -1.5]]
+[entity.EdgeTopology]
+edges = [[2, 3], [3, 1], [1, 0], [0, 2], [4, 5], [5, 3], [2, 4], [1, 5], [4, 0]]
+[entity.FaceTopology]
+faces = [[0, 2, 4, 6], [8, 10, 1, 12], [5, 14, 9, 16], [13, 7, 17], [3, 11, 15]]
+names = ["bottom", "back", "slope", "left", "right"]
+brush = [0, 0, 3, 0, 0]
 
 # A platform the ramp leads up to.
 [[entity]]
@@ -91,9 +132,15 @@ name = "landing"
 parent = "room"
 [entity.Transform]
 translation = [2.4, 0.6, -2.6]
-[entity.CsgShape]
-shape = { box = { size = [1.6, 1.2, 2] } }
-faces.top = { type = "material", material = "#planks.material", uv = { scale = 2.0, rotation = 90 } }
+[entity.Csg]
+[entity.Points]
+positions = [[-0.8, -0.6, -1], [0.8, -0.6, -1], [-0.8, 0.6, -1], [0.8, 0.6, -1], [-0.8, -0.6, 1], [0.8, -0.6, 1], [-0.8, 0.6, 1], [0.8, 0.6, 1]]
+[entity.EdgeTopology]
+edges = [[6, 7], [7, 3], [3, 2], [2, 6], [0, 1], [1, 5], [5, 4], [4, 0], [4, 6], [2, 0], [1, 3], [7, 5]]
+[entity.FaceTopology]
+faces = [[0, 2, 4, 6], [8, 10, 12, 14], [16, 7, 18, 15], [20, 3, 22, 11], [13, 23, 1, 17], [5, 21, 9, 19]]
+names = ["top", "bottom", "left", "right", "front", "back"]
+brush = [3, 0, 0, 0, 0, 0]
 
 # ------------------------------------------------------------------------
 [generators.stone]

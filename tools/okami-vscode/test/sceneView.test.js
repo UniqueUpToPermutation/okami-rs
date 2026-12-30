@@ -91,6 +91,9 @@ test("Ctrl or Cmd pressed and let go with the pointer still: the pointer said ag
   assert.ok(!page.byId("paint-tools").classList.contains("on"), "a CSG object: no painting tools");
   assert.ok(page.byId("csg-tools").classList.contains("on"), "a CSG object: its modes");
   assert.ok(page.byId("csg-object").classList.contains("on"), "object mode to start");
+  page.fire("window", "message", { data: { type: "paint-allowed", kinds: null, base: "mesh" } });
+  assert.ok(page.byId("csg-tools").classList.contains("on"), "a mesh of its own: the same modes");
+  page.fire("window", "message", { data: { type: "paint-allowed", kinds: null, base: "csg" } });
   const tab = { key: "Tab", repeat: false, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, target: {}, preventDefault() {} };
   page.sent.length = 0;
   page.fire("window", "keydown", tab);

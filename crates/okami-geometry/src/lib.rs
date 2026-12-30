@@ -32,12 +32,21 @@
 //!   only by applying a [`CollisionWorldDelta`] (everything named by entity;
 //!   only assets shared), with an [`Owner`] per node who alone may move it.
 //!   Each scene answers as a [`Collider`] ([`SceneRef`]).
+//! - [`Channels`]: named arrays of values, one per item (a point's normal, a
+//!   face's brush number); each a [`Channel`] of a [`ChannelKind`].
+//! - Mesh data: [`Points`], [`EdgeTopology`] (half-edges) and
+//!   [`FaceTopology`] (which go round each face, holes too), each with its
+//!   channels, made together as a [`MeshData`] and read together as a
+//!   [`MeshRef`]. Trees over it, to find points and faces by: [`PointBvh`],
+//!   [`FaceBvh`].
 //!
 //! Plain data, no blocks: the blocks keeping a tree (the renderer's
 //! `BoundsTree`) live in the workstream that owns it. Nothing here panics on
 //! bad input (a NaN box, an unknown proxy): it's on the live path.
 
 mod aabb;
+mod bvh;
+mod channel;
 mod collider;
 mod contact;
 mod convex;
@@ -47,11 +56,14 @@ mod csg_mesh;
 mod frustum;
 mod gjk;
 mod mesh;
+mod mesh_data;
 mod ray;
 mod tree;
 mod world;
 
 pub use aabb::Aabb;
+pub use bvh::{FaceBvh, FaceHit, PointBvh};
+pub use channel::{BRUSH, Channel, ChannelKind, ChannelValue, Channels};
 pub use collider::{Collider, Flow, Hit, MAX_PART_DEPTH, Part, Placement, QueryContext, QueryFilter};
 pub use csg::{CsgCache, CsgOp, CsgPolygon, CsgPrimitive, CsgSolid, CsgTriangle, FaceId, PLANE_EPSILON, Plane, PrimitiveShape};
 pub use csg_mesh::{MeshProblem, MeshShape, SplitFaces};
@@ -59,6 +71,7 @@ pub use contact::{CAST_TOLERANCE, CastHit, Closest, Contact, closest, contact, i
 pub use convex::{Convex, Placed};
 pub use frustum::{Containment, Frustum};
 pub use mesh::{MeshError, TriangleMesh};
+pub use mesh_data::{EdgeTopology, FaceTopology, MeshData, MeshDataProblem, MeshRef, Points};
 pub use ray::{Ray, SurfaceHit};
 pub use tree::{DynamicTree, ProxyId, QueryStack};
 pub use world::{

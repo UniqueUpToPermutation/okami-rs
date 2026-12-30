@@ -10,7 +10,7 @@ const sceneModel = require("./sceneModel");
 const { uniqueName } = require("./entityTree");
 const { formatValue, inlineTable, entries } = require("./tomlValues");
 
-const { componentOf, faceBrushes, CSG_SHAPE, EMITTER, FACE_SECTION, OBJECT_BRUSH } = sceneModel;
+const { componentOf, CSG, FACES, EMITTER, FACE_SECTION, OBJECT_BRUSH, MAKE_UNIQUE } = sceneModel;
 
 /**
  * @typedef {import("./sceneCopy").SceneCopy} SceneCopy
@@ -42,10 +42,25 @@ const ADDED = {
   pixel_grid: { base: "pixel grid", component: "PixelGrid" },
 };
 
-/** CSG primitives `addAt` adds (okami's docs/design/csg.md): name and shape. */
+/**
+ * The meshes `addAt` adds to CSG objects (okami's docs/design/csg.md): name,
+ * size, and what they are at half of it: `corners`, `edges` (their two
+ * ends), `faces` (each the halves of edges round it: `2 * edge` as listed,
+ * one more the other way; okami-geometry's `PrimitiveShape`, as mesh data).
+ */
 const CSG_SHAPES = {
-  csg_box: { base: "box", shape: "box", size: [1, 1, 1] },
-  csg_wedge: { base: "wedge", shape: "wedge", size: [1, 1, 2] },
+  csg_box: { base: "box", size: [1, 1, 1], ...{
+    corners: [[-1, -1, -1], [1, -1, -1], [-1, 1, -1], [1, 1, -1], [-1, -1, 1], [1, -1, 1], [-1, 1, 1], [1, 1, 1]],
+    edges: [[6, 7], [7, 3], [3, 2], [2, 6], [0, 1], [1, 5], [5, 4], [4, 0], [4, 6], [2, 0], [1, 3], [7, 5]],
+    faces: [[0, 2, 4, 6], [8, 10, 12, 14], [16, 7, 18, 15], [20, 3, 22, 11], [13, 23, 1, 17], [5, 21, 9, 19]],
+    names: ["top", "bottom", "left", "right", "front", "back"],
+  } },
+  csg_wedge: { base: "wedge", size: [1, 1, 2], ...{
+    corners: [[-1, -1, 1], [1, -1, 1], [-1, -1, -1], [1, -1, -1], [-1, 1, -1], [1, 1, -1]],
+    edges: [[2, 3], [3, 1], [1, 0], [0, 2], [4, 5], [5, 3], [2, 4], [1, 5], [4, 0]],
+    faces: [[0, 2, 4, 6], [8, 10, 1, 12], [5, 14, 9, 16], [13, 7, 17], [3, 11, 15]],
+    names: ["bottom", "back", "slope", "left", "right"],
+  } },
 };
 
 /** @param {object} table @param {string} key */
@@ -67,7 +82,7 @@ function placed(copy, base, point, component, rotation) {
  * placed (a new entity with a `PrefabInstance`), a mesh (with a `MeshDraw`,
  * no material: the engine's default), a particle effect (with a
  * `ParticleEmitter`), at `point`; a material put on the entity under the
- * pointer (`entity`: its `MeshDraw` or `SkinnedDraw`; a CSG primitive's
+ * pointer (`entity`: its `MeshDraw` or `SkinnedDraw`; a CSG piece's
  * `face`: its brush). `file`: this scene's path in the content folder (its
  * own outputs are written `#gen.out`).
  * @param {SceneCopy} copy
@@ -93,7 +108,7 @@ function dropAsset(copy, { kind, path, point, entity, file, face }) {
     case "material": {
       const target = entity === null ? undefined : copy.entities.get(entity);
       if (!target) return { error: "Drop a material onto an object in the scene." };
-      if (face && componentOf(target, CSG_SHAPE)) {
+      if (face && sceneModel.objectOfPiece(copy, target.id) !== null) {
         const changes = setFaceBrushes(copy, [{ entity: target.id, face }], { type: "material", material: ref });
         return changes ? { changes, select: target.id } : { error: `Couldn't set the ${face} face's brush.` };
       }
@@ -107,14 +122,14 @@ function dropAsset(copy, { kind, path, point, entity, file, face }) {
 }
 
 /**
- * A CSG primitive (`what`: "csg_box", "csg_wedge") at `point` (its bottom
- * there), under the CSG object `entity` is or is a primitive of; with none,
+ * A CSG piece (`what`: "csg_box", "csg_wedge") at `point` (its bottom
+ * there), under the CSG object `entity` is or is a piece of; with none,
  * a new object (at `point`) holding it.
  * @param {SceneCopy} copy @param {keyof typeof CSG_SHAPES} what @param {number[]} point @param {number | null} entity
  * @returns {Added & { object: number }}
  */
 function addCsgShape(copy, what, point, entity) {
-  const { base, shape, size } = CSG_SHAPES[what];
+  const { base, size, corners, edges, faces, names } = CSG_SHAPES[what];
   /** @type {EditChange[]} */
   const changes = [];
   let object = sceneModel.csgObjectOf(copy, entity);
@@ -130,8 +145,15 @@ function addCsgShape(copy, what, point, entity) {
     origin = Array.isArray(own) && own.length === 3 && own.every((v) => typeof v === "number") ? own : [0, 0, 0];
   }
   const local = point.map((x, i) => x - origin[i] + (i === 1 ? size[1] / 2 : 0));
-  const body = `shape = { ${shape} = { size = [${size.join(", ")}] } }`;
-  changes.push(spawn(id, uniqueName(copy.list(), base), object, [{ name: "Transform", text: `translation = ${vector(local)}` }, { name: CSG_SHAPE, text: body }]));
+  const text = (/** @type {Record<string, any>} */ table) => Object.entries(table).map(([key, value]) => `${key} = ${formatValue(value)}`).join("\n");
+  const components = [
+    { name: "Transform", text: `translation = ${vector(local)}` },
+    { name: CSG, text: "" },
+    { name: "Points", text: text({ positions: corners.map((p) => p.map((x, i) => (x * size[i]) / 2)) }) },
+    { name: "EdgeTopology", text: text({ edges }) },
+    { name: FACES, text: text({ faces, names }) },
+  ];
+  changes.push(spawn(id, uniqueName(copy.list(), base), object, components));
   return { changes, select: id, object };
 }
 
@@ -165,65 +187,170 @@ function addAt(copy, { what, path, point, file, entity = null }) {
 
 // ---- CSG face brushes (okami's docs/design/csg.md) -----------------------------------
 
-/**
- * Face `face` of primitive `id` finished by `brush` (`type` and properties;
- * null: its brush taken away, the object's then). Null if it can't be
- * written.
- * @param {number} id @param {string} face @param {Record<string, any> | null} brush @returns {EditChange | null}
- */
-function setFaceBrush(id, face, brush) {
-  const value = brush === null ? null : inlineTable(brush);
-  return brush !== null && value === null ? null : setField(id, CSG_SHAPE, ["faces", face], value);
+/** `value` as text two equal values share, whatever their keys' order. @param {any} value @returns {string} */
+function canonical(value) {
+  if (Array.isArray(value)) return `[${value.map(canonical).join()}]`;
+  if (!value || typeof value !== "object") return JSON.stringify(value);
+  return `{${Object.keys(value).sort().map((key) => `${key}:${canonical(value[key])}`).join()}}`;
+}
+
+/** `table` with dotted `key` set to `value` (undefined: taken out, and an emptied table with it). @param {Record<string, any>} table @param {string} key @param {any} value */
+function setPath(table, key, value) {
+  const [head, ...rest] = key.split(".");
+  const out = { ...table };
+  if (rest.length === 0) {
+    if (value === undefined) delete out[head];
+    else out[head] = value;
+    return out;
+  }
+  const inner = out[head] && typeof out[head] === "object" && !Array.isArray(out[head]) ? out[head] : {};
+  const changed = setPath(inner, rest.join("."), value);
+  if (Object.keys(changed).length) out[head] = changed;
+  else delete out[head];
+  return out;
+}
+
+/** Faces of CSG objects being given brushes: the objects' palettes and the pieces' faces' numbers as the changes so far make them. */
+class FaceEdit {
+  /** @param {SceneCopy} copy */
+  constructor(copy) {
+    this.copy = copy;
+    /** Each object's: its palette, the numbers changed in it. @type {Map<number, { palette: Record<string, Record<string, any>>, changed: Set<number> }>} */
+    this.objects = new Map();
+    /** Each piece's faces' numbers. @type {Map<number, number[]>} */
+    this.numbers = new Map();
+  }
+
+  /** @param {number} object */
+  #object(object) {
+    const found = this.objects.get(object) ?? { palette: { ...sceneModel.csgPalette(this.copy, object) }, changed: new Set() };
+    this.objects.set(object, found);
+    return found;
+  }
+
+  /**
+   * Face `face` of piece `id`: its object, its place, its number (0: none)
+   * and the palette's brush of that. Null if it's no piece's face.
+   * @param {number} id @param {string} face
+   */
+  face(id, face) {
+    const object = sceneModel.objectOfPiece(this.copy, id);
+    const at = sceneModel.faceIndex(this.copy, id, face);
+    if (object === null || at < 0) return null;
+    const { palette } = this.#object(object);
+    const number = this.#numbers(id)[at];
+    return { id, object, at, number, palette, brush: /** @type {Record<string, any> | undefined} */ (palette[number]) };
+  }
+
+  /** @param {number} id */
+  #numbers(id) {
+    const said = sceneModel.faceNumbers(this.copy, id);
+    const found = this.numbers.get(id) ?? Array.from({ length: sceneModel.faceCount(this.copy, id) }, (_, i) => said[i] || 0);
+    this.numbers.set(id, found);
+    return found;
+  }
+
+  /** The face given `number` (0: none, the object's own). @param {{ id: number, at: number }} face @param {number} number */
+  number({ id, at }, number) {
+    this.#numbers(id)[at] = number;
+  }
+
+  /** The palette's `number` as `brush`, for every face that has it. @param {number} object @param {number} number @param {Record<string, any>} brush */
+  set(object, number, brush) {
+    const found = this.#object(object);
+    found.palette[number] = brush;
+    found.changed.add(number);
+  }
+
+  /**
+   * The face finished by `brush`: its number in the object's palette, added
+   * there if it hasn't it (`fresh`: even if it has), under the first number
+   * nothing says.
+   * @param {{ id: number, at: number, object: number }} face @param {Record<string, any>} brush @param {boolean} [fresh]
+   */
+  give(face, brush, fresh = false) {
+    const { palette } = this.#object(face.object);
+    const same = fresh ? undefined : Object.keys(palette).find((n) => canonical(palette[n]) === canonical(brush));
+    if (same !== undefined) return this.number(face, Number(same));
+    const uses = sceneModel.brushUses(this.copy, face.object);
+    let number = 1;
+    while (palette[number] || uses.faces[number] || uses.own === number) number++;
+    this.set(face.object, number, brush);
+    this.number(face, number);
+  }
+
+  /** What all that changes. Null: a brush can't be written. @returns {EditChange[] | null} */
+  changes() {
+    const changes = [];
+    for (const [object, { palette, changed }] of this.objects) {
+      for (const number of changed) {
+        const value = inlineTable(palette[number]);
+        if (value === null) return null;
+        changes.push(setField(object, CSG, ["palette", String(number)], value));
+      }
+    }
+    for (const [id, numbers] of this.numbers) {
+      const said = sceneModel.faceNumbers(this.copy, id);
+      if (numbers.every((n, i) => n === (said[i] || 0))) continue;
+      changes.push(setField(id, FACES, ["brush"], numbers.some((n) => n) ? formatValue(numbers) : null));
+    }
+    return changes;
+  }
 }
 
 /**
  * Each face of `faces` (elements selected in geometry edit: other kinds
- * left out) finished by `brush` (null: their brushes taken away). A material
- * brush keeps the rest of a face's material brush (its `uv`). Null if
- * there's no face, or one can't be written.
- * @param {SceneCopy} copy @param {{ entity: number, face?: string }[]} faces @param {Record<string, any> | null} brush
+ * left out) finished by `brush`: a brush, a number of the object's palette,
+ * or null (theirs taken away, the object's then). A material brush keeps
+ * the rest of a face's material brush (its `uv`). Null if there's no face,
+ * or one can't be written.
+ * @param {SceneCopy} copy @param {{ entity: number, face?: string }[]} faces @param {Record<string, any> | number | null} brush
  * @returns {EditChange[] | null}
  */
 function setFaceBrushes(copy, faces, brush) {
-  const changes = [];
-  for (const { entity, face } of faces) {
-    if (typeof face !== "string") continue;
-    const shape = componentOf(copy.entities.get(entity), CSG_SHAPE);
-    if (!shape) return null;
-    const before = faceBrushes(shape)[face];
-    // Nothing there to take away.
-    if (brush === null && !before) continue;
-    const kept = brush?.type === "material" && before?.type === "material" ? { ...before, ...brush } : brush;
-    const change = setFaceBrush(entity, face, kept);
-    if (!change) return null;
-    changes.push(change);
+  const edit = new FaceEdit(copy);
+  const named = faces.filter((f) => typeof f.face === "string");
+  if (!named.length) return null;
+  for (const { entity, face } of named) {
+    const at = edit.face(entity, /** @type {string} */ (face));
+    if (!at) return null;
+    if (brush === null) edit.number(at, 0);
+    else if (typeof brush === "number") {
+      if (!at.palette[brush]) return null;
+      edit.number(at, brush);
+    } else edit.give(at, brush.type === "material" && at.brush?.type === "material" ? { ...at.brush, ...brush } : brush);
   }
-  return changes.length || faces.some((f) => typeof f.face === "string") ? changes : null;
+  return edit.changes();
 }
 
 /**
- * A field of face `face` of primitive `id` (its Properties section,
- * `faceModel`) set to `value`: `type` gives it a brush of that type
- * (`object`: none, its object's), another its brush's property (dotted:
- * inside a table; null: taken out). A face without a brush gets a
- * `material` one first. Null if it can't be written.
+ * A field of face `face` of piece `id` (its Properties section,
+ * `faceModel`) set to `value`. `brush`: which the face has (one of the
+ * choices). Another: its palette brush's `type` or property (dotted: inside
+ * a table; null: taken out), for every face with that number; a face
+ * without a brush gets one of its own first. Null if it can't be written.
  * @param {SceneCopy} copy @param {number} id @param {string} face @param {string} key @param {any} value
  * @returns {EditChange[] | null}
  */
 function setFaceField(copy, id, face, key, value) {
-  const shape = componentOf(copy.entities.get(id), CSG_SHAPE);
-  if (!shape) return null;
-  const brush = faceBrushes(shape)[face];
-  if (key === "type") {
-    if (typeof value !== "string" || !/^[A-Za-z0-9_-]+$/.test(value)) return null;
-    if (value === (brush ? brush.type || "material" : OBJECT_BRUSH)) return [];
-    const change = setFaceBrush(id, face, value === OBJECT_BRUSH ? null : { type: value });
-    return change && [change];
+  const edit = new FaceEdit(copy);
+  const at = edit.face(id, face);
+  if (!at) return null;
+  const { palette, brush } = at;
+  if (key === "brush") {
+    const chosen = Number(/^\d+/.exec(String(value))?.[0]);
+    if (value === OBJECT_BRUSH) edit.number(at, 0);
+    else if (value === MAKE_UNIQUE) edit.give(at, brush || palette[sceneModel.brushUses(copy, at.object).own] || { type: "material" }, true);
+    else if (palette[chosen]) edit.number(at, chosen);
+    else return null;
+    return edit.changes();
   }
-  const text = value === null ? null : formatValue(value);
-  if (value !== null && text === null) return null;
-  const field = setField(id, CSG_SHAPE, ["faces", face, ...key.split(".")], text);
-  return brush ? [field] : [setField(id, CSG_SHAPE, ["faces", face], '{ type = "material" }'), field];
+  if (key === "type" && (typeof value !== "string" || !/^[A-Za-z0-9_-]+$/.test(value))) return null;
+  if (key === "type" && brush?.type === value) return [];
+  const changed = key === "type" ? { type: value } : setPath(brush || { type: "material" }, key, value === null ? undefined : value);
+  if (brush) edit.set(at.object, at.number, changed);
+  else edit.give(at, changed, true);
+  return edit.changes();
 }
 
 // ---- Properties ---------------------------------------------------------------------------
@@ -273,7 +400,7 @@ function setBehaviours(copy, id, runs) {
  */
 function propertyChange(copy, id, change, context) {
   const component = String(change.component);
-  // The selected face's section: its brush, in the face's primitive.
+  // The selected face's section: its brush, of the face's object.
   if (component.startsWith(FACE_SECTION)) {
     const face = component.slice(FACE_SECTION.length);
     const at = context.face?.face === face ? context.face.entity : id;

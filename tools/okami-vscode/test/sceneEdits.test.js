@@ -9,7 +9,8 @@ const { SceneCopy } = require("../sceneCopy");
 const edits = require("../sceneEdits");
 
 const FILE = "scenes/main.scene.toml";
-const FLOOR = 'faces = { top = { type = "material", material = "#tiles.material", uv = { scale = 2.0 } }, left = { type = "lamp", color = [1, 0.5, 0.2] } }';
+const PALETTE = 'palette = { 1 = { type = "material", material = "#tiles.material", uv = { scale = 2.0 } }, 2 = { type = "lamp", color = [1, 0.5, 0.2] } }';
+const FACES = 'faces = [[0, 2, 4], [6, 8, 10], [1, 3, 5], [7, 9, 11]]\nnames = ["top", "bottom", "left", "front"]\nbrush = [1, 0, 2, 0]';
 const COPY = new SceneCopy({
   entities: [
     { id: 0, name: "cube", components: [{ name: "Transform", text: "translation = [0.0, 0.0, 0.0]" }, { name: "MeshDraw", text: 'mesh = "#cube.mesh"\nmaterial = "#cube.material"' }] },
@@ -17,8 +18,8 @@ const COPY = new SceneCopy({
     { id: 2, components: [{ name: "Light", text: "" }] },
     { id: 3, name: "grid", components: [{ name: "VoxelGrid", text: "" }] },
     { id: 4, name: "top (0, 0, 0)", parent: 3, components: [{ name: "BrushOverride", text: 'cell = [0, 0, 0]\nname = "top"' }] },
-    { id: 5, name: "room", components: [{ name: "Csg", text: "" }] },
-    { id: 6, name: "floor", parent: 5, components: [{ name: "CsgShape", text: FLOOR }] },
+    { id: 5, name: "room", components: [{ name: "Csg", text: PALETTE }] },
+    { id: 6, name: "floor", parent: 5, components: [{ name: "Csg", text: "" }, { name: "FaceTopology", text: FACES }] },
     { id: 9, name: "fire", components: [{ name: "ParticleEmitter", text: 'particles = "a.particles.toml"\nvalues = { heat = 1.0 }' }] },
   ],
   parts: {
@@ -108,36 +109,49 @@ test("dropping assets: a scene or mesh placed as a new entity, a material onto o
   for (const refused of [drop("material", "moss.material.toml", 1), drop("material", "moss.material.toml"), drop("scene", FILE), drop("texture", "t.png")]) {
     assert.ok("error" in refused);
   }
-  // On a CSG face: its brush, its uv kept; one of another type's, replaced.
+  // On a CSG face: its brush, its uv kept, new in the object's palette; one of another type's, replaced.
   const top = '{ type = "material", material = "moss.material.toml", uv = { scale = 2 } }';
-  assert.deepEqual(drop("material", "moss.material.toml", 6, "top"), { changes: [field(6, "CsgShape", ["faces", "top"], top)], select: 6 });
+  assert.deepEqual(drop("material", "moss.material.toml", 6, "top"), { changes: [brush(3, top), numbers(3, 0, 2, 0)], select: 6 });
   assert.equal(drop("material", "moss.material.toml", 6, "left").changes[0].value, '{ type = "material", material = "moss.material.toml" }');
   assert.ok("error" in drop("material", "moss.material.toml", 6), "the floor draws no mesh of its own");
 });
 
-test("a face's fields: a brush made, its properties set inside tables, its type changed or taken away", () => {
+/** The room's palette's `number`, and the floor's faces' numbers, set. */
+const brush = (number, value) => field(5, "Csg", ["palette", String(number)], value);
+const numbers = (...all) => field(6, "FaceTopology", ["brush"], `[${all.join(", ")}]`);
+
+test("a face's fields: which brush it has, one of its own made, a brush changed for every face with it", () => {
   const set = (face, key, value) => change(5, { kind: "set", component: `Face: ${face}`, key, value }, { face: { entity: 6, face } });
-  const at = (...path) => ["faces", ...path];
-  assert.deepEqual(set("bottom", "uv.rotation", 90), [field(6, "CsgShape", at("bottom"), '{ type = "material" }'), field(6, "CsgShape", at("bottom", "uv", "rotation"), "90")]);
-  assert.deepEqual(set("top", "uv.offset", [0.5, 0]), [field(6, "CsgShape", at("top", "uv", "offset"), "[0.5, 0]")]);
-  assert.deepEqual(set("top", "uv.scale", null), [field(6, "CsgShape", at("top", "uv", "scale"))]);
-  assert.deepEqual(set("top", "type", "lamp"), [field(6, "CsgShape", at("top"), '{ type = "lamp" }')]);
+  assert.deepEqual(set("bottom", "brush", "2: lamp (1 face)"), [numbers(1, 2, 2, 0)]);
+  assert.deepEqual(set("top", "brush", "object"), [numbers(0, 0, 2, 0)]);
+  assert.deepEqual(set("top", "brush", "make unique"), [brush(3, '{ type = "material", material = "#tiles.material", uv = { scale = 2 } }'), numbers(3, 0, 2, 0)]);
+  assert.equal(set("top", "brush", "9: gone"), null);
+  // Its brush's properties: the palette's, no face's number touched.
+  assert.deepEqual(set("top", "uv.offset", [0.5, 0]), [brush(1, '{ type = "material", material = "#tiles.material", uv = { scale = 2, offset = [0.5, 0] } }')]);
+  assert.deepEqual(set("top", "uv.scale", null), [brush(1, '{ type = "material", material = "#tiles.material" }')], "an emptied table gone too");
+  assert.deepEqual(set("top", "type", "lamp"), [brush(1, '{ type = "lamp" }')]);
   assert.deepEqual(set("top", "type", "material"), [], "the same: nothing to do");
-  assert.deepEqual(set("top", "type", "object"), [field(6, "CsgShape", at("top"))]);
-  assert.deepEqual(change(6, { kind: "remove_component", component: "Face: left" }), [field(6, "CsgShape", at("left"))]);
+  // A face without one gets its own.
+  assert.deepEqual(set("bottom", "uv.rotation", 90), [brush(3, '{ type = "material", uv = { rotation = 90 } }'), numbers(1, 3, 2, 0)]);
+  assert.deepEqual(change(6, { kind: "remove_component", component: "Face: left" }), [numbers(1, 0, 0, 0)]);
   assert.ok("error" in change(6, { kind: "key", component: "Face: left", key: "color", value: 1 }));
-  assert.equal(change(0, { kind: "set", component: "Face: top", key: "emit", value: true }), null, "not a primitive");
+  assert.equal(change(0, { kind: "set", component: "Face: top", key: "emit", value: true }), null, "not a piece");
 });
 
 test("the palette finishes every selected face in one edit, or takes their brushes away", () => {
   const faces = [{ entity: 6, face: "top" }, { entity: 6, vertex: 3 }, { entity: 6, face: "front" }];
-  const stone = edits.setFaceBrushes(COPY, faces, { type: "material", material: "#stone.material" });
-  assert.deepEqual(stone.map((c) => [c.path[1], c.value]), [
-    ["top", '{ type = "material", material = "#stone.material", uv = { scale = 2 } }'],
-    ["front", '{ type = "material", material = "#stone.material" }'],
+  assert.deepEqual(edits.setFaceBrushes(COPY, faces, 2), [numbers(2, 0, 2, 2)], "a number of the object's");
+  assert.equal(edits.setFaceBrushes(COPY, faces, 9), null, "it has no such brush");
+  // A material: the top's uv kept, so two brushes.
+  assert.deepEqual(edits.setFaceBrushes(COPY, faces, { type: "material", material: "#stone.material" }), [
+    brush(3, '{ type = "material", material = "#stone.material", uv = { scale = 2 } }'),
+    brush(4, '{ type = "material", material = "#stone.material" }'),
+    numbers(3, 0, 2, 4),
   ]);
-  assert.equal(edits.setFaceBrushes(COPY, faces.slice(0, 1), { type: "lamp" })[0].value, '{ type = "lamp" }');
-  assert.deepEqual(edits.setFaceBrushes(COPY, faces, null), [field(6, "CsgShape", ["faces", "top"])], "the front has none");
+  // One there already, however it's written: its number.
+  assert.deepEqual(edits.setFaceBrushes(COPY, [faces[2]], { color: [1, 0.5, 0.2], type: "lamp" }), [numbers(1, 0, 2, 2)]);
+  assert.deepEqual(edits.setFaceBrushes(COPY, [{ entity: 6, face: "top" }, { entity: 6, face: "left" }], null), [field(6, "FaceTopology", ["brush"])], "none left: not written");
+  assert.deepEqual(edits.setFaceBrushes(COPY, [faces[2]], null), [], "it has none");
   assert.equal(edits.setFaceBrushes(COPY, [{ entity: 6, vertex: 2 }], null), null, "no face: nothing to write");
-  assert.equal(edits.setFaceBrushes(COPY, [{ entity: 5, face: "top" }], { type: "lamp" }), null, "not a primitive");
+  assert.equal(edits.setFaceBrushes(COPY, [{ entity: 5, face: "top" }], { type: "lamp" }), null, "not a piece");
 });

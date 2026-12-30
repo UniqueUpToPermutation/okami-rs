@@ -145,7 +145,7 @@ pub struct Game<'a> {
     signals: Vec<Choice>,
     /// The words of the enums it defines for the engine's nodes, by what they're for.
     game_enums: Vec<(&'static str, okami_behaviour::Choice)>,
-    voxels: crate::voxel::VoxelTypes,
+    voxels: crate::brush::BrushTypes,
 }
 
 impl<'a> Game<'a> {
@@ -172,8 +172,8 @@ impl<'a> Game<'a> {
     /// A voxel brush type (design/brushes.md §4): the cells painted with
     /// `kind` (by a grid's palette) are its brushes, told what happens to
     /// them by the block `make` makes (it reads
-    /// [`VOXEL_EVENTS`](crate::voxel::VOXEL_EVENTS) and answers with
-    /// descriptions in an `Out<VoxelMade>`); it hears its neighbours'
+    /// [`VOXEL_EVENTS`](crate::brush::VOXEL_EVENTS) and answers with
+    /// descriptions in an `Out<BrushOutputs>`); it hears its neighbours'
     /// changes within `reach` cells (0: none). A factory: the sim, Play and
     /// the editor each make their own.
     /// `.icon(BrushIcon::image("icons.png").cell(0, 0, 4, 2))` puts it in
@@ -183,7 +183,7 @@ impl<'a> Game<'a> {
         kind: &str,
         reach: u32,
         make: impl Fn() -> B + Send + Sync + 'static,
-    ) -> crate::voxel::BrushType<'_> {
+    ) -> crate::brush::BrushType<'_> {
         self.voxels.brush(kind, reach, make);
         self.voxels.brush_type(kind)
     }
@@ -194,18 +194,33 @@ impl<'a> Game<'a> {
         &mut self,
         kind: &str,
         reach: u32,
-        make: impl Fn(&crate::voxel::VoxelEvent) -> Vec<crate::voxel::MadeEntity> + Send + Sync + 'static,
-    ) -> crate::voxel::BrushType<'_> {
+        make: impl Fn(&crate::brush::VoxelEvent) -> Vec<crate::brush::MadeEntity> + Send + Sync + 'static,
+    ) -> crate::brush::BrushType<'_> {
         self.voxels.brush_fn(kind, reach, make);
+        self.voxels.brush_type(kind)
+    }
+
+    /// A voxel brush type made of a function run when a neighbour within
+    /// `reach` changes too, not only when its cell is painted: it answers
+    /// what to make in place of what it made
+    /// ([`Output::Replace`](crate::brush::Output::Replace)), or to leave that
+    /// ([`Output::Keep`](crate::brush::Output::Keep)).
+    pub fn voxel_brush_output(
+        &mut self,
+        kind: &str,
+        reach: u32,
+        run: impl Fn(&crate::brush::VoxelEvent) -> crate::brush::Output + Send + Sync + 'static,
+    ) -> crate::brush::BrushType<'_> {
+        self.voxels.brush_output_of::<crate::brush::Voxels>(kind, reach, run);
         self.voxels.brush_type(kind)
     }
 
     /// A chunk generator: grids with a `C` (the game's component, registered
     /// as any, its settings) have their chunks made by `build` when due
-    /// ([`ChunkSettings::policy`](crate::voxel::ChunkSettings::policy)).
-    pub fn chunk_generator<C: crate::voxel::ChunkSettings>(
+    /// ([`ChunkSettings::policy`](crate::brush::ChunkSettings::policy)).
+    pub fn chunk_generator<C: crate::brush::ChunkSettings>(
         &mut self,
-        build: impl Fn(&C, &crate::voxel::BuildChunk) -> Vec<crate::voxel::MadeEntity> + Send + Sync + 'static,
+        build: impl Fn(&C, &crate::brush::BuildChunk) -> Vec<crate::brush::MadeEntity> + Send + Sync + 'static,
     ) -> &mut Self {
         self.voxels.chunk_generator::<C>(build);
         self
@@ -213,15 +228,15 @@ impl<'a> Game<'a> {
 
     /// A pixel brush type (docs/design/2d.md): as
     /// [`voxel_brush`](Self::voxel_brush), for `PixelGrid`s; its block
-    /// reads [`PIXEL_EVENTS`](crate::voxel::PIXEL_EVENTS) (2D cells) and
-    /// answers in an `Out<VoxelMade>`. `reach` is a square around its cell.
+    /// reads [`PIXEL_EVENTS`](crate::brush::PIXEL_EVENTS) (2D cells) and
+    /// answers in an `Out<BrushOutputs>`. `reach` is a square around its cell.
     pub fn pixel_brush<B: Block>(
         &mut self,
         kind: &str,
         reach: u32,
         make: impl Fn() -> B + Send + Sync + 'static,
-    ) -> crate::voxel::BrushType<'_> {
-        self.voxels.brush_of::<crate::voxel::Pixels, B>(kind, reach, make);
+    ) -> crate::brush::BrushType<'_> {
+        self.voxels.brush_of::<crate::brush::Pixels, B>(kind, reach, make);
         self.voxels.brush_type(kind)
     }
 
@@ -231,7 +246,7 @@ impl<'a> Game<'a> {
     /// the cell's event. The engine has `sprite` and `collider`. `P` is
     /// `Serialize` too: its default is what an editor offers a tile. The
     /// tile's look (a variant, or subtiles) is chosen for it:
-    /// [`Tile::sprite`](crate::voxel::Tile::sprite) draws it.
+    /// [`Tile::sprite`](crate::brush::Tile::sprite) draws it.
     ///
     /// ```ignore
     /// #[derive(serde::Deserialize, serde::Serialize, Default)]
@@ -243,12 +258,12 @@ impl<'a> Game<'a> {
     pub fn pixel_brush_type<P: serde::de::DeserializeOwned + serde::Serialize + Default + 'static>(
         &mut self,
         name: &str,
-        make: impl Fn(&P, &crate::voxel::Tile<'_>, &crate::voxel::PixelEvent) -> Vec<crate::voxel::MadeEntity>
+        make: impl Fn(&P, &crate::brush::Tile<'_>, &crate::brush::PixelEvent) -> Vec<crate::brush::MadeEntity>
         + Send
         + Sync
         + 'static,
     ) -> &mut Self {
-        self.voxels.content_type_of::<crate::voxel::Pixels, P>(name, make);
+        self.voxels.content_type_of::<crate::brush::Pixels, P>(name, make);
         self
     }
 
@@ -256,7 +271,8 @@ impl<'a> Game<'a> {
     /// brush has `type = name` is drawn as, and what it makes. Its other
     /// fields are its properties, read as `P` (missing ones its default's).
     /// What it makes goes under the object, placed in its space, and is
-    /// made again whenever the object is.
+    /// made again when the face, or one across an edge from it, changes
+    /// (another reach: [`face_brush_output`](Self::face_brush_output)).
     ///
     /// ```ignore
     /// #[derive(serde::Deserialize, serde::Serialize, Default)]
@@ -275,25 +291,94 @@ impl<'a> Game<'a> {
         self
     }
 
+    /// A face brush type run when a face within `reach` edges of its own
+    /// changes (0: only its own, for one that doesn't look around): it
+    /// answers what to make in place of what it made
+    /// ([`FaceOutput::Replace`](crate::FaceOutput::Replace)), or to leave that
+    /// ([`FaceOutput::Keep`](crate::FaceOutput::Keep));
+    /// [`Face::change`](crate::Face::change) says why it runs.
+    pub fn face_brush_output<P: serde::Serialize + serde::de::DeserializeOwned + Default + 'static>(
+        &mut self,
+        name: &str,
+        reach: u32,
+        run: impl Fn(&P, &crate::csg::Face<'_>) -> crate::csg::FaceOutput + Send + Sync + 'static,
+    ) -> &mut Self {
+        self.voxels.faces.add_output::<P>(name, reach, run);
+        self
+    }
+
+    /// A point brush type (`[entity.PointBrushes]`: [`elements`](crate::brush::elements)):
+    /// what a point of a mesh whose brush has `type = name` makes. Its other
+    /// fields are its properties, read as `P` (missing ones its default's).
+    /// What it makes goes under the entity with the mesh, placed in its
+    /// space. Run when the point, or one within `reach` edges of it, changes
+    /// (1: those joined to it; 0: only itself), it answers what to make in
+    /// place of what it made, or to keep that.
+    ///
+    /// ```ignore
+    /// #[derive(serde::Deserialize, Default)]
+    /// struct Post { height: f32 }
+    /// game.point_brush_type::<Post>("post", 0, |p, point| {
+    ///     Output::Replace(vec![MadeEntity::new("post").with(Transform::from_translation(point.position)).with(Tall(p.height))])
+    /// });
+    /// ```
+    pub fn point_brush_type<P: serde::de::DeserializeOwned + Default + 'static>(
+        &mut self,
+        name: &str,
+        reach: u32,
+        run: impl Fn(&P, &crate::brush::Point<'_>) -> crate::brush::Output + Send + Sync + 'static,
+    ) -> &mut Self {
+        self.voxels.points.add::<P>(name, reach, run);
+        self
+    }
+
+    /// An edge brush type (`[entity.EdgeBrushes]`): as
+    /// [`point_brush_type`](Self::point_brush_type), of a mesh's edges; those
+    /// within its reach share an end with it (1), or with one that does (2).
+    pub fn edge_brush_type<P: serde::de::DeserializeOwned + Default + 'static>(
+        &mut self,
+        name: &str,
+        reach: u32,
+        run: impl Fn(&P, &crate::brush::Edge<'_>) -> crate::brush::Output + Send + Sync + 'static,
+    ) -> &mut Self {
+        self.voxels.edges.add::<P>(name, reach, run);
+        self
+    }
+
     /// A pixel brush type made of a function: what a cell makes when it's
     /// painted (kept while its neighbours change, gone when it's erased).
     pub fn pixel_brush_fn(
         &mut self,
         kind: &str,
         reach: u32,
-        make: impl Fn(&crate::voxel::PixelEvent) -> Vec<crate::voxel::MadeEntity> + Send + Sync + 'static,
-    ) -> crate::voxel::BrushType<'_> {
-        self.voxels.brush_fn_of::<crate::voxel::Pixels>(kind, reach, make);
+        make: impl Fn(&crate::brush::PixelEvent) -> Vec<crate::brush::MadeEntity> + Send + Sync + 'static,
+    ) -> crate::brush::BrushType<'_> {
+        self.voxels.brush_fn_of::<crate::brush::Pixels>(kind, reach, make);
+        self.voxels.brush_type(kind)
+    }
+
+    /// A pixel brush type made of a function run when a neighbour within
+    /// `reach` changes too, not only when its cell is painted: it answers
+    /// what to make in place of what it made
+    /// ([`Output::Replace`](crate::brush::Output::Replace)), or to leave that
+    /// ([`Output::Keep`](crate::brush::Output::Keep)).
+    pub fn pixel_brush_output(
+        &mut self,
+        kind: &str,
+        reach: u32,
+        run: impl Fn(&crate::brush::PixelEvent) -> crate::brush::Output + Send + Sync + 'static,
+    ) -> crate::brush::BrushType<'_> {
+        self.voxels.brush_output_of::<crate::brush::Pixels>(kind, reach, run);
         self.voxels.brush_type(kind)
     }
 
     /// A pixel grids' chunk generator: as [`chunk_generator`](Self::chunk_generator),
     /// for `PixelGrid`s with a `C`.
-    pub fn pixel_chunk_generator<C: crate::voxel::ChunkSettings>(
+    pub fn pixel_chunk_generator<C: crate::brush::ChunkSettings>(
         &mut self,
-        build: impl Fn(&C, &crate::voxel::BuildPixelChunk) -> Vec<crate::voxel::MadeEntity> + Send + Sync + 'static,
+        build: impl Fn(&C, &crate::brush::BuildPixelChunk) -> Vec<crate::brush::MadeEntity> + Send + Sync + 'static,
     ) -> &mut Self {
-        self.voxels.chunk_generator_of::<C, crate::voxel::Pixels>(build);
+        self.voxels.chunk_generator_of::<C, crate::brush::Pixels>(build);
         self
     }
 
@@ -402,7 +487,7 @@ impl Module for SimModule {
             voxels: {
                 // The engine's content brush types, and what loads brush
                 // sets (content's, if it's there).
-                let mut types = crate::voxel::VoxelTypes::with_engine_types();
+                let mut types = crate::brush::BrushTypes::with_engine_types();
                 types.set_brush_sets(ContentPort::from_engine(&cx.engine()).ok());
                 types
             },
@@ -410,9 +495,9 @@ impl Module for SimModule {
         if let Some(make) = &self.game {
             make(&mut game)?;
         }
-        crate::voxel::note_content_types(game.voxels.content_type_infos());
+        crate::brush::note_content_types(game.voxels.content_type_infos());
         crate::csg::note_face_types(game.voxels.faces.infos());
-        okami_behaviour::declare_signals(crate::voxel::GridSignal::CHOICES.iter().copied().chain(std::mem::take(&mut game.signals)));
+        okami_behaviour::declare_signals(crate::brush::GridSignal::CHOICES.iter().copied().chain(std::mem::take(&mut game.signals)));
         okami_behaviour::declare_game_enums(std::mem::take(&mut game.game_enums));
         if self.settings.paused {
             if self.settings.play {

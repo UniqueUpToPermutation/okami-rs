@@ -4,9 +4,10 @@ use std::collections::HashSet;
 
 use okami_block::{Block, In, Io, Out, Ports};
 use okami_ecs::{Children, Entity, Parent, Query, WorldTransform};
-use okami_sim::{Csg, CsgShape, csg::Operation, object_solid};
+use okami_geometry::{CsgOp, EdgeTopology, Points};
+use okami_sim::{Csg, CsgComposite};
 use okami_visual::{
-    CameraQuery, DebugDraw, TextString, Transform,
+    CameraQuery, DebugDraw, TextString,
     glam::{Mat4, Vec2, Vec3, Vec4},
     skinned_mesh::SkinnedDraw,
     sprite::{Billboard, SpriteDraw},
@@ -35,10 +36,11 @@ const FACE_EDGE: Vec4 = Vec4::new(1.0, 0.95, 0.6, 1.0);
 
 /// What's selected: where, and its sprite (an icon's box is its sprite's).
 type SelectedQuery = Query<(Selected, Option<WorldTransform>, Option<SpriteDraw>)>;
-/// CSG primitives: their shapes, where they are, their objects.
-type CsgShapes = Query<(CsgShape, Option<WorldTransform>, Option<Parent>)>;
-/// CSG objects: their primitives (in order), where they are.
-type CsgObjects = Query<(Csg, Option<Children>, Option<WorldTransform>)>;
+/// Mesh data (CSG primitives', and any other): drawn by their edges; where
+/// they are, how they join their object, which that is.
+type Meshes = Query<(Points, EdgeTopology, Option<WorldTransform>, Option<Csg>, Option<Parent>)>;
+/// CSG objects: their primitives, what they make, where they are.
+type CsgObjects = Query<(Csg, Option<Children>, Option<CsgComposite>, Option<WorldTransform>)>;
 /// What draws a mesh, a sprite or text, and where.
 type Drawn = Query<(
     WorldTransform,
@@ -72,16 +74,12 @@ pub struct Outline {
     pub edited: In<PerTab<Edited>>,
     #[input]
     pub parents: In<Query<(Parent,)>>,
-    /// CSG primitives (drawn as their shapes) and objects (their cutters
+    /// Mesh data (drawn as their edges) and CSG objects (their cutters
     /// drawn when they or one of their primitives is selected).
     #[input]
-    pub csg_shapes: In<CsgShapes>,
+    pub meshes: In<Meshes>,
     #[input]
     pub csg_objects: In<CsgObjects>,
-    /// Primitives where their objects place them: a selected face's
-    /// polygons, from the object's solid built again.
-    #[input]
-    pub csg_placed: In<Query<(CsgShape, Option<Transform>)>>,
     /// The tabs' views: in geometry edit, a selected CSG object gets no box
     /// (its elements are what's edited), only its cutters.
     #[input]
@@ -93,15 +91,13 @@ pub struct Outline {
 impl Outline {
     /// Face number `face` of `primitive` as the solid of `object` has it
     /// (what's left of it once cut): filled and its edges drawn, on top.
-    /// The solid is built again for it (only while a face is selected).
-    fn draw_face(&self, io: &Io, object: Entity, primitive: Entity, face: u8, layer: &mut okami_visual::debug::DebugLayer) {
-        let (objects, placed) = (io.read(self.csg_objects), io.read(self.csg_placed));
-        let (objects, placed) = (objects.view(), placed.view());
-        let Some((csg, children, world)) = objects.get(object) else { return };
+    fn draw_face(&self, io: &Io, object: Entity, primitive: Entity, face: u32, layer: &mut okami_visual::debug::DebugLayer) {
+        let objects = io.read(self.csg_objects);
+        let objects = objects.view();
+        let Some((_, _, Some(composite), world)) = objects.get(object) else { return };
         let world = world.map_or(Mat4::IDENTITY, |w| w.matrix());
-        let children = children.map(|c| c.as_slice()).unwrap_or_default();
-        let solid = object_solid(csg, children, |e| placed.get(e));
-        for polygon in solid.polygons.iter().filter(|p| p.face.primitive == primitive.to_bits() && p.face.face == face) {
+        let ours = |of: okami_geometry::FaceId| of.face == face && composite.child(of.primitive) == Some(primitive);
+        for polygon in composite.solid.polygons.iter().filter(|p| ours(p.face)) {
             let place = |v: glam::DVec3| world.transform_point3(v.as_vec3());
             for [a, b, c] in polygon.triangles() {
                 layer.triangle(place(a), place(b), place(c), FACE_FILL);
@@ -171,8 +167,8 @@ impl Block for Outline {
         let parents = io.read(self.parents);
         let parents = parents.view();
         let selected = io.read(self.selected);
-        let (shapes, objects) = (io.read(self.csg_shapes), io.read(self.csg_objects));
-        let (shapes, objects) = (shapes.view(), objects.view());
+        let (meshes, objects) = (io.read(self.meshes), io.read(self.csg_objects));
+        let (meshes, objects) = (meshes.view(), objects.view());
         let mut draw = io.write(self.draw);
         // CSG objects with something of theirs selected: (object, its scene).
         let mut csg = Vec::new();
@@ -181,10 +177,12 @@ impl Block for Outline {
             let Some(&(_, eye, geometry)) = tabs.iter().find(|(r, ..)| *r == root) else { continue };
             let layer = &mut draw.scene(root).on_top;
             let color = if selected.active { SELECTED_ACTIVE } else { SELECTED };
-            // A CSG primitive: its shape.
-            if let Some((shape, world, parent)) = shapes.get(entity) {
+            let composed = objects.get(entity).is_some_and(|(_, _, composite, _)| composite.is_some());
+            // Mesh data (a CSG primitive's): its edges. An object's are what
+            // it makes: that has a box, as other meshes drawn do.
+            if let Some((points, edges, world, _, parent)) = meshes.get(entity).filter(|_| !composed) {
                 let world = world.map_or(Mat4::IDENTITY, |w| w.matrix());
-                for (a, b) in shape_edges(shape, world) {
+                for (a, b) in mesh_edges(points, edges, world) {
                     layer.line_width(a, b, OUTLINE_WIDTH, color);
                 }
                 if let (Some(face), Some(parent)) = (selected.face, parent) {
@@ -193,7 +191,7 @@ impl Block for Outline {
                 csg.extend(parent.map(|p| (p.get(), root)));
                 continue;
             }
-            if objects.get(entity).is_some() {
+            if composed {
                 csg.push((entity, root));
                 if geometry {
                     continue;
@@ -230,16 +228,16 @@ impl Block for Outline {
         csg.sort();
         csg.dedup();
         for (object, root) in csg {
-            let Some((_, Some(children), _)) = objects.get(object) else { continue };
+            let Some((_, Some(children), ..)) = objects.get(object) else { continue };
             for child in children.iter() {
-                let Some((shape, world, _)) = shapes.get(child) else { continue };
-                let color = match shape.op {
-                    Operation::Union => continue,
-                    Operation::Subtract => SUBTRACT,
-                    Operation::Intersect => INTERSECT,
+                let Some((points, edges, world, Some(csg), _)) = meshes.get(child) else { continue };
+                let color = match csg.op {
+                    CsgOp::Union => continue,
+                    CsgOp::Subtract => SUBTRACT,
+                    CsgOp::Intersect => INTERSECT,
                 };
                 let world = world.map_or(Mat4::IDENTITY, |w| w.matrix());
-                for (a, b) in shape_edges(shape, world) {
+                for (a, b) in mesh_edges(points, edges, world) {
                     draw.scene(root).on_top.line_width(a, b, CUTTER_WIDTH, color);
                 }
             }
@@ -265,12 +263,10 @@ fn sprite_box(sprite: &SpriteDraw, world: Mat4) -> Mat4 {
     world * Mat4::from_rotation_z(sprite.spin) * unit_cube_round(a.min(b), a.max(b))
 }
 
-/// A CSG primitive's edges, placed by `world`: a box's twelve, a wedge's
-/// nine, a mesh's every one.
-fn shape_edges(shape: &CsgShape, world: Mat4) -> Vec<(Vec3, Vec3)> {
-    let primitive = shape.primitive();
-    let corners: Vec<Vec3> = primitive.corners().into_iter().map(|c| world.transform_point3(c)).collect();
-    primitive.edges().into_iter().filter_map(|[a, b]| Some((*corners.get(a)?, *corners.get(b)?))).collect()
+/// Mesh data's edges, placed by `world`.
+fn mesh_edges(points: &Points, edges: &EdgeTopology, world: Mat4) -> Vec<(Vec3, Vec3)> {
+    let at = |point: u32| points.positions.get(point as usize).map(|&p| world.transform_point3(p));
+    (0..edges.len() as u32).filter_map(|edge| edges.ends(edge)).filter_map(|[a, b]| Some((at(a)?, at(b)?))).collect()
 }
 
 #[cfg(test)]
