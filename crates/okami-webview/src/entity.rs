@@ -30,7 +30,7 @@
 use std::collections::BTreeMap;
 
 use egui::{Pos2, Rect, RichText, Ui};
-use okami_ui::{humanize, icons};
+use okami_ui::{humanize, icons, spaced};
 
 use crate::{
     assets::{self, AssetRef, Listing},
@@ -401,7 +401,7 @@ impl EntityView {
         if let Some(rust) = &rust {
             let (glyph, color) = assets::part_glyph(PartKind::Behaviour);
             ui.label(RichText::new(glyph.to_string()).color(color)).on_hover_text("A behaviour, written in Rust");
-            ui.label(RichText::new(&component.name).strong()).on_hover_text(if rust.doc.is_empty() { &rust.name } else { &rust.doc });
+            ui.label(RichText::new(spaced(&component.name)).strong()).on_hover_text(if rust.doc.is_empty() { &rust.name } else { &rust.doc });
             if !rust.type_name.is_empty() {
                 let (at, _) = ui.allocate_exact_size(egui::Vec2::splat(assets::OPEN_BUTTON), egui::Sense::hover());
                 if assets::open_button(ui, at, ui.scope_id().with("open-code"), "Open its code") {
@@ -411,7 +411,12 @@ impl EntityView {
         } else {
             let icon = self.model.as_ref().map_or(PLAIN_ICON, |m| component_icon(m, &component.name));
             ui.label(icon.to_string());
-            ui.label(RichText::new(&component.name).strong());
+            // A CSG face's section has the face's own name, as it is.
+            let name = if component.name.starts_with(FACE_SECTION) { component.name.clone() } else { spaced(&component.name) };
+            let label = ui.label(RichText::new(&name).strong());
+            if name != component.name {
+                label.on_hover_text(RichText::new(&component.name).monospace()); // as files write it
+            }
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let remove = ui.small_button(icons::CLOSE.to_string()).on_hover_text("Remove this component");
@@ -687,7 +692,7 @@ impl EntityView {
             ui.set_width(width.max(240.0));
             egui::ScrollArea::vertical().max_height(300.0).auto_shrink([false, true]).show(ui, |ui| {
                 for name in offered {
-                    if ui.selectable_label(false, format!("{}  {name}", component_icon(model, name))).clicked() {
+                    if ui.selectable_label(false, format!("{}  {}", component_icon(model, name), spaced(name))).clicked() {
                         picked = Some(name.clone());
                     }
                 }
@@ -699,6 +704,9 @@ impl EntityView {
     }
 }
 
+/// What the section of a CSG face is called, before the face's name.
+const FACE_SECTION: &str = "Face: ";
+
 /// The icon of a component without one of its own (`symbol-misc`).
 const PLAIN_ICON: char = '\u{EB63}';
 
@@ -708,7 +716,7 @@ fn component_icon(model: &EntityModel, name: &str) -> char {
     if name == "Behaviour" {
         return assets::part_glyph(PartKind::Behaviour).0;
     }
-    let name = if name.starts_with("Face: ") { "FaceTopology" } else { name };
+    let name = if name.starts_with(FACE_SECTION) { "FaceTopology" } else { name };
     model.component_icons.get(name).and_then(|icon| icons::by_name(icon)).unwrap_or(PLAIN_ICON)
 }
 

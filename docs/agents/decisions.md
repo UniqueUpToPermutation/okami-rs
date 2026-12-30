@@ -4770,3 +4770,10 @@ for mesh data, which the file has and Properties hides. Owner: nothing for a
 component without settings; mesh data says how much there is. `ready`'s
 `defaults` now lists a component whose defaults are known and empty, which is
 how the panel tells it from one registered without defaults.
+
+## 2026-12-30: Component names are shown in words
+
+Owner: spaces between the capitals of component names. Only how the panel draws
+them (headers, *Add component*, the Rust half of *Add behaviour*): files, messages
+and code keep `MeshDraw`, which shows on hover. A graph's and a CSG face's names
+are the scene's own and stay as written.

@@ -543,10 +543,13 @@ pub fn behaviour_field(ui: &mut Ui, salt: &str, offered: &[crate::entity::Offere
             let wanted = filter.to_lowercase();
             egui::ScrollArea::vertical().max_height(300.0).auto_shrink([false, true]).show(ui, |ui| {
                 for (rust, heading) in [(false, "In this scene"), (true, "In Rust")] {
+                    // A Rust type's name in words, found by either.
+                    let label = |o: &crate::entity::Offered| if o.rust { okami_ui::spaced(&o.name) } else { o.name.clone() };
+                    let found = |name: &str| name.to_lowercase().contains(&wanted);
                     let shown: Vec<_> = offered
                         .iter()
                         .enumerate()
-                        .filter(|(_, o)| o.rust == rust && (wanted.is_empty() || o.name.to_lowercase().contains(&wanted)))
+                        .filter(|(_, o)| o.rust == rust && (found(&o.name) || found(&label(o))))
                         .collect();
                     if shown.is_empty() {
                         continue;
@@ -555,7 +558,7 @@ pub fn behaviour_field(ui: &mut Ui, salt: &str, offered: &[crate::entity::Offere
                     ui.horizontal_wrapped(|ui| {
                         ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
                         for (i, one) in shown {
-                            if part_row(ui, &one.tip, PartKind::Behaviour, &one.name, false, 160.0).clicked() {
+                            if part_row(ui, &one.tip, PartKind::Behaviour, &label(one), false, 160.0).clicked() {
                                 chosen = Some(i);
                             }
                         }

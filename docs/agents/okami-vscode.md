@@ -1670,6 +1670,8 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   how much there is ("8 points, edited in the viewport"); one with nothing to
   set (its `defaults` an empty list: `Client`, `PointBvh`) is its name alone,
   with no arrow; one whose defaults aren't known says so.
+  Component names are shown in words (`okami_ui::spaced`: `MeshDraw` as "Mesh
+  Draw", `Collider2D` as "Collider 2D"), the name files use on hover.
   **Each component has an icon**, before its name and in *Add component*
   (`ready { component_icons }`, from `ComponentRegistry::set_icon`, a Codicon's
   name; `entity.rs`'s `component_icon`): a new component of the engine's needs one
