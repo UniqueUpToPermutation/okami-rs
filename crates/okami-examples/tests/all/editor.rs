@@ -96,12 +96,15 @@ fn session() -> Session {
     session
 }
 
+/// Entities with an `Orbit`, neither drawn nor given a mesh yet.
+type Bare = okami_ecs::Query<(okami_examples::Orbit, okami_ecs::Without<okami_visual::static_mesh::MeshDraw>, okami_ecs::Without<okami_geometry::Points>)>;
+
 /// Gives every entity with an `Orbit` that draws nothing a
 /// pyramid's mesh data, as a game's block may.
 #[derive(okami_block::Ports, Default)]
 struct MeshOfItsOwn {
     #[input]
-    orbits: okami_block::In<okami_ecs::Query<(okami_examples::Orbit, okami_ecs::Without<okami_visual::static_mesh::MeshDraw>, okami_ecs::Without<okami_geometry::Points>)>>,
+    orbits: okami_block::In<Bare>,
     #[output(initial = okami_ecs::Store::derived())]
     points: okami_block::Out<okami_ecs::Store<okami_geometry::Points>>,
     #[output(initial = okami_ecs::Store::derived())]
