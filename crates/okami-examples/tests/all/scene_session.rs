@@ -301,8 +301,16 @@ fn copied(s: &mut Opened) {
 
 fn played(s: &mut Opened) {
     let (before, count) = (s.session.edited_scene(), s.session.len());
+    let entities: Vec<Entity> = before.order.iter().map(|id| s.at(id.0)).collect();
     assert!(s.session.play());
+    s.session.render().unwrap(); // (its step is back: the world is still)
+    s.session.render().unwrap();
+    assert!(entities.iter().all(|&e| s.session.world().is_excluded(e)), "the edited scene stands aside");
+    assert!(!entities.contains(&s.session.entity(0).expect("the play's own")));
+    let during = s.session.world().len();
     s.session.stop_play();
+    assert!(s.session.world().len() < during, "the play's copy is gone");
+    assert_eq!(before.order.iter().map(|id| s.at(id.0)).collect::<Vec<_>>(), entities, "the same entities, not made again");
     s.session.render().unwrap();
     assert_eq!((s.session.edited_scene(), s.session.len()), (before, count));
     assert_eq!(s.get::<MeshDraw>(CUBE).unwrap().color.to_array(), [0.0, 1.0, 0.0, 1.0]);

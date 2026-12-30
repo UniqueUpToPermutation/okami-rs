@@ -426,8 +426,9 @@ editor's Parallel phase is skipped and the editor **forwards**
 (design/editor-blocks.md §4). By `PlayPhase`, one a step:
 
 - **Starting** (▶; "can't play" if the program has no play workstream):
-  `apply edits` places the scene as a game does (no playhead values,
-  no icons). **Handing**: `view` mails its view to `play view`
+  `apply edits` places a copy of the scene as a game does (no playhead
+  values, no icons) and sets the edited one aside (`Disabled` on its root,
+  left out of the play: `other_tabs`). **Handing**: `view` mails its view to `play view`
   (`VIEW_HANDOVER`; the view starts through the scene's camera); `publish
   frame` restarts the world's change tracks and mails `PlayMail::Start`.
 - **On**: Parallel skipped. `play view` orbits as `view` does (from where
@@ -444,8 +445,8 @@ editor's Parallel phase is skipped and the editor **forwards**
   back with their deltas, appended to the frames'.
 - **StopAsked** (■): held input let go (the keys by `Focused(false)`), `PlayMail::Stop`. **Stopping**:
   until the stop's step is back (its delta despawns what played).
-  **Stopped**: change tracks restart, the scene is made again from the
-  text, `view` takes the orbit camera where Play left it, through the
+  **Stopped**: change tracks restart, the edited scene is shown again (the
+  same entities, what tools and playhead made of them too), `view` takes the orbit camera where Play left it, through the
   scene's camera if it was before ▶. `playing { on }` is said each way.
 
 **`dump`** (the world as a scene file, `dumped { text, warnings }`):
@@ -454,7 +455,7 @@ alone; `okami_sim::play::dump_scene`); while it's the play's (**On**) it
 sets `DUMP_PLAY`, `publish frame` mails `PlayMail::Dump` before the step,
 the play's `AwaitPlay` dumps between steps and `PlayPublish` sends it back
 in that step's `PlayFrame::dump`, which `await editor` says as `dumped`.
-Asked while stopping, it waits (held) and dumps the scene made again.
+Asked while stopping, it waits (held) and dumps the edited scene.
 
 Tested end to end in okami-examples' `tests/all/editor_helper.rs` and by
 `Session` in `tests/all/editor.rs`.

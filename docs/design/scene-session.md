@@ -1,7 +1,7 @@
 # Design: the editor holds the scene
 
-**Status:** steps 1 and 2 built (2026-12-29), tested in the repository but not yet tried by hand in VS Code: the helper's blocks
-(`tests/all/scene_session.rs` in okami-examples), the `CustomDocument`, the panels. Next: 3 and 4. Replaces decision E5 of [scene-editor.md](scene-editor.md) ("the `.scene.toml` is the
+**Status:** steps 1 to 3 built, and ▶ and ■ of step 4 (2026-12-29), tested in the repository but not yet tried by hand in VS Code: the helper's blocks
+(`tests/all/scene_session.rs` in okami-examples), the `CustomDocument`, the panels. Next: `sceneText.js` deleted. Replaces decision E5 of [scene-editor.md](scene-editor.md) ("the `.scene.toml` is the
 truth") while a scene is open, and `SceneCommand::Scene`/`Components` with their `text`.
 
 ## Owner's brief (2026-12-29)
@@ -101,7 +101,13 @@ loses at most the last moment's edits, and the undo list.
 
 ## 8. Play
 
-▶ takes a `Snapshot` of the scene and ■ loads it, so entities keep their ids and the undo list holds.
+▶ gives the game a copy of the scene, placed as a game places it, and the edited one stands aside: in the world as it is, not drawn, left
+out of the play as another tab's scene is. ■ takes the copy away and shows the edited one again, so its entities keep their ids, its
+particles go on and the undo list holds. (Planned first as a `Snapshot` of the edited entities, which the
+game would then play with the editor's things on them; decisions.md.)
+
+So while playing the world has both. Blocks don't notice: queries leave the edited one out. What reads a storage whole
+(`World::storage`, `entities`) checks `is_left_out`; tests use `Session::all`.
 
 ## 9. What this costs
 
@@ -118,7 +124,7 @@ those edits becoming the helper's.
    `CustomDocument`; the Scene panel, Properties, gizmo and tools on it; undo. (Undo comes with the first step: a `CustomDocument` has none of
    its own, so Ctrl+Z would be gone until then.)
 2. Tracks, animations, machines and behaviours; their three views.
-3. Prefabs, grids and overrides made again alone. Nothing makes the scene again: the hidden swap and the emitters' hand-over go.
-4. ▶ and ■ by snapshot. `sceneText.js` deleted.
+3. Prefabs, grids and overrides made again alone. Nothing makes the scene again: the hidden swap and the emitters' hand-over go. **Built.**
+4. ▶ and ■ without making the scene again (§8): **built**. `sceneText.js` deleted: to do.
 
 Until step 2 the Timeline, State Machines and Behaviours would have nothing to edit, so 1 and 2 are merged together.

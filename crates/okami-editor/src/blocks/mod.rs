@@ -46,14 +46,15 @@
 //! ```
 //!
 //! **During Play the world is the play's, and the editor forwards** (§4):
-//! on ▶ the scene is made again from its text, and once it's in the world
-//! the play starts on it. From then until the stop's step has come back,
+//! on ▶ the scene is placed as the game places it, beside the edited one
+//! (which stands aside: not drawn, left out of the play), and once it's in
+//! the world the play starts on it. From then until the stop's step has come back,
 //! the editor's Parallel phase is skipped (`RUN_PARALLEL`): nothing of the
 //! editor's touches the world. Begin and End still run: the viewport's
 //! input goes to the game, the view (orbiting, or through the scene's
 //! camera) and the steps to the play by mail, the play's deltas and the
-//! frames on. On ■ the play clears what it played and the editor makes
-//! the scene again from its text.
+//! frames on. On ■ the play clears what it played and the editor shows
+//! the edited scene again, as it was.
 //!
 //! **One frame is drawn at a time:** a delta goes to the renderer only once
 //! the last frame came back. **Paced by change:** 60 frames a second for 2
@@ -203,9 +204,9 @@ pub enum PlayPhase {
     /// Editing.
     #[default]
     Off,
-    /// ▶ this step: the scene is made again from its text.
+    /// ▶ this step: the scene is placed for the play, the edited one aside.
     Starting,
-    /// The scene made again is in the world: the view finds its camera;
+    /// The play's scene is in the world: the view finds its camera;
     /// after this step's database store, the play is told to start.
     Handing,
     /// Playing: the world is the play's (the editor's Parallel phase is skipped).
@@ -214,8 +215,8 @@ pub enum PlayPhase {
     StopAsked,
     /// Waiting for the play's last step (the world is the play's until it's back).
     Stopping,
-    /// The play has stopped: the world is the editor's again; the scene is
-    /// made again from its text.
+    /// The play has stopped: the world is the editor's again; the edited
+    /// scene is shown again.
     Stopped,
 }
 

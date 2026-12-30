@@ -383,10 +383,9 @@ impl Block for View {
 
             // The scene's camera: found again for a new text (but while the
             // play has the world: the one it started with).
-            if std::mem::replace(&mut state.generation, edited.generation) != edited.generation {
-                if state.generation == 1 {
-                    state.home_pending = true; // the first text
-                }
+            let shown = std::mem::replace(&mut state.generation, edited.generation);
+            if shown != edited.generation {
+                state.home_pending |= shown == 0; // the first scene
                 state.scene_camera = None;
             }
             state.scene_camera = state.find_camera(&edited, &cameras, &scene);

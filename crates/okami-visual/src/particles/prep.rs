@@ -62,11 +62,9 @@ const PARTICLE_SIZE: u64 = 64;
 /// drawn with the effect's `sprite` material, oldest first; the emitters blended ones last, back to front. Output `list`
 /// (tag [`PARTICLE_DRAWS`]). They move by their scene's time: not at all
 /// while it stands; or by the renderer's own clock
-/// ([`TimeFrom::Renderer`]: a scene being edited), where a scene placed
-/// again by an edit goes on with the particles it had, and an effect that
-/// is only a burst comes again. Emitters whose effect or material has no backend yet wait for it.
-/// So do those of a scene that isn't drawn (its root
-/// [`Disabled`]), as an edit's is until it takes the old one's place.
+/// ([`TimeFrom::Renderer`]: a scene being edited), where an effect that is
+/// only a burst comes again. Emitters whose effect or material has no backend yet wait for it.
+/// So do those of a scene that isn't drawn (its root [`Disabled`]).
 /// They aren't culled by the camera.
 #[derive(Ports, Default)]
 pub struct ParticlePrep {
@@ -277,8 +275,7 @@ impl Block for ParticlePrep {
         let Some(frame) = &*frame else { return };
         let emitters = io.read(self.emitters);
         let emitters = emitters.view();
-        let mut gone: Vec<Emission> =
-            self.emissions.extract_if(|&entity, _| emitters.get(entity).is_none()).map(|(_, emission)| emission).collect();
+        self.emissions.retain(|&entity, _| emitters.get(entity).is_some());
         if emitters.iter().next().is_none() {
             return;
         }
@@ -301,8 +298,7 @@ impl Block for ParticlePrep {
         let disabled = io.read(self.disabled);
         let disabled = disabled.view();
         for (entity, (emitter, transform, values)) in emitters.iter() {
-            // Not drawn: nothing begun either. An edit's new scene is there a
-            // few frames before the old one goes, whose particles it takes over.
+            // Not drawn: nothing begun either.
             if disabled.get(parents.scene_of(entity)).is_some() {
                 continue;
             }
@@ -326,18 +322,6 @@ impl Block for ParticlePrep {
             let scene = globals.get(parents.scene_of(entity)).or_else(|| globals.iter().next().map(|(_, found)| found));
             let time = scene.as_ref().map_or(0.0, |(scene, _)| frame.time(scene));
             let live = scene.is_some_and(|(scene, _)| scene.time_from == TimeFrom::Renderer);
-            // An edit placed the scene again: the nearest one that went, of
-            // the same effect, was this one.
-            if live && !self.emissions.contains_key(&entity) {
-                let from = |e: &Emission| e.last.map_or(f32::MAX, |(_, at)| at.distance_squared(place));
-                let same = gone.iter().enumerate().filter(|(_, e)| e.system == emitter.particles.key());
-                if let Some((nearest, _)) = same.min_by(|(_, a), (_, b)| from(a).total_cmp(&from(b))) {
-                    let mut old = gone.swap_remove(nearest);
-                    // (Moved at once: none are born on the way.)
-                    old.last = old.last.map(|(time, _)| (time, place));
-                    self.emissions.insert(entity, old);
-                }
-            }
             // Another effect: its own particles, from none.
             if self.emissions.get(&entity).is_some_and(|e| e.system != emitter.particles.key()) {
                 self.emissions.remove(&entity);

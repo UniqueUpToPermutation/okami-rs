@@ -896,7 +896,7 @@ impl Session {
         Err("no dump came back".into())
     }
 
-    /// ■: steps until the play has stopped, and the scene is made again.
+    /// ■: steps until the play has stopped, and the edited scene is back.
     pub fn stop_play(&mut self) {
         let mut said = self.command(SceneCommand::Play { on: false });
         for _ in 0..100 {
@@ -917,6 +917,14 @@ impl Session {
             Some(at.instance) == edited.root && at.index as usize == index
         });
         found.map(|(e, _)| e).filter(|_| index < edited.entities)
+    }
+
+    /// The entities with a `T` that aren't left out ([`World::is_excluded`]): while
+    /// playing, the play's, not those of the edited scene, which stands aside.
+    pub fn all<T: okami_ecs::Component>(&self) -> Vec<Entity> {
+        let world = self.world();
+        let all = world.storage::<T>().map_or(&[][..], |all| all.entities());
+        all.iter().copied().filter(|&e| !world.is_excluded(e)).collect()
     }
 
     /// How many entities the file has (as last loaded).

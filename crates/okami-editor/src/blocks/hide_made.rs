@@ -61,8 +61,7 @@ fn csg_of_index(root: Entity, index: usize, indices: &Query<(PrefabIndex,)>, par
 /// to the `csg keeper` ([`HIDE_BRUSH_MADE`]), which hides what it makes for
 /// them as it makes it, so a rebuild (a gizmo drag, an edit) never shows
 /// them for a frame. The object is found by the selection's place in the
-/// file ([`SelectionState`]), at once after the scene is placed again. Not while playing: the
-/// world is the game's then, and made again from the text after.
+/// file ([`SelectionState`]). Not while playing: the world is the game's then.
 #[derive(Ports, Default)]
 pub struct HideMade {
     #[input(requests = COMMANDS)]

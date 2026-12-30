@@ -184,8 +184,8 @@ fn lit(image: &Image, background: [u8; 3]) -> usize {
 
 /// On the renderer's clock an effect plays though nobody tells the renderer
 /// anything, and its picture is said to be animated; a scene of its own
-/// clock's stands still. Its emitter placed again (an edit places its scene
-/// anew), it goes on with the particles it had.
+/// clock's stands still. Its emitter changed (an edit puts the component
+/// there anew), it goes on with the particles it had.
 #[test]
 fn the_renderers_clock_plays_by_itself() {
     let mut r = Rendering::new();
@@ -211,9 +211,9 @@ fn the_renderers_clock_plays_by_itself() {
     let played = scene(&mut delta, &mut spawn, black, "played");
     let looked_at = scene(&mut delta, &mut spawn, black, "looked at");
     delta.set(looked_at, RenderSceneGlobals { time_from: TimeFrom::Renderer, clear_color: black, ..Default::default() });
-    let old = spawn();
+    let edited = spawn();
     place(&mut delta, spawn(), played);
-    place(&mut delta, old, looked_at);
+    place(&mut delta, edited, looked_at);
     r.step(delta);
 
     let start = Instant::now();
@@ -228,8 +228,7 @@ fn the_renderers_clock_plays_by_itself() {
     assert!(playing > 20 && images[1].animated, "{playing}");
 
     let mut delta = RenderDelta::default();
-    delta.despawn(old);
-    place(&mut delta, spawn(), looked_at);
+    delta.set(edited, ParticleEmitter { rate: Some(400.0), ..emitter.clone() });
     let images = r.step(delta);
     assert!(lit(&images[1], [0; 3]) > playing / 2, "{} of {playing}", lit(&images[1], [0; 3]));
 }

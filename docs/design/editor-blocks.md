@@ -245,8 +245,8 @@ keeps its cases (a text drawn, Home, the gizmo's drags, the rings, the
 scale handles, a refused text, tracks at the playhead) and
 `editor_helper.rs` its end-to-end run (Play included: the game hears the
 size, a press, a key, a resize, loses the mouse and gets it back). Added:
-in Play the world holds the scene made again from its text, without the
-editor's icons, and after ■ the text's scene again with them; the play
+in Play the world holds a copy of the scene (scene-session.md §8), without the
+editor's icons, and after ■ the edited scene again with them; the play
 places the editor's camera as told, looks through the scene's camera, and
 gives the `ViewCamera` back on stop (okami-sim `tests/play.rs`); a Begin
 skipping the Parallel phase (okami-block `tests/phases.rs`).

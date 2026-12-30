@@ -416,7 +416,7 @@ impl Block for AwaitEditor {
                         // The played world, as its next step begins.
                         PlayPhase::On if self.playing.as_deref() == Some(&tab) => *io.write(self.dump_play) = true,
                         // Another tab's, or stopping: once the world is
-                        // the editor's again (the scene made again).
+                        // the editor's again (the edited scene back).
                         phase if phase.away() => self.held.push(TabCommand { tab, command: SceneCommand::Dump }),
                         // Begin runs alone: the world is still. The tab's
                         // scene (none yet: nothing).

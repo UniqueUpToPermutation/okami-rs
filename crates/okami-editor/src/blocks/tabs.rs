@@ -154,10 +154,14 @@ pub fn tab_scene(world: &okami_ecs::World, id: &str) -> Option<Entity> {
 }
 
 /// What a play of tab `playing` leaves alone: every other tab, its entity
-/// and its scene (by their roots: a tab's entity is a root of its own).
+/// and its scene (by their roots: a tab's entity is a root of its own), and
+/// the played tab's own scene, which stands aside while a copy of it plays.
 pub fn other_tabs(world: &okami_ecs::World, playing: &str) -> Vec<Entity> {
     let Some(tabs) = world.storage::<EditorTab>() else { return Vec::new() };
     let others = tabs.iter().filter(|(_, tab)| tab.id != playing).map(|(e, _)| e);
-    others.flat_map(|tab| std::iter::once(tab).chain(world.get::<super::EditedSceneState>(tab).and_then(|s| s.edited().root))).collect()
+    let played = tab_scene(world, playing);
+    let roots = world.storage::<super::EditedRoot>();
+    let scenes = roots.iter().flat_map(|roots| roots.iter()).map(|(e, _)| e).filter(|&root| Some(root) != played);
+    others.chain(scenes).collect()
 }
 

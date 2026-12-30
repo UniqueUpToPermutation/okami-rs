@@ -1219,7 +1219,7 @@ fn components_are_put_on_their_entities(session: &mut Session) {
     assert!(session.play());
     session.stop_play();
     session.render().unwrap();
-    assert_eq!(color(session), [0.0, 1.0, 0.0, 1.0], "the edit, though the scene was made again");
+    assert_eq!(color(session), [0.0, 1.0, 0.0, 1.0], "the edit, there through the play");
 
     // Taken away: off its entity, with its icon; nothing is made again.
     let before = all(session);
@@ -1336,7 +1336,12 @@ fn icons_show(session: &mut Session) {
     }
     assert_eq!(session.scene(&scene), Ok(3));
 
-    let sprites = |s: &Session| s.world().storage::<SpriteDraw>().map_or(0, |s| s.len());
+    // (Of the play's scene while it plays: the edited one stands aside.)
+    fn count<T: okami_ecs::Component>(s: &Session) -> usize {
+        let world = s.world();
+        world.storage::<T>().map_or(0, |all| all.iter().filter(|(e, _)| !world.is_excluded(*e)).count())
+    }
+    let sprites = count::<SpriteDraw>;
     // Home: the view is the scene camera's (no icon for it), not 1.5 off,
     // right at the edge of "near".
     session.home();
@@ -1344,12 +1349,12 @@ fn icons_show(session: &mut Session) {
     assert_eq!(sprites(session), 1);
     assert!(session.play(), "it plays");
     session.render().unwrap();
-    let names = |s: &Session| s.world().storage::<okami_ecs::Name>().map_or(0, |n| n.len());
-    assert_eq!(names(session), 3, "the scene, made again from its text, is the play's");
+    let names = count::<okami_ecs::Name>;
+    assert_eq!(names(session), 3, "a copy of the scene is the play's");
     assert_eq!(sprites(session), 0, "the game gets no sprite for its icon");
     session.stop_play();
     session.render().unwrap();
-    assert_eq!(names(session), 3, "made again from its text");
+    assert_eq!(names(session), 3, "the edited one again");
     assert_eq!(sprites(session), 1, "back");
 }
 
@@ -1424,8 +1429,8 @@ fn visualizers_in_play(session: &mut Session) {
 /// `dump`: the world as a scene file, flat; during Play the played world,
 /// as the game left it; and the dump loads again.
 /// A scene's voxel grid makes its brushes in the editor (the game's brush
-/// types run there too); ▶ plays them as they are (not made twice), ■
-/// makes them again from the text.
+/// types run there too); ▶ plays a copy (each made once), ■ shows the
+/// edited ones again.
 fn voxels_in_the_editor_and_play(session: &mut Session) {
     use okami_sim::voxel::{BrushMade, VoxelGrid};
     use okami_visual::glam::{IVec3, UVec3, Vec3};
@@ -1451,7 +1456,8 @@ fn voxels_in_the_editor_and_play(session: &mut Session) {
     let boxes = |session: &mut Session| {
         session.render().unwrap();
         let world = session.world();
-        world.entities().filter(|&e| world.get::<BrushMade>(e).is_some()).count()
+        // (While playing, the play's: the edited scene stands aside.)
+        world.entities().filter(|&e| world.get::<BrushMade>(e).is_some() && !world.is_excluded(e)).count()
     };
     assert_eq!(boxes(session), 3, "made in the editor");
     assert_eq!(boxes(session), 3);
@@ -1471,11 +1477,11 @@ fn voxels_in_the_editor_and_play(session: &mut Session) {
     assert!(session.play(), "it plays");
     for _ in 0..10 {
         thread::sleep(Duration::from_millis(10));
-        assert_eq!(boxes(session), 3, "played as they are");
+        assert_eq!(boxes(session), 3, "each made once");
     }
     session.stop_play();
     for _ in 0..3 {
-        assert_eq!(boxes(session), 3, "made again from the text");
+        assert_eq!(boxes(session), 3, "the edited ones");
     }
     assert_eq!(raised(session), 3.0);
 }

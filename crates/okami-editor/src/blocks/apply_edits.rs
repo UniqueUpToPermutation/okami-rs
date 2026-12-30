@@ -51,8 +51,15 @@ pub struct EditedSceneState {
     /// It's edited here, and VS Code told what it is; not a text VS Code
     /// has and sends whole (`scene`, `components`).
     ours: bool,
-    /// Its place in the edits made: a root of each.
+    /// Which of the tab's roots it shows: its scene's, or the play's.
     generation: u64,
+    /// The roots made: the next one's generation.
+    made: u64,
+    /// While the tab plays, its scene's own root's: left as it is, not
+    /// drawn, until the play stops.
+    aside: Option<u64>,
+    /// The scene changed while the world was the play's: it's to follow.
+    behind: bool,
     edited: Edited,
     /// The tools' edits done ([`ToolEditsState::count`]).
     tools: u64,
@@ -103,9 +110,11 @@ impl okami_ecs::Component for EditedRoot {}
 /// An entity whose `PrefabInstance`, brush override or generating component
 /// changed is made again, with what's under it: those have made entities.
 ///
-/// On ▶ the scene is placed as a game places it (a [`PrefabInstance`], its
-/// own top entity the root if it has one), and on ■ put back in the world as
-/// it was. Edits while playing are refused.
+/// On ▶ the game gets the scene placed as it places one (a
+/// [`PrefabInstance`], its own top entity the root if it has one), and the
+/// edited one stands aside: in the world as it is, not drawn, left out of the
+/// play as another tab's is. On ■ it's shown again, the same entities, and the
+/// play's root goes. Edits while playing are refused.
 #[derive(Ports)]
 pub struct ApplyEdits {
     load: LoadContext,
@@ -276,7 +285,8 @@ impl ApplyEdits {
     /// A root of the tab's next generation, shown by the tab. `played`: for
     /// Play, so not marked as edited.
     fn root(&self, io: &Io, (tab, id): (Entity, &str), state: &mut EditedSceneState, played: bool) -> Entity {
-        state.generation += 1;
+        state.made += 1;
+        state.generation = state.made;
         let root = io.write(self.spawn).spawn();
         io.write(self.root_marks).set(root, EditedRoot { tab, generation: state.generation });
         if !played {
@@ -289,10 +299,14 @@ impl ApplyEdits {
         if state.hidden {
             io.write(self.disabled).set(root, Disabled {});
         }
-        io.write(self.shows).set(tab, View { target: target_name(id), shows: Some(root) });
+        self.show(io, (tab, id), root);
         // The tab draws from now on (`Disabled` till it had a scene).
         io.write(self.disabled).remove(tab);
         root
+    }
+
+    fn show(&self, io: &Io, (tab, id): (Entity, &str), root: Entity) {
+        io.write(self.shows).set(tab, View { target: target_name(id), shows: Some(root) });
     }
 
     /// Place the scene as a game would, to be played.
@@ -303,13 +317,12 @@ impl ApplyEdits {
         let root = self.root(io, tab, state, true);
         io.write(self.prefabs).set(root, PrefabInstance::new(scene.clone()));
         self.played.push_back(scene);
-        state.placed = Arc::default();
     }
 
     /// Bring the world from `state.placed` to `state.scene`, whose data is
     /// `data`: only what differs. `root`: the scene's (`None`: a new one,
     /// with everything). `renumber`: its ids are places in the text from now on.
-    fn sync(&self, io: &Io, tab: (Entity, &str), state: &mut EditedSceneState, data: &DynamicDelta, root: Option<Entity>, renumber: bool) {
+    fn sync(&self, io: &Io, tab: (Entity, &str), state: &mut EditedSceneState, data: &DynamicDelta, root: Option<Entity>, renumber: bool) -> Entity {
         let registry = ComponentRegistry::global().read().unwrap_or_else(|p| p.into_inner());
         let indices = io.read(self.indices);
         let scene = state.scene.clone();
@@ -455,6 +468,7 @@ impl ApplyEdits {
             state.scene = Arc::new(scene.renumbered(&to));
         }
         state.placed = state.scene.clone();
+        root
     }
 }
 
@@ -511,6 +525,18 @@ impl Block for ApplyEdits {
                 let ours = EditedRoot { tab, generation: state.generation };
                 roots.iter().find(|(_, (root, _))| **root == ours).map(|(e, _)| e)
             };
+            // The world is the editor's in the steps ▶ and ■ come in: edits
+            // of those are the scene's.
+            let playing = matches!(phase, PlayPhase::Handing | PlayPhase::On | PlayPhase::StopAsked | PlayPhase::Stopping);
+            if phase == PlayPhase::Stopped && let Some(aside) = state.aside.take() {
+                state.generation = aside;
+                if let Some(root) = root_of(&state) {
+                    self.show(io, (tab, id), root);
+                    if !state.hidden {
+                        io.write(self.disabled).remove(root);
+                    }
+                }
+            }
             let mut checked: Option<(Prefab, DynamicDelta)> = None;
             let (mut closed, mut anew, mut renumber, mut opened) = (false, false, false, false);
             let mut errors: Vec<SceneEvent> = Vec::new();
@@ -518,7 +544,7 @@ impl Block for ApplyEdits {
             // The tools', of the last step.
             if let Some(ToolEditsState { count, events: did }) = tool_edits.filter(|t| t.count != state.tools) {
                 state.tools = *count;
-                if state.open && !phase.playing() {
+                if state.open && !playing {
                     let at = playhead.map(|p| tools::At { animation: p.animation().map(str::to_owned), time: p.time() }).unwrap_or_default();
                     let refused = self.take_tools(io, &mut state, &mut checked, did, &at).err();
                     errors.extend(refused.map(|message| SceneEvent::Refused { message }));
@@ -601,7 +627,7 @@ impl Block for ApplyEdits {
                         }));
                         continue;
                     }
-                    SceneCommand::Edit { .. } | SceneCommand::Paste { .. } | SceneCommand::Undo | SceneCommand::Redo if phase.playing() => {
+                    SceneCommand::Edit { .. } | SceneCommand::Paste { .. } | SceneCommand::Undo | SceneCommand::Redo if playing => {
                         Err("the scene is playing: stop it to edit".into())
                     }
                     SceneCommand::Edit { step, changes } => wire::changes(changes)
@@ -628,22 +654,33 @@ impl Block for ApplyEdits {
                 continue;
             }
 
-            // Made again: on ▶ (as the game places it), and once the play stops.
-            let restart = matches!(phase, PlayPhase::Starting | PlayPhase::Stopped);
-            if state.open && (restart || (checked.is_some() && !phase.playing())) {
-                let old = root_of(&state);
+            state.behind |= checked.is_some();
+            let start = phase == PlayPhase::Starting && state.open;
+            if !playing && (state.behind || start) {
                 let loaded = checked.take().map_or_else(|| self.check(state.path.as_deref(), &state.scene), Ok);
                 match loaded {
-                    Ok(loaded) if phase == PlayPhase::Starting => self.place(io, (tab, id), &mut state, loaded),
-                    Ok((_, data)) => {
-                        let root = old.filter(|_| !anew && !restart);
-                        self.sync(io, (tab, id), &mut state, &data, root, renumber);
+                    Ok((front, data)) => {
+                        let mut root = root_of(&state);
+                        if state.behind {
+                            let old = root.filter(|_| !anew);
+                            // (A text's entities are always numbered by their places.)
+                            let renumber = renumber || !state.ours;
+                            root = Some(self.sync(io, (tab, id), &mut state, &data, old, renumber));
+                        }
+                        // To be played: a copy, the edited one aside.
+                        if start && let Some(root) = root {
+                            io.write(self.disabled).set(root, Disabled {});
+                            state.aside = Some(state.generation);
+                            self.place(io, (tab, id), &mut state, (front, data));
+                        }
                     }
                     Err(message) => events.push(TabEvent::new(id.clone(), SceneEvent::Error { message })),
                 }
+                state.behind = false;
             }
-            // The tab's roots before this one.
-            let past = roots.iter().filter(|(_, (root, _))| root.tab == tab && root.generation != state.generation);
+            // The tab's roots before this one: a scene opened before, the play's.
+            let shown = |root: &EditedRoot| root.generation == state.generation || Some(root.generation) == state.aside;
+            let past = roots.iter().filter(|(_, (root, _))| root.tab == tab && !shown(root));
             past.for_each(|(root, _)| io.write(self.despawn).despawn(root));
 
             state.edited = Edited { root: root_of(&state), entities: state.scene.next as usize, generation: state.generation };

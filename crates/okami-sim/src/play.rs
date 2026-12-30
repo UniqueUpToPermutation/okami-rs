@@ -40,10 +40,10 @@ use crate::{EMPTY_RENDER_DELTA, GameBlock, SIM_CLOCK, SIM_STEP, START_SCENE, Sim
 #[allow(clippy::large_enum_variant)]
 #[derive(Clone)]
 pub enum PlayMail {
-    /// Play the scene the world holds now (the editor has just made it
-    /// again from its text): its time from 0. `exclude`: scenes (by root)
-    /// the play leaves alone ([`World::exclude_scenes`]: the scene editor's
-    /// other tabs), kept when it stops.
+    /// Play the scene the world holds now (the editor has just placed it):
+    /// its time from 0. `exclude`: scenes (by root) the play leaves alone
+    /// ([`World::exclude_scenes`]: the scene editor's other tabs, and the
+    /// scene as edited, whose copy plays), kept when it stops.
     Start { exclude: Vec<Entity> },
     /// Where the editor looks from now (from the next step on).
     View(EditorView),
@@ -269,8 +269,8 @@ impl AwaitPlay {
     }
 
     /// Everything played away: every entity but the editor's own and
-    /// those of the scenes left out (the editor makes the scene again from
-    /// its text, its root's globals too). They stay left out for the stop's
+    /// those of the scenes left out (the edited scene among them, which the
+    /// editor shows again). They stay left out for the stop's
     /// step; the editor lets them in again once it has the world back.
     fn clear(&mut self) {
         let mut world = self.ecs.world_mut();

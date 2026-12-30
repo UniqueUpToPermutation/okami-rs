@@ -98,7 +98,7 @@ impl Block for Playhead {
             }
             let shown = state.clone();
             io.write(self.states).set(tab, state);
-            if phase.playing() {
+            if phase.playing() && phase != super::PlayPhase::Stopped {
                 continue; // the game's from here
             }
             due |= changed.set().iter().any(|&e| ours(e));

@@ -31,8 +31,8 @@ const EMITTER_ICON: EditorIcon = EditorIcon { icon: Icon::SparkleFilled, color: 
 /// camera), but not while its tab's view is where it is.
 /// Only what has no sprite of its own; an edit of what an icon is of (a
 /// light's colour) changes it; the sprite renderer draws them (and
-/// picks them). Nothing while playing: the scene is made again from its
-/// text on ▶, without them.
+/// picks them). Nothing while playing: the play's copy of the scene has
+/// none, and the edited one keeps its own.
 #[derive(Ports)]
 pub struct Icons {
     icons: Option<EditorIcons>,
@@ -98,7 +98,6 @@ impl Block for Icons {
         let playing = io.read(self.phase).playing();
         let Some(icons) = &mut self.icons else { return };
         if playing {
-            self.given.clear();
             io.write(self.icons_given).clear();
             return;
         }

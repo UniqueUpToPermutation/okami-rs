@@ -4622,3 +4622,13 @@ Reverses materials.md's M7 for functions ([materials](../design/materials.md) §
 - **VS Code is moved over** by laying out the scene it was told as TOML for the code that edits TOML (sceneText.js, the Behaviours view),
   and sending what differs. Rather than writing those edits anew first: undo, saving and ids had to change all at once, these didn't.
 - A scene whose file changed is saved again once it's read, as VS Code has no way to be told a document is clean.
+
+## ▶ plays a copy; the edited scene stands aside (2026-12-29)
+
+- Instead of the `Snapshot` planned in scene-session.md §8. **Owner:** "keep the copy". The game gets the scene loaded as a game loads it; the
+  edited entities have the editor's things on them (timeline poses, icons, hidden faces, its own root), each to be taken off first. (That
+  `World::load_snapshot` leaves local entities as they are isn't the reason: the editor plays alone, it could restore all.)
+- The other tabs' scenes already sat a play out (`exclude_scenes`, `Disabled` on the root), so the played tab's does too.
+- Nothing is made again on ■: the entities, the undo list and the emitters' particles go on. It costs the scene's memory twice while playing.
+- The emitters' hand-over (`ParticlePrep` giving a gone emitter's particles to the nearest new one) is gone: an edit changes the emitter there is.
+- Tests that look through the world while playing find both scenes: `Session::all::<T>()` gives the play's.
