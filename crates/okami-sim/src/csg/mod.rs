@@ -80,7 +80,6 @@ use serde::{Deserialize, Serialize};
 #[serde(deny_unknown_fields, default)]
 pub struct Csg {
     /// How a piece joins the solid.
-    #[serde(skip_serializing_if = "is_union")]
     pub op: CsgOp,
     /// The number of the face brush of every face that has none (0: the
     /// engine's default material).
@@ -107,10 +106,6 @@ impl Default for Csg {
 }
 
 impl Component for Csg {}
-
-fn is_union(op: &CsgOp) -> bool {
-    *op == CsgOp::Union
-}
 
 impl Csg {
     /// A piece that joins by `op`.

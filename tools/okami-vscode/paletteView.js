@@ -51,12 +51,12 @@ function register(context, log) {
       return;
     }
     const toSrc = (/** @type {string} */ file) => webview.asWebviewUri(vscode.Uri.file(file)).toString();
-    // A CSG object: its face brushes (the game's types, the materials);
+    // A CSG object: its palette's face brushes, and the types of new ones;
     // a grid: its brush types.
-    const found = !editor.paintBase
+    const found = !editor.paintBase || editor.paintBase === "mesh"
       ? []
       : editor.paintBase === "csg"
-        ? palette.csgGroups({ faceTypes: editor.faceTypeNames(), materials: editor.materialPaths(), iconFile: editor.iconFile }, keys, toSrc)
+        ? palette.csgGroups({ faceTypes: editor.faceTypeNames(), brushes: editor.objectBrushes(), iconFile: editor.iconFile }, keys, toSrc)
         : palette.paletteGroups(editor, keys, toSrc);
     const groups = found.map((g) => ({
       set: g.set,
@@ -91,9 +91,15 @@ function register(context, log) {
             case "pick":
               if (!editor || typeof message.kind !== "string") return;
               if (editor.paintBase === "csg") await editor.applyFaceBrush(message.kind, !!message.remove);
-              else editor.pickKind(message.kind);
+              else if (editor.paintBase !== "mesh") editor.pickKind(message.kind);
               return;
             case "open":
+              if (editor && typeof message.kind === "string" && message.kind.startsWith("brush:")) {
+                // A brush of the object's: what it's made of (a plain `material` one: nothing to open).
+                const brush = editor.objectBrushes().find((b) => message.kind === `brush:${b.number}`);
+                if (!brush || (brush.type === "material" && !brush.material)) return;
+                message.kind = brush.material ? `material:${brush.material}` : `type:${brush.type}`;
+              }
               if (editor && typeof message.kind === "string" && message.kind.startsWith("material:")) {
                 // A CSG palette's material: its generator in the inspector.
                 const output = message.kind.slice("material:".length);

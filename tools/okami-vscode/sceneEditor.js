@@ -75,7 +75,7 @@ const PLAYING = "The scene is playing: stop it (■ in the scene editor's toolba
  *   csgMode: string,
  *   csgGeometry: boolean,
  *   faceTypeNames: () => string[],
- *   materialPaths: () => string[],
+ *   objectBrushes: () => { number: number, label: string, type: string, material: string | null }[],
  *   applyFaceBrush: (kind: string, remove: boolean) => Promise<void>,
  *   run: (ask: (session: import("./sceneSession").SceneSession) => Promise<any>) => Promise<any>,
  *   time: number,
@@ -412,9 +412,9 @@ function attach(context, panel, document, dir, rel, file, log) {
       layered = true;
       if (helper && ready) helper.send({ type: "layers", layers });
     },
-    // The palette's tiles for a CSG object: the game's face brush types,
-    // and the materials the object is finished with (its own brush's and
-    // its faces'; another reaches it by a drop on a face).
+    // The palette's tiles for a CSG object: its own palette, and the game's
+    // face brush types, to add one of (a material reaches it by a drop on a
+    // face too).
     faceTypeNames: () =>
       brushTypes
         .brushTypes(dir, helperRun(dir), () => {
@@ -423,7 +423,7 @@ function attach(context, panel, document, dir, rel, file, log) {
           if (current === editor) changed.fire(undefined); // the palette too
         }, { log: (/** @type {string} */ line) => log.appendLine(line) })
         .faceTypes.map((t) => t.name),
-    materialPaths: () => sceneModel.csgMaterials(session.copy, editor.selected, file),
+    objectBrushes: () => sceneModel.csgBrushes(session.copy, editor.selected, file),
     // A palette tile clicked in brush mode on a CSG object: the faces
     // selected (Shift-click) finished with its brush, or (`remove`) their
     // brushes taken away; one edit.
@@ -436,8 +436,15 @@ function attach(context, panel, document, dir, rel, file, log) {
         return;
       }
       const brush = remove ? null : palette.faceBrushOf(kind, file);
-      if (!remove && !brush) return;
-      await editor.change((copy) => sceneEdits.setFaceBrushes(copy, faces, brush));
+      if (!remove && brush === null) return;
+      let written = true;
+      await editor.change((copy) => {
+        const changes = sceneEdits.setFaceBrushes(copy, faces, brush);
+        written = changes !== null;
+        return changes;
+      });
+      // (A number key's, bound at another object.)
+      if (!written) vscode.window.showInformationMessage(typeof brush === "number" ? `This object's palette has no brush ${brush}.` : "That face is no CSG object's: it has no brush.");
     },
     // An edit, made from the scene as it is then (`make`: null if it can't be).
     async change(make) {
@@ -940,7 +947,7 @@ function attach(context, panel, document, dir, rel, file, log) {
       case "face-brush-key": {
         // Face mode: a number key, the palette's brush of that number on the selected face.
         const kind = paletteKeys[String(message.digit)];
-        if (typeof kind === "string" && /^(type|material):/.test(kind)) void editor.applyFaceBrush(kind, false);
+        if (typeof kind === "string" && palette.isFaceKind(kind)) void editor.applyFaceBrush(kind, false);
         else vscode.window.showInformationMessage(`No face brush has the number ${message.digit}: hover a Brush Palette tile and press it to give it.`);
         return;
       }

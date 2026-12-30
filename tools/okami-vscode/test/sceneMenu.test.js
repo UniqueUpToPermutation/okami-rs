@@ -77,7 +77,11 @@ test("CSG: an object with a box, and boxes and wedges added to the object clicke
   assert.deepStrictEqual([object.name, components(object)], ["csg object", { Transform: "translation = [2, 0, -1]", Csg: "" }]);
   const box = scene.entities.get(object.id + 1);
   assert.deepStrictEqual([box.name, box.parent], ["box", object.id]);
-  assert.deepStrictEqual(components(box), { Transform: "translation = [0, 0.5, 0]", CsgShape: "shape = { box = { size = [1, 1, 1] } }" });
+  const mesh = components(box);
+  assert.deepStrictEqual([mesh.Transform, mesh.Csg], ["translation = [0, 0.5, 0]", ""]);
+  assert.match(mesh.Points, /^positions = \[\[-0\.5, -0\.5, -0\.5\], .*\[0\.5, 0\.5, 0\.5\]\]$/);
+  assert.match(mesh.EdgeTopology, /^edges = \[\[6, 7\], /);
+  assert.match(mesh.FaceTopology, /^faces = \[\[0, 2, 4, 6\], .*\nnames = \["top", "bottom", /);
   // A wedge on the box clicked (one of the object's): under the object, in its space.
   const wedge = added(scene, { what: "csg_wedge", point: [3, 1, -1], entity: box.id });
   assert.deepStrictEqual([wedge.name, wedge.parent, components(wedge).Transform], ["wedge", object.id, "translation = [1, 1.5, 0]"]);

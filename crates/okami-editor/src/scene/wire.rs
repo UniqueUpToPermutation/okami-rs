@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use okami_protocol::scene::{ComponentText, EditChange, SceneEntity, SceneParts};
 use toml::{Table, Value};
 
-use super::{Authored, Change, NewEntity, SceneDiff, SceneId, SceneModel, file, unique_name};
+use super::{Authored, Change, NewEntity, SceneDiff, SceneId, SceneModel, csg, file, unique_name};
 
 fn table(text: &str) -> Result<Table, String> {
     text.parse().map_err(|err: toml::de::Error| err.message().to_owned())
@@ -117,7 +117,23 @@ pub fn copy(scene: &SceneModel, ids: &[SceneId]) -> Result<String, String> {
         (id, entity)
     });
     let copied = SceneModel { entities: entities.collect(), order: taken.clone(), ..SceneModel::default() };
-    file::write("", &[], &copied)
+    // A piece copied without its object: its brushes, whose numbers are the
+    // object's palette's, in a comment.
+    let brushes = taken.iter().enumerate().filter(|(_, id)| copied.entities[*id].parent.is_none());
+    let brushes = brushes.filter_map(|(place, &id)| Some(format!("{BRUSHES}{place}: {}\n", inline(&Value::Table(csg::brushes(scene, id)?)))));
+    Ok(brushes.collect::<String>() + &file::write("", &[], &copied)?)
+}
+
+/// Starts the comment with the brushes of a copied piece: its place in the
+/// text, then them, by number.
+const BRUSHES: &str = "# brushes of ";
+
+/// The brushes of the copied pieces in `text`, by place.
+fn copied_brushes(text: &str) -> impl Iterator<Item = (usize, Table)> + '_ {
+    text.lines().map_while(|line| line.strip_prefix(BRUSHES)).filter_map(|line| {
+        let (place, brushes) = line.split_once(": ")?;
+        Some((place.parse().ok()?, table(&format!("brushes = {brushes}")).ok()?.remove("brushes")?.as_table()?.clone()))
+    })
 }
 
 /// The changes that add what `text` has (a [`copy`], or any `[[entity]]`
@@ -144,5 +160,6 @@ pub fn paste(scene: &SceneModel, text: &str, parent: Option<SceneId>) -> Result<
         spawns.push(Change::Spawn(NewEntity { id: Some(id(from)), entity, before: None }));
     }
     spawns.append(&mut parents);
-    Ok(spawns)
+    let brushes = copied_brushes(text).filter_map(|(place, brushes)| Some((id(*clip.order.get(place)?), brushes)));
+    csg::with_brushes(scene, spawns, brushes.collect())
 }

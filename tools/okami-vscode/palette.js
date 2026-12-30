@@ -68,6 +68,7 @@ function paletteEmpty(editor, groups) {
       ? "A face selected: click a brush (or press its number) to finish it with it, Ctrl/Cmd-click to take its brush away."
       : "Click a face, then a brush or its number. Hover a tile and press 1–9 to give it a number.";
   }
+  if (editor.paintBase === "mesh") return "This mesh is in no CSG object: it has no brushes.";
   if (groups.length) return null;
   return (editor.paintSets || []).length ? "No brushes in this grid's sets." : "The game has no brushes.";
 }
@@ -121,46 +122,45 @@ function withBrushSets(editor, sets, icons) {
 
 /** A face brush tile's kind: a type of the game's, `type:<name>`. @param {string} name */
 const typeKind = (name) => `type:${name}`;
-/** A face brush tile's kind: a material, `material:<path>`. @param {string} path */
-const materialKind = (path) => `material:${path}`;
+/** A face brush tile's kind: a number of the object's palette, `brush:<number>`. @param {number} number */
+const brushKind = (number) => `brush:${number}`;
+/** Whether a tile's kind is a CSG object's (else a grid's brush type). @param {string} kind */
+const isFaceKind = (kind) => /^(brush|type|material):/.test(kind);
 
 /**
  * The palette for a CSG object in brush mode (csg.md §9), in groups: the
- * game's face brush types (their defaults; `material` left out: it's the
- * materials' tiles), then a `material` tile per material the object is
- * finished with (`materials`, content paths, each its thumbnail through
- * `iconFile`; `sceneModel.csgMaterials`).
+ * object's own palette (`brushes`, `sceneModel.csgBrushes`; a `material`
+ * brush with its material's thumbnail, through `iconFile`), then the
+ * game's face brush types (their defaults) and `material`, to start a new
+ * one.
  * Each tile's `kind` names its brush (`faceBrushOf`), `label` what's shown.
- * @param {{ faceTypes: string[], materials: string[], iconFile: (image: string) => string | null }} editor
+ * @param {{ faceTypes: string[], brushes: { number: number, label: string, type: string, material: string | null }[],
+ *   iconFile: (image: string) => string | null }} editor
  * @param {Record<string, string>} keys digit → tile kind (the user's numbers, face mode's keys)
  * @param {(file: string) => string} toSrc
  */
 function csgGroups(editor, keys, toSrc) {
-  const keyOf = (/** @type {string} */ kind) => Object.keys(keys).find((digit) => keys[digit] === kind) ?? null;
-  const types = editor.faceTypes
-    .filter((name) => name !== "material")
-    .map((name) => ({ kind: typeKind(name), label: name, image: null, src: null, part: null, key: keyOf(typeKind(name)), current: false }));
-  const materials = [...editor.materials].sort().map((path) => {
-    const file = editor.iconFile(path);
-    // `rock.gen.toml#rock.material`: rock; a scene's `#stone.material`: stone.
-    // `blocks/stone.material.toml`, its only one: stone.
-    const label = (path.split("#")[1] || path.split("/").pop() || path).replace(/\.material(\.toml)?$/, "");
-    return { kind: materialKind(path), label, image: path, src: file ? toSrc(file) : null, part: null, key: keyOf(materialKind(path)), current: false };
-  });
+  /** @param {string} kind @param {string} label @param {string | null} image */
+  const tile = (kind, label, image) => {
+    const file = image === null ? null : editor.iconFile(image);
+    const key = Object.keys(keys).find((digit) => keys[digit] === kind) ?? null;
+    return { kind, label, image, src: file ? toSrc(file) : null, part: null, key, current: false };
+  };
   return [
-    { set: "face brushes", items: types },
-    { set: "materials", items: materials },
+    { set: "this object's brushes", items: editor.brushes.map((b) => tile(brushKind(b.number), `${b.number}: ${b.label}`, b.material)) },
+    { set: "new brush", items: ["material", ...editor.faceTypes.filter((n) => n !== "material")].map((name) => tile(typeKind(name), name, null)) },
   ].filter((g) => g.items.length > 0);
 }
 
 /**
- * The face brush a CSG palette tile's `kind` writes (`type` and
- * properties; a material by its path, `#gen.out` if it's the scene's own,
+ * The face brush a CSG palette tile's `kind` gives a face: a number of its
+ * object's palette, or a brush (`type` and properties; a material by its path, `#gen.out` if it's the scene's own,
  * `file`), or null if it names none.
  * @param {string} kind @param {string} file
- * @returns {Record<string, any> | null}
+ * @returns {Record<string, any> | number | null}
  */
 function faceBrushOf(kind, file) {
+  if (/^brush:[1-9]\d*$/.test(kind)) return Number(kind.slice(6));
   if (kind.startsWith("type:") && kind.length > 5) return { type: kind.slice(5) };
   if (kind.startsWith("material:") && kind.length > 9) {
     const path = kind.slice(9);
@@ -247,11 +247,11 @@ function rustBrushPattern(kind) {
 
 /**
  * A pattern finding where Rust registers the face brush type `name`:
- * `face_brush_type::<Lamp>("name"`, `face_brush_type("name"`.
+ * `face_brush_type::<Lamp>("name"`, `face_brush_type("name"`, or `face_brush_output`.
  * @param {string} name
  */
 function rustFaceTypePattern(name) {
-  return new RegExp(`\\bface_brush_type\\s*(?:::<[^>]*>)?\\(\\s*"${escapeRegExp(name)}"`);
+  return new RegExp(`\\bface_brush_(?:type|output)\\s*(?:::<[^>]*>)?\\(\\s*"${escapeRegExp(name)}"`);
 }
 
 /**
@@ -305,6 +305,7 @@ module.exports = {
   paletteEmpty,
   csgGroups,
   faceBrushOf,
+  isFaceKind,
   assignKey,
   partStyle,
   validPart,

@@ -23,7 +23,7 @@ use super::{
     COMMANDS, EDITED, Edited, EditorTab, PLAY_PHASE, PerTab, Play, PlayPhase, PlayheadState, SCENE_READ, SCENE_SAID, SceneRead, SceneSaid,
     ToolEditsState, commands_for, component_texts, made_entity, target_name,
 };
-use crate::scene::{Authored, Change, EditHistory, NewEntity, SceneDiff, SceneId, SceneModel, file, tools, unique_name, wire};
+use crate::scene::{Authored, Change, EditHistory, NewEntity, SceneDiff, SceneId, SceneModel, csg, file, tools, unique_name, wire};
 
 /// The entity playing the scene's animations, which is none of the file's:
 /// its place, past every [`SceneId`].
@@ -664,7 +664,10 @@ impl Block for ApplyEdits {
                         Err("the scene is playing: stop it to edit".into())
                     }
                     SceneCommand::Edit { step, changes } => wire::changes(changes)
-                        .and_then(|changes| self.edit(&mut state, &mut checked, |scene, history| history.edit(scene, *step, &changes))),
+                        .and_then(|changes| self.edit(&mut state, &mut checked, |scene, history| {
+                            let changes = csg::carrying(scene, changes)?;
+                            history.edit(scene, *step, &changes)
+                        })),
                     SceneCommand::Paste { step, text, parent } => self.edit(&mut state, &mut checked, |scene, history| {
                         let changes = wire::paste(scene, text, parent.map(SceneId))?;
                         history.edit(scene, *step, &changes)

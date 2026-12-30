@@ -138,6 +138,9 @@ impl Default for GizmoState {
 
 impl okami_ecs::Component for GizmoState {}
 
+/// Each tab: what's selected in it, and its scene.
+type Selections = Query<(EditorTab, Option<SelectionState>, Option<EditedSceneState>)>;
+
 /// The gizmo on each tab's selected entity (the active one): what it does
 /// (`gizmo`: move, rotate or scale; W/E/R), how its drags snap (`snap`;
 /// Ctrl/Cmd inverts), the handle under the pointer, a drag moving every
@@ -189,7 +192,7 @@ pub struct GizmoBlock {
     #[input]
     pub shapes: In<Meshes>,
     #[input]
-    pub selections: In<Query<(EditorTab, Option<SelectionState>, Option<EditedSceneState>)>>,
+    pub selections: In<Selections>,
     #[input]
     pub worlds: In<Query<(WorldTransform,)>>,
     #[input]

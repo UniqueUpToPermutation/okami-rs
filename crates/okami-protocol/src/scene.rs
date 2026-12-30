@@ -380,7 +380,7 @@ pub enum BrushBase {
     /// edited, what its face brushes made hidden.
     Csg,
     /// An entity with mesh data of its own, of no CSG object: its points,
-    /// edges and faces selected (and its `CsgShape` edited, if it has one).
+    /// edges and faces selected (and its mesh edited, if the file has it).
     Mesh,
 }
 
