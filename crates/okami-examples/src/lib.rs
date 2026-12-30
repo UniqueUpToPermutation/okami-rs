@@ -111,13 +111,14 @@ pub fn load<T: okami_visual::okami_asset::Asset>(
     Ok(okami_visual::okami_asset::registry().load(&port, path))
 }
 
-/// Register `T` as a component scene files can hold, named `name`.
-pub fn register_component<T>(name: &str) -> Result<(), ModuleError>
+/// Register `T` as a component scene files can hold, named `name`, with
+/// `icon` (one of VS Code's, by name) beside it in the scene editor.
+pub fn register_component<T>(name: &str, icon: &str) -> Result<(), ModuleError>
 where
     T: okami_ecs::Component + Clone + serde::de::DeserializeOwned + serde::Serialize,
 {
     let mut registry = okami_ecs::ComponentRegistry::global().write().unwrap_or_else(|p| p.into_inner());
-    registry.add::<T>(name).map_err(|err| -> ModuleError { err.to_string().into() })
+    registry.add::<T>(name).and_then(|()| registry.set_icon(name, icon)).map_err(|err| -> ModuleError { err.to_string().into() })
 }
 
 #[cfg(test)]

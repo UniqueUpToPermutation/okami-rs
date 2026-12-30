@@ -420,6 +420,13 @@ pub fn tool_fields() -> BTreeMap<String, Vec<String>> {
         .collect()
 }
 
+/// The icon of each component that has one (`ComponentRegistry::set_icon`),
+/// a Codicon's name: Properties shows it beside the component.
+pub fn component_icons() -> BTreeMap<String, String> {
+    let registry = okami_ecs::ComponentRegistry::global().read().unwrap_or_else(|p| p.into_inner());
+    registry.names().into_iter().filter_map(|name| Some((name.to_owned(), registry.icon(name)?.to_owned()))).collect()
+}
+
 /// For each component that has them, its fields of collision layers
 /// (`okami_sim::CollisionLayers`, found by `field_types`): Properties
 /// edits them as a set of the project's layers.

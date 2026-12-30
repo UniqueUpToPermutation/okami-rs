@@ -1666,6 +1666,11 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   Fields a tool writes, not a person (`ready { tool_fields }`, from
   `ComponentRegistry::set_tool_fields`: a `VoxelGrid`'s `palette` and
   `cells`) aren't shown at all (`sceneModel.withoutToolFields`).
+  **Each component has an icon**, before its name and in *Add component*
+  (`ready { component_icons }`, from `ComponentRegistry::set_icon`, a Codicon's
+  name; `entity.rs`'s `component_icon`): a new component of the engine's needs one
+  no other has (`every_component_has_an_icon`, okami-examples' tests); a game's
+  without one gets `symbol-misc`.
   With the helper's `ready { defaults }`, the fields the file leaves out
   are there too (`default: true`, the default's text and value; in the
   component's order after the written fields that have none, a mesh's

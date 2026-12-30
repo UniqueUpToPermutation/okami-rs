@@ -232,6 +232,7 @@ fn a_scene_from_text_is_drawn_and_its_entities_moved_turned_and_scaled_with_the_
     // A voxel grid's palette and cells are painted, not typed: Properties
     // isn't told of them.
     assert_eq!(okami_editor::tool_fields()["VoxelGrid"], ["palette", "cells", "channels"]);
+    every_component_has_an_icon();
     let grid: Vec<_> = okami_editor::defaults()["VoxelGrid"].iter().map(|d| d.field.clone()).collect();
     assert!(!grid.iter().any(|f| f == "palette" || f == "cells"), "{grid:?}");
     assert!(grid.iter().any(|f| f == "sets"), "a grid's brush sets are typed in Properties: {grid:?}");
@@ -2145,4 +2146,20 @@ fn dumps(session: &mut Session) {
 
     // It loads again: the same entities (and nothing made twice).
     assert_eq!(session.scene(&played), Ok(list.len()), "{played}");
+}
+
+/// Every component scene files can use has an icon of its own, one VS Code's font has.
+fn every_component_has_an_icon() {
+    let table = include_str!("../../../../third_party/codicons/codicon.csv");
+    let icons = okami_editor::component_icons();
+    // Tests' own, and behaviours in Rust (they share one).
+    let ours = okami_editor::components().into_iter().filter(|name| icons.get(name).is_none_or(|icon| icon != "symbol-event"));
+    let mut used = std::collections::BTreeMap::new();
+    for name in ours {
+        let icon = icons.get(&name).unwrap_or_else(|| panic!("{name} has no icon (ComponentRegistry::set_icon)"));
+        assert!(table.lines().any(|line| line.split(',').next() == Some(icon)), "{name}: no icon is called {icon:?}");
+        if let Some(other) = used.insert(icon.clone(), name.clone()) {
+            panic!("{name} and {other} have the same icon, {icon:?}");
+        }
+    }
 }

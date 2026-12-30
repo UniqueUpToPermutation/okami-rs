@@ -479,6 +479,10 @@ pub enum SceneEvent {
         /// show them.
         #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
         tool_fields: BTreeMap<String, Vec<String>>,
+        /// The components' icons, those that have one: VS Code's
+        /// (Codicons), by name. Shown beside them in Properties.
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        component_icons: BTreeMap<String, String>,
         /// The game's voxel brush types: what the painting tool offers.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         voxel_kinds: Vec<String>,

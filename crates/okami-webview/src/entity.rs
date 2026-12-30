@@ -27,6 +27,8 @@
 //! follows the pointer); the scene editor sends the model again once the
 //! text has it.
 
+use std::collections::BTreeMap;
+
 use egui::{Pos2, Rect, RichText, Ui};
 use okami_ui::{humanize, icons};
 
@@ -61,6 +63,9 @@ pub struct EntityModel {
     /// component*; empty until its helper has said).
     #[serde(default)]
     pub available: Vec<String>,
+    /// The components' icons, those given one: Codicon names.
+    #[serde(default)]
+    pub component_icons: BTreeMap<String, String>,
     /// The helper couldn't load the scene as it is (shown above).
     #[serde(default)]
     pub error: Option<String>,
@@ -355,7 +360,7 @@ impl EntityView {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = gap;
             self.add_behaviour(ui, &model, &behaviours, width);
-            self.add_component(ui, &components, width);
+            self.add_component(ui, &model, &components, width);
         });
     }
 
@@ -396,6 +401,8 @@ impl EntityView {
                         }
                     }
                 } else {
+                    let icon = self.model.as_ref().map_or(PLAIN_ICON, |m| component_icon(m, &component.name));
+                    ui.label(icon.to_string());
                     ui.label(RichText::new(&component.name).strong());
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -647,7 +654,7 @@ impl EntityView {
         }
     }
 
-    fn add_component(&mut self, ui: &mut Ui, offered: &[String], width: f32) {
+    fn add_component(&mut self, ui: &mut Ui, model: &EntityModel, offered: &[String], width: f32) {
         if offered.is_empty() {
             return;
         }
@@ -657,7 +664,7 @@ impl EntityView {
             ui.set_width(width.max(240.0));
             egui::ScrollArea::vertical().max_height(300.0).auto_shrink([false, true]).show(ui, |ui| {
                 for name in offered {
-                    if ui.selectable_label(false, name).clicked() {
+                    if ui.selectable_label(false, format!("{}  {name}", component_icon(model, name))).clicked() {
                         picked = Some(name.clone());
                     }
                 }
@@ -667,6 +674,19 @@ impl EntityView {
             self.change(EntityChange::AddComponent { component });
         }
     }
+}
+
+/// The icon of a component without one of its own (`symbol-misc`).
+const PLAIN_ICON: char = '\u{EB63}';
+
+/// The icon beside the component `name`: its own, else a plain one. The
+/// section of a CSG face (`Face: top`) has the faces', a graph's runs a behaviour's.
+fn component_icon(model: &EntityModel, name: &str) -> char {
+    if name == "Behaviour" {
+        return assets::part_glyph(PartKind::Behaviour).0;
+    }
+    let name = if name.starts_with("Face: ") { "FaceTopology" } else { name };
+    model.component_icons.get(name).and_then(|icon| icons::by_name(icon)).unwrap_or(PLAIN_ICON)
 }
 
 /// The components `model`'s entity can be given: those it doesn't have, but behaviours, which have a
@@ -1025,6 +1045,24 @@ mod tests {
         assert_eq!(behaviours_offered(&model).len(), 1);
         model.runs = Some(vec![run("lamp")]);
         assert_eq!(behaviours_offered(&model).len(), 2, "the same graph again");
+    }
+
+    /// A component has its own icon; one with none, or with one the font
+    /// lacks, a plain one.
+    #[test]
+    fn components_have_icons() {
+        let model: EntityModel = serde_json::from_value(serde_json::json!({
+            "entity": 0,
+            "available": ["Camera", "Light", "Odd"],
+            "component_icons": { "Light": "lightbulb", "FaceTopology": "triangle-up", "Odd": "no-such-icon" },
+        }))
+        .unwrap();
+        let icon = |name| component_icon(&model, name);
+        assert_eq!(Some(PLAIN_ICON), icons::by_name("symbol-misc"));
+        assert_eq!(Some(icon("Light")), icons::by_name("lightbulb"));
+        assert_eq!(Some(icon("Face: top")), icons::by_name("triangle-up"));
+        assert_eq!(Some(icon("Behaviour")), icons::by_name("symbol-event"));
+        assert_eq!((icon("Camera"), icon("Odd")), (PLAIN_ICON, PLAIN_ICON));
     }
 
     /// The behaviours it runs come with the model and draw as their own

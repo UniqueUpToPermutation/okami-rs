@@ -220,6 +220,8 @@ struct Entry {
     /// Its fields a tool writes, not a person: editors don't show them
     /// ([`set_tool_fields`](ComponentRegistry::set_tool_fields)).
     tool_fields: Vec<String>,
+    /// Its icon in editors ([`set_icon`](ComponentRegistry::set_icon)).
+    icon: Option<String>,
 }
 
 /// What went wrong reading a component by name.
@@ -283,6 +285,16 @@ impl ComponentRegistry {
         registry.add_with_defaults::<crate::Server>("Server").expect("an empty registry");
         registry.add_with_defaults::<crate::PlayedBy>("PlayedBy").expect("an empty registry");
         registry.add_with_defaults::<crate::Disabled>("Disabled").expect("an empty registry");
+        let icons = [
+            ("Transform", "move"),
+            ("PrefabInstance", "extensions"),
+            ("Tags", "tag"),
+            ("Client", "vm"),
+            ("Server", "server"),
+            ("PlayedBy", "person"),
+            ("Disabled", "circle-slash"),
+        ];
+        registry.set_icons(&icons).expect("registered just now");
         registry.add_state::<crate::Jump>("Jump").expect("an empty registry");
         registry.state.insert("Animator".into(), SentType::of_animators());
         registry
@@ -369,6 +381,7 @@ impl ComponentRegistry {
             fields: crate::choices::field_names::<T>,
             defaults: None,
             tool_fields: Vec::new(),
+            icon: None,
         };
         self.by_name.insert(name.into(), entry);
         Ok(())
@@ -443,6 +456,36 @@ impl ComponentRegistry {
         let entry = self.by_name.get_mut(name).ok_or_else(|| ComponentError::Unknown(name.into()))?;
         entry.tool_fields = fields.iter().map(|&f| f.to_owned()).collect();
         Ok(())
+    }
+
+    /// Give `name` an icon, shown beside it in editors (the scene editor's
+    /// Properties, and its *Add component*): one of VS Code's, by its name
+    /// there ([Codicons](https://microsoft.github.io/vscode-codicons/dist/codicon.html)).
+    /// Without one, or with a name the font lacks, it gets a plain one.
+    ///
+    /// ```
+    /// # use okami_ecs::{Component, ComponentRegistry};
+    /// # #[derive(Clone, serde::Deserialize, serde::Serialize)]
+    /// # struct Speed(f32);
+    /// # impl Component for Speed {}
+    /// # let mut registry = ComponentRegistry::new();
+    /// registry.add::<Speed>("Speed").unwrap();
+    /// registry.set_icon("Speed", "dashboard").unwrap();
+    /// ```
+    pub fn set_icon(&mut self, name: &str, icon: &str) -> Result<(), ComponentError> {
+        let entry = self.by_name.get_mut(name).ok_or_else(|| ComponentError::Unknown(name.into()))?;
+        entry.icon = Some(icon.to_owned());
+        Ok(())
+    }
+
+    /// [`set_icon`](Self::set_icon) for each `(name, icon)`.
+    pub fn set_icons(&mut self, icons: &[(&str, &str)]) -> Result<(), ComponentError> {
+        icons.iter().try_for_each(|(name, icon)| self.set_icon(name, icon))
+    }
+
+    /// `name`'s icon ([`set_icon`](Self::set_icon)), if it was given one.
+    pub fn icon(&self, name: &str) -> Option<&str> {
+        self.by_name.get(name)?.icon.as_deref()
     }
 
     /// `name`'s fields a tool writes ([`set_tool_fields`](Self::set_tool_fields)).

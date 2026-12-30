@@ -617,6 +617,7 @@ pub(crate) fn register<T: RustBehaviour>(name: &str) -> Result<(), okami_ecs::Co
     let mut registry = okami_ecs::ComponentRegistry::global().write().unwrap_or_else(|p| p.into_inner());
     registry.add_with_defaults::<T>(name)?;
     registry.set_tool_fields(name, T::STATE)?;
+    registry.set_icon(name, "symbol-event")?; // as every behaviour is shown
     registry.add_state::<Waits<T::Parts>>(&format!("{name} waits"))?;
     let info = BehaviourInfo { doc: T::DOC, type_name: std::any::type_name::<T>() };
     REGISTERED.write().unwrap_or_else(|p| p.into_inner()).insert(name.into(), info);

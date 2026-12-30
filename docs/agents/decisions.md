@@ -4752,3 +4752,13 @@ face against the old build on 6,000 random solids.
   within the step they'd have to be handed on by tag, and nothing needs that yet.
 - **Not built:** painting point and edge numbers in the editor, listing their
   types there, and global brushes of a game's own over mesh data.
+
+## 2026-12-30: Component types have icons
+
+Owner: an icon for every component type, in Properties and in *Add
+component*. A type is given its icon where it's registered
+(`ComponentRegistry::set_icon`, a Codicon's name) and the helper says them in
+`ready`, so a game's components can have theirs, and the panel keeps no list of
+the engine's. The names aren't checked at run time (okami-ecs has no font); one
+that isn't there draws the plain icon. A test holds the engine's to one each, all
+different. Drawn in the text's colour: colours mean kinds of asset here.

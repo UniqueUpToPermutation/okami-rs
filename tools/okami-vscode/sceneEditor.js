@@ -236,6 +236,8 @@ function attach(context, panel, document, dir, rel, file, log) {
   let defaults = {};
   /** The scene's particle effects' settings, by path (`effects`): shown under their emitters. @type {Record<string, import("./sceneModel").EffectInfo>} */
   let effects = {};
+  /** Its components' icons (Codicon names), for Properties. @type {Record<string, string>} */
+  let componentIcons = {};
   /** Its components' fields a tool writes (Properties leaves them out). @type {Record<string, string[]>} */
   let toolFields = {};
   // The project's collision layers (names, each one's row of the matrix)
@@ -540,6 +542,7 @@ function attach(context, panel, document, dir, rel, file, log) {
         file: path.basename(file),
         scene: file,
         available: components,
+        component_icons: componentIcons,
         rust_behaviours: rustBehaviours,
         // Load errors are notifications now (notify.js), not shown here.
         error: null,
@@ -591,6 +594,7 @@ function attach(context, panel, document, dir, rel, file, log) {
             rustBehaviours = Array.isArray(event.rust_behaviours) ? event.rust_behaviours : [];
             choices = event.choices && typeof event.choices === "object" ? event.choices : {};
             defaults = event.defaults && typeof event.defaults === "object" ? event.defaults : {};
+            componentIcons = event.component_icons && typeof event.component_icons === "object" ? event.component_icons : {};
             toolFields = event.tool_fields && typeof event.tool_fields === "object" ? event.tool_fields : {};
             collisionLayers = sceneModel.layersInfo(event.collision_layers);
             layerFields = event.layer_fields && typeof event.layer_fields === "object" ? event.layer_fields : {};
