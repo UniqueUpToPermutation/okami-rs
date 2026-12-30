@@ -65,6 +65,11 @@ pub trait Example: 'static {
     /// The passes its render workstream has: every one for a scene, one
     /// for an example testing a pass block on its own.
     const PASSES: Passes = Passes::ALL;
+
+    /// The stack of passes (a project's `[modules.render] passes`).
+    fn stack() -> okami_visual::RenderStack {
+        okami_visual::RenderStack::default()
+    }
     /// The headless target's format (tests): sRGB, as windows usually are.
     const TARGET_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
     /// How it draws shadows: a project's `[modules.render.shadows]`.
@@ -425,7 +430,7 @@ impl<E: Example> Simulation<E> {
     fn new(target: Target) -> Self {
         let mut engine = Engine::new();
         let settings =
-            okami_visual::runtime::RenderSettings { shadows: E::SHADOWS, visibility: E::VISIBILITY, ..Default::default() };
+            okami_visual::runtime::RenderSettings { shadows: E::SHADOWS, visibility: E::VISIBILITY, stack: E::stack(), ..Default::default() };
         let root = okami_visual::runtime::root(&Ecs::new(), target, E::PASSES, &settings);
         let render = engine.add("render", Workstream::build(root).expect("the render workstream builds"));
         let frames = engine.sender_tag(FRAME_DELTA).unwrap();

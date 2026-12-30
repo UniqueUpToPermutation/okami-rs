@@ -262,7 +262,7 @@ compiled per variant, sharing the vertex stage:
   draw their list into every cascade (`Variant::Shadow`, coverage with a
   slope-scaled depth bias; a render pass per cascade, no culling per
   cascade yet) and provide `MESH_SHADOW` / `SKINNED_SHADOW`, which
-  `ColorPass` requests, so it draws after. Sprites, text and the sky have
+  `HdrPasses` (then `ColorPass`) requests, so it draws after. Sprites, text and the sky have
   no shadow sub-block. Shaders read them through group 0 (`OkamiShadow` at
   binding 2: the cascades' matrices, far ends and biases; the array at 3;
   a comparison sampler at 4) with `okami_shadow(position)`: the cascade

@@ -1,50 +1,63 @@
-//! [`ColorPass`]: the picture, into the HDR image.
+//! The stack's passes that draw a layer ([`ColorPass`], [`TransparentPass`]):
+//! a block for each entry of the project's `passes` ([`RenderStack`](crate::RenderStack)).
+//! They only gather what they play; [`HdrPasses`](crate::HdrPasses) plays it.
 
-use okami_block::{Block, In, Io, Out, Ports, Tag};
+use okami_block::{Block, In, Io, Out, Ports};
 
 use crate::{
-    DEBUG_COLOR, MESH_COLOR, PARTICLE_COLOR, SKINNED_COLOR, SKY_COLOR, SPRITE_COLOR, TEXT_COLOR,
-    TRANSPARENT,
+    MESH_COLOR, PARTICLE_COLOR, SKINNED_COLOR, SKY_COLOR, SPRITE_COLOR, TEXT_COLOR, TRANSPARENT,
     draws::PassBundle,
     frame::{FRAME, FrameInfo},
-    target::{FrameTargets, TARGET},
+    stack::Clears,
 };
 
-/// The tag of [`ColorPass`]'s output: the frame drawn in HDR.
-pub const HDR: Tag<Vec<Option<HdrImage>>> = Tag::named("okami_visual::render::hdr");
-
-/// The frame as the colour pass drew it: linear light in
-/// [`HDR_FORMAT`](crate::HDR_FORMAT), the target's size. `None` when
-/// nothing was drawn.
-#[derive(Clone, Debug)]
-pub struct HdrImage {
-    pub(crate) view: wgpu::TextureView,
-    /// Changes whenever the image is made again (a new size), so a reader
-    /// knows to bind it again.
-    pub(crate) generation: u64,
+/// What a pass of the stack draws this frame, in order.
+#[derive(Clone, Debug, Default)]
+pub struct PassDraws {
+    pub(crate) clears: Clears,
+    /// By view ([`FrameInfo::views`]).
+    pub(crate) views: Vec<ViewDraws>,
 }
 
-/// Draws the picture: every kind's colour, in HDR.
+/// What it draws in one view.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct ViewDraws {
+    pub bundles: Vec<wgpu::RenderBundle>,
+    /// The first bundle writes every pixel (the sky): the picture needn't
+    /// be cleared before it.
+    pub covers: bool,
+}
+
+impl PassDraws {
+    /// This frame's: `kinds`' bundles in order, the sky before them if the
+    /// pass clears the picture (it's the background, as the clear colour is).
+    fn gather(&mut self, clears: Clears, frame: Option<&FrameInfo>, sky: Option<&PassBundle>, kinds: &[&PassBundle]) {
+        self.clears = clears;
+        self.views.clear();
+        let Some(frame) = frame else { return };
+        self.views.extend(frame.views.iter().enumerate().map(|(i, view)| {
+            let sky = sky.filter(|_| clears.color && view.sky.is_some());
+            let covers = sky.is_some_and(|sky| sky.covers_target && sky.view(i).is_some());
+            let bundles = sky.into_iter().chain(kinds.iter().copied()).filter_map(|bundle| bundle.view(i).cloned()).collect();
+            ViewDraws { bundles, covers }
+        }));
+    }
+}
+
+/// Draws a layer's opaque things: a `color` pass of the project's stack.
 ///
 /// In Parallel, once each kind's colour pass sub-block
 /// ([`MeshColorPass`](crate::MeshColorPass), ...) has recorded its draws as
-/// a render bundle (design/render-passes.md P5): one render pass into an
-/// HDR image of its own (the target's size) and the depth buffer, playing
-/// the bundles in draw order (sky; what's opaque of the meshes, skinned
-/// meshes, sprites, particles and text; everything blended, back to front
-/// ([`TransparentSort`](crate::TransparentSort)); then debug drawing), and submits. The
-/// bundles are recorded side by side; only their order is this block's. Output `hdr` (tag
-/// [`HDR`]): [`TonemapPass`](crate::TonemapPass) brings it to the target.
-/// Kinds not linked (an example testing one) draw nothing.
-///
-/// When the sky covers the target, its pixels replace whatever was there,
-/// so the target isn't cleared first (the fastest load op on every GPU).
+/// a render bundle (design/render-passes.md P5): puts them in draw order
+/// (sky, if this pass clears the picture; meshes, skinned meshes, sprites,
+/// particles, text). Output `draws`, linked to
+/// [`HdrPasses`](crate::HdrPasses), which plays it. Kinds not linked (an
+/// example testing one) draw nothing.
 #[derive(Ports, Default)]
 pub struct ColorPass {
+    clears: Clears,
     #[input(requests = FRAME)]
     pub frame: In<Option<FrameInfo>>,
-    #[input(requests = TARGET)]
-    pub target: In<FrameTargets>,
     #[input(requests = SKY_COLOR)]
     pub sky: In<PassBundle>,
     #[input(requests = MESH_COLOR)]
@@ -57,113 +70,55 @@ pub struct ColorPass {
     pub texts: In<PassBundle>,
     #[input(requests = PARTICLE_COLOR)]
     pub particles: In<PassBundle>,
-    /// Everything blended, of every kind.
-    #[input(requests = TRANSPARENT)]
-    pub transparent: In<PassBundle>,
-    /// Debug drawing: last, over everything.
-    #[input(requests = DEBUG_COLOR)]
-    pub debug: In<PassBundle>,
-    /// Each kind's shadows, drawn into the shadow map: shaders read it,
-    /// so it's drawn first.
-    #[input(requests = crate::static_mesh::MESH_SHADOW)]
-    pub mesh_shadow: In<bool>,
-    #[input(requests = crate::skinned_mesh::SKINNED_SHADOW)]
-    pub skinned_shadow: In<bool>,
-    /// Each view's picture, by view ([`FrameInfo::views`]).
-    #[output(provides = HDR)]
-    pub hdr: Out<Vec<Option<HdrImage>>>,
-    /// Each target's depth buffer and HDR image, by name, remade when its
-    /// size changes.
-    #[state]
-    images: std::collections::HashMap<String, Images>,
+    #[output]
+    pub draws: Out<PassDraws>,
 }
 
-struct Images {
-    size: (u32, u32),
-    depth: wgpu::TextureView,
-    image: HdrImage,
+impl ColorPass {
+    pub fn new(clears: Clears) -> Self {
+        Self { clears, ..Self::default() }
+    }
 }
 
 #[okami_block::block]
 impl Block for ColorPass {
     fn process(&mut self, io: &Io) {
-        let (frame, targets) = (io.read(self.frame), io.read(self.target));
-        let mut out = io.write(self.hdr);
-        out.clear();
-        let Some(frame) = &*frame else { return };
-        let gpu = frame.context.gpu();
-        let bundles =
-            [self.sky, self.meshes, self.skinned, self.sprites, self.particles, self.texts, self.transparent, self.debug]
-                .map(|b| io.read(b));
-        let mut encoder =
-            gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("okami frame") });
-        for (i, view) in frame.views.iter().enumerate() {
-            let Some(target) = targets.get(&view.target) else {
-                out.push(None);
-                continue;
-            };
-            let size = (target.width.max(1), target.height.max(1));
-            let images = self.images.entry(view.target.clone()).or_insert_with(|| Images::new(frame, size, 0));
-            if images.size != size {
-                *images = Images::new(frame, size, images.image.generation + 1);
-            }
-            let color_load = if view.sky.is_some() && bundles[0].view(i).is_some() && bundles[0].covers_target {
-                // SAFETY: the sky draws first, as a fullscreen triangle with
-                // REPLACE blending, from a shader without `discard`, so every
-                // pixel is written before anything reads, blends with or stores it.
-                wgpu::LoadOp::DontCare(unsafe { wgpu::LoadOpDontCare::enabled() })
-            } else {
-                let c = view.clear_color.as_dvec4();
-                wgpu::LoadOp::Clear(wgpu::Color { r: c.x, g: c.y, b: c.z, a: c.w })
-            };
-            {
-                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                    label: Some("okami colour pass"),
-                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                        view: &images.image.view,
-                        depth_slice: None,
-                        resolve_target: None,
-                        ops: wgpu::Operations { load: color_load, store: wgpu::StoreOp::Store },
-                    })],
-                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                        view: &images.depth,
-                        depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }),
-                        stencil_ops: None,
-                    }),
-                    timestamp_writes: None,
-                    occlusion_query_set: None,
-                    multiview_mask: None,
-                });
-                pass.execute_bundles(bundles.iter().filter_map(|b| b.view(i)));
-            }
-            out.push(Some(images.image.clone()));
-        }
-        gpu.queue.submit([encoder.finish()]);
-        // Targets gone: their images with them.
-        self.images.retain(|name, _| targets.get(name).is_some());
+        let kinds = [self.meshes, self.skinned, self.sprites, self.particles, self.texts].map(|b| io.read(b));
+        let kinds = kinds.each_ref().map(|b| &**b);
+        io.write(self.draws).gather(self.clears, io.read(self.frame).as_ref(), Some(&io.read(self.sky)), &kinds);
     }
 }
 
-impl Images {
-    fn new(frame: &FrameInfo, size: (u32, u32), generation: u64) -> Self {
-        let gpu = frame.context.gpu();
-        let texture = |label, format, usage| {
-            gpu.device
-                .create_texture(&wgpu::TextureDescriptor {
-                    label: Some(label),
-                    size: wgpu::Extent3d { width: size.0, height: size.1, depth_or_array_layers: 1 },
-                    mip_level_count: 1,
-                    sample_count: 1,
-                    dimension: wgpu::TextureDimension::D2,
-                    format,
-                    usage,
-                    view_formats: &[],
-                })
-                .create_view(&Default::default())
-        };
-        let depth = texture("okami depth", frame.context.depth_format, wgpu::TextureUsages::RENDER_ATTACHMENT);
-        let usage = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING;
-        let image = HdrImage { view: texture("okami hdr", frame.context.color_format, usage), generation };
-        Self { size, depth, image }
+/// Draws a layer's blended things, back to front: a `transparent` pass of
+/// the project's stack.
+///
+/// In Parallel, after [`TransparentSort`](crate::TransparentSort), whose
+/// bundle it hands on (the sky before it if this pass clears the picture).
+/// Output `draws`, linked to [`HdrPasses`](crate::HdrPasses), which plays it.
+#[derive(Ports, Default)]
+pub struct TransparentPass {
+    clears: Clears,
+    #[input(requests = FRAME)]
+    pub frame: In<Option<FrameInfo>>,
+    #[input(requests = SKY_COLOR)]
+    pub sky: In<PassBundle>,
+    /// Everything blended, of every kind.
+    #[input(requests = TRANSPARENT)]
+    pub transparent: In<PassBundle>,
+    #[output]
+    pub draws: Out<PassDraws>,
+}
+
+impl TransparentPass {
+    pub fn new(clears: Clears) -> Self {
+        Self { clears, ..Self::default() }
+    }
+}
+
+#[okami_block::block]
+impl Block for TransparentPass {
+    fn process(&mut self, io: &Io) {
+        let (sky, transparent) = (io.read(self.sky), io.read(self.transparent));
+        io.write(self.draws).gather(self.clears, io.read(self.frame).as_ref(), Some(&sky), &[&transparent]);
     }
 }

@@ -32,6 +32,9 @@ rate = 60              # steps per second: how often load requests are served
 
 [modules.render]
 vsync = true         # wait for the display: no tearing, up to a frame more latency
+# The passes that draw the picture, in order; left out, they're these. `depth = "clear"`
+# (or `color`) on one starts it afresh instead of keeping what's below.
+# passes = [{ type = "color" }, { type = "transparent" }, { type = "post" }]
 
 [modules.render.shadows]   # how a light with `shadows = true` draws them
 distance = 30.0      # how far from the camera shadows reach

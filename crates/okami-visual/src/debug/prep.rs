@@ -26,7 +26,7 @@ const POINT_ATTRIBUTES: [wgpu::VertexAttribute; 3] =
 
 /// The debug drawing this frame shows ([`AwaitDebugDraw`](super::AwaitDebugDraw)'s):
 /// its points, lines and triangles uploaded, listed for its colour pass sub-block (output `list`, linked by
-/// [`DebugRenderer`](super::DebugRenderer)); [`ColorPass`](crate::ColorPass) draws it last, over the scene. The depth-tested layer, then the
+/// [`DebugRenderer`](super::DebugRenderer)); [`HdrPasses`](crate::HdrPasses) draws it last, over the scene. The depth-tested layer, then the
 /// one on top; in each, triangles, then lines, then points. Blended by
 /// their alpha, writing no depth. Shaders of the renderer's own, not
 /// materials; not in the ID pass (nothing to pick).

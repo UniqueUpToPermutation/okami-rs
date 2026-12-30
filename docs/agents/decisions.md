@@ -4782,3 +4782,17 @@ kinds' old order without comparing kinds, batches or entities.
   few of them, and the passes that don't care keep their batches.
 - **A draw remembers what was bound** (`draws::Bound`) rather than each prep
   block listing its blended draws separately: preps list draws as before.
+
+## 2026-12-30: The stack of passes as settings; post-processing in the scene
+
+Step 2 of [render-stack.md](../design/render-stack.md).
+
+- **Post-processing is components on an entity, not project settings**
+  (owner): the project's `passes` only say where it happens (`post`). It sits
+  under the camera (owner), usually as a standard prefab, so each camera has
+  its own. To be built in step 5; `post` is tone mapping until then.
+- **The stack is read once, at start.** Rebuilding the render workstream while
+  it runs, as the draft had it, would panic: database load borrows the world
+  when it's built (`track_also`), and the render thread may have it.
+- **`RenderSettings` is checked as it's read** (`#[serde(try_from)]`): a
+  `RenderStack` that exists can be drawn, so nothing downstream checks again.

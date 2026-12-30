@@ -602,7 +602,7 @@ impl Session {
             let (render, _readback) = okami_preview::viewport::add_render(&mut engine, &viewport, &render_settings.settings)?;
             let quit = Arc::new(AtomicBool::new(false));
             let run = EditorRun { quit, pace: Pace::ByHand, controllers: registry.controllers().clone() };
-            let editor = add_editor(&mut engine, viewport, scene, &render_settings.name, EditorLook::editing(clear_color), run)
+            let editor = add_editor(&mut engine, viewport, scene, &render_settings, EditorLook::editing(clear_color), run)
                 .map_err(|err| err.to_string())?;
             let delivery = okami_block::Delivery::default();
             let err = |err: okami_block::EngineError| err.to_string();
@@ -1007,7 +1007,7 @@ impl Drop for Session {
 /// where each is in `config/engine.toml` (the render module is called
 /// `render_module` there), described for Properties. Sent in `ready`;
 /// edited there, the file's new text comes back as a `config` command
-/// ([`live_render_settings`]).
+/// ([`render_settings`]).
 pub fn live_settings(render_module: &str) -> Vec<okami_protocol::scene::SettingsSection> {
     use okami_content::{PropertiesExt, infer_properties};
     use okami_protocol::content::{PropertyEditor, PropertyValue};
@@ -1028,15 +1028,14 @@ pub fn live_settings(render_module: &str) -> Vec<okami_protocol::scene::Settings
     ]
 }
 
-/// The live render settings `config/engine.toml`'s `text` gives the
+/// The render settings `config/engine.toml`'s `text` gives the
 /// module called `render_module` (its defaults if the file has none).
-pub fn live_render_settings(text: &str, render_module: &str) -> Result<okami_visual::runtime::LiveRenderSettings, String> {
+pub fn render_settings(text: &str, render_module: &str) -> Result<RenderSettings, String> {
     let config = okami_engine::EngineConfig::parse(text)?;
-    let settings = match config.modules.iter().find(|m| m.name == render_module) {
-        Some(module) => module.settings.parse::<RenderSettings>().map_err(|err| format!("[modules.{render_module}]: {err}"))?,
-        None => RenderSettings::default(),
-    };
-    Ok(settings.live())
+    match config.modules.iter().find(|m| m.name == render_module) {
+        Some(module) => module.settings.parse::<RenderSettings>().map_err(|err| format!("[modules.{render_module}]: {err}")),
+        None => Ok(RenderSettings::default()),
+    }
 }
 
 /// The project's render module, as its config has it: its name there

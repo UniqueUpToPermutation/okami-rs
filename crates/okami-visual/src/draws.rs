@@ -270,7 +270,7 @@ impl DrawList {
 
 /// One kind's draws in one pass this frame, recorded by the kind's
 /// sub-block for that pass (its colour or ID pass) as a render bundle per
-/// view ([`FrameInfo::views`]): the pass block ([`ColorPass`](crate::ColorPass),
+/// view ([`FrameInfo::views`]): the pass blocks ([`ColorPass`](crate::ColorPass),
 /// [`IdPass`](crate::IdPass)) plays the kinds' bundles for a view in its
 /// render pass, in draw order. A bundle only plays into a pass with the
 /// formats it was recorded for, so each pass's sub-block records its own.

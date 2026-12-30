@@ -13,7 +13,8 @@
 //!                     Frame ─▶ a renderer per kind (SkyRenderer, MeshRenderer, ...):
 //!                              its prep, then a sub-block per pass it takes part in
 //!                           ─▶ TransparentSort (every kind's blended draws, back to front)
-//!                           ─▶ ColorPass (the kinds' bundles, one render pass, HDR)
+//!                           ─▶ ColorPass, TransparentPass: a block per pass of the project's stack
+//!                           ─▶ HdrPasses (plays them in one render pass, HDR)
 //!                           ─▶ TonemapPass (to the target, present)
 //! ```
 //!
@@ -37,8 +38,9 @@
 //!   uploads its instances and lists its draws ([`DrawList`]) once a
 //!   frame; each pass's sub-block draws that list through the pass's
 //!   camera: the colour pass's and the ID pass's record it as a render
-//!   bundle ([`MeshColorPass`], [`MeshIdPass`]) which the pass block plays
-//!   in its one render pass, in draw order ([`ColorPass`], the picture;
+//!   bundle ([`MeshColorPass`], [`MeshIdPass`]) which the pass's block
+//!   plays in draw order ([`ColorPass`], [`TransparentPass`], the picture's,
+//!   through [`HdrPasses`]: the project's stack, [`RenderStack`];
 //!   [`IdPass`], which entity is drawn where, only when asked
 //!   ([`PickRequest`])); the shadow pass's draws into the shadow map
 //!   ([`MeshShadow`]). A workstream may have only some kinds
@@ -70,6 +72,8 @@ mod gpu;
 mod instancing;
 mod light;
 mod color_pass;
+mod hdr_passes;
+mod stack;
 mod params;
 pub mod particles;
 pub mod runtime;
@@ -109,7 +113,9 @@ pub use frame::{FRAME, Frame, FrameInfo};
 pub use gpu::{Gpu, GpuError};
 pub use light::{Ambient, Light, LightKind, MAX_LIGHTS};
 pub use id_pass::{IdPass, IdRegion, PICK, PICKED, PickRequest, Picked, Picks};
-pub use color_pass::{ColorPass, HDR, HdrImage};
+pub use color_pass::{ColorPass, PassDraws, TransparentPass};
+pub use hdr_passes::{HDR, HdrImage, HdrPasses};
+pub use stack::{Below, Clears, DrawnPass, Draws, LayerPass, RenderStack, StackPass};
 pub use shadow::{MAX_CASCADES, SHADOW_MAP_SIZES, ShadowSettings, ShadowTarget};
 pub use ticks::{TICKS, Tick};
 pub use tonemap::TonemapPass;

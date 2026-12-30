@@ -631,7 +631,7 @@ pub(crate) fn mesh_in_file(scene: &EditedSceneState, index: usize) -> bool {
 /// touches the world (it runs during Play).
 #[derive(okami_block::BlockDoc)]
 pub struct EditorBegin {
-    parts: Option<(AwaitEditor, Viewport, String, VoxelKinds)>,
+    parts: Option<(AwaitEditor, Viewport, crate::RenderModule, VoxelKinds)>,
     controllers: Controllers,
     pub await_editor: Child<AwaitEditor>,
     pub hello: Child<Hello>,
@@ -650,12 +650,12 @@ pub struct VoxelKinds {
 }
 
 impl EditorBegin {
-    /// `render_module`: the render module's name in the project's config;
+    /// `render`: the project's render module;
     /// `voxel_kinds`: the game's voxel brush types, their icons and sets;
     /// `controllers`: the game's, which hear what's played.
-    pub fn new(await_editor: AwaitEditor, viewport: Viewport, render_module: String, voxel_kinds: VoxelKinds, controllers: Controllers) -> Self {
+    pub fn new(await_editor: AwaitEditor, viewport: Viewport, render: crate::RenderModule, voxel_kinds: VoxelKinds, controllers: Controllers) -> Self {
         Self {
-            parts: Some((await_editor, viewport, render_module, voxel_kinds)),
+            parts: Some((await_editor, viewport, render, voxel_kinds)),
             controllers,
             await_editor: Child::default(),
             hello: Child::default(),
@@ -677,9 +677,9 @@ impl Ports for EditorBegin {
 #[okami_block::block]
 impl Block for EditorBegin {
     fn register(&mut self, r: &mut Registrar) {
-        let Some((await_editor, viewport, render_module, voxel_kinds)) = self.parts.take() else { return };
+        let Some((await_editor, viewport, render, voxel_kinds)) = self.parts.take() else { return };
         self.await_editor = r.child("await editor", await_editor);
-        self.hello = r.child("hello", Hello::new(render_module, voxel_kinds));
+        self.hello = r.child("hello", Hello::new(render, voxel_kinds));
         self.size = r.child("viewport size", ViewportSize::new(viewport));
         self.play_view = r.child("play view", PlayView::default());
         self.to_game = r.child("to game", ToGame::default());

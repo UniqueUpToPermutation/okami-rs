@@ -6,6 +6,13 @@
 //! [modules.render]
 //! vsync = true                 # wait for the display (no tearing; may add up to a frame of latency)
 //!
+//! layers = ["scene"]           # the picture's stack of passes (docs/design/render-stack.md); left
+//! passes = [                   # out, it's this one
+//!   { type = "color" },        # what's opaque; `color` and `depth`: "keep" what's below, or "clear" it
+//!   { type = "transparent" },  # what's blended, back to front
+//!   { type = "post" },         # post-processing
+//! ]
+//!
 //! [modules.render.shadows]     # how the scene's shadow-casting light draws them
 //! distance = 30.0              # how far from the camera shadows reach
 //! cascades = 4                 # shadow maps sharing that distance (1 to 4): near ones sharp
@@ -31,7 +38,8 @@
 //!                                                       colour/ID sub-blocks record them as bundles,
 //!                                                       its shadow sub-block draws into the map)
 //!                                                       ─▶ TransparentSort: the kinds' blended draws, back to front
-//!                                                       ─▶ ColorPass: the bundles, one render pass (HDR)
+//!                                                       ─▶ the stack: a block per pass (ColorPass, TransparentPass)
+//!                                                       ─▶ HdrPasses: their bundles, one render pass (HDR)
 //!                                                       ─▶ TonemapPass: to the target, present
 //!                                                       ─▶ IdPass (on a click): the ID bundles, read back
 //!                                                     End: Repeat
@@ -85,7 +93,7 @@
 
 use std::{collections::VecDeque, time::Duration};
 
-use okami_block::{Block, Child, In, Inbox, Io, Out, Outbox, Phase, Phased, Ports, Registrar, Repeat, Tag, Waited, Workstream};
+use okami_block::{Block, Child, In, Inbox, Io, LinkError, Linker, Out, Outbox, Phase, Phased, Ports, Registrar, Repeat, Tag, Waited, Workstream};
 use okami_asset::{AssetKey, Mesh, Resource};
 use okami_core::Instant;
 use okami_ecs::{Ecs, EcsParallel, Jump, WorldTime, WorldTransform};
@@ -96,7 +104,7 @@ use okami_engine::{
 use serde::Deserialize;
 
 use crate::{
-    Animated, BoundsTree, ColorPass, Frame, GpuUploader, IdPass, ParticleRenderer, Picks, ShadowSettings, ShowBounds, TonemapPass, TransparentSort, Visibility,
+    Animated, BoundsTree, ColorPass, Draws, Frame, GpuUploader, HdrPasses, IdPass, ParticleRenderer, Picks, RenderStack, ShadowSettings, ShowBounds, StackPass, TonemapPass, TransparentPass, TransparentSort, Visibility,
     VisibilitySettings,
     debug::{AwaitDebugDraw, DebugRenderer}, RenderDelta, SkyRenderer, SpriteRenderer, Target, TextRenderer,
     skinned_mesh::{SkinnedDraw, SkinnedRenderer}, static_mesh::{MeshDraw, MeshRenderer},
@@ -135,24 +143,56 @@ pub fn register(registry: &mut Registry) {
     registry.add("render", |settings| Ok(Box::new(RenderModule::new(settings.parse()?))));
 }
 
-/// `[modules.render]`.
+/// `[modules.render]`, checked as it's read ([`RenderStack::new`]).
 #[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields, default)]
+#[serde(try_from = "SettingsFile")]
 pub struct RenderSettings {
     /// Wait for the display's refresh: no tearing, but up to a frame more
     /// latency. Off: present at once.
     pub vsync: bool,
     /// How shadows are drawn (`[modules.render.shadows]`).
     pub shadows: ShadowSettings,
+    /// The passes that draw the picture (`layers`, `passes`).
+    pub stack: RenderStack,
     /// Culling, and drawing the bounds: for tests and examples, not in the
     /// config (culling is always on in a project).
-    #[serde(skip)]
     pub visibility: VisibilitySettings,
 }
 
 impl Default for RenderSettings {
     fn default() -> Self {
-        Self { vsync: true, shadows: ShadowSettings::default(), visibility: VisibilitySettings::default() }
+        Self {
+            vsync: true,
+            shadows: ShadowSettings::default(),
+            stack: RenderStack::default(),
+            visibility: VisibilitySettings::default(),
+        }
+    }
+}
+
+/// [`RenderSettings`] as the file has them.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, default)]
+struct SettingsFile {
+    vsync: bool,
+    shadows: ShadowSettings,
+    layers: Vec<String>,
+    passes: Vec<StackPass>,
+}
+
+impl Default for SettingsFile {
+    fn default() -> Self {
+        let RenderSettings { vsync, shadows, stack, .. } = RenderSettings::default();
+        Self { vsync, shadows, layers: stack.layers().to_vec(), passes: stack.passes().to_vec() }
+    }
+}
+
+impl TryFrom<SettingsFile> for RenderSettings {
+    type Error = String;
+
+    fn try_from(file: SettingsFile) -> Result<Self, String> {
+        let stack = RenderStack::new(file.layers, file.passes)?;
+        Ok(Self { vsync: file.vsync, shadows: file.shadows, stack, ..Self::default() })
     }
 }
 
@@ -170,7 +210,7 @@ pub const RENDER_SETTINGS: Tag<LiveRenderSettings> = Tag::named("okami_visual::r
 /// The part of `[modules.render]` that can change while the renderer runs
 /// (the project's "globals": the scene editor's Properties edits them):
 /// mailed to [`Frame`] (tag [`RENDER_SETTINGS`]), applied at its next step.
-/// The rest (`vsync`) is read once, at start.
+/// The rest (`vsync`, the stack of passes: a block each) is read once, at start.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct LiveRenderSettings {
     pub shadows: ShadowSettings,
@@ -470,6 +510,13 @@ impl Default for Passes {
     }
 }
 
+/// The block of one pass of the stack.
+#[derive(Debug, Clone, Copy)]
+pub enum StackBlock {
+    Color(Child<ColorPass>),
+    Transparent(Child<TransparentPass>),
+}
+
 /// The render workstream's Parallel phase: draws the frame, on the shared
 /// thread pool.
 ///
@@ -479,7 +526,8 @@ impl Default for Passes {
 /// sprites, text, particles, debug drawing), side by side, gets its draws ready and
 /// draws them in each pass it takes part in (a sub-block per pass);
 /// [`TransparentSort`] puts the blended draws of them all in order, back to front;
-/// [`ColorPass`] plays the kinds' colour in HDR in one render pass,
+/// each pass of the project's stack ([`RenderStack`]) has a block that gathers what it
+/// draws ([`ColorPass`], [`TransparentPass`]), [`HdrPasses`] plays them in HDR,
 /// [`TonemapPass`] brings that to the target, and on a click ([`Picks`])
 /// [`IdPass`] plays their IDs. They're linked by tag, so each runs as soon
 /// as what it reads is ready.
@@ -487,6 +535,7 @@ impl Default for Passes {
 pub struct RenderParallel {
     passes: Option<Passes>,
     live: LiveRenderSettings,
+    stack: RenderStack,
     culling: VisibilitySettings,
     pub frame: Child<Frame>,
     /// Keeps the meshes' world boxes in a bounding volume tree.
@@ -504,10 +553,13 @@ pub struct RenderParallel {
     pub debug: Option<Child<DebugRenderer>>,
     /// Puts the blended draws of every kind in order, back to front.
     pub transparent: Child<TransparentSort>,
-    pub color: Child<ColorPass>,
+    /// The stack's passes that draw, in order.
+    pub stack_passes: Vec<StackBlock>,
+    /// Plays them, into the HDR picture.
+    pub hdr: Child<HdrPasses>,
     /// Says which views play by themselves (tag `ANIMATED`).
     pub animated: Child<Animated>,
-    /// Brings the colour pass's HDR picture to the target, and shows it.
+    /// Brings the HDR picture to the target, and shows it.
     pub tonemap: Child<TonemapPass>,
     /// Takes the `PickRequest`s mailed (tag `PICK`).
     pub picks: Child<Picks>,
@@ -525,6 +577,7 @@ impl RenderParallel {
         Self {
             passes: Some(passes),
             live: settings.live(),
+            stack: settings.stack.clone(),
             culling: settings.visibility,
             frame: Child::default(),
             bounds: Child::default(),
@@ -538,7 +591,8 @@ impl RenderParallel {
             particles: None,
             debug: None,
             transparent: Child::default(),
-            color: Child::default(),
+            stack_passes: Vec::new(),
+            hdr: Child::default(),
             animated: Child::default(),
             tonemap: Child::default(),
             picks: Child::default(),
@@ -577,11 +631,34 @@ impl Block for RenderParallel {
         self.particles = passes.particles.then(|| r.child("particles", ParticleRenderer::default()));
         self.debug = passes.debug.then(|| r.child("debug drawing", DebugRenderer::default()));
         self.transparent = r.child("transparent sort", TransparentSort::default());
-        self.color = r.child("color pass", ColorPass::default());
+        let drawn = self.stack.drawn();
+        if drawn.is_empty() {
+            log::warn!("[modules.render]: no pass in `passes` draws anything");
+        }
+        self.stack_passes = drawn
+            .iter()
+            .map(|pass| match pass.draws {
+                Draws::Opaque => StackBlock::Color(r.child(pass.name.as_str(), ColorPass::new(pass.clears))),
+                Draws::Blended => StackBlock::Transparent(r.child(pass.name.as_str(), TransparentPass::new(pass.clears))),
+            })
+            .collect();
+        self.hdr = r.child("hdr passes", HdrPasses::new(drawn.into_iter().map(|pass| pass.name).collect()));
         self.animated = r.child("animated", Animated::default());
         self.tonemap = r.child("tone mapping", TonemapPass::default());
         self.picks = r.child("picks", Picks::default());
         self.ids = r.child("id pass", IdPass::default());
+    }
+
+    fn link(&mut self, l: &mut Linker) -> Result<(), LinkError> {
+        // By handle, not by tag: there are several of a type, in order.
+        let inputs = l[self.hdr].passes.clone();
+        for (&pass, input) in self.stack_passes.iter().zip(inputs) {
+            match pass {
+                StackBlock::Color(pass) => l.connect(l[pass].draws, input)?,
+                StackBlock::Transparent(pass) => l.connect(l[pass].draws, input)?,
+            }
+        }
+        Ok(())
     }
 }
 
@@ -675,5 +752,17 @@ mod tests {
         let empty: RenderSettings = toml::from_str("").unwrap();
         assert_eq!(empty.shadows, ShadowSettings::DEFAULT);
         assert!(toml::from_str::<RenderSettings>("[shadows]\nradius = 3.0\n").is_err(), "a misspelt setting is an error");
+        assert!(toml::from_str::<RenderSettings>("vsnyc = false\n").is_err());
+    }
+
+    /// The stack is the project's, checked as it's read; left out, it's the default.
+    #[test]
+    fn render_settings_read_their_stack() {
+        assert_eq!(toml::from_str::<RenderSettings>("").unwrap().stack, RenderStack::default());
+        let text = "layers = [\"world\"]\npasses = [{ type = \"color\" }, { type = \"transparent\", layer = \"world\", depth = \"clear\" }]\n";
+        let drawn = toml::from_str::<RenderSettings>(text).unwrap().stack.drawn();
+        assert_eq!(drawn.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["world color", "world transparent"]);
+        let err = toml::from_str::<RenderSettings>("passes = [{ type = \"color\", layer = \"hud\" }]\n").unwrap_err().to_string();
+        assert!(err.contains("no layer \"hud\""), "{err}");
     }
 }

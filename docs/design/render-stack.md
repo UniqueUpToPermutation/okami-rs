@@ -1,7 +1,7 @@
 # Design: the render stack (layers, passes, transparency)
 
-**Status:** step 1 built (2026-12-30: sorted transparency, §4); the rest a
-draft. What the owner decided is
+**Status:** steps 1 and 2 built (2026-12-30: sorted transparency, §4; the
+stack as settings, §2 and §5, with one layer); the rest a draft. What the owner decided is
 under *Decisions*; the rest is the agent's **proposal**, and **Open** marks
 questions left. Continues [render-passes.md](render-passes.md) (kinds and
 passes) and [visibility.md](visibility.md) (frustums).
@@ -24,6 +24,10 @@ S4. **The editor's orbit view draws the full stack**, as the game does.
 S5. **Each kind gives its transparent draws to one sorting block**, with
     their boxes and centres. They're given as records rather than callbacks,
     and sorted by the box's centre (§4).
+S6. **Post-processing is the scene's, not the project's**: a component on an
+    entity, which "a standard prefab that sets the post processing stack"
+    carries. The project only says where in the stack it happens.
+S7. **That prefab is a child of the camera**, so each camera has its own (§5).
 
 ## 1. Before
 
@@ -58,7 +62,7 @@ passes = [
   { type = "transparent", layer = "scene" },
   { type = "color",       layer = "weapon", depth = "clear" },
   { type = "transparent", layer = "weapon" },
-  { type = "tonemap" },
+  { type = "post" },
   { type = "transparent", layer = "hud",    depth = "clear" },
 ]
 
@@ -71,14 +75,13 @@ layers = ["scene"]                    # who casts (S3)
 | `depth` | the layer's opaque things, depth only | `layer`, `depth` |
 | `color` | the layer's opaque things (cut-outs too) | `layer`, `color`, `depth` |
 | `transparent` | the layer's blended things, back to front (§4) | `layer`, `color`, `depth` |
-| `post` | the whole picture through a `post` material | `material` |
-| `tonemap` | HDR light into what a screen shows | |
+| `post` | the camera's post-processing, ending in tone mapping (§5) | none (S6) |
 
 - `color` and `depth` are `"keep"` (the default) or `"clear"`. The first
   pass that uses either always clears it.
 - **The sky** belongs to the pass that clears the colour: it's the
   background, as `clear_color` is.
-- **Left out, the stack is** `color`, `transparent`, `tonemap` over one
+- **Left out, the stack is** `color`, `transparent`, `post` over one
   layer, `scene`: today's picture, but for the sorting.
 - **Shadow maps aren't in the stack.** They are drawn per light and cascade,
   not per layer of the picture, always before it.
@@ -103,11 +106,13 @@ name = "weapon"
 ### Mistakes in a stack
 
 Checked when the settings are read: an unknown layer, type or field, two
-`tonemap`s, a `transparent` before its own layer's `color`. At start that is
-a configuration error; while the scene editor is showing the project, the
-last good stack stays and the error is reported. A layer no pass draws is a
+`post`s, a pass listed twice for a layer, a `transparent` before its own
+layer's `color`. At start that is a configuration error; while the scene
+editor is showing the project, the stack it has stays and the error is
+reported. What isn't built yet (a second layer, passes after `post`) is
+refused the same way, saying so. A layer no pass draws is a
 warning. An entity naming a layer that doesn't exist is drawn in the first
-one, with a warning once per name. Never a panic. A stack without `tonemap`
+one, with a warning once per name. Never a panic. A stack without `post`
 gets one at the end, since something must bring HDR to the target.
 
 ## 3. Cameras and visibility
@@ -132,8 +137,8 @@ place = "view"      # or "entity"
 - It's in the scene, not the project's settings, so a game can animate it
   (aiming down sights narrows the weapon's `fov_y`).
 - A camera with a `LayerCamera` is never the scene's camera: `active_views`
-  and `looked_through` pass over it. `exposure`, `tonemap` and `gamma` come
-  from the view's camera only.
+  and `looked_through` pass over it. `exposure`, `tonemap`, `gamma` and
+  the post-processing come from the view's camera only.
 - A layer whose camera is `place = "entity"` receives no shadows: cascades
   are chosen by distance from the view's camera, which means nothing there.
   A `place = "view"` layer receives them as the scene does.
@@ -244,9 +249,13 @@ render parallel
 └─ present
 ```
 
-- **One block per pass of the stack**, made from the settings when the
-  workstream is built and linked by handle, so VS Code's graph shows the
-  project's stack. A new stack while running rebuilds the workstream.
+- **One block per pass of the stack** (`ColorPass`, `TransparentPass`), made
+  from the settings when the workstream is built and linked by handle, so VS
+  Code's graph shows the project's stack.
+- **Read once, at start**, as `vsync` is. The draft had a new stack rebuild
+  the running workstream; it can't: building an ECS workstream borrows its
+  world, which panics while a step on another thread has it. The scene editor
+  says to close and reopen the project's scenes instead.
 - **Few GPU render passes.** A tile-based GPU (phones, Apple's) writes its
   tiles out and reads them back between render passes. So the pass blocks
   only gather bundles, and one block plays a run of them in one render pass,
@@ -265,11 +274,47 @@ bloom. With nothing after it, tone mapping writes to the target as now.
 the first layer's last pass, while its depth is there. On-top drawing (the
 gizmo) comes after the last geometry pass, over weapon and HUD.
 
-**Post passes** (`type = "post"`) draw a full-screen triangle with a material
-of a new domain, `post`, whose graph reads the picture below, and the depth
-if it asks. Before `tonemap` they see light, after it screen colours. After
-a pass that cleared depth they see only what was drawn since: fog, SSAO and
-depth of field belong before the weapon.
+**Post-processing** (S6, S7) is a component on an entity under the camera,
+usually from a prefab placed there:
+
+```toml
+[[entity]]
+name = "camera"
+[entity.Camera]
+
+[[entity]]
+name = "post"
+parent = "camera"
+[entity.PrefabInstance]
+prefab = "prefabs/post.prefab.toml"
+```
+
+```toml
+# prefabs/post.prefab.toml
+[[entity]]
+name = "post"
+[entity.PostProcess]
+effects = [                      # in order
+  { material = "post/bloom.material.toml" },
+  { material = "post/vignette.material.toml", after_tonemap = true },
+]
+```
+
+- A view uses the **nearest `PostProcess` under its camera** (the camera's
+  own, else its descendants' in the order they're in); a second is ignored
+  with a warning. None: tone mapping only. Two cameras can so differ, and a
+  prefab made for many scenes is changed in one place.
+- `exposure`, `tonemap` and `gamma` stay on the `Camera`. Tone mapping comes
+  after the effects, but for those marked `after_tonemap`: before it they see
+  light, after it screen colours.
+- An effect is a full-screen triangle with a material of a new domain,
+  `post`, whose graph reads the picture below, and the depth if it asks.
+- It's plain data in `RenderSet`: a game can change it while it runs, and
+  prefab overrides work on it as on anything else.
+- **One place in the stack.** Effects that need the scene's depth (fog, SSAO,
+  depth of field) belong before a weapon that clears it: O4.
+- **The orbit view** isn't the scene's camera: it takes the scene camera's
+  `PostProcess`, as it takes its exposure and tone mapping.
 
 **Depth passes** draw the coverage variant of opaque things. The same
 layer's `color` pass then tests `LessEqual` and writes no depth, if nothing
@@ -288,14 +333,14 @@ Each step is usable alone and leaves the workspace's tests passing.
    sorting differently; a golden example with glass in front of and behind a
    skinned mesh, sprites and particles between. Existing golden images may
    change where kinds overlap: each looked at.
-2. **The stack as settings** (§2, §5) with one layer; the default stack
+2. **The stack as settings** (§2, §5; **built**) with one layer; the default stack
    gives step 1's images exactly.
 3. **Layers and their cameras** (§3), shadow layers, picking, the gizmo.
    Golden example: a weapon inside a wall. `Layer` as a drop-down in
    Properties, `layers` in Project Settings.
 4. **Passes after tone mapping**: the second image and `present`. Golden
    example: a HUD whose colours don't change with exposure.
-5. **`post` materials.**
+5. **Post-processing**: `PostProcess` and `post` materials (§5).
 6. **Depth passes**, measured on a scene with heavy overlap before
    recommending them.
 
@@ -311,3 +356,6 @@ Each step is usable alone and leaves the workspace's tests passing.
 - **O3. Hiding a layer in the editor.** With the full stack in the orbit view
   a HUD covers the scene being edited. Proposal: a menu of layers to hide in
   the viewport, saved nowhere.
+- **O4. Effects on the scene only.** One `post` in the stack means fog can't
+  come before the weapon and bloom after it. Proposal: a second `post` with a
+  name (`{ type = "post", name = "scene" }`), which an effect may ask for.

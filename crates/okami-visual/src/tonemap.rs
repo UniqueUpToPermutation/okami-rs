@@ -4,7 +4,7 @@ use okami_block::{Block, In, Io, Ports};
 
 use crate::{
     frame::{FRAME, FrameInfo},
-    color_pass::{HDR, HdrImage},
+    hdr_passes::{HDR, HdrImage},
     target::{FrameTargets, TARGET},
 };
 
@@ -29,7 +29,7 @@ struct Settings {
 /// Brings the HDR picture to the target, and shows it: the last block of
 /// every frame.
 ///
-/// Last in Parallel, after [`ColorPass`](crate::ColorPass): one fullscreen
+/// Last in Parallel, after [`HdrPasses`](crate::HdrPasses): one fullscreen
 /// triangle reading the HDR image (tag [`HDR`]), scaled by the camera's
 /// exposure, tone mapped as its [`Tonemap`](crate::Tonemap) says and
 /// raised to 1 / its gamma, into the target (sRGB-encoded by the target if

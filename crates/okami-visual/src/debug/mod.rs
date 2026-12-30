@@ -6,7 +6,7 @@
 //!  sim Parallel:  game blocks ── Out<DebugDraw> ──┐  (linked by the late DebugDrawLinks)
 //!                                                 ▼
 //!                 CollectDebugDraw: drains them all into one ──DEBUG_DRAW──▶ render
-//!  render Begin:  AwaitDebugDraw: the newest, every step ─▶ Parallel: DebugPrep ─▶ ColorPass
+//!  render Begin:  AwaitDebugDraw: the newest, every step ─▶ Parallel: DebugPrep ─▶ HdrPasses
 //! ```
 //!
 //! A game block writes what it wants drawn this step:

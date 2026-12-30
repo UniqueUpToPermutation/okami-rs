@@ -89,7 +89,7 @@ fn merge(kinds: &[&[BlendedRun]], order: &mut Vec<(usize, usize)>, out: &mut Vec
 /// blended draws: merges them per view, by how far the middle of each is
 /// from its camera ([`SortOffset`](crate::SortOffset) moves one), and
 /// records them as a render bundle per view. Output `bundle` (tag
-/// [`TRANSPARENT`]): [`ColorPass`](crate::ColorPass) plays it after the
+/// [`TRANSPARENT`]): the stack's [`TransparentPass`](crate::TransparentPass) comes after the
 /// opaque ones, so nothing opaque is drawn over what's in front of it.
 #[derive(Ports, Default)]
 pub struct TransparentSort {

@@ -19,7 +19,7 @@ mod common;
 
 use common::{Example, Setup, Sim, soft_dot_pixels};
 use okami_visual::{
-    BlendMode, Camera, ParticleEmitter, SortOffset, TextString, Transform, View,
+    Below, BlendMode, Camera, LayerPass, ParticleEmitter, RenderStack, SortOffset, StackPass, TextString, Transform, View,
     glam::{Vec2, Vec3, Vec4},
     okami_asset::{Skeleton, mesh::MeshData},
     skinned_mesh::{SkinnedDraw, SkinnedMeshData},
@@ -41,12 +41,20 @@ const RED: Vec4 = Vec4::new(1.0, 0.25, 0.2, 0.45);
 const GREEN: Vec4 = Vec4::new(0.3, 1.0, 0.35, 0.45);
 const BLUE: Vec4 = Vec4::new(0.25, 0.45, 1.0, 0.45);
 
-struct TransparentExample;
+/// `CLEAR`: the transparent pass clears the depth below it, so what's blended
+/// shows through what's solid.
+struct TransparentExample<const CLEAR: bool = false>;
 
-impl Example for TransparentExample {
+impl<const CLEAR: bool> Example for TransparentExample<CLEAR> {
     const TITLE: &'static str = "transparent";
     const GOLDEN_TIME: f64 = 2.0;
     const GOLDEN_DRAWS_ALL: bool = true;
+
+    fn stack() -> RenderStack {
+        let depth = if CLEAR { Below::Clear } else { Below::Keep };
+        let passes = vec![StackPass::Color(LayerPass::default()), StackPass::Transparent(LayerPass { depth, ..Default::default() })];
+        RenderStack::new(vec!["scene".into()], passes).expect("a stack that can be drawn")
+    }
 
     fn init(setup: &mut Setup<'_>) -> Self {
         let (w, h, dot) = soft_dot_pixels(64);
@@ -126,5 +134,13 @@ mod tests {
         let headless = Headless::<TransparentExample>::with_target(BEHIND);
         assert_golden_image("transparent", &headless.image());
         assert_golden_image("transparent.behind", &headless.named_image());
+    }
+
+    /// The stack is the project's: with the transparent pass clearing depth,
+    /// the pane behind the tube is drawn over it.
+    #[test]
+    fn a_pass_clears_the_depth_below_it() {
+        let headless = Headless::<TransparentExample<true>>::with_target(BEHIND);
+        assert_golden_image("transparent.clear_depth", &headless.named_image());
     }
 }
