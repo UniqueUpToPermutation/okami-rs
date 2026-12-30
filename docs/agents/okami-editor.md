@@ -129,6 +129,9 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
       only top entity the root, and a second one added would be under it. Only ▶ places the scene as a game does.
     - `PrefabIndex.index` is the entity's `SceneId`; the `Animator`'s entity has `u32::MAX`. During Play it's the place in the file.
     - Made again, with what's under it: an entity whose `PrefabInstance`, `BrushOverride` or generating component (grids) changed.
+      An override's other components are set in place (and taken out of `BrushMade::written`: the file's now); one losing a component is
+      made again, so its brush gives it its own. What an override replaces, or leaves when undone, is the grid keeper's to make again
+      (okami-sim.md). Tested in okami-demos (`app/tests/overrides.rs`).
     - All `Behaviour`s and the `Animator` are set anew with every edit: they hold every entity's id and name. A component a track let
       go of gets its written value back.
   - `save scene` (`SaveScene`): `save`, `backup`; after `apply edits`, so it has the step's edits. `SceneFileState`: which entity each

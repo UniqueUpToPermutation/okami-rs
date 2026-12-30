@@ -577,7 +577,8 @@ chunk build call the grid `now` (was `voxels`). `Scene2D`
   under that name; the spawner skips the components they have of their
   own (types not in `BrushMade::written`, checked with
   `World::has_component` on `QueryView::world()`), keeps them when the
-  brush is made again, despawns them with their cell at run time. Made
+  brush is made again, despawns them with their cell at run time. One that
+  comes or goes has its cell or chunk made again (`GridKeeper::overrides_of`). Made
   `Transform`s go through a typed `Store<Transform>`: `propagate
   transforms` ignores a `DynamicStore`'s, which left an override's world
   transform a step late.

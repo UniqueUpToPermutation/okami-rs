@@ -4643,3 +4643,9 @@ Reverses materials.md's M7 for functions ([materials](../design/materials.md) §
 - **The Behaviours view works out its own changes** from a `revision` of the scene, refused if it's no longer that one: its edits are
   rewrites of a graph, which the view alone understands.
 - `SceneCommand::Components` is gone; `Scene { text }` stays for the thumbnails' driver and tests.
+
+## An override that comes or goes has its brush make again (2026-12-29)
+
+- **Bug (owner):** a crate of the maze moved, then undone, stayed where it was dragged. Since edits no longer make the scene again,
+  nothing told a grid's brush of an override: the brush's entity stayed beside an empty one.
+- **The keeper does it, not the editor:** an override is the sim's idea, and the same holds for one added while a game runs.

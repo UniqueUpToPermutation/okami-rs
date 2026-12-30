@@ -107,8 +107,11 @@ impl okami_ecs::Component for EditedRoot {}
 /// second one added would then be under. Each entity knows which of the
 /// scene's it is by its [`PrefabIndex`]: its [`SceneId`].
 ///
-/// An entity whose `PrefabInstance`, brush override or generating component
-/// changed is made again, with what's under it: those have made entities.
+/// An entity whose `PrefabInstance`, `BrushOverride` or generating component
+/// changed is made again, with what's under it: those have made entities. An
+/// override losing a component of its own too: its brush gives it its own
+/// again (the grid's keeper sees an override come). One set on it is put
+/// there, and is the brush's no longer ([`BrushMade::written`]).
 ///
 /// On ▶ the game gets the scene placed as it places one (a
 /// [`PrefabInstance`], its own top entity the root if it has one), and the
@@ -159,6 +162,9 @@ pub struct ApplyEdits {
     pub animators: Out<Store<Animator>>,
     #[output]
     pub behaviours: Out<Store<Behaviour>>,
+    /// An override given a component its brush had written.
+    #[output]
+    pub marks: Out<Store<BrushMade>>,
     #[output]
     pub root_marks: Out<Store<EditedRoot>>,
     /// A played scene, placed.
@@ -209,6 +215,7 @@ impl ApplyEdits {
             places: Out::default(),
             animators: Out::default(),
             behaviours: Out::default(),
+            marks: Out::default(),
             root_marks: Out::default(),
             prefabs: Out::default(),
             backends: Out::default(),
@@ -268,6 +275,20 @@ impl ApplyEdits {
                     rest.extend(override_of(&state.scene, made, transform.as_ref().map(|t| t.text.as_str()))?);
                     continue;
                 }
+                // An override with its brush's `Transform`: all of it is its own now.
+                if let SceneEvent::Moved { entity, made: None, .. } = event
+                    && let Ok(authored) = state.scene.get(SceneId(*entity as u32))
+                    && authored.component("BrushOverride").is_some()
+                    && authored.component("Transform").is_none()
+                {
+                    let mades = mades.view();
+                    let Some((there_now, world)) = state.edited.entity(&indices, *entity).zip(mades.world()) else { continue };
+                    if let Some(transform) = component_texts(world, there_now).into_iter().find(|c| c.name == "Transform") {
+                        let value = transform.text.parse().map_err(|err: toml::de::Error| err.message().to_owned())?;
+                        rest.push(Change::Set { entity: SceneId(*entity as u32), component: transform.name, value, at: None });
+                    }
+                    continue;
+                }
             }
             there.extend(tools::values(&state.scene, event));
         }
@@ -322,7 +343,7 @@ impl ApplyEdits {
     /// with everything). `renumber`: its ids are places in the text from now on.
     fn sync(&self, io: &Io, tab: (Entity, &str), state: &mut EditedSceneState, data: &DynamicDelta, root: Option<Entity>, renumber: bool) -> Entity {
         let registry = ComponentRegistry::global().read().unwrap_or_else(|p| p.into_inner());
-        let indices = io.read(self.indices);
+        let (indices, mades) = (io.read(self.indices), io.read(self.mades));
         let scene = state.scene.clone();
         let mut entities: HashMap<SceneId, Entity> = HashMap::new();
         let mut animations = None;
@@ -347,14 +368,19 @@ impl ApplyEdits {
         // Gone: the entities deleted, and those made again; each with what's
         // under it in the world. Of them, those the scene has are made anew.
         let remade = |component: &String| matches!(component.as_str(), "PrefabInstance" | "BrushOverride") || registry.generates(component);
+        let own = |scene: &SceneModel, id: SceneId, component: &str| scene.entities.get(&id).is_some_and(|e| e.component(component).is_some());
+        let is_override = |id: SceneId| own(&placed, id, "BrushOverride") || own(&scene, id, "BrushOverride");
         let mut gone: BTreeSet<SceneId> = BTreeSet::new();
         let mut tops: Vec<SceneId> = diff.despawned.iter().copied().collect();
         for (&id, components) in &diff.components {
-            let overrides = [&placed, &scene].iter().any(|s| s.entities.get(&id).is_some_and(|e| e.component("BrushOverride").is_some()));
-            if overrides || components.iter().any(remade) {
+            let bared = is_override(id) && components.iter().any(|component| !own(&scene, id, component));
+            if bared || components.iter().any(remade) {
                 tops.push(id);
             }
         }
+        // An override under another grid.
+        let parent = |scene: &SceneModel, id: SceneId| scene.entities.get(&id).and_then(|e| e.parent);
+        tops.extend(diff.heads.iter().copied().filter(|&id| is_override(id) && parent(&placed, id) != parent(&scene, id)));
         // One missing in the world (it shouldn't be) is made, too.
         tops.extend(placed.entities.keys().filter(|id| !entities.contains_key(id)));
         for id in tops {
@@ -430,6 +456,15 @@ impl ApplyEdits {
             // Those that changed, and those a track let go of: as the file has them.
             let mut changed: BTreeSet<&str> = diff.components.get(id).into_iter().flatten().map(String::as_str).collect();
             changed.extend(released(&placed, &scene, *id));
+            // Its brush wrote these: the file's now, so it won't again.
+            if let Some((mark,)) = mades.view().get(entity).filter(|_| is_override(*id)) {
+                let types: Vec<TypeId> = changed.iter().filter_map(|name| registry.component_type(name)).collect();
+                if mark.written.iter().any(|ty| types.contains(ty)) {
+                    let mut mark = mark.clone();
+                    mark.written.retain(|ty| !types.contains(ty));
+                    io.write(self.marks).set(entity, mark);
+                }
+            }
             for name in changed {
                 if animated.contains(&(entity, name.to_owned())) {
                     continue; // `playhead` makes it, from the animator's
