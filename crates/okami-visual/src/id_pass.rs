@@ -241,7 +241,8 @@ impl Block for IdPass {
             .collect();
         gpu.queue.submit([encoder.finish()]);
 
-        // Mapping is asynchronous: the callbacks fire during `poll`.
+        // Mapping is asynchronous: whoever next polls the device runs the
+        // callbacks, here or on another thread (see `mapped`).
         let (tx, rx) = mpsc::channel();
         for (i, (_, _, buffer)) in reads.iter().enumerate() {
             if let Some((buffer, _)) = buffer {
@@ -256,7 +257,7 @@ impl Block for IdPass {
         if let Err(e) = &polled {
             log::error!("render: picking: {e}");
         }
-        let mapped: Vec<usize> = rx.try_iter().filter(|(_, ok)| *ok).map(|(i, _)| i).collect();
+        let mapped = mapped(&rx, polled.is_ok());
 
         let (meshes, skinned, sprites, texts) =
             (io.read(self.mesh_draws), io.read(self.skinned_draws), io.read(self.sprite_draws), io.read(self.text_draws));
@@ -349,6 +350,26 @@ fn copy(device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder, images: &Imag
         wgpu::Extent3d { width: region.width, height: region.height, depth_or_array_layers: 1 },
     );
     (buffer, padded_row)
+}
+
+/// Which buffers were mapped, from what their `map_async` callbacks sent,
+/// after a `poll` that waited for the GPU (`polled`: it succeeded).
+///
+/// The GPU being done doesn't mean the callbacks have run: every
+/// `Queue::submit` polls the device too, so a pass recorded beside this one
+/// (`ColorPass`, `TonemapPass`) may have taken them from wgpu just before
+/// our `poll`, and be about to run them on its thread. So wait for them
+/// rather than take what's there. It can't hang: each is run or dropped,
+/// and the channel ends with the last sender. That holds only once `poll`
+/// succeeded (after an error they may never run), and not in the browser,
+/// where `poll` does nothing and the callbacks run once we've returned.
+fn mapped(callbacks: &mpsc::Receiver<(usize, bool)>, polled: bool) -> Vec<usize> {
+    let ran: Vec<(usize, bool)> = if polled && cfg!(not(target_arch = "wasm32")) {
+        callbacks.iter().collect()
+    } else {
+        callbacks.try_iter().collect()
+    };
+    ran.into_iter().filter(|(_, ok)| *ok).map(|(i, _)| i).collect()
 }
 
 /// The IDs of a mapped readback `buffer`, without the rows' padding (none

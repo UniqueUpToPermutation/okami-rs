@@ -4543,3 +4543,12 @@ Reverses materials.md's M7 for functions ([materials](../design/materials.md) §
 - **Scenes keep their own generators** (owner, asked).
 - Agent's choice: a file making one asset is named by its path alone, else `blocks/player.mesh.toml#player.mesh` says it three
   times. In a node's input, another file's texture is still named by part; a texture parameter's default may be a path alone.
+
+## 2026-12-30: The ID pass waits for its mapping callbacks, not only for the GPU
+
+- **Picks sometimes answered "nothing"** for something drawn (4–17% of the runs of two tests, on lavapipe). `IdPass` read which
+  buffers were mapped with `try_iter` right after `poll`. `ColorPass` and `TonemapPass` run beside it, and wgpu's `Queue::submit`
+  polls too: one could take the pick's callback and run it just after the pick's own `poll` had returned. Real editor clicks and
+  drops go the same way, so they could miss too.
+- **It waits for the callbacks** (blocking) once `poll` succeeded, as `OffscreenTarget::read_pixels` already did. Not chosen: an
+  order edge putting `IdPass` after every pass that submits, as any other thread using the device could still take the callback.

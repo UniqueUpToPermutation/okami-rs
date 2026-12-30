@@ -51,6 +51,13 @@ instead of guessing.
 - `SurfaceConfiguration` has `color_space` (default `Auto`).
 - Device, Queue, Instance, Adapter, Buffer, Texture, TextureView, BindGroup,
   RenderPipeline etc. are all cheap `Clone` (Arc inside).
+- **After `poll(wait_indefinitely())` returns, a `map_async` callback may
+  not have run yet.** `Queue::submit` polls too, on whatever thread calls
+  it: it takes the ready callbacks under a lock and runs them after
+  releasing it, so our `poll` can return in between. Once `poll` succeeded,
+  wait for the callback with a blocking `recv`/`iter` on its channel, never
+  `try_recv`/`try_iter` (each is run or dropped, so it ends). In the browser
+  `poll` does nothing: never block there.
 - `RenderPass<'_>` doesn't borrow resources set on it, so a `&self`
   method can record draws.
 

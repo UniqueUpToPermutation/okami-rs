@@ -177,4 +177,36 @@ mod tests {
         let around = pick(h, crate::GLASS_AT, 80).region;
         assert!(around.ids.contains(&(glass.index() + 1)), "the glass's edges");
     }
+
+    /// Every `submit` polls the device, on whichever thread it's called:
+    /// another may be the one to run the pick's mapping callback, after
+    /// the pick's own `poll` returned. The pick waits for it.
+    #[test]
+    fn a_pick_is_answered_while_others_submit() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        /// Stops the submitting thread, also when an assertion fails (the
+        /// scope would wait for it forever).
+        struct Stop<'a>(&'a AtomicBool);
+        impl Drop for Stop<'_> {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::Relaxed);
+            }
+        }
+
+        let h = &mut Headless::<crate::IdPassExample>::new();
+        let (cube, queue) = (h.example().cube, h.gpu().queue.clone());
+        let stop = AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            let _stop = Stop(&stop);
+            scope.spawn(|| {
+                while !stop.load(Ordering::Relaxed) {
+                    queue.submit([]);
+                }
+            });
+            for i in 0..100 {
+                assert_eq!(pick(h, crate::CUBE_AT, 0).entity, Some(cube), "pick {i}");
+            }
+        });
+    }
 }

@@ -83,6 +83,11 @@ impl<E: Example> Headless<E> {
         &self.sim.example
     }
 
+    /// The GPU it's drawn with.
+    pub fn gpu(&self) -> &Gpu {
+        &self.gpu
+    }
+
     /// The picture.
     pub fn image(&self) -> RgbaImage {
         let pixels = self.offscreen.read_pixels(&self.gpu).expect("failed to read back the rendered image");
