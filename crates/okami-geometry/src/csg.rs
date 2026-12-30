@@ -283,10 +283,24 @@ pub struct CsgPrimitive {
 }
 
 impl CsgPrimitive {
-    /// Its faces as polygons in the solid's space, corners snapped to
+    /// Its faces as flat polygons in the solid's space, corners snapped to
     /// `grid` (0: not snapped), each facing out. None if it has no volume
     /// (a zero size, a flattening transform) or isn't finite.
+    ///
+    /// A tilted one isn't snapped if that would bend a face: its corners
+    /// each go their own way, and the BSP needs a polygon on its plane.
     fn polygons(&self, grid: f64) -> Option<Vec<CsgPolygon>> {
+        let snapped = self.placed_polygons(grid)?;
+        if snapped.iter().all(CsgPolygon::is_flat) {
+            return Some(snapped);
+        }
+        // A mesh's may still be a little bent (its vertices are `f32`s): as triangles.
+        let polygons = self.placed_polygons(0.0)?;
+        Some(polygons.into_iter().flat_map(CsgPolygon::flattened).collect())
+    }
+
+    /// [`polygons`](Self::polygons), snapped whatever that does to them.
+    fn placed_polygons(&self, grid: f64) -> Option<Vec<CsgPolygon>> {
         let size = self.shape.size();
         if !(size.is_finite() && size.min_element() > 0.0 && self.transform.is_finite()) {
             return None;
@@ -406,6 +420,25 @@ pub struct CsgPolygon {
 }
 
 impl CsgPolygon {
+    /// Whether every vertex is on its plane, as the BSP tells.
+    fn is_flat(&self) -> bool {
+        self.vertices.iter().all(|&v| self.plane.distance(v).abs() <= PLANE_EPSILON)
+    }
+
+    /// Itself if it's flat, else as triangles (convex, without holes).
+    fn flattened(self) -> Vec<Self> {
+        if self.is_flat() {
+            return vec![self];
+        }
+        let v = &self.vertices;
+        let triangle = |i: usize| {
+            let vertices = vec![v[0], v[i], v[i + 1]];
+            let plane = Plane::through(&vertices)?;
+            Some(Self { vertices, holes: Vec::new(), plane, face: self.face })
+        };
+        (1..v.len() - 1).filter_map(triangle).collect()
+    }
+
     fn flip(&mut self) {
         self.vertices.reverse();
         self.holes.iter_mut().for_each(|h| h.reverse());
@@ -606,14 +639,23 @@ impl Bsp {
         self.nodes.iter().flat_map(|n| n.polygons.iter().cloned()).collect()
     }
 
-    /// Adds `polygons` to the tree.
+    /// Adds `polygons` to the tree. A new node keeps the polygon it takes
+    /// its plane from, whether or not that's quite on it, so each takes one
+    /// and this ends whatever it's given.
     fn build(&mut self, polygons: Vec<CsgPolygon>) {
         let mut stack = vec![(0usize, polygons)];
         while let Some((at, polygons)) = stack.pop() {
-            if polygons.is_empty() {
-                continue;
-            }
-            let plane = *self.nodes[at].plane.get_or_insert(polygons[0].plane);
+            let mut polygons = polygons.into_iter();
+            let plane = match self.nodes[at].plane {
+                Some(plane) => plane,
+                None => {
+                    let Some(first) = polygons.next() else { continue };
+                    let plane = first.plane;
+                    self.nodes[at].plane = Some(plane);
+                    self.nodes[at].polygons.push(first);
+                    plane
+                }
+            };
             let (mut on, mut front, mut back) = (Vec::new(), Vec::new(), Vec::new());
             for polygon in polygons {
                 split(&plane, polygon, (To::Node, To::Node), |to, p| match to {
@@ -643,18 +685,17 @@ impl Bsp {
         }
     }
 
-    fn union(mut a: Bsp, mut b: Bsp) -> Bsp {
+    fn union(mut a: Bsp, mut b: Bsp) -> Vec<CsgPolygon> {
         a.clip_to(&b);
         b.clip_to(&a);
         b.invert();
         b.clip_to(&a);
         b.invert();
         a.build(b.all_polygons());
-        a.bounds = (a.bounds.0.min(b.bounds.0), a.bounds.1.max(b.bounds.1));
-        a
+        a.all_polygons()
     }
 
-    fn subtract(mut a: Bsp, mut b: Bsp) -> Bsp {
+    fn subtract(mut a: Bsp, mut b: Bsp) -> Vec<CsgPolygon> {
         a.invert();
         a.clip_to(&b);
         b.clip_to(&a);
@@ -663,11 +704,10 @@ impl Bsp {
         b.invert();
         a.build(b.all_polygons());
         a.invert();
-        // What's left is within A's box still.
-        a
+        a.all_polygons()
     }
 
-    fn intersect(mut a: Bsp, mut b: Bsp) -> Bsp {
+    fn intersect(mut a: Bsp, mut b: Bsp) -> Vec<CsgPolygon> {
         a.invert();
         b.clip_to(&a);
         b.invert();
@@ -675,8 +715,7 @@ impl Bsp {
         b.clip_to(&a);
         a.build(b.all_polygons());
         a.invert();
-        a.bounds = (a.bounds.0.max(b.bounds.0), a.bounds.1.min(b.bounds.1));
-        a
+        a.all_polygons()
     }
 }
 
@@ -741,22 +780,26 @@ fn islands(made: &[(&CsgPrimitive, Vec<CsgPolygon>, Bounds)]) -> Vec<Vec<usize>>
 /// without a union.
 fn island_solid(primitives: impl Iterator<Item = (CsgOp, Vec<CsgPolygon>)> + Clone) -> Vec<CsgPolygon> {
     let of = |op: CsgOp| primitives.clone().filter(move |(o, _)| *o == op).map(|(_, p)| p);
-    let mut solid: Option<Bsp> = None;
-    for polygons in of(CsgOp::Union) {
-        let b = Bsp::new(polygons);
-        solid = Some(match solid {
-            Some(a) => Bsp::union(a, b),
-            None => b,
-        });
+    // Each operation on a new tree of the solid as it is by then. The last
+    // one's still divides space by faces that are gone, and would take what
+    // was cut away for solid: gaps, or faces of nothing. (Kept through the
+    // unions alone, twice as fast for hundreds of primitives, it still left
+    // gaps in one solid of a thousand.)
+    let mut polygons: Vec<CsgPolygon> = Vec::new();
+    for (op, combine) in [
+        (CsgOp::Union, Bsp::union as fn(Bsp, Bsp) -> Vec<CsgPolygon>),
+        (CsgOp::Intersect, Bsp::intersect),
+        (CsgOp::Subtract, Bsp::subtract),
+    ] {
+        for other in of(op) {
+            polygons = match (polygons.is_empty(), op) {
+                // Nothing yet, or nothing left.
+                (true, CsgOp::Union) => other,
+                (true, _) => break,
+                (false, _) => combine(Bsp::new(polygons), Bsp::new(other)),
+            };
+        }
     }
-    let Some(mut solid) = solid else { return Vec::new() };
-    for polygons in of(CsgOp::Intersect) {
-        solid = Bsp::intersect(solid, Bsp::new(polygons));
-    }
-    for polygons in of(CsgOp::Subtract) {
-        solid = Bsp::subtract(solid, Bsp::new(polygons));
-    }
-    let mut polygons = solid.all_polygons();
     polygons.retain(|p| p.area() > WELD * WELD);
     // Each face's pieces made one again, then the T-junctions their
     // corners make in neighbours' edges mended.
@@ -1153,7 +1196,7 @@ mod tests {
         let post = prim(2, PrimitiveShape::Box { size: Vec3::new(1.0, 2.0, 1.0) }, Vec3::new(8.0, 1.0, 8.0), CsgOp::Union);
         let solid = Bsp::union(Bsp::new(floor.polygons(0.0).unwrap()), Bsp::new(post.polygons(0.0).unwrap()));
         let pieces = |normal: DVec3| {
-            solid.all_polygons().iter().filter(|p| p.face.primitive == 1 && p.plane.normal.dot(normal) > 0.99).count()
+            solid.iter().filter(|p| p.face.primitive == 1 && p.plane.normal.dot(normal) > 0.99).count()
         };
         assert_eq!(pieces(DVec3::NEG_Y), 1, "the bottom, far below the post, whole");
         assert_eq!(pieces(DVec3::X), 1, "the side the post is beside, clear of its box, whole");
@@ -1344,6 +1387,54 @@ mod tests {
         let off = cube(1, 2.0, Vec3::new(0.0001, 0.0, 0.0), CsgOp::Union);
         let snapped = CsgSolid::build(&[off], 1.0 / 64.0);
         assert!(snapped.polygons.iter().flat_map(|p| &p.vertices).all(|v| (v.x.abs() - 1.0).abs() < 1e-12));
+    }
+
+    /// Snapping each corner of a tilted box bent its faces off their planes,
+    /// and the BSP then split them without end, until memory ran out.
+    #[test]
+    fn tilted_ones_stay_flat_and_end() {
+        let grid = 1.0 / 64.0;
+        for (yaw, pitch) in [(50.0f32, 35.0f32), (30.0, 20.0), (0.0, 10.0), (12.0, 77.0)] {
+            let turn = Quat::from_euler(glam::EulerRot::YXZ, yaw.to_radians(), pitch.to_radians(), 0.0);
+            let at = Mat4::from_rotation_translation(turn, Vec3::new(0.4, 0.3, 0.2));
+            for shape in [PrimitiveShape::Box { size: Vec3::ONE }, PrimitiveShape::Mesh(PrimitiveShape::Box { size: Vec3::ONE }.to_mesh())] {
+                let tilted = CsgPrimitive { id: 2, shape, transform: at, op: CsgOp::Union };
+                let solid = CsgSolid::build(&[cube(1, 1.0, Vec3::ZERO, CsgOp::Union), tilted], grid);
+                assert!(watertight(&solid), "{yaw} {pitch}");
+                assert!(solid.polygons.iter().all(CsgPolygon::is_flat), "{yaw} {pitch}");
+            }
+        }
+        // Upright, turned or not: on the grid still.
+        let turned = CsgPrimitive { transform: Mat4::from_rotation_y(0.5), ..cube(1, 1.0, Vec3::ZERO, CsgOp::Union) };
+        let on_grid = |v: f64| (v * 64.0).fract() == 0.0;
+        assert!(CsgSolid::build(&[turned], grid).polygons.iter().flat_map(|p| &p.vertices).all(|v| v.to_array().into_iter().all(on_grid)));
+        // The tree ends even given a polygon that isn't on its plane.
+        let mut bent = cube(1, 1.0, Vec3::ZERO, CsgOp::Union).polygons(0.0).unwrap();
+        for polygon in &mut bent {
+            polygon.vertices[0] += DVec3::splat(0.1);
+        }
+        assert!(Bsp::new(bent).nodes.len() < 100);
+    }
+
+    /// What one cut took away, another doesn't find there; nor does a cut
+    /// find what an intersection did.
+    #[test]
+    fn what_was_cut_away_stays_gone() {
+        let cuboid = |id, size: [f32; 3], at: [f32; 3], op| prim(id, PrimitiveShape::Box { size: size.into() }, at.into(), op);
+        // All of it, then some of where it was.
+        let gone = [
+            cuboid(1, [2.0, 1.0, 1.0], [2.0, 1.0, 2.0], CsgOp::Union),
+            cuboid(2, [2.0, 1.0, 3.0], [2.0, 1.0, 1.0], CsgOp::Subtract),
+            cuboid(3, [3.0, 2.0, 3.0], [3.0, 1.0, 3.0], CsgOp::Subtract),
+        ];
+        assert_eq!(CsgSolid::build(&gone, 0.0), CsgSolid::default());
+        // Two intersections with nothing in common.
+        let apart = [
+            cuboid(1, [3.0, 1.0, 1.0], [3.0, 3.0, 3.0], CsgOp::Union),
+            cuboid(2, [1.0, 3.0, 1.0], [2.0, 1.0, 4.0], CsgOp::Intersect),
+            cuboid(3, [1.0, 3.0, 2.0], [2.0, 4.0, 4.0], CsgOp::Intersect),
+        ];
+        assert_eq!(CsgSolid::build(&apart, 0.0), CsgSolid::default());
     }
 
     #[test]

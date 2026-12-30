@@ -385,26 +385,13 @@ mod tests {
         (0..mesh.faces().len() as u32).map(|f| mesh.faces().loops(f).iter().map(ring).collect()).collect()
     }
 
-    /// How many of the solid's sides have no other running back along them (0: closed).
-    fn gaps(solid: &CsgSolid) -> usize {
-        let mut sides: HashMap<[[u64; 3]; 2], i32> = HashMap::new();
-        for ring in solid.polygons.iter().flat_map(|p| p.rings()) {
-            for (i, &a) in ring.iter().enumerate() {
-                let [a, b] = [a, ring[(i + 1) % ring.len()]].map(|v| (v + 0.0).to_array().map(f64::to_bits));
-                *sides.entry([a, b]).or_default() += 1;
-            }
-        }
-        sides.iter().map(|(&[a, b], n)| (n - sides.get(&[b, a]).unwrap_or(&0)).max(0) as usize).sum()
-    }
-
-    /// The solid's mesh, checked: open only where the solid is, every
-    /// half-edge with a face in one loop, and each face its polygon again.
+    /// The solid's mesh, checked: closed, every half-edge in one loop, and
+    /// each face its polygon again.
     fn checked(name: &str, solid: &CsgSolid) -> MeshData {
         let data = solid.mesh().unwrap_or_else(|e| panic!("{name}: {e:?}"));
         let mesh = data.view().unwrap_or_else(|e| panic!("{name}: {e:?}"));
-        let open = (0..data.edges.len() as u32 * 2).filter(|&half| mesh.face(half).is_none()).count();
-        assert_eq!((open, mesh.is_closed()), (gaps(solid), open == 0), "{name}: open");
-        let mut seen: Vec<u32> = (0..data.edges.len() as u32 * 2).map(|half| u32::from(mesh.face(half).is_none())).collect();
+        assert!(mesh.is_closed(), "{name}: open");
+        let mut seen = vec![0; data.edges.len() * 2];
         for face in 0..data.faces.len() as u32 {
             for half in mesh.half_edges(face) {
                 assert_eq!(mesh.face(half), Some(face), "{name}");
@@ -461,11 +448,6 @@ mod tests {
 
     #[test]
     fn solids_are_meshes_and_back() {
-        let checked = |name: &str, solid: &CsgSolid| {
-            let data = super::tests::checked(name, solid);
-            assert!(data.view().unwrap().is_closed(), "{name}");
-            data
-        };
         checked("nothing", &CsgSolid::default());
         let floor = cuboid(1, [6.0, 1.0, 6.0], [0.0; 3], Union);
         let halved = CsgSolid::build(&[floor.clone(), cuboid(2, [6.0, 3.0, 0.5], [0.0, 1.0, 0.0], Union)], 1.0 / 64.0);
@@ -499,8 +481,7 @@ mod tests {
         checked("two boxes sharing a corner", &CsgSolid::build(&[cuboid(1, [1.0; 3], [0.0; 3], Union), cuboid(2, [1.0; 3], [1.0; 3], Union)], 1.0 / 64.0));
     }
 
-    /// Boxes and wedges anywhere, turned and combined anyhow. (A few of these
-    /// solids have gaps, most with an intersection: `CsgSolid::build`'s to mend.)
+    /// Boxes and wedges anywhere, turned and combined anyhow.
     #[test]
     fn any_solid_is_a_mesh() {
         let mut seed = 7u32;
@@ -527,9 +508,7 @@ mod tests {
                     CsgPrimitive { id, shape, transform: Mat4::from_rotation_translation(turn, at), op }
                 })
                 .collect();
-            // Turned ones not snapped to a grid: that bends their faces, and
-            // `CsgSolid::build` may then never end (found by this test).
-            let solid = CsgSolid::build(&primitives, if round % 2 == 0 { 1.0 / 64.0 } else { 0.0 });
+            let solid = CsgSolid::build(&primitives, 1.0 / 64.0);
             checked(&format!("round {round}"), &solid);
         }
     }
