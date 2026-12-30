@@ -83,6 +83,8 @@
 
 mod blocks;
 mod changed;
+#[doc(hidden)]
+pub mod fields;
 mod choices;
 mod delta;
 mod dump;
@@ -117,6 +119,34 @@ pub use marks::{Client, PlayedBy, Role, Server, SpawnedBy};
 pub use hierarchy::{Children, Disabled, Editing, Hidden, Name, Parent, ParentQuery, PropagateTransforms, WorldTransform, propagate_transforms, scene_of};
 pub use query::{AssetView, Assets, ByScene, Query, QueryData, QueryView, Term, With, Without};
 pub use dump::{Dump, dump_world};
+pub use fields::{AnimatedField, FieldError};
+/// A field's value, as an animation track gives it.
+pub use okami_animation::Value;
+/// A [`Component`](trait@Component) whose fields can be set by name, so that a scene's
+/// animation tracks can animate them: a number, 2–4 of them (`[f32; 3]`, `Vec3`, ...),
+/// true or false, or an `Option` of one ([`AnimatedField`]). By the names files
+/// have (`#[serde(rename = "...")]`).
+///
+/// ```
+/// use okami_ecs::{Component, Value};
+///
+/// #[derive(Clone, Default, Component)]
+/// struct Glow {
+///     level: f32,
+///     color: [f32; 3],
+///     label: String, // not a track's to set
+/// }
+///
+/// let mut glow = Glow::default();
+/// glow.set_field("level", Value::number(0.5)).unwrap();
+/// assert_eq!(glow.level, 0.5);
+/// assert!(glow.set_field("color", Value::number(0.5)).is_err());
+/// assert!(glow.set_field("label", Value::number(0.5)).is_err());
+/// ```
+///
+/// In a crate that has okami_ecs only through another, say where it is:
+/// `#[component(crate = okami_sim::okami_ecs)]`.
+pub use okami_ecs_derive::Component;
 pub use registry::{ComponentError, ComponentRegistry, DynamicValue, MakeFn, RemoveFn, WriteFn};
 pub use prefab::{MAX_PREFAB_DEPTH, PrefabInstance, Prefab, PrefabBackend, PrefabUploader, PrefabEntity, PrefabIndex, PrefabImporter, PrefabParams};
 pub use snapshot::Snapshot;
@@ -135,7 +165,8 @@ pub use atomic_refcell::{AtomicRef, AtomicRefMut};
 
 /// A component: any `Send + Sync + 'static` Rust type, marked with
 /// `impl Component for MyType {}` (the marker is what lets a query say
-/// `Option<T>` or `With<T>` next to plain types).
+/// `Option<T>` or `With<T>` next to plain types), or with
+/// [`#[derive(Component)]`](derive@Component), which lets a scene's animations set its fields too.
 ///
 /// `Clone`, so that a world can be copied whole and gone back to
 /// ([`Snapshot`]): keep what's large in an `Arc`.
@@ -164,6 +195,20 @@ pub trait Component: Clone + Send + Sync + 'static {
     /// (like [`Parent`]) needs it; the default does nothing.
     fn map_entities(&mut self, map: &mut dyn FnMut(Entity) -> Entity) {
         let _ = map;
+    }
+
+    /// The field called `name`, if it's one an animation track can set.
+    /// [`#[derive(Component)]`](derive@Component) writes it.
+    fn field(&self, name: &str) -> Option<Value> {
+        let _ = name;
+        None
+    }
+
+    /// Set the field called `name`, as an animation track does each step.
+    /// [`#[derive(Component)]`](derive@Component) writes it; without it, no field can be animated.
+    fn set_field(&mut self, name: &str, value: Value) -> Result<(), FieldError> {
+        let _ = (name, value);
+        Err(FieldError::Unknown)
     }
 }
 

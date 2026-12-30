@@ -29,7 +29,7 @@ fn data(mut item: ItemStruct) -> Result<Tokens> {
     let Fields::Named(fields) = &mut item.fields else {
         return Err(Error::new_spanned(&item.ident, "a behaviour's fields have names: `struct Name { ... }`, or `struct Name {}`"));
     };
-    let (mut names, mut state) = (Vec::new(), Vec::new());
+    let (mut names, mut types, mut state) = (Vec::new(), Vec::new(), Vec::new());
     for field in &mut fields.named {
         let name = field.ident.clone().expect("named");
         let before = field.attrs.len();
@@ -38,7 +38,9 @@ fn data(mut item: ItemStruct) -> Result<Tokens> {
             state.push(name.to_string());
         }
         names.push(name);
+        types.push(field.ty.clone());
     }
+    let called: Vec<String> = names.iter().map(|name| syn::ext::IdentExt::unraw(name).to_string()).collect();
     let ident = &item.ident;
     let doc = crate::doc_comment(&item.attrs);
     Ok(quote! {
@@ -53,6 +55,29 @@ fn data(mut item: ItemStruct) -> Result<Tokens> {
             fn map_entities(&mut self, map: &mut dyn ::core::ops::FnMut(::okami_sim::okami_ecs::Entity) -> ::okami_sim::okami_ecs::Entity) {
                 let _ = &map;
                 #(::okami_sim::Keep::map_entities(&mut self.#names, map);)*
+            }
+
+            // As `#[derive(Component)]` has them: a track can animate a variable.
+            fn field(&self, name: &str) -> ::core::option::Option<::okami_sim::okami_ecs::Value> {
+                #[allow(unused_imports)]
+                use ::okami_sim::okami_ecs::fields::{ViaField as _, ViaOther as _};
+                match name {
+                    #(#called => (&&::okami_sim::okami_ecs::fields::Probe::<#types>::NEW).get(&self.#names),)*
+                    _ => ::core::option::Option::None,
+                }
+            }
+
+            fn set_field(
+                &mut self,
+                name: &str,
+                value: ::okami_sim::okami_ecs::Value,
+            ) -> ::core::result::Result<(), ::okami_sim::okami_ecs::FieldError> {
+                #[allow(unused_imports)]
+                use ::okami_sim::okami_ecs::fields::{ViaField as _, ViaOther as _};
+                match name {
+                    #(#called => (&&::okami_sim::okami_ecs::fields::Probe::<#types>::NEW).set(&mut self.#names, value),)*
+                    _ => ::core::result::Result::Err(::okami_sim::okami_ecs::FieldError::Unknown),
+                }
             }
         }
 

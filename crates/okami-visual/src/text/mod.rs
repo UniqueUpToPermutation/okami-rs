@@ -61,7 +61,7 @@ pub enum TextAlign {
 /// In a scene file: `[entity.TextDraw]` with `font`, `material` (paths),
 /// `color` (white), `size` (1) and `align` (`"left"`, `"center"`,
 /// `"right"`).
-#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize, okami_ecs::Component)]
 #[serde(deny_unknown_fields)]
 pub struct TextDraw {
     pub font: Resource<Font>,

@@ -17,7 +17,11 @@ blocks, port marks, order edges and `MergeMode::Drain`
 ## Files
 
 - `lib.rs`: crate docs (a full example, run as a doctest), `Component`
-  (marker trait, `Clone + Send + Sync`: `impl Component for X {}`, with one default method,
+  (marker trait, `Clone + Send + Sync`: `impl Component for X {}`, or `#[derive(Component)]` (crate `okami-ecs-derive`), which
+  also writes `field(name)`/`set_field(name, Value)`: what lets tracks animate its fields
+  (`fields.rs`: `AnimatedField`, the types a `Value` fits; the derive finds which fields are one by method
+  lookup, `Probe`; `#[serde(rename)]` followed; `#[component(crate = okami_sim::okami_ecs)]` where
+  okami_ecs isn't a dependency). Another default method,
   `map_entities(&mut self, map)`: a component that holds `Entity`s (only
   `Parent` so far) overrides it, and it's called wherever a value moves
   to new ids: `apply_store` (placeholders → real),
@@ -153,12 +157,11 @@ blocks, port marks, order edges and `MergeMode::Drain`
   (mapped by `map_entities`, so each instance animates its own), per track
   `Playback { time, playing, speed }`; `advance(dt)`, `control(name,
   TrackAction)`, `values()` (now) / `values_at(t)` (the editor's playhead):
-  per animated component the base table (the file's, or empty) with each
-  track's field set (`set_field`; a `Transform` track's `Pose` sets the
-  parts it has: `translation`, `rotation` as a quaternion (removing
-  `rotation_degrees`) and `scale`), made by the registry's `MakeFn` inside the scene's own
-  `LoadContext` and file, kept in `AnimatorData::load`, so a table naming
-  assets (`MeshDraw.color` animated) reads them on any thread),
+  per animated component a copy of the one the file has (`Base`: read from its
+  table **once**, by `Group::read` as the scene loads, in its `LoadContext`) with each
+  track's field set (`Component::set_field`; a `Transform` track's `Pose` sets the
+  parts it has). A field with no default that the file leaves out takes its
+  track's first key. No TOML while playing),
   `TrackControl` (the game's
   commands, `Marked`, drained) and `TrackControlLinks` (late: links every
   unlinked `Out<TrackControl>` to every `In<TrackControl>` in Parallel). The
@@ -198,8 +201,7 @@ blocks, port marks, order edges and `MergeMode::Drain`
   flipping to the short way mid-blend (state-machines.md §3). `TrackControl::fire`
   queues a `TriggerCommand`.
   `values_near` works in the caller's scratch memory (`Io::scratch`) and gives
-  `Animated`: a `Transform` made straight from its samples (`Group::transform`,
-  the same to the last digit as through TOML, which is tested), others boxed.
+  `Animated`: a `Transform` typed, others boxed.
 - `dump.rs`: `dump_world(world, registry, keep) -> Dump { text, warnings }`:
   every entity `keep` takes as an `[[entity]]`, parents first (depth first),
   names from `Name` made unique (`wall.2`; `entity.<n>` without one),

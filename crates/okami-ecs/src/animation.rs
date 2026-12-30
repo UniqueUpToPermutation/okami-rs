@@ -8,10 +8,8 @@
 use std::{any::TypeId, sync::Arc};
 
 use bumpalo::{Bump, collections::Vec as BumpVec};
-use okami_animation::{Clip, Interpolation, Key, Layer, Machine, MachinePlayer, Pose, Running, Sample, Track, Value, blend_rotations, blend_values};
+use okami_animation::{Clip, Interpolation, Key, Layer, Machine, MachinePlayer, Running, Sample, Track, Value, blend_rotations, blend_values};
 use okami_block::{Block, InterfaceKind, Mark, Marked, Merge, MergeMode, Phase, PortType, Ports, Registrar, Unlinked};
-
-use okami_asset::import::LoadContext;
 
 use okami_asset::Transform;
 
@@ -19,8 +17,8 @@ use crate::{Component, DynamicValue, Entity, registry::MakeFn};
 
 /// The animations of one instance of a scene, on an entity of their own (a
 /// child of the instance's entity): their tracks, what those animate (the
-/// instance's entities), each animated component's base (its table in the
-/// file), and each animation's playback. Made by loading a scene that has
+/// instance's entities), each animated component's base (as the file has
+/// it), and each animation's playback. Made by loading a scene that has
 /// tracks or state machines.
 #[derive(Clone)]
 pub struct Animator {
@@ -85,25 +83,8 @@ pub(crate) struct AnimatorData {
     pub machines: Vec<Machine>,
     pub owned: Vec<bool>,
     pub groups: Vec<Group>,
-    /// Where the scene was loaded (its context, and its file): an animated
-    /// component's table may name assets (`MeshDraw`'s `mesh`, a
-    /// `#gen.out`), read as they were when the scene loaded.
-    pub load: Option<(LoadContext, Option<String>)>,
-}
-
-impl AnimatorData {
-    /// `group`'s component: its base with each `(field, value)` set, made
-    /// where the scene was loaded.
-    pub(crate) fn make<'a>(
-        &self,
-        group: &Group,
-        samples: impl IntoIterator<Item = (Option<&'a str>, Sample)>,
-    ) -> Result<Box<dyn DynamicValue>, String> {
-        match &self.load {
-            Some((cx, path)) => cx.reenter(path.as_deref(), || group.make_with(samples)),
-            None => group.make_with(samples),
-        }
-    }
+    /// Whether it's a scene file's: else one made while the game runs ([`Animator::through`]).
+    pub of_file: bool,
 }
 
 /// One animated component of one entity: its tracks, applied together.
@@ -113,15 +94,29 @@ pub(crate) struct Group {
     pub target: usize,
     /// Its registered name (`Transform`).
     pub component: String,
-    /// The component as the file has it (empty if the entity has none).
-    pub base: toml::Table,
-    /// `base` as the `Transform` it is, if it's one: most of what's animated,
-    /// made without going by TOML ([`transform`](Self::transform)).
-    pub placed_by_file: Option<Transform>,
-    pub make: MakeFn,
-    /// Indices into `tracks`, and the field each sets (`None`: a
-    /// `Transform` track, the parts its keys have).
-    pub tracks: Vec<(usize, Option<String>)>,
+    /// The component as the file has it: what its tracks set fields of.
+    base: Base,
+    fields: Vec<TrackedField>,
+}
+
+/// Read from the file once, when the scene loads: a step sets fields of a
+/// copy, and reads no TOML.
+#[derive(Clone)]
+enum Base {
+    Transform(Transform),
+    Other(Arc<dyn DynamicValue>),
+}
+
+/// What one track of a [`Group`] sets.
+#[derive(Clone)]
+struct TrackedField {
+    /// Index into `tracks`.
+    track: usize,
+    /// Empty: a `Transform` track, the parts its keys have.
+    name: String,
+    /// The file's value, blended with while the layers weigh less than 1
+    /// (`None`: the file leaves it out).
+    written: Option<Value>,
 }
 
 /// A component as its tracks make it: a `Transform` as it is (no allocation),
@@ -235,8 +230,7 @@ impl Animator {
         let animation = okami_animation::Animation::new("");
         let track = Track { animation: String::new(), entity: String::new(), field: "Transform".into(), keys };
         let clips = vec![Clip { animation, tracks: vec![0], length: track.end() }];
-        let make = crate::ComponentRegistry::global().read().unwrap_or_else(|p| p.into_inner()).maker("Transform")?;
-        let group = Group::new(0, "Transform".into(), toml::Table::new(), make, vec![(0, None)]);
+        let group = Group::placed(0, Transform::default(), 0);
         let data = AnimatorData {
             tracks: vec![track],
             clips,
@@ -244,7 +238,7 @@ impl Animator {
             machines: Vec::new(),
             owned: vec![false],
             groups: vec![group],
-            load: None,
+            of_file: false,
         };
         let mut animator = Self::new(data, vec![target]);
         animator.playback[0].playing = true;
@@ -254,9 +248,9 @@ impl Animator {
     /// What another program playing the same scene needs to show the same ([`received`](Self::received)).
     /// `None`: it's of no scene file, nor made [`through`](Self::through) poses.
     pub(crate) fn sent(&self) -> Option<SentAnimator> {
-        let made = match self.data.load {
-            Some(_) => Vec::new(),
-            None => {
+        let made = match self.data.of_file {
+            true => Vec::new(),
+            false => {
                 let ([track], [target]) = (&self.data.tracks[..], &self.targets[..]) else { return None };
                 let scale = track.keys.first()?.scale.as_ref()?.as_slice();
                 let pose = |k: &Key| {
@@ -289,9 +283,9 @@ impl Animator {
     ) -> impl Iterator<Item = (Entity, &'a str, Box<dyn DynamicValue>)> + 'a {
         let layers = self.layers();
         let groups = self.data.groups.iter().filter_map(move |group| Some((group, *self.targets.get(group.target)?)));
-        groups.filter(move |(_, target)| of(*target)).filter_map(move |(group, target)| {
-            let value = self.value_of(group, target, &layers, None, &Bump::new()).ok()?;
-            Some((target, group.component.as_str(), value.boxed()))
+        groups.filter(move |(_, target)| of(*target)).map(move |(group, target)| {
+            let value = self.value_of(group, target, &layers, None, &Bump::new());
+            (target, group.component.as_str(), value.boxed())
         })
     }
 
@@ -448,8 +442,8 @@ impl Animator {
     }
 
     /// Each animated component as its tracks make it now: the target, and
-    /// the value (or why it couldn't be made: a key the component refuses).
-    pub fn values(&self) -> impl Iterator<Item = (Entity, Result<Box<dyn DynamicValue>, String>)> + '_ {
+    /// the value.
+    pub fn values(&self) -> impl Iterator<Item = (Entity, Box<dyn DynamicValue>)> + '_ {
         self.values_of(self.layers())
     }
 
@@ -462,7 +456,7 @@ impl Animator {
         &'a self,
         scratch: &'a Bump,
         shown: impl Fn(Entity) -> Option<glam::Quat> + 'a,
-    ) -> impl Iterator<Item = (Entity, Result<Animated, String>)> + 'a {
+    ) -> impl Iterator<Item = (Entity, Animated)> + 'a {
         let mut layers = BumpVec::new_in(scratch);
         self.each_layer(|layer| layers.push(layer));
         self.data.groups.iter().filter_map(move |group| {
@@ -482,18 +476,6 @@ impl Animator {
         self.data.groups.iter().filter_map(|g| Some((*self.targets.get(g.target)?, g.component.as_str())))
     }
 
-    /// This one, with `base` as `entity`'s `component` as the file has it:
-    /// what the fields its tracks don't set are (an edit in the scene
-    /// editor). It plays on from where it is. `None`: it doesn't
-    /// [animate](Self::animates) that.
-    pub fn with_base(&self, entity: Entity, component: &str, base: toml::Table) -> Option<Self> {
-        let at = self.data.groups.iter().position(|g| g.component == component && self.targets.get(g.target) == Some(&entity))?;
-        let mut new = self.clone();
-        let group = &mut Arc::make_mut(&mut new.data).groups[at];
-        *group = Group::new(group.target, component.to_owned(), base, group.make, std::mem::take(&mut group.tracks));
-        Some(new)
-    }
-
     /// The same, as the editor's playhead shows it: animation `animation`
     /// (`None`: every one) at `time` seconds, whatever its playback; the
     /// other animations' fields at the file's values.
@@ -501,7 +483,7 @@ impl Animator {
         &'a self,
         time: f32,
         animation: Option<&'a str>,
-    ) -> impl Iterator<Item = (Entity, Result<Box<dyn DynamicValue>, String>)> + 'a {
+    ) -> impl Iterator<Item = (Entity, Box<dyn DynamicValue>)> + 'a {
         let layers = (0..self.data.clips.len())
             .filter(|&c| animation.is_none_or(|name| self.data.clips[c].animation.name == name))
             .map(|clip| Layer { clip, time, weight: 1.0 })
@@ -513,7 +495,7 @@ impl Animator {
     /// layers' values blended by their weights (with the file's value,
     /// while they weigh less than 1: `blend_values`); a field no layer
     /// animates now as the file has it.
-    pub fn values_of(&self, layers: Vec<Layer>) -> impl Iterator<Item = (Entity, Result<Box<dyn DynamicValue>, String>)> + '_ {
+    pub fn values_of(&self, layers: Vec<Layer>) -> impl Iterator<Item = (Entity, Box<dyn DynamicValue>)> + '_ {
         self.values_of_near(layers, |_| None)
     }
 
@@ -523,11 +505,11 @@ impl Animator {
         &'a self,
         layers: Vec<Layer>,
         shown: impl Fn(Entity) -> Option<glam::Quat> + 'a,
-    ) -> impl Iterator<Item = (Entity, Result<Box<dyn DynamicValue>, String>)> + 'a {
+    ) -> impl Iterator<Item = (Entity, Box<dyn DynamicValue>)> + 'a {
         self.data.groups.iter().filter_map(move |group| {
             let entity = *self.targets.get(group.target)?;
             let value = self.value_of(group, entity, &layers, shown(entity), &Bump::new());
-            Some((entity, value.map(Animated::boxed)))
+            Some((entity, value.boxed()))
         })
     }
 
@@ -539,186 +521,133 @@ impl Animator {
         layers: &[Layer],
         shown: Option<glam::Quat>,
         scratch: &Bump,
-    ) -> Result<Animated, String> {
-        let placed = self.placed.filter(|p| p.entity == entity && group.component == "Transform");
-        let near = shown.map(|now| placed.map_or(now, |p| p.turn.inverse() * now));
-        let samples = self.blend(group, layers, near, scratch);
-        let value = match group.transform(&samples) {
-            Some(transform) => Animated::Transform(transform),
-            None => {
-                let value = self.data.make(group, samples)?;
-                match value.as_any().downcast_ref::<Transform>() {
-                    Some(transform) => Animated::Transform(*transform),
-                    None => Animated::Other(value),
-                }
+    ) -> Animated {
+        match &group.base {
+            Base::Transform(base) => {
+                let placed = self.placed.filter(|p| p.entity == entity);
+                let near = shown.map(|now| placed.map_or(now, |p| p.turn.inverse() * now));
+                let made = self.pose(group, *base, layers, near, scratch);
+                Animated::Transform(placed.map_or(made, |p| p.place(&made)))
             }
-        };
-        Ok(match (placed, value) {
-            (Some(placed), Animated::Transform(t)) => Animated::Transform(placed.place(&t)),
-            (_, value) => value,
-        })
-    }
-
-    /// `group`'s fields as `layers` make them (a rotation kept near `near`).
-    fn blend<'a, 's>(
-        &self,
-        group: &'a Group,
-        layers: &[Layer],
-        near: Option<glam::Quat>,
-        scratch: &'s Bump,
-    ) -> BumpVec<'s, (Option<&'a str>, Sample)>
-    where
-        'a: 's,
-    {
-        let mut fields: BumpVec<(&str, BumpVec<(f32, Value)>)> = BumpVec::new_in(scratch);
-        let (mut moved, mut turned, mut scaled) = (BumpVec::new_in(scratch), BumpVec::new_in(scratch), BumpVec::new_in(scratch));
-        for (i, field) in &group.tracks {
-            let c = self.data.clip_of[*i];
-            for layer in layers.iter().filter(|l| l.clip == c && l.weight > 0.0) {
-                let Some(sample) = self.data.clips[c].value_at(&self.data.tracks[*i], layer.time) else { continue };
-                match (field.as_deref(), sample) {
-                    (Some(field), Sample::Value(v)) => match fields.iter_mut().find(|(f, _)| *f == field) {
-                        Some((_, samples)) => samples.push((layer.weight, v)),
-                        None => fields.push((field, bumpalo::vec![in scratch; (layer.weight, v)])),
-                    },
-                    (_, Sample::Pose(pose)) => {
-                        if let Some(t) = pose.translation {
-                            moved.push((layer.weight, Value::vector(&t.to_array()).expect("3 numbers")));
-                        }
-                        if let Some(r) = pose.rotation {
-                            turned.push((layer.weight, r));
-                        }
-                        if let Some(s) = pose.scale {
-                            scaled.push((layer.weight, s));
-                        }
+            Base::Other(base) => {
+                let mut value = base.boxed_clone();
+                for (i, field) in group.fields.iter().enumerate() {
+                    if group.fields[..i].iter().any(|f| f.name == field.name) {
+                        continue; // blended with the first track of it
                     }
-                    (None, Sample::Value(_)) => {}
+                    let mut samples = BumpVec::new_in(scratch);
+                    for same in group.fields[i..].iter().filter(|f| f.name == field.name) {
+                        self.each_sample(same.track, layers, |weight, sample| samples.extend(sample.value().map(|v| (weight, v))));
+                    }
+                    if let Some(blended) = blend_values(field.written, &samples) {
+                        // Each track's values fit its field: checked when the scene loaded.
+                        let _ = value.set_field_value(&field.name, blended);
+                    }
                 }
+                Animated::Other(value)
             }
         }
-        let mut out: BumpVec<(Option<&str>, Sample)> = BumpVec::new_in(scratch);
-        out.extend(fields.iter().filter_map(|(field, samples)| {
-            Some((Some(*field), Sample::Value(blend_values(base_value(&group.base, field), samples)?)))
-        }));
-        if !(moved.is_empty() && turned.is_empty() && scaled.is_empty()) {
-            // A Transform's parts the file leaves out: no move, no turn, size 1.
-            let ones = scaled.first().map(|(_, s): &(f32, Value)| Value::from_slice(&[1.0; 4][..s.len()]).expect("1 to 4"));
-            let pose = Pose {
-                translation: blend_values(base_value(&group.base, "translation").or(Value::vector(&[0.0; 3])), &moved)
-                    .map(|v| glam::Vec3::from_slice(v.as_slice())),
-                rotation: blend_rotations(Some(base_rotation(&group.base)), &turned, near),
-                scale: blend_values(base_value(&group.base, "scale").or(ones), &scaled),
-            };
-            out.push((None, Sample::Pose(pose)));
+    }
+
+    /// Track `track` in each of `layers` that plays it, and the layer's weight.
+    fn each_sample(&self, track: usize, layers: &[Layer], mut each: impl FnMut(f32, Sample)) {
+        let clip = self.data.clip_of[track];
+        for layer in layers.iter().filter(|l| l.clip == clip && l.weight > 0.0) {
+            if let Some(sample) = self.data.clips[clip].value_at(&self.data.tracks[track], layer.time) {
+                each(layer.weight, sample);
+            }
         }
-        out
+    }
+
+    /// `base` with the parts `group`'s tracks animate as `layers` make them (its rotation kept near `near`).
+    fn pose(&self, group: &Group, base: Transform, layers: &[Layer], near: Option<glam::Quat>, scratch: &Bump) -> Transform {
+        let (mut moved, mut turned, mut scaled) = (BumpVec::new_in(scratch), BumpVec::new_in(scratch), BumpVec::new_in(scratch));
+        for field in &group.fields {
+            self.each_sample(field.track, layers, |weight, sample| {
+                let Some(pose) = sample.pose() else { return };
+                moved.extend(pose.translation.map(|t| (weight, vec3_value(t))));
+                turned.extend(pose.rotation.map(|r| (weight, r)));
+                scaled.extend(pose.scale.as_ref().and_then(scale).map(|s| (weight, vec3_value(s))));
+            });
+        }
+        let blend = |base, samples: &[_]| blend_values(Some(vec3_value(base)), samples).map_or(base, |v| glam::Vec3::from_slice(v.as_slice()));
+        Transform {
+            translation: blend(base.translation, &moved),
+            rotation: blend_rotations(Some(base.rotation), &turned, near).map_or(base.rotation, Transform::rotation_from_file),
+            scale: blend(base.scale, &scaled),
+        }
     }
 }
 
-/// A field's value as the file writes it: a number, 2–4 of them, or true
-/// or false.
-fn base_value(table: &toml::Table, field: &str) -> Option<Value> {
-    let number = |v: &toml::Value| v.as_float().map(|x| x as f32).or_else(|| v.as_integer().map(|x| x as f32));
-    match table.get(field)? {
-        toml::Value::Array(list) => {
-            let mut values = [0.0; 4];
-            for (value, written) in values.get_mut(..list.len())?.iter_mut().zip(list) {
-                *value = number(written)?;
-            }
-            Value::from_slice(&values[..list.len()])
-        }
-        toml::Value::Boolean(on) => Some(Value::bool(*on)),
-        value => number(value).map(Value::number),
-    }
+fn vec3_value(v: glam::Vec3) -> Value {
+    Value::vector(&v.to_array()).expect("3 numbers")
 }
 
-/// A `Transform`'s rotation as the file writes it (`rotation`, a
-/// quaternion; or `rotation_degrees`), else none.
-fn base_rotation(table: &toml::Table) -> glam::Quat {
-    if let Some(q) = base_value(table, "rotation").filter(|v| v.len() == 4) {
-        return glam::Quat::from_slice(q.as_slice()).normalize();
-    }
-    match base_value(table, "rotation_degrees").filter(|v| v.len() == 3) {
-        Some(d) => okami_animation::quat([d.as_slice()[0], d.as_slice()[1], d.as_slice()[2]]),
-        None => glam::Quat::IDENTITY,
+/// A scale as a key has it: one number, or one an axis.
+fn scale(value: &Value) -> Option<glam::Vec3> {
+    match value.as_slice() {
+        _ if value.as_bool().is_some() => None,
+        [s] => Some(glam::Vec3::splat(*s)),
+        [x, y, z] => Some(glam::vec3(*x, *y, *z)),
+        _ => None,
     }
 }
 
 impl Group {
-    pub(crate) fn new(target: usize, component: String, base: toml::Table, make: MakeFn, tracks: Vec<(usize, Option<String>)>) -> Self {
-        // One the component refuses is left to `make`, which says why.
-        let placed_by_file = (component == "Transform").then(|| toml::Value::Table(base.clone()).try_into().ok()).flatten();
-        Self { target, component, base, placed_by_file, make, tracks }
+    /// A `Transform` that's `base` but for what track `track` animates.
+    fn placed(target: usize, base: Transform, track: usize) -> Self {
+        let field = TrackedField { track, name: String::new(), written: None };
+        Self { target, component: "Transform".into(), base: Base::Transform(base), fields: vec![field] }
     }
 
-    /// The component, if it's a `Transform`: what [`make_with`](Self::make_with)
-    /// makes of `samples`, with no TOML in between. `None`: another component, or
-    /// something `make_with` has to refuse.
-    fn transform(&self, samples: &[(Option<&str>, Sample)]) -> Option<Transform> {
-        let mut t = self.placed_by_file?;
-        for (field, sample) in samples {
-            match (field, sample) {
-                (Some(field), Sample::Value(value)) if value.as_bool().is_none() => match (*field, value.as_slice()) {
-                    ("translation", &[x, y, z]) => t.translation = glam::vec3(x, y, z),
-                    ("rotation", &[x, y, z, w]) => t.rotation = Transform::rotation_from_file(glam::quat(x, y, z, w)),
-                    ("rotation_degrees", &[x, y, z]) => t.rotation = Transform::rotation_from_degrees(glam::vec3(x, y, z)),
-                    ("scale", &[s]) => t.scale = glam::Vec3::splat(s),
-                    ("scale", &[x, y, z]) => t.scale = glam::vec3(x, y, z),
-                    _ => return None,
-                },
-                (_, Sample::Pose(pose)) => {
-                    t.translation = pose.translation.unwrap_or(t.translation);
-                    t.rotation = pose.rotation.map_or(t.rotation, Transform::rotation_from_file);
-                    t.scale = match pose.scale.as_ref().map(Value::as_slice) {
-                        None => t.scale,
-                        Some(&[s]) => glam::Vec3::splat(s),
-                        Some(&[x, y, z]) => glam::vec3(x, y, z),
-                        Some(_) => return None,
-                    };
+    /// `target`'s `component`, `table` in the file (empty: it isn't there), which `make` reads: here,
+    /// once, so call it where the scene is loaded (a table may name assets). `tracks`: which of `all`
+    /// animate it, and the field each sets. An error if the component or a field refuses its values.
+    pub(crate) fn read(
+        target: usize,
+        component: String,
+        mut table: toml::Table,
+        make: MakeFn,
+        tracks: Vec<(usize, Option<String>)>,
+        all: &[Track],
+    ) -> Result<Self, String> {
+        let first = |track: usize| all[track].keys[0].sample();
+        let written: Vec<bool> = tracks.iter().map(|(_, field)| field.as_ref().is_some_and(|f| table.contains_key(f))).collect();
+        let base = make(toml::Value::Table(table.clone())).or_else(|_| {
+            // It may need a field only its tracks give.
+            for ((track, field), _) in tracks.iter().zip(&written).filter(|(_, written)| !**written) {
+                if let (Some(field), Some(value)) = (field, first(*track).value()) {
+                    table.insert(field.clone(), as_written(value));
                 }
-                _ => return None,
             }
-        }
-        Some(t)
-    }
-
-    /// The component: its base with each `(field, sample)` set (a
-    /// `Transform`'s parts, with no field).
-    pub(crate) fn make_with<'a>(
-        &self,
-        samples: impl IntoIterator<Item = (Option<&'a str>, Sample)>,
-    ) -> Result<Box<dyn DynamicValue>, String> {
-        let mut table = self.base.clone();
-        for (field, sample) in samples {
-            match (field, sample) {
-                (Some(field), Sample::Value(value)) => set_field(&mut table, field, match value.as_bool() {
-                    Some(on) => toml::Value::Boolean(on),
-                    None => numbers(value.as_slice()),
-                }),
-                (_, Sample::Pose(pose)) => {
-                    if let Some(t) = pose.translation {
-                        set_field(&mut table, "translation", numbers(&t.to_array()));
-                    }
-                    // As a quaternion: the slerped rotation, exactly.
-                    if let Some(q) = pose.rotation {
-                        set_field(&mut table, "rotation", numbers(&q.to_array()));
-                    }
-                    if let Some(s) = pose.scale {
-                        set_field(&mut table, "scale", numbers(s.as_slice()));
-                    }
-                }
-                (None, Sample::Value(_)) => {}
+            make(toml::Value::Table(table))
+        })?;
+        if let Some(&base) = base.as_any().downcast_ref::<Transform>() {
+            let scales = tracks.iter().flat_map(|(track, _)| &all[*track].keys).filter_map(|key| key.scale.as_ref());
+            if let Some(bad) = scales.into_iter().find(|s| scale(s).is_none()) {
+                return Err(format!("a scale is a number or 3, not {:?}", bad.as_slice()));
             }
+            let fields = tracks.into_iter().map(|(track, _)| TrackedField { track, name: String::new(), written: None }).collect();
+            return Ok(Self { target, component, base: Base::Transform(base), fields });
         }
-        (self.make)(toml::Value::Table(table))
+        let (mut tried, mut fields) = (base.boxed_clone(), Vec::new());
+        for ((track, name), written) in tracks.into_iter().zip(written) {
+            let name = name.ok_or("a track names one of its fields")?;
+            let value = first(track).value().ok_or("a field's keys have a `value`")?;
+            tried.set_field_value(&name, value).map_err(|err| format!("`{name}`: {err}"))?;
+            let written = written.then(|| base.field_value(&name)).flatten();
+            fields.push(TrackedField { track, name, written });
+        }
+        Ok(Self { target, component, base: Base::Other(base.into()), fields })
     }
 }
 
-/// Numbers as a file writes them: one alone, more as a list.
-fn numbers(values: &[f32]) -> toml::Value {
-    match values {
-        [x] => toml::Value::Float(*x as f64),
-        _ => toml::Value::Array(values.iter().map(|&x| toml::Value::Float(x as f64)).collect()),
+/// A value as a file writes it: numbers one alone or as a list, or true or false.
+fn as_written(value: Value) -> toml::Value {
+    match (value.as_bool(), value.as_slice()) {
+        (Some(on), _) => toml::Value::Boolean(on),
+        (_, [x]) => toml::Value::Float(*x as f64),
+        (_, list) => toml::Value::Array(list.iter().map(|&x| toml::Value::Float(x as f64)).collect()),
     }
 }
 
@@ -950,48 +879,5 @@ impl Merge for TrackControl {
         self.commands.append(&mut other.commands);
         self.triggers.append(&mut other.triggers);
         self.cancelled.append(&mut other.cancelled);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// A `Transform` made straight from its samples is, to the last digit, the
-    /// one made through TOML; what one refuses, so does the other.
-    #[test]
-    fn a_transform_is_the_same_with_and_without_toml() {
-        let make: MakeFn = |value| value.try_into::<Transform>().map(|t| Box::new(t) as Box<dyn DynamicValue>).map_err(|e| e.to_string());
-        let v = |x: &[f32]| Sample::Value(Value::from_slice(x).unwrap());
-        let pose = |translation, rotation, scale: Option<&[f32]>| {
-            Sample::Pose(Pose { translation, rotation, scale: scale.and_then(Value::from_slice) })
-        };
-        let turned = glam::Quat::from_euler(glam::EulerRot::XYZ, 0.3, -1.1, 2.0);
-        let samples: Vec<Vec<(Option<&str>, Sample)>> = vec![
-            vec![],
-            vec![(Some("translation"), v(&[0.1, 2.0, -3.3]))],
-            vec![(Some("rotation_degrees"), v(&[10.0, 20.0, 33.3])), (Some("scale"), v(&[0.7]))],
-            vec![(Some("rotation"), v(&[0.1, 0.2, 0.3, 0.9])), (Some("scale"), v(&[1.0, 2.0, 3.0]))],
-            vec![(Some("rotation"), v(&[0.0, 0.0, 0.0, 1.0])), (Some("rotation_degrees"), v(&[0.0, 90.0, 0.0]))],
-            vec![(None, pose(Some(glam::vec3(1.0, 2.0, 3.0)), Some(turned), Some(&[2.0, 2.0, 0.5])))],
-            vec![(None, pose(None, Some(turned * 1.5), Some(&[0.3])))],
-            // Refused.
-            vec![(Some("translation"), v(&[1.0]))],
-            vec![(Some("size"), v(&[1.0]))],
-            vec![(Some("scale"), Sample::Value(Value::bool(true)))],
-        ];
-        let mut refused = 0;
-        for base in ["", "translation = [1, 2, 3]\nscale = 2", "rotation_degrees = [5, 6, 7]", "rotation = [0, 1, 0, 1]\nscale = [1, 2, 3]"] {
-            let group = Group::new(0, "Transform".into(), base.parse().unwrap(), make, Vec::new());
-            for samples in &samples {
-                let by_toml = group.make_with(samples.iter().cloned()).ok().map(|v| *v.as_any().downcast_ref::<Transform>().unwrap());
-                assert_eq!(group.transform(samples), by_toml, "{base:?} with {samples:?}");
-                refused += usize::from(by_toml.is_none());
-            }
-        }
-        assert_eq!(refused, 12, "three of them, whatever the base");
-        // A base that's refused is left to `make`, which says why.
-        let group = Group::new(0, "Transform".into(), "size = 1".parse().unwrap(), make, Vec::new());
-        assert!(group.transform(&[]).is_none() && group.make_with([]).is_err());
     }
 }

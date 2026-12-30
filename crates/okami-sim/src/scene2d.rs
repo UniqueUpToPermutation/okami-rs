@@ -1,6 +1,5 @@
 //! [`Scene2D`]: the mark of a 2D scene (docs/design/2d.md §3).
 
-use okami_ecs::Component;
 use serde::{Deserialize, Serialize};
 
 /// On a scene file's top entity: the scene is 2D. Its cameras look down
@@ -14,7 +13,7 @@ use serde::{Deserialize, Serialize};
 /// [entity.Scene2D]
 /// pixels_per_unit = 16        # art pixels in a world unit (a cell)
 /// ```
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, okami_ecs::Component)]
 #[serde(deny_unknown_fields)]
 pub struct Scene2D {
     /// How many art pixels a world unit is (a 16 × 16 sprite fills a 1 × 1 cell).
@@ -32,7 +31,6 @@ impl Default for Scene2D {
     }
 }
 
-impl Component for Scene2D {}
 
 impl Scene2D {
     /// `x` (world units) snapped to the nearest whole art pixel.

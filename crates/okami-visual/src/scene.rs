@@ -35,10 +35,6 @@ use crate::{
 
 // ---- components ------------------------------------------------------------------
 
-impl Component for MeshDraw {}
-impl Component for SkinnedDraw {}
-impl Component for SpriteDraw {}
-impl Component for TextDraw {}
 
 /// A skinned mesh's pose: the *local* transform of each joint, in skeleton
 /// order (start from the skeleton's
@@ -128,13 +124,12 @@ impl From<TextString> for TextFile {
 ///
 /// In a scene file: `[entity.SortOffset]` with `towards_camera = -5.0` (in
 /// world units; below 0: drawn earlier, as if farther away).
-#[derive(Debug, Clone, Copy, Default, PartialEq, serde::Deserialize, serde::Serialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, serde::Deserialize, serde::Serialize, okami_ecs::Component)]
 #[serde(default, deny_unknown_fields)]
 pub struct SortOffset {
     pub towards_camera: f32,
 }
 
-impl Component for SortOffset {}
 
 /// Colours' default in scene files.
 pub(crate) fn white() -> glam::Vec4 {

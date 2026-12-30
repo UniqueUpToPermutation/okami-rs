@@ -19,7 +19,7 @@ use glam::Vec4;
 /// color = [1, 1, 1, 1]
 /// size = 0.6                 # how wide, in world units
 /// ```
-#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize, okami_ecs::Component)]
 #[serde(default, deny_unknown_fields)]
 pub struct EditorIcon {
     pub icon: Icon,
@@ -35,7 +35,6 @@ impl Default for EditorIcon {
     }
 }
 
-impl okami_ecs::Component for EditorIcon {}
 
 /// The icons' enum: each one's name in files (VS Code's name for it) and
 /// its character in the Codicons font (`third_party/codicons`).

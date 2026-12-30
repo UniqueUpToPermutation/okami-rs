@@ -116,10 +116,11 @@ keys = [{ time = 0.0, value = [1, 0, 0, 1] }, { time = 2.0, value = [0, 0, 1, 1]
   same value: `Track::seamless`) runs on through its end: the first and
   last keys' slopes see the keys across the loop, so a circle keyed every
   30° stays round (within 1%) and a bob has no hitch.
-- A component whose table names assets (`MeshDraw`'s `mesh` and
-  `material`, a `#gen.out`) is made each step where the scene was loaded:
-  the `Animator` keeps the scene's `LoadContext` and file
-  (`LoadContext::reenter`).
+- A component is read from its table once, when the scene loads; its assets
+  (`MeshDraw`'s `mesh` and `material`, a `#gen.out`) are looked up then.
+- A field a track can set is a number (`f32`, `f64`), 2–4 of them (`[f32; 3]`,
+  `Vec3`, …), true or false, or an `Option` of one, of a component that
+  `#[derive(Component)]`s (okami-ecs).
 - A track names an entity and a component it has, or one it doesn't have:
   then its other fields are the component's defaults.
 - Tracks name only the file's own entities. Entities inside a nested
@@ -128,8 +129,8 @@ keys = [{ time = 0.0, value = [1, 0, 0, 1] }, { time = 2.0, value = [0, 0, 1, 1]
 Compiling keeps the tracks, checked: the entity exists, the field is
 `Component.field`, there are keys, times aren't negative and are in order,
 values are numbers, lists of 2–4 numbers, or true or false, of one shape. Loading also checks
-that the component is registered and that the first key's value makes a
-valid component, naming the track.
+that the component is registered and that the track's first value fits
+its field, naming the entity, component and field.
 
 ## 2. Evaluation: `okami-animation` (Proposal)
 
@@ -146,11 +147,10 @@ tracks and length; `local_time` wraps when looping, else clamps;
 - **Loading** gives a scene with tracks one more entity, a child of the
   instance: `Animator`, holding the tracks (`Arc`), their targets (the
   scene's entities: mapped to each instance's own by `map_entities`, as a
-  `Parent` is), each animated component's base value (its table in the
-  file), the function that makes the component from TOML (the registry's),
-  and each animation's playback (time, playing, speed).
+  `Parent` is), each animated component as the file has it (read once,
+  typed), and each animation's playback (time, playing, speed).
 - **Writing components chosen at run time**: a new staged output,
-  `DynamicStore` (values made by the registry from TOML, of any registered
+  `DynamicStore` (boxed values of any registered
   type), applied by database store with the typed stores. `Transform`s are
   written through a typed `Store<Transform>` so `PropagateTransforms` sees
   them the same step.
@@ -159,8 +159,8 @@ tracks and length; `local_time` wraps when looping, else clamps;
   each animation's time by `dt × speed` while playing, then applies the
   commands (one started this step starts from where it is; one sought
   shows the time asked for); samples each track in its animation;
-  writes each animated component: the base table with the animated fields
-  set, made by the registry. It is the only writer of `Animator`s.
+  writes each animated component: a copy of the file's with the animated fields
+  set by name (`Component::set_field`): no TOML once loaded. It is the only writer of `Animator`s.
 - **The game controls animations** (by name) through `TrackControl`, an output any
   number of game blocks declare (`#[output] tracks: Out<TrackControl>`, no
   tag): `play(name)`, `stop(name)`, `seek(name, seconds)`,

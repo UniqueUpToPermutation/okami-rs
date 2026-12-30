@@ -31,6 +31,12 @@ pub trait DynamicValue: Any + Send + Sync {
     /// The entities it refers to replaced by what `map` gives
     /// ([`Component::map_entities`]).
     fn map_entities_in(&mut self, map: &mut dyn FnMut(Entity) -> Entity);
+    /// A copy.
+    fn boxed_clone(&self) -> Box<dyn DynamicValue>;
+    /// [`Component::field`].
+    fn field_value(&self, name: &str) -> Option<okami_animation::Value>;
+    /// [`Component::set_field`].
+    fn set_field_value(&mut self, name: &str, value: okami_animation::Value) -> Result<(), crate::FieldError>;
     /// As `Any`, to take a known type out (`downcast`).
     fn into_any(self: Box<Self>) -> Box<dyn Any>;
     /// As `Any`, to look at a known type (`downcast_ref`).
@@ -43,6 +49,15 @@ impl<T: Component> DynamicValue for T {
     }
     fn map_entities_in(&mut self, map: &mut dyn FnMut(Entity) -> Entity) {
         self.map_entities(map);
+    }
+    fn boxed_clone(&self) -> Box<dyn DynamicValue> {
+        Box::new(self.clone())
+    }
+    fn field_value(&self, name: &str) -> Option<okami_animation::Value> {
+        self.field(name)
+    }
+    fn set_field_value(&mut self, name: &str, value: okami_animation::Value) -> Result<(), crate::FieldError> {
+        self.set_field(name, value)
     }
     fn into_any(self: Box<Self>) -> Box<dyn Any> {
         self
@@ -477,7 +492,7 @@ impl ComponentRegistry {
     }
 
     /// The function making `name`'s type from TOML, to keep and call
-    /// without the registry (each step, for an animated component).
+    /// without the registry (for a component a behaviour sets).
     pub fn maker(&self, name: &str) -> Option<MakeFn> {
         self.by_name.get(name).map(|entry| entry.make)
     }

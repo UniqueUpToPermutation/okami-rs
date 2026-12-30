@@ -16,7 +16,6 @@ mod prep;
 mod renderer;
 
 use okami_asset::{ParticleSystem, Resource};
-use okami_ecs::Component;
 
 use crate::InstanceValues;
 
@@ -35,7 +34,7 @@ pub use renderer::{PARTICLE_COLOR, PARTICLE_ID, ParticleColorPass, ParticleIdPas
 /// rate = 40.0             # instead of the effect's
 /// values = { lift = 1.5 } # instead of its settings' own
 /// ```
-#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize, okami_ecs::Component)]
 #[serde(deny_unknown_fields)]
 pub struct ParticleEmitter {
     /// What it gives off.
@@ -50,7 +49,6 @@ pub struct ParticleEmitter {
     pub values: InstanceValues,
 }
 
-impl Component for ParticleEmitter {}
 
 impl ParticleEmitter {
     pub fn new(particles: Resource<ParticleSystem>) -> Self {

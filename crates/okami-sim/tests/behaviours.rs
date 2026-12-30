@@ -16,11 +16,10 @@ use okami_visual::{
 };
 
 /// A level a behaviour sets: a component other than a transform.
-#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize, Component)]
 struct Level {
     value: f32,
 }
-impl Component for Level {}
 
 /// - `spinner` follows the scene's time (x = 2 × time), every tick.
 /// - `button`, on start, says `press` (3) to `lamp`; `lamp` sets its level

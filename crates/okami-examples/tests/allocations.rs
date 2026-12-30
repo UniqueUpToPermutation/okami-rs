@@ -52,7 +52,7 @@ const LIMITS: &[(&str, u64)] = &[
     ("signals", 205),
     ("sky", 82),
     ("sprites", 84),
-    ("static_mesh", 106),
+    ("static_mesh", 85),
     ("tentacles", 94),
     ("text", 106),
 ];

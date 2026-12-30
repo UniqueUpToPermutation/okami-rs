@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     AssetStore, Component, ComponentRegistry, DynamicDelta, Entity, Name, Parent,
+    MakeFn,
     animation::{Animator, AnimatorData, Group},
     behaviour::{Behaviour, RunStart, SceneBehaviours},
 };
@@ -542,9 +543,13 @@ fn load_scene((_, file, tracks, behaviours): FileScene, cx: &LoadContext, skip_u
     }
 }
 
+/// An animated component: the entity it's on, its registered name, what reads it, and its tracks (each the
+/// field it sets).
+type Tracked = (usize, String, MakeFn, Vec<(usize, Option<String>)>);
+
 /// The scene's animations as an [`Animator`] for its entities `ids`
-/// (`None`: it has no tracks nor state machines); each animated component checked by making it with its
-/// tracks' first keys. With `skip_unknown`, tracks of components nobody
+/// (`None`: it has no tracks nor state machines); each animated component read here, once, and
+/// its tracks checked against it. With `skip_unknown`, tracks of components nobody
 /// registered are left out.
 fn animator(
     file: &[FileEntity],
@@ -552,10 +557,10 @@ fn animator(
     ids: &[Entity],
     registry: &ComponentRegistry,
     skip_unknown: bool,
-    load: (LoadContext, Option<String>),
+    (cx, path): (LoadContext, Option<String>),
 ) -> Result<Option<Animator>, ContentError> {
     let mut kept: Vec<Track> = Vec::new();
-    let mut groups: Vec<Group> = Vec::new();
+    let mut groups: Vec<Tracked> = Vec::new();
     for FileTrack { track, entity } in tracks {
         let (component, field) = track.target().map(|(c, f)| (c.to_owned(), f.map(str::to_owned))).expect("checked by read");
         let Some(make) = registry.maker(&component) else {
@@ -565,17 +570,9 @@ fn animator(
             return Err(invalid(format!("track `{}`: no component type is registered as `{component}`", track.label())));
         };
         let index = kept.len();
-        match groups.iter_mut().find(|g| g.target == entity && g.component == component) {
-            Some(group) => group.tracks.push((index, field)),
-            None => {
-                let base = file[entity]
-                    .components
-                    .iter()
-                    .find(|(name, _)| *name == component)
-                    .and_then(|(_, value)| value.as_table().cloned())
-                    .unwrap_or_default();
-                groups.push(Group::new(entity, component, base, make, vec![(index, field)]));
-            }
+        match groups.iter_mut().find(|(target, name, ..)| *target == entity && *name == component) {
+            Some((.., tracks)) => tracks.push((index, field)),
+            None => groups.push((entity, component, make, vec![(index, field)])),
         }
         kept.push(track);
     }
@@ -600,14 +597,16 @@ fn animator(
             owned[c] = true;
         }
     }
-    let data = AnimatorData { tracks: file_tracks.tracks, clips, clip_of, groups, machines, owned, load: Some(load) };
-    for group in &data.groups {
-        let firsts = group.tracks.iter().map(|(i, field)| (field.as_deref(), data.tracks[*i].keys[0].sample()));
-        data.make(group, firsts).map_err(|err| {
-            let who = file[group.target].name.as_deref().unwrap_or("?");
-            invalid(format!("the tracks of `{who}`'s {}: {err}", group.component))
-        })?;
-    }
+    // Each animated component is read here, once: playing sets fields of it.
+    let read = |(target, component, make, tracks): Tracked| {
+        let entity = &file[target];
+        let table = entity.components.iter().find(|(name, _)| *name == component).and_then(|(_, value)| value.as_table().cloned());
+        let read = || Group::read(target, component.clone(), table.unwrap_or_default(), make, tracks, &file_tracks.tracks);
+        cx.reenter(path.as_deref(), read)
+            .map_err(|err| invalid(format!("the tracks of `{}`'s {component}: {err}", entity.name.as_deref().unwrap_or("?"))))
+    };
+    let groups = groups.into_iter().map(read).collect::<Result<_, _>>()?;
+    let data = AnimatorData { tracks: file_tracks.tracks, clips, clip_of, groups, machines, owned, of_file: true };
     Ok(Some(Animator::new(data, ids.to_vec())))
 }
 

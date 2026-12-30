@@ -63,7 +63,7 @@ impl Billboard {
 /// In a scene file: `[entity.SpriteDraw]` with `material` (a path); the
 /// rest as [`new`](Self::new) sets them unless given (`billboard =
 /// "fixed" | "camera" | "upright"`).
-#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize, okami_ecs::Component)]
 #[serde(deny_unknown_fields, from = "SpriteFile")]
 pub struct SpriteDraw {
     /// Its shader must be of kind `sprite`.

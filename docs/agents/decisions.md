@@ -4879,3 +4879,23 @@ of a run, for predictable steps.
   most are wgpu's, and differ by driver.
 - **Not done**: rayon's one per Parallel block (about 50 a step), and
   components behaviours set, made through TOML each step.
+
+## 2026-12-30: Animations set fields, with no TOML while playing
+
+The owner: "there is no reason why the timeline should use TOML underneath the
+hood". Each step made an animated component again from its table in the file,
+with the field put in, through serde.
+
+- **The file's component is read once**, as the scene loads; a step copies it
+  and sets the animated fields by name.
+- **`#[derive(Component)]`** writes that setter, on `Component` itself, whose
+  `impl Component for X {}` goes on working: its fields just can't be animated.
+  A track on one is refused as the scene loads, naming the field. No falling back
+  to TOML, which would hide it.
+- **Still from the file's values, not the entity's current ones**: what an
+  animator makes must follow from the animator alone (multiplayer compares it,
+  the editor's playhead shows any time). A game changing another field of an
+  animated component is still overwritten (timeline.md §3).
+- **`Animator::with_base` went**: nothing called it.
+- **Behaviours still go by TOML** for components other than `Transform`
+  (`Behaviour::make`); the same setter could serve.

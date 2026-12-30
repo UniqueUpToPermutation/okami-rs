@@ -13,7 +13,6 @@
 //! directional ones first; the rest are left out.
 
 use bytemuck::Zeroable as _;
-use okami_ecs::Component;
 use glam::{Mat4, Vec3};
 
 /// The most lights a frame passes to shaders.
@@ -24,7 +23,7 @@ pub const MAX_LIGHTS: usize = 16;
 /// In a scene file: `[entity.Light]` with `kind` (`"directional"` or
 /// `"point"`) and any of `color` (linear RGB), `intensity`, `range` (a
 /// point light's reach, in world units), `shadows`.
-#[derive(Debug, Clone, Copy, PartialEq, serde::Deserialize, serde::Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Deserialize, serde::Serialize, okami_ecs::Component)]
 #[serde(default, deny_unknown_fields)]
 pub struct Light {
     pub kind: LightKind,
@@ -94,7 +93,6 @@ impl Light {
     }
 }
 
-impl Component for Light {}
 
 /// The scene's ambient light (docs/design/ambient.md): from every direction
 /// alike, casting no shadows. The scene's first is used; without one, there
@@ -104,7 +102,7 @@ impl Component for Light {}
 /// In a scene file: `[entity.Ambient]` with any of `color` (linear RGB) and
 /// `intensity`. An intensity of 1 lights a white diffuse surface as
 /// brightly as a directional light of intensity 1 meeting it head-on.
-#[derive(Debug, Clone, Copy, PartialEq, serde::Deserialize, serde::Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Deserialize, serde::Serialize, okami_ecs::Component)]
 #[serde(default, deny_unknown_fields)]
 pub struct Ambient {
     pub color: Vec3,
@@ -129,7 +127,6 @@ impl Ambient {
     }
 }
 
-impl Component for Ambient {}
 
 /// CPU mirror of `OkamiLight` in [`GLOBALS_WGSL`](crate::GLOBALS_WGSL):
 /// 64 bytes, each `vec3` followed by a scalar that fills its 16 bytes, then

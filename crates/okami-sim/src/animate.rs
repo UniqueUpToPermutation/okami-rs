@@ -106,8 +106,6 @@ impl Block for Animate {
                 continue;
             }
             for (target, value) in animator.values_near(io.scratch(), |e| shown.get(e).map(|(t,)| t.rotation)) {
-                // A value the component refuses (checked when loaded) is skipped.
-                let Ok(value) = value else { continue };
                 match value {
                     Animated::Transform(transform) => transforms.set(target, transform),
                     Animated::Other(value) => components.set(target, value),
