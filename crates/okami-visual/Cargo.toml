@@ -118,3 +118,7 @@ test = true
 [[example]]
 name = "debug_draw"
 test = true
+
+[[example]]
+name = "debug_text"
+test = true

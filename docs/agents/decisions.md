@@ -4752,3 +4752,16 @@ face against the old build on 6,000 random solids.
   within the step they'd have to be handed on by tag, and nothing needs that yet.
 - **Not built:** painting point and edge numbers in the editor, listing their
   types there, and global brushes of a game's own over mesh data.
+
+## 2026-12-30: Debug text
+
+Owner: debug drawing should write text, in the 3D scene or in 2D over
+everything. `text` and `text_in_world` are among a `DebugLayer`'s primitives
+(so depth-tested or on top); `SceneDraw::screen` is the 2D one, still a
+scene's, by the rule of 2026-12-24.
+
+- **A font of its own, baked in**, not a `Font` asset: debug text must work in a
+  project with no fonts, before anything has loaded. A monospace, so columns
+  line up. The MSDF's three channels are baked to one (corners a little
+  rounder, 132 KB instead of 512).
+- A debug console was asked for next, then dropped by the owner.
