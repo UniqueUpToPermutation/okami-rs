@@ -160,10 +160,31 @@ CsgShape ─▶ shape data ─▶ csg composer ─▶ mesh keeper ─▶ face, e
   make one light. This is what happens now, and it gives a key that survives
   a rebuild. The child is keyed by its place in the object, the same in every
   program, not by its entity.
-- **Files keep face brushes by name** (`faces.top = { … }`). When the object
-  is composed, each distinct brush gets a number in the `Csg`'s set; faces
-  naming none get `Csg.brush`'s. Brushes are compared by value, so numbers
-  moving triggers nothing.
+- **The `Csg` holds a palette, its children numbers** (owner, 2026-12-30),
+  as grids do. This replaces csg.md's decision 5, brushes inline on faces:
+
+  ```toml
+  [entity.Csg]
+  brush = 1                # faces with no number of their own
+  palette.1 = { type = "material", material = "#stone.material", uv = { scale = 2.0 } }
+  palette.2 = { type = "lamp", color = [1.0, 0.6, 0.3], intensity = 4.0 }
+
+  [entity.CsgShape]        # a child
+  shape = { box = { size = [1, 3, 1] } }
+  faces.top = 2
+  ```
+
+  - **One edit changes every face with that number.** To change one face
+    alone, Properties offers *Make unique*: its entry copied under a new
+    number. Two faces differing only in `uv` need two entries.
+  - **Brushes are compared by value**, so renumbering triggers nothing. A
+    number the palette lacks draws the default material, with a warning.
+  - **A child pasted or moved into another `Csg` takes its brushes along**:
+    the editor finds or adds the same entries there and renumbers its faces.
+    Otherwise its numbers would mean another object's brushes.
+  - **Inline brushes stop loading**, with an error naming the palette. Two
+    scenes use them (the `csg` example, 4 faces; okami-demos' courtyard, 8),
+    converted by hand in the same change.
 - **Looks stay merged into one mesh per material**, so draw calls don't grow.
 - **What improves**: moving one box remakes only the brushes on faces it
   touched. Today every lamp in the object is despawned and made again. The
@@ -195,28 +216,34 @@ Each is one pull request into okami-rs, and the engine works after each.
 5. **CSG composes.** `CsgKeeper` split into `shape data`, `csg composer`, and
    the rest reading the composite; `CsgOp`; `u32` faces. *Done when:* the
    `csg` golden image and `tests/csg.rs` are unchanged.
-6. **Face brushes on the common runtime.** Face `Data`, the numbering, looks,
+6. **The `Csg` palette.** The file format, the extension (`sceneText.js`:
+   setting, reading and dropping a face's brush, mesh edits' split faces,
+   paste, reparent; *Make unique*), the Brush Palette showing the object's
+   entries, both scenes converted. *Done when:* golden images are unchanged,
+   and a child moved between objects keeps its looks.
+7. **Face brushes on the common runtime.** Face `Data`, looks,
    the collider as a global brush; `CsgKeeper` and `CsgMade` go. *Done when:*
    as 5, and a new test: moving one box leaves a distant lamp's entity alive.
    The riskiest step: the editor (`pick`, `hide made`) reads `CsgMade`.
-7. **Editors by data, not by component.** Element selection reads `MeshRef`,
+8. **Editors by data, not by component.** Element selection reads `MeshRef`,
    so the point, edge and face tools work on whatever has that data; painting
    a face goes through the brush set. Edits are written to the source.
-8. **Point and edge brushes**, point and edge sets of their own in scene
+9. **Point and edge brushes**, point and edge sets of their own in scene
    files, BVH components. *Done when:* an example of each.
 
-okami-demos follows after 1, 2 and 6, by moving its `.okami` submodule.
+okami-demos follows after 1, 2, 6 and 7, by moving its `.okami` submodule.
 
 Not in this plan: a kept BSP (`CsgCache` already rebuilds only islands that
 changed), edge smoothing, navigation graphs as point and edge data.
 
-## 6. To decide (owner)
+## 6. Decided (owner, 2026-12-30)
 
-1. **Face brushes in files:** by name on the child, numbered when composed
-   (this plan), or a palette on the `Csg` with children storing numbers, as
-   grids do? Names keep every scene and the editor as they are; a palette lets
-   one edit change every face using a brush.
-2. **`Keep`:** may a brush leave what it made (this plan), or is output always
+- **Face brushes are a palette on the `Csg`**, its children's faces storing
+  numbers (§4).
+
+## 7. To decide (owner)
+
+1. **`Keep`:** may a brush leave what it made (this plan), or is output always
    replaced, and state like a crate's position kept elsewhere?
-3. **Edges and points:** are the trigger rules in §3's table right? The brief
+2. **Edges and points:** are the trigger rules in §3's table right? The brief
    gives them only for grids and faces.
