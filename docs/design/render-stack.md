@@ -346,11 +346,26 @@ effects = [                      # in order
   after `post` isn't touched either.
 - It's plain data in `RenderSet`: a game can change it while it runs, and
   prefab overrides work on it as on anything else.
-- **One place in the stack.** Effects that need the scene's depth (fog, SSAO,
-  depth of field) belong before a weapon that clears it: O4. Until then,
-  with such a weapon the scene behind it reads as infinitely far (all fog).
+- **One place in the stack**, after every layer before `post`. What should
+  skip a weapon altogether waits for O4.
 - **The orbit view** isn't the scene's camera: it takes the scene camera's
   `PostProcess`, as it takes its exposure and tone mapping.
+
+**The depth effects read** is how far away what's *seen* is, though a weapon's
+passes clear the depth (the owner, 2026-12-30: "can we have the second layer
+use its own depth buffer?"). `HdrPasses` gives a pass that clears only the
+depth another buffer, empty, and so keeps the scene's; when that layer is done
+its depth is stamped into the scene's wherever it drew (`MergeDepth`), turned
+from its own lens's into the scene's for the same distance. The scene reads
+right all round the weapon, and the weapon as near as it is.
+
+- `depth = "clear"` still says it all: no setting of its own.
+- Only in a view whose depth is read afterwards: one with effects, or with
+  something drawn by a pass after `post` that keeps the depth. It costs a depth
+  buffer of the target's size and a fullscreen pass per such layer; the clear
+  began a render pass anyway.
+- Blended things (a muzzle flash) write no depth: they're fogged as what's
+  behind them, as anywhere in the scene.
 
 **Depth passes** draw the coverage variant of opaque things. The same
 layer's `color` pass then tests `LessEqual` and writes no depth, if nothing
@@ -386,9 +401,9 @@ Each step is usable alone and leaves the workspace's tests passing.
 
 ## Open
 
-- **O1. A weapon's depth for later effects.** Clearing loses the scene's.
-  Proposal: accept it. A depth buffer per layer (`depth = "own"`) could
-  come later.
+- **O1. A weapon's depth for later effects.** Built (2026-12-30): *The depth
+  effects read* in §5. An effect comparing neighbours (ambient occlusion) may
+  still darken the wall round a weapon, the two being close on the screen: O4.
 - **O2. Clicks in the game** (`on_click`) are rays through the scene's
   camera in the collision world, so a HUD's buttons, seen through another,
   aren't hit. Proposal: a click tries the layers from the top down, each

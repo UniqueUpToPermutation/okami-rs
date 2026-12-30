@@ -14,6 +14,8 @@ use crate::{
 /// What a pass of the stack draws this frame, in order.
 #[derive(Clone, Debug, Default)]
 pub struct PassDraws {
+    /// Whose ([`FrameInfo::layers`]).
+    pub(crate) layer: usize,
     pub(crate) clears: Clears,
     /// By view ([`FrameInfo::views`]).
     pub(crate) views: Vec<ViewDraws>,
@@ -33,7 +35,7 @@ impl PassDraws {
     /// pass clears the picture (it's the background, as the clear colour is:
     /// through the view's own camera, whatever the layer).
     fn gather(&mut self, layer: usize, clears: Clears, frame: Option<&FrameInfo>, sky: Option<&PassBundle>, kinds: &[&PassBundle]) {
-        self.clears = clears;
+        (self.layer, self.clears) = (layer, clears);
         self.views.clear();
         let Some(frame) = frame else { return };
         self.views.extend(frame.views.iter().map(|view| {

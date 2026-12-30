@@ -15,6 +15,7 @@ use crate::{
     color_pass::PassDraws,
     debug::DebugBundles,
     frame::{FRAME, FrameInfo, FrameView},
+    merge_depth::MergeDepth,
     stack::{Clears, DrawnPass, runs_over},
     target::{FrameTargets, TARGET},
 };
@@ -70,14 +71,18 @@ fn steps(stack: &[DrawnPass], layers: usize, display: bool) -> [Vec<Step>; 2] {
 
 /// Plays `steps` of view number `index` into `image`, over what's there but
 /// for what's `due` to be cleared, in as few render passes as can be.
+///
+/// With `own_depth`, passes that start with fresh depth over what's drawn (a
+/// weapon's) don't clear the image's: they draw with that other buffer, then
+/// it's stamped into the image's, which so says how far away what's seen is.
 fn play(
     encoder: &mut wgpu::CommandEncoder,
     label: &str,
     (index, view): (usize, &FrameView),
     steps: &[Step],
     (passes, debug): (&[impl Deref<Target = PassDraws>], &DebugBundles),
-    image: &HdrImage,
-    due: Clears,
+    (image, due): (&HdrImage, Clears),
+    mut own_depth: Option<(&FrameInfo, &mut MergeDepth)>,
 ) {
     // What each step clears and plays.
     let played = |step: &Step| match *step {
@@ -90,6 +95,15 @@ fn play(
     let clears = |step: &Step| match *step {
         Step::Pass(p) => passes[p].clears,
         Step::Debug { .. } => Clears::default(),
+    };
+    let other = own_depth.as_mut().map(|(frame, merge)| merge.depth(&frame.context, &view.target, (view.width, view.height)));
+    // The layer whose depth is in `other`, not in the image's yet.
+    let mut apart: Option<usize> = None;
+    let mut merge = |encoder: &mut wgpu::CommandEncoder, layer: usize| {
+        let (Some((frame, merge)), Some(other)) = (&mut own_depth, &other) else { return };
+        let lens = |frustum: usize| &frame.frustums[frustum].projection;
+        let layers = view.layers.get(layer).copied().flatten().unwrap_or(view.frustum);
+        merge.merge(&frame.context, encoder, (other, lens(layers)), (&image.depth, lens(view.frustum)));
     };
     for run in runs_over(due, steps.iter().map(|step| (clears(step), !played(step).is_empty()))) {
         let covers = match run.passes.first().map(|&s| steps[s]) {
@@ -108,6 +122,20 @@ fn play(
             false => wgpu::LoadOp::Load,
         };
         let depth_load = if run.clears.depth { wgpu::LoadOp::Clear(1.0) } else { wgpu::LoadOp::Load };
+        if run.clears.depth {
+            let under = apart.take();
+            // (With the picture cleared too, nothing below is seen.)
+            if !run.clears.color {
+                if let Some(layer) = under {
+                    merge(encoder, layer);
+                }
+                apart = other.as_ref().and(run.passes.first()).map(|&first| match steps[first] {
+                    Step::Pass(p) => passes[p].layer,
+                    Step::Debug { layer, .. } => layer,
+                });
+            }
+        }
+        let depth = other.as_ref().filter(|_| apart.is_some()).unwrap_or(&image.depth);
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some(label),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -117,7 +145,7 @@ fn play(
                 ops: wgpu::Operations { load: color_load, store: wgpu::StoreOp::Store },
             })],
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                view: &image.depth,
+                view: depth,
                 depth_ops: Some(wgpu::Operations { load: depth_load, store: wgpu::StoreOp::Store }),
                 stencil_ops: None,
             }),
@@ -128,6 +156,9 @@ fn play(
         for &step in &run.passes {
             pass.execute_bundles(played(&steps[step]));
         }
+    }
+    if let Some(layer) = apart {
+        merge(encoder, layer);
     }
 }
 
@@ -144,6 +175,11 @@ fn play(
 /// where a pass clears something, so the default stack is one. Output `hdr`
 /// (tag [`HDR`]): effects are drawn over it ([`PostEffects`](crate::PostEffects)),
 /// then [`TonemapPass`](crate::TonemapPass) brings it to the target.
+///
+/// A pass that clears only the depth (a weapon's) keeps what the passes below
+/// left where something reads it later (effects, a pass after `post` that
+/// keeps it): it's drawn with a depth buffer of its own, stamped into the
+/// scene's at the end, so what's read is how far away what's seen is.
 ///
 /// When the sky covers the target, its pixels replace whatever was there,
 /// so the image isn't cleared first (the fastest load op on every GPU).
@@ -173,6 +209,9 @@ pub struct HdrPasses {
     /// size changes.
     #[state]
     images: Images,
+    /// Layers' own depth.
+    #[state]
+    merge: MergeDepth,
 }
 
 impl HdrPasses {
@@ -203,6 +242,13 @@ impl Block for HdrPasses {
         let debug = io.read(self.debug);
         let mut encoder =
             gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("okami frame") });
+        // Who reads the depth after the passes: effects, and what's drawn
+        // after `post` unless it starts by clearing it.
+        let over = |pass: &DrawnPass| !pass.display && pass.clears.depth && !pass.clears.color;
+        let layers_over = self.stack.iter().filter(|pass| over(pass)).count();
+        let kept = self.stack.iter().find(|pass| pass.display).is_some_and(|pass| !pass.clears.depth);
+        let read = |view: &FrameView| layers_over > 0 && (!view.effects.is_empty() || view.display && kept);
+        self.merge.begin(&frame.context, frame.views.iter().filter(|view| read(view)).count() * layers_over);
         for (i, view) in frame.views.iter().enumerate() {
             let Some(target) = targets.get(&view.target) else {
                 out.push(None);
@@ -210,12 +256,15 @@ impl Block for HdrPasses {
             };
             let image = self.images.of(frame, &view.target, (target.width, target.height), None);
             let [steps, _] = steps(&self.stack, frame.layers.len(), view.display);
+            let own_depth = read(view).then_some((frame, &mut self.merge));
             let nothing_there = Clears { color: true, depth: true };
-            play(&mut encoder, "okami hdr passes", (i, view), &steps, (&passes, &debug), &image, nothing_there);
+            play(&mut encoder, "okami hdr passes", (i, view), &steps, (&passes, &debug), (&image, nothing_there), own_depth);
             out.push(Some(image));
         }
+        self.merge.upload(&frame.context);
         gpu.queue.submit([encoder.finish()]);
         self.images.retain(&targets);
+        self.merge.retain(&targets);
     }
 }
 
@@ -276,7 +325,7 @@ impl Block for DisplayPasses {
         for (i, (view, image)) in frame.views.iter().zip(images.iter()).enumerate() {
             let Some(image) = image else { continue };
             let [_, steps] = steps(&self.stack, frame.layers.len(), true);
-            play(&mut encoder, "okami display passes", (i, view), &steps, (&passes, &debug), image, Clears::default());
+            play(&mut encoder, "okami display passes", (i, view), &steps, (&passes, &debug), (image, Clears::default()), None);
         }
         gpu.queue.submit([encoder.finish()]);
     }

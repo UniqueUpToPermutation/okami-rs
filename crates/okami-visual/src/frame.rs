@@ -98,6 +98,8 @@ pub struct FrustumInfo {
     pub layers: u64,
     /// World space -> its view space (it looks along -Z).
     pub to_view: glam::Mat4,
+    /// Its view space -> clip space: its lens.
+    pub projection: glam::Mat4,
     /// Group 0 through it: its globals, its scene's lights and shadow maps.
     pub(crate) globals: wgpu::BindGroup,
 }
@@ -560,6 +562,7 @@ impl Block for Frame {
                 cascade: None,
                 layers: 1,
                 to_view: view,
+                projection: camera.camera.projection(aspect),
                 globals: gpu.bind_group.clone(),
             });
             // Its other layers': through their own camera, else through the view's.
@@ -575,6 +578,7 @@ impl Block for Frame {
                         cascade: None,
                         layers: 1 << layer,
                         to_view: camera.view(),
+                        projection: camera.camera.projection(aspect),
                         globals: gpu.layer(context, layer, &globals_of(&camera), place == LayerPlace::View),
                     },
                     None => FrustumInfo { layers: 1 << layer, ..frustums[frustum].clone() },
@@ -602,6 +606,7 @@ impl Block for Frame {
                         cascade: Some(i),
                         layers: casting,
                         to_view: cascade.view,
+                        projection: cascade.view_proj * cascade.view.inverse(),
                         globals: gpu.shadow_bind_groups[i].clone(),
                     });
                 }

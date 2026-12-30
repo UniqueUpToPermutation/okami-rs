@@ -4,6 +4,10 @@
 //! * Fog, before tone mapping: it reads how far away each pixel is.
 //! * A vignette, after it: over the screen's colours.
 //!
+//! A gun (`GUN`, in the tests' pictures and the window) is in a layer of its own that
+//! clears the depth: the fog reads the street's distance behind it all the
+//! same, and the gun's own on the gun.
+//!
 //! What comes after `post` (the white square of a HUD) and debug drawing on
 //! top (the green line) are left alone. In the window the fog comes and goes:
 //! `InstanceValues` beside the `PostProcess`, as a game would.
@@ -24,7 +28,7 @@ use okami_visual::{
 };
 
 fn main() {
-    common::run::<PostExample<{ FOG | VIGNETTE | COMES_AND_GOES }>>();
+    common::run::<PostExample<{ FOG | VIGNETTE | GUN | COMES_AND_GOES }>>();
 }
 
 const FOG: u8 = 1;
@@ -32,6 +36,12 @@ const VIGNETTE: u8 = 2;
 const COMES_AND_GOES: u8 = 4;
 /// An effect that isn't one: a mesh's material.
 const WRONG: u8 = 8;
+/// A gun under the camera, drawn over the pillar it passes.
+const GUN: u8 = 16;
+/// The gun as wide as the scene's lens would show it.
+const AS_WIDE: u8 = 32;
+/// The gun in the scene's own layer.
+const IN_SCENE: u8 = 64;
 
 /// With the effects in the bits of `WITH`.
 struct PostExample<const WITH: u8> {
@@ -42,14 +52,15 @@ impl<const WITH: u8> Example for PostExample<WITH> {
     const TITLE: &'static str = "post-processing";
 
     fn stack() -> RenderStack {
-        let hud = LayerPass { layer: Some("hud".into()), depth: Below::Clear, ..Default::default() };
+        let over = |layer: &str| LayerPass { layer: Some(layer.into()), depth: Below::Clear, ..Default::default() };
         let passes = vec![
             StackPass::Color(LayerPass::default()),
             StackPass::Transparent(LayerPass::default()),
+            StackPass::Color(over("weapon")),
             StackPass::Post {},
-            StackPass::Transparent(hud),
+            StackPass::Transparent(over("hud")),
         ];
-        RenderStack::new(["scene", "hud"].map(String::from).into(), passes).expect("a stack that can be drawn")
+        RenderStack::new(["scene", "weapon", "hud"].map(String::from).into(), passes).expect("a stack that can be drawn")
     }
 
     fn init(setup: &mut Setup<'_>) -> Self {
@@ -78,6 +89,20 @@ impl<const WITH: u8> Example for PostExample<WITH> {
             for side in [-1.0, 1.0] {
                 slab(Vec3::new(side * 2.5, 1.5, 1.0 - 4.0 * k as f32), Vec3::new(0.6, 3.0, 0.6), Vec3::new(0.8, 0.35, 0.2));
             }
+        }
+
+        if WITH & GUN != 0 {
+            let gun = sim.spawn();
+            sim.set(gun, Parent::new(camera));
+            if WITH & IN_SCENE == 0 {
+                sim.set(gun, Layer::new("weapon"));
+            }
+            sim.set(gun, Transform::from_translation(Vec3::new(0.62, -0.35, -3.2)).with_scale(Vec3::new(0.16, 0.16, 5.0)));
+            sim.set(gun, MeshDraw::new(cube.clone(), lit.clone()).with_color(Vec4::new(0.5, 0.6, 0.9, 1.0)));
+            let lens = sim.spawn();
+            let fov_y = if WITH & AS_WIDE != 0 { Camera::default().fov_y } else { 0.7 };
+            sim.set(lens, Camera { fov_y, near: 0.01, far: 20.0, ..Camera::default() });
+            sim.set(lens, LayerCamera { layer: "weapon".into(), place: LayerPlace::View });
         }
 
         // The effects: an entity under the camera.
@@ -151,6 +176,36 @@ mod tests {
         assert!(green > 300, "the line on top: {green}");
         let light = |image: &RgbaImage, x, y| image.get_pixel(x, y).0[..3].iter().map(|&c| i32::from(c)).sum::<i32>();
         assert!(light(&both, 2, 2) < light(&plain, 2, 2) / 2, "a corner");
+    }
+
+    /// A gun over the scene, its layer clearing the depth: round it the fog is
+    /// what it is without a gun, to the bit.
+    #[test]
+    fn the_fog_knows_how_far_it_is_behind_the_gun() {
+        let (plain, plain_gun) = (drawn::<0>(), drawn::<GUN>());
+        let (fog, fog_gun) = (drawn::<FOG>(), drawn::<{ FOG | GUN }>());
+        assert_golden_image("post.gun", &fog_gun);
+        let mut round = 0;
+        for (x, y, gun) in plain_gun.enumerate_pixels() {
+            if gun == plain.get_pixel(x, y) {
+                assert_eq!(fog.get_pixel(x, y), fog_gun.get_pixel(x, y), "behind the gun, at {x}, {y}");
+                round += 1;
+            }
+        }
+        assert!((200_000..229_000).contains(&round), "{round} pixels round the gun");
+    }
+
+    /// The gun itself is fogged as anything that far away is: seen through a
+    /// lens of its layer's that only cuts off elsewhere (`near`, `far`), as
+    /// the same gun in the scene's layer.
+    #[test]
+    fn the_gun_is_fogged_by_its_own_distance() {
+        let (layer, scene) = (drawn::<{ FOG | GUN | AS_WIDE }>(), drawn::<{ FOG | GUN | IN_SCENE }>());
+        let off = |a: &image::Rgba<u8>, b: &image::Rgba<u8>| a.0.iter().zip(b.0).map(|(a, b)| a.abs_diff(b)).max().unwrap_or(0);
+        let most = layer.pixels().zip(scene.pixels()).map(|(a, b)| off(a, b)).max();
+        assert!(most <= Some(2), "{most:?}");
+        let without = drawn::<FOG>();
+        assert!(layer.pixels().zip(without.pixels()).filter(|(a, b)| a != b).count() > 5_000, "the gun is there");
     }
 
     /// The vignette alone, then the fog alone: each changes the picture;

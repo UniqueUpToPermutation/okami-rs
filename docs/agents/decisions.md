@@ -4844,3 +4844,17 @@ camera.
   them, and the image it reads now depends on how many effects there are.
 - **The orbit view takes the scene camera's effects**, as its exposure.
 - **No built-in bloom yet** (O5): a wide one needs smaller images.
+
+## 2026-12-30: A layer that clears the depth keeps the scene's for effects
+
+The owner asked for a second depth buffer, so fog works with a weapon's layer
+([render-stack.md](../design/render-stack.md) §5, O1).
+
+- **Two buffers, then one.** Fog reading only the scene's depth would fog the
+  weapon as the wall behind it, so the weapon's is stamped into the scene's once
+  drawn. Effects go on reading one buffer; no material changes.
+- **Turned into the scene's lens**: a depth means nothing without the lens it
+  was drawn through. Only distance matters for that, so it's a 2 × 2 worked out
+  on the CPU.
+- **Not a second `post`** before the weapon (O4), which would leave weapons out
+  of the fog altogether; it may still come for effects that should.

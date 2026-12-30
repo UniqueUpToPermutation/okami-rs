@@ -78,6 +78,7 @@ mod layers;
 mod light;
 mod color_pass;
 mod hdr_passes;
+mod merge_depth;
 mod stack;
 mod params;
 pub mod particles;
