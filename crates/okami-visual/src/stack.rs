@@ -4,13 +4,14 @@
 //!
 //! ```toml
 //! [modules.render]
-//! layers = ["scene", "weapon"]
+//! layers = ["scene", "weapon", "hud"]
 //! passes = [
 //!   { type = "color" },                                      # the first layer's opaque things
 //!   { type = "transparent" },                                # its blended ones
 //!   { type = "color", layer = "weapon", depth = "clear" },   # the weapon, whatever it's inside of
 //!   { type = "transparent", layer = "weapon" },
 //!   { type = "post" },                                       # post-processing: tone mapping
+//!   { type = "transparent", layer = "hud", depth = "clear" } # screen colours: exposure doesn't touch them
 //! ]
 //! ```
 //!
@@ -38,7 +39,8 @@ pub enum StackPass {
     /// A layer's blended things, back to front.
     Transparent(#[serde(default)] LayerPass),
     /// Where post-processing happens: the camera's, which ends in tone
-    /// mapping. What it does is the scene's to say, not the project's.
+    /// mapping. Passes before it draw light, passes after it screen colours
+    /// (0 to 1, shown as they are: a HUD). What it does is the scene's to say, not the project's.
     Post {},
 }
 
@@ -76,6 +78,8 @@ pub struct DrawnPass {
     pub draws: Draws,
     /// The first of the stack clears both, whatever it says.
     pub clears: Clears,
+    /// It comes after `post`: drawn over the picture as the screen shows it.
+    pub display: bool,
 }
 
 /// A stack that was checked ([`new`](Self::new)): one that can be drawn.
@@ -112,20 +116,19 @@ impl RenderStack {
         let mut post = false;
         for (i, pass) in passes.iter().enumerate() {
             let at = format!("`passes`, number {}", i + 1);
-            if post {
-                return Err(match pass {
-                    StackPass::Post {} => format!("{at}: a second `post`"),
-                    _ => format!("{at}: nothing can be drawn after `post` so far"),
-                });
-            }
             let (settings, draws) = match pass {
                 StackPass::Color(settings) => (settings, Draws::Opaque),
                 StackPass::Transparent(settings) => (settings, Draws::Blended),
                 StackPass::Post {} => {
-                    post = true;
+                    if std::mem::replace(&mut post, true) {
+                        return Err(format!("{at}: a second `post`"));
+                    }
                     continue;
                 }
             };
+            if post && settings.color == Below::Clear {
+                return Err(format!("{at}: `color = \"clear\"` after `post` would throw the whole picture away"));
+            }
             let layer = settings.layer.as_deref().unwrap_or(first);
             if !layers.iter().any(|l| l == layer) {
                 return Err(format!("{at}: no layer \"{layer}\" in `layers` ({})", layers.join(", ")));
@@ -157,17 +160,22 @@ impl RenderStack {
     /// The passes that draw, in order.
     pub fn drawn(&self) -> Vec<DrawnPass> {
         let mut drawn: Vec<DrawnPass> = Vec::new();
+        let mut display = false;
         for pass in &self.passes {
             let (settings, draws, what) = match pass {
                 StackPass::Color(settings) => (settings, Draws::Opaque, "color"),
                 StackPass::Transparent(settings) => (settings, Draws::Blended, "transparent"),
-                StackPass::Post {} => continue,
+                StackPass::Post {} => {
+                    display = true;
+                    continue;
+                }
             };
             let layer = settings.layer.as_ref().and_then(|name| self.layers.iter().position(|l| l == name)).unwrap_or(0);
             let of = self.layers.get(layer).map_or("", String::as_str);
-            let first = drawn.is_empty();
+            // (After `post` there's a picture and a depth, cleared at least.)
+            let first = drawn.is_empty() && !display;
             let clears = Clears { color: first || settings.color == Below::Clear, depth: first || settings.depth == Below::Clear };
-            drawn.push(DrawnPass { name: format!("{of} {what}"), layer, draws, clears });
+            drawn.push(DrawnPass { name: format!("{of} {what}"), layer, draws, clears, display });
         }
         drawn
     }
@@ -194,8 +202,12 @@ pub(crate) struct Run {
 /// clear needs another; one that has nothing to draw leaves its clear to the
 /// next that has. The first run clears both (there's nothing to keep).
 pub(crate) fn runs(passes: impl IntoIterator<Item = (Clears, bool)>) -> Vec<Run> {
+    runs_over(Clears { color: true, depth: true }, passes)
+}
+
+/// [`runs`], over what's there already but for what's `due` to be cleared.
+pub(crate) fn runs_over(mut due: Clears, passes: impl IntoIterator<Item = (Clears, bool)>) -> Vec<Run> {
     let mut runs: Vec<Run> = Vec::new();
-    let mut due = Clears { color: true, depth: true };
     for (i, (clears, draws)) in passes.into_iter().enumerate() {
         due.color |= clears.color;
         due.depth |= clears.depth;
@@ -262,7 +274,8 @@ mod tests {
             (r#"{ type = "transparent" }, { type = "color" }"#, "number 2: the `color` pass of \"scene\" must come before"),
             (r#"{ type = "color" }, { type = "color" }"#, "has a pass like it already"),
             (r#"{ type = "color" }, { type = "post" }, { type = "post" }"#, "a second `post`"),
-            (r#"{ type = "color" }, { type = "post" }, { type = "transparent" }"#, "after `post`"),
+            (r#"{ type = "color" }, { type = "post" }, { type = "transparent", color = "clear" }"#, "throw the whole picture away"),
+            (r#"{ type = "transparent" }, { type = "post" }, { type = "color" }"#, "must come before"),
         ] {
             let err = stack(passes).unwrap_err();
             assert!(err.contains(says), "{passes}: {err}");
@@ -289,6 +302,16 @@ mod tests {
     }
 
     #[test]
+    fn what_comes_after_post_draws_on_the_screen() {
+        let drawn = stack(r#"{ type = "color" }, { type = "post" }, { type = "transparent", depth = "clear" }"#).unwrap().drawn();
+        assert_eq!(drawn.iter().map(|p| p.display).collect::<Vec<_>>(), [false, true]);
+        assert_eq!(drawn[1].clears, cleared(false, true));
+        // Nothing before `post`: the picture is still cleared (`runs`), the sky not drawn after it.
+        let drawn = stack(r#"{ type = "post" }, { type = "color" }"#).unwrap().drawn();
+        assert_eq!((drawn[0].display, drawn[0].clears), (true, cleared(false, false)));
+    }
+
+    #[test]
     fn only_a_clear_starts_another_render_pass() {
         let (keep, both) = (cleared(false, false), cleared(true, true));
         let depth = cleared(false, true);
@@ -302,6 +325,9 @@ mod tests {
         // Cleared all the same when nothing draws, but for a depth nobody sees.
         assert_eq!(runs([(both, false), (keep, false)]), [run(both, &[])]);
         assert_eq!(runs([]), [run(both, &[])]);
+        // Over a picture that's there.
+        assert_eq!(runs_over(keep, [(keep, true), (depth, true)]), [run(keep, &[0]), run(depth, &[1])]);
+        assert_eq!(runs_over(keep, [(depth, false)]), []);
         assert_eq!(runs([(both, true), (depth, false)]), [run(both, &[0])]);
         assert_eq!(runs([(both, true), (both, false)]), [run(both, &[0]), run(both, &[])]);
     }

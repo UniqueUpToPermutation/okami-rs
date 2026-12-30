@@ -1,0 +1,18 @@
+# The game's post-processing: every scene places it under its camera, so
+# they all look alike and it's changed in one place. Its effects are drawn
+# in this order.
+
+[[entity]]
+name = "post"
+
+[[entity.PostProcess.effects]]
+material = "post/fog.material.toml#fog.material"
+values = { density = 0.05 }
+
+[[entity.PostProcess.effects]]
+material = "post/glow.material.toml#glow.material"
+
+[[entity.PostProcess.effects]]
+material = "post/vignette.material.toml#vignette.material"
+after_tonemap = true
+values = { strength = 0.7 }

@@ -1,0 +1,18 @@
+# Lanterns down a street at dusk, their glow and the fog drawn over the
+# picture by effects (docs/design/render-stack.md §5).
+# cargo run -p okami-examples -- post
+
+[engine]
+modules = ["winit", "content", "render", "sim"]
+
+[modules.winit]
+title = "post"
+width = 1280
+height = 720
+
+[modules.content]
+out = "target/content"
+
+[modules.sim]
+clear_color = [0.02, 0.03, 0.06]
+scene = "scenes/main.scene.toml"

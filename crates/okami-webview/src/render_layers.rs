@@ -19,6 +19,8 @@ pub struct RenderLayers {
     pub names: Vec<String>,
     /// Whether a pass draws each.
     pub drawn: Vec<bool>,
+    /// Whether that's after `post`: on the screen as it is, a HUD.
+    pub after_post: Vec<bool>,
     /// Those that cast shadows.
     casting: Vec<String>,
 }
@@ -30,6 +32,8 @@ pub enum RenderLayerChange {
     Remove(String),
     /// It casts shadows (`true`) or doesn't.
     Casts(String, bool),
+    /// It's drawn after `post`, over all that is (`true`), or before it.
+    AfterPost(String, bool),
 }
 
 impl RenderLayers {
@@ -42,13 +46,16 @@ impl RenderLayers {
             let draws = pass.get("type").and_then(Item::as_str) != Some("post");
             draws.then(|| pass.get("layer").and_then(Item::as_str).unwrap_or(&names[0]).to_owned())
         };
-        let passes: Vec<String> = match render.and_then(|r| r.get("passes")) {
+        // The layer each pass draws, `None` for `post`.
+        let passes: Vec<Option<String>> = match render.and_then(|r| r.get("passes")) {
             // Left out: the first layer's.
-            None => vec![names[0].clone()],
-            Some(Item::ArrayOfTables(tables)) => tables.iter().filter_map(|t| drawn_by(t)).collect(),
-            Some(item) => item.as_array().into_iter().flatten().filter_map(|v| drawn_by(v.as_inline_table()?)).collect(),
+            None => vec![Some(names[0].clone())],
+            Some(Item::ArrayOfTables(tables)) => tables.iter().map(|t| drawn_by(t)).collect(),
+            Some(item) => item.as_array().into_iter().flatten().filter_map(|v| Some(drawn_by(v.as_inline_table()?))).collect(),
         };
-        Self { drawn: names.iter().map(|n| passes.contains(n)).collect(), names, casting }
+        let after = passes.iter().position(Option::is_none).map_or(&[][..], |post| &passes[post..]);
+        let among = |passes: &[Option<String>]| names.iter().map(|n| passes.iter().flatten().any(|p| p == n)).collect();
+        Self { drawn: among(&passes), after_post: among(after), names, casting }
     }
 
     pub fn casts(&self, name: &str) -> bool {
@@ -62,37 +69,52 @@ fn strings(item: Option<&Item>) -> Option<Vec<String>> {
 
 /// `change` written into the render module's table (made if need be).
 pub fn edit(doc: &mut DocumentMut, change: &RenderLayerChange) {
-    let before = RenderLayers::read(doc);
+    let now = RenderLayers::read(doc);
     let module = module_of_kind(doc, "render");
     match change {
         RenderLayerChange::Add(name) => {
             let table = table_at(doc, &["modules", &module]);
-            let layers = array_in(table, "layers", || before.names.iter().map(Value::from).collect());
+            let layers = array_in(table, "layers", || now.names.iter().map(Value::from).collect());
             insert(layers, layers.len(), Value::from(name));
             let passes = array_in(table, "passes", default_passes);
-            let post = |v: &Value| v.as_inline_table().and_then(|t| t.get("type")).and_then(Value::as_str) == Some("post");
-            let at = passes.iter().position(post).unwrap_or(passes.len());
+            let at = post(passes).unwrap_or(passes.len());
             insert(passes, at, pass("color", Some(name), true));
             insert(passes, at + 1, pass("transparent", Some(name), false));
         }
         RenderLayerChange::Remove(name) => {
             // (The first stays: passes that name none are its.)
-            if before.names.first() == Some(name) {
+            if now.names.first() == Some(name) {
                 return;
             }
             let table = table_at(doc, &["modules", &module]);
             take(array_in(table, "layers", Array::new), |v| v.as_str() == Some(name));
             if table.contains_key("passes") {
-                let its = |v: &Value| v.as_inline_table().and_then(|t| t.get("layer")).and_then(Value::as_str) == Some(name);
-                take(array_in(table, "passes", Array::new), its);
+                take(array_in(table, "passes", Array::new), |v| is_of(v, name));
             }
             if let Some(casting) = table.get_mut("shadows").and_then(|s| s.get_mut("layers")).and_then(Item::as_array_mut) {
                 take(casting, |v| v.as_str() == Some(name));
             }
         }
+        RenderLayerChange::AfterPost(name, on) => {
+            let table = table_at(doc, &["modules", &module]);
+            let passes = array_in(table, "passes", default_passes);
+            // Left out, it's at the end.
+            if post(passes).is_none() {
+                insert(passes, passes.len(), pass("post", None, false));
+            }
+            let its: Vec<usize> = passes.iter().enumerate().filter(|(_, v)| is_of(v, name)).map(|(i, _)| i).collect();
+            // From the last: the others' places stay.
+            let moved: Vec<(Value, String)> = its.into_iter().rev().map(|at| remove_at(passes, at)).collect();
+            let at = if *on { passes.len() } else { post(passes).unwrap_or(passes.len()) };
+            for (value, about) in moved {
+                insert(passes, at, value);
+                let next = before(passes, at + 1);
+                set_before(passes, at + 1, format!("{about}{next}"));
+            }
+        }
         RenderLayerChange::Casts(name, on) => {
-            let casting: Vec<&String> = before.names.iter().filter(|n| if *n == name { *on } else { before.casts(n) }).collect();
-            if casting[..] == [&before.names[0]] {
+            let casting: Vec<&String> = now.names.iter().filter(|n| if *n == name { *on } else { now.casts(n) }).collect();
+            if casting[..] == [&now.names[0]] {
                 // What it is when it's left out.
                 remove(doc.as_table_mut(), &["modules".into(), module, "shadows".into()], "layers");
             } else {
@@ -107,6 +129,16 @@ pub fn edit(doc: &mut DocumentMut, change: &RenderLayerChange) {
             }
         }
     }
+}
+
+/// Whether pass `value` names layer `name`.
+fn is_of(value: &Value, name: &str) -> bool {
+    value.as_inline_table().and_then(|t| t.get("layer")).and_then(Value::as_str) == Some(name)
+}
+
+/// Which of `passes` is `post`.
+fn post(passes: &Array) -> Option<usize> {
+    passes.iter().position(|v| v.as_inline_table().and_then(|t| t.get("type")).and_then(Value::as_str) == Some("post"))
 }
 
 /// The array `key` of `table`: made by `make` if there's none, and out of
@@ -196,12 +228,19 @@ fn take(array: &mut Array, gone: impl Fn(&Value) -> bool) {
     // From the last: the others' places stay.
     let going: Vec<usize> = array.iter().enumerate().filter(|(_, v)| gone(v)).map(|(i, _)| i).collect();
     for at in going.into_iter().rev() {
-        let (own, next) = (before(array, at), before(array, at + 1));
-        array.remove(at);
-        let kept = if own.contains('\n') { format!("{}{}", split(&own).0, split(&next).1) } else { next };
-        // (The first of a line has no space before it.)
-        set_before(array, at, if at == 0 && kept == " " { String::new() } else { kept });
+        remove_at(array, at);
     }
+}
+
+/// The one at `at` taken out; the comment that was on its line with it.
+fn remove_at(array: &mut Array, at: usize) -> (Value, String) {
+    let (own, next) = (before(array, at), before(array, at + 1));
+    let value = array.remove(at);
+    let lines = own.contains('\n');
+    let kept = if lines { format!("{}{}", split(&own).0, split(&next).1) } else { next.clone() };
+    // (The first of a line has no space before it.)
+    set_before(array, at, if at == 0 && kept == " " { String::new() } else { kept });
+    (value, if lines { split(&next).0.to_owned() } else { String::new() })
 }
 
 #[cfg(test)]
@@ -255,7 +294,7 @@ passes = [
         assert_eq!(change(&two, take_away("hud")), ADDED);
         assert_eq!(change(&two, take_away("scene")), two, "the first stays");
         // No render table; the module under another name.
-        assert_eq!(read(""), RenderLayers { names: vec!["scene".into()], drawn: vec![true], casting: vec!["scene".into()] });
+        assert_eq!(read(""), RenderLayers { names: vec!["scene".into()], drawn: vec![true], after_post: vec![false], casting: vec!["scene".into()] });
         assert!(change("[modules.eyes]\nkind = \"render\"\n", add("a")).contains("[modules.eyes]\nkind = \"render\"\nlayers = [\"scene\", \"a\"]"));
     }
 
@@ -283,6 +322,24 @@ passes = [
         let text = "[modules.render]\nlayers = [\"a\"]\n\n[[modules.render.passes]]\ntype = \"color\"\n";
         assert!(!read("[modules.render]\nlayers = [\"a\", \"b\"]\n\n[[modules.render.passes]]\ntype = \"color\"\n").drawn[1]);
         assert_eq!(read(&change(text, add("b"))).drawn, [true, true]);
+    }
+
+    #[test]
+    fn a_hud_is_moved_past_post_and_back() {
+        let after = |name: &str, on| RenderLayerChange::AfterPost(name.into(), on);
+        let hud = change(ADDED, after("weapon", true));
+        let end = "  { type = \"transparent\" },\n  { type = \"post\" },\n  { type = \"color\", layer = \"weapon\", depth = \"clear\" },\n  { type = \"transparent\", layer = \"weapon\" },\n]\n";
+        assert!(hud.ends_with(end), "{hud}");
+        assert_eq!((read(ADDED).after_post, read(&hud).after_post), (vec![false, false], vec![false, true]));
+        assert_eq!(change(&hud, after("weapon", false)), ADDED);
+        // With the comments on their lines.
+        let noted = ADDED.replace("depth = \"clear\" },", "depth = \"clear\" }, # over it all").replace("{ type = \"post\" },", "{ type = \"post\" }, # tone");
+        let hud = change(&noted, after("weapon", true));
+        assert!(hud.contains("\"post\" }, # tone\n  { type = \"color\", layer = \"weapon\", depth = \"clear\" }, # over it all\n"), "{hud}");
+        assert_eq!(change(&hud, after("weapon", false)), noted);
+        // `post` left out.
+        let bare = "[modules.render]\nlayers = [\"a\", \"b\"]\npasses = [{ type = \"color\" }, { type = \"color\", layer = \"b\" }]\n";
+        assert!(change(bare, after("b", true)).contains("[{ type = \"color\" }, { type = \"post\" }, { type = \"color\", layer = \"b\" }]"), "{}", change(bare, after("b", true)));
     }
 
     #[test]

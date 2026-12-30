@@ -4973,3 +4973,48 @@ helper: what they edit it as is what its icon says.
 
 Owner: deleting a track is a right-click on it, then Delete, not a button on
 every row of the Timeline. The same menu on a key offers the key as well.
+
+## 2026-12-30: Passes after tone mapping
+
+Step 4 of [render-stack.md](../design/render-stack.md), as designed: tone
+mapping into a second image, the passes after `post` over it, `Present`.
+
+- **Whether a view needs the second image is worked out each frame**
+  (`FrameView::display`), so a project with a HUD layer pays nothing in scenes
+  without a HUD.
+- **`Present` is a block in every stack**, even where it only shows the window:
+  one place presents, last, whatever comes before it.
+- **The depth buffer goes on past `post`**, so `keep` means the same there.
+- **Clicks on a HUD aren't built** (O2): the sim doesn't know the stack's
+  order, and where it should learn it is the owner's to decide.
+
+## 2026-12-30: Post-processing is a component under the camera
+
+Step 5 of [render-stack.md](../design/render-stack.md). The owner: effects are
+components on entities, not project settings; usually a prefab, a child of the
+camera.
+
+- **`PostProcess` lists materials** of a new domain, `post`, so an effect is a
+  graph (or WGSL functions) like any material, with the inspector, preview, hot
+  reload and per-use values that brings.
+- **Reading the picture is two ops** (`picture`, `picture_distance`), not stage
+  inputs, as an effect reads other places than its own pixel.
+- **Two images taking turns, one block type used twice.** No effects, no cost.
+- **Images have unique generations**: tone mapping keeps its bind group by
+  them, and the image it reads now depends on how many effects there are.
+- **The orbit view takes the scene camera's effects**, as its exposure.
+- **No built-in bloom yet** (O5): a wide one needs smaller images.
+
+## 2026-12-30: A layer that clears the depth keeps the scene's for effects
+
+The owner asked for a second depth buffer, so fog works with a weapon's layer
+([render-stack.md](../design/render-stack.md) §5, O1).
+
+- **Two buffers, then one.** Fog reading only the scene's depth would fog the
+  weapon as the wall behind it, so the weapon's is stamped into the scene's once
+  drawn. Effects go on reading one buffer; no material changes.
+- **Turned into the scene's lens**: a depth means nothing without the lens it
+  was drawn through. Only distance matters for that, so it's a 2 × 2 worked out
+  on the CPU.
+- **Not a second `post`** before the weapon (O4), which would leave weapons out
+  of the fog altogether; it may still come for effects that should.

@@ -55,6 +55,9 @@ pub struct WgslFunction {
     /// It uses `okami_sample`: not in a branch either, and per vertex by a
     /// copy of its own ([`Self::per_vertex`]).
     pub samples: bool,
+    /// What it reads the picture so far with, if it does: only a post
+    /// material can call it.
+    pub(crate) picture: Option<&'static str>,
     /// It uses the helpers the compiler writes for lights.
     pub(crate) light_helpers: bool,
 }
@@ -100,6 +103,10 @@ fn okami_light(i: u32) -> OkamiLight { return OkamiLight(); }
 fn okami_ambient() -> vec3<f32> { return vec3<f32>(); }
 fn okami_env_brdf(n_dot_v: f32, roughness: f32) -> vec2<f32> { return vec2<f32>(); }
 fn okami_shadow(position: vec3<f32>) -> f32 { return 1.0; }
+fn okami_picture(uv: vec2<f32>) -> vec4<f32> { return vec4<f32>(); }
+fn okami_picture_distance(uv: vec2<f32>) -> f32 { return 1.0; }
+fn okami_picture_position(uv: vec2<f32>) -> vec3<f32> { return vec3<f32>(); }
+fn okami_picture_size() -> vec2<f32> { return vec2<f32>(1.0); }
 @group(0) @binding(0) var material_sampler: sampler;
 ";
 
@@ -223,6 +230,7 @@ pub(super) fn parse(name: &str, text: &str) -> Result<FunctionGraph, Vec<GraphEr
         returns_struct,
         derivatives: uses(DERIVATIVES),
         samples: uses(&["okami_sample"]),
+        picture: PICTURE.iter().copied().find(|name| uses(&[name])),
         light_helpers: uses(&["okami_light_direction", "okami_light_attenuation"]),
     };
     Ok(FunctionGraph {
@@ -263,6 +271,9 @@ fn check_with(text: &str, declared: &str) -> Result<naga::Module, String> {
     })?;
     Ok(module)
 }
+
+/// What reads the picture so far: declared in post materials' shaders only.
+const PICTURE: &[&str] = &["okami_picture", "okami_picture_distance", "okami_picture_position", "okami_picture_size"];
 
 const VALUES: &str = "an f32, a vec2<f32> to vec4<f32> or a bool";
 

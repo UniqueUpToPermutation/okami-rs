@@ -289,7 +289,8 @@ depend on this crate and find each other by its tags.
   (a buffer per mip; `check` against the front end).
 - `font.rs`: `Font` (atlas size, `px_range`, `line_height`, glyphs;
   `split(FontAtlas)`, `atlas()` as a `Texture`, `check`), `FontData`.
-- `shader.rs`: `ShaderKind` (`Mesh`, `Skinned`, `Sky`, `Sprite`, `Text`;
+- `shader.rs`: `ShaderKind` (`Mesh`, `Skinned`, `Sky`, `Sprite`, `Text`,
+  `Post`; `fullscreen`: the sky and effects, without vertex stage or variants;
   `ALL`, `name`, `FromStr`, serde lowercase), `Shader { kind }`,
   `ShaderData { source }`.
 - `mesh/`: `mod.rs` (`Mesh { vertices, indices, skinned, min, max }`,

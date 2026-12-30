@@ -1,0 +1,255 @@
+# Lanterns down a street. What's drawn over the picture is the entity
+# `post`, under the camera: the prefab every scene of a game would place.
+
+[[entity]]
+name = "camera"
+[entity.Transform]
+translation = [0, 2, 7]
+rotation_degrees = [-4, 0, 0]
+[entity.Camera]
+tonemap = "aces"
+
+[[entity]]
+name = "post"
+parent = "camera"
+[entity.PrefabInstance]
+prefab = "prefabs/post.prefab.toml"
+
+[[entity]]
+name = "moon"
+[entity.Transform]
+rotation_degrees = [-50, -30, 0]
+[entity.Light]
+kind = "directional"
+color = [0.5, 0.6, 1.0]
+intensity = 0.35
+[entity.Ambient]
+color = [0.6, 0.7, 1.0]
+intensity = 0.05
+
+[[entity]]
+name = "street"
+[entity.Transform]
+translation = [0, -0.1, -20]
+scale = [14, 0.2, 60]
+[entity.MeshDraw]
+mesh = "#cube.mesh"
+material = "#stone.material"
+
+[[entity]]
+name = "pole left 1"
+[entity.Transform]
+translation = [-2.6, 1.2, 2]
+scale = [0.2, 2.4, 0.2]
+[entity.MeshDraw]
+mesh = "#cube.mesh"
+material = "#stone.material"
+
+[[entity]]
+name = "lantern left 1"
+[entity.Transform]
+translation = [-2.6, 2.6, 2]
+[entity.MeshDraw]
+mesh = "#bulb.mesh"
+material = "#bulb.material"
+[entity.Light]
+kind = "point"
+color = [1.0, 0.6, 0.25]
+intensity = 5.0
+range = 8.0
+
+[[entity]]
+name = "pole right 1"
+[entity.Transform]
+translation = [2.6, 1.2, 2]
+scale = [0.2, 2.4, 0.2]
+[entity.MeshDraw]
+mesh = "#cube.mesh"
+material = "#stone.material"
+
+[[entity]]
+name = "lantern right 1"
+[entity.Transform]
+translation = [2.6, 2.6, 2]
+[entity.MeshDraw]
+mesh = "#bulb.mesh"
+material = "#bulb.material"
+[entity.Light]
+kind = "point"
+color = [1.0, 0.6, 0.25]
+intensity = 5.0
+range = 8.0
+
+[[entity]]
+name = "pole left 2"
+[entity.Transform]
+translation = [-2.6, 1.2, -5]
+scale = [0.2, 2.4, 0.2]
+[entity.MeshDraw]
+mesh = "#cube.mesh"
+material = "#stone.material"
+
+[[entity]]
+name = "lantern left 2"
+[entity.Transform]
+translation = [-2.6, 2.6, -5]
+[entity.MeshDraw]
+mesh = "#bulb.mesh"
+material = "#bulb.material"
+[entity.Light]
+kind = "point"
+color = [1.0, 0.6, 0.25]
+intensity = 5.0
+range = 8.0
+
+[[entity]]
+name = "pole right 2"
+[entity.Transform]
+translation = [2.6, 1.2, -5]
+scale = [0.2, 2.4, 0.2]
+[entity.MeshDraw]
+mesh = "#cube.mesh"
+material = "#stone.material"
+
+[[entity]]
+name = "lantern right 2"
+[entity.Transform]
+translation = [2.6, 2.6, -5]
+[entity.MeshDraw]
+mesh = "#bulb.mesh"
+material = "#bulb.material"
+[entity.Light]
+kind = "point"
+color = [1.0, 0.6, 0.25]
+intensity = 5.0
+range = 8.0
+
+[[entity]]
+name = "pole left 3"
+[entity.Transform]
+translation = [-2.6, 1.2, -12]
+scale = [0.2, 2.4, 0.2]
+[entity.MeshDraw]
+mesh = "#cube.mesh"
+material = "#stone.material"
+
+[[entity]]
+name = "lantern left 3"
+[entity.Transform]
+translation = [-2.6, 2.6, -12]
+[entity.MeshDraw]
+mesh = "#bulb.mesh"
+material = "#bulb.material"
+[entity.Light]
+kind = "point"
+color = [1.0, 0.6, 0.25]
+intensity = 5.0
+range = 8.0
+
+[[entity]]
+name = "pole right 3"
+[entity.Transform]
+translation = [2.6, 1.2, -12]
+scale = [0.2, 2.4, 0.2]
+[entity.MeshDraw]
+mesh = "#cube.mesh"
+material = "#stone.material"
+
+[[entity]]
+name = "lantern right 3"
+[entity.Transform]
+translation = [2.6, 2.6, -12]
+[entity.MeshDraw]
+mesh = "#bulb.mesh"
+material = "#bulb.material"
+[entity.Light]
+kind = "point"
+color = [1.0, 0.6, 0.25]
+intensity = 5.0
+range = 8.0
+
+[[entity]]
+name = "pole left 4"
+[entity.Transform]
+translation = [-2.6, 1.2, -19]
+scale = [0.2, 2.4, 0.2]
+[entity.MeshDraw]
+mesh = "#cube.mesh"
+material = "#stone.material"
+
+[[entity]]
+name = "lantern left 4"
+[entity.Transform]
+translation = [-2.6, 2.6, -19]
+[entity.MeshDraw]
+mesh = "#bulb.mesh"
+material = "#bulb.material"
+
+[[entity]]
+name = "pole right 4"
+[entity.Transform]
+translation = [2.6, 1.2, -19]
+scale = [0.2, 2.4, 0.2]
+[entity.MeshDraw]
+mesh = "#cube.mesh"
+material = "#stone.material"
+
+[[entity]]
+name = "lantern right 4"
+[entity.Transform]
+translation = [2.6, 2.6, -19]
+[entity.MeshDraw]
+mesh = "#bulb.mesh"
+material = "#bulb.material"
+
+[[entity]]
+name = "pole left 5"
+[entity.Transform]
+translation = [-2.6, 1.2, -26]
+scale = [0.2, 2.4, 0.2]
+[entity.MeshDraw]
+mesh = "#cube.mesh"
+material = "#stone.material"
+
+[[entity]]
+name = "lantern left 5"
+[entity.Transform]
+translation = [-2.6, 2.6, -26]
+[entity.MeshDraw]
+mesh = "#bulb.mesh"
+material = "#bulb.material"
+
+[[entity]]
+name = "pole right 5"
+[entity.Transform]
+translation = [2.6, 1.2, -26]
+scale = [0.2, 2.4, 0.2]
+[entity.MeshDraw]
+mesh = "#cube.mesh"
+material = "#stone.material"
+
+[[entity]]
+name = "lantern right 5"
+[entity.Transform]
+translation = [2.6, 2.6, -26]
+[entity.MeshDraw]
+mesh = "#bulb.mesh"
+material = "#bulb.material"
+
+# ------------------------------------------------------------------------
+[generators.stone.outputs.material]
+op = "material"
+domain = "mesh"
+color = { op = "engine:functions/lambert", base_color = [0.5, 0.5, 0.55] }
+
+[generators.cube.outputs.mesh]
+value = { op = "cube", size = 1.0 }
+
+[generators.bulb.outputs.mesh]
+value = { op = "sphere", radius = 0.2, segments = 24, rings = 12 }
+
+# Far brighter than white: it glows.
+[generators.bulb.outputs.material]
+op = "material"
+domain = "mesh"
+color = [12.0, 6.5, 2.4]

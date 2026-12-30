@@ -124,6 +124,11 @@ fn first_person() {
 }
 
 #[test]
+fn post() {
+    assert_golden("post", okami_examples::post::game);
+}
+
+#[test]
 fn lights() {
     assert_golden("lights", okami_examples::lights::game);
 }

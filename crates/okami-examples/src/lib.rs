@@ -27,6 +27,7 @@ pub mod fence;
 pub mod first_person;
 pub mod lights;
 pub mod notes;
+pub mod post;
 pub mod signals;
 pub mod sky;
 pub mod sprites;
@@ -57,6 +58,7 @@ pub const EXAMPLES: &[Example] = &[
     Example { name: "first_person", about: "The first person character: stairs, a ramp, crates, a low passage", game: first_person::game },
     Example { name: "lights", about: "A sun and three coloured lamps over ridged shapes", game: lights::game },
     Example { name: "notes", about: "A twelve-key keyboard playing a melody", game: notes::game },
+    Example { name: "post", about: "Lanterns down a street: fog, glow and a vignette from a prefab under the camera", game: post::game },
     Example { name: "signals", about: "A conductor's beat running along a row of cubes, all behaviours", game: signals::game },
     Example { name: "sky", about: "A procedural sky, its sun circling, over a ring of cubes", game: sky::game },
     Example { name: "sprites", about: "Sprites: trees standing in a ring, glowing orbs, a spinning decal", game: sprites::game },

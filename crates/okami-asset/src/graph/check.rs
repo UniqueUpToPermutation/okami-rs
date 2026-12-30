@@ -107,7 +107,7 @@ pub fn domain_outputs(domain: Domain) -> &'static [(&'static str, &'static [Type
         ShaderKind::Sprite => &[COLOR, OPACITY, DISCARD],
         // A glyph's offset is in the text's plane: x and y.
         ShaderKind::Text => &[COLOR, OPACITY, DISCARD, OFFSET],
-        ShaderKind::Sky => &[COLOR],
+        ShaderKind::Sky | ShaderKind::Post => &[COLOR],
     }
 }
 

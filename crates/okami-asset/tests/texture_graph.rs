@@ -240,6 +240,19 @@ fn whole_texture_ops_are_refused_in_a_material() {
     assert!(resolution.unwrap_err()[0].to_string().contains("only a texture graph's nodes have a resolution"));
 }
 
+/// Only an effect has a picture under it to read.
+#[test]
+fn reading_the_picture_is_refused_outside_post() {
+    let text = |domain: &str| format!("domain = \"{domain}\"\n[nodes]\np = {{ op = \"picture\", uv = \"screen_uv\" }}\n[output]\ncolor = \"p.rgb\"\n");
+    let compile = |domain: &str| compile_material(&MaterialGraph::parse(&text(domain)).unwrap(), &Library::new(EngineOnly));
+    assert!(compile("post").unwrap().wgsl.contains("okami_picture("));
+    let errors = compile("mesh").unwrap_err();
+    assert!(errors[0].to_string().contains("only a material of the `post` domain"), "{errors:?}");
+    let texture = "domain = \"texture\"\nsize = 4\n[nodes]\nd = { op = \"picture_distance\", uv = \"uv\" }\n[output]\nout = \"d\"\n";
+    let errors = plan_texture_graph(texture, &Library::new(EngineOnly), &[], &|_| Err("none".into())).err().unwrap();
+    assert!(errors.contains("only a material of the `post` domain"), "{errors:?}");
+}
+
 /// A rock's albedo, normal and roughness from one height: each output a
 /// texture of its own, with its own settings.
 const ROCK: &str = r#"

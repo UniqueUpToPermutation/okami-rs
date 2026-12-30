@@ -316,6 +316,12 @@ impl SettingsView {
                     if ui.checkbox(&mut casts, "casts shadows").on_hover_text("Whether what's in it is in the shadow maps. Every layer gets shadows.").changed() {
                         change = Some(RenderLayerChange::Casts(name.clone(), casts));
                     }
+                    let mut after = layers.after_post[i];
+                    let tip = "Drawn after post-processing, in the screen's own colours: exposure and tone mapping don't touch it (a HUD). Its passes move past `post`.";
+                    let toggle = ui.add_enabled(i > 0 && layers.drawn[i], egui::Checkbox::new(&mut after, "after post"));
+                    if toggle.on_hover_text(tip).on_disabled_hover_text(tip).changed() {
+                        change = Some(RenderLayerChange::AfterPost(name.clone(), after));
+                    }
                     if !layers.drawn[i] {
                         let warning = RichText::new(format!("{} not drawn", icons::WARNING)).color(ui.visuals().warn_fg_color);
                         ui.label(warning).on_hover_text("No pass in `passes` draws it");
