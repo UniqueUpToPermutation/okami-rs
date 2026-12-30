@@ -26,6 +26,6 @@ sun_disc = { text = "How directly this pixel looks at the sun: 1 straight at it.
 sun_glow = { text = "A sharp disc (power 800) and a broad glow (power 8).", node = "glow" }
 
 [generators.sky.outputs.material]
-kind = "material"
+op = "material"
 domain = "sky"
 color = { op = "add", a = "base", b = { op = "mul", a = [1.0, 0.85, 0.6], b = "glow" } }

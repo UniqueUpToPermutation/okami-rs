@@ -6,7 +6,7 @@
 fill = { op = "clamp", x = { op = "add", a = "text_distance", b = 0.5 }, low = 0.0, high = 1.0 }
 
 [generators.label.outputs.material]
-kind = "material"
+op = "material"
 domain = "text"
 blend = "alpha"
 color   = "vertex_color.rgb"

@@ -3,7 +3,7 @@
 //!
 //! ```toml
 //! [generators.embers.outputs.particles]
-//! kind     = "particles"
+//! op     = "particles"
 //! rate     = 90.0                     # born a second
 //! lifetime = [1.5, 3.0]               # seconds, between the two
 //! update   = "effects/embers_update"  # WGSL; left out: the engine's (so too `start`)

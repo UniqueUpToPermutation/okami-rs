@@ -869,9 +869,12 @@ rows = 2
 0 = { name = "ground", type = "collider" }
 3 = { name = "coin", type = "pickup", value = 1 }   # worth one
 
-[generators.tiles.outputs.brushes]
-kind = "brushes"
+[generators.tiles.nodes.set]
+op = "brush_set"
 tiles = "sheet"
+
+[generators.tiles.outputs]
+brushes = "set"
 "##;
 
     #[test]

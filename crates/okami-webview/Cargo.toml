@@ -45,3 +45,6 @@ web-sys = { workspace = true, features = ["HtmlCanvasElement"] }
 # The `screenshot` example draws the views in a native window.
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 eframe.workspace = true
+
+[dev-dependencies]
+okami-asset.workspace = true

@@ -21,5 +21,4 @@ face  = { op = "mul", a = { op = "mul", a = "stone", b = "shade" }, b = { op = "
 what = { text = "A stone per Voronoi cell (stones across), each shaded by its id, mortar where cells meet (edge near 0), fbm grime over all." }
 
 [generators.cobbles.outputs.color]
-kind = "texture"
 value = { op = "mul", a = { op = "mix", a = "mortar", b = "face", t = { op = "smoothstep", low = 0.02, high = 0.06, x = "cells.edge" } }, b = { op = "mix", a = 0.75, b = 1.1, t = "grime.value" } }

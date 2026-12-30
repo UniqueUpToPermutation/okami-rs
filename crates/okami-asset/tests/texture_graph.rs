@@ -286,14 +286,11 @@ mips = false
 [generators.rock.nodes]
 h = { op = "step", edge = 0.5, x = "uv.x" }
 [generators.rock.outputs.albedo]
-kind = "texture"
 value = { op = "mix", a = [0.1, 0.1, 0.1], b = [0.5, 0.4, 0.3], t = "h" }
 [generators.rock.outputs.normal]
-kind = "texture"
 srgb = false
 value = { op = "height_normal", height = "h", strength = 0.5 }
 [generators.rock.outputs.roughness]
-kind = "texture"
 srgb = false
 size = [4, 2]
 value = { op = "sub", a = 1.0, b = "h" }

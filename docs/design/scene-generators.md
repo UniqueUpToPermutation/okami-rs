@@ -69,6 +69,13 @@ G14. **One graph a file, named by its kind** (owner, 2026-12-28): outside
     making several kinds, or several graphs in a file, still works: a
     default, not a rule. Scenes keep generators of their own (G13).
 
+G15. **What an output is wired to says what's saved** (owner, 2026-12-30:
+    "the 'output' block in a generator graph determines what gets saved by
+    the content compiler. So if there's an output block that takes in a
+    prefab, it saves the corresponding scene, if it takes in a brush set,
+    then it saves that"). Prefabs and brush sets are types a graph passes
+    (§2.1). `kind` is gone from outputs; this also builds G11.
+
 ## 1. Words
 
 - **Generators' file:** a scene (`<name>.scene.toml`: its entities,
@@ -114,21 +121,18 @@ texel = { op = "sample", texture = "albedo", uv = "uv" }
 light = { op = "max", a = { op = "dot", a = "world_normal", b = [0.37, 0.86, 0.28] }, b = 0.2 }
 
 [generators.rock.outputs.albedo]   # a texture: baked
-kind  = "texture"
 value = { op = "mix", a = [0.08, 0.07, 0.06], b = "scene.tint", t = "face" }
 
 [generators.rock.outputs.normal]
-kind  = "texture"
 srgb  = false
 value = { op = "height_normal", height = "soft", strength = 0.12 }
 
 [generators.rock.outputs.material] # a material: a shader for its domain
-kind   = "material"
+op     = "material"
 domain = "mesh"
 color  = { op = "mul", a = "texel.rgb", b = "light" }
 
 [generators.rock.outputs.mesh]     # a mesh: built
-kind  = "mesh"
 value = { op = "sphere", radius = 0.5, segments = 24, rings = 12 }
 
 [generators.rock.layout]
@@ -191,6 +195,56 @@ material = "prefabs/rock.gen.toml#rock.material"     # another file's output (G8
   `[layout]` and `[comments]` into its own table (`toml_edit`, as
   today), so the rest of the file keeps its formatting.
 
+### 2.1 Outputs are values (G15)
+
+`[generators.<g>.outputs]` has a value by name, and nothing says its kind:
+
+```toml
+[generators.camp.nodes]
+lamp  = { op = "entity", name = "lamp", components = { MeshDraw = { mesh = "#bulb", material = "#glow" } } }
+row   = { op = "repeat", prefab = "lamp", count = 5, step = [2.0, 0.0, 0.0] }
+trees = { op = "scatter", prefab = { op = "prefab", path = "prefabs/tree.prefab.toml" }, count = 40, area = [30.0, 0.0, 30.0], seed = 3.0 }
+
+[generators.camp.outputs]
+camp = { op = "combine", a = "row", b = "trees" }      # a prefab
+bulb = { op = "sphere", radius = 0.1 }                 # a mesh
+glow = { op = "material", domain = "mesh", color = [1.0, 0.8, 0.4] }
+noise = { value = "height", size = 128, srgb = false } # a number: a texture, with its settings
+```
+
+| the value | what's saved |
+|---|---|
+| a number, `vec2`..`vec4` | a texture, `@textures/<key>.ktx2` |
+| a mesh (`cube`, `sphere`, ...) | a mesh, `@meshes/<key>.mesh` |
+| a brush set (`brush_set`) | a brush set, `@brushes/<key>.toml` |
+| a prefab (below) | a scene, `@prefabs/<key>.scene` |
+| `op = "material"` | a material and its shader |
+| `op = "particles"` | particles |
+
+- A value is a node's name, a node written inline, or a number; a table with
+  a `value` adds a texture's `size`, `srgb`, `mips`. An output and a node
+  can't have one name.
+- **`material` and `particles`** are whole things, not values other nodes
+  read: written in the output, or as a node an output names.
+- **Prefab ops:** `entity { name, components }`; `prefab { path }`, a scene,
+  prefab, glTF file or another output, placed as it is; `combine { a, b }`;
+  `attach { prefab, to }`, as children of `to`'s first; `place { prefab, at,
+  turn, scale }`; `repeat { prefab, count, step }`; `scatter { prefab, count,
+  area, seed }`. Counts and places are numbers, computed like a mesh's sizes.
+- **In an entity's components** a string starting `#` names an output:
+  `#bulb` of this generator, `#other.mesh` of this file. That's how a brush
+  set reaches a grid: `PixelGrid = { sets = ["#brushes"] }`.
+- **An output read by a prefab graph** (`a = "camp"`, `"#other.camp"`) is
+  placed, not copied: an entity with a `PrefabInstance` of it.
+- Copies are named apart (`lamp 2`), and moved ones sit under an entity of
+  their own, which has the `Transform`.
+- Components are checked when the scene loads, as a scene file's are: content
+  doesn't know the game's.
+- The saved scene is named as any output: `camps/lamps.gen.toml`, or
+  `#camp.camp` in the scene file making it.
+- **Not yet:** thumbnails and a live preview of a prefab output, behaviours
+  and animations in one, functions called in a mesh or prefab graph.
+
 ## 3. Mixing kinds in one generator (G7, Proposal)
 
 One graph, three ways a value is computed:
@@ -198,7 +252,7 @@ One graph, three ways a value is computed:
 | where a node's value is used | how it's made | today's |
 |---|---|---|
 | by a `texture` output (or by a node that is) | baked on the CPU, a texture at a time | texture graphs |
-| by a `mesh` output | built on the CPU when the mesh is, once | primitives (`cube`, `sphere`, ...) a block each, sized by numbers and parameters (built) |
+| by a mesh or prefab output | built on the CPU when the mesh is, once | primitives (`cube`, `sphere`, ...) a block each, sized by numbers and parameters (built) |
 | by a `material` output | compiled into its shader, per pixel or vertex | material graphs |
 
 - **A node's stage is found from what reads it**, as a material's nodes
@@ -325,8 +379,8 @@ One graph, three ways a value is computed:
 - **Run-time generation** (a level placing a prefab with values only known
   while playing, say from MIDI): the build can't make those ahead. That
   could be a later "generate in the sim" path.
-- **Generators that make entities** (scatter rocks on a terrain): later
-  (G11); an output kind `entities` would fit here.
+- ~~Generators that make entities~~: built (§2.1), but for reading a
+  terrain's height to stand on.
 
 ## 10. Build order (Proposal)
 

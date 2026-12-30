@@ -122,7 +122,8 @@ impl NodeTerm {
 pub(crate) enum FreeWant {
     Number,
     Mesh,
-    Tileset,
+    Brushes,
+    Prefab,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -218,7 +219,7 @@ enum OutputPlan {
     Free {
         final_site: Sort,
         /// What its outputs must be: a number (a texture's), a mesh or a
-        /// tileset (a brush set's).
+        /// brush set, a prefab.
         want: FreeWant,
     },
 }
@@ -938,7 +939,7 @@ impl Walk<'_, '_> {
             Subject::Material(material) => {
                 // A texture graph's outputs are its textures, a mesh
                 // graph's its mesh: any names.
-                let free = material.domain.is_texture() || material.domain.is_geometry() || material.domain.is_brushes();
+                let free = material.domain.has_free_outputs();
                 let allowed = domain_outputs(material.domain);
                 let list = allowed.iter().map(|(n, _)| *n).collect::<Vec<_>>().join(", ");
                 for (name, input) in &material.graph.output {
@@ -963,7 +964,9 @@ impl Walk<'_, '_> {
                     let want = if material.domain.is_geometry() {
                         FreeWant::Mesh
                     } else if material.domain.is_brushes() {
-                        FreeWant::Tileset
+                        FreeWant::Brushes
+                    } else if material.domain.is_prefab() {
+                        FreeWant::Prefab
                     } else {
                         FreeWant::Number
                     };
@@ -1345,7 +1348,10 @@ impl NodeBlock {
                         FreeWant::Mesh if v.ty != Type::Mesh => {
                             format!("a mesh (a primitive: {}), not {}", ops::MESH_PRIMITIVES.join(", "), v.ty)
                         }
-                        FreeWant::Tileset if v.ty != Type::Tileset => format!("a `tileset` node, not {}", v.ty),
+                        FreeWant::Brushes if v.ty != Type::Brushes => format!("a brush set (a `brush_set` node), not a {}", v.ty),
+                        FreeWant::Prefab if v.ty != Type::Prefab => {
+                            format!("a prefab ({}), not a {}", ops::PREFAB_OPS.join(", "), v.ty)
+                        }
                         FreeWant::Number if !v.ty.is_numeric() => format!("a number or vector, not {}", v.ty),
                         _ => continue,
                     };

@@ -2257,8 +2257,8 @@ mod tests {
     fn with_scene() -> ContentBrowser {
         let mut b = ContentBrowser::new();
         let scene = "[[entity]]\n[entity.MeshDraw]\nmesh = \"#ball.mesh\"\nmaterial = \"lib.gen.toml#lit.material\"\n\
-                     [generators.ball.outputs.mesh]\nkind = \"mesh\"\nvalue = { op = \"sphere\" }\n";
-        let library = "[generators.lit.outputs.material]\nkind = \"material\"\ndomain = \"mesh\"\n";
+                     [generators.ball.outputs.mesh]\nvalue = { op = \"sphere\" }\n";
+        let library = "[generators.lit.outputs.material]\nop = \"material\"\ndomain = \"mesh\"\n";
         b.receive(
             &serde_json::json!({ "type": "content", "project": "p", "dirs": ["scenes"], "files": [
                 { "path": "scenes/main.scene.toml", "text": scene },

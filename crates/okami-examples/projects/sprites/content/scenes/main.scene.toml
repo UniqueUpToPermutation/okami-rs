@@ -742,7 +742,7 @@ what = { text = "A decal: functions/sprite, alpha blended." }
 shared = { text = "Inputs left to their defaults become this material's constants, so all the sprites share one shader.", node = "s" }
 
 [generators.decal.outputs.material]
-kind = "material"
+op = "material"
 domain = "sprite"
 blend = "alpha"
 color   = "s.color"
@@ -766,7 +766,7 @@ what = { text = "A glowing orb: functions/sprite with some emissive, added on." 
 shared = { text = "Inputs left to their defaults become this material's constants, so all the sprites share one shader.", node = "s" }
 
 [generators.orb.outputs.material]
-kind = "material"
+op = "material"
 domain = "sprite"
 blend = "additive"
 color   = "s.color"
@@ -790,7 +790,7 @@ what = { text = "A tree: functions/sprite, opaque, cut out where its alpha is un
 shared = { text = "Inputs left to their defaults become this material's constants, so all the sprites share one shader.", node = "s" }
 
 [generators.tree.outputs.material]
-kind = "material"
+op = "material"
 domain = "sprite"
 blend = "opaque"
 color   = "s.color"

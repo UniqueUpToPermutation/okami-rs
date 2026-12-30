@@ -159,16 +159,14 @@ var = 0
 diffuse = { op = "add", a = { op = "mul", a = { op = "max", a = { op = "dot", a = "world_normal", b = { op = "normalize", x = [0.4, 1.0, 0.3] } }, b = 0.0 }, b = 0.8 }, b = 0.2 }
 
 [generators.cube.outputs.material]
-kind = "material"
+op = "material"
 domain = "mesh"
 color = { op = "mul", a = "vertex_color.rgb", b = "diffuse" }
 
 [generators.cube.outputs.mesh]
-kind = "mesh"
 value = { op = "cube", size = 0.8 }
 
 [generators.ball]
 
 [generators.ball.outputs.mesh]
-kind = "mesh"
 value = { op = "cube", size = 0.6 }

@@ -133,7 +133,7 @@ skin  = { type = "texture", default = "green.png" }
 [generators.a.nodes]
 both = { op = "mul", a = { op = "sample", texture = "decal", uv = "uv" }, b = { op = "sample", texture = "skin", uv = "uv" } }
 [generators.a.outputs.material]
-kind = "material"
+op = "material"
 domain = "mesh"
 blend = "additive"
 color = { op = "functions/glow", x = "both.rgb", tint = "tint" }
@@ -145,13 +145,12 @@ skin  = { type = "texture", default = "green.png" }
 [generators.b.nodes]
 both = { op = "mul", a = { op = "sample", texture = "decal", uv = "uv" }, b = { op = "sample", texture = "skin", uv = "uv" } }
 [generators.b.outputs.material]
-kind = "material"
+op = "material"
 domain = "mesh"
 blend = "additive"
 color = { op = "functions/glow", x = "both.rgb", tint = "tint" }
 
 [generators.crate.outputs.mesh]
-kind = "mesh"
 value = { op = "cube", size = 0.5 }
 "#;
 
@@ -209,7 +208,7 @@ fn a_generators_material_loads_directly_with_its_generated_shader() {
 #[test]
 fn a_generators_mesh_loads_like_one_made_in_code() {
     let root = folder("mesh_file");
-    write(&root, "things.gen.toml", "[generators.crate.outputs.mesh]\nkind = \"mesh\"\nvalue = { op = \"cube\", size = 0.5 }\n");
+    write(&root, "things.gen.toml", "[generators.crate.outputs.mesh]\nvalue = { op = \"cube\", size = 0.5 }\n");
     let registry = Registry::new();
     let port = ContentPort::direct::<MeshImporter>(&root, |_| {});
     let mesh = registry.load(&port, "things.gen.toml#crate.mesh");
@@ -223,7 +222,7 @@ fn a_resource_reads_from_a_path_through_the_current_context() {
         mesh: okami_asset::Resource<Mesh>,
     }
     let root = folder("serde");
-    write(&root, "scenes/a.gen.toml", "[generators.box.outputs.mesh]\nkind = \"mesh\"\nvalue = { op = \"cube\", size = 1.0 }\n");
+    write(&root, "scenes/a.gen.toml", "[generators.box.outputs.mesh]\nvalue = { op = \"cube\", size = 1.0 }\n");
     let cx = LoadContext::new(Registry::new());
     cx.set_port(ContentPort::direct_in::<MeshImporter>(&root, &cx, |_| {}));
 
@@ -231,7 +230,7 @@ fn a_resource_reads_from_a_path_through_the_current_context() {
     let draw: Draw = cx.enter(|| toml::from_str("mesh = \"scenes/a.gen.toml#box.mesh\"")).unwrap();
     assert_eq!(draw.mesh.get().unwrap().indices, 36);
     // In a scene, `#` names a part of its own generators.
-    write(&root, "scenes/b.scene.toml", "[[entity]]\nname = \"x\"\n\n[generators.ball.outputs.mesh]\nkind = \"mesh\"\nvalue = { op = \"cube\", size = 2.0 }\n");
+    write(&root, "scenes/b.scene.toml", "[[entity]]\nname = \"x\"\n\n[generators.ball.outputs.mesh]\nvalue = { op = \"cube\", size = 2.0 }\n");
     let draw: Draw = cx.within("scenes/b.scene.toml", || cx.enter(|| toml::from_str("mesh = \"#ball.mesh\""))).unwrap();
     assert_eq!(draw.mesh.path(), "scenes/b.scene.toml#ball.mesh");
     assert_eq!(draw.mesh.get().unwrap().indices, 36, "built from the scene's generators");
@@ -261,16 +260,19 @@ rows = 2
 3 = { name = "coin", type = "pickup", value = 2, sound = "ding" }
 6 = { variant_of = "ground", left = "empty", above = "empty", right = "any" }
 
-[generators.tiles.outputs.brushes]
-kind = "brushes"
+[generators.tiles.nodes.set]
+op = "brush_set"
 tiles = "sheet"
 material = "#look.material"
+
+[generators.tiles.outputs]
+brushes = "set"
 
 [generators.look.parameters]
 image = { type = "texture", default = "sheet.png" }
 
 [generators.look.outputs.material]
-kind = "material"
+op = "material"
 domain = "sprite"
 color = { op = "sample", texture = "image", uv = "uv" }
 "##;
@@ -383,6 +385,6 @@ fn a_broken_tileset_says_what_is_wrong() {
     assert!(swap("tiles = \"sheet\"", "tiles = \"image\"").contains("tileset"), "not a tileset node");
     let wrong = swap("tiles = \"sheet\"", "tiles = { op = \"mul\", a = 1.0, b = 2.0 }");
     assert!(wrong.contains("reads only its `tileset` node"), "{wrong}");
-    let mixed = error(&format!("{base}\n[generators.tiles.outputs.t]\nkind = \"texture\"\nvalue = {{ op = \"tileset\", texture = \"image\", columns = 1, rows = 1 }}\n"));
-    assert!(mixed.contains("only a `brushes` output"), "{mixed}");
+    let mixed = error(&format!("{base}\n[generators.tiles.outputs.t]\nvalue = {{ op = \"tileset\", texture = \"image\", columns = 1, rows = 1 }}\n"));
+    assert!(mixed.contains("a brush set (a `brush_set` node), not a tileset"), "{mixed}");
 }

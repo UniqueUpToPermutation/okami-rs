@@ -25,21 +25,18 @@ texel = { op = "sample", texture = "albedo", uv = "uv" }
 light = { op = "max", a = { op = "dot", a = "world_normal", b = [0.37, 0.86, 0.28] }, b = 0.2 }
 
 [generators.rock.outputs.albedo]
-kind  = "texture"
 value = { op = "mix", a = [0.08, 0.07, 0.06], b = "scene.tint", t = "face" }
 
 [generators.rock.outputs.normal]
-kind  = "texture"
 srgb  = false
 value = { op = "height_normal", height = "soft", strength = 0.12 }
 
 [generators.rock.outputs.material]
-kind   = "material"
+op   = "material"
 domain = "mesh"
 color  = { op = "mul", a = "texel.rgb", b = "light" }
 
 [generators.rock.outputs.mesh]
-kind  = "mesh"
 value = { op = "sphere", radius = 0.5, segments = 24, rings = 12 }
 
 [generators.rock.layout]
@@ -119,11 +116,9 @@ fn generators_read_each_others_textures_and_are_ordered_by_it() {
 [generators.a_rock.nodes]
 mask = { op = "sample", texture = "#z_ground.mask", uv = "uv" }
 [generators.a_rock.outputs.color]
-kind = "texture"
 value = "mask.rgb"
 
 [generators.z_ground.outputs.mask]
-kind = "texture"
 value = { op = "smoothstep", low = 0.2, high = 0.8, x = "uv.x" }
 "##,
     )
@@ -141,7 +136,7 @@ fn another_files_output_is_read_by_its_path() {
 [generators.pier.nodes]
 texel = { op = "sample", texture = "materials.gen.toml#rock.albedo", uv = "uv" }
 [generators.pier.outputs.material]
-kind = "material"
+op = "material"
 domain = "mesh"
 color = "texel.rgb"
 "##,
@@ -175,10 +170,9 @@ fn a_shader_reads_baked_values_only_as_textures() {
 [generators.rock.nodes]
 face = { op = "smoothstep", low = 0.0, high = 0.3, x = "uv.x" }
 [generators.rock.outputs.mask]
-kind = "texture"
 value = "face"
 [generators.rock.outputs.material]
-kind = "material"
+op = "material"
 domain = "mesh"
 color = { op = "vec3", x = "face", y = "face", z = "face" }
 "##,
@@ -194,10 +188,8 @@ fn a_graph_reads_only_texture_outputs() {
 [generators.rock.nodes]
 texel = { op = "sample", texture = "#rock.mesh", uv = "uv" }
 [generators.rock.outputs.mesh]
-kind = "mesh"
 value = { op = "cube", size = 1.0 }
 [generators.rock.outputs.color]
-kind = "texture"
 value = "texel"
 "##,
     );
@@ -207,7 +199,6 @@ value = "texel"
 [generators.rock.nodes]
 texel = { op = "sample", texture = "#stone.albedo", uv = "uv" }
 [generators.rock.outputs.color]
-kind = "texture"
 value = "texel"
 "##,
     );
@@ -221,13 +212,11 @@ fn an_output_that_reads_itself_is_refused_with_its_path() {
 [generators.a.nodes]
 x = { op = "sample", texture = "#b.y", uv = "uv" }
 [generators.a.outputs.x_out]
-kind = "texture"
 value = "x"
 
 [generators.b.nodes]
 y = { op = "sample", texture = "#a.x_out", uv = "uv" }
 [generators.b.outputs.y]
-kind = "texture"
 value = { op = "mul", a = "y_in", b = 1.0 }
 [generators.b.nodes.y_in]
 op = "sample"
@@ -243,13 +232,11 @@ uv = "uv"
 [generators.a.nodes]
 x = { op = "sample", texture = "#b.y", uv = "uv" }
 [generators.a.outputs.out]
-kind = "texture"
 value = "x"
 
 [generators.b.nodes]
 y_in = { op = "sample", texture = "#a.out", uv = "uv" }
 [generators.b.outputs.y]
-kind = "texture"
 value = "y_in"
 "##,
     );
@@ -263,7 +250,6 @@ fn the_scenes_parameters_are_read_as_scene_dot_name() {
 [parameters]
 seed = { type = "f32", default = 1.0 }
 [generators.rock.outputs.color]
-kind = "texture"
 value = "scene.tint"
 "##,
     );
@@ -282,29 +268,23 @@ fn a_mesh_is_a_graph_making_a_mesh() {
     let text = errors(
         r##"
 [generators.rock.outputs.mesh]
-kind = "mesh"
 value = { op = "teapot", size = 1.0 }
 "##,
     );
     assert!(text.contains("no op `teapot`"), "{text}");
-    let text = errors(
-        r##"
-[generators.rock.outputs.mesh]
-kind = "mesh"
-value = 1.0
-"##,
-    );
-    assert!(text.contains("a mesh (a primitive: cube, quad, sphere, tube), not f32"), "{text}");
+    // Called `mesh`, yet a number: the value says what's saved, not the name.
+    let made = split("[generators.rock.outputs]\nmesh = 1.0\n").unwrap();
+    assert!(matches!(made[0].made, Split::Texture(_)));
     // A primitive anywhere else: refused, plainly (not left to the shader).
     let text = errors(
         r##"
 [generators.rock.outputs.material]
-kind = "material"
+op = "material"
 domain = "mesh"
 color = { op = "sphere", radius = 1.0 }
 "##,
     );
-    assert!(text.contains("`sphere` makes a mesh: only a mesh output can use it"), "{text}");
+    assert!(text.contains("`sphere` makes a mesh, which a material isn't made of"), "{text}");
     // Sizes from the scene's parameters and number nodes.
     let made = split(
         r##"
@@ -313,7 +293,6 @@ size = { type = "f32", default = 1.0 }
 [generators.rock.nodes]
 half = { op = "mul", a = "scene.size", b = 0.5 }
 [generators.rock.outputs.mesh]
-kind = "mesh"
 value = { op = "cube", size = "half" }
 "##,
     )
@@ -323,7 +302,6 @@ value = { op = "cube", size = "half" }
     let text = errors(
         r##"
 [generators.rock.outputs.mesh]
-kind = "mesh"
 value = { op = "cube" }
 "##,
     );
@@ -341,10 +319,9 @@ albedo = { op = "mul", a = 1.0, b = 2.0 }
 scene = { op = "mul", a = 1.0, b = 2.0 }
 a__b = { op = "mul", a = 1.0, b = 2.0 }
 [generators.rock.outputs.albedo]
-kind = "texture"
 value = "albedo"
 [generators.rock.outputs.mat]
-kind = "material"
+op = "material"
 color = [1.0, 0.0, 0.0]
 [generators.rock.outputs.what]
 kind = "sound"
@@ -356,7 +333,7 @@ kind = "sound"
         "generator `rock`: node `scene`: `scene` is the file's parameters",
         "generator `rock`: node `a__b`: `__` is kept",
         "generator `rock`: output `mat`: no `domain`",
-        "generator `rock`: output `what`: `kind` is \"texture\", \"material\", \"mesh\", \"brushes\" or \"particles\"",
+        "generator `rock`: output `what`: `kind` isn't written any more",
     ] {
         assert!(text.contains(expected), "missing {expected:?} in:\n{text}");
     }
@@ -365,7 +342,7 @@ kind = "sound"
     let text = errors(
         r##"
 [generators.rock.outputs.mat]
-kind = "material"
+op = "material"
 domain = "texture"
 "##,
     );
@@ -379,7 +356,7 @@ fn graph_errors_name_the_generator_and_output() {
 [generators.rock.nodes]
 dim = { op = "mul", a = "uv", b = "nowhere" }
 [generators.rock.outputs.material]
-kind = "material"
+op = "material"
 domain = "sprite"
 colour = [1.0, 0.0, 0.0]
 color = { op = "vec3", x = "dim.x", y = 0.0, z = 0.0 }
@@ -391,7 +368,7 @@ color = { op = "vec3", x = "dim.x", y = 0.0, z = 0.0 }
     let text = errors(
         r##"
 [generators.rock.outputs.material]
-kind = "material"
+op = "material"
 domain = "mesh"
 color = { op = "blur", x = [1.0, 0.0, 0.0], radius = 0.1 }
 "##,
@@ -405,7 +382,7 @@ fn an_empty_file_makes_nothing_and_entities_are_the_scenes() {
     assert_eq!(file, GeneratorFile::default());
     assert!(file.split(&Library::new(EngineOnly)).unwrap().is_empty());
     // A scene's entities are beside its generators, not read with them.
-    let scene = "[[entity]]\nname = \"a\"\n[entity.MeshDraw]\nmesh = \"#rock.mesh\"\n\n[generators.rock.outputs.mesh]\nkind = \"mesh\"\nvalue = { op = \"cube\", size = 1.0 }\n";
+    let scene = "[[entity]]\nname = \"a\"\n[entity.MeshDraw]\nmesh = \"#rock.mesh\"\n\n[generators.rock.outputs.mesh]\nvalue = { op = \"cube\", size = 1.0 }\n";
     let file = GeneratorFile::parse(scene).unwrap();
     assert_eq!(file.generators.len(), 1);
     let text = errors("[stuff]\nx = 1\n");
@@ -420,10 +397,59 @@ fn generators_are_in_scenes_and_libraries() {
     // What a build checks: generators and parameters, not entities.
     let section = |text: &str| GeneratorFile::section(text);
     assert_eq!(section("[[entity]]\nname = \"a\"\n"), None, "no generators");
-    let a = section("[[entity]]\nname = \"a\"\n[generators.g.outputs.mesh]\nkind = \"mesh\"\nvalue = { op = \"cube\" }\n");
-    let b = section("[generators.g.outputs.mesh]\nkind = \"mesh\"\nvalue = { op = \"cube\" }\n[[entity]]\nname = \"b\"\n");
+    let a = section("[[entity]]\nname = \"a\"\n[generators.g.outputs.mesh]\nvalue = { op = \"cube\" }\n");
+    let b = section("[generators.g.outputs.mesh]\nvalue = { op = \"cube\" }\n[[entity]]\nname = \"b\"\n");
     assert!(a.is_some() && a == b, "{a:?} {b:?}");
     let there = Part::parse("scenes/main.scene.toml#rock.mesh").unwrap();
     assert_eq!(there.file.as_deref(), Some("scenes/main.scene.toml"));
     assert!(Part::parse("textures/rock.png#rock.mesh").is_err());
+}
+
+/// What an output saves is its value's type: nothing else says it.
+#[test]
+fn an_outputs_value_says_what_it_saves() {
+    let text = r##"
+[generators.g.nodes]
+ball = { op = "sphere", radius = 1.0 }
+look = { op = "material", domain = "sprite", color = [1.0, 0.0, 0.0] }
+sheet = { op = "tileset", texture = "grey", columns = 1, rows = 1, tiles = { 0 = { name = "a", type = "collider" } } }
+set = { op = "brush_set", tiles = "sheet", material = "look_saved" }
+rock = { op = "entity", name = "rock", components = { MeshDraw = { mesh = "#ball_saved" }, PixelGrid = { sets = ["#g.set_saved"] } } }
+field = { op = "scatter", prefab = "rock", count = 4, area = [8.0, 0.0, 8.0] }
+[generators.g.outputs]
+ball_saved = "ball"
+look_saved = "look"
+set_saved = "set"
+field_saved = "field"
+both = { op = "combine", a = "field_saved", b = { op = "prefab", path = "trees/oak.prefab.toml" } }
+grey = { value = 0.5, size = 4 }
+"##;
+    let file = GeneratorFile::parse(text).unwrap();
+    let kinds: Vec<&str> = file.generators[0].outputs.iter().map(|o| o.kind.name()).collect();
+    // (In name order, as the file's tables are read.)
+    assert_eq!(kinds, ["mesh", "scene", "scene", "texture", "material", "brushes"]);
+    let cx = okami_asset::import::CompileContext::detached();
+    let mut build = okami_asset::import::GeneratorBuild::new(text, cx, Vec::new()).unwrap();
+    let built: Vec<_> = build.outputs().iter().map(|(part, _)| build.build(part).unwrap()).collect();
+    let shared = build.shared();
+    let text_of = |output: &str| {
+        let path = &built.iter().find(|b| b.part.output == output).unwrap().path;
+        String::from_utf8(shared.iter().find(|(p, _)| p == path).unwrap().1.clone()).unwrap()
+    };
+    let field = text_of("field_saved");
+    assert_eq!(field.matches("[[entity]]").count(), 8, "a rock and its place, four times: {field}");
+    assert!(field.contains("#g.ball_saved") && field.contains("#g.set_saved"), "named in full: {field}");
+    assert!(text_of("both").contains("#g.field_saved"), "another output is placed, not copied");
+    assert!(text_of("set_saved").contains("#g.look_saved"));
+
+    let errors = |outputs: &str, nodes: &str| {
+        let text = format!("[generators.g.nodes]\n{nodes}\n[generators.g.outputs]\n{outputs}\n");
+        let found = GeneratorFile::parse(&text).and_then(|f| f.split(&Library::new(EngineOnly)).map(drop));
+        found.unwrap_err().iter().map(ToString::to_string).collect::<Vec<_>>().join("\n")
+    };
+    assert!(errors("a = { kind = \"mesh\", value = { op = \"cube\", size = 1.0 } }", "").contains("isn't written any more"));
+    assert!(errors("a = 1.0", "m = { op = \"material\", domain = \"mesh\", color = 1.0 }").contains("none is wired to it"));
+    assert!(errors("a = \"r\"", "r = { op = \"attach\", prefab = { op = \"cube\", size = 1.0 }, to = { op = \"entity\" } }").contains("makes a mesh"));
+    assert!(errors("a = \"e\"", "e = { op = \"entity\", components = { MeshDraw = { mesh = \"#g.gone\" } } }").contains("no generator makes it"));
+    assert!(errors("a = { op = \"prefab\", path = \"#g.a\" }", "").contains("reads itself"));
 }

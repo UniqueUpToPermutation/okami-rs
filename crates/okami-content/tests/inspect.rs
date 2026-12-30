@@ -24,7 +24,7 @@ fn generator(name: &str, material: &str) -> String {
         if let Some(table) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
             header = true;
             if table == "output" {
-                out.push_str(&format!("[generators.{name}.outputs.material]\nkind = \"material\"\n{}", settings.join("")));
+                out.push_str(&format!("[generators.{name}.outputs.material]\nop = \"material\"\n{}", settings.join("")));
             } else {
                 out.push_str(&format!("[generators.{name}.{table}]\n"));
             }
@@ -165,7 +165,7 @@ fn a_broken_material_still_shows_what_it_can() {
     assert_eq!(missing.errors.len(), 1);
     assert!(missing.errors[0].message.contains("can't read"), "{:?}", missing.errors);
 
-    write(&content.join("unparsed.gen.toml"), "[generators.u.outputs.material]\nkind = \"material\"\ndomain = \"mesh\"\ncolor = 3\n[nope]\n");
+    write(&content.join("unparsed.gen.toml"), "[generators.u.outputs.material]\nop = \"material\"\ndomain = \"mesh\"\ncolor = 3\n[nope]\n");
     let unparsed = inspect_material(&content, &out, "unparsed.gen.toml");
     assert!(unparsed.graph.is_none() && !unparsed.errors.is_empty(), "{unparsed:?}");
 }
@@ -289,16 +289,14 @@ texel = { op = "sample", texture = "albedo", uv = "uv" }
 face = [1.0, 2.0]
 
 [generators.rock.outputs.albedo]
-kind = "texture"
 value = { op = "mix", a = [0.1, 0.1, 0.1], b = [0.5, 0.4, 0.3], t = "face" }
 
 [generators.rock.outputs.material]
-kind = "material"
+op = "material"
 domain = "mesh"
 color = { op = "mul", a = "texel.rgb", b = "tint" }
 
 [generators.rock.outputs.mesh]
-kind = "mesh"
 value = "ball"
 
 [generators.rock.nodes.ball]
@@ -354,7 +352,7 @@ radius = 0.5
     let text = std::fs::read_to_string(content.join("rock.gen.toml")).unwrap();
     write(
         &content.join("rock.gen.toml"),
-        &format!("{text}\n[generators.bad.outputs.material]\nkind = \"material\"\ndomain = \"mesh\"\ncolor = \"nowhere\"\n"),
+        &format!("{text}\n[generators.bad.outputs.material]\nop = \"material\"\ndomain = \"mesh\"\ncolor = \"nowhere\"\n"),
     );
     let rock = inspect_material(&content, &out, "rock.gen.toml#rock.albedo");
     assert!(rock.errors.is_empty(), "{:?}", rock.errors);
@@ -383,9 +381,12 @@ rows = 2
 [generators.tiles.nodes.sheet.tiles]
 0 = { name = "ground", type = "collider" }
 
-[generators.tiles.outputs.brushes]
-kind = "brushes"
+[generators.tiles.nodes.set]
+op = "brush_set"
 tiles = "sheet"
+
+[generators.tiles.outputs]
+brushes = "set"
 "##,
     );
     let inspection = inspect_material(&content, &out, "tiles.gen.toml#tiles.brushes");

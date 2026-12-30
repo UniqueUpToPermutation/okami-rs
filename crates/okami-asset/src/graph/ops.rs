@@ -15,6 +15,9 @@ pub struct Op {
     /// The inputs that may be left out, and the number each is then (a
     /// mesh primitive's `segments`).
     pub defaults: &'static [(&'static str, f32)],
+    /// What's written on the node beside its inputs: read as it is, never
+    /// wired (a `tileset`'s `tiles`, an `entity`'s `components`).
+    pub settings: &'static [&'static str],
 }
 
 #[derive(Clone, Copy)]
@@ -52,13 +55,30 @@ enum Rule {
     /// `f32`s: a mesh (a mesh output's primitives, built when the content
     /// builds).
     Mesh,
-    /// A texture and two `f32`s: a tileset (a `brushes` output's, read
+    /// A texture and two `f32`s: a tileset (a `brush_set`'s, read
     /// when the content builds; docs/design/content-brushes.md).
     Tileset,
+    /// A tileset: a brush set.
+    Brushes,
+    /// Inputs of these types: entities (a prefab output's, made when the
+    /// content builds).
+    Prefab(&'static [Type]),
 }
 
 const fn op(name: &'static str, inputs: &'static [&'static str], rule: Rule, doc: &'static str) -> Op {
-    Op { name, inputs, rule, doc, defaults: &[] }
+    Op { name, inputs, rule, doc, defaults: &[], settings: &[] }
+}
+
+/// An op read when the content builds, with settings written on it.
+const fn made(
+    name: &'static str,
+    inputs: &'static [&'static str],
+    rule: Rule,
+    defaults: &'static [(&'static str, f32)],
+    settings: &'static [&'static str],
+    doc: &'static str,
+) -> Op {
+    Op { name, inputs, rule, doc, defaults, settings }
 }
 
 /// A mesh primitive: its sizes `f32`s, some with defaults.
@@ -68,7 +88,7 @@ const fn mesh(
     defaults: &'static [(&'static str, f32)],
     doc: &'static str,
 ) -> Op {
-    Op { name, inputs, rule: Rule::Mesh, doc, defaults }
+    Op { name, inputs, rule: Rule::Mesh, doc, defaults, settings: &[] }
 }
 
 const X: &[&str] = &["x"];
@@ -170,11 +190,67 @@ pub static OPS: &[Op] = &[
     ),
     // a mesh output's: primitives (import/mesh.rs builds them)
     mesh("cube", &["size"], &[], "mesh: a cube, size across, centred, its faces flat-shaded"),
-    op(
+    made(
         "tileset",
         &["texture", "columns", "rows"],
         Rule::Tileset,
+        &[],
+        &["tiles"],
         "brushes: the texture cut into columns × rows tiles, numbered from the top left, row by row; its `tiles` table gives tiles their brushes",
+    ),
+    made(
+        "brush_set",
+        &["tiles"],
+        Rule::Brushes,
+        &[],
+        &["material"],
+        "brushes: a tileset's brushes as a set a grid paints with, each tile drawn with `material`",
+    ),
+    // a prefab output's: entities (graph/prefab.rs makes them)
+    made(
+        "entity",
+        &[],
+        Rule::Prefab(&[]),
+        &[],
+        &["name", "components"],
+        "prefab: one entity, with its `name` and `components`, as a scene's `[[entity]]`",
+    ),
+    made(
+        "prefab",
+        &[],
+        Rule::Prefab(&[]),
+        &[],
+        &["path"],
+        "prefab: the scene, prefab or glTF file at `path` (or another output, `#generator.output`), placed as it is",
+    ),
+    op("combine", AB, Rule::Prefab(&[Type::Prefab, Type::Prefab]), "prefab: the entities of both"),
+    op(
+        "attach",
+        &["prefab", "to"],
+        Rule::Prefab(&[Type::Prefab, Type::Prefab]),
+        "prefab: `to`, with `prefab`'s entities made children of its first",
+    ),
+    made(
+        "place",
+        &["prefab", "at", "turn", "scale"],
+        Rule::Prefab(&[Type::Prefab, Type::Vec3, Type::F32, Type::F32]),
+        &[("turn", 0.0), ("scale", 1.0)],
+        &[],
+        "prefab: moved to `at`, turned about +y by `turn` degrees (0) and scaled (1), under an entity of its own",
+    ),
+    op(
+        "repeat",
+        &["prefab", "count", "step"],
+        Rule::Prefab(&[Type::Prefab, Type::F32, Type::Vec3]),
+        "prefab: `count` copies in a row, each `step` from the last",
+    ),
+    made(
+        "scatter",
+        &["prefab", "count", "area", "seed"],
+        Rule::Prefab(&[Type::Prefab, Type::F32, Type::Vec3, Type::F32]),
+        &[("seed", 0.0)],
+        &[],
+        "prefab: `count` copies in a box `area` big about the origin, each somewhere and turned some way of its own; another `seed`, another scatter",
     ),
     mesh("quad", &["size"], &[], "mesh: a square in the xy plane facing +z, size across, centred"),
     mesh(
@@ -232,6 +308,9 @@ pub static OPS: &[Op] = &[
 /// The ops making a mesh (a mesh output's primitives).
 pub const MESH_PRIMITIVES: [&str; 4] = ["cube", "quad", "sphere", "tube"];
 
+/// The ops making a prefab.
+pub const PREFAB_OPS: [&str; 7] = ["entity", "prefab", "combine", "attach", "place", "repeat", "scatter"];
+
 /// The built-in op named `name`.
 pub fn builtin(name: &str) -> Option<&'static Op> {
     OPS.iter().find(|op| op.name == name)
@@ -269,9 +348,21 @@ impl Op {
         matches!(self.rule, Rule::Mesh)
     }
 
-    /// It makes a tileset (a `brushes` output's own nodes only).
-    pub fn makes_tileset(&self) -> bool {
-        matches!(self.rule, Rule::Tileset)
+    /// It makes entities (a prefab output's own nodes only).
+    pub fn makes_prefab(&self) -> bool {
+        matches!(self.rule, Rule::Prefab(_))
+    }
+
+    /// What it makes, if it's made when the content builds and only in a
+    /// graph making that: a mesh, a tileset, a brush set, a prefab.
+    pub fn makes(&self) -> Option<Type> {
+        match self.rule {
+            Rule::Mesh => Some(Type::Mesh),
+            Rule::Tileset => Some(Type::Tileset),
+            Rule::Brushes => Some(Type::Brushes),
+            Rule::Prefab(_) => Some(Type::Prefab),
+            _ => None,
+        }
     }
 
     /// The number input `input` is when it's left out (`None`: it must be
@@ -297,6 +388,18 @@ impl Op {
                 }
                 expect_all(named().skip(1), Type::F32)?;
                 Ok(Type::Tileset)
+            }
+            Rule::Brushes => match inputs[0] {
+                Type::Tileset => Ok(Type::Brushes),
+                other => Err((Some(self.inputs[0]), format!("a tileset (a `tileset` node), not a {other}"))),
+            },
+            Rule::Prefab(types) => {
+                for ((name, ty), want) in named().zip(types) {
+                    if ty != *want {
+                        return Err((Some(name), format!("a {want}, not a {ty}")));
+                    }
+                }
+                Ok(Type::Prefab)
             }
             Rule::Texture { first, rest, result } => {
                 let x = inputs[0];

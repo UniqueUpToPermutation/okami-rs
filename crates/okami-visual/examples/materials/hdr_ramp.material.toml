@@ -18,6 +18,6 @@ band  = { op = "select", if = { op = "lt", a = "v", b = 0.5 }, then = "low", els
 what = { text = "Light from 1/16 to 64 in stops, in four colours: what each tone mapping does with it." }
 
 [generators.hdr_ramp.outputs.material]
-kind = "material"
+op = "material"
 domain = "sky"
 color = { op = "mul", a = "band", b = "light" }

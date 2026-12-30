@@ -195,13 +195,12 @@ fixed_light = { text = "A fixed light from above, never quite dark.", node = "di
 glow_over = { text = "From the lit base colour to the glow colour as it's lit, plus some extra glow on top.", node = "output.material" }
 
 [generators.key.outputs.material]
-kind = "material"
+op = "material"
 domain = "mesh"
 offset = { op = "vec3", x = 0.0, y = "stretch", z = 0.0 }
 color  = { op = "add", a = { op = "mix", a = { op = "mul", a = "base_color", b = "diffuse" }, b = "glow_color", t = "lit" }, b = { op = "mul", a = { op = "mul", a = "glow_color", b = "lit" }, b = 0.5 } }
 
 [generators.key.outputs.mesh]
-kind = "mesh"
 value = { op = "cube", size = 1.0 }
 
 # ------------------------------------------------------------------------
@@ -225,11 +224,10 @@ soft_ball = { text = "Brightest where the surface faces the camera: a soft ball 
 additive = { text = "Its energy is also its alpha: it fades out as it dies.", node = "output.material" }
 
 [generators.spark.outputs.material]
-kind = "material"
+op = "material"
 domain = "mesh"
 blend = "additive"
 color = { op = "append", a = "light", b = "energy" }
 
 [generators.spark.outputs.mesh]
-kind = "mesh"
 value = { op = "sphere", radius = 1.0, segments = 16, rings = 8 }

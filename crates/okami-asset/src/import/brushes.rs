@@ -1,5 +1,5 @@
-//! Brush sets (docs/design/content-brushes.md): a generator's `brushes`
-//! output, its `tileset` node's tiles as brushes, compiles to a TOML file
+//! Brush sets (docs/design/content-brushes.md): a generator's output
+//! wired to a `brush_set` node, a `tileset`'s tiles as brushes, compiles to a TOML file
 //! listing them, `@brushes/<key>.toml`, which this loads as a
 //! [`BrushLibrary`]. Brush sets have no source files of their own: a
 //! generator file makes them.
@@ -17,10 +17,13 @@
 //! 12 = { name = "dirt", type = "collider" }
 //! 13 = { variant_of = "dirt", above = "empty" }   # a variant only
 //!
-//! [generators.tiles.outputs.brushes]
-//! kind = "brushes"
+//! [generators.tiles.nodes.set]
+//! op = "brush_set"
 //! tiles = "sheet"
 //! material = "#tile.material"
+//!
+//! [generators.tiles.outputs]
+//! brushes = "set"        # a brush set: so that's what's saved
 //! ```
 //!
 //! builds into
@@ -353,7 +356,7 @@ impl Importer for BrushesImporter {
 
     fn compile(_source: &[u8], _params: &BrushesParams) -> Result<Vec<u8>, ContentError> {
         Err(ContentError::Invalid(
-            "a brush set is a generator's output (`kind = \"brushes\"` in a `.brushes.toml`)".into(),
+            "a brush set is a generator's output (a `brush_set` node, in a `.brushes.toml`)".into(),
         ))
     }
 
@@ -401,18 +404,23 @@ impl Importer for BrushesImporter {
     }
 }
 
-/// A `brushes` output's split graph built: the compiled file's bytes. Its
-/// one output is its tileset node, whose texture is a texture parameter
+/// A brush set output's split graph built: the compiled file's bytes. Its
+/// one output is its `brush_set` node, which reads a tileset node, whose texture is a texture parameter
 /// (a picture's path, an output's part) and whose `columns` and `rows` are
 /// numbers written in; `cx` reads a picture's size, to keep each tile's
 /// rectangle half a texel in.
-pub fn build_brushes(graph: &MaterialGraph, material: Option<&str>, cx: &CompileContext) -> Result<Vec<u8>, ContentError> {
+pub fn build_brushes(graph: &MaterialGraph, cx: &CompileContext) -> Result<Vec<u8>, ContentError> {
     let bad = |message: String| ContentError::Invalid(message);
-    let node = match graph.graph.output.as_slice() {
-        [(_, Input::Ref(r))] if r.path.is_empty() => graph.graph.node(&r.base),
+    let read = |input: Option<&Input>, op: &str| match input {
+        Some(Input::Ref(r)) if r.path.is_empty() => graph.graph.node(&r.base).filter(|n| n.op == op),
         _ => None,
-    }
-    .ok_or_else(|| bad("`tiles` is a `tileset` node, by its name".into()))?;
+    };
+    let output = graph.graph.output.first().map(|(_, input)| input);
+    let set = read(output, "brush_set").ok_or_else(|| bad("it's wired to a `brush_set` node, by its name".into()))?;
+    let node = read(set.input("tiles"), "tileset")
+        .ok_or_else(|| bad(format!("`{}.tiles`: a `tileset` node, by its name", set.id)))?;
+    let material = set.settings.get("material").and_then(|m| m.as_str());
+    let tiles = node.settings.get("tiles").and_then(|t| t.as_table());
     let at = |input: &str| node.inputs.iter().find(|(n, _)| n == input).map(|(_, i)| i);
     let count = |input: &str| -> Result<u32, ContentError> {
         match at(input) {
@@ -482,7 +490,7 @@ pub fn build_brushes(graph: &MaterialGraph, material: Option<&str>, cx: &Compile
     let mut variants: Vec<(String, VariantEntry)> = Vec::new();
     let mut subtile_blocks: Vec<(u32, [u32; 5])> = Vec::new();
     let mut names = BTreeSet::new();
-    for (key, value) in node.tiles.iter().flatten() {
+    for (key, value) in tiles.iter().copied().flatten() {
         let place = format!("`{}.tiles.{key}`", node.id);
         let tile: u32 = key.parse().map_err(|_| bad(format!("{place}: a tile is named by its number (0, 1, ...)")))?;
         if tile >= columns * rows {
@@ -551,7 +559,7 @@ pub fn build_brushes(graph: &MaterialGraph, material: Option<&str>, cx: &Compile
         brushes.push(BrushEntry { name, kind, tile, uv_rect: rect(tile), properties, variants: Vec::new(), joins, subtiles });
     }
     // A subtile block's tiles are its own.
-    let used: BTreeSet<u32> = node.tiles.iter().flatten().filter_map(|(k, _)| k.parse().ok()).collect();
+    let used: BTreeSet<u32> = tiles.iter().copied().flatten().filter_map(|(k, _)| k.parse().ok()).collect();
     for (anchor, block) in &subtile_blocks {
         if let Some(taken) = block.iter().find(|t| used.contains(t)) {
             return Err(bad(format!(

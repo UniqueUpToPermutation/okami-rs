@@ -19,7 +19,7 @@ silhouette = { text = "Brightest where the surface turns away from the eye.", no
 displace = { text = "Moved along the normal, in the object's space.", node = "output.material" }
 
 [generators.wobble.outputs.material]
-kind = "material"
+op = "material"
 domain = "mesh"
 offset = { op = "mul", a = "normal", b = "wave" }
 color  = { op = "add", a = [0.05, 0.05, 0.08], b = { op = "mul", a = { op = "mul", a = "glow_color", b = "rim" }, b = 2.0 } }

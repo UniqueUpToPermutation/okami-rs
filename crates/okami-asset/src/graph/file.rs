@@ -158,10 +158,10 @@ pub struct Node {
     /// A texture graph's node: how big its texture is (`resolution`;
     /// `None`: its first texture input's size).
     pub resolution: Option<super::Resolution>,
-    /// A `tileset` node's tiles, by number: each a brush's `name`, `type`
-    /// and properties (docs/design/content-brushes.md), checked when the
-    /// brush set builds.
-    pub tiles: Option<toml::Table>,
+    /// What's written on it beside its inputs ([`Op::settings`](super::ops::Op::settings)):
+    /// a `tileset`'s `tiles` (docs/design/content-brushes.md), an
+    /// `entity`'s `name` and `components`. Checked when it builds.
+    pub settings: toml::Table,
 }
 
 impl Node {
@@ -347,7 +347,7 @@ impl MaterialGraph {
         }
         let misplaced = match domain {
             // (A file never says `geometry`: it isn't in `Domain::ALL`.)
-            Some(Domain::Texture | Domain::Geometry | Domain::Brushes | Domain::Particles) => shader_keys,
+            Some(Domain::Texture | Domain::Geometry | Domain::Brushes | Domain::Prefab | Domain::Particles) => shader_keys,
             Some(Domain::Shader(_)) => texture_keys,
             None => Vec::new(),
         };
@@ -688,19 +688,22 @@ fn read_node(
         from_function: false,
         left_to_default: false,
         resolution: None,
-        tiles: None,
+        settings: toml::Table::new(),
     };
     let mut body_output = None;
+    let settings = ops::builtin(op).map_or(&[][..], |o| o.settings);
     for (key, value) in table {
         match key.as_str() {
             "op" => {}
+            setting if settings.contains(&setting) => match super::check_setting(op, setting, value) {
+                Ok(()) => {
+                    node.settings.insert(key.clone(), value.clone());
+                }
+                Err(message) => errors.push(GraphError::at(id, key, message)),
+            },
             "resolution" => match super::Resolution::parse(value) {
                 Ok(resolution) => node.resolution = Some(resolution),
                 Err(message) => errors.push(GraphError::at(id, "resolution", message)),
-            },
-            "tiles" if op == "tileset" => match value.as_table() {
-                Some(t) => node.tiles = Some(t.clone()),
-                None => errors.push(GraphError::at(id, "tiles", "a tileset's `tiles` is a table: `{ 0 = { name = \"ground\", type = \"collider\" } }`")),
             },
             "body" => match value.as_table() {
                 Some(t) => node.body = Some(Graph { nodes: read_nodes_with(t, parts, errors), output: Vec::new() }),

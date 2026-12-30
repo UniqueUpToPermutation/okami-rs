@@ -17,14 +17,14 @@ radius = { type = "f32", default = 0.35 }
 dot = { op = "particles/soft_dot" }
 
 [generators.embers.outputs.particles]
-kind = "particles"
+op = "particles"
 rate = 90.0
 lifetime = [1.5, 3.0]
 update = "particles/embers_update"
 material = "material"
 
 [generators.embers.outputs.material]
-kind = "material"
+op = "material"
 domain = "sprite"
 blend = "additive"
 color = { op = "mul", a = "vertex_color.rgb", b = "heat" }

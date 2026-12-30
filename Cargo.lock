@@ -3337,6 +3337,7 @@ dependencies = [
  "js-sys",
  "log",
  "okami-animation",
+ "okami-asset",
  "okami-behaviour",
  "okami-protocol",
  "okami-ui",

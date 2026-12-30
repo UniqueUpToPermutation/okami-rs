@@ -37,6 +37,6 @@ highlight = { text = "A sharp highlight (power 48) from the half vector.", node 
 falloff = { text = "Each light's intensity, fading with distance.", node = "light/fade" }
 
 [generators.lights.outputs.material]
-kind = "material"
+op = "material"
 domain = "mesh"
 color = { op = "mul", a = "vertex_color.rgb", b = "light" }

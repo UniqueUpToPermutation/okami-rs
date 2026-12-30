@@ -44,7 +44,7 @@ swirls = { type = "f32", default = 2.5 }
 dot = { op = "effects/soft_dot" }              # a function in WGSL
 
 [generators.embers.outputs.particles]
-kind     = "particles"
+op       = "particles"
 rate     = 90.0                                # born a second (20)
 burst    = 0                                   # at once, when an emitter appears (0)
 lifetime = [1.5, 3.0]                          # seconds, between the two ([1.0, 2.0])
@@ -52,7 +52,7 @@ update   = "effects/embers_update"             # WGSL; left out: the engine's (s
 material = "material"                          # the output below, or any sprite material by its path
 
 [generators.embers.outputs.material]
-kind    = "material"
+op      = "material"
 domain  = "sprite"
 blend   = "additive"
 color   = { op = "mul", a = "vertex_color.rgb", b = "heat" }

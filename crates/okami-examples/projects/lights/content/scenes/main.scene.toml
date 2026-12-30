@@ -236,12 +236,11 @@ what = { text = "A lamp's bulb: unlit (it is the light), its draw colour, whiter
 facing = { text = "How squarely it faces the camera, either side.", node = "facing" }
 
 [generators.bulb.outputs.material]
-kind = "material"
+op = "material"
 domain = "mesh"
 color = { op = "mix", a = "vertex_color.rgb", b = [1.0, 1.0, 1.0], t = { op = "mul", a = { op = "pow", a = "facing", b = 6.0 }, b = 0.6 } }
 
 [generators.bulb.outputs.mesh]
-kind = "mesh"
 value = { op = "sphere", radius = 0.14, segments = 16, rings = 8 }
 
 # ------------------------------------------------------------------------
@@ -256,12 +255,11 @@ bumps = { type = "f32", default = 10.0 }
 what = { text = "The floor: functions/ridged with many ridges." }
 
 [generators.floor.outputs.material]
-kind = "material"
+op = "material"
 domain = "mesh"
 color = { op = "functions/ridged", bumps = "bumps" }
 
 [generators.floor.outputs.mesh]
-kind = "mesh"
 value = { op = "quad", size = 10.0 }
 
 # ------------------------------------------------------------------------
@@ -276,7 +274,7 @@ bumps = { type = "f32", default = 3.0 }
 what = { text = "functions/ridged with a few broad ridges." }
 
 [generators.ridged.outputs.material]
-kind = "material"
+op = "material"
 domain = "mesh"
 color = { op = "functions/ridged", bumps = "bumps" }
 
@@ -284,12 +282,10 @@ color = { op = "functions/ridged", bumps = "bumps" }
 [generators.ball]
 
 [generators.ball.outputs.mesh]
-kind = "mesh"
 value = { op = "sphere", radius = 0.8, segments = 64, rings = 32 }
 
 # ------------------------------------------------------------------------
 [generators.cube]
 
 [generators.cube.outputs.mesh]
-kind = "mesh"
 value = { op = "cube", size = 1.0 }

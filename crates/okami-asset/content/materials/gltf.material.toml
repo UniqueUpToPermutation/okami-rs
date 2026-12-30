@@ -37,7 +37,7 @@ what = { text = "glTF's metallic-roughness material: Cook-Torrance over the scen
 occlusion = { text = "The occlusion map darkens the scene's ambient light only (the lights cast shadows of their own).", node = "ao" }
 
 [generators.pbr.outputs.material]
-kind = "material"
+op = "material"
 domain = "mesh"
 color   = { op = "add", a = "lit.color", b = "emissive" }
 opacity = "alpha"
