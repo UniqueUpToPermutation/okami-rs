@@ -61,8 +61,8 @@ scene opens), every event a `TabEvent`. `open { path }` makes a tab: `viewport s
 (Begin) an offscreen picture added to the renderer as target `tab:<id>`
 (`TargetMail`), the `tabs` block an editor-only entity (`EditorTab { id }`)
 that is the tab's camera (`View` into its target, `Disabled` until
-`scene text` gives it a scene); `close` takes both away. **A tab's state
-is components on its entity** (`SceneTextState`, `ViewState`,
+`apply edits` gives it a scene); `close` takes both away. **A tab's state
+is components on its entity** (`EditedSceneState`, `ViewState`,
 `GizmoState`, `SelectionState`, `PickState`, `PlayheadState`,
 `PaintState`, `MadeListState`): each block loops over the tabs, takes the
 tab's commands (`commands_for`), and writes its state back; per-tab pins
@@ -83,7 +83,9 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
   (`TabPace`; one render step draws every tab, only the due tabs' pictures
   go on, `frame` acknowledging one of its tab's; a hidden tab none): 60 a
   second for 2 s after any command (what a text names may still be
-  loading), then 2 a second; never more than two waiting to be shown (the
+  loading) and while its picture changes by itself (`Image::animated`, what
+  the renderer's `Animated` says: particles and materials reading the time
+  go by the renderer's clock in a scene being edited), else 2 a second; never more than two waiting to be shown (the
   scene editor says `frame` for each). **One frame in the renderer at a
   time**: a frame is asked for only once the last came back (or 2 s
   passed). `Pace::ByHand` (tests): it waits only for a step
@@ -115,33 +117,32 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
 **Parallel** (`EditorParallel`, between database load and store):
 
 - `scene uploader`: the scenes content loaded (nested prefabs), as the sim's.
-- `scene text` (`SceneText`): **a scene from text** is read as a file is
-  (`PrefabImporter::load`, through a `LoadContext` whose ports are
-  content's; unsaved text never touches disk), registered as a scene made
-  in code (`editor:scene/<n>`), its data set in the world's asset section
-  and **placed by a `PrefabInstance`** on a root of its own: database store expands
-  it as the game's are, and gives each entity it makes a `PrefabIndex {
-  instance, index }` (the file's `[[entity]]` `index`: how the protocol
-  names entities). The old scene's root is despawned, its data removed
-  once nothing is placed from it. **An edit's scene is swapped in
-  without a blank frame** (`SceneTextState::showing`): the new root is
-  `Disabled` and the tab's `View` stays on the old one until the new
-  root has had its entities a step (they come a step or two after: its
-  data is set in the asset section, then database store expands it; the
-  step they're there, what's made of them is made: the CSG keeper's
-  meshes, the selection's marks, the playhead's poses). Then the view
-  moves to it and the old root goes. Not on ▶, ■ or `close`: those swap at
-  once (two scenes must never play). A text that doesn't load is an `error`;
-  the last stays. Says `loaded { entities }`. `EDITED` is the edited scene
-  for the others (its root, its count, a generation per text): **always
-  the scene on screen**, an edit's coming one its `pending` meanwhile.
-  What looks or draws (the view's scene camera and its exposure, the
-  gizmo, the outline, picks) goes on with the old; what readies the new
-  (`selection`'s marks, `playhead`, `hide made`) does both. When the
-  blocks were told the new root at once, the view lost the scene camera
-  for a frame (the orbit camera's own exposure and tone mapping: the
-  whole picture flickered) and the gizmo and outline went. Made again
-  from the text on ▶ and after ■; texts that come meanwhile wait.
+- **The scene** ([scene-session](../design/scene-session.md)), four blocks:
+  - `scene files` (`SceneFiles`): `load_file { file, path, backup }` and `reload`: the file read into a `SceneModel` (`SCENE_READ`). A
+    file the editor just wrote is known by its hash and left alone.
+  - `apply edits` (`ApplyEdits`): the only one that changes what the scene is. State on the tab (`EditedSceneState`): the model, the
+    model the world has (`placed`), the `EditHistory`. `edit`, `paste`, `undo`, `redo`, a file read and what the tools did are done to
+    a copy of the model, checked by the game's own loader (`PrefabImporter::load_table`; `refused` if a file of it wouldn't load), and
+    then `sync` puts what differs (`SceneDiff`) in the world, its values taken from the loader's `DynamicDelta`. Opening is the same
+    from an empty world. About 0.5 ms an edit (menu, 45 entities).
+    - **The root is the editor's own** (`EditedRoot`), above the file's top entities, with no `PrefabInstance`: a game makes a file's
+      only top entity the root, and a second one added would be under it. Only ▶ places the scene as a game does.
+    - `PrefabIndex.index` is the entity's `SceneId`; the `Animator`'s entity has `u32::MAX`. During Play it's the place in the file.
+    - Made again, with what's under it: an entity whose `PrefabInstance`, `BrushOverride` or generating component (grids) changed.
+      An override's other components are set in place (and taken out of `BrushMade::written`: the file's now); one losing a component is
+      made again, so its brush gives it its own. What an override replaces, or leaves when undone, is the grid keeper's to make again
+      (okami-sim.md). Tested in okami-demos (`app/tests/overrides.rs`).
+    - All `Behaviour`s and the `Animator` are set anew with every edit: they hold every entity's id and name. A component a track let
+      go of gets its written value back.
+  - `save scene` (`SaveScene`): `save`, `backup`; after `apply edits`, so it has the step's edits. `SceneFileState`: which entity each
+    of the file's is, and its hash.
+  - `describe scene` (`DescribeScene`): `scene_opened`, then `scene_changed` with only what did, compared with what it last told.
+  - `scene { text }` (thumbnails, tests) goes the same way: the text's entities
+    recognized (`recognize`), what differs applied, the ids then renumbered to places. Nothing is told, `loaded` aside.
+- `tool edits` (`ToolEdits`): what the gizmo, painting and CSG tools said (`TOOLS_DID`), kept on the tab for `apply edits`, which runs
+  before them: it takes them at the next step (`scene/tools.rs`), as one undo step. The world has their values already, so `placed` gets
+  them too. An animated `Transform` dragged is keyed at the playhead (the whole of it); a brush's entity gets an override,
+  and an override with none of its own a `Transform`, whole.
 - `gizmo` (`GizmoBlock`): the mode, snapping, the pointer on the gizmo:
   drags → `Store<Transform>`, `moving`/`moved` (below); drawn on top
   (`DebugDraw`); the pointer events it didn't take go to `view`
@@ -222,8 +223,8 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
   `PrimitiveShape::push`, the primitive's `CsgShape` (`resized`) and
   `Transform` (`moves`) written as it goes; a push leaving a side under
   `LEAST_SIDE` keeps the last valid place. Let go (or the pointer gone):
-  `resized { entity, shape, size, translation }`, written by the
-  extension (`sceneText.setCsgSize`). Nothing hovered meanwhile.
+  `resized { entity, shape, size, translation }`, written into the
+  scene (`tool edits`). Nothing hovered meanwhile.
 - `paint` (`Paint`): the painting tool (brushes.md, "As built (step
   4)"), on while brush mode is (`brush { on }`, csg.md §9): the grid
   painted is `brush_grid`'s (the selected one, or the one holding what's
@@ -249,6 +250,12 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
   icons }`: each set's brush names, and their tiles as icons (the set's
   texture, the tile's cell as the part); kept with the game's sets so
   `allowed` lets them be painted.
+- `effects` (`EffectSettings`): `effects { effects }`, by path, what each
+  particle effect of the scene's emitters lets one set (`EffectInfo`: `rate`,
+  `values`, as TOML at the effect's own values): its functions' inputs and
+  its material's per-instance parameters by name; once loaded, again when one
+  changes; those no emitter has now stay in it. Properties' fields
+  `values.<name>` (`sceneModel.withEffects`).
 - `made list` (`MadeList`): `made { entities }`, every entity a brush or
   chunk generator made in the file's grids but overrides, with the made
   entity it's under; said when it changes, not while playing (the Scene
@@ -282,7 +289,8 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
   `time` shows the playhead again. Not from ▶ on.
 - `icons` (`Icons`): sprites for `EditorIcon`s, lights without one (a sun,
   a bulb, in their colour), voxel grids without one (`table`, a grid, at
-  the grid's origin: its cell 0's corner) and the scene's cameras (their
+  the grid's origin: its cell 0's corner), particle emitters without one
+  (sparks) and the scene's cameras (their
   own icon, else a camera), not for one within 1.5 units of the view's eye (from Home the
   view is there); not while playing (the game gets none).
 - `outline` (`Outline`, on top, 3 px): a box round each selected entity,
@@ -425,8 +433,9 @@ editor's Parallel phase is skipped and the editor **forwards**
 (design/editor-blocks.md §4). By `PlayPhase`, one a step:
 
 - **Starting** (▶; "can't play" if the program has no play workstream):
-  `scene text` makes the scene again from its text (no playhead values,
-  no icons). **Handing**: `view` mails its view to `play view`
+  `apply edits` places a copy of the scene as a game does (no playhead
+  values, no icons) and sets the edited one aside (`Disabled` on its root,
+  left out of the play: `other_tabs`). **Handing**: `view` mails its view to `play view`
   (`VIEW_HANDOVER`; the view starts through the scene's camera); `publish
   frame` restarts the world's change tracks and mails `PlayMail::Start`.
 - **On**: Parallel skipped. `play view` orbits as `view` does (from where
@@ -443,8 +452,8 @@ editor's Parallel phase is skipped and the editor **forwards**
   back with their deltas, appended to the frames'.
 - **StopAsked** (■): held input let go (the keys by `Focused(false)`), `PlayMail::Stop`. **Stopping**:
   until the stop's step is back (its delta despawns what played).
-  **Stopped**: change tracks restart, the scene is made again from the
-  text, `view` takes the orbit camera where Play left it, through the
+  **Stopped**: change tracks restart, the edited scene is shown again (the
+  same entities, what tools and playhead made of them too), `view` takes the orbit camera where Play left it, through the
   scene's camera if it was before ▶. `playing { on }` is said each way.
 
 **`dump`** (the world as a scene file, `dumped { text, warnings }`):
@@ -453,7 +462,7 @@ alone; `okami_sim::play::dump_scene`); while it's the play's (**On**) it
 sets `DUMP_PLAY`, `publish frame` mails `PlayMail::Dump` before the step,
 the play's `AwaitPlay` dumps between steps and `PlayPublish` sends it back
 in that step's `PlayFrame::dump`, which `await editor` says as `dumped`.
-Asked while stopping, it waits (held) and dumps the scene made again.
+Asked while stopping, it waits (held) and dumps the edited scene.
 
 Tested end to end in okami-examples' `tests/all/editor_helper.rs` and by
 `Session` in `tests/all/editor.rs`.
@@ -476,10 +485,11 @@ place (`EditorIo::thumbnails`; `add_shots`): `scene thumbnails` = `await
 frame` (`AwaitShot`: the editor's `drawn` and `events`, or a 250 ms
 timeout) → `draw scenes` (`Shots`). Per scene of `okami_preview::thumbnails::plan`
 (kind `Scene`, prefabs too): `scene { text, path }` (the protocol's
-`path`: another file's `#gen.out`s; `scene text` reloads), `loaded` →
+`path`: another file's `#gen.out`s; `apply edits` opens it), `loaded` →
 `home` (its camera, else all of it), every frame answered with `frame`,
-kept once 8 are in and 3 in a row are the same (or after 20 s: an animated
-one), made small (`small_png`) into `<out>/@thumbnails/game/` with its own
+kept once 8 are in and 3 in a row are the same (or after 20 s); one that
+changes by itself (`Image::animated`) plays 1.5 s, then a loop of it is
+recorded in real time (`thumbnails::looping`); made small (`small_png`) into `<out>/@thumbnails/game/` with its own
 `index.json`; a frame of one colour (nothing drawn: a controller prefab)
 isn't kept, so okami's (its icons) stays. Keys: okami's for the scene plus
 the app's build (`app_stamp`: the executable's size and time), so a code
@@ -568,3 +578,16 @@ nearest, so the entity stays under the pointer at any angle.
 - By hand: `OKAMI_EDITOR=scenes/main.scene.toml
   target/debug/okami-examples static_mesh`, JSON lines on stdin
   (`{"type":"request_snapshot"}` for its engine, as VS Code asks).
+
+## The scene as data (`src/scene/`)
+
+What `apply edits` works on ([scene-session](../design/scene-session.md)):
+
+- `SceneModel`: entities by `SceneId` (`Authored`: name, parent, components as TOML tables), their order, and the file's other tables
+  (`parts`). `apply(&[Change])` does all or nothing and returns the `Change`s that undo it.
+- `SceneDiff::between(old, new)`: what differs: how the world and VS Code are brought up to date.
+- `EditHistory`: those by step; edits with the last one's `step` join it.
+- `file::read`, `file::write(text, ids, scene)`: writing changes only values that differ, with `toml_edit`. `ids` are the entities the
+  file has, in order (from when it was read or last written).
+- `toml_edit` writes tables by their `position`, not by their place in the document: a table added in the middle is given the next
+  one's position, or it lands at the end.

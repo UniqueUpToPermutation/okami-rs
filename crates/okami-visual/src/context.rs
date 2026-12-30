@@ -55,6 +55,9 @@ pub struct Inner {
     pub(crate) joints_layout: wgpu::BindGroupLayout,
     /// A font's atlas, sampler and info (text).
     pub(crate) font_layout: wgpu::BindGroupLayout,
+    /// What moving particles binds: the emitter, its particles, their
+    /// sprites, the effect's settings (`particles/step.wgsl`).
+    pub(crate) particles_layout: wgpu::BindGroupLayout,
     pub(crate) material_sampler: wgpu::Sampler,
     pub(crate) font_sampler: wgpu::Sampler,
     /// A comparison sampler for the shadow map.
@@ -195,6 +198,17 @@ impl RenderContext {
         );
         let font_layout = layout("font layout", &[texture(0, fragment), sampler(1, fragment), uniform(2, fragment, None)]);
 
+        let compute = |binding, ty| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::COMPUTE,
+            ty: wgpu::BindingType::Buffer { ty, has_dynamic_offset: false, min_binding_size: None },
+            count: None,
+        };
+        let written = wgpu::BufferBindingType::Storage { read_only: false };
+        let given = wgpu::BufferBindingType::Uniform;
+        let particles_layout =
+            layout("particles layout", &[compute(0, given), compute(1, written), compute(2, written), compute(3, given)]);
+
         let material_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("material sampler"),
             address_mode_u: wgpu::AddressMode::Repeat,
@@ -289,6 +303,7 @@ impl RenderContext {
             instance_params_layout,
             joints_layout,
             font_layout,
+            particles_layout,
             material_sampler,
             font_sampler,
             shadow_sampler,

@@ -174,6 +174,13 @@ impl Data for Faces {
         MadeKey::Face { child: face.primitive as u32, face: face.face }
     }
 
+    fn item(key: &MadeKey) -> Option<FaceId> {
+        match key {
+            MadeKey::Face { child, face } => Some(FaceId { primitive: u64::from(*child), face: *face }),
+            _ => None,
+        }
+    }
+
     fn made(key: &MadeKey) -> bool {
         matches!(key, MadeKey::Face { .. } | MadeKey::AllFaces { .. })
     }

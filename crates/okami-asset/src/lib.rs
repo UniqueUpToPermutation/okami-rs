@@ -35,6 +35,7 @@
 //! | [`Mesh`]: counts, bounds | [`MeshGeometry`] | a generator's mesh output (`.gen.toml`, [`import::GeneratorImporter`]) → binary `@meshes/<key>.mesh` ([`import::MeshImporter`]), or code ([`Mesh::insert`]) |
 //! | [`Skeleton`]: joints, rest pose | [`SkeletonData`]: inverse binds | code ([`Skeleton::insert`]) |
 //! | [`Material`]: shader, textures, blend, defaults | [`MaterialData`]: the same, by key | a generator's material output → `@materials/<key>.material` ([`import::MaterialImporter`]), or code ([`Material::insert`]) |
+//! | [`ParticleSystem`]: material, rate, settings | [`ParticleSystemData`]: the compute shader | a generator's particles output → `@particles/<key>.toml` ([`import::ParticlesImporter`]) |
 //!
 //! A file can name other assets (a material its shader): loading it loads
 //! them through a [`LoadContext`](import::LoadContext), and its front end
@@ -60,6 +61,7 @@ mod key;
 mod material;
 pub mod mesh;
 mod message;
+mod particles;
 mod registry;
 mod resource;
 mod shader;
@@ -73,6 +75,7 @@ pub use key::AssetKey;
 pub use material::{BlendMode, Material, MaterialData, ParamValue};
 pub use mesh::{Mesh, MeshGeometry};
 pub use message::{ContentPort, Contents, LoadRequest, Loaded, Release, Settle};
+pub use particles::{ParticleSystem, ParticleSystemData};
 pub use registry::{Registry, registry};
 pub use resource::{Asset, Dependency, LoadState, Resource, WeakResource};
 pub use shader::{Shader, ShaderData, ShaderKind};

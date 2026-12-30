@@ -108,7 +108,7 @@ pub fn inspect_function(content: &Path, path: &str) -> MaterialInspection {
 
 /// Describe output `#<generator>.<output>` of the generator file at
 /// `path` (relative to `content`, `/` separated; `scenes/main.gen.toml#blob.material`;
-/// no output named, or one it doesn't make: its first), with every output
+/// no output named, or one it doesn't make: its main one, else its first), with every output
 /// the file makes: the graph making it (only the nodes it reads), typed; a
 /// material's compile (its blocks and shader), a texture's bake (its
 /// blocks); a mesh's generator as written. `out` is the build's output
@@ -145,8 +145,10 @@ pub fn inspect_generator(content: &Path, out: &Path, path: &str) -> MaterialInsp
             })
         })
         .collect();
+    let main = parsed.main_output().map(|part| format!("{}.{}", part.generator, part.output));
     let shown = asked
         .and_then(|asked| inspection.outputs.iter().find(|o| o.name == asked))
+        .or_else(|| inspection.outputs.iter().find(|o| Some(&o.name) == main.as_ref()))
         .or(inspection.outputs.first())
         .cloned();
     let Some(shown) = shown else {
@@ -175,6 +177,17 @@ pub fn inspect_generator(content: &Path, out: &Path, path: &str) -> MaterialInsp
             graph.layout = generator.layout.clone();
             graph.comments = comments;
             describe_graph(&mut inspection, &graph, &library, content, out, name);
+        }
+        // No graph: its functions' settings, and what's wrong with them.
+        Some(Split::Particles { graph, particles, .. }) => {
+            inspection.domain = graph.domain.name().to_owned();
+            inspection.parameters = graph.parameters.iter().map(parameter).collect();
+            if let Err(errors) = graph::compile_particles(&particles, &graph.parameters, &graph::Folder(content.to_path_buf())) {
+                inspection.errors.extend(errors.iter().map(inspection_error));
+            }
+            let mut nothing = InspectedGraph { layout: generator.layout.clone(), ..Default::default() };
+            nothing.comments = comments.iter().map(comment).collect();
+            inspection.graph = Some(nothing);
         }
         // A graph that didn't split: the nodes it reads as written (not
         // its generator's other outputs'), typed as far as they check.
@@ -415,12 +428,12 @@ fn inspection_error(err: &GraphError) -> InspectionError {
 
 /// How it's blended (`""` for a texture: it isn't drawn).
 fn blend_name(material: &MaterialGraph) -> String {
-    if material.domain.is_texture() || material.domain.is_geometry() || material.domain.is_brushes() {
+    if material.domain.is_texture() || material.domain.is_geometry() || material.domain.is_brushes() || material.domain.is_particles() {
         return String::new();
     }
     match material.blend {
         okami_asset::BlendMode::Opaque => "opaque",
-        okami_asset::BlendMode::Alpha => "alpha",
+        okami_asset::BlendMode::Alpha | okami_asset::BlendMode::AlphaDepth => "alpha",
         okami_asset::BlendMode::Additive => "additive",
     }
     .to_owned()

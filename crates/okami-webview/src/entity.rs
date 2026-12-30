@@ -138,6 +138,16 @@ pub struct Field {
     /// (shown dimmed; editing it writes it).
     #[serde(default)]
     pub default: bool,
+    /// Left out, it's another's (a particle effect's, for its emitter):
+    /// once written, a button goes back to that (a `null` value).
+    #[serde(default)]
+    pub inherited: bool,
+    /// Its name as shown, if not its key's (`values.end_color`: End Color).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// What's wrong with it (a setting the effect doesn't have).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warning: Option<String>,
     /// A field of collision layers: the project's, to choose from (the
     /// extension adds them, from the helper's `layer_fields`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -146,8 +156,11 @@ pub struct Field {
 
 impl Field {
     /// Whether a track can animate it: a number, a list of 1–4, or true or
-    /// false.
+    /// false. (Not one of another's: there's no value of its own to move.)
     pub fn animatable(&self) -> bool {
+        if self.inherited {
+            return false;
+        }
         match &self.value {
             Some(Value::Number(_) | Value::Bool(_)) => true,
             Some(Value::Array(items)) => (1..=4).contains(&items.len()) && items.iter().all(Value::is_number),
@@ -420,16 +433,31 @@ impl EntityView {
                                     let (component, key) = (component.name.clone(), field.key.clone());
                                     self.change(EntityChange::Key { component, key, value });
                                 }
+                            } else if field.inherited && !field.default {
+                                if ui.small_button("↺").on_hover_text("Back to the effect's own value").clicked() {
+                                    let (component, key) = (component.name.clone(), field.key.clone());
+                                    self.change(EntityChange::Set { component, key, value: Value::Null });
+                                }
+                            } else if field.inherited {
+                                ui.add_space(KEY_BUTTON + 6.0);
                             } else {
                                 ui.add_space(KEY_BUTTON + 4.0);
                             }
-                            if field.default {
-                                ui.label(RichText::new(humanize(&field.key)).weak()).on_hover_ui(|ui| {
+                            let label = humanize(field.label.as_deref().unwrap_or(&field.key));
+                            if let Some(warning) = &field.warning {
+                                let color = ui.visuals().warn_fg_color;
+                                ui.label(RichText::new(format!("{} {label}", icons::WARNING)).color(color)).on_hover_text(warning);
+                            } else if field.default {
+                                ui.label(RichText::new(label).weak()).on_hover_ui(|ui| {
                                     ui.label(RichText::new(&field.key).monospace());
-                                    ui.label("Not in the file: the default. Editing it writes it there.");
+                                    ui.label(if field.inherited {
+                                        "The effect's own value. Editing it gives this emitter its own."
+                                    } else {
+                                        "Not in the file: the default. Editing it writes it there."
+                                    });
                                 });
                             } else {
-                                ui.label(humanize(&field.key)).on_hover_text(RichText::new(&field.key).monospace());
+                                ui.label(label).on_hover_text(RichText::new(&field.key).monospace());
                             }
                         });
                         ui.push_id(&field.key, |ui| {
@@ -563,6 +591,9 @@ impl EntityView {
                             choices: Vec::new(),
                             animated: false,
                             default: own.is_none(),
+                            inherited: false,
+                            label: None,
+                            warning: None,
                             layers: None,
                         };
                         ui.push_id(&variable.key, |ui| {
@@ -793,10 +824,20 @@ fn color_button(ui: &mut Ui, values: &mut [f64]) -> bool {
     let mut rgba = [channel(0), channel(1), channel(2), channel(3)];
     let before = rgba;
     let response = if values.len() >= 4 {
+        // As hue, saturation and value, not multiplied by its alpha: what
+        // fades out (a particle's end colour) is a colour still. The last
+        // one picked is kept while the value is its: a grey has no hue.
         let [r, g, b, a] = rgba;
-        let mut color = egui::Rgba::from_rgba_unmultiplied(r, g, b, a);
-        let response = egui::color_picker::color_edit_button_rgba(ui, &mut color, egui::color_picker::Alpha::OnlyBlend);
-        rgba = color.to_rgba_unmultiplied();
+        let id = ui.next_auto_id().with("picked");
+        let picked = ui.data(|d| d.get_temp::<([f32; 4], egui::ecolor::Hsva)>(id));
+        let same = |old: &[f32; 4]| old.iter().zip(&rgba).all(|(x, y)| (x - y).abs() < 1e-3);
+        let mut color =
+            picked.filter(|(old, _)| same(old)).map_or_else(|| egui::ecolor::Hsva::from_rgba_unmultiplied(r, g, b, a), |(_, hsva)| hsva);
+        let response = egui::color_picker::color_edit_button_hsva(ui, &mut color, egui::color_picker::Alpha::OnlyBlend);
+        if response.changed() {
+            rgba = color.to_rgba_unmultiplied();
+            ui.data_mut(|d| d.insert_temp(id, (rgba, color)));
+        }
         response
     } else {
         let mut rgb = [rgba[0], rgba[1], rgba[2]];
@@ -930,6 +971,33 @@ mod tests {
 
     /// The scene's graphs and the game's behaviours in Rust are offered as one list; each is
     /// added as what it is.
+    /// An emitter's fields as the extension gives them: its effect's settings,
+    /// named by themselves, none keyed (they aren't its own to move), one it
+    /// set given back by a `null`.
+    #[test]
+    fn an_effects_settings_are_inherited() {
+        let model: EntityModel = serde_json::from_str(
+            r#"{"entity":0,"components":[{"name":"ParticleEmitter","fields":[
+                {"key":"rate","value":45,"text":"45.0","default":true,"inherited":true},
+                {"key":"values.end_color","label":"end_color","value":[1,0.5,0,1],"text":"[1.0, 0.5, 0.0, 1.0]","inherited":true},
+                {"key":"values.old","label":"old","value":1,"text":"1.0","inherited":true,"warning":"no such setting"}]}]}"#,
+        )
+        .unwrap();
+        let fields = &model.components[0].fields;
+        assert!(fields.iter().all(|f| !f.animatable()));
+        assert!(is_color(&fields[1].key), "a swatch");
+        let mut view = EntityView::new(Some(model));
+        draw(&mut view, None);
+        assert_eq!(view.take_changes(), None, "drawing changes nothing");
+        view.change(EntityChange::Set { component: "ParticleEmitter".into(), key: "values.end_color".into(), value: Value::Null });
+        draw(&mut view, None); // until the text comes back
+        let (_, changes) = view.take_changes().unwrap();
+        assert_eq!(
+            serde_json::to_value(&changes[0]).unwrap(),
+            serde_json::json!({ "kind": "set", "component": "ParticleEmitter", "key": "values.end_color", "value": null })
+        );
+    }
+
     #[test]
     fn behaviours_of_both_kinds_are_offered_and_given() {
         let mut model: EntityModel = serde_json::from_value(serde_json::json!({

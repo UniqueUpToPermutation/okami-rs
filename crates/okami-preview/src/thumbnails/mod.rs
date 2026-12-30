@@ -6,8 +6,12 @@
 //! | asset | drawn as |
 //! |---|---|
 //! | a picture (`.png`, `.jpg`) | itself, made small (no GPU) |
-//! | a generator's output (`file#gen.out`) | the preview's stand-in ([`Preview`](crate::Preview)): a material on its domain's scene, a texture on a card, a mesh in clay |
+//! | a generator's output (`file#gen.out`) | the preview's stand-in ([`Preview`](crate::Preview)): a material on its domain's scene, a texture on a card, a mesh in clay, an effect in full flow |
 //! | a scene | its entities through its camera, the engine's components only ([`scene::SceneView`]) |
+//!
+//! What changes by itself (an effect, a scene with an emitter, a material
+//! reading the time) is kept as a loop of two seconds, an animated PNG
+//! ([`looping`]).
 //!
 //! Each is keyed by what it's drawn from (an output's shared file, which
 //! is named by what it computes; a picture's bytes; a scene's compiled
@@ -21,6 +25,7 @@
 //! waits for them to finish ([`run`]).
 
 pub mod blocks;
+pub mod looping;
 mod scene;
 
 use std::{
@@ -63,7 +68,7 @@ pub const SIZE: u32 = 128;
 /// Pixels on a side drawn (made small after: smoother edges).
 pub const DRAWN: u32 = 256;
 /// Bump when thumbnails would look different: every one is drawn again.
-pub const VERSION: u32 = 5;
+pub const VERSION: u32 = 6;
 
 /// What `index.json` holds: each asset's thumbnail, by its path
 /// (`textures/logo.png`, `scenes/main.scene.toml`,
@@ -81,7 +86,7 @@ pub struct Item {
     pub key: String,
     /// Its file, in the folder: `<md5 of the key>.png`.
     pub file: String,
-    /// `picture`, `texture`, `material`, `mesh` or `scene` (a glTF file's
+    /// `picture`, `texture`, `material`, `mesh`, `particles` or `scene` (a glTF file's
     /// too: its default scene is drawn).
     pub kind: String,
 }
@@ -175,18 +180,23 @@ pub fn plan(content: &Path, out: &Path) -> Vec<Job> {
         if let Some((generators, ())) =
             std::fs::read(&compiled).ok().and_then(|bytes| GeneratorImporter::load(&bytes, &Default::default()).ok())
         {
-            // Its only output is named by the file's path alone too.
-            let alone = generators.outputs.len() == 1 && GeneratorFile::is_library(name);
+            // Its main output is named by the file's path alone too.
+            let main = std::fs::read_to_string(content.join(rel))
+                .ok()
+                .filter(|_| GeneratorFile::is_library(name))
+                .and_then(|text| GeneratorFile::parse(&text).ok()?.main_output())
+                .map(|part| format!("{}.{}", part.generator, part.output));
             for (part, shared) in generators.outputs {
                 let kind = match shared.split('/').next() {
                     Some("@textures") => "texture",
                     Some("@materials") => "material",
                     Some("@meshes") => "mesh",
+                    Some("@particles") => "particles",
                     _ => continue,
                 };
                 let key = format!("output {VERSION} {shared}");
                 let job = Job { path: format!("{rel}#{part}"), key, kind: kind.into(), how: How::Output };
-                if alone {
+                if main.as_ref() == Some(&part) {
                     jobs.push(Job { path: rel.clone(), ..job.clone() });
                 }
                 jobs.push(job);

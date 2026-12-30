@@ -68,6 +68,11 @@ OKAMI_PREVIEW_OUT=/some/dir cargo test --workspace --test preview   # and save e
   it, and mail goes out at once, so the inspector shows a spinner while
   it runs) and `done` (what `working` began is shown; else `loaded` or
   `error` end it).
+- **An effect** (`particles`) is compiled as content does, drawn with its
+  material compiled here (so an edit to either shows), and mailed again
+  under the same key; the values set are its emitter's. A live preview
+  goes by the renderer's clock (`new_beside`); one stepped by hand by the
+  time it's given (`plays_for`: how long until it's in full flow).
 - **Backpressure:** at most two frames are in flight (sent, or being
   encoded, and not yet acknowledged with `frame`): with one, each frame
   would wait out the round trip to the view. At most 60 a second, on a
@@ -248,7 +253,7 @@ scene's from there when it's there. `Item::for_key` names the pictures for both.
   scenes, and glTF files (`.glb`/`.gltf`: kind `scene`, keyed by the
   compiled `.model`). An output is drawn by a `Preview` (`Preview::new_in`: the
   inspector's stand-in, a material on its domain's scene, a texture on a
-  card, a mesh in clay); a scene by `SceneView` (`thumbnails/scene.rs`):
+  card, a mesh in clay, an effect in a dim room); a scene by `SceneView` (`thumbnails/scene.rs`):
   its compiled entities loaded from `out` (`okami_content::load` through
   `ContentPort::loading_in` ports), **the engine's components only**
   (`okami_visual::register_components`; a game's skipped,
@@ -268,11 +273,12 @@ scene's from there when it's there. `Item::for_key` names the pictures for both.
 - **Keys:** each asset's key is what it's drawn from (an output's shared
   file, named by what it computes; a picture's MD5; a scene's compiled
   files and the content manifest) plus `VERSION` (2 since prefabs are
-  drawn: every thumbnail drawn again once); its file is
+  drawn: every thumbnail drawn again once; bump it whenever they'd look
+  different); its file is
   `<md5 of the key>.png`, so only what changed is drawn again and the
   same asset twice is one picture. `index.json` (`Index { version, items:
   path → Item { key, file, kind } }`, kind `picture`, `texture`,
-  `material`, `mesh` or `scene`); pictures nothing names are deleted.
+  `material`, `mesh`, `particles` or `scene`); pictures nothing names are deleted.
 - **Blocks** (`thumbnails/blocks.rs`): a `thumbnails` workstream,
   `AwaitThumbnail` (Begin: while a frame is out, waits for `Readback`, 5 s
   at most) → `Thumbnails` (Parallel: plans once, draws the asset at hand
@@ -281,6 +287,16 @@ scene's from there when it's there. `Item::for_key` names the pictures for both.
   `Preview::clear`) and begins the next; every stage's assets in **one
   registry**, since asset keys are a registry's) → `Repeat`; `render`
   (`add_render`). The main thread starts both and waits for `done`.
+- **Loops** (owner, 2026-12-29: "animated"; `thumbnails/looping.rs`): an
+  effect, a material or a scene that changes as its time goes on is an
+  **animated PNG**: 24 frames, 12 a second, 6 more recorded and blended
+  into the first so it comes round without a jump; an effect or a scene
+  with an emitter plays until it's in full flow first; an effect that's
+  only a burst is all of it, unblended, beginning well out (what's shown
+  where it can't play). Still after 5 frames: one frame, as ever. The
+  time is stepped, not the clock's, so a run gives the same pictures; a
+  skinned material's tube stands still (`Preview::frame_swaying`). 70 to
+  280 KB each. The views play them (`okami_webview::preview::Preview::Loop`).
 - Tests: `tests/thumbnails.rs` (static_mesh built, every kind indexed,
   128 × 128, the scene drawn, a second run draws nothing).
 

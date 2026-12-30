@@ -169,8 +169,8 @@ sends what to show each frame, as the Timeline sends its playhead:
 - **Properties** shows the selected state (name, animations) or transition
   (from, to, trigger or on finish, duration, animation), edited into the
   file.
-- Every change is made in the scene's text by the extension
-  (`sceneText.editMachine`), one edit of the scene editor's document (its
+- Every change is made by the scene editor's helper
+  (okami-editor `scene::machines`), one edit of the scene editor's document (its
   undo, its save).
 
 ## 7. Not yet

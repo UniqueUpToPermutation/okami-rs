@@ -103,26 +103,53 @@ fn okami_shadow(position: vec3<f32>) -> f32 { return 1.0; }
 @group(0) @binding(0) var material_sampler: sampler;
 ";
 
-/// Read `text`, the file whose function is called `name` (the file's name
-/// without `.wgsl`). Every problem found is returned, naga's one at a time.
-pub(super) fn parse(name: &str, text: &str) -> Result<FunctionGraph, Vec<GraphError>> {
+/// A particle's function (`start` or `update`: [`super::particles`]), read
+/// and checked: its inputs after the particle.
+pub(super) struct ParticleFunction {
+    /// What a shader calls it, and the file, its own names suffixed.
+    pub name: String,
+    pub text: String,
+    pub inputs: Vec<FunctionInput>,
+}
+
+/// Read `text`, the file of the particles' function `name`.
+pub(super) fn parse_particle(name: &str, text: &str) -> Result<ParticleFunction, Vec<GraphError>> {
     let one = |message: String| vec![GraphError::file(message)];
     if !is_identifier(name) {
         return Err(one(format!("`{name}.wgsl`: a function's file is named as the function: letters, digits, `_`")));
     }
-    // One text on every platform (git may give Windows its line ends).
     let text = text.replace("\r\n", "\n");
     let tokens = tokens(&text);
     let outline = Outline::of(&text, &tokens, name).map_err(|(at, message)| one(format!("line {}: {message}", line(&text, at))))?;
-
-    let module = check(&text).map_err(one)?;
-
+    let module = check_with(&text, super::particles::HELPERS).map_err(one)?;
     let Some((_, function)) = module.functions.iter().find(|(_, f)| f.name.as_deref() == Some(name)) else {
         return Err(one(format!("no `fn {name}`: the function called is the one named as the file")));
     };
+    let is_particle = |ty| module.types[ty].name.as_deref() == Some("Particle");
+    if !function.arguments.first().is_some_and(|a| is_particle(a.ty)) {
+        return Err(one(format!("`{name}` takes a `Particle` first: `fn {name}(p: Particle, ..) -> Particle`")));
+    }
+    if !function.result.as_ref().is_some_and(|r| is_particle(r.ty)) {
+        return Err(one(format!("`{name}` gives a `Particle`: `fn {name}(p: Particle, ..) -> Particle`")));
+    }
     let mut errors = Vec::new();
+    let inputs = inputs(&module, function, &outline, 1, &mut errors);
+    if !errors.is_empty() {
+        return Err(errors);
+    }
+    let suffix = suffix(&text);
+    Ok(ParticleFunction { name: format!("{name}{suffix}"), text: outline.renamed(&text, &tokens, &suffix), inputs })
+}
+
+/// What a file's own names get in a shader.
+fn suffix(text: &str) -> String {
+    format!("_{:08x}", fnv1a(text.as_bytes()) as u32)
+}
+
+/// `function`'s inputs from argument `first` on.
+fn inputs(module: &naga::Module, function: &naga::Function, outline: &Outline, first: usize, errors: &mut Vec<GraphError>) -> Vec<FunctionInput> {
     let mut inputs = Vec::new();
-    for (i, argument) in function.arguments.iter().enumerate() {
+    for (i, argument) in function.arguments.iter().enumerate().skip(first) {
         let input = argument.name.clone().unwrap_or_default();
         let Some(ty) = value_type(&module.types[argument.ty].inner) else {
             errors.push(GraphError::file(format!("input `{input}`: {VALUES}, or a texture_2d<f32>")));
@@ -142,6 +169,28 @@ pub(super) fn parse(name: &str, text: &str) -> Result<FunctionGraph, Vec<GraphEr
         };
         inputs.push(FunctionInput { name: input, ty, default });
     }
+    inputs
+}
+
+/// Read `text`, the file whose function is called `name` (the file's name
+/// without `.wgsl`). Every problem found is returned, naga's one at a time.
+pub(super) fn parse(name: &str, text: &str) -> Result<FunctionGraph, Vec<GraphError>> {
+    let one = |message: String| vec![GraphError::file(message)];
+    if !is_identifier(name) {
+        return Err(one(format!("`{name}.wgsl`: a function's file is named as the function: letters, digits, `_`")));
+    }
+    // One text on every platform (git may give Windows its line ends).
+    let text = text.replace("\r\n", "\n");
+    let tokens = tokens(&text);
+    let outline = Outline::of(&text, &tokens, name).map_err(|(at, message)| one(format!("line {}: {message}", line(&text, at))))?;
+
+    let module = check(&text).map_err(one)?;
+
+    let Some((_, function)) = module.functions.iter().find(|(_, f)| f.name.as_deref() == Some(name)) else {
+        return Err(one(format!("no `fn {name}`: the function called is the one named as the file")));
+    };
+    let mut errors = Vec::new();
+    let inputs = inputs(&module, function, &outline, 0, &mut errors);
     let (mut outputs, mut returns_struct) = (Vec::new(), false);
     match function.result.as_ref().map(|r| &module.types[r.ty].inner) {
         None => errors.push(GraphError::file(format!("`{name}` returns nothing: what it returns is its output"))),
@@ -164,7 +213,7 @@ pub(super) fn parse(name: &str, text: &str) -> Result<FunctionGraph, Vec<GraphEr
         return Err(errors);
     }
 
-    let suffix = format!("_{:08x}", fnv1a(text.as_bytes()) as u32);
+    let suffix = suffix(&text);
     let uses = |names: &[&str]| tokens.iter().any(|t| t.kind == Kind::Name && names.contains(&&text[t.start..t.end]));
     let wgsl = WgslFunction {
         name: format!("{name}{suffix}"),
@@ -189,7 +238,17 @@ pub(super) fn parse(name: &str, text: &str) -> Result<FunctionGraph, Vec<GraphEr
 /// `text` read and checked by naga, with what a function may use. An error
 /// has its line.
 pub(super) fn check(text: &str) -> Result<naga::Module, String> {
-    let whole = format!("{text}\n{DECLARED}{LIGHT_HELPERS}{SAMPLE_HELPERS}");
+    check_with(text, &format!("{DECLARED}{LIGHT_HELPERS}{SAMPLE_HELPERS}"))
+}
+
+/// A whole module, checked.
+pub(super) fn check_whole(text: &str) -> Result<naga::Module, String> {
+    check_with(text, "")
+}
+
+/// `text` read and checked by naga, `declared` put after it.
+fn check_with(text: &str, declared: &str) -> Result<naga::Module, String> {
+    let whole = format!("{text}\n{declared}");
     let module = naga::front::wgsl::parse_str(&whole)
         .map_err(|e| located(text, e.location(&whole).map(|l| l.line_number), e.message().to_owned()))?;
     valid::Validator::new(valid::ValidationFlags::all(), valid::Capabilities::default()).validate(&module).map_err(|e| {

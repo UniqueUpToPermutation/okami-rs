@@ -4,17 +4,17 @@
 // (crates/okami-webview/src/timeline.rs). It shows the active scene
 // editor's animation tracks (sceneEditor.js `currentEditor`) and its
 // playhead. The view only reads; what it changes comes back by kind and is
-// made here, in the scene's text (sceneText.js `editTrack`, `keyTrack`,
-// `editAnimation`, `setFps`), as one edit of the scene editor's document
-// (its undo, its save).
+// asked of the scene editor's helper, which holds the scene and makes it
+// (okami-editor `scene::animations`), as one edit of the scene editor's
+// document (its undo, its save).
 //
 //   Timeline ──time { seconds, animation }──▶ the editor's playhead (its helper draws that animation there)
-//            ──track_edit { edit }───────────▶ sceneText.editTrack
-//            ──key { animation, entity, field, time, value }─▶ sceneText.keyTrack
-//            ──animation_edit { edit }───────▶ sceneText.editAnimation
-//            ──fps { fps }───────────────────▶ sceneText.setFps
+//            ──track_edit { edit }───────────▶ the helper's `track` change
+//            ──key { edit }──────────────────▶ `key`
+//            ──animation_edit { edit }───────▶ `animation`
+//            ──fps { fps }───────────────────▶ `fps`
 //            ──undo · redo───────────────────▶ the scene editor's undo
-//            ◀─scene { file, text, time, animation } · clear── whenever the editor or its text changes
+//            ◀─scene { file, text, time, animation } · clear── whenever the editor or its scene changes (`text`: its tracks and animations)
 "use strict";
 
 const vscode = require("vscode");
@@ -22,7 +22,9 @@ const path = require("path");
 const { webviewHtml } = require("./webviewHtml");
 const sceneEditor = require("./sceneEditor");
 const sceneParts = require("./sceneParts");
-const sceneText = require("./sceneText");
+
+/** The scene's own tables it shows. */
+const PARTS = ["timeline", "animation", "track"];
 
 /**
  * Register the Timeline view (at activation).
@@ -61,7 +63,7 @@ function attach(view, log) {
       return;
     }
     const file = path.basename(editor.document.uri.fsPath);
-    post({ type: "scene", file, text: sceneEditor.textOf(editor.document), time: editor.time, animation: editor.animation });
+    post({ type: "scene", file, text: sceneEditor.partsOf(editor.document, PARTS), time: editor.time, animation: editor.animation });
     // What the content browser asked to see, once this scene is shown.
     const asked = ready ? sceneParts.take("animation", editor.document.uri.fsPath) : null;
     if (asked !== null) post({ type: "show", name: asked });
@@ -85,31 +87,26 @@ function attach(view, log) {
     }
     const editor = sceneEditor.currentEditor();
     if (!editor) return;
+    /** @param {import("./sceneCopy").EditChange} change */
+    const ask = async (change) => {
+      if (!(await editor.change(() => [change]))) send(); // the view's own copy back to the scene's
+    };
     switch (message.type) {
       case "time":
         editor.setTime(Number(message.seconds), typeof message.animation === "string" ? message.animation : undefined);
         return;
-      case "track_edit": {
-        const done = await editor.change((text) => sceneText.editTrack(text, message.edit));
-        if (!done) send(); // the view's own copy back to the text's
+      case "track_edit":
+        await ask({ change: "track", edit: message.edit });
         return;
-      }
-      case "key": {
-        const { animation, entity, field, time, value } = message;
-        const done = await editor.change((text) => sceneText.keyTrack(text, String(animation), String(entity), String(field), Number(time), value));
-        if (!done) send();
+      case "key":
+        await ask({ change: "key", edit: message.edit });
         return;
-      }
-      case "animation_edit": {
-        const done = await editor.change((text) => sceneText.editAnimation(text, message.edit));
-        if (!done) send();
+      case "animation_edit":
+        await ask({ change: "animation", edit: message.edit });
         return;
-      }
-      case "fps": {
-        const done = await editor.change((text) => sceneText.setFps(text, Number(message.fps)));
-        if (!done) send();
+      case "fps":
+        await ask({ change: "fps", fps: Number(message.fps) });
         return;
-      }
       case "undo":
       case "redo":
         await editor.history(message.type);

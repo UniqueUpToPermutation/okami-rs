@@ -356,7 +356,7 @@ kind = "sound"
         "generator `rock`: node `scene`: `scene` is the file's parameters",
         "generator `rock`: node `a__b`: `__` is kept",
         "generator `rock`: output `mat`: no `domain`",
-        "generator `rock`: output `what`: `kind` is \"texture\", \"material\", \"mesh\" or \"brushes\"",
+        "generator `rock`: output `what`: `kind` is \"texture\", \"material\", \"mesh\", \"brushes\" or \"particles\"",
     ] {
         assert!(text.contains(expected), "missing {expected:?} in:\n{text}");
     }

@@ -26,6 +26,7 @@ use glam::Vec4;
 use crate::{
     Ambient, Camera, CullCamera, EditorIcon, Light, Param, ParamType, Transform,
     params::{ParamName, ParamValue},
+    particles::ParticleEmitter,
     skinned_mesh::SkinnedDraw,
     sprite::SpriteDraw,
     static_mesh::MeshDraw,
@@ -125,7 +126,7 @@ pub(crate) fn white() -> glam::Vec4 {
 }
 
 /// Register the scene's components that scene files can hold
-/// (`MeshDraw`, `SkinnedDraw`, `SpriteDraw`, `TextDraw`, `TextString`,
+/// (`MeshDraw`, `SkinnedDraw`, `SpriteDraw`, `TextDraw`, `TextString`, `ParticleEmitter`,
 /// `Pose`, `Camera`, `CullCamera`, `Sky`, `EditorIcon`) in `registry`, under their type names. [`register`](crate::register)
 /// does it for the global one.
 pub fn register_components(registry: &mut ComponentRegistry) -> Result<(), ComponentError> {
@@ -133,6 +134,7 @@ pub fn register_components(registry: &mut ComponentRegistry) -> Result<(), Compo
     registry.add::<SkinnedDraw>("SkinnedDraw")?;
     registry.add::<SpriteDraw>("SpriteDraw")?;
     registry.add::<TextDraw>("TextDraw")?;
+    registry.add::<ParticleEmitter>("ParticleEmitter")?;
     registry.add::<TextString>("TextString")?;
     registry.add::<Pose>("Pose")?;
     registry.add_state::<InstanceValues>("InstanceValues")?;
@@ -236,8 +238,21 @@ impl serde::Serialize for InstanceValues {
 
 impl<'de> serde::Deserialize<'de> for InstanceValues {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let fields = std::collections::BTreeMap::<String, Vec<f32>>::deserialize(deserializer)?;
-        let field = |(name, numbers): (String, Vec<f32>)| {
+        // As files have them too: `lift = 1.5`, `lit = true`, `tint = [1.0, 0.5, 0.0]`.
+        #[derive(serde::Deserialize)]
+        #[serde(untagged)]
+        enum Written {
+            Number(f32),
+            Flag(bool),
+            Numbers(Vec<f32>),
+        }
+        let fields = std::collections::BTreeMap::<String, Written>::deserialize(deserializer)?;
+        let field = |(name, written): (String, Written)| {
+            let numbers = match written {
+                Written::Number(x) => vec![x],
+                Written::Flag(on) => vec![if on { 1.0 } else { 0.0 }],
+                Written::Numbers(numbers) => numbers,
+            };
             let value = ParamValue::from_numbers(&numbers).ok_or_else(|| serde::de::Error::invalid_length(numbers.len(), &"1 to 4 numbers"))?;
             Ok((ParamName::intern(&name), value))
         };
@@ -253,6 +268,8 @@ impl<'de> serde::Deserialize<'de> for InstanceValues {
 pub struct RenderSceneGlobals {
     /// Simulation time, in seconds (`globals.time` in shaders).
     pub time: f64,
+    /// What its materials and particles go by: `time`, or not.
+    pub time_from: TimeFrom,
     /// Linear RGBA, visible wherever nothing is drawn. Unused while a sky
     /// covers the screen.
     pub clear_color: Vec4,
@@ -260,11 +277,25 @@ pub struct RenderSceneGlobals {
 
 impl Default for RenderSceneGlobals {
     fn default() -> Self {
-        Self { time: 0.0, clear_color: Vec4::new(0.0, 0.0, 0.0, 1.0) }
+        Self { time: 0.0, time_from: TimeFrom::Scene, clear_color: Vec4::new(0.0, 0.0, 0.0, 1.0) }
     }
 }
 
 impl Component for RenderSceneGlobals {}
+
+/// Whose time a scene's materials and particles go by.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum TimeFrom {
+    /// The scene's ([`RenderSceneGlobals::time`]): they stand still while
+    /// it does. A game's.
+    #[default]
+    Scene,
+    /// The renderer's own clock: they play by themselves, in real time,
+    /// whether or not anything steps the scene. For a scene being looked
+    /// at, not played (the scene editor's, the preview's); an effect that
+    /// is only a burst comes again and again.
+    Renderer,
+}
 
 /// The sky: a material whose shader is of kind `sky`, drawn behind
 /// everything (once it has a backend). The first entity's with one.
@@ -343,6 +374,7 @@ pub type RenderSet = (
     Light,
     Ambient,
     okami_ecs::Jump,
+    ParticleEmitter,
 );
 
 /// What changed in the scene since the previous frame: the message from
@@ -375,6 +407,8 @@ pub type SkinnedQuery =
     Query<(Shown<SkinnedDraw>, Option<Shown<WorldTransform>>, Option<Shown<Pose>>, Option<Shown<InstanceValues>>)>;
 /// Sprites.
 pub type SpriteQuery = Query<(Shown<SpriteDraw>, Option<Shown<WorldTransform>>, Option<Shown<InstanceValues>>)>;
+/// What gives off particles.
+pub type EmitterQuery = Query<(ParticleEmitter, Option<Shown<WorldTransform>>, Option<Shown<InstanceValues>>)>;
 /// Texts (those that have a string).
 pub type TextQuery = Query<(Shown<TextDraw>, TextString, Option<Shown<WorldTransform>>, Option<Shown<InstanceValues>>)>;
 
@@ -399,12 +433,19 @@ mod tests {
         let cx = okami_asset::import::LoadContext::new(okami_asset::Registry::new());
         cx.set_port(okami_asset::ContentPort::<okami_asset::Mesh>::made_in_code(|_| {}));
         cx.set_port(okami_asset::ContentPort::<Material>::made_in_code(|_| {}));
+        cx.set_port(okami_asset::ContentPort::<okami_asset::ParticleSystem>::made_in_code(|_| {}));
         cx.set_port(okami_asset::ContentPort::<okami_asset::Font>::made_in_code(|_| {}));
         cx.enter(|| {
             let mesh = "mesh = \"a.mesh\"\nmaterial = \"a.material\"";
             assert_eq!(with("MeshDraw", mesh).try_into::<MeshDraw>().unwrap(), bare(mesh).try_into::<MeshDraw>().unwrap());
             let sprite = "material = \"a.material\"";
             assert_eq!(with("SpriteDraw", sprite).try_into::<SpriteDraw>().unwrap(), bare(sprite).try_into::<SpriteDraw>().unwrap());
+            let embers = "particles = \"embers.particles.toml\"\nvalues = { lift = 2, tint = [1.0, 0.5, 0.0] }";
+            let emitter = bare(embers).try_into::<ParticleEmitter>().unwrap();
+            let numbers: Vec<usize> = emitter.values.0.iter().map(|(_, v)| v.kind.components()).collect();
+            assert_eq!((emitter.rate, numbers.iter().sum::<usize>()), (None, 4));
+            // As it's written (a dump, another player's program), read again.
+            assert_eq!(toml::Value::try_from(&emitter).unwrap().try_into::<ParticleEmitter>().unwrap(), emitter);
             let text = "font = \"a.font\"\nmaterial = \"a.material\"";
             assert_eq!(with("TextDraw", text).try_into::<TextDraw>().unwrap(), bare(text).try_into::<TextDraw>().unwrap());
         });

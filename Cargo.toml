@@ -109,6 +109,8 @@ web-time = "1"
 assert_no_alloc = "1.1"
 # PNG only: the full default feature set compiles a dozen codecs.
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+# What `image` writes PNGs with, for what it can't write: animated ones.
+png = "0.18"
 # JPEGs of frames for VS Code (okami-preview): SIMD, twice as fast as image's.
 jpeg-encoder = { version = "0.7", features = ["simd"] }
 # Content: checksums of source files (okami-content), walking content folders.

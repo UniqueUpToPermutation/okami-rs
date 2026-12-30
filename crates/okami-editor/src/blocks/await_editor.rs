@@ -74,8 +74,9 @@ pub enum Pace {
 /// watches, and stops the frames.
 ///
 /// **Tabs.** Every command names its tab ([`TabCommand`]). Each tab is
-/// paced on its own ([`TabPace`]: busy after its changes, idle every
-/// [`IDLE`], at most [`IN_FLIGHT`] frames not yet shown, none while
+/// paced on its own ([`TabPace`]: busy after its changes and while its
+/// picture changes by itself (particles, materials reading the time: what
+/// the renderer says with it), idle every [`IDLE`], at most [`IN_FLIGHT`] frames not yet shown, none while
 /// hidden); a render step is due when any tab's frame is, and draws the
 /// due tabs (their targets are drawn on demand: `publish frame` asks for
 /// them), one a click picks in too, but only the due tabs' pictures go
@@ -162,6 +163,9 @@ pub struct TabPace {
     in_flight: u32,
     /// Shown in VS Code (a hidden tab's frames aren't drawn).
     visible: bool,
+    /// Its picture changes by itself (particles, materials reading the
+    /// time): drawn on.
+    animated: bool,
     /// Whether its entity is in the world yet.
     spawn: Spawn,
 }
@@ -181,7 +185,7 @@ enum Spawn {
 
 impl TabPace {
     fn new(now: Instant) -> Self {
-        Self { next_frame: now, busy_until: now + SETTLE, in_flight: 0, visible: true, spawn: Spawn::No }
+        Self { next_frame: now, busy_until: now + SETTLE, in_flight: 0, visible: true, animated: false, spawn: Spawn::No }
     }
 
     /// Whether its next frame may be asked for at `now`.
@@ -310,7 +314,7 @@ impl Block for AwaitEditor {
                 received.append(&mut self.held);
             }
             // Tabs whose entity was asked for last step have it now: their
-            // waiting commands (their `open` again, for `scene text`) go on.
+            // waiting commands (their `open` again, for `apply edits`) go on.
             if !self.play.away() {
                 for pace in self.tabs.values_mut().filter(|pace| pace.spawn == Spawn::Asked) {
                     pace.spawn = Spawn::Yes;
@@ -401,7 +405,7 @@ impl Block for AwaitEditor {
                             pace.busy_until = now + SETTLE;
                             pace.next_frame = now;
                         }
-                        // `scene text` disables its scene: not while played.
+                        // `apply edits` disables its scene: not while played.
                         let command = TabCommand { tab, command: SceneCommand::Visible { on } };
                         match self.play.away() {
                             true => self.held.push(command),
@@ -412,7 +416,7 @@ impl Block for AwaitEditor {
                         // The played world, as its next step begins.
                         PlayPhase::On if self.playing.as_deref() == Some(&tab) => *io.write(self.dump_play) = true,
                         // Another tab's, or stopping: once the world is
-                        // the editor's again (the scene made again).
+                        // the editor's again (the edited scene back).
                         phase if phase.away() => self.held.push(TabCommand { tab, command: SceneCommand::Dump }),
                         // Begin runs alone: the world is still. The tab's
                         // scene (none yet: nothing).
@@ -512,6 +516,10 @@ impl Block for AwaitEditor {
                 };
                 if let Some(pace) = self.tabs.get_mut(&tab).filter(|_| wanted) {
                     pace.in_flight += 1;
+                    if frame.animated && !pace.animated {
+                        pace.next_frame = pace.next_frame.min(now);
+                    }
+                    pace.animated = frame.animated;
                     io.write(self.drawn).push(frame);
                 }
             }
@@ -528,7 +536,7 @@ impl Block for AwaitEditor {
                     self.asked.clear();
                     for (tab, pace) in self.tabs.iter_mut().filter(|(_, pace)| pace.due(now)) {
                         let played = self.play.playing() && self.playing.as_ref() == Some(tab);
-                        let fast = now < pace.busy_until || played;
+                        let fast = now < pace.busy_until || pace.animated || played;
                         let period = if fast { Duration::from_secs_f64(1.0 / FPS) } else { IDLE };
                         // A frame behind: from now, not a burst.
                         pace.next_frame = (pace.next_frame + period).max(now);

@@ -72,6 +72,7 @@ impl Placed {
 }
 
 /// What every instance of a scene shares.
+#[derive(Clone)]
 pub(crate) struct AnimatorData {
     pub tracks: Vec<Track>,
     /// The animations, each with its tracks (indices into `tracks`).
@@ -105,6 +106,7 @@ impl AnimatorData {
 }
 
 /// One animated component of one entity: its tracks, applied together.
+#[derive(Clone)]
 pub(crate) struct Group {
     /// Index into `targets`.
     pub target: usize,
@@ -437,6 +439,28 @@ impl Animator {
         shown: impl Fn(Entity) -> Option<glam::Quat> + 'a,
     ) -> impl Iterator<Item = (Entity, Result<Box<dyn DynamicValue>, String>)> + 'a {
         self.values_of_near(self.layers(), shown)
+    }
+
+    /// Whether a track sets a field of `entity`'s `component` (its
+    /// registered name).
+    pub fn animates(&self, entity: Entity, component: &str) -> bool {
+        self.data.groups.iter().any(|g| g.component == component && self.targets.get(g.target) == Some(&entity))
+    }
+
+    /// The components its tracks set fields of: whose, and their registered names.
+    pub fn animated(&self) -> impl Iterator<Item = (Entity, &str)> {
+        self.data.groups.iter().filter_map(|g| Some((*self.targets.get(g.target)?, g.component.as_str())))
+    }
+
+    /// This one, with `base` as `entity`'s `component` as the file has it:
+    /// what the fields its tracks don't set are (an edit in the scene
+    /// editor). It plays on from where it is. `None`: it doesn't
+    /// [animate](Self::animates) that.
+    pub fn with_base(&self, entity: Entity, component: &str, base: toml::Table) -> Option<Self> {
+        let at = self.data.groups.iter().position(|g| g.component == component && self.targets.get(g.target) == Some(&entity))?;
+        let mut new = self.clone();
+        Arc::make_mut(&mut new.data).groups[at].base = base;
+        Some(new)
     }
 
     /// The same, as the editor's playhead shows it: animation `animation`

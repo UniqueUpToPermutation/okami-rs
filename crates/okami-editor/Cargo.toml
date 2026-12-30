@@ -25,7 +25,10 @@ okami-protocol.workspace = true
 # The link, encode and stdin workstreams, shared with the material preview.
 okami-preview.workspace = true
 okami-vscode.workspace = true
+serde.workspace = true
 glam.workspace = true
 log.workspace = true
 serde_json.workspace = true
 toml.workspace = true
+# A scene written back into its file, comments and layout kept.
+toml_edit.workspace = true

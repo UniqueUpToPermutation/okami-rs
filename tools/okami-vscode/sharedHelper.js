@@ -109,7 +109,7 @@ function route(shared, process, event) {
  * Open a scene tab in the project's helper (started if none runs).
  * @param {{
  *   key: string,          the project's folder: tabs of one share a helper
- *   run: any,             how to run it (`sceneText.helperRun`)
+ *   run: any,             how to run it (`helperRun`)
  *   path: string,         the scene's path in the content folder
  *   onEvent: (event: any) => void,
  *   log?: (line: string) => void,

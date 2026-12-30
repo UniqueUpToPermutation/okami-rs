@@ -13,8 +13,11 @@
 //!             to game       the viewport's input during Play, the game's (window tags)
 //!   parallel  database load
 //!             scene uploader  nested scenes content loaded (the sim's)
-//!             scene text      the text → a scene of its own, placed by a PrefabInstance
-//!                             (expanded by database store, as the game's are)
+//!             scene files     `load_file`, `reload`: a scene's file read
+//!             apply edits     the only one that changes what the scene is: edits, undo,
+//!                             redo → what differs, on the entities there are
+//!             save scene      `save`, `backup`: into the file, its comments kept
+//!             describe scene  tells VS Code what the scene is, then what changed
 //!             gizmo           W/E/R, snapping, the pointer on the gizmo → Transforms;
 //!                             `moving`/`moved`; drawn on top
 //!             view            the orbit camera (turn, pan, zoom, Home, through) →
@@ -43,14 +46,15 @@
 //! ```
 //!
 //! **During Play the world is the play's, and the editor forwards** (§4):
-//! on ▶ the scene is made again from its text, and once it's in the world
-//! the play starts on it. From then until the stop's step has come back,
+//! on ▶ the scene is placed as the game places it, beside the edited one
+//! (which stands aside: not drawn, left out of the play), and once it's in
+//! the world the play starts on it. From then until the stop's step has come back,
 //! the editor's Parallel phase is skipped (`RUN_PARALLEL`): nothing of the
 //! editor's touches the world. Begin and End still run: the viewport's
 //! input goes to the game, the view (orbiting, or through the scene's
 //! camera) and the steps to the play by mail, the play's deltas and the
-//! frames on. On ■ the play clears what it played and the editor makes
-//! the scene again from its text.
+//! frames on. On ■ the play clears what it played and the editor shows
+//! the edited scene again, as it was.
 //!
 //! **One frame is drawn at a time:** a delta goes to the renderer only once
 //! the last frame came back. **Paced by change:** 60 frames a second for 2
@@ -66,6 +70,7 @@ mod hello;
 mod hide_made;
 mod icons;
 mod outline;
+mod effects;
 mod made_list;
 mod paint;
 mod pick;
@@ -73,7 +78,10 @@ mod play_view;
 mod playhead;
 mod publish;
 mod say;
-mod scene_text;
+mod apply_edits;
+mod describe_scene;
+mod scene_files;
+mod tool_edits;
 mod selection;
 mod tabs;
 mod to_game;
@@ -98,6 +106,7 @@ pub use hello::Hello;
 pub use hide_made::{HideMade, HideMadeState};
 pub use icons::Icons;
 pub use outline::Outline;
+pub use effects::{EffectSettings, EffectSettingsState};
 pub use made_list::{MadeList, MadeListState};
 pub use paint::{Paint, PaintState};
 pub use pick::{Pick, PickState};
@@ -105,14 +114,17 @@ pub use play_view::PlayView;
 pub use playhead::{Playhead, PlayheadState};
 pub use publish::PublishFrame;
 pub use say::{CollectEvents, FrameDrawing, Say, SendFrame, ViewportSize};
-pub use scene_text::{SceneText, SceneTextState};
+pub use apply_edits::{ApplyEdits, EditedRoot, EditedSceneState};
+pub use describe_scene::{DescribeScene, ToldState};
+pub use tool_edits::{ToolEdits, ToolEditsState};
+pub use scene_files::{SaveScene, SceneFileState, SceneFiles};
 pub use selection::{SelectionBlock, SelectionState};
 pub use tabs::{EditorTab, PerTab, Play, Tabs, TabsBlock, commands_for, in_scene, other_tabs, tab_of_target, tab_scene, tab_view, target_name};
 pub use to_game::ToGame;
 pub use view::{View, ViewState};
 pub use visualize::Visualize;
 
-use crate::{Image, camera::OrbitCamera};
+use crate::{Image, camera::OrbitCamera, scene::SceneModel};
 
 /// [`AwaitEditor`] → the Parallel blocks: this step's commands, each
 /// with its tab (not `frame` or `quit`).
@@ -136,6 +148,11 @@ pub const BEGIN_EVENTS: Tag<Vec<TabEvent>> = Tag::named("okami_editor::begin_eve
 pub const SIZE: Tag<HashMap<String, (u32, u32)>> = Tag::named("okami_editor::size");
 /// Each tab's edited scene ([`Edited`]).
 pub const EDITED: Tag<PerTab<Edited>> = Tag::named("okami_editor::edited");
+/// The scenes read from their files this step ([`SceneRead`]), each tab's,
+/// from `scene files` to `apply edits`.
+pub const SCENE_READ: Tag<PerTab<SceneRead>> = Tag::named("okami_editor::scene_read");
+/// Each tab's scene as it is now ([`SceneSaid`]), for `save scene` and `describe scene`.
+pub const SCENE_SAID: Tag<PerTab<SceneSaid>> = Tag::named("okami_editor::scene_said");
 /// The entities whose sprite is an editor's icon ([`Icons`]).
 pub const ICONS: Tag<std::collections::HashSet<okami_ecs::Entity>> = Tag::named("okami_editor::icons");
 /// The pointer events the gizmo didn't take, for the view, each tab's.
@@ -172,6 +189,8 @@ pub const HELLO_EVENTS: Tag<Vec<TabEvent>> = Tag::named("okami_editor::hello_eve
 pub const SHOWN_VISUALIZERS: Tag<okami_engine::visualizers::Visualizers> = Tag::named("okami_editor::shown_visualizers");
 /// The Parallel blocks' events, collected.
 pub const EDIT_EVENTS: Tag<Vec<TabEvent>> = Tag::named("okami_editor::edit_events");
+/// Those of them that say what a tool did to the scene.
+pub const TOOLS_DID: Tag<Vec<TabEvent>> = Tag::named("okami_editor::tools_did");
 /// Ask the play for a step this step (mailed by End).
 pub const STEP_PLAY: Tag<bool> = Tag::named("okami_editor::step_play");
 /// From `await editor` to `publish frame`: mail the play a dump this step.
@@ -185,9 +204,9 @@ pub enum PlayPhase {
     /// Editing.
     #[default]
     Off,
-    /// ▶ this step: the scene is made again from its text.
+    /// ▶ this step: the scene is placed for the play, the edited one aside.
     Starting,
-    /// The scene made again is in the world: the view finds its camera;
+    /// The play's scene is in the world: the view finds its camera;
     /// after this step's database store, the play is told to start.
     Handing,
     /// Playing: the world is the play's (the editor's Parallel phase is skipped).
@@ -196,8 +215,8 @@ pub enum PlayPhase {
     StopAsked,
     /// Waiting for the play's last step (the world is the play's until it's back).
     Stopping,
-    /// The play has stopped: the world is the editor's again; the scene is
-    /// made again from its text.
+    /// The play has stopped: the world is the editor's again; the edited
+    /// scene is shown again.
     Stopped,
 }
 
@@ -214,34 +233,42 @@ impl PlayPhase {
     }
 }
 
-/// The edited scene: its root (the entity whose `PrefabInstance` places it, once
-/// it's in the world), how many entities its file has, and which text it
-/// is (a count of texts loaded). Always the scene on screen: while an
-/// edit's new scene is made (hidden, a step or two), this is still the old
-/// one, and the new one is [`pending`](Self::pending): what looks or is
-/// drawn (the view's camera, the gizmo, the outline, picks) agrees with
-/// the picture, and what readies the new one (selection marks, hiding)
-/// can see it.
+/// A scene read from its file ([`SceneFiles`]).
+#[derive(Debug, Clone)]
+pub struct SceneRead {
+    /// Its path in the content folder.
+    pub path: Option<String>,
+    pub scene: SceneModel,
+    /// Edits VS Code kept that weren't saved (a backup): the scene as it was.
+    pub unsaved: Option<SceneModel>,
+    /// The file open already, changed on disk.
+    pub reload: bool,
+}
+
+/// A scene as `apply edits` left it.
+#[derive(Debug, Clone)]
+pub struct SceneSaid {
+    pub scene: std::sync::Arc<SceneModel>,
+    /// The edit it's at ([`EditHistory::at`](crate::scene::EditHistory::at)).
+    pub step: Option<u64>,
+    /// Opened this step.
+    pub opened: bool,
+}
+
+/// The edited scene: its root (the entity its top ones are under, once
+/// it's in the world), what its entities' numbers are below, and which of
+/// the tab's roots it is (another when a scene is opened, and for Play).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Edited {
     pub root: Option<Entity>,
     pub entities: usize,
     pub generation: u64,
-    /// An edit's new scene, made but not shown yet: its root and its file's
-    /// entity count.
-    pub pending: Option<(Entity, usize)>,
 }
 
 /// The file's entities that are [`Scene2D`](okami_sim::Scene2D)s.
 pub type Scenes2D = Query<(okami_sim::Scene2D, PrefabIndex)>;
 
 impl Edited {
-    /// The scene an edit is making, as an `Edited` of its own (none: none is).
-    pub fn pending(&self) -> Option<Edited> {
-        let (root, entities) = self.pending?;
-        Some(Edited { root: Some(root), entities, generation: self.generation, pending: None })
-    }
-
     /// Whether the file is a 2D scene: one of its own entities has a
     /// [`Scene2D`](okami_sim::Scene2D) (its top one, as written; a scene
     /// nested in it doesn't make it 2D). The view is flat, the gizmo too.
@@ -250,7 +277,7 @@ impl Edited {
         scenes.view().iter().any(|(_, (_, at))| at.instance == root && (at.index as usize) < self.entities)
     }
 
-    /// The file's entity `index` in the world, among `entities` (a query of
+    /// The scene's entity `index` (its `SceneId`) in the world, among `entities` (a query of
     /// every entity's [`PrefabIndex`]).
     pub fn entity(&self, entities: &Query<(PrefabIndex,)>, index: usize) -> Option<Entity> {
         let root = self.root?;
@@ -444,12 +471,16 @@ pub struct EditorParallel {
     parts: Option<EditorParts>,
     pub tabs: Child<TabsBlock>,
     pub scene_uploader: Child<PrefabUploader>,
-    pub scene_text: Child<SceneText>,
+    pub scene_files: Child<SceneFiles>,
+    pub apply_edits: Child<ApplyEdits>,
+    pub save_scene: Child<SaveScene>,
+    pub describe_scene: Child<DescribeScene>,
     pub gizmo: Child<GizmoBlock>,
     pub view: Child<View>,
     pub paint: Child<Paint>,
     pub hide_made: Child<HideMade>,
     pub made_list: Child<MadeList>,
+    pub effects: Child<EffectSettings>,
     pub pick: Child<Pick>,
     pub selection: Child<SelectionBlock>,
     pub elements: Child<Elements>,
@@ -459,6 +490,7 @@ pub struct EditorParallel {
     pub visualize: Child<Visualize>,
     pub frame_drawing: Child<FrameDrawing>,
     pub collect_events: Child<CollectEvents>,
+    pub tool_edits: Child<ToolEdits>,
     pub propagate_transforms: Child<PropagateTransforms>,
 }
 
@@ -468,12 +500,16 @@ impl EditorParallel {
             parts: Some(parts),
             tabs: Child::default(),
             scene_uploader: Child::default(),
-            scene_text: Child::default(),
+            scene_files: Child::default(),
+            apply_edits: Child::default(),
+            save_scene: Child::default(),
+            describe_scene: Child::default(),
             gizmo: Child::default(),
             view: Child::default(),
             paint: Child::default(),
             hide_made: Child::default(),
             made_list: Child::default(),
+            effects: Child::default(),
             pick: Child::default(),
             selection: Child::default(),
             elements: Child::default(),
@@ -483,6 +519,7 @@ impl EditorParallel {
             visualize: Child::default(),
             frame_drawing: Child::default(),
             collect_events: Child::default(),
+            tool_edits: Child::default(),
             propagate_transforms: Child::default(),
         }
     }
@@ -504,12 +541,16 @@ impl Block for EditorParallel {
         let icons = if parts.icons { okami_preview::icons::EditorIcons::new(&parts.load) } else { None };
         self.tabs = r.child("tabs", TabsBlock::default());
         self.scene_uploader = r.child("scene uploader", PrefabUploader::default());
-        self.scene_text = r.child("scene text", SceneText::new(parts.load.clone(), parts.clear_color));
+        self.scene_files = r.child("scene files", SceneFiles::default());
+        self.apply_edits = r.child("apply edits", ApplyEdits::new(parts.load.clone(), parts.clear_color));
+        self.save_scene = r.child("save scene", SaveScene::default());
+        self.describe_scene = r.child("describe scene", DescribeScene::default());
         self.gizmo = r.child("gizmo", GizmoBlock::default());
         self.view = r.child("view", View::default());
         self.paint = r.child("paint", Paint::new(parts.voxel_sets.clone(), Some(parts.load.clone())));
         self.hide_made = r.child("hide made", HideMade::default());
         self.made_list = r.child("made list", MadeList::default());
+        self.effects = r.child("effects", EffectSettings::default());
         self.pick = r.child("pick", Pick::default());
         self.elements = r.child("elements", Elements::default());
         self.selection = r.child("selection", SelectionBlock::default());
@@ -519,6 +560,7 @@ impl Block for EditorParallel {
         self.visualize = r.child("visualize", Visualize::default());
         self.frame_drawing = r.child("frame drawing", FrameDrawing::default());
         self.collect_events = r.child("collect events", CollectEvents::default());
+        self.tool_edits = r.child("tool edits", ToolEdits::default());
         // The sim blocks that run in the editor too (voxel brushes, the
         // game's that show the scene), made as the sim makes its own; their
         // debug drawing to `frame drawing` (late: their unlinked drawing).
@@ -536,11 +578,15 @@ impl Block for EditorParallel {
         // Every block's events to `collect events`, every block's drawing to `frame drawing`.
         let say = l[self.collect_events].events;
         for events in [
-            l[self.scene_text].events,
+            l[self.scene_files].events,
+            l[self.apply_edits].events,
+            l[self.save_scene].events,
+            l[self.describe_scene].events,
             l[self.gizmo].events,
             l[self.view].events,
             l[self.paint].events,
             l[self.made_list].events,
+            l[self.effects].events,
             l[self.pick].events,
             l[self.selection].events,
             l[self.elements].events,

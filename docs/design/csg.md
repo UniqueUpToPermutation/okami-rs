@@ -229,6 +229,11 @@ Tangents from the projection, for normal maps.
   as transforms are f32s) when they aren't. Faces oriented away from the primitive's
   middle, so a mirroring transform works; a primitive with no volume or
   not finite is left out; no union: empty.
+- **Always done** (2026-12-29): a node keeps the polygon it has its plane
+  from without testing it, so a tree of `n` polygons ends; one a hair off
+  its own plane went from child to child for ever. And a primitive whose
+  faces the `grid` would bend (a tilted box's) isn't snapped to it, so it
+  keeps its size; what it touches is built with it at `PLANE_EPSILON`.
 - **Only what's near is split** (2026-12-24): a BSP plane is infinite,
   so csg.js splits every polygon a primitive's plane crosses, however far
   away (a post on a floor's corner cut its bottom and sides). Each tree
@@ -239,8 +244,9 @@ Tangents from the projection, for normal maps.
   taught:
   - *It never ended* on some turned boxes: snapping a turned quad's corners
     bends it off its own plane, the tree cut it by that plane, and its
-    pieces, having the same plane, again for ever. Now a face bent by
-    snapping is split into two triangles, along the diagonal that bulges
+    pieces, having the same plane, again for ever. Now what
+    snapping would bend isn't snapped (above); a face that isn't flat all
+    the same is split into two triangles, along the diagonal that bulges
     out, so a box stays convex (a mesh's face: its triangles), all with the
     face's `FaceId`; and `Bsp::new` always keeps the polygon that gave a
     node its plane there, so it ends for any polygons.
@@ -259,7 +265,9 @@ Tangents from the projection, for normal maps.
   - What follows keeps it closed: a vertex is dropped from every polygon
     that has it or none (`drop_straight`), and corners two faces at a
     shallow angle put a little apart are stitched (`stitch`, up to 1e-3,
-    open sides only; needed about once in 20,000 unsnapped solids).
+    open sides only; needed about once in 20,000 unsnapped solids). Of
+    160,000 random solids one, of boxes turned by under a degree, still had
+    a gap; mesh data can say so (an edge with a face on one side).
   - Twice as fast on a wall of 300 overlapping boxes, the same on a floor
     with 400 posts.
 - **Islands** (2026-12-24): primitives whose boxes touch (directly or
@@ -422,7 +430,7 @@ Tangents from the projection, for normal maps.
   its `FaceId`, i.e. what's left of it after the cuts, from the object's
   `CsgComposite`.
 - **Properties**: the selected face is a section of its own, first,
-  `Face: <name>` (sceneText.js `faceModel`):
+  `Face: <name>` (`sceneModel.faceModel`):
   - `brush` is a drop-down: `object` (no number: the object's own), each of
     the object's palette, or `make unique` (a copy, for this face alone);
     `type` one of `material` and the game's face brush types.
@@ -689,8 +697,8 @@ faces.top = 1
    some volume, no faces crossing), bent faces split (`split_bent`);
    vertices and edges moved, turned and scaled by the gizmo, a mesh's
    faces pushed; boxes and wedges turned into meshes on the first such
-   edit; `reshaped` written by the extension (`sceneText.setCsgMesh`,
-   split faces given their face's brush). Faces tilted: not yet.
+   edit; `reshaped` written into the scene by the helper
+   (split faces given their face's brush). Faces tilted: not yet.
 6. **Face brush sets in content:** the `face_brushes` output and
    `Csg.sets`.
 

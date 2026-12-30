@@ -68,11 +68,14 @@ impl<E: Example> Headless<E> {
 
         // Frames at a steady rate, as a window would see them, up to
         // GOLDEN_TIME, each frame's delta mailed in turn; then one frame
-        // drawn, with all of them applied. Multiplying (rather than summing
+        // drawn, with all of them applied (or each, `GOLDEN_DRAWS_ALL`). Multiplying (rather than summing
         // frame lengths) keeps time exact.
         let frames = (E::GOLDEN_TIME * GOLDEN_FPS).round() as u64;
         for frame in 0..=frames {
             sim.step(frame as f64 / GOLDEN_FPS);
+            if E::GOLDEN_DRAWS_ALL && frame < frames {
+                sim.draw();
+            }
         }
         sim.draw();
         Self { gpu, offscreen, sim, pick, picked }

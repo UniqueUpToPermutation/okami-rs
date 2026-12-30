@@ -1027,7 +1027,7 @@ impl MaterialInspector {
                     .on_hover_text(
                         "The output shown: the graph making it (only the nodes it reads), and in the \
                          preview a material on its stand-in scene, a texture on a card, a \
-                         mesh in clay",
+                         mesh in clay, an effect's particles rising",
                     );
             }
             ui.weak(facts.join(" · "));
@@ -1124,6 +1124,7 @@ impl MaterialInspector {
                     _ if inspection.function.is_some() => "(a function compiles only inside a material)",
                     "texture" => "(baked, not compiled)",
                     "geometry" => "(built, not compiled)",
+                    "particles" => "(moved by functions in WGSL, not a graph)",
                     "brushes" => "(cut into brushes, not compiled)",
                     _ => "(not compiled)",
                 });

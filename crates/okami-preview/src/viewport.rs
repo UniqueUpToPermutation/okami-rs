@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use okami_block::{Block, Engine, In, Io, Out, Outbox, Ports, SHOULD_LOOP, Workstream, WorkstreamId};
 use okami_visual::{
-    FRAME, FrameInfo, FrameTargets, Gpu, OffscreenTarget, Passes, TARGET, Target, Wanted,
+    ANIMATED, FRAME, FrameInfo, FrameTargets, Gpu, OffscreenTarget, Passes, TARGET, Target, Wanted,
     runtime::{RenderSettings, root_with_end},
     wgpu,
 };
@@ -72,6 +72,9 @@ pub struct Readback {
     pub frame: In<Option<FrameInfo>>,
     #[input(requests = TARGET)]
     pub targets: In<FrameTargets>,
+    /// Whose pictures go on changing by themselves: said with them.
+    #[input(requests = ANIMATED)]
+    pub animated: In<Vec<String>>,
     /// The main target's picture, every step.
     #[outbox]
     pub frames: Outbox<Image>,
@@ -91,6 +94,7 @@ impl Readback {
             viewport,
             frame: In::default(),
             targets: In::default(),
+            animated: In::default(),
             frames: Outbox::default(),
             views: Outbox::default(),
             previews: Outbox::default(),
@@ -104,8 +108,10 @@ impl Block for Readback {
     fn process(&mut self, io: &Io) {
         *io.write(self.again) = true;
         let (width, height) = self.viewport.size();
+        let animated = io.read(self.animated);
+        let animated = |name: &str| animated.iter().any(|target| target == name);
         let main = match self.viewport.offscreen.read_pixels(&self.viewport.gpu) {
-            Ok(pixels) => Some(Image { width, height, pixels, target: None }),
+            Ok(pixels) => Some(Image { width, height, pixels, target: None, animated: animated(okami_visual::MAIN_TARGET) }),
             Err(err) => {
                 log::error!("reading the frame back: {err}");
                 None
@@ -124,7 +130,7 @@ impl Block for Readback {
             let Some(texture) = targets.get(&view.target).and_then(|target| target.offscreen.clone()) else { continue };
             let (width, height) = texture.size();
             match texture.read_pixels(&self.viewport.gpu) {
-                Ok(pixels) => views.push(Image { width, height, pixels, target: Some(view.target.clone()) }),
+                Ok(pixels) => views.push(Image { width, height, pixels, target: Some(view.target.clone()), animated: animated(&view.target) }),
                 Err(err) => log::error!("reading the frame of {} back: {err}", view.target),
             }
         }

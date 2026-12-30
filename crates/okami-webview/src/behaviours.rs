@@ -29,13 +29,16 @@
 //! in the Properties view ([`crate::behaviour_form`]), whose changes come
 //! back here as [`BehaviourEdit`]s (`apply`).
 //!
-//! Every change is made here, in the scene's text, with `toml_edit` (its
-//! comments and layout kept), and sent whole with the text it was made
-//! from: the extension writes it only if the document still has that text.
+//! It's told the scene's own tables (`text`: its behaviours, animations,
+//! machines) and its entities (their numbers, names and `Behaviour`s).
+//! Every change is made here, to those as one TOML document, and sent as the
+//! changes of the scene it comes to (docs/design/scene-session.md), with the
+//! `revision` it was made from: the extension passes them on to the scene
+//! editor's helper only if the scene is still that one.
 //!
 //! ```text
-//! extension ──scene { file, text } · clear · apply { edit }──▶ Behaviours
-//!           ◀──text { base, text } · select { item? } · undo · redo──
+//! extension ──scene { file, revision, text, entities } · clear · apply { edit }──▶ Behaviours
+//!           ◀──edit { revision, changes } · select { item? } · undo · redo──
 //! ```
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -52,7 +55,7 @@ use okami_ui::{
     },
     icons,
 };
-use okami_protocol::scene::{BehaviourBlock, BehaviourChoice, BehaviourPin};
+use okami_protocol::scene::{BehaviourBlock, BehaviourChoice, BehaviourPin, EditChange};
 use serde::{Deserialize, Serialize};
 
 use crate::history::{self, HistoryRequest};
@@ -81,7 +84,16 @@ const INLINE_DROP: f32 = 68.0;
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum BehavioursMessage {
-    Scene { file: String, text: String },
+    Scene {
+        file: String,
+        /// Which scene this is, of those the extension has shown.
+        #[serde(default)]
+        revision: u64,
+        /// The scene's own tables.
+        text: String,
+        #[serde(default)]
+        entities: Vec<SceneEntity>,
+    },
     Clear,
     /// What the game has, once the scene editor's helper is up: its own
     /// blocks, and the names pins choose from.
@@ -96,6 +108,32 @@ pub enum BehavioursMessage {
     Show { name: String },
     #[serde(other)]
     Unknown,
+}
+
+/// An entity of the scene, as far as behaviours go.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SceneEntity {
+    id: u32,
+    #[serde(default)]
+    name: Option<String>,
+    /// Its `Behaviour`'s lines; none: it runs none.
+    #[serde(default)]
+    behaviour: Option<String>,
+}
+
+/// The scene's own tables and its entities as one document, to be edited.
+fn laid_out(text: &str, entities: &[SceneEntity]) -> String {
+    let mut out = format!("{}\n", text.trim_end());
+    for SceneEntity { name, behaviour, .. } in entities {
+        out.push_str("\n[[entity]]\n");
+        if let Some(name) = name {
+            out.push_str(&format!("name = {}\n", toml::Value::from(name.as_str())));
+        }
+        if let Some(behaviour) = behaviour {
+            out.push_str(&format!("[entity.Behaviour]\n{}\n", behaviour.trim_end()));
+        }
+    }
+    out
 }
 
 /// The names the game and its project have, for name pins.
@@ -119,8 +157,8 @@ pub struct GameNames {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum BehavioursRequest {
-    /// Write `text` over the scene's, if it's still `base`.
-    Text { base: String, text: String },
+    /// Edit the scene, if it's still the one of `revision`.
+    Edit { revision: u64, changes: Vec<EditChange> },
     /// The selected node, for the Properties view (none: nothing).
     Select { item: Option<Box<BehaviourItem>> },
     /// A node was double-clicked: open the Properties view on it.
@@ -323,7 +361,11 @@ struct SceneNames {
 
 pub struct BehavioursApp {
     file: Option<String>,
+    /// The scene as the document edits are made to ([`laid_out`]), and its
+    /// entities' numbers, in the document's order.
     text: String,
+    ids: Vec<u32>,
+    revision: u64,
     /// The scene's behaviours, by name, as the file has them.
     behaviours: Vec<(String, toml::Table)>,
     scene: SceneNames,
@@ -383,6 +425,8 @@ impl BehavioursApp {
         Self {
             file: None,
             text: String::new(),
+            ids: Vec::new(),
+            revision: 0,
             behaviours: Vec::new(),
             scene: SceneNames::default(),
             error: None,
@@ -403,14 +447,16 @@ impl BehavioursApp {
 
     pub fn receive(&mut self, json: &str) {
         match serde_json::from_str::<BehavioursMessage>(json) {
-            Ok(BehavioursMessage::Scene { file, text }) => {
+            Ok(BehavioursMessage::Scene { file, revision, text, entities }) => {
                 if self.file.as_deref() != Some(file.as_str()) {
                     self.fit_pending = true;
                     self.selected.clear();
                     self.shown_name = None;
                 }
                 self.file = Some(file);
-                self.read(text);
+                self.revision = revision;
+                self.ids = entities.iter().map(|e| e.id).collect();
+                self.read(laid_out(&text, &entities));
             }
             Ok(BehavioursMessage::Clear) => {
                 let (outgoing, names) = (std::mem::take(&mut self.outgoing), std::mem::take(&mut self.names));
@@ -451,7 +497,7 @@ impl BehavioursApp {
         std::mem::take(&mut self.outgoing)
     }
 
-    /// The scene's behaviours from its text.
+    /// The scene's behaviours from its document.
     fn read(&mut self, text: String) {
         self.text = text;
         let table: toml::Table = match self.text.parse() {
@@ -826,16 +872,46 @@ impl BehavioursApp {
 
     // ---- edits -------------------------------------------------------------------
 
-    /// Make `change` in the text and ask the extension to write it.
+    /// Make `change` in the document, and ask for what it changes of the scene.
     fn change(&mut self, change: impl FnOnce(&mut toml_edit::DocumentMut) -> Option<()>) {
         let Ok(mut doc) = self.text.parse::<toml_edit::DocumentMut>() else { return };
         if change(&mut doc).is_none() {
             return;
         }
-        let text = doc.to_string();
-        if text != self.text {
-            self.outgoing.push(json(&BehavioursRequest::Text { base: self.text.clone(), text }));
+        let changes = self.changes(&doc);
+        if !changes.is_empty() {
+            self.outgoing.push(json(&BehavioursRequest::Edit { revision: self.revision, changes }));
         }
+    }
+
+    /// What makes the scene what `doc`, an edit of its document, says.
+    fn changes(&self, doc: &toml_edit::DocumentMut) -> Vec<EditChange> {
+        let plain = |text: &str| text.parse::<toml::Table>().unwrap_or_default();
+        let (was, now) = (plain(&self.text), plain(&doc.to_string()));
+        let mut changes = Vec::new();
+        if was.get("behaviours") != now.get("behaviours") {
+            let part = "behaviours";
+            let list = doc.get(part).filter(|list| list.as_table_like().is_none_or(|list| !list.is_empty()));
+            let value = list.map(|list| {
+                let mut only = toml_edit::DocumentMut::new();
+                only.insert(part, list.clone());
+                only.to_string()
+            });
+            changes.push(EditChange::SetPart { part: part.into(), value });
+        }
+        let runs = |table: &toml::Table, place: usize| table.get("entity")?.get(place)?.get("Behaviour").cloned();
+        for (place, &entity) in self.ids.iter().enumerate() {
+            if runs(&was, place) == runs(&now, place) {
+                continue;
+            }
+            let component = "Behaviour".to_owned();
+            let own = doc.get("entity").and_then(|e| e.as_array_of_tables()?.get(place)?.get("Behaviour")?.as_table());
+            changes.push(match own {
+                Some(own) => EditChange::Set { entity, component, value: toml_edit::DocumentMut::from(own.clone()).to_string() },
+                None => EditChange::Remove { entity, component },
+            });
+        }
+        changes
     }
 
     pub fn apply(&mut self, edit: BehaviourEdit) {
@@ -2122,23 +2198,54 @@ mark  = { op = "set_var", var = "open", value = true }
 reply = { op = "send", signal = "opened", to = "asked.from" }
 "#;
 
+    /// The extension's `scene` message for the scene `text`.
+    fn scene(text: &str) -> String {
+        let mut doc: toml_edit::DocumentMut = text.parse().unwrap();
+        let entities = doc.remove("entity").and_then(|e| e.into_array_of_tables().ok()).unwrap_or_default();
+        let entity = |(id, e): (usize, &toml_edit::Table)| SceneEntity {
+            id: id as u32,
+            name: e.get("name").and_then(|n| n.as_str()).map(str::to_owned),
+            behaviour: e.get("Behaviour").and_then(|b| b.as_table()).map(|b| toml_edit::DocumentMut::from(b.clone()).to_string()),
+        };
+        let entities: Vec<SceneEntity> = entities.iter().enumerate().map(entity).collect();
+        serde_json::json!({ "type": "scene", "file": "main.scene.toml", "revision": 7, "text": doc.to_string(), "entities": entities }).to_string()
+    }
+
     fn app() -> BehavioursApp {
         let mut app = BehavioursApp::new();
-        app.receive(&serde_json::json!({ "type": "scene", "file": "main.scene.toml", "text": SCENE }).to_string());
+        app.receive(&scene(SCENE));
         app.take_outgoing();
         app
     }
 
-    /// The text the app asked to write (the last).
+    /// The scene once the changes the app asked for (the last) are made, as
+    /// the helper makes them; told to the app, as the extension does.
     fn written(app: &mut BehavioursApp) -> String {
         let out = app.take_outgoing();
-        let text = out.iter().rev().find_map(|m| {
-            let v: serde_json::Value = serde_json::from_str(m).ok()?;
-            (v["type"] == "text").then(|| v["text"].as_str().unwrap().to_owned())
-        });
-        let text = text.unwrap_or_else(|| panic!("a text request: {out:?}"));
-        // As the extension does: the scene again, with it written.
-        app.receive(&serde_json::json!({ "type": "scene", "file": "main.scene.toml", "text": text }).to_string());
+        let edit = out.iter().rev().filter_map(|m| serde_json::from_str::<serde_json::Value>(m).ok()).find(|v| v["type"] == "edit");
+        let mut edit = edit.unwrap_or_else(|| panic!("an edit: {out:?}"));
+        assert_eq!(edit["revision"], 7);
+        let changes: Vec<EditChange> = serde_json::from_value(edit["changes"].take()).unwrap();
+        let mut doc: toml_edit::DocumentMut = app.text.parse().unwrap();
+        for change in changes {
+            match change {
+                EditChange::SetPart { part, value } => {
+                    doc.remove(&part);
+                    if let Some(value) = value {
+                        let mut own: toml_edit::DocumentMut = value.parse().unwrap();
+                        doc.insert(&part, own.remove(&part).unwrap());
+                    }
+                }
+                EditChange::Set { entity, component, value } => {
+                    let own: toml_edit::DocumentMut = value.parse().unwrap();
+                    entities_mut(&mut doc)[entity as usize].insert(&component, toml_edit::Item::Table(own.as_table().clone()));
+                }
+                EditChange::Remove { entity, component } => _ = entities_mut(&mut doc)[entity as usize].remove(&component),
+                other => panic!("{other:?}"),
+            }
+        }
+        let text = doc.to_string();
+        app.receive(&scene(&text));
         app.take_outgoing();
         text
     }
@@ -2173,7 +2280,7 @@ play  = { op = "play", animation = "spin" }
 halt  = { op = "stop", animation = "spin" }
 "#;
         let mut app = BehavioursApp::new();
-        app.receive(&serde_json::json!({ "type": "scene", "file": "main.scene.toml", "text": text }).to_string());
+        app.receive(&scene(text));
         let at = |p: &str| app.places[node_index(&app, p)];
         // The first wire's row above the second's, whatever the file's order.
         assert!(at("start").y < at("end").y);
@@ -2279,9 +2386,9 @@ halt  = { op = "stop", animation = "spin" }
         };
         let mut app = app();
         // Their places, far apart but for `mark` and `reply`.
-        let mut scene = SCENE.to_owned();
-        scene += "\n[behaviours.door.places]\nasked = [-900, 0]\ncheck = [-500, 0]\n\"check.if\" = [-700, 300]\n\"check.if.x\" = [-900, 300]\nmark = [0, 0]\nreply = [0, 200]\n";
-        app.receive(&serde_json::json!({ "type": "scene", "file": "main.scene.toml", "text": scene }).to_string());
+        let mut text = SCENE.to_owned();
+        text += "\n[behaviours.door.places]\nasked = [-900, 0]\ncheck = [-500, 0]\n\"check.if\" = [-700, 300]\n\"check.if.x\" = [-900, 300]\nmark = [0, 0]\nreply = [0, 200]\n";
+        app.receive(&scene(&text));
         frame(&mut app, vec![]);
         app.canvas.set_view_rect(egui::Rect::from_min_size(Pos2::new(-200.0, -200.0), vec2(1200.0, 760.0)));
         frame(&mut app, vec![]);
@@ -2339,7 +2446,7 @@ halt  = { op = "stop", animation = "spin" }
         let text = written(&mut app);
         assert!(text.contains("var = 0.0"), "{text}");
         assert!(text.contains(r#"op = "get_var", var = "var""#), "{text}");
-        app.receive(&serde_json::json!({ "type": "scene", "file": "main.scene.toml", "text": text }).to_string());
+        app.receive(&scene(&text));
         let item = app.item().unwrap();
         assert_eq!(item.variable.as_ref().map(|v| (v.name.as_str(), v.value.as_str())), Some(("var", "0.0")));
         assert_eq!(item.title, "var");
@@ -2348,7 +2455,7 @@ halt  = { op = "stop", animation = "spin" }
         // not an animation that happens to share the name.
         let text = text.replace("graph = \"door\"", "run = [{ graph = \"door\", open = true }]");
         let text = text.replace("reply = {", "spin = { op = \"play\", animation = \"open\" }\nreply = {");
-        app.receive(&serde_json::json!({ "type": "scene", "file": "main.scene.toml", "text": text }).to_string());
+        app.receive(&scene(&text));
         app.apply(BehaviourEdit::RenameVariable { behaviour: "door".into(), from: "open".into(), to: "shut".into() });
         let renamed = written(&mut app);
         assert!(renamed.contains("shut = false") && !renamed.contains("open = false"), "{renamed}");
@@ -2357,7 +2464,7 @@ halt  = { op = "stop", animation = "spin" }
         assert!(renamed.contains(r#"animation = "open""#), "{renamed}");
 
         // The last node of `var` deleted: the variable goes with it.
-        app.receive(&serde_json::json!({ "type": "scene", "file": "main.scene.toml", "text": renamed }).to_string());
+        app.receive(&scene(&renamed));
         app.apply(BehaviourEdit::DeleteNode { behaviour: "door".into(), node: "get_var".into() });
         let pruned = written(&mut app);
         assert!(!pruned.contains("var = 0.0"), "{pruned}");
@@ -2369,7 +2476,7 @@ halt  = { op = "stop", animation = "spin" }
     fn a_variable_named_only_by_its_nodes_is_listed() {
         let text = "[behaviours.b.nodes]\nt = { op = \"on_tick\", then = \"s\" }\ns = { op = \"set_var\", var = \"n\", value = 1 }\n";
         let mut app = BehavioursApp::new();
-        app.receive(&serde_json::json!({ "type": "scene", "file": "main.scene.toml", "text": text }).to_string());
+        app.receive(&scene(text));
         assert!(app.shown.error.is_none(), "{:?}", app.shown.error);
         assert_eq!(app.shown.variables, [("n".to_owned(), String::new())]);
     }
@@ -2386,7 +2493,7 @@ halt  = { op = "stop", animation = "spin" }
         app.apply(BehaviourEdit::SetComment { behaviour: "door".into(), node: "check".into(), text: "only once".into() });
         let text = written(&mut app);
         assert!(text.contains(r#"comment = "only once""#), "{text}");
-        app.receive(&serde_json::json!({ "type": "scene", "file": "main.scene.toml", "text": text }).to_string());
+        app.receive(&scene(&text));
         assert!(app.shown.error.is_none(), "the reader allows it: {:?}", app.shown.error);
         assert_eq!(app.shown.nodes[node_index(&app, "check")].comment(), Some("only once"));
     }
@@ -2418,7 +2525,6 @@ halt  = { op = "stop", animation = "spin" }
         app.wire(pin(node_index(&app, "asked"), 0, true), pin(node_index(&app, "reply"), 0, false));
         let text = written(&mut app);
         assert!(text.contains(r#"asked = { op = "on", signal = "open", then = ["check", "reply"] }"#), "{text}");
-        assert!(text.starts_with("# A door."), "comments kept");
 
         // The inline `not`'s value → reply's `value` (input 2: exec, `to`, `value`): hoisted.
         let not = node_index(&app, "check.if");
@@ -2440,7 +2546,7 @@ halt  = { op = "stop", animation = "spin" }
     fn a_games_blocks_come_with_the_game() {
         let mut app = BehavioursApp::new();
         let text = "[behaviours.go.nodes]\nt = { op = \"on_tick\", then = \"hop\" }\nway = { op = \"test_way\", to = 1 }\nhop = { op = \"test_hop\", to = 0, signal = \"x\" }\n";
-        app.receive(&serde_json::json!({ "type": "scene", "file": "a.scene.toml", "text": text }).to_string());
+        app.receive(&scene(text));
         assert_eq!(app.shown.error, None);
         assert!(app.shown.nodes.iter().any(|n| n.path == "way" && n.info.is_none()));
         let way = serde_json::json!({ "op": "test_way", "inputs": [{ "name": "to" }], "outputs": ["found", "next"], "doc": "A way." });
@@ -2467,7 +2573,7 @@ halt  = { op = "stop", animation = "spin" }
         let text = "[behaviours.go.nodes]\na = { op = \"on\", signal = \"go\", then = \"walk\" }\n\
             walk = { op = \"test_wait\", then = \"check\" }\n\
             check = { op = \"branch\", if = true, then = \"walk\", else = \"done\" }\ndone = { op = \"sequence\" }\n";
-        let scene = serde_json::json!({ "type": "scene", "file": "a.scene.toml", "text": text }).to_string();
+        let scene = scene(text);
         app.receive(&scene);
         assert_eq!(app.shown.error, None, "nor before the game says what it is");
         let wait = serde_json::json!({ "op": "test_wait", "action": true, "waits": true });
@@ -2489,7 +2595,7 @@ halt  = { op = "stop", animation = "spin" }
             set = { op = \"set\", component = \"Standing\", field = \"on\", value = 1 }\n\
             state = { op = \"in_state\", machine = \"m\", state = \"a\" }\n\
             way = { op = \"find_path\", graph = \"self\", from = 0, to = 0, costs = \"dry\" }\n";
-        app.receive(&serde_json::json!({ "type": "scene", "file": "a.scene.toml", "text": text }).to_string());
+        app.receive(&scene(text));
         assert_eq!(app.shown.error, None, "the game isn't up: nobody knows its signals");
         app.receive(
             &serde_json::json!({ "type": "blocks", "tags": ["player"],
@@ -2623,7 +2729,7 @@ halt  = { op = "stop", animation = "spin" }
             "[entity.Behaviour]\ngraph = \"door\"",
             "[entity.Behaviour]\nrun = [{ graph = \"door\", open = true }, { graph = \"lamp\" }]",
         ) + "\n[behaviours.lamp.nodes]\n";
-        app.receive(&serde_json::json!({ "type": "scene", "file": "main.scene.toml", "text": text }).to_string());
+        app.receive(&scene(&text));
         app.take_outgoing();
         app.rename_behaviour("door", "gate");
         let text = written(&mut app);
@@ -2661,7 +2767,7 @@ halt  = { op = "stop", animation = "spin" }
     fn show_picks_a_behaviour_and_the_scenes_machines_reach_the_form() {
         let mut app = BehavioursApp::new();
         let text = format!("{SCENE}\n[behaviours.lamp.nodes]\ngo = {{ op = \"on_tick\" }}\n[[machine]]\nname = \"show\"\n");
-        app.receive(&serde_json::json!({ "type": "scene", "file": "main.scene.toml", "text": text }).to_string());
+        app.receive(&scene(&text));
         assert_eq!(app.shown_name.as_deref(), Some("door"));
         app.receive(&serde_json::json!({ "type": "show", "name": "lamp" }).to_string());
         assert_eq!(app.shown_name.as_deref(), Some("lamp"));

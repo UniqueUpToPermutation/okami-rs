@@ -1,0 +1,31 @@
+[generators.embers]
+# Over a fire: slow, carried about by swirling air. Moved by a function of
+# its own (embers_update.wgsl), started by the engine's.
+
+[generators.embers.parameters]
+# Read by the function and the material alike: an emitter may set its own.
+heat   = { type = "f32", default = 1.0 }  # how bright, and how fast they rise
+# embers_update's.
+swirls = { type = "f32", default = 2.5 }  # how hard the air pushes them
+# The engine's `start`'s.
+speed  = { type = "vec2", default = [0.3, 0.9] }
+spread = { type = "f32", default = 40.0 }
+radius = { type = "f32", default = 0.35 }
+
+[generators.embers.nodes]
+# (soft_dot.wgsl)
+dot = { op = "particles/soft_dot" }
+
+[generators.embers.outputs.particles]
+kind = "particles"
+rate = 90.0
+lifetime = [1.5, 3.0]
+update = "particles/embers_update"
+material = "material"
+
+[generators.embers.outputs.material]
+kind = "material"
+domain = "sprite"
+blend = "additive"
+color = { op = "mul", a = "vertex_color.rgb", b = "heat" }
+opacity = { op = "mul", a = "vertex_color.a", b = "dot" }

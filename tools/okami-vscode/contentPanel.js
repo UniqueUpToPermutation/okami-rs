@@ -17,7 +17,7 @@ const fs = require("fs");
 const path = require("path");
 const content = require("./content");
 const sceneParts = require("./sceneParts");
-const sceneText = require("./sceneText");
+const { helperRun } = require("./helperRun");
 const projects = require("./projects");
 const { webviewHtml } = require("./webviewHtml");
 const properties = require("./propertiesView");
@@ -280,7 +280,7 @@ function attach(panel, view, t) {
     const game = () => {
       if (!gameToo || !content.gameThumbnailsStale(out)) return Promise.resolve();
       log.appendLine(`content browser: drawing ${name}'s scenes with its app (the first time compiles it)…`);
-      return content.drawGameThumbnails(sceneText.helperRun(dir)).then(
+      return content.drawGameThumbnails(helperRun(dir)).then(
         (summary) => {
           log.appendLine(`content browser: ${name}'s scenes: ${summary}`);
           if (current()) sendThumbnails();

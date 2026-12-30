@@ -155,3 +155,41 @@ fn a_gltf_file_is_drawn_as_its_scene() {
     assert!(share > 0.15, "the square covers {:.0}% of the picture", share * 100.0);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// An effect is drawn in full flow, by its file's path too; so is a scene
+/// with an emitter.
+#[test]
+fn an_effect_is_drawn_playing() {
+    let root = scratch("effect");
+    let content = root.join("content");
+    copy_dir(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../okami-visual/examples/particles"), &content.join("particles"));
+    std::fs::create_dir_all(content.join("scenes")).unwrap();
+    let scene = "[[entity]]\nname = \"smoke\"\n[entity.Transform]\n[entity.ParticleEmitter]\nparticles = \"particles/smoke.particles.toml\"\n";
+    std::fs::write(content.join("scenes/smoke.scene.toml"), scene).unwrap();
+    let out = root.join("out");
+    build(&content, &out, &Importers::builtin(), &BuildOptions::default()).unwrap();
+
+    let report = run(&content, &out).unwrap();
+    assert!(report.failed.is_empty(), "{:?}", report.failed);
+    let index = read_index(&out);
+    let picture = |path: &str| {
+        if let Some(to) = std::env::var_os("OKAMI_PREVIEW_OUT") {
+            let name = format!("thumbnail_{}.png", path.replace(['/', '.', '#'], "_"));
+            std::fs::copy(out.join(FOLDER).join(&index.items[path].file), Path::new(&to).join(name)).unwrap();
+        }
+        image::open(out.join(FOLDER).join(&index.items[path].file)).unwrap().to_rgba8()
+    };
+    let effects = ["embers", "fountain", "smoke", "comet", "burst"].map(|e| format!("particles/{e}.particles.toml"));
+    for (k, path) in effects.iter().enumerate() {
+        assert_eq!(index.items[path].kind, "particles");
+        let shown = picture(path);
+        let file = std::fs::File::open(out.join(FOLDER).join(&index.items[path].file)).unwrap();
+        let decoder = image::codecs::png::PngDecoder::new(std::io::BufReader::new(file)).unwrap();
+        assert!(decoder.is_apng().unwrap(), "{path}: it moves");
+        let other = picture(&effects[(k + 1) % effects.len()]);
+        assert_ne!(shown.as_raw(), other.as_raw(), "{path}: not just the backdrop");
+    }
+    let scene = picture("scenes/smoke.scene.toml");
+    assert!(scene.pixels().any(|p| p.0[..3].iter().any(|c| *c > 60)), "the scene's smoke");
+    let _ = std::fs::remove_dir_all(&root);
+}

@@ -796,6 +796,21 @@
         }
       },
       {
+        "id": "okami-generated-particles",
+        "aliases": [
+          "okami Particles",
+          "okami-generated-particles"
+        ],
+        "filenamePatterns": [
+          "*.particles.toml"
+        ],
+        "configuration": "./syntaxes/toml-language-configuration.json",
+        "icon": {
+          "light": "./media/icons/particles.svg",
+          "dark": "./media/icons/particles.svg"
+        }
+      },
+      {
         "id": "okami-function",
         "aliases": [
           "okami Material Function",
@@ -868,6 +883,11 @@
         "path": "./syntaxes/okami-material.tmLanguage.json"
       },
       {
+        "language": "okami-generated-particles",
+        "scopeName": "source.okami-material",
+        "path": "./syntaxes/okami-material.tmLanguage.json"
+      },
+      {
         "language": "okami-function",
         "scopeName": "source.okami-function",
         "path": "./syntaxes/okami-function.tmLanguage.json"
@@ -902,6 +922,9 @@
           },
           {
             "filenamePattern": "*.brushes.toml"
+          },
+          {
+            "filenamePattern": "*.particles.toml"
           },
           {
             "filenamePattern": "*.function.toml"

@@ -201,6 +201,10 @@ impl<D: Dim> Data for D {
         D::cell_key(cell)
     }
 
+    fn item(key: &MadeKey) -> Option<IVec3> {
+        key.cell().filter(|&cell| D::cell_key(cell) == *key)
+    }
+
     fn made(key: &MadeKey) -> bool {
         D::is_key(key)
     }

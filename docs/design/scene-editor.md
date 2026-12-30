@@ -163,15 +163,18 @@ okami-preview's, made generic over the commands (owner, 2026-12-05:
   `color`, `size` in world units) gets a camera-facing `SpriteDraw` in the
   editor's world (okami-preview's `EditorIcons`), so something that draws
   nothing can be seen, clicked and moved. It's in front of everything (its
-  shader squeezes its depth against the near plane), icons among
+  shader squeezes its depth against the near plane, and it writes it
+  (`BlendMode::AlphaDepth`), so the particles drawn after it don't cover it), icons among
   themselves back to front, as all blended sprites. A nested scene's shows
   where the scene is placed. **Lights have one by default** (owner,
   2026-12-11), without the component: a sun (directional; ours, Codicons has
   none) or a bulb (point), in the light's colour; an `EditorIcon` on the
-  light replaces it. **Cameras too**, but not while the view is
+  light replaces it. **Particle emitters too** (owner, 2026-12-29: "it
+  would help to select them"): sparks (`sparkle-filled`, amber); one that is a light too has the light's. **Cameras too**, but not while the view is
   within 1.5 units of it: from Home it would cover everything. The component itself draws nothing: not in the
   game, nor while the scene plays. A scene that draws nothing else has its
   icons as its thumbnail.
+- **Edits** (owner, 2026-12-29) are messages to the helper, which holds the scene: [scene-session.md](scene-session.md).
 - **Frames:** as okami-preview's (JPEG, at most two in flight, up to 60 a
   second), at the viewport's size (`resize { width, height }`:
   `OffscreenTarget::resize`, so the GPU's copies of assets survive it).

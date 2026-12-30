@@ -4,17 +4,20 @@
 //! target taken away no longer drawn. (A GPU adapter is needed, as for
 //! the golden tests.)
 
-use std::sync::Arc;
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use okami_block::{Delivery, Engine, MailReceiver, MailSender, WorkstreamId};
-use okami_ecs::{Disabled, Ecs, Entity, Parent};
+use okami_ecs::{Disabled, Ecs, Entity, Parent, WorldTransform};
 use okami_preview::{
-    Image,
+    AssetMail, Image, Preview,
     viewport::{Viewport, add_render, render_ports},
 };
 use okami_visual::{
-    Camera, OffscreenTarget, RenderDelta, RenderSceneGlobals, TargetMail, View,
-    glam::Vec4,
+    Camera, OffscreenTarget, ParticleEmitter, RenderDelta, RenderSceneGlobals, TargetMail, TimeFrom, View,
+    glam::{Mat4, Vec3, Vec4},
     runtime::{FRAME_DELTA, RenderSettings},
     wgpu,
 };
@@ -60,7 +63,7 @@ impl Rendering {
 /// A scene: a root with its background, and a camera in it drawn into `target`.
 fn scene(delta: &mut RenderDelta, spawn: &mut impl FnMut() -> Entity, colour: Vec4, target: &str) -> Entity {
     let (root, camera) = (spawn(), spawn());
-    delta.set(root, RenderSceneGlobals { time: 0.0, clear_color: colour });
+    delta.set(root, RenderSceneGlobals { clear_color: colour, ..Default::default() });
     delta.set(camera, Parent::new(root));
     delta.set(camera, Camera::default());
     delta.set(camera, View { target: target.into(), shows: None });
@@ -172,4 +175,60 @@ fn a_target_on_demand_is_drawn_only_when_asked_for() {
     assert!(picked.drain().next().is_none(), "not drawn yet");
     step(&mut r, RenderDelta::default(), &["tab:a"]);
     assert_eq!(picked.drain().count(), 1, "answered once it is");
+}
+
+/// How many pixels of `image` aren't `background`'s.
+fn lit(image: &Image, background: [u8; 3]) -> usize {
+    image.pixels.chunks(4).filter(|p| p[..3].iter().zip(&background).any(|(a, b)| a.abs_diff(*b) > 8)).count()
+}
+
+/// On the renderer's clock an effect plays though nobody tells the renderer
+/// anything, and its picture is said to be animated; a scene of its own
+/// clock's stands still. Its emitter changed (an edit puts the component
+/// there anew), it goes on with the particles it had.
+#[test]
+fn the_renderers_clock_plays_by_itself() {
+    let mut r = Rendering::new();
+    let content = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../okami-visual/examples");
+    let mail = AssetMail::to_uploader(&r.engine, r.render).unwrap();
+    // The effect, loaded by a preview (its scene goes nowhere).
+    let mut preview = Preview::new(mail, &content, "particles/smoke.particles.toml").unwrap();
+    let mut unused = RenderDelta::default();
+    preview.frame(0.0, &mut unused);
+    let emitter = unused.changes::<ParticleEmitter>().unwrap().iter().find_map(|(_, e)| e.cloned()).expect("its emitter");
+
+    r.add("played", 64);
+    r.add("looked at", 64);
+    let ecs = Ecs::new();
+    let mut spawn = || ecs.world_mut().spawn();
+    let mut delta = RenderDelta::default();
+    let black = Vec4::new(0.0, 0.0, 0.0, 1.0);
+    let place = |delta: &mut RenderDelta, entity: Entity, root: Entity| {
+        delta.set(entity, Parent::new(root));
+        delta.set(entity, emitter.clone());
+        delta.set(entity, WorldTransform(Mat4::from_translation(Vec3::new(0.0, -0.5, -3.0))));
+    };
+    let played = scene(&mut delta, &mut spawn, black, "played");
+    let looked_at = scene(&mut delta, &mut spawn, black, "looked at");
+    delta.set(looked_at, RenderSceneGlobals { time_from: TimeFrom::Renderer, clear_color: black, ..Default::default() });
+    let edited = spawn();
+    place(&mut delta, spawn(), played);
+    place(&mut delta, edited, looked_at);
+    r.step(delta);
+
+    let start = Instant::now();
+    let mut images = Vec::new();
+    while start.elapsed() < Duration::from_millis(1200) {
+        std::thread::sleep(Duration::from_millis(15));
+        images = r.step(RenderDelta::default());
+    }
+    assert_eq!(targets(&images), ["played", "looked at"]);
+    assert_eq!((lit(&images[0], [0; 3]), images[0].animated), (0, false), "its time stands still");
+    let playing = lit(&images[1], [0; 3]);
+    assert!(playing > 20 && images[1].animated, "{playing}");
+
+    let mut delta = RenderDelta::default();
+    delta.set(edited, ParticleEmitter { rate: Some(400.0), ..emitter.clone() });
+    let images = r.step(delta);
+    assert!(lit(&images[1], [0; 3]) > playing / 2, "{} of {playing}", lit(&images[1], [0; 3]));
 }

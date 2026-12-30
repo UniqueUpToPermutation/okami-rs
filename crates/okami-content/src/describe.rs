@@ -6,7 +6,7 @@ use okami_protocol::content::{ContentKind, ContentSchema, PropertyEditor, Proper
 use serde::Serialize;
 
 use okami_asset::import::{
-    BrushesImporter, FontImporter, GeneratorImporter, Importer, MaterialImporter, MeshImporter, ShaderImporter, SkeletonImporter,
+    BrushesImporter, FontImporter, GeneratorImporter, Importer, MaterialImporter, MeshImporter, ParticlesImporter, ShaderImporter, SkeletonImporter,
     TextureImporter,
 };
 
@@ -16,6 +16,7 @@ impl ImporterProperties for GeneratorImporter {}
 impl ImporterProperties for ShaderImporter {}
 impl ImporterProperties for MeshImporter {}
 impl ImporterProperties for BrushesImporter {}
+impl ImporterProperties for ParticlesImporter {}
 impl ImporterProperties for SkeletonImporter {}
 impl ImporterProperties for okami_ecs::PrefabImporter {}
 
@@ -181,7 +182,7 @@ mod tests {
     fn builtin_schema() {
         let schema = Importers::builtin().schema();
         let kinds: Vec<_> = schema.kinds.iter().map(|k| k.kind.as_str()).collect();
-        assert_eq!(kinds, ["texture", "font", "shader", "material", "generator", "mesh", "brushes", "skeleton", "scene", "gltf"]);
+        assert_eq!(kinds, ["texture", "font", "shader", "material", "generator", "mesh", "brushes", "particles", "skeleton", "scene", "gltf"]);
         for kind in &schema.kinds {
             for p in &kind.properties {
                 assert!(!p.doc.is_empty(), "{}.{} has no doc", kind.kind, p.name);

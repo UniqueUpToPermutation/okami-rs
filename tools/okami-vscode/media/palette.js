@@ -55,7 +55,7 @@ vscode.postMessage({ type: "ready" });
 function tile(item) {
   const button = document.createElement("button");
   button.className = item.current ? "tile current" : "tile";
-  const face = /^(brush|type|material):/.test(item.kind);
+  const face = /^(type|material):/.test(item.kind);
   const how = face
     ? "Click: the selected face gets it; Ctrl/Cmd-click: its brush taken away\nHover and press 1–9 to bind a key (face mode); Backspace unbinds\nDouble-click to open its definition"
     : "Hover and press 1–9 to bind a key; Backspace unbinds\nDouble-click to open its definition";

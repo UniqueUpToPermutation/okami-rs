@@ -1,19 +1,21 @@
 // @ts-check
 // The scene editor (docs/design/scene-editor.md): the default editor of
-// `*.scene.toml` (a custom text editor, `okami.sceneEditor`; *Reopen Editor
-// With… → Text Editor* shows the TOML). The document is the truth: its
-// text, saved or not, goes to the project's **helper** (its own program in
-// editor mode, crates/okami-editor, run with `OKAMI_EDITOR`; one per
-// project, shared by its scene tabs: sharedHelper.js), which draws it
-// offscreen and streams frames into the tab (media/sceneView.js). Edits made
-// here (a gizmo drag, a value in the Properties tab) change the document:
-// unsaved until Ctrl+S, undone with Ctrl+Z, as any text edit (VS Code's own,
-// the file being one). The selected entity is shown in the Properties tab
-// (propertiesView.js; a source of it, as a content browser is). Each
-// editor has a playhead (seconds, set by the Timeline view,
-// timelinePanel.js): the helper draws the scene's animation tracks at it,
-// and a value of an animated field changed here (Properties, the gizmo) is
-// keyed there rather than written into the entity (docs/design/timeline.md).
+// `*.scene.toml` (a custom editor, `okami.sceneEditor`; *Reopen Editor
+// With… → Text Editor* shows the TOML). The scene is held by the project's
+// **helper** (its own program in editor mode, crates/okami-editor, run with
+// `OKAMI_EDITOR`; one per project, shared by its scene tabs:
+// sharedHelper.js), which reads and writes its file, edits and undoes it,
+// draws it offscreen and streams frames into the tab (media/sceneView.js).
+// Edits made here (a value in the Properties tab) are messages to it, one
+// Ctrl+Z each (sceneDocument.js, docs/design/scene-session.md); what the
+// gizmo and the tools do it writes into the scene itself, and says. The
+// selected entity is shown in the Properties tab (propertiesView.js; a
+// source of it, as a content browser is). Entities are named by their ids
+// (sceneCopy.js). What the views show of the scene: sceneModel.js; what an
+// edit here asks: sceneEdits.js. Each editor has a playhead (seconds, set by the Timeline
+// view, timelinePanel.js): the helper draws the scene's animation tracks at
+// it, and a value of an animated field changed here is keyed there rather
+// than written into the entity (docs/design/timeline.md).
 "use strict";
 
 const vscode = require("vscode");
@@ -23,12 +25,15 @@ const fs = require("fs");
 const crypto = require("crypto");
 const notify = require("./notify");
 
-/** How long a scene's text must stay unloadable before its error is a notification. */
+/** How long a scene must stay unloadable before its error is a notification. */
 const ERROR_DELAY_MS = 1000;
 const materialPreview = require("./materialPreview");
 const sharedHelper = require("./sharedHelper");
 const projects = require("./projects");
-const sceneText = require("./sceneText");
+const { helperRun } = require("./helperRun");
+const sceneModel = require("./sceneModel");
+const sceneEdits = require("./sceneEdits");
+const sceneDocument = require("./sceneDocument");
 const sceneMenu = require("./sceneMenu");
 const properties = require("./propertiesView");
 const recentScenes = require("./recentScenes");
@@ -44,20 +49,15 @@ const VIEW_TYPE = "okami.sceneEditor";
 /** Said when an edit is refused because the scene is playing. */
 const PLAYING = "The scene is playing: stop it (■ in the scene editor's toolbar) to edit it.";
 
-/** Typing in the text editor beside it: send the text once it pauses this long. */
-const SEND_MS = 40;
-/** A value changed in the Properties tab: drawn at once, written to the file once changes pause this long (one undo step per drag). */
-const COMMIT_MS = 400;
-
 /**
  * An open scene editor, as the Scene panel (sceneTree.js) sees it.
  * @typedef {{
- *   document: vscode.TextDocument,
+ *   document: sceneDocument.SceneDocument,
  *   panel: vscode.WebviewPanel,
  *   selected: number | null,
  *   selection: number[],
- *   made: { ref: import("./sceneText").MadeRef, components: import("./sceneText").ComponentText[] } | null,
- *   madeList: { made: import("./sceneText").MadeRef, parent?: string }[],
+ *   made: { ref: import("./sceneModel").MadeRef, components: import("./sceneCopy").ComponentText[] } | null,
+ *   madeList: { made: import("./sceneModel").MadeRef, parent?: string }[],
  *   voxelKinds: string[],
  *   voxelIcons: { kind: string, image: string, part?: number[] }[],
  *   voxelSets: { name: string, kinds: string[] }[],
@@ -67,7 +67,7 @@ const COMMIT_MS = 400;
  *   pickKind: (kind: string) => void,
  *   iconFile: (image: string) => string | null,
  *   select: (index: number | null) => void,
- *   selectMade: (ref: import("./sceneText").MadeRef) => void,
+ *   selectMade: (ref: import("./sceneModel").MadeRef) => void,
  *   showProperties: () => void,
  *   selectMany: (indices: number[], active: number | null, face?: string | null, elements?: CsgElement[]) => void,
  *   face: string | null,
@@ -75,14 +75,14 @@ const COMMIT_MS = 400;
  *   csgMode: string,
  *   csgGeometry: boolean,
  *   faceTypeNames: () => string[],
- *   objectBrushes: () => { number: number, label: string, type: string, material: string | null }[],
+ *   materialPaths: () => string[],
  *   applyFaceBrush: (kind: string, remove: boolean) => Promise<void>,
- *   edit: (after: string) => Promise<boolean>,
+ *   run: (ask: (session: import("./sceneSession").SceneSession) => Promise<any>) => Promise<any>,
  *   time: number,
  *   animation: string,
  *   setTime: (seconds: number, animation?: string) => void,
  *   showLayers: (layers: { animation: string, time: number, weight: number }[]) => void,
- *   change: (make: (text: string) => string | null) => Promise<boolean>,
+ *   change: (make: (copy: import("./sceneCopy").SceneCopy) => import("./sceneCopy").EditChange[] | null) => Promise<boolean>,
  *   history: (command: "undo" | "redo") => Promise<void>,
  *   playing: boolean,
  *   behaviourBlocks: any[] | null,
@@ -127,17 +127,16 @@ function register(context, log) {
   context.subscriptions.push(
     vscode.window.registerCustomEditorProvider(
       VIEW_TYPE,
-      {
-        resolveCustomTextEditor(document, panel) {
-          const at = projects.locateContent(document.uri.fsPath);
-          if (!at) {
-            panel.webview.html = notInProject(document.uri.fsPath);
-            return;
-          }
-          attach(context, panel, document, at.dir, at.rel, at.file, log);
-          recentScenes.record(document.uri.fsPath);
-        },
-      },
+      sceneDocument.provider((document, panel) => {
+        const at = projects.locateContent(document.uri.fsPath);
+        if (!at) {
+          panel.webview.html = notInProject(document.uri.fsPath);
+          return;
+        }
+        document.path = at.file;
+        attach(context, panel, document, at.dir, at.rel, at.file, log);
+        recentScenes.record(document.uri.fsPath);
+      }),
       // Its frames and camera kept while the tab is hidden.
       { webviewOptions: { retainContextWhenHidden: true }, supportsMultipleEditorsPerDocument: false },
     ),
@@ -154,7 +153,6 @@ function notInProject(file) {
 <p>To see its TOML: <b>Reopen Editor With… → Text Editor</b> (the editor's <b>⋯</b> menu).</p></body></html>`;
 }
 
-/** @param {vscode.TextDocument} document: its text with `\n` line ends. */
 /**
  * A vertex, edge or face of a CSG primitive selected in brush mode
  * (Shift-click): the file's entity of the primitive and which part.
@@ -171,15 +169,16 @@ function validElements(list) {
   );
 }
 
-function textOf(document) {
-  return document.getText().replace(/\r\n/g, "\n");
+/** The scene's own tables `names` (none said: all of them) as text (sceneCopy.js). @param {sceneDocument.SceneDocument} document @param {string[]} [names] */
+function partsOf(document, names) {
+  return document.session.copy?.partsText(names) ?? "";
 }
 
 /**
  * Run the scene editor in `panel` for `document`, the scene `file` (its
  * path in project `dir`'s content folder `rel`).
  * @param {vscode.ExtensionContext} context @param {vscode.WebviewPanel} panel
- * @param {vscode.TextDocument} document @param {string} dir @param {string} rel @param {string} file
+ * @param {sceneDocument.SceneDocument} document @param {string} dir @param {string} rel @param {string} file
  * @param {vscode.OutputChannel} log
  */
 function attach(context, panel, document, dir, rel, file, log) {
@@ -190,6 +189,9 @@ function attach(context, panel, document, dir, rel, file, log) {
   panel.webview.options = { enableScripts: true, localResourceRoots: [media] };
   /** @param {any} message */
   const post = (message) => panel.webview.postMessage(message);
+  const { session } = document;
+  /** Whether the scene has entity `id`. @param {any} id */
+  const has = (id) => session.copy?.entities.has(id) ?? false;
   let disposed = false;
   /** Drops asked about (`place`), and answered (`placed`): a helper that never answers is said. */
   let dropsAsked = 0;
@@ -230,8 +232,10 @@ function attach(context, panel, document, dir, rel, file, log) {
   /** @type {Record<string, Record<string, string[]>>} */
   let choices = {};
   /** Its components' fields' defaults (what Properties shows for fields the file leaves out). */
-  /** @type {Record<string, import("./sceneText").FieldDefault[]>} */
+  /** @type {Record<string, import("./sceneModel").FieldDefault[]>} */
   let defaults = {};
+  /** The scene's particle effects' settings, by path (`effects`): shown under their emitters. @type {Record<string, import("./sceneModel").EffectInfo>} */
+  let effects = {};
   /** Its components' fields a tool writes (Properties leaves them out). @type {Record<string, string[]>} */
   let toolFields = {};
   // The project's collision layers (names, each one's row of the matrix)
@@ -243,7 +247,7 @@ function attach(context, panel, document, dir, rel, file, log) {
   /**
    * The selected override's components as the world has them (the
    * helper's `made_components`): the brush's are shown too.
-   * @type {{ entity: number, components: import("./sceneText").ComponentText[] } | null}
+   * @type {{ entity: number, components: import("./sceneCopy").ComponentText[] } | null}
    */
   let brushComponents = null;
   /**
@@ -252,27 +256,11 @@ function attach(context, panel, document, dir, rel, file, log) {
    * @returns {import("./brushTypes").BrushType[]}
    */
   const faceTypes = () =>
-    brushTypes.brushTypes(dir, sceneText.helperRun(dir), () => !disposed && showEntity(), {
+    brushTypes.brushTypes(dir, helperRun(dir), () => !disposed && showEntity(), {
       log: (/** @type {string} */ line) => log.appendLine(line),
     }).faceTypes;
-  /** `text` with entity `index`'s `component` copied whole from what its brush made, if the file doesn't write it. @param {string} text @param {number} index @param {string} component */
-  const withBrushCopy = (text, index, component) => {
-    if (!brushComponents || brushComponents.entity !== index) return text;
-    const entity = sceneText.entities(text)[index];
-    const made = brushComponents.components.find((c) => c.name === component);
-    if (!entity || !made || entity.components.includes(component)) return text;
-    return sceneText.addComponent(text, index, component, made.text) ?? text;
-  };
   /** @type {string | null} */
   let loadError = null;
-  /**
-   * Values changed in the Properties tab and not yet in the document: the
-   * text with them (sent to the helper, written after COMMIT_MS).
-   * @type {string | null}
-   */
-  let pending = null;
-  /** @type {NodeJS.Timeout | undefined} */
-  let commitTimer;
   /** This tab's Properties source (propertiesView.js). */
   /** @type {{ key: string, state: any, handle: (message: any) => void, undo: () => void, redo: () => void }} */
   const source = {
@@ -392,25 +380,20 @@ function attach(context, panel, document, dir, rel, file, log) {
       properties.follow(source);
       properties.reveal();
     },
-    // The whole text replaced, as one edit (one Ctrl+Z), unsaved. Not
-    // while the scene plays (locked until it stops).
-    async edit(after) {
-      if (textOf(document) === after) return true;
+    // Something asked of the scene, if it can be edited now. Not while it
+    // plays (locked until it stops).
+    async run(ask) {
       if (editor.playing) {
         vscode.window.showInformationMessage(PLAYING);
-        return false;
+        return null;
       }
-      const edit = new vscode.WorkspaceEdit();
-      edit.replace(document.uri, new vscode.Range(document.positionAt(0), document.positionAt(document.getText().length)), after);
-      const done = await vscode.workspace.applyEdit(edit);
-      if (!done) log.appendLine(`scene editor: ${file}: couldn't change the file`);
-      return done;
+      return ask(session);
     },
     // The playhead, in the Timeline's animation: the helper draws that
     // animation's tracks at it (the others at the file's values), and
     // animated values are keyed there.
     time: 0,
-    animation: sceneText.MAIN,
+    animation: sceneModel.MAIN,
     setTime(seconds, animation = editor.animation) {
       if (!Number.isFinite(seconds) || seconds < 0 || typeof animation !== "string" || animation === "") return;
       // After a preview's layers, the playhead again even if it hasn't moved.
@@ -429,18 +412,18 @@ function attach(context, panel, document, dir, rel, file, log) {
       layered = true;
       if (helper && ready) helper.send({ type: "layers", layers });
     },
-    // The palette's tiles for a CSG object: its own palette's brushes, and
-    // the face brush types to start another from (a material also reaches
-    // it by a drop on a face).
+    // The palette's tiles for a CSG object: the game's face brush types,
+    // and the materials the object is finished with (its own brush's and
+    // its faces'; another reaches it by a drop on a face).
     faceTypeNames: () =>
       brushTypes
-        .brushTypes(dir, sceneText.helperRun(dir), () => {
+        .brushTypes(dir, helperRun(dir), () => {
           if (disposed) return;
           showEntity();
           if (current === editor) changed.fire(undefined); // the palette too
         }, { log: (/** @type {string} */ line) => log.appendLine(line) })
         .faceTypes.map((t) => t.name),
-    objectBrushes: () => sceneText.csgBrushes(pending ?? textOf(document), editor.selected, file),
+    materialPaths: () => sceneModel.csgMaterials(session.copy, editor.selected, file),
     // A palette tile clicked in brush mode on a CSG object: the faces
     // selected (Shift-click) finished with its brush, or (`remove`) their
     // brushes taken away; one edit.
@@ -453,18 +436,12 @@ function attach(context, panel, document, dir, rel, file, log) {
         return;
       }
       const brush = remove ? null : palette.faceBrushOf(kind, file);
-      if (!remove && brush === null) return;
-      const done = await editor.change((text) => sceneText.setFaceBrushes(text, faces, brush));
-      if (done) return;
-      // (A number key's, bound at another object.)
-      if (typeof brush === "number") vscode.window.showInformationMessage(`This object's palette has no brush ${brush}.`);
-      else notify.errors().error(`faces ${file}`, `couldn't write the faces' brushes into ${path.basename(file)}.`);
+      if (!remove && !brush) return;
+      await editor.change((copy) => sceneEdits.setFaceBrushes(copy, faces, brush));
     },
-    // An edit made from the text as it is (Properties' changes written first); false if `make` can't.
+    // An edit, made from the scene as it is then (`make`: null if it can't be).
     async change(make) {
-      await commit();
-      const after = make(textOf(document));
-      return after !== null && editor.edit(after);
+      return (await editor.run((session) => session.edit(make))) === true;
     },
     history: (command) => history(command),
     // Playing (the toolbar's ▶; the helper said so): edits wait for Stop.
@@ -505,7 +482,7 @@ function attach(context, panel, document, dir, rel, file, log) {
   // The content folder, for asset fields and their pickers: listed now and
   // again a little after it changes (this scene as it is in the editor).
   const sendAssets = () => {
-    properties.setContext(source, assetListing.assets(contentRoot, out, { file, text: textOf(document) }));
+    properties.setContext(source, assetListing.assets(contentRoot, out, { file, text: partsOf(document) }));
   };
   sendAssets();
   const assetsWatch = assetListing.watch(contentRoot, out, sendAssets);
@@ -534,29 +511,25 @@ function attach(context, panel, document, dir, rel, file, log) {
     return { entity: faces[0].entity, face: /** @type {string} */ (faces[0].face) };
   };
 
-  /** The selected entity, as the text has it (changes not yet written included), to the Properties tab. */
+  /** The selected entity, as the scene has it, to the Properties tab. */
   const showEntity = () => {
-    const text = pending ?? textOf(document);
-    let own = editor.selected === null ? null : sceneText.entityModel(text, editor.selected, editor.animation, defaults);
+    const { copy } = session;
+    /** @type {any} */
+    let own = sceneModel.entityModel(copy, editor.selected, editor.animation, defaults);
     // A face selected in geometry edit: its brush, first.
     const at = selectedFace();
-    const face = own && at ? sceneText.faceModel(text, at.entity, at.face, faceTypes()) : null;
+    const face = copy && own && at ? sceneModel.faceModel(copy, at.entity, at.face, faceTypes()) : null;
     if (own && face) own = { ...own, components: [face, ...own.components] };
     const model = editor.made
-      ? sceneText.madeModel(
-          editor.made.ref,
-          editor.made.components,
-          defaults,
-          (sceneText.entities(text)[editor.made.ref.grid] || { name: null }).name,
-        )
+      ? sceneModel.madeModel(copy, editor.made.ref, editor.made.components, defaults)
       : own && brushComponents && brushComponents.entity === editor.selected
-        ? sceneText.withBrushComponents(own, brushComponents.components, defaults)
+        ? sceneModel.withBrushComponents(own, brushComponents.components, defaults)
         : own;
     const state = {
       type: "entity",
       source: source.key,
       model: model && {
-        ...sceneText.withLayers(withChoices(sceneText.withoutToolFields(model, toolFields), choices), layerFields, collisionLayers),
+        ...sceneModel.withLayers(withChoices(sceneModel.withEffects(sceneModel.withoutToolFields(model, toolFields), effects, file), choices), layerFields, collisionLayers),
         file: path.basename(file),
         scene: file,
         available: components,
@@ -569,9 +542,6 @@ function attach(context, panel, document, dir, rel, file, log) {
     properties.update(source, state);
   };
 
-  const sendScene = () => {
-    if (helper && ready) helper.send({ type: "scene", text: textOf(document) });
-  };
   const start = () => {
     if (helper || disposed) return;
     ready = false;
@@ -581,11 +551,12 @@ function attach(context, panel, document, dir, rel, file, log) {
     // engine shows under Workstreams through its pipes.
     const handle = sharedHelper.attach({
       key: path.resolve(dir),
-      run: sceneText.helperRun(dir),
+      run: helperRun(dir),
       path: file,
       start: materialPreview.startPreview,
       onEvent: (/** @type {any} */ event) => {
         if (helper !== handle || disposed || !event) return;
+        session.event(event);
         switch (event.type) {
           case "ready":
             ready = true;
@@ -614,9 +585,10 @@ function attach(context, panel, document, dir, rel, file, log) {
             choices = event.choices && typeof event.choices === "object" ? event.choices : {};
             defaults = event.defaults && typeof event.defaults === "object" ? event.defaults : {};
             toolFields = event.tool_fields && typeof event.tool_fields === "object" ? event.tool_fields : {};
-            collisionLayers = sceneText.layersInfo(event.collision_layers);
+            collisionLayers = sceneModel.layersInfo(event.collision_layers);
             layerFields = event.layer_fields && typeof event.layer_fields === "object" ? event.layer_fields : {};
             brushComponents = null; // the new helper says them again
+            effects = {};
             loadError = null;
             notify.errors().settled(`scene ${file}`);
             // The game's own blocks and tags, for the Behaviours view.
@@ -641,7 +613,7 @@ function attach(context, panel, document, dir, rel, file, log) {
             if (csgEdit) handle.send(csgEdit);
             if (paint) handle.send(paint);
             if (!panel.visible) handle.send({ type: "visible", on: false });
-            sendScene();
+            document.open((command) => handle.send(command));
             // Always: without it the helper draws every animation's
             // tracks, while a gizmo move is keyed only into the Timeline's
             // animation (else written as the entity's own value, which
@@ -653,17 +625,6 @@ function attach(context, panel, document, dir, rel, file, log) {
                 : selectCommand(),
             );
             break;
-          case "moved":
-            // One per entity a drag moved, all but the last `more`: one edit.
-            movedBatch.push(event);
-            if (!event.more) moved(movedBatch.splice(0));
-            break;
-          case "reshaped":
-          case "resized":
-            // Geometry edit pushed a face or moved vertices: one per primitive, all but the last `more`: one edit.
-            resizedBatch.push(event);
-            if (!event.more) resized(resizedBatch.splice(0));
-            break;
           case "made_components":
             // The selected override's components (the brush's too), for Properties.
             if (Number.isInteger(event.entity) && Array.isArray(event.components)) {
@@ -672,36 +633,30 @@ function attach(context, panel, document, dir, rel, file, log) {
             }
             break;
           case "placed": {
-            // Where a drop lands (asked by `asset_drop`): made in the text, selected.
+            // Where a drop lands (asked by `asset_drop`): made there, selected.
             dropsAnswered += 1;
             const drop = drops.shift();
             if (!drop || !Array.isArray(event.point)) break;
-            const entity = Number.isInteger(event.entity) ? event.entity : null;
-            /** @type {number | null} */
-            let index = null;
-            /** @type {string | null} */
-            let problem = null;
-            editor
-              .change((text) => {
-                const result =
-                  drop.kind === "add"
-                    ? sceneText.addAt(text, { what: drop.what || "", path: drop.path, point: event.point, file, entity })
-                    : sceneText.dropAsset(text, { ...drop, point: event.point, entity, file, face: typeof event.face === "string" ? event.face : null });
-                if ("error" in result) {
-                  problem = result.error;
-                  return null;
-                }
-                index = result.index;
-                return result.text;
-              })
-              .then((done) => {
-                if (done && index !== null) {
-                  // A prefab placed: first among the menu's prefabs.
-                  if (drop.path && drop.path.endsWith(".prefab.toml")) sceneMenu.recordPrefab(path.join(contentRoot, ...drop.path.split("/")));
-                  editor.select(index);
-                  picked.fire({ editor, index });
-                } else if (problem) vscode.window.showInformationMessage(problem);
-              });
+            /** @type {{ changes: import("./sceneCopy").EditChange[], select: number } | { error: string } | null} */
+            let made = null;
+            const make = (/** @type {import("./sceneCopy").SceneCopy} */ copy) => {
+              const at = { point: event.point, entity: has(event.entity) ? event.entity : null, file };
+              made =
+                drop.kind === "add"
+                  ? sceneEdits.addAt(copy, { what: drop.what || "", path: drop.path, ...at })
+                  : sceneEdits.dropAsset(copy, { kind: drop.kind, path: drop.path || "", face: typeof event.face === "string" ? event.face : null, ...at });
+              return "error" in made ? null : made.changes;
+            };
+            editor.change(make).then((done) => {
+              if (!made) return;
+              if ("error" in made) vscode.window.showInformationMessage(made.error);
+              else if (done) {
+                // A prefab placed: first among the menu's prefabs.
+                if (drop.path && drop.path.endsWith(".prefab.toml")) sceneMenu.recordPrefab(path.join(contentRoot, ...drop.path.split("/")));
+                editor.select(made.select);
+                picked.fire({ editor, index: made.select });
+              }
+            });
             break;
           }
           case "brush_sets": {
@@ -751,16 +706,30 @@ function attach(context, panel, document, dir, rel, file, log) {
           }
           case "error":
             loadError = typeof event.message === "string" ? event.message : null;
-            // A notification, if it's still wrong in a moment (typing the
-            // text is wrong at almost every keystroke); once per error.
+            // A notification, if it's still wrong in a moment; once per error.
             if (loadError !== null) notify.errors().later(`scene ${file}`, `${path.basename(file)}: ${loadError}`, ERROR_DELAY_MS);
+            break;
+          case "effects":
+            // The scene's effects' settings, loaded or changed.
+            effects = event.effects && typeof event.effects === "object" ? event.effects : {};
+            showEntity();
             break;
           case "collision_layers":
             // The config's layers edited: offered at once.
-            collisionLayers = sceneText.layersInfo(event.collision_layers);
+            collisionLayers = sceneModel.layersInfo(event.collision_layers);
             showEntity();
             break;
-          case "loaded":
+          case "scene_changed": {
+            // What a brush made, edited: its override is selected instead.
+            const added = editor.made && (event.spawned || []).find((/** @type {number} */ id) =>
+              event.entities.some((/** @type {any} */ e) => e.id === id && e.components.some((/** @type {any} */ c) => c.name === "BrushOverride")));
+            if (Number.isInteger(added)) {
+              editor.select(added);
+              picked.fire({ editor, index: added });
+            }
+            break;
+          }
+          case "scene_opened":
             notify.errors().settled(`scene ${file}`);
             if (loadError !== null) {
               loadError = null;
@@ -773,20 +742,8 @@ function attach(context, panel, document, dir, rel, file, log) {
           case "dumped":
             if (typeof event.text === "string") saveDump(document.uri, event.text, event.warnings);
             break;
-          case "voxels_painted":
-            // The painting tool's cells, written into the grid (one edit each:
-            // undone a stroke at a time). Drawn already: the helper has them.
-            // Overrides of cells it erased or repainted go in the same edit.
-            if (Number.isInteger(event.grid)) {
-              const gone = Array.isArray(event.gone) ? event.gone.filter((i) => Number.isInteger(i) && i !== event.grid) : [];
-              editor.change((text) => {
-                const component = event.component === "PixelGrid" ? "PixelGrid" : "VoxelGrid";
-                const painted = sceneText.setVoxels(text, event.grid, event.palette, event.cells, component);
-                return painted === null || !gone.length ? painted : sceneText.deleteEntity(painted, gone);
-              });
-            }
-            break;
           case "stopped":
+            session.stop();
             helper = undefined;
             ready = false;
             editor.madeList = [];
@@ -803,275 +760,72 @@ function attach(context, panel, document, dir, rel, file, log) {
     helper = handle;
   };
   const stop = () => {
+    session.stop();
     const handle = helper;
     helper = undefined;
     ready = false;
     if (handle) handle.stop();
   };
 
-  /** `moved` events of a drag still coming (`more`). @type {any[]} */
-  const movedBatch = [];
-  /** `resized` events of a drag still coming (`more`). @type {any[]} */
-  const resizedBatch = [];
-
   /**
-   * Geometry edit let go of a face it pushed or vertices it moved: each
-   * primitive's new shape (a box's or wedge's size and translation, or a
-   * mesh) into the text, as one edit (one Ctrl+Z).
-   * @param {any[]} events
+   * A change made in the Properties tab to entity `id` (crates/okami-webview/src/entity.rs,
+   * `EntityChange`), one step to undo; a value dragged, one for the whole drag.
+   * @param {number} id @param {any} change
    */
-  const resized = async (events) => {
-    const vector = (/** @type {any} */ v) => Array.isArray(v) && v.length === 3 && v.every(Number.isFinite);
-    await commit(); // values from the Properties tab first
-    let text = textOf(document);
-    for (const event of events) {
-      if (!Number.isInteger(event.entity)) continue;
-      if (event.type === "reshaped") {
-        const after = sceneText.setCsgMesh(text, event.entity, event.vertices, event.faces, event.names, event.made);
-        if (after === null) log.appendLine(`scene editor: ${file}: primitive ${event.entity} not reshaped`);
-        else text = after;
-        continue;
-      }
-      if (!vector(event.size) || !vector(event.translation)) continue;
-      const after = sceneText.setCsgSize(text, event.entity, event.shape, event.size, event.translation);
-      if (after === null) {
-        log.appendLine(`scene editor: ${file}: no primitive ${event.entity} to resize`);
-        continue;
-      }
-      text = after;
-    }
-    await editor.edit(text);
+  const change = async (id, change) => {
+    if (!Number.isInteger(id) || !change || typeof change.kind !== "string") return;
+    /** Why it can't be. @type {string | null} */
+    let problem = null;
+    const { made } = editor;
+    const context = {
+      animation: editor.animation,
+      time: editor.time,
+      defaults,
+      effects,
+      brush: !made && brushComponents?.entity === id ? brushComponents.components : [],
+      firstEffect: () => sceneMenu.listEffects(contentRoot)[0],
+      face: selectedFace(),
+    };
+    /** @param {import("./sceneCopy").SceneCopy} copy */
+    const make = (copy) => {
+      // An entity a brush made: its override added, changed; selected once it's told.
+      const changes = made
+        ? sceneEdits.madeChange(copy, made.ref, made.components, change, context)
+        : sceneEdits.propertyChange(copy, id, change, context);
+      if (Array.isArray(changes)) return changes;
+      problem = changes && changes.error;
+      return null;
+    };
+    // (Of what a brush made, the first change makes the override: a step of its own.)
+    const drag = made ? undefined : change.kind === "set" ? `${id} ${change.component} ${change.key}` : change.kind === "behaviours" ? `${id} behaviours` : undefined;
+    const done = await editor.run((session) => session.edit(make, drag));
+    if (problem !== null) vscode.window.showWarningMessage(problem);
+    if (!done) showEntity(); // the view's own copy back to the scene's
   };
 
   /**
-   * The gizmo let go: what it changed of each entity it moved
-   * (`translation`, `rotation_degrees` or `scale`) into the text, as one
-   * edit (one Ctrl+Z).
-   * @param {any[]} events
-   */
-  const moved = async (events) => {
-    const vector = (/** @type {any} */ v) => Array.isArray(v) && v.length === 3 && v.every(Number.isFinite);
-    await commit(); // values from the Properties tab first
-    let text = textOf(document);
-    /** An override written for a moved entity a brush made: selected after. @type {number | null} */
-    let overridden = null;
-    for (const event of events) {
-      let index = event.entity;
-      /** @type {any} */
-      const change = {};
-      for (const key of ["translation", "rotation_degrees", "scale"]) if (vector(event[key])) change[key] = event[key];
-      if (!Number.isInteger(index) || Object.keys(change).length === 0) continue;
-      if (event.made && typeof event.made === "object") {
-        // A brush's entity: written as an override of it (its Transform as it was, then moved).
-        const components = editor.made ? editor.made.components : [];
-        const added = sceneText.addOverride(text, event.made, components, ["Transform"]);
-        if (!added) continue;
-        text = added.text;
-        index = added.index;
-        overridden = index;
-      }
-      // An animated value is keyed at the playhead instead.
-      const entity = sceneText.entities(text)[index];
-      const animated = sceneText.trackFields(text, entity ? entity.name : null, editor.animation);
-      for (const key of Object.keys(change)) {
-        if (!entity || entity.name === null || !animated.has(`Transform.${key}`)) continue;
-        const keyed = sceneText.keyTrack(text, editor.animation, entity.name, `Transform.${key}`, editor.time, change[key]);
-        if (keyed !== null) {
-          text = keyed;
-          delete change[key];
-        }
-      }
-      if (Object.keys(change).length) text = withBrushCopy(text, index, "Transform");
-      const after = Object.keys(change).length ? sceneText.setTransform(text, index, change) : text;
-      if (after === null) {
-        log.appendLine(`scene editor: ${file}: no entity ${index} to move`);
-        continue;
-      }
-      text = after;
-    }
-    if ((await editor.edit(text)) && overridden !== null) {
-      editor.select(overridden);
-      picked.fire({ editor, index: overridden });
-    }
-  };
-
-  /** Write the changes waiting in `pending` into the document (one edit). */
-  const commit = async () => {
-    clearTimeout(commitTimer);
-    const text = pending;
-    pending = null;
-    if (text !== null) await editor.edit(text);
-  };
-
-  /**
-   * A change made in the Properties tab to entity `index` (crates/okami-webview/src/entity.rs,
-   * `EntityChange`): a value is drawn at once and written once changes pause; the rest are
-   * written at once.
-   * @param {number} index @param {any} change
-   */
-  const change = async (index, change) => {
-    if (!Number.isInteger(index) || !change || typeof change.kind !== "string") return;
-    if (editor.playing) {
-      vscode.window.showInformationMessage(PLAYING);
-      showEntity(); // the form's own copy back
-      return;
-    }
-    if (editor.made) {
-      // An entity a brush made: its override written first (with the
-      // component edited, as it is), selected, then changed as any other.
-      const made = editor.made;
-      if (change.kind === "remove_component") {
-        vscode.window.showInformationMessage(`${made.ref.name} is the brush's: its components come from the brush.`);
-        showEntity();
-        return;
-      }
-      const carry = change.kind === "set" || change.kind === "key" ? [String(change.component)] : [];
-      const added = sceneText.addOverride(pending ?? textOf(document), made.ref, made.components, carry);
-      if (!added) {
-        showEntity();
-        return;
-      }
-      pending = added.text;
-      index = added.index;
-      editor.made = null;
-      editor.selected = index;
-      editor.selection = [index];
-      editor.elements = [];
-      if (helper && ready) helper.send({ type: "scene", text: added.text });
-      if (helper && ready) helper.send({ type: "select", entity: index, entities: [index] });
-      picked.fire({ editor, index });
-    }
-    let text = pending ?? textOf(document);
-    // The selected face's section: its brush, a line of the primitive's CsgShape.
-    if (typeof change.component === "string" && change.component.startsWith(sceneText.FACE_SECTION)) {
-      const face = change.component.slice(sceneText.FACE_SECTION.length);
-      // Written into the face's primitive (geometry edit selects its object).
-      const at = selectedFace();
-      if (at && at.face === face) index = at.entity;
-      const after =
-        change.kind === "set" && typeof change.key === "string"
-          ? sceneText.setFaceField(text, index, face, change.key, change.value)
-          : change.kind === "remove_component"
-            ? sceneText.setFaceBrush(text, index, face, null)
-            : null;
-      if (change.kind === "key") vscode.window.showInformationMessage("A face's brush isn't animated.");
-      if (after === null) {
-        if (change.kind !== "key") vscode.window.showWarningMessage(`The ${face} face's brush couldn't be written (are the faces, or the object's palette, written as one table?).`);
-        showEntity();
-        return;
-      }
-      pending = after;
-      if (helper && ready) helper.send({ type: "scene", text: after });
-      clearTimeout(commitTimer);
-      commitTimer = setTimeout(commit, COMMIT_MS);
-      return;
-    }
-    // A component an override has from its brush, not the file: copied whole first.
-    if ((change.kind === "set" || change.kind === "key") && typeof change.component === "string") {
-      text = withBrushCopy(text, index, change.component);
-    }
-    if (change.kind === "remove_component" && brushComponents && brushComponents.entity === index) {
-      const entity = sceneText.entities(text)[index];
-      if (entity && !entity.components.includes(String(change.component))) {
-        vscode.window.showInformationMessage(`${change.component} is the brush's: an override can't take it away.`);
-        showEntity();
-        return;
-      }
-    }
-    /** @type {string | null} */
-    let after = null;
-    switch (change.kind) {
-      case "set": {
-        if (change.value === null && typeof change.key === "string") {
-          // Taken out of the file (a mask back to the collision matrix's).
-          after = sceneText.removeComponentKey(text, index, String(change.component), change.key);
-          break;
-        }
-        const model = sceneText.entityModel(text, index, editor.animation, defaults);
-        const component = model && model.components.find((c) => c.name === change.component);
-        const field = component && component.fields.find((f) => f.key === change.key);
-        const value = sceneText.formatValue(change.value, field ? field.text : "");
-        if (value === null || typeof change.key !== "string") break;
-        after =
-          field && field.animated && model && model.name !== null
-            ? // Animated: keyed at the playhead, the entity's own value kept.
-              sceneText.keyTrack(text, editor.animation, model.name, `${change.component}.${change.key}`, editor.time, change.value)
-            : sceneText.setComponentKey(text, index, change.component, change.key, value);
-        if (after !== null) {
-          pending = after;
-          if (helper && ready) helper.send({ type: "scene", text: after });
-          clearTimeout(commitTimer);
-          commitTimer = setTimeout(commit, COMMIT_MS);
-        }
-        return;
-      }
-      case "behaviours": {
-        // The behaviours it runs (Properties' Behaviour section): drawn at once, written once changes pause.
-        after = sceneText.setBehaviours(text, index, change.runs);
-        if (after !== null) {
-          pending = after;
-          if (helper && ready) helper.send({ type: "scene", text: after });
-          clearTimeout(commitTimer);
-          commitTimer = setTimeout(commit, COMMIT_MS);
-        }
-        return;
-      }
-      case "rename":
-        after = typeof change.name === "string" ? sceneText.renameEntity(text, index, change.name.trim()) : null;
-        if (after === null) vscode.window.showWarningMessage(`"${change.name}" is empty or another entity's name.`);
-        break;
-      case "add_component":
-        after = sceneText.addComponent(text, index, String(change.component));
-        break;
-      case "remove_component":
-        after = sceneText.removeComponent(text, index, String(change.component));
-        break;
-      case "key": {
-        // The key button: the value keyed at the playhead (a new track if it has none).
-        const entity = sceneText.entities(text)[index];
-        if (entity && entity.name === null) {
-          vscode.window.showWarningMessage("Name the entity to animate it: tracks name their entity.");
-          break;
-        }
-        const field = `${change.component}.${change.key}`;
-        after = entity ? sceneText.keyTrack(text, editor.animation, entity.name || "", field, editor.time, change.value) : null;
-        if (after === null) vscode.window.showWarningMessage(`${field} can't be keyed: its track's keys aren't readable here.`);
-        break;
-      }
-    }
-    if (after === null) {
-      showEntity(); // the view's own copy back to the text's
-      return;
-    }
-    pending = after;
-    await commit();
-  };
-
-  /**
-   * Undo or redo in the Properties tab: the document's (VS Code runs it on
-   * the active editor, so this tab is shown first).
+   * Undo or redo in the Properties tab: VS Code's (it runs it on the active
+   * editor, so this tab is shown first).
    * @param {"undo" | "redo"} command
    */
   const history = async (command) => {
-    await commit();
     panel.reveal(panel.viewColumn, false);
     await vscode.commands.executeCommand(command);
   };
 
-  // The text changed (an edit here, an undo, the text editor): drawn as it is.
-  /** @type {NodeJS.Timeout | undefined} */
-  let sendTimer;
-  const onChange = vscode.workspace.onDidChangeTextDocument((event) => {
-    if (event.document !== document || disposed) return;
-    if (pending !== null && textOf(document) !== pending) {
-      // Edited elsewhere meanwhile (the text, the Scene panel): that wins.
-      clearTimeout(commitTimer);
-      pending = null;
+  // The scene changed (an edit here, a tool's, an undo, its file).
+  const onTold = document.onTold(() => {
+    if (disposed) return;
+    // What's selected may be gone.
+    const kept = editor.selection.filter(has);
+    if (kept.length < editor.selection.length) {
+      editor.selectMany(kept, editor.selected !== null && kept.includes(editor.selected) ? editor.selected : null);
     }
-    clearTimeout(sendTimer);
-    sendTimer = setTimeout(sendScene, SEND_MS);
     if (current === editor) changed.fire(undefined);
     showEntity();
+  });
+  const onRefused = document.onRefused((message) => {
+    vscode.window.showWarningMessage(`Couldn't do that: ${message}.`);
   });
 
   // Assets dragged onto the viewport (assetDrag.js).
@@ -1089,10 +843,8 @@ function attach(context, panel, document, dir, rel, file, log) {
       current = [...editors].pop();
       changed.fire(undefined);
     }
-    onChange.dispose();
-    clearTimeout(sendTimer);
-    // Values still waiting are written (the document outlives the tab).
-    commit();
+    onTold.dispose();
+    onRefused.dispose();
     assetsWatch.dispose();
     properties.forget(source);
     stop();
@@ -1106,7 +858,8 @@ function attach(context, panel, document, dir, rel, file, log) {
         return;
       case "restart":
         // Every tab's helper is this one's: started again for them all.
-        if (helper) helper.restart();
+        // (What isn't saved is kept for the new one.)
+        if (helper) Promise.all([...sceneDocument.documents].map((d) => d.keep())).then(() => helper && helper.restart());
         else start();
         return;
       case "show_properties":
@@ -1142,8 +895,9 @@ function attach(context, panel, document, dir, rel, file, log) {
       case "add_entity": {
         // Picked in the menu: placed on the ground under the click, as a drop is.
         const what = String(message.what || "");
-        const prefab = what === "prefab" && typeof message.path === "string" ? message.path : undefined;
-        if (what === "prefab" && !prefab) return;
+        const named = what === "prefab" || what === "particles";
+        const asset = named && typeof message.path === "string" ? message.path : undefined;
+        if (named && !asset) return;
         if (editor.playing) {
           vscode.window.showInformationMessage(PLAYING);
           return;
@@ -1152,7 +906,7 @@ function attach(context, panel, document, dir, rel, file, log) {
           vscode.window.showInformationMessage("The scene editor's helper isn't running yet: try again once the scene shows.");
           return;
         }
-        drops.push({ kind: "add", what, path: prefab });
+        drops.push({ kind: "add", what, path: asset });
         helper.send({ type: "place", x: Number(message.x) || 0, y: Number(message.y) || 0 });
         return;
       }
@@ -1186,7 +940,7 @@ function attach(context, panel, document, dir, rel, file, log) {
       case "face-brush-key": {
         // Face mode: a number key, the palette's brush of that number on the selected face.
         const kind = paletteKeys[String(message.digit)];
-        if (typeof kind === "string" && palette.isFaceKind(kind)) void editor.applyFaceBrush(kind, false);
+        if (typeof kind === "string" && /^(type|material):/.test(kind)) void editor.applyFaceBrush(kind, false);
         else vscode.window.showInformationMessage(`No face brush has the number ${message.digit}: hover a Brush Palette tile and press it to give it.`);
         return;
       }
@@ -1428,4 +1182,4 @@ function pageHtml(webview, media) {
 </html>`;
 }
 
-module.exports = { register, VIEW_TYPE, currentEditor, onDidChange: changed.event, onDidPick: picked.event, textOf, setPaletteKeys };
+module.exports = { register, VIEW_TYPE, currentEditor, onDidChange: changed.event, onDidPick: picked.event, partsOf, setPaletteKeys };

@@ -5,17 +5,17 @@
 // graph canvas. It shows the active scene editor's machines
 // (sceneEditor.js `currentEditor`) and previews them: it runs the machine
 // itself and sends what to show each frame, which the scene editor's
-// helper draws. What it changes comes back by kind and is made here, in
-// the scene's text (sceneText.js `editMachine`), as one edit of the scene
-// editor's document (its undo, its save). The selected state or
+// helper draws. What it changes comes back by kind and is asked
+// of the helper, which makes it (okami-editor `scene::machines`), as one
+// edit of the scene editor's document (its undo, its save). The selected state or
 // transition is shown in the Properties view, whose changes come back here.
 //
-//   State Machines ──machine_edit { edit }──▶ sceneText.editMachine
+//   State Machines ──machine_edit { edit }──▶ the helper's `machine` change
 //                  ──layers { layers }──────▶ the editor's helper: these animations, blended (a preview's frame)
 //                  ──time { seconds, animation }─▶ the playhead again (the preview stopped)
 //                  ──select { item? }───────▶ the Properties view (a form for it; its machine_edit back here)
 //                  ──undo · redo────────────▶ the scene editor's undo
-//                  ◀─scene { file, text, time, animation } · clear── whenever the editor or its text changes
+//                  ◀─scene { file, text, time, animation } · clear── whenever the editor or its scene changes (`text`: its machines and animations)
 "use strict";
 
 const vscode = require("vscode");
@@ -23,8 +23,10 @@ const path = require("path");
 const { webviewHtml } = require("./webviewHtml");
 const sceneEditor = require("./sceneEditor");
 const sceneParts = require("./sceneParts");
-const sceneText = require("./sceneText");
 const properties = require("./propertiesView");
+
+/** The scene's own tables it shows. */
+const PARTS = ["machine", "state", "transition", "timeline", "animation", "track"];
 
 /**
  * Register the State Machines view (at activation).
@@ -63,7 +65,7 @@ function attach(view, log) {
       return;
     }
     const file = path.basename(editor.document.uri.fsPath);
-    post({ type: "scene", file, text: sceneEditor.textOf(editor.document), time: editor.time, animation: editor.animation });
+    post({ type: "scene", file, text: sceneEditor.partsOf(editor.document, PARTS), time: editor.time, animation: editor.animation });
     // What the content browser asked to see, once this scene is shown.
     const asked = ready ? sceneParts.take("machine", editor.document.uri.fsPath) : null;
     if (asked !== null) post({ type: "show", name: asked });
@@ -76,8 +78,8 @@ function attach(view, log) {
   const edit = async (edit) => {
     const editor = sceneEditor.currentEditor();
     if (!editor) return;
-    const done = await editor.change((text) => sceneText.editMachine(text, edit));
-    if (!done) send(); // the view's own copy back to the text's
+    const done = await editor.change(() => [{ change: "machine", edit }]);
+    if (!done) send(); // the view's own copy back to the scene's
   };
 
   // The selected state or transition, in the Properties view.

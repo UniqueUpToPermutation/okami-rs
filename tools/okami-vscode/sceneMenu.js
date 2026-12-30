@@ -1,11 +1,11 @@
 // @ts-check
 // The scene editor's viewport menu (a right click that doesn't drag,
 // media/sceneView.js): Add Entity ▸ Light (▸ Directional, Point), Camera, Voxel Grid, Pixel Grid,
-// CSG (▸ Object, Box, Wedge),
+// Particles (▸ the project's effects), CSG (▸ Object, Box, Wedge),
 // and prefabs, the ones placed lately first (this window's project:
 // workspaceState), then the content folder's others. What's picked is
 // placed on the ground under the click, as a drop is (`place` → `placed`,
-// sceneText.addAt).
+// sceneEdits.addAt).
 "use strict";
 
 const fs = require("fs");
@@ -17,12 +17,16 @@ const { sceneStem } = require("./sceneFiles");
 const KEY = "okami.recentPrefabs";
 /** Prefabs the menu offers at most. */
 const MAX_ITEMS = 12;
+/** Effects it offers at most (the others: dragged from the content browser). */
+const MAX_EFFECTS = 24;
+const PREFAB = ".prefab.toml";
+const EFFECT = ".particles.toml";
 /** Folders not searched for prefabs. */
 const SKIP = new Set(["node_modules", "target"]);
 
 /**
  * What Add Entity makes, besides prefabs: the menu's label and
- * `sceneText.addAt`'s `what`, or a submenu of such (`items`).
+ * `sceneEdits.addAt`'s `what`, or a submenu of such (`items`).
  * @type {{ label: string, what?: string, items?: { what: string, label: string }[] }[]}
  */
 const KINDS = [
@@ -49,12 +53,12 @@ const KINDS = [
 ];
 
 /**
- * Every `.prefab.toml` under the content folder `root`, relative and `/`
- * separated, sorted (hidden folders skipped).
- * @param {string} root
+ * Every file ending in `suffix` under the content folder `root`, relative
+ * and `/` separated, sorted (hidden folders skipped).
+ * @param {string} root @param {string} suffix
  * @returns {string[]}
  */
-function listPrefabs(root) {
+function listFiles(root, suffix) {
   /** @type {string[]} */
   const found = [];
   /** @param {string} dir @param {string} rel @param {number} depth */
@@ -70,13 +74,34 @@ function listPrefabs(root) {
       const child = rel ? `${rel}/${entry.name}` : entry.name;
       if (entry.isDirectory()) {
         if (!SKIP.has(entry.name) && depth < 12) walk(path.join(dir, entry.name), child, depth + 1);
-      } else if (entry.name.endsWith(".prefab.toml")) {
+      } else if (entry.name.endsWith(suffix)) {
         found.push(child);
       }
     }
   };
   walk(root, "", 0);
   return found.sort();
+}
+
+/** The content folder's prefabs. @param {string} root */
+const listPrefabs = (root) => listFiles(root, PREFAB);
+/** Its particle effects. @param {string} root */
+const listEffects = (root) => listFiles(root, EFFECT);
+
+/**
+ * Particles ▸ the effects `found` (paths in the content folder), by name,
+ * their folders beside them; none: a row saying so.
+ * @param {string[]} found
+ * @returns {{ label: string, items: { what?: string, label: string, detail?: string, path?: string }[] }}
+ */
+function effectItems(found) {
+  const items = found.slice(0, MAX_EFFECTS).map((p) => ({
+    what: "particles",
+    label: path.posix.basename(p, EFFECT),
+    detail: p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "",
+    path: p,
+  }));
+  return { label: "Particles", items: items.length ? items : [{ label: `No effects (${EFFECT.slice(1)} files) in the content folder` }] };
 }
 
 /**
@@ -124,11 +149,12 @@ function recordPrefab(file) {
 
 /**
  * What the menu shows for the scene `self` (its path in the content folder
- * `root`): the kinds and the prefabs.
+ * `root`): the kinds (Particles after Light) and the prefabs.
  * @param {string} root @param {string | null} self
  */
 function menu(root, self) {
-  return { kinds: KINDS, prefabs: prefabItems(recentPrefabs(), listPrefabs(root), root, self) };
+  const [light, ...others] = KINDS;
+  return { kinds: [light, effectItems(listEffects(root)), ...others], prefabs: prefabItems(recentPrefabs(), listPrefabs(root), root, self) };
 }
 
-module.exports = { register, menu, recordPrefab, listPrefabs, prefabItems, KINDS };
+module.exports = { register, menu, recordPrefab, listPrefabs, listEffects, effectItems, prefabItems, KINDS };

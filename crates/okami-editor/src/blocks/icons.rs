@@ -1,12 +1,12 @@
 //! [`Icons`]: sprites for what draws nothing of its own.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use okami_block::{Block, In, Io, Out, Ports};
 use okami_ecs::{EditorOnly, Entity, Parent, Query, Store, WorldTransform};
 use okami_preview::icons::EditorIcons;
 use okami_sim::brush::{PixelGrid, VoxelGrid};
-use okami_visual::{Camera, CameraQuery, EditorIcon, Icon, Light, glam::Vec3, sprite::SpriteDraw};
+use okami_visual::{Camera, CameraQuery, EditorIcon, Icon, Light, ParticleEmitter, glam::{Vec3, Vec4}, sprite::SpriteDraw};
 
 use super::{EDITED, Edited, ICONS, PLAY_PHASE, PerTab, Play};
 
@@ -14,33 +14,30 @@ use super::{EDITED, Edited, ICONS, PLAY_PHASE, PerTab, Play};
 /// Home the view is the camera's, its icon all over it.
 const CAMERA_ICON_NEAR: f32 = 1.5;
 
-/// What has an `EditorIcon`: whether it has a sprite, whether it's a camera.
-type Marked = Query<(EditorIcon, Option<SpriteDraw>, Option<Camera>)>;
-/// Lights: whether they have a sprite, or an `EditorIcon` of their own.
-type Lights = Query<(Light, Option<SpriteDraw>, Option<EditorIcon>)>;
-/// Cameras: where, their own icon, their sprite, whether the editor's.
-type Cameras = Query<(Camera, Option<WorldTransform>, Option<EditorIcon>, Option<SpriteDraw>, Option<EditorOnly>)>;
-/// Voxel grids: whether they have a sprite, or an `EditorIcon` of their own.
-type Grids = Query<(VoxelGrid, Option<SpriteDraw>, Option<EditorIcon>)>;
-/// Pixel grids, the same.
-type PixelGrids = Query<(PixelGrid, Option<SpriteDraw>, Option<EditorIcon>)>;
+/// Cameras: where, their own icon, whether the editor's.
+type Cameras = Query<(Camera, Option<WorldTransform>, Option<EditorIcon>, Option<EditorOnly>)>;
 
 /// A voxel or pixel grid's icon, unless it has an `EditorIcon` of its own.
-const GRID_ICON: EditorIcon = EditorIcon { icon: Icon::Table, color: okami_visual::glam::Vec4::ONE, size: 0.6 };
+const GRID_ICON: EditorIcon = EditorIcon { icon: Icon::Table, color: Vec4::ONE, size: 0.6 };
+
+/// A particle emitter's icon, unless it has an `EditorIcon` of its own:
+/// sparks.
+const EMITTER_ICON: EditorIcon = EditorIcon { icon: Icon::SparkleFilled, color: Vec4::new(1.0, 0.72, 0.25, 1.0), size: 0.6 };
 
 /// Gives what has an [`EditorIcon`] its sprite (a character of the
 /// Codicons font, camera-facing), and lights one without the component (a
 /// sun, a bulb, in their colour), and voxel and pixel grids one (a grid, at their
-/// corner), and the scene's cameras one (their own `EditorIcon`, else a
+/// corner), and particle emitters one (sparks; a light's is its bulb), and the scene's cameras one (their own `EditorIcon`, else a
 /// camera), but not while its tab's view is where it is.
-/// Only what has no sprite of its own; the sprite renderer draws them (and
-/// picks them). Nothing while playing: the scene is made again from its
-/// text on ▶, without them.
+/// Only what has no sprite of its own; an edit of what an icon is of (a
+/// light's colour) changes it; the sprite renderer draws them (and
+/// picks them). Nothing while playing: the play's copy of the scene has
+/// none, and the edited one keeps its own.
 #[derive(Ports)]
 pub struct Icons {
     icons: Option<EditorIcons>,
-    /// The entities given a sprite here.
-    given: HashSet<Entity>,
+    /// The entities given a sprite here, and it.
+    given: HashMap<Entity, SpriteDraw>,
     #[input(requests = PLAY_PHASE)]
     pub phase: In<Play>,
     /// Each tab's scene, to find the eye a scene's camera is seen from.
@@ -49,15 +46,20 @@ pub struct Icons {
     #[input]
     pub parents: In<Query<(Parent,)>>,
     #[input]
-    pub marked: In<Marked>,
+    pub marked: In<Query<(EditorIcon,)>>,
     #[input]
-    pub lights: In<Lights>,
+    pub lights: In<Query<(Light,)>>,
     #[input]
     pub cameras: In<Cameras>,
     #[input]
-    pub grids: In<Grids>,
+    pub grids: In<Query<(VoxelGrid,)>>,
     #[input]
-    pub pixel_grids: In<PixelGrids>,
+    pub pixel_grids: In<Query<(PixelGrid,)>>,
+    #[input]
+    pub emitters: In<Query<(ParticleEmitter,)>>,
+    /// The sprites there are.
+    #[input]
+    pub drawn: In<Query<(SpriteDraw,)>>,
     #[input]
     pub view: In<CameraQuery>,
     #[output]
@@ -72,7 +74,7 @@ impl Icons {
     pub fn new(icons: Option<EditorIcons>) -> Self {
         Self {
             icons,
-            given: HashSet::new(),
+            given: HashMap::new(),
             phase: In::default(),
             edited: In::default(),
             parents: In::default(),
@@ -81,6 +83,8 @@ impl Icons {
             cameras: In::default(),
             grids: In::default(),
             pixel_grids: In::default(),
+            emitters: In::default(),
+            drawn: In::default(),
             view: In::default(),
             sprites: Out::default(),
             icons_given: Out::default(),
@@ -94,7 +98,6 @@ impl Block for Icons {
         let playing = io.read(self.phase).playing();
         let Some(icons) = &mut self.icons else { return };
         if playing {
-            self.given.clear();
             io.write(self.icons_given).clear();
             return;
         }
@@ -108,66 +111,61 @@ impl Block for Icons {
             let root = parents.scene_of(entity);
             eyes.iter().find(|(r, _)| *r == root).map_or(Vec3::splat(f32::INFINITY), |(_, eye)| *eye)
         };
-        let mut sprites = io.write(self.sprites);
-        let mut seen = HashSet::new();
+        // Who has one, and which, if it hasn't a sprite of its own. (The
+        // first said is the one: an `EditorIcon` before a light's.)
+        let mut looks: HashMap<Entity, Option<SpriteDraw>> = HashMap::new();
 
         // The scene's cameras: shown but where the view is.
-        let cameras = io.read(self.cameras);
-        for (entity, (_, world, own, sprite, editor)) in cameras.view().iter() {
+        for (entity, (_, world, own, editor)) in io.read(self.cameras).view().iter() {
             if editor.is_some() {
                 continue;
             }
-            seen.insert(entity);
             let at = world.map_or(Vec3::ZERO, |w| w.matrix().w_axis.truncate());
             let near = at.distance(eye_of(entity)) < CAMERA_ICON_NEAR;
-            let given = self.given.contains(&entity);
-            if near && given {
+            let look = own.copied().unwrap_or(EditorIcon { icon: Icon::DeviceCameraVideo, ..EditorIcon::default() });
+            looks.insert(entity, if near { None } else { icons.sprite(&look) });
+        }
+        for (entity, (icon,)) in io.read(self.marked).view().iter() {
+            looks.entry(entity).or_insert_with(|| icons.sprite(icon));
+        }
+        for (entity, (light,)) in io.read(self.lights).view().iter() {
+            looks.entry(entity).or_insert_with(|| icons.light_sprite(light));
+        }
+        let (grids, pixel_grids, emitters) = (io.read(self.grids), io.read(self.pixel_grids), io.read(self.emitters));
+        for entity in grids.view().iter().map(|(e, _)| e).chain(pixel_grids.view().iter().map(|(e, _)| e)) {
+            looks.entry(entity).or_insert_with(|| icons.sprite(&GRID_ICON));
+        }
+        for (entity, _) in emitters.view().iter() {
+            looks.entry(entity).or_insert_with(|| icons.sprite(&EMITTER_ICON));
+        }
+
+        let mut sprites = io.write(self.sprites);
+        let drawn = io.read(self.drawn);
+        let drawn = drawn.view();
+        let now = |entity| drawn.get(entity).map(|(sprite,)| sprite);
+        // Edited since: one the scene gave a sprite of its own keeps it; one
+        // that has no icon now (no light any more) loses its.
+        self.given.retain(|&entity, given| {
+            let ours = now(entity) == Some(&*given);
+            let kept = ours && looks.get(&entity).is_some_and(Option::is_some);
+            if ours && !kept {
                 sprites.remove(entity);
-                self.given.remove(&entity);
-            } else if !near && sprite.is_none() {
-                let look = own.copied().unwrap_or(EditorIcon { icon: Icon::DeviceCameraVideo, ..EditorIcon::default() });
-                if let Some(sprite) = icons.sprite(&look) {
-                    sprites.set(entity, sprite);
-                    self.given.insert(entity);
-                }
+            }
+            kept
+        });
+        for (entity, look) in looks {
+            let Some(look) = look else { continue };
+            let changed = match self.given.get(&entity) {
+                Some(given) => *given != look,
+                None => now(entity).is_none(),
+            };
+            if changed {
+                sprites.set(entity, look.clone());
+                self.given.insert(entity, look);
             }
         }
-        // What has an EditorIcon (cameras' are above).
-        let marked = io.read(self.marked);
-        for (entity, (icon, sprite, camera)) in marked.view().iter() {
-            seen.insert(entity);
-            if sprite.is_none() && camera.is_none()
-                && let Some(sprite) = icons.sprite(icon)
-            {
-                sprites.set(entity, sprite);
-                self.given.insert(entity);
-            }
-        }
-        // Lights without one.
-        let lights = io.read(self.lights);
-        for (entity, (light, sprite, icon)) in lights.view().iter() {
-            seen.insert(entity);
-            if sprite.is_none() && icon.is_none()
-                && let Some(sprite) = icons.light_sprite(light)
-            {
-                sprites.set(entity, sprite);
-                self.given.insert(entity);
-            }
-        }
-        // Voxel and pixel grids without one.
-        let (grids, pixel_grids) = (io.read(self.grids), io.read(self.pixel_grids));
-        let voxels = grids.view().iter().map(|(e, (_, sprite, icon))| (e, sprite.is_some(), icon.is_some())).collect::<Vec<_>>();
-        let pixels = pixel_grids.view().iter().map(|(e, (_, sprite, icon))| (e, sprite.is_some(), icon.is_some())).collect::<Vec<_>>();
-        for (entity, sprite, icon) in voxels.into_iter().chain(pixels) {
-            seen.insert(entity);
-            if !sprite && !icon
-                && let Some(sprite) = icons.sprite(&GRID_ICON)
-            {
-                sprites.set(entity, sprite);
-                self.given.insert(entity);
-            }
-        }
-        self.given.retain(|e| seen.contains(e));
-        io.write(self.icons_given).clone_from(&self.given);
+        let mut given = io.write(self.icons_given);
+        given.clear();
+        given.extend(self.given.keys().copied());
     }
 }

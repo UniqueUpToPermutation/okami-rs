@@ -28,6 +28,9 @@ fn set<T: Component + Clone + DeserializeOwned>(
 pub trait DynamicValue: Any + Send + Sync {
     /// Give it to `entity` (`false`: the world has no such entity).
     fn insert_into(self: Box<Self>, world: &mut World, entity: Entity) -> bool;
+    /// The entities it refers to replaced by what `map` gives
+    /// ([`Component::map_entities`]).
+    fn map_entities_in(&mut self, map: &mut dyn FnMut(Entity) -> Entity);
     /// As `Any`, to take a known type out (`downcast`).
     fn into_any(self: Box<Self>) -> Box<dyn Any>;
     /// As `Any`, to look at a known type (`downcast_ref`).
@@ -37,6 +40,9 @@ pub trait DynamicValue: Any + Send + Sync {
 impl<T: Component> DynamicValue for T {
     fn insert_into(self: Box<Self>, world: &mut World, entity: Entity) -> bool {
         world.insert(entity, *self)
+    }
+    fn map_entities_in(&mut self, map: &mut dyn FnMut(Entity) -> Entity) {
+        self.map_entities(map);
     }
     fn into_any(self: Box<Self>) -> Box<dyn Any> {
         self
@@ -59,6 +65,18 @@ pub type MakeFn = fn(toml::Value) -> Result<Box<dyn DynamicValue>, String>;
 
 fn make<T: Component + DeserializeOwned>(value: toml::Value) -> Result<Box<dyn DynamicValue>, String> {
     value.try_into::<T>().map(|v| Box::new(v) as Box<dyn DynamicValue>).map_err(|e| e.message().to_owned())
+}
+
+/// Takes away an entity's value of one registered type
+/// ([`ComponentRegistry::remover`]).
+#[derive(Clone, Copy)]
+pub struct RemoveFn {
+    pub(crate) component: TypeId,
+    pub(crate) remove: fn(&mut World, Entity),
+}
+
+fn remove<T: Component>(world: &mut World, entity: Entity) {
+    world.remove::<T>(entity);
 }
 
 /// Writes `entity`'s value of one type for others, the entities it refers to replaced
@@ -171,6 +189,7 @@ struct Entry {
     type_name: &'static str,
     set: SetFn,
     make: MakeFn,
+    remove: fn(&mut World, Entity),
     write: WriteFn,
     /// A dump leaves it out: what it makes is in the world already
     /// ([`set_generates`](ComponentRegistry::set_generates)).
@@ -327,6 +346,7 @@ impl ComponentRegistry {
             type_name: std::any::type_name::<T>(),
             set: set::<T>,
             make: make::<T>,
+            remove: remove::<T>,
             write: write::<T>,
             generates: false,
             sent: SentType::of::<T>(name),
@@ -363,6 +383,12 @@ impl ComponentRegistry {
         let entry = self.by_name.get_mut(name).ok_or_else(|| ComponentError::Unknown(name.into()))?;
         entry.generates = true;
         Ok(())
+    }
+
+    /// Whether `name` makes entities of its own
+    /// ([`set_generates`](Self::set_generates)).
+    pub fn generates(&self, name: &str) -> bool {
+        self.by_name.get(name).is_some_and(|entry| entry.generates)
     }
 
     /// The registered names a dump writes, sorted, each with the function
@@ -429,6 +455,16 @@ impl ComponentRegistry {
     /// without the registry (each step, for an animated component).
     pub fn maker(&self, name: &str) -> Option<MakeFn> {
         self.by_name.get(name).map(|entry| entry.make)
+    }
+
+    /// What takes `name`'s type off an entity ([`DynamicStore::remove`](crate::DynamicStore::remove)).
+    pub fn remover(&self, name: &str) -> Option<RemoveFn> {
+        self.by_name.get(name).map(|entry| RemoveFn { component: entry.component, remove: entry.remove })
+    }
+
+    /// The type registered as `name`.
+    pub fn component_type(&self, name: &str) -> Option<TypeId> {
+        self.by_name.get(name).map(|entry| entry.component)
     }
 
     /// Every registered name, sorted.

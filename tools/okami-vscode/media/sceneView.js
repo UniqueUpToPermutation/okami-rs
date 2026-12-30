@@ -723,18 +723,21 @@ function submenuRow(label, sub) {
  * The menu at (`clientX`, `clientY`): Add Entity ▸ the kinds, then the
  * prefabs. A pick is placed at frame pixel (`x`, `y`).
  * @param {{ clientX: number, clientY: number, x: number, y: number,
- *   kinds: { label: string, what?: string, items?: { what: string, label: string }[] }[],
+ *   kinds: { label: string, what?: string, items?: { what?: string, label: string, detail?: string, path?: string }[] }[],
  *   prefabs: { path: string, label: string, folder: string, recent: boolean }[] }} m
  */
 function showMenu(m) {
   closeMenu();
-  /** @param {string} what @param {string} [path] a prefab's */
+  /** @param {string} what @param {string} [path] a prefab's, or an effect's */
   const add = (what, path) => vscode.postMessage({ type: "add_entity", what, ...(path ? { path } : {}), x: m.x, y: m.y });
   const sub = document.createElement("div");
   for (const kind of m.kinds) {
     if (Array.isArray(kind.items)) {
       const inner = document.createElement("div");
-      for (const item of kind.items) inner.append(menuItem(item.label, "", () => add(item.what)));
+      for (const item of kind.items) {
+        const what = item.what; // (none: a row that only says something)
+        inner.append(menuItem(item.label, item.detail, what === undefined ? null : () => add(what, item.path)));
+      }
       sub.append(submenuRow(kind.label, inner));
     } else if (typeof kind.what === "string") {
       const what = kind.what;

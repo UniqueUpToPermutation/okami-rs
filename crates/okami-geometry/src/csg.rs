@@ -300,8 +300,31 @@ pub struct CsgPrimitive {
 impl CsgPrimitive {
     /// Its faces as polygons in the solid's space, corners snapped to
     /// `grid` (0: not snapped), each facing out. None if it has no volume
-    /// (a zero size, a flattening transform) or isn't finite.
-    fn polygons(&self, grid: f64) -> Option<Vec<CsgPolygon>> {
+    /// (a zero size, a flattening transform) or isn't finite. With them, how
+    /// near their planes a point is on them.
+    ///
+    /// Not snapped if that would bend a face, as it does a tilted box's: the
+    /// grid is for what's lined up with it, to meet exactly.
+    fn polygons(&self, grid: f64) -> Option<(Vec<CsgPolygon>, f64)> {
+        let snapped = |grid: f64| Some((self.polygons_at(grid)?, epsilon_for(grid)));
+        if grid > 0.0 && !self.stays_flat(grid) { snapped(0.0) } else { snapped(grid) }
+    }
+
+    /// Whether every face is still flat, its corners snapped to `grid`.
+    fn stays_flat(&self, grid: f64) -> bool {
+        let to_solid = self.transform.as_dmat4();
+        let snap = |v: DVec3| (to_solid.transform_point3(v) / grid).round() * grid;
+        let flat = |corners: Vec<DVec3>| Plane::through(&corners).is_none() || is_flat(&corners, SNAPPED_EPSILON);
+        match &self.shape {
+            PrimitiveShape::Mesh(mesh) => mesh.faces.iter().all(|face| {
+                flat(face.iter().filter_map(|&i| mesh.vertices.get(i as usize)).map(|v| snap(v.as_dvec3())).collect())
+            }),
+            shape => shape.faces().into_iter().all(|face| flat(face.into_iter().map(snap).collect())),
+        }
+    }
+
+    /// [`polygons`](Self::polygons), snapped whatever comes of it.
+    fn polygons_at(&self, grid: f64) -> Option<Vec<CsgPolygon>> {
         let size = self.shape.size();
         if !(size.is_finite() && size.min_element() > 0.0 && self.transform.is_finite()) {
             return None;
@@ -787,7 +810,7 @@ impl CsgCache {
 /// `made`'s primitives in islands (indices, in order; islands by their
 /// first): primitives whose boxes touch are in one; all in one if any
 /// intersects.
-fn islands(made: &[(&CsgPrimitive, Vec<CsgPolygon>, Bounds)]) -> Vec<Vec<usize>> {
+fn islands(made: &[(&CsgPrimitive, Vec<CsgPolygon>, Bounds, f64)]) -> Vec<Vec<usize>> {
     if made.is_empty() {
         return Vec::new();
     }
@@ -863,12 +886,12 @@ impl CsgSolid {
     /// everything outside it).
     pub fn build_cached(primitives: &[CsgPrimitive], grid: f32, cache: &mut CsgCache) -> Self {
         let grid = if grid.is_finite() { f64::from(grid.max(0.0)) } else { 0.0 };
-        let made: Vec<(&CsgPrimitive, Vec<CsgPolygon>, Bounds)> = primitives
+        let made: Vec<(&CsgPrimitive, Vec<CsgPolygon>, Bounds, f64)> = primitives
             .iter()
             .filter_map(|p| {
-                let polygons = p.polygons(grid)?;
+                let (polygons, epsilon) = p.polygons(grid)?;
                 let bounds = bounds_of(polygons.iter().flat_map(|p| &p.vertices));
-                Some((p, polygons, bounds))
+                Some((p, polygons, bounds, epsilon))
             })
             .collect();
         let islands = islands(&made);
@@ -882,7 +905,8 @@ impl CsgSolid {
                 Some(at) => cache.islands.swap_remove(at).2,
                 None => {
                     cache.built += 1;
-                    island_solid(island.iter().map(|&i| (made[i].0.op, made[i].1.clone())).collect(), epsilon_for(grid))
+                    let epsilon = island.iter().map(|&i| made[i].3).fold(0.0, f64::max);
+                    island_solid(island.iter().map(|&i| (made[i].0.op, made[i].1.clone())).collect(), epsilon)
                 }
             };
             polygons.extend(solid.iter().cloned());
@@ -1179,7 +1203,7 @@ mod tests {
         // bottom and sides, which are clear of its box, so stay whole.
         let floor = prim(1, PrimitiveShape::Box { size: Vec3::new(20.0, 1.0, 20.0) }, Vec3::new(0.0, -0.5, 0.0), CsgOp::Union);
         let post = prim(2, PrimitiveShape::Box { size: Vec3::new(1.0, 2.0, 1.0) }, Vec3::new(8.0, 1.0, 8.0), CsgOp::Union);
-        let solid = boundary([&floor, &post].map(|p| (p.op, p.polygons(0.0).unwrap())).to_vec(), PLANE_EPSILON);
+        let solid = boundary([&floor, &post].map(|p| (p.op, p.polygons_at(0.0).unwrap())).to_vec(), PLANE_EPSILON);
         let pieces = |normal: DVec3| {
             solid.iter().filter(|p| p.face.primitive == 1 && p.plane.normal.dot(normal) > 0.99).count()
         };
@@ -1374,8 +1398,8 @@ mod tests {
         assert!(snapped.polygons.iter().flat_map(|p| &p.vertices).all(|v| (v.x.abs() - 1.0).abs() < 1e-12));
     }
 
-    /// Two unit boxes, one turned and its corners then snapped, which bends
-    /// its faces off their planes: building them once never ended.
+    /// Two unit boxes, one turned so that the grid would bend its faces off
+    /// their planes: building them once never ended.
     #[test]
     fn a_turned_box_snapped_is_built() {
         let turned = |yaw: f32, pitch: f32| {
@@ -1478,5 +1502,25 @@ mod tests {
         let prims: Vec<CsgPrimitive> = (0..60).map(|i| cube(i, 1.0, Vec3::new(i as f32 * 0.75, (i % 3) as f32 * 0.25, 0.0), CsgOp::Union)).collect();
         let solid = CsgSolid::build(&prims, 1.0 / 64.0);
         assert!(solid.volume() > 40.0 && watertight(&solid));
+    }
+
+    /// Boxes tilted every way across each other (logs in a fire): built, at
+    /// a grid that would bend their faces, and as big as not snapped.
+    #[test]
+    fn tilted_boxes_build() {
+        let logs: Vec<CsgPrimitive> = (1..13u8)
+            .map(|i| {
+                let turn = Quat::from_euler(glam::EulerRot::XYZ, 0.1 * f32::from(i), 0.9 * f32::from(i), 0.15);
+                CsgPrimitive {
+                    id: u64::from(i),
+                    shape: PrimitiveShape::Box { size: Vec3::new(1.3, 0.16, 0.16) },
+                    transform: Mat4::from_rotation_translation(turn, Vec3::new(0.0, 0.03 * f32::from(i), 0.0)),
+                    op: if i % 4 == 3 { CsgOp::Subtract } else { CsgOp::Union },
+                }
+            })
+            .collect();
+        let volume = |grid| CsgSolid::build(&logs, grid).volume();
+        assert!(volume(0.0) > 0.05, "{}", volume(0.0));
+        assert!((volume(1.0 / 64.0) - volume(0.0)).abs() < 1e-3, "{} and {}", volume(1.0 / 64.0), volume(0.0));
     }
 }

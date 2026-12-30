@@ -6,10 +6,12 @@
 
 use egui::Ui;
 
+use okami_animation::edit::MachineEdit;
+
 use crate::{
     assets,
     inside::PartKind,
-    machines::{MachineEdit, MachineItem},
+    machines::MachineItem,
 };
 
 /// The form, over the item the State Machines view last sent.

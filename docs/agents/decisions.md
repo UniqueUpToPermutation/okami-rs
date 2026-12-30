@@ -4463,6 +4463,15 @@ Owner: "can you also convert triplanar?" ([materials](../design/materials.md) §
   works per vertex too, as a graph's `sample` does. A shader has both stages, so there the function is written a second time,
   reading the top mip.
 
+## 2026-12-27: Particles, moved by a compute shader
+
+Owner: a compute shader updates them; no scrubbing on the timeline ("too complicated"); basic. ([particles](../design/particles.md).)
+
+- **Stepped, not worked out from age**: swirling air has no formula for where a particle is.
+- **Written as sprites' instances**, so sprite materials and pipelines draw them: no shader kind, no new material domain.
+- **A ring of slots, births counted on the CPU**: no free list or indirect draws, and oldest-first order for nothing.
+- **Not order-independent transparency**: additive ones need no order; sorting on the GPU first, if smoke asks for it.
+
 ## 2026-12-27: A variable of a function, seen
 
 Owner: functions in code, but "I still like the ability to be able to look at the output of a variable in the properties
@@ -4543,6 +4552,108 @@ Reverses materials.md's M7 for functions ([materials](../design/materials.md) §
 - **Scenes keep their own generators** (owner, asked).
 - Agent's choice: a file making one asset is named by its path alone, else `blocks/player.mesh.toml#player.mesh` says it three
   times. In a node's input, another file's texture is still named by part; a texture parameter's default may be a path alone.
+
+## 2026-12-28: Particle effects are generators, moved by WGSL functions
+
+- **Owner:** "add particle assets in the form of generators, the particle in particular includes a compute shader for the particle
+  update as well as a material for the sprites"; the design below was shown and agreed. ([particles](../design/particles.md).)
+- **One generator, two outputs**, `particles` and `material`, sharing parameters; the motion functions in WGSL, not nodes; the
+  engine keeps births, slots and buffers. `ParticleEmitter` lost its 14 settings: they're the inputs of the engine's own two functions.
+- Agent's choices: a function's inputs are the settings, matched by name with the generator's parameters (nothing listed twice); a
+  parameter nothing reads is an error; `values` reach the material too, so its parameters are per instance beside particles; a
+  file's path alone is its output that no other uses, so an effect needs no `#embers.particles`; the random numbers are the old ones,
+  so the golden image checked the move before the embers got their own function.
+
+## 2026-12-29: What's looked at plays by the renderer's clock; thumbnails that move
+
+- **Owner:** "have the playback of the particles live solely in the renderer [...] an editor flag that will simply play the particles
+  with the correct delta time regardless of whether or not the underlying scene has actually stepped [...] likewise for materials
+  that depend on time"; controlled by a timeline: later. ([particles](../design/particles.md), Whose clock.)
+- **The flag is on the scene** (`RenderSceneGlobals::time_from`), not on the renderer: the editor draws the played scene and edited
+  ones with one renderer, and ▶ must follow the game's time (paused is paused).
+- Agent's choices: one clock for all such scenes, and emitters placed again take over the particles there were, since every edit
+  places its scene anew; bursts come again; the editor idles unless the renderer says the picture changes by itself (`Animated`).
+- **Owner:** "make it so that the thumbnails are animated". Animated PNGs: one file as before, no index to change, decoded by the
+  `image` crate already in the webview; written with `png`, which `image` uses (it can't write them itself).
+
+## 2026-12-29: An emitter's settings in Properties
+
+- The **helper says** what an effect lets an emitter set (`SceneEvent::Effects`): they're its functions' inputs and its material's
+  parameters, known once both are loaded, and VS Code reads neither. Said for the scene's emitters only.
+- **An inherited value is dimmed, an own one has ↺**, as a behaviour's variables have; a value the effect doesn't know is kept with a
+  warning, so trying another effect loses nothing.
+- **Particles in the menu is a list of effects**, not an empty emitter: `particles` has no default an emitter could load with.
+- A colour with an alpha is edited unmultiplied: picking one at alpha 0 made it black.
+
+## 2026-12-29: Emitters keep their particles through edits, and have an icon
+
+- **Owner:** particles shouldn't "restart when a value changes [...] the particles should keep their values". They did when a rate
+  needed more slots, or an effect got other settings. Now the ring is copied into a bigger one on the GPU, never made anew. A ring
+  doesn't shrink: a few empty slots cost less than another copy. And every edit did, in the live editor: the new scene's emitters
+  began while it was still hidden, so none were left to take over the old ones' particles. Emitters of a scene not drawn now wait.
+  (A test of an edit must draw frames between the editor's steps: `Session::scene` runs them all at once, which hid this.)
+- **Owner:** "give particles an icon in the scene viewer [...] like sparks": the scene editor's `icons` gives emitters one.
+- Icons write depth (`BlendMode::AlphaDepth`, made in code only, not a word in files): particles are drawn after sprites and
+  covered them. Drawing sprites last instead would have changed how games look.
+
+## 2026-12-29: An edited component is put on its entity
+
+- **Owner:** "vscode sends the edited component to the editor workstream and the editor emplaces it onto the entity (after which the
+  renderer picks it up and the renderer can decide how it wants to handle this, but the best thing to do is not to recreate any
+  resources unless it needs to)". Before, every edit had the whole scene made again from its text and swapped in, which
+  restarted everything that goes by entity, particles first.
+- `SceneCommand::Components { text, components }`. VS Code compares the text with the last it sent (`componentEdits`), so undo, typing
+  and gizmo drags go the same way as Properties. `text` comes too: ▶, ■ and a scene made again are from it.
+- **Made again still**, from the text: entities added, removed, renamed or reparented; tracks, behaviours and generators edited; a
+  component taken away; `PrefabInstance`, grids and brush overrides (what they made is there already). The emitters' hand-over
+  is for those.
+- An animated component's edit changes its `Animator`'s base (`with_base`), and the playhead makes the component from it.
+- Icons were given once; they now follow what they're of (a light's colour).
+
+## The scene edited by messages: the helper's blocks (2026-12-29)
+
+- **Owner:** nothing an edit does should make the scene again; a block applies VS Code's changes; undo in the ECS; no text kept.
+- **One path:** an edit, undo, a file changed on disk and opening all change a `SceneModel`, and what differs from what the world has is
+  put there. Rather than a way for each change into the ECS: those would each have to be right, and undo's too.
+- **Every edit is checked by the game's loader**, whole: a scene the editor holds can always be loaded. About 0.5 ms.
+- **The root is the editor's own**, not the file's only top entity.
+- Deleting an entity a behaviour names is refused; renaming one renames it in tracks and behaviours.
+- Replaces `SceneText`, its hidden swap and `emplace`.
+- **VS Code is moved over** by laying out the scene it was told as TOML for the code that edits TOML (sceneText.js, the Behaviours view),
+  and sending what differs. Rather than writing those edits anew first: undo, saving and ids had to change all at once, these didn't.
+- A scene whose file changed is saved again once it's read, as VS Code has no way to be told a document is clean.
+
+## ▶ plays a copy; the edited scene stands aside (2026-12-29)
+
+- Instead of the `Snapshot` planned in scene-session.md §8. **Owner:** "keep the copy". The game gets the scene loaded as a game loads it; the
+  edited entities have the editor's things on them (timeline poses, icons, hidden faces, its own root), each to be taken off first. (That
+  `World::load_snapshot` leaves local entities as they are isn't the reason: the editor plays alone, it could restore all.)
+- The other tabs' scenes already sat a play out (`exclude_scenes`, `Disabled` on the root), so the played tab's does too.
+- Nothing is made again on ■: the entities, the undo list and the emitters' particles go on. It costs the scene's memory twice while playing.
+- The emitters' hand-over (`ParticlePrep` giving a gone emitter's particles to the nearest new one) is gone: an edit changes the emitter there is.
+- Tests that look through the world while playing find both scenes: `Session::all::<T>()` gives the play's.
+
+## sceneText.js is gone: edits are the helper's messages (2026-12-29)
+
+- **What needs the scene to work out became messages** (keys, tracks, animations, state machines), one per kind of edit, made in
+  okami-editor; what doesn't is said with the changes there are already (a value: `set_field`). Rather than a message for every button.
+- The views' edit types live in okami-animation (`edit.rs`), so the views, the protocol and the helper share them.
+- **The extension no longer samples tracks** (pose.js gone): the helper runs whenever a scene is open.
+- **The gizmo keys the whole Transform** of an animated entity, as the Timeline does (one drag had keyed only the parts moved).
+- **The Behaviours view works out its own changes** from a `revision` of the scene, refused if it's no longer that one: its edits are
+  rewrites of a graph, which the view alone understands.
+- `SceneCommand::Components` is gone; `Scene { text }` stays for the thumbnails' driver and tests.
+
+## An override that comes or goes has its brush make again (2026-12-29)
+
+- **Bug (owner):** a crate of the maze moved, then undone, stayed where it was dragged. Since edits no longer make the scene again,
+  nothing told a grid's brush of an override: the brush's entity stayed beside an empty one.
+- **The keeper does it, not the editor:** an override is the sim's idea, and the same holds for one added while a game runs.
+
+## A scene's file keeps its line endings (2026-12-30)
+
+- **Bug (Windows CI):** `toml_edit` writes `\n` whatever it read, so saving a scene checked out with CRLF changed its every line.
+  `scene::file::write` gives back CRLF to a file that had it; the tests write every scene both ways, on every system.
 
 ## 2026-12-30: One model for brushes: data components and brush sets
 

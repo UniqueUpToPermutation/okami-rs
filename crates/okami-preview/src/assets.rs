@@ -18,10 +18,10 @@ use std::{
 use okami_block::{Engine, Forwarder, MailSender, Message, WorkstreamId};
 use okami_visual::{
     okami_asset::{
-        Asset, ContentPort, Contents, Dependency, Font, Loaded, Material, Mesh, Registry, Release, Resource, Shader, Skeleton,
+        Asset, ContentPort, Contents, Dependency, Font, Loaded, Material, Mesh, ParticleSystem, Registry, Release, Resource, Shader, Skeleton,
         Texture, TextureData, TextureFormat,
         graph::{Constant, Field, FunctionGraph, MaterialGraph, TextureSettings},
-        import::{ContentError, FontImporter, LoadContext, MaterialImporter, ShaderImporter, TextureImporter, load_file, material::load_graph},
+        import::{ContentError, FontImporter, LoadContext, MaterialImporter, ParticlesImporter, ShaderImporter, TextureImporter, load_file, material::load_graph},
         mesh::MeshGeometry,
     },
 };
@@ -67,12 +67,14 @@ pub struct AssetMail {
     pub meshes: Mail<Loaded<Mesh>>,
     pub skeletons: Mail<Loaded<Skeleton>>,
     pub materials: Mail<Loaded<Material>>,
+    pub particles: Mail<Loaded<ParticleSystem>>,
     pub texture_releases: Mail<Release<Texture>>,
     pub font_releases: Mail<Release<Font>>,
     pub shader_releases: Mail<Release<Shader>>,
     pub mesh_releases: Mail<Release<Mesh>>,
     pub skeleton_releases: Mail<Release<Skeleton>>,
     pub material_releases: Mail<Release<Material>>,
+    pub particle_releases: Mail<Release<ParticleSystem>>,
 }
 
 /// Goes nowhere.
@@ -99,12 +101,14 @@ impl AssetMail {
             meshes: mail(engine.sender(u.meshes).map_err(to("meshes"))?),
             skeletons: mail(engine.sender(u.skeletons).map_err(to("skeletons"))?),
             materials: mail(engine.sender(u.materials).map_err(to("materials"))?),
+            particles: mail(engine.sender(u.particles).map_err(to("particles"))?),
             texture_releases: mail(engine.sender(u.texture_releases).map_err(to("releases"))?),
             font_releases: mail(engine.sender(u.font_releases).map_err(to("releases"))?),
             shader_releases: mail(engine.sender(u.shader_releases).map_err(to("releases"))?),
             mesh_releases: mail(engine.sender(u.mesh_releases).map_err(to("releases"))?),
             skeleton_releases: mail(engine.sender(u.skeleton_releases).map_err(to("releases"))?),
             material_releases: mail(engine.sender(u.material_releases).map_err(to("releases"))?),
+            particle_releases: mail(engine.sender(u.particle_releases).map_err(to("releases"))?),
         })
     }
 }
@@ -120,6 +124,7 @@ pub(crate) struct Assets {
     meshes: ContentPort<Mesh>,
     skeletons: ContentPort<Skeleton>,
     materials: ContentPort<Material>,
+    particles: ContentPort<ParticleSystem>,
     mail: AssetMail,
     /// What its own assets' paths start with (`gen:preview/3`): a registry
     /// hands back the live asset at a path in use, and several previews may
@@ -173,6 +178,7 @@ impl Assets {
             meshes: ContentPort::made_in_code(mailing(&mail.meshes)),
             skeletons: ContentPort::made_in_code(mailing(&mail.skeletons)),
             materials: ContentPort::made_in_code(mailing(&mail.materials)),
+            particles: ContentPort::made_in_code(mailing(&mail.particles)),
             mail,
             registry,
             load,
@@ -266,6 +272,27 @@ impl Assets {
         });
     }
 
+    /// The effect `compiled` (a `particles` output, as built), drawn with
+    /// `material`: mailed again as `before`, if there is one (its
+    /// particles go on), else as a new one.
+    pub fn effect(
+        &self,
+        compiled: &[u8],
+        material: &Resource<Material>,
+        before: Option<&Resource<ParticleSystem>>,
+    ) -> Result<Resource<ParticleSystem>, String> {
+        let (front, data) = ParticlesImporter::load_drawn_with(compiled, material.clone()).map_err(|e| e.to_string())?;
+        let Some(before) = before else {
+            return Ok(self.registry.insert(&self.particles, &self.unique("effect"), front, data));
+        };
+        (self.mail.particles)(Loaded {
+            key: before.key(),
+            path: before.path().into(),
+            result: Ok(Contents { data: Arc::new(data), front: Arc::new(front) }),
+        });
+        Ok(before.clone())
+    }
+
     /// `geometry` mailed as a mesh named `name` (and a number: each one
     /// made is new).
     pub fn mesh(&self, name: &str, geometry: impl Into<MeshGeometry>) -> Resource<Mesh> {
@@ -316,6 +343,7 @@ pub(crate) fn release_dropped(registry: &Registry, mail: &AssetMail) {
         }
     }
     let (r, m) = (registry, mail);
+    release(r, &m.particle_releases);
     release(r, &m.material_releases);
     release(r, &m.texture_releases);
     release(r, &m.font_releases);

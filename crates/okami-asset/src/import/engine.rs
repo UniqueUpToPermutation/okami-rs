@@ -10,7 +10,7 @@ use std::{
 };
 
 use super::{CompileContext, ContentError, GeneratorBuild, Importer, LoadContext, split_part};
-use crate::graph::{ENGINE, Part};
+use crate::graph::{ENGINE, GeneratorFile, Part};
 
 /// The engine's generator files, by path (without `engine:`).
 pub static ENGINE_FILES: &[(&str, &str)] = &[
@@ -64,10 +64,9 @@ fn built(path: &str) -> Result<Made, ContentError> {
         .map(|(_, text)| *text)
         .ok_or_else(|| ContentError::Invalid(format!("{path}: the engine has no file `{name}`")))?;
     let mut build = GeneratorBuild::new(text, CompileContext::detached(), Vec::new())?;
-    let part = match (part, build.outputs().as_slice()) {
-        (Some(part), _) => part.split_once('.').map(|(generator, output)| Part::here(generator, output)),
-        (None, [(only, _)]) => Some(only.clone()),
-        (None, _) => None,
+    let part = match part {
+        Some(part) => part.split_once('.').map(|(generator, output)| Part::here(generator, output)),
+        None => GeneratorFile::parse(text).ok().and_then(|file| file.main_output()),
     }
     .ok_or_else(|| ContentError::Invalid(format!("{path}: name an output of it (`#generator.output`)")))?;
     let made = build.build(&part)?;

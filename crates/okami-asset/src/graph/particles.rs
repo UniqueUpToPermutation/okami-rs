@@ -1,0 +1,336 @@
+//! **Particles** (docs/design/particles.md): a generator's `particles`
+//! output, and the compute shader its functions make.
+//!
+//! ```toml
+//! [generators.embers.outputs.particles]
+//! kind     = "particles"
+//! rate     = 90.0                     # born a second
+//! lifetime = [1.5, 3.0]               # seconds, between the two
+//! update   = "effects/embers_update"  # WGSL; left out: the engine's (so too `start`)
+//! material = "material"               # an output beside it, or any sprite material by its path
+//! ```
+//!
+//! `start` makes a particle, `update` moves it by a frame: a `.wgsl` file
+//! each, `fn embers_update(p: Particle, dt: f32, lift: f32) -> Particle`,
+//! that may call what's in `content/particles/helpers.wgsl`. `dt` and `time` are
+//! the engine's to give; **every other input is a setting**, whose default
+//! is the generator's parameter of that name, else what its `//=` says. An
+//! emitter sets any of them (`values = { lift = 2.0 }`).
+//!
+//! The shader's bindings and entry point are the renderer's (okami-visual,
+//! `particles/step.wgsl`), which calls `okami_start` and `okami_update`,
+//! made here.
+
+use std::collections::BTreeMap;
+
+use super::{
+    Constant, ENGINE, FunctionSource, FunctionText, GraphError, InputDefault, ParamDefault, Parameter, Type, compile::fnv1a,
+    wgsl_function,
+};
+
+/// What a particle is, and what its functions may call.
+pub const HELPERS: &str = include_str!("../../content/particles/helpers.wgsl");
+
+/// The engine's functions for particles, by path (without `engine:`).
+pub static ENGINE_PARTICLE_FUNCTIONS: &[(&str, &str)] = &[
+    ("particles/start", include_str!("../../content/particles/start.wgsl")),
+    ("particles/update", include_str!("../../content/particles/update.wgsl")),
+];
+
+/// The settings of a `particles` output, as its file has them.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ParticlesOutput {
+    /// How many are born a second.
+    pub rate: f32,
+    /// How many at once, when an emitter appears.
+    pub burst: u32,
+    /// How long one lives, in seconds: between the two.
+    pub lifetime: [f32; 2],
+    /// The functions, by path.
+    pub start: String,
+    pub update: String,
+    /// What draws them: a sprite material, as a file names one
+    /// (`#embers.material`, `materials/glow.material.toml`).
+    pub material: Option<String>,
+}
+
+impl Default for ParticlesOutput {
+    fn default() -> Self {
+        Self {
+            rate: 20.0,
+            burst: 0,
+            lifetime: [1.0, 2.0],
+            start: "engine:particles/start".into(),
+            update: "engine:particles/update".into(),
+            material: None,
+        }
+    }
+}
+
+impl ParticlesOutput {
+    /// Set `key` to what a file says.
+    pub(super) fn read(&mut self, key: &str, value: &toml::Value) -> Result<(), String> {
+        let number = |v: &toml::Value| {
+            let n = v.as_float().or_else(|| v.as_integer().map(|i| i as f64))? as f32;
+            (n.is_finite() && n >= 0.0).then_some(n)
+        };
+        let path = || value.as_str().map(str::to_owned).ok_or_else(|| format!("`{key}` is a function's path (`\"effects/embers_update\"`)"));
+        match key {
+            "rate" => self.rate = number(value).ok_or("`rate` is how many are born a second, from 0")?,
+            "burst" => {
+                self.burst = value.as_integer().and_then(|n| u32::try_from(n).ok()).ok_or("`burst` is how many are born at once, a whole number")?;
+            }
+            "lifetime" => {
+                self.lifetime = match value.as_array().map(Vec::as_slice) {
+                    Some([a, b]) => number(a).zip(number(b)).map(|(a, b)| [a, b]),
+                    _ => number(value).map(|n| [n, n]),
+                }
+                .ok_or("`lifetime` is how long one lives, in seconds: `[1.0, 2.0]`, between the two")?;
+            }
+            "start" => self.start = path()?,
+            "update" => self.update = path()?,
+            other => return Err(format!("unknown key `{other}` (particles have kind, rate, burst, lifetime, start, update, material)")),
+        }
+        Ok(())
+    }
+}
+
+/// One setting of a compiled effect.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ParticleValue {
+    /// As a function calls its input.
+    pub name: String,
+    /// Its field in the shader's `struct OkamiValues` (a bool's an f32: 0 or 1).
+    pub field: String,
+    pub default: Constant,
+}
+
+/// A compiled effect: see [`compile_particles`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct CompiledParticles {
+    /// The functions, [`HELPERS`], `struct OkamiValues`, `okami_start` and
+    /// `okami_update`.
+    pub wgsl: String,
+    pub values: Vec<ParticleValue>,
+}
+
+/// Inputs the engine gives, all f32.
+const GIVEN: [&str; 2] = ["dt", "time"];
+
+/// The compute shader of `particles`, its functions read from `source`;
+/// `parameters`: its generator's. Every problem found is returned.
+pub fn compile_particles(
+    particles: &ParticlesOutput,
+    parameters: &[Parameter],
+    source: &dyn FunctionSource,
+) -> Result<CompiledParticles, Vec<GraphError>> {
+    let mut errors = Vec::new();
+    let mut texts: Vec<String> = Vec::new();
+    // By name: its type and default, and who takes it.
+    let mut inputs: BTreeMap<String, (Type, Constant, String)> = BTreeMap::new();
+    let mut calls = Vec::new();
+    for (role, path) in [("start", &particles.start), ("update", &particles.update)] {
+        let function = match read(path, source).and_then(|text| {
+            let name = path.rsplit(['/', ':']).next().unwrap_or(path);
+            wgsl_function::parse_particle(name, &text).map_err(|e| list(&e))
+        }) {
+            Ok(function) => function,
+            Err(message) => {
+                errors.push(GraphError::file(format!("`{role}`: `{path}`: {message}")));
+                continue;
+            }
+        };
+        if !texts.contains(&function.text) {
+            texts.push(function.text.clone());
+        }
+        let mut arguments = vec!["p".to_owned()];
+        for input in function.inputs {
+            let name = input.name;
+            let mut fail = |message: String| errors.push(GraphError::file(format!("`{role}`: `{path}`: input `{name}`: {message}")));
+            if GIVEN.contains(&name.as_str()) {
+                if input.ty != Type::F32 {
+                    fail(format!("an f32, not a {}: the engine gives it", input.ty));
+                }
+                arguments.push(name);
+                continue;
+            }
+            if input.ty == Type::Texture {
+                fail("a texture: particles' functions have none".into());
+                continue;
+            }
+            let default = match parameters.iter().find(|p| p.name == name) {
+                Some(p) if p.ty != input.ty => {
+                    fail(format!("a {}, and the generator's parameter is a {}", input.ty, p.ty));
+                    continue;
+                }
+                Some(Parameter { default: ParamDefault::Value(value), .. }) => *value,
+                _ => match input.default {
+                    Some(InputDefault::Value(value)) => value,
+                    Some(InputDefault::Stage(stage)) => {
+                        fail(format!("its default `{stage}` is a material's: a particle has `p`, `dt` and `time`"));
+                        continue;
+                    }
+                    None => {
+                        fail(format!("nothing gives it: a parameter `{name}` in the generator's `[parameters]`, or a default on its line (`//= 1.0`)"));
+                        continue;
+                    }
+                },
+            };
+            arguments.push(name.clone());
+            match inputs.get(&name) {
+                Some((ty, value, other)) if *ty != input.ty || *value != default => {
+                    let what = if *ty == input.ty { "its default" } else { "its type" };
+                    fail(format!("{what} isn't the one it has in `{other}`: say it once, in the generator's `[parameters]`"));
+                }
+                Some(_) => {}
+                None => {
+                    inputs.insert(name, (input.ty, default, path.clone()));
+                }
+            }
+        }
+        calls.push((role, function.name, arguments));
+    }
+    for parameter in parameters.iter().filter(|p| GIVEN.contains(&p.name.as_str())) {
+        errors.push(GraphError::file(format!("parameter `{}`: the engine gives particles that: another name", parameter.name)));
+    }
+    if !errors.is_empty() {
+        return Err(errors);
+    }
+
+    let values: Vec<ParticleValue> = inputs
+        .into_iter()
+        .enumerate()
+        .map(|(i, (name, (_, default, _)))| ParticleValue { name, field: format!("f{i}"), default })
+        .collect();
+    let mut wgsl = texts.join("\n");
+    wgsl.push('\n');
+    wgsl.push_str(HELPERS);
+    wgsl.push_str("\nstruct OkamiValues {\n");
+    for value in &values {
+        let ty = match value.default.ty().width() {
+            Some(n @ 2..) => format!("vec{n}<f32>"),
+            _ => "f32".into(),
+        };
+        wgsl.push_str(&format!("    {}: {ty},  // {}\n", value.field, value.name));
+    }
+    if values.is_empty() {
+        wgsl.push_str("    _none: vec4<f32>,\n"); // a struct isn't empty
+    }
+    wgsl.push_str("};\n");
+    for (role, function, arguments) in calls {
+        let arguments: Vec<String> = arguments
+            .into_iter()
+            .map(|name| match values.iter().find(|v| v.name == name) {
+                Some(v) if v.default.ty() == Type::Bool => format!("v.{} != 0.0", v.field),
+                Some(v) => format!("v.{}", v.field),
+                None => name,
+            })
+            .collect();
+        wgsl.push_str(&format!(
+            "fn okami_{role}(p: Particle, dt: f32, time: f32, v: OkamiValues) -> Particle {{\n    return {function}({});\n}}\n",
+            arguments.join(", ")
+        ));
+    }
+    // As the renderer will compile it: in a compute stage.
+    wgsl_function::check_whole(&format!("{wgsl}{STAGE}")).map_err(|message| vec![GraphError::file(message)])?;
+    Ok(CompiledParticles { wgsl, values })
+}
+
+/// Stands for the renderer's entry point, for checking.
+const STAGE: &str = "
+@group(0) @binding(0) var<storage, read_write> okami_checked: Particle;
+@group(0) @binding(1) var<uniform> okami_values: OkamiValues;
+@compute @workgroup_size(1)
+fn okami_check() {
+    okami_checked = okami_update(okami_start(okami_checked, 0.0, 0.0, okami_values), 0.0, 0.0, okami_values);
+}
+";
+
+impl CompiledParticles {
+    /// The same for the same shader.
+    pub fn key(&self) -> String {
+        format!("{:016x}", fnv1a(self.wgsl.as_bytes()))
+    }
+}
+
+/// The text of the WGSL function at `path`.
+fn read(path: &str, source: &dyn FunctionSource) -> Result<String, String> {
+    if let Some(engine) = path.strip_prefix(ENGINE) {
+        let found = ENGINE_PARTICLE_FUNCTIONS.iter().find(|(p, _)| *p == engine);
+        return found.map(|(_, text)| (*text).to_owned()).ok_or_else(|| {
+            let all: Vec<String> = ENGINE_PARTICLE_FUNCTIONS.iter().map(|(p, _)| format!("`{ENGINE}{p}`")).collect();
+            format!("the engine has no such function for particles (it has {})", all.join(", "))
+        });
+    }
+    if path.contains(':') || path.split('/').any(|p| p.is_empty() || p == "." || p == "..") {
+        return Err("not a path in the content folder".into());
+    }
+    match source.read(path)? {
+        FunctionText::Wgsl(text) => Ok(text),
+        FunctionText::Graph(_) => Err("a graph: particles are moved by functions in WGSL (a `.wgsl` file)".into()),
+    }
+}
+
+fn list(errors: &[GraphError]) -> String {
+    errors.iter().map(ToString::to_string).collect::<Vec<_>>().join("; ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn functions(files: &[(&str, &str)]) -> BTreeMap<String, String> {
+        files.iter().map(|(path, text)| (format!("{path}.wgsl"), (*text).to_owned())).collect()
+    }
+
+    fn parameter(name: &str, value: Constant) -> Parameter {
+        Parameter { name: name.into(), ty: value.ty(), default: ParamDefault::Value(value), range: None, per: Default::default(), smooth: true }
+    }
+
+    #[test]
+    fn the_engines_functions_need_nothing_said() {
+        let made = compile_particles(&ParticlesOutput::default(), &[], &functions(&[])).unwrap();
+        let names: Vec<&str> = made.values.iter().map(|v| v.name.as_str()).collect();
+        assert_eq!(names, ["color", "drag", "end_color", "gravity", "radius", "size", "speed", "spread", "turbulence", "turbulence_scale"]);
+        // A parameter of the generator's is the default instead.
+        let made = compile_particles(&ParticlesOutput::default(), &[parameter("drag", Constant::F32(0.5))], &functions(&[])).unwrap();
+        assert_eq!(made.values[1].default, Constant::F32(0.5));
+    }
+
+    #[test]
+    fn a_projects_function_takes_what_it_names() {
+        let files = functions(&[(
+            "fx/rise",
+            "const FAST: f32 = 2.0;\nfn rise(p: Particle, dt: f32, lift: f32, on: bool, //= true\n) -> Particle {\n    var q = p;\n    if on { q.velocity.y += (lift + okami_random(p.seed, 8u)) * FAST * dt; }\n    return q;\n}\n",
+        )]);
+        let output = ParticlesOutput { update: "fx/rise".into(), ..Default::default() };
+        let made = compile_particles(&output, &[parameter("lift", Constant::F32(3.0))], &files).unwrap();
+        let of = |name: &str| made.values.iter().find(|v| v.name == name).map(|v| v.default);
+        assert_eq!((of("lift"), of("on"), of("gravity")), (Some(Constant::F32(3.0)), Some(Constant::Bool(true)), None));
+        assert!(made.wgsl.contains("!= 0.0") && !made.wgsl.contains("const FAST:"), "{}", made.wgsl);
+    }
+
+    #[test]
+    fn what_is_wrong_is_said() {
+        let error = |text: &str, parameters: &[Parameter]| {
+            let output = ParticlesOutput { update: "fx/f".into(), ..Default::default() };
+            list(&compile_particles(&output, parameters, &functions(&[("fx/f", text)])).unwrap_err())
+        };
+        let says = |text: &str, parameters: &[Parameter], what: &str| {
+            let error = error(text, parameters);
+            assert!(error.contains(what), "{error}\n(not: {what})");
+        };
+        says("fn f(p: Particle, lift: f32) -> Particle { return p; }", &[], "nothing gives it");
+        says("fn f(p: Particle, lift: f32) -> Particle { return p; }", &[parameter("lift", Constant::Bool(true))], "parameter is a bool");
+        says("fn f(p: Particle, speed: f32, //= 1.0\n) -> Particle { return p; }", &[], "its type isn't");
+        says("fn f(p: Particle, dt: bool) -> Particle { return p; }", &[], "an f32");
+        says("fn f(p: Particle) -> f32 { return 1.0; }", &[], "gives a `Particle`");
+        says("fn f(dt: f32) -> Particle { return Particle(); }", &[], "takes a `Particle`");
+        says("fn f(p: Particle) -> Particle {\n    return q;\n}", &[], "line 2");
+        says("fn g(p: Particle) -> Particle { return p; }", &[], "no `fn f`");
+        says("fn f(p: Particle) -> Particle { var q = p; q.size = dpdx(p.size); return q; }", &[], "");
+        says("fn f(p: Particle, time: f32) -> Particle { return p; }", &[parameter("time", Constant::F32(0.0))], "another name");
+        let missing = compile_particles(&ParticlesOutput { start: "engine:particles/no".into(), ..Default::default() }, &[], &functions(&[]));
+        assert!(list(&missing.unwrap_err()).contains("engine:particles/start"));
+    }
+}

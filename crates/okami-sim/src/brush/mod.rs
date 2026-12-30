@@ -81,7 +81,8 @@ pub const PIXEL_EVENTS: Tag<PixelEvents> = Pixels::EVENTS;
 /// What happened to a brush (design/brushes.md §3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Change<D: Dim> {
-    /// Its cell was painted with its type: make yourself.
+    /// Its cell was painted with its type, or an override of what it made
+    /// came or went ([`BrushOverride`]): make yourself.
     Create,
     /// Its cell was erased (`by` 0) or painted with another number: you're
     /// going. What it made is still in the world this step; the spawner
@@ -404,6 +405,11 @@ impl<C: ChunkSettings, D: Dim> Block for ChunkGeneratorBlock<C, D> {
         for &grid in &whole {
             if let Some(now) = changes.now.get(&grid) {
                 due.extend(now.chunks().into_iter().map(|c| (grid, c.to_array())));
+            }
+        }
+        for (grid, _, chunk) in changes.again.iter().filter(|(_, generator, _)| *generator == self.name) {
+            if changes.now.get(grid).is_some_and(|now| now.chunks().contains(chunk)) {
+                due.insert((*grid, chunk.to_array()));
             }
         }
         if due.is_empty() {

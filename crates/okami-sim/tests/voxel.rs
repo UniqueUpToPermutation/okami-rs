@@ -340,6 +340,32 @@ fn an_override_is_the_made_entity_and_its_own_components_win() {
     assert!(!g.ecs.world().contains(o));
 }
 
+/// One that comes once its cell's brush has made its things is what the
+/// brush makes from then on, and gone, the brush makes its own again.
+#[test]
+fn an_override_that_comes_or_goes_has_its_brush_make_again() {
+    let mut g = game(maze(), 1);
+    g.ws.step();
+    let before = made(&g);
+    let others = |g: &Game, o: Entity| {
+        let world = g.ecs.world();
+        world.entities().filter(|&e| e != o && world.get::<BrushMade>(e).is_some_and(|m| m.key != MadeKey::Cell(IVec3::new(5, 0, 5)))).collect::<Vec<_>>()
+    };
+    let o = with_override(&mut g);
+    let rest = others(&g, o);
+    g.ws.step();
+    assert!(g.ecs.world().get::<BrushMade>(o).is_some(), "it is the made box");
+    assert_eq!((made(&g).len(), others(&g, o)), (before.len(), rest.clone()), "in its place, the others left alone");
+    let count = g.log.lock().unwrap().len();
+    g.ws.step();
+    assert_eq!(g.log.lock().unwrap().len(), count, "told once");
+
+    g.ecs.world_mut().despawn(o);
+    g.ws.step();
+    assert_eq!((made(&g).len(), others(&g, o)), (before.len(), rest));
+    assert!(of_cell(&g, IVec3::new(5, 0, 5), "box").is_some_and(|m| m.0 == IVec3::new(5, 0, 5)), "the brush's own box again");
+}
+
 #[test]
 fn an_override_reads_and_writes_as_a_file_does() {
     let cell: BrushOverride = toml::from_str("cell = [0, 0, 2]\nname = \"block\"").unwrap();

@@ -12,9 +12,10 @@ use std::{
 };
 
 use okami_block::{Block, In, Io, Out, Ports, Tag};
-use okami_ecs::{Changed, Component, Entity, Query, Store};
+use glam::IVec3;
+use okami_ecs::{Changed, Component, Entity, Parent, Query, Store};
 
-use super::{BrushMade, BrushSet, MadeKey};
+use super::{BrushMade, BrushOverride, BrushSet, MadeKey};
 
 /// The furthest a brush looks, whatever its type's reach says.
 const MAX_REACH: u32 = 8;
@@ -49,6 +50,8 @@ pub trait Data: Copy + Debug + Send + Sync + 'static {
     fn near(view: &Self::View, item: Self::Item, reach: u32, visit: &mut dyn FnMut(Self::Item, u32));
     /// The key of what `item`'s brush makes.
     fn key(item: Self::Item) -> MadeKey;
+    /// The item whose brush makes what has `key`, if one of this data's does.
+    fn item(key: &MadeKey) -> Option<Self::Item>;
     /// Whether what has `key` was made by a brush on this kind of data (a
     /// set brush or a global one).
     fn made(key: &MadeKey) -> bool;
@@ -88,7 +91,8 @@ pub struct Trigger<D: Data> {
 /// Why a brush runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Cause<I> {
-    /// Its item was given its number.
+    /// Its item was given its number, or an override of what its brush made
+    /// came or went ([`BrushOverride`]).
     Created,
     /// Its item was given another (`by`; 0: none), or its number means
     /// another brush now: it's going.
@@ -108,13 +112,16 @@ pub struct DataChanges<D: Data> {
     pub deltas: Vec<(Entity, DataDelta<D::Item>)>,
     /// In the order the items changed.
     pub triggers: Vec<Trigger<D>>,
+    /// Chunks to build again now, whatever their generator's policy: an
+    /// override of what it made there came or went (grid, generator, chunk).
+    pub again: Vec<(Entity, Arc<str>, IVec3)>,
     /// The data of every entity the keeper keeps.
     pub now: Arc<HashMap<Entity, D::View>>,
 }
 
 impl<D: Data> Default for DataChanges<D> {
     fn default() -> Self {
-        Self { deltas: Vec::new(), triggers: Vec::new(), now: Arc::default() }
+        Self { deltas: Vec::new(), triggers: Vec::new(), again: Vec::new(), now: Arc::default() }
     }
 }
 
@@ -188,6 +195,24 @@ impl<D: Data> Keeping<D> {
     pub fn gone(&mut self, source: Entity, adopted: bool, out: &mut DataChanges<D>) {
         if self.kept.remove(&source).is_some() || adopted {
             out.deltas.push((source, DataDelta::Gone));
+        }
+    }
+
+    /// The override of what has `key` on `source` came or went: what made it
+    /// makes it again (a trigger, or `again`), if it isn't to already.
+    pub fn overridden(&self, source: Entity, key: &MadeKey, out: &mut DataChanges<D>) {
+        let Some(now) = self.kept.get(&source) else { return };
+        let delta = out.deltas.iter().find(|(of, _)| *of == source).map(|(_, delta)| delta);
+        if delta == Some(&DataDelta::All) || !D::made(key) {
+            return;
+        }
+        if let Some((generator, chunk)) = key.chunk() {
+            out.again.push((source, generator.clone(), chunk));
+        } else if let Some(item) = D::item(key)
+            && !matches!(delta, Some(DataDelta::Items(changes)) if changes.iter().any(|c| c.item == item))
+            && let Some(kind) = D::brushes(now).kind(D::number(now, item))
+        {
+            out.triggers.push(Trigger { source, item, kind: kind.clone(), cause: Cause::Created });
         }
     }
 
@@ -265,6 +290,10 @@ pub fn adopted<D: Data>(made: &Query<(BrushMade,)>) -> HashSet<Entity> {
 /// Play, or a dump) is taken as it is, not made again. For data that's in the
 /// world; what's worked out in the step it's used in has a keeper of its own
 /// ([`FaceKeeper`](crate::csg::FaceKeeper)) over the same [`Keeping`].
+///
+/// A [`BrushOverride`] that comes, or goes, has its item's brush (or its
+/// chunk) make again: `Created`, as the item's own; into the override, or
+/// without it. (Not one that's what its brush made already.)
 #[derive(Ports)]
 pub struct DataKeeper<D: Data> {
     #[input]
@@ -275,6 +304,10 @@ pub struct DataKeeper<D: Data> {
     pub made: In<Query<(BrushMade,)>>,
     #[input]
     pub heard: In<Query<(Heard<D>,)>>,
+    #[input]
+    pub overrides_changed: In<Changed<BrushOverride>>,
+    #[input]
+    pub overrides: In<Query<(BrushOverride, Parent, Option<BrushMade>)>>,
     #[output(provides = D::CHANGES)]
     pub changes: Out<DataChanges<D>>,
     /// Those whose brushes heard something this step.
@@ -282,6 +315,9 @@ pub struct DataKeeper<D: Data> {
     pub write_heard: Out<Store<Heard<D>>>,
     #[state]
     keeping: Keeping<D>,
+    /// What each override is of (one gone can't be asked).
+    #[state]
+    overridden: HashMap<Entity, (Entity, MadeKey)>,
 }
 
 impl<D: Data> DataKeeper<D> {
@@ -292,9 +328,12 @@ impl<D: Data> DataKeeper<D> {
             data: In::default(),
             made: In::default(),
             heard: In::default(),
+            overrides_changed: In::default(),
+            overrides: In::default(),
             changes: Out::default(),
             write_heard: Out::default(),
             keeping: Keeping::new(reach, 0),
+            overridden: HashMap::new(),
         }
     }
 
@@ -302,6 +341,28 @@ impl<D: Data> DataKeeper<D> {
     pub fn with_others(mut self, others: u32) -> Self {
         self.keeping.others = others;
         self
+    }
+
+    /// What the overrides that came or went this step are of, each once.
+    fn overrides_of(&mut self, io: &Io) -> Vec<(Entity, MadeKey)> {
+        let changed = io.read(self.overrides_changed);
+        let mut of = Vec::new();
+        of.extend(changed.removed().iter().filter_map(|e| self.overridden.remove(e)));
+        let overrides = io.read(self.overrides);
+        let overrides = overrides.view();
+        for &entity in changed.set() {
+            let Some((o, parent, made)) = overrides.get(entity) else { continue };
+            let now = (parent.get(), o.key.clone());
+            let was = self.overridden.insert(entity, now.clone());
+            if made.is_some_and(|m| m.grid == now.0 && m.key == now.1 && m.name == o.name) {
+                continue; // it's what the brush made: Play's, a world gone back to
+            }
+            of.extend(was.filter(|was| *was != now));
+            of.push(now);
+        }
+        let mut seen = HashSet::new();
+        of.retain(|key| seen.insert(key.clone()));
+        of
     }
 }
 
@@ -325,6 +386,9 @@ impl<D: Data> Block for DataKeeper<D> {
                 self.keeping.hear(source, now, before, adopted.contains(&source), &mut out);
                 store.set(source, Heard(now.clone()));
             }
+        }
+        for (source, key) in self.overrides_of(io) {
+            self.keeping.overridden(source, &key, &mut out);
         }
         self.keeping.finish(&mut out, any);
         *io.write(self.changes) = out;

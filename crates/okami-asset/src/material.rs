@@ -17,6 +17,11 @@ pub enum BlendMode {
     Opaque,
     /// Standard transparency using output alpha. No depth write.
     Alpha,
+    /// As `Alpha`, but writes depth: nothing behind it that is drawn later
+    /// (particles) covers it. Its shader discards where nothing shows. For
+    /// materials made in code (the editor's icons), not in files.
+    #[serde(skip)]
+    AlphaDepth,
     /// Adds light: glows, particles, trails. No depth write.
     Additive,
 }

@@ -1,0 +1,18 @@
+[generators.smoke]
+# Big, blended, growing as it fades, slowed by the air.
+
+[generators.smoke.parameters]
+speed      = { type = "vec2", default = [1.2, 1.8] }
+spread     = { type = "f32", default = 12.0 }
+radius     = { type = "f32", default = 0.1 }
+drag       = { type = "f32", default = 0.4 }
+turbulence = { type = "f32", default = 0.3 }
+size       = { type = "vec2", default = [0.3, 1.6] }
+color      = { type = "vec4", default = [0.6, 0.6, 0.65, 0.5] }
+end_color  = { type = "vec4", default = [0.3, 0.3, 0.35, 0.0] }
+
+[generators.smoke.outputs.particles]
+kind = "particles"
+rate = 25.0
+lifetime = [2.0, 3.0]
+material = "particles/puff.material.toml"

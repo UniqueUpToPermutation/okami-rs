@@ -31,7 +31,7 @@ const byProject = new Map();
  * `note` saying why). Asks the app if nothing is known (or it failed):
  * `changed` is called once it answers.
  * @param {string} dir
- * @param {{ command: string, args: string[], cwd: string }} run how its app is run (sceneText.helperRun)
+ * @param {{ command: string, args: string[], cwd: string }} run how its app is run (helperRun)
  * @param {() => void} changed
  * @param {{ log?: (line: string) => void, describe?: typeof describeBrushTypes }} [options]
  * @returns {Known}
