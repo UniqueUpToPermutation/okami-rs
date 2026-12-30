@@ -106,7 +106,7 @@ keys = [{ time = 0.0, value = [1, 0, 0, 1] }, { time = 2.0, value = [0, 0, 1, 1]
   most 180° on each axis** (checked); a spin is keyed every 90° or so.
   Exactly 180° goes the way its degrees are written.
   Tools write new degrees near the neighbouring key
-  (`okami_animation::degrees_near`, `nearDegrees` in sceneText.js: the
+  (`okami_animation::degrees_near`: the
   same rotation's equivalent Euler angles), so keying never breaks that.
   An animated rotation is written as the `rotation` quaternion.
 - Bezier handles are automatic and clamped (Blender's *Auto Clamped*): a
@@ -192,7 +192,7 @@ every one at that time.
   and its length (auto: its last key), loop and autoplay set; the scene's
   frame rate and **Snap** (on by default). Its tracks a row each grouped by
   entity (a `Transform` row lists its parts), keys as diamonds, a line
-  between keys when `linear`, a bar when `constant`, a time ruler (seconds, frame ticks when there's room, shaded
+  between keys when `linear`, a bar when `constant`, a time ruler (seconds, frames when zoomed in; frame ticks when there's room, shaded
   past the length) with the playhead (drag to scrub), play/pause (Space;
   round again at the length when looping, else stopping there; ←/→ a
   frame), delete, and the selected key's time, value (a Transform key: its parts;
@@ -208,11 +208,10 @@ every one at that time.
   gizmo goes into it (a value is "animated" there if it has a track in
   it).
 - **The view only reads** (the text with `toml`, sampled with
-  okami-animation). **The extension makes the edits** it asks for by kind
-  (`track_edit`, `key`, `animation_edit`, `fps`), in sceneText.js (`editTrack`,
-  `keyTrack`, `editAnimation`, `setFps`), as one
+  okami-animation). **The scene editor's helper makes the edits** it asks for by kind
+  (`track_edit`, `key`, `animation_edit`, `fps`; okami-editor `scene::animations`), as one
   edit of the document (VS Code's undo and save). Each edit names its
-  track's entity and field, so one made against an older text is refused.
+  track's entity and field, so one made against an older scene is refused.
   Every scene edit is made there, so keying from Properties and the gizmo
   works with the Timeline closed.
 - **The playhead** is per scene editor, kept by the extension: the

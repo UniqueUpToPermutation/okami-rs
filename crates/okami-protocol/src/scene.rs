@@ -4,11 +4,14 @@
 //! stdin, [`SceneEvent`]s on its stdout (the extension passes them between
 //! the helper and the scene editor's webview).
 //!
-//! Entities are named by **their place in the file**: the index of their
-//! `[[entity]]`, from 0.
+//! Entities are named by **their number in the scene** ([`SceneEntity::id`]):
+//! when it's opened, the index of their `[[entity]]`, from 0; never
+//! another's after. (Of a scene given as text, [`SceneCommand::Scene`],
+//! always their place in it.)
 
 use std::collections::BTreeMap;
 
+use okami_animation::edit::{AnimationEdit, KeyEdit, MachineEdit, TrackEdit};
 use serde::{Deserialize, Serialize};
 
 use crate::preview::PreviewCommand;
@@ -22,19 +25,130 @@ pub struct ShownLayer {
     pub weight: f32,
 }
 
+/// One thing an edit does ([`SceneCommand::Edit`]). Entities by their
+/// numbers ([`SceneEntity::id`]), values as TOML.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "change", rename_all = "snake_case")]
+pub enum EditChange {
+    /// `component` is `value`, all of it (its keys, a line each); added if there's none.
+    Set { entity: u32, component: String, value: String },
+    /// One value of it, `path` down to it; none: the default again.
+    SetField {
+        entity: u32,
+        component: String,
+        path: Vec<String>,
+        #[serde(default)]
+        value: Option<String>,
+    },
+    Remove { entity: u32, component: String },
+    /// A new entity, before the scene's `before` (none: last). `id`: its
+    /// number, for the edit's other changes to name it: one no entity ever
+    /// had (none: the next).
+    Spawn {
+        #[serde(default)]
+        id: Option<u32>,
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default)]
+        parent: Option<u32>,
+        #[serde(default)]
+        components: Vec<ComponentText>,
+        #[serde(default)]
+        before: Option<u32>,
+    },
+    /// It and everything under it, with their tracks.
+    Despawn { entity: u32 },
+    /// Tracks and behaviours naming it follow.
+    Rename {
+        entity: u32,
+        #[serde(default)]
+        name: Option<String>,
+    },
+    Reparent {
+        entity: u32,
+        #[serde(default)]
+        parent: Option<u32>,
+    },
+    /// One of the scene's own tables (`track`, `behaviours`...), all of it:
+    /// `value`, a text with it (`[[track]]`...); none: it's gone.
+    SetPart {
+        part: String,
+        #[serde(default)]
+        value: Option<String>,
+    },
+    /// A value keyed on a track.
+    Key { edit: KeyEdit },
+    Track { edit: TrackEdit },
+    Animation { edit: AnimationEdit },
+    /// The scene's frame rate (`[timeline] fps`).
+    Fps { fps: f32 },
+    Machine { edit: MachineEdit },
+}
+
+/// An entity of the edited scene, as its file would have it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SceneEntity {
+    /// Its number, its own as long as the scene is open.
+    pub id: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<u32>,
+    pub components: Vec<ComponentText>,
+}
+
+/// The scene's own tables, by name: each a text with it; none: it's gone.
+pub type SceneParts = BTreeMap<String, Option<String>>;
+
 /// The scene editor → the helper.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum SceneCommand {
-    /// The scene file as it is now (saved or not): drawn instead of the
-    /// last one (a text that doesn't load isn't: an [`SceneEvent::Error`]).
-    /// `path`: another scene file's (its path in the content folder, which
-    /// its `#gen.out` names are of) instead of the one the helper was
-    /// started on; the scene thumbnails' driver shows one after another.
+    /// A scene given as text, instead of the one there is (a text that
+    /// doesn't load isn't: an [`SceneEvent::Error`]): by the scene
+    /// thumbnails' driver, one after another, and tests; VS Code has the
+    /// helper [open](Self::LoadFile) the file. `path`: whose it is (in the
+    /// content folder; its `#gen.out` names are of it), if not the one the
+    /// helper was started on.
     Scene {
         text: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         path: Option<String>,
+    },
+    /// Open the scene in `file` (on disk; `path`: in the content folder),
+    /// kept and edited by the helper from now on (docs/design/scene-session.md):
+    /// answered by [`SceneEvent::SceneOpened`]. `backup`: a file with edits
+    /// that weren't saved ([`Backup`](Self::Backup)), done to it again.
+    LoadFile {
+        file: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        path: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        backup: Option<String>,
+    },
+    /// The scene's file changed on disk: what differs is done as one edit.
+    Reload,
+    /// Write the scene into its file (`file`: another, its own from now on).
+    Save {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        file: Option<String>,
+    },
+    /// Write the scene into `file`, still unsaved in its own.
+    Backup { file: String },
+    /// Do `changes` to the scene, all or none ([`SceneEvent::Refused`]).
+    /// Edits after one another with the same `step` (a value dragged) are
+    /// undone as one.
+    Edit { step: u64, changes: Vec<EditChange> },
+    Undo,
+    Redo,
+    /// `entities` and all under them as text ([`SceneEvent::Copied`]).
+    Copy { entities: Vec<u32> },
+    /// The entities of `text` added, those at its top under `parent`.
+    Paste {
+        step: u64,
+        text: String,
+        #[serde(default)]
+        parent: Option<u32>,
     },
     /// What's selected: `entities` (none: nothing), the gizmo on `entity`,
     /// the active one (last picked; one of them). Without `entities`, just
@@ -409,6 +523,37 @@ pub enum SceneEvent {
     CollisionLayers { collision_layers: CollisionLayersInfo },
     /// A scene text was taken: it's what's drawn now.
     Loaded { entities: usize },
+    /// The scene opened ([`SceneCommand::LoadFile`]), all of it, its
+    /// entities in its order. `step`: the edit it's at (a backup's).
+    SceneOpened {
+        entities: Vec<SceneEntity>,
+        parts: SceneParts,
+        #[serde(default)]
+        step: Option<u64>,
+    },
+    /// What changed of it, whoever did: `entities` (each whole; `spawned`,
+    /// those new), those `gone`, the `order` if it's another, the `parts`.
+    /// `step`: the edit it's at now (none: as it was opened).
+    SceneChanged {
+        entities: Vec<SceneEntity>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        spawned: Vec<u32>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        gone: Vec<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        order: Option<Vec<u32>>,
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        parts: SceneParts,
+        #[serde(default)]
+        step: Option<u64>,
+    },
+    /// An edit that couldn't be done, and why: nothing changed.
+    Refused { message: String },
+    /// The scene was written (`backup`: not into its own file).
+    Saved { file: String, backup: bool },
+    SaveFailed { message: String },
+    /// What [`SceneCommand::Copy`] asked for.
+    Copied { text: String },
     /// A frame: `jpeg`, base64.
     Frame { width: u32, height: u32, jpeg: String },
     /// Something went wrong (a scene text that doesn't load: the last good
@@ -505,6 +650,11 @@ pub enum SceneEvent {
     /// file's, as a file writes them; Properties shows those the file
     /// doesn't write. Said when it's selected and whenever they change.
     MadeComponents { entity: usize, components: Vec<ComponentText> },
+    /// The settings of the scene's particle effects, by the effect's path:
+    /// what Properties shows under an emitter of one, at the effect's own
+    /// values where the emitter sets none. Said once they've loaded, and
+    /// all again when one changes.
+    Effects { effects: BTreeMap<String, EffectInfo> },
     /// Where a drop asked about ([`SceneCommand::Place`]) lands: `point`,
     /// where the pixel's ray meets the ground (y = 0), else in front of
     /// the camera at its target's distance; `entity`, the file's entity
@@ -731,6 +881,15 @@ pub struct MadeRef {
 pub struct ComponentText {
     pub name: String,
     pub text: String,
+}
+
+/// A particle effect's settings ([`SceneEvent::Effects`]).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct EffectInfo {
+    /// How many are born a second (TOML).
+    pub rate: String,
+    /// What an emitter's `values` can set, each at the effect's own value.
+    pub values: Vec<FieldDefault>,
 }
 
 /// A component field's default ([`SceneEvent::Ready`]).

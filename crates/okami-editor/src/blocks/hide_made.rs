@@ -61,8 +61,7 @@ fn csg_of_index(root: Entity, index: usize, indices: &Query<(PrefabIndex,)>, par
 /// to the `csg keeper` ([`HIDE_BRUSH_MADE`]), which hides what it makes for
 /// them as it makes it, so a rebuild (a gizmo drag, an edit) never shows
 /// them for a frame. The object is found by the selection's place in the
-/// file ([`SelectionState`]), at once after the scene is placed again. Not while playing: the
-/// world is the game's then, and made again from the text after.
+/// file ([`SelectionState`]). Not while playing: the world is the game's then.
 #[derive(Ports, Default)]
 pub struct HideMade {
     #[input(requests = COMMANDS)]
@@ -96,9 +95,7 @@ impl Block for HideMade {
         let (indices, parents, csgs) = (io.read(self.indices), io.read(self.parents), io.read(self.csgs));
         // The objects whose face brushes' entities are hidden now.
         let mut objects = Vec::new();
-        // The tabs' scenes now: only what's in them is shown again (an
-        // edit's old scene, still shown while its new one is made, keeps
-        // its marks until it goes).
+        // The tabs' scenes now: only what's in them is shown again.
         let mut roots = Vec::new();
         for (tab, (EditorTab { id }, state, selection)) in io.read(self.tabs).view().iter() {
             let mut state = state.cloned().unwrap_or_default();
@@ -108,15 +105,12 @@ impl Block for HideMade {
                 }
             }
             let edited = edited.get(&tab).copied().unwrap_or_default();
-            // The scene on screen, and an edit's coming one (its object
-            // hidden as it's made, before it's shown).
-            let scenes: Vec<Entity> = [edited.root, edited.pending.map(|(r, _)| r)].into_iter().flatten().collect();
-            roots.extend(&scenes);
+            roots.extend(edited.root);
             if state.brush
                 && !play.of(id).playing()
                 && let Some(index) = selection.and_then(SelectionState::active)
             {
-                objects.extend(scenes.iter().filter_map(|&root| csg_of_index(root, index, &indices, &parents, &csgs)));
+                objects.extend(edited.root.and_then(|root| csg_of_index(root, index, &indices, &parents, &csgs)));
             }
             io.write(self.states).set(tab, state);
         }

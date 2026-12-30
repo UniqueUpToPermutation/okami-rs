@@ -3,7 +3,7 @@
 
 use std::any::{Any, TypeId};
 
-use crate::{Changes, Component, Entity, Tags, World};
+use crate::{Changes, Component, DynamicValue, Entity, Tags, World};
 
 /// One component type's values in a [`DynamicDelta`], type-erased.
 trait Column: Send + Sync {
@@ -12,6 +12,8 @@ trait Column: Send + Sync {
     fn as_any(&self) -> &dyn Any;
     fn as_any_mut(&mut self) -> &mut dyn Any;
     fn clone_box(&self) -> Box<dyn Column>;
+    /// A copy of `entity`'s value (the last set).
+    fn value(&self, entity: Entity) -> Option<Box<dyn DynamicValue>>;
     /// Give each `local[i]` a copy of the values set on entity `i`. `root`:
     /// one that was there already, whose own values stay (its tags are
     /// added to).
@@ -33,6 +35,10 @@ impl<T: Component + Clone> Column for Changes<T> {
     }
     fn clone_box(&self) -> Box<dyn Column> {
         Box::new(self.clone())
+    }
+    fn value(&self, entity: Entity) -> Option<Box<dyn DynamicValue>> {
+        let value = self.iter().filter(|&(e, _)| e == entity).last()?.1?;
+        Some(Box::new(value.clone()))
     }
     fn spawn_into(&self, world: &mut World, local: &[Entity], root: Option<Entity>) {
         let map = |e: Entity| if e.generation() == 0 { local.get(e.index() as usize).copied().unwrap_or(e) } else { e };
@@ -145,6 +151,16 @@ impl DynamicDelta {
     /// `entity`'s `T` (the last set).
     pub fn get<T: Component>(&self, entity: Entity) -> Option<&T> {
         self.changes::<T>()?.iter().filter(|&(e, _)| e == entity).last()?.1
+    }
+
+    /// Copies of all of `entity`'s values, in the order their types were first set.
+    pub fn values(&self, entity: Entity) -> impl Iterator<Item = Box<dyn DynamicValue>> + '_ {
+        self.columns.iter().filter_map(move |c| c.value(entity))
+    }
+
+    /// A copy of `entity`'s value of the type `component`.
+    pub fn value(&self, entity: Entity, component: TypeId) -> Option<Box<dyn DynamicValue>> {
+        self.columns.iter().find(|c| c.component() == component)?.value(entity)
     }
 
     /// The component types it holds (their Rust names), in the order first set.

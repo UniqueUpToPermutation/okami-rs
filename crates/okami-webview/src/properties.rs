@@ -58,12 +58,14 @@ use okami_protocol::EngineGraph;
 use okami_ui::{GraphView, PropertyInspector, icons};
 use serde::{Deserialize, Serialize};
 
+use okami_animation::edit::MachineEdit;
+
 use crate::{
     assets::Listing,
     behaviour_form::BehaviourForm,
     behaviours::{BehaviourEdit, BehaviourItem},
     machine_form::MachineForm,
-    machines::{MachineEdit, MachineItem},
+    machines::MachineItem,
     project_settings::{ConfigEdit, SettingsView},
     entity::{AssetsAt, EntityChange, EntityModel, EntityView, OpenBehaviour},
     history::{self, HistoryRequest},

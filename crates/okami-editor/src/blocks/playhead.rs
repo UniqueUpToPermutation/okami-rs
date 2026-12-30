@@ -19,6 +19,11 @@ pub struct PlayheadState {
 impl okami_ecs::Component for PlayheadState {}
 
 impl PlayheadState {
+    /// The animation it's in (`None`: every one).
+    pub fn animation(&self) -> Option<&str> {
+        self.animation.as_deref()
+    }
+
     /// The playhead, in seconds.
     pub fn time(&self) -> f32 {
         self.time
@@ -71,9 +76,7 @@ impl Block for Playhead {
             let mut state = state.cloned().unwrap_or_default();
             let phase = play.of(id);
             let edited = edited_all.get(&tab).copied().unwrap_or_default();
-            // The scene on screen, and an edit's coming one (posed before it's shown).
-            let pending = edited.pending.map(|(r, _)| r);
-            let ours = |e| in_scene(&parents, e, edited.root) || (pending.is_some() && in_scene(&parents, e, pending));
+            let ours = |e| in_scene(&parents, e, edited.root);
             let mut due = false;
             for command in commands_for(&commands, id) {
                 match command {
@@ -95,7 +98,7 @@ impl Block for Playhead {
             }
             let shown = state.clone();
             io.write(self.states).set(tab, state);
-            if phase.playing() {
+            if phase.playing() && phase != super::PlayPhase::Stopped {
                 continue; // the game's from here
             }
             due |= changed.set().iter().any(|&e| ours(e));

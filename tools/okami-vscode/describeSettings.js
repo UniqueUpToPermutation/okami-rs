@@ -23,7 +23,7 @@ const STDERR_LINES = 20;
 
 /**
  * The settings sections the program `run` describes.
- * @param {{ command: string, args: string[], cwd: string }} run how the project's app is run (sceneText.helperRun)
+ * @param {{ command: string, args: string[], cwd: string }} run how the project's app is run (helperRun)
  * @param {{ log?: (line: string) => void, timeoutMs?: number }} [options]
  * @returns {Promise<any[]>}
  */

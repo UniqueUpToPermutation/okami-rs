@@ -39,7 +39,7 @@ use std::{
 
 use glam::{IVec3, UVec3};
 use okami_block::{Block, In, Io, LateScope, Out, Ports, Registrar, Tag};
-use okami_ecs::{Changed, Component, Entity, Query, Store};
+use okami_ecs::{Changed, Component, Entity, Parent, Query, Store};
 use okami_visual::okami_asset::{ContentPort, import::BrushSet};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -68,7 +68,8 @@ pub const PIXEL_EVENTS: Tag<PixelEvents> = Pixels::EVENTS;
 /// What happened to a brush (design/brushes.md §3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Change<D: Dim> {
-    /// Its cell was painted with its type: make yourself.
+    /// Its cell was painted with its type, or an override of what it made
+    /// came or went ([`BrushOverride`]): make yourself.
     Create,
     /// Its cell was erased (`by` 0) or painted with another number: you're
     /// going. What it made is still in the world this step; the spawner
@@ -134,13 +135,16 @@ pub struct GridChanges<D: Dim> {
     /// they made goes.
     pub cleared: Vec<Entity>,
     pub edits: Vec<GridEdits>,
+    /// Chunks to build again now, whatever their generator's policy: an
+    /// override of what it made there came or went (grid, generator, chunk).
+    pub again: Vec<(Entity, Arc<str>, IVec3)>,
     /// Every grid the keeper keeps.
     pub grids: Arc<HashMap<Entity, Grid<D>>>,
 }
 
 impl<D: Dim> Default for GridChanges<D> {
     fn default() -> Self {
-        Self { events: Vec::new(), cleared: Vec::new(), edits: Vec::new(), grids: Arc::default() }
+        Self { events: Vec::new(), cleared: Vec::new(), edits: Vec::new(), again: Vec::new(), grids: Arc::default() }
     }
 }
 
@@ -167,6 +171,10 @@ impl<D: Dim> Component for Heard<D> {}
 /// [module docs](self). A grid it hasn't seen whose made entities are
 /// there already (`BrushMade`: the editor made them before Play, or a
 /// dump) is taken as it is, not made again.
+///
+/// A [`BrushOverride`] that comes, or goes, has its cell's brush (or its
+/// chunk) made again: a `Create`, as the cell's own; into the override, or
+/// without it. (Not one that's what its brush made already.)
 #[derive(Ports)]
 pub struct GridKeeper<D: Dim> {
     #[input]
@@ -177,6 +185,10 @@ pub struct GridKeeper<D: Dim> {
     pub made: In<Query<(BrushMade,)>>,
     #[input]
     pub heard: In<Query<(Heard<D>,)>>,
+    #[input]
+    pub overrides_changed: In<Changed<BrushOverride>>,
+    #[input]
+    pub overrides: In<Query<(BrushOverride, Parent, Option<BrushMade>)>>,
     #[output(provides = D::CHANGES)]
     pub changes: Out<GridChanges<D>>,
     /// Those whose brushes heard something this step.
@@ -191,6 +203,9 @@ pub struct GridKeeper<D: Dim> {
     /// Every grid, as it is: a copy, to hand out.
     #[state]
     kept: HashMap<Entity, Grid<D>>,
+    /// What each override is of (one gone can't be asked).
+    #[state]
+    overridden: HashMap<Entity, (Entity, MadeKey)>,
     /// `kept` as last output (shared, not copied, while nothing changes).
     #[state]
     snapshot: Arc<HashMap<Entity, Grid<D>>>,
@@ -210,11 +225,14 @@ impl<D: Dim> GridKeeper<D> {
             grids: In::default(),
             made: In::default(),
             heard: In::default(),
+            overrides_changed: In::default(),
+            overrides: In::default(),
             changes: Out::default(),
             write_heard: Out::default(),
             reach,
             others: 0,
             kept: HashMap::new(),
+            overridden: HashMap::new(),
             snapshot: Arc::default(),
         }
     }
@@ -223,6 +241,28 @@ impl<D: Dim> GridKeeper<D> {
     pub fn with_others(mut self, others: u32) -> Self {
         self.others = others;
         self
+    }
+
+    /// What the overrides that came or went this step are of, each once.
+    fn overrides_of(&mut self, io: &Io) -> Vec<(Entity, MadeKey)> {
+        let changed = io.read(self.overrides_changed);
+        let mut of = Vec::new();
+        of.extend(changed.removed().iter().filter_map(|e| self.overridden.remove(e)));
+        let overrides = io.read(self.overrides);
+        let overrides = overrides.view();
+        for &entity in changed.set() {
+            let Some((o, parent, made)) = overrides.get(entity) else { continue };
+            let now = (parent.get(), o.key.clone());
+            let was = self.overridden.insert(entity, now.clone());
+            if made.is_some_and(|m| m.grid == now.0 && m.key == now.1 && m.name == o.name) {
+                continue; // it's what the brush made: Play's, a world gone back to
+            }
+            of.extend(was.filter(|was| *was != now));
+            of.push(now);
+        }
+        let mut seen = HashSet::new();
+        of.retain(|key| seen.insert(key.clone()));
+        of
     }
 
     /// Every change between `before` and `now` (types compared by name, so
@@ -254,7 +294,8 @@ impl<D: Dim> Block for GridKeeper<D> {
     fn process(&mut self, io: &Io) {
         let changed = io.read(self.changed);
         let mut out = GridChanges::<D>::default();
-        if changed.set().is_empty() && changed.removed().is_empty() {
+        let overrides = self.overrides_of(io);
+        if changed.set().is_empty() && changed.removed().is_empty() && overrides.is_empty() {
             out.grids = self.snapshot.clone();
             *io.write(self.changes) = out;
             return;
@@ -333,6 +374,16 @@ impl<D: Dim> Block for GridKeeper<D> {
                         }
                     }
                 }
+            }
+        }
+        for (grid, key) in overrides {
+            let Some(now) = self.kept.get(&grid).filter(|_| !fresh.contains(&grid)) else { continue };
+            if let Some((generator, chunk)) = key.chunk() {
+                out.again.push((grid, generator.clone(), chunk));
+            } else if let Some(cell) = key.cell().filter(|&c| D::cell_key(c) == key && !changed_cells.contains(&(grid, c)))
+                && let Some(kind) = now.palette.kind(now.cells.get(cell))
+            {
+                out.events.push(BrushEvent { grid, cell: D::from3(cell), kind: kind.clone(), change: Change::Create, now: now.clone() });
             }
         }
         let mut edits: Vec<GridEdits> = edits.into_values().collect();
@@ -583,6 +634,11 @@ impl<C: ChunkSettings, D: Dim> Block for ChunkGeneratorBlock<C, D> {
         for &grid in &whole {
             if let Some(now) = changes.grids.get(&grid) {
                 due.extend(now.cells.chunks().into_iter().map(|c| (grid, c.to_array())));
+            }
+        }
+        for (grid, _, chunk) in changes.again.iter().filter(|(_, generator, _)| *generator == self.name) {
+            if changes.grids.get(grid).is_some_and(|now| now.cells.chunks().contains(chunk)) {
+                due.insert((*grid, chunk.to_array()));
             }
         }
         if due.is_empty() {

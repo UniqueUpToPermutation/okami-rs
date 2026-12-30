@@ -5,12 +5,13 @@ use std::collections::HashMap;
 use bytemuck::Zeroable as _;
 use okami_asset::AssetKey;
 use okami_block::{Block, In, Inbox, Io, Out, Ports, Tag};
+use okami_core::Instant;
 use okami_ecs::{Assets, WorldTransform};
 use glam::Vec4;
 use wgpu::util::DeviceExt;
 
 use crate::{
-    AmbientQuery, Camera, CameraQuery, CullCameraQuery, GlobalsQuery, LightQuery, MaterialBackend, PlacedCamera, RenderContext, RenderSceneGlobals, SkyQuery,
+    AmbientQuery, Camera, CameraQuery, CullCameraQuery, GlobalsQuery, LightQuery, MaterialBackend, PlacedCamera, RenderContext, RenderSceneGlobals, SkyQuery, TimeFrom,
     context::GlobalsUniform,
     light::LightsUniform,
     shadow::{MAX_CASCADES, SHADOW_FORMAT, ShadowSettings, ShadowTarget, ShadowUniform, cascades, clear_shadow},
@@ -36,9 +37,17 @@ pub struct FrameInfo {
     /// most [`MAX_FRUSTUMS`](crate::MAX_FRUSTUMS)). An instance section
     /// per frustum; a pass draws its frustum's.
     pub frustums: Vec<FrustumInfo>,
+    /// The renderer's own clock, in seconds: what scenes marked
+    /// [`TimeFrom::Renderer`] go by.
+    pub(crate) clock: f64,
 }
 
 impl FrameInfo {
+    /// The time a scene with `globals` is at, for materials and particles.
+    pub(crate) fn time(&self, globals: &RenderSceneGlobals) -> f64 {
+        time_of(globals, self.clock)
+    }
+
     /// Every frustum's bit.
     pub fn all_frustums(&self) -> u64 {
         bits(self.frustums.len())
@@ -48,6 +57,18 @@ impl FrameInfo {
     /// cast no shadows draw in.
     pub fn camera_frustums(&self) -> u64 {
         self.views.iter().fold(0, |mask, view| mask | 1 << view.frustum)
+    }
+}
+
+/// The longest a frame moves the renderer's own clock, in seconds: after a
+/// while without drawing it goes on, instead of leaping.
+pub(crate) const LONGEST_STEP: f32 = 0.1;
+
+/// The time of a scene with `globals`, the renderer's clock at `clock`.
+fn time_of(globals: &RenderSceneGlobals, clock: f64) -> f64 {
+    match globals.time_from {
+        TimeFrom::Scene => globals.time,
+        TimeFrom::Renderer => clock,
     }
 }
 
@@ -78,6 +99,8 @@ pub struct FrameView {
     pub(crate) globals: wgpu::BindGroup,
     /// The scene it shows, by its root (`None`: the whole world).
     pub scene: Option<okami_ecs::Entity>,
+    /// Its scene goes by the renderer's clock ([`TimeFrom::Renderer`]).
+    pub live: bool,
     /// Its scene's sky material, if it has one.
     pub sky: Option<AssetKey>,
     /// Its scene's background.
@@ -145,6 +168,9 @@ pub struct Frame {
     shadows: ShadowSettings,
     /// How visibility works, given once.
     visibility: crate::VisibilitySettings,
+    /// The renderer's own clock, and when it was last moved on.
+    #[state]
+    clock: (f64, Option<Instant>),
     #[state]
     state: Option<FrameState>,
 }
@@ -297,6 +323,10 @@ impl Block for Frame {
             }
             self.shadows = settings.shadows;
         }
+        let now = Instant::now();
+        let since = self.clock.1.replace(now).map_or(0.0, |last| now.duration_since(last).as_secs_f64());
+        self.clock.0 += since.min(f64::from(LONGEST_STEP));
+        let clock = self.clock.0;
         let state = self.state.get_or_insert_with(|| FrameState {
             map_size: map_size(&self.shadows, context),
             views: HashMap::new(),
@@ -350,7 +380,7 @@ impl Block for Frame {
                 None => (RenderSceneGlobals::default(), None),
             };
             values.extend(scene_values);
-            let time = scene.time;
+            let time = time_of(&scene, clock);
             let delta_time = gpu.last_time.map_or(0.0, |last| (time - last).max(0.0));
             gpu.last_time = Some(time);
             let aspect = target.width as f32 / target.height.max(1) as f32;
@@ -425,6 +455,7 @@ impl Block for Frame {
                 height: target.height,
                 globals: gpu.bind_group.clone(),
                 scene: active.scene,
+                live: scene.time_from == TimeFrom::Renderer,
                 sky,
                 clear_color: scene.clear_color,
                 exposure: camera.camera.exposure,
@@ -454,7 +485,7 @@ impl Block for Frame {
             }
         }
 
-        *io.write(self.frame) = Some(FrameInfo { context: context.clone(), visibility: self.visibility, views, frustums });
+        *io.write(self.frame) = Some(FrameInfo { context: context.clone(), visibility: self.visibility, views, frustums, clock });
     }
 }
 

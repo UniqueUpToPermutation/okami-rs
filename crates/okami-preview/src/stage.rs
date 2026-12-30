@@ -1,6 +1,7 @@
 //! The stand-in scene a material is previewed on, by its domain (which pass
 //! draws it): a material ball on a floor (mesh), a swaying tube (skinned),
-//! one sprite filling the frame (sprite), sample text (text), or the sky itself (sky). Lit by
+//! one sprite filling the frame (sprite), sample text (text), or the sky itself (sky). An
+//! effect's particles rise from the floor. Lit by
 //! a key and a fill light, before a soft studio backdrop. A mesh output
 //! stands on the floor in clay ([`Model`]); a texture is shown on a card
 //! facing the camera.
@@ -9,9 +10,9 @@ use std::f32::consts::{FRAC_PI_2, TAU};
 
 use okami_ecs::{Entity, World};
 use okami_visual::{
-    Ambient, Camera, InstanceValues, Light, PlacedCamera, Pose, Sky, TextString, Transform,
+    Ambient, Camera, InstanceValues, Light, ParticleEmitter, PlacedCamera, RenderSceneGlobals, Pose, Sky, TextString, Transform,
     okami_asset::{
-        Material, Resource, ShaderKind, Skeleton,
+        Material, ParticleSystem, Resource, ShaderKind, Skeleton,
         graph::Domain,
         Mesh,
         mesh::{MeshData, MeshGeometry, SkinnedMeshData, Vertex},
@@ -46,7 +47,7 @@ impl Orbit {
             Domain::Shader(ShaderKind::Mesh | ShaderKind::Skinned) | Domain::Geometry => Self { yaw: 0.6, pitch: 0.35 },
             Domain::Shader(ShaderKind::Text) => Self { yaw: 0.0, pitch: 0.08 },
             Domain::Shader(ShaderKind::Sky) => Self { yaw: 0.0, pitch: 0.25 },
-            Domain::Texture | Domain::Brushes | Domain::Shader(ShaderKind::Sprite) => Self { yaw: 0.0, pitch: 0.0 },
+            Domain::Texture | Domain::Brushes | Domain::Particles | Domain::Shader(ShaderKind::Sprite) => Self { yaw: 0.0, pitch: 0.0 },
         }
     }
 
@@ -70,7 +71,8 @@ pub(crate) struct Stage {
     pub domain: Domain,
     /// Everything spawned for it (despawned for another domain).
     entities: Vec<Entity>,
-    /// What draws the material (instance values go on these).
+    /// What draws the material, or gives off the particles (instance values
+    /// go on these).
     pub drawn: Vec<Entity>,
     /// The tube's skeleton (it sways), skinned only.
     sway: Option<(Entity, Resource<Skeleton>)>,
@@ -158,12 +160,14 @@ impl Model {
 impl Stage {
     /// The scene for `material`, drawn as `domain` says, in `world`
     /// (`scene`: the entity with what belongs to the whole scene); a mesh
-    /// output (`model`) in place of the ball, or the tube.
+    /// output (`model`) in place of the ball, or the tube; an `effect`'s
+    /// particles in place of either.
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         domain: Domain,
         material: &Resource<Material>,
         model: Option<&Model>,
+        effect: Option<&Resource<ParticleSystem>>,
         props: &Props,
         assets: &Assets,
         world: &mut World,
@@ -180,21 +184,44 @@ impl Stage {
         };
         // The backdrop and lights (a sky material is its own backdrop).
         if domain != ShaderKind::Sky {
-            world.insert(scene, Sky::new(props.studio.clone()));
+            // An effect in a dim room: most glow, and light added to a
+            // bright backdrop hardly shows.
+            let dim = if effect.is_some() { 0.06 } else { 1.0 };
+            match effect {
+                None => {
+                    world.insert(scene, Sky::new(props.studio.clone()));
+                }
+                Some(_) => {
+                    world.remove::<Sky>(scene);
+                    if let Some(globals) = world.get_mut::<RenderSceneGlobals>(scene) {
+                        globals.clear_color = Vec4::new(0.012, 0.013, 0.016, 1.0);
+                    }
+                }
+            }
             // A faint light from everywhere (the default `Ambient`): what a
             // material does with it shows too (a smooth metal reflects it).
-            world.insert(scene, Ambient::default());
+            let ambient = Ambient::default();
+            world.insert(scene, Ambient { intensity: ambient.intensity * dim, ..ambient });
             // A warm key light from above and to the left, a cool fill
             // from the right: shading reads from every side.
             let key = spawn(world, Transform::from_rotation(Quat::from_euler(EulerRot::YXZ, -0.6, -0.9, 0.0)));
-            world.insert(key, Light::directional(Vec3::new(1.0, 0.95, 0.88), 1.0));
+            world.insert(key, Light::directional(Vec3::new(1.0, 0.95, 0.88), dim));
             let fill = spawn(world, Transform::from_rotation(Quat::from_euler(EulerRot::YXZ, 2.2, -0.35, 0.0)));
-            world.insert(fill, Light::directional(Vec3::new(0.55, 0.65, 0.9), 0.35));
+            world.insert(fill, Light::directional(Vec3::new(0.55, 0.65, 0.9), 0.35 * dim));
         }
         let floor = |world: &mut World, spawn: &mut dyn FnMut(&mut World, Transform) -> Entity| {
             let floor = spawn(world, Transform::IDENTITY);
             world.insert(floor, MeshDraw::new(props.floor_mesh.clone(), props.floor.clone()));
         };
+        if let Some(effect) = effect {
+            // From just above the floor, with room for them to rise.
+            floor(world, &mut spawn);
+            let emitter = spawn(world, Transform::from_translation(Vec3::Y * 0.05));
+            world.insert(emitter, ParticleEmitter::new(effect.clone()));
+            stage.drawn.push(emitter);
+            (stage.focus, stage.distance) = (Vec3::Y * 1.1, 4.4);
+            return Ok(stage);
+        }
         let Domain::Shader(kind) = domain else {
             // A texture: the cards it's baked onto, facing the camera, are
             // the preview's (one per output, `Cards`). The camera just

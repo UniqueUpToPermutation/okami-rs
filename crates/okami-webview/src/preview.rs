@@ -4,7 +4,11 @@
 //! Properties view's header; the bytes come from the extension (`read` →
 //! `bytes`), base64 in JSON.
 
-use std::collections::{HashMap, VecDeque};
+use std::{
+    collections::{HashMap, VecDeque},
+    io::Cursor,
+    sync::Arc,
+};
 
 use base64::Engine as _;
 use egui::{FontFamily, TextureHandle};
@@ -21,6 +25,9 @@ pub enum Preview {
     Requested,
     /// `size`: the full image's, in pixels.
     Image { texture: TextureHandle, size: [u32; 2] },
+    /// An animated PNG (a thumbnail that moves): its frames, each shown for
+    /// `period` seconds.
+    Loop { frames: Arc<[TextureHandle]>, size: [u32; 2], period: f64 },
     Font { family: FontFamily },
     Failed(String),
 }
@@ -51,6 +58,49 @@ pub fn has_preview(path: &str) -> bool {
 /// TrueType, OpenType, or a collection.
 fn looks_like_font(bytes: &[u8]) -> bool {
     matches!(bytes.get(..4), Some([0, 1, 0, 0] | b"OTTO" | b"true" | b"ttcf"))
+}
+
+/// The most frames of an animated PNG that are kept.
+const MOST_FRAMES: usize = 64;
+
+fn texture(ctx: &egui::Context, path: &str, image: &image::RgbaImage) -> TextureHandle {
+    let size = [image.width() as usize, image.height() as usize];
+    let pixels = egui::ColorImage::from_rgba_unmultiplied(size, image.as_raw());
+    ctx.load_texture(format!("content:{path}"), pixels, egui::TextureOptions::LINEAR)
+}
+
+/// The animated PNG `bytes`; `None`: it isn't one.
+fn animation(ctx: &egui::Context, path: &str, bytes: &[u8]) -> Option<Preview> {
+    use image::{AnimationDecoder as _, codecs::png::PngDecoder};
+    let decoder = PngDecoder::new(Cursor::new(bytes)).ok().filter(|d| d.is_apng().unwrap_or(false))?;
+    let mut size = [0; 2];
+    let mut period = 0.0;
+    let mut frames = Vec::new();
+    for frame in decoder.apng().ok()?.into_frames().take(MOST_FRAMES) {
+        let frame = frame.ok()?;
+        period = f64::from(frame.delay().numer_denom_ms().0) / f64::from(frame.delay().numer_denom_ms().1.max(1)) / 1000.0;
+        let image = frame.into_buffer();
+        size = [image.width(), image.height()];
+        let small = image::DynamicImage::ImageRgba8(image).thumbnail(THUMB_SIDE, THUMB_SIDE).to_rgba8();
+        frames.push(texture(ctx, path, &small));
+    }
+    (!frames.is_empty()).then(|| Preview::Loop { frames: frames.into(), size, period: period.max(0.02) })
+}
+
+impl Preview {
+    /// The picture to show now, if it is one, and its full size; one that
+    /// moves asks to be drawn again when its next frame is due.
+    pub fn picture(&self, ctx: &egui::Context) -> Option<(egui::TextureId, [u32; 2])> {
+        match self {
+            Self::Image { texture, size } => Some((texture.id(), *size)),
+            Self::Loop { frames, size, period } => {
+                let at = ctx.input(|i| i.time) / period;
+                ctx.request_repaint_after(std::time::Duration::from_secs_f64((1.0 - at.fract()) * period));
+                Some((frames.get(at as usize % frames.len())?.id(), *size))
+            }
+            _ => None,
+        }
+    }
 }
 
 /// Previews by path, each for a modification time (a changed file is
@@ -110,19 +160,14 @@ impl Previews {
     pub fn decode_one(&mut self, ctx: &egui::Context) {
         let Some((path, mtime, bytes)) = self.queue.pop_front() else { return };
         let preview = match kind(&path) {
-            Some(Kind::Image) => match image::load_from_memory(&bytes) {
+            Some(Kind::Image) => animation(ctx, &path, &bytes).unwrap_or_else(|| match image::load_from_memory(&bytes) {
                 Ok(image) => {
                     let size = [image.width(), image.height()];
-                    let thumb = image.thumbnail(THUMB_SIDE, THUMB_SIDE).to_rgba8();
-                    let pixels = egui::ColorImage::from_rgba_unmultiplied(
-                        [thumb.width() as usize, thumb.height() as usize],
-                        thumb.as_raw(),
-                    );
-                    let texture = ctx.load_texture(format!("content:{path}"), pixels, egui::TextureOptions::LINEAR);
+                    let texture = texture(ctx, &path, &image.thumbnail(THUMB_SIDE, THUMB_SIDE).to_rgba8());
                     Preview::Image { texture, size }
                 }
                 Err(err) => Preview::Failed(err.to_string()),
-            },
+            }),
             Some(Kind::Font) if looks_like_font(&bytes) => {
                 // A family of its own, named by path and time, so a changed
                 // file is loaded again. egui skips a font it can't parse.
@@ -180,5 +225,27 @@ mod tests {
             assert!(matches!(p.get(path), Some(Preview::Failed(_))), "{path}");
         }
         assert!(!p.busy());
+    }
+
+    /// An animated PNG plays; a still one doesn't.
+    #[test]
+    fn a_loop_plays() {
+        // 1 × 1, red then green, 0.1 s each.
+        const LOOP: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACGFjVEwAAAACAAAAAPONk3AAAAAaZmNUTAAAAAAAAAABAAAAAQAAAAAAAAAAAAEACgAAWn8w0AAAAA1JREFUeJxj+M/A8B8ABQAB/4mZPR0AAAAaZmNUTAAAAAEAAAABAAAAAQAAAAAAAAAAAAEACgAAwQzaBAAAABFmZEFUAAAAAnicY2D4z/AfAAQBAf9i5+mcAAAAAElFTkSuQmCC";
+        let ctx = egui::Context::default();
+        let mut p = Previews::default();
+        p.receive("a.png".into(), 0.0, Some(LOOP.into()), None);
+        p.decode_one(&ctx);
+        let Some(looped @ Preview::Loop { frames, size: [1, 1], .. }) = p.get("a.png") else { panic!("it's animated") };
+        assert_eq!(frames.len(), 2);
+        let mut shown = Vec::new();
+        for time in [0.05, 0.15, 0.25] {
+            let input = egui::RawInput { time: Some(time), ..Default::default() };
+            let mut out = ctx.run_ui(input, |ui| shown.push(looped.picture(ui.ctx()).unwrap().0));
+            assert!(out.viewport_output.values().any(|v| v.repaint_delay < std::time::Duration::from_secs(1)), "drawn again");
+            out.textures_delta.clear();
+        }
+        shown.dedup();
+        assert_eq!(shown, [frames[0].id(), frames[1].id(), frames[0].id()]);
     }
 }

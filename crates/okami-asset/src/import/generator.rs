@@ -10,6 +10,7 @@
 //! | material | `@materials/<key>.material` (its shader in `@shaders/`, as before) |
 //! | mesh | `@meshes/<key>.mesh` |
 //! | brushes | `@brushes/<key>.toml` (its tileset's tiles as brushes, [`super::brushes`]) |
+//! | particles | `@particles/<key>.toml` (their compute shader and settings, [`super::particles`]) |
 //!
 //! Generators are written in a scene (`rock.scene.toml`, beside its
 //! entities: compiled here too, [`Importer::HOSTED_IN`], to
@@ -90,7 +91,7 @@ impl Importer for GeneratorImporter {
     const CONFIG: &'static str = "generators.toml";
     const EXTENSIONS: &'static [&'static str] = GeneratorFile::LIBRARIES;
     const OUTPUT: &'static str = "gen";
-    const VERSION: u32 = 7; // 2: shaders with the coverage and ID variants (render-passes.md); 3: meshes with the OKAMIMSH header; 4: lights' attenuation with shadows; 5: materials' `at_once`; 6: the engine's functions in Rust and WGSL; 7: a file's only output by its path alone
+    const VERSION: u32 = 8; // 2: shaders with the coverage and ID variants (render-passes.md); 3: meshes with the OKAMIMSH header; 4: lights' attenuation with shadows; 5: materials' `at_once`; 6: the engine's functions in Rust and WGSL; 7: a file's only output by its path alone; 8: particles, and a file's main output by its path alone
     const READS: &'static [&'static str] = &["function.toml", "wgsl"];
     /// Its compiled file is the redirect: loading it lists its parts.
     const REDIRECTS: bool = false;
@@ -110,11 +111,10 @@ impl Importer for GeneratorImporter {
         let built = build(text, cx)?;
         let parts: Vec<(String, String)> =
             built.into_iter().map(|b| (format!("{}.{}", b.part.generator, b.part.output), b.path)).collect();
-        // Its only output: the file's own path loads it too.
-        let whole = match parts.as_slice() {
-            [(_, path)] => Some(path.as_str()),
-            _ => None,
-        };
+        // Its main output: the file's own path loads it too.
+        let main = GeneratorFile::parse(text).ok().and_then(|file| file.main_output());
+        let main = main.map(|part| format!("{}.{}", part.generator, part.output));
+        let whole = parts.iter().find(|(name, _)| Some(name) == main.as_ref()).map(|(_, path)| path.as_str());
         Ok(redirect_parts(whole, &parts))
     }
 
@@ -123,7 +123,7 @@ impl Importer for GeneratorImporter {
         let mut outputs = Vec::new();
         for line in text.lines().filter(|l| !l.trim().is_empty()) {
             let rest = line.strip_prefix(super::REDIRECT).unwrap_or(line);
-            // (The line without a part: its only output, listed by name too.)
+            // (The line without a part: its main output, listed by name too.)
             let Some((path, name)) = rest.split_once(" #") else { continue };
             outputs.push((name.trim().to_owned(), path.trim().to_owned()));
         }
@@ -135,7 +135,7 @@ impl Importer for GeneratorImporter {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Built {
     pub part: Part,
-    /// `texture`, `material` or `mesh`.
+    /// `texture`, `material`, `mesh`, `brushes` or `particles`.
     pub kind: &'static str,
     /// In the output folder: `@textures/<key>.ktx2`.
     pub path: String,
@@ -284,6 +284,7 @@ fn kind(made: &Split) -> &'static str {
         Split::Material(_) => "material",
         Split::Mesh(_) => "mesh",
         Split::Brushes { .. } => "brushes",
+        Split::Particles { .. } => "particles",
     }
 }
 
@@ -343,6 +344,10 @@ impl Baker<'_> {
                 let path = super::brushes::share_brushes(bytes, self.cx).map_err(at)?;
                 Built { part, kind: "brushes", path }
             }
+            Split::Particles { graph, particles, elsewhere } => {
+                let path = super::particles::share_particles(&particles, &graph.parameters, &elsewhere, self.cx).map_err(at)?;
+                Built { part, kind: "particles", path }
+            }
         })
     }
 
@@ -375,7 +380,7 @@ impl Baker<'_> {
     /// (baked here), or a picture.
     fn picture(&self, path: &str, baked: &HashMap<Part, Baked>) -> Result<Field, String> {
         if path.contains('#') || GeneratorFile::is_library(path) {
-            let part = if path.contains('#') { Part::parse(path)? } else { self.only_output(path)? };
+            let part = if path.contains('#') { Part::parse(path)? } else { self.main_output(path)? };
             return match &part.file {
                 None => baked.get(&part).map(|b| b.field.clone()).ok_or_else(|| format!("`{part}` isn't baked yet")),
                 Some(_) => self.other(&part).map(|b| b.field),
@@ -384,12 +389,12 @@ impl Baker<'_> {
         self.cx.read(path).map_err(|err| err.to_string()).and_then(|bytes| picture_field(&bytes))
     }
 
-    /// What library `path` makes, if it's one asset.
-    fn only_output(&self, path: &str) -> Result<Part, String> {
+    /// What library `path` alone names ([`GeneratorFile::main_output`]).
+    fn main_output(&self, path: &str) -> Result<Part, String> {
         let bytes = self.cx.read(path).map_err(|err| err.to_string())?;
         let text = String::from_utf8(bytes).map_err(|_| format!("`{path}`: not UTF-8"))?;
         let file = GeneratorFile::parse(&text).map_err(|e| broken(e).to_string())?;
-        let part = file.only_output().ok_or_else(|| format!("`{path}` makes several: name one (`{path}#generator.output`)"))?;
+        let part = file.main_output().ok_or_else(|| format!("`{path}` makes several: name one (`{path}#generator.output`)"))?;
         Ok(Part { file: Some(path.to_owned()), ..part })
     }
 

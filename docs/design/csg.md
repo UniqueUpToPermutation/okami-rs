@@ -216,6 +216,10 @@ Tangents from the projection, for normal maps.
   f64, `PLANE_EPSILON` 1e-6. Faces oriented away from the primitive's
   middle, so a mirroring transform works; a primitive with no volume or
   not finite is left out; no union: empty.
+- **Always done** (2026-12-29): a node keeps the polygon it has its plane
+  from without testing it, so a tree of `n` polygons ends; one a hair off
+  its own plane went from child to child for ever. And a primitive whose
+  faces the `grid` would bend (a tilted box's) isn't snapped to it.
 - **Only what's near is split** (2026-12-24): a BSP plane is infinite,
   so csg.js splits every polygon a primitive's plane crosses, however far
   away (a post on a floor's corner cut its bottom and sides). Each tree
@@ -383,7 +387,7 @@ Tangents from the projection, for normal maps.
   its `FaceId`, i.e. what's left of it after the cuts, rebuilt by
   `object_solid` only while a face is selected.
 - **Properties**: the selected face is a section of its own, first,
-  `Face: <name>` (sceneText.js `faceModel`):
+  `Face: <name>` (`sceneModel.faceModel`):
   - `type` is a drop-down: `object` (no brush of its own: the object's),
     `material`, or the game's face brush types.
   - Then the brush's fields. For `material` these are `material`, `emit`,
@@ -650,8 +654,8 @@ faces.top = { type = "material", material = "#stone.material" }
    some volume, no faces crossing), bent faces split (`split_bent`);
    vertices and edges moved, turned and scaled by the gizmo, a mesh's
    faces pushed; boxes and wedges turned into meshes on the first such
-   edit; `reshaped` written by the extension (`sceneText.setCsgMesh`,
-   split faces given their face's brush). Faces tilted: not yet.
+   edit; `reshaped` written into the scene by the helper
+   (split faces given their face's brush). Faces tilted: not yet.
 6. **Face brush sets in content:** the `face_brushes` output and
    `Csg.sets`.
 

@@ -3128,8 +3128,10 @@ dependencies = [
  "okami-sim",
  "okami-visual",
  "okami-vscode",
+ "serde",
  "serde_json",
  "toml",
+ "toml_edit",
 ]
 
 [[package]]
@@ -3230,6 +3232,7 @@ dependencies = [
  "okami-protocol",
  "okami-visual",
  "okami-vscode",
+ "png",
  "rayon",
  "serde",
  "serde_json",
@@ -3240,6 +3243,7 @@ dependencies = [
 name = "okami-protocol"
 version = "0.1.0"
 dependencies = [
+ "okami-animation",
  "serde",
  "serde_json",
 ]

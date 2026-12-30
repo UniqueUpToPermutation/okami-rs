@@ -408,6 +408,7 @@ fn a_scene_from_text_is_drawn_and_its_entities_moved_turned_and_scaled_with_the_
     csg_geometry_edit_picks_elements(&mut session);
     default_material(&mut session);
     icons_show(&mut session);
+    components_are_put_on_their_entities(&mut session);
     visualizers_in_play(&mut session);
     voxels_in_the_editor_and_play(&mut session);
     made_entities_are_picked_and_moved(&mut session);
@@ -1159,6 +1160,73 @@ fn default_material(session: &mut Session) {
     assert!(purple > 20 && orange > 20, "a purple and orange checker: {purple} purple, {orange} orange");
 }
 
+/// An edit of components (`components`) is put on the entities there are:
+/// nothing is made again, and what follows from them (an icon, an animated
+/// value) follows.
+fn components_are_put_on_their_entities(session: &mut Session) {
+    use okami_protocol::scene::EditChange;
+    use okami_visual::{Transform, glam::Vec3, sprite::SpriteDraw, static_mesh::MeshDraw};
+
+    let scene = |cube: &str, light: &str, slider: &str| {
+        format!(
+            "[[entity]]\nname = \"camera\"\n[entity.Transform]\ntranslation = [0, 0, 4]\n[entity.Camera]\n\n\
+             [[entity]]\nname = \"cube\"\n[entity.Transform]\n[entity.MeshDraw]\n{cube}\n\n\
+             [[entity]]\nname = \"lamp\"\n{light}\n\
+             [[entity]]\nname = \"slider\"\n[entity.Transform]\n{slider}\n\n\
+             [[track]]\nentity = \"slider\"\nfield = \"Transform\"\nkeys = [{{ time = 0, translation = [1, 2, 3] }}]\n"
+        )
+    };
+    let mesh = |color: &str| format!("mesh = \"#cube.mesh\"\nmaterial = \"#cube.material\"\ncolor = {color}");
+    let (red, green, lamp) = (mesh("[1, 0, 0, 1]"), mesh("[0, 1, 0, 1]"), "[entity.Transform]\n[entity.Light]\ncolor = [1, 0, 0]\n");
+    assert_eq!(session.scene(&scene(&red, lamp, "scale = 1")), Ok(4));
+    session.render().unwrap();
+    session.render().unwrap();
+    let all = |s: &Session| (0..4).map(|i| s.entity(i).unwrap()).collect::<Vec<_>>();
+    let before = all(session);
+    let edit = |entity, component: &str, value: Option<&str>| match value {
+        Some(value) => EditChange::Set { entity, component: component.into(), value: value.into() },
+        None => EditChange::Remove { entity, component: component.into() },
+    };
+    let mut step = 0;
+    let mut send = |s: &mut Session, changes: Vec<EditChange>| {
+        step += 1;
+        let said = s.command(SceneCommand::Edit { step, changes });
+        (0..3).for_each(|_| drop(s.render().unwrap()));
+        said
+    };
+
+    let light = edit(2, "Light", Some("color = [0, 0, 1]"));
+    let said = send(session, vec![edit(1, "MeshDraw", Some(&green)), light, edit(3, "Transform", Some("scale = 2"))]);
+    assert!(!said.iter().any(|e| matches!(e, SceneEvent::Refused { .. })), "{said:?}");
+    assert_eq!(all(session), before, "the same entities");
+    {
+        let world = session.world();
+        assert_eq!(world.get::<MeshDraw>(before[1]).unwrap().color.to_array(), [0.0, 1.0, 0.0, 1.0]);
+        assert_eq!(world.get::<SpriteDraw>(before[2]).unwrap().color.to_array(), [0.0, 0.0, 1.0, 1.0], "the lamp's icon too");
+        let slider = world.get::<Transform>(before[3]).unwrap();
+        assert_eq!((slider.scale, slider.translation), (Vec3::splat(2.0), Vec3::new(1.0, 2.0, 3.0)), "where its track has it, as big as the file says");
+    }
+
+    // One that doesn't load: said, and nothing changes.
+    let said = send(session, vec![edit(1, "MeshDraw", Some(&mesh("\"green\"")))]);
+    assert!(said.iter().any(|e| matches!(e, SceneEvent::Refused { message } if message.contains("cube"))), "{said:?}");
+    assert_eq!(all(session), before);
+
+    // Played: what's on screen, the scene as edited; and after it.
+    let color = |s: &Session| s.world().get::<MeshDraw>(s.entity(1).unwrap()).unwrap().color.to_array();
+    assert!(session.play());
+    session.stop_play();
+    session.render().unwrap();
+    assert_eq!(color(session), [0.0, 1.0, 0.0, 1.0], "the edit, there through the play");
+
+    // Taken away: off its entity, with its icon; nothing is made again.
+    let before = all(session);
+    send(session, vec![edit(2, "Light", None)]);
+    let after = all(session);
+    assert_eq!(after, before);
+    assert!(session.world().get::<SpriteDraw>(after[2]).is_none());
+}
+
 /// An entity with an `EditorIcon` (here behind the cube) is drawn as it, in
 /// front of everything but nearer icons, by the sprite renderer, and picked
 /// by a click; not while the scene plays.
@@ -1265,7 +1333,12 @@ fn icons_show(session: &mut Session) {
     }
     assert_eq!(session.scene(&scene), Ok(3));
 
-    let sprites = |s: &Session| s.world().storage::<SpriteDraw>().map_or(0, |s| s.len());
+    // (Of the play's scene while it plays: the edited one stands aside.)
+    fn count<T: okami_ecs::Component>(s: &Session) -> usize {
+        let world = s.world();
+        world.storage::<T>().map_or(0, |all| all.iter().filter(|(e, _)| !world.is_excluded(*e)).count())
+    }
+    let sprites = count::<SpriteDraw>;
     // Home: the view is the scene camera's (no icon for it), not 1.5 off,
     // right at the edge of "near".
     session.home();
@@ -1273,12 +1346,12 @@ fn icons_show(session: &mut Session) {
     assert_eq!(sprites(session), 1);
     assert!(session.play(), "it plays");
     session.render().unwrap();
-    let names = |s: &Session| s.world().storage::<okami_ecs::Name>().map_or(0, |n| n.len());
-    assert_eq!(names(session), 3, "the scene, made again from its text, is the play's");
+    let names = count::<okami_ecs::Name>;
+    assert_eq!(names(session), 3, "a copy of the scene is the play's");
     assert_eq!(sprites(session), 0, "the game gets no sprite for its icon");
     session.stop_play();
     session.render().unwrap();
-    assert_eq!(names(session), 3, "made again from its text");
+    assert_eq!(names(session), 3, "the edited one again");
     assert_eq!(sprites(session), 1, "back");
 }
 
@@ -1353,8 +1426,8 @@ fn visualizers_in_play(session: &mut Session) {
 /// `dump`: the world as a scene file, flat; during Play the played world,
 /// as the game left it; and the dump loads again.
 /// A scene's voxel grid makes its brushes in the editor (the game's brush
-/// types run there too); ▶ plays them as they are (not made twice), ■
-/// makes them again from the text.
+/// types run there too); ▶ plays a copy (each made once), ■ shows the
+/// edited ones again.
 fn voxels_in_the_editor_and_play(session: &mut Session) {
     use okami_sim::voxel::{BrushMade, VoxelGrid};
     use okami_visual::glam::{IVec3, UVec3, Vec3};
@@ -1380,7 +1453,8 @@ fn voxels_in_the_editor_and_play(session: &mut Session) {
     let boxes = |session: &mut Session| {
         session.render().unwrap();
         let world = session.world();
-        world.entities().filter(|&e| world.get::<BrushMade>(e).is_some()).count()
+        // (While playing, the play's: the edited scene stands aside.)
+        world.entities().filter(|&e| world.get::<BrushMade>(e).is_some() && !world.is_excluded(e)).count()
     };
     assert_eq!(boxes(session), 3, "made in the editor");
     assert_eq!(boxes(session), 3);
@@ -1400,11 +1474,11 @@ fn voxels_in_the_editor_and_play(session: &mut Session) {
     assert!(session.play(), "it plays");
     for _ in 0..10 {
         thread::sleep(Duration::from_millis(10));
-        assert_eq!(boxes(session), 3, "played as they are");
+        assert_eq!(boxes(session), 3, "each made once");
     }
     session.stop_play();
     for _ in 0..3 {
-        assert_eq!(boxes(session), 3, "made again from the text");
+        assert_eq!(boxes(session), 3, "the edited ones");
     }
     assert_eq!(raised(session), 3.0);
 }

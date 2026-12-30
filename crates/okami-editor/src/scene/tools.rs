@@ -1,0 +1,110 @@
+//! What the editor's tools did (the gizmo, the painting and CSG tools), as
+//! [`Change`]s of the scene.
+
+use okami_animation::{Part, TRANSFORM, Value as KeyValue, edit::KeyEdit};
+use okami_protocol::scene::SceneEvent;
+use toml::{Table, Value};
+
+use super::{Change, SceneId, SceneModel, animations, number};
+
+/// The playhead: the animation shown (`None`: every one) and where.
+#[derive(Debug, Clone, Default)]
+pub struct At {
+    pub animation: Option<String>,
+    pub time: f32,
+}
+
+fn vector(v: &[f32; 3]) -> Value {
+    Value::Array(v.iter().copied().map(number).collect())
+}
+
+fn scale(v: &[f32; 3]) -> Value {
+    let [x, y, z] = v.map(number);
+    if x == y && y == z { x } else { Value::Array(vec![x, y, z]) }
+}
+
+fn field(entity: SceneId, component: &str, path: &[&str], value: Value) -> Change {
+    Change::SetField { entity, component: component.into(), path: path.iter().map(|&p| p.to_owned()).collect(), value: Some(value) }
+}
+
+/// What a tool's event changes of the file's own entities: the values it
+/// set, which the world has already. (Not of an entity a brush made, nor
+/// what's keyed: [`keys`].)
+pub fn values(scene: &SceneModel, event: &SceneEvent) -> Vec<Change> {
+    match event {
+        SceneEvent::Moved { entity, made: None, .. } => {
+            let id = SceneId(*entity as u32);
+            let mut changes: Vec<Change> = pose(event).into_iter().map(|(part, value)| field(id, "Transform", &[part], value)).collect();
+            // It replaces a quaternion.
+            let quaternion = scene.get(id).ok().and_then(|e| e.component("Transform")).is_some_and(|t| t.contains_key("rotation"));
+            if quaternion && matches!(event, SceneEvent::Moved { rotation_degrees: Some(_), .. }) {
+                changes.push(Change::SetField { entity: id, component: "Transform".into(), path: vec!["rotation".into()], value: None });
+            }
+            changes
+        }
+        SceneEvent::Resized { entity, shape, size, translation, .. } => {
+            let id = SceneId(*entity as u32);
+            let shape = Table::from_iter([(shape.clone(), Value::Table(Table::from_iter([("size".to_owned(), vector(size))])))]);
+            vec![field(id, "CsgShape", &["shape"], Value::Table(shape)), field(id, "Transform", &["translation"], vector(translation))]
+        }
+        SceneEvent::Reshaped { entity, vertices, faces, names, made, .. } => {
+            let id = SceneId(*entity as u32);
+            let loops = faces.iter().map(|f| Value::Array(f.iter().map(|&i| Value::Integer(i.into())).collect()));
+            let mesh = Table::from_iter([
+                ("vertices".to_owned(), Value::Array(vertices.iter().map(vector).collect())),
+                ("faces".to_owned(), Value::Array(loops.collect())),
+                ("names".to_owned(), Value::Array(names.iter().cloned().map(Value::String).collect())),
+            ]);
+            let mut changes = vec![field(id, "CsgShape", &["shape"], Value::Table(Table::from_iter([("mesh".to_owned(), Value::Table(mesh))])))];
+            // Faces a bent one split into are finished as it was.
+            let brushes = scene.get(id).ok().and_then(|e| e.component("CsgShape")?.get("faces")?.as_table());
+            for [new, from] in made {
+                if let Some(brush) = brushes.filter(|b| !b.contains_key(new)).and_then(|b| b.get(from)) {
+                    changes.push(field(id, "CsgShape", &["faces", new], brush.clone()));
+                }
+            }
+            changes
+        }
+        SceneEvent::VoxelsPainted { grid, component, palette, cells, .. } => {
+            let id = SceneId(*grid as u32);
+            let palette = format!("palette = {palette}").parse::<Table>().ok().and_then(|mut t| t.remove("palette"));
+            let mut changes = vec![field(id, component, &["cells"], Value::String(cells.clone()))];
+            changes.extend(palette.map(|palette| field(id, component, &["palette"], palette)));
+            changes
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// The overrides a stroke left nothing to override: gone with it.
+pub fn gone(scene: &SceneModel, event: &SceneEvent) -> Vec<Change> {
+    let SceneEvent::VoxelsPainted { gone, grid, .. } = event else { return Vec::new() };
+    let ids = gone.iter().filter(|&i| i != grid).map(|&i| SceneId(i as u32));
+    ids.filter(|&id| scene.get(id).is_ok()).map(Change::Despawn).collect()
+}
+
+/// The parts of a `Transform` a [`SceneEvent::Moved`] says.
+fn pose(event: &SceneEvent) -> Vec<(&'static str, Value)> {
+    let SceneEvent::Moved { translation, rotation_degrees, scale: scaled, .. } = event else { return Vec::new() };
+    let parts = [
+        ("translation", translation.as_ref().map(vector)),
+        ("rotation_degrees", rotation_degrees.as_ref().map(vector)),
+        ("scale", scaled.as_ref().map(scale)),
+    ];
+    parts.into_iter().filter_map(|(part, value)| Some((part, value?))).collect()
+}
+
+/// An entity whose `Transform` is animated, moved: what the drag changed
+/// keyed where the playhead is. `None`: it isn't animated.
+pub fn keys(scene: &SceneModel, event: &SceneEvent, at: &At) -> Option<Vec<Change>> {
+    let SceneEvent::Moved { entity, made: None, translation, rotation_degrees, scale, .. } = event else { return None };
+    let name = scene.get(SceneId(*entity as u32)).ok()?.name.as_deref()?;
+    let animation = animations::moving(scene, at.animation.as_deref(), name)?;
+    let parts = [(Part::Translation, translation), (Part::Rotation, rotation_degrees), (Part::Scale, scale)];
+    let keyed = parts.into_iter().filter_map(|(part, value)| Some((part, KeyValue::vector(value.as_ref()?)?)));
+    let key = |(part, value): (Part, KeyValue)| {
+        let (animation, field) = (animation.clone(), format!("{TRANSFORM}.{}", part.word()));
+        Change::Key(KeyEdit { animation, entity: name.to_owned(), field, time: at.time, value })
+    };
+    Some(keyed.map(key).collect())
+}

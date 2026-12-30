@@ -103,7 +103,7 @@ impl Playback {
 /// The time goes on evenly (shaders move by it); the background is the newest's.
 impl Blend for RenderSceneGlobals {
     fn blend(from: &Self, to: &Self, by: f32) -> Self {
-        Self { time: from.time.lerp(to.time, f64::from(by)), clear_color: to.clear_color }
+        Self { time: from.time.lerp(to.time, f64::from(by)), ..to.clone() }
     }
 }
 

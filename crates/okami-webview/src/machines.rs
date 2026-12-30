@@ -20,8 +20,8 @@
 //!   a state enters it.
 //!
 //! The view only reads the text; every change is asked of the extension by
-//! kind, which makes it in the text (tools/okami-vscode/sceneText.js
-//! `editMachine`), one edit of the scene editor's document:
+//! kind, which passes it on to the scene editor's helper (okami-editor
+//! `scene::machines`), one edit of the scene editor's document:
 //!
 //! ```text
 //! extension ──scene { file, text, time, animation } · clear──▶ State Machines
@@ -30,7 +30,7 @@
 //! ```
 
 use egui::{Color32, Pos2, Sense, Stroke, Ui, pos2, vec2};
-use okami_animation::{Clip, Machine, MachinePlayer, Machines, machine::{ANY, TransitionTable}};
+use okami_animation::{Clip, Machine, MachinePlayer, Machines, edit::MachineEdit, machine::{ANY, TransitionTable}};
 use okami_protocol::scene::ShownLayer;
 use okami_ui::{
     canvas::{
@@ -65,64 +65,6 @@ pub enum MachinesMessage {
     Show { name: String },
     #[serde(other)]
     Unknown,
-}
-
-/// A change to the scene's machines, as sceneText.js's `editMachine` takes
-/// it. A transition is its index among its machine's, in file order.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum MachineEdit {
-    AddMachine { name: String },
-    /// Its table, and its states' and transitions' `machine`.
-    RenameMachine { name: String, to: String },
-    /// With its states and transitions.
-    DeleteMachine { name: String },
-    SetInitial { machine: String, state: String },
-    AddState { machine: String, name: String, place: [f32; 2] },
-    /// Its table, and the transitions' and the machine's names for it.
-    RenameState { machine: String, name: String, to: String },
-    /// With its transitions.
-    DeleteState { machine: String, name: String },
-    SetAnimations { machine: String, name: String, animations: Vec<String> },
-    /// States moved: each name's place.
-    Places { machine: String, places: Vec<(String, [f32; 2])> },
-    AddTransition { machine: String, from: String, to: String, trigger: String },
-    /// What's given changes (`trigger: null`, `animation: null`: none;
-    /// a trigger takes `on_finish` away, and the other way).
-    SetTransition {
-        machine: String,
-        index: usize,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        from: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        to: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        trigger: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        on_finish: Option<bool>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        duration: Option<f32>,
-        // `Some(None)`: none (null); absent: unchanged.
-        #[serde(default, skip_serializing_if = "Option::is_none", with = "double_option")]
-        animation: Option<Option<String>>,
-    },
-    DeleteTransition { machine: String, index: usize },
-}
-
-/// `Option<Option<T>>` as absent / `null` / a value.
-mod double_option {
-    use serde::{Deserialize, Deserializer, Serialize, Serializer};
-
-    pub fn serialize<S: Serializer, T: Serialize>(value: &Option<Option<T>>, s: S) -> Result<S::Ok, S::Error> {
-        match value {
-            Some(inner) => inner.serialize(s),
-            None => s.serialize_none(),
-        }
-    }
-
-    pub fn deserialize<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Option<Option<T>>, D::Error> {
-        Option::<T>::deserialize(d).map(Some)
-    }
 }
 
 /// The selected state or transition, for the Properties view: everything

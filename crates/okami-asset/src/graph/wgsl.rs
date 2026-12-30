@@ -47,7 +47,7 @@ pub const MAX_TEXTURES: usize = 4;
 /// Whether `domain` has a vertex stage the compiler writes (the sky's is
 /// its prelude's: an `interpolate` there is computed per pixel).
 pub fn has_vertex_stage(domain: Domain) -> bool {
-    !matches!(domain, Domain::Shader(ShaderKind::Sky) | Domain::Texture | Domain::Geometry | Domain::Brushes)
+    !matches!(domain, Domain::Shader(ShaderKind::Sky) | Domain::Texture | Domain::Geometry | Domain::Brushes | Domain::Particles)
 }
 
 /// The stage a material output belongs to.
@@ -69,7 +69,7 @@ pub fn stage_input_available(domain: Domain, stage: Stage, name: &str) -> bool {
         // Baked on the CPU (the evaluator's `Point`): no WGSL.
         Domain::Texture => stage == Stage::Fragment && TEXTURE_INPUTS.contains(&name),
         // Built once: no point, no texel.
-        Domain::Geometry | Domain::Brushes => false,
+        Domain::Geometry | Domain::Brushes | Domain::Particles => false,
         Domain::Shader(kind) => stage_input(kind, stage, name).is_some(),
     }
 }

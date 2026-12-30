@@ -395,13 +395,15 @@ like asset fields: click one to choose from the scene's.
 - `contentPanel.js`: the content browser's panel (files, watcher,
   messages); `content.js`: its file side without `vscode` (listing,
   previews, path checks, `--describe`), tested by `npm test`.
-- `timelinePanel.js`: the Timeline view; the track edits it asks for are
-  made by `sceneText.js` (tested by `npm test`), as every scene edit is.
+- `timelinePanel.js`: the Timeline view; the edits it asks for are
+  made by the scene editor's helper, as every scene edit is.
 - `machinesPanel.js`: the State Machines view; its edits (and the
-  Properties form's) are `sceneText.editMachine`.
-- `behavioursPanel.js`: the Behaviours view; it edits the scene's text
-  itself (in Rust, `crates/okami-webview/src/behaviours.rs`), the panel
-  writing it if the file hasn't changed meanwhile.
+  Properties form's) are the helper's too.
+- `sceneCopy.js`: the scene as the helper told it; `sceneModel.js`: what the
+  views show of it; `sceneEdits.js`: what an edit asks. No `vscode`; tested by `npm test`.
+- `behavioursPanel.js`: the Behaviours view; it works out its
+  changes itself (in Rust, `crates/okami-webview/src/behaviours.rs`), the panel
+  passing them on if the scene hasn't changed meanwhile.
 - `webviewHtml.js`: the page the WebAssembly webviews use.
 - `media/main.js`: runs in the webview, loads the WebAssembly app
   (`crates/okami-webview`: graph or content browser) and relays messages.

@@ -18,14 +18,14 @@
 //!   Shift+scroll pans; ⛶ fits the animation.
 //!
 //! The view only reads the text (with `toml` and okami-animation, which
-//! also samples values); every change is asked of the extension by kind,
-//! which makes it in the text (tools/okami-vscode/sceneText.js `editTrack`,
-//! `keyTrack`, `editAnimation`, `setFps`: the same code keys from
-//! Properties and the gizmo, into this animation):
+//! also samples values); `text` is the scene's own tracks and
+//! animations); every change is asked of the extension by kind, which passes
+//! it on to the scene editor's helper (okami-editor `scene::animations`: the
+//! same code keys from Properties and the gizmo, into this animation):
 //!
 //! ```text
 //! extension ──scene { file, text, time, animation } · clear──▶ Timeline
-//!           ◀──time { seconds, animation } · track_edit { edit } · key { animation, entity, field, time, value }
+//!           ◀──time { seconds, animation } · track_edit { edit } · key { edit }
 //!              · animation_edit { edit } · fps { fps } · undo · redo──
 //! ```
 //!
@@ -33,7 +33,9 @@
 //! extension sends the text again once it has them.
 
 use egui::{Align2, Color32, FontId, Pos2, Rect, RichText, Sense, Shape, Stroke, Ui, Vec2, pos2, vec2};
-use okami_animation::{Animation, Clip, DEFAULT_FPS, Interpolation, Key, MAIN, Part, Sample, TimelineSettings, Track, Tracks, Value as TrackValue, degrees_near};
+use okami_animation::{Animation, Clip, DEFAULT_FPS, Interpolation, Key, MAIN, Part, Sample, TimelineSettings, Track, Tracks, Value as TrackValue, degrees_near,
+    edit::{AnimationEdit, KeyEdit, TrackEdit, TrackEditKind},
+};
 use okami_ui::icons;
 use serde::{Deserialize, Serialize};
 
@@ -68,60 +70,6 @@ pub enum TimelineMessage {
     Unknown,
 }
 
-/// An edit of one track, as sceneText.js's `editTrack` takes it. `entity`
-/// and `field` say which track `track` (its index in the file) was, so an
-/// edit made against an older text is refused rather than misplaced.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct TrackEdit {
-    #[serde(flatten)]
-    pub kind: EditKind,
-    pub track: usize,
-    pub entity: String,
-    pub field: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum EditKind {
-    /// Key `key` moved or changed (what's `None` stays).
-    SetKey {
-        key: usize,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        time: Option<f32>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        value: Option<TrackValue>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        interpolation: Option<&'static str>,
-    },
-    /// A `Transform` track's key `key`: its part `part` set.
-    #[serde(rename = "set_key")]
-    SetPart { key: usize, part: &'static str, value: TrackValue },
-    DeleteKey { key: usize },
-    DeleteTrack,
-}
-
-/// An edit of an animation, as sceneText.js's `editAnimation` takes it.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum AnimationEdit {
-    Add { name: String },
-    /// Its settings (what's `None` stays; `length: Some(None)`: its last key).
-    // `Option<Option<f32>>`: absent (unchanged), `null` (auto) or a number.
-    Set {
-        name: String,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        length: Option<Option<f32>>,
-        #[serde(rename = "loop", skip_serializing_if = "Option::is_none")]
-        looping: Option<bool>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        autoplay: Option<bool>,
-    },
-    /// Its table and its tracks.
-    Rename { name: String, to: String },
-    /// Its table and its tracks.
-    Delete { name: String },
-}
-
 /// What the view asks of the extension.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -130,9 +78,7 @@ pub enum TimelineRequest {
     /// editor draws that animation there, and keys into it).
     Time { seconds: f32, animation: String },
     TrackEdit { edit: TrackEdit },
-    /// `value` keyed at `time` on `entity`'s `field` in `animation` (into
-    /// its track there, or a new one).
-    Key { animation: String, entity: String, field: String, time: f32, value: TrackValue },
+    Key { edit: KeyEdit },
     AnimationEdit { edit: AnimationEdit },
     /// The scene's frame rate (`[timeline] fps`).
     Fps { fps: f32 },
@@ -206,6 +152,29 @@ pub(crate) fn read(text: &str) -> Result<Read, String> {
     Ok(Read { rows, clips, fps: tracks.fps() })
 }
 
+/// The gap between the ruler's numbers.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Step {
+    Seconds(f32),
+    Frames(i64),
+}
+
+impl Step {
+    /// The `n`th number: its time.
+    fn time(self, n: i64, fps: f32) -> f32 {
+        match self {
+            Step::Seconds(s) => n as f32 * s,
+            Step::Frames(frames) => (n * frames) as f32 / fps,
+        }
+    }
+    fn label(self, n: i64) -> String {
+        match self {
+            Step::Seconds(s) => seconds(n as f32 * s),
+            Step::Frames(frames) => format!("{}f", n * frames),
+        }
+    }
+}
+
 /// The view's time window: the time at its left edge, and its zoom.
 #[derive(Debug, Clone, Copy)]
 struct Window {
@@ -220,23 +189,33 @@ impl Window {
     fn time(&self, lanes: Rect, x: f32) -> f32 {
         self.start + (x - lanes.left()) / self.px_per_s
     }
-    /// The time between the ruler's numbers: room for each at this zoom.
-    fn step(&self) -> f32 {
-        [0.05, 0.1, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0, 30.0, 60.0]
-            .into_iter()
-            .find(|s| s * self.px_per_s >= 56.0)
-            .unwrap_or(120.0)
+    /// What the ruler counts at this zoom, each number with room: frames
+    /// (`fps` a second) once a second is `FRAMES_FROM` wide, a number of
+    /// them that whole seconds fall on; else seconds.
+    fn step(&self, fps: f32) -> Step {
+        /// Pixels a second: room for four numbers in it.
+        const FRAMES_FROM: f32 = 224.0;
+        let fits = |seconds: f32| seconds * self.px_per_s >= 56.0;
+        let second = fps.round() as i64;
+        let whole = (fps - second as f32).abs() < 1e-3;
+        // (23.976 fps: no frame is on a second, so any handy number.)
+        let handy = |n: &i64| if whole { second % n == 0 } else { [1, 2, 5, 10, 20].contains(n) };
+        let frames = (1..second).filter(handy).find(|&n| fits(n as f32 / fps));
+        if let Some(frames) = frames.filter(|_| self.px_per_s >= FRAMES_FROM) {
+            return Step::Frames(frames);
+        }
+        Step::Seconds([1.0, 2.0, 5.0, 10.0, 30.0, 60.0].into_iter().find(|&s| fits(s)).unwrap_or(120.0))
     }
-    /// The vertical stripes over `area`: every other gap between the
-    /// ruler's numbers, from the second.
-    fn bands(&self, area: Rect) -> Vec<Rect> {
-        let step = self.step();
-        let first = (self.start / step).floor().max(0.0) as i64;
-        let last = (self.time(area, area.right()) / step).ceil() as i64;
+    /// The vertical stripes over `area`: the second half of every gap
+    /// between the ruler's numbers.
+    fn bands(&self, area: Rect, fps: f32) -> Vec<Rect> {
+        let half = self.step(fps).time(1, fps) / 2.0;
+        let first = (self.start / half).floor().max(0.0) as i64;
+        let last = (self.time(area, area.right()) / half).ceil() as i64;
         (first..last)
             .filter(|n| n % 2 == 1)
             .map(|n| {
-                let x = |n: i64| self.x(area, n as f32 * step).clamp(area.left(), area.right());
+                let x = |n: i64| self.x(area, n as f32 * half).clamp(area.left(), area.right());
                 Rect::from_min_max(pos2(x(n), area.top()), pos2(x(n + 1), area.bottom()))
             })
             .collect()
@@ -430,7 +409,7 @@ impl TimelineApp {
     }
 
     /// Ask for `kind` on track `track`.
-    fn edit(&mut self, track: usize, kind: EditKind) {
+    fn edit(&mut self, track: usize, kind: TrackEditKind) {
         let Some(row) = self.rows.get(track) else { return };
         let edit = TrackEdit { kind, track, entity: row.entity.clone(), field: row.field.clone() };
         self.post(&TimelineRequest::TrackEdit { edit });
@@ -480,14 +459,13 @@ impl TimelineApp {
     }
 
     /// Key track `track`'s own value at `time` (a key where there was
-    /// none). A `Transform`'s: one part is asked for, and the extension
-    /// keys the whole Transform with it (sceneText.js `keyPose`), as one
-    /// edit.
+    /// none). A `Transform`'s: one part is asked for, and the helper
+    /// keys the whole Transform with it, as one edit.
     fn key_at(&mut self, track: usize, time: f32) {
         let Some(row) = self.rows.get(track) else { return };
         let Ok(t) = &row.track else { return };
         let Some((_, field, value)) = self.keyable_at(t, time).into_iter().next() else { return };
-        let request = TimelineRequest::Key { animation: row.animation.clone(), entity: row.entity.clone(), field, time, value };
+        let request = TimelineRequest::Key { edit: KeyEdit { animation: row.animation.clone(), entity: row.entity.clone(), field, time, value } };
         self.post(&request);
     }
 
@@ -592,7 +570,7 @@ impl TimelineApp {
             self.set_time(frame / self.fps);
         }
         if delete && let (Some(track), Some(key)) = (self.track, self.key) {
-            self.edit(track, EditKind::DeleteKey { key });
+            self.edit(track, TrackEditKind::DeleteKey { key });
             self.key = None;
         }
     }
@@ -757,7 +735,7 @@ impl TimelineApp {
         if (response.changed() && !response.dragged()) || response.drag_stopped() {
             let time = self.selected_track().and_then(|t| t.keys.get(k)).map_or(time, |key| key.time);
             self.reselect = Some((track, time));
-            self.edit(track, EditKind::SetKey { key: k, time: Some(time), value: None, interpolation: None });
+            self.edit(track, TrackEditKind::SetKey { key: k, time: Some(time), value: None, part: None, interpolation: None });
         }
         let Some(t) = self.selected_track().cloned() else { return };
         for part in Part::ALL {
@@ -773,7 +751,7 @@ impl TimelineApp {
                     self.set_key_local(track, k, |key| {
                         key.set_part(part, Some(value));
                     });
-                    self.edit(track, EditKind::SetKey { key: k, time: None, value: Some(value), interpolation: None });
+                    self.edit(track, TrackEditKind::SetKey { key: k, time: None, value: Some(value), part: None, interpolation: None });
                 }
                 continue;
             }
@@ -800,8 +778,8 @@ impl TimelineApp {
                 self.value_edit = None;
                 if let Some(value) = TrackValue::from_slice(&values) {
                     let kind = match part {
-                        Part::Value => EditKind::SetKey { key: k, time: None, value: Some(value), interpolation: None },
-                        _ => EditKind::SetPart { key: k, part: part.word(), value },
+                        Part::Value => TrackEditKind::SetKey { key: k, time: None, value: Some(value), part: None, interpolation: None },
+                        _ => TrackEditKind::SetKey { key: k, time: None, value: Some(value), part: Some(part), interpolation: None },
                     };
                     self.edit(track, kind);
                 }
@@ -826,10 +804,10 @@ impl TimelineApp {
         }));
         if let Some(way) = picked {
             self.set_key_local(track, k, |key| key.interpolation = way);
-            self.edit(track, EditKind::SetKey { key: k, time: None, value: None, interpolation: Some(way.word()) });
+            self.edit(track, TrackEditKind::SetKey { key: k, time: None, value: None, part: None, interpolation: Some(way) });
         }
         if ui.button(icons::TRASH.to_string()).on_hover_text("Delete this key (Delete)").clicked() {
-            self.edit(track, EditKind::DeleteKey { key: k });
+            self.edit(track, TrackEditKind::DeleteKey { key: k });
             self.key = None;
         }
     }
@@ -937,7 +915,7 @@ impl TimelineApp {
     /// The stripes behind the keys (`Window::bands`), faint in any theme.
     fn draw_bands(&self, painter: &egui::Painter, area: Rect, visuals: &egui::Visuals) {
         let color = visuals.text_color().gamma_multiply(0.06);
-        for band in self.window.bands(area) {
+        for band in self.window.bands(area, self.fps) {
             painter.rect_filled(band, 0.0, color);
         }
     }
@@ -968,17 +946,17 @@ impl TimelineApp {
                 painter.line_segment([pos2(x, ruler.bottom() - 3.0), pos2(x, ruler.bottom())], visuals.widgets.noninteractive.bg_stroke);
             }
         }
-        let step = self.window.step();
-        let first = (self.window.start / step).floor() as i64;
-        let last = (to / step).ceil() as i64;
+        let step = self.window.step(self.fps);
+        let gap = step.time(1, self.fps);
+        let first = (self.window.start / gap).floor() as i64;
+        let last = (to / gap).ceil() as i64;
         for n in first.max(0)..=last {
-            let t = n as f32 * step;
-            let x = self.window.x(ruler, t);
+            let x = self.window.x(ruler, step.time(n, self.fps));
             painter.line_segment([pos2(x, ruler.bottom() - 6.0), pos2(x, ruler.bottom())], visuals.widgets.noninteractive.fg_stroke);
             painter.text(
                 pos2(x + 3.0, ruler.center().y - 2.0),
                 Align2::LEFT_CENTER,
-                seconds(t),
+                step.label(n),
                 FontId::proportional(11.0),
                 visuals.weak_text_color(),
             );
@@ -1032,7 +1010,7 @@ impl TimelineApp {
                 .layout(egui::Layout::right_to_left(egui::Align::Center)),
         );
         if child.small_button(icons::TRASH.to_string()).on_hover_text("Delete this track").clicked() {
-            self.edit(i, EditKind::DeleteTrack);
+            self.edit(i, TrackEditKind::DeleteTrack);
         }
         child.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
             ui.add_space(12.0);
@@ -1126,7 +1104,7 @@ impl TimelineApp {
             {
                 self.set_key_local(i, k, |key| key.time = drag.time);
                 self.reselect = Some((i, drag.time));
-                self.edit(i, EditKind::SetKey { key: k, time: Some(drag.time), value: None, interpolation: None });
+                self.edit(i, TrackEditKind::SetKey { key: k, time: Some(drag.time), value: None, part: None, interpolation: None });
             }
             let response = response.on_hover_text(format!(
                 "{} (frame {}) · {} · {}",
@@ -1338,8 +1316,8 @@ keys = [{ time = 1, value = 3 }, { time = 0.5, value = 1 }]
         app.receive(&scene(SCENE, 0.0));
         app.pick("bounce".into());
         app.take_outgoing();
-        app.edit(0, EditKind::SetKey { key: 1, time: Some(1.5), value: None, interpolation: None });
-        app.edit(0, EditKind::SetPart { key: 1, part: "rotation_degrees", value: TrackValue::vector(&[0.0, 45.0, 0.0]).unwrap() });
+        app.edit(0, TrackEditKind::SetKey { key: 1, time: Some(1.5), value: None, part: None, interpolation: None });
+        app.edit(0, TrackEditKind::SetKey { key: 1, time: None, value: TrackValue::vector(&[0.0, 45.0, 0.0]), part: Some(Part::Rotation), interpolation: None });
         app.key_at(0, 1.0);
         app.set_time(0.25);
         app.edit_animation(AnimationEdit::Set { name: "bounce".into(), length: Some(None), looping: Some(false), autoplay: None });
@@ -1349,9 +1327,9 @@ keys = [{ time = 1, value = 3 }, { time = 0.5, value = 1 }]
             app.take_outgoing(),
             [
                 r#"{"type":"track_edit","edit":{"kind":"set_key","key":1,"time":1.5,"track":0,"entity":"cube","field":"Transform"}}"#,
-                r#"{"type":"track_edit","edit":{"kind":"set_key","key":1,"part":"rotation_degrees","value":[0.0,45.0,0.0],"track":0,"entity":"cube","field":"Transform"}}"#,
-                // A Transform keyed: one part, as it is there; the extension adds the rest.
-                r#"{"type":"key","animation":"bounce","entity":"cube","field":"Transform.translation","time":1.0,"value":[0.0,0.5,0.0]}"#,
+                r#"{"type":"track_edit","edit":{"kind":"set_key","key":1,"value":[0.0,45.0,0.0],"part":"rotation_degrees","track":0,"entity":"cube","field":"Transform"}}"#,
+                // A Transform keyed: one part, as it is there; the helper adds the rest.
+                r#"{"type":"key","edit":{"animation":"bounce","entity":"cube","field":"Transform.translation","time":1.0,"value":[0.0,0.5,0.0]}}"#,
                 r#"{"type":"time","seconds":0.25,"animation":"bounce"}"#,
                 r#"{"type":"animation_edit","edit":{"kind":"set","name":"bounce","length":null,"loop":false}}"#,
                 r#"{"type":"animation_edit","edit":{"kind":"rename","name":"bounce","to":"hop"}}"#,
@@ -1413,20 +1391,36 @@ keys = [{ time = 1, value = 3 }, { time = 0.5, value = 1 }]
         assert_eq!((app.playing, app.time), (true, 0.0), "played at its end: from the start");
     }
 
-    /// The stripes are every other gap between the ruler's numbers, cut at
-    /// the lanes' edges, at any zoom.
+    /// The stripes are the second half of each gap between the ruler's
+    /// numbers, cut at the lanes' edges, at any zoom.
     #[test]
     fn stripes_line_up_with_the_rulers_numbers() {
         let area = Rect::from_min_max(pos2(200.0, 0.0), pos2(1000.0, 90.0));
         let lefts = |start, px_per_s| -> Vec<(f32, f32)> {
-            Window { start, px_per_s }.bands(area).iter().map(|b| (b.left(), b.right())).collect()
+            Window { start, px_per_s }.bands(area, 10.0).iter().map(|b| (b.left(), b.right())).collect()
         };
-        // A number every 0.5 s, 100 px apart; 0 is 50 px in.
-        assert_eq!(lefts(-0.25, 200.0), [(350.0, 450.0), (550.0, 650.0), (750.0, 850.0), (950.0, 1000.0)]);
+        // A number every second, 200 px apart; 0 is 50 px in.
+        assert_eq!(lefts(-0.25, 200.0)[..], [(350.0, 450.0), (550.0, 650.0), (750.0, 850.0), (950.0, 1000.0)]);
         // Panned to 0.75 s: starts inside a stripe (0.5 to 1).
         assert_eq!(lefts(0.75, 200.0)[..2], [(200.0, 250.0), (350.0, 450.0)]);
-        // Zoomed out, the numbers and the stripes are 1 s apart.
-        assert_eq!(lefts(0.0, 100.0)[0], (300.0, 400.0));
+        // Zoomed out: still a second, 100 px.
+        assert_eq!(lefts(0.0, 100.0)[..2], [(250.0, 300.0), (350.0, 400.0)]);
+        // Zoomed in: a number every 5 frames (10 a second), 128 px.
+        assert_eq!(lefts(0.0, 256.0)[..2], [(264.0, 328.0), (392.0, 456.0)]);
+    }
+
+    /// Zoomed in until a second is wide, the ruler counts frames, and
+    /// whole seconds are always on one of its numbers.
+    #[test]
+    fn the_ruler_counts_frames_zoomed_in() {
+        let step = |px_per_s, fps| Window { start: 0.0, px_per_s }.step(fps);
+        assert_eq!([step(4.0, 24.0), step(30.0, 24.0), step(223.0, 24.0)], [Step::Seconds(30.0), Step::Seconds(2.0), Step::Seconds(1.0)]);
+        assert_eq!([step(224.0, 24.0), step(400.0, 24.0), step(4000.0, 24.0)], [Step::Frames(6), Step::Frames(4), Step::Frames(1)]);
+        assert_eq!([step(224.0, 30.0), step(300.0, 30.0)], [Step::Frames(10), Step::Frames(6)]);
+        // Not a whole number of frames a second; a frame a second.
+        assert_eq!([step(240.0, 23.976), step(4000.0, 1.0)], [Step::Frames(10), Step::Seconds(1.0)]);
+        assert_eq!((Step::Frames(12).label(3), Step::Frames(12).time(3, 24.0)), ("36f".into(), 1.5));
+        assert_eq!(Step::Seconds(2.0).label(3), "6s");
     }
 
     #[test]

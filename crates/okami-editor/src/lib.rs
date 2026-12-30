@@ -36,6 +36,7 @@ mod camera;
 mod gizmo;
 mod input;
 mod module;
+pub mod scene;
 pub mod thumbnails;
 
 use std::{
@@ -778,15 +779,7 @@ impl Session {
     /// Draw `text` (a scene file): the number of its entities, or why not.
     pub fn scene(&mut self, text: &str) -> Result<usize, String> {
         let said = self.command(SceneCommand::Scene { text: text.to_owned(), path: None });
-        // Placed: the scene's entities are in the world from the next step,
-        // an edit's shown (swapped in) a step after they are.
-        self.step(false);
-        for _ in 0..10 {
-            if !self.tab_state::<blocks::SceneTextState>().swapping() {
-                break;
-            }
-            self.step(false);
-        }
+        self.step(false); // its entities are in the world from the next step
         said.into_iter()
             .find_map(|event| match event {
                 SceneEvent::Loaded { entities } => Some(Ok(entities)),
@@ -794,6 +787,19 @@ impl Session {
                 _ => None,
             })
             .unwrap_or_else(|| Err("the editor said nothing of it".into()))
+    }
+
+    /// Open the scene in `file`, as VS Code does: what it said of it.
+    pub fn load_file(&mut self, file: &Path, path: Option<&str>) -> Vec<SceneEvent> {
+        let command = SceneCommand::LoadFile { file: file.to_string_lossy().into_owned(), path: path.map(str::to_owned), backup: None };
+        let said = self.command(command);
+        self.step(false);
+        said
+    }
+
+    /// The scene as its file would say it.
+    pub fn edited_scene(&self) -> scene::SceneModel {
+        self.tab_state::<blocks::EditedSceneState>().scene().clone()
     }
 
     /// Select the file's entity `index` alone, the gizmo on it.
@@ -890,7 +896,7 @@ impl Session {
         Err("no dump came back".into())
     }
 
-    /// ■: steps until the play has stopped, and the scene is made again.
+    /// ■: steps until the play has stopped, and the edited scene is back.
     pub fn stop_play(&mut self) {
         let mut said = self.command(SceneCommand::Play { on: false });
         for _ in 0..100 {
@@ -905,7 +911,7 @@ impl Session {
 
     /// The world entity of the file's entity `index`.
     pub fn entity(&self, index: usize) -> Option<Entity> {
-        let edited = self.tab_state::<blocks::SceneTextState>().edited();
+        let edited = self.tab_state::<blocks::EditedSceneState>().edited();
         let world = self.world();
         let found = world.storage::<okami_ecs::PrefabIndex>()?.iter().find(|(_, at)| {
             Some(at.instance) == edited.root && at.index as usize == index
@@ -913,9 +919,17 @@ impl Session {
         found.map(|(e, _)| e).filter(|_| index < edited.entities)
     }
 
+    /// The entities with a `T` that aren't left out ([`World::is_excluded`]): while
+    /// playing, the play's, not those of the edited scene, which stands aside.
+    pub fn all<T: okami_ecs::Component>(&self) -> Vec<Entity> {
+        let world = self.world();
+        let all = world.storage::<T>().map_or(&[][..], |all| all.entities());
+        all.iter().copied().filter(|&e| !world.is_excluded(e)).collect()
+    }
+
     /// How many entities the file has (as last loaded).
     pub fn len(&self) -> usize {
-        self.tab_state::<blocks::SceneTextState>().edited().entities
+        self.tab_state::<blocks::EditedSceneState>().scene().order.len()
     }
 
     pub fn is_empty(&self) -> bool {

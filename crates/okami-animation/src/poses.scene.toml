@@ -1,8 +1,5 @@
-# What a Transform track plays, for the two that sample one: okami-animation
-# (its test `poses_as_the_extension_samples_them`, which plays it) and the
-# extension's pose.js (test/pose.test.js, which keys the parts of a Transform
-# that weren't changed). In each animation `want`'s keys are `track`'s values
-# at their times.
+# What a Transform track plays (the test `poses_are_played_as_written`). In
+# each animation `want`'s keys are `track`'s values at their times.
 
 [[animation]]
 name = "uneven"

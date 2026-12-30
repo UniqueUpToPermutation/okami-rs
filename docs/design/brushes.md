@@ -302,7 +302,7 @@ pub fn game(game: &mut Game<'_>) -> Result<(), ModuleError> {
   generator, name }`, said in `picked { made, components }` (its
   components as a file writes them). Properties shows them; the gizmo
   moves it (`moved { made }`). The first edit, in Properties or by the
-  gizmo, writes an override under the grid (`sceneText.addOverride`: a
+  gizmo, writes an override under the grid (`sceneEdits.madeChange`, or the helper: a
   `BrushOverride` and a copy of the edited component, as it is) and
   selects that. Removing a brush's component is refused.
 - **As built (2026-12-22): in the Scene panel too.** The editor's `made
@@ -433,7 +433,10 @@ Where the code differs from the plan above, and why:
   `QueryView::world()` (the start-of-step world, read-only).
 - Made again (a neighbour, settings): the override entity stays, its
   brush components written again. Erased at run time: it goes with its
-  cell (in the editor every edit makes the scene again from its text).
+  cell. **One that comes or goes later** (the editor's first drag, its undo) has
+  its cell's brush or chunk made again: the keeper sees `Changed<BrushOverride>`
+  and sends a `Create` (chunks: `GridChanges::again`, whatever `rebuild_after`),
+  unless it has its `BrushMade` already.
   An override naming something its brush doesn't make is warned of once.
 - **Made `Transform`s are written typed** (`Out<Store<Transform>>`), not
   through the `DynamicStore`: `propagate transforms` takes only typed
@@ -509,8 +512,8 @@ Where the code differs from the plan above, and why:
 - **Written**: the grid is set in the editor's world at once (its brushes
   make what it now holds, before the text comes back), and said as
   `voxels_painted { grid, palette, cells }` (the palette an inline table's
-  text, the cells the base64 string); the extension writes both into the
-  grid's `[entity.VoxelGrid]` (`sceneText.setVoxels`), one edit per click,
+  text, the cells the base64 string); the helper writes both into the
+  grid's `VoxelGrid` in the scene, one edit per click,
   undone a click at a time. A kind the palette doesn't have gets its next
   number (`VoxelGrid::id_for`).
 - **What a stroke leaves behind is cleared in the same edit**: overrides

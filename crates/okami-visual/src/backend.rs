@@ -13,6 +13,7 @@ use okami_ecs::{Component, DatabaseDelta};
 use crate::{
     ParamInfo, RenderContext, Variant,
     params::{ParamLayout, ParamName, ParamValue},
+    particles::ParticleBackend,
     skinned_mesh::Skeleton,
     text::FontLayout,
 };
@@ -51,6 +52,8 @@ pub struct ShaderBackend {
     /// It has the coverage and ID variants (`fs_coverage`, `fs_id`: the
     /// material compiler's, but not the sky's).
     pub(crate) variants: bool,
+    /// It reads the time: what it draws changes by itself.
+    pub(crate) reads_time: bool,
 }
 
 impl ShaderBackend {
@@ -117,6 +120,8 @@ pub struct MaterialBackend {
     pub(crate) at_once: Arc<Vec<ParamName>>,
     /// Its shader may `discard` (the sky then can't skip the clear).
     pub(crate) discards: bool,
+    /// Its shader reads the time ([`Animated`](crate::Animated)).
+    pub(crate) reads_time: bool,
 }
 
 impl MaterialBackend {
@@ -241,7 +246,7 @@ impl Component for SkeletonBackend {}
 impl Component for MaterialBackend {}
 
 /// Every backend: what GpuUploader's delta carries.
-pub type Backends = (TextureBackend, FontBackend, ShaderBackend, MeshBackend, SkeletonBackend, MaterialBackend);
+pub type Backends = (TextureBackend, FontBackend, ShaderBackend, MeshBackend, SkeletonBackend, MaterialBackend, ParticleBackend);
 
 /// Backends made and dropped this frame, by asset key: from GpuUploader to
 /// database load (applied before the scene's delta's queries are refreshed).

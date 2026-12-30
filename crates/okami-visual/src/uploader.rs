@@ -6,7 +6,7 @@ use std::{
 };
 
 use okami_asset::{
-    Asset, AssetKey, BlendMode, Contents, Font, Loaded, Material, MaterialData, Mesh, MeshGeometry, Release, Shader,
+    Asset, AssetKey, BlendMode, Contents, Font, Loaded, Material, MaterialData, Mesh, MeshGeometry, ParticleSystem, Release, Shader,
     Skeleton as SkeletonAsset, Texture, TextureDimension, TextureFormat,
 };
 use okami_block::{Block, In, Inbox, Io, Out, Ports, Waited};
@@ -20,6 +20,7 @@ use crate::{
     },
     context::MAX_TEXTURES,
     params::{ParamLayout, ParamName, ParamValue},
+    particles::{ParticleBackend, particle_backend},
     shader,
     skinned_mesh::Skeleton,
     runtime::NAMED_MESHES,
@@ -34,7 +35,7 @@ use crate::{
 /// Turns loaded assets into backends and released ones into nothing, in
 /// the render workstream's Begin phase. Listens (by tag) to content's
 /// `Loaded<T>` and `Release<T>` for textures, fonts, shaders, meshes,
-/// skeletons and materials; writes what changed to its `delta` (unlinked:
+/// skeletons, materials and particle systems; writes what changed to its `delta` (unlinked:
 /// database load applies it to the render world's asset section, before the
 /// passes read it).
 ///
@@ -44,7 +45,7 @@ use crate::{
 /// - **Materials** are built once their shader and every texture have
 ///   backends (they may load in any order), and rebuilt when one of those
 ///   is replaced (a shader loaded again: hot reload).
-/// - **A shader that doesn't compile** is logged; if it replaced one, the
+/// - **A shader that doesn't compile** (a particle system's too) is logged; if it replaced one, the
 ///   previous backend stays.
 /// - **Before the GPU is open** (no context yet) mail waits in the inboxes
 ///   (they never drop anything).
@@ -87,6 +88,10 @@ pub struct GpuUploader {
     pub materials: Inbox<Loaded<Material>>,
     #[inbox(capacity = 64, requests = Material::RELEASE)]
     pub material_releases: Inbox<Release<Material>>,
+    #[inbox(capacity = 64, requests = ParticleSystem::LOADED)]
+    pub particles: Inbox<Loaded<ParticleSystem>>,
+    #[inbox(capacity = 64, requests = ParticleSystem::RELEASE)]
+    pub particle_releases: Inbox<Release<ParticleSystem>>,
     /// This step's changes. Unlinked: database load applies (and empties) it.
     #[output]
     pub delta: Out<BackendDelta>,
@@ -247,6 +252,23 @@ impl Block for GpuUploader {
             known.built.remove(&release.key);
             known.broken.remove(&release.key);
             delta.remove_asset::<MaterialBackend>(release.key);
+        }
+
+        // An effect's compute shader. (Its material is looked up when it's
+        // drawn: it may come later.)
+        for loaded in io.receive(self.particles) {
+            match &loaded.result {
+                Ok(contents) => match particle_backend(&ctx, &loaded.path, &contents.data) {
+                    Ok(backend) => {
+                        delta.set_asset(loaded.key, backend);
+                    }
+                    Err(err) => log::error!("render: {err}"),
+                },
+                Err(err) => log::error!("render: particles {} failed to load: {err}", loaded.path),
+            }
+        }
+        for release in io.receive(self.particle_releases) {
+            delta.remove_asset::<ParticleBackend>(release.key);
         }
 
         // Materials to (re)build: new ones, and those whose shader or a
@@ -474,5 +496,6 @@ fn material_backend(
         parameters: Arc::new(data.parameters.clone()),
         at_once: Arc::new(data.at_once.iter().map(|field| ParamName::intern(field)).collect()),
         discards: shader.discards,
+        reads_time: shader.reads_time,
     })
 }

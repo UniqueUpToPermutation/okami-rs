@@ -1,0 +1,15 @@
+[generators.comet]
+# A trail left behind by an emitter that moves.
+
+[generators.comet.parameters]
+speed     = { type = "vec2", default = [0.0, 0.25] }
+spread    = { type = "f32", default = 180.0 }
+size      = { type = "vec2", default = [0.16, 0.0] }
+color     = { type = "vec4", default = [0.6, 1.0, 0.7, 1.0] }
+end_color = { type = "vec4", default = [0.1, 0.5, 0.9, 0.0] }
+
+[generators.comet.outputs.particles]
+kind = "particles"
+rate = 250.0
+lifetime = [0.4, 0.9]
+material = "particles/glow.material.toml"

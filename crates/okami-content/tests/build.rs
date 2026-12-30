@@ -356,8 +356,15 @@ fn generators_build_materials_and_meshes_and_load_what_they_name() {
     write(&content.join("ball.mesh.toml"), ball);
     write(&content.join("odd.material.toml"), ball);
 
+    // An effect, and what it's drawn with: not told to be a `.gen.toml`.
+    write(
+        &content.join("fizz.particles.toml"),
+        "[generators.fizz.outputs.particles]\nkind = \"particles\"\nmaterial = \"material\"\n\
+         [generators.fizz.outputs.material]\nkind = \"material\"\ndomain = \"sprite\"\ncolor = [0.0, 1.0, 1.0]\n",
+    );
+
     let report = run(&content, &out);
-    assert_eq!(report.compiled, ["ball.mesh.toml", "odd.material.toml", "things.gen.toml"]);
+    assert_eq!(report.compiled, ["ball.mesh.toml", "fizz.particles.toml", "odd.material.toml", "things.gen.toml"]);
     assert_eq!(report.failed.len(), 1, "bad.gen.toml: {:?}", report.failed);
     assert_eq!(report.warnings.len(), 1, "{:?}", report.warnings);
     assert!(report.warnings[0].contains("odd.material.toml: named a material's, yet `mesh` is a mesh"), "{:?}", report.warnings);
@@ -366,7 +373,7 @@ fn generators_build_materials_and_meshes_and_load_what_they_name() {
     let mut written = report.shared_written.clone();
     written.iter_mut().for_each(|w| *w = w.split('/').next().unwrap().to_owned());
     written.dedup();
-    assert_eq!(written, ["@materials", "@meshes", "@shaders"], "{:?}", report.shared_written);
+    assert_eq!(written, ["@materials", "@meshes", "@particles", "@shaders"], "{:?}", report.shared_written);
 
     let registry = Registry::new();
     let mut engine = Engine::new();
@@ -379,11 +386,14 @@ fn generators_build_materials_and_meshes_and_load_what_they_name() {
     let red = registry.load(&materials, "things.gen.toml#red.material");
     // Making one asset, a file is it.
     let ball = registry.load(&meshes, "ball.mesh.toml");
+    let fizz = registry.load(&ContentPort::<okami_asset::ParticleSystem>::from_engine(&engine).unwrap(), "fizz.particles.toml");
     let crate_mesh = registry.load(&meshes, "things.gen.toml#crate.mesh");
     engine.step_all();
     engine.step_all(); // the shader, requested while the material loaded, may wait a step
+    engine.step_all(); // and the effect's, whose material was itself requested by it
     let material = red.get().unwrap_or_else(|| panic!("{:?}", red.error()));
     assert!(material.shader.is_loaded(), "its shader was loaded by the content workstream");
+    assert_eq!(fizz.get().unwrap_or_else(|| panic!("{:?}", fizz.error())).rate, 20.0);
     let shaders: Vec<_> = report.shared_written.iter().filter(|w| w.starts_with("@shaders/")).cloned().collect();
     assert_eq!(shaders_loaded.drain().map(|l| format!("{}.shader", l.path)).collect::<Vec<_>>(), shaders);
     assert_eq!(crate_mesh.get().unwrap().indices, 36);

@@ -961,7 +961,8 @@ impl Block for SceneClock {
                 Some(globals) if !recolour => globals.clear_color,
                 _ => self.clear_color,
             };
-            let want = RenderSceneGlobals { time, clear_color };
+            // (Its time is the scene's: one the editor showed on the renderer's clock is played.)
+            let want = RenderSceneGlobals { time, clear_color, ..Default::default() };
             if globals != Some(&want) {
                 set.set(root, want);
             }

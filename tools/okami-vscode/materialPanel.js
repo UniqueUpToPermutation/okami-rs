@@ -29,7 +29,7 @@ const properties = require("./propertiesView");
 const sharedHelper = require("./sharedHelper");
 const { webviewHtml } = require("./webviewHtml");
 const brushTypes = require("./brushTypes");
-const { helperRun } = require("./sceneText");
+const { helperRun } = require("./helperRun");
 
 /** The custom editor's view type (package.json `customEditors`). */
 const VIEW_TYPE = "okami.inspector";
@@ -372,7 +372,7 @@ function attach(context, panel, document, dir, rel, file, log) {
     timer = setTimeout(run, SETTLE_MS);
   };
   const watcher = vscode.workspace.createFileSystemWatcher(
-    new vscode.RelativePattern(vscode.Uri.file(root), "**/*.{gen.toml,material.toml,mesh.toml,texture.toml,brushes.toml,function.toml,wgsl}"),
+    new vscode.RelativePattern(vscode.Uri.file(root), "**/*.{gen.toml,material.toml,mesh.toml,texture.toml,brushes.toml,particles.toml,function.toml,wgsl}"),
   );
   watcher.onDidChange(changed);
   watcher.onDidCreate(changed);

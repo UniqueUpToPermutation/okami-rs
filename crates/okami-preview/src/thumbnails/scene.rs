@@ -14,11 +14,11 @@ use std::{
 
 use okami_ecs::{Entity, Parent, PrefabInstance, Prefab, PrefabBackend, PrefabImporter, World, WorldTransform, propagate_transforms};
 use okami_visual::{
-    Ambient, Camera, EditorIcon, Light, PlacedCamera, RenderDelta, RenderSceneGlobals, Transform,
+    Ambient, Camera, EditorIcon, Light, ParticleEmitter, PlacedCamera, RenderDelta, RenderSceneGlobals, Transform,
     okami_asset::{
         ContentPort, Loaded, Registry,
         import::{
-            ContentError, FontImporter, Importer, LoadContext, MaterialImporter, MeshImporter, ShaderImporter,
+            ContentError, FontImporter, Importer, LoadContext, MaterialImporter, MeshImporter, ParticlesImporter, ShaderImporter,
             SkeletonImporter, TextureImporter,
         },
     },
@@ -143,7 +143,7 @@ impl SceneView {
             icons.show(&mut world); // (the sprites keep their materials)
         }
         let globals = root;
-        world.insert(globals, RenderSceneGlobals { time: 0.0, clear_color: clear });
+        world.insert(globals, RenderSceneGlobals { clear_color: clear, ..Default::default() });
         let cameras = world.storage::<Camera>().map_or(0, |s| s.iter().count());
         if cameras == 0 {
             let (camera, framing) = (world.spawn(), framing(&world));
@@ -157,6 +157,13 @@ impl SceneView {
     /// Everything it put in the scene taken away, into `delta`.
     pub fn clear(&mut self, delta: &mut RenderDelta) {
         crate::clear_world(&mut self.world, delta);
+    }
+
+    /// For how many seconds to play it before its picture: its emitters
+    /// need a while to have given something off.
+    pub fn plays_for(&self) -> f64 {
+        let emitters = self.world.storage::<ParticleEmitter>().is_some_and(|s| !s.is_empty());
+        if emitters { 1.5 } else { 0.0 }
     }
 
     /// The scene at `time` (seconds): what changed since the last frame,
@@ -183,6 +190,7 @@ fn loading(registry: &Registry, mail: &AssetMail, out: &Path) -> (LoadContext, N
     load.set_port(port::<MeshImporter>(&load, out, Some(mail.meshes.clone())));
     load.set_port(port::<SkeletonImporter>(&load, out, Some(mail.skeletons.clone())));
     load.set_port(port::<MaterialImporter>(&load, out, Some(mail.materials.clone())));
+    load.set_port(port::<ParticlesImporter>(&load, out, Some(mail.particles.clone())));
     let nested: Nested = Arc::new(Mutex::new(Vec::new()));
     let keep = nested.clone();
     load.set_port(port::<PrefabImporter>(

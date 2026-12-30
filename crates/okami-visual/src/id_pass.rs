@@ -7,7 +7,7 @@ use okami_block::{Block, In, Inbox, Io, Out, Outbox, Ports, Tag};
 use okami_ecs::Entity;
 
 use crate::{
-    ID_FORMAT, MESH_ID, MeshQuery, SKINNED_ID, SPRITE_ID, SkinnedQuery, SpriteQuery, TEXT_ID, TextQuery,
+    EmitterQuery, ID_FORMAT, MESH_ID, MeshQuery, PARTICLE_ID, SKINNED_ID, SPRITE_ID, SkinnedQuery, SpriteQuery, TEXT_ID, TextQuery,
     draws::{PassBundle, entity_id},
     frame::{FRAME, FrameInfo},
     target::{FrameTargets, TARGET, Wanted},
@@ -162,6 +162,8 @@ pub struct IdPass {
     pub sprites: In<PassBundle>,
     #[input(requests = TEXT_ID)]
     pub texts: In<PassBundle>,
+    #[input(requests = PARTICLE_ID)]
+    pub particles: In<PassBundle>,
     /// The drawing entities, to turn an ID back into one.
     #[input]
     pub mesh_draws: In<MeshQuery>,
@@ -171,6 +173,8 @@ pub struct IdPass {
     pub sprite_draws: In<SpriteQuery>,
     #[input]
     pub text_draws: In<TextQuery>,
+    #[input]
+    pub emitters: In<EmitterQuery>,
     #[outbox(provides = PICKED)]
     pub picked: Outbox<Picked>,
     /// The ID image and its depth buffer, remade when the target's size
@@ -226,7 +230,7 @@ impl Block for IdPass {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            let bundles = [self.meshes, self.skinned, self.sprites, self.texts].map(|b| io.read(b));
+            let bundles = [self.meshes, self.skinned, self.sprites, self.particles, self.texts].map(|b| io.read(b));
             pass.execute_bundles(bundles.iter().filter_map(|b| b.view(picked)));
         }
 
@@ -260,12 +264,14 @@ impl Block for IdPass {
 
         let (meshes, skinned, sprites, texts) =
             (io.read(self.mesh_draws), io.read(self.skinned_draws), io.read(self.sprite_draws), io.read(self.text_draws));
+        let emitters = io.read(self.emitters);
         let entity = |id: u32| -> Option<Entity> {
             let matches = |e: &Entity| entity_id(*e) == id;
             (meshes.view().iter().map(|(e, _)| e).find(matches))
                 .or_else(|| skinned.view().iter().map(|(e, _)| e).find(matches))
                 .or_else(|| sprites.view().iter().map(|(e, _)| e).find(matches))
                 .or_else(|| texts.view().iter().map(|(e, _)| e).find(matches))
+                .or_else(|| emitters.view().iter().map(|(e, _)| e).find(matches))
         };
         for (i, (request, mut region, buffer)) in reads.into_iter().enumerate() {
             if let Some((buffer, padded_row)) = buffer.filter(|_| mapped.contains(&i)) {

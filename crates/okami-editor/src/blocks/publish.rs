@@ -22,7 +22,7 @@ const POOL: usize = 8;
 /// with come back to be filled again.
 ///
 /// Play's mail goes from here, after the step's database store (the play
-/// may take the world then): `start` once the scene made again is in the
+/// may take the world then): `start` once the play's scene is in the
 /// world (the world's changes start again for the play: it sees it
 /// whole), the view when Begin's `play view` changes it, `dump` when
 /// Begin asks (before the step it comes back with), a step when

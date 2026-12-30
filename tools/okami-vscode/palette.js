@@ -129,7 +129,7 @@ const materialKind = (path) => `material:${path}`;
  * game's face brush types (their defaults; `material` left out: it's the
  * materials' tiles), then a `material` tile per material the object is
  * finished with (`materials`, content paths, each its thumbnail through
- * `iconFile`; `sceneText.csgMaterials`).
+ * `iconFile`; `sceneModel.csgMaterials`).
  * Each tile's `kind` names its brush (`faceBrushOf`), `label` what's shown.
  * @param {{ faceTypes: string[], materials: string[], iconFile: (image: string) => string | null }} editor
  * @param {Record<string, string>} keys digit → tile kind (the user's numbers, face mode's keys)

@@ -1,0 +1,13 @@
+[generators.glow]
+# Sparks: a soft dot of the particle's colour, added to what's behind it.
+
+[generators.glow.nodes]
+# (soft_dot.wgsl)
+dot = { op = "particles/soft_dot" }
+
+[generators.glow.outputs.material]
+kind = "material"
+domain = "sprite"
+blend = "additive"
+color = "vertex_color.rgb"
+opacity = { op = "mul", a = "vertex_color.a", b = "dot" }

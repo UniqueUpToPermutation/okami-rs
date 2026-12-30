@@ -41,7 +41,7 @@ use okami_block::{Block, Engine, In, Inbox, Io, Out, Outbox, Phase, Phased, Port
 use okami_preview::{
     Image,
     vscode_link::VsCodeMail,
-    thumbnails::{DRAWN, FOLDER, INDEX, Index, Item, Report, VERSION, How, plan, small_png},
+    thumbnails::{DRAWN, FOLDER, INDEX, Index, Item, Report, VERSION, How, looping, plan, small_png},
 };
 use okami_protocol::scene::{SceneCommand, SceneEvent, TabCommand};
 
@@ -62,6 +62,9 @@ const SETTLE_TIMEOUT: Duration = Duration::from_secs(20);
 /// the first steps), and how many the same in a row mean it's done.
 const MIN_FRAMES: u32 = 8;
 const SAME_FRAMES: u32 = 3;
+/// One that changes by itself plays this long before its loop is recorded
+/// (its emitters need a while to have given something off).
+const PLAY: Duration = Duration::from_millis(1500);
 
 /// What the driver draws: the content folder, where it's built, and the
 /// app's build (part of every key).
@@ -163,6 +166,9 @@ struct Taking {
     frames: u32,
     same: u32,
     last: Option<Image>,
+    /// One that changes by itself: when its next frame is recorded, and
+    /// those that were.
+    recording: Option<(Instant, Vec<looping::Frame>)>,
 }
 
 /// Shows the scenes one after another and keeps a frame of each (see the
@@ -224,8 +230,12 @@ impl Shots {
         if blank(image) {
             return; // okami's (its icons) stays
         }
+        self.write(shot, small_png(image));
+    }
+
+    fn write(&mut self, shot: &Shot, png: Result<Vec<u8>, String>) {
         let dir = self.run.folder();
-        let written = small_png(image).and_then(|png| {
+        let written = png.and_then(|png| {
             std::fs::create_dir_all(&dir).map_err(|err| err.to_string())?;
             std::fs::write(dir.join(shot.item().file), png).map_err(|err| err.to_string())
         });
@@ -245,7 +255,7 @@ impl Shots {
             match std::fs::read_to_string(self.run.content.join(&shot.path)) {
                 Ok(text) => {
                     io.send(self.commands, TabCommand::default_tab(SceneCommand::Scene { text, path: Some(shot.path.clone()) }));
-                    self.taking = Some(Taking { shot, loaded: false, since: Instant::now(), frames: 0, same: 0, last: None });
+                    self.taking = Some(Taking { shot, loaded: false, since: Instant::now(), frames: 0, same: 0, last: None, recording: None });
                 }
                 Err(err) => self.fail(&shot, err.to_string()),
             }
@@ -309,18 +319,32 @@ impl Block for Shots {
                 && let Some(frame) = input.frame
             {
                 taking.frames += 1;
+                // It plays by itself, in real time: its loop recorded so too.
+                if frame.animated && taking.recording.is_none() {
+                    taking.recording = Some((Instant::now() + PLAY, Vec::new()));
+                }
+                if let Some((next, kept)) = &mut taking.recording
+                    && Instant::now() >= *next
+                {
+                    *next += Duration::from_secs(1) / u32::from(looping::RATE);
+                    match looping::small(&frame) {
+                        Ok(small) => kept.push(small),
+                        Err(why) => done = Some(Err(why)),
+                    }
+                }
                 let same = taking.last.as_ref().is_some_and(|last| last.pixels == frame.pixels);
                 taking.same = if same { taking.same + 1 } else { 0 };
                 taking.last = Some(frame);
             }
             let waited = taking.since.elapsed();
             if done.is_none() {
+                let recorded = taking.recording.as_ref().map(|(_, kept)| kept.len() >= looping::FRAMES + looping::FADE);
                 if !taking.loaded && waited > LOAD_TIMEOUT {
                     done = Some(Err("it didn't load".into()));
                 } else if taking.loaded
-                    && ((taking.frames >= MIN_FRAMES && taking.same + 1 >= SAME_FRAMES) || waited > SETTLE_TIMEOUT)
+                    && (recorded.unwrap_or(taking.frames >= MIN_FRAMES && taking.same + 1 >= SAME_FRAMES) || waited > SETTLE_TIMEOUT)
                 {
-                    // Still, or as it is after long enough (an animated one never stops).
+                    // Still, its loop recorded, or as it is after long enough.
                     done = Some(Ok(taking.last.take()));
                 }
             }
@@ -329,7 +353,12 @@ impl Block for Shots {
             && let Some(taking) = self.taking.take()
         {
             match result {
-                Ok(Some(image)) => self.save(&taking.shot, &image),
+                Ok(Some(image)) => match taking.recording {
+                    Some((_, kept)) if looping::moves(&kept) && !blank(&image) => {
+                        self.write(&taking.shot, looping::png(&looping::come_round(kept, looping::FADE)));
+                    }
+                    _ => self.save(&taking.shot, &image),
+                },
                 Ok(None) => self.fail(&taking.shot, "no frame came back".into()),
                 Err(why) => self.fail(&taking.shot, why),
             }
@@ -393,7 +422,7 @@ mod tests {
 
     #[test]
     fn a_frame_of_one_colour_is_blank() {
-        let image = |pixels: Vec<u8>| Image { width: 2, height: 1, pixels, target: None };
+        let image = |pixels: Vec<u8>| Image { width: 2, height: 1, pixels, ..Image::default() };
         assert!(blank(&image(vec![1, 2, 3, 255, 1, 2, 3, 255])));
         assert!(!blank(&image(vec![1, 2, 3, 255, 1, 2, 4, 255])));
     }

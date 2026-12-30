@@ -472,8 +472,8 @@ the scene editor's Properties, asked the first time a face is selected). `brushT
   `layers`' row, `LayerOptions::row`). The scene editor keeps the helper's
   `collision_layers` (`ready`, and the `collision_layers` event sent when
   `config { text }` changes them) and `layer_fields`, and
-  `sceneText.withLayers` adds them to fields (a left-out one added as a
-  default); a `set` with a `null` value is `sceneText.removeComponentKey`.
+  `sceneModel.withLayers` adds them to fields (a left-out one added as a
+  default); a `set` with a `null` value takes the key out.
   The tile grid gets them from `OKAMI_DESCRIBE=brush_types`
   (`collision_layers`, each type's `layer_fields`) through
   `brushTypes.js` (`Known.layers`) into the model's `collision_layers`.
@@ -775,7 +775,7 @@ in a project. Builds go to `target/<rel>` of the okami folder
   time (`drawing`), another after it if it was built again meanwhile;
   what it says goes to the okami output channel. After it, for the
   project's own `content/`, the project's app draws the scenes again with
-  the game's code (`content.drawGameThumbnails`: `sceneText.helperRun`
+  the game's code (`content.drawGameThumbnails`: `helperRun.js`
   with `OKAMI_THUMBNAILS`, plus `OKAMI_EDITOR` and no stdin so an older
   app quits as the helper instead of starting the game), when its index
   (`@thumbnails/game/index.json`) is older than the build
@@ -787,7 +787,9 @@ in a project. Builds go to `target/<rel>` of the okami folder
   `@thumbnails/<file>` from the output folder (`content.readAsset`); a tile
   with no preview of its own (not a picture or font) shows its asset's, a
   library its first output's, each asked for once (named by what it's
-  drawn from). **Going inside** (owner, 2026-12-07, "Go inside"):
+  drawn from). One that moves (an animated PNG: an effect's) plays while
+  its tile is on screen (`Preview::picture` asks for the next frame when
+  it's due). **Going inside** (owner, 2026-12-07, "Go inside"):
   the open folder in the corner of a scene's or library's tile (`is_generator`;
   `inside_button`, `assets::corner_button`: an `interact` made after the
   tile, so it's on top), or *Go Inside* in
@@ -816,11 +818,10 @@ in a project. Builds go to `target/<rel>` of the okami folder
   content browser a part is a flat row, `assets::part_row`, icon and name,
   no preview): **an entity's behaviours** (`EntityView::behaviours`: the
   `Behaviour` component as a list, from `entityModel`'s `runs`
-  (`sceneText.behaviourRuns`, either form) and `behaviours`
-  (`sceneText.behaviourInfo`: each graph's variables, the text as
-  edited); each run's graph, ✕, its variables (own values, ↺; the graph's
+  (`sceneModel.behaviourRuns`, either form) and `behaviours`
+  (`sceneModel.behaviourInfo`: each graph's variables); each run's graph, ✕, its variables (own values, ↺; the graph's
   dimmed), one to add; a change is `behaviours { runs }`, written by
-  `sceneText.setBehaviours` as one `run = [...]` (numbers like the
+  `sceneEdits.js` as one `run = [...]` (numbers like the
   graph's); *Add component* offers `Behaviour` when the scene has some;
   the Behaviours tab's renames, deletes and variable changes reach every
   `run` item, `each_run`), a behaviour node's
@@ -890,7 +891,7 @@ Code keeps one per file and reveals it). `resolveCustomTextEditor` finds
 the file's project and content folder with `projects.locateContent` (the
 nearest folder up that is a project or the okami source, then its
 innermost content folder holding the file); outside any → a page saying
-so. **Icons:** a language each: `okami-generated-material`, `-mesh`, `-texture` and `-brushes` by what a generator file makes (`*.mesh.toml`...; a lit ball, triangles, a checkerboard, a paintbrush; the content browser's glyphs, `file_glyph`, in the same colours), `okami-material` for one of several kinds (`*.gen.toml`: a block graph,
+so. **Icons:** a language each: `okami-generated-material`, `-mesh`, `-texture`, `-brushes` and `-particles` by what a generator file makes (`*.mesh.toml`...; a lit ball, triangles, a checkerboard, a paintbrush, sparks; the content browser's glyphs, `file_glyph`, in the same colours), `okami-material` for one of several kinds (`*.gen.toml`: a block graph,
 two blocks wired into a third and its output, orange; owner 2026-12-23),
 `okami-function` (two nodes and a wire, blue), `okami-scene`
 (`*.scene.toml`: a green clapperboard; owner's pick 2026-12-23)
@@ -1338,19 +1339,35 @@ argument `{ project: { path }, content, file }`; hidden from the palette
   `runBuilder` with a fake cargo). Not automated: how it looks (nothing
   renders egui to an image here).
 
-## The scene editor (`sceneEditor.js`, `sceneText.js`, `media/sceneView.js`)
+## The scene editor (`sceneEditor.js`, `sceneDocument.js`, `sceneSession.js`, `sceneCopy.js`, `media/sceneView.js`)
 
 Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
 [okami-editor.md](okami-editor.md).
 
-- **The default editor of `*.scene.toml`** (custom text editor
+- **The default editor of `*.scene.toml`** (custom editor
   `okami.sceneEditor`; *Reopen Editor With… → Text Editor* for the TOML).
   `projects.locateContent` finds the project (an example project inside
   the okami source counts as one).
+- **The helper holds the scene** ([scene-session](../design/scene-session.md), 2026-12-29); VS Code asks and is told:
+  - `sceneDocument.js`: a `CustomDocument`. For each edit made (whoever made it: Properties, the gizmo) VS Code is given an
+    `undo` and a `redo` that send those messages; save, revert and backup are messages too. Its file changed on disk: `reload`, one
+    more step, then saved so that VS Code shows it clean (there's no other way to say so); with unsaved edits, it asks which to keep.
+    A new helper opens the last backup (`keep` makes one before *Restart*); steps from before a restart undo nothing.
+  - `sceneSession.js` (no `vscode`): one question at a time, the next once it's answered (or 1 s went by), so an edit is always made
+    from the scene as it is. A value changed again within 400 ms is the same `step`: a drag undone at once.
+  - `sceneCopy.js`: what was told (`scene_opened`, `scene_changed`), by id. **Entities are named by id** everywhere
+    (`editor.selected`, `madeList`'s grids, `elements`). `partsText(names)`: the scene's own tables (tracks, machines, behaviours) as text,
+    for the views that read them; `revision`: which state of the scene it is.
+  - `sceneModel.js`: what Properties and the palette show of it (`tomlValues.js` reads the values). `sceneEdits.js`: what an edit there
+    asks (`{ change: "set_field", ... }`), or `{ error }` to say. `entityTree.js`: the hierarchy. None imports `vscode`.
+  - **What needs the whole scene to work out is the helper's** (okami-editor `scene::animations`, `scene::machines`): `key`, `track`,
+    `animation`, `fps`, `machine`, their types okami-animation's `edit.rs`, shared by the views, the protocol and the helper.
+  - The Scene panel's commands are messages directly (`spawn`, `despawn`, `rename`, `reparent`, `copy`, `paste`).
+  - `generators` are the inspector's: it edits the file, and the scene is told by the file changing.
 - **The helper** is **one per project, shared by its scene tabs and its inspectors' previews**
   (`sharedHelper.js`; scene-forest step 3d), through
   `materialPreview.startPreview` (`label`: its name in the log):
-  `sceneText.helperRun(dir)` is `cargo run --quiet -p app` in the project,
+  `helperRun(dir)` (`helperRun.js`) is `cargo run --quiet -p app` in the project,
   or for `crates/okami-examples/projects/<name>` that example
   (`--manifest-path` to the okami workspace); env `OKAMI_EDITOR=` empty
   (editor mode, no default tab; it shows under Workstreams through its
@@ -1392,9 +1409,7 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   the badge says so) beside the
   modes while painting, kept in the webview's state as `painting` and
   sent as `paint { kind, replace }`, remembered by the extension like
-  `gizmo`; the helper's `voxels_painted { grid, palette, cells, gone }` is
-  written into the grid's `[entity.VoxelGrid]` by `sceneText.setVoxels`,
-  the `gone` overrides deleted (`sceneText.deleteEntity`) in the same edit,
+  `gizmo`; the helper writes what's painted into the scene itself (`tool edits`),
   one edit per stroke (a click or a drag): brushes.md, "As built (step
   4)"; pressing or letting go of Ctrl, Cmd or Shift with the pointer
   over the viewport sends a `move` where it last was, so the preview
@@ -1425,18 +1440,11 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   graph views' `fail`, the panels' own) goes to the log and a notification.
   Kept in the views: the inspector's compile errors and the State
   Machines view's parse error (what the content says, not a failure).
-- **Undo and save are VS Code's own:** the document is the one file the
-  editor changes, so a gizmo drag (`moved`) is one `WorkspaceEdit` of the
-  document (`sceneText.setTransform`: whichever of `translation`,
-  `rotation_degrees` and `scale` it carries, the line replaced (an array
-  over several lines too), its comment kept, or added to its
-  `[entity.Transform]`, or that table added at the entity's end; a
-  rotation replaces a quaternion `rotation =`, since a file may give only
-  one; an even scale is written as one number), unsaved until Ctrl+S, one
-  Ctrl+Z.
+- **Undo and save are VS Code's own**, answered by the helper (above): what the
+  gizmo and the tools do is written there, one Ctrl+Z each.
   The page doesn't stop key events, so VS Code's keys work in it.
 - **Dropping assets** (`media/sceneView.js` → `sceneEditor.js` →
-  `sceneText.dropAsset`): a content browser tile dragged onto the
+  `sceneEdits.dropAsset`): a content browser tile dragged onto the
   viewport (relayed `asset_drag`, above: outlined, its name by the
   pointer) posts `asset_drop` with the frame pixel; no helper running
   yet, or one that doesn't answer `place` in 5 s (older), says so; one from
@@ -1451,10 +1459,11 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   written `#gen.out`. A new entity is selected. Textures and fonts
   aren't droppable yet.
 - **The viewport's menu** (owner, 2026-12-22; `media/sceneView.js` →
-  `sceneEditor.js` → `sceneMenu.js`, `sceneText.addAt`): a right click
+  `sceneEditor.js` → `sceneMenu.js`, `sceneEdits.addAt`): a right click
   that doesn't drag (4 px: a right drag turns or pans the view), not while
   playing, posts `context_menu`; the editor answers `context-menu` with
-  `sceneMenu.menu`: **Add Entity ▸** Light (▸ Directional, Point: `kind` set, a
+  `sceneMenu.menu`: **Add Entity ▸** Particles (▸ the content folder's
+  effects, at most 24: `effectItems`), Light (▸ Directional, Point: `kind` set, a
   directional one turned to slant down, `rotation_degrees = [-50, 30, 0]`), Camera, Voxel Grid, Pixel
   Grid, then prefabs (the ones placed lately first, `okami.recentPrefabs`
   in workspaceState, recorded whenever a `.prefab.toml` is placed, by the
@@ -1497,7 +1506,7 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   (`editor.faceTypeNames`, from `OKAMI_DESCRIBE=brush_types`'s
   `face_types`, `material` left out) as `type:<name>` tiles, then a
   `material:<path>` tile per material the selected object already uses
-  (`editor.materialPaths` → `sceneText.csgMaterials`: its `Csg.brush`'s
+  (`editor.materialPaths` → `sceneModel.csgMaterials`: its `Csg.brush`'s
   and its primitives' `faces.*`, a scene's own `#x.material` as
   `<file>#x.material`; their pictures from the thumbnails index; owner,
   2026-12-24: not every material built; another reaches the object by a
@@ -1505,7 +1514,7 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   `editor.applyFaceBrush`: every face of `editor.elements` (the helper's
   `picked { elements }`, sent back with `select`) gets its brush
   (`faceBrushOf`: `{ type }`, or `{ type = "material", material }`, the
-  scene's own as `#gen.out`; `sceneText.setFaceBrushes`, one edit, a
+  scene's own as `#gen.out`; `sceneEdits.setFaceBrushes`, one edit, a
   material brush keeping a face's `uv`), Ctrl/Cmd-click takes theirs
   away; the message under the tiles says how many faces are selected
   (`paletteEmpty`); a double-click opens a material's generator, or where
@@ -1563,18 +1572,10 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   `editor.selectMade` (`select { made }`), revealed when the viewport
   picks one (`onDidPick`'s `made`); test/sceneTree.test.js fakes
   `vscode` and the editor to check it,
-  **parsed from the document's text** in JS (`sceneText.entities`: name,
-  parent, component tables, in file order; `hierarchy` by parent name,
-  an unknown parent shown at the top), so it is right before any helper
-  is up and can't drift from the file. An entity's lines
-  (`entityRanges`) end at the next table header that isn't one of its
-  components (`TABLE`, not an array's `[1.0, 0.0],` line), the comments
-  just above it going with it: a scene's generators (G13), wherever the
-  inspector's edits put their tables, are never taken for the last
-  entity's and survive its deletion. Items show names only, not their
-  components (owner, 2026-12-05: those are in the Properties tab). Elements are file indices (adds go
-  at the end, so indices hold but for deletes); item ids are
-  `index:label`. Selecting one is `editor.select(index)`: the helper's
+  **as the helper told them** (`session.copy.list()`), so empty until one is
+  up. Items show names only, not their
+  components (owner, 2026-12-05: those are in the Properties tab). Elements are ids; item ids are
+  `id:label`. Selecting one is `editor.select(id)`: the helper's
   `select` (sent again when it's ready). A rename from elsewhere (the
   Properties tab, the text) replaces the selected item, and VS Code then
   reports an empty selection: while the entity is still there it stays
@@ -1595,15 +1596,7 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   would draw every animation's tracks, while a gizmo move is keyed only
   into the Timeline's (else written as the entity's own value, which
   another animation's track then puts back: the lights example's lamps,
-  each bobbing, wouldn't move). A drag of several says
-  `moved` per entity, all but the last `more`: one edit; geometry edit's
-  face pushes say `resized` per CSG primitive likewise (`resized`:
-  `sceneText.setCsgSize`, its `shape` and `translation`), and its vertex
-  drags (and a mesh's face pushes) `reshaped` (`sceneText.setCsgMesh`:
-  `shape = { mesh = { vertices, faces, names } }` on one line, TOML 1.0's
-  inline tables being one line; for each `[new, from]` of `made` a
-  `faces.<new>` line copying `faces.<from>`'s brush, if any), in the same
-  batch: one edit. Commands: Add Entity (title
+  each bobbing, wouldn't move). Commands: Add Entity (title
   bar), Add Child (inline, menu), Rename… (F2, Enter on macOS: refuses a
   taken or empty name, renames the `parent =` lines naming it), Delete
   (inline, Delete / Cmd+Backspace; asks when it has children, which go
@@ -1614,66 +1607,60 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   page's copy/cut/paste events, `sceneView.js` posts `clipboard`, once
   within 150 ms as one can come twice; D is its keydown; the extension
   runs the same commands and gives the tab the keyboard back): the
-  entity and everything under it as its own text on VS Code's clipboard
-  (`sceneText.copyEntities`, the copied one keeping its `parent`), so it
-  pastes into another scene or a text file; `pasteEntities` adds them at
-  the end, a taken name made free (`lamp` → `lamp 2`, `lamp 2` →
-  `lamp 3`) with their `parent`s following, the top ones beside the
-  selected entity (its parent), or with nothing selected under the
-  parent they name if this scene has it, else at the top; the first
+  entity and everything under it as a scene's text on VS Code's clipboard
+  (`copy`), so it pastes into another scene or a text file; `paste` adds
+  them at the end, a taken name made free (`lamp` → `lamp 2`) with their
+  `parent`s following, the top ones beside the selected entity (its
+  parent), or with nothing selected at the top; all of those
   selected. Duplicate pastes beside the original, the clipboard
   untouched. Tracks and state machines naming them aren't copied;
   anything but `[[entity]]` tables on the clipboard is refused;
   dragging onto an entity reparents, onto the empty space
   below: to the top (never under itself). A parent without a name is
-  given one. Each is one whole-text `WorkspaceEdit` of the document
-  (`editor.edit`): Ctrl+Z in the scene editor tab undoes it (the tree,
-  focused, has no undo of its own).
-- Tests: `test/sceneText.test.js` (translations written, the helper's
-  command for a project and an example; entities parsed, the hierarchy,
-  add, delete with descendants, rename with children following, reparent
-  refusing cycles; transforms written; an entity's model, TOML values read
-  and written, component values set, components added and removed).
-  `sceneTree.js` and the Properties source were exercised against a
-  stand-in `vscode` module (not kept: no harness for it in the repo yet).
+  given one. Each is one step: Ctrl+Z in the scene editor tab undoes it (the
+  tree, focused, has no undo of its own).
+- Tests: `test/sceneModel.test.js` (what Properties shows: entities, defaults, tracks' marks, behaviours, overrides, effects, faces),
+  `test/sceneEdits.test.js` (what each edit asks), `test/sceneMenu.test.js` (what the menu adds).
+  `test/sceneSession.test.js`: the copy, its changes, steps, with a fake
+  helper. The whole tab was run against a stand-in `vscode` and the real
+  helper (not kept; the page must answer each `frame`, or no drop is placed).
 - **A CSG face** (design/csg.md, "As built (step 5)"): the one face
   selected in geometry edit (`editor.elements`, `selectedFace()`; a click
   outside geometry edit selects the primitive whole, so `editor.face`
   stays null). `showEntity` puts the face's section
-  first (`sceneText.faceModel`: `Face: <name>`, its `type` a drop-down of
+  first (`sceneModel.faceModel`: `Face: <name>`, its `type` a drop-down of
   `object`, `material` and the game's face types from `brushTypes.js`, then
   the brush's fields, defaults dimmed). Its edits (component starting
-  `sceneText.FACE_SECTION`) go to `setFaceField` and `setFaceBrush`
-  instead of the component writers: drawn at once, written once changes
-  pause. A material dropped on a face (`placed { face }`) sets that
+  `sceneModel.FACE_SECTION`) are of the primitive's `faces.<name>`
+  (`sceneEdits.setFaceField`, `setFaceBrushes`). A material dropped on a face (`placed { face }`) sets that
   face's brush (`dropAsset`). The viewport's menu adds CSG objects, boxes
-  and wedges (`addCsgShape`). Tests: `test/csgFaces.test.js`.
+  and wedges (`addCsgShape`). Tests: `test/sceneEdits.test.js`.
 - **The entity's properties** (the Properties tab, while a scene editor
   is the source followed: `sceneEditor.js`'s `source`, `showEntity`;
   the view `crates/okami-webview/src/entity.rs`): on every selection,
-  text change, `ready` (the helper's component names), `error` or
-  `loaded`, the selected entity is read from the text
-  (`sceneText.entityModel`: each `[entity.X]` table's `key = value`
-  lines, arrays over several lines too; `parseValue` reads strings,
+  change, `ready` (the helper's component names), `error` or
+  `loaded`, the selected entity is read from the copy
+  (`sceneModel.entityModel`: each component's `key = value`
+  lines; `parseValue` reads strings,
   numbers, booleans and arrays of them; anything else, an inline table
   or a date, has no `value` and is shown as written, read-only) and sent.
   **An entity a brush made** (`picked { made, components }`: not in the
-  file) is shown from its components (`sceneText.madeModel`; the grid as
+  file) is shown from its components (`sceneModel.madeModel`; the grid as
   its parent) and kept as `editor.made` (selecting anything else clears
   it; a new helper is told again, `select { made }`). Its first edit, in
   Properties or by the gizmo (`moved { made }`), writes an override of it
-  under the grid (`sceneText.addOverride`: named `<name> (<cell>)`, a
+  under the grid (`sceneEdits.madeChange`: named `<name> (<cell>)`, a
   `BrushOverride`, a copy of the component edited), selects that and
   changes it as any entity; removing a component is refused.
   **An override** shows the components its brush gave it that the file
-  doesn't write too (`made_components`, `sceneText.withBrushComponents`:
+  doesn't write too (`made_components`, `sceneModel.withBrushComponents`:
   after its own, fields dimmed as not written); an edit to one (or a gizmo
-  move, for `Transform`) first copies it whole into the file
-  (`addComponent` with a body), since an override's component replaces
+  move, for `Transform`) first copies it whole into the scene,
+  since an override's component replaces
   the brush's whole; removing one is refused.
   Fields a tool writes, not a person (`ready { tool_fields }`, from
   `ComponentRegistry::set_tool_fields`: a `VoxelGrid`'s `palette` and
-  `cells`) aren't shown at all (`sceneText.withoutToolFields`).
+  `cells`) aren't shown at all (`sceneModel.withoutToolFields`).
   With the helper's `ready { defaults }`, the fields the file leaves out
   are there too (`default: true`, the default's text and value; in the
   component's order after the written fields that have none, a mesh's
@@ -1702,18 +1689,13 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
     change to its own copy at once and sends `entity_change { entity,
     change: { kind: set | rename | add_component | remove_component, … },
     source }`; consecutive sets of one value send only the latest.
-  - `set`: the text with the value (`formatValue`: written as the old
-    text was, floats keeping a decimal point, `sceneText.setComponentKey`
-    keeping its comment) goes to the helper at once (`pending`), and into
-    the document after 400 ms without changes: one undo step per drag. A
-    gizmo `moved` writes what's pending first; an edit from elsewhere
-    meanwhile drops it. Rename (`renameEntity`: a taken or empty name is
-    refused with a warning), add (an empty `[entity.X]` at the entity's
-    end: the helper then says what it lacks, shown in the view) and
-    remove (the table) are written at once.
-  - Undo/Redo in the Properties tab: what's pending is written, the
-    scene editor tab is shown (VS Code's `undo` acts on the active
-    editor) and `undo`/`redo` run there.
+  - Each is an edit (`changedEntity`), one step; a value dragged, one for the
+    drag. A set keeps how its number was written (`formatValue`). One the
+    helper refuses (the scene wouldn't load) is a warning, and the form goes
+    back to what the scene has. Of what a brush made, the change makes its
+    override too, which is selected once told.
+  - Undo/Redo in the Properties tab: the scene editor tab is shown (VS Code's
+    `undo` acts on the active editor) and `undo`/`redo` run there.
   - **Asset fields** (owner, 2026-12-05): the source's `context` (sent
     before its state whenever it's followed: `propertiesView.setContext`)
     is `assets { listing: { root, dirs, files, thumbnails } }`, the
@@ -1782,62 +1764,47 @@ Design: [design/timeline.md](../design/timeline.md) §5.
   at a fixed width (`steady`: their widest text), so the bar doesn't
   jump. The names column is `names_width`, dragged
   by an edge hit-box over the ruler and rows.
-- **Stripes** (owner: as Blender's): every other gap between the ruler's
-  numbers is a faint vertical band behind the keys (`Window::bands`, by the
+- **The ruler** counts seconds, and frames (`24f`) once zoomed in until a second is 224 px wide (owner, 2026-12-29; `Window::step`): a number
+  of frames that divides the frame rate, so whole seconds stay on it.
+- **Stripes** (owner: as Blender's): the second half of each gap between the
+  ruler's numbers is a faint vertical band behind the keys (`Window::bands`, by the
   ruler's own `Window::step`), so they follow zoom and pan.
 - **Asks by kind:** `time { seconds, animation }` (the editor's
   `setTime`: sent to the helper as `time`, again when it restarts; a
   switch redraws Properties, whose `animated` marks are per animation),
   `track_edit { edit: { kind: set_key | delete_key | delete_track, track,
-  entity, field, … } }` (`sceneText.editTrack`), `key { animation, entity,
-  field, time, value }` (`sceneText.keyTrack`), `animation_edit { edit:
+  entity, field, … } }`, `key { edit: { animation, entity,
+  field, time, value } }`, `animation_edit { edit:
   { kind: add | set | rename | delete, name, … } }`
-  (`sceneText.editAnimation`), `fps { fps }` (`sceneText.setFps`), `undo`
-  / `redo` (the scene editor's `history`). The panel applies them through the editor's `change(make)`
-  (Properties' waiting values written first, then one whole-text edit);
-  refused (null): the scene is sent again, undoing the view's own copy.
+  `fps { fps }`, `undo`
+  / `redo` (the scene editor's `history`). The panel passes each on to the helper as the change of that
+  kind (the editor's `change(make)`); refused: the scene is sent again, undoing the view's own copy.
 - **Selection survives a move:** `reselect` (track, time) finds the key
   again in the next text; another file clears the selection and fits.
 - **Playing** is the view's: each frame adds `stable_dt` and posts
   `time`; at the animation's length it wraps (looping) or stops there
   (played again at the end: from 0). A hidden
   view stops repainting, so playing pauses.
-- **sceneText.js's animations:** `tableRanges(lines, header)` (a table to
-  the next; `entityRanges` already stop there) and `tableEntries`, `tracks`
-  (`parseValue(…, true)` reads inline tables; `animation` default `main`),
-  `animations` (declared, then those only tracks name), `fps`, `keyTrack(text,
-  animation, …)` (into the first track of that animation, entity and field,
-  replacing a key within 0.1 ms, else a new track at the end, `animation =`
-  written unless `main`; a number on a track of lists is spread, and back),
-  `editTrack` (keys re-sorted, one moved onto another replaces it, the last
-  deleted takes the track), `editAnimation` (`add` after the last
-  `[[animation]]` or before the first track; `set` makes the table for one
-  only tracks name, `length: null` removes it, `loop`/`autoplay` written
-  only when not the default; `rename` its tracks too, `main` written as no
-  line; `delete` its tracks too), `setFps` (`[timeline]` made before the
-  animations). `setTableLine` finds its table's end again each call: an
-  earlier one may have moved it.
-  Keys are written one inline table a line. `renameEntity` renames its
-  tracks' `entity`; `deleteEntity` and `removeComponent` delete their
-  tracks (with the comments just above them).
+- **The edits are the helper's** (okami-editor `scene/animations.rs`, tests `tests/scene_animations.rs`): a key goes into the first track
+  of that animation, entity and field, replacing one within 0.1 ms, else a new track (`animation =` written unless `main`; a number
+  on a track of lists is spread, and back); keys are re-sorted, one moved onto another replaces it, the last deleted takes the track;
+  `set` makes the table of an animation only tracks name; renaming and deleting one reach its tracks and the machines' states and
+  transitions. Renaming an entity renames its tracks' `entity`; deleting it, or a component, deletes their tracks.
 - **A `Transform` is one track** (`field = "Transform"`, keys of
   `translation` / `rotation_degrees` / `scale`): `isKey` takes a value key
-  or a key of parts; `trackFields` lists it as `Transform.<part>` for
-  each part a key has (so Properties marks them); `keyTrack` sends a
-  `Transform.<part>` to `keyPose` (the part set on the key at that time or
+  or a key of parts; `sceneModel.trackFields` lists it as `Transform.<part>` for
+  each part a key has (so Properties marks them); a key of a
+  `Transform.<part>` sets that part on the key at that time or
   a new one, which is given the parts it lacks, so it holds the whole
-  Transform: from `pose.js`'s `samplePart`, a copy of okami-animation's
-  `Track::sample` tested on the same `test/poses.scene.toml` as it, else
-  `basePart`, the entity's own; an entity not in the file: left out, not
-  guessed; a rotation written near the nearest
-  rotation key by `nearDegrees`, as `okami_animation::degrees_near` does,
+  Transform (from okami-animation's `Track::sample`, else the entity's own;
+  a rotation written near the nearest rotation key by `near_degrees`,
   so slerp's 180° rule holds; a scale fitted to the track's shape);
-  `editTrack`'s `set_key` takes `part` with `value`. The view's key bar
+  `track_edit`'s `set_key` takes `part` with `value`. The view's key bar
   shows a Transform key's parts (*Move*, *Turn °*, *Scale*) and, on one
   written by hand without all three, *+ Whole Transform*. The view asks
   for one part when it keys a Transform (one edit, one undo). Every key is a diamond; a linear
   segment is a line, a constant one a bar.
-- **Keying from Properties:** `entityModel(text, index, animation)` marks
+- **Keying from Properties:** `entityModel(copy, id, animation)` marks
   fields a track of that animation animates (`animated`); `entity.rs` draws a key button (a diamond, filled when
   animated) before every number or 1–4-number value, sending
   `entity_change { kind: key }`. In the scene editor, `key` and a `set` of
@@ -1867,7 +1834,7 @@ Design: [design/state-machines.md](../design/state-machines.md) §6.
   `Machines` and builds them over the Timeline's clips (`timeline::read`,
   shared); an error is shown above the graph, the last good machines kept.
 - **Asks by kind:** `machine_edit { edit }` (`MachineEdit`, made by
-  `sceneText.editMachine`; a transition is named by its index among its
+  the helper, okami-editor `scene::machines`; a transition is named by its index among its
   machine's, file order), `layers { layers }` (the editor's `showLayers`),
   `time { seconds, animation }` (when a preview stops: the playhead
   again; `setTime` resends it after layers even if unchanged), `select
@@ -1887,13 +1854,8 @@ Design: [design/state-machines.md](../design/state-machines.md) §6.
   transition's from, to, trigger or on finish, blend, animation, delete),
   whose `machine_edit`s come back to the panel. Undo/redo there go to the
   scene editor.
-- **sceneText.js's machines:** `machineTables` (each table's keys and
-  lines), `editMachine` (every `MachineEdit`; a state renamed is renamed in
-  its transitions and `initial`; deleted, its transitions go; a machine
-  renamed or deleted takes its tables along), and `editAnimation`'s rename
-  and delete reach states' `animations` and transitions' `animation`
-  (`renameInMachines`). An edit that changes a line count re-reads the
-  tables before removing more (ranges move).
+- **The edits are the helper's** (okami-editor `scene/machines.rs`): a state renamed is renamed in its transitions and `initial`;
+  deleted, its transitions go; a machine renamed or deleted takes its tables along.
 
 ## The Behaviours view (`okami-webview/src/behaviours.rs`, `behavioursPanel.js`)
 
@@ -1932,10 +1894,10 @@ Design: [design/behaviours.md](../design/behaviours.md) §7 step 2.
   colours follow the theme (`exec_color`, `data_color`). A drag writes the
   dragged node's place **and every laid-out node's**, so laying out again
   can't shift the ones not moved.
-- **It edits the text itself** (`toml_edit::DocumentMut`, then
-  `change()`): `text { base, text }`, which `behavioursPanel.js` writes
-  through `editor.change` only if the document still equals `base`
-  (`sceneText.textIfStill`), else it sends the scene again. Edits: add,
+- **It works its edits out itself** (`toml_edit::DocumentMut`, then
+  `change()`), on a document made of what it was told (`scene { revision, text, entities }`: the scene's own tables, and entities with
+  their `Behaviour`): `edit { revision, changes }` is what differs (`set_part` of `behaviours`, `set`/`remove` of a `Behaviour`), which
+  `behavioursPanel.js` passes on only if the scene is still that `revision`, else it sends the scene again. Edits: add,
   rename (entities' `Behaviour.graph` follow) and delete a behaviour; add
   a node (`OpInfo::new_table`, placed where the menu opened); wire (exec:
   appended to `then`; data: `"name.pin"` or `"name"`, an inline source

@@ -3,7 +3,7 @@
 use okami_block::{Block, In, Io, Out, Ports, Tag};
 
 use crate::{
-    DEBUG_COLOR, MESH_COLOR, SKINNED_COLOR, SKY_COLOR, SPRITE_COLOR, TEXT_COLOR,
+    DEBUG_COLOR, MESH_COLOR, PARTICLE_COLOR, SKINNED_COLOR, SKY_COLOR, SPRITE_COLOR, TEXT_COLOR,
     draws::PassBundle,
     frame::{FRAME, FrameInfo},
     target::{FrameTargets, TARGET},
@@ -29,7 +29,7 @@ pub struct HdrImage {
 /// ([`MeshColorPass`](crate::MeshColorPass), ...) has recorded its draws as
 /// a render bundle (design/render-passes.md P5): one render pass into an
 /// HDR image of its own (the target's size) and the depth buffer, playing
-/// the bundles in draw order (sky, meshes, skinned meshes, sprites, text:
+/// the bundles in draw order (sky, meshes, skinned meshes, sprites, particles, text:
 /// blended ones land on top; then debug drawing), and submits. The
 /// bundles are recorded side by side; only their order is this block's. Output `hdr` (tag
 /// [`HDR`]): [`TonemapPass`](crate::TonemapPass) brings it to the target.
@@ -53,6 +53,8 @@ pub struct ColorPass {
     pub sprites: In<PassBundle>,
     #[input(requests = TEXT_COLOR)]
     pub texts: In<PassBundle>,
+    #[input(requests = PARTICLE_COLOR)]
+    pub particles: In<PassBundle>,
     /// Debug drawing: last, over everything.
     #[input(requests = DEBUG_COLOR)]
     pub debug: In<PassBundle>,
@@ -85,7 +87,7 @@ impl Block for ColorPass {
         out.clear();
         let Some(frame) = &*frame else { return };
         let gpu = frame.context.gpu();
-        let bundles = [self.sky, self.meshes, self.skinned, self.sprites, self.texts, self.debug].map(|b| io.read(b));
+        let bundles = [self.sky, self.meshes, self.skinned, self.sprites, self.particles, self.texts, self.debug].map(|b| io.read(b));
         let mut encoder =
             gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("okami frame") });
         for (i, view) in frame.views.iter().enumerate() {

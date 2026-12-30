@@ -47,10 +47,10 @@ use std::{
 
 use okami_ecs::{Ecs, Entity, Parent, World, WorldTransform};
 use okami_visual::{
-    InstanceValues, MaterialValues, Param, RenderDelta, RenderSceneGlobals, Transform,
-    TextString, View,
+    InstanceValues, MaterialValues, Param, RenderDelta, RenderSceneGlobals, TextString, TimeFrom,
+    Transform, View,
     okami_asset::{
-        Font, Material, Registry, Resource, ShaderKind,
+        Font, Material, ParticleSystem, Registry, Resource, ShaderKind,
         graph::{Domain, Folder, GeneratorFile, Library, Made, Part, Split, inline_call, is_variable, view_node, view_variable},
         import::{CompileContext, ContentError, GeneratorBuild},
         mesh::MeshGeometry,
@@ -102,6 +102,9 @@ pub struct Image {
     pub height: u32,
     pub pixels: Vec<u8>,
     pub target: Option<String>,
+    /// It would be another a moment later, though nothing in its scene
+    /// changes (`okami_visual::Animated`).
+    pub animated: bool,
 }
 
 impl Image {
@@ -240,7 +243,7 @@ struct Source {
 pub struct Output {
     /// `<generator>.<output>`.
     pub name: String,
-    /// `texture`, `material` or `mesh`.
+    /// `texture`, `material`, `mesh`, `brushes` or `particles`.
     pub kind: String,
 }
 
@@ -249,6 +252,8 @@ struct Drawn {
     material: Material,
     domain: Domain,
     model: Option<Model>,
+    /// A particles output, compiled.
+    effect: Option<Vec<u8>>,
     /// The output shown, its kind, and every output of the file.
     output: String,
     kind: &'static str,
@@ -276,6 +281,8 @@ pub struct Preview {
     /// resource keeps the first).
     current: Material,
     stage: Stage,
+    /// The effect, when that's what is shown.
+    effect: Option<Resource<ParticleSystem>>,
     /// The stage stands a mesh output (built again with it).
     modelled: bool,
     orbit: Orbit,
@@ -302,19 +309,19 @@ impl Preview {
     /// after another for one renderer share one (thumbnails), so their
     /// assets' keys never meet.
     pub fn new_in(registry: Registry, mail: AssetMail, content: &Path, path: &str) -> Result<Self, String> {
-        Self::make(Assets::new_in(registry, mail, content, &own_content(), true), content, path, View::default())
+        Self::make(Assets::new_in(registry, mail, content, &own_content(), true), content, path, View::default(), TimeFrom::Scene)
     }
 
     /// [`new`](Self::new) beside other scenes: its assets in the project's
     /// registry (content announces what's dropped), drawn into the
-    /// renderer's target named `target`.
+    /// renderer's target named `target`, playing by the renderer's clock.
     pub fn new_beside(mail: AssetMail, content: &Path, path: &str, target: String) -> Result<Self, String> {
         let registry = okami_visual::okami_asset::registry().clone();
         let assets = Assets::new_in(registry, mail, content, &own_content(), false);
-        Self::make(assets, content, path, View { target, shows: None })
+        Self::make(assets, content, path, View { target, shows: None }, TimeFrom::Renderer)
     }
 
-    fn make(assets: Assets, content: &Path, path: &str, view: View) -> Result<Self, String> {
+    fn make(assets: Assets, content: &Path, path: &str, view: View, time_from: TimeFrom) -> Result<Self, String> {
         let props = Props::new(&assets, &own_content())?;
         let mut cards = Cards::new(&assets)?;
         let (file, output) = match path.split_once('#') {
@@ -331,16 +338,18 @@ impl Preview {
         let drawn = drawn(&source, &assets, &props, &mut cards)?;
         let material = assets.insert_material("material", drawn.material.clone());
 
+        let effect = drawn.effect.as_deref().map(|compiled| assets.effect(compiled, &material, None)).transpose()?;
+
         let sim = Ecs::new();
         let (scene, camera, stage) = {
             let mut world = sim.world_mut();
             let scene = world.spawn();
-            world.insert(scene, RenderSceneGlobals::default());
+            world.insert(scene, RenderSceneGlobals { time_from, ..Default::default() });
             world.insert(scene, MaterialValues::default());
             let camera = world.spawn();
             world.insert(camera, Parent::new(scene));
             world.insert(camera, view);
-            let stage = Stage::new(drawn.domain, &material, drawn.model.as_ref(), &props, &assets, &mut world, scene)?;
+            let stage = Stage::new(drawn.domain, &material, drawn.model.as_ref(), effect.as_ref(), &props, &assets, &mut world, scene)?;
             (scene, camera, stage)
         };
         Ok(Self {
@@ -355,6 +364,7 @@ impl Preview {
             material,
             current: drawn.material,
             stage,
+            effect,
             modelled: drawn.model.is_some(),
             orbit: Orbit::home(drawn.domain),
             output: drawn.output,
@@ -415,6 +425,20 @@ impl Preview {
         }
     }
 
+    /// For how many seconds it's to play before a picture of it says what
+    /// it is: an effect, until it's in full flow (a burst: well out).
+    pub fn plays_for(&self) -> f64 {
+        let Some(effect) = self.effect.as_ref().and_then(Resource::get) else { return 0.0 };
+        let life = f64::from(effect.lifetime[0].max(effect.lifetime[1]).clamp(0.0, 3.0));
+        if effect.rate > 0.0 { life } else { life * 0.4 }
+    }
+
+    /// An effect that's only a burst: how long it lasts, in seconds.
+    pub fn burst(&self) -> Option<f64> {
+        let effect = self.effect.as_ref().and_then(Resource::get)?;
+        (effect.rate <= 0.0).then(|| f64::from(effect.lifetime[0].max(effect.lifetime[1]).clamp(0.0, 3.0)))
+    }
+
     /// Whether [`bake_if_asked`](Self::bake_if_asked) has work to do.
     pub fn asked(&self) -> bool {
         self.again
@@ -454,11 +478,14 @@ impl Preview {
         let drawn = drawn(&self.source, &self.assets, &self.props, &mut self.cards)?;
         self.assets.replace_material(&self.material, &drawn.material);
         self.current = drawn.material;
+        let before = self.effect.take();
+        self.effect =
+            drawn.effect.as_deref().map(|compiled| self.assets.effect(compiled, &self.material, before.as_ref())).transpose()?;
         let turned = drawn.domain != self.stage.domain || drawn.output != self.output;
         if drawn.domain != self.stage.domain || drawn.model.is_some() || self.modelled {
             let mut world = self.sim.world_mut();
             let stage =
-                Stage::new(drawn.domain, &self.material, drawn.model.as_ref(), &self.props, &self.assets, &mut world, self.scene)?;
+                Stage::new(drawn.domain, &self.material, drawn.model.as_ref(), self.effect.as_ref(), &self.props, &self.assets, &mut world, self.scene)?;
             std::mem::replace(&mut self.stage, stage).remove(&mut world);
             self.modelled = drawn.model.is_some();
         }
@@ -473,6 +500,12 @@ impl Preview {
     /// frame, into `delta` (for the renderer), and what was dropped
     /// released.
     pub fn frame(&mut self, time: f64, delta: &mut RenderDelta) {
+        self.frame_swaying(time, time, delta);
+    }
+
+    /// [`frame`](Self::frame), a skinned material's tube as it sways at
+    /// `sway`: standing still, only what's previewed itself moves.
+    pub fn frame_swaying(&mut self, time: f64, sway: f64, delta: &mut RenderDelta) {
         {
             let mut world = self.sim.world_mut();
             let (material_values, instance_values) = self.values();
@@ -480,7 +513,7 @@ impl Preview {
                 world.insert(self.scene, material_values);
             }
             self.cards.show(&self.assets, &mut world, self.scene);
-            self.stage.update(&mut world, self.camera, time, self.orbit, &instance_values);
+            self.stage.update(&mut world, self.camera, sway, self.orbit, &instance_values);
             world.get_mut::<RenderSceneGlobals>(self.scene).expect("made with it").time = time;
             world_transforms(&mut world);
             world.collect(delta);
@@ -501,6 +534,20 @@ impl Preview {
     fn values(&self) -> (MaterialValues, InstanceValues) {
         let mut material = MaterialValues::new();
         let mut instance = InstanceValues::new();
+        if self.kind == "particles" {
+            // Its functions' settings, and its material's parameters: the
+            // emitter's own.
+            for (name, value) in &self.source.values {
+                match *value.as_slice() {
+                    [x] => instance.set(Param::<f32>::new(name), x),
+                    [x, y] => instance.set(Param::<Vec2>::new(name), Vec2::new(x, y)),
+                    [x, y, z] => instance.set(Param::<Vec3>::new(name), Vec3::new(x, y, z)),
+                    [x, y, z, w] => instance.set(Param::<Vec4>::new(name), Vec4::new(x, y, z, w)),
+                    _ => {}
+                }
+            }
+            return (material, instance);
+        }
         if self.kind != "material" {
             // A texture's values went into the bake; a card shows data as
             // it is. (A mesh has none.)
@@ -547,14 +594,15 @@ pub fn watch(content: &Path, path: &str) -> Vec<(PathBuf, Option<SystemTime>)> {
 fn drawn(source: &Source, assets: &Assets, props: &Props, cards: &mut Cards) -> Result<Drawn, String> {
     let file = source.content.join(&source.path);
     let text = std::fs::read_to_string(&file).map_err(|err| format!("can't read {}: {err}", file.display()))?;
-    let outputs = outputs_of(&text)?;
-    let shown = source.output.as_ref().filter(|o| outputs.iter().any(|x| &x.name == *o)).or(outputs.first().map(|o| &o.name));
+    let (outputs, main) = outputs_of(&text)?;
+    let shown = source.output.as_ref().filter(|o| outputs.iter().any(|x| &x.name == *o)).or(main.as_ref()).or(outputs.first().map(|o| &o.name));
     let Some(output) = shown.cloned() else {
         return Err(format!("{}: it makes nothing (no generator has an output)", source.path));
     };
     let kind_of_output = |output: &str| match outputs.iter().find(|o| o.name == output).map(|o| o.kind.as_str()) {
         Some("texture") => "texture",
         Some("mesh") => "mesh",
+        Some("particles") => "particles",
         _ => "material",
     };
     let kind = kind_of_output(&output);
@@ -573,6 +621,7 @@ fn drawn(source: &Source, assets: &Assets, props: &Props, cards: &mut Cards) -> 
         material,
         domain,
         model,
+        effect: None,
         output: output.clone(),
         kind,
         outputs: outputs.clone(),
@@ -640,20 +689,41 @@ fn drawn(source: &Source, assets: &Assets, props: &Props, cards: &mut Cards) -> 
                 if skinned { (props.clay_skinned.clone(), ShaderKind::Skinned) } else { (props.clay.clone(), ShaderKind::Mesh) };
             Ok(done(material, kind.into(), Some(model)))
         }
+        Split::Particles { particles, .. } => {
+            cards.clear();
+            // Built as content builds it (which checks it), then drawn with
+            // its material compiled here, so an edit to either shows.
+            let built = build.build(&part).map_err(text_error)?;
+            let shared = build.shared();
+            let compiled = shared.iter().find(|(path, _)| *path == built.path).map(|(_, bytes)| bytes.clone());
+            assets.add_shared(shared);
+            let named = particles.material.as_deref().ok_or("it has no `material`")?;
+            let material = match Part::parse(named) {
+                Ok(here) if here.file.is_none() => match build.made(&here).map_err(text_error)? {
+                    Split::Material(graph) => assets.material(&source.content, &graph, None)?,
+                    _ => return Err(format!("`{named}` isn't a material")),
+                },
+                _ => assets.compile(&source.content, named)?,
+            };
+            Ok(Drawn { effect: compiled, ..done(material, Domain::Particles, None) })
+        }
         // Its tiles are shown in the Properties view, the tileset node's
         // tile grid (docs/design/content-brushes.md §5).
         Split::Brushes { .. } => Err("a brush set isn't drawn here: select its `tileset` node to see its tiles".into()),
     }
 }
 
-/// The file's outputs, in the order it writes them.
-fn outputs_of(text: &str) -> Result<Vec<Output>, String> {
+/// The file's outputs, in the order it writes them, and its main one (what
+/// its path alone names), if it has one.
+fn outputs_of(text: &str) -> Result<(Vec<Output>, Option<String>), String> {
     let file = GeneratorFile::parse(text).map_err(|errors| list(&errors))?;
-    Ok(file
+    let main = file.main_output().map(|part| format!("{}.{}", part.generator, part.output));
+    let outputs = file
         .generators
         .iter()
         .flat_map(|g| g.outputs.iter().map(|o| Output { name: format!("{}.{}", g.name, o.name), kind: o.kind.name().to_owned() }))
-        .collect())
+        .collect();
+    Ok((outputs, main))
 }
 
 /// The output a node is viewed in: `part`, if what makes it has the node;

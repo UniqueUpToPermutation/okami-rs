@@ -19,7 +19,7 @@ const INSPECTION = new Set(["hello", "snapshot"]);
 const STDERR_LINES = 12;
 
 /** What a file of generators and nothing else ends in (okami-asset's `GeneratorFile::LIBRARIES`). */
-const LIBRARIES = ["gen", "material", "mesh", "texture", "brushes"].map((kind) => `.${kind}.toml`);
+const LIBRARIES = ["gen", "material", "mesh", "texture", "brushes", "particles"].map((kind) => `.${kind}.toml`);
 
 /**
  * Whether `file` holds generators: a library (`LIBRARIES`) or a scene
