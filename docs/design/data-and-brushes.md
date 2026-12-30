@@ -108,10 +108,12 @@ The last two are non-manifold: four faces round one edge. The builder makes
 that two edges, pairing the faces round the same piece of solid; the points
 stay one.
 
-**A composite can still have a gap** (a few in 100,000 random ones, tilted,
-once the CSG builder was mended on 2026-12-30: it had left them in one of
-thirty). An edge there has a face on one side only, so what reads a composite
-mustn't count on two.
+**Not every composite is closed** (found building step 4): of 2,000 random
+ones, 71 had gaps, 63 of them with an intersection. An edge at a gap has a
+face on one side only, so what reads a composite mustn't count on two. And
+`CsgSolid::build` never ends on some turned primitives snapped to the grid
+(two unit boxes, one turned 50° about Y and 35° about X). Both are the CSG
+builder's, older than this design, and still to be mended.
 
 ## 3. Brushes
 

@@ -114,11 +114,7 @@ okami-geometry, plain data (glam), no ECS:
   faces as convex polygons; union, subtract and intersect by clipping
   polygons against the other's BSP. **f64**, positions snapped to the
   object's `grid`, a plane epsilon; split polygons keep their face id, so
-  every output polygon knows the face it came from. Each operation
-  builds its tree anew: one kept from the last would still divide space by
-  faces that are gone. A primitive whose faces snapping would bend (one
-  tilted: its corners each go their own way) isn't snapped, as a polygon off
-  its plane can't be split by it.
+  every output polygon knows the face it came from.
 - Output: `CsgSolid { faces: Vec<SolidFace> }`, a `SolidFace` per face id
   with its polygons, plane and area; `triangulate()` (fans: the polygons
   are convex), and T-junctions mended between neighbouring polygons
