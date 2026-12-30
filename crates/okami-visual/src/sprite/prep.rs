@@ -7,11 +7,11 @@ use okami_ecs::Assets;
 
 use super::SpriteDraw;
 use crate::{
-    MaterialBackend, SpriteQuery,
+    MaterialBackend, SortOffsetQuery, SpriteQuery,
     draws::{DrawList, SPRITE_DRAWS},
     frame::{FRAME, FrameInfo},
     visibility::{VISIBLE, Visible},
-    instancing::{BatchKey, InstanceBatches, InstanceData},
+    instancing::{BatchKey, InstanceBatches, InstanceData, SortPoint},
 };
 
 /// Bind group of the per-instance parameter segment (`instances`).
@@ -80,8 +80,7 @@ pub(crate) const VERTEX_BUFFERS: [Option<wgpu::VertexBufferLayout<'static>>; 1] 
 /// pass that draws them.
 ///
 /// The scene's [`SpriteDraw`]s: one instanced quad each, batched by
-/// material, opaque ones first, then the blended ones back to front (by
-/// how far in front of the camera their middles are). Output `list` (tag [`SPRITE_DRAWS`]). Sprites
+/// material, the blended ones back to front too, for each camera. Output `list` (tag [`SPRITE_DRAWS`]). Sprites
 /// whose material has no backend yet, or isn't of kind `sprite`, are
 /// skipped.
 #[derive(Ports, Default)]
@@ -94,6 +93,9 @@ pub struct SpritePrep {
     pub draws: In<SpriteQuery>,
     #[input]
     pub materials: In<Assets<MaterialBackend>>,
+    /// What's moved in the transparent pass's order.
+    #[input]
+    pub offsets: In<SortOffsetQuery>,
     #[output(provides = SPRITE_DRAWS)]
     pub list: Out<DrawList>,
     #[state]
@@ -115,6 +117,8 @@ impl Block for SpritePrep {
         let (draws, materials) = (io.read(self.draws), io.read(self.materials));
         let materials = materials.view();
         let visible = io.read(self.visible);
+        let offsets = io.read(self.offsets);
+        let offsets = offsets.view();
         for (entity, (draw, transform, values)) in draws.view().iter() {
             // Sprites are drawn by the cameras' passes only.
             let seen = visible.mask(entity) & frame.camera_frustums();
@@ -129,12 +133,10 @@ impl Block for SpritePrep {
             let key = BatchKey { blended: material.blended(), shader: material.shader, material: material_key, mesh: () };
             let world = transform.map_or(Mat4::IDENTITY, |w| w.matrix());
             let instance = SpriteRaw::new(&draw, world, crate::draws::entity_id(entity));
-            // Back to front for the first view that sees it.
-            let camera = frame.views[frame.frustums[seen.trailing_zeros() as usize].view].view;
-            let depth = -camera.transform_point3(draw.world_bounds(world).center()).z;
-            instances.push(key, depth, instance, seen, |out| material.pack_instance(values, out));
+            let at = SortPoint { center: draw.world_bounds(world).center(), towards_camera: offsets.get(entity).map_or(0.0, |(o,)| o.towards_camera) };
+            instances.push(key, at, instance, seen, |out| material.pack_instance(values, out));
         }
-        instances.upload(context.gpu(), frame.frustums.len());
+        instances.upload(frame);
         if instances.batches().is_empty() {
             return;
         }
@@ -154,5 +156,6 @@ impl Block for SpritePrep {
             current = Some(key);
             list.draw(0..6, batch.instances.clone()); // one quad per sprite
         }
+        instances.list_blended(&mut list);
     }
 }

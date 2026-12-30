@@ -7,11 +7,12 @@ use super::MeshPrep;
 use crate::{
     draws::DrawList,
     frame::{FRAME, FrameInfo},
-    kind_pass::{color_pass, id_pass},
+    kind_pass::{color_pass, id_pass, transparent_pass},
     shadow::draw_shadow,
 };
 
 color_pass!(MeshColorPass, MESH_COLOR, "mesh", "the meshes");
+transparent_pass!(MeshTransparent, MESH_TRANSPARENT, "mesh", "the meshes");
 id_pass!(MeshIdPass, MESH_ID, "mesh", "the meshes");
 
 /// The tag of [`MeshShadow`]'s output: the colour pass waits for it.
@@ -20,7 +21,7 @@ pub const MESH_SHADOW: Tag<bool> = Tag::named("okami_visual::render::shadow::mes
 /// Draws the scene's solid 3D objects (meshes that don't bend), once a frame, into every pass they take part in.
 ///
 /// [`MeshPrep`] gets them ready (output `list`); each pass's sub-block
-/// draws that list: [`MeshColorPass`] (the picture), [`MeshIdPass`] (which
+/// draws that list: [`MeshColorPass`] (the picture), [`MeshTransparent`] (its blended ones), [`MeshIdPass`] (which
 /// entity is where, on a click) and [`MeshShadow`] (into the shadow map).
 #[derive(Ports, Default)]
 pub struct MeshRenderer {
@@ -28,6 +29,8 @@ pub struct MeshRenderer {
     pub prep: Child<MeshPrep>,
     #[child(name = "color pass", init = MeshColorPass::default())]
     pub color: Child<MeshColorPass>,
+    #[child(name = "transparent pass", init = MeshTransparent::default())]
+    pub transparent: Child<MeshTransparent>,
     #[child(name = "id pass", init = MeshIdPass::default())]
     pub id: Child<MeshIdPass>,
     #[child(name = "shadow pass", init = MeshShadow::default())]
@@ -38,6 +41,7 @@ pub struct MeshRenderer {
 impl Block for MeshRenderer {
     fn link(&mut self, l: &mut Linker) -> Result<(), LinkError> {
         l.connect(l[self.prep].list, l[self.color].list)?;
+        l.connect(l[self.prep].list, l[self.transparent].list)?;
         l.connect(l[self.prep].list, l[self.id].list)?;
         l.connect(l[self.prep].list, l[self.shadow].list)
     }

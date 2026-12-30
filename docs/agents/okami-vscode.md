@@ -415,7 +415,10 @@ inspector's live preview):
   browser → `error` in the view. The browser refuses a change whose
   owner (the asset, or the folder) is gone, rather than make an orphan
   settings file. Undo/Redo here is the shared history (below).
-- **project settings** (`projectSettings.js`, `project_settings.rs`): a
+- **project settings** (`projectSettings.js`, `project_settings.rs`; its Render
+  Layers section `render_layers.rs`: a layer added with its two passes before
+  `post`, removed with them, `casts shadows` a checkbox; comments stay with their
+  passes): a
   project's **live settings** (owner, 2026-12-10: "project globals ...
   editable via the properties window"): `settings { title, sections,
   text, source, note? }`, the sections the project's scene editor helper

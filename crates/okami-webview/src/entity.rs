@@ -836,6 +836,8 @@ fn choice(ui: &mut Ui, field: &Field) -> Option<Value> {
     let label = |word: &str| glyph(word).map_or_else(|| humanize(word), |g| format!("{g} {}", humanize(word)));
     let shown = match current {
         Some(word) if known => RichText::new(label(word)),
+        // Not chosen yet (a `Layer` just added): no mistake.
+        Some("") => RichText::new("Choose\u{2026}").weak(),
         Some(word) => RichText::new(format!("{} {word}", icons::WARNING)).color(ui.visuals().warn_fg_color),
         None => RichText::new(&field.text).weak(),
     };

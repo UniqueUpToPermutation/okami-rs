@@ -468,6 +468,9 @@ pub struct EditorParts {
     /// Whether lights, cameras, grids and `EditorIcon`s get their icons
     /// (not in scene thumbnails).
     pub icons: bool,
+    /// The project's layers: the gizmo and outlines are drawn in what they're
+    /// on's ([`okami_visual::Layer`]).
+    pub layers: okami_visual::Layers,
     /// The edited scene's background: its root's [`RenderSceneGlobals`](okami_visual::RenderSceneGlobals).
     pub clear_color: glam::Vec4,
 }
@@ -552,7 +555,7 @@ impl Block for EditorParallel {
         self.apply_edits = r.child("apply edits", ApplyEdits::new(parts.load.clone(), parts.clear_color));
         self.save_scene = r.child("save scene", SaveScene::default());
         self.describe_scene = r.child("describe scene", DescribeScene::default());
-        self.gizmo = r.child("gizmo", GizmoBlock::default());
+        self.gizmo = r.child("gizmo", GizmoBlock::new(parts.layers.clone()));
         self.view = r.child("view", View::default());
         self.paint = r.child("paint", Paint::new(parts.voxel_sets.clone(), Some(parts.load.clone())));
         self.hide_made = r.child("hide made", HideMade::default());
@@ -563,7 +566,7 @@ impl Block for EditorParallel {
         self.selection = r.child("selection", SelectionBlock::default());
         self.playhead = r.child("playhead", Playhead::default());
         self.icons = r.child("icons", Icons::new(icons));
-        self.outline = r.child("outline", Outline::default());
+        self.outline = r.child("outline", Outline::new(parts.layers.clone()));
         self.visualize = r.child("visualize", Visualize::default());
         self.frame_drawing = r.child("frame drawing", FrameDrawing::default());
         self.collect_events = r.child("collect events", CollectEvents::default());
@@ -633,7 +636,7 @@ pub(crate) fn mesh_in_file(scene: &EditedSceneState, index: usize) -> bool {
 /// touches the world (it runs during Play).
 #[derive(okami_block::BlockDoc)]
 pub struct EditorBegin {
-    parts: Option<(AwaitEditor, Viewport, String, VoxelKinds)>,
+    parts: Option<(AwaitEditor, Viewport, crate::RenderModule, VoxelKinds)>,
     controllers: Controllers,
     pub await_editor: Child<AwaitEditor>,
     pub hello: Child<Hello>,
@@ -652,12 +655,12 @@ pub struct VoxelKinds {
 }
 
 impl EditorBegin {
-    /// `render_module`: the render module's name in the project's config;
+    /// `render`: the project's render module;
     /// `voxel_kinds`: the game's voxel brush types, their icons and sets;
     /// `controllers`: the game's, which hear what's played.
-    pub fn new(await_editor: AwaitEditor, viewport: Viewport, render_module: String, voxel_kinds: VoxelKinds, controllers: Controllers) -> Self {
+    pub fn new(await_editor: AwaitEditor, viewport: Viewport, render: crate::RenderModule, voxel_kinds: VoxelKinds, controllers: Controllers) -> Self {
         Self {
-            parts: Some((await_editor, viewport, render_module, voxel_kinds)),
+            parts: Some((await_editor, viewport, render, voxel_kinds)),
             controllers,
             await_editor: Child::default(),
             hello: Child::default(),
@@ -679,9 +682,9 @@ impl Ports for EditorBegin {
 #[okami_block::block]
 impl Block for EditorBegin {
     fn register(&mut self, r: &mut Registrar) {
-        let Some((await_editor, viewport, render_module, voxel_kinds)) = self.parts.take() else { return };
+        let Some((await_editor, viewport, render, voxel_kinds)) = self.parts.take() else { return };
         self.await_editor = r.child("await editor", await_editor);
-        self.hello = r.child("hello", Hello::new(render_module, voxel_kinds));
+        self.hello = r.child("hello", Hello::new(render, voxel_kinds));
         self.size = r.child("viewport size", ViewportSize::new(viewport));
         self.play_view = r.child("play view", PlayView::default());
         self.to_game = r.child("to game", ToGame::default());

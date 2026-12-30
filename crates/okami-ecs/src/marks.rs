@@ -114,8 +114,8 @@ pub enum Role {
 }
 
 impl World {
-    /// `entity` or the nearest above it with a `T`.
-    pub(crate) fn marked_by<T: Component>(&self, entity: Entity) -> Option<Entity> {
+    /// `entity` or the nearest above it with a `T`. Cheap when nothing has one.
+    pub fn marked_by<T: Component>(&self, entity: Entity) -> Option<Entity> {
         let marked = self.storage::<T>().filter(|s| !s.is_empty())?;
         self.up(entity).find(|&e| marked.contains(e))
     }

@@ -3,7 +3,7 @@
 use okami_block::{Block, In, Io, Out, Outbox, Ports};
 use okami_engine::visualizers::{VISUALIZERS, Visualizers};
 use okami_protocol::scene::{SceneCommand, SceneEvent, TabCommand, TabEvent};
-use okami_visual::runtime::{LiveRenderSettings, RENDER_SETTINGS};
+use okami_visual::{RenderStack, runtime::{LiveRenderSettings, RENDER_SETTINGS}};
 
 use super::{COMMANDS, HELLO_EVENTS, SHOWN_VISUALIZERS};
 
@@ -15,9 +15,12 @@ use super::{COMMANDS, HELLO_EVENTS, SHOWN_VISUALIZERS};
 /// too (nothing of it touches the world).
 #[derive(Ports)]
 pub struct Hello {
-    /// The render module's name in the project's config: where its live
-    /// settings are, in a `config` text.
-    render_module: String,
+    /// The project's render module: its name in the config, where its
+    /// settings are in a `config` text, and those the renderer was made with.
+    render: crate::RenderModule,
+    /// The stack of passes last told of: another isn't shown until the
+    /// helper starts again.
+    told: RenderStack,
     /// The game's voxel brush types (the painting tool's), their icons and sets.
     voxel_kinds: super::VoxelKinds,
     greeted: bool,
@@ -40,9 +43,10 @@ pub struct Hello {
 }
 
 impl Hello {
-    pub fn new(render_module: String, voxel_kinds: super::VoxelKinds) -> Self {
+    pub fn new(render: crate::RenderModule, voxel_kinds: super::VoxelKinds) -> Self {
         Self {
-            render_module,
+            told: render.settings.stack.clone(),
+            render,
             voxel_kinds,
             greeted: false,
             layers: None,
@@ -63,14 +67,14 @@ impl Block for Hello {
         if !std::mem::replace(&mut self.greeted, true) {
             events.push(SceneEvent::Ready {
                 components: crate::components(),
-                choices: crate::choices(),
+                choices: crate::choices(self.render.settings.stack.layers()),
                 defaults: crate::defaults(),
                 tool_fields: crate::tool_fields(),
                 component_icons: crate::component_icons(),
                 voxel_kinds: self.voxel_kinds.kinds.clone(),
                 voxel_icons: self.voxel_kinds.icons.clone(),
                 voxel_sets: self.voxel_kinds.sets.clone(),
-                settings: crate::live_settings(&self.render_module),
+                settings: crate::live_settings(&self.render.name),
                 behaviour_blocks: crate::behaviour_blocks(),
                 tags: okami_ecs::declared_tags(),
                 signals: crate::signals(),
@@ -84,8 +88,19 @@ impl Block for Hello {
             match &command.command {
                 // A text that doesn't read (half typed) changes nothing.
                 SceneCommand::Config { text } => {
-                    match crate::live_render_settings(text, &self.render_module) {
-                        Ok(settings) => io.send(self.render_settings, settings),
+                    match crate::render_settings(text, &self.render.name) {
+                        Ok(settings) => {
+                            io.send(self.render_settings, settings.live());
+                            // A block each, made at start (a world being drawn can't be
+                            // built on again): said once for each stack.
+                            if settings.stack != self.told {
+                                if settings.stack != self.render.settings.stack {
+                                    let message = "config/engine.toml: the render passes changed: close and reopen the project's scenes to see them".into();
+                                    events.push(SceneEvent::Error { message });
+                                }
+                                self.told = settings.stack;
+                            }
+                        }
                         Err(message) => events.push(SceneEvent::Error { message: format!("config/engine.toml: {message}") }),
                     }
                     // The layers Properties offers (a change only).

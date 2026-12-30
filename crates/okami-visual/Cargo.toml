@@ -111,6 +111,16 @@ test = true
 name = "ambient"
 test = true
 
+# Blended things of every kind sorted together, for two cameras at once.
+[[example]]
+name = "transparent"
+test = true
+
+# Layers: a weapon inside a wall and a HUD, each with a camera of its own.
+[[example]]
+name = "layers"
+test = true
+
 [[example]]
 name = "id_pass"
 test = true

@@ -79,7 +79,7 @@ impl Play {
 pub fn tab_view(cameras: &okami_visual::CameraQuery, tab: Entity) -> PlacedCamera {
     let cameras = cameras.view();
     match cameras.get(tab) {
-        Some((camera, world, _)) => PlacedCamera::new(*camera, world.map_or(Mat4::IDENTITY, |w| w.matrix())),
+        Some((camera, world, ..)) => PlacedCamera::new(*camera, world.map_or(Mat4::IDENTITY, |w| w.matrix())),
         None => PlacedCamera::default(),
     }
 }

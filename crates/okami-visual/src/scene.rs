@@ -24,7 +24,7 @@ use okami_ecs::{Component, ComponentError, ComponentRegistry, DatabaseDelta, Que
 use glam::Vec4;
 
 use crate::{
-    Ambient, Camera, CullCamera, EditorIcon, Light, Param, ParamType, Transform,
+    Ambient, Camera, CullCamera, EditorIcon, Layer, LayerCamera, Light, Param, ParamType, Transform,
     params::{ParamName, ParamValue},
     particles::ParticleEmitter,
     skinned_mesh::SkinnedDraw,
@@ -120,6 +120,22 @@ impl From<TextString> for TextFile {
     }
 }
 
+/// Moves an entity in the transparent pass's order, not on screen
+/// (docs/design/render-stack.md §4). Blended things are drawn back to front
+/// by the middles of their boxes, which says little for a large one: a water
+/// plane whose middle is nearer than the smoke above its far end is drawn
+/// over the smoke. Only blended materials heed it.
+///
+/// In a scene file: `[entity.SortOffset]` with `towards_camera = -5.0` (in
+/// world units; below 0: drawn earlier, as if farther away).
+#[derive(Debug, Clone, Copy, Default, PartialEq, serde::Deserialize, serde::Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SortOffset {
+    pub towards_camera: f32,
+}
+
+impl Component for SortOffset {}
+
 /// Colours' default in scene files.
 pub(crate) fn white() -> glam::Vec4 {
     glam::Vec4::ONE
@@ -127,7 +143,7 @@ pub(crate) fn white() -> glam::Vec4 {
 
 /// Register the scene's components that scene files can hold
 /// (`MeshDraw`, `SkinnedDraw`, `SpriteDraw`, `TextDraw`, `TextString`, `ParticleEmitter`,
-/// `Pose`, `Camera`, `CullCamera`, `Sky`, `EditorIcon`) in `registry`, under their type names. [`register`](crate::register)
+/// `Pose`, `Camera`, `CullCamera`, `Sky`, `SortOffset`, `Layer`, `LayerCamera`, `EditorIcon`) in `registry`, under their type names. [`register`](crate::register)
 /// does it for the global one.
 pub fn register_components(registry: &mut ComponentRegistry) -> Result<(), ComponentError> {
     registry.add::<MeshDraw>("MeshDraw")?;
@@ -143,6 +159,9 @@ pub fn register_components(registry: &mut ComponentRegistry) -> Result<(), Compo
     registry.add::<Sky>("Sky")?;
     registry.add_with_defaults::<Light>("Light")?;
     registry.add_with_defaults::<Ambient>("Ambient")?;
+    registry.add_with_defaults::<SortOffset>("SortOffset")?;
+    registry.add_with_defaults::<Layer>("Layer")?;
+    registry.add_with_defaults::<LayerCamera>("LayerCamera")?;
     registry.add_with_defaults::<EditorIcon>("EditorIcon")?;
     registry.set_icons(&[
         // As the asset browser shows what they draw.
@@ -159,6 +178,9 @@ pub fn register_components(registry: &mut ComponentRegistry) -> Result<(), Compo
         ("Light", "lightbulb"),
         ("Ambient", "color-mode"),
         ("EditorIcon", "pin"),
+        ("Layer", "layers"),
+        ("LayerCamera", "device-camera"),
+        ("SortOffset", "sort-precedence"),
     ])?;
     // What editors show for fields a file leaves out (the asset fields
     // have none): as the types' `Deserialize` fills them in
@@ -391,6 +413,9 @@ pub type RenderSet = (
     Ambient,
     okami_ecs::Jump,
     ParticleEmitter,
+    SortOffset,
+    Layer,
+    LayerCamera,
 );
 
 /// What changed in the scene since the previous frame: the message from
@@ -405,9 +430,11 @@ pub type RenderDelta = DatabaseDelta<RenderSet>;
 
 /// The scene-wide values (one match: the entity with them).
 pub type GlobalsQuery = Query<(Shown<RenderSceneGlobals>, Option<Shown<MaterialValues>>)>;
-/// Cameras, where their entities are, and which is chosen to look
-/// through ([`looked_through`](crate::looked_through)).
-pub type CameraQuery = Query<(Shown<Camera>, Option<Shown<WorldTransform>>, Option<crate::View>)>;
+/// Scenes' cameras, where their entities are, and which is chosen to look
+/// through ([`looked_through`](crate::looked_through)): not layers' own.
+pub type CameraQuery = Query<(Shown<Camera>, Option<Shown<WorldTransform>>, Option<crate::View>, okami_ecs::Without<LayerCamera>)>;
+/// Layers' own cameras, and where their entities are.
+pub type LayerCameraQuery = Query<crate::layers::LayerCameraData>;
 /// Cameras culled from instead of the scene's (the first is used).
 pub type CullCameraQuery = Query<(CullCamera, Option<Shown<WorldTransform>>)>;
 /// Skies (the first is drawn).
@@ -418,6 +445,8 @@ pub type AmbientQuery = Query<(Ambient,)>;
 pub type LightQuery = Query<(Light, Option<Shown<WorldTransform>>)>;
 /// Static meshes.
 pub type MeshQuery = Query<(Shown<MeshDraw>, Option<Shown<WorldTransform>>, Option<Shown<InstanceValues>>)>;
+/// What's moved in the transparent pass's order.
+pub type SortOffsetQuery = Query<(SortOffset,)>;
 /// Skinned meshes.
 pub type SkinnedQuery =
     Query<(Shown<SkinnedDraw>, Option<Shown<WorldTransform>>, Option<Shown<Pose>>, Option<Shown<InstanceValues>>)>;

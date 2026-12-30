@@ -7,10 +7,10 @@ use okami_ecs::Assets;
 
 use super::Vertex;
 use crate::{
-    MaterialBackend, MeshBackend, MeshQuery, VISIBLE, Visible,
+    MaterialBackend, MeshBackend, MeshQuery, SortOffsetQuery, VISIBLE, Visible,
     draws::{DrawList, MESH_DRAWS},
     frame::{FRAME, FrameInfo},
-    instancing::{BatchKey, InstanceBatches, InstanceData},
+    instancing::{BatchKey, InstanceBatches, InstanceData, SortPoint},
 };
 
 /// Bind group of the per-instance parameter segment (`instances`).
@@ -80,6 +80,9 @@ pub struct MeshPrep {
     pub meshes: In<Assets<MeshBackend>>,
     #[input]
     pub materials: In<Assets<MaterialBackend>>,
+    /// What's moved in the transparent pass's order.
+    #[input]
+    pub offsets: In<SortOffsetQuery>,
     #[input(requests = VISIBLE)]
     pub visible: In<Visible>,
     #[output(provides = MESH_DRAWS)]
@@ -104,7 +107,8 @@ impl Block for MeshPrep {
         let (draws, meshes, materials) = (io.read(self.draws), io.read(self.meshes), io.read(self.materials));
         let (meshes, materials) = (meshes.view(), materials.view());
         let visible = io.read(self.visible);
-        let views = frame.frustums.len().max(1);
+        let offsets = io.read(self.offsets);
+        let offsets = offsets.view();
         let wanted = frame.all_frustums();
         for (entity, (draw, transform, values)) in draws.view().iter() {
             let seen = visible.mask(entity) & wanted;
@@ -113,21 +117,21 @@ impl Block for MeshPrep {
             }
             let (mesh_key, material_key) = (draw.mesh.key(), draw.material.key());
             let Some(material) = materials.get(material_key).filter(|m| m.kind == ShaderKind::Mesh) else { continue };
-            if !meshes.get(mesh_key).is_some_and(|m| !m.skinned) {
-                continue;
-            }
+            let Some(mesh) = meshes.get(mesh_key).filter(|m| !m.skinned) else { continue };
             let values = values.as_ref().map_or(&[][..], |v| &v.0[..]);
             let key =
                 BatchKey { blended: material.blended(), shader: material.shader, material: material_key, mesh: mesh_key };
+            let world = transform.map_or(Mat4::IDENTITY, |w| w.matrix());
+            let at = SortPoint { center: world.transform_point3(mesh.bounds.center()), towards_camera: offsets.get(entity).map_or(0.0, |(o,)| o.towards_camera) };
             let instance = InstanceRaw {
-                model: transform.map_or(Mat4::IDENTITY, |w| w.matrix()).to_cols_array_2d(),
+                model: world.to_cols_array_2d(),
                 color: draw.color.to_array(),
                 param_slot: 0, // assigned in upload
                 entity: crate::draws::entity_id(entity),
             };
-            instances.push(key, 0.0, instance, seen, |out| material.pack_instance(values, out));
+            instances.push(key, at, instance, seen, |out| material.pack_instance(values, out));
         }
-        instances.upload(context.gpu(), views);
+        instances.upload(frame);
         if instances.batches().is_empty() {
             return;
         }
@@ -153,5 +157,6 @@ impl Block for MeshPrep {
             current = Some(key);
             list.draw_indexed(0..mesh.index_count, batch.instances.clone());
         }
+        instances.list_blended(&mut list);
     }
 }

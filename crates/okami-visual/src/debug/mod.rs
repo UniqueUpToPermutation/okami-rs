@@ -6,7 +6,7 @@
 //!  sim Parallel:  game blocks ── Out<DebugDraw> ──┐  (linked by the late DebugDrawLinks)
 //!                                                 ▼
 //!                 CollectDebugDraw: drains them all into one ──DEBUG_DRAW──▶ render
-//!  render Begin:  AwaitDebugDraw: the newest, every step ─▶ Parallel: DebugPrep ─▶ ColorPass
+//!  render Begin:  AwaitDebugDraw: the newest, every step ─▶ Parallel: DebugPrep ─▶ HdrPasses
 //! ```
 //!
 //! A game block writes what it wants drawn this step:
@@ -45,7 +45,7 @@ use okami_block::{
 use glam::{Mat4, Vec2, Vec3, Vec4};
 
 pub use prep::DebugPrep;
-pub use renderer::{DEBUG_COLOR, DebugColorPass, DebugRenderer};
+pub use renderer::{DEBUG_COLOR, DebugBundles, DebugColorPass, DebugRenderer};
 
 /// The collected drawing of a step, mailed from [`CollectDebugDraw`] to
 /// the renderer's [`AwaitDebugDraw`].
@@ -68,7 +68,7 @@ const CIRCLE_SEGMENTS: usize = 48;
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct DebugDraw {
     /// Each scene's (by its root).
-    scenes: Vec<(okami_ecs::Entity, SceneDraw)>,
+    scenes: Vec<(Scope, SceneDraw)>,
 }
 
 /// One scene's drawing: a depth-tested layer (`draw.line(..)`: through
@@ -143,8 +143,13 @@ pub(crate) struct VertexRaw {
 }
 
 
-/// A layer of debug drawing and the scene whose views draw it.
-pub(crate) type ScopedLayer<'a> = (okami_ecs::Entity, &'a DebugLayer);
+/// Which views draw some debug drawing: those showing the scene, through
+/// the camera of the layer (empty: the first).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Scope {
+    pub scene: okami_ecs::Entity,
+    pub layer: String,
+}
 
 impl DebugDraw {
     pub fn is_empty(&self) -> bool {
@@ -159,8 +164,8 @@ impl DebugDraw {
     /// Move everything in `other` into this (`other` left empty, its memory
     /// kept).
     pub fn append(&mut self, other: &mut DebugDraw) {
-        for (scene, draw) in &mut other.scenes {
-            let into = self.scene(*scene);
+        for (scope, draw) in &mut other.scenes {
+            let into = self.layer(scope.scene, &scope.layer);
             into.depth_tested.append(&mut draw.depth_tested);
             into.on_top.append(&mut draw.on_top);
             into.screen.texts.append(&mut draw.screen.texts);
@@ -170,27 +175,36 @@ impl DebugDraw {
     /// The drawing of the scene whose root is `scene`: the views showing it
     /// (or the whole world) draw it.
     pub fn scene(&mut self, scene: okami_ecs::Entity) -> &mut SceneDraw {
-        let at = match self.scenes.iter().position(|(s, _)| *s == scene) {
+        self.layer(scene, "")
+    }
+
+    /// The same, drawn as what's in the scene's layer `layer` is
+    /// ([`Layer`](crate::Layer); empty, the first): through its camera, and
+    /// hidden by what's in it, not by what's in others.
+    pub fn layer(&mut self, scene: okami_ecs::Entity, layer: &str) -> &mut SceneDraw {
+        let at = match self.scenes.iter().position(|(s, _)| s.scene == scene && s.layer == layer) {
             Some(at) => at,
             None => {
-                self.scenes.push((scene, SceneDraw::default()));
+                self.scenes.push((Scope { scene, layer: layer.to_owned() }, SceneDraw::default()));
                 self.scenes.len() - 1
             }
         };
         &mut self.scenes[at].1
     }
 
-    /// Each scene's drawing, by its root.
+    /// Each scene's drawing, by its root (one for each layer drawn in).
     pub fn scenes(&self) -> impl Iterator<Item = (okami_ecs::Entity, &SceneDraw)> {
-        self.scenes.iter().map(|(s, d)| (*s, d))
+        self.scenes.iter().map(|(s, d)| (s.scene, d))
     }
 
-    /// The layers, each with the scene whose views draw it: the
-    /// depth-tested ones first, then those on top.
-    pub(crate) fn scoped_layers(&self) -> (Vec<ScopedLayer<'_>>, Vec<ScopedLayer<'_>>) {
-        let depth = self.scenes.iter().map(|(s, d)| (*s, &d.depth_tested)).collect();
-        let top = self.scenes.iter().map(|(s, d)| (*s, &d.on_top)).collect();
-        (depth, top)
+    /// What's `on_top`, or what's depth-tested, and which views draw it.
+    pub(crate) fn scoped(&self, on_top: bool) -> impl Iterator<Item = (&Scope, &DebugLayer)> {
+        self.scenes.iter().map(move |(s, d)| (s, if on_top { &d.on_top } else { &d.depth_tested }))
+    }
+
+    /// The text on the screen, and which views draw it.
+    pub(crate) fn on_screen(&self) -> impl Iterator<Item = (&Scope, &ScreenLayer)> {
+        self.scenes.iter().map(|(s, d)| (s, &d.screen))
     }
 }
 

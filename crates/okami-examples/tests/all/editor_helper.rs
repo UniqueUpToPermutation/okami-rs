@@ -224,6 +224,10 @@ fn the_helper_runs_as_workstreams_speaking_through_its_pipes() {
     // A text that doesn't read: said, nothing else changes.
     shown.say(serde_json::json!({"type": "config", "text": "[engine]\nmodules = [\"render\"]\n[modules.render.shadows]\ncascades = \"many\"\n"}));
     output.wait_for(shown, "an error for a bad config", |l| is(l, "error"));
+    // Another stack of passes: said that it needs a new helper.
+    shown.say(serde_json::json!({"type": "config", "text": "[engine]\nmodules = [\"render\"]\n[modules.render]\npasses = [{ type = \"color\" }]\n"}));
+    let reopen = |l: &serde_json::Value| is(l, "error") && l["message"].as_str().is_some_and(|m| m.contains("render passes changed"));
+    output.wait_for(shown, "told of the changed passes", reopen);
 
     // Each debug visualizer changes the picture; off again, it's as it was.
     let picture = |shown: &mut Shown, visualizers: &[&str]| {
@@ -286,7 +290,7 @@ fn the_helper_runs_as_workstreams_speaking_through_its_pipes() {
     let last_camera = || output.lines().into_iter().rfind(|l| is(l, "camera"));
     output.wait_for(shown, "the view as it was", |_| last_camera().is_some_and(|l| l["through"] == false));
     let errors: Vec<_> = output.lines().into_iter().filter(|l| is(l, "error")).collect();
-    assert_eq!(errors.len(), 1, "only the bad config's: {errors:#?}");
+    assert_eq!(errors.len(), 2, "only the bad config's and the changed passes': {errors:#?}");
 
     previews(&output, shown);
 
@@ -355,7 +359,7 @@ fn previews(output: &Output, shown: &mut Shown) {
     picture(shown, "p2");
     assert_eq!(frames("p1").len(), last, "closed");
     let errors: Vec<_> = output.lines().into_iter().filter(|l| is(l, "error") && l["tab"] != "p3").collect();
-    assert_eq!(errors.len(), 1, "still only the bad config's: {errors:#?}");
+    assert_eq!(errors.len(), 2, "still only the config's: {errors:#?}");
 }
 
 /// ▶ on the first person example (docs/design/first-person.md): the game asks for the

@@ -80,7 +80,7 @@ pub fn add_editor(
     engine: &mut Engine,
     viewport: Viewport,
     scene: Option<&str>,
-    render_module: &str,
+    render: &crate::RenderModule,
     look: EditorLook,
     run: EditorRun,
 ) -> Result<EditorHandles, ModuleError> {
@@ -120,10 +120,11 @@ pub fn add_editor(
         sim_blocks,
         voxel_sets: voxel_kinds.sets.clone(),
         icons: look.icons,
+        layers: render.settings.stack.layers().into(),
         clear_color: { let [r, g, b] = look.clear_color; Vec4::new(r, g, b, 1.0) },
     };
     let root = Phased::new(
-        EditorBegin::new(AwaitEditor::new(run.quit, run.pace, ecs.clone(), can_play, scene.filter(|s| !s.is_empty()).map(str::to_owned)), viewport, render_module.to_owned(), voxel_kinds, run.controllers),
+        EditorBegin::new(AwaitEditor::new(run.quit, run.pace, ecs.clone(), can_play, scene.filter(|s| !s.is_empty()).map(str::to_owned)), viewport, render.clone(), voxel_kinds, run.controllers),
         EcsParallel::new(&ecs, EditorParallel::new(parts)),
         EditorEnd::new(PublishFrame::new(ecs.clone())),
     )
@@ -244,7 +245,7 @@ impl Module for EditorModule {
             // scenes as the game draws them (no icons).
             let look = EditorLook { clear_color: io.clear_color, icons: false };
             let run = EditorRun { quit: io.quit.clone(), pace: Pace::Live, controllers: cx.controllers().clone() };
-            let editor = add_editor(&mut engine, viewport, None, &io.render.name, look, run)?;
+            let editor = add_editor(&mut engine, viewport, None, &io.render, look, run)?;
             let shots = crate::thumbnails::add_shots(&mut engine, thumbnails, io.quit)?;
             let ports = okami_preview::viewport::render_ports(&engine, render)?;
             engine.connect_mail(ports.views, editor.frames)?;
@@ -268,7 +269,7 @@ impl Module for EditorModule {
         // editor loads through one, and plays on the other's world.
         let run = EditorRun { quit: io.quit, pace: Pace::Live, controllers: cx.controllers().clone() };
         let editor =
-            add_editor(&mut engine, viewport.clone(), Some(&io.scene), &io.render.name, EditorLook::editing(io.clear_color), run)?;
+            add_editor(&mut engine, viewport.clone(), Some(&io.scene), &io.render, EditorLook::editing(io.clear_color), run)?;
         let id = editor.id;
         engine.connect_mail(link.commands, editor.commands)?;
         let ports = okami_preview::viewport::render_ports(&engine, render)?;

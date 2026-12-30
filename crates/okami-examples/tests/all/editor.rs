@@ -91,10 +91,33 @@ fn session() -> Session {
     });
     let out = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("content").join("editor");
     let mut session =
-        Session::start(&okami_examples::project_dir("static_mesh"), &registry, Some(&out), Some("scenes/main.scene.toml"))
+        Session::start(&project(), &registry, Some(&out), Some("scenes/main.scene.toml"))
             .expect("the helper starts");
     session.resize(WIDTH, HEIGHT);
     session
+}
+
+/// static_mesh's project with a layer over the scene, `weapon`
+/// (layers_are_edited_where_they_are_seen).
+fn project() -> PathBuf {
+    let (from, to) = (okami_examples::project_dir("static_mesh"), PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("editor_project"));
+    fn copy(from: &std::path::Path, to: &std::path::Path) {
+        std::fs::create_dir_all(to).unwrap();
+        for entry in std::fs::read_dir(from).unwrap() {
+            let (from, to) = (entry.as_ref().unwrap().path(), to.join(entry.unwrap().file_name()));
+            if from.is_dir() { copy(&from, &to) } else { std::fs::write(to, std::fs::read(from).unwrap()).unwrap() }
+        }
+    }
+    for part in ["config", "content"] {
+        copy(&from.join(part), &to.join(part));
+    }
+    std::fs::copy(from.join("okami.toml"), to.join("okami.toml")).unwrap();
+    let config = to.join("config/engine.toml");
+    let mut text = std::fs::read_to_string(&config).unwrap();
+    text.push_str("\n[modules.render]\nlayers = [\"scene\", \"weapon\"]\npasses = [{ type = \"color\" }, { type = \"transparent\" }, ");
+    text.push_str("{ type = \"color\", layer = \"weapon\", depth = \"clear\" }, { type = \"transparent\", layer = \"weapon\" }]\n");
+    std::fs::write(config, text).unwrap();
+    to
 }
 
 /// Entities with an `Orbit`, neither drawn nor given a mesh yet.
@@ -238,7 +261,9 @@ fn a_scene_from_text_is_drawn_and_its_entities_moved_turned_and_scaled_with_the_
     assert!(!grid.iter().any(|f| f == "sets" || f == "cells"), "{grid:?}");
     let brushes = &okami_editor::defaults()["BrushSets"];
     assert!(brushes.iter().any(|d| d.field == "sets" && d.value == "[]"), "brush sets are a component of their own: {brushes:?}");
-    let choices = okami_editor::choices();
+    let choices = okami_editor::choices(&["scene".into(), "weapon".into()]);
+    assert_eq!((choices["Layer"]["name"].len(), choices["LayerCamera"]["layer"].len()), (2, 2), "the project's layers");
+    assert_eq!(choices["LayerCamera"]["place"], ["view", "entity"]);
     assert_eq!(choices["SpriteDraw"]["billboard"], ["fixed", "camera", "upright"], "an enum field's words, as files write them");
     assert_eq!(session.scene(SCENE), Ok(2));
     // The brush types' icons, said in `ready`: the palette's.
@@ -446,6 +471,7 @@ fn a_scene_from_text_is_drawn_and_its_entities_moved_turned_and_scaled_with_the_
     hidden_tab_is_disabled(&mut session);
     several_move(&mut session);
     clicks_pick(&mut session);
+    layers_are_edited_where_they_are_seen(&mut session);
     clicks_add_and_take_away(&mut session);
     drops_place(&mut session);
     csg_faces_picked(&mut session);
@@ -1385,7 +1411,7 @@ fn icons_show(session: &mut Session) {
     let scene = format!(
         "{SCENE}\n[[entity]]\nname = \"controller\"\n[entity.Transform]\ntranslation = [0, -0.5625, -1.5]\n[entity.EditorIcon]\nicon = \"circle-filled\"\ncolor = [0, 1, 0, 1]\n"
     );
-    assert!(!okami_editor::choices()["EditorIcon"]["icon"].is_empty(), "a drop-down in Properties");
+    assert!(!okami_editor::choices(&[])["EditorIcon"]["icon"].is_empty(), "a drop-down in Properties");
     assert_eq!(session.scene(&scene), Ok(3));
     session.select(None);
     session.home();
@@ -1544,6 +1570,68 @@ fn clicks_pick(session: &mut Session) {
     assert!(click(session, centre, centre + Vec2::new(30.0, 0.0)).is_empty());
     assert_ne!(session.orbit().camera().eye, view.eye, "the view turned");
     assert_eq!(session.selected(), None);
+}
+
+/// An entity in a layer over the scene, behind a wall and through a lens of
+/// its own: seen, picked, outlined and moved by the gizmo where it's seen.
+/// The scene's camera is still the scene's, though the lens is first in the file.
+fn layers_are_edited_where_they_are_seen(session: &mut Session) {
+    let lens = "[[entity]]\nname = \"lens\"\n[entity.Transform]\ntranslation = [0, 40, 0]\n[entity.Camera]\nfov_y = 0.4\n[entity.LayerCamera]\nlayer = \"weapon\"\n\n";
+    let wall = "\n[[entity]]\nname = \"wall\"\n[entity.Transform]\ntranslation = [0, 0, 1.5]\nscale = [9, 9, 0.1]\n[entity.MeshDraw]\nmesh = \"#cube.mesh\"\nmaterial = \"#cube.material\"\ncolor = [0, 0, 1, 1]\n";
+    let hidden = format!("{lens}{SCENE}{wall}").replace("translation = [0, 0, 0]", "translation = [0.6, 0, 0]");
+    let scene = hidden.replace("[entity.Orbit]\n", "[entity.Layer]\nname = \"weapon\"\n[entity.Orbit]\n");
+    let centre = Vec2::new(WIDTH as f32 / 2.0, HEIGHT as f32 / 2.0);
+    let click = |session: &mut Session, at: Vec2| {
+        session.pointer(pointer(PointerKind::Down, at));
+        session.pointer(pointer(PointerKind::Up, at));
+        session.render().unwrap();
+        std::mem::take(&mut session.picks)
+    };
+    // In the scene's own layer: behind the wall.
+    assert_eq!(session.scene(&hidden), Ok(4));
+    session.select(None);
+    session.home();
+    render_until_drawn(session);
+    let eye = session.orbit().camera().eye;
+    assert!(eye.distance(okami_visual::glam::Vec3::new(0.0, 1.5, 4.0)) < 1e-3, "home: the scene's camera, not the layer's: {eye}");
+    assert_eq!(click(session, centre), [Some(3)], "the wall");
+
+    // In the layer `weapon`: over it, further out than the scene's lens has it.
+    assert_eq!(session.scene(&scene), Ok(4));
+    session.select(Some(2));
+    for _ in 0..3 {
+        session.render().unwrap();
+    }
+    let gizmo = session.gizmo().expect("a gizmo on it");
+    let there = gizmo.screen(gizmo.origin).unwrap();
+    assert!(there.x > centre.x + 40.0, "through its layer's lens: {there}");
+    let (from, tip) = gizmo.line(1).expect("the Y arrow is seen");
+    let image = session.render().unwrap();
+    let [r, g, b] = pixel(&image, tip);
+    assert!(g > 150 && r < 150 && b < 150, "the Y arrow drawn there: {:?}", [r, g, b]);
+    // Moved as far as the pointer goes there (not snapping, to measure it).
+    let snap = session.snap();
+    session.set_snap(Snap { on: false, ..snap });
+    assert!(session.pointer(pointer(PointerKind::Down, tip)).is_empty());
+    let up = (tip - from).normalize();
+    assert_eq!(session.pointer(pointer(PointerKind::Move, tip + up * 15.0)), [SceneEvent::Moving { entity: 2 }]);
+    let events = session.pointer(pointer(PointerKind::Up, tip + up * 15.0));
+    let [SceneEvent::Moved { entity: 2, translation: Some([x, y, z]), .. }] = events[..] else { panic!("{events:?}") };
+    let moved = gizmo.screen(okami_visual::glam::Vec3::new(x, y, z)).unwrap() - there;
+    // (The tip is nearer the camera, so its 15 are a few less here; through the
+    // scene's lens they'd be half as many.)
+    assert!(moved.distance(up * 15.0) < 4.0, "with the pointer: {moved}, snapping before: {snap:?}");
+    session.set_snap(snap);
+
+    // Picked where it's seen, the wall beside it.
+    assert_eq!(session.scene(&scene), Ok(4));
+    session.select(None);
+    for _ in 0..3 {
+        session.render().unwrap();
+    }
+    assert_eq!(click(session, there), [Some(2)]);
+    session.select(None);
+    assert_eq!(click(session, Vec2::new(20.0, centre.y)), [Some(3)]);
 }
 
 /// VS Code's visualizers reach the play while it plays (the command isn't

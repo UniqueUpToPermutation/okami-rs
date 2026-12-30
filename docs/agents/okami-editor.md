@@ -377,7 +377,11 @@ or `{ entity, scale }`. With several selected the gizmo is on the active
 one and a drag holds them all (those under another selected entity left
 out): moved by the same world offset, turned around the active one's start
 position, or scaled each in place; a `moved` each, all but the last `more`.
-No gizmo on a camera the view is at.
+No gizmo on a camera the view is at. On an entity in a render layer with a
+camera of its own it's seen, hit and drawn through that one
+(`okami_visual::seen_from`), as its outline is; painting, geometry edit and
+CSG picking go through the scene's camera whatever the layer. A `LayerCamera`'s
+camera is never the scene's (`View::find_camera`).
 
 **Geometry edit's gizmo** (csg.md §9 step 5): with vertices or edges
 selected (`SelectionState::elements`; an edge its two ends; faces are

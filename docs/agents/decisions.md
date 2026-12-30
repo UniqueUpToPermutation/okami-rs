@@ -4861,3 +4861,64 @@ moving and looking before shooting; a modern feel.
 - **Signals look by mouse units, not angles**: the sensitivity is the character's.
 - **No sprint** (owner, the same day: "I don't like sprinting in FPS games. I would prefer to just have a fast movement
   speed"): one `speed`, 8 m/s, the first version's sprint, every way alike. Shift is free for a game.
+
+## 2026-12-30: A stack of render passes (draft)
+
+Owner: a project should define its passes in order, each saying how it treats
+what's below, so a first-person weapon never clips into the scene. Designed in
+[render-stack.md](../design/render-stack.md), nothing built yet.
+
+- **Layers apart from passes** (agent's proposal): "scene colour" and "weapon
+  colour" are one pass type on two sets of entities. Shadow maps stay out of
+  the stack; which layers cast is a setting (owner).
+- **Transparent draws of every kind go to one sorting block** (owner), as
+  records, not the callbacks first suggested: neighbours can be merged into
+  one draw, and nothing allocates per object. Sorted by the box's centre.
+- **The editor's orbit view draws the full stack** (owner), not every layer as
+  part of the scene, which the agent had proposed.
+
+## 2026-12-30: Sorted transparency, as built
+
+Step 1 of [render-stack.md](../design/render-stack.md). It differs from the
+draft in one way: kinds hand over *runs already sorted*, not an item per
+entity with its box. A kind has to write its instances in sorted order anyway,
+or neighbours couldn't share an instanced draw; given that, the sorting block
+merges by depth alone, and a stable merge leaves equally far things in the
+kinds' old order without comparing kinds, batches or entities.
+
+- **Blended instances are written twice** (grouped, and per camera in order)
+  instead of making shadows and picking draw in sorted order too: there are
+  few of them, and the passes that don't care keep their batches.
+- **A draw remembers what was bound** (`draws::Bound`) rather than each prep
+  block listing its blended draws separately: preps list draws as before.
+
+## 2026-12-30: The stack of passes as settings; post-processing in the scene
+
+Step 2 of [render-stack.md](../design/render-stack.md).
+
+- **Post-processing is components on an entity, not project settings**
+  (owner): the project's `passes` only say where it happens (`post`). It sits
+  under the camera (owner), usually as a standard prefab, so each camera has
+  its own. To be built in step 5; `post` is tone mapping until then.
+- **The stack is read once, at start.** Rebuilding the render workstream while
+  it runs, as the draft had it, would panic: database load borrows the world
+  when it's built (`track_also`), and the render thread may have it.
+- **`RenderSettings` is checked as it's read** (`#[serde(try_from)]`): a
+  `RenderStack` that exists can be drawn, so nothing downstream checks again.
+
+## 2026-12-30: Render layers and their cameras
+
+Step 3 of [render-stack.md](../design/render-stack.md), as designed. What was
+settled while building it:
+
+- **A frustum carries all that depends on the camera** (its layers' bits, view
+  matrix, group 0), and bundles and blended runs are kept by frustum, not by
+  view: prep blocks and passes needed no notion of layers, only which frustum.
+- **A layer takes a frustum only when something in the scene names it**, so a
+  project's layers cost nothing in scenes without them.
+- **Debug drawing says its layer** and is recorded as two bundles: what's
+  depth-tested must be drawn while its layer's depth is there, the gizmo last.
+- **The CPU tools keep the scene's camera** (painting, geometry edit, CSG
+  picking): nobody edits levels in a layer with another lens.
+- **A layer added in Project Settings brings its passes**, or it would be a
+  layer that isn't drawn; the order of passes stays the text file's.

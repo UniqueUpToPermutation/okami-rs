@@ -20,7 +20,7 @@ use okami_ecs::Entity;
 
 use wgpu::util::RenderEncoder;
 
-use crate::{Variant, backend::Pipelines, frame::FrameInfo, instancing::ViewRanges};
+use crate::{RenderContext, Variant, backend::Pipelines, frame::FrameInfo, instancing::ViewRanges, stack::Draws};
 
 /// What an instance's `entity` holds (and the ID pass writes) for `entity`:
 /// its index + 1, so 0 is nothing. Generations stay out of shaders.
@@ -38,6 +38,67 @@ pub const TEXT_DRAWS: Tag<DrawList> = Tag::named("okami_visual::render::draws::t
 /// The debug drawing's (design/debug-draw.md): the colour pass draws it last.
 pub const DEBUG_DRAWS: Tag<DrawList> = Tag::named("okami_visual::render::draws::debug");
 
+/// What's bound when something is drawn: enough to draw it again elsewhere,
+/// in any order.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Bound {
+    pipelines: Option<Arc<Pipelines>>,
+    /// By index (0, the pass's, never).
+    groups: [Option<wgpu::BindGroup>; 4],
+    /// By slot.
+    vertices: [Option<wgpu::Buffer>; 2],
+    indices: Option<wgpu::Buffer>,
+}
+
+impl Bound {
+    /// Bind this in `pass`, all but what `last` has bound already.
+    pub(crate) fn bind<'a>(&'a self, pass: &mut impl RenderEncoder<'a>, last: Option<&Bound>) {
+        let same = last.and_then(|l| l.pipelines.as_ref()).zip(self.pipelines.as_ref()).is_some_and(|(a, b)| Arc::ptr_eq(a, b));
+        if !same && let Some(pipeline) = self.pipelines.as_ref().and_then(|p| p.get(Variant::Main)) {
+            pass.set_pipeline(pipeline);
+        }
+        for (i, group) in self.groups.iter().enumerate() {
+            if group.is_some() && last.is_none_or(|l| l.groups[i] != *group) {
+                pass.set_bind_group(i as u32, group.as_ref(), &[]);
+            }
+        }
+        for (i, buffer) in self.vertices.iter().enumerate() {
+            if let Some(buffer) = buffer && last.is_none_or(|l| l.vertices[i].as_ref() != Some(buffer)) {
+                pass.set_vertex_buffer(i as u32, Some(buffer.slice(..)));
+            }
+        }
+        if let Some(buffer) = &self.indices && last.is_none_or(|l| l.indices.as_ref() != Some(buffer)) {
+            pass.set_index_buffer(buffer.slice(..), wgpu::IndexFormat::Uint32);
+        }
+    }
+}
+
+/// One instance's geometry: what a draw call draws of each.
+#[derive(Clone, Debug)]
+pub(crate) enum Elements {
+    Indices(Range<u32>),
+    Vertices(Range<u32>),
+}
+
+/// A blended draw of a list, on its own: `TransparentSort` draws its
+/// instances between other kinds'.
+#[derive(Clone, Debug)]
+pub(crate) struct BlendedBatch {
+    pub bound: Bound,
+    pub elements: Elements,
+}
+
+/// Instances of a [`BlendedBatch`] a camera sees one after another, equally
+/// far from it. A frustum's are listed the farthest first.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct BlendedRun {
+    pub frustum: usize,
+    pub depth: f32,
+    /// Index into the list's blended batches.
+    pub batch: usize,
+    pub instances: Range<u32>,
+}
+
 /// One kind's draws this frame, as commands to replay in a pass. Empty:
 /// nothing to draw. Its GPU objects are reference-counted handles, so a
 /// list is cheap to hold.
@@ -47,6 +108,11 @@ pub struct DrawList {
     /// It writes every pixel (an opaque sky that never `discard`s): the
     /// target needn't be cleared.
     pub(crate) covers_target: bool,
+    /// What the commands so far have bound.
+    bound: Bound,
+    /// Its blended draws once more, for the transparent pass.
+    blended: Vec<BlendedBatch>,
+    runs: Vec<BlendedRun>,
 }
 
 /// What a pass does, in order. Group 0 is never set: it's the pass's.
@@ -86,54 +152,90 @@ impl DrawList {
     pub(crate) fn clear(&mut self) {
         self.commands.clear();
         self.covers_target = false;
+        self.bound = Bound::default();
+        self.blended.clear();
+        self.runs.clear();
     }
 
     /// Draw with a material's `pipelines` from here on.
     pub(crate) fn pipeline(&mut self, pipelines: &Arc<Pipelines>) {
+        self.bound.pipelines = Some(pipelines.clone());
         self.commands.push(Command::Pipeline(pipelines.clone()));
     }
 
     /// Draw with `pipeline` from here on, in the colour pass only (other
     /// passes skip what follows, until the next pipeline).
     pub(crate) fn fixed_pipeline(&mut self, pipeline: &wgpu::RenderPipeline) {
+        self.bound.pipelines = None;
         self.commands.push(Command::Fixed(pipeline.clone()));
     }
 
     /// Bind `group` at `index` (never 0: the pass's).
     pub(crate) fn bind_group(&mut self, index: u32, group: &wgpu::BindGroup) {
         debug_assert!(index != 0, "group 0 is the pass's globals");
+        self.bound.groups[index as usize] = Some(group.clone());
         self.commands.push(Command::BindGroup { index, group: group.clone() });
     }
 
     pub(crate) fn vertex_buffer(&mut self, slot: u32, buffer: &wgpu::Buffer) {
+        self.bound.vertices[slot as usize] = Some(buffer.clone());
         self.commands.push(Command::VertexBuffer { slot, buffer: buffer.clone() });
     }
 
     pub(crate) fn index_buffer(&mut self, buffer: &wgpu::Buffer) {
+        self.bound.indices = Some(buffer.clone());
         self.commands.push(Command::IndexBuffer { buffer: buffer.clone() });
     }
 
     /// `instances`: per view ([`ViewRanges`]), or one range for every view.
     pub(crate) fn draw_indexed(&mut self, indices: Range<u32>, instances: impl Into<ViewRanges>) {
+        self.keep_blended(Elements::Indices(indices.clone()));
         self.commands.push(Command::DrawIndexed { indices, instances: instances.into() });
     }
 
     /// `instances`: per view ([`ViewRanges`]), or one range for every view.
     pub(crate) fn draw(&mut self, vertices: Range<u32>, instances: impl Into<ViewRanges>) {
+        self.keep_blended(Elements::Vertices(vertices.clone()));
         self.commands.push(Command::Draw { vertices, instances: instances.into() });
+    }
+
+    /// A draw with a blended material is kept with what it needs bound.
+    fn keep_blended(&mut self, elements: Elements) {
+        if self.bound.pipelines.as_ref().is_some_and(|p| p.blended()) {
+            self.blended.push(BlendedBatch { bound: self.bound.clone(), elements });
+        }
+    }
+
+    /// The camera of `frustum` sees `instances` of the `batch`th blended draw
+    /// of this list, `depth` in front of it. The farthest first, per frustum.
+    pub(crate) fn blended_run(&mut self, frustum: usize, depth: f32, batch: usize, instances: Range<u32>) {
+        debug_assert!(batch < self.blended.len(), "a run of a draw that isn't there");
+        self.runs.push(BlendedRun { frustum, depth, batch, instances });
+    }
+
+    /// Its blended draws: [`blended_run`](Self::blended_run)'s indices.
+    pub(crate) fn blended(&self) -> &[BlendedBatch] {
+        &self.blended
+    }
+
+    pub(crate) fn runs(&self) -> &[BlendedRun] {
+        &self.runs
     }
 
     /// Replay it into `pass` (a render pass or a bundle's encoder: both
     /// are wgpu's `RenderEncoder`), whose group 0 (the globals) is bound
     /// already, each material drawn as `variant`, each draw's instances
-    /// `view` sees. A material without the variant (the sky's, for any but
-    /// the main one) draws nothing.
-    pub(crate) fn replay<'a>(&'a self, pass: &mut impl RenderEncoder<'a>, variant: Variant, view: usize) {
+    /// `frustum` sees; `only` what's opaque, or what's blended. A material
+    /// without the variant (the sky's, for any but the main one) draws
+    /// nothing. Whether it drew anything.
+    pub(crate) fn replay<'a>(&'a self, pass: &mut impl RenderEncoder<'a>, variant: Variant, only: Option<Draws>, frustum: usize) -> bool {
         let mut drawing = false;
+        let mut drew = false;
         for command in &self.commands {
             match command {
                 Command::Pipeline(pipelines) => {
-                    let pipeline = pipelines.get(variant);
+                    let elsewhere = only.is_some_and(|only| (only == Draws::Blended) != pipelines.blended());
+                    let pipeline = pipelines.get(variant).filter(|_| !elsewhere);
                     drawing = pipeline.is_some();
                     if let Some(pipeline) = pipeline {
                         pass.set_pipeline(pipeline);
@@ -150,82 +252,101 @@ impl DrawList {
                 Command::VertexBuffer { slot, buffer } => pass.set_vertex_buffer(*slot, Some(buffer.slice(..))),
                 Command::IndexBuffer { buffer } => pass.set_index_buffer(buffer.slice(..), wgpu::IndexFormat::Uint32),
                 Command::DrawIndexed { indices, instances } => {
-                    let instances = instances.get(view);
+                    let instances = instances.get(frustum);
                     if !instances.is_empty() {
+                        drew = true;
                         pass.draw_indexed(indices.clone(), 0, instances);
                     }
                 }
                 Command::Draw { vertices, instances } => {
-                    let instances = instances.get(view);
+                    let instances = instances.get(frustum);
                     if !instances.is_empty() {
+                        drew = true;
                         pass.draw(vertices.clone(), instances);
                     }
                 }
             }
         }
+        drew
     }
 }
 
 /// One kind's draws in one pass this frame, recorded by the kind's
 /// sub-block for that pass (its colour or ID pass) as a render bundle per
-/// view ([`FrameInfo::views`]): the pass block ([`ColorPass`](crate::ColorPass),
-/// [`IdPass`](crate::IdPass)) plays the kinds' bundles for a view in its
-/// render pass, in draw order. A bundle only plays into a pass with the
+/// camera ([`FrameInfo::frustums`]: each view's, each of its layers'): the
+/// pass blocks ([`ColorPass`](crate::ColorPass), [`IdPass`](crate::IdPass))
+/// play the kinds' bundles for their layer's camera, in draw order. A bundle only plays into a pass with the
 /// formats it was recorded for, so each pass's sub-block records its own.
 #[derive(Clone, Debug, Default)]
 pub struct PassBundle {
-    /// By view: `None`, nothing to draw in it.
-    pub(crate) views: Vec<Option<wgpu::RenderBundle>>,
+    /// By frustum: `None`, nothing to draw in it.
+    pub(crate) frustums: Vec<Option<wgpu::RenderBundle>>,
     /// It writes every pixel (the sky): the target needn't be cleared.
     pub(crate) covers_target: bool,
 }
 
 impl PassBundle {
-    /// The bundle for view `view`, if it draws anything there.
-    pub(crate) fn view(&self, view: usize) -> Option<&wgpu::RenderBundle> {
-        self.views.get(view).and_then(Option::as_ref)
+    /// The bundle for the camera of `frustum`, if it draws anything there.
+    pub(crate) fn frustum(&self, frustum: usize) -> Option<&wgpu::RenderBundle> {
+        self.frustums.get(frustum).and_then(Option::as_ref)
     }
 }
 
-/// `list` recorded as a bundle per view, for a pass drawing `variant` into
-/// a `color_format` image with the context's depth buffer, through each
-/// view's globals (its camera at group 0): what its camera's frustum sees.
-/// `only`: record just that view (the ID pass's).
+/// Begins a bundle for a pass drawing into a `color_format` image with the
+/// context's depth buffer.
+pub(crate) fn bundle_encoder<'a>(
+    context: &'a RenderContext,
+    color_format: wgpu::TextureFormat,
+    label: &str,
+) -> wgpu::RenderBundleEncoder<'a> {
+    context.gpu().device.create_render_bundle_encoder(&wgpu::RenderBundleEncoderDescriptor {
+        label: Some(label),
+        color_formats: &[Some(color_format)],
+        depth_stencil: Some(wgpu::RenderBundleDepthStencil {
+            format: context.depth_format,
+            depth_read_only: false,
+            stencil_read_only: true,
+        }),
+        sample_count: 1,
+        multiview: None,
+    })
+}
+
+/// What of a list is recorded ([`record`]).
+pub(crate) struct Recorded {
+    pub variant: Variant,
+    /// What's opaque, or what's blended.
+    pub draws: Draws,
+    pub color_format: wgpu::TextureFormat,
+    /// Just this view's cameras (the ID pass's).
+    pub view: Option<usize>,
+}
+
+/// `list` recorded as a bundle per camera of `frame`, for a pass drawing
+/// `what` into an image with the context's depth buffer, through its globals
+/// (group 0): what its frustum sees.
 pub(crate) fn record(
     frame: &FrameInfo,
     list: &DrawList,
-    variant: Variant,
-    color_format: wgpu::TextureFormat,
+    what: &Recorded,
     label: &str,
-    only: Option<usize>,
 ) -> PassBundle {
     if list.is_empty() {
         return PassBundle::default();
     }
-    let device = &frame.context.gpu().device;
-    let views = frame
-        .views
+    let frustums = frame
+        .frustums
         .iter()
         .enumerate()
-        .map(|(i, view)| {
-            if only.is_some_and(|only| only != i) {
+        .map(|(f, frustum)| {
+            if frustum.cascade.is_some() || what.view.is_some_and(|only| only != frustum.view) {
                 return None;
             }
-            let mut encoder = device.create_render_bundle_encoder(&wgpu::RenderBundleEncoderDescriptor {
-                label: Some(label),
-                color_formats: &[Some(color_format)],
-                depth_stencil: Some(wgpu::RenderBundleDepthStencil {
-                    format: frame.context.depth_format,
-                    depth_read_only: false,
-                    stencil_read_only: true,
-                }),
-                sample_count: 1,
-                multiview: None,
-            });
-            encoder.set_bind_group(0, Some(&view.globals), &[]);
-            list.replay(&mut encoder, variant, view.frustum);
-            Some(encoder.finish(&wgpu::RenderBundleDescriptor { label: Some(label) }))
+            let mut encoder = bundle_encoder(&frame.context, what.color_format, label);
+            encoder.set_bind_group(0, Some(&frustum.globals), &[]);
+            let drew = list.replay(&mut encoder, what.variant, Some(what.draws), f);
+            drew.then(|| encoder.finish(&wgpu::RenderBundleDescriptor { label: Some(label) }))
         })
         .collect();
-    PassBundle { views, covers_target: list.covers_target }
+    PassBundle { frustums, covers_target: list.covers_target }
 }

@@ -7,7 +7,7 @@ use okami_ecs::{Children, Entity, Parent, Query, WorldTransform};
 use okami_geometry::{CsgOp, EdgeTopology, Points};
 use okami_sim::{Csg, CsgComposite};
 use okami_visual::{
-    CameraQuery, DebugDraw, TextString,
+    CameraQuery, DebugDraw, LayerCameraQuery, Layers, TextString,
     glam::{Mat4, Vec2, Vec3, Vec4},
     skinned_mesh::SkinnedDraw,
     sprite::{Billboard, SpriteDraw},
@@ -56,9 +56,11 @@ type Drawn = Query<(
 /// a nested scene), or a small one where it is (nothing drawn), as big as
 /// its icon if it has one (a light, a camera, an `EditorIcon`). Drawn
 /// where things were as the step began (a step behind a drag), in the
-/// view of the tab whose scene it's in.
+/// view of the tab whose scene it's in, through the camera of its layer.
 #[derive(Ports, Default)]
 pub struct Outline {
+    /// The project's.
+    layers: Layers,
     #[input]
     pub selected: In<SelectedQuery>,
     #[input]
@@ -70,6 +72,8 @@ pub struct Outline {
     pub children: In<Query<(Children,)>>,
     #[input]
     pub view: In<CameraQuery>,
+    #[input]
+    pub layer_cameras: In<LayerCameraQuery>,
     #[input(requests = EDITED)]
     pub edited: In<PerTab<Edited>>,
     #[input]
@@ -89,6 +93,10 @@ pub struct Outline {
 }
 
 impl Outline {
+    pub fn new(layers: Layers) -> Self {
+        Self { layers, ..Self::default() }
+    }
+
     /// Face number `face` of `primitive` as the solid of `object` has it
     /// (what's left of it once cut): filled and its edges drawn, on top.
     fn draw_face(&self, io: &Io, object: Entity, primitive: Entity, face: u32, layer: &mut okami_visual::debug::DebugLayer) {
@@ -159,13 +167,16 @@ impl Block for Outline {
         let views = views.view();
         let geometry = |tab: Entity| views.get(tab).and_then(|(_, v)| v).is_some_and(|v| v.painting() && v.geometry());
         // (its scene, its eye, geometry edit)
-        let tabs: Vec<(Entity, Vec3, bool)> = io
+        let tabs: Vec<(Entity, okami_visual::PlacedCamera, bool)> = io
             .read(self.edited)
             .iter()
-            .filter_map(|(&tab, edited)| Some((edited.root?, super::tab_view(&view, tab).eye, geometry(tab))))
+            .filter_map(|(&tab, edited)| Some((edited.root?, super::tab_view(&view, tab), geometry(tab))))
             .collect();
         let parents = io.read(self.parents);
         let parents = parents.view();
+        let layer_cameras = io.read(self.layer_cameras);
+        let world_of = parents.world();
+        let layer_of = |entity| world_of.map_or("", |world| self.layers.name_of(world, entity));
         let selected = io.read(self.selected);
         let (meshes, objects) = (io.read(self.meshes), io.read(self.csg_objects));
         let (meshes, objects) = (meshes.view(), objects.view());
@@ -174,8 +185,8 @@ impl Block for Outline {
         let mut csg = Vec::new();
         for (entity, (selected, world, sprite)) in selected.view().iter() {
             let root = parents.scene_of(entity);
-            let Some(&(_, eye, geometry)) = tabs.iter().find(|(r, ..)| *r == root) else { continue };
-            let layer = &mut draw.scene(root).on_top;
+            let Some(&(_, view, geometry)) = tabs.iter().find(|(r, ..)| *r == root) else { continue };
+            let layer = &mut draw.layer(root, layer_of(entity)).on_top;
             let color = if selected.active { SELECTED_ACTIVE } else { SELECTED };
             let composed = objects.get(entity).is_some_and(|(_, _, composite, _)| composite.is_some());
             // Mesh data (a CSG primitive's): its edges. An object's are what
@@ -207,6 +218,7 @@ impl Block for Outline {
                     // Not one round the eye (the scene's camera, looked
                     // through or from Home): it would cross the whole view.
                     let size = sprite.map_or(MARKER, |icon| icon.size.max_element());
+                    let eye = world_of.map_or(view, |w| okami_visual::seen_from(&self.layers, w, &layer_cameras, root, entity, view)).eye;
                     if (at - eye).abs().max_element() <= size {
                         continue;
                     }
@@ -238,7 +250,7 @@ impl Block for Outline {
                 };
                 let world = world.map_or(Mat4::IDENTITY, |w| w.matrix());
                 for (a, b) in mesh_edges(points, edges, world) {
-                    draw.scene(root).on_top.line_width(a, b, CUTTER_WIDTH, color);
+                    draw.layer(root, layer_of(child)).on_top.line_width(a, b, CUTTER_WIDTH, color);
                 }
             }
         }
