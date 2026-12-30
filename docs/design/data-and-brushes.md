@@ -1,0 +1,222 @@
+# Data components, brush sets, CSG
+
+Draft plan, 2026-12-30: nothing built. One model under the voxel and pixel
+brushes ([brushes](brushes.md), [2d](2d.md)), the content brushes
+([content-brushes](content-brushes.md)) and the CSG face brushes
+([csg](csg.md)), which today are two separate runtimes.
+
+## Owner's model (2026-12-29)
+
+1. **Data components** hold data: points, edges, faces, a pixel grid, a
+   voxel grid. Each has **channels**, arrays of a type indexed by item.
+   Acceleration structures (BVH, BSP) are separate components. Edge
+   topology holds each half-edge's vertex and pair; face topology maps
+   half-edges to faces and gives each face a half-edge.
+2. **A brush** is a function from a scene and a data delta (perhaps "all")
+   to a frame delta. **A brush set** gives brushes nonzero integers, puts an
+   unsigned integer array on the data, runs each brush on the items with its
+   integer, and takes the union of the results. **A global brush** has no
+   integer and applies to the whole object. Each data type has its own rule
+   for which brushes a change triggers again.
+3. **CSG**: children with mesh data and an operation are composed into a
+   mesh on the CSG entity, and that entity's brushes run on the composite.
+
+## 1. Where the code is now
+
+| Model | Today | Gap |
+|---|---|---|
+| Pixel, voxel grid | `Grid<D>`, sparse chunks of `u32` | Only one array: no other channels |
+| Points, edges, faces | `MeshShape` (vertices, face loops) and `CsgPolygon`; neither is a component | All of it |
+| Half-edges | None: `MeshShape::check` pairs directed edges, then drops them | All of it |
+| BVH | `DynamicTree`; `TriangleMesh` has one inside | No component |
+| BSP | Private to `csg.rs`, thrown away after a build | No component |
+| Brush set | A grid's `palette` (number → name) and the game's registered types | No type of its own; `BrushSet` is the name of the content asset |
+| Set brush | `voxel_brush`, `pixel_brush_type`: run per cell | Faces go another way (`FaceFn`, inside `CsgKeeper`) |
+| Global brush | `chunk_generator` | Not called one; none for faces (the CSG collider is one, hard-coded) |
+| Retrigger | Grids: by cell and `reach` | CSG: any change despawns and makes again everything |
+| CSG | `CsgKeeper` composes, brushes, meshes, collides in one block | The composite is never stored |
+| Editors | Paint: any grid. Vertices, edges, faces: only a `Csg`'s `CsgShape` children | Not on data components |
+
+So grids already fit the model and mostly need naming. **The work is mesh
+data and taking `CsgKeeper` apart.**
+
+One difference from the brief: the platformer's grid doesn't make one vertex
+buffer per brush. Each cell makes its own entity (with a sprite, or four),
+which coins, hazards and overrides rely on. The model allows both (§3,
+`Over`); this plan keeps cells as entities.
+
+## 2. Data components
+
+In okami-geometry, plain data; `Component` implemented in okami-ecs, as
+`Transform`'s is. Every array is an `Arc`: a world snapshot clones every
+component, and an unchanged array is recognised by its pointer.
+
+```rust
+pub enum Channel { U32(Arc<[u32]>), I32(..), F32(..), Vec2(..), Vec3(..), Vec4(..) }
+pub struct Channels(BTreeMap<Arc<str>, Channel>);    // each as long as there are items
+
+pub struct Points       { pub positions: Arc<[Vec3]>, pub channels: Channels }
+pub struct EdgeTopology { vertex: Arc<[u32]>, twin: Arc<[u32]>, pub channels: Channels }
+pub struct FaceTopology { next: Arc<[u32]>, face: Arc<[u32]>,     // per half-edge
+                          loops: Arc<[u32]>, face_loops: Arc<[u32]>, // per loop, per face
+                          pub channels: Channels }
+```
+
+- **`next` is added to the owner's list**: without it a face can't be walked.
+- **A face has one half-edge per loop**, its outline's first, not just one:
+  composites have faces with holes (measured below).
+- **Edges alone work**: a half-edge's face may be none. Edge channels are
+  per edge, not per half-edge.
+- **`MeshRef { points, edges, faces }`** borrows the three and checks that
+  they agree; everything that walks a mesh goes through it.
+- **The brush array is the `u32` channel `brush`**, 0 for none. For a grid it
+  is today's `cells`. Grids gain more channels by chunk, stored beside
+  `cells` in an optional `channels` table, so existing files don't change.
+- **Not in scene files at first.** Mesh data is worked out from a source
+  component that is (`CsgShape`: box, wedge, mesh), so dumps and multiplayer
+  need no new rule: each program derives it, as it does what brushes make.
+- **BVHs are separate components** (`FaceBvh`, `PointBvh`) kept by a block
+  from `Changed`, only on entities that ask for one.
+
+**Checked, 2026-12-30.** `CsgSolid::build` run on real and awkward objects;
+every directed edge had its reverse each time, so half-edges can be built:
+
+| Object | Polygons | With holes | Source faces in several pieces | Edges used twice |
+|---|---|---|---|---|
+| okami-demos courtyard (19 primitives) | 85 | 4 | 4 | 0 |
+| `csg` example (7) | 31 | 5 | 0 | 0 |
+| Floor with 100 posts | 506 | 1 | 0 | 0 |
+| Two boxes sharing only an edge | 12 | 0 | 0 | 2 directed |
+| Two cuts meeting at an edge | 14 | 2 | 0 | 2 directed |
+
+The last two are non-manifold: four faces round one edge. The builder must
+make that two edges, pairing the faces round the same piece of solid.
+
+## 3. Brushes
+
+```rust
+pub trait Data { type Item; type View; /* diff(before, now) -> DataDelta; touched(delta, reach) -> items */ }
+
+pub enum DataDelta<D: Data> { All, Items(Vec<D::Change>), Gone }
+pub enum Over { Item, Chunk, All }                // what one call covers
+pub enum Output { Keep, Replace(Vec<Part>) }      // Part: an entity, or a face's look
+
+pub struct BrushSet { brushes: BTreeMap<NonZeroU32, Brush> }   // the assignment
+pub struct Brush { kind: Arc<str>, properties: toml::Table }
+```
+
+- **Set brushes and global brushes are one type of thing**, registered with
+  or without a number in a set. Today's `voxel_brush` and
+  `pixel_brush_type` are set brushes over `Item`; `chunk_generator` is a
+  global one over `Chunk`; the CSG collider becomes a global one over `All`.
+- **The frame delta is `Made`, keyed.** The key gains the brush:
+  `(entity, brush, region)`. No two brushes share a key, so a union can't
+  conflict. The spawner stays the one place that turns it into spawns and
+  despawns. Overrides still name a region and an entity, so files don't
+  change.
+- **`Keep` stays possible.** A brush triggered again may leave what it made:
+  a crate a player pushed must not jump back because its neighbour was
+  painted. This is the one departure from a pure function.
+- **Other inputs trigger too**: a brush names the settings component it reads
+  (the maze's brushes read `Maze`), and a change to it counts as `All`.
+  `MazeBrush` does this by hand today.
+- **Blocks remain**: `voxel_brush` still takes a block, given the triggers as
+  events (created, removed, touched).
+
+**What a change triggers** (global brushes: any change)
+
+| Data | Set brushes run on |
+|---|---|
+| Pixels, voxels | The changed cells, and painted cells within their type's `reach` (as today) |
+| Faces | Changed faces (a corner moved, the outline or number changed), and those across an edge from one |
+| Edges | Changed edges, and those sharing a vertex |
+| Points | Changed points, and those joined by an edge; alone, only themselves |
+
+Only the matching **items** run again, not every item with that number,
+unless the brush is over `All`.
+
+**One keeper, generic over `Data`**, replaces `GridKeeper` and half of
+`CsgKeeper`. It compares the data with `Heard<D>` in the world, as
+`GridKeeper` does, so a world gone back to makes nothing twice.
+
+## 4. CSG
+
+```text
+CsgShape ─▶ shape data ─▶ csg composer ─▶ mesh keeper ─▶ face, edge, point brushes ─▶ spawner
+(child)    Points, Edges,   the same three   triggers       global: collider             face looks ─▶ one mesh
+           Faces, brush     on the Csg                                                                 per material
+```
+
+- **All in one step**, handed on by tags as the grids' blocks do, and written
+  to the world as well. Going through the world alone would add a step per
+  arrow and show as lag while dragging.
+- **The operation becomes its own component**, `CsgOp`; `op` in `CsgShape`
+  still reads. The order stays unions, intersections, subtractions.
+- **Channels carry over**: a composite's face takes its child face's
+  channels, plus `source`, which child and which of its faces. New corners
+  on an edge are interpolated.
+- **A face brush's item is the source face, all its pieces together.** A wall
+  standing across a floor cuts its top in two, and a lamp there must still
+  make one light. This is what happens now, and it gives a key that survives
+  a rebuild. The child is keyed by its place in the object, the same in every
+  program, not by its entity.
+- **Files keep face brushes by name** (`faces.top = { … }`). When the object
+  is composed, each distinct brush gets a number in the `Csg`'s set; faces
+  naming none get `Csg.brush`'s. Brushes are compared by value, so numbers
+  moving triggers nothing.
+- **Looks stay merged into one mesh per material**, so draw calls don't grow.
+- **What improves**: moving one box remakes only the brushes on faces it
+  touched. Today every lamp in the object is despawned and made again. The
+  collider and changed meshes are still built whole.
+- **Bug to fix on the way**: a face's index is a `u8` (`index as u8`,
+  `csg.rs:316` and `:347`), and nothing limits a mesh primitive's faces, so
+  past 256 they would take each other's brushes. It becomes `u32`.
+- No nesting still (csg.md, decision 6), though composites would allow it.
+
+## 5. Steps
+
+Each is one pull request into okami-rs, and the engine works after each.
+
+1. **Names.** okami-sim's `voxel` module becomes `brush`; `VoxelTypes`,
+   `VoxelMade`, `VoxelBlocks` become `BrushTypes`, `BrushOutputs`,
+   `BrushBlocks`; the content asset `BrushSet` becomes `BrushLibrary`, freeing
+   the name. Old names stay as deprecated aliases until okami-demos moves.
+   *Done when:* no test changes but for names.
+2. **The model, on grids.** `Data`, `DataDelta`, `Over`, `Output`, `BrushSet`
+   (a grid's `palette`), keys with the brush, the generic keeper; pixels and
+   voxels moved onto it. *Done when:* the voxel, pixel, content brush and
+   rewind tests pass with their expectations unchanged, and so do
+   okami-demos' three grid games.
+3. **Channels**, and on grids. *Done when:* a grid with a second channel is
+   read, written and re-chunked; files without one are written as before.
+4. **Mesh data** in okami-geometry: the three types, `MeshRef`, builders from
+   `MeshShape` and `CsgSolid`. *Done when:* §2's five objects round-trip
+   with every invariant checked. Can be done beside 2 and 3.
+5. **CSG composes.** `CsgKeeper` split into `shape data`, `csg composer`, and
+   the rest reading the composite; `CsgOp`; `u32` faces. *Done when:* the
+   `csg` golden image and `tests/csg.rs` are unchanged.
+6. **Face brushes on the common runtime.** Face `Data`, the numbering, looks,
+   the collider as a global brush; `CsgKeeper` and `CsgMade` go. *Done when:*
+   as 5, and a new test: moving one box leaves a distant lamp's entity alive.
+   The riskiest step: the editor (`pick`, `hide made`) reads `CsgMade`.
+7. **Editors by data, not by component.** Element selection reads `MeshRef`,
+   so the point, edge and face tools work on whatever has that data; painting
+   a face goes through the brush set. Edits are written to the source.
+8. **Point and edge brushes**, point and edge sets of their own in scene
+   files, BVH components. *Done when:* an example of each.
+
+okami-demos follows after 1, 2 and 6, by moving its `.okami` submodule.
+
+Not in this plan: a kept BSP (`CsgCache` already rebuilds only islands that
+changed), edge smoothing, navigation graphs as point and edge data.
+
+## 6. To decide (owner)
+
+1. **Face brushes in files:** by name on the child, numbered when composed
+   (this plan), or a palette on the `Csg` with children storing numbers, as
+   grids do? Names keep every scene and the editor as they are; a palette lets
+   one edit change every face using a brush.
+2. **`Keep`:** may a brush leave what it made (this plan), or is output always
+   replaced, and state like a crate's position kept elsewhere?
+3. **Edges and points:** are the trigger rules in §3's table right? The brief
+   gives them only for grids and faces.
