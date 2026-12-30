@@ -458,6 +458,7 @@ impl Block for AwaitEditor {
                     // What Begin's blocks take, during Play too.
                     command @ (SceneCommand::Pointer(_)
                     | SceneCommand::Key { .. }
+                    | SceneCommand::Motion { .. }
                     | SceneCommand::Through { .. }
                     | SceneCommand::Resize { .. }) => {
                         busy(&mut self.tabs, &tab);

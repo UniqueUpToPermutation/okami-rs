@@ -1,0 +1,4 @@
+# A ball a metre across (`engine:meshes/ball.mesh.toml`): the first person
+# character's stand-in body, stretched.
+[generators.ball.outputs.mesh]
+value = { op = "sphere", radius = 0.5 }

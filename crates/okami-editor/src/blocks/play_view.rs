@@ -1,6 +1,7 @@
 //! [`PlayView`]: the view during Play, in Begin.
 
 use okami_block::{Block, In, Inbox, Io, Out, Ports};
+use okami_engine::input::{CURSOR_CAPTURE, CursorCapture};
 use okami_protocol::scene::{SceneCommand, SceneEvent, TabCommand, TabEvent};
 use okami_sim::play::{EditorLook, EditorView};
 use okami_visual::{Camera, PlacedCamera};
@@ -19,7 +20,8 @@ use crate::camera::{Looked, Looking, OrbitCamera};
 /// touches the world: what to show is mailed to the play ([`EditorView`],
 /// by End), which places the editor's camera, or has the renderer look
 /// through the scene's (as the game moves it). The pointer is the game's
-/// while the view is the scene's camera. Where it ends up goes back to
+/// while the view is the scene's camera, and so is the cursor, if the game
+/// asks for it ([`CURSOR_CAPTURE`]: the page captures it). Where it ends up goes back to
 /// `view` once the play has stopped ([`PlayedView`]).
 #[derive(Ports, Default)]
 pub struct PlayView {
@@ -30,6 +32,11 @@ pub struct PlayView {
     scene_camera: Option<PlacedCamera>,
     sent: Option<EditorView>,
     said: Option<bool>,
+    /// The game wants the cursor, and what the page was told.
+    wants_cursor: bool,
+    said_capture: bool,
+    #[inbox(provides = CURSOR_CAPTURE)]
+    pub capture: Inbox<CursorCapture>,
     #[inbox(provides = VIEW_HANDOVER)]
     pub handover: Inbox<ViewHandover>,
     #[input(requests = COMMANDS)]
@@ -82,7 +89,12 @@ impl Block for PlayView {
         let phase = play.phase;
         let tab = play.tab.clone().unwrap_or_default();
         *io.write(self.view) = None;
+        if let Some(CursorCapture(wanted)) = io.receive(self.capture).last() {
+            self.wants_cursor = wanted;
+        }
         for handover in io.receive(self.handover) {
+            // A new play: its game hasn't said.
+            self.wants_cursor = false;
             self.scene_camera = handover.scene_camera.map(|(_, c)| c);
             self.state = Some(handover);
             self.looking.reset();
@@ -101,6 +113,10 @@ impl Block for PlayView {
         let scene_camera = self.scene_camera;
         let Some(state) = self.state.as_mut().filter(|_| phase.away()) else {
             *io.write(self.played_view) = self.state.map(|s| PlayedView { orbit: s.orbit, through: s.through });
+            self.wants_cursor = false;
+            if std::mem::take(&mut self.said_capture) {
+                io.write(self.events).push(TabEvent::new(tab, SceneEvent::Capture { on: false }));
+            }
             return;
         };
         // Leaving the scene's camera: the orbit camera from where it is.
@@ -130,6 +146,7 @@ impl Block for PlayView {
                     self.looking.reset();
                     game.push(GamePointer::Event(*pointer));
                 }
+                SceneCommand::Motion { dx, dy } if state.through => game.push(GamePointer::Motion { dx: *dx, dy: *dy }),
                 SceneCommand::Pointer(pointer) => {
                     self.looking.flat = state.orbit.flat;
                     let looked = self.looking.pointer(pointer);
@@ -148,6 +165,10 @@ impl Block for PlayView {
         }
         if self.said.replace(state.through) != Some(state.through) {
             io.write(self.events).push(TabEvent::new(tab.clone(), SceneEvent::Camera { through: state.through, available: state.scene_camera.is_some() }));
+        }
+        let capture = self.wants_cursor && state.through;
+        if std::mem::replace(&mut self.said_capture, capture) != capture {
+            io.write(self.events).push(TabEvent::new(tab.clone(), SceneEvent::Capture { on: capture }));
         }
         *io.write(self.played_view) = Some(PlayedView { orbit: state.orbit, through: state.through });
     }

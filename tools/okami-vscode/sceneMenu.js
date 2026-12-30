@@ -1,6 +1,6 @@
 // @ts-check
 // The scene editor's viewport menu (a right click that doesn't drag,
-// media/sceneView.js): Add Entity ▸ Light (▸ Directional, Point), Camera, Voxel Grid, Pixel Grid,
+// media/sceneView.js): Add Entity ▸ Light (▸ Directional, Point), Camera, the first person character, Voxel Grid, Pixel Grid,
 // Particles (▸ the project's effects), CSG (▸ Object, Box, Wedge),
 // and prefabs, the ones placed lately first (this window's project:
 // workspaceState), then the content folder's others. What's picked is
@@ -27,7 +27,7 @@ const SKIP = new Set(["node_modules", "target"]);
 /**
  * What Add Entity makes, besides prefabs: the menu's label and
  * `sceneEdits.addAt`'s `what`, or a submenu of such (`items`).
- * @type {{ label: string, what?: string, items?: { what: string, label: string }[] }[]}
+ * @type {{ label: string, what?: string, needs?: string, items?: { what: string, label: string }[] }[]}
  */
 const KINDS = [
   {
@@ -38,6 +38,8 @@ const KINDS = [
     ],
   },
   { what: "camera", label: "Camera" },
+  // The engine's prefab: offered where the game has registered it (okami-character).
+  { what: "first_person", label: "First Person Character", needs: "FirstPerson" },
   { what: "voxel_grid", label: "Voxel Grid" },
   { what: "pixel_grid", label: "Pixel Grid" },
   {
@@ -149,11 +151,12 @@ function recordPrefab(file) {
 
 /**
  * What the menu shows for the scene `self` (its path in the content folder
- * `root`): the kinds (Particles after Light) and the prefabs.
- * @param {string} root @param {string | null} self
+ * `root`): the kinds (Particles after Light) and the prefabs. A kind that
+ * needs a component is there only if the game's `components` have it.
+ * @param {string} root @param {string | null} self @param {string[]} [components]
  */
-function menu(root, self) {
-  const [light, ...others] = KINDS;
+function menu(root, self, components = []) {
+  const [light, ...others] = KINDS.filter((kind) => !kind.needs || components.includes(kind.needs));
   return { kinds: [light, effectItems(listEffects(root)), ...others], prefabs: prefabItems(recentPrefabs(), listPrefabs(root), root, self) };
 }
 

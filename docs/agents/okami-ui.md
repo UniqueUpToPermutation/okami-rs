@@ -26,7 +26,8 @@ The patch editor (egui-snarl) and the `okami` desktop app were removed on
   block in the sim) gets the input with `#[inbox(requests = …)]`, linked
   by the engine when its workstream is added. The game's controllers are in
   `ui` itself (`Ui::new(controllers)`), after `window`, whose output `WINDOW_EVENTS`
-  they read in the same step. The first `Resized` is
+  they read in the same step. `CaptureCursor` holds and hides the cursor while the game asks
+  (`CURSOR_CAPTURE`), and `device_event` then posts the mouse's `Motion`. The first `Resized` is
   posted when the window opens, so a requester learns the size at once. The window reaches other modules through the
   startup workstream: `resumed` opens it into a `OnceLock` slot and then
   calls `host.startup()`, which runs the startup block `OpenWindow` (it

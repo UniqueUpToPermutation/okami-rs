@@ -119,7 +119,7 @@ pub use collision::{
 pub use layers::{
     CollisionLayers, LayerSettings, MAX_COLLISION_LAYERS, declare_collision_layers, declared_collision_layers, default_mask,
 };
-pub use kinematic::{BodyInput, KinematicBody, KinematicContact, KinematicMotion, MoveKinematicBodies, move_bodies, BodyCommand, BodyCommandLinks, BodyCommands};
+pub use kinematic::{BODY_MOTIONS, BodyMotions, BodyInput, KinematicBody, KinematicContact, KinematicMotion, MoveKinematicBodies, move_bodies, BodyCommand, BodyCommandLinks, BodyCommands};
 pub use messages::{MessageLinks, Messages};
 pub use module::{Game, GameFn, SimModule, SimSettings};
 pub use bvh::BvhKeeper;

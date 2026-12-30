@@ -373,6 +373,8 @@ pub struct ViewHandover {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum GamePointer {
     Event(Pointer),
+    /// The mouse moved this far, the game having the cursor.
+    Motion { dx: f32, dy: f32 },
     Lost,
 }
 

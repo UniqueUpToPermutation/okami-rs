@@ -114,6 +114,8 @@ impl AssetRef {
     /// Whether the content folder has it.
     pub fn exists(&self, listing: &Listing) -> bool {
         match self {
+            // (The engine's own aren't in the content folder.)
+            Self::File(file) | Self::Output { file, .. } if file.starts_with("engine:") => true,
             Self::File(path) => listing.contains(path),
             Self::Output { file, name } => listing.output(file, name).is_some(),
         }
@@ -946,6 +948,8 @@ mod tests {
         let l = listing();
         assert!(is_asset_path("meshes/cube.mesh.toml", &l));
         assert!(is_asset_path("meshes/gone.mesh.toml", &l), "missing, but a path");
+        let ours = AssetRef::of("engine:prefabs/first_person.prefab.toml", &l, "a.scene.toml").unwrap();
+        assert!(ours.exists(&l), "the engine's own is never missing");
         assert!(!is_asset_path("camera", &l) && !is_asset_path("center", &l) && !is_asset_path("a b/c.d", &l));
         assert!(!is_asset_path("scenes/main.gen.toml#cube.mesh", &l), "a generator's output: not a file");
         let (dirs, files) = entries(&l.dirs, &l.files, "meshes", "", |f| kind_of(f) == "mesh");

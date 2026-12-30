@@ -135,7 +135,8 @@ depend on this crate and find each other by its tags.
     glTF importer's), `DEFAULT_MATERIAL`,
     `engine:materials/default.material.toml`, a purple and
     orange checker (lambert) worn by a `MeshDraw` with no `material`.
-    Built on first load from the engine alone (`GeneratorBuild`,
+    Prefabs too (`FIRST_PERSON`, okami-character's), read as they are.
+    The rest is built on first load from the engine alone (`GeneratorBuild`,
     `CompileContext::detached()`), cached for the process; its shared
     files (`@materials/…`, never on disk) go into the `LoadContext`
     (`add_generated`), where content's `load` finds them too.

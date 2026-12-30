@@ -24,6 +24,7 @@ pub mod headless;
 pub mod chess;
 pub mod csg;
 pub mod fence;
+pub mod first_person;
 pub mod lights;
 pub mod notes;
 pub mod signals;
@@ -53,6 +54,7 @@ pub const EXAMPLES: &[Example] = &[
     Example { name: "chess", about: "A chess set imported from glTF, under a low sun", game: chess::game },
     Example { name: "csg", about: "A room made of boxes and a wedge: walls, a doorway, a window, a ramp", game: csg::game },
     Example { name: "fence", about: "A fence made of points and edges, and a gate with beams along its edges", game: fence::game },
+    Example { name: "first_person", about: "The first person character: stairs, a ramp, crates, a low passage", game: first_person::game },
     Example { name: "lights", about: "A sun and three coloured lamps over ridged shapes", game: lights::game },
     Example { name: "notes", about: "A twelve-key keyboard playing a melody", game: notes::game },
     Example { name: "signals", about: "A conductor's beat running along a row of cubes, all behaviours", game: signals::game },
@@ -77,6 +79,8 @@ pub fn run(name: &str, game: GameFn) -> ExitCode {
     okami_content::register(&mut registry);
     okami_visual::register(&mut registry);
     okami_sim::register_with_game(&mut registry, game);
+    // (Heard only where there's such a character.)
+    first_person::controllers(&mut registry);
     okami_editor::run_project(&project_dir(name), registry)
 }
 

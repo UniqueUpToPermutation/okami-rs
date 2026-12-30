@@ -20,6 +20,8 @@ okami-ui.workspace = true
 okami-content.workspace = true
 okami-visual.workspace = true
 okami-sim.workspace = true
+# The first person example's character.
+okami-character.workspace = true
 # The headless harness: two games playing together.
 okami-net.workspace = true
 # The scene editor's helper: `run` is it when VS Code's scene editor

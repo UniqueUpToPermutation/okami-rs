@@ -35,6 +35,7 @@ okami-preview = { path = "crates/okami-preview" }
 okami-editor = { path = "crates/okami-editor" }
 okami-geometry = { path = "crates/okami-geometry" }
 okami-net = { path = "crates/okami-net" }
+okami-character = { path = "crates/okami-character" }
 
 # Procedural macros (okami-block-derive, okami-behaviour-derive,
 # okami-material-derive). syn 2: already in the tree via

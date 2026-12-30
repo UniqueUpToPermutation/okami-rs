@@ -49,7 +49,7 @@ test("the prefabs placed lately first, then the others; never the scene itself",
 });
 
 test("a light, camera or grid is added where the click was, with its component", () => {
-  const flat = KINDS.flatMap((k) => k.items || [k]).filter((k) => !k.what.startsWith("csg_"));
+  const flat = KINDS.flatMap((k) => k.items || [k]).filter((k) => !k.what.startsWith("csg_") && k.what !== "first_person");
   for (const { what } of flat) {
     const own = components(added(ground(), { what, point: [1.23456, 0, -2] }));
     const component = { directional_light: "Light", point_light: "Light", camera: "Camera", voxel_grid: "VoxelGrid", pixel_grid: "PixelGrid" }[what];
@@ -67,6 +67,21 @@ test("a light, camera or grid is added where the click was, with its component",
   const door = added(ground(), { what: "prefab", path: "prefabs/door.prefab.toml", point });
   assert.deepStrictEqual([door.id, door.name, components(door).PrefabInstance], [1, "door", 'prefab = "prefabs/door.prefab.toml"']);
   assert.ok("error" in addAt(ground(), { what: "dragon", point, file: "x" }));
+});
+
+test("the first person character: offered where the game has it, each for another player", () => {
+  const offered = (/** @type {string[]} */ has) => menu(os.tmpdir(), null, has).kinds.some((k) => "what" in k && k.what === "first_person");
+  assert.deepStrictEqual([offered(["Camera"]), offered(["FirstPerson"])], [false, true]);
+  const scene = ground();
+  const player = added(scene, { what: "first_person", point: [1, 0, 2] });
+  assert.deepStrictEqual([player.name, components(player)], ["player 1", {
+    Transform: "translation = [1, 0, 2]",
+    PrefabInstance: 'prefab = "engine:prefabs/first_person.prefab.toml"',
+    PlayedBy: "player = 1",
+    FirstPerson: "",
+  }]);
+  const second = added(scene, { what: "first_person", point: [0, 0, 0] });
+  assert.deepStrictEqual([second.name, components(second).PlayedBy], ["player 2", "player = 2"]);
 });
 
 test("CSG: an object with a box, and boxes and wedges added to the object clicked", () => {

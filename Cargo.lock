@@ -3067,6 +3067,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "okami-character"
+version = "0.1.0"
+dependencies = [
+ "okami-behaviour",
+ "okami-block",
+ "okami-core",
+ "okami-ecs",
+ "okami-engine",
+ "okami-geometry",
+ "okami-sim",
+ "okami-visual",
+ "serde",
+]
+
+[[package]]
 name = "okami-content"
 version = "0.1.0"
 dependencies = [
@@ -3168,6 +3183,7 @@ dependencies = [
  "log",
  "okami-behaviour",
  "okami-block",
+ "okami-character",
  "okami-content",
  "okami-core",
  "okami-ecs",

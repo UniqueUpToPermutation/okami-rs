@@ -4842,3 +4842,22 @@ scene's, by the rule of 2026-12-24.
 - **Prefabs are plain `[[entity]]` tables to okami-asset**, which can't depend on okami-ecs: components are checked at load, as before.
 - **File names keep their kinds** (`.brushes.toml`, `.mesh.toml`; owner's G14): a label for views and pickers, checked against what's
   made, no longer what decides it. A prefab's generator is a `.gen.toml`, as `.prefab.toml` is a scene.
+
+## 2026-12-30: A first person character, shipped with the engine
+
+[design/first-person.md](../design/first-person.md). Owner's choices: built in rather than copied into projects;
+moving and looking before shooting; a modern feel.
+
+- **A crate of its own, `okami-character`**, over okami-sim: a game that doesn't want it doesn't register it.
+- **The engine ships prefabs** (`engine:prefabs/...`): in okami-asset's `ENGINE_FILES` with its materials, loaded by
+  whichever importer asks. Their components are registered by another crate; a prefab naming one that isn't fails to
+  load, as any does.
+- **Capturing the cursor is a wish mailed by the game**, not a setting of the window: only the scene playing knows it,
+  and the scene editor and a browser can't do it without a click.
+- **Mouse motion is an event of its own**, sent only while captured: positions stop changing then, and no game should
+  turn a camera by an uncaptured mouse by accident.
+- **`MoveKinematicBodies` outputs this step's motions** (`BODY_MOTIONS`): a camera that smooths a stair a step late jumps
+  up and back down first.
+- **Signals look by mouse units, not angles**: the sensitivity is the character's.
+- **No sprint** (owner, the same day: "I don't like sprinting in FPS games. I would prefer to just have a fast movement
+  speed"): one `speed`, 8 m/s, the first version's sprint, every way alike. Shift is free for a game.

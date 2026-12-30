@@ -1,0 +1,23 @@
+[package]
+name = "okami-character"
+description = "okami's ready-made characters: the first person one, its components, its controller and its blocks in the sim."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+okami-block.workspace = true
+# Keys and the mouse, for the controller.
+okami-core.workspace = true
+# Controllers, and asking for the cursor.
+okami-engine.workspace = true
+okami-ecs.workspace = true
+# Named by the code `#[derive(BehaviourEnum)]` writes (the signals).
+okami-behaviour.workspace = true
+# The camera, `Transform`.
+okami-visual.workspace = true
+# The sim's `Game`, kinematic bodies, the collision world.
+okami-sim.workspace = true
+# Whether there's room to stand up.
+okami-geometry.workspace = true
+serde.workspace = true

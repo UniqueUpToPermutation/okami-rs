@@ -2,7 +2,9 @@
 //! engine's functions are named, `engine:functions/lambert`): generator
 //! files every project can name without a copy in its content folder.
 //! The first load of an output builds it (no content build has it) and
-//! keeps what it made for the rest of the process.
+//! keeps what it made for the rest of the process. Prefabs too
+//! (`engine:prefabs/first_person.prefab.toml`), whose components are
+//! whichever crate's registered them.
 
 use std::{
     collections::HashMap,
@@ -12,10 +14,12 @@ use std::{
 use super::{CompileContext, ContentError, GeneratorBuild, Importer, LoadContext, split_part};
 use crate::graph::{ENGINE, GeneratorFile, Part};
 
-/// The engine's generator files, by path (without `engine:`).
+/// The engine's generator files and prefabs, by path (without `engine:`).
 pub static ENGINE_FILES: &[(&str, &str)] = &[
     ("materials/default.material.toml", include_str!("../../content/materials/default.material.toml")),
     ("materials/gltf.material.toml", include_str!("../../content/materials/gltf.material.toml")),
+    ("meshes/ball.mesh.toml", include_str!("../../content/meshes/ball.mesh.toml")),
+    ("prefabs/first_person.prefab.toml", include_str!("../../content/prefabs/first_person.prefab.toml")),
 ];
 
 /// The material every glTF scene's materials are made from (its textures
@@ -25,6 +29,9 @@ pub const GLTF_MATERIAL: &str = "engine:materials/gltf.material.toml";
 /// The default material: what a mesh with no material of its own is drawn
 /// in (a purple and orange checker).
 pub const DEFAULT_MATERIAL: &str = "engine:materials/default.material.toml";
+
+/// The first person character (okami-character), to place in a scene.
+pub const FIRST_PERSON: &str = "engine:prefabs/first_person.prefab.toml";
 
 /// Whether `path` names something embedded in the engine.
 pub fn is_engine(path: &str) -> bool {
@@ -39,6 +46,11 @@ type Made = (Arc<Vec<(String, Arc<[u8]>)>>, String);
 /// `I`: built the first time (cached), its shared files added to `cx`
 /// (a material's shader is one, loaded through `cx` by its `@` path).
 pub fn load<I: Importer>(path: &str, cx: &LoadContext) -> Result<(I::Asset, <I::Asset as crate::Asset>::Data), ContentError> {
+    let (file, part) = split_part(path);
+    // A prefab is the file itself, not something a generator in it makes.
+    if part.is_none() && super::SCENE_EXTENSIONS.iter().any(|ext| file.ends_with(&format!(".{ext}"))) {
+        return I::load(&I::compile(text_of(path, file)?.as_bytes(), &I::Params::default())?, cx);
+    }
     let (shared, target) = built(path)?;
     for (p, bytes) in shared.iter() {
         if cx.generated(p).is_none() {
@@ -49,6 +61,13 @@ pub fn load<I: Importer>(path: &str, cx: &LoadContext) -> Result<(I::Asset, <I::
     I::load(&bytes, cx)
 }
 
+/// The text of the engine's `file` (named by `path`, for the error).
+fn text_of(path: &str, file: &str) -> Result<&'static str, ContentError> {
+    let name = file.strip_prefix(ENGINE).unwrap_or(file);
+    let found = ENGINE_FILES.iter().find(|(p, _)| *p == name).map(|(_, text)| *text);
+    found.ok_or_else(|| ContentError::Invalid(format!("{path}: the engine has no file `{name}`")))
+}
+
 /// `path`'s output built, or as built before.
 fn built(path: &str) -> Result<Made, ContentError> {
     static BUILT: OnceLock<Mutex<HashMap<String, Made>>> = OnceLock::new();
@@ -57,12 +76,7 @@ fn built(path: &str) -> Result<Made, ContentError> {
         return Ok(made.clone());
     }
     let (file, part) = split_part(path);
-    let name = file.strip_prefix(ENGINE).unwrap_or(file);
-    let text = ENGINE_FILES
-        .iter()
-        .find(|(p, _)| *p == name)
-        .map(|(_, text)| *text)
-        .ok_or_else(|| ContentError::Invalid(format!("{path}: the engine has no file `{name}`")))?;
+    let text = text_of(path, file)?;
     let mut build = GeneratorBuild::new(text, CompileContext::detached(), Vec::new())?;
     let part = match part {
         Some(part) => part.split_once('.').map(|(generator, output)| Part::here(generator, output)),

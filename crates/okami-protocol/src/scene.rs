@@ -219,6 +219,9 @@ pub enum SceneCommand {
         #[serde(default)]
         repeat: bool,
     },
+    /// The mouse moved this far (in the page's pixels, y down) while the
+    /// played game has the cursor ([`SceneEvent::Capture`]).
+    Motion { dx: f32, dy: f32 },
     /// Draw frames this size (pixels).
     Resize { width: u32, height: u32 },
     /// The last frame was shown: send the next.
@@ -607,6 +610,10 @@ pub enum SceneEvent {
     /// Whether the scene is playing, said when it changes (or why it
     /// couldn't: `error` then too).
     Playing { on: bool },
+    /// Whether the played game wants the cursor captured (a first person
+    /// camera), said when it changes: a click in the viewport then does,
+    /// until Escape. Never while the view is the editor's; off when the play stops.
+    Capture { on: bool },
     /// A click in the viewport picked the file's `entity` (the one drawn
     /// there, or the file's entity it's part of: an instance of a nested
     /// scene), or nothing (`None`): the helper selected it already; the

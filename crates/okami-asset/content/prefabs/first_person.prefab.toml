@@ -1,0 +1,61 @@
+# okami's first person character (`engine:prefabs/first_person.prefab.toml`,
+# docs/design/first-person.md): a kinematic capsule, its feet at its origin,
+# with the camera at its eyes. Place it with whose it is, and set what should
+# differ on the entity placing it (a component there replaces the one here):
+#
+#   [entity.PrefabInstance]
+#   prefab = "engine:prefabs/first_person.prefab.toml"
+#   [entity.PlayedBy]
+#   player = 1
+#   [entity.FirstPerson]
+#   speed = 6.0
+#
+# The game registers okami-character for it to move (`okami_character::game`
+# and `okami_character::controllers`).
+
+[[entity]]
+name = "first person"
+[entity.Transform]
+[entity.Collider]
+shape = { capsule = { radius = 0.3, half_height = 0.6 } }
+offset = [0, 0.9, 0]
+[entity.KinematicBody]
+mass = 80.0
+[entity.FirstPerson]
+[entity.Server]
+predicted = true   # its player's input moves it at once
+
+[[entity]]
+name = "eyes"
+parent = "first person"
+[entity.Transform]
+translation = [0, 1.65, 0]
+[entity.FirstPersonEyes]
+[entity.Camera]
+near = 0.05        # closer than the capsule's side: walls aren't cut open
+
+# What the others see, turned with the view; its own player doesn't see it.
+# Put a model of your own here.
+[[entity]]
+name = "body"
+parent = "first person"
+[entity.Transform]
+[entity.FirstPersonBody]
+
+[[entity]]
+name = "torso"
+parent = "body"
+[entity.Transform]
+translation = [0, 0.9, 0]
+scale = [0.6, 1.8, 0.6]
+[entity.MeshDraw]
+mesh = "engine:meshes/ball.mesh.toml"
+
+[[entity]]
+name = "visor"
+parent = "body"
+[entity.Transform]
+translation = [0, 1.5, -0.18]
+scale = [0.34, 0.12, 0.2]
+[entity.MeshDraw]
+mesh = "engine:meshes/ball.mesh.toml"

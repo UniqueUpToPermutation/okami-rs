@@ -73,6 +73,7 @@ impl Block for ToGame {
                 for pointer in io.read(self.pointer).iter() {
                     match pointer {
                         GamePointer::Event(pointer) => events.extend(self.input.pointer(*pointer)),
+                        GamePointer::Motion { dx, dy } => events.push(self.input.motion(*dx, *dy)),
                         GamePointer::Lost => events.extend(self.input.release()),
                     }
                 }

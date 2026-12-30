@@ -444,7 +444,8 @@ editor's Parallel phase is skipped and the editor **forwards**
   (`input.rs`'s `GameInput`) turns those, the keys and the viewport's size
   into `okami_engine::input`'s `POINTER_INPUT`, `KEY_INPUT`,
   `WINDOW_INPUT`, `ALL_INPUT`, as a window does in a game (and `WINDOW_EVENTS`,
-  for the game's `controllers`, beside it); through off lets
+  for the game's `controllers`, beside it); the game asking for the cursor is said to the page (`capture`), whose
+  `motion`s are the game's; through off lets
   go of held buttons and says `Left`. `publish frame` mails the view when
   it changes (`PlayMail::View`: the play's `follow editor view` places the
   editor's camera, or copies the scene camera's lens and placement onto it) and a

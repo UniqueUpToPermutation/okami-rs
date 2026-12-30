@@ -1483,7 +1483,8 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   shell). The terminal serves the page; the next press closes it. The
   visualizers keep their view in the Debugging tab and their command.
 - **Run and debug a scene** (`sceneRun.js`, 2026-12-11): the Scene
-  panel's title bar has ▶ *Run Scene* (`okami.sceneRun`: `cargo run -p
+  panel's title bar has ▶ *Run Scene* (`okami.sceneRun`, also the scene editor's
+  toolbar button beside ▶, whose page posts `run`: `cargo run -p
   app` in a terminal) and *Debug Scene* (`okami.sceneDebug`: CodeLLDB's
   cargo launch, `vscode.debug.startDebugging`; without CodeLLDB it offers
   to install it or to run instead) for the scene the panel shows, saved

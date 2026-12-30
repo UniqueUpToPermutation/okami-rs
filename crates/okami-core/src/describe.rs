@@ -235,11 +235,12 @@ impl Describe for PointerEventKind {
         fn _check(k: PointerEventKind) {
             use PointerEventKind::*;
             match k {
-                Moved { .. } | Button { .. } | Scrolled(_) | Entered | Left => {}
+                Moved { .. } | Motion { .. } | Button { .. } | Scrolled(_) | Entered | Left => {}
             }
         }
         Shape::Enum(vec![
             variant("Moved", vec![field::<f32>("x", d), field::<f32>("y", d)]),
+            variant("Motion", vec![field::<f32>("dx", d), field::<f32>("dy", d)]),
             variant("Button", vec![field::<MouseButton>("button", d), field::<bool>("pressed", d)]),
             variant("Scrolled", vec![field::<ScrollDelta>("0", d)]),
             unit("Entered"),
@@ -331,8 +332,8 @@ mod tests {
     #[test]
     fn enums_list_variants_and_their_fields() {
         let Shape::Enum(variants) = describe::<PointerEventKind>().shape else { panic!() };
-        assert_eq!(variants[1].name, "Button");
-        assert_eq!(names(&variants[1].fields), ["button", "pressed"]);
+        assert_eq!(variants[2].name, "Button");
+        assert_eq!(names(&variants[2].fields), ["button", "pressed"]);
         let Shape::Enum(variants) = describe::<Option<u8>>().shape else { panic!() };
         assert_eq!(variants[1].fields[0].ty.name, "u8");
     }
