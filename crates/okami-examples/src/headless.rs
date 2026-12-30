@@ -277,7 +277,12 @@ impl Headless {
     /// One frame: the sim's step, content, the frame drawn. An error if a
     /// block failed.
     pub fn round(&mut self) -> Result<(), String> {
-        self.runtime.round();
+        self.round_by(|_| {})
+    }
+
+    /// [`round`](Self::round), telling `stepped` each workstream's label once its turn is over.
+    pub fn round_by(&mut self, stepped: impl FnMut(&str)) -> Result<(), String> {
+        self.runtime.round_by(stepped);
         match self.runtime.round_failures().next() {
             Some(failure) => Err(format!("{}: {}", failure.path, failure.message)),
             None => Ok(()),

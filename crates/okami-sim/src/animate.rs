@@ -1,7 +1,8 @@
 //! [`Animate`]: plays scenes' animation tracks (docs/design/timeline.md §3).
 
+use bumpalo::collections::{CollectIn, Vec};
 use okami_block::{Block, In, Io, Out, Ports};
-use okami_ecs::{Animator, Despawn, DynamicStore, Parent, Query, Store, TrackControl};
+use okami_ecs::{Animated, Animator, Despawn, DynamicStore, Parent, Query, Store, TrackControl};
 use okami_visual::Transform;
 
 use crate::{SIM_STEP, SimStep, behaviours::TimelineEnd};
@@ -69,8 +70,9 @@ impl Block for Animate {
                 continue;
             }
             let instance = parent.map(|p| p.get());
-            let mine: Vec<_> = commands.iter().filter(|c| c.instance.is_none() || c.instance == instance).collect();
-            let fired: Vec<_> = control.triggers().iter().filter(|c| c.instance.is_none() || c.instance == instance).collect();
+            let mine: Vec<_> = commands.iter().filter(|c| c.instance.is_none() || c.instance == instance).collect_in(io.scratch());
+            let fired: Vec<_> =
+                control.triggers().iter().filter(|c| c.instance.is_none() || c.instance == instance).collect_in(io.scratch());
             if !animator.moving() && mine.is_empty() && fired.is_empty() && animator.shown() {
                 continue; // nothing moves
             }
@@ -103,12 +105,12 @@ impl Block for Animate {
                 set_animators.set(entity, animator);
                 continue;
             }
-            for (target, value) in animator.values_near(|e| shown.get(e).map(|(t,)| t.rotation)) {
+            for (target, value) in animator.values_near(io.scratch(), |e| shown.get(e).map(|(t,)| t.rotation)) {
                 // A value the component refuses (checked when loaded) is skipped.
                 let Ok(value) = value else { continue };
-                match value.as_any().downcast_ref::<Transform>() {
-                    Some(transform) => transforms.set(target, *transform),
-                    None => components.set(target, value),
+                match value {
+                    Animated::Transform(transform) => transforms.set(target, transform),
+                    Animated::Other(value) => components.set(target, value),
                 }
             }
             set_animators.set(entity, animator);

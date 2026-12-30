@@ -8,6 +8,8 @@ license.workspace = true
 [dependencies]
 # The sim is a workstream of blocks (Begin, Work, End).
 okami-block.workspace = true
+# Lists in blocks' scratch memory (`Io::scratch`).
+bumpalo.workspace = true
 # The sim's world; database store makes the deltas it sends.
 okami-ecs.workspace = true
 okami-engine.workspace = true

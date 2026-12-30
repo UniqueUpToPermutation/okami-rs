@@ -12,12 +12,13 @@ use std::{
 };
 
 use atomic_refcell::{AtomicRef, AtomicRefMut};
+use bumpalo::Bump;
 
 use crate::{
     Block, BlockId, BuildError, Child, In, Inbox, Interface, InterfaceId, Message, Out, Outbox, PortHandle,
     control::{Command, Control, Garbage, RunnerQueues},
     forward::{Forwarder, Forwarding},
-    graph::{Graph, MergeStep, Slot, TargetTable, ParallelPlan},
+    graph::{Cell, Graph, MergeStep, Slot, TargetTable, ParallelPlan},
     mail::{AnyMailbox, Mailbox},
     wake::{Interrupt, Interrupter, Waited},
 };
@@ -174,7 +175,7 @@ impl Workstream {
             // Begin says to skip it (`RUN_PARALLEL`).
             Some(plan) => {
                 let (start, end) = (plan.start, plan.end);
-                run_inline(&shared, &graph.order[..start], &mut graph.blocks, &mut failed);
+                run_inline(&shared, &graph.order[..start], &mut graph.blocks, &mut graph.scratch, &mut failed);
                 let run = graph.layout.run_parallel.iter().all(|&port| {
                     let slot = graph.slots.get(graph.port_slot[port as usize] as usize);
                     slot.and_then(|s| s.try_borrow().ok().and_then(|v| v.downcast_ref::<bool>().copied())).unwrap_or(true)
@@ -182,11 +183,11 @@ impl Workstream {
                 if run && plan.parallel && !realtime {
                     run_pooled(&shared, plan, &mut graph.blocks, &mut failed);
                 } else if run {
-                    run_inline(&shared, &graph.order[start..end], &mut graph.blocks, &mut failed);
+                    run_inline(&shared, &graph.order[start..end], &mut graph.blocks, &mut graph.scratch, &mut failed);
                 }
-                run_inline(&shared, &graph.order[end..], &mut graph.blocks, &mut failed);
+                run_inline(&shared, &graph.order[end..], &mut graph.blocks, &mut graph.scratch, &mut failed);
             }
-            None => run_inline(&shared, &graph.order, &mut graph.blocks, &mut failed),
+            None => run_inline(&shared, &graph.order, &mut graph.blocks, &mut graph.scratch, &mut failed),
         }
         for (block, message) in failed {
             self.disabled.push(block);
@@ -590,10 +591,12 @@ impl Shared<'_> {
     /// Run `block`'s routine: `Some(why)` if it failed (panicked, or
     /// called [`Io::fail`]). A block with children is structure only
     /// (docs/design/scene-forest.md): its `process` is never called.
-    fn run(&self, block: usize, routine: &mut dyn Block, pooled: bool) -> Option<String> {
+    fn run(&self, block: usize, routine: &mut dyn Block, scratch: &mut Bump, pooled: bool) -> Option<String> {
         if self.layout.blocks.get(block).and_then(Option::as_ref).is_some_and(|b| !b.children.is_empty()) {
             return None;
         }
+        // Nothing of the last run is left: `scratch` was lent to it.
+        scratch.reset();
         let failure = RefCell::new(None);
         let io = Io {
             block: block as u32,
@@ -612,6 +615,7 @@ impl Shared<'_> {
             realtime: self.realtime,
             turns: self.turns,
             pooled,
+            scratch,
         };
         match catch_unwind(AssertUnwindSafe(|| routine.process(&io))) {
             Ok(()) => failure.into_inner(),
@@ -622,12 +626,18 @@ impl Shared<'_> {
 
 /// Run `order`'s blocks one after another on this thread. A block that
 /// fails is switched off (dropped here) and added to `failed`.
-fn run_inline(shared: &Shared, order: &[u32], blocks: &mut [Option<Box<dyn Block>>], failed: &mut Vec<(u32, String)>) {
+fn run_inline(
+    shared: &Shared,
+    order: &[u32],
+    blocks: &mut [Option<Box<dyn Block>>],
+    scratch: &mut Bump,
+    failed: &mut Vec<(u32, String)>,
+) {
     for &block in order {
         let block = block as usize;
         shared.merge(block);
         let Some(routine) = blocks[block].as_deref_mut() else { continue };
-        if let Some(message) = shared.run(block, routine, false) {
+        if let Some(message) = shared.run(block, routine, scratch, false) {
             blocks[block] = None;
             failed.push((block as u32, message));
         }
@@ -646,7 +656,7 @@ fn run_pooled(
 ) {
     // Move the blocks where pool threads can take them (pointers only).
     for (i, &block) in plan.blocks.iter().enumerate() {
-        *plan.cells[i].get_mut().unwrap_or_else(PoisonError::into_inner) = blocks[block as usize].take();
+        plan.cells[i].get_mut().unwrap_or_else(PoisonError::into_inner).block = blocks[block as usize].take();
         plan.remaining[i].store(plan.deps[i], Ordering::Relaxed);
     }
     let failures = Mutex::new(Vec::new());
@@ -659,7 +669,7 @@ fn run_pooled(
         }
     });
     for (i, &block) in plan.blocks.iter().enumerate() {
-        blocks[block as usize] = plan.cells[i].get_mut().unwrap_or_else(PoisonError::into_inner).take();
+        blocks[block as usize] = plan.cells[i].get_mut().unwrap_or_else(PoisonError::into_inner).block.take();
     }
     failed.extend(failures.into_inner().unwrap_or_else(PoisonError::into_inner));
 }
@@ -681,10 +691,11 @@ impl<'a> Task<'a> {
         self.shared.merge(block);
         {
             let mut cell = self.plan.cells[i].lock().unwrap_or_else(PoisonError::into_inner);
-            if let Some(routine) = cell.as_deref_mut()
-                && let Some(message) = self.shared.run(block, routine, true)
+            let Cell { block: routine, scratch } = &mut *cell;
+            if let Some(running) = routine.as_deref_mut()
+                && let Some(message) = self.shared.run(block, running, scratch, true)
             {
-                *cell = None;
+                *routine = None;
                 self.failures.lock().unwrap_or_else(PoisonError::into_inner).push((block as u32, message));
             }
         }
@@ -719,9 +730,56 @@ pub struct Io<'a> {
     turns: bool,
     /// Running on a pool thread (the Parallel phase): may not block.
     pooled: bool,
+    scratch: &'a Bump,
 }
 
 impl Io<'_> {
+    /// Memory for what this block needs only until its `process` returns: a
+    /// bump allocator (a pointer moved along a chunk), its own, all given back
+    /// at once when it next runs. The chunk is kept, so once it has grown to
+    /// what a step takes, a step allocates nothing.
+    ///
+    /// ```
+    /// use bumpalo::collections::{CollectIn, Vec};
+    /// # use okami_block::{Block, In, Io, Out, Ports};
+    /// # #[derive(Ports, Default)]
+    /// # struct Middle { #[input(name = "in")] input: In<std::vec::Vec<f32>>, #[output] out: Out<f32> }
+    /// # #[okami_block::block]
+    /// # impl Block for Middle {
+    /// fn process(&mut self, io: &Io) {
+    ///     let mut sorted: Vec<f32> = io.read(self.input).iter().copied().collect_in(io.scratch());
+    ///     sorted.sort_unstable_by(f32::total_cmp);
+    ///     *io.write(self.out) = sorted.get(sorted.len() / 2).copied().unwrap_or_default();
+    /// }
+    /// # }
+    /// ```
+    ///
+    /// What's in it can't be kept: it borrows from `io`, so putting it in the
+    /// block, an output or a message doesn't compile.
+    ///
+    /// ```compile_fail
+    /// # use okami_block::{Block, Io, Ports};
+    /// #[derive(Ports, Default)]
+    /// struct Keeps { #[state] last: Option<&'static u32> }
+    /// #[okami_block::block]
+    /// impl Block for Keeps {
+    ///     fn process(&mut self, io: &Io) {
+    ///         self.last = Some(io.scratch().alloc(1));
+    ///     }
+    /// }
+    /// ```
+    ///
+    /// For lists built and dropped in a step; an output or a message goes on
+    /// reusing its own buffer. Values put in it with `alloc` aren't dropped
+    /// (bumpalo's `Vec` drops its own). It's for one thread: work given to
+    /// `rayon` needs memory of its own, kept by the block. Not on a real-time
+    /// workstream (it panics, so the block is switched off): the first steps
+    /// allocate.
+    pub fn scratch(&self) -> &Bump {
+        assert!(!self.realtime, "Io::scratch on a real-time workstream: it allocates until it has grown (keep a buffer)");
+        self.scratch
+    }
+
     /// Read an input: the linked output's value, the merged inputs, or the
     /// knob's value.
     pub fn read<T: 'static>(&self, input: In<T>) -> AtomicRef<'_, T> {

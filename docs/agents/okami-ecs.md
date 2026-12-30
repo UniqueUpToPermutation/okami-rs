@@ -197,6 +197,9 @@ blocks, port marks, order edges and `MergeMode::Drain`
   `Transform`), so a blended rotation keeps its way round rather than
   flipping to the short way mid-blend (state-machines.md §3). `TrackControl::fire`
   queues a `TriggerCommand`.
+  `values_near` works in the caller's scratch memory (`Io::scratch`) and gives
+  `Animated`: a `Transform` made straight from its samples (`Group::transform`,
+  the same to the last digit as through TOML, which is tested), others boxed.
 - `dump.rs`: `dump_world(world, registry, keep) -> Dump { text, warnings }`:
   every entity `keep` takes as an `[[entity]]`, parents first (depth first),
   names from `Name` made unique (`wall.2`; `entity.<n>` without one),

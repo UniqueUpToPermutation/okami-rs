@@ -105,6 +105,9 @@ web-sys = "0.3"
 # `Instant` in the browser, where std's panics (okami-core's `Instant`); the
 # one winit uses there.
 web-time = "1"
+# Bump allocators: a block's scratch memory (`Io::scratch`). `collections`:
+# its own Vec and String, since std's can't be given an allocator yet.
+bumpalo = { version = "3.20", features = ["collections"] }
 # Tests only: abort if the audio path allocates.
 assert_no_alloc = "1.1"
 # PNG only: the full default feature set compiles a dozen codecs.

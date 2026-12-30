@@ -574,7 +574,7 @@ fn animator(
                     .find(|(name, _)| *name == component)
                     .and_then(|(_, value)| value.as_table().cloned())
                     .unwrap_or_default();
-                groups.push(Group { target: entity, component, base, make, tracks: vec![(index, field)] });
+                groups.push(Group::new(entity, component, base, make, vec![(index, field)]));
             }
         }
         kept.push(track);

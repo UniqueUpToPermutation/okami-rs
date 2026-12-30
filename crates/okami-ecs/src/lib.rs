@@ -104,7 +104,7 @@ mod tags;
 mod wire;
 mod world;
 
-pub use animation::{Animator, InstanceTracks, Playback, TrackAction, TrackCommand, TrackControl, TrackControlLinks, TriggerCommand};
+pub use animation::{Animated, Animator, InstanceTracks, Playback, TrackAction, TrackCommand, TrackControl, TrackControlLinks, TriggerCommand};
 pub use behaviour::Behaviour;
 pub use blocks::{DatabaseLoad, DatabaseStore, EcsParallel, phased};
 pub use changed::Changed;

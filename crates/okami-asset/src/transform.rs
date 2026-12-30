@@ -74,6 +74,17 @@ impl Transform {
         self.with_scale(Vec3::splat(scale))
     }
 
+    /// The rotation a file's quaternion means: turned into a unit one, but one written by a program is one already, and
+    /// stays so to the last digit (others playing compare them).
+    pub fn rotation_from_file(q: Quat) -> Quat {
+        if (q.length_squared() - 1.0).abs() < 1e-6 { q } else { q.normalize() }
+    }
+
+    /// The rotation a file's `rotation_degrees` means: Euler angles, X then Y then Z.
+    pub fn rotation_from_degrees(d: Vec3) -> Quat {
+        Quat::from_euler(EulerRot::XYZ, d.x.to_radians(), d.y.to_radians(), d.z.to_radians())
+    }
+
     pub fn to_matrix(&self) -> Mat4 {
         Mat4::from_scale_rotation_translation(self.scale, self.rotation, self.translation)
     }
@@ -123,12 +134,8 @@ impl TryFrom<TransformFile> for Transform {
     fn try_from(file: TransformFile) -> Result<Self, String> {
         let rotation = match (file.rotation, file.rotation_degrees) {
             (Some(_), Some(_)) => return Err("give `rotation` or `rotation_degrees`, not both".into()),
-            // One written by a program is one already, and stays so to the last digit (others playing compare them).
-            (Some(q), None) if (q.length_squared() - 1.0).abs() < 1e-6 => q,
-            (Some(q), None) => q.normalize(),
-            (None, Some(d)) => {
-                Quat::from_euler(EulerRot::XYZ, d.x.to_radians(), d.y.to_radians(), d.z.to_radians())
-            }
+            (Some(q), None) => Self::rotation_from_file(q),
+            (None, Some(d)) => Self::rotation_from_degrees(d),
             (None, None) => Quat::IDENTITY,
         };
         let scale = match file.scale {

@@ -4858,3 +4858,24 @@ The owner asked for a second depth buffer, so fog works with a weapon's layer
   on the CPU.
 - **Not a second `post`** before the weapon (O4), which would leave weapons out
   of the fog altogether; it may still come for effects that should.
+
+## 2026-12-30: Scratch memory for blocks, not a bump allocator for everything
+
+The owner asked for each workstream to use a bump allocator for all allocations
+of a run, for predictable steps.
+
+- **Only what a block asks for** (`Io::scratch`), not every allocation: some of
+  what a step allocates outlives it (mail, components; 10–15% was freed in a
+  later round), and wgpu and rayon choose their own. Redirecting the program's
+  allocator would leave those pointing into reset memory.
+- **A block's own**, not the workstream's: blocks run in parallel, and a shared
+  one would need a lock. Lifetimes make keeping any of it a compile error.
+- **Outputs and mail** go on reusing their buffers.
+- **Used where lists grew with the scene**: animated values, behaviours' waves.
+  An animated `Transform` is also made without going by TOML, which was most of
+  it (`static_mesh`: 329 allocations a sim step to 95).
+- **A limit in a test** for every example's sim step
+  (`okami-examples/tests/allocations.rs`), so it stays so. Not the renderer's:
+  most are wgpu's, and differ by driver.
+- **Not done**: rayon's one per Parallel block (about 50 a step), and
+  components behaviours set, made through TOML each step.
