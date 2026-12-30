@@ -14,7 +14,8 @@
 //            ──animation_edit { edit }───────▶ `animation`
 //            ──fps { fps }───────────────────▶ `fps`
 //            ──undo · redo───────────────────▶ the scene editor's undo
-//            ◀─scene { file, text, time, animation } · clear── whenever the editor or its scene changes (`text`: its tracks and animations)
+//            ◀─scene { file, text, time, animation, marks } · clear── whenever the editor or its scene changes
+//                (`text`: its tracks and animations; `marks`: which fields are colours or have a range, from the helper)
 "use strict";
 
 const vscode = require("vscode");
@@ -63,7 +64,7 @@ function attach(view, log) {
       return;
     }
     const file = path.basename(editor.document.uri.fsPath);
-    post({ type: "scene", file, text: sceneEditor.partsOf(editor.document, PARTS), time: editor.time, animation: editor.animation });
+    post({ type: "scene", file, text: sceneEditor.partsOf(editor.document, PARTS), time: editor.time, animation: editor.animation, marks: editor.fieldMarks });
     // What the content browser asked to see, once this scene is shown.
     const asked = ready ? sceneParts.take("animation", editor.document.uri.fsPath) : null;
     if (asked !== null) post({ type: "show", name: asked });

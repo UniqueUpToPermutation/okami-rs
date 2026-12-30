@@ -420,6 +420,20 @@ pub fn tool_fields() -> BTreeMap<String, Vec<String>> {
         .collect()
 }
 
+/// For each component that has them, what its fields' numbers mean
+/// (`ComponentRegistry::set_mark`): the Timeline draws them by it.
+pub fn field_marks() -> okami_protocol::scene::FieldMarks {
+    use okami_protocol::scene::FieldMark;
+    let registry = okami_ecs::ComponentRegistry::global().read().unwrap_or_else(|p| p.into_inner());
+    let told = |mark| match mark {
+        okami_ecs::FieldMark::Color => FieldMark::Color,
+        okami_ecs::FieldMark::Range { min, max } => FieldMark::Range { min, max },
+    };
+    let marks = |name| registry.marks(name).into_iter().map(|(field, mark)| (field, told(mark))).collect();
+    let all = registry.names().into_iter().map(|name| (name.to_owned(), marks(name)));
+    all.filter(|(_, fields): &(_, BTreeMap<_, _>)| !fields.is_empty()).collect()
+}
+
 /// For each component that has them, its fields of collision layers
 /// (`okami_sim::CollisionLayers`, found by `field_types`): Properties
 /// edits them as a set of the project's layers.

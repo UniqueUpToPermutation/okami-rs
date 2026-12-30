@@ -66,6 +66,7 @@ impl Block for Hello {
                 choices: crate::choices(),
                 defaults: crate::defaults(),
                 tool_fields: crate::tool_fields(),
+                field_marks: crate::field_marks(),
                 voxel_kinds: self.voxel_kinds.kinds.clone(),
                 voxel_icons: self.voxel_kinds.icons.clone(),
                 voxel_sets: self.voxel_kinds.sets.clone(),

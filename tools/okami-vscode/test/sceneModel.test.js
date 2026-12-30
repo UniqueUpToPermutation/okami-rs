@@ -147,6 +147,12 @@ test("fields of collision layers are given the project's; those a tool writes ar
   const grid = model.entityModel(scene([["grid", null, { VoxelGrid: 'cell = [1, 1, 1]\nchunk = [8, 8, 8]\npalette = { 1 = "block" }\ncells = "AQgAAA"' }]]), 0);
   assert.deepEqual(model.withoutToolFields(grid, { VoxelGrid: ["palette", "cells"] }).components[0].fields.map((f) => f.key), ["cell", "chunk"]);
   assert.deepEqual(model.withoutToolFields(grid, {}), grid);
+
+  // One the helper says is a colour is told so; a range changes nothing here.
+  const lamp = model.entityModel(scene([["lamp", null, { Lamp: "glow = [1, 0, 0]\npower = 2" }]]), 0);
+  const marked = model.withColors(lamp, { Lamp: { glow: { kind: "color" }, power: { kind: "range", min: 0, max: 5 } } });
+  assert.deepEqual(marked.components[0].fields.map((f) => f.color), [true, undefined]);
+  assert.deepEqual(model.withColors(lamp, {}), lamp);
 });
 
 test("an entity a brush made, and an override with what its brush made, dimmed", () => {

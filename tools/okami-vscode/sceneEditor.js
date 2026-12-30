@@ -88,6 +88,7 @@ const PLAYING = "The scene is playing: stop it (■ in the scene editor's toolba
  *   behaviourBlocks: any[] | null,
  *   tags: string[],
  *   signals: {name: string, doc?: string}[] | null,
+ *   fieldMarks: import("./sceneModel").FieldMarks,
  *   gameEnums: Record<string, {name: string, doc?: string}[]> | null,
  *   componentFields: Record<string, string[]>,
  * }} SceneEditor
@@ -456,6 +457,7 @@ function attach(context, panel, document, dir, rel, file, log) {
     behaviourBlocks: null,
     tags: [],
     signals: null,
+    fieldMarks: {},
     gameEnums: null,
     componentFields: {},
   };
@@ -536,7 +538,7 @@ function attach(context, panel, document, dir, rel, file, log) {
       type: "entity",
       source: source.key,
       model: model && {
-        ...sceneModel.withLayers(withChoices(sceneModel.withEffects(sceneModel.withoutToolFields(model, toolFields), effects, file), choices), layerFields, collisionLayers),
+        ...sceneModel.withLayers(withChoices(sceneModel.withEffects(sceneModel.withColors(sceneModel.withoutToolFields(model, toolFields), editor.fieldMarks), effects, file), choices), layerFields, collisionLayers),
         file: path.basename(file),
         scene: file,
         available: components,
@@ -603,6 +605,7 @@ function attach(context, panel, document, dir, rel, file, log) {
             editor.tags = Array.isArray(event.tags) ? event.tags : [];
             editor.signals = Array.isArray(event.signals) ? event.signals : null;
             editor.gameEnums = event.game_enums ?? null;
+            editor.fieldMarks = event.field_marks && typeof event.field_marks === "object" ? event.field_marks : {};
             editor.componentFields = Object.fromEntries(
               components.map((c) => [c, (Array.isArray(defaults[c]) ? defaults[c] : []).map((/** @type {any} */ d) => d.field)]),
             );

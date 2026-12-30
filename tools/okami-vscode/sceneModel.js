@@ -177,6 +177,26 @@ function withoutToolFields(model, toolFields) {
 }
 
 /**
+ * What fields' numbers mean, by component and field, as the helper's
+ * `ready` gives them (`field_marks`).
+ * @typedef {Record<string, Record<string, { kind: string, min?: number, max?: number }>>} FieldMarks
+ */
+
+/**
+ * `model` with each field marked a colour saying so (`color`), for a swatch.
+ * @template {{ components: { name: string, fields: { key: string }[] }[] }} M
+ * @param {M} model @param {FieldMarks} marks @returns {M}
+ */
+function withColors(model, marks) {
+  const components = model.components.map((component) => {
+    const marked = marks[component.name];
+    if (!marked) return component;
+    return { ...component, fields: component.fields.map((f) => (marked[f.key]?.kind === "color" ? { ...f, color: true } : f)) };
+  });
+  return { ...model, components };
+}
+
+/**
  * The helper's collision layers (`{ names, hits }`), checked.
  * @param {any} info @returns {{ names: string[], hits: Record<string, string[]> }}
  */
@@ -493,6 +513,7 @@ module.exports = {
   behaviourInfo,
   behaviourRuns,
   withoutToolFields,
+  withColors,
   layersInfo,
   withLayers,
   withEffects,

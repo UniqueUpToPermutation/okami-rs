@@ -151,6 +151,22 @@ pub fn register_components(registry: &mut ComponentRegistry) -> Result<(), Compo
         let table = toml::from_str(defaults).map_err(|e| ComponentError::Invalid { name: (*name).into(), message: e.to_string() })?;
         registry.set_defaults(name, table)?;
     }
+    // What editors draw them by (the Timeline's curves and gradients).
+    for (name, field) in [
+        ("MeshDraw", "color"),
+        ("SkinnedDraw", "color"),
+        ("SpriteDraw", "color"),
+        ("TextDraw", "color"),
+        ("Light", "color"),
+        ("Ambient", "color"),
+        ("EditorIcon", "color"),
+    ] {
+        registry.set_color(name, field)?;
+    }
+    // (Only where there's an end to it: a light's intensity has none.)
+    registry.set_range("Camera", "fov_y", 0.0..=std::f32::consts::PI)?;
+    registry.set_range("SpriteDraw", "anchor", 0.0..=1.0)?;
+    registry.set_range("SpriteDraw", "uv_rect", 0.0..=1.0)?;
     Ok(())
 }
 

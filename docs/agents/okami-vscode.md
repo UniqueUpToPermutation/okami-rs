@@ -1747,7 +1747,14 @@ Design: [design/timeline.md](../design/timeline.md) §5.
   under the content browser); `webviewHtml(…, "timeline")` runs
   `TimelineApp`. It follows `sceneEditor.currentEditor()` (its
   `onDidChange`: another editor, or its text changed) and posts
-  `scene { file, text, time, animation }` or `clear`.
+  `scene { file, text, time, animation, marks }` or `clear`.
+- **Curves and gradients** (design T12): `graph(track, clip, marks)` says how a
+  lane shows its track (`Graph::Curve { min, max }`, the field's range, else a number's lowest and highest in the clip;
+  `Graph::Gradient`), `draw_graph` samples it every other pixel and just
+  before and at each key (a constant key's jump). `marks` is the helper's
+  `ready { field_marks }`, kept as `editor.fieldMarks`; Properties gets the
+  colours as `Field::color` (`sceneModel.withColors`). While a key is
+  dragged the track drawn is `dragged(…)`.
 - **Reads only.** `read` parses the text as a `toml::Table`, each `track`
   item into an okami-animation `Track` (then `check`), keeping its
   animation, entity and field even when it fails, so a broken track is a

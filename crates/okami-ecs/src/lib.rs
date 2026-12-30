@@ -117,7 +117,7 @@ pub use marks::{Client, PlayedBy, Role, Server, SpawnedBy};
 pub use hierarchy::{Children, Disabled, Editing, Hidden, Name, Parent, ParentQuery, PropagateTransforms, WorldTransform, propagate_transforms, scene_of};
 pub use query::{AssetView, Assets, ByScene, Query, QueryData, QueryView, Term, With, Without};
 pub use dump::{Dump, dump_world};
-pub use registry::{ComponentError, ComponentRegistry, DynamicValue, MakeFn, RemoveFn, WriteFn};
+pub use registry::{ComponentError, ComponentRegistry, FieldMark, DynamicValue, MakeFn, RemoveFn, WriteFn};
 pub use prefab::{MAX_PREFAB_DEPTH, PrefabInstance, Prefab, PrefabBackend, PrefabUploader, PrefabEntity, PrefabIndex, PrefabImporter, PrefabParams};
 pub use snapshot::Snapshot;
 pub use state::{Corrected, SceneChanges, SharedName, SharedNames, StateReader, StateWriter};

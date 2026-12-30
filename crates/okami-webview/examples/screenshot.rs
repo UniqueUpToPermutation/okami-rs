@@ -158,7 +158,12 @@ fn main() {
         "timeline" => {
             let mut app = TimelineApp::new();
             let file = std::path::Path::new(input).file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
-            app.receive(&serde_json::json!({ "type": "scene", "file": file, "text": json, "time": 0.5 }).to_string());
+            // The engine's own marks (some of them): the helper says them all.
+            let marks = serde_json::json!({
+                "Light": { "color": { "kind": "color" } },
+                "SpriteDraw": { "anchor": { "kind": "range", "min": 0, "max": 1 } },
+            });
+            app.receive(&serde_json::json!({ "type": "scene", "file": file, "text": json, "time": 0.5, "marks": marks }).to_string());
             View::Timeline(Box::new(app))
         }
         "machines" => {

@@ -479,6 +479,10 @@ pub enum SceneEvent {
         /// show them.
         #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
         tool_fields: BTreeMap<String, Vec<String>>,
+        /// For each component that has them, what its fields' numbers mean
+        /// (a colour, a range): the Timeline draws them by it.
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        field_marks: FieldMarks,
         /// The game's voxel brush types: what the painting tool offers.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         voxel_kinds: Vec<String>,
@@ -874,6 +878,19 @@ pub struct EffectInfo {
     pub rate: String,
     /// What an emitter's `values` can set, each at the effect's own value.
     pub values: Vec<FieldDefault>,
+}
+
+/// Components' marked fields, by component and field ([`SceneEvent::Ready`]).
+pub type FieldMarks = BTreeMap<String, BTreeMap<String, FieldMark>>;
+
+/// What a field's numbers mean (okami-ecs's `FieldMark`).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum FieldMark {
+    /// A colour: linear RGB or RGBA.
+    Color,
+    /// Normally from `min` to `max`.
+    Range { min: f32, max: f32 },
 }
 
 /// A component field's default ([`SceneEvent::Ready`]).

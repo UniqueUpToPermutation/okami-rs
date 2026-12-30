@@ -128,6 +128,9 @@ pub struct Field {
     /// As written in the file.
     #[serde(default)]
     pub text: String,
+    /// Marked a colour (`ComponentRegistry::set_color`): a swatch, whatever its name.
+    #[serde(default)]
+    pub color: bool,
     /// The words it may take (an enum's, from the helper): a drop-down.
     #[serde(default)]
     pub choices: Vec<String>,
@@ -588,6 +591,7 @@ impl EntityView {
                             value: own.cloned().or_else(|| variable.value.clone()),
                             // A number is written like the graph's (2.0, not 2).
                             text: own.filter(|v| !v.is_number()).map_or_else(|| variable.text.clone(), |v| v.to_string()),
+                            color: false,
                             choices: Vec::new(),
                             animated: false,
                             default: own.is_none(),
@@ -772,7 +776,7 @@ fn editor(ui: &mut Ui, field: &Field) -> Option<Value> {
             let mut values: Vec<f64> = items.iter().map(|v| v.as_f64().unwrap_or(0.0)).collect();
             let mut changed = false;
             ui.horizontal(|ui| {
-                let color = is_color(&field.key) && values.len() >= 3;
+                let color = (field.color || is_color(&field.key)) && values.len() >= 3;
                 if color {
                     changed |= color_button(ui, &mut values);
                 }
@@ -812,7 +816,7 @@ fn written_as_float(text: &str) -> bool {
 }
 
 /// `color`, `base_colour`, `tint_color`.
-fn is_color(key: &str) -> bool {
+pub(crate) fn is_color(key: &str) -> bool {
     let key = key.to_ascii_lowercase();
     key.contains("color") || key.contains("colour")
 }

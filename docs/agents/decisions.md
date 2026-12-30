@@ -4752,3 +4752,14 @@ face against the old build on 6,000 random solids.
   within the step they'd have to be handed on by tag, and nothing needs that yet.
 - **Not built:** painting point and edge numbers in the editor, listing their
   types there, and global brushes of a game's own over mesh data.
+
+## 2026-12-30: Curves and gradients in the Timeline
+
+- **Owner:** fields marked with a finite range show their curve "as one might see an automation curve in a DAW"; colours a gradient.
+  Then: every single number does, over "the range of the quantity over the animation. But if range is set, then it should use that range"
+  ([timeline](../design/timeline.md) T12).
+- **Nothing was marked before**, so the marks are new: in the component registry (`set_range`, `set_color`), beside its other hints for
+  editors, and as `#[range]` and `#[color]` on a behaviour's fields.
+- Agent's choices: **a range is for showing, not a limit** (a light may be brighter than 10), so Properties doesn't hold a value to it;
+  a curve outside its range is drawn at the lane's edge. RGB counts as a colour too (`Light.color`). The engine's own ranges are only where there's a natural
+  end: `Camera.fov_y` 0–π, `SpriteDraw`'s `anchor` and `uv_rect` 0–1.

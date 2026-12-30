@@ -14,6 +14,11 @@
 //! - Click a key to select it (its time, value and interpolation in the
 //!   bar, edited there); drag it in time; Delete removes it. Double-click a
 //!   row to key its value there.
+//! - A number shows its curve, in a taller row with its keys on it, over the
+//!   range its field is marked with (`ComponentRegistry::set_range`) or what
+//!   it goes through in the animation; so does a vector with a range, a line
+//!   per number. A colour shows its gradient. Other fields show how each key
+//!   goes on to the next.
 //! - The names column's edge drags to widen it. Ctrl+scroll zooms,
 //!   Shift+scroll pans; ⛶ fits the animation.
 //!
@@ -24,7 +29,7 @@
 //! same code keys from Properties and the gizmo, into this animation):
 //!
 //! ```text
-//! extension ──scene { file, text, time, animation } · clear──▶ Timeline
+//! extension ──scene { file, text, time, animation, marks } · clear──▶ Timeline
 //!           ◀──time { seconds, animation } · track_edit { edit } · key { edit }
 //!              · animation_edit { edit } · fps { fps } · undo · redo──
 //! ```
@@ -36,6 +41,7 @@ use egui::{Align2, Color32, FontId, Pos2, Rect, RichText, Sense, Shape, Stroke, 
 use okami_animation::{Animation, Clip, DEFAULT_FPS, Interpolation, Key, MAIN, Part, Sample, TimelineSettings, Track, Tracks, Value as TrackValue, degrees_near,
     edit::{AnimationEdit, KeyEdit, TrackEdit, TrackEditKind},
 };
+use okami_protocol::scene::{FieldMark, FieldMarks};
 use okami_ui::icons;
 use serde::{Deserialize, Serialize};
 
@@ -43,6 +49,8 @@ use crate::history::{self, HistoryRequest};
 
 /// A row's height, the ruler's too.
 const ROW: f32 = 22.0;
+/// The height of a row showing a curve.
+const CURVE_ROW: f32 = 52.0;
 /// The names column's width, until dragged.
 const NAMES: f32 = 230.0;
 /// A key's mark: its half size.
@@ -61,6 +69,9 @@ pub enum TimelineMessage {
         time: f32,
         #[serde(default)]
         animation: Option<String>,
+        /// Which components' fields are colours or have a range.
+        #[serde(default)]
+        marks: FieldMarks,
     },
     /// No scene editor is open.
     Clear,
@@ -150,6 +161,61 @@ pub(crate) fn read(text: &str) -> Result<Read, String> {
         clip.length = clip.animation.length.unwrap_or(end);
     }
     Ok(Read { rows, clips, fps: tracks.fps() })
+}
+
+/// What a track's lane shows its values as.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Graph {
+    /// A line per number, from `min` at the lane's bottom to `max` at its top
+    /// (the same: it never changes, a line in the middle).
+    Curve { min: f32, max: f32 },
+    /// Its colours, over time.
+    Gradient,
+}
+
+/// How `track`, one of `clip`'s, is shown; `None`: only its keys. A field
+/// marked with a range, over exactly that; any other number, over what it
+/// goes through in the animation. A colour is one marked, or called one (as
+/// in Properties).
+fn graph(track: &Track, clip: Option<&Clip>, marks: &FieldMarks) -> Option<Graph> {
+    let first = track.keys.first()?.value?;
+    if first.as_bool().is_some() {
+        return None;
+    }
+    let (component, field) = track.field.split_once('.')?;
+    let mark = marks.get(component).and_then(|fields| fields.get(field));
+    if let Some(&FieldMark::Range { min, max }) = mark {
+        return Some(Graph::Curve { min, max });
+    }
+    if first.is_number() {
+        // Between two keys it's never outside them, so its ends are at keys,
+        // or where the animation is cut off.
+        let length = clip.map_or(track.end(), |c| c.length);
+        let at_ends = [0.0, length].map(|t| track.sample(t, clip.and_then(Clip::cycle)).and_then(|s| s.value()));
+        let keys = track.keys.iter().filter(|k| k.time <= length).map(|k| k.value);
+        let numbers = keys.chain(at_ends).flatten().map(|v| v.as_slice()[0]).filter(|v| v.is_finite());
+        let (min, max) = numbers.fold((f32::INFINITY, f32::NEG_INFINITY), |(low, high), v| (low.min(v), high.max(v)));
+        return (min <= max).then_some(Graph::Curve { min, max });
+    }
+    ((mark.is_some() || crate::entity::is_color(field)) && first.len() >= 3).then_some(Graph::Gradient)
+}
+
+/// `track` as it is with key `key` dragged to `time`: a key already there
+/// replaced, as letting go of it will.
+fn dragged(track: &Track, key: usize, time: f32) -> Track {
+    let mut track = track.clone();
+    let mut moved = track.keys.remove(key);
+    moved.time = time;
+    track.keys.retain(|k| (k.time - time).abs() > 1e-4);
+    let at = track.keys.partition_point(|k| k.time < time);
+    track.keys.insert(at, moved);
+    track
+}
+
+/// A colour's numbers (linear) as the screen shows them.
+fn screen_color(value: TrackValue) -> Color32 {
+    let channel = |i: usize| value.as_slice().get(i).map_or(1.0, |v| v.clamp(0.0, 1.0));
+    egui::Rgba::from_rgba_unmultiplied(channel(0), channel(1), channel(2), channel(3)).into()
 }
 
 /// The gap between the ruler's numbers.
@@ -262,6 +328,8 @@ pub struct TimelineApp {
     window: Window,
     /// Fit the window to the animation next frame (a new file or animation).
     fit: bool,
+    /// Which fields are colours or have a range (the helper's; none yet: empty).
+    marks: FieldMarks,
     outgoing: Vec<String>,
 }
 
@@ -288,6 +356,7 @@ impl Default for TimelineApp {
             names_width: NAMES,
             window: Window { start: 0.0, px_per_s: 100.0 },
             fit: true,
+            marks: FieldMarks::new(),
             outgoing: Vec::new(),
         }
     }
@@ -302,7 +371,8 @@ impl TimelineApp {
     pub fn receive(&mut self, json: &str) {
         let Ok(message) = serde_json::from_str::<TimelineMessage>(json) else { return };
         match message {
-            TimelineMessage::Scene { file, text, time, animation } => {
+            TimelineMessage::Scene { file, text, time, animation, marks } => {
+                self.marks = marks;
                 let new_file = self.file.as_ref() != Some(&file);
                 if new_file {
                     self.track = None;
@@ -988,7 +1058,9 @@ impl TimelineApp {
 
     /// Track `i`'s row: its name and delete button, then its lane of keys.
     fn row(&mut self, ui: &mut Ui, i: usize, row: &Row, width: f32, lanes_left: f32, lanes_width: f32) {
-        let (rect, _) = ui.allocate_exact_size(vec2(width, ROW), Sense::hover());
+        let graph = row.track.as_ref().ok().and_then(|t| graph(t, self.clip(), &self.marks));
+        let height = if matches!(graph, Some(Graph::Curve { .. })) { CURVE_ROW } else { ROW };
+        let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
         let names = Rect::from_min_max(rect.min, pos2(lanes_left, rect.bottom()));
         let lane = Rect::from_min_max(pos2(lanes_left, rect.top()), pos2(lanes_left + lanes_width, rect.bottom()));
         let selected = self.track == Some(i);
@@ -1048,6 +1120,11 @@ impl TimelineApp {
             }
             return;
         };
+        if let Some(graph) = graph {
+            // As it will be, while a key is dragged.
+            let moved = self.drag.filter(|d| d.track == i && d.key < track.keys.len()).map(|d| dragged(track, d.key, d.time));
+            self.draw_graph(&painter, lane, moved.as_ref().unwrap_or(track), graph, &visuals);
+        }
         self.shade_past_end(&painter, lane, &visuals);
         let mid = lane.center().y;
         // Double-click: a key of the track's own value there.
@@ -1065,7 +1142,8 @@ impl TimelineApp {
         }
         // How each key goes on to the next: a thin line (linear), a bar
         // (constant: held); smooth, nothing.
-        for (a, b) in track.keys.iter().zip(track.keys.iter().skip(1)) {
+        // (A curve or a gradient shows that itself.)
+        for (a, b) in track.keys.iter().zip(track.keys.iter().skip(1)).filter(|_| graph.is_none()) {
             let (xa, xb) = (self.window.x(lane, a.time), self.window.x(lane, b.time));
             let color = visuals.weak_text_color();
             let switch = a.value.is_some_and(|v| v.as_bool().is_some());
@@ -1083,7 +1161,12 @@ impl TimelineApp {
         for (k, key) in track.keys.iter().enumerate() {
             let dragging = self.drag.filter(|d| d.track == i && d.key == k);
             let time = dragging.map_or(key.time, |d| d.time);
-            let center = pos2(self.window.x(lane, time), mid);
+            // On its curve, if there's one (of several, in the middle).
+            let y = match (graph, key.value) {
+                (Some(Graph::Curve { min, max }), Some(value)) if value.is_number() => curve_y(lane, value.as_slice()[0], min, max),
+                _ => mid,
+            };
+            let center = pos2(self.window.x(lane, time), y);
             let hit = Rect::from_center_size(center, Vec2::splat(MARK * 2.0 + 4.0));
             let response = ui.interact(hit, ui.make_persistent_id(("key", i, k)), Sense::click_and_drag());
             if response.clicked() || response.drag_started() {
@@ -1116,6 +1199,102 @@ impl TimelineApp {
             let on = selected && self.key == Some(k);
             let fill = if on { visuals.selection.stroke.color } else if response.hovered() { visuals.strong_text_color() } else { visuals.text_color() };
             mark(&painter, center, fill, visuals.extreme_bg_color);
+        }
+    }
+
+    /// `track`'s values over `lane`, from the animation's start on, as they
+    /// play (`Track::sample`): past its last key, the last's.
+    fn draw_graph(&self, painter: &egui::Painter, lane: Rect, track: &Track, graph: Graph, visuals: &egui::Visuals) {
+        let left = lane.left().max(self.window.x(lane, 0.0));
+        if left >= lane.right() {
+            return;
+        }
+        // Every other pixel, and at each key just before it and on it: a
+        // constant one's value jumps at the next.
+        let mut times: Vec<f32> = (0..=((lane.right() - left) / 2.0).ceil() as usize)
+            .map(|n| self.window.time(lane, (left + n as f32 * 2.0).min(lane.right())).max(0.0))
+            .collect();
+        let (from, to) = (times[0], times[times.len() - 1]);
+        let before = 0.01 / self.window.px_per_s;
+        times.extend(track.keys.iter().flat_map(|k| [k.time - before, k.time]).filter(|t| (from..=to).contains(t)));
+        times.sort_by(f32::total_cmp);
+        let cycle = self.clip().and_then(Clip::cycle);
+        let samples: Vec<(f32, TrackValue)> = times
+            .into_iter()
+            .filter_map(|t| Some((self.window.x(lane, t), track.sample(t, cycle)?.value()?)))
+            .collect();
+        match graph {
+            Graph::Curve { min, max } => {
+                let numbers = samples.first().map_or(0, |(_, v)| v.len());
+                let line = |n: usize| -> Vec<Pos2> { samples.iter().map(|(x, v)| pos2(*x, curve_y(lane, v.as_slice()[n], min, max))).collect() };
+                // One number: filled under it. Several: x, y, z and w, each its own colour.
+                if numbers == 1 {
+                    let color = visuals.hyperlink_color;
+                    let points = line(0);
+                    let mut fill = egui::Mesh::default();
+                    strip(&mut fill, points.iter().map(|p| (p.x, p.y, lane.bottom(), color.gamma_multiply(0.18))));
+                    painter.add(fill);
+                    painter.add(Shape::line(points, Stroke::new(1.5, color)));
+                } else {
+                    for n in 0..numbers {
+                        painter.add(Shape::line(line(n), Stroke::new(1.5, NUMBERS[n % NUMBERS.len()])));
+                    }
+                }
+                // Its ends, at the right: fitted, the animation leaves room there.
+                let ends = [(max, lane.top() + 1.0, Align2::RIGHT_TOP), (min, lane.bottom() - 1.0, Align2::RIGHT_BOTTOM)];
+                for (value, y, align) in ends.into_iter().take(if min < max { 2 } else { 1 }) {
+                    painter.text(pos2(lane.right() - 4.0, y), align, trim(value), FontId::proportional(9.0), visuals.weak_text_color());
+                }
+            }
+            Graph::Gradient => {
+                let area = Rect::from_min_max(pos2(left, lane.top() + 2.0), pos2(lane.right(), lane.bottom() - 2.0));
+                // See-through: over a checkerboard.
+                if track.keys.iter().filter_map(|k| k.value).any(|v| v.as_slice().get(3).is_some_and(|a| *a < 1.0)) {
+                    checkerboard(painter, area);
+                }
+                let mut mesh = egui::Mesh::default();
+                strip(&mut mesh, samples.iter().map(|(x, v)| (*x, area.top(), area.bottom(), screen_color(*v))));
+                painter.add(mesh);
+            }
+        }
+    }
+}
+
+/// The colours of a curve's numbers, when it has several: x, y, z, w.
+const NUMBERS: [Color32; 4] =
+    [Color32::from_rgb(0xE5, 0x5B, 0x5B), Color32::from_rgb(0x5F, 0xB8, 0x5F), Color32::from_rgb(0x5B, 0x8D, 0xEF), Color32::from_rgb(0xB8, 0xA0, 0x60)];
+
+/// Where `value` is in a curve's lane, with room for a key's whole mark at
+/// either end; at the edge if it's outside.
+fn curve_y(lane: Rect, value: f32, min: f32, max: f32) -> f32 {
+    if min >= max {
+        return lane.center().y;
+    }
+    let room = MARK + 2.0;
+    egui::remap_clamp(value, min..=max, (lane.bottom() - room)..=(lane.top() + room))
+}
+
+/// Upright columns (x, top, bottom, colour), blended each into the next.
+fn strip(mesh: &mut egui::Mesh, columns: impl Iterator<Item = (f32, f32, f32, Color32)>) {
+    for (n, (x, top, bottom, color)) in columns.enumerate() {
+        let i = mesh.vertices.len() as u32;
+        mesh.colored_vertex(pos2(x, top), color);
+        mesh.colored_vertex(pos2(x, bottom), color);
+        if n > 0 {
+            mesh.add_triangle(i - 2, i - 1, i);
+            mesh.add_triangle(i - 1, i, i + 1);
+        }
+    }
+}
+
+/// Behind what's see-through: light and dark squares.
+fn checkerboard(painter: &egui::Painter, area: Rect) {
+    let side = area.height() / 3.0;
+    painter.rect_filled(area, 0.0, Color32::from_gray(150));
+    for column in 0..(area.width() / side).ceil() as usize {
+        for row in (column % 2..3).step_by(2) {
+            let square = Rect::from_min_size(area.min + vec2(column as f32 * side, row as f32 * side), Vec2::splat(side));
+            painter.rect_filled(square.intersect(area), 0.0, Color32::from_gray(95));
         }
     }
 }
@@ -1449,5 +1628,68 @@ keys = [{ time = 1, value = 3 }, { time = 0.5, value = 1 }]
         assert!(app.take_outgoing().iter().any(|m| m.contains(r#""animation":"bounce""#)));
         app.receive(&serde_json::json!({ "type": "show", "name": "nothing" }).to_string());
         assert_eq!(app.animation, "bounce");
+    }
+
+    fn track(field: &str, keys: &str) -> Track {
+        let text = format!("entity = \"e\"\nfield = \"{field}\"\nkeys = [{keys}]\n");
+        toml::from_str(&text).unwrap()
+    }
+
+    /// What's marked decides how a track is shown.
+    #[test]
+    fn ranges_are_curves_and_colours_gradients() {
+        let marks: FieldMarks = serde_json::from_value(serde_json::json!({
+            "Light": { "intensity": { "kind": "range", "min": 0, "max": 10 } },
+            "Lamp": { "glow": { "kind": "color" }, "on": { "kind": "range", "min": 0, "max": 1 } },
+        }))
+        .unwrap();
+        let shown = |field: &str, a: &str, b: &str| graph(&track(field, &format!("{{ time = 0, value = {a} }}, {{ time = 1, value = {b} }}")), None, &marks);
+        assert_eq!(shown("Light.intensity", "1", "4"), Some(Graph::Curve { min: 0.0, max: 10.0 }));
+        assert_eq!(shown("Light.intensity", "-1", "25"), Some(Graph::Curve { min: 0.0, max: 10.0 }), "its range, whatever its keys");
+        assert_eq!(shown("Light.range", "4", "1"), Some(Graph::Curve { min: 1.0, max: 4.0 }), "not marked: what it goes through");
+        assert_eq!(shown("Light.range", "4", "4"), Some(Graph::Curve { min: 4.0, max: 4.0 }), "always the same");
+        assert_eq!(shown("KinematicBody.velocity", "[1, 0, 0]", "[4, 0, 0]"), None, "a vector with no range");
+        // Cut off halfway, it only goes through half.
+        let mut animation = Animation::new("a");
+        animation.length = Some(1.0);
+        let clip = Clip { animation, tracks: vec![0], length: 1.0 };
+        let half = track("Light.range", "{ time = 0, value = 0, interpolation = \"linear\" }, { time = 2, value = 8 }");
+        assert_eq!(graph(&half, Some(&clip), &marks), Some(Graph::Curve { min: 0.0, max: 4.0 }));
+        assert_eq!(shown("Lamp.on", "true", "false"), None, "true or false");
+        assert_eq!(shown("Lamp.glow", "[1, 0, 0, 1]", "[0, 0, 1, 1]"), Some(Graph::Gradient));
+        assert_eq!(shown("Sprite.tint_color", "[1, 0, 0]", "[0, 0, 1]"), Some(Graph::Gradient), "by its name, as Properties'");
+        assert_eq!(shown("Lamp.glow", "[1, 0]", "[0, 0]"), None, "no colour");
+        assert_eq!(graph(&toml::from_str("entity = \"e\"\nfield = \"Transform\"\nkeys = [{ time = 0, scale = 1 }]").unwrap(), None, &marks), None);
+        // The ends of a range are inside the lane; linear light is drawn as the screen's.
+        let lane = Rect::from_min_size(pos2(0.0, 0.0), vec2(100.0, CURVE_ROW));
+        assert_eq!((curve_y(lane, 0.0, 0.0, 10.0), curve_y(lane, 10.0, 0.0, 10.0)), (CURVE_ROW - MARK - 2.0, MARK + 2.0));
+        assert_eq!((curve_y(lane, 99.0, 0.0, 10.0), curve_y(lane, 4.0, 4.0, 4.0)), (MARK + 2.0, CURVE_ROW / 2.0));
+        assert_eq!(screen_color(TrackValue::vector(&[0.5, 0.0, 2.0]).unwrap()), Color32::from_rgb(188, 0, 255));
+    }
+
+    /// A key dragged past others, or onto one, still makes a track that plays.
+    #[test]
+    fn a_dragged_keys_curve_is_as_it_will_be() {
+        let t = track("Light.intensity", "{ time = 0, value = 0 }, { time = 1, value = 5 }, { time = 2, value = 2 }");
+        let times = |t: &Track| t.keys.iter().map(|k| (k.time, k.value.unwrap().as_slice()[0])).collect::<Vec<_>>();
+        assert_eq!(times(&dragged(&t, 0, 1.5)), [(1.0, 5.0), (1.5, 0.0), (2.0, 2.0)]);
+        assert_eq!(times(&dragged(&t, 1, 2.0)), [(0.0, 0.0), (2.0, 5.0)], "onto another: replaced");
+        assert!(dragged(&t, 1, 2.0).check().is_ok());
+    }
+
+    /// Drawn at any zoom and place, changing nothing.
+    #[test]
+    fn draws_curves_and_gradients() {
+        let text = "[[track]]\nentity = \"e\"\nfield = \"Light.intensity\"\nkeys = [{ time = 0.5, value = 1, interpolation = \"constant\" }, { time = 1, value = 5 }]\n\
+                    [[track]]\nentity = \"e\"\nfield = \"MeshDraw.color\"\nkeys = [{ time = 0, value = [1, 0, 0, 0.2] }]\n";
+        let marks = serde_json::json!({ "Light": { "intensity": { "kind": "range", "min": 0, "max": 10 } } });
+        let mut app = TimelineApp::new();
+        app.receive(&serde_json::json!({ "type": "scene", "file": "a.scene.toml", "text": text, "marks": marks }).to_string());
+        for (start, px_per_s) in [(-0.1, 100.0), (0.7, 4000.0), (50.0, 4.0), (-1000.0, 4.0)] {
+            frame(&mut app, egui::RawInput::default());
+            app.window = Window { start, px_per_s };
+            frame(&mut app, egui::RawInput::default());
+        }
+        assert!(app.take_outgoing().iter().all(|m| !m.contains("edit")), "drawing changes nothing");
     }
 }
