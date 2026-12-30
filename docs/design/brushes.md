@@ -166,7 +166,7 @@ wall_height = 1.4                 # its own settings, as any component
   chunk is copied, the others shared: an `Arc` per chunk).
 - **What a brush hears**, `VoxelEvent`s, each with `grid: Entity`, `cell:
   IVec3`, `kind: Arc<str>` (the brush's type), `cells: Arc<VoxelCells>`
-  and `palette: Arc<Palette>` (the grid as it is now), and what happened:
+  and `palette: Arc<BrushSet>` (the grid as it is now), and what happened:
   - `Create`: its cell was painted with its type: make yourself.
   - `Remove { by: u32 }`: its cell was erased (`by` 0) or repainted
     (another type's number): you're going. What it made is still in the
@@ -519,7 +519,7 @@ Where the code differs from the plan above, and why:
   bare entity of its own components) are listed in `voxels_painted`'s
   `gone` (their file indices) and deleted by the extension with the
   cells; a type whose last cell it erased or repainted leaves the
-  palette (`Palette::remove`; types no cell used before the stroke are
+  palette (`BrushSet::remove`; types no cell used before the stroke are
   left alone). One undo brings all back. A chunk generator's overrides
   stay: a chunk outlives its cells.
 - Tests: the raycast and palette in okami-sim; in the editor test

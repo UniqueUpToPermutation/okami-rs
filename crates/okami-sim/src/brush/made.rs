@@ -16,11 +16,13 @@ use okami_visual::Transform;
 use okami_ecs::{Component, Despawn, DynamicStore, DynamicValue, Entity, Parent, Query, Spawn, Store};
 use serde::{Deserialize, Serialize};
 
-use super::{Change, Dim, GridChanges, Pixels, Voxels};
+use super::{Cause, Data, DataChanges, Dim, Pixels, Voxels};
 
 /// What a description replaces: a cell's brush's, or a chunk's (by its
 /// generator's name and the grid's chunk coordinate); a voxel grid's or a
-/// pixel grid's (the key says its dimension).
+/// pixel grid's (the key says its dimension). No two brushes have the same
+/// one, so what they make can't clash: a global brush's has its name, and
+/// a set brush's is its item, which has one number.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum MadeKey {
     Cell(IVec3),
@@ -295,10 +297,10 @@ impl From<BrushOverride> for OverrideFile {
 /// while it reacts.
 #[derive(Ports, Default)]
 pub struct BrushSpawner {
-    #[input(requests = Voxels::CHANGES)]
-    pub changes: In<GridChanges<Voxels>>,
-    #[input(requests = Pixels::CHANGES)]
-    pub pixel_changes: In<GridChanges<Pixels>>,
+    #[input(requests = <Voxels as Dim>::CHANGES)]
+    pub changes: In<DataChanges<Voxels>>,
+    #[input(requests = <Pixels as Dim>::CHANGES)]
+    pub pixel_changes: In<DataChanges<Pixels>>,
     /// Every block's descriptions (linked by [`BrushOutputLinks`]).
     #[input(merge = Drain, take)]
     pub made: In<BrushOutputs>,
@@ -333,7 +335,7 @@ impl Block for BrushSpawner {
         let made = io.take(self.made).take();
         let mut removed: Vec<(Entity, MadeKey)> = removed_keys(&voxels);
         removed.extend(removed_keys(&pixels));
-        let cleared: HashSet<Entity> = voxels.cleared.iter().chain(&pixels.cleared).copied().collect();
+        let cleared: HashSet<Entity> = voxels.gone().chain(pixels.gone()).collect();
         if made.is_empty() && removed.is_empty() && cleared.is_empty() {
             return;
         }
@@ -437,12 +439,12 @@ impl Block for BrushSpawner {
     }
 }
 
-/// The keys of brushes `changes` removes (a cell erased or repainted).
-fn removed_keys<D: Dim>(changes: &GridChanges<D>) -> Vec<(Entity, MadeKey)> {
+/// The keys of the brushes `changes` removes.
+fn removed_keys<D: Data>(changes: &DataChanges<D>) -> Vec<(Entity, MadeKey)> {
     changes
-        .events
+        .triggers
         .iter()
-        .filter(|e| matches!(e.change, Change::Remove { .. }))
-        .map(|e| (e.grid, D::cell_key(D::to3(e.cell))))
+        .filter(|t| matches!(t.cause, Cause::Removed { .. }))
+        .map(|t| (t.source, D::key(t.item)))
         .collect()
 }

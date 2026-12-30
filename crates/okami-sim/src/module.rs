@@ -200,6 +200,21 @@ impl<'a> Game<'a> {
         self.voxels.brush_type(kind)
     }
 
+    /// A voxel brush type made of a function run when a neighbour within
+    /// `reach` changes too, not only when its cell is painted: it answers
+    /// what to make in place of what it made
+    /// ([`Output::Replace`](crate::brush::Output::Replace)), or to leave that
+    /// ([`Output::Keep`](crate::brush::Output::Keep)).
+    pub fn voxel_brush_output(
+        &mut self,
+        kind: &str,
+        reach: u32,
+        run: impl Fn(&crate::brush::VoxelEvent) -> crate::brush::Output + Send + Sync + 'static,
+    ) -> crate::brush::BrushType<'_> {
+        self.voxels.brush_output_of::<crate::brush::Voxels>(kind, reach, run);
+        self.voxels.brush_type(kind)
+    }
+
     /// A chunk generator: grids with a `C` (the game's component, registered
     /// as any, its settings) have their chunks made by `build` when due
     /// ([`ChunkSettings::policy`](crate::brush::ChunkSettings::policy)).
@@ -284,6 +299,21 @@ impl<'a> Game<'a> {
         make: impl Fn(&crate::brush::PixelEvent) -> Vec<crate::brush::MadeEntity> + Send + Sync + 'static,
     ) -> crate::brush::BrushType<'_> {
         self.voxels.brush_fn_of::<crate::brush::Pixels>(kind, reach, make);
+        self.voxels.brush_type(kind)
+    }
+
+    /// A pixel brush type made of a function run when a neighbour within
+    /// `reach` changes too, not only when its cell is painted: it answers
+    /// what to make in place of what it made
+    /// ([`Output::Replace`](crate::brush::Output::Replace)), or to leave that
+    /// ([`Output::Keep`](crate::brush::Output::Keep)).
+    pub fn pixel_brush_output(
+        &mut self,
+        kind: &str,
+        reach: u32,
+        run: impl Fn(&crate::brush::PixelEvent) -> crate::brush::Output + Send + Sync + 'static,
+    ) -> crate::brush::BrushType<'_> {
+        self.voxels.brush_output_of::<crate::brush::Pixels>(kind, reach, run);
         self.voxels.brush_type(kind)
     }
 

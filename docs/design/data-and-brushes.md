@@ -1,6 +1,6 @@
 # Data components, brush sets, CSG
 
-Decided, 2026-12-30 (§6): step 1 built. One model under the voxel and pixel
+Decided, 2026-12-30 (§6): steps 1–2 built. One model under the voxel and pixel
 brushes ([brushes](brushes.md), [2d](2d.md)), the content brushes
 ([content-brushes](content-brushes.md)) and the CSG face brushes
 ([csg](csg.md)), which today are two separate runtimes.
@@ -95,23 +95,25 @@ make that two edges, pairing the faces round the same piece of solid.
 ## 3. Brushes
 
 ```rust
-pub trait Data { type Item; type View; /* diff(before, now) -> DataDelta; touched(delta, reach) -> items */ }
+pub trait Data { type View; type Item; /* brushes, number, numbered, diff, near(item, reach), key(item) */ }
 
-pub enum DataDelta<D: Data> { All, Items(Vec<D::Change>), Gone }
-pub enum Over { Item, Chunk, All }                // what one call covers
-pub enum Output { Keep, Replace(Vec<Part>) }      // Part: an entity, or a face's look
+pub enum DataDelta<I> { All, Items(Vec<ItemChange<I>>), Gone }
+enum Over { Item { reach: u32 }, Chunk }          // what one run covers; All comes with step 7
+pub enum Output { Keep, Replace(Vec<MadeEntity>) }   // a face's look too, with step 7
 
 pub struct BrushSet { brushes: BTreeMap<NonZeroU32, Brush> }   // the assignment
-pub struct Brush { kind: Arc<str>, properties: toml::Table }
+pub struct Brush { kind: Arc<str> }               // properties: with the `Csg`'s palette (step 6)
 ```
 
 - **Set brushes and global brushes are one type of thing**, registered with
   or without a number in a set. Today's `voxel_brush` and
   `pixel_brush_type` are set brushes over `Item`; `chunk_generator` is a
   global one over `Chunk`; the CSG collider becomes a global one over `All`.
-- **The frame delta is `Made`, keyed.** The key gains the brush:
-  `(entity, brush, region)`. No two brushes share a key, so a union can't
-  conflict. The spawner stays the one place that turns it into spawns and
+- **The frame delta is `Made`, keyed** by entity and `MadeKey`. No two
+  brushes share a key, so a union can't conflict: a global brush's has its
+  name, and a set brush's is its item, which has one number. (The plan was to
+  put the brush in every key. That would drop a cell's override when it's
+  repainted, and say nothing more.) The spawner stays the one place that turns it into spawns and
   despawns. Overrides still name a region and an entity, so files don't
   change.
 - **`Keep` stays possible.** A brush triggered again may leave what it made:
@@ -119,7 +121,8 @@ pub struct Brush { kind: Arc<str>, properties: toml::Table }
   painted. This is the one departure from a pure function.
 - **Other inputs trigger too**: a brush names the settings component it reads
   (the maze's brushes read `Maze`), and a change to it counts as `All`.
-  `MazeBrush` does this by hand today.
+  Not built: chunk generators do it for their own component, and `MazeBrush`
+  by hand.
 - **Blocks remain**: `voxel_brush` still takes a block, given the triggers as
   events (created, removed, touched).
 
@@ -140,9 +143,9 @@ each point needn't look around; a fence's joints must).
 Only the matching **items** run again, not every item with that number,
 unless the brush is over `All`.
 
-**One keeper, generic over `Data`**, replaces `GridKeeper` and half of
+**One keeper, generic over `Data`** (`DataKeeper`), replaces `GridKeeper` and half of
 `CsgKeeper`. It compares the data with `Heard<D>` in the world, as
-`GridKeeper` does, so a world gone back to makes nothing twice.
+`GridKeeper` did, so a world gone back to makes nothing twice.
 
 ## 4. CSG
 
@@ -208,7 +211,7 @@ Each is one pull request into okami-rs, and the engine works after each.
    `BrushBlocks`; the content asset `BrushSet` becomes `BrushLibrary`, freeing
    the name. Old names stay as deprecated aliases until okami-demos moves.
    *Done when:* no test changes but for names.
-2. **The model, on grids.** `Data`, `DataDelta`, `Over`, `Output`, `BrushSet`
+2. **The model, on grids** (built, 2026-12-30). `Data`, `DataDelta`, `Over`, `Output`, `BrushSet`
    (a grid's `palette`), keys with the brush, the generic keeper; pixels and
    voxels moved onto it. *Done when:* the voxel, pixel, content brush and
    rewind tests pass with their expectations unchanged, and so do

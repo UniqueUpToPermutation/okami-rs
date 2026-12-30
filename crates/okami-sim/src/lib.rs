@@ -99,6 +99,8 @@ pub mod voxel {
     pub type VoxelBlocks = crate::brush::BrushBlocks;
     #[deprecated(note = "renamed: use `okami_sim::brush::BrushOutputLinks`")]
     pub type VoxelMadeLinks = crate::brush::BrushOutputLinks;
+    #[deprecated(note = "renamed: use `okami_sim::brush::BrushSet`")]
+    pub type Palette = crate::brush::BrushSet;
 }
 
 pub use animate::Animate;

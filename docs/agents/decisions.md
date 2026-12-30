@@ -4561,3 +4561,10 @@ Owner's model, planned in [data-and-brushes](../design/data-and-brushes.md).
   `BrushOutputs`, `BrushBlocks`; the asset `BrushSet` is `BrushLibrary`. The old names are deprecated aliases until okami-demos moves
   (`BrushSet`'s until step 2 takes the name). Names that are the 3D grids' own (`VoxelGrid`, `VoxelEvent`, `Game::voxel_brush`)
   stay, as do scene files, messages to the editor and `with_voxels`.
+- **Step 2, the model on grids:** `Data`, `DataDelta`, `Trigger` and one `DataKeeper` (`brush/data.rs`); a grid's palette is a
+  `BrushSet`; set brushes and chunk generators one list, by what a run covers. Games' own words (`VoxelEvent`, `cell`) stay, made
+  from the triggers by the collector, so okami-demos builds as it is.
+- **No brush in a set brush's key**, against the plan: an item has one number, so its key can't clash, and with it a cell's
+  `BrushOverride` would go when it's repainted. `Over::All` and a brush's properties wait for the steps that use them (7, 6).
+- **Fixed on the way:** a removal was looked up in the new palette, so a number taken out left what its cells made behind, and one
+  given another brush told the wrong type. The keeper reads the palette the cell had.

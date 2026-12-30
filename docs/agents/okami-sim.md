@@ -502,13 +502,14 @@ the editor makes its own from `AwaitPlay::editor_blocks()`, as any sim
 block that says so). The game adds types through `Game::voxel_brush`
 (a block factory), `voxel_brush_fn` (a function, wrapped in `FnBrush`) and
 `chunk_generator::<C>` (a function of its component and a `BuildChunk`);
-they become `BrushTypes`, factories so each workstream makes its own
+`voxel_brush_output` is a function that answers its neighbours' changes too
+(`Output::Keep` or `Replace`); they become `BrushTypes`, factories so each workstream makes its own
 blocks.
 
 **Pixel grids** (design/2d.md step 1): everything below is generic over a
 `Dim` (`dim.rs`: `Voxels`, `Pixels`: the cell and size types, the
 component's name, its tags, `to3`/`from3`); the voxel names are aliases
-(`VoxelGrid = Grid<Voxels>`, `VoxelKeeper = GridKeeper<Voxels>`, ...).
+(`VoxelGrid = Grid<Voxels>`, `VoxelKeeper = DataKeeper<Voxels>`, ...).
 `BrushBlocks` holds a keeper and a collector per dimension (`pixel
 keeper`, `pixel brushes`) on their own tags (`PIXEL_CHANGES`,
 `PIXEL_EVENTS`), so a voxel brush never hears a pixel
@@ -524,25 +525,33 @@ chunk build call the grid `now` (was `voxels`). `Scene2D`
   made by painting and dropped when emptied; clones share chunks, a
   changed one is copied by `Arc::make_mut`; `changes_from` skips chunks
   both share; `encode`/`decode`: the binary base64 form, re-chunked when
-  the file's `chunk` differs, broken text an error), `Palette`, and the
+  the file's `chunk` differs, broken text an error), and the
   `VoxelGrid` component (file form `VoxelGridFile`: `cell`, `chunk`,
   `palette` with string keys, `cells`), registered as `VoxelGrid` and
   marked `set_generates` (dumps write the made entities, not the grid).
 - `paint.rs`: `paint grids` (`PaintGrids`, beside `run behaviours`, which hands it the signals for grids): the signal
   `paint` (`GridSignal`, the engine's own, declared beside the game's) written into the grid's component. The keeper hears
   in the next step. One that isn't shared is refused while playing together.
-- `mod.rs`: `voxel keeper` (`VoxelKeeper`: a copy of each grid to hand out;
+- `set.rs`: `BrushSet`, a `Brush` per nonzero number: a grid's `palette`.
+- `data.rs` ([data-and-brushes](../design/data-and-brushes.md) §3): the model, for
+  any kind of data. `Data` (its component, items, set, `diff`, `near`, `key`;
+  every `Dim` is one, in `dim.rs`), and `voxel keeper` / `pixel keeper`
+  (`DataKeeper<D>`: a copy of each grid to hand out;
   `Changed<VoxelGrid>` diffed, from what its brushes last heard (`Heard`, on the
-  grid's entity), by type name (a renumbered palette changes
-  nothing; a new cell size places everything again); events for each cell
-  changed: `Remove { by }` to the old type, `Create` to the new, then
-  `NeighbourChanged` to painted cells whose type's reach covers it (cells
+  grid's entity), brushes by value (a renumbered palette changes
+  nothing; a new cell size places everything again); a `Trigger` for each item
+  changed: `Removed { by }` to the brush it had (by the palette it had it from),
+  `Created` to the new, then
+  `Touched` to numbered items whose type's reach covers it (items
   changed this step left out); `VoxelChanges` on `VOXEL_CHANGES`, with each
-  grid's `GridEdits` and every grid's snapshot). **A grid it hasn't seen
+  grid's `DataDelta` (`All`, `Items`, `Gone`: what global brushes read) and
+  every grid's snapshot). **A grid it hasn't seen
   whose `BrushMade` entities exist is adopted**, not made again: that's
   how ▶ plays what the editor made, and why the editor and the play don't
-  make things twice in their shared world. `voxel brushes`
-  (`VoxelBrushes`): the events by type (`VoxelEvents::of(kind)`,
+  make things twice in their shared world.
+- `mod.rs`: `voxel brushes`
+  (`VoxelBrushes`): the triggers as events (`Remove`, `Create`,
+  `NeighbourChanged`), by type (`VoxelEvents::of(kind)`,
   `VOXEL_EVENTS`); a kind no Rust type has goes to `content` (for the
   content brushes). `ChunkGeneratorBlock<C>`:
   counts edits per (grid, chunk), builds a chunk once `rebuild_after` are

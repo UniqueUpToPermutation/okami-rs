@@ -4,12 +4,12 @@
 //! underneath, cells are kept the same way (a pixel grid's chunks are one
 //! cell deep, its cells at z = 0).
 
-use std::{fmt::Debug, hash::Hash, sync::Arc};
+use std::{collections::BTreeSet, fmt::Debug, hash::Hash, sync::Arc};
 
 use glam::{IVec2, IVec3, UVec2, UVec3, Vec2, Vec3};
 use okami_block::Tag;
 
-use super::{BrushEvents, GridChanges, MadeKey};
+use super::{BrushEvents, BrushSet, Data, DataChanges, Grid, ItemChange, MadeKey};
 
 /// A grid's dimension: its cell type, how a cell is kept (as an `IVec3`),
 /// its tags and its made entities' keys. Implemented by [`Voxels`] and
@@ -24,7 +24,7 @@ pub trait Dim: Copy + Eq + Debug + Default + Send + Sync + 'static {
     /// The number of axes (3 or 2).
     const AXES: usize;
     /// The keeper's output.
-    const CHANGES: Tag<GridChanges<Self>>;
+    const CHANGES: Tag<DataChanges<Self>>;
     /// The collector's output, for brush types' blocks.
     const EVENTS: Tag<BrushEvents<Self>>;
 
@@ -60,7 +60,7 @@ impl Dim for Voxels {
     type Size = Vec3;
     const COMPONENT: &'static str = "VoxelGrid";
     const AXES: usize = 3;
-    const CHANGES: Tag<GridChanges<Self>> = Tag::named("okami_sim::voxel_changes");
+    const CHANGES: Tag<DataChanges<Self>> = Tag::named("okami_sim::voxel_changes");
     const EVENTS: Tag<BrushEvents<Self>> = Tag::named("okami_sim::voxel_events");
 
     fn to3(cell: IVec3) -> IVec3 {
@@ -94,7 +94,7 @@ impl Dim for Pixels {
     type Size = Vec2;
     const COMPONENT: &'static str = "PixelGrid";
     const AXES: usize = 2;
-    const CHANGES: Tag<GridChanges<Self>> = Tag::named("okami_sim::pixel_changes");
+    const CHANGES: Tag<DataChanges<Self>> = Tag::named("okami_sim::pixel_changes");
     const EVENTS: Tag<BrushEvents<Self>> = Tag::named("okami_sim::pixel_events");
 
     fn to3(cell: IVec2) -> IVec3 {
@@ -120,5 +120,66 @@ impl Dim for Pixels {
     }
     fn chunk_key(generator: Arc<str>, chunk: IVec3) -> MadeKey {
         MadeKey::PixelChunk { generator, chunk: chunk.truncate() }
+    }
+}
+
+/// Both dimensions' grids are data: their items the cells, as kept, their
+/// brush set the palette.
+impl<D: Dim> Data for D {
+    type View = Grid<D>;
+    type Item = IVec3;
+    const CHANGES: Tag<DataChanges<Self>> = <D as Dim>::CHANGES;
+
+    fn brushes(grid: &Grid<D>) -> &BrushSet {
+        &grid.palette
+    }
+
+    fn number(grid: &Grid<D>, cell: IVec3) -> u32 {
+        grid.cells.get(cell)
+    }
+
+    fn numbered(grid: &Grid<D>) -> Vec<(IVec3, u32)> {
+        grid.cells.painted().collect()
+    }
+
+    fn diff(before: &Grid<D>, now: &Grid<D>) -> Vec<ItemChange<IVec3>> {
+        let change = |(item, was, now)| ItemChange { item, was, now };
+        if before.cell != now.cell {
+            // Every brush is placed again.
+            let gone = before.cells.painted().map(|(c, id)| (c, id, 0));
+            return gone.chain(now.cells.painted().map(|(c, id)| (c, 0, id))).map(change).collect();
+        }
+        if before.palette == now.palette {
+            return now.cells.changes_from(&before.cells).into_iter().map(change).collect();
+        }
+        let cells: BTreeSet<[i32; 3]> =
+            before.cells.painted().chain(now.cells.painted()).map(|(c, _)| c.to_array()).collect();
+        cells
+            .into_iter()
+            .map(IVec3::from_array)
+            .map(|c| (c, before.cells.get(c), now.cells.get(c)))
+            .filter(|&(_, was, id)| before.palette.brush(was) != now.palette.brush(id))
+            .map(change)
+            .collect()
+    }
+
+    /// A square (a cube, in 3D) of cells around it.
+    fn near(_: &Grid<D>, cell: IVec3, reach: u32, visit: &mut dyn FnMut(IVec3, u32)) {
+        let reach = reach as i32;
+        let depth = D::depth(reach);
+        for dz in -depth..=depth {
+            for dy in -reach..=reach {
+                for dx in -reach..=reach {
+                    let d = IVec3::new(dx, dy, dz);
+                    if d != IVec3::ZERO {
+                        visit(cell + d, d.abs().max_element() as u32);
+                    }
+                }
+            }
+        }
+    }
+
+    fn key(cell: IVec3) -> MadeKey {
+        D::cell_key(cell)
     }
 }

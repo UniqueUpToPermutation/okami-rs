@@ -1,5 +1,5 @@
 //! The grid: [`VoxelCells`] (a sparse map of chunks of `u32`s, unbounded),
-//! its [`Palette`], and the [`Grid`] components, [`VoxelGrid`] and
+//! and the [`Grid`] components, [`VoxelGrid`] and
 //! [`PixelGrid`] (docs/design/brushes.md §2, docs/design/2d.md).
 
 use std::{
@@ -14,7 +14,7 @@ use glam::{IVec2, IVec3, UVec2, UVec3, Vec2, Vec3};
 use okami_ecs::Component;
 use serde::{Deserialize, Serialize};
 
-use super::{Dim, Pixels, Voxels};
+use super::{BrushSet, Dim, Pixels, Voxels};
 
 /// A chunk's size in cells, at most, per axis (a chunk is allocated
 /// whole: 256³ is 64 MiB).
@@ -297,44 +297,6 @@ impl<'a> Reader<'a> {
     }
 }
 
-/// Palette numbers' brush types, by name (`1 = "wall"`); 0 is empty.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct Palette {
-    kinds: BTreeMap<u32, Arc<str>>,
-}
-
-impl Palette {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// `id`'s type (`None` for 0 or a number it doesn't have).
-    pub fn kind(&self, id: u32) -> Option<&Arc<str>> {
-        self.kinds.get(&id)
-    }
-
-    /// The number of the type named `kind`.
-    pub fn id_of(&self, kind: &str) -> Option<u32> {
-        self.kinds.iter().find(|(_, k)| &***k == kind).map(|(id, _)| *id)
-    }
-
-    /// `id` is `kind` (0 can't be: it's empty).
-    pub fn set(&mut self, id: u32, kind: &str) {
-        if id != 0 {
-            self.kinds.insert(id, kind.into());
-        }
-    }
-
-    pub fn iter(&self) -> impl Iterator<Item = (u32, &Arc<str>)> {
-        self.kinds.iter().map(|(id, kind)| (*id, kind))
-    }
-
-    /// `id` no longer a type (its number free again). Whether it was one.
-    pub fn remove(&mut self, id: u32) -> bool {
-        self.kinds.remove(&id).is_some()
-    }
-}
-
 /// A grid of brushes (design/brushes.md, design/2d.md): cells painted with
 /// palette numbers, each a brush of its number's type. [`VoxelGrid`] (3D,
 /// cells `IVec3`) and [`PixelGrid`] (2D, cells `IVec2` in the entity's XY
@@ -360,7 +322,8 @@ impl Palette {
 pub struct Grid<D: Dim> {
     /// A cell's size, as kept (a pixel's depth is 1): see [`cell_size`](Self::cell_size).
     pub cell: Vec3,
-    pub palette: Arc<Palette>,
+    /// Its brush set.
+    pub palette: Arc<BrushSet>,
     /// Kept as 3D cells: a pixel grid's are at z = 0, its chunks one deep.
     pub cells: Arc<VoxelCells>,
     /// The brush sets (`BrushType::set`) the scene editor paints it with:
@@ -635,7 +598,7 @@ impl<D: Dim> Grid<D> {
         if chunk.min_element() == 0 || chunk.max_element() > MAX_CHUNK {
             return Err(format!("chunk: {chunk} (each part 1 to {MAX_CHUNK})"));
         }
-        let mut palette = Palette::new();
+        let mut palette = BrushSet::new();
         for (id, kind) in &file.palette {
             match id.parse::<u32>() {
                 Ok(0) | Err(_) => return Err(format!("palette: `{id}` isn't a number above 0")),
