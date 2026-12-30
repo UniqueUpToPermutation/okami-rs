@@ -279,14 +279,14 @@ impl std::fmt::Debug for BlockFactory {
 
 /// The sim blocks that run in the scene editor too, okami's and the
 /// game's: every one of `game` and of okami's own that can be made apart
-/// (now: the voxel brushes, `voxels`, CSG objects, `csg keeper`, and navigation graphs, `nav keeper`) whose block says so
+/// (now: the voxel brushes, `voxels`, CSG objects, `csg`, and navigation graphs, `nav keeper`) whose block says so
 /// ([`Block::in_editor`]), asked of one made to see.
 pub fn editor_blocks(game: &[BlockFactory], voxels: &crate::brush::BrushTypes) -> Vec<BlockFactory> {
     let types = voxels.clone();
     let faces = voxels.faces.clone();
     let okami = [
         BlockFactory::new("voxels", move || crate::brush::BrushBlocks::new(types.clone())),
-        BlockFactory::new("csg keeper", move || crate::CsgKeeper::new(faces.clone())),
+        BlockFactory::new("csg", move || crate::CsgBlocks::new(faces.clone())),
         BlockFactory::new("nav keeper", crate::NavKeeper::default),
     ];
     okami.into_iter().chain(game.iter().cloned()).filter(|f| f.make().in_editor()).collect()
@@ -379,7 +379,7 @@ impl Block for SimParallel {
         // Voxel brushes: the grids, the game's brush types and chunk generators.
         r.child("voxels", crate::brush::BrushBlocks::new(self.voxels.clone()));
         // CSG objects: their meshes, made again when they change.
-        r.child("csg keeper", crate::CsgKeeper::new(self.voxels.faces.clone()));
+        r.child("csg", crate::CsgBlocks::new(self.voxels.faces.clone()));
         // Navigation graphs: what `find_path` searches, from their nodes and edges.
         r.child("nav keeper", crate::NavKeeper::default());
         // Late: links the game's track control to `animate` (see `TrackControlLinks`).

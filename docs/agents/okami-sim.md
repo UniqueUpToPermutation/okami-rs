@@ -454,13 +454,31 @@ faces as they turn (all reversed under a mirroring transform) and
 triangulates any face not flat and convex, each piece keeping its
 `FaceId`.
 
-`csg keeper` (`CsgKeeper`, one leaf block, `in_editor`) sits in
-`SimParallel` and in `editor_blocks`. It rebuilds an object whenever its
-`Csg`, or one of its primitives' `CsgShape`, `Transform` or `Parent`,
-changes; the solid's islands are kept per object (`caches`, a
-`CsgCache`, `#[state]`), so only those whose primitives changed are
-built again (csg.md §3, "Islands"); its meshes and collider are still
-made again whole. On a rebuild it despawns what it made before (`CsgMade`) and makes
+`csg` (`CsgBlocks`, a composite, `in_editor`) sits in `SimParallel` and in
+`editor_blocks`. Its blocks hand on in one step, by tag; what they make is
+in the world from the next:
+
+- `shape data` (`ShapeData`, `csg/compose.rs`; tag `SHAPES_MADE`): each
+  `CsgShape` changed → `Points`, `EdgeTopology`, `FaceTopology`, `CsgOp`
+  on its entity (removed with it; none for a shape without volume).
+- `csg composer` (`CsgComposer`; tag `COMPOSITES_MADE`): the children of a
+  `Csg` with those four, whatever gave them, → the object's own `Points`,
+  `EdgeTopology`, `FaceTopology` (its faces' channels the children's, and
+  `source_child`, `source_face`) and `CsgComposite` (the exact solid, the
+  children by place). A child's data, `Transform` or `Parent` changing makes it
+  look; it composes only if what the `CsgComposite` in the world was made of
+  differs. Its own writes come back to it as changes a step later: that
+  comparison is what ends it. Islands are kept per object (`caches`, a
+  `CsgCache`), so only those whose primitives changed are built again
+  (csg.md §3, "Islands").
+- `csg keeper` (`CsgKeeper`): below.
+
+The scene editor's picking and outlines still work an object's solid out
+for themselves (`object_solid`), from the `CsgShape`s.
+
+`csg keeper` finishes an object when it's composed again, or its `Csg` or a
+primitive's `CsgShape` (its face brushes) changes; its meshes and collider are
+made again whole. It despawns what it made before (`CsgMade`) and makes
 one `MeshDraw` entity per material under the object, each marked
 `CsgMade { object, by_brush: false }` (its collider's too); what face
 brush types make is `by_brush: true` (what the scene editor's brush mode
@@ -487,7 +505,7 @@ Gotchas:
 - A mesh path is new for every build (`csg:<object>/<build>/<n>`):
   `Registry::insert` returns the live resource when the path is taken.
 - Without content (sim tests), those outboxes go unanswered: `tests/sim.rs`
-  expects `csg keeper/` among the unresolved tags.
+  expects `csg/csg keeper/` among the unresolved tags.
 - `dump_scene` leaves out `CsgMade` entities.
 
 Tests: `tests/csg.rs`. The `csg` example in okami-examples has a golden

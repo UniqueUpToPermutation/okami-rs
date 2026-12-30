@@ -273,7 +273,8 @@ Tangents from the projection, for normal maps.
   `op` `union`/`intersect`/`subtract`). Face brushes are
   `FaceBrush::Material(MaterialBrush { material, emit, uv: FaceUv {
   scale, offset, rotation } })`, written `{ type = "material", ... }`.
-- **One block, `csg keeper`** (`CsgKeeper`), not yet a `CsgBlocks`
+- (Three blocks since 2026-12-30, `CsgBlocks`: [data-and-brushes](data-and-brushes.md) §4.)
+  **One block, `csg keeper`** (`CsgKeeper`), not yet a `CsgBlocks`
   composite: game face brush types (step 4) will add the collector and a
   block per type beside it. It's in `SimParallel` and in
   `editor_blocks` (`in_editor`), so the sim, Play and the editor all make

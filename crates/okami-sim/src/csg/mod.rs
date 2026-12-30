@@ -19,10 +19,11 @@
 //! faces.top = { type = "material", material = "#planks.material", uv = { scale = 0.5 } }
 //! ```
 //!
-//! [`CsgKeeper`] (`csg keeper`) watches the objects, their primitives
-//! (the object's children with a [`CsgShape`]) and the primitives'
-//! `Transform`s; when one changes it builds the whole object again
-//! ([`okami_geometry::CsgSolid`]) and makes **one mesh per material**:
+//! Three blocks ([`CsgBlocks`], `csg`): `shape data` works out each
+//! [`CsgShape`]'s points, edges and faces; `csg composer` combines an
+//! object's children into one mesh, on the object ([`CsgComposite`]), again
+//! when one changes ([`compose`]); and [`CsgKeeper`] (`csg keeper`) reads
+//! that, runs the face brushes and makes **one mesh per material**:
 //! entities under the object marked [`CsgMade`], each a `MeshDraw` of a
 //! mesh made in code (inserted into the registry, mailed to the renderer
 //! through content). A face with no brush is drawn in the engine's
@@ -30,6 +31,10 @@
 //! drawn or not, is in the object's **collider**: one triangle mesh
 //! ([`CollisionMesh`]) on another entity under it, on the object's
 //! `layers`.
+
+pub mod compose;
+
+pub use compose::{COMPOSITES_MADE, Composite, CompositesMade, CsgComposer, CsgComposite, SHAPES_MADE, SOURCE_CHILD, SOURCE_FACE, ShapeData, ShapeMade, ShapesMade};
 
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
@@ -39,8 +44,8 @@ use std::{
 use crate::{Collider, ColliderShape, layers::CollisionLayers, brush::{ContentTypeInfo, MadeEntity}};
 
 use glam::{Mat4, Vec2, Vec3};
-use okami_block::{Block, In, Io, Out, Outbox, Ports, Tag};
-use okami_ecs::{Changed, Children, Component, Despawn, DynamicStore, Entity, Hidden, Parent, Query, Spawn, Store};
+use okami_block::{Block, In, Io, Out, Outbox, Ports, Registrar, Tag};
+use okami_ecs::{Changed, Component, Despawn, DynamicStore, Entity, Hidden, Parent, Query, Spawn, Store};
 use okami_geometry::{CsgCache, CsgOp, CsgPrimitive, CsgSolid, FaceId, MeshShape, PrimitiveShape};
 use okami_visual::{
     Transform,
@@ -123,29 +128,24 @@ impl CsgShape {
     }
 
     /// The name of its face number `face` (`""`: no such face).
-    pub fn face_name(&self, face: u8) -> &str {
-        self.face_names().get(usize::from(face)).copied().unwrap_or("")
+    pub fn face_name(&self, face: u32) -> &str {
+        self.face_names().get(face as usize).copied().unwrap_or("")
     }
 
     /// The number of its face named `name` (none: no such face).
-    pub fn face_index(&self, name: &str) -> Option<u8> {
-        self.face_names().iter().position(|n| *n == name).and_then(|i| u8::try_from(i).ok())
+    pub fn face_index(&self, name: &str) -> Option<u32> {
+        self.face_names().iter().position(|n| *n == name).map(|i| i as u32)
     }
 
     /// As okami-geometry's primitive, numbered `id`, placed by `transform`
     /// (in its object's space).
     pub fn as_primitive(&self, id: u64, transform: Option<&Transform>) -> CsgPrimitive {
-        let op = match self.op {
-            Operation::Union => CsgOp::Union,
-            Operation::Intersect => CsgOp::Intersect,
-            Operation::Subtract => CsgOp::Subtract,
-        };
         let transform = transform.map_or(Mat4::IDENTITY, Transform::to_matrix);
-        CsgPrimitive { id, shape: self.primitive(), transform, op }
+        CsgPrimitive { id, shape: self.primitive(), transform, op: self.op.into() }
     }
 }
 
-/// A CSG object's solid, as [`CsgKeeper`] builds it: of `children` those
+/// A CSG object's solid, worked out here and now: of `children` those
 /// `shape_of` gives a [`CsgShape`] (and their `Transform`), in order, each
 /// numbered by its entity's bits. For the editor's picking too.
 pub fn object_solid<'a>(
@@ -209,6 +209,16 @@ pub enum Operation {
     Union,
     Intersect,
     Subtract,
+}
+
+impl From<Operation> for CsgOp {
+    fn from(op: Operation) -> Self {
+        match op {
+            Operation::Union => CsgOp::Union,
+            Operation::Intersect => CsgOp::Intersect,
+            Operation::Subtract => CsgOp::Subtract,
+        }
+    }
 }
 
 /// What finishes a face of a CSG object, by its `type`: the engine's
@@ -488,26 +498,58 @@ impl MeshParts {
 /// (a [`ContentPort`] that queues them).
 type Queued<T> = (ContentPort<T>, Arc<Mutex<Vec<LoadRequest<T>>>>);
 
-/// A primitive: its shape, placement and parent.
-type ShapeQuery = Query<(CsgShape, Option<Transform>, Option<Parent>)>;
+/// The CSG objects' blocks (see the [module docs](self)): a composite in a
+/// Parallel phase with an ECS (the sim's, the play's, the editor's).
+pub struct CsgBlocks {
+    types: FaceBrushTypes,
+}
 
-/// Builds CSG objects ([`Csg`]) into meshes, again whenever an object, one
-/// of its primitives ([`CsgShape`]) or a primitive's `Transform` changes.
-/// Runs in the scene editor too.
+impl CsgBlocks {
+    /// With the game's face brush types.
+    pub fn new(types: FaceBrushTypes) -> Self {
+        Self { types }
+    }
+}
+
+impl Ports for CsgBlocks {
+    fn register_ports(&mut self, _r: &mut Registrar<'_>) {}
+
+    fn doc(&self) -> &'static str {
+        "CSG objects: works out each shape's mesh data, combines an object's into one mesh, and makes what its faces' \
+         brushes say, the meshes drawn and the collider."
+    }
+}
+
+#[okami_block::block]
+impl Block for CsgBlocks {
+    /// CSG objects are made in the scene editor too.
+    fn in_editor(&self) -> bool {
+        true
+    }
+
+    fn register(&mut self, r: &mut Registrar) {
+        r.child("shape data", ShapeData::default());
+        r.child("csg composer", CsgComposer::default());
+        r.child("csg keeper", CsgKeeper::new(self.types.clone()));
+    }
+}
+
+/// Finishes CSG objects: their composites' faces brushed, drawn and
+/// collided with, again whenever an object is composed again or changes, or
+/// a primitive's face brushes do.
 #[derive(Ports)]
 pub struct CsgKeeper {
     #[input]
     pub objects_changed: In<Changed<Csg>>,
+    #[input(requests = COMPOSITES_MADE)]
+    pub composed: In<CompositesMade>,
+    /// (Their face brushes; what else changes composes the object again.)
     #[input]
     pub shapes_changed: In<Changed<CsgShape>>,
     #[input]
-    pub moved: In<Changed<Transform>>,
+    pub objects: In<Query<(Csg, Option<CsgComposite>)>>,
     #[input]
-    pub reparented: In<Changed<Parent>>,
-    #[input]
-    pub objects: In<Query<(Csg, Option<Children>)>>,
-    #[input]
-    pub shapes: In<ShapeQuery>,
+    pub shapes: In<Query<(CsgShape, Option<Parent>)>>,
     #[input]
     pub made: In<Query<(CsgMade,)>>,
     /// Objects whose face brushes' entities are made hidden ([`HIDE_BRUSH_MADE`]).
@@ -546,18 +588,12 @@ pub struct CsgKeeper {
     /// The game's face brush types.
     #[state]
     types: FaceBrushTypes,
-    /// Which object each primitive was built into.
-    #[state]
-    owners: HashMap<Entity, Entity>,
     /// Faces whose brush failed, said once (object, type).
     #[state]
     warned: std::collections::HashSet<(Entity, String)>,
     /// Builds so far: each build's meshes have paths of their own.
     #[state]
     builds: u64,
-    /// Each object's islands as last built: only those changed are built again.
-    #[state]
-    caches: HashMap<Entity, CsgCache>,
     #[state]
     default_material: Option<Resource<Material>>,
     /// The registry's requests, sent through the outboxes.
@@ -586,9 +622,8 @@ impl CsgKeeper {
     pub fn new(types: FaceBrushTypes) -> Self {
         Self {
             objects_changed: In::default(),
+            composed: In::default(),
             shapes_changed: In::default(),
-            moved: In::default(),
-            reparented: In::default(),
             objects: In::default(),
             shapes: In::default(),
             made: In::default(),
@@ -606,10 +641,8 @@ impl CsgKeeper {
             collision_meshes: Outbox::default(),
             materials: Outbox::default(),
             types,
-            owners: HashMap::new(),
             warned: Default::default(),
             builds: 0,
-            caches: HashMap::new(),
             default_material: None,
             mesh_port: queued(),
             material_port: queued(),
@@ -620,32 +653,17 @@ impl CsgKeeper {
 
 #[okami_block::block]
 impl Block for CsgKeeper {
-    /// CSG objects are made in the scene editor too.
-    fn in_editor(&self) -> bool {
-        true
-    }
-
     fn process(&mut self, io: &Io) {
         let objects = io.read(self.objects);
         let objects = objects.view();
         let shapes = io.read(self.shapes);
         let shapes = shapes.view();
 
-        let mut dirty: BTreeSet<Entity> = both(&io.read(self.objects_changed)).collect();
-        let touched = both(&io.read(self.shapes_changed))
-            .chain(io.read(self.moved).set().iter().copied())
-            .chain(both(&io.read(self.reparented)))
-            .collect::<Vec<_>>();
-        for e in touched {
-            if let Some(&object) = self.owners.get(&e) {
-                dirty.insert(object);
-            }
-            if let Some((_, _, Some(parent))) = shapes.get(e)
-                && objects.get(parent.get()).is_some()
-            {
-                dirty.insert(parent.get());
-            }
-        }
+        let composed = io.read(self.composed);
+        let mut dirty: BTreeSet<Entity> = both(&io.read(self.objects_changed)).chain(composed.0.keys().copied()).collect();
+        let brushed = io.read(self.shapes_changed);
+        let parents = brushed.set().iter().filter_map(|&e| shapes.get(e)?.1).map(|parent| parent.get());
+        dirty.extend(parents.filter(|&object| objects.get(object).is_some()));
         if dirty.is_empty() {
             return;
         }
@@ -658,7 +676,6 @@ impl Block for CsgKeeper {
                 despawn.despawn(e);
             }
         }
-        self.owners.retain(|_, object| !dirty.contains(object));
 
         let mut spawn = io.write(self.spawn);
         let mut parents = io.write(self.parents);
@@ -667,20 +684,15 @@ impl Block for CsgKeeper {
         let mut draws = io.write(self.draws);
         let mut colliders = io.write(self.colliders);
         let mut components = io.write(self.components);
-        // Objects gone: their islands too.
-        self.caches.retain(|object, _| objects.get(*object).is_some());
         for object in dirty {
-            let Some((csg, children)) = objects.get(object) else { continue };
-            let children = children.map(|c| c.as_slice()).unwrap_or_default();
-            let mut shape_of: HashMap<u64, &CsgShape> = HashMap::new();
-            for child in children {
-                let Some((shape, ..)) = shapes.get(*child) else { continue };
-                self.owners.insert(*child, object);
-                shape_of.insert(child.to_bits(), shape);
-            }
-            let cache = self.caches.entry(object).or_default();
-            let solid = object_solid_cached(csg, children, |e| shapes.get(e).map(|(s, t, _)| (s, t)), cache);
-
+            let Some((csg, was)) = objects.get(object) else { continue };
+            // As composed this step, else as the world has it.
+            let composite = match composed.0.get(&object) {
+                Some(composite) => composite.as_ref(),
+                None => was,
+            };
+            let Some(composite) = composite else { continue };
+            let solid = &composite.solid;
             let triangles = solid.triangles();
             self.builds += 1;
 
@@ -704,13 +716,15 @@ impl Block for CsgKeeper {
             // Each face's look, by its brush; game types make entities too.
             let mut looks: HashMap<FaceId, Option<MaterialBrush>> = HashMap::new();
             for (id, polygons) in solid.faces() {
-                let Some(shape) = shape_of.get(&id.primitive) else { continue };
-                let name = shape.face_name(id.face);
-                let made = match shape.faces.get(name).or(csg.brush.as_ref()) {
+                let Some(child) = composite.child(id.primitive) else { continue };
+                // (A child with mesh data of another kind names no faces.)
+                let shape = shapes.get(child).map(|(shape, _)| shape);
+                let name = shape.map_or("", |shape| shape.face_name(id.face));
+                let made = match shape.and_then(|shape| shape.faces.get(name)).or(csg.brush.as_ref()) {
                     None => FaceMade::default(),
                     Some(FaceBrush::Material(b)) => FaceMade { look: b.emit.then(|| b.clone()), entities: Vec::new() },
                     Some(FaceBrush::Game { kind, properties }) => {
-                        let face = face_of(object, Entity::from_bits(id.primitive), name, &polygons);
+                        let face = face_of(object, child, name, &polygons);
                         let made = match self.types.types.get(kind) {
                             Some(make) => make(properties, &face),
                             None => Err(format!("no face brush type `{kind}` (the game's: {:?})", self.types)),

@@ -234,7 +234,7 @@ fn sim_and_renderer_step_each_other() {
     let expected = |path: &str| {
         path.starts_with("sim/simulate/main/scene uploader/")
             || path.starts_with("sim/simulate/main/clicks/")
-            || path.starts_with("sim/simulate/main/csg keeper/")
+            || path.starts_with("sim/simulate/main/csg/csg keeper/")
             || path == "sim/simulate/main/run behaviours/keys"
             || path == "sim/simulate/main/run behaviours/text"
             || path == "sim/simulate/main/draw visualizers/chosen"

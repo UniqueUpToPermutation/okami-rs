@@ -7,11 +7,12 @@ use std::sync::{Arc, Mutex};
 
 use okami_block::{Block, In, Io, Ports};
 use okami_ecs::{DynamicDelta, Ecs, Entity, Parent, Prefab, PrefabBackend, PrefabInstance};
-use okami_geometry::Ray;
+use okami_geometry::{Channels, CsgOp, EdgeTopology, FaceTopology, MeshRef, Points, PrimitiveShape, Ray};
 use okami_sim::{
-    ALL_LAYERS, COLLISION_WORLD, Collider, ColliderShape, Collision, Csg, CsgMade, CsgShape, FaceMade, GameBlock, KinematicBody,
+    ALL_LAYERS, COLLISION_WORLD, Collider, ColliderShape, Collision, Csg, CsgComposite, CsgMade, CsgShape, FaceMade, GameBlock, KinematicBody,
     KinematicMotion, SimParallel, SimSettings,
     brush::{MadeEntity, BrushTypes},
+    csg::{SOURCE_CHILD, SOURCE_FACE},
 };
 use okami_visual::okami_asset::{ContentPort, Registry};
 use okami_visual::{Transform, glam::Vec3, static_mesh::MeshDraw};
@@ -277,4 +278,139 @@ fn a_games_face_brush_type_makes_its_faces() {
     // (the left, an unknown type, in the default material like the rest).
     let drawn: u32 = world.entities().filter_map(|e| world.get::<MeshDraw>(e)?.mesh.get().map(|m| m.vertices)).sum();
     assert_eq!(drawn, 5 * 2 * 3);
+}
+
+/// The children's mesh data are on them and the composite's on the object,
+/// a step after they're there, as are the meshes made of it.
+#[test]
+fn the_composite_is_on_the_object() {
+    let mut g = game();
+    g.ws.step();
+    assert_eq!(made(&g).len(), 1, "drawn in the step that composed it");
+    let world = g.ecs.world();
+    let read = |e| MeshRef::new(world.get::<Points>(e).unwrap(), world.get::<EdgeTopology>(e).unwrap(), world.get::<FaceTopology>(e).unwrap()).unwrap();
+    assert_eq!((read(g.cutter).faces().len(), world.get::<CsgOp>(g.cutter)), (6, Some(&CsgOp::Subtract)));
+    let mesh = read(g.room);
+    // A cube with a corner bitten out: its six faces, and three of the cutter's.
+    assert!(mesh.is_closed());
+    assert_eq!((mesh.points().positions.len(), mesh.edges().len(), mesh.faces().len()), (14, 21, 9));
+    let sources = mesh.faces().channels.get::<u32>(SOURCE_CHILD).unwrap();
+    assert_eq!(sources.iter().filter(|&&child| child == 1).count(), 3);
+    assert_eq!(mesh.faces().channels.get::<u32>(SOURCE_FACE).unwrap().len(), 9);
+    let composite = world.get::<CsgComposite>(g.room).unwrap();
+    assert_eq!((composite.children().len(), composite.child(1)), (2, Some(g.cutter)));
+    drop(world);
+
+    // A face's brush changed: finished again, not composed again.
+    let (was, drawn) = (composite_of(&g), made(&g));
+    let brushed: CsgShape = toml::from_str("op = \"subtract\"\nfaces.top = { type = \"material\", emit = false }").unwrap();
+    g.ecs.world_mut().insert(g.cutter, brushed);
+    g.ws.step();
+    g.ws.step();
+    assert!(std::ptr::eq(&*composite_of(&g), &*was));
+    assert_ne!(made(&g), drawn);
+
+    // A shape gone: composed without it, and its mesh data gone. The object gone: its too.
+    g.ecs.world_mut().remove::<CsgShape>(g.cutter);
+    g.ws.step();
+    g.ws.step();
+    assert_eq!(made(&g).iter().map(|m| m.2).sum::<u32>(), 36, "a whole cube");
+    assert!(g.ecs.world().get::<Points>(g.cutter).is_none() && g.ecs.world().get::<CsgOp>(g.cutter).is_none());
+    g.ecs.world_mut().remove::<Csg>(g.room);
+    g.ws.step();
+    g.ws.step();
+    assert!(g.ecs.world().get::<CsgComposite>(g.room).is_none() && g.ecs.world().get::<Points>(g.room).is_none());
+}
+
+fn composite_of(g: &Game) -> CsgComposite {
+    g.ecs.world().get::<CsgComposite>(g.room).unwrap().clone()
+}
+
+/// Any child with mesh data and a `CsgOp` is combined, whatever gave it
+/// them, its faces' channels kept.
+#[test]
+fn a_child_of_mesh_data_alone_is_combined() {
+    let mut g = game();
+    let mut mesh = PrimitiveShape::Box { size: Vec3::ONE }.to_mesh().data().unwrap();
+    let mut channels = Channels::new(6);
+    channels.set("heat", vec![1.0f32, 2.0, 3.0, 4.0, 5.0, 6.0]);
+    mesh.faces.channels = channels;
+    {
+        let mut world = g.ecs.world_mut();
+        world.remove::<CsgShape>(g.cutter);
+        world.insert(g.cutter, mesh.points);
+        world.insert(g.cutter, mesh.edges);
+        world.insert(g.cutter, mesh.faces);
+        world.insert(g.cutter, CsgOp::Subtract);
+    }
+    g.ws.step();
+    g.ws.step();
+    assert!(made(&g).iter().map(|m| m.2).sum::<u32>() > 36, "the corner's bitten out");
+    let world = g.ecs.world();
+    let channels = &world.get::<FaceTopology>(g.room).unwrap().channels;
+    let (heat, faces, children) =
+        (channels.get::<f32>("heat").unwrap(), channels.get::<u32>(SOURCE_FACE).unwrap(), channels.get::<u32>(SOURCE_CHILD).unwrap());
+    for ((&heat, &face), &child) in heat.iter().zip(faces).zip(children) {
+        assert_eq!(heat, if child == 1 { face as f32 + 1.0 } else { 0.0 }, "a face without one has the default");
+    }
+}
+
+/// Gone back to before a move was composed: composed again, from what was then.
+#[test]
+fn going_back_composes_again() {
+    let mut g = game();
+    g.ws.step();
+    g.ecs.world_mut().insert(g.cutter, Transform::from_translation(Vec3::new(5.0, 0.0, 0.0)));
+    // The move is in, what comes of it isn't.
+    let before = g.ecs.world_mut().snapshot();
+    let triangles = |g: &Game| made(g).iter().map(|m| m.2).sum::<u32>();
+    assert!(triangles(&g) > 36);
+    for _ in 0..2 {
+        g.ws.step();
+        g.ws.step();
+        assert_eq!(triangles(&g), 36, "a whole cube");
+        g.ecs.world_mut().load_snapshot(&before);
+    }
+}
+
+/// A mesh of more faces than a byte counts: each has its own brush.
+#[test]
+fn faces_past_256_have_their_own_brushes() {
+    // A drum of 300 sides, `f0`..`f299`, its lids last; side 260 isn't drawn.
+    let sides = 300;
+    let round = |y: f32| (0..sides).map(move |i| (i as f32 / sides as f32 * std::f32::consts::TAU, y));
+    let vertices: Vec<String> = round(0.0).chain(round(1.0)).map(|(a, y)| format!("[{:?}, {y:?}, {:?}]", a.cos() * 10.0, -a.sin() * 10.0)).collect();
+    let mut faces: Vec<Vec<u32>> = (0..sides).map(|i| vec![i, (i + 1) % sides, (i + 1) % sides + sides, i + sides]).collect();
+    faces.push((0..sides).rev().collect());
+    faces.push((sides..2 * sides).collect());
+    let names: Vec<String> = (0..faces.len()).map(|i| format!("f{i}")).collect();
+    let text = format!(
+        "shape = {{ mesh = {{ vertices = [{}], faces = {faces:?}, names = {names:?} }} }}\nfaces.f260 = {{ type = \"marker\" }}",
+        vertices.join(", ")
+    );
+    let ecs = Ecs::new();
+    {
+        let mut world = ecs.world_mut();
+        let room = world.spawn();
+        world.insert(room, Transform::default());
+        // (Not snapped: that turns sides this narrow.)
+        world.insert(room, Csg { grid: 0.0, ..Csg::default() });
+        let drum = world.spawn();
+        world.insert(drum, Parent::new(room));
+        world.insert(drum, toml::from_str::<CsgShape>(&text).unwrap());
+    }
+    let seen: Arc<Mutex<Vec<(String, Vec3)>>> = Arc::default();
+    let mut types = BrushTypes::default();
+    let log = seen.clone();
+    types.faces.add::<Grass>("marker", move |_, face| {
+        log.lock().unwrap().push((face.name.to_owned(), face.normal));
+        FaceMade::hidden()
+    });
+    let settings = SimSettings { deltas: 1000, fixed_dt: Some(0.1), ..SimSettings::default() };
+    let mut ws = okami_sim::workstream_with_parallel(&settings, &ecs, SimParallel::default().with_voxels(types)).unwrap();
+    ws.step();
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>(), ["f260"], "once, its own (not f4's too)");
+    let middle = 260.5 / sides as f32 * std::f32::consts::TAU;
+    assert!(seen[0].1.abs_diff_eq(Vec3::new(middle.cos(), 0.0, -middle.sin()), 1e-3), "{}", seen[0].1);
 }

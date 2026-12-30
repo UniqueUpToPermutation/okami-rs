@@ -121,7 +121,7 @@ pub use layers::{
 pub use kinematic::{BodyInput, KinematicBody, KinematicContact, KinematicMotion, MoveKinematicBodies, move_bodies, BodyCommand, BodyCommandLinks, BodyCommands};
 pub use messages::{MessageLinks, Messages};
 pub use module::{Game, GameFn, SimModule, SimSettings};
-pub use csg::{object_solid, object_solid_cached, registered_face_types, Csg, CsgKeeper, CsgMade, HIDE_BRUSH_MADE, CsgShape, Face, FaceBrush, FaceBrushTypes, FaceMade, FaceUv, MaterialBrush};
+pub use csg::{object_solid, object_solid_cached, registered_face_types, Csg, CsgBlocks, CsgComposite, CsgKeeper, CsgMade, HIDE_BRUSH_MADE, CsgShape, Face, FaceBrush, FaceBrushTypes, FaceMade, FaceUv, MaterialBrush};
 pub use multiplayer::{MULTIPLAYER, MULTIPLAYER_REQUESTS, Multiplayer, MultiplayerMode, MultiplayerRequest};
 pub use navigation::{NavCosts, NavEdge, NavGraph, NavIndex, NavKeeper, NavNode, NavPath, NavSearch, NavStep, StepCost};
 pub use scene2d::Scene2D;

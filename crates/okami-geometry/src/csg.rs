@@ -43,7 +43,7 @@ const BOX_MARGIN: f64 = 1e-4;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct FaceId {
     pub primitive: u64,
-    pub face: u8,
+    pub face: u32,
 }
 
 /// A primitive's shape, centred on its origin (a mesh's: wherever its
@@ -75,8 +75,8 @@ impl PrimitiveShape {
     }
 
     /// The index of the face named `name`.
-    pub fn face(&self, name: &str) -> Option<u8> {
-        self.face_names().iter().position(|n| *n == name).map(|i| i as u8)
+    pub fn face(&self, name: &str) -> Option<u32> {
+        self.face_names().iter().position(|n| *n == name).map(|i| i as u32)
     }
 
     /// Its corners in its own space, by index: the vertices its faces,
@@ -171,7 +171,7 @@ impl PrimitiveShape {
             .enumerate()
             .map(|(index, face)| {
                 let mut face: Vec<u32> = face.into_iter().map(|i| i as u32).collect();
-                let (_, outward) = self.face_frame(index as u8).unwrap_or_default();
+                let (_, outward) = self.face_frame(index as u32).unwrap_or_default();
                 let p: Vec<Vec3> = face.iter().map(|&i| vertices[i as usize]).collect();
                 if (p[1] - p[0]).cross(p[2] - p[0]).dot(outward) < 0.0 {
                     face.reverse();
@@ -184,13 +184,13 @@ impl PrimitiveShape {
     }
 
     /// Face `face`'s centre and outward normal (unit) in its own space.
-    pub fn face_frame(&self, face: u8) -> Option<(Vec3, Vec3)> {
+    pub fn face_frame(&self, face: u32) -> Option<(Vec3, Vec3)> {
         if let Self::Mesh(mesh) = self {
-            return mesh.face_frame(usize::from(face));
+            return mesh.face_frame(face as usize);
         }
         let corners = self.corners();
         let loops = self.face_loops();
-        let face = loops.get(usize::from(face))?;
+        let face = loops.get(face as usize)?;
         let points: Vec<Vec3> = face.iter().map(|&i| corners[i]).collect();
         let centre = points.iter().sum::<Vec3>() / points.len() as f32;
         let normal = (points[1] - points[0]).cross(points[2] - points[0]).normalize_or_zero();
@@ -210,17 +210,17 @@ impl PrimitiveShape {
     /// its bottom meets its back (the slope moving parallel to itself); a
     /// mesh's face moves its vertices. None if that would leave a side
     /// shorter than `least`, or a mesh no solid.
-    pub fn push(&self, face: u8, distance: f32, least: f32) -> Option<(Self, Vec3, SplitFaces)> {
+    pub fn push(&self, face: u32, distance: f32, least: f32) -> Option<(Self, Vec3, SplitFaces)> {
         if let Self::Mesh(mesh) = self {
-            let (_, normal) = mesh.face_frame(usize::from(face))?;
-            let loop_ = mesh.faces.get(usize::from(face))?;
+            let (_, normal) = mesh.face_frame(face as usize)?;
+            let loop_ = mesh.faces.get(face as usize)?;
             let moved = mesh.moved(loop_.iter().map(|&i| (i as usize, mesh.vertices[i as usize] + normal * distance)));
             let (mesh, made) = moved.settled().ok()?;
             return Some((Self::Mesh(mesh), Vec3::ZERO, made));
         }
         let size = self.size();
         let names = self.face_names();
-        let name = *names.get(usize::from(face))?;
+        let name = *names.get(face as usize)?;
         // (axis, outward sign) of a face across an axis.
         let across = match (self, name) {
             (_, "top") => Some((1, 1.0)),
@@ -328,7 +328,7 @@ impl CsgPrimitive {
                 vertices.reverse();
                 plane = plane.flipped();
             }
-            polygons.push(CsgPolygon { vertices, holes: Vec::new(), plane, face: FaceId { primitive: self.id, face: index as u8 } });
+            polygons.push(CsgPolygon { vertices, holes: Vec::new(), plane, face: FaceId { primitive: self.id, face: index as u32 } });
         }
         // Flattened onto fewer than four planes: no volume.
         (polygons.len() >= 4 && solid_volume(&polygons) > PLANE_EPSILON).then_some(polygons)
@@ -359,7 +359,7 @@ impl CsgPrimitive {
                     vertices.pop();
                 }
                 let Some(plane) = Plane::through(&vertices) else { continue };
-                polygons.push(CsgPolygon { vertices, holes: Vec::new(), plane, face: FaceId { primitive: self.id, face: index as u8 } });
+                polygons.push(CsgPolygon { vertices, holes: Vec::new(), plane, face: FaceId { primitive: self.id, face: index as u32 } });
             }
         }
         (polygons.len() >= 4 && solid_volume(&polygons) > PLANE_EPSILON).then_some(polygons)
@@ -1025,8 +1025,8 @@ mod tests {
                 if *name == "slope" {
                     continue;
                 }
-                let (_, normal) = shape.face_frame(face as u8).unwrap();
-                let (pushed, shift, _) = shape.push(face as u8, 0.5, 0.01).unwrap();
+                let (_, normal) = shape.face_frame(face as u32).unwrap();
+                let (pushed, shift, _) = shape.push(face as u32, 0.5, 0.01).unwrap();
                 let on_face = shape.face_loops()[face].clone();
                 for (i, (before, after)) in shape.corners().into_iter().zip(pushed.corners()).enumerate() {
                     let moved = after + shift - before;
@@ -1040,7 +1040,7 @@ mod tests {
         let wedge = PrimitiveShape::Wedge { size: Vec3::new(2.0, 1.0, 3.0) };
         let slope = wedge.face("slope").unwrap();
         let (pushed, shift, _) = wedge.push(slope, 0.5, 0.01).unwrap();
-        let plane = |s: &PrimitiveShape, f: u8, moved: Vec3| {
+        let plane = |s: &PrimitiveShape, f: u32, moved: Vec3| {
             let (c, n) = s.face_frame(f).unwrap();
             (n, n.dot(c + moved))
         };
@@ -1154,7 +1154,7 @@ mod tests {
         // A box's corner 7 is the +x +y +z one; its top is its y = +h face.
         let cube = PrimitiveShape::Box { size };
         assert_eq!(cube.corners()[7], size * 0.5);
-        let top = cube.face_loops()[usize::from(cube.face("top").unwrap())].clone();
+        let top = cube.face_loops()[cube.face("top").unwrap() as usize].clone();
         assert!(top.iter().all(|&i| cube.corners()[i].y == 2.0));
     }
 

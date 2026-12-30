@@ -80,6 +80,20 @@ macro_rules! channels {
                 match self { $(Self::$variant(values) => values.len(),)* }
             }
 
+            /// A channel of this one's kind, a value per pick: that item of
+            /// that channel, or the default (no such channel, another kind).
+            fn gathered(&self, from: &[Option<&Self>], picks: &[(u32, u32)]) -> Self {
+                match self {
+                    $(Self::$variant(_) => {
+                        let value = |&(which, item): &(u32, u32)| match from.get(which as usize)? {
+                            Some(Self::$variant(values)) => values.get(item as usize).copied(),
+                            _ => None,
+                        };
+                        Self::$variant(picks.iter().map(|pick| value(pick).unwrap_or_default()).collect())
+                    })*
+                }
+            }
+
             /// Whether it's the very same array (then it's equal).
             pub fn same(&self, other: &Self) -> bool {
                 match (self, other) {
@@ -145,6 +159,20 @@ impl Channels {
         self.items
     }
 
+    /// Channels of new items, each taken from an item of one of `from`
+    /// (which, and its number there): every channel any of them has, the
+    /// default where an item's has none. One name of two kinds is the first's.
+    pub fn gathered(from: &[&Self], picks: &[(u32, u32)]) -> Self {
+        let mut out = Self::new(picks.len());
+        for (name, first) in from.iter().flat_map(|channels| channels.iter()) {
+            if !out.by_name.contains_key(name) {
+                let each: Vec<Option<&Channel>> = from.iter().map(|channels| channels.channel(name)).collect();
+                out.by_name.insert(name.clone(), first.gathered(&each, picks));
+            }
+        }
+        out
+    }
+
     /// The values of `name` (none: no such channel, or of another type).
     pub fn get<T: ChannelValue>(&self, name: &str) -> Option<&[T]> {
         T::values(self.by_name.get(name)?).map(|values| &values[..])
@@ -195,6 +223,18 @@ mod tests {
         other.set("brush", vec![1u32, 0]);
         assert!(!other.channel("brush").unwrap().same(channels.channel("brush").unwrap()));
         assert_eq!(other, channels, "but it's equal");
+    }
+
+    #[test]
+    fn gathered_channels_take_each_items_values() {
+        let (mut a, mut b) = (Channels::new(2), Channels::new(1));
+        a.set("brush", vec![1u32, 2]);
+        a.set("heat", vec![0.5f32, 1.5]);
+        b.set("brush", vec![7u32]);
+        b.set("heat", vec![3u32]);
+        let out = Channels::gathered(&[&a, &b], &[(1, 0), (0, 1), (0, 1), (5, 0)]);
+        assert_eq!(out.get::<u32>("brush"), Some(&[7, 2, 2, 0][..]));
+        assert_eq!(out.get::<f32>("heat"), Some(&[0.0, 1.5, 1.5, 0.0][..]), "another kind: the default");
     }
 
     #[test]

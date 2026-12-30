@@ -1,6 +1,6 @@
 # Data components, brush sets, CSG
 
-Decided, 2026-12-30 (§6): steps 1–4 built. One model under the voxel and pixel
+Decided, 2026-12-30 (§6): steps 1–5 built. One model under the voxel and pixel
 brushes ([brushes](brushes.md), [2d](2d.md)), the content brushes
 ([content-brushes](content-brushes.md)) and the CSG face brushes
 ([csg](csg.md)), which today are two separate runtimes.
@@ -34,7 +34,7 @@ brushes ([brushes](brushes.md), [2d](2d.md)), the content brushes
 | Set brush | `voxel_brush`, `pixel_brush_type`: run per cell | Faces go another way (`FaceFn`, inside `CsgKeeper`) |
 | Global brush | `chunk_generator` | Not called one; none for faces (the CSG collider is one, hard-coded) |
 | Retrigger | Grids: by cell and `reach` | CSG: any change despawns and makes again everything |
-| CSG | `CsgKeeper` composes, brushes, meshes, collides in one block | The composite is never stored |
+| CSG | `CsgKeeper` composed, brushed, meshed and collided in one block (until step 5) | The composite was never stored |
 | Editors | Paint: any grid. Vertices, edges, faces: only a `Csg`'s `CsgShape` children | Not on data components |
 
 So grids already fit the model and mostly need naming. **The work is mesh
@@ -181,11 +181,21 @@ CsgShape ─▶ shape data ─▶ csg composer ─▶ mesh keeper ─▶ face, e
 - **All in one step**, handed on by tags as the grids' blocks do, and written
   to the world as well. Going through the world alone would add a step per
   arrow and show as lag while dragging.
-- **The operation becomes its own component**, `CsgOp`; `op` in `CsgShape`
-  still reads. The order stays unions, intersections, subtractions.
+- **The operation becomes its own component**, `CsgOp`, set from `op` in
+  `CsgShape`, which is still what files say. The order stays unions,
+  intersections, subtractions.
+- **Any child with mesh data and a `CsgOp` is combined**, whatever gave it
+  them; a `CsgShape` is one source. (Not one with a hole in a face yet: it's
+  left out, with a warning.)
 - **Channels carry over**: a composite's face takes its child face's
-  channels, plus `source`, which child and which of its faces. New corners
-  on an edge are interpolated.
+  channels, plus `source_child` and `source_face`: which child, by its place,
+  and which of its faces. Points' and edges' channels, with new corners
+  interpolated, come with the brushes that read them (step 9).
+- **The object has the exact solid too** (`CsgComposite`): mesh data are
+  `f32`s, and triangles cut from corners rounded to them can miss the
+  neighbours' corners along an edge. Face `i` is its polygon `i`. It keeps
+  what it was made of, and is made again only when that differs: in the world,
+  not in the block, so a snapshot loaded takes both back.
 - **A face brush's item is the source face, all its pieces together.** A wall
   standing across a floor cuts its top in two, and a lamp there must still
   make one light. This is what happens now, and it gives a key that survives
@@ -220,9 +230,8 @@ CsgShape ─▶ shape data ─▶ csg composer ─▶ mesh keeper ─▶ face, e
 - **What improves**: moving one box remakes only the brushes on faces it
   touched. Today every lamp in the object is despawned and made again. The
   collider and changed meshes are still built whole.
-- **Bug to fix on the way**: a face's index is a `u8` (`index as u8`,
-  `csg.rs:316` and `:347`), and nothing limits a mesh primitive's faces, so
-  past 256 they would take each other's brushes. It becomes `u32`.
+- **Fixed on the way**: a face's index was a `u8`, so past 256 a mesh
+  primitive's faces took each other's brushes. It's a `u32`.
 - No nesting still (csg.md, decision 6), though composites would allow it.
 
 ## 5. Steps
@@ -244,7 +253,7 @@ Each is one pull request into okami-rs, and the engine works after each.
 4. **Mesh data** in okami-geometry (built, 2026-12-30): the three types, `MeshRef`, builders from
    `MeshShape` and `CsgSolid`. *Done when:* §2's five objects round-trip
    with every invariant checked. Can be done beside 2 and 3.
-5. **CSG composes.** `CsgKeeper` split into `shape data`, `csg composer`, and
+5. **CSG composes** (built, 2026-12-30). `CsgKeeper` split into `shape data`, `csg composer`, and
    the rest reading the composite; `CsgOp`; `u32` faces. *Done when:* the
    `csg` golden image and `tests/csg.rs` are unchanged.
 6. **The `Csg` palette.** The file format, the extension (`sceneText.js`:

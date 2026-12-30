@@ -62,7 +62,7 @@ struct FaceDrag {
     primitive: Entity,
     /// The primitive's place in the file.
     index: usize,
-    face: u8,
+    face: u32,
     start_shape: CsgShape,
     start: Transform,
     /// How many world units along its normal one of the primitive's own
@@ -87,7 +87,7 @@ struct FaceDrag {
 
 impl FaceDrag {
     /// A press at `at` on face `face` of `primitive`, hit at `point`.
-    fn start(sight: &Sight, shapes: &CsgShapes, primitive: Entity, index: usize, face: u8, point: Vec3, at: Vec2) -> Option<Self> {
+    fn start(sight: &Sight, shapes: &CsgShapes, primitive: Entity, index: usize, face: u32, point: Vec3, at: Vec2) -> Option<Self> {
         let shapes = shapes.view();
         let (shape, transform) = shapes.get(primitive)?;
         let start = transform.copied().unwrap_or_default();
@@ -341,7 +341,7 @@ impl Block for Elements {
                     {
                         state.drag = sight.face_hit(at).and_then(|(primitive, face, point)| {
                             let index = edited.file_index(&entities, &parents, Some(primitive))?;
-                            FaceDrag::start(&sight, &shapes, primitive, index, u8::try_from(face).ok()?, point, at)
+                            FaceDrag::start(&sight, &shapes, primitive, index, face, point, at)
                         });
                     }
                     PointerKind::Move => {
@@ -474,19 +474,19 @@ impl Sight<'_> {
 
     /// The face seen at pixel `at`: its primitive and index. Only the
     /// solid's (a cutter's where it cuts; elsewhere it has no surface).
-    fn face_at(&self, at: Vec2) -> Option<(Entity, usize)> {
+    fn face_at(&self, at: Vec2) -> Option<(Entity, u32)> {
         let (origin, direction) = super::view::world_ray(self.camera, self.size, at)?;
         let (origin, direction) = (self.to_local.transform_point3(origin), self.to_local.transform_vector3(direction));
-        self.solid.raycast(origin, direction).map(|(face, _)| (Entity::from_bits(face.primitive), usize::from(face.face)))
+        self.solid.raycast(origin, direction).map(|(face, _)| (Entity::from_bits(face.primitive), face.face))
     }
 
     /// The face seen at pixel `at`, as [`face_at`](Self::face_at), and
     /// where it's hit (world).
-    fn face_hit(&self, at: Vec2) -> Option<(Entity, usize, Vec3)> {
+    fn face_hit(&self, at: Vec2) -> Option<(Entity, u32, Vec3)> {
         let (origin, direction) = super::view::world_ray(self.camera, self.size, at)?;
         let (local, along) = (self.to_local.transform_point3(origin), self.to_local.transform_vector3(direction));
         let (face, t) = self.solid.raycast(local, along)?;
-        Some((Entity::from_bits(face.primitive), usize::from(face.face), self.world.transform_point3(local + along * t)))
+        Some((Entity::from_bits(face.primitive), face.face, self.world.transform_point3(local + along * t)))
     }
 
     /// Whether `p` (world) is in sight: nothing of the solid in front of it
@@ -503,9 +503,9 @@ impl Sight<'_> {
     }
 
     /// Face `face` of `primitive` as an element (by its name).
-    fn face(&self, primitive: Entity, face: usize) -> Option<(Entity, ElementPart)> {
+    fn face(&self, primitive: Entity, face: u32) -> Option<(Entity, ElementPart)> {
         let (_, shape, _) = self.primitives.iter().find(|(e, ..)| *e == primitive)?;
-        let name = shape.face_name(u8::try_from(face).ok()?);
+        let name = shape.face_name(face);
         (!name.is_empty()).then(|| (primitive, ElementPart::Face(name.to_owned())))
     }
 
@@ -539,7 +539,7 @@ fn pick(sight: &Sight, pointer: Vec2, mode: CsgMode) -> Option<(Entity, ElementP
 
 /// The nearest vertex (`vertices`) or edge within reach of `pointer`, in
 /// sight; a primitive's whose face is under it (`hit`) a little preferred.
-fn nearest(sight: &Sight, pointer: Vec2, hit: Option<(Entity, usize)>, vertices: bool) -> Option<(Entity, ElementPart)> {
+fn nearest(sight: &Sight, pointer: Vec2, hit: Option<(Entity, u32)>, vertices: bool) -> Option<(Entity, ElementPart)> {
     let right = sight.camera.rotation * Vec3::X;
     let reach = |p: Vec3, world: f32, bounds: (f32, f32)| reach(sight.view_proj, sight.size, right, p, world, bounds);
     // (pixels from the pointer, less a little for the primitive under
@@ -654,7 +654,7 @@ fn draw_element(layer: &mut DebugLayer, shape: &CsgShape, to_world: Mat4, made: 
                 return;
             }
             let loops = kind.face_loops();
-            let Some(face_loop) = loops.get(usize::from(face)) else { return };
+            let Some(face_loop) = loops.get(face as usize) else { return };
             let points: Vec<Vec3> = face_loop.iter().map(|&i| corners[i]).collect();
             for i in 1..points.len().saturating_sub(1) {
                 layer.triangle(points[0], points[i], points[i + 1], fill);

@@ -415,7 +415,7 @@ pub fn component_texts(world: &okami_ecs::World, entity: Entity) -> Vec<Componen
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Selected {
     pub active: bool,
-    pub face: Option<u8>,
+    pub face: Option<u32>,
 }
 
 impl Component for Selected {}

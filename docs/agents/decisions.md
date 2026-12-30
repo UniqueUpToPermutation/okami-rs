@@ -4580,3 +4580,7 @@ Owner's model, planned in [data-and-brushes](../design/data-and-brushes.md).
   its faces), and a new BSP node always keeps the polygon it takes its plane from. And the tree was kept between operations, so
   what was cut away counted as solid in the next: 3 % of random solids had gaps, a few in 100,000 now (tilted ones). A new tree per operation costs
   two to three times as much for hundreds of touching primitives (400: 0.13 to 0.38 s, release), nothing to notice for a few dozen.
+- **Step 5, CSG composes:** `shape data` → `csg composer` → `csg keeper`, by tags within a step and in the world after it. What
+  was composed is kept with its inputs in the world (`CsgComposite`), not in the composer: a snapshot can hold a moved
+  primitive with the meshes from before it, and a block remembering only its last build would leave them. The keeper draws from
+  the exact (`f64`) solid there, so what's drawn is as it was. A child is known by its place in the object, not its entity.

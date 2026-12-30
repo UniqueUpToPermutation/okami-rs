@@ -94,7 +94,7 @@ impl Outline {
     /// Face number `face` of `primitive` as the solid of `object` has it
     /// (what's left of it once cut): filled and its edges drawn, on top.
     /// The solid is built again for it (only while a face is selected).
-    fn draw_face(&self, io: &Io, object: Entity, primitive: Entity, face: u8, layer: &mut okami_visual::debug::DebugLayer) {
+    fn draw_face(&self, io: &Io, object: Entity, primitive: Entity, face: u32, layer: &mut okami_visual::debug::DebugLayer) {
         let (objects, placed) = (io.read(self.csg_objects), io.read(self.csg_placed));
         let (objects, placed) = (objects.view(), placed.view());
         let Some((csg, children, world)) = objects.get(object) else { return };

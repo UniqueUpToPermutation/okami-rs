@@ -267,7 +267,7 @@ impl GizmoState {
                 // Its corners, numbered as the primitive's mesh has them.
                 ElementPart::Face(name) => {
                     let Some(face) = shape.face_index(name) else { continue };
-                    shape.primitive().face_loops().get(usize::from(face)).cloned().unwrap_or_default()
+                    shape.primitive().face_loops().get(face as usize).cloned().unwrap_or_default()
                 }
             };
             let held = match held.iter_mut().position(|h| h.entity == entity) {

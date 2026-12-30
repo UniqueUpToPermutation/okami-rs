@@ -184,6 +184,8 @@ impl Component for okami_asset::Transform {}
 impl Component for okami_geometry::Points {}
 impl Component for okami_geometry::EdgeTopology {}
 impl Component for okami_geometry::FaceTopology {}
+/// How an entity's mesh data joins the CSG object it's under.
+impl Component for okami_geometry::CsgOp {}
 
 /// One workstream's ECS: its [`World`], shared by its database load (reading,
 /// from any pool thread) and database store (writing, at End, when nothing else
