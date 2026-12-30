@@ -64,7 +64,8 @@ WASD or the arrows go, the mouse looks, Space jumps, Ctrl or C held crouches. C 
 
 ## The cursor
 
-- `PointerEventKind::Motion`: how far the mouse itself moved, only while the cursor is captured.
+- `PointerEventKind::Motion`: how far the mouse itself moved, only while the cursor is captured; without the
+  system's pointer acceleration (in the window; in VS Code where its browser can; not in a web page).
 - A sim block mails `CursorCapture` to `CURSOR_CAPTURE`, whoever has the window. It's a wish: Escape and
   other windows always give the cursor back, a click takes it again.
 - The window (okami-ui's `CaptureCursor`): `Locked`, or `Confined` where that can't be (X11), the cursor

@@ -32,6 +32,7 @@ rate = 60              # steps per second: how often load requests are served
 
 [modules.render]
 vsync = true         # wait for the display: no tearing, up to a frame more latency
+queued_frames = 1    # with vsync, pictures on their way to the display (1 to 3): each a refresh more lag, but they hide slow frames
 # The passes that draw the picture, in order; left out, they're these. `depth = "clear"`
 # (or `color`) on one starts it afresh instead of keeping what's below.
 # passes = [{ type = "color" }, { type = "transparent" }, { type = "post" }]
@@ -49,7 +50,7 @@ map_size = 1024      # each map's size, in texels each way: 512, 1024, 1536 or 2
 device = "default"   # an output whose name contains this, "default", or "none"
 
 [modules.sim]
-deltas = 2           # frame deltas passed between sim and renderer: the sim runs up to deltas - 1 steps ahead
+deltas = 1           # steps between sim and renderer. 1: each just before its frame is drawn, the least lag; 2: while the one before is, for long steps
 max_dt = 0.1         # longest step, in seconds (a stall doesn't become one huge step)
 server_tick_rate = 60.0 # ticks a second in multiplayer; played alone, the game steps once per frame
 max_players = 4        # how many can play together, whoever hosts too

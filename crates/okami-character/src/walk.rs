@@ -352,9 +352,9 @@ mod tests {
         let look = |state: &mut FirstPersonState, x, y| {
             hear(&settings, state, FirstPersonSignal::Look, &BehaviourValue::Vec3(Vec3::new(x, y, 0.0)));
         };
-        look(&mut state, 750.0, 0.0);
+        look(&mut state, 450.0, 0.0);
         let ahead = Quat::from_rotation_y(state.yaw) * Vec3::NEG_Z;
-        assert!(ahead.abs_diff_eq(Vec3::X, 1e-5), "750 · 0.12° to the right: {ahead}");
+        assert!(ahead.abs_diff_eq(Vec3::X, 1e-5), "450 · 0.2° to the right: {ahead}");
         look(&mut state, 0.0, 1e6);
         assert!((state.pitch + 89f32.to_radians()).abs() < 1e-6);
     }

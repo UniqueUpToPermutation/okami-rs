@@ -103,6 +103,13 @@ wasm-bindgen = "=0.2.130"
 wasm-bindgen-futures = "0.4"
 js-sys = "0.3"
 web-sys = "0.3"
+# macOS's own events (okami-ui: the mouse's movement, unaccelerated). The versions
+# wgpu and eframe use; winit 0.30 has older ones of its own.
+block2 = "0.6"
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std"] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFCGTypes"] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = ["std"] }
 # `Instant` in the browser, where std's panics (okami-core's `Instant`); the
 # one winit uses there.
 web-time = "1"

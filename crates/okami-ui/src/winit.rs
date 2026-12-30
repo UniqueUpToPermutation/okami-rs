@@ -40,6 +40,8 @@
 //!   is added (a game block in the sim does this).
 //! - **The cursor is captured when the game asks** ([`CaptureCursor`]): hidden and
 //!   held, the mouse heard as motion. Escape, or another window, gives it back.
+//!   The motion is the mouse's own, without the system's pointer acceleration: winit
+//!   says so by itself but on macOS (`raw_mouse.rs`). In the browser it's the pointer's.
 //! - **The window itself** reaches other modules through the **startup
 //!   workstream**: this module's startup block outputs it, tagged
 //!   [`okami_engine::window::WINDOW`]; the `render` module (okami-visual)
@@ -59,6 +61,9 @@
 //! - No window system (a server, a test thread): `configure` fails, and
 //!   the engine doesn't run.
 //! - The window is empty until a visual module draws into it.
+
+#[cfg(target_os = "macos")]
+mod raw_mouse;
 
 use std::{
     panic,
@@ -493,6 +498,10 @@ impl Module for WinitModule {
             pending: false,
             next_step: Instant::now(),
             next_update: Instant::now(),
+            #[cfg(target_os = "macos")]
+            mouse: None,
+            #[cfg(target_os = "macos")]
+            next_motion: Instant::now(),
         };
         Some(Box::new(WinitLoop { event_loop: self.event_loop.take()?, app }))
     }
@@ -588,6 +597,11 @@ fn in_page(attributes: WindowAttributes, size: LogicalSize<u32>) -> WindowAttrib
     }
 }
 
+/// The mouse's motion is posted at most this often, a gaming mouse's thousand events a
+/// second added up: each post is a ui step.
+#[cfg(target_os = "macos")]
+const MOTION_EVERY: Duration = Duration::from_millis(2);
+
 /// The event loop's state (outlives the handler, which borrows the host).
 struct App {
     attributes: WindowAttributes,
@@ -607,9 +621,46 @@ struct App {
     pending: bool,
     next_step: Instant,
     next_update: Instant,
+    /// The mouse's own movement, there while the window is; and when it's next posted.
+    #[cfg(target_os = "macos")]
+    mouse: Option<raw_mouse::RawMouse>,
+    #[cfg(target_os = "macos")]
+    next_motion: Instant,
 }
 
 impl App {
+    fn is_captured(&self) -> bool {
+        self.window.as_ref().is_some_and(|w| w.is_captured())
+    }
+
+    /// The mouse moved, with the cursor captured.
+    fn post_motion(&mut self, dx: f32, dy: f32) {
+        let kind = PointerEventKind::Motion { dx, dy };
+        let (time, modifiers) = (self.clock.now(), self.modifiers);
+        self.post(InputEvent::Pointer(PointerEvent { time, kind, modifiers }));
+    }
+
+    /// Posts how far the mouse itself has moved, if it's the game's. When to look
+    /// again: some was held back.
+    #[cfg(target_os = "macos")]
+    fn hear_mouse(&mut self, now: Instant) -> Option<Instant> {
+        let captured = self.is_captured();
+        let mouse = self.mouse.as_ref()?;
+        mouse.tell_each(captured);
+        if !captured {
+            mouse.take(); // the pointer's, not the game's
+            return None;
+        }
+        if now < self.next_motion {
+            return mouse.has_moved().then_some(self.next_motion);
+        }
+        if let Some((dx, dy)) = mouse.take() {
+            self.next_motion = now + MOTION_EVERY;
+            self.post_motion(dx, dy);
+        }
+        None
+    }
+
     fn post(&mut self, event: InputEvent) {
         self.sender.send(event);
         self.pending = true;
@@ -655,6 +706,10 @@ impl ApplicationHandler for Handler<'_> {
                 // Only the first window is ever set (resumed returns early above).
                 let _ = self.app.slot.set(shared.clone());
                 self.app.window = Some(shared);
+                #[cfg(target_os = "macos")]
+                {
+                    self.app.mouse = raw_mouse::RawMouse::new();
+                }
             }
             Err(err) => log::error!("winit: no window ({err})"),
         }
@@ -715,15 +770,21 @@ impl ApplicationHandler for Handler<'_> {
     /// cursor is captured.
     fn device_event(&mut self, _event_loop: &ActiveEventLoop, _device: DeviceId, event: DeviceEvent) {
         let DeviceEvent::MouseMotion { delta: (dx, dy) } = event else { return };
-        if self.app.window.as_ref().is_some_and(|w| w.is_captured()) {
-            let kind = PointerEventKind::Motion { dx: dx as f32, dy: dy as f32 };
-            let (time, modifiers) = (self.app.clock.now(), self.app.modifiers);
-            self.app.post(InputEvent::Pointer(PointerEvent { time, kind, modifiers }));
+        #[cfg(target_os = "macos")]
+        if self.app.mouse.is_some() {
+            return; // heard by itself (`hear_mouse`)
+        }
+        if self.app.is_captured() {
+            self.app.post_motion(dx as f32, dy as f32);
         }
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         let now = Instant::now();
+        #[cfg(target_os = "macos")]
+        let motion = self.app.hear_mouse(now);
+        #[cfg(not(target_os = "macos"))]
+        let motion: Option<Instant> = None;
         if self.app.pending || now >= self.app.next_step {
             self.app.step(now);
         }
@@ -740,7 +801,7 @@ impl ApplicationHandler for Handler<'_> {
             event_loop.exit();
             return;
         }
-        event_loop.set_control_flow(ControlFlow::WaitUntil(self.app.next_step.min(self.app.next_update)));
+        event_loop.set_control_flow(ControlFlow::WaitUntil(motion.into_iter().fold(self.app.next_step.min(self.app.next_update), Instant::min)));
     }
 }
 

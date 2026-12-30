@@ -36,14 +36,14 @@ fn adds_the_sim_workstream() {
 }
 
 #[test]
-fn fewer_than_two_deltas_is_an_error() {
-    let runtime = Runtime::start(project("deltas = 1"), &registry());
+fn no_deltas_is_an_error() {
+    let runtime = Runtime::start(project("deltas = 0"), &registry());
     assert_eq!(runtime.failed().len(), 1);
-    assert!(runtime.failed()[0].error.contains("at least 2"), "{:?}", runtime.failed());
+    assert!(runtime.failed()[0].error.contains("at least 1"), "{:?}", runtime.failed());
 }
 
 #[test]
-fn any_number_of_deltas_above_two_is_fine() {
+fn any_number_of_deltas_is_fine() {
     // The render inbox never drops a delta, so there's no upper bound.
     let mut runtime = Runtime::start(project("deltas = 1000"), &registry());
     assert!(runtime.failed().is_empty(), "{:?}", runtime.failed());

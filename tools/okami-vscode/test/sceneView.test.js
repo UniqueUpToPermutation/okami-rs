@@ -246,7 +246,13 @@ test("a game that asks has the cursor after a click: the mouse as how far it mov
   const page = fakePage();
   const viewport = page.byId("viewport");
   let asked = 0;
-  viewport.requestPointerLock = () => (asked += 1);
+  const ways = [];
+  // A system without the mouse's own movement refuses to give it.
+  viewport.requestPointerLock = (options) => {
+    asked += 1;
+    ways.push(options);
+    return options ? Promise.reject(Object.assign(new Error("no"), { name: "NotSupportedError" })) : Promise.resolve();
+  };
   document.exitPointerLock = () => (document.pointerLockElement = null);
   document.pointerLockElement = null;
   // (Another copy of the page's script, for this page.)
@@ -264,6 +270,8 @@ test("a game that asks has the cursor after a click: the mouse as how far it mov
   event({ type: "capture", on: true });
   page.fire("viewport", "pointerdown", at);
   assert.strictEqual(asked, 1);
+  await settle();
+  assert.deepStrictEqual(ways, [{ unadjustedMovement: true }, undefined], "the pointer's movement, if there's no other");
   assert.deepStrictEqual(commands("pointer"), [], "that click takes the cursor, no more");
   document.pointerLockElement = viewport;
   page.fire("viewport", "pointermove", at);

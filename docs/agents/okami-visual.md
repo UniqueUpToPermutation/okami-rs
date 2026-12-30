@@ -125,7 +125,8 @@ let root = runtime::root(&Ecs::new(), Target::offscreen(gpu, offscreen), Passes:
 ## The `render` engine module
 
 `src/runtime.rs`; `okami_visual::register(&mut registry)` adds the kind.
-Settings (`RenderSettings`): `vsync` (`AutoVsync` / `AutoNoVsync`),
+Settings (`RenderSettings`): `vsync` (`AutoVsync` / `AutoNoVsync`), `queued_frames`
+(default 1; with vsync, wgpu's `desired_maximum_frame_latency`),
 `layers` and `passes` (`RenderStack`, a block per pass; like `vsync` read
 once, at start: a running ECS workstream can't be rebuilt) and
 `[modules.render.shadows]` (`ShadowSettings`: `distance`, `cascades`,
@@ -163,7 +164,7 @@ see [okami-sim.md](okami-sim.md)), like everything in the scene.
   `okami_ecs::phased(ecs, RenderBegin, RenderParallel, Repeat)`: **the
   scene and the backends live in the workstream's ECS** (the scene a
   mirror of the sim's; the backends in its asset section, by key).
-  - **Begin, `RenderBegin`:** `AwaitDisplay` (the window's next image: up to a refresh of the display, so it comes before what's shown is chosen) → `AwaitDeltas` → `Target` (ordered with
+  - **Begin, `RenderBegin`:** `AwaitDisplay` (the window's next image: up to a refresh of the display, so it comes before what's shown is chosen; a window that can't be seen has none, and it sleeps 16 ms instead, or everything would run flat out) → `AwaitDeltas` → `Target` (ordered with
     `r.order`) → `GpuUploader` (linked by the `CONTEXT` tag);
     `AwaitDebugDraw` ordered after `AwaitDeltas` (it looks for the
     debug drawing without waiting: the sim mailed it before the delta).

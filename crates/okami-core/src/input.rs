@@ -69,7 +69,8 @@ pub enum PointerEventKind {
     Moved { x: f32, y: f32 },
     /// The mouse itself moved this far while the cursor is **captured** (hidden and
     /// held: a first person camera; okami-engine's `CURSOR_CAPTURE`), y down, in the
-    /// mouse's own units (about pixels). Never otherwise.
+    /// mouse's own units: without the system's pointer acceleration, where it can be had
+    /// without (not in a browser's page). Never otherwise.
     Motion { dx: f32, dy: f32 },
     Button { button: MouseButton, pressed: bool },
     Scrolled(ScrollDelta),

@@ -4922,3 +4922,31 @@ settled while building it:
   picking): nobody edits levels in a layer with another lens.
 - **A layer added in Project Settings brings its passes**, or it would be a
   layer that isn't drawn; the order of passes stays the text file's.
+
+## 2026-12-30: The mouse's own movement, without pointer acceleration
+
+Looking around in first person felt off to the owner on macOS, and much better with
+the system's pointer acceleration switched off: winit's motion has it there.
+
+- **okami reads the unaccelerated movement itself on macOS** (`raw_mouse.rs`), rather than
+  patching winit or asking players to change a system setting. winit's is the
+  fallback. The `objc2` crates it takes are the versions wgpu already uses.
+- **No setting for it**: raw is what a captured cursor is for. The units are the
+  mouse's, so `FirstPerson`'s `sensitivity` is what adjusts to it (0.2 by default, was 0.12).
+- VS Code's Play asks its browser for the same (`unadjustedMovement`), and takes the
+  accelerated movement where that's refused. winit's web page still has the accelerated one.
+
+## 2026-12-30: A step just before its frame, and one picture queued
+
+Looking around still trailed the mouse with vsync (owner). Two of the refreshes between them were
+ours to save:
+
+- **The sim no longer steps a frame ahead** (`deltas = 1`, the default now): the renderer gives its delta back
+  when the display is ready for a frame, and the sim steps then. In okami-demos' first person course, from
+  a step's beginning to its frame handed to the display: 17.5 ms before, 1 to 4 ms after, still 60 frames a second.
+  `deltas = 2` is as it was, for scenes whose steps are too long to fit with the drawing.
+- **One finished picture waits for the display, not two** (`[modules.render] queued_frames = 1`). The cost: CPU and
+  GPU share one refresh, so a heavy scene drops frames sooner. By wgpu's and Metal's documentation a
+  refresh less; not measured on a screen.
+- **A window that can't be seen is paced by a 16 ms sleep** (`AwaitDisplay`): wgpu says `Occluded` at once, and
+  the sim and the renderer ran flat out (7 cores; 0.4 since). The game goes on, as someone may be listening, or hosting.

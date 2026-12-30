@@ -167,10 +167,10 @@ renderer needs the window's native handle to open the GPU) say so with
   surface on the entry thread, and mails them to the render workstream.
 - **Simulation: `sim`** (okami-sim, 2026-12-01). The `sim` workstream
   mails the renderer a `RenderDelta` (what changed in its ECS's scene,
-  made by database store) at the end of each step and runs its next step while that one renders, without
+  made by database store) at the end of each step, which runs just before its frame is drawn, without
   interpolation (blocks.md decision 27, [render-delta.md](render-delta.md)).
-  `deltas` (default 2) deltas circulate, so it runs at most one step
-  ahead. Nothing moves yet: Parallel only sets the scene's time
+  `deltas` (default 1) deltas circulate; with 2, it runs a step
+  ahead, while the one before renders. Nothing moves yet: Parallel only sets the scene's time
   ([okami-sim.md](../agents/okami-sim.md)).
 
 ## 4. Threads

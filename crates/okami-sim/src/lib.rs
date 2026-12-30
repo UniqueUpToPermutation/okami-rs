@@ -2,16 +2,16 @@
 //! workstream, on a thread of its own, steps the world (an ECS) and mails
 //! a [`RenderDelta`] (what changed in the scene since its previous one) to
 //! the render workstream each step. Played alone ([`Timing::Variable`], drawn
-//! here) it runs one step ahead of the renderer: sim step N+1 runs while frame
-//! N is drawn.
+//! here) each step runs just before the frame that shows it is drawn (or, with more
+//! `deltas`, while the one before is).
 //!
 //! ```text
 //!  sim thread                                             render thread
 //!  Begin  SimBegin: the first n steps go at once; after
 //!         that, park until a delta comes back ◀──── DRAWN ──── Begin: AwaitDeltas
-//!         measure dt ── SIM_CLOCK                                  (joins every delta,
-//!         the emptied delta (None: none yet) ── EMPTY_RENDER_DELTA keeps the newest,
-//!  Parallel   database load: the queries                                     returns the one before)
+//!         measure dt ── SIM_CLOCK                                  (gives back the one it
+//!         the emptied delta (None: none yet) ── EMPTY_RENDER_DELTA had, waits, joins every
+//!  Parallel   database load: the queries                                     delta, keeps the newest)
 //!         SimParallel: SceneClock, the clock (SIM_STEP, the scene's   Parallel: database load applies them
 //!         time), PrefabUploader (the scenes content loaded),
 //!         DefaultScene, PropagateTransforms, the game's blocks
@@ -26,7 +26,7 @@
 //!   the scene's globals (time, camera, clear colour, sky); the settings'
 //!   clear colour starts there. Database store watches the set and sends only
 //!   what changed (the first delta: everything); the renderer mirrors it.
-//! - **n deltas circulate** (`deltas`, default 2), so the sim runs at most
+//! - **n deltas circulate** (`deltas`, default 1), so the sim runs at most
 //!   n − 1 steps ahead of the renderer. Nothing allocates per step once
 //!   they all exist (but values that own memory): applied deltas come back
 //!   emptied and are refilled.
@@ -35,7 +35,7 @@
 //!   clock (`server_tick_rate`), the renderer drawing between them. What's said
 //!   here of circulating and pacing is the first's.
 //! - **Pacing is the return mail:** vsync slows the renderer, which
-//!   returns deltas more slowly, which slows the sim. The sim's rate
+//!   returns deltas once the display is ready for another frame, which slows the sim. The sim's rate
 //!   follows the display's.
 //! - **No renderer** (no `render` module): nothing comes back, so after n
 //!   steps the sim parks until the engine shuts down (the build warns that
@@ -49,7 +49,7 @@
 //!
 //! ```toml
 //! [modules.sim]
-//! deltas = 2                       # deltas in circulation: the sim runs up to deltas − 1 steps ahead
+//! deltas = 1                       # deltas in circulation: the sim runs up to deltas − 1 steps ahead
 //! max_dt = 0.1                     # longest step, in seconds (a stall doesn't become one huge step)
 //! fixed_dt = 0.02                  # optional: every step this long, whatever the clock says
 //! server_tick_rate = 60.0          # ticks a second in multiplayer, unless a server says another

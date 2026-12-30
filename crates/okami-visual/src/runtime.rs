@@ -5,6 +5,8 @@
 //! ```toml
 //! [modules.render]
 //! vsync = true                 # wait for the display (no tearing; may add up to a frame of latency)
+//! queued_frames = 1            # with vsync, pictures on their way to the display (1 to 3): more lag, but slow
+//!                              # frames are hidden by those waiting
 //!
 //! layers = ["scene"]           # the picture's stack of passes (docs/design/render-stack.md); left
 //! passes = [                   # out, it's this one
@@ -143,6 +145,9 @@ pub fn register(registry: &mut Registry) {
     registry.add("render", |settings| Ok(Box::new(RenderModule::new(settings.parse()?))));
 }
 
+/// What [`RenderSettings::queued_frames`] can be.
+pub const QUEUED_FRAMES: std::ops::RangeInclusive<u32> = 1..=3;
+
 /// `[modules.render]`, checked as it's read ([`RenderStack::new`]).
 #[derive(Debug, Clone, Deserialize)]
 #[serde(try_from = "SettingsFile")]
@@ -150,6 +155,11 @@ pub struct RenderSettings {
     /// Wait for the display's refresh: no tearing, but up to a frame more
     /// latency. Off: present at once.
     pub vsync: bool,
+    /// With `vsync`, how many finished pictures may be on their way to the display
+    /// ([`QUEUED_FRAMES`]). Each is a refresh between what's pressed and what's seen; with
+    /// one, the CPU's and GPU's work for a frame must fit in a refresh together, or
+    /// it's shown a refresh late.
+    pub queued_frames: u32,
     /// How shadows are drawn (`[modules.render.shadows]`).
     pub shadows: ShadowSettings,
     /// The passes that draw the picture (`layers`, `passes`).
@@ -163,6 +173,7 @@ impl Default for RenderSettings {
     fn default() -> Self {
         Self {
             vsync: true,
+            queued_frames: 1,
             shadows: ShadowSettings::default(),
             stack: RenderStack::default(),
             visibility: VisibilitySettings::default(),
@@ -175,6 +186,7 @@ impl Default for RenderSettings {
 #[serde(deny_unknown_fields, default)]
 struct SettingsFile {
     vsync: bool,
+    queued_frames: u32,
     shadows: ShadowSettings,
     layers: Vec<String>,
     passes: Vec<StackPass>,
@@ -182,8 +194,8 @@ struct SettingsFile {
 
 impl Default for SettingsFile {
     fn default() -> Self {
-        let RenderSettings { vsync, shadows, stack, .. } = RenderSettings::default();
-        Self { vsync, shadows, layers: stack.layers().to_vec(), passes: stack.passes().to_vec() }
+        let RenderSettings { vsync, queued_frames, shadows, stack, .. } = RenderSettings::default();
+        Self { vsync, queued_frames, shadows, layers: stack.layers().to_vec(), passes: stack.passes().to_vec() }
     }
 }
 
@@ -195,7 +207,10 @@ impl TryFrom<SettingsFile> for RenderSettings {
         if let Some(name) = file.shadows.layers.iter().flatten().find(|name| !stack.layers().contains(name)) {
             return Err(format!("`shadows.layers`: no layer \"{name}\" in `layers` ({})", stack.layers().join(", ")));
         }
-        Ok(Self { vsync: file.vsync, shadows: file.shadows, stack, ..Self::default() })
+        if !QUEUED_FRAMES.contains(&file.queued_frames) {
+            return Err(format!("`queued_frames` must be from {} to {}, not {}", QUEUED_FRAMES.start(), QUEUED_FRAMES.end(), file.queued_frames));
+        }
+        Ok(Self { vsync: file.vsync, queued_frames: file.queued_frames, shadows: file.shadows, stack, ..Self::default() })
     }
 }
 
@@ -213,7 +228,7 @@ pub const RENDER_SETTINGS: Tag<LiveRenderSettings> = Tag::named("okami_visual::r
 /// The part of `[modules.render]` that can change while the renderer runs
 /// (the project's "globals": the scene editor's Properties edits them):
 /// mailed to [`Frame`] (tag [`RENDER_SETTINGS`]), applied at its next step.
-/// The rest (`vsync`, the stack of passes: a block each) is read once, at start.
+/// The rest (`vsync`, `queued_frames`, the stack of passes: a block each) is read once, at start.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct LiveRenderSettings {
     pub shadows: ShadowSettings,
@@ -234,6 +249,7 @@ pub struct LiveRenderSettings {
 #[derive(Ports)]
 pub struct OpenGpu {
     vsync: bool,
+    queued_frames: u32,
     #[input(requests = WINDOW)]
     pub window: In<WindowPort>,
     #[outbox(requests = SURFACE)]
@@ -242,7 +258,7 @@ pub struct OpenGpu {
 
 impl OpenGpu {
     pub fn new(settings: &RenderSettings) -> Self {
-        Self { vsync: settings.vsync, window: In::default(), surface: Outbox::default() }
+        Self { vsync: settings.vsync, queued_frames: settings.queued_frames, window: In::default(), surface: Outbox::default() }
     }
 }
 
@@ -253,7 +269,7 @@ impl Block for OpenGpu {
             io.fail("no window to draw into: add a window module (winit) to engine.modules");
             return;
         };
-        let opening = WindowSurface::open(window, self.vsync);
+        let opening = WindowSurface::open(window, self.vsync, self.queued_frames);
         #[cfg(not(target_arch = "wasm32"))]
         match pollster::block_on(opening) {
             Ok(surface) => io.send(self.surface, surface),
@@ -280,8 +296,9 @@ impl Block for OpenGpu {
 /// without a sim), then joins every delta that came, in order, into its
 /// `delta` output, which database load applies to the scene (the
 /// workstream's ECS) in Parallel. None is ever skipped: each carries only
-/// what changed. Keeps the newest delta (emptied) and mails the one it held
-/// before back to the sim ([`DRAWN`]) to be refilled. Says the loaded
+/// what changed. Keeps the newest delta (emptied) until the next frame begins, then mails
+/// it back to the sim ([`DRAWN`]) to be refilled, **before waiting**: that's what a sim with
+/// one delta steps by, so the frame shows what was pressed until the display was ready. Says the loaded
 /// meshes they name ([`NAMED_MESHES`]): `GpuUploader` waits for any that
 /// haven't come, so they're drawn with the delta that brings them.
 ///
@@ -316,7 +333,7 @@ pub struct AwaitDeltas {
     /// The loaded meshes the changes name.
     #[output(provides = NAMED_MESHES)]
     pub named_meshes: Out<Vec<AssetKey>>,
-    /// The newest delta received, emptied, until the next one comes. Kept
+    /// The newest delta received, emptied, until the next frame begins. Kept
     /// across rebuilds: a delta lost would never come back to the sim.
     #[state]
     held: Option<RenderDelta>,
@@ -340,6 +357,10 @@ pub struct AwaitDeltas {
 #[okami_block::block]
 impl Block for AwaitDeltas {
     fn process(&mut self, io: &Io) {
+        // The display is ready for another frame: so may the sim be.
+        if let Some(held) = self.held.take() {
+            io.send(self.drawn, held);
+        }
         // The first step draws whatever there is (nothing: the clear colour).
         if std::mem::replace(&mut self.started, true) {
             let arrived = self.playback.as_ref().is_none_or(|p| p.between() >= 1.0) && self.waiting.is_empty();
@@ -756,6 +777,9 @@ mod tests {
         assert!(!settings.vsync);
         assert_eq!(settings.shadows, ShadowSettings { distance: 50.0, cascades: 2, ..ShadowSettings::DEFAULT });
         let empty: RenderSettings = toml::from_str("").unwrap();
+        assert_eq!((settings.queued_frames, empty.queued_frames), (1, 1));
+        assert_eq!(toml::from_str::<RenderSettings>("queued_frames = 2").unwrap().queued_frames, 2);
+        assert!(toml::from_str::<RenderSettings>("queued_frames = 0").is_err());
         assert_eq!(empty.shadows, ShadowSettings::DEFAULT);
         assert!(toml::from_str::<RenderSettings>("[shadows]\nradius = 3.0\n").is_err(), "a misspelt setting is an error");
         assert!(toml::from_str::<RenderSettings>("vsnyc = false\n").is_err());

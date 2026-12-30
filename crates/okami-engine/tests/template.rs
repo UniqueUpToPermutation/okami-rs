@@ -155,11 +155,11 @@ fn the_template_sim_runs() {
     assert!(runtime.startup());
     assert_eq!(runtime.threads().collect::<Vec<_>>(), ["sim"]);
 
-    // No renderer hands deltas back: the template's two are published, then
+    // No renderer hands deltas back: the template's one is published, then
     // the sim waits (until shutdown wakes it).
     let start = Instant::now();
     let mut deltas = Vec::new();
-    while deltas.len() < 2 && start.elapsed() < Duration::from_secs(5) {
+    while deltas.is_empty() && start.elapsed() < Duration::from_secs(5) {
         deltas.extend(receiver.drain());
         std::thread::sleep(Duration::from_millis(5));
     }
@@ -167,7 +167,7 @@ fn the_template_sim_runs() {
     deltas.extend(receiver.drain());
     // No content module, so no scene: nothing in them (a scene's root
     // would carry the clear colour, docs/design/scene-forest.md).
-    assert_eq!(deltas.len(), 2);
+    assert_eq!(deltas.len(), 1);
     drop(runtime);
     std::fs::remove_dir_all(&dir).unwrap();
 }

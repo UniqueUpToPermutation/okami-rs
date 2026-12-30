@@ -204,7 +204,11 @@ viewport.addEventListener("pointerdown", (e) => {
   if (wantsCursor && !captured() && e.button === 0) {
     // This click only takes the cursor: it's not the game's. (Refused, just
     // after Escape: the next click may.)
-    Promise.resolve(viewport.requestPointerLock()).catch(() => {});
+    // The mouse's own movement, not the pointer's sped up by the system; or that, where
+    // there's no other.
+    Promise.resolve(viewport.requestPointerLock({ unadjustedMovement: true }))
+      .catch((err) => (err && err.name === "NotSupportedError" ? viewport.requestPointerLock() : undefined))
+      .catch(() => {});
     return;
   }
   // (Held, the pointer has no place to capture.)

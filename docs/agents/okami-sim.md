@@ -110,7 +110,7 @@ black background while the scene loads).
   Option<String>`, `paused` (configure runs the game's setup, so its
   components are registered, and adds no workstream: the scene editor's
   helper), `play` (with `paused`: adds the `play` workstream instead,
-  below); `check()`: `deltas` ≥ 2, positive `max_dt`/`fixed_dt`,
+  below); `check()`: `deltas` ≥ 1, positive `max_dt`/`fixed_dt`,
   `scene` a content path), `SimModule` (`with_game(GameFn)`; configure
   loads the scene through `ContentPort::<Scene>::from_engine`, so
   **content must come before the sim**, an error otherwise; calls the
@@ -131,8 +131,9 @@ black background while the scene loads).
 
 ## How deltas circulate
 
-n = `deltas` (default 2, at least 2) deltas exist; the sim runs at most
-n − 1 steps ahead of the renderer.
+n = `deltas` (default 1; at least 2 when taking turns, without threads) deltas exist; the sim runs at most
+n − 1 steps ahead of the renderer. With 1, a step begins when the display is ready for its
+frame (`AwaitDisplay`, then `AwaitDeltas` gives back what it held), so it has the newest input.
 
 1. **`SimBegin` (Begin)** owns the `DRAWN` inbox (capacity n) and a
    pool of returned deltas (`#[state]`, so a rebuild loses none).
@@ -145,10 +146,9 @@ n − 1 steps ahead of the renderer.
      wait, so time counts from when the step really starts), clamped to
      `max_dt`, or `fixed_dt` if set; the first step's is 0. `time` is
      the sum of the `dt`s. Provided as `SIM_CLOCK`.
-   - **At most n − 1 deltas come back:** the render Begin
-     (`AwaitDeltas`) takes every delta that comes but keeps the newest
-     until the next arrives, returning the one it held. That's why n = 1
-     can't work. (The render module used to send a first delta of its
+   - **The newest delta comes back last:** the render Begin
+     (`AwaitDeltas`) keeps it until its next step begins, and gives it back before it waits
+     for another. (The render module used to send a first delta of its
      own, which came back too and had to be dropped here; since
      2026-12-02 its first step simply doesn't wait.)
 2. **Parallel:** database load (queries); `PrefabUploader` (scene

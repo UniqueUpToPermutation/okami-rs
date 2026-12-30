@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 /// crouching_height = 1.1
 /// crouch_time = 0.15         # seconds, all the way down
 /// eyes_below_top = 0.15
-/// sensitivity = 0.12         # degrees turned per unit the mouse moves (about a pixel)
+/// sensitivity = 0.2          # degrees turned per unit the mouse moves (its own, unaccelerated)
 /// max_pitch = 89.0           # degrees up or down
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -58,7 +58,7 @@ impl Default for FirstPerson {
             crouching_height: 1.1,
             crouch_time: 0.15,
             eyes_below_top: 0.15,
-            sensitivity: 0.12,
+            sensitivity: 0.2,
             max_pitch: 89.0,
         }
     }
