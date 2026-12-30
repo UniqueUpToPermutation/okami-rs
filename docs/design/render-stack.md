@@ -1,0 +1,304 @@
+# Design: the render stack (layers, passes, transparency)
+
+**Status:** draft (2026-12-30), nothing built. What the owner decided is
+under *Decisions*; the rest is the agent's **proposal**, and **Open** marks
+questions left. Continues [render-passes.md](render-passes.md) (kinds and
+passes) and [visibility.md](visibility.md) (frustums).
+
+**Owner's brief (2026-12-30):** depth, colour, transparent and post-process
+passes; "we should be able to define a stack of passes on a project level.
+And each pass should specify how it interacts with the pass below it (e.g.,
+clear depth)." The example is a first-person shooter: the weapon drawn over
+the scene "without fear of it clipping into the environment", and a HUD after
+post-processing.
+
+## Decisions (owner, 2026-12-30)
+
+S1. **A project defines a stack of passes**, each saying what it does with
+    the picture and depth below it.
+S2. **Transparent things have a pass of their own**, drawn back to front;
+    particles are drawn there.
+S3. **Which layers cast shadows is a setting.** The weapon needn't.
+S4. **The editor's orbit view draws the full stack**, as the game does.
+S5. **Each kind gives its transparent draws to one sorting block**, with
+    their boxes and centres. They're given as records rather than callbacks,
+    and sorted by the box's centre (§4).
+
+## 1. Today
+
+- The order is fixed in code: shadow maps, `ColorPass` (one render pass:
+  sky, meshes, skinned meshes, sprites, particles, text, debug drawing),
+  `TonemapPass`. `IdPass` runs beside them on a click.
+- Every material kind but the sky has a depth-only variant
+  (`Variant::Coverage`). Shadows use the same shader entry point; nothing
+  draws a depth pre-pass.
+- **Transparency is sorted within a kind only.** Sprites and particle
+  emitters go back to front; blended meshes and text aren't sorted. Kinds are then drawn
+  one after another, so a glass mesh is drawn before an opaque skinned mesh.
+  Glass writes no depth, so a character behind it paints over it.
+- A sprite seen by several views is sorted for the first of them only.
+
+## 2. Layers and passes
+
+Two separate things:
+
+- A **layer** says *which entities*: `scene`, `weapon`, `hud`.
+- A **pass** says *what is done*: draw a layer's depth, colour or
+  transparent things, or work on the whole picture.
+
+"Scene colour" and "weapon colour" are the same pass type on two layers.
+
+```toml
+[modules.render]
+layers = ["scene", "weapon", "hud"]   # the first: entities that name none
+passes = [
+  { type = "depth",       layer = "scene",  depth = "clear" },
+  { type = "color",       layer = "scene",  color = "clear" },
+  { type = "transparent", layer = "scene" },
+  { type = "color",       layer = "weapon", depth = "clear" },
+  { type = "transparent", layer = "weapon" },
+  { type = "tonemap" },
+  { type = "transparent", layer = "hud",    depth = "clear" },
+]
+
+[modules.render.shadows]
+layers = ["scene"]                    # who casts (S3)
+```
+
+| Type | Draws | Fields |
+|---|---|---|
+| `depth` | the layer's opaque things, depth only | `layer`, `depth` |
+| `color` | the layer's opaque things (cut-outs too) | `layer`, `color`, `depth` |
+| `transparent` | the layer's blended things, back to front (§4) | `layer`, `color`, `depth` |
+| `post` | the whole picture through a `post` material | `material` |
+| `tonemap` | HDR light into what a screen shows | |
+
+- `color` and `depth` are `"keep"` (the default) or `"clear"`. The first
+  pass that uses either always clears it.
+- **The sky** belongs to the pass that clears the colour: it's the
+  background, as `clear_color` is.
+- **Left out, the stack is** `color`, `transparent`, `tonemap` over one
+  layer, `scene`: today's picture, but for the sorting.
+- **Shadow maps aren't in the stack.** They are drawn per light and cascade,
+  not per layer of the picture, always before it.
+
+### Putting an entity in a layer
+
+```toml
+[[entity]]
+name = "rifle"
+[entity.Layer]
+name = "weapon"
+```
+
+- `Layer` is **inherited** by children, the nearest one winning, as `Hidden`
+  is: tagging a weapon's root covers its glTF parts and muzzle flash. An
+  entity is in exactly one layer.
+- It holds the **name**, not a bit. The sim reads scene files and knows
+  nothing of the renderer's settings (it may run without a renderer), so the
+  renderer resolves the name. `View::target` is a name for the same reason.
+- It joins `RenderSet`, so it can change while the game runs.
+
+### Mistakes in a stack
+
+Checked when the settings are read: an unknown layer, type or field, two
+`tonemap`s, a `transparent` before its own layer's `color`. At start that is
+a configuration error; while the scene editor is showing the project, the
+last good stack stays and the error is reported. A layer no pass draws is a
+warning. An entity naming a layer that doesn't exist is drawn in the first
+one, with a warning once per name. Never a panic. A stack without `tonemap`
+gets one at the end, since something must bring HDR to the target.
+
+## 3. Cameras and visibility
+
+A layer is drawn through one camera, whatever passes draw it: its depth and
+colour passes must agree. By default that's the view's camera. Another is an
+entity with a `Camera` and a `LayerCamera`:
+
+```toml
+[entity.Camera]
+fov_y = 0.9
+near = 0.01
+[entity.LayerCamera]
+layer = "weapon"
+place = "view"      # or "entity"
+```
+
+- **`place = "view"`**: only the lens is this camera's; it stands where the
+  view's camera stands. For weapons.
+- **`place = "entity"`**: it stands where its entity does. For HUDs, usually
+  orthographic.
+- It's in the scene, not the project's settings, so a game can animate it
+  (aiming down sights narrows the weapon's `fov_y`).
+- A camera with a `LayerCamera` is never the scene's camera: `active_views`
+  and `looked_through` pass over it. `exposure`, `tonemap` and `gamma` come
+  from the view's camera only.
+- A layer whose camera is `place = "entity"` receives no shadows: cascades
+  are chosen by distance from the view's camera, which means nothing there.
+  A `place = "view"` layer receives them as the scene does.
+
+**Layers are frustums.** `FrameInfo::frustums` becomes, per view, one per
+layer that has something to draw, then the cascades. `Visibility` clears an
+entity's bit in every frustum not of its layer, and in the cascades' unless
+its layer casts (S3). The instance sections and
+`DrawList::replay(.., frustum)` then work per layer unchanged. Two layers
+through the same camera share one walk of the tree.
+
+`MAX_FRUSTUMS` is 64: with three layers and four cascades a view takes
+seven, so nine views fit at once. Layers with nothing in a scene take none.
+
+**The orbit view (S4)** replaces the view's camera, so:
+
+- the scene and the weapon are seen from the orbit camera; the weapon is at
+  its place in the world but shows through walls, as its pass clears depth;
+- the HUD stays fixed to the viewport;
+- picking plays the same stack: `IdPass` goes through the layers in order,
+  each through its own camera and clearing depth where the stack does, so
+  what's seen on top is what's picked;
+- the gizmo, outlines and icons use the camera of the selected entity's
+  layer.
+
+## 4. Transparency
+
+```
+mesh prep ─▶ MeshTransparent ─┐
+skinned ... SkinnedTransparent ┤
+sprites ... SpriteTransparent ─┼─▶ TransparentSort ─▶ a bundle per view and pass
+particles . ParticleTransparent┤
+text ...... TextTransparent ───┘
+```
+
+Each kind keeps a sub-block per pass (render-passes.md P5). For transparency
+it hands over records instead of recording a bundle, because a bundle can't
+be interleaved with another kind's.
+
+```rust
+struct TransparentItem {
+    entity: Entity,
+    center: Vec3,        // world space: the middle of `bounds`
+    bounds: Aabb,
+    sort_offset: f32,
+    batch: u32,          // the kind's: pipeline, bind groups, buffers
+    draws: Range<u32>,   // the kind's: vertices or indices, instances per frustum
+}
+```
+
+**An item** is one mesh, skinned mesh or sprite, one text (all its glyphs)
+or one particle emitter (two draws when its ring wraps). The box is the
+entity's own from `BoundsTree`, not the tree's enlarged one, which would let
+the order depend on how a thing moved. Emitters have no box on the CPU and
+use their place, as now.
+
+**Why records, not callbacks:**
+
+- the sorter can see that neighbours share a batch and draw them together;
+- a list of closures of different types needs a `Box<dyn Fn>` each, which
+  usually allocates per object per frame, and each must own what it draws
+  with, as it outlives the block that made it. Records reuse one `Vec`;
+- plain data can be checked in a test and shown in VS Code.
+
+**The order**, per frustum:
+
+1. Distance along the camera's forward axis, farthest first, less
+   `sort_offset`. Not the distance to the eye: this one is right for things
+   facing the camera and for orthographic cameras, and is what sprites and
+   emitters use today.
+2. Ties: the kinds' order as now (meshes, skinned, sprites, particles,
+   text), then batch, then entity. Flat 2D scenes are all ties, so they
+   stay as they are and never flicker.
+
+**Batching survives.** A kind lays out its instances in each frustum's
+section by the *same* comparison. Neighbours of one batch in the merged order
+are then neighbours in the instance buffer too, and become one instanced
+draw. A section can no longer be shared by several frustums for blended
+things, as their orders differ.
+
+**`SortOffset`**, a component, moves an entity towards the camera for sorting
+only, in world units: for a large water plane, whose centre says little.
+
+**What sorting whole things can't do:** two transparent things crossing each
+other, a mesh over itself (a glass's front and back), particles of two
+overlapping emitters. A box's nearest or farthest corner would only fail in
+other cases. Order-independent transparency would solve them, and could
+replace `TransparentSort` with the kinds unchanged but for shader outputs.
+
+## 5. Drawing the stack
+
+```
+render parallel
+├─ frame, bounds tree, visibility
+├─ a renderer per kind: prep, shadow, and a sub-block per pass of the stack
+├─ "scene color", "scene transparent", ...   one block per pass: its bundles, its clears
+├─ hdr passes          plays those before tone mapping
+├─ tone mapping
+├─ display passes      plays those after it (only if there are any)
+└─ present
+```
+
+- **One block per pass of the stack**, made from the settings when the
+  workstream is built and linked by handle, so VS Code's graph shows the
+  project's stack. A new stack while running rebuilds the workstream.
+- **Few GPU render passes.** A tile-based GPU (phones, Apple's) writes its
+  tiles out and reads them back between render passes. So the pass blocks
+  only gather bundles, and one block plays a run of them in one render pass,
+  beginning another only where something is cleared. The default stack stays
+  one render pass, as now.
+- A pass with nothing to draw costs nothing; its clear moves to the next.
+
+**After tone mapping.** Material pipelines are made for `HDR_FORMAT` only.
+Rather than a second set for the target's format, tone mapping writes into a
+second image in `HDR_FORMAT` holding screen colours (0..1, linear), passes
+draw into that, and `present` copies it to the target, encoding sRGB if the
+target doesn't. HUD colours come out as authored, untouched by exposure and
+bloom. With nothing after it, tone mapping writes to the target as now.
+
+**Debug drawing** isn't listed in a stack. Depth-tested drawing comes after
+the first layer's last pass, while its depth is there. On-top drawing (the
+gizmo) comes after the last geometry pass, over weapon and HUD.
+
+**Post passes** (`type = "post"`) draw a full-screen triangle with a material
+of a new domain, `post`, whose graph reads the picture below, and the depth
+if it asks. Before `tonemap` they see light, after it screen colours. After
+a pass that cleared depth they see only what was drawn since: fog, SSAO and
+depth of field belong before the weapon.
+
+**Depth passes** draw the coverage variant of opaque things. The same
+layer's `color` pass then tests `LessEqual` and writes no depth, if nothing
+cleared it between: another pipeline per material, made on first use. Both
+passes must compute the same position to the bit, so the compiler has to mark
+`vs_main`'s position `@invariant`, which it doesn't today. Never in the
+default stack: it saves shading where things overlap much, but costs drawing
+everything twice, and tile-based GPUs often gain nothing.
+
+## 6. Build order
+
+Each step is usable alone and leaves the workspace's tests passing.
+
+1. **Transparency** (§4), still in the fixed order: opaque kinds, then the
+   sorted ones. *Tests:* the order and merged runs as plain data; two views
+   sorting differently; a golden example with glass in front of and behind a
+   skinned mesh, sprites and particles between. Existing golden images may
+   change where kinds overlap: each looked at.
+2. **The stack as settings** (§2, §5) with one layer; the default stack
+   gives step 1's images exactly.
+3. **Layers and their cameras** (§3), shadow layers, picking, the gizmo.
+   Golden example: a weapon inside a wall. `Layer` as a drop-down in
+   Properties, `layers` in Project Settings.
+4. **Passes after tone mapping**: the second image and `present`. Golden
+   example: a HUD whose colours don't change with exposure.
+5. **`post` materials.**
+6. **Depth passes**, measured on a scene with heavy overlap before
+   recommending them.
+
+## Open
+
+- **O1. A weapon's depth for later effects.** Clearing loses the scene's.
+  Proposal: accept it. A depth buffer per layer (`depth = "own"`) could
+  come later.
+- **O2. Clicks in the game** (`on_click`) are rays through the scene's
+  camera in the collision world, so a HUD's buttons, seen through another,
+  aren't hit. Proposal: a click tries the layers from the top down, each
+  through its camera; to be designed with step 4.
+- **O3. Hiding a layer in the editor.** With the full stack in the orbit view
+  a HUD covers the scene being edited. Proposal: a menu of layers to hide in
+  the viewport, saved nowhere.

@@ -4752,3 +4752,18 @@ face against the old build on 6,000 random solids.
   within the step they'd have to be handed on by tag, and nothing needs that yet.
 - **Not built:** painting point and edge numbers in the editor, listing their
   types there, and global brushes of a game's own over mesh data.
+
+## 2026-12-30: A stack of render passes (draft)
+
+Owner: a project should define its passes in order, each saying how it treats
+what's below, so a first-person weapon never clips into the scene. Designed in
+[render-stack.md](../design/render-stack.md), nothing built yet.
+
+- **Layers apart from passes** (agent's proposal): "scene colour" and "weapon
+  colour" are one pass type on two sets of entities. Shadow maps stay out of
+  the stack; which layers cast is a setting (owner).
+- **Transparent draws of every kind go to one sorting block** (owner), as
+  records, not the callbacks first suggested: neighbours can be merged into
+  one draw, and nothing allocates per object. Sorted by the box's centre.
+- **The editor's orbit view draws the full stack** (owner), not every layer as
+  part of the scene, which the agent had proposed.

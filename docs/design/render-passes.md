@@ -293,6 +293,9 @@ compiled per variant, sharing the vertex stage:
 
 ## 6. Later passes (Proposal, for when they're built)
 
+A project's own stack of passes, layers, sorted transparency and the depth
+pre-pass are designed in [render-stack.md](render-stack.md).
+
 - **Depth pre-pass:** the coverage variant of every opaque batch into
   the depth buffer before `MainPass`, which then tests `Equal` (or
   `LessEqual`) without writing depth: expensive fragment shaders run once

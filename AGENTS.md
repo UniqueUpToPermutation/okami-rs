@@ -180,6 +180,10 @@ cargo doc -p okami-visual --no-deps --open           # browse the public API
   2026-12-09; steps 1–3 built: prep blocks, `DrawList`, `ColorPass`; shader variants; `IdPass`): each kind prepared once per frame (a draw list), drawn by several passes (main,
   entity ID, later depth pre-pass and shadows), each its own camera, targets and shader variant
   (main, coverage, id) from the same material graph; picking as an ID pass run on a click
+- [design/render-stack.md](docs/design/render-stack.md): **the render stack** (draft, 2026-12-30; nothing
+  built): a project's passes in order (depth, colour, transparent, post, tone mapping), each keeping or
+  clearing what's below; layers (`scene`, `weapon`, `hud`) with cameras of their own; transparent draws of
+  every kind sorted together
 - [design/debug-draw.md](docs/design/debug-draw.md): **immediate-mode debug drawing** (built,
   2026-12-10): points, lines, triangles (and boxes, axes, circles, grids) drawn for one frame,
   depth-tested or on top; any block's `Out<DebugDraw>` collected by the sim's aggregator and
