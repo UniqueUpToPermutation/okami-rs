@@ -58,6 +58,10 @@ T12. **A field marked with a range shows its curve in its row, and a colour
     range of the quantity over the animation. But if range is set, then it
     should use that range").
 
+T13. **Entities and the components in them open and close** in the Timeline
+    (2026-12-30: "make it so that I can expand entities and components
+    within those entities").
+
 ## 1. The file (Proposal)
 
 ```toml
@@ -199,8 +203,9 @@ every one at that time.
   animation of the active scene editor at a time, picked in its bar, where
   it's also added, renamed (its tracks follow), deleted (with its tracks),
   and its length (auto: its last key), loop and autoplay set; the scene's
-  frame rate and **Snap** (on by default). Its tracks a row each grouped by
-  entity (a `Transform` row lists its parts), keys as diamonds, a line
+  frame rate and **Snap** (on by default). Its tracks a row each, under their
+  component's row and that under its entity's: a click on either closes or opens it
+  (all start open; closed, its lane shows where its tracks have keys) (a `Transform` row lists its parts), keys as diamonds, a line
   between keys when `linear`, a bar when `constant`, a time ruler (seconds, frames when zoomed in; frame ticks when there's room, shaded
   past the length) with the playhead (drag to scrub), play/pause (Space;
   round again at the length when looping, else stopping there; ←/→ a

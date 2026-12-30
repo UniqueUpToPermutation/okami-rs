@@ -1755,6 +1755,11 @@ Design: [design/timeline.md](../design/timeline.md) §5.
   `ready { field_marks }`, kept as `editor.fieldMarks`; Properties gets the
   colours as `Field::color` (`sceneModel.withColors`). While a key is
   dragged the track drawn is `dragged(…)`.
+- **The rows are a tree** (design T13): `lines()` gives each entity, its
+  components, their tracks (a `Transform`, all one track, is a line beside the
+  components); `closed` holds what's closed, by name, until another scene is
+  shown. `toggle` also drops a selection it hides, so Delete can't take a key
+  nobody sees.
 - **Reads only.** `read` parses the text as a `toml::Table`, each `track`
   item into an okami-animation `Track` (then `check`), keeping its
   animation, entity and field even when it fails, so a broken track is a

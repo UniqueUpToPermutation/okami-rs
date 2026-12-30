@@ -2,7 +2,8 @@
 //! panel, in a tab of its own. It shows one animation of the active scene
 //! editor's `.scene.toml` at a time (its `[[animation]]`s, picked in the
 //! bar; a file's tracks without one are in `main`): its tracks a row each,
-//! grouped by entity, their keys as marks on a time ruler (a circle:
+//! under their component's and their entity's, which a click closes and opens,
+//! their keys as marks on a time ruler (a circle:
 //! `bezier`, a diamond: `linear`, a square: `constant`), and the playhead.
 //!
 //! - The animation bar: pick, add (＋), rename (its name's field), delete
@@ -37,6 +38,8 @@
 //! Changes show at once in the view's copy where they're dragged; the
 //! extension sends the text again once it has them.
 
+use std::collections::HashSet;
+
 use egui::{Align2, Color32, FontId, Pos2, Rect, RichText, Sense, Shape, Stroke, Ui, Vec2, pos2, vec2};
 use okami_animation::{Animation, Clip, DEFAULT_FPS, Interpolation, Key, MAIN, Part, Sample, TimelineSettings, Track, Tracks, Value as TrackValue, degrees_near,
     edit::{AnimationEdit, KeyEdit, TrackEdit, TrackEditKind},
@@ -53,6 +56,8 @@ const ROW: f32 = 22.0;
 const CURVE_ROW: f32 = 52.0;
 /// The names column's width, until dragged.
 const NAMES: f32 = 230.0;
+/// How much further in a component's name is than its entity's, and its fields' than its.
+const INDENT: f32 = 14.0;
 /// A key's mark: its half size.
 const MARK: f32 = 5.0;
 
@@ -161,6 +166,23 @@ pub(crate) fn read(text: &str) -> Result<Read, String> {
         clip.length = clip.animation.length.unwrap_or(end);
     }
     Ok(Read { rows, clips, fps: tracks.fps() })
+}
+
+/// An entity in the rows, or (with its name) one of its components.
+type Group = (String, Option<String>);
+
+/// One line of the rows.
+#[derive(Debug, Clone, PartialEq)]
+enum Line {
+    /// An entity's or a component's, over its tracks (rows).
+    Group { group: Group, tracks: Vec<usize> },
+    Track(usize),
+}
+
+/// The component a track's field is of, and the field; none: the component
+/// is all one track (a `Transform`).
+fn parts_of(field: &str) -> (&str, Option<&str>) {
+    field.split_once('.').map_or((field, None), |(component, field)| (component, Some(field)))
 }
 
 /// What a track's lane shows its values as.
@@ -319,6 +341,8 @@ pub struct TimelineApp {
     /// After a move: the key to select once the text comes back (its time).
     reselect: Option<(usize, f32)>,
     drag: Option<KeyDrag>,
+    /// The entities and components closed: their tracks aren't shown.
+    closed: HashSet<Group>,
     /// Values being typed or dragged in the bars (sent once let go).
     value_edit: Option<(Part, Vec<f32>)>,
     name_edit: Option<String>,
@@ -349,6 +373,7 @@ impl Default for TimelineApp {
             key: None,
             reselect: None,
             drag: None,
+            closed: HashSet::new(),
             value_edit: None,
             name_edit: None,
             length_edit: None,
@@ -378,6 +403,7 @@ impl TimelineApp {
                     self.track = None;
                     self.key = None;
                     self.reselect = None;
+                    self.closed.clear();
                     self.playing = false;
                     self.fit = true;
                 }
@@ -921,35 +947,19 @@ impl TimelineApp {
         self.zoom_and_pan(ui, ruler);
         self.draw_ruler(ui, ruler);
 
-        // The animation's rows, entities in the order the file first names them.
-        let mut order: Vec<usize> = (0..self.rows.len()).filter(|&i| self.rows[i].animation == self.animation).collect();
-        let first = |entity: &str| self.rows.iter().position(|r| r.entity == entity).unwrap_or(0);
-        order.sort_by_key(|&i| first(&self.rows[i].entity));
-
+        let lines = self.lines();
         let lanes_top = ui.cursor().top();
         egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             // Behind the rows, the gaps between them and the room below.
             let view = ui.clip_rect();
             let lanes = Rect::from_min_max(pos2(lanes_left, view.top()), pos2(lanes_left + lanes_width, view.bottom()));
             self.draw_bands(ui.painter(), lanes, ui.visuals());
-            let mut last_entity: Option<&str> = None;
             let rows = self.rows.clone();
-            for &i in &order {
-                let row = &rows[i];
-                if last_entity != Some(row.entity.as_str()) {
-                    last_entity = Some(row.entity.as_str());
-                    let (rect, _) = ui.allocate_exact_size(vec2(width, ROW), Sense::hover());
-                    let name = if row.entity.is_empty() { "(no entity)" } else { row.entity.as_str() };
-                    let painter = ui.painter_at(Rect::from_min_max(rect.min, pos2(lanes_left - 4.0, rect.bottom())));
-                    painter.text(
-                        pos2(rect.left() + 4.0, rect.center().y),
-                        Align2::LEFT_CENTER,
-                        name,
-                        FontId::proportional(13.0),
-                        ui.visuals().strong_text_color(),
-                    );
+            for line in &lines {
+                match line {
+                    Line::Group { group, tracks } => self.group_row(ui, group, tracks, width, lanes_left, lanes_width),
+                    Line::Track(i) => self.row(ui, *i, &rows[*i], width, lanes_left, lanes_width),
                 }
-                self.row(ui, i, row, width, lanes_left, lanes_width);
             }
         });
         let bottom = ui.max_rect().bottom().max(lanes_top);
@@ -979,6 +989,107 @@ impl TimelineApp {
                 color,
                 Stroke::NONE,
             ));
+        }
+    }
+
+    /// The lines of the animation shown: each entity, its components, their
+    /// tracks, in the order the file first names them; those in a closed one
+    /// left out.
+    fn lines(&self) -> Vec<Line> {
+        let shown: Vec<usize> = (0..self.rows.len()).filter(|&i| self.rows[i].animation == self.animation).collect();
+        let component = |i: usize| parts_of(&self.rows[i].field).0;
+        let mut lines = Vec::new();
+        let mut entities: Vec<&str> = Vec::new();
+        for &i in &shown {
+            let entity = self.rows[i].entity.as_str();
+            if entities.contains(&entity) {
+                continue;
+            }
+            entities.push(entity);
+            let its: Vec<usize> = shown.iter().copied().filter(|&t| self.rows[t].entity == entity).collect();
+            let group = (entity.to_owned(), None);
+            let closed = self.closed.contains(&group);
+            lines.push(Line::Group { group, tracks: its.clone() });
+            if closed {
+                continue;
+            }
+            let mut components: Vec<&str> = Vec::new();
+            for &t in &its {
+                let name = component(t);
+                if components.contains(&name) {
+                    continue;
+                }
+                components.push(name);
+                let (fields, whole): (Vec<usize>, Vec<usize>) =
+                    its.iter().copied().filter(|&t| component(t) == name).partition(|&t| parts_of(&self.rows[t].field).1.is_some());
+                // One that's all one track is a line of its own.
+                lines.extend(whole.into_iter().map(Line::Track));
+                if fields.is_empty() {
+                    continue;
+                }
+                let group = (entity.to_owned(), Some(name.to_owned()));
+                let closed = self.closed.contains(&group);
+                lines.push(Line::Group { group, tracks: fields.clone() });
+                if !closed {
+                    lines.extend(fields.into_iter().map(Line::Track));
+                }
+            }
+        }
+        lines
+    }
+
+    /// Close `group`, or open it. A track that's then not shown isn't
+    /// selected either (Delete would take a key nobody sees).
+    fn toggle(&mut self, group: &Group) {
+        if !self.closed.remove(group) {
+            self.closed.insert(group.clone());
+        }
+        if let Some(track) = self.track
+            && !self.lines().contains(&Line::Track(track))
+        {
+            self.track = None;
+            self.key = None;
+        }
+    }
+
+    /// An entity's or a component's line: a click closes or opens it.
+    /// Closed, its lane shows when its tracks have keys.
+    fn group_row(&mut self, ui: &mut Ui, group: &Group, tracks: &[usize], width: f32, lanes_left: f32, lanes_width: f32) {
+        let (rect, _) = ui.allocate_exact_size(vec2(width, ROW), Sense::hover());
+        let names = Rect::from_min_max(rect.min, pos2(lanes_left - 4.0, rect.bottom()));
+        let response = ui.interact(names, ui.make_persistent_id(("group", group)), Sense::click());
+        let closed = self.closed.contains(group);
+        let visuals = ui.visuals().clone();
+        let (entity, component) = group;
+        let (name, left, size, color) = match component {
+            Some(component) => (component.as_str(), rect.left() + INDENT, 13.0, visuals.text_color()),
+            None if entity.is_empty() => ("(no entity)", rect.left(), 13.0, visuals.strong_text_color()),
+            None => (entity.as_str(), rect.left(), 13.0, visuals.strong_text_color()),
+        };
+        let color = if response.hovered() { visuals.strong_text_color() } else { color };
+        let painter = ui.painter_at(names);
+        let y = rect.center().y;
+        let chevron = if closed { icons::CHEVRON_RIGHT } else { icons::CHEVRON_DOWN };
+        painter.text(pos2(left + 10.0, y), Align2::CENTER_CENTER, chevron, FontId::proportional(12.0), visuals.weak_text_color());
+        painter.text(pos2(left + 20.0, y), Align2::LEFT_CENTER, name, FontId::proportional(size), color);
+        if closed {
+            let lane = Rect::from_min_max(pos2(lanes_left, rect.top()), pos2(lanes_left + lanes_width, rect.bottom()));
+            let painter = ui.painter_at(lane);
+            self.shade_past_end(&painter, lane, &visuals);
+            let keys = tracks.iter().filter_map(|&t| self.rows[t].track.as_ref().ok()).flat_map(|t| t.keys.iter().map(|k| k.time));
+            let mut times: Vec<f32> = keys.collect();
+            times.sort_by(f32::total_cmp);
+            times.dedup_by(|a, b| (*a - *b).abs() < 1e-4);
+            for time in times {
+                mark(&painter, pos2(self.window.x(lane, time), y), visuals.weak_text_color(), visuals.extreme_bg_color);
+            }
+        }
+        let count = match tracks.len() {
+            1 => "1 track".to_owned(),
+            n => format!("{n} tracks"),
+        };
+        if response.on_hover_text(format!("{count}: click to {}", if closed { "open" } else { "close" })).clicked() {
+            self.toggle(group);
         }
     }
 
@@ -1085,9 +1196,12 @@ impl TimelineApp {
             self.edit(i, TrackEditKind::DeleteTrack);
         }
         child.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-            ui.add_space(12.0);
+            // Under its component; one that's all one track, beside the others' names.
+            let (_, field) = parts_of(&row.field);
+            let name = field.unwrap_or(&row.field);
+            ui.add_space(if field.is_some() { 2.0 * INDENT + 16.0 } else { INDENT + 16.0 });
             let label = if let Some(error) = &error {
-                ui.add(egui::Label::new(RichText::new(format!("{} {}", icons::WARNING, row.field)).color(visuals.warn_fg_color)).truncate())
+                ui.add(egui::Label::new(RichText::new(format!("{} {name}", icons::WARNING)).color(visuals.warn_fg_color)).truncate())
                     .on_hover_text(error)
             } else if let Some(track) = row.track.as_ref().ok().filter(|t| t.is_pose()) {
                 // A Transform: one row, the parts it keys after its name.
@@ -1101,7 +1215,7 @@ impl TimelineApp {
                 });
                 ui.add(egui::Label::new(text).truncate())
             } else {
-                ui.add(egui::Label::new(&row.field).truncate())
+                ui.add(egui::Label::new(name).truncate())
             };
             if let Ok(track) = &row.track
                 && let Some(value) = self.value_at(track, self.time)
@@ -1691,5 +1805,41 @@ keys = [{ time = 1, value = 3 }, { time = 0.5, value = 1 }]
             frame(&mut app, egui::RawInput::default());
         }
         assert!(app.take_outgoing().iter().all(|m| !m.contains("edit")), "drawing changes nothing");
+    }
+
+    /// Entities and components close and open; what's hidden isn't selected.
+    #[test]
+    fn entities_and_components_close() {
+        let track = |entity: &str, field: &str, value: &str| {
+            format!("[[track]]\nentity = \"{entity}\"\nfield = \"{field}\"\nkeys = [{{ time = 0, {value} }}]\n")
+        };
+        let text = [
+            track("lamp", "Light.intensity", "value = 1"),
+            track("sign", "MeshDraw.color", "value = [1, 1, 1, 1]"),
+            track("lamp", "Transform", "scale = 1"),
+            track("lamp", "Light.range", "value = 1"),
+        ]
+        .concat();
+        let mut app = TimelineApp::new();
+        app.receive(&scene(&text, 0.0));
+        let group = |entity: &str, component: Option<&str>| (entity.to_owned(), component.map(str::to_owned));
+        let line = |entity, component, tracks: &[usize]| Line::Group { group: group(entity, component), tracks: tracks.to_vec() };
+        let sign = [line("sign", None, &[1]), line("sign", Some("MeshDraw"), &[1]), Line::Track(1)];
+        let lamp = [line("lamp", None, &[0, 2, 3]), line("lamp", Some("Light"), &[0, 3])];
+        assert_eq!(app.lines(), [&lamp[..], &[Line::Track(0), Line::Track(3), Line::Track(2)], &sign].concat());
+
+        (app.track, app.key) = (Some(3), Some(0));
+        app.toggle(&group("sign", None));
+        assert_eq!((app.track, app.key), (Some(3), Some(0)), "still shown");
+        app.toggle(&group("lamp", Some("Light")));
+        assert_eq!((app.track, app.key), (None, None), "hidden");
+        assert_eq!(app.lines(), [&lamp[..], &[Line::Track(2)], &sign[..1]].concat());
+        frame(&mut app, egui::RawInput::default());
+        app.receive(&scene(&text, 1.0));
+        assert_eq!(app.lines().len(), 4, "an edit opens nothing");
+        app.toggle(&group("lamp", None));
+        assert_eq!(app.lines(), [lamp[0].clone(), sign[0].clone()]);
+        app.toggle(&group("lamp", None));
+        assert_eq!(app.lines().len(), 4, "as it was inside");
     }
 }
