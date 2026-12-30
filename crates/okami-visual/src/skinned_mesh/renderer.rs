@@ -7,11 +7,12 @@ use super::SkinnedPrep;
 use crate::{
     draws::DrawList,
     frame::{FRAME, FrameInfo},
-    kind_pass::{color_pass, id_pass},
+    kind_pass::{color_pass, id_pass, transparent_pass},
     shadow::draw_shadow,
 };
 
 color_pass!(SkinnedColorPass, SKINNED_COLOR, "skinned", "the skinned meshes");
+transparent_pass!(SkinnedTransparent, SKINNED_TRANSPARENT, "skinned", "the skinned meshes");
 id_pass!(SkinnedIdPass, SKINNED_ID, "skinned", "the skinned meshes");
 
 /// The tag of [`SkinnedShadow`]'s output: the colour pass waits for it.
@@ -20,7 +21,7 @@ pub const SKINNED_SHADOW: Tag<bool> = Tag::named("okami_visual::render::shadow::
 /// Draws the scene's bending 3D objects (meshes on a skeleton, in their current pose), once a frame, into every pass they take part in.
 ///
 /// [`SkinnedPrep`] gets them ready (output `list`); each pass's sub-block
-/// draws that list: [`SkinnedColorPass`] (the picture), [`SkinnedIdPass`] (which
+/// draws that list: [`SkinnedColorPass`] (the picture), [`SkinnedTransparent`] (its blended ones), [`SkinnedIdPass`] (which
 /// entity is where, on a click) and [`SkinnedShadow`] (into the shadow map).
 #[derive(Ports, Default)]
 pub struct SkinnedRenderer {
@@ -28,6 +29,8 @@ pub struct SkinnedRenderer {
     pub prep: Child<SkinnedPrep>,
     #[child(name = "color pass", init = SkinnedColorPass::default())]
     pub color: Child<SkinnedColorPass>,
+    #[child(name = "transparent pass", init = SkinnedTransparent::default())]
+    pub transparent: Child<SkinnedTransparent>,
     #[child(name = "id pass", init = SkinnedIdPass::default())]
     pub id: Child<SkinnedIdPass>,
     #[child(name = "shadow pass", init = SkinnedShadow::default())]
@@ -38,6 +41,7 @@ pub struct SkinnedRenderer {
 impl Block for SkinnedRenderer {
     fn link(&mut self, l: &mut Linker) -> Result<(), LinkError> {
         l.connect(l[self.prep].list, l[self.color].list)?;
+        l.connect(l[self.prep].list, l[self.transparent].list)?;
         l.connect(l[self.prep].list, l[self.id].list)?;
         l.connect(l[self.prep].list, l[self.shadow].list)
     }

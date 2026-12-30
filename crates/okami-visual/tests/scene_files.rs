@@ -2,7 +2,7 @@
 
 use okami_ecs::{ComponentRegistry, PrefabImporter, PrefabParams};
 use okami_visual::{
-    Pose, TextString,
+    Pose, SortOffset, TextString,
     okami_asset::{
         ContentPort, Font, Material, Mesh, Registry, Skeleton,
         import::{Importer, LoadContext},
@@ -37,6 +37,8 @@ material = "assets.gen.toml#tree.material"
 size = [0.5, 1.0]
 anchor = [0.5, 0.0]
 billboard = "upright"
+[entity.SortOffset]
+towards_camera = -5.0
 
 [[entity]]
 name = "title"
@@ -73,6 +75,7 @@ fn draws_read_from_a_scene_file() {
         (tree.size, tree.anchor, tree.billboard, tree.spin),
         (Vec2::new(0.5, 1.0), Vec2::new(0.5, 0.0), Billboard::Upright, 0.0)
     );
+    assert_eq!(data.get::<SortOffset>(id("tree")), Some(&SortOffset { towards_camera: -5.0 }));
     let title = data.get::<TextDraw>(id("title")).unwrap();
     assert_eq!((title.size, title.align, title.color), (1.6, TextAlign::Center, Vec4::ONE));
     assert_eq!(data.get::<TextString>(id("title")), Some(&TextString::new("okami")));

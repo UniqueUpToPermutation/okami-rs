@@ -19,7 +19,7 @@ use okami_geometry::Aabb;
 
 pub(crate) use prep::{INSTANCE_SIZE, VERTEX_BUFFERS};
 pub use prep::SpritePrep;
-pub use renderer::{SPRITE_COLOR, SPRITE_ID, SpriteColorPass, SpriteIdPass, SpriteRenderer};
+pub use renderer::{SPRITE_COLOR, SPRITE_ID, SpriteColorPass, SpriteIdPass, SpriteRenderer, SPRITE_TRANSPARENT, SpriteTransparent};
 
 /// The WGSL contract prepended to every sprite shader (after the globals
 /// and material declarations).

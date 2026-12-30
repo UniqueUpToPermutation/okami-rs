@@ -1,6 +1,7 @@
 # Design: the render stack (layers, passes, transparency)
 
-**Status:** draft (2026-12-30), nothing built. What the owner decided is
+**Status:** step 1 built (2026-12-30: sorted transparency, §4); the rest a
+draft. What the owner decided is
 under *Decisions*; the rest is the agent's **proposal**, and **Open** marks
 questions left. Continues [render-passes.md](render-passes.md) (kinds and
 passes) and [visibility.md](visibility.md) (frustums).
@@ -24,7 +25,7 @@ S5. **Each kind gives its transparent draws to one sorting block**, with
     their boxes and centres. They're given as records rather than callbacks,
     and sorted by the box's centre (§4).
 
-## 1. Today
+## 1. Before
 
 - The order is fixed in code: shadow maps, `ColorPass` (one render pass:
   sky, meshes, skinned meshes, sprites, particles, text, debug drawing),
@@ -173,21 +174,28 @@ it hands over records instead of recording a bundle, because a bundle can't
 be interleaved with another kind's.
 
 ```rust
-struct TransparentItem {
-    entity: Entity,
-    center: Vec3,        // world space: the middle of `bounds`
-    bounds: Aabb,
-    sort_offset: f32,
-    batch: u32,          // the kind's: pipeline, bind groups, buffers
-    draws: Range<u32>,   // the kind's: vertices or indices, instances per frustum
+struct TransparentDraws {
+    batches: Vec<BlendedBatch>,     // what each needs bound, and its geometry
+    views: Vec<Vec<BlendedRun>>,    // by view, the farthest first
+}
+struct BlendedRun {
+    frustum: usize,
+    depth: f32,                     // in front of that camera
+    batch: usize,
+    instances: Range<u32>,
 }
 ```
 
-**An item** is one mesh, skinned mesh or sprite, one text (all its glyphs)
-or one particle emitter (two draws when its ring wraps). The box is the
-entity's own from `BoundsTree`, not the tree's enlarged one, which would let
-the order depend on how a thing moved. Emitters have no box on the CPU and
-use their place, as now.
+**What's sorted as one** is a mesh, a skinned mesh, a sprite, a text (all its
+glyphs) or a particle emitter (two draws when its ring wraps). Its place is
+the middle of the box it's culled by, worked out by its kind from the same
+transform it's drawn with, not read from `BoundsTree`: the tree's boxes are
+enlarged, so the order would depend on how a thing moved. Emitters have no
+box on the CPU and use their place. The box itself needn't travel further:
+the kind turns it into a depth per camera.
+
+A run holds as many instances as are equally far and share a batch, so a
+text's glyphs, or a flat scene's sprites, are one.
 
 **Why records, not callbacks:**
 
@@ -203,18 +211,19 @@ use their place, as now.
    `sort_offset`. Not the distance to the eye: this one is right for things
    facing the camera and for orthographic cameras, and is what sprites and
    emitters use today.
-2. Ties: the kinds' order as now (meshes, skinned, sprites, particles,
-   text), then batch, then entity. Flat 2D scenes are all ties, so they
-   stay as they are and never flicker.
+2. Ties: the kinds' order as before (meshes, skinned, sprites, particles,
+   text), then batch, then the order the entities are kept in. A flat 2D
+   scene is all ties, so it stays as it was and never flickers.
 
-**Batching survives.** A kind lays out its instances in each frustum's
-section by the *same* comparison. Neighbours of one batch in the merged order
-are then neighbours in the instance buffer too, and become one instanced
-draw. A section can no longer be shared by several frustums for blended
-things, as their orders differ.
+**Batching survives.** `InstanceBatches` keeps a section per frustum grouped
+by batch, for shadows and IDs, which don't mind the order. After them it
+writes what each camera sees of the blended ones once more, back to front. So
+`TransparentSort` only merges stretches that are sorted already (a stable
+sort by depth, which leaves ties in the kinds' order by itself), and
+neighbours of one batch are neighbours in the buffer: one instanced draw.
 
-**`SortOffset`**, a component, moves an entity towards the camera for sorting
-only, in world units: for a large water plane, whose centre says little.
+**`SortOffset { towards_camera }`**, a component, moves an entity towards the
+camera for sorting only, in world units (below 0: drawn earlier): for a large water plane, whose centre says little.
 
 **What sorting whole things can't do:** two transparent things crossing each
 other, a mesh over itself (a glass's front and back), particles of two
@@ -274,8 +283,8 @@ everything twice, and tile-based GPUs often gain nothing.
 
 Each step is usable alone and leaves the workspace's tests passing.
 
-1. **Transparency** (§4), still in the fixed order: opaque kinds, then the
-   sorted ones. *Tests:* the order and merged runs as plain data; two views
+1. **Transparency** (§4; **built**), still in the fixed order: opaque kinds,
+   then the sorted ones, in `ColorPass`'s one render pass. *Tests:* the order and merged runs as plain data; two views
    sorting differently; a golden example with glass in front of and behind a
    skinned mesh, sprites and particles between. Existing golden images may
    change where kinds overlap: each looked at.

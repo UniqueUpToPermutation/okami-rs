@@ -14,10 +14,12 @@
 //!   aligned offset with its own bind group. An instance's `param_slot` is
 //!   its index within its shader's segment.
 //!
-//! **Blended draws back to front**: those of a kind that gives its
-//! instances a `depth` (sprites) are sorted by it first, the farthest
-//! first, so what's behind shows through what's before it; only neighbours
-//! with the same key share a batch. Other kinds' (depth 0) stay grouped.
+//! **Blended draws back to front** (docs/design/render-stack.md §4): what
+//! the camera sees of them is written once more after those sections, per
+//! camera, the farthest first ([`list_blended`](InstanceBatches::list_blended)
+//! says where each stretch is, for `TransparentSort` to merge with the other
+//! kinds'). The batches above stay grouped, for passes that don't mind the
+//! order (shadows, IDs).
 //!
 //! **Views** (docs/design/visibility.md): each instance says which views
 //! see it (a mask from `Visible`). The instance buffer holds a section per
@@ -30,9 +32,14 @@
 
 use std::{cmp::Ordering, ops::Range};
 
+use glam::Vec3;
 use okami_asset::AssetKey;
 
-use crate::{Gpu, MAX_FRUSTUMS};
+use crate::{
+    MAX_FRUSTUMS,
+    draws::{BlendedRun, DrawList},
+    frame::FrameInfo,
+};
 
 /// A draw's instances in each frustum's section (the same for every
 /// frustum when nothing was culled): `get(f)` is the range a pass drawing
@@ -68,8 +75,7 @@ impl From<Range<u32>> for ViewRanges {
     }
 }
 
-/// Draw order: opaque before blended (blended ones don't write depth;
-/// back to front, where the kind says how far each is), then grouped by shader -> material -> mesh to minimise GPU state changes.
+/// Draw order: opaque before blended, then grouped by shader -> material -> mesh to minimise GPU state changes.
 /// `derive(Ord)` compares fields top to bottom.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct BatchKey<S, M> {
@@ -94,10 +100,27 @@ pub(crate) trait InstanceData: bytemuck::Pod {
     fn set_param_slot(&mut self, slot: u32);
 }
 
+/// Where a blended thing is for sorting (nothing, for an opaque one).
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct SortPoint {
+    /// The middle of its box, in world space.
+    pub center: Vec3,
+    /// Its [`SortOffset`](crate::SortOffset).
+    pub towards_camera: f32,
+}
+
+impl SortPoint {
+    /// How far in front of the camera of `frustum` it counts as.
+    pub(crate) fn depth(&self, frame: &FrameInfo, frustum: usize) -> f32 {
+        let view = &frame.views[frame.frustums[frustum].view].view;
+        -view.transform_point3(self.center).z - self.towards_camera
+    }
+}
+
 struct Entry<S, M, I> {
     key: BatchKey<S, M>,
-    /// How far from the camera it is: the order of blended ones.
-    depth: f32,
+    /// Where it's sorted by, if blended.
+    at: SortPoint,
     instance: I,
     /// The frustums that see it, a bit each.
     views: u64,
@@ -116,6 +139,11 @@ pub(crate) struct InstanceBatches<S, M, I> {
     batches: Vec<Batch<S, M>>,
     segment_ranges: Vec<Range<usize>>,
     segments: Vec<wgpu::BindGroup>,
+    /// What each camera sees of the blended entries, back to front (`batch`
+    /// among all of `batches`).
+    runs: Vec<BlendedRun>,
+    /// Reused: a camera's blended entries, how far each is.
+    order: Vec<(f32, usize)>,
     /// Each sorted entry's segment, and its slot in it.
     slots: Vec<(usize, u32)>,
     /// The sorted entries by shader, as the segments have them.
@@ -145,6 +173,8 @@ impl<S: Ord + Copy, M: Ord + Copy, I: InstanceData> InstanceBatches<S, M, I> {
             batches: Vec::new(),
             segment_ranges: Vec::new(),
             segments: Vec::new(),
+            runs: Vec::new(),
+            order: Vec::new(),
             slots: Vec::new(),
             by_shader: Vec::new(),
             instance_buffer: create_buffer(device, label, instance_capacity * size_of::<I>(), wgpu::BufferUsages::VERTEX),
@@ -165,12 +195,11 @@ impl<S: Ord + Copy, M: Ord + Copy, I: InstanceData> InstanceBatches<S, M, I> {
     /// Queue one instance seen by the views in `views` (a bit each; none:
     /// it isn't queued). `write_block` appends its parameter block (the
     /// shader's `struct Instance`, `size` bytes) to the given buffer.
-    /// `depth`: how far in front of the camera it is, for blended ones to
-    /// draw back to front (0 for all: not sorted).
+    /// `at`: where a blended one is sorted by.
     pub(crate) fn push(
         &mut self,
         key: BatchKey<S, M>,
-        depth: f32,
+        at: SortPoint,
         instance: I,
         views: u64,
         write_block: impl FnOnce(&mut Vec<u8>),
@@ -180,23 +209,23 @@ impl<S: Ord + Copy, M: Ord + Copy, I: InstanceData> InstanceBatches<S, M, I> {
         }
         let start = self.blocks.len();
         write_block(&mut self.blocks);
-        self.entries.push(Entry { key, depth, instance, views, block: start..self.blocks.len() });
+        self.entries.push(Entry { key, at, instance, views, block: start..self.blocks.len() });
     }
 
     /// Sort, merge into batches, lay out parameter segments and a section
-    /// of instances per view (the first `views`; one, shared, if every
-    /// instance is seen by all of them), and upload.
-    pub(crate) fn upload(&mut self, gpu: &Gpu, views: usize) {
+    /// of instances per frustum of `frame` (one, shared, if every instance
+    /// is seen by all of them) and one per camera of the blended ones back to
+    /// front, and upload.
+    pub(crate) fn upload(&mut self, frame: &FrameInfo) {
+        let gpu = frame.context.gpu();
         // (A stable sort: equals stay as pushed.)
-        self.entries.sort_by(|a, b| {
-            let depth = if a.key.blended && b.key.blended { b.depth.total_cmp(&a.depth) } else { Ordering::Equal };
-            depth.then(a.key.cmp(&b.key))
-        });
+        self.entries.sort_by_key(|e| e.key);
 
         self.staging.clear();
         self.params.clear();
         self.batches.clear();
         self.segment_ranges.clear();
+        self.runs.clear();
 
         // Parameter segments: each shader's entries together, wherever
         // they're drawn.
@@ -236,7 +265,7 @@ impl<S: Ord + Copy, M: Ord + Copy, I: InstanceData> InstanceBatches<S, M, I> {
         }
 
         // The instances, a section per view (in batch order in each).
-        let views = views.clamp(1, MAX_FRUSTUMS);
+        let views = frame.frustums.len().clamp(1, MAX_FRUSTUMS);
         let wanted = crate::frame::bits(views);
         let shared = self.entries.iter().all(|e| e.views & wanted == wanted);
         for view in 0..if shared { 1 } else { views } {
@@ -256,6 +285,13 @@ impl<S: Ord + Copy, M: Ord + Copy, I: InstanceData> InstanceBatches<S, M, I> {
                 } else {
                     batch.instances.set(view, range);
                 }
+            }
+        }
+
+        // The blended ones again, per camera, back to front.
+        if self.batches.last().is_some_and(|b| b.key.blended) {
+            for view in &frame.views {
+                self.add_back_to_front(frame, view.frustum);
             }
         }
 
@@ -298,6 +334,48 @@ impl<S: Ord + Copy, M: Ord + Copy, I: InstanceData> InstanceBatches<S, M, I> {
         }
     }
 
+    /// The section of `frustum` (a camera's): the blended entries it sees,
+    /// the farthest first, equals in batch order.
+    fn add_back_to_front(&mut self, frame: &FrameInfo, frustum: usize) {
+        self.order.clear();
+        let first = self.batches.iter().find(|b| b.key.blended).map_or(self.entries.len(), |b| b.entries.start);
+        for (i, entry) in self.entries.iter().enumerate().skip(first) {
+            if entry.views & (1 << frustum) != 0 {
+                self.order.push((entry.at.depth(frame, frustum), i));
+            }
+        }
+        self.order.sort_by(|a, b| farthest_first(a.0, b.0));
+        for &(depth, i) in &self.order {
+            let at = self.staging.len() as u32;
+            let mut instance = self.entries[i].instance;
+            instance.set_param_slot(self.slots[i].1);
+            self.staging.push(instance);
+            match self.runs.last_mut() {
+                // (A text's glyphs, a flat scene's sprites.)
+                Some(run)
+                    if run.frustum == frustum
+                        && run.depth.total_cmp(&depth).is_eq()
+                        && self.batches[run.batch].entries.contains(&i) =>
+                {
+                    run.instances.end = at + 1;
+                }
+                _ => {
+                    let batch = self.batches.partition_point(|b| b.entries.end <= i);
+                    self.runs.push(BlendedRun { frustum, depth, batch, instances: at..at + 1 });
+                }
+            }
+        }
+    }
+
+    /// Say in `list`, once every batch was drawn into it, in order, what the
+    /// cameras see of the blended ones, back to front.
+    pub(crate) fn list_blended(&self, list: &mut DrawList) {
+        let opaque = self.batches.partition_point(|b| !b.key.blended);
+        for run in &self.runs {
+            list.blended_run(run.frustum, run.depth, run.batch - opaque, run.instances.clone());
+        }
+    }
+
     pub(crate) fn batches(&self) -> &[Batch<S, M>] {
         &self.batches
     }
@@ -309,6 +387,11 @@ impl<S: Ord + Copy, M: Ord + Copy, I: InstanceData> InstanceBatches<S, M, I> {
     pub(crate) fn instance_buffer(&self) -> &wgpu::Buffer {
         &self.instance_buffer
     }
+}
+
+/// The order of blended things by how far they are.
+pub(crate) fn farthest_first(a: f32, b: f32) -> Ordering {
+    b.total_cmp(&a)
 }
 
 fn create_buffer(device: &wgpu::Device, label: &str, size: usize, usage: wgpu::BufferUsages) -> wgpu::Buffer {

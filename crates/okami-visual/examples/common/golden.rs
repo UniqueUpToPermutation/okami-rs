@@ -51,6 +51,8 @@ pub fn assert_golden<E: Example>() {
 pub struct Headless<E: Example> {
     gpu: Gpu,
     offscreen: Arc<OffscreenTarget>,
+    /// Another target of the renderer's, by name (`with_target`).
+    named: Option<Arc<OffscreenTarget>>,
     sim: Simulation<E>,
     pick: MailSender<PickRequest>,
     picked: MailReceiver<Picked>,
@@ -58,11 +60,25 @@ pub struct Headless<E: Example> {
 
 impl<E: Example> Headless<E> {
     pub fn new() -> Self {
+        Self::made(None)
+    }
+
+    /// Also drawn into a target named `name`, by a camera whose `View` says so.
+    pub fn with_target(name: &str) -> Self {
+        Self::made(Some(name))
+    }
+
+    fn made(name: Option<&str>) -> Self {
         let gpu = Gpu::new_blocking(Gpu::create_instance(), None)
             .expect("golden-image tests need a GPU adapter, and none was found");
         let format = E::TARGET_FORMAT;
         let offscreen = Arc::new(OffscreenTarget::new(&gpu, WIDTH, HEIGHT, format));
-        let mut sim = Simulation::<E>::new(Target::offscreen(gpu.clone(), offscreen.clone()));
+        let mut target = Target::offscreen(gpu.clone(), offscreen.clone());
+        let named = name.map(|_| Arc::new(OffscreenTarget::new(&gpu, WIDTH, HEIGHT, format)));
+        if let (Some(name), Some(named)) = (name, &named) {
+            target = target.with_named(name, named.clone());
+        }
+        let mut sim = Simulation::<E>::new(target);
         let pick = sim.engine.sender_tag(PICK).expect("the render workstream has an id pass");
         let picked = sim.engine.listen_tag(PICKED, Delivery::Queue(16)).expect("the id pass answers");
 
@@ -78,7 +94,7 @@ impl<E: Example> Headless<E> {
             }
         }
         sim.draw();
-        Self { gpu, offscreen, sim, pick, picked }
+        Self { gpu, offscreen, named, sim, pick, picked }
     }
 
     /// The example, to know its entities.
@@ -88,7 +104,16 @@ impl<E: Example> Headless<E> {
 
     /// The picture.
     pub fn image(&self) -> RgbaImage {
-        let pixels = self.offscreen.read_pixels(&self.gpu).expect("failed to read back the rendered image");
+        self.read(&self.offscreen)
+    }
+
+    /// The picture in the other target (`with_target`).
+    pub fn named_image(&self) -> RgbaImage {
+        self.read(self.named.as_ref().expect("made with a target"))
+    }
+
+    fn read(&self, target: &OffscreenTarget) -> RgbaImage {
+        let pixels = target.read_pixels(&self.gpu).expect("failed to read back the rendered image");
         RgbaImage::from_raw(WIDTH, HEIGHT, pixels).expect("pixel buffer has the wrong size")
     }
 

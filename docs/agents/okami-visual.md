@@ -79,6 +79,7 @@ let root = runtime::root(&Ecs::new(), Target::offscreen(gpu, offscreen), Passes:
 | `src/id_pass.rs` | `Picks` block (Parallel): the `PickRequest`s in its inbox (tag `PICK`) as output `picks` (tag `PICKS`; left waiting while there's no frame). `IdPass` block: only with picks: every kind's ID bundle (`MESH_ID`..`TEXT_ID`), into its own `ID_FORMAT` image + depth (state, remade on resize); each request's square (`radius` around the pixel, clipped) copied back, mapped and waited for in the step (`map_and_wait`: for the callbacks themselves, not only `poll`, as another block's `submit` may be the one calling them; [dependency-notes](dependency-notes.md)); the nearest non-zero ID mapped to an entity through the draw queries; a `Picked { request, entity, region: IdRegion }` per request (outbox, tag `PICKED`). Requests wait while there's no frame |
 | `src/color_pass.rs` | `ColorPass` block (Parallel): one render pass into its own HDR image (`Rgba16Float`, state, with the depth buffer), playing each kind's colour bundle in draw order (debug drawing last), submit; output `hdr` (tag `HDR`) |
 | `src/kind_pass.rs` | `color_pass!` / `id_pass!`: define a kind's colour / ID pass sub-block and its tag (each records the kind's list with `draws::record` as a `PassBundle` for its pass's formats; the ID one only when `Picks` has requests) |
+| `src/transparent.rs` | `TransparentSort` block (Parallel): every kind's blended draws (`TransparentDraws`, tags `<KIND>_TRANSPARENT`, from `transparent_pass!` sub-blocks) merged back to front per view (`merge`: a stable sort of stretches already sorted; ties in the kinds' order; neighbours of a batch one draw), recorded as a `PassBundle` (tag `TRANSPARENT`) for `ColorPass` |
 | `src/shadow.rs`, `src/<kind>/renderer.rs` | Shadows (design/render-passes.md, "Shadows"): cascades (`splits` of the camera's view, `cascade`: the light's texel-snapped camera over a slice's sphere, its bias; `MAX_CASCADES`), `ShadowUniform` (every cascade's matrix, far end and bias), `draw_shadow` (a kind's list into each cascade's layer, `Variant::Shadow`), `clear_shadow` (by `Frame`, the layers in use); `<Kind>Renderer` (every kind): a composite of the kind's prep and a sub-block per pass it takes part in (`<Kind>ColorPass`, `<Kind>IdPass`, and for the mesh kinds `MeshShadow`/`SkinnedShadow`, tags `MESH_SHADOW`/`SKINNED_SHADOW`, which `ColorPass` requests) |
 | `src/tonemap.rs`, `src/tonemap.wgsl` | `TonemapPass` block (Parallel, last): a fullscreen triangle reading the HDR image a texel per pixel, times 2^`Camera.exposure`, through `Camera.tonemap` (`none` clips, `reinhard`, `aces`, `agx`, `uncharted2`: Hable's filmic curve, its 2x bias and 11.2 white point), then to the power 1/`Camera.gamma` (1: as tone mapped), into the target, sRGB-encoded by the target if it's an sRGB format, else by the shader; submit, present |
 | `src/runtime.rs` | The `render` engine module (`register`, `RenderModule`, `RenderSettings`), startup block `OpenGpu`, `AwaitDeltas`, `RenderBegin`, `RenderParallel` + `Passes`, `RenderRoot`, `root`, `workstream`/`workstream_with`, `FRAME_DELTA`, `DRAWN` |
@@ -100,6 +101,7 @@ let root = runtime::root(&Ecs::new(), Target::offscreen(gpu, offscreen), Passes:
 | `src/light.rs` | `Light` (`LightKind::{Directional, Point}`, colour, intensity, range; scene files: `[entity.Light]`), `MAX_LIGHTS`, `GpuLight`/`LightsUniform` (`pack`: directional first, the first 16) |
 | `examples/debug_draw.rs` | Debug drawing beside a lit cube and ball: grid, axes, wire sphere and ring, a box on top seen through the cube, points and lines of several sizes, a see-through fan, a line through the near plane (`Example::debug`, sent every frame like a sim's aggregator) |
 | `examples/culling.rs` | Culling: 24 × 24 pillars, the camera in the middle, 4 cascades, a quarter turning, sprites (all three billboards, fixed ones spinning) and numbers (text) above some; `CullingExample<CULL, SHOW>`; tests: culling on/off pixel-identical, the camera's mesh and sprite instances (`Headless::mesh_instances`, `sprite_instances`) = what `Visible` says it sees, fewer glyphs (`glyph_instances`), `golden/culling.bounds.png` (the tree drawn) |
+| `examples/transparent.rs` | Blended things of every kind between each other (smoke, glass, a glow, text), a solid skinned tube behind glass, a floor with a `SortOffset`; drawn by two cameras at once, front and behind (`Headless::with_target`), a golden image each |
 | `examples/id_pass.rs` | The ID pass: a cube, a sphere behind a soft glow, a cut-out tree, a glass cube, text; its tests pick (`Headless::pick`) and compare the false-coloured ID image with `golden/id_pass.ids.png` |
 | `examples/lights.rs` | Lights and tangents: a sun and three circling point lights over ridged meshes (`materials/lights.material.toml`: a `for_each` over the lights) |
 | `examples/particles.rs` | A fountain, embers (their own WGSL), smoke, a comet's trail, bursts: `examples/particles/*.particles.toml`, read again when saved; its golden image draws every frame (`GOLDEN_DRAWS_ALL`), since the renderer moves them; a pick test |
@@ -446,10 +448,12 @@ globals + parts length. Mapping them back to the user file is a known TODO.
      makes it from `Transform` and the hierarchy, and `RenderSet` sends
      it, not `Transform`; examples/common syncs it by hand); `InstanceValues` packed into the shader's
      `struct Instance` (by name); pushed into `InstanceBatches`, whose
-     `upload` sorts by `(blended, shader, material, mesh)` (blended
-     sprites by depth first), assigns
+     `upload` sorts by `(blended, shader, material, mesh)`, assigns
      `param_slot`s per shader segment, uploads. Text lays each string out
-     (one instance per glyph).
+     (one instance per glyph). What's blended is written **once more per
+     camera, back to front** (`SortPoint`: the middle of its box; a text's
+     glyphs as one; an entity's `SortOffset`), and listed as runs
+     (`DrawList::blended_run`) for `TransparentSort`.
    - **skinned**: as mesh, plus per draw `Skeleton::skinning_matrices`
      on its pose into one frame-wide `Vec<Mat4>`, its start as the
      instance's `joint_offset`; uploaded to the joint storage buffer
@@ -466,8 +470,9 @@ globals + parts length. Mapping them back to the user file is a known TODO.
    first), else `Clear(clear_color)`; depth cleared to 1.0. One render
    pass replaying the lists in draw order, its globals bound at 0
    before each: **sky first** (depth
-   `Always`, no depth write), meshes, skinned meshes, sprites, **text**
-   (blended, so last), all into the HDR image (`HDR_FORMAT`, the
+   `Always`, no depth write), what's opaque of meshes, skinned meshes,
+   sprites, particles and text (`replay` leaves blended materials out of
+   the main variant), `TransparentSort`'s bundle, debug drawing, all into the HDR image (`HDR_FORMAT`, the
    target's size: every material pipeline is built for it,
    `RenderContext::color_format`). Submit.
 6. **`TonemapPass`:** exposure and the camera's tone mapping, the HDR
@@ -556,13 +561,12 @@ globals + parts length. Mapping them back to the user file is a known TODO.
     (column lengths), not its rotation.
 - Texture = material `texture0` (Repeat sampler: keep texture borders
   transparent). Cut-outs: `discard` + `BlendMode::Opaque` (depth-correct).
-  Soft sprites: Alpha/Additive. **Blended sprites draw back to front**
-  (2026-12-11), by how far in front of the camera the middle of each is
-  (`SpriteDraw::world_bounds`), after the opaque ones: `SpritePrep` gives
-  `InstanceBatches::push` a `depth`. Only neighbours in that order with the
-  same material share a batch, so interleaved materials cost more draws.
-  Two that cross each other are still drawn one whole after the other.
-  Text and blended meshes aren't sorted.
+  Soft sprites: Alpha/Additive. **Blended things draw back to front**,
+  every kind among the others, after the opaque ones (`TransparentSort`),
+  by how far in front of the camera the middle of each is; a `SortOffset`
+  moves one in that order. Only neighbours in it with the same material
+  share a batch, so interleaved materials cost more draws. Two that cross
+  each other are still drawn one whole after the other.
 - One shader with several materials of different blend modes: blend is
   the material's (a pipeline each); the sprites example does this.
 
@@ -618,11 +622,14 @@ globals + parts length. Mapping them back to the user file is a known TODO.
    `static_mesh/renderer.rs` if it casts shadows): `<Kind>Renderer`, a
    composite of the prep and a sub-block per pass it takes part in,
    linked prep → each: `color_pass!(<Kind>ColorPass, <KIND>_COLOR, ..)`
-   and `id_pass!(..)` (`kind_pass.rs`) define the colour and ID ones,
+   `transparent_pass!(..)` and `id_pass!(..)` (`kind_pass.rs`) define the
+   colour, transparent and ID ones (`InstanceBatches::list_blended` after
+   the draws gives the transparent one its order; add its tag to
+   `TransparentSort`),
    a shadow one calls `draw_shadow` and outputs a tag `ColorPass`
    requests.
 3. Add the draw component (`impl Component`, `scene.rs`) to `RenderSet`
-   (at most 22 types, `component_set!` in okami-ecs `delta.rs`; the order is the apply order) and a query alias.
+   (at most 23 types, `component_set!` in okami-ecs `delta.rs`; the order is the apply order) and a query alias.
 4. Add the renderer to `RenderParallel` and `Passes`, and its bundles to
    each pass block that plays them (`ColorPass`, `IdPass`: an input
    requesting its tag, in draw order).

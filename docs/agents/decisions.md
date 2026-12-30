@@ -4767,3 +4767,18 @@ what's below, so a first-person weapon never clips into the scene. Designed in
   one draw, and nothing allocates per object. Sorted by the box's centre.
 - **The editor's orbit view draws the full stack** (owner), not every layer as
   part of the scene, which the agent had proposed.
+
+## 2026-12-30: Sorted transparency, as built
+
+Step 1 of [render-stack.md](../design/render-stack.md). It differs from the
+draft in one way: kinds hand over *runs already sorted*, not an item per
+entity with its box. A kind has to write its instances in sorted order anyway,
+or neighbours couldn't share an instanced draw; given that, the sorting block
+merges by depth alone, and a stable merge leaves equally far things in the
+kinds' old order without comparing kinds, batches or entities.
+
+- **Blended instances are written twice** (grouped, and per camera in order)
+  instead of making shadows and picking draw in sorted order too: there are
+  few of them, and the passes that don't care keep their batches.
+- **A draw remembers what was bound** (`draws::Bound`) rather than each prep
+  block listing its blended draws separately: preps list draws as before.

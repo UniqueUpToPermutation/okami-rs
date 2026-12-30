@@ -1,6 +1,8 @@
-//! The sub-blocks a kind's renderer has for the colour and ID passes
-//! (design/render-passes.md P5): each records the kind's draw list as a
-//! [`PassBundle`](crate::draws::PassBundle) for its pass.
+//! The sub-blocks a kind's renderer has for the colour, transparent and ID
+//! passes (design/render-passes.md P5). The colour and ID ones each record the kind's draw list as a
+//! [`PassBundle`](crate::draws::PassBundle) for their pass; the transparent
+//! one hands its draws over to be sorted with the other kinds'
+//! ([`TransparentSort`](crate::TransparentSort)).
 //!
 //! Every kind's are the same but for their tag (a pass block requests one
 //! tag per kind, to play them in draw order), so they're made by these
@@ -19,7 +21,7 @@ macro_rules! color_pass {
         #[doc = concat!("Draws ", $what, " in the colour pass: records the kind's list (input `list`, \
             linked by its renderer) as a render bundle for [`ColorPass`](crate::ColorPass) \
             (the HDR image and the depth buffer, through the scene's camera, each material's \
-            main shader). Output `bundle`.")]
+            main shader), but for blended materials, which are the transparent pass's. Output `bundle`.")]
         #[derive(okami_block::Ports, Default)]
         pub struct $name {
             #[input(requests = $crate::frame::FRAME)]
@@ -84,4 +86,35 @@ macro_rules! id_pass {
     };
 }
 
-pub(crate) use {color_pass, id_pass};
+/// Defines a kind's transparent pass sub-block and its tag.
+macro_rules! transparent_pass {
+    ($name:ident, $tag:ident, $kind:literal, $what:literal) => {
+        #[doc = concat!("The tag of [`", stringify!($name), "`]'s draws: [`TransparentSort`](crate::TransparentSort) sorts them in.")]
+        pub const $tag: okami_block::Tag<$crate::TransparentDraws> =
+            okami_block::Tag::named(concat!("okami_visual::render::transparent::", $kind));
+
+        #[doc = concat!("Hands ", $what, " whose material is blended to the transparent pass: \
+            the draws of the kind's list (input `list`, linked by its renderer), and which of \
+            their instances each view's camera sees, back to front. Output `draws`, for \
+            [`TransparentSort`](crate::TransparentSort) to put in order with the other kinds'.")]
+        #[derive(okami_block::Ports, Default)]
+        pub struct $name {
+            #[input(requests = $crate::frame::FRAME)]
+            pub frame: okami_block::In<Option<$crate::frame::FrameInfo>>,
+            #[input]
+            pub list: okami_block::In<$crate::draws::DrawList>,
+            #[output(provides = $tag)]
+            pub draws: okami_block::Out<$crate::TransparentDraws>,
+        }
+
+        #[okami_block::block]
+        impl okami_block::Block for $name {
+            fn process(&mut self, io: &okami_block::Io) {
+                let frame = io.read(self.frame);
+                io.write(self.draws).set(frame.as_ref(), &io.read(self.list));
+            }
+        }
+    };
+}
+
+pub(crate) use {color_pass, id_pass, transparent_pass};

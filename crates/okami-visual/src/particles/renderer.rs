@@ -4,16 +4,17 @@
 use okami_block::{Block, Child, LinkError, Linker, Ports};
 
 use super::ParticlePrep;
-use crate::kind_pass::{color_pass, id_pass};
+use crate::kind_pass::{color_pass, id_pass, transparent_pass};
 
 color_pass!(ParticleColorPass, PARTICLE_COLOR, "particle", "the particles");
+transparent_pass!(ParticleTransparent, PARTICLE_TRANSPARENT, "particle", "the particles");
 id_pass!(ParticleIdPass, PARTICLE_ID, "particle", "the particles");
 
-/// Draws the scene's particles, once a frame, into every pass they take part in: colour and ID (they cast no shadows).
+/// Draws the scene's particles, once a frame, into every pass they take part in: colour, transparent and ID (they cast no shadows).
 ///
 /// [`ParticlePrep`] moves them on the GPU and lists their draws (output
 /// `list`); each pass's sub-block draws that list: [`ParticleColorPass`]
-/// (the picture) and [`ParticleIdPass`] (a click on a particle is a click
+/// (the picture), [`ParticleTransparent`] (blended ones) and [`ParticleIdPass`] (a click on a particle is a click
 /// on its emitter).
 #[derive(Ports, Default)]
 pub struct ParticleRenderer {
@@ -21,6 +22,8 @@ pub struct ParticleRenderer {
     pub prep: Child<ParticlePrep>,
     #[child(name = "color pass", init = ParticleColorPass::default())]
     pub color: Child<ParticleColorPass>,
+    #[child(name = "transparent pass", init = ParticleTransparent::default())]
+    pub transparent: Child<ParticleTransparent>,
     #[child(name = "id pass", init = ParticleIdPass::default())]
     pub id: Child<ParticleIdPass>,
 }
@@ -29,6 +32,7 @@ pub struct ParticleRenderer {
 impl Block for ParticleRenderer {
     fn link(&mut self, l: &mut Linker) -> Result<(), LinkError> {
         l.connect(l[self.prep].list, l[self.color].list)?;
+        l.connect(l[self.prep].list, l[self.transparent].list)?;
         l.connect(l[self.prep].list, l[self.id].list)
     }
 }

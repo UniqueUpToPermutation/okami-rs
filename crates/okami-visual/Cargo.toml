@@ -111,6 +111,11 @@ test = true
 name = "ambient"
 test = true
 
+# Blended things of every kind sorted together, for two cameras at once.
+[[example]]
+name = "transparent"
+test = true
+
 [[example]]
 name = "id_pass"
 test = true

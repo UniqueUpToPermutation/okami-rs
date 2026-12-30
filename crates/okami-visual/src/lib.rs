@@ -12,6 +12,7 @@
 //!           Parallel: database load (the scene and the backends, into the render ECS)
 //!                     Frame ─▶ a renderer per kind (SkyRenderer, MeshRenderer, ...):
 //!                              its prep, then a sub-block per pass it takes part in
+//!                           ─▶ TransparentSort (every kind's blended draws, back to front)
 //!                           ─▶ ColorPass (the kinds' bundles, one render pass, HDR)
 //!                           ─▶ TonemapPass (to the target, present)
 //! ```
@@ -83,6 +84,7 @@ mod target;
 pub mod text;
 mod ticks;
 mod tonemap;
+mod transparent;
 mod visibility;
 
 // Re-exports: the crate's public API, flattened so users write
@@ -119,21 +121,22 @@ pub use params::{Param, ParamInfo, ParamKind, ParamType};
 pub use runtime::{Passes, RenderBegin, RenderParallel};
 pub use scene::{
     AmbientQuery, CameraQuery, CullCameraQuery, GlobalsQuery, InstanceValues, LightQuery, MaterialValues, MeshQuery, Pose, RenderDelta, RenderSceneGlobals,
-    EmitterQuery, RenderSet, SkinnedQuery, Sky, SkyQuery, SpriteQuery, TextQuery, TextString, register_components,
+    EmitterQuery, RenderSet, SkinnedQuery, SortOffset, SortOffsetQuery, Sky, SkyQuery, SpriteQuery, TextQuery, TextString, register_components,
     TimeFrom,
 };
 pub use shader::{GLOBALS_WGSL, ID_FORMAT, Variant, compose_shader};
 pub use skinned_mesh::{
-    SKINNED_COLOR, SKINNED_ID, SKINNED_SHADOW, SkinnedColorPass, SkinnedIdPass, SkinnedPrep, SkinnedRenderer, SkinnedShadow,
+    SKINNED_COLOR, SKINNED_ID, SKINNED_SHADOW, SkinnedColorPass, SkinnedIdPass, SkinnedPrep, SkinnedRenderer, SkinnedTransparent, SKINNED_TRANSPARENT, SkinnedShadow,
 };
 pub use sky::{SKY_COLOR, SkyColorPass, SkyPrep, SkyRenderer};
 pub use particles::{
-    PARTICLE_COLOR, PARTICLE_ID, ParticleBackend, ParticleColorPass, ParticleEmitter, ParticleIdPass, ParticlePrep, ParticleRenderer,
+    PARTICLE_COLOR, PARTICLE_ID, ParticleBackend, ParticleColorPass, ParticleEmitter, ParticleIdPass, ParticlePrep, ParticleRenderer, ParticleTransparent, PARTICLE_TRANSPARENT,
 };
-pub use sprite::{SPRITE_COLOR, SPRITE_ID, SpriteColorPass, SpriteIdPass, SpritePrep, SpriteRenderer};
-pub use static_mesh::{MESH_COLOR, MESH_ID, MESH_SHADOW, MeshColorPass, MeshIdPass, MeshPrep, MeshRenderer, MeshShadow};
+pub use sprite::{SPRITE_COLOR, SPRITE_ID, SpriteColorPass, SpriteIdPass, SpritePrep, SpriteRenderer, SpriteTransparent, SPRITE_TRANSPARENT};
+pub use static_mesh::{MESH_COLOR, MESH_ID, MESH_SHADOW, MeshColorPass, MeshIdPass, MeshPrep, MeshRenderer, MeshTransparent, MESH_TRANSPARENT, MeshShadow};
 pub use target::{AwaitDisplay, CONTEXT, FrameTarget, FrameTargets, OffscreenTarget, SURFACE, TARGET, TARGETS, Target, TargetMail, WINDOW_IMAGE, Wanted, WindowImage, WindowSurface};
-pub use text::{TEXT_COLOR, TEXT_ID, TextColorPass, TextIdPass, TextPrep, TextRenderer};
+pub use transparent::{TRANSPARENT, TransparentDraws, TransparentSort};
+pub use text::{TEXT_COLOR, TEXT_ID, TextColorPass, TextIdPass, TextPrep, TextRenderer, TextTransparent, TEXT_TRANSPARENT};
 
 /// Make the `render` module available to `config/engine.toml` (see
 /// [`runtime`]).

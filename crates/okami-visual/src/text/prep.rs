@@ -1,17 +1,17 @@
 //! [`TextPrep`]: the texts' draws, for every pass.
 
 use okami_asset::{AssetKey, ShaderKind};
-use glam::Mat4;
+use glam::{Mat4, Vec2};
 use okami_block::{Block, In, Io, Out, Ports};
 use okami_ecs::Assets;
 
 use super::font::PlacedGlyph;
 use crate::{
-    FontBackend, MaterialBackend, TextQuery,
+    FontBackend, MaterialBackend, SortOffsetQuery, TextQuery,
     draws::{DrawList, TEXT_DRAWS},
     frame::{FRAME, FrameInfo},
     visibility::{VISIBLE, Visible},
-    instancing::{BatchKey, InstanceBatches, InstanceData},
+    instancing::{BatchKey, InstanceBatches, InstanceData, SortPoint},
 };
 
 /// Bind group of the font (atlas, sampler, info).
@@ -81,6 +81,9 @@ pub struct TextPrep {
     pub fonts: In<Assets<FontBackend>>,
     #[input]
     pub materials: In<Assets<MaterialBackend>>,
+    /// What's moved in the transparent pass's order.
+    #[input]
+    pub offsets: In<SortOffsetQuery>,
     #[output(provides = TEXT_DRAWS)]
     pub list: Out<DrawList>,
     #[state]
@@ -103,6 +106,8 @@ impl Block for TextPrep {
         let (draws, fonts, materials) = (io.read(self.draws), io.read(self.fonts), io.read(self.materials));
         let (fonts, materials) = (fonts.view(), materials.view());
         let visible = io.read(self.visible);
+        let offsets = io.read(self.offsets);
+        let offsets = offsets.view();
         for (entity, (draw, string, transform, values)) in draws.view().iter() {
             // Text is drawn by the cameras' passes only.
             let seen = visible.mask(entity) & frame.camera_frustums();
@@ -116,10 +121,19 @@ impl Block for TextPrep {
             let Some(font) = fonts.get(font_key) else { continue };
             let values = values.as_ref().map_or(&[][..], |v| &v.0[..]);
             let key = BatchKey { blended: material.blended(), shader: material.shader, material: material_key, mesh: font_key };
-            let model = transform.map_or(Mat4::IDENTITY, |w| w.matrix()).to_cols_array_2d();
+            let world = transform.map_or(Mat4::IDENTITY, |w| w.matrix());
+            let model = world.to_cols_array_2d();
 
             // The string is laid out fresh each frame (cheap for short text).
             font.layout.layout(string.as_str(), draw.align, &mut b.glyphs);
+            // All its glyphs as one thing: the middle of the box around them.
+            let (mut low, mut high) = (Vec2::INFINITY, Vec2::NEG_INFINITY);
+            for glyph in &b.glyphs {
+                let [x0, y0, x1, y1] = glyph.rect;
+                (low, high) = (low.min(Vec2::new(x0, y0)), high.max(Vec2::new(x1, y1)));
+            }
+            let middle = ((low + high) * 0.5 * draw.size).extend(0.0);
+            let at = SortPoint { center: world.transform_point3(middle), towards_camera: offsets.get(entity).map_or(0.0, |(o,)| o.towards_camera) };
             for glyph in &b.glyphs {
                 let instance = GlyphRaw {
                     model,
@@ -131,11 +145,10 @@ impl Block for TextPrep {
                     entity: crate::draws::entity_id(entity),
                 };
                 // Every glyph of this draw gets the same Instance values.
-                b.instances.push(key, 0.0, instance, seen, |out| material.pack_instance(values, out));
+                b.instances.push(key, at, instance, seen, |out| material.pack_instance(values, out));
             }
         }
-        // Drawn by the camera only: one view.
-        b.instances.upload(context.gpu(), frame.frustums.len());
+        b.instances.upload(frame);
         if b.instances.batches().is_empty() {
             return;
         }
@@ -159,5 +172,6 @@ impl Block for TextPrep {
             current = Some(key);
             list.draw(0..6, batch.instances.clone()); // one quad per glyph
         }
+        b.instances.list_blended(&mut list);
     }
 }

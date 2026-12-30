@@ -23,7 +23,7 @@ use crate::InstanceValues;
 pub use backend::ParticleBackend;
 pub(crate) use backend::particle_backend;
 pub use prep::{MAX_PARTICLES, PARTICLE_DRAWS, ParticlePrep};
-pub use renderer::{PARTICLE_COLOR, PARTICLE_ID, ParticleColorPass, ParticleIdPass, ParticleRenderer};
+pub use renderer::{PARTICLE_COLOR, PARTICLE_ID, ParticleColorPass, ParticleIdPass, ParticleRenderer, PARTICLE_TRANSPARENT, ParticleTransparent};
 
 /// Gives off particles from its entity's place, drawn facing the camera.
 /// Once born they go their own way in the world, wherever the emitter goes;

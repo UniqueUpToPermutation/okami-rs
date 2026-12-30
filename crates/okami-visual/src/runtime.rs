@@ -30,6 +30,7 @@
 //!                                                       (side by side: its prep lists its draws, its
 //!                                                       colour/ID sub-blocks record them as bundles,
 //!                                                       its shadow sub-block draws into the map)
+//!                                                       ─▶ TransparentSort: the kinds' blended draws, back to front
 //!                                                       ─▶ ColorPass: the bundles, one render pass (HDR)
 //!                                                       ─▶ TonemapPass: to the target, present
 //!                                                       ─▶ IdPass (on a click): the ID bundles, read back
@@ -95,7 +96,7 @@ use okami_engine::{
 use serde::Deserialize;
 
 use crate::{
-    Animated, BoundsTree, ColorPass, Frame, GpuUploader, IdPass, ParticleRenderer, Picks, ShadowSettings, ShowBounds, TonemapPass, Visibility,
+    Animated, BoundsTree, ColorPass, Frame, GpuUploader, IdPass, ParticleRenderer, Picks, ShadowSettings, ShowBounds, TonemapPass, TransparentSort, Visibility,
     VisibilitySettings,
     debug::{AwaitDebugDraw, DebugRenderer}, RenderDelta, SkyRenderer, SpriteRenderer, Target, TextRenderer,
     skinned_mesh::{SkinnedDraw, SkinnedRenderer}, static_mesh::{MeshDraw, MeshRenderer},
@@ -477,6 +478,7 @@ impl Default for Passes {
 /// [`Visibility`] works out what each view sees, then one block per kind of thing (sky, meshes, skinned meshes,
 /// sprites, text, particles, debug drawing), side by side, gets its draws ready and
 /// draws them in each pass it takes part in (a sub-block per pass);
+/// [`TransparentSort`] puts the blended draws of them all in order, back to front;
 /// [`ColorPass`] plays the kinds' colour in HDR in one render pass,
 /// [`TonemapPass`] brings that to the target, and on a click ([`Picks`])
 /// [`IdPass`] plays their IDs. They're linked by tag, so each runs as soon
@@ -500,6 +502,8 @@ pub struct RenderParallel {
     pub texts: Option<Child<TextRenderer>>,
     pub particles: Option<Child<ParticleRenderer>>,
     pub debug: Option<Child<DebugRenderer>>,
+    /// Puts the blended draws of every kind in order, back to front.
+    pub transparent: Child<TransparentSort>,
     pub color: Child<ColorPass>,
     /// Says which views play by themselves (tag `ANIMATED`).
     pub animated: Child<Animated>,
@@ -533,6 +537,7 @@ impl RenderParallel {
             texts: None,
             particles: None,
             debug: None,
+            transparent: Child::default(),
             color: Child::default(),
             animated: Child::default(),
             tonemap: Child::default(),
@@ -571,6 +576,7 @@ impl Block for RenderParallel {
         self.texts = passes.texts.then(|| r.child("text", TextRenderer::default()));
         self.particles = passes.particles.then(|| r.child("particles", ParticleRenderer::default()));
         self.debug = passes.debug.then(|| r.child("debug drawing", DebugRenderer::default()));
+        self.transparent = r.child("transparent sort", TransparentSort::default());
         self.color = r.child("color pass", ColorPass::default());
         self.animated = r.child("animated", Animated::default());
         self.tonemap = r.child("tone mapping", TonemapPass::default());
