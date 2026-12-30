@@ -585,32 +585,13 @@ pub enum SceneEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         made: Option<MadeRef>,
     },
-    /// Geometry edit's gizmo let go of faces it pushed or pulled (csg.md
-    /// §9): a CSG primitive (`entity`) resized, its shape now `shape`
-    /// (`box` or `wedge`) of `size`, its `Transform`'s translation
-    /// `translation` (relative to its object), for the editor to write.
-    /// One per primitive, all but the last `more`: one edit.
-    Resized {
-        entity: usize,
-        shape: String,
-        size: [f32; 3],
-        translation: [f32; 3],
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        more: bool,
-    },
-    /// Geometry edit reshaped a CSG primitive (`entity`) into a mesh, or a
-    /// mesh anew (csg.md §9: its vertices or edges moved, a face of it
-    /// pushed): its shape now `{ mesh = { vertices, faces, names } }`, for
-    /// the editor to write. `made`: faces a bent face split into, each
-    /// `[new, from]`, to be given `from`'s brush. One per primitive, all but
-    /// the last `more`: one edit.
+    /// Geometry edit changed an entity's mesh (csg.md §9: its vertices or
+    /// edges moved, a face of it pushed): its mesh data's components now,
+    /// whole, for the editor to write. One per entity, all but the last
+    /// `more`: one edit.
     Reshaped {
         entity: usize,
-        vertices: Vec<[f32; 3]>,
-        faces: Vec<Vec<u32>>,
-        names: Vec<String>,
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        made: Vec<[String; 2]>,
+        components: Vec<ComponentText>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         more: bool,
     },
@@ -993,22 +974,11 @@ mod tests {
         let moved =
             SceneEvent::Moved { entity: 2, translation: Some([1.0, 0.0, 0.5]), rotation_degrees: None, scale: None, more: false, made: None };
         assert_eq!(serde_json::to_string(&moved).unwrap(), r#"{"type":"moved","entity":2,"translation":[1.0,0.0,0.5]}"#);
-        let resized = SceneEvent::Resized { entity: 3, shape: "box".into(), size: [2.0, 1.5, 2.0], translation: [0.0, 0.25, 0.0], more: false };
-        assert_eq!(
-            serde_json::to_string(&resized).unwrap(),
-            r#"{"type":"resized","entity":3,"shape":"box","size":[2.0,1.5,2.0],"translation":[0.0,0.25,0.0]}"#
-        );
-        let reshaped = SceneEvent::Reshaped {
-            entity: 1,
-            vertices: vec![[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
-            faces: vec![vec![0, 2, 1], vec![0, 1, 3], vec![0, 3, 2], vec![1, 2, 3]],
-            names: vec!["a".into(), "b".into(), "c".into(), "f0".into()],
-            made: vec![["f0".into(), "c".into()]],
-            more: false,
-        };
+        let points = ComponentText { name: "Points".into(), text: "positions = [[0.0, 1.0, 0.0]]".into() };
+        let reshaped = SceneEvent::Reshaped { entity: 1, components: vec![points], more: false };
         assert_eq!(
             serde_json::to_string(&reshaped).unwrap(),
-            r#"{"type":"reshaped","entity":1,"vertices":[[0.0,0.0,0.0],[1.0,0.0,0.0],[0.0,1.0,0.0],[0.0,0.0,1.0]],"faces":[[0,2,1],[0,1,3],[0,3,2],[1,2,3]],"names":["a","b","c","f0"],"made":[["f0","c"]]}"#
+            r#"{"type":"reshaped","entity":1,"components":[{"name":"Points","text":"positions = [[0.0, 1.0, 0.0]]"}]}"#
         );
         let first = SceneEvent::Moved { entity: 0, translation: None, rotation_degrees: None, scale: Some([2.0; 3]), more: true, made: None };
         assert_eq!(serde_json::to_string(&first).unwrap(), r#"{"type":"moved","entity":0,"scale":[2.0,2.0,2.0],"more":true}"#);

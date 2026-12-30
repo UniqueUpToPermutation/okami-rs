@@ -38,7 +38,7 @@ const FACE_EDGE: Vec4 = Vec4::new(1.0, 0.95, 0.6, 1.0);
 type SelectedQuery = Query<(Selected, Option<WorldTransform>, Option<SpriteDraw>)>;
 /// Mesh data (CSG primitives', and any other): drawn by their edges; where
 /// they are, how they join their object, which that is.
-type Meshes = Query<(Points, EdgeTopology, Option<WorldTransform>, Option<CsgOp>, Option<Parent>)>;
+type Meshes = Query<(Points, EdgeTopology, Option<WorldTransform>, Option<Csg>, Option<Parent>)>;
 /// CSG objects: their primitives, what they make, where they are.
 type CsgObjects = Query<(Csg, Option<Children>, Option<CsgComposite>, Option<WorldTransform>)>;
 /// What draws a mesh, a sprite or text, and where.
@@ -177,9 +177,10 @@ impl Block for Outline {
             let Some(&(_, eye, geometry)) = tabs.iter().find(|(r, ..)| *r == root) else { continue };
             let layer = &mut draw.scene(root).on_top;
             let color = if selected.active { SELECTED_ACTIVE } else { SELECTED };
+            let composed = objects.get(entity).is_some_and(|(_, _, composite, _)| composite.is_some());
             // Mesh data (a CSG primitive's): its edges. An object's are what
             // it makes: that has a box, as other meshes drawn do.
-            if let Some((points, edges, world, _, parent)) = meshes.get(entity).filter(|_| objects.get(entity).is_none()) {
+            if let Some((points, edges, world, _, parent)) = meshes.get(entity).filter(|_| !composed) {
                 let world = world.map_or(Mat4::IDENTITY, |w| w.matrix());
                 for (a, b) in mesh_edges(points, edges, world) {
                     layer.line_width(a, b, OUTLINE_WIDTH, color);
@@ -190,7 +191,7 @@ impl Block for Outline {
                 csg.extend(parent.map(|p| (p.get(), root)));
                 continue;
             }
-            if objects.get(entity).is_some() {
+            if composed {
                 csg.push((entity, root));
                 if geometry {
                     continue;
@@ -229,8 +230,8 @@ impl Block for Outline {
         for (object, root) in csg {
             let Some((_, Some(children), ..)) = objects.get(object) else { continue };
             for child in children.iter() {
-                let Some((points, edges, world, Some(op), _)) = meshes.get(child) else { continue };
-                let color = match op {
+                let Some((points, edges, world, Some(csg), _)) = meshes.get(child) else { continue };
+                let color = match csg.op {
                     CsgOp::Union => continue,
                     CsgOp::Subtract => SUBTRACT,
                     CsgOp::Intersect => INTERSECT,

@@ -7,6 +7,7 @@
 use std::{path::PathBuf, thread, time::Duration};
 
 use okami_editor::{GizmoMode, Handle, Image, Session};
+use okami_geometry::{CsgOp, MeshData, PrimitiveShape};
 use okami_protocol::scene::{BrushBase, PaintShape, Pointer, PointerButton, PointerKind, SceneCommand, SceneEvent, Snap};
 use okami_visual::{Camera, Transform, glam::Vec2};
 
@@ -741,15 +742,44 @@ fn drops_place(session: &mut Session) {
     assert!(sky[0].0.y > 0.0 && sky[0].0 != Vec3::ZERO);
 }
 
+/// `shape` as a file has it, a piece of a CSG object joined by `op`: its
+/// components' tables. `top`: its top's brush.
+fn piece(shape: PrimitiveShape, op: CsgOp, top: u32) -> String {
+    let mut mesh = shape.to_mesh().data().unwrap();
+    if top != 0 {
+        let brushes: Vec<u32> = (0..mesh.faces.len() as u32).map(|face| if mesh.faces.name(face) == "top" { top } else { 0 }).collect();
+        mesh.faces.channels.set(okami_geometry::BRUSH, brushes);
+    }
+    let (csg, points) = (toml::to_string(&okami_sim::Csg::piece(op)).unwrap(), toml::to_string(&mesh.points).unwrap());
+    let (edges, faces) = (toml::to_string(&mesh.edges).unwrap(), toml::to_string(&mesh.faces).unwrap());
+    format!("[entity.Csg]\n{csg}[entity.Points]\n{points}[entity.EdgeTopology]\n{edges}[entity.FaceTopology]\n{faces}\n")
+}
+
+/// A box, `size` by `height` by `size`.
+fn slab(size: f32, height: f32) -> PrimitiveShape {
+    PrimitiveShape::Box { size: okami_visual::glam::Vec3::new(size, height, size) }
+}
+
+/// What `reshaped` said an entity's mesh is.
+fn mesh_of(components: &[okami_protocol::scene::ComponentText]) -> MeshData {
+    let text = |name: &str| components.iter().find(|c| c.name == name).unwrap().text.as_str();
+    MeshData {
+        points: toml::from_str(text("Points")).unwrap(),
+        edges: toml::from_str(text("EdgeTopology")).unwrap(),
+        faces: toml::from_str(text("FaceTopology")).unwrap(),
+    }
+}
+
 /// A click on a CSG object selects the primitive whose face is there (not
 /// the object, nor the mesh it made), whole: a face only in geometry edit;
 /// a drop there says the face.
 fn csg_faces_picked(session: &mut Session) {
     let scene = "[[entity]]\nname = \"room\"\n[entity.Transform]\n[entity.Csg]\n\n\
                  [[entity]]\nname = \"floor\"\nparent = \"room\"\n[entity.Transform]\ntranslation = [0, -0.5, 0]\n\
-                 [entity.CsgShape]\nshape = { box = { size = [6, 1, 6] } }\n\n\
-                 [[entity]]\nname = \"pit\"\nparent = \"room\"\n[entity.Transform]\n[entity.CsgShape]\nop = \"subtract\"\n";
-    assert_eq!(session.scene(scene), Ok(3));
+                 FLOOR\n\
+                 [[entity]]\nname = \"pit\"\nparent = \"room\"\n[entity.Transform]\n";
+    let scene = |top| scene.replace("FLOOR", &piece(slab(6.0, 1.0), CsgOp::Union, top)) + &piece(slab(1.0, 1.0), CsgOp::Subtract, 0);
+    assert_eq!(session.scene(&scene(0)), Ok(3));
     session.select(None);
     session.home();
     render_until_drawn(session);
@@ -775,9 +805,8 @@ fn csg_faces_picked(session: &mut Session) {
     let floor = Vec2::new(WIDTH as f32 * 0.2, HEIGHT as f32 * 0.85);
     let background = pixel(&render_until_drawn(session), Vec2::new(2.0, 2.0));
     for scale in 1..=6 {
-        let edited = scene
-            .replace("[entity.Csg]\n", &format!("[entity.Csg]\npalette.1 = {{ type = \"material\", uv = {{ scale = {scale} }} }}\n"))
-            .replace("shape = { box = { size = [6, 1, 6] } }\n", "shape = { box = { size = [6, 1, 6] } }\nfaces.top = 1\n");
+        let palette = format!("[entity.Csg]\npalette.1 = {{ type = \"material\", uv = {{ scale = {scale} }} }}\n");
+        let edited = scene(1).replacen("[entity.Csg]\n", &palette, 1);
         // Every step drawn, as the helper draws them.
         session.queue(okami_protocol::scene::SceneCommand::Scene { text: edited, path: None });
         for frame in 0..4 {
@@ -787,8 +816,8 @@ fn csg_faces_picked(session: &mut Session) {
     }
 }
 
-/// Vertex and face mode on mesh data of no CSG object: a shape on its own
-/// (edited, as an object's are), and what a block gave its mesh (selected
+/// Vertex and face mode on mesh data of no CSG object: the file's own
+/// (edited, as an object's pieces are), and what a block gave its mesh (selected
 /// only: the file has nothing to write its edits to).
 fn meshes_of_no_object_are_edited(session: &mut Session) {
     use okami_protocol::scene::{CsgElement, CsgMode, ElementPart};
@@ -828,12 +857,14 @@ fn meshes_of_no_object_are_edited(session: &mut Session) {
     };
     let element = |part| CsgElement { entity: 1, part };
 
-    let floor = "name = \"floor\"\n[entity.Transform]\ntranslation = [0, -0.5, 0]\n[entity.CsgShape]\nshape = { box = { size = [6, 1, 6] } }\n";
-    open(session, floor, CsgMode::Face);
+    let floor = piece(slab(6.0, 1.0), CsgOp::Union, 0);
+    let floor = format!("name = \"floor\"\n[entity.Transform]\ntranslation = [0, -0.5, 0]\n{}", &floor[floor.find("[entity.Points]").unwrap()..]);
+    open(session, &floor, CsgMode::Face);
     let (picked, said) = press(session, Vec3::new(-1.5, 0.0, -1.0), 30.0);
     assert_eq!(picked, [element(ElementPart::Face("top".into()))], "the top, by its shape's name");
-    let Some(SceneEvent::Resized { entity: 1, size, translation, .. }) = said.last() else { panic!("pushed: {said:?}") };
-    assert!(size[1] > 1.2 && (translation[1] - (size[1] * 0.5 - 1.0)).abs() < 1e-4, "taller, its bottom put: {size:?} {translation:?}");
+    let Some(SceneEvent::Reshaped { entity: 1, components, .. }) = said.last() else { panic!("pushed: {said:?}") };
+    let points = mesh_of(components).points.positions;
+    assert!(points[2].y > 0.7 && points[0].y == -0.5, "taller, its bottom put: {points:?}");
 
     let pyramid = "name = \"pyramid\"\n[entity.Transform]\n[entity.Orbit]\nindex = 0\n";
     open(session, pyramid, CsgMode::Face);
@@ -860,8 +891,9 @@ fn csg_brush_mode_hides_what_faces_made(session: &mut Session) {
     use okami_ecs::Hidden;
     let scene = "[[entity]]\nname = \"room\"\n[entity.Transform]\n[entity.Csg]\npalette.1 = { type = \"marker\" }\n\n\
                  [[entity]]\nname = \"floor\"\nparent = \"room\"\n[entity.Transform]\ntranslation = [0, -0.5, 0]\n\
-                 [entity.CsgShape]\nshape = { box = { size = [6, 1, 6] } }\nfaces.top = 1\n";
-    assert_eq!(session.scene(scene), Ok(2));
+                 ";
+    let scene = |size| scene.to_owned() + &piece(slab(size, 1.0), CsgOp::Union, 1);
+    assert_eq!(session.scene(&scene(6.0)), Ok(2));
     session.select(None);
     session.home();
     // The crate sits on the floor's middle, where the view looks.
@@ -891,7 +923,7 @@ fn csg_brush_mode_hides_what_faces_made(session: &mut Session) {
     // Edited while brush mode is on (the object made again each time, its
     // crate anew): never a frame with it shown.
     for size in 7..=9 {
-        session.queue(SceneCommand::Scene { text: scene.replace("size = [6, 1, 6]", &format!("size = [{size}, 1, {size}]")), path: None });
+        session.queue(SceneCommand::Scene { text: scene(size as f32), path: None });
         for frame in 0..6 {
             session.render().unwrap();
             let shown = crates(session);
@@ -915,9 +947,10 @@ fn csg_geometry_edit_picks_elements(session: &mut Session) {
     use okami_visual::glam::Vec3;
     let scene = "[[entity]]\nname = \"room\"\n[entity.Transform]\n[entity.Csg]\n\n\
                  [[entity]]\nname = \"floor\"\nparent = \"room\"\n[entity.Transform]\ntranslation = [0, -0.5, 0]\n\
-                 [entity.CsgShape]\nshape = { box = { size = [6, 1, 6] } }\n\n\
+                 FLOOR\n\
                  [[entity]]\nname = \"camera\"\n[entity.Transform]\ntranslation = [0, 7, 9]\nrotation_degrees = [-38, 0, 0]\n[entity.Camera]\n";
-    assert_eq!(session.scene(scene), Ok(3));
+    let scene = scene.replace("FLOOR", &piece(slab(6.0, 1.0), CsgOp::Union, 5));
+    assert_eq!(session.scene(&scene), Ok(3));
     session.select(None);
     session.home(); // from the scene's camera: the floor in view
     render_until_drawn(session);
@@ -1083,7 +1116,7 @@ fn csg_geometry_edit_picks_elements(session: &mut Session) {
 
     // Push and pull (face mode): the top dragged up from a point of it,
     // not selected first, the floor grows taller, its bottom staying put,
-    // said as `resized` when let go; the top selected by the press.
+    // said as `reshaped` when let go; the top selected by the press.
     session.set_csg_edit(CsgMode::Face, false);
     session.render().unwrap();
     let grab = screen(Vec3::new(-1.5, 0.0, -1.0));
@@ -1094,22 +1127,26 @@ fn csg_geometry_edit_picks_elements(session: &mut Session) {
     assert!(matches!(moving.as_slice(), [SceneEvent::Moving { entity: 1 }]), "moving: {moving:?}");
     session.pointer(pointer(PointerKind::Move, grab + up));
     let said = session.pointer(pointer(PointerKind::Up, grab + up));
-    let [SceneEvent::Resized { entity: 1, shape, size, translation, more: false }] = said.as_slice() else {
+    let [SceneEvent::Reshaped { entity: 1, components, more: false }] = said.as_slice() else {
         panic!("let go: {said:?}");
     };
-    assert_eq!(shape, "box");
-    assert!(size[1] > 1.2 && size[0] == 6.0 && size[2] == 6.0, "taller only: {size:?}");
-    assert!((translation[1] - (-1.0 + size[1] * 0.5)).abs() < 1e-4 && translation[0] == 0.0 && translation[2] == 0.0, "its bottom put: {translation:?}");
+    let points = mesh_of(components).points.positions;
+    let raised = points[2].y;
+    assert!(raised > 0.7, "taller: {points:?}");
+    for (i, point) in points.iter().enumerate() {
+        let want = if i & 2 != 0 { raised } else { -0.5 };
+        assert!(point.y == want && point.x.abs() == 3.0 && point.z.abs() == 3.0, "taller only, its bottom put: {points:?}");
+    }
     session.render().unwrap();
     assert_eq!(session.picked_elements.last(), Some(&vec![face.clone()]), "the face pushed stays selected");
     // The world shows it so already (the file is the editor's to write):
     // the selected top's gizmo, on its middle, went up with it.
     let gizmo = session.gizmo().expect("the top still selected: its gizmo");
-    assert!((gizmo.origin.y - (size[1] - 1.0)).abs() < 1e-3, "the top raised in the world: {}", gizmo.origin);
+    assert!((gizmo.origin.y - (raised - 0.5)).abs() < 1e-3, "the top raised in the world: {}", gizmo.origin);
 
     // Vertices moved by the gizmo (csg.md §9 step 5): the scene afresh,
     // the top front right corner (7) selected, the gizmo on it; dragged up
-    // its Y arrow, the floor becomes a mesh, its top bent and split (the
+    // its Y arrow, the floor's top is bent and split (the
     // right and the front stay flat: the corner keeps to their planes),
     // said as `reshaped` when let go. (The text changed, or it isn't made
     // again: the push above stays in the world.)
@@ -1131,9 +1168,11 @@ fn csg_geometry_edit_picks_elements(session: &mut Session) {
     assert!(matches!(moving.as_slice(), [SceneEvent::Moving { entity: 1 }]), "moving: {moving:?}");
     session.pointer(pointer(PointerKind::Move, grab + up));
     let said = session.pointer(pointer(PointerKind::Up, grab + up));
-    let [SceneEvent::Reshaped { entity: 1, vertices, faces, names, made, more: false }] = said.as_slice() else {
+    let [SceneEvent::Reshaped { entity: 1, components, more: false }] = said.as_slice() else {
         panic!("let go: {said:?}");
     };
+    let MeshData { points, faces, .. } = mesh_of(components);
+    let vertices: Vec<[f32; 3]> = points.positions.iter().map(|p| p.to_array()).collect();
     // A box's corner i: −/+ half its size in x, y, z by bits 0, 1, 2 of i.
     let half = Vec3::new(3.0, 0.5, 3.0);
     let corners: Vec<Vec3> =
@@ -1145,10 +1184,10 @@ fn csg_geometry_edit_picks_elements(session: &mut Session) {
             assert_eq!(Vec3::from(*v), *c, "corner {i} stays");
         }
     }
-    assert_eq!((faces.len(), names.len()), (7, 7), "the top in two");
-    assert!(names.iter().any(|n| n == "top"), "the top keeps its name: {names:?}");
-    assert_eq!(made.len(), 1);
-    assert_eq!(made[0][1], "top", "the new face takes the top's brush: {made:?}");
+    assert_eq!(faces.len(), 7, "the top in two");
+    assert!(faces.find("top").is_some(), "the top keeps its name");
+    let brushes: Vec<u32> = faces.channels.get(okami_geometry::BRUSH).unwrap().to_vec();
+    assert_eq!(brushes.iter().filter(|&&brush| brush == 5).count(), 2, "both have the top's brush: {brushes:?}");
     // The world has it so already: the gizmo where the corner went.
     let raised = session.gizmo().expect("the gizmo still on the corner");
     assert!((raised.origin.y - (vertices[7][1] - 0.5)).abs() < 1e-3, "the corner raised in the world: {}", raised.origin);
@@ -1172,16 +1211,18 @@ fn csg_geometry_edit_picks_elements(session: &mut Session) {
     session.pointer(pointer(PointerKind::Move, grab + up * 0.5));
     session.pointer(pointer(PointerKind::Move, grab + up));
     let said = session.pointer(pointer(PointerKind::Up, grab + up));
-    let [SceneEvent::Reshaped { entity: 1, vertices, faces, made, more: false, .. }] = said.as_slice() else {
+    let [SceneEvent::Reshaped { entity: 1, components, more: false }] = said.as_slice() else {
         panic!("let go: {said:?}");
     };
+    let MeshData { points, faces, .. } = mesh_of(components);
+    let vertices: Vec<[f32; 3]> = points.positions.iter().map(|p| p.to_array()).collect();
     let raised = vertices[2][1];
     assert!(raised > 0.7, "raised: {vertices:?}");
     for (i, (v, c)) in vertices.iter().zip(&corners).enumerate() {
         let want = if i & 2 != 0 { Vec3::new(c.x, raised, c.z) } else { *c };
         assert!(Vec3::from(*v).abs_diff_eq(want, 1e-5), "corner {i}: {v:?}");
     }
-    assert_eq!((faces.len(), made.len()), (6, 0), "the top moved flat: still six faces");
+    assert_eq!(faces.len(), 6, "the top moved flat: still six faces");
     // Off the gizmo, the selected face is still pushed by dragging it.
     session.render().unwrap();
     let on_top = screen(Vec3::new(-1.5, raised - 0.5, 1.0));
@@ -1194,9 +1235,8 @@ fn csg_geometry_edit_picks_elements(session: &mut Session) {
     // Only faces seen: a pit cut into the floor, its box's top in the
     // floor's plane. Into it, its floor (the pit's bottom), not that lid,
     // where there's nothing to see.
-    let scene = scene.replace("[entity.Camera]\n", "[entity.Camera]\n\n\
-        [[entity]]\nname = \"pit\"\nparent = \"room\"\n[entity.Transform]\ntranslation = [0, -0.45, 0]\n\
-        [entity.CsgShape]\nshape = { box = { size = [5, 0.9, 5] } }\nop = \"subtract\"\n");
+    let scene = scene + "\n[[entity]]\nname = \"pit\"\nparent = \"room\"\n[entity.Transform]\ntranslation = [0, -0.45, 0]\n"
+        + &piece(slab(5.0, 0.9), CsgOp::Subtract, 0);
     assert_eq!(session.scene(&scene), Ok(4));
     session.select(Some(1));
     session.set_csg_edit(CsgMode::Face, false);

@@ -5,7 +5,7 @@ use std::collections::VecDeque;
 use okami_block::{Block, In, Inbox, Io, Out, Ports};
 use okami_ecs::{Entity, Parent, Query, PrefabIndex, Store};
 use okami_ecs::{WorldTransform};
-use okami_sim::{CsgComposite, CsgShape, brush::BrushMade};
+use okami_sim::{CsgComposite, brush::BrushMade};
 use okami_visual::{
     glam::{Mat4, Vec3},
 };
@@ -61,8 +61,6 @@ pub struct Pick {
     /// brushes made (its mesh) is the primitive whose face is there.
     #[input]
     pub csg_objects: In<CsgObjects>,
-    #[input]
-    pub csg_shapes: In<Query<(CsgShape,)>>,
     /// What the renderer picked.
     #[inbox(capacity = 8, requests = PICKED)]
     pub picked: Inbox<Picked>,
@@ -147,15 +145,15 @@ impl Pick {
     /// If `picked` is a mesh a CSG object made: the primitive whose face
     /// `ray` (world) enters first, and the face's name.
     fn csg_face(&self, io: &Io, picked: Option<Entity>, ray: Option<(Vec3, Vec3)>) -> Option<(Entity, String)> {
-        let (made, objects, shapes) = (io.read(self.mades), io.read(self.csg_objects), io.read(self.csg_shapes));
-        let (shapes, objects) = (shapes.view(), objects.view());
+        let (made, objects) = (io.read(self.mades), io.read(self.csg_objects));
+        let objects = objects.view();
         let object = Some(made.view().get(picked?)?.0).filter(|made| made.key.is_faces())?.grid;
         let (composite, world) = objects.get(object)?;
         let (origin, direction) = ray?;
         let to_local = world.map_or(Mat4::IDENTITY, |w| w.matrix()).inverse();
         let (face, _) = composite.solid.raycast(to_local.transform_point3(origin), to_local.transform_vector3(direction))?;
         let primitive = composite.child(face.primitive)?;
-        Some((primitive, super::face_name(shapes.get(primitive).map(|(shape,)| shape), face.face)))
+        Some((primitive, composite.face_name(face)))
     }
 }
 

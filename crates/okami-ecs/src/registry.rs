@@ -96,6 +96,20 @@ fn send<T: Component + Serialize>(
 /// Gives `entity` a value another program sent, likewise.
 type ReceiveFn = fn(&mut World, Entity, toml::Value, &mut dyn FnMut(Entity) -> Entity) -> Result<(), String>;
 
+/// As [`write`], but nothing for an entity that has a `By`.
+fn write_unless<T: Component + Serialize, By: Component>(world: &World, entity: Entity) -> Option<Result<toml::Value, String>> {
+    world.get::<By>(entity).is_none().then(|| write::<T>(world, entity))?
+}
+
+/// As [`send`], likewise.
+fn send_unless<T: Component + Serialize, By: Component>(
+    world: &World,
+    entity: Entity,
+    map: &mut dyn FnMut(Entity) -> Entity,
+) -> Option<Result<toml::Value, String>> {
+    world.get::<By>(entity).is_none().then(|| send::<T>(world, entity, map))?
+}
+
 fn receive<T: Component + DeserializeOwned>(
     world: &mut World,
     entity: Entity,
@@ -382,6 +396,17 @@ impl ComponentRegistry {
     pub fn set_generates(&mut self, name: &str) -> Result<(), ComponentError> {
         let entry = self.by_name.get_mut(name).ok_or_else(|| ComponentError::Unknown(name.into()))?;
         entry.generates = true;
+        Ok(())
+    }
+
+    /// Mark `T`, registered as `name`, as worked out wherever the entity has
+    /// a `By` too (a CSG object's mesh, combined from its children's): there it's
+    /// neither written nor sent, as every program works it out for itself.
+    pub fn set_worked_out_by<T: Component + Serialize, By: Component>(&mut self, name: &str) -> Result<(), ComponentError> {
+        let entry = self.by_name.get_mut(name).filter(|entry| entry.component == TypeId::of::<T>());
+        let entry = entry.ok_or_else(|| ComponentError::Unknown(name.into()))?;
+        entry.write = write_unless::<T, By>;
+        entry.sent.write = send_unless::<T, By>;
         Ok(())
     }
 

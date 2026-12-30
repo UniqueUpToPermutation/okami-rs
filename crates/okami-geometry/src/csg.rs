@@ -26,9 +26,10 @@
 use std::collections::{BTreeMap, HashMap};
 
 use glam::{DVec3, Mat4, Vec3};
+use serde::{Deserialize, Serialize};
 
 use crate::csg_faces;
-use crate::csg_mesh::{MeshShape, SplitFaces};
+use crate::csg_mesh::MeshShape;
 use crate::{MeshData, MeshDataProblem, MeshRef};
 
 /// How far from a plane a point still counts as on it (world units), when
@@ -215,71 +216,11 @@ impl PrimitiveShape {
         let normal = if normal.dot(centre - middle) < 0.0 { -normal } else { normal };
         (normal != Vec3::ZERO).then_some((centre, normal))
     }
-
-    /// Face `face` pushed `distance` along its outward normal (pulled in if
-    /// negative): the shape it makes, how far its middle moves (its own
-    /// space), and the faces a mesh's split (each with the face it came
-    /// from: [`MeshShape::settled`]). A box's face or a wedge's flat side
-    /// moves its corners alone (a wedge's slope tilting with its bottom or
-    /// back); a wedge's slope grows the wedge evenly about the edge where
-    /// its bottom meets its back (the slope moving parallel to itself); a
-    /// mesh's face moves its vertices. None if that would leave a side
-    /// shorter than `least`, or a mesh no solid.
-    pub fn push(&self, face: u32, distance: f32, least: f32) -> Option<(Self, Vec3, SplitFaces)> {
-        if let Self::Mesh(mesh) = self {
-            let (_, normal) = mesh.face_frame(face as usize)?;
-            let loop_ = mesh.faces.get(face as usize)?;
-            let moved = mesh.moved(loop_.iter().map(|&i| (i as usize, mesh.vertices[i as usize] + normal * distance)));
-            let (mesh, made) = moved.settled().ok()?;
-            return Some((Self::Mesh(mesh), Vec3::ZERO, made));
-        }
-        let size = self.size();
-        let names = self.face_names();
-        let name = *names.get(face as usize)?;
-        // (axis, outward sign) of a face across an axis.
-        let across = match (self, name) {
-            (_, "top") => Some((1, 1.0)),
-            (_, "bottom") => Some((1, -1.0)),
-            (_, "left") => Some((0, -1.0)),
-            (_, "right") => Some((0, 1.0)),
-            (_, "front") => Some((2, 1.0)),
-            (_, "back") => Some((2, -1.0)),
-            _ => None,
-        };
-        let (size, shift) = match across {
-            Some((axis, sign)) => {
-                let mut grown = size;
-                grown[axis] += distance;
-                let mut shift = Vec3::ZERO;
-                shift[axis] = sign * distance * 0.5;
-                (grown, shift)
-            }
-            None => {
-                // The slope: its distance from the bottom back edge is
-                // y·z / √(y² + z²); grown by `distance`, every side by as much.
-                let (y, z) = (size.y, size.z);
-                let from_edge = y * z / (y * y + z * z).sqrt();
-                if from_edge.is_nan() || from_edge <= 0.0 {
-                    return None;
-                }
-                let factor = (from_edge + distance) / from_edge;
-                let grown = Vec3::new(size.x, y * factor, z * factor);
-                (grown, Vec3::new(0.0, (grown.y - y) * 0.5, (grown.z - z) * 0.5))
-            }
-        };
-        if !size.is_finite() || size.min_element() < least {
-            return None;
-        }
-        let shape = match self {
-            Self::Box { .. } => Self::Box { size },
-            _ => Self::Wedge { size },
-        };
-        Some((shape, shift, Vec::new()))
-    }
 }
 
 /// How a primitive combines with the others.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum CsgOp {
     #[default]
     Union,
@@ -1035,35 +976,31 @@ mod tests {
                     continue;
                 }
                 let (_, normal) = shape.face_frame(face as u32).unwrap();
-                let (pushed, shift, _) = shape.push(face as u32, 0.5, 0.01).unwrap();
+                let (pushed, made) = shape.to_mesh().push(face, 0.5).unwrap();
+                assert!(made.is_empty(), "{name}: none bent");
                 let on_face = shape.face_loops()[face].clone();
-                for (i, (before, after)) in shape.corners().into_iter().zip(pushed.corners()).enumerate() {
-                    let moved = after + shift - before;
+                for (i, (before, after)) in shape.corners().into_iter().zip(pushed.vertices).enumerate() {
                     let expected = if on_face.contains(&i) { normal * 0.5 } else { Vec3::ZERO };
-                    assert!(moved.abs_diff_eq(expected, 1e-5), "{name}: corner {i} moved {moved}");
+                    assert!((after - before).abs_diff_eq(expected, 1e-5), "{name}: corner {i} moved {}", after - before);
                 }
             }
         }
         // A wedge's slope: out half a unit, parallel; the bottom, back and
-        // sides stay put.
-        let wedge = PrimitiveShape::Wedge { size: Vec3::new(2.0, 1.0, 3.0) };
-        let slope = wedge.face("slope").unwrap();
-        let (pushed, shift, _) = wedge.push(slope, 0.5, 0.01).unwrap();
-        let plane = |s: &PrimitiveShape, f: u32, moved: Vec3| {
-            let (c, n) = s.face_frame(f).unwrap();
-            (n, n.dot(c + moved))
-        };
-        let ((n0, d0), (n1, d1)) = (plane(&wedge, slope, Vec3::ZERO), plane(&pushed, slope, shift));
-        assert!(n0.abs_diff_eq(n1, 1e-5) && (d1 - d0 - 0.5).abs() < 1e-5, "the slope: half a unit out, parallel");
-        for name in ["bottom", "back", "left", "right"] {
-            let face = wedge.face(name).unwrap();
-            let ((n0, d0), (n1, d1)) = (plane(&wedge, face, Vec3::ZERO), plane(&pushed, face, shift));
-            assert!(n0.abs_diff_eq(n1, 1e-5) && (d1 - d0).abs() < 1e-5, "the slope pushed: {name} stays put");
+        // sides stay in their planes.
+        let wedge = PrimitiveShape::Wedge { size: Vec3::new(2.0, 1.0, 3.0) }.to_mesh();
+        let slope = wedge.names.iter().position(|name| name == "slope").unwrap();
+        let (pushed, _) = wedge.push(slope, 0.5).unwrap();
+        for face in 0..5 {
+            let plane = |mesh: &MeshShape| mesh.face_frame(face).map(|(c, n)| (n, n.dot(c))).unwrap();
+            let ((n0, d0), (n1, d1)) = (plane(&wedge), plane(&pushed));
+            let out = if face == slope { 0.5 } else { 0.0 };
+            assert!(n0.abs_diff_eq(n1, 1e-5) && (d1 - d0 - out).abs() < 1e-5, "{}", wedge.names[face]);
         }
         // Pulled in past nothing: refused.
         let cube = PrimitiveShape::Box { size: Vec3::ONE };
-        assert!(cube.push(cube.face("top").unwrap(), -1.0, 0.01).is_none());
-        assert!(cube.push(cube.face("top").unwrap(), -0.5, 0.01).is_some());
+        let top = cube.face("top").unwrap() as usize;
+        assert!(cube.to_mesh().push(top, -1.0).is_none());
+        assert!(cube.to_mesh().push(top, -0.5).is_some());
     }
 
     #[test]
@@ -1107,20 +1044,18 @@ mod tests {
     fn a_meshs_face_pushed_moves_its_vertices() {
         // A box made a mesh, its top pushed up half a unit: its vertices
         // move, nothing else (no shift: a mesh's transform stays).
-        let mesh = PrimitiveShape::Mesh(PrimitiveShape::Box { size: Vec3::ONE }.to_mesh());
-        let top = mesh.face("top").unwrap();
-        let (pushed, shift, made) = mesh.push(top, 0.5, 0.01).unwrap();
-        assert_eq!((shift, made.len()), (Vec3::ZERO, 0));
-        assert!(pushed.size().abs_diff_eq(Vec3::new(1.0, 1.5, 1.0), 1e-6), "{}", pushed.size());
+        let mesh = PrimitiveShape::Box { size: Vec3::ONE }.to_mesh();
+        let top = |mesh: &MeshShape| mesh.names.iter().position(|name| name == "top").unwrap();
+        let (pushed, made) = mesh.push(top(&mesh), 0.5).unwrap();
+        assert!(made.is_empty());
+        assert_eq!(pushed.bounds(), (Vec3::splat(-0.5), Vec3::new(0.5, 1.0, 0.5)));
         // Its corner raised first (the top bent, split): pushing the top
         // moves only its triangle's corners, the solid still a solid.
-        let PrimitiveShape::Mesh(cube) = &mesh else { unreachable!() };
-        let (bent, made) = cube.moved([(7, Vec3::new(0.8, 1.0, 0.8))]).settled().unwrap();
+        let (bent, made) = mesh.moved([(7, Vec3::new(0.8, 1.0, 0.8))]).settled().unwrap();
         assert_eq!(made.len(), 3);
-        let bent = PrimitiveShape::Mesh(bent);
-        assert!(bent.push(bent.face("top").unwrap(), 0.25, 0.01).is_some());
+        assert!(bent.push(top(&bent), 0.25).is_some());
         // Pulled down through the bottom: no solid.
-        assert!(mesh.push(top, -1.5, 0.01).is_none());
+        assert!(mesh.push(top(&mesh), -1.5).is_none());
     }
 
     /// The L-shaped prism of [`meshes_build_as_solids`].

@@ -3190,6 +3190,8 @@ version = "0.1.0"
 dependencies = [
  "earcut",
  "glam 0.34.2",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

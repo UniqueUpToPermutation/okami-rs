@@ -6,6 +6,10 @@
 use std::{collections::BTreeMap, fmt::Debug, sync::Arc};
 
 use glam::{Vec2, Vec3, Vec4};
+use serde::{Deserialize, Serialize};
+
+/// The channel of brush numbers (0: none): a cell's, a face's, an edge's, a point's.
+pub const BRUSH: &str = "brush";
 
 /// What a channel's values are.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -65,7 +69,10 @@ macro_rules! channels {
     ($($variant:ident($ty:ty): $to:expr, $from:expr;)*) => {
         /// An array of values, one per item. Shared: a clone is cheap, and an
         /// unchanged one is known by its pointer ([`same`](Self::same)).
-        #[derive(Debug, Clone, PartialEq)]
+        ///
+        /// In files `{ type = "vec3", values = [[0, 1, 0]] }`.
+        #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+        #[serde(tag = "type", content = "values", rename_all = "lowercase")]
         pub enum Channel {
             $($variant(Arc<[$ty]>),)*
         }
@@ -185,10 +192,14 @@ impl Channels {
     /// `name`'s values, in place of any it had. Refused (`false`) unless
     /// there's one for each item.
     pub fn set<T: ChannelValue>(&mut self, name: &str, values: impl Into<Arc<[T]>>) -> bool {
-        let values = values.into();
-        let fits = values.len() == self.items;
+        self.set_channel(name, T::channel(values.into()))
+    }
+
+    /// `channel` as `name`, likewise.
+    pub fn set_channel(&mut self, name: &str, channel: Channel) -> bool {
+        let fits = channel.len() == self.items;
         if fits {
-            self.by_name.insert(name.into(), T::channel(values));
+            self.by_name.insert(name.into(), channel);
         }
         fits
     }

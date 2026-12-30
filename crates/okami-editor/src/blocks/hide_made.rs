@@ -26,15 +26,13 @@ pub type HideTabs = Query<(EditorTab, Option<HideMadeState>, Option<SelectionSta
 /// selected one, or the one the selected primitive is in (docs/design/csg.md
 /// §9). None: nothing selected, or no CSG object.
 pub(super) fn brush_csg(root: Option<Entity>, selected: &Query<(Selected,)>, parents: &Query<(Parent,)>, csgs: &Query<(Csg,)>) -> Option<Entity> {
-    let mut at = Some(active_in(root?, selected, parents)?);
+    csg_object(active_in(root?, selected, parents)?, parents, csgs)
+}
+
+/// The CSG object `entity` is or is in.
+pub(super) fn csg_object(entity: Entity, parents: &Query<(Parent,)>, csgs: &Query<(Csg,)>) -> Option<Entity> {
     let (parents, csgs) = (parents.view(), csgs.view());
-    while let Some(entity) = at {
-        if csgs.get(entity).is_some() {
-            return Some(entity);
-        }
-        at = parents.get(entity).map(|(p,)| p.get());
-    }
-    None
+    okami_sim::csg::object_of(entity, |e| parents.get(e).map(|(p,)| p.get()), |e| csgs.get(e).is_some())
 }
 
 /// Entities with mesh data: the least of it, points.
@@ -66,16 +64,8 @@ fn active_in(root: Entity, selected: &Query<(Selected,)>, parents: &Query<(Paren
 /// rooted at `root`: found by its place in the file, so as soon as a scene
 /// placed again exists (its selection marks come a step later).
 fn csg_of_index(root: Entity, index: usize, indices: &Query<(PrefabIndex,)>, parents: &Query<(Parent,)>, csgs: &Query<(Csg,)>) -> Option<Entity> {
-    let (parents, csgs) = (parents.view(), csgs.view());
     let entity = indices.view().iter().find(|(_, (i,))| i.instance == root && i.index as usize == index).map(|(e, _)| e)?;
-    let mut at = Some(entity);
-    while let Some(entity) = at {
-        if csgs.get(entity).is_some() {
-            return Some(entity);
-        }
-        at = parents.get(entity).map(|(p,)| p.get());
-    }
-    None
+    csg_object(entity, parents, csgs)
 }
 
 /// While a tab's brush mode is on (`brush { on }`) and a CSG object is

@@ -3,7 +3,7 @@
 use okami_block::{Block, In, Io, Out, Ports};
 use okami_ecs::{Entity, Parent, Query, PrefabIndex, Store};
 use okami_protocol::scene::{ComponentText, CsgElement, CsgMode, MadeRef, SceneCommand, SceneEvent, TabCommand, TabEvent};
-use okami_sim::{Csg, CsgShape, brush::BrushMade};
+use okami_sim::{Csg, brush::BrushMade};
 
 use super::{COMMANDS, EDITED, ELEMENT_PICKED, EditorTab, Edited, ElementHow, ElementPick, PICKED_FILE, PLAY_PHASE, PerTab, PickedFile, Play, Selected, commands_for};
 
@@ -125,9 +125,9 @@ pub struct SelectionBlock {
     pub marked: In<Query<(Selected,)>>,
     #[input]
     pub mades: In<Query<(BrushMade,)>>,
-    /// CSG primitives: a selected face's number, for the mark.
+    /// A selected face's number, for the mark.
     #[input]
-    pub shapes: In<Query<(CsgShape,)>>,
+    pub shapes: In<Query<(okami_geometry::FaceTopology,)>>,
     /// CSG objects, and what's under what: geometry edit selects the object.
     #[input]
     pub csgs: In<Query<(Csg,)>>,
@@ -183,7 +183,7 @@ impl Block for SelectionBlock {
             let mut changed = false;
             if editing
                 && let Some(entity) = state.active().and_then(|i| edited.entity(&entities, i))
-                && let Some(object) = csg_holding(entity, &parents, &csgs).filter(|&o| o != entity)
+                && let Some(object) = super::hide_made::csg_object(entity, &parents, &csgs).filter(|&o| o != entity)
                 && let Some(index) = edited.file_index(&entities, &parents, Some(object))
             {
                 state.select(Some(index), &[index]);
@@ -291,7 +291,7 @@ impl Block for SelectionBlock {
                     wanted.extend(state.selected.iter().filter_map(|&i| {
                         let entity = edited.entity(&entities, i)?;
                         let face = state.face.as_deref().filter(|_| Some(i) == active);
-                        let face = face.and_then(|name| shapes.get(entity)?.0.face_index(name));
+                        let face = face.and_then(|name| shapes.get(entity)?.0.find(name));
                         Some((entity, Selected { active: Some(i) == active, face }))
                     }));
                 }
@@ -315,17 +315,4 @@ impl Block for SelectionBlock {
             }
         }
     }
-}
-
-/// The CSG object `entity` is or is in, if any.
-fn csg_holding(entity: Entity, parents: &Query<(Parent,)>, csgs: &Query<(Csg,)>) -> Option<Entity> {
-    let (parents, csgs) = (parents.view(), csgs.view());
-    let mut at = Some(entity);
-    while let Some(e) = at {
-        if csgs.get(e).is_some() {
-            return Some(e);
-        }
-        at = parents.get(e).map(|(p,)| p.get());
-    }
-    None
 }

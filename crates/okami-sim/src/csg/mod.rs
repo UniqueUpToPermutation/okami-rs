@@ -1,6 +1,5 @@
-//! **CSG objects** (design/csg.md step 2): boxes and wedges combined under
-//! a [`Csg`] entity, made into meshes at run time, each face finished by
-//! its **face brush**.
+//! **CSG objects** (design/csg.md): meshes combined into one at run time,
+//! each face finished by its **face brush**.
 //!
 //! ```toml
 //! [[entity]]
@@ -15,18 +14,29 @@
 //! parent = "room"
 //! [entity.Transform]
 //! translation = [0, 1, -4]
-//! [entity.CsgShape]
-//! shape = { box = { size = [1, 2, 1] } }
+//! [entity.Csg]
 //! op = "subtract"
-//! faces.top = 2
+//! [entity.Points]
+//! positions = [[-0.5, -1, 0.5], ...]
+//! [entity.EdgeTopology]
+//! edges = [[0, 1], ...]
+//! [entity.FaceTopology]
+//! faces = [[0, 2, 4, 6], ...]
+//! names = ["top", ...]
+//! brush = [2, 0, 0, 0, 0, 0]
 //! ```
 //!
-//! The object's **palette** numbers its face brushes, as a grid's does; its
-//! children's faces say a number of it (the mesh data's [`BRUSH`](crate::brush::BRUSH) channel).
+//! A [`Csg`] under another is a **piece**: its own mesh data
+//! ([`Points`](okami_geometry::Points), [`EdgeTopology`](okami_geometry::EdgeTopology),
+//! [`FaceTopology`](okami_geometry::FaceTopology)) and how they join (`op`).
+//! One that isn't is the **object** its pieces make: it gets their mesh.
+//! Two levels, no more: a piece's own children aren't combined.
 //!
-//! Its blocks ([`CsgBlocks`], `csg`): `shape data` works out each
-//! [`CsgShape`]'s points, edges and faces; `csg composer` combines an
-//! object's children into one mesh, on the object ([`CsgComposite`]), again
+//! The object's **palette** numbers its face brushes, as a grid's does; its
+//! pieces' faces say a number of it (their `brush`).
+//!
+//! Its blocks ([`CsgBlocks`], `csg`): `csg composer` combines an
+//! object's pieces into one mesh, on the object ([`CsgComposite`]), again
 //! when one changes ([`compose`]); and the brushes run on that ([`faces`]):
 //! only those on faces that changed, or beside one that did. A face with no
 //! brush is drawn in the engine's default material (the checker), so nothing
@@ -38,7 +48,7 @@
 pub mod compose;
 pub mod faces;
 
-pub use compose::{COMPOSITES_MADE, Composite, CompositesMade, CsgComposer, CsgComposite, SHAPES_MADE, SOURCE_CHILD, SOURCE_FACE, ShapeData, ShapeMade, ShapesMade};
+pub use compose::{COMPOSITES_MADE, Composite, CompositesMade, CsgComposer, CsgComposite, SOURCE_CHILD, SOURCE_FACE};
 pub use faces::{CsgCollider, CsgMeshes, FaceBrushes, FaceData, FaceKeeper, FaceLooks, Faces, LOOKS_MADE, LooksMade};
 
 use std::{
@@ -48,12 +58,11 @@ use std::{
 
 use crate::{layers::CollisionLayers, brush::{ContentTypeInfo, MadeEntity}};
 
-use glam::{Mat4, Vec2, Vec3};
+use glam::{Vec2, Vec3};
 use okami_block::{Block, Ports, Registrar, Tag};
 use okami_ecs::{Changed, Component, Entity};
-use okami_geometry::{ChannelValue, Channels, CsgOp, CsgPrimitive, MeshShape, PrimitiveShape};
+use okami_geometry::{ChannelValue, Channels, CsgOp};
 use okami_visual::{
-    Transform,
     okami_asset::{
         ContentPort, Material, Resource,
         import::engine::DEFAULT_MATERIAL,
@@ -63,11 +72,16 @@ use okami_visual::{
 };
 use serde::{Deserialize, Serialize};
 
-/// A CSG object: its children with a [`CsgShape`] combined into one solid
-/// (unions, then intersections, then subtractions, each in child order).
+/// Under an entity with a `Csg`, a **piece** of it: `op` is how its mesh
+/// data join, and nothing else here counts. Else a CSG **object**: its pieces
+/// combined into one solid (unions, then intersections, then subtractions,
+/// each in child order), and `op` doesn't count.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Csg {
+    /// How a piece joins the solid.
+    #[serde(skip_serializing_if = "is_union")]
+    pub op: CsgOp,
     /// The number of the face brush of every face that has none (0: the
     /// engine's default material).
     #[serde(deserialize_with = "face_number")]
@@ -88,11 +102,34 @@ pub struct Csg {
 
 impl Default for Csg {
     fn default() -> Self {
-        Self { brush: 0, palette: FacePalette::default(), grid: 1.0 / 64.0, layers: CollisionLayers::ALL, mask: None }
+        Self { op: CsgOp::Union, brush: 0, palette: FacePalette::default(), grid: 1.0 / 64.0, layers: CollisionLayers::ALL, mask: None }
     }
 }
 
 impl Component for Csg {}
+
+fn is_union(op: &CsgOp) -> bool {
+    *op == CsgOp::Union
+}
+
+impl Csg {
+    /// A piece that joins by `op`.
+    pub fn piece(op: CsgOp) -> Self {
+        Self { op, ..Self::default() }
+    }
+
+    /// Whether anything is set here that only an object has a use for.
+    fn is_for_an_object(&self) -> bool {
+        *self != Self::piece(self.op)
+    }
+}
+
+/// The CSG object `entity` is or is in, going up by `parent` (none: neither).
+/// `is_csg`: whether an entity has a [`Csg`].
+pub fn object_of(entity: Entity, parent: impl Fn(Entity) -> Option<Entity>, is_csg: impl Fn(Entity) -> bool) -> Option<Entity> {
+    let nearest = std::iter::successors(Some(entity), |&e| parent(e)).find(|&e| is_csg(e))?;
+    std::iter::successors(Some(nearest), |&e| parent(e).filter(|&up| is_csg(up))).last()
+}
 
 /// A [`Csg`]'s face brushes, by number (`palette.1 = { type = ... }`).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -159,8 +196,8 @@ impl FaceNumber {
         match self {
             Self::Number(number) => Ok(number),
             Self::Other(_) => Err(E::custom(
-                "a face's brush is a number of its Csg's palette: write the brush there, under [entity.Csg] \
-                 (`palette.1 = { type = \"material\", ... }`), and its number here (`faces.top = 1`, or `brush = 1` on the Csg)",
+                "a face's brush is a number of its Csg's palette: write the brush there (`palette.1 = { type = \"material\", ... }`), \
+                 and its number here (`brush = 1`)",
             )),
         }
     }
@@ -168,126 +205,6 @@ impl FaceNumber {
 
 fn face_number<'de, D: serde::Deserializer<'de>>(from: D) -> Result<u32, D::Error> {
     FaceNumber::deserialize(from)?.read()
-}
-
-fn face_numbers<'de, D: serde::Deserializer<'de>>(from: D) -> Result<BTreeMap<String, u32>, D::Error> {
-    BTreeMap::<String, FaceNumber>::deserialize(from)?.into_iter().map(|(name, number)| Ok((name, number.read()?))).collect()
-}
-
-/// A primitive of the [`Csg`] object it's a child of, placed by its own
-/// `Transform` (relative to the object).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields, default)]
-pub struct CsgShape {
-    pub shape: ShapeKind,
-    pub op: Operation,
-    /// The number of a face's brush in the object's palette, by face name (a box's `top`, `bottom`, `left`, `right`,
-    /// `front`, `back`; a wedge's `bottom`, `back`, `slope`, `left`,
-    /// `right`). On a subtract, the hole's faces.
-    #[serde(deserialize_with = "face_numbers")]
-    pub faces: BTreeMap<String, u32>,
-}
-
-impl Default for CsgShape {
-    fn default() -> Self {
-        Self { shape: ShapeKind::Box { size: Vec3::ONE }, op: Operation::Union, faces: BTreeMap::new() }
-    }
-}
-
-impl Component for CsgShape {}
-
-impl CsgShape {
-    /// Its shape as okami-geometry's.
-    pub fn primitive(&self) -> PrimitiveShape {
-        match &self.shape {
-            ShapeKind::Box { size } => PrimitiveShape::Box { size: *size },
-            ShapeKind::Wedge { size } => PrimitiveShape::Wedge { size: *size },
-            ShapeKind::Mesh { vertices, faces, names } => {
-                PrimitiveShape::Mesh(MeshShape { vertices: vertices.clone(), faces: faces.clone(), names: names.clone() })
-            }
-        }
-    }
-
-    /// Its faces' names, by number.
-    pub fn face_names(&self) -> Vec<&str> {
-        match &self.shape {
-            ShapeKind::Mesh { names, .. } => names.iter().map(String::as_str).collect(),
-            ShapeKind::Box { .. } => PrimitiveShape::Box { size: Vec3::ONE }.face_names(),
-            ShapeKind::Wedge { .. } => PrimitiveShape::Wedge { size: Vec3::ONE }.face_names(),
-        }
-    }
-
-    /// The name of its face number `face` (`""`: no such face).
-    pub fn face_name(&self, face: u32) -> &str {
-        self.face_names().get(face as usize).copied().unwrap_or("")
-    }
-
-    /// Each face's brush number, by its own number; none if no face has one.
-    pub fn face_brushes(&self) -> Option<Vec<u32>> {
-        let brushes: Vec<u32> = self.face_names().iter().map(|&name| self.faces.get(name).copied().unwrap_or(0)).collect();
-        brushes.iter().any(|&number| number != 0).then_some(brushes)
-    }
-
-    /// The number of its face named `name` (none: no such face).
-    pub fn face_index(&self, name: &str) -> Option<u32> {
-        self.face_names().iter().position(|n| *n == name).map(|i| i as u32)
-    }
-
-    /// As okami-geometry's primitive, numbered `id`, placed by `transform`
-    /// (in its object's space).
-    pub fn as_primitive(&self, id: u64, transform: Option<&Transform>) -> CsgPrimitive {
-        let transform = transform.map_or(Mat4::IDENTITY, Transform::to_matrix);
-        CsgPrimitive { id, shape: self.primitive(), transform, op: self.op.into() }
-    }
-}
-
-/// A primitive's shape, centred on its entity (a mesh's: where its
-/// vertices are, in its entity's space).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase", deny_unknown_fields)]
-pub enum ShapeKind {
-    Box { size: Vec3 },
-    /// A box whose top front edge dropped to the bottom: a ramp up
-    /// towards −z.
-    Wedge { size: Vec3 },
-    /// A closed polygon mesh, convex or not (csg.md §9): what a box or
-    /// wedge becomes when the editor moves one of its vertices or edges.
-    /// `faces` are loops of `vertices`, anticlockwise seen from outside;
-    /// `names` each face's name (a box's and wedge's keep theirs, new ones
-    /// are `f<n>`), what `faces.<name>` brushes it.
-    Mesh { vertices: Vec<Vec3>, faces: Vec<Vec<u32>>, names: Vec<String> },
-}
-
-impl From<PrimitiveShape> for ShapeKind {
-    /// okami-geometry's shape as the component's (the other way:
-    /// [`CsgShape::primitive`]).
-    fn from(shape: PrimitiveShape) -> Self {
-        match shape {
-            PrimitiveShape::Box { size } => ShapeKind::Box { size },
-            PrimitiveShape::Wedge { size } => ShapeKind::Wedge { size },
-            PrimitiveShape::Mesh(MeshShape { vertices, faces, names }) => ShapeKind::Mesh { vertices, faces, names },
-        }
-    }
-}
-
-/// How a primitive joins the solid.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Operation {
-    #[default]
-    Union,
-    Intersect,
-    Subtract,
-}
-
-impl From<Operation> for CsgOp {
-    fn from(op: Operation) -> Self {
-        match op {
-            Operation::Union => CsgOp::Union,
-            Operation::Intersect => CsgOp::Intersect,
-            Operation::Subtract => CsgOp::Subtract,
-        }
-    }
 }
 
 /// What finishes a face of a CSG object, by its `type`: the engine's
@@ -412,9 +329,9 @@ impl MaterialBrush {
 #[derive(Debug, Clone)]
 pub struct Face<'a> {
     pub object: Entity,
-    /// The primitive whose face it is (on a subtract, the hole's).
+    /// The piece whose face it is (on a subtract, the hole's).
     pub primitive: Entity,
-    /// Its name on the primitive's shape (`top`, `slope`...).
+    /// Its name on its piece (`top`, `slope`...), or its number there.
     pub name: &'a str,
     /// Which way it faces, unit length.
     pub normal: Vec3,
@@ -640,7 +557,7 @@ impl Ports for CsgBlocks {
     fn register_ports(&mut self, _r: &mut Registrar<'_>) {}
 
     fn doc(&self) -> &'static str {
-        "CSG objects: works out each shape's mesh data, combines an object's into one mesh, and runs the brushes on \
+        "CSG objects: combines an object's pieces into one mesh, and runs the brushes on \
          its faces: what they make, the meshes drawn and the collider. (The brush spawner makes it.)"
     }
 }
@@ -653,7 +570,6 @@ impl Block for CsgBlocks {
     }
 
     fn register(&mut self, r: &mut Registrar) {
-        r.child("shape data", ShapeData::default());
         r.child("csg composer", CsgComposer::default());
         r.child("face keeper", FaceKeeper::new(&self.types));
         r.child("face brushes", FaceBrushes::new(self.types.clone()));
@@ -716,54 +632,22 @@ fn both<T>(changed: &Changed<T>) -> impl Iterator<Item = Entity> + '_ {
 
 #[cfg(test)]
 mod tests {
-    use okami_geometry::CsgSolid;
-
     use super::*;
 
     #[test]
-    fn shapes_read_from_toml() {
-        let shape: CsgShape = toml::from_str(
-            r#"
-            shape = { wedge = { size = [2, 1, 4] } }
-            op = "subtract"
-            faces.slope = 3
-            "#,
-        )
-        .unwrap();
-        assert_eq!(shape.shape, ShapeKind::Wedge { size: Vec3::new(2.0, 1.0, 4.0) });
-        assert_eq!(shape.op, Operation::Subtract);
-        // By face: a wedge's are bottom, back, slope...
-        assert_eq!((shape.faces["slope"], shape.face_brushes()), (3, Some(vec![0, 0, 3, 0, 0])));
-        assert_eq!(CsgShape::default().face_brushes(), None);
+    fn objects_and_pieces_read_from_toml() {
         let object: Csg =
             toml::from_str("brush = 1\npalette.3 = { type = \"material\", emit = false, uv = { scale = 0.5, rotation = 90 } }").unwrap();
         assert_eq!(object.brush, 1);
         let Some(FaceBrush::Material(slope)) = object.palette.get(3) else { panic!("a material brush") };
         assert!(!slope.emit && slope.material.is_none());
         assert_eq!(slope.uv, FaceUv { scale: 0.5, offset: Vec2::ZERO, rotation: 90.0 });
-        let object: Csg = toml::from_str("").unwrap();
-        assert_eq!(object, Csg::default());
-    }
-
-    #[test]
-    fn mesh_shapes_read_from_toml() {
-        // A tetrahedron, its faces named as the file names them.
-        let shape: CsgShape = toml::from_str(
-            r##"
-            shape = { mesh = { vertices = [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]], faces = [[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]], names = ["bottom", "back", "left", "f0"] } }
-            faces.f0 = 2
-            "##,
-        )
-        .unwrap();
-        assert_eq!(shape.face_names(), ["bottom", "back", "left", "f0"]);
-        assert_eq!((shape.face_index("f0"), shape.face_name(1)), (Some(3), "back"));
-        let PrimitiveShape::Mesh(mesh) = shape.primitive() else { panic!("a mesh") };
-        assert_eq!(mesh.check(), Ok(()));
-        let solid = shape.as_primitive(1, None);
-        assert!((CsgSolid::build(&[solid], 0.0).volume() - 1.0 / 6.0).abs() < 1e-6);
-        // Written back as it was read.
-        let written = toml::to_string(&shape).unwrap();
-        assert_eq!(toml::from_str::<CsgShape>(&written).unwrap(), shape);
+        assert!(object.is_for_an_object());
+        let piece: Csg = toml::from_str("op = \"subtract\"").unwrap();
+        assert_eq!(piece, Csg::piece(CsgOp::Subtract));
+        assert!(!piece.is_for_an_object());
+        assert_eq!(toml::from_str::<Csg>(&toml::to_string(&piece).unwrap()).unwrap(), piece);
+        assert_eq!(toml::from_str::<Csg>("").unwrap(), Csg::default());
     }
 
     #[test]
@@ -793,9 +677,8 @@ mod tests {
             assert!(toml::from_str::<Csg>(&format!("palette.{key} = {{ type = \"material\" }}")).is_err(), "{key}");
         }
         // A brush where its number goes: told where it does.
-        let face = toml::from_str::<CsgShape>("faces.top = { type = \"material\" }").unwrap_err().to_string();
         let whole = toml::from_str::<Csg>("brush = { type = \"material\" }").unwrap_err().to_string();
-        assert!(face.contains("palette.1 = ") && whole.contains("palette.1 = "), "{face}\n{whole}");
+        assert!(whole.contains("palette.1 = "), "{whole}");
     }
 
     #[test]

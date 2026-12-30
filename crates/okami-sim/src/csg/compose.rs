@@ -1,15 +1,12 @@
-//! CSG objects composed (docs/design/data-and-brushes.md §4), in two blocks:
+//! CSG objects composed (docs/design/data-and-brushes.md §4):
+//! [`CsgComposer`] (`csg composer`) combines the pieces under a [`Csg`]
+//! object (its children with a [`Csg`] and mesh data: [`Points`],
+//! [`EdgeTopology`], [`FaceTopology`]) into one mesh, on the object:
+//! its own points, edges and faces, and the [`CsgComposite`].
 //!
-//! - [`ShapeData`] (`shape data`) works out each [`CsgShape`]'s mesh data:
-//!   [`Points`], [`EdgeTopology`], [`FaceTopology`] and its [`CsgOp`], on
-//!   its entity.
-//! - [`CsgComposer`] (`csg composer`) combines the children of a [`Csg`]
-//!   that have those, whatever gave them, into one mesh, on the object:
-//!   its own points, edges and faces, and the [`CsgComposite`].
-//!
-//! Each hands what it made to the next by a tag too, so a shape changed is
+//! It hands what it made to the brushes by a tag too, so a piece changed is
 //! meshes made in the same step: read from the world alone, they'd come a
-//! step later at each block.
+//! step later.
 
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
@@ -20,35 +17,21 @@ use glam::Mat4;
 use okami_block::{Block, In, Io, Out, Ports, Tag};
 use okami_ecs::{Changed, Children, Component, Entity, Parent, Query, Store};
 use okami_geometry::{
-    Channels, CsgCache, CsgOp, CsgPrimitive, CsgSolid, EdgeTopology, FaceId, FaceTopology, MeshData, MeshShape, Points, PrimitiveShape,
+    Channels, CsgCache, CsgOp, CsgPrimitive, CsgSolid, EdgeTopology, FaceId, FaceTopology, MeshData, Points, PrimitiveShape,
 };
 use okami_visual::Transform;
 
 use crate::brush::BRUSH;
 
-use super::{Csg, CsgShape, both};
+use super::{Csg, both};
 
 /// A composite's face channel: which of its [`children`](Composite::children) a face is of.
 pub const SOURCE_CHILD: &str = "source_child";
 /// A composite's face channel: which face of that child's.
 pub const SOURCE_FACE: &str = "source_face";
 
-/// The tag of [`ShapeData`]'s output.
-pub const SHAPES_MADE: Tag<ShapesMade> = Tag::named("okami_sim::csg::shapes_made");
 /// The tag of [`CsgComposer`]'s output.
 pub const COMPOSITES_MADE: Tag<CompositesMade> = Tag::named("okami_sim::csg::composites_made");
-
-/// A child's mesh data and how it joins: what the composer combines.
-#[derive(Debug, Clone, PartialEq)]
-pub struct ShapeMade {
-    pub mesh: MeshData,
-    pub op: CsgOp,
-}
-
-/// The shapes made this step, by entity (`None`: it has none any more).
-/// They're in the world from the next.
-#[derive(Debug, Clone, Default)]
-pub struct ShapesMade(pub HashMap<Entity, Option<ShapeMade>>);
 
 /// The objects composed this step (`None`: no longer objects). Every other
 /// object's is as the world has it.
@@ -59,7 +42,8 @@ pub struct CompositesMade(pub BTreeMap<Entity, Option<CsgComposite>>);
 #[derive(Debug, Clone, PartialEq)]
 struct Part {
     child: Entity,
-    shape: ShapeMade,
+    mesh: MeshData,
+    op: CsgOp,
     transform: Mat4,
 }
 
@@ -85,7 +69,7 @@ impl Composite {
     /// The children it's made of, in order, each with its mesh data (as it
     /// was then) and what places it in the object.
     pub fn parts(&self) -> impl ExactSizeIterator<Item = (Entity, &MeshData, Mat4)> + '_ {
-        self.parts.iter().map(|part| (part.child, &part.shape.mesh, part.transform))
+        self.parts.iter().map(|part| (part.child, &part.mesh, part.transform))
     }
 
     /// The number of `face`'s brush in the object's palette, as its child's
@@ -95,10 +79,16 @@ impl Composite {
         brushes.and_then(|brushes| brushes.get(face.face as usize)).copied().unwrap_or(0)
     }
 
-    /// The channels of the shape `face` is of, by the face's number there.
+    /// What `face` is called on its child ([`FaceTopology::name`]).
+    pub fn face_name(&self, face: FaceId) -> String {
+        let part = usize::try_from(face.primitive).ok().and_then(|place| self.parts.get(place));
+        part.map(|part| part.mesh.faces.name(face.face)).unwrap_or_default()
+    }
+
+    /// The channels of the child `face` is of, by the face's number there.
     pub fn channels(&self, face: FaceId) -> Option<&Channels> {
         let part = self.parts.get(usize::try_from(face.primitive).ok()?)?;
-        Some(&part.shape.mesh.faces.channels)
+        Some(&part.mesh.faces.channels)
     }
 
     /// The child at `place`.
@@ -160,119 +150,17 @@ impl MeshOuts {
     }
 }
 
-/// Works out the mesh data of each [`CsgShape`] when it changes (see the
-/// [module docs](self)). One on a [`Csg`] is left out: objects don't nest,
-/// and the mesh data there are the object's.
-#[derive(Default, Ports)]
-pub struct ShapeData {
-    #[input]
-    pub changed: In<Changed<CsgShape>>,
-    #[input]
-    pub shapes: In<Query<(CsgShape,)>>,
-    #[input]
-    pub objects_changed: In<Changed<Csg>>,
-    #[input]
-    pub objects: In<Query<(Csg,)>>,
-    #[input]
-    pub ops: In<Query<(CsgOp,)>>,
-    #[output(provides = SHAPES_MADE)]
-    pub made: Out<ShapesMade>,
-    #[output(initial = Store::derived())]
-    pub points: Out<Store<Points>>,
-    #[output(initial = Store::derived())]
-    pub edges: Out<Store<EdgeTopology>>,
-    #[output(initial = Store::derived())]
-    pub faces: Out<Store<FaceTopology>>,
-    #[output(initial = Store::derived())]
-    pub write_ops: Out<Store<CsgOp>>,
-    /// Changed while disabled (no query has them): worked out once they aren't.
-    #[state]
-    waiting: HashSet<Entity>,
-}
+/// An entity with a [`Csg`]: an object or a piece ([`Csg`]), its mesh data,
+/// what's under it, and what it was composed into last.
+type CsgQuery = Query<(Csg, Option<Parent>, Option<Children>, Option<Points>, Option<EdgeTopology>, Option<FaceTopology>, Option<CsgComposite>)>;
 
-
-/// `shape`'s mesh data; none if it has no volume, or isn't a mesh.
-fn shape_made(entity: Entity, shape: &CsgShape) -> Option<ShapeMade> {
-    let primitive = shape.primitive();
-    let size = primitive.size();
-    if !(size.is_finite() && size.min_element() > 0.0) {
-        return None;
-    }
-    match primitive.to_mesh().data() {
-        Ok(mut mesh) => {
-            if let Some(brushes) = shape.face_brushes() {
-                mesh.faces.channels = Channels::new(brushes.len());
-                mesh.faces.channels.set(BRUSH, brushes);
-            }
-            Some(ShapeMade { mesh, op: shape.op.into() })
-        }
-        Err(err) => {
-            log::warn!("csg: {entity:?}'s shape isn't a mesh ({err:?}): left out");
-            None
-        }
-    }
-}
-
-#[okami_block::block]
-impl Block for ShapeData {
-    fn process(&mut self, io: &Io) {
-        let changed = io.read(self.changed);
-        let mut out = ShapesMade::default();
-        self.waiting.extend(changed.set());
-        for removed in changed.removed() {
-            self.waiting.remove(removed);
-        }
-        let outs = MeshOuts { points: self.points, edges: self.edges, faces: self.faces };
-        let (shapes, ops, objects) = (io.read(self.shapes), io.read(self.ops), io.read(self.objects));
-        let (shapes, ops, objects) = (shapes.view(), ops.view(), objects.view());
-        // An object now, or no longer: whether its own shape counts.
-        let objects_changed = io.read(self.objects_changed);
-        self.waiting.extend(both(&objects_changed).filter(|&e| shapes.get(e).is_some()));
-        let mut made: Vec<(Entity, Option<ShapeMade>)> = changed.removed().iter().map(|&e| (e, None)).collect();
-        self.waiting.retain(|&entity| {
-            let Some((shape,)) = shapes.get(entity) else { return true };
-            let object = objects.get(entity).is_some();
-            if object {
-                log::warn!("csg: {entity:?} has a Csg and a CsgShape: its CsgShape is left out (objects don't nest)");
-            }
-            made.push((entity, if object { None } else { shape_made(entity, shape) }));
-            false
-        });
-        for (entity, shape) in made {
-            match &shape {
-                Some(ShapeMade { mesh, op }) => {
-                    outs.set(io, entity, mesh.clone());
-                    io.write(self.write_ops).set(entity, *op);
-                }
-                None if ops.get(entity).is_some() => {
-                    // (An object's are the composer's.)
-                    if objects.get(entity).is_none() {
-                        outs.remove(io, entity);
-                    }
-                    io.write(self.write_ops).remove(entity);
-                }
-                None => {}
-            }
-            out.0.insert(entity, shape);
-        }
-        *io.write(self.made) = out;
-    }
-}
-
-/// A child's mesh data, and how it joins.
-type ChildQuery = Query<(Points, EdgeTopology, FaceTopology, CsgOp)>;
-
-/// An object, its children and what they were composed into last.
-type ObjectQuery = Query<(Csg, Option<Children>, Option<CsgComposite>)>;
-
-/// Combines each [`Csg`]'s children into one mesh when one changes (see the
-/// [module docs](self)).
+/// Combines each CSG object's pieces into one mesh when one changes (see the
+/// [module docs](self)). An object with no piece has no mesh of its own
+/// made: one it has stays as it is.
 #[derive(Default, Ports)]
 pub struct CsgComposer {
     #[input]
-    pub objects_changed: In<Changed<Csg>>,
-    #[input(requests = SHAPES_MADE)]
-    pub shapes_made: In<ShapesMade>,
+    pub csgs_changed: In<Changed<Csg>>,
     #[input]
     pub points_changed: In<Changed<Points>>,
     #[input]
@@ -280,21 +168,18 @@ pub struct CsgComposer {
     #[input]
     pub faces_changed: In<Changed<FaceTopology>>,
     #[input]
-    pub ops_changed: In<Changed<CsgOp>>,
-    #[input]
     pub moved: In<Changed<Transform>>,
     #[input]
     pub reparented: In<Changed<Parent>>,
     #[input]
-    pub objects: In<ObjectQuery>,
+    pub csgs: In<CsgQuery>,
     #[input]
-    pub composites: In<Query<(CsgComposite,)>>,
-    #[input]
-    pub children: In<ChildQuery>,
+    pub composites: In<Query<(CsgComposite, Option<FaceTopology>)>>,
     #[input]
     pub placed: In<Query<(Transform,)>>,
+    /// Whatever isn't disabled: its parent, its children.
     #[input]
-    pub parents: In<Query<(Parent,)>>,
+    pub there: In<Query<(Option<Parent>, Option<Children>)>>,
     #[output(provides = COMPOSITES_MADE)]
     pub made: Out<CompositesMade>,
     #[output(initial = Store::derived())]
@@ -305,26 +190,18 @@ pub struct CsgComposer {
     pub edges: Out<Store<EdgeTopology>>,
     #[output(initial = Store::derived())]
     pub faces: Out<Store<FaceTopology>>,
+    /// Changed while disabled (no query has them): looked at once they aren't.
+    #[state]
+    waiting: HashSet<Entity>,
+    /// Told of once: a piece or object with what doesn't count there.
+    #[state]
+    warned: HashSet<Entity>,
     /// Each object's islands as last built: only those changed are built
     /// again. (Any will do: a build with others is only slower.)
     #[state]
     caches: HashMap<Entity, CsgCache>,
 }
 
-
-/// `mesh` as okami-geometry's shape: none if a face of it has a hole (it
-/// combines faces of one loop each).
-fn shape_of(mesh: &MeshData) -> Option<PrimitiveShape> {
-    let view = mesh.view().ok()?;
-    let faces = (0..view.faces().len() as u32)
-        .map(|face| match view.faces().loops(face) {
-            [outline] => view.round(*outline).map(|half| view.from(half)).collect(),
-            _ => None,
-        })
-        .collect::<Option<Vec<Vec<u32>>>>()?;
-    let names = vec![String::new(); faces.len()];
-    Some(PrimitiveShape::Mesh(MeshShape { vertices: mesh.points.positions.to_vec(), faces, names }))
-}
 
 /// The mesh data of `solid`, made of `parts`: each face with its child's
 /// face's channels, and which it was.
@@ -337,7 +214,7 @@ fn composite_mesh(solid: &CsgSolid, parts: &[Part]) -> Option<MeshData> {
         }
     };
     let picks: Vec<(u32, u32)> = solid.polygons.iter().map(|p| (p.face.primitive as u32, p.face.face)).collect();
-    let from: Vec<&Channels> = parts.iter().map(|part| &part.shape.mesh.faces.channels).collect();
+    let from: Vec<&Channels> = parts.iter().map(|part| &part.mesh.faces.channels).collect();
     let mut channels = Channels::gathered(&from, &picks);
     channels.set(SOURCE_CHILD, picks.iter().map(|&(child, _)| child).collect::<Vec<u32>>());
     channels.set(SOURCE_FACE, picks.iter().map(|&(_, face)| face).collect::<Vec<u32>>());
@@ -345,95 +222,140 @@ fn composite_mesh(solid: &CsgSolid, parts: &[Part]) -> Option<MeshData> {
     Some(mesh)
 }
 
+/// Whether these faces are ones [`CsgComposer`] made.
+fn is_composed(faces: Option<&FaceTopology>) -> bool {
+    faces.is_some_and(|faces| faces.channels.channel(SOURCE_CHILD).is_some())
+}
+
+impl CsgComposer {
+    fn warn(&mut self, entity: Entity, what: &str) {
+        if self.warned.insert(entity) {
+            log::warn!("csg: {entity:?} {what}");
+        }
+    }
+
+    /// The entities to look at again: those whose pieces, or whose being an
+    /// object, may have changed. And those of them no longer disabled.
+    fn dirty(&mut self, io: &Io) -> (BTreeSet<Entity>, HashSet<Entity>) {
+        let (csgs, points, edges, faces) =
+            (io.read(self.csgs_changed), io.read(self.points_changed), io.read(self.edges_changed), io.read(self.faces_changed));
+        let (moved, reparented) = (io.read(self.moved), io.read(self.reparented));
+        let there = io.read(self.there);
+        let there = there.view();
+        let mut seen: HashSet<Entity> = HashSet::new();
+        for set in [csgs.set(), points.set(), edges.set(), faces.set()] {
+            seen.extend(set);
+        }
+        let mut woken = std::mem::take(&mut self.waiting);
+        seen.extend(&woken);
+        // (Gone: nothing to wait for.)
+        for removed in [csgs.removed(), points.removed(), edges.removed(), faces.removed()] {
+            seen.retain(|entity| !removed.contains(entity));
+        }
+        self.waiting.extend(seen.extract_if(|entity| there.get(*entity).is_none()));
+
+        let mut dirty: BTreeSet<Entity> = both(&csgs).chain(both(&reparented)).chain(seen).filter(|e| !self.waiting.contains(e)).collect();
+        // An object no more, or one now, its children are pieces no more, or now.
+        let roles: Vec<Entity> = dirty.iter().copied().collect();
+        dirty.extend(roles.iter().filter_map(|&e| there.get(e)?.1).flat_map(|children| children.iter()));
+        // The object a piece is in now.
+        let touched = roles.iter().chain(moved.set());
+        dirty.extend(touched.filter_map(|&e| Some(there.get(e)?.0?.get())).collect::<Vec<_>>());
+        // The objects pieces may have left (rare: only then are all looked through).
+        let mut left: HashSet<Entity> = both(&reparented).collect();
+        for removed in [csgs.removed(), points.removed(), edges.removed(), faces.removed(), moved.removed()] {
+            left.extend(removed);
+        }
+        if !left.is_empty() {
+            let composites = io.read(self.composites);
+            let composites = composites.view();
+            let had = composites.iter().filter(|(_, (composite, _))| composite.children().any(|child| left.contains(&child)));
+            dirty.extend(had.map(|(object, _)| object));
+        }
+        woken.retain(|entity| !self.waiting.contains(entity));
+        (dirty, woken)
+    }
+}
+
 #[okami_block::block]
 impl Block for CsgComposer {
     fn process(&mut self, io: &Io) {
         let mut out = CompositesMade::default();
-        let shapes_made = io.read(self.shapes_made);
-        let objects = io.read(self.objects);
-        let objects = objects.view();
+        let (dirty, woken) = self.dirty(io);
+        let csgs = io.read(self.csgs);
+        let csgs = csgs.view();
         let composites = io.read(self.composites);
         let composites = composites.view();
-        let parents = io.read(self.parents);
-        let parents = parents.view();
-
-        let mut dirty: BTreeSet<Entity> = both(&io.read(self.objects_changed)).collect();
-        // The object a changed child is in now.
-        let mut touch = |child: Entity| {
-            let object = parents.get(child).map(|(parent,)| parent.get());
-            dirty.extend(object.filter(|&object| objects.get(object).is_some()));
-        };
-        shapes_made.0.keys().copied().for_each(&mut touch);
-        io.read(self.points_changed).set().iter().copied().for_each(&mut touch);
-        io.read(self.edges_changed).set().iter().copied().for_each(&mut touch);
-        io.read(self.faces_changed).set().iter().copied().for_each(&mut touch);
-        io.read(self.ops_changed).set().iter().copied().for_each(&mut touch);
-        io.read(self.moved).set().iter().copied().for_each(&mut touch);
-        io.read(self.reparented).set().iter().copied().for_each(&mut touch);
-        // The objects children may have left (rare: only then are all looked through).
-        let mut left: HashSet<Entity> = shapes_made.0.iter().filter(|(_, made)| made.is_none()).map(|(&e, _)| e).collect();
-        left.extend(both(&io.read(self.reparented)));
-        left.extend(io.read(self.points_changed).removed());
-        left.extend(io.read(self.edges_changed).removed());
-        left.extend(io.read(self.faces_changed).removed());
-        left.extend(io.read(self.ops_changed).removed());
-        left.extend(io.read(self.moved).removed());
-        if !left.is_empty() {
-            let had = composites.iter().filter(|(_, (composite,))| composite.children().any(|child| left.contains(&child)));
-            dirty.extend(had.map(|(object, _)| object));
-        }
-
-        let children = io.read(self.children);
-        let children = children.view();
         let placed = io.read(self.placed);
         let placed = placed.view();
         let outs = MeshOuts { points: self.points, edges: self.edges, faces: self.faces };
+        let is_csg = |entity: Entity| csgs.get(entity).is_some();
         for object in dirty {
-            let Some((csg, under, was)) = objects.get(object) else {
+            let item = csgs.get(object);
+            let piece = item.is_some_and(|(_, parent, ..)| parent.is_some_and(|parent| is_csg(parent.get())));
+            let mut parts = Vec::new();
+            if let Some((csg, _, Some(under), ..)) = item {
+                for child in under.iter() {
+                    let Some((of, _, _, points, edges, faces, _)) = csgs.get(child) else { continue };
+                    if piece {
+                        self.warn(child, "is a piece of a piece: left out (CSG objects don't nest)");
+                        continue;
+                    }
+                    if of.is_for_an_object() {
+                        self.warn(child, "is a piece of a CSG object: its Csg's brush, palette, grid, layers and mask don't count");
+                    }
+                    // (One that was an object still has its composite this step.)
+                    let (Some(points), Some(edges), Some(faces)) = (points, edges, faces.filter(|faces| !is_composed(Some(faces)))) else {
+                        continue;
+                    };
+                    parts.push(Part {
+                        child,
+                        mesh: MeshData { points: points.clone(), edges: edges.clone(), faces: faces.clone() },
+                        op: of.op,
+                        transform: placed.get(child).map_or(Mat4::IDENTITY, |(t,)| t.to_matrix()),
+                    });
+                }
+                if !piece && csg.op != CsgOp::Union {
+                    self.warn(object, "is a CSG object, a piece of none: its `op` doesn't count");
+                }
+            }
+            if parts.is_empty() {
                 self.caches.remove(&object);
-                if composites.get(object).is_some() {
-                    // (Its own shape's now, if it has one.)
-                    if !matches!(shapes_made.0.get(&object), Some(Some(_))) {
+                if let Some((_, faces)) = composites.get(object) {
+                    if is_composed(faces) {
                         outs.remove(io, object);
                     }
                     io.write(self.write_composites).remove(object);
                 }
                 out.0.insert(object, None);
                 continue;
-            };
-            let mut parts = Vec::new();
-            for &child in under.map(|c| c.as_slice()).unwrap_or_default() {
-                if objects.get(child).is_some() {
-                    continue; // objects don't nest
-                }
-                // As made this step, else as the world has it.
-                let shape = match shapes_made.0.get(&child) {
-                    Some(made) => made.clone(),
-                    None => children.get(child).map(|(points, edges, faces, op)| ShapeMade {
-                        mesh: MeshData { points: points.clone(), edges: edges.clone(), faces: faces.clone() },
-                        op: *op,
-                    }),
-                };
-                if let Some(shape) = shape {
-                    let transform = placed.get(child).map_or(Mat4::IDENTITY, |(t,)| t.to_matrix());
-                    parts.push(Part { child, shape, transform });
-                }
             }
+            let Some((csg, .., points, _, faces, was)) = item else { continue };
             let grid = csg.grid.to_bits();
             if was.is_some_and(|was| was.grid == grid && was.parts == parts) {
+                // (Its brushes were told it was gone.)
+                if woken.contains(&object) {
+                    out.0.insert(object, was.cloned());
+                }
                 continue;
             }
-            let primitives: Vec<CsgPrimitive> = parts
-                .iter()
-                .enumerate()
-                .filter_map(|(place, part)| {
-                    let Some(shape) = shape_of(&part.shape.mesh) else {
-                        log::warn!("csg: object {object:?}: {:?}'s mesh has a face with a hole, or isn't one: left out", part.child);
-                        return None;
-                    };
-                    Some(CsgPrimitive { id: place as u64, shape, transform: part.transform, op: part.shape.op })
-                })
-                .collect();
+            if points.is_some() && !is_composed(faces) {
+                self.warn(object, "is a CSG object with a mesh of its own: its pieces' is in its place");
+            }
+            let mut primitives = Vec::new();
+            for (place, part) in parts.iter().enumerate() {
+                let shape = match part.mesh.view() {
+                    Ok(mesh) => mesh.shape().ok_or("a face of it has a hole".to_owned()),
+                    Err(err) => Err(err.to_string()),
+                };
+                match shape {
+                    Ok(shape) => {
+                        let shape = PrimitiveShape::Mesh(shape);
+                        primitives.push(CsgPrimitive { id: place as u64, shape, transform: part.transform, op: part.op });
+                    }
+                    Err(why) => self.warn(part.child, &format!("has mesh data that can't be combined ({why}): left out")),
+                }
+            }
             let solid = CsgSolid::build_cached(&primitives, csg.grid, self.caches.entry(object).or_default());
             match composite_mesh(&solid, &parts) {
                 Some(mesh) => outs.set(io, object, mesh),

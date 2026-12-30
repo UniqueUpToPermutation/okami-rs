@@ -10,12 +10,33 @@
 //! Every array is an `Arc`: a clone is cheap. The topologies are made whole
 //! ([`MeshData::from_loops`], [`EdgeTopology::from_pairs`]), never edited in
 //! place.
+//!
+//! In files (`serde`) an [`EdgeTopology`] is its edges, each its two points,
+//! and a [`FaceTopology`] its faces, each the half-edges round it:
+//!
+//! ```toml
+//! [entity.Points]
+//! positions = [[0, 0, 0], [1, 0, 0], [0, 1, 0]]
+//! [entity.EdgeTopology]
+//! edges = [[0, 1], [1, 2], [2, 0]]
+//! [entity.FaceTopology]
+//! faces = [[0, 2, 4]]          # half-edges: edge 1 is 2 (as written) and 3 (back)
+//! names = ["front"]
+//! brush = [1]
+//! channels.heat = { type = "f32", values = [0.5] }
+//! ```
 
-use std::{collections::HashMap, f64::consts::TAU, sync::Arc};
+use std::{
+    collections::{BTreeMap, HashMap},
+    f64::consts::TAU,
+    sync::Arc,
+};
 
 use glam::{DVec3, Vec3};
 
-use crate::Channels;
+use serde::{Deserialize, Serialize};
+
+use crate::{BRUSH, Channel, Channels, MeshShape, SplitFaces};
 
 /// No half-edge, or no face, in the arrays.
 const NONE: u32 = u32::MAX;
@@ -25,7 +46,8 @@ fn some(index: u32) -> Option<u32> {
 }
 
 /// Points: where they are, and their channels.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "PointsFile", into = "PointsFile")]
 pub struct Points {
     pub positions: Arc<[Vec3]>,
     /// A value per point.
@@ -40,7 +62,8 @@ impl Points {
 }
 
 /// Edges between points, as pairs of half-edges.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "EdgesFile", into = "EdgesFile")]
 pub struct EdgeTopology {
     /// Per half-edge, the point it goes to.
     to: Arc<[u32]>,
@@ -85,7 +108,8 @@ impl EdgeTopology {
 }
 
 /// Faces over some edges: which half-edges go round each.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "FacesFile", into = "FacesFile")]
 pub struct FaceTopology {
     /// Per half-edge, the next round its face.
     next: Arc<[u32]>,
@@ -95,6 +119,8 @@ pub struct FaceTopology {
     loops: Arc<[u32]>,
     /// Per face, where its loops begin in `loops`; then where the last's end.
     face_loops: Arc<[u32]>,
+    /// Each face's name; none at all if they have none.
+    names: Arc<[String]>,
     /// A value per face.
     pub channels: Channels,
 }
@@ -103,7 +129,67 @@ impl FaceTopology {
     /// No faces, over `edges`: to read edges alone as a mesh.
     pub fn none(edges: &EdgeTopology) -> Self {
         let halves: Arc<[u32]> = vec![NONE; edges.to.len()].into();
-        Self { next: halves.clone(), face: halves, loops: Arc::default(), face_loops: Arc::default(), channels: Channels::new(0) }
+        Self { next: halves.clone(), face: halves, ..Self::default() }
+    }
+
+    /// Faces, each its loops of half-edges, its outline first; an error if
+    /// a loop is of fewer than three, or a half-edge is in two.
+    pub fn from_half_edges(faces: &[Vec<Vec<u32>>]) -> Result<Self, MeshDataProblem> {
+        // (A half-edge past any count there'd be memory for is no edge's.)
+        let last = faces.iter().flatten().flatten().copied().max();
+        let sides: usize = faces.iter().flatten().map(Vec::len).sum();
+        let halves = last.map_or(0, |h| (h as usize | 1) + 1);
+        if halves > sides.saturating_mul(2) {
+            return Err(MeshDataProblem::OtherEdges);
+        }
+        let (mut next, mut on) = (vec![NONE; halves], vec![NONE; halves]);
+        let (mut loops, mut face_loops) = (Vec::new(), vec![0]);
+        for (index, face) in faces.iter().enumerate() {
+            if face.is_empty() || face.iter().any(|ring| ring.len() < 3) {
+                return Err(MeshDataProblem::BadFace(index));
+            }
+            for ring in face {
+                loops.push(ring[0]);
+                for (i, &half) in ring.iter().enumerate() {
+                    if on[half as usize] != NONE {
+                        return Err(MeshDataProblem::BadFace(index));
+                    }
+                    on[half as usize] = index as u32;
+                    next[half as usize] = ring[(i + 1) % ring.len()];
+                }
+            }
+            face_loops.push(loops.len() as u32);
+        }
+        let channels = Channels::new(faces.len());
+        Ok(Self { next: next.into(), face: on.into(), loops: loops.into(), face_loops: face_loops.into(), names: Arc::default(), channels })
+    }
+
+    /// Named so, in order; false, and unnamed, unless there's one for each face.
+    pub fn set_names(&mut self, names: impl Into<Arc<[String]>>) -> bool {
+        let names = names.into();
+        let fits = names.len() == self.len();
+        self.names = if fits { names } else { Arc::default() };
+        fits
+    }
+
+    /// What face `face` is called: its name, or its number if it has none.
+    pub fn name(&self, face: u32) -> String {
+        self.names.get(face as usize).filter(|name| !name.is_empty()).cloned().unwrap_or_else(|| face.to_string())
+    }
+
+    /// The face called `name` ([`name`](Self::name)).
+    pub fn find(&self, name: &str) -> Option<u32> {
+        let named = self.names.iter().position(|n| n == name).map(|face| face as u32);
+        named.or_else(|| name.parse().ok().filter(|&face| (face as usize) < self.len() && self.name(face) == name))
+    }
+
+    /// Each loop's half-edges, by face.
+    fn half_edges(&self) -> Vec<Vec<Vec<u32>>> {
+        let round = |&first: &u32| {
+            let next = |&half: &u32| self.next.get(half as usize).copied().filter(|&next| next != first && next != NONE);
+            std::iter::successors(Some(first), next).collect()
+        };
+        (0..self.len() as u32).map(|face| self.loops(face).iter().map(round).collect()).collect()
     }
 
     /// How many faces there are.
@@ -136,6 +222,19 @@ pub enum MeshDataProblem {
     /// A channel set isn't of as many items as there are points, edges or faces.
     Channels,
 }
+
+impl std::fmt::Display for MeshDataProblem {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::BadFace(face) => write!(f, "face {face} isn't loops of three edges or more, each side of an edge in one loop"),
+            Self::NoPoint(point) => write!(f, "there's no point {point}"),
+            Self::OtherEdges => write!(f, "the faces don't follow the edges"),
+            Self::Channels => write!(f, "a channel hasn't a value for each point, edge or face"),
+        }
+    }
+}
+
+impl std::error::Error for MeshDataProblem {}
 
 /// A mesh's three parts, made together.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -217,9 +316,30 @@ impl MeshData {
             face: face.into(),
             loops: loops.iter().map(|ring| halves[ring.start]).collect(),
             face_loops: face_loops.into(),
+            names: Arc::default(),
             channels: Channels::new(faces.len()),
         };
         Ok(Self { points, edges: EdgeTopology::new(to.into()), faces })
+    }
+
+    /// This mesh edited into `shape` (`made`: the faces that split, each
+    /// with the one it came from), each point, edge and face with the
+    /// channels it had: a point by its number, an edge by its points, a
+    /// face by its name or the one it came from.
+    pub fn reshaped(&self, shape: &MeshShape, made: &SplitFaces) -> Result<Self, MeshDataProblem> {
+        let mut mesh = shape.data()?;
+        let none = u32::MAX;
+        let gathered = |from: &Channels, picks: Vec<u32>| Channels::gathered(&[from], &picks.into_iter().map(|at| (0, at)).collect::<Vec<_>>());
+        mesh.points.channels = gathered(&self.points.channels, (0..mesh.points.positions.len() as u32).collect());
+        let ends = |edges: &EdgeTopology, edge: u32| edges.ends(edge).map(|[a, b]| [a.min(b), a.max(b)]);
+        let was: HashMap<[u32; 2], u32> = (0..self.edges.len() as u32).filter_map(|e| Some((ends(&self.edges, e)?, e))).collect();
+        let edge = |e| ends(&mesh.edges, e).and_then(|ends| was.get(&ends)).copied().unwrap_or(none);
+        let edges: Vec<u32> = (0..mesh.edges.len() as u32).map(edge).collect();
+        mesh.edges.channels = gathered(&self.edges.channels, edges);
+        let came_from: HashMap<&str, &str> = made.iter().map(|(new, from)| (new.as_str(), from.as_str())).collect();
+        let face = |name: &String| self.faces.find(came_from.get(name.as_str()).copied().unwrap_or(name)).unwrap_or(none);
+        mesh.faces.channels = gathered(&self.faces.channels, shape.names.iter().map(face).collect());
+        Ok(mesh)
     }
 
     /// The three read together ([`MeshRef::new`]).
@@ -296,8 +416,8 @@ impl<'a> MeshRef<'a> {
         if let Some(&p) = edges.to.iter().find(|&&p| p as usize >= points.positions.len()) {
             return Err(MeshDataProblem::NoPoint(p));
         }
-        let halves = edges.to.len();
-        if faces.next.len() != halves || faces.face.len() != halves {
+        // (Faces need not reach the last edges: read from a file, they don't know of them.)
+        if faces.next.len() > edges.to.len() || faces.face.len() != faces.next.len() {
             return Err(MeshDataProblem::OtherEdges);
         }
         // Each loop follows its points round (that it closes, and is all of
@@ -370,7 +490,151 @@ impl<'a> MeshRef<'a> {
 
     /// Whether every edge has a face on both sides.
     pub fn is_closed(&self) -> bool {
-        self.faces.face.iter().all(|&face| face != NONE)
+        self.faces.face.len() == self.edges.to.len() && self.faces.face.iter().all(|&face| face != NONE)
+    }
+
+    /// As faces of one loop each, to edit or combine (none: one has a hole).
+    pub fn shape(&self) -> Option<MeshShape> {
+        let outline = |face: u32| match self.faces.loops(face) {
+            [outline] => self.round(*outline).map(|half| self.from(half)).collect(),
+            _ => None,
+        };
+        Some(MeshShape {
+            vertices: self.points.positions.to_vec(),
+            faces: (0..self.faces.len() as u32).map(outline).collect::<Option<_>>()?,
+            names: (0..self.faces.len() as u32).map(|face| self.faces.name(face)).collect(),
+        })
+    }
+}
+
+/// Channels as files write them: the brush numbers by themselves.
+type ChannelsFile = BTreeMap<String, Channel>;
+
+/// `channels` of `items` items, with their brushes' numbers.
+fn read_channels(items: usize, brush: Vec<u32>, channels: ChannelsFile) -> Result<Channels, String> {
+    if channels.contains_key(BRUSH) {
+        return Err(format!("channels: `{BRUSH}` is written by itself (`{BRUSH} = [1, 0]`)"));
+    }
+    let brush = (!brush.is_empty()).then(|| (BRUSH.to_owned(), Channel::U32(brush.into())));
+    let mut out = Channels::new(items);
+    for (name, channel) in channels.into_iter().chain(brush) {
+        let len = channel.len();
+        if !out.set_channel(&name, channel) {
+            return Err(format!("`{name}` has {len} values, one is needed for each of {items}"));
+        }
+    }
+    Ok(out)
+}
+
+fn written(channels: &Channels) -> (Vec<u32>, ChannelsFile) {
+    let brush = channels.get::<u32>(BRUSH).map(<[u32]>::to_vec).unwrap_or_default();
+    (brush, channels.iter().filter(|(name, _)| &***name != BRUSH).map(|(name, channel)| (name.to_string(), channel.clone())).collect())
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PointsFile {
+    #[serde(default)]
+    positions: Vec<Vec3>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    brush: Vec<u32>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    channels: ChannelsFile,
+}
+
+impl TryFrom<PointsFile> for Points {
+    type Error = String;
+
+    fn try_from(file: PointsFile) -> Result<Self, String> {
+        Ok(Self { channels: read_channels(file.positions.len(), file.brush, file.channels)?, positions: file.positions.into() })
+    }
+}
+
+impl From<Points> for PointsFile {
+    fn from(points: Points) -> Self {
+        let (brush, channels) = written(&points.channels);
+        Self { positions: points.positions.to_vec(), brush, channels }
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EdgesFile {
+    #[serde(default)]
+    edges: Vec<[u32; 2]>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    brush: Vec<u32>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    channels: ChannelsFile,
+}
+
+impl TryFrom<EdgesFile> for EdgeTopology {
+    type Error = String;
+
+    fn try_from(file: EdgesFile) -> Result<Self, String> {
+        let channels = read_channels(file.edges.len(), file.brush, file.channels)?;
+        Ok(Self { channels, ..Self::from_pairs(&file.edges) })
+    }
+}
+
+impl From<EdgeTopology> for EdgesFile {
+    fn from(edges: EdgeTopology) -> Self {
+        let (brush, channels) = written(&edges.channels);
+        Self { edges: (0..edges.len() as u32).filter_map(|edge| edges.ends(edge)).collect(), brush, channels }
+    }
+}
+
+/// A face: its outline, or its outline and holes.
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+enum FaceFile {
+    Outline(Vec<u32>),
+    Loops(Vec<Vec<u32>>),
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FacesFile {
+    #[serde(default)]
+    faces: Vec<FaceFile>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    names: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    brush: Vec<u32>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    channels: ChannelsFile,
+}
+
+impl TryFrom<FacesFile> for FaceTopology {
+    type Error = String;
+
+    fn try_from(file: FacesFile) -> Result<Self, String> {
+        let faces: Vec<Vec<Vec<u32>>> = file
+            .faces
+            .into_iter()
+            .map(|face| match face {
+                FaceFile::Outline(outline) => vec![outline],
+                FaceFile::Loops(loops) => loops,
+            })
+            .collect();
+        let mut out = Self::from_half_edges(&faces).map_err(|err| err.to_string())?;
+        let named = file.names.len();
+        if named > 0 && !out.set_names(file.names) {
+            return Err(format!("{named} names for {} faces", faces.len()));
+        }
+        out.channels = read_channels(faces.len(), file.brush, file.channels)?;
+        Ok(out)
+    }
+}
+
+impl From<FaceTopology> for FacesFile {
+    fn from(faces: FaceTopology) -> Self {
+        let (brush, channels) = written(&faces.channels);
+        let file = |mut loops: Vec<Vec<u32>>| match loops.len() {
+            1 => FaceFile::Outline(loops.remove(0)),
+            _ => FaceFile::Loops(loops),
+        };
+        Self { faces: faces.half_edges().into_iter().map(file).collect(), names: faces.names.to_vec(), brush, channels }
     }
 }
 
@@ -602,6 +866,67 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn mesh_data_is_written_as_it_was() {
+        // A floor with a post through it: a face with a hole.
+        let solid = CsgSolid::build(&[cuboid(1, [6.0, 1.0, 6.0], [0.0; 3], Union), cuboid(2, [1.0, 3.0, 1.0], [0.0; 3], Union)], 0.0);
+        let mut data = solid.mesh().unwrap();
+        let faces = data.faces.len();
+        data.faces.channels.set(BRUSH, vec![3u32; faces]);
+        data.edges.channels.set("crease", vec![0.5f32; data.edges.len()]);
+        data.points.channels.set("normal", vec![Vec3::Y; data.points.positions.len()]);
+        assert!(data.faces.set_names((0..faces).map(|i| format!("side {i}")).collect::<Vec<_>>()));
+        fn again<T: Serialize + serde::de::DeserializeOwned>(value: &T) -> T {
+            serde_json::from_str(&serde_json::to_string(value).unwrap()).unwrap()
+        }
+        let read = MeshData { points: again(&data.points), edges: again(&data.edges), faces: again(&data.faces) };
+        assert_eq!(read, data);
+        assert_eq!((read.faces.name(2).as_str(), read.faces.find("side 2"), read.faces.find("2")), ("side 2", Some(2), None));
+
+        let faces = |text: &str| serde_json::from_str::<FaceTopology>(text).map_err(|err| err.to_string());
+        let triangle = faces(r#"{"faces": [[0, 2, 4]], "brush": [1]}"#).unwrap();
+        assert_eq!((triangle.name(0).as_str(), triangle.find("0"), triangle.find("1")), ("0", Some(0), None), "no name: its number");
+        for wrong in [
+            r#"{"faces": [[0, 2]]}"#,
+            r#"{"faces": [[0, 2, 4], [0, 3, 5]]}"#,
+            r#"{"faces": [[0, 2, 4000000000]]}"#,
+            r#"{"faces": [[0, 2, 4]], "names": ["a", "b"]}"#,
+            r#"{"faces": [[0, 2, 4]], "brush": [1, 2]}"#,
+            r#"{"faces": [[0, 2, 4]], "channels": {"brush": {"type": "u32", "values": [1]}}}"#,
+        ] {
+            assert!(faces(wrong).is_err(), "{wrong}");
+        }
+        // More edges than the faces go round; and faces of others.
+        let points = Points::new(vec![Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::Z]);
+        let edges = EdgeTopology::from_pairs(&[[0, 1], [1, 2], [2, 0], [0, 3]]);
+        let mesh = MeshRef::new(&points, &edges, &triangle).unwrap();
+        assert_eq!((mesh.next(6), mesh.face(4), mesh.is_closed()), (None, Some(0), false));
+        assert_eq!(MeshRef::new(&points, &EdgeTopology::from_pairs(&[[0, 1], [2, 1], [2, 0]]), &triangle).unwrap_err(), MeshDataProblem::OtherEdges);
+    }
+
+    #[test]
+    fn an_edited_mesh_keeps_its_channels() {
+        let mut data = PrimitiveShape::Box { size: Vec3::ONE }.to_mesh().data().unwrap();
+        data.faces.channels.set(BRUSH, vec![1u32, 2, 3, 4, 5, 6]);
+        data.edges.channels.set("id", (1..13u32).collect::<Vec<_>>());
+        data.points.channels.set("id", (1..9u32).collect::<Vec<_>>());
+        let shape = data.view().unwrap().shape().unwrap();
+        // A corner pulled out: its three faces split.
+        let (bent, made) = shape.moved([(7, Vec3::splat(0.8))]).settled().unwrap();
+        let now = data.reshaped(&bent, &made).unwrap();
+        assert_eq!((now.faces.len(), made.len()), (9, 3));
+        let brush = |mesh: &MeshData, name: &str| mesh.faces.channels.get::<u32>(BRUSH).unwrap()[mesh.faces.find(name).unwrap() as usize];
+        for name in ["top", "bottom", "left", "right", "front", "back"] {
+            assert_eq!(brush(&now, name), brush(&data, name), "{name}");
+        }
+        assert!(made.iter().all(|(new, from)| brush(&now, new) == brush(&data, from)));
+        assert_eq!(now.points.channels, data.points.channels);
+        // The twelve edges keep theirs; the three across split faces have none.
+        let mut ids = now.edges.channels.get::<u32>("id").unwrap().to_vec();
+        ids.sort();
+        assert_eq!(ids, (0..13).flat_map(|id| vec![id; if id == 0 { 3 } else { 1 }]).collect::<Vec<u32>>());
     }
 
     #[test]

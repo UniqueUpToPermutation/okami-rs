@@ -6,17 +6,17 @@ use std::{borrow::Cow, collections::HashMap};
 
 use okami_block::{Block, In, Io, Out, Ports};
 use okami_ecs::{Entity, Parent, PrefabIndex, Query, QueryView, Store, WorldTransform};
-use okami_geometry::{CsgPolygon, CsgSolid, EdgeTopology, FaceId, FaceTopology, MeshData, Points};
+use okami_geometry::{CsgPolygon, CsgSolid, EdgeTopology, FaceId, FaceTopology, MeshData, MeshShape, Points};
 use okami_protocol::scene::{CsgElement, CsgMode, ElementPart, Pointer, PointerButton, PointerKind, SceneEvent, TabEvent};
-use okami_sim::{Csg, CsgComposite, CsgShape, csg::ShapeKind};
+use okami_sim::{Csg, CsgComposite};
 use okami_visual::{
-    DebugDraw, PlacedCamera, Transform,
+    DebugDraw, PlacedCamera,
     debug::DebugLayer,
     glam::{Mat4, Vec2, Vec3, Vec4},
 };
 
 use super::{
-    EDITED, ELEMENT_ASK, ELEMENT_PICKED, EditorTab, Edited, ElementAsk, ElementHow, ElementPick, GizmoState, PLAY_PHASE, POINTER_LEFT, PerTab, Play,
+    EDITED, ELEMENT_ASK, ELEMENT_PICKED, EditorTab, Edited, EditedSceneState, ElementAsk, ElementHow, ElementPick, GizmoState, PLAY_PHASE, POINTER_LEFT, PerTab, Play,
     SIZE, Selected, SelectionState, ViewState,
 };
 use crate::camera::CLICK_SLOP;
@@ -48,23 +48,21 @@ const VERTEX_SIZE: f32 = 11.0;
 const EDGE_WIDTH: f32 = 4.0;
 const FACE_EDGE_WIDTH: f32 = 2.5;
 
-/// The least a primitive's side may be pulled in to.
-const LEAST_SIDE: f32 = 0.01;
 /// A face looked at nearly head-on (its normal this near the view's
 /// direction, by the cosine) is pushed by dragging up and down instead:
 /// along its normal the pointer would hardly move.
 const HEAD_ON: f32 = 0.97;
 
 /// A face pressed in face mode, as it was then: dragged past
-/// [`CLICK_SLOP`], it's pushed along its normal, its primitive resized.
+/// [`CLICK_SLOP`], it's pushed along its normal.
 #[derive(Debug, Clone, PartialEq)]
 struct FaceDrag {
     primitive: Entity,
     /// The primitive's place in the file.
     index: usize,
     face: u32,
-    start_shape: CsgShape,
-    start: Transform,
+    start: MeshData,
+    start_shape: MeshShape,
     /// How many world units along its normal one of the primitive's own
     /// units is (a scaled primitive's differ).
     per_unit: f32,
@@ -78,19 +76,16 @@ struct FaceDrag {
     pixels_per_unit: f32,
     /// Past [`CLICK_SLOP`]: pushing (`moving` said).
     moved: bool,
-    /// As the drag has made it, and the faces its splits made (a mesh's:
-    /// `[new, from]`).
-    now_shape: CsgShape,
-    now: Transform,
-    made: Vec<(String, String)>,
+    /// As the drag has made it.
+    now: MeshData,
 }
 
 impl FaceDrag {
-    /// A press at `at` on face `face` of `part` (which `start` places),
-    /// hit at `point`; none if the file has no shape for it.
-    fn start(sight: &Sight, part: &Part, start: Transform, index: usize, face: u32, point: Vec3, at: Vec2) -> Option<Self> {
-        let (primitive, shape, to_world) = (part.entity, part.shape?, part.to_world);
-        let (_, normal) = shape.primitive().face_frame(face)?;
+    /// A press at `at` on face `face` of `part`, hit at `point`; none if
+    /// a face of it has a hole.
+    fn start(sight: &Sight, part: &Part, index: usize, face: u32, point: Vec3, at: Vec2) -> Option<Self> {
+        let (primitive, shape, to_world) = (part.entity, part.mesh.view().ok()?.shape()?, part.to_world);
+        let (_, normal) = shape.face_frame(face as usize)?;
         // The normal in the world (normals go by the inverse transpose),
         // and how far a unit along the face's own normal goes along it.
         let world_normal = to_world.inverse().transpose().transform_vector3(normal).normalize_or_zero();
@@ -110,8 +105,8 @@ impl FaceDrag {
             primitive,
             index,
             face,
-            start_shape: shape.clone(),
-            start,
+            start: part.mesh.clone(),
+            start_shape: shape,
             per_unit,
             origin: point,
             normal: world_normal,
@@ -119,9 +114,7 @@ impl FaceDrag {
             along,
             pixels_per_unit,
             moved: false,
-            now_shape: shape.clone(),
-            now: start,
-            made: Vec::new(),
+            now: part.mesh.clone(),
         })
     }
 
@@ -140,20 +133,11 @@ impl FaceDrag {
         if snapping && step.is_finite() && step > 0.0 {
             distance = (distance / step).round() * step;
         }
-        let Some((shape, shift, made)) = self.start_shape.primitive().push(self.face, distance / self.per_unit, LEAST_SIDE) else {
-            return false;
-        };
-        self.now_shape = CsgShape { shape: ShapeKind::from(shape), ..self.start_shape.clone() };
-        self.made = made;
-        self.now = self.start;
-        self.now.translation = self.start.translation + self.start.rotation * (self.start.scale * shift);
+        let pushed = self.start_shape.push(self.face as usize, distance / self.per_unit);
+        let Some(Ok(now)) = pushed.map(|(shape, made)| self.start.reshaped(&shape, &made)) else { return false };
+        self.now = now;
         self.moved = true;
         true
-    }
-
-    /// What it made, as the file is told it.
-    fn resized(&self) -> SceneEvent {
-        super::shape_said(self.index, &self.now_shape, self.now.translation, &self.made, false)
     }
 }
 
@@ -185,14 +169,12 @@ impl okami_ecs::Component for ElementsState {}
 
 /// The tabs: their views (brush mode, the camera), their selections (the
 /// elements selected), and this block's state.
-type ElementTabs = Query<(EditorTab, Option<ViewState>, Option<SelectionState>, Option<GizmoState>, Option<ElementsState>)>;
+type ElementTabs =
+    Query<(EditorTab, Option<ViewState>, Option<SelectionState>, Option<GizmoState>, Option<ElementsState>, Option<EditedSceneState>)>;
 /// What has mesh data: a CSG object, whose children's are edited, or a mesh
 /// of its own; where it is.
 type Meshes = Query<MeshItem>;
-type MeshItem = (Points, Option<EdgeTopology>, Option<FaceTopology>, Option<Csg>, Option<CsgComposite>, Option<WorldTransform>);
-/// What the file's shapes are, where edits go; and where their object places them.
-type CsgShapes = Query<ShapeItem>;
-type ShapeItem = (CsgShape, Option<Transform>);
+type MeshItem = (Points, Option<EdgeTopology>, Option<FaceTopology>, Option<CsgComposite>, Option<WorldTransform>);
 
 /// Face and vertex mode: brush mode on a CSG object
 /// ([`super::hide_made::brush_csg`]) with `csg_edit { mode }`. A click
@@ -203,9 +185,8 @@ type ShapeItem = (CsgShape, Option<Transform>);
 /// one face); what a click would pick is drawn (a corner's square, an
 /// edge, a face tinted), the box while it's dragged, and the elements
 /// selected in yellow. In face mode a left drag from a face pushes it
-/// along its normal: its
-/// primitive resized and moved so the opposite side stays, snapped to the
-/// move step (`snap`, Ctrl/Cmd inverts), `moving` said once and `resized`
+/// along its normal, the opposite side staying put, snapped to the
+/// move step (`snap`, Ctrl/Cmd inverts), `moving` said once and `reshaped`
 /// when it's let go. A face seen head-on is pushed by dragging up.
 ///
 /// Picked on the CPU, not by the renderer's ID pass (only the object
@@ -225,7 +206,8 @@ type ShapeItem = (CsgShape, Option<Transform>);
 /// All of it is read from mesh data (docs/design/data-and-brushes.md §2):
 /// a CSG object's as composed ([`CsgComposite`]), a step behind a drag, or
 /// an entity's own points, edges and faces, whichever it has. Edits are
-/// written to its [`CsgShape`]: mesh data without one are only selected.
+/// written there too, if the file gives the entity a mesh: any other's
+/// elements are only selected.
 #[derive(Ports, Default)]
 pub struct Elements {
     #[input(requests = ELEMENT_ASK)]
@@ -252,8 +234,6 @@ pub struct Elements {
     #[input]
     pub meshes: In<Meshes>,
     #[input]
-    pub shapes: In<CsgShapes>,
-    #[input]
     pub entities: In<Query<(PrefabIndex,)>>,
     #[output]
     pub states: Out<Store<ElementsState>>,
@@ -261,11 +241,13 @@ pub struct Elements {
     pub picked: Out<PerTab<ElementPick>>,
     #[output]
     pub draw: Out<DebugDraw>,
-    /// A pushed face's primitive: resized, and moved.
+    /// A pushed face's mesh.
     #[output]
-    pub resized: Out<Store<CsgShape>>,
+    pub points: Out<Store<Points>>,
     #[output]
-    pub moves: Out<Store<Transform>>,
+    pub edges: Out<Store<EdgeTopology>>,
+    #[output]
+    pub faces: Out<Store<FaceTopology>>,
     #[output]
     pub events: Out<Vec<TabEvent>>,
 }
@@ -276,11 +258,11 @@ impl Block for Elements {
         let play = io.read(self.phase).clone();
         let (asks, pointers, sizes, edited_all) = (io.read(self.ask), io.read(self.pointers), io.read(self.size), io.read(self.edited));
         let (tabs, selected, parents, csgs) = (io.read(self.tabs), io.read(self.selected), io.read(self.parents), io.read(self.csgs));
-        let (meshes, shapes, entities) = (io.read(self.meshes), io.read(self.shapes), io.read(self.entities));
-        let (meshes, shapes, pointed) = (meshes.view(), shapes.view(), io.read(self.pointed));
+        let (meshes, entities) = (io.read(self.meshes), io.read(self.entities));
+        let (meshes, pointed) = (meshes.view(), io.read(self.pointed));
         let mut picks = PerTab::new();
         let mut events = Vec::new();
-        for (tab, (EditorTab { id }, view, selection, gizmo, state)) in tabs.view().iter() {
+        for (tab, (EditorTab { id }, view, selection, gizmo, state, scene)) in tabs.view().iter() {
             let mut state = state.cloned().unwrap_or_default();
             if !on_now(view, &play, id) {
                 state.rect = None;
@@ -308,7 +290,7 @@ impl Block for Elements {
                 state.drag = None;
             }
             let xray = mode == CsgMode::Vertex && view.xray();
-            let Some(sight) = sight(object, &meshes, &shapes, &camera, size, xray) else {
+            let Some(sight) = sight(object, &meshes, &camera, size, xray) else {
                 state.drag = None;
                 io.write(self.states).set(tab, state);
                 continue;
@@ -343,16 +325,17 @@ impl Block for Elements {
                         if mode == CsgMode::Face && pointer.button == PointerButton::Left && !pointer.shift && !pointer.space =>
                     {
                         state.drag = sight.face_hit(at).and_then(|(part, face, point)| {
-                            let start = shapes.get(part.entity).and_then(|(_, t)| t.copied()).unwrap_or_default();
-                            FaceDrag::start(&sight, part, start, in_file(part.entity)?, face, point, at)
+                            let index = in_file(part.entity).filter(|&index| scene.is_some_and(|scene| super::mesh_in_file(scene, index)))?;
+                            FaceDrag::start(&sight, part, index, face, point, at)
                         });
                     }
                     PointerKind::Move => {
                         if let Some(drag) = &mut state.drag {
                             let first = !drag.moved;
                             if drag.push_to(&camera, size, at, snap.on != pointer.ctrl, snap.translate) {
-                                io.write(self.resized).set(drag.primitive, drag.now_shape.clone());
-                                io.write(self.moves).set(drag.primitive, drag.now);
+                                io.write(self.points).set(drag.primitive, drag.now.points.clone());
+                                io.write(self.edges).set(drag.primitive, drag.now.edges.clone());
+                                io.write(self.faces).set(drag.primitive, drag.now.faces.clone());
                                 if first {
                                     events.push(TabEvent::new(id.clone(), SceneEvent::Moving { entity: drag.index }));
                                 }
@@ -361,7 +344,7 @@ impl Block for Elements {
                     }
                     PointerKind::Up | PointerKind::Leave => {
                         if let Some(drag) = state.drag.take().filter(|d| d.moved) {
-                            events.push(TabEvent::new(id.clone(), drag.resized()));
+                            events.push(TabEvent::new(id.clone(), super::mesh_said(drag.index, &drag.now, false)));
                         }
                     }
                     PointerKind::Down | PointerKind::Wheel => {}
@@ -407,18 +390,16 @@ fn on_now(view: Option<&ViewState>, play: &Play, id: &str) -> bool {
 }
 
 /// Mesh data geometry edit works on: a CSG object's child's, or an entity's own.
-struct Part<'a> {
+struct Part {
     entity: Entity,
     mesh: MeshData,
     /// From its own space to the world.
     to_world: Mat4,
-    /// The shape the file has for it (none: no edit has anywhere to go).
-    shape: Option<&'a CsgShape>,
     /// Its points in the world.
     points: Vec<Vec3>,
 }
 
-impl Part<'_> {
+impl Part {
     /// Its edges, each the points it's between, the smaller first.
     fn edges(&self) -> impl Iterator<Item = [u32; 2]> + '_ {
         let edges = &self.mesh.edges;
@@ -432,7 +413,7 @@ impl Part<'_> {
 
 /// What's edited as a view sees it: its parts, its surface, the camera.
 struct Sight<'a> {
-    parts: Vec<Part<'a>>,
+    parts: Vec<Part>,
     /// The surface, each face by its part's place in `parts` and its number there.
     solid: Cow<'a, CsgSolid>,
     camera: &'a PlacedCamera,
@@ -449,22 +430,19 @@ struct Sight<'a> {
 fn sight<'a>(
     object: Entity,
     meshes: &'a QueryView<'_, MeshItem>,
-    shapes: &'a QueryView<'_, ShapeItem>,
     camera: &'a PlacedCamera,
     size: Vec2,
     xray: bool,
 ) -> Option<Sight<'a>> {
-    let (points, edges, faces, csg, composite, world) = meshes.get(object)?;
+    let (points, edges, faces, composite, world) = meshes.get(object)?;
     let world = world.map_or(Mat4::IDENTITY, |w| w.matrix());
     let part = |entity: Entity, mesh: MeshData, to_world: Mat4| Part {
         entity,
         points: mesh.points.positions.iter().map(|&p| to_world.transform_point3(p)).collect(),
         mesh,
         to_world,
-        shape: shapes.get(entity).map(|(shape, _)| shape),
     };
-    let (parts, solid) = if csg.is_some() {
-        let composite = composite?;
+    let (parts, solid) = if let Some(composite) = composite {
         let parts = composite.parts().map(|(child, mesh, transform)| part(child, mesh.clone(), world * transform)).collect();
         (parts, Cow::Borrowed(&composite.solid))
     } else {
@@ -492,14 +470,14 @@ impl Sight<'_> {
     }
 
     /// The part of `entity`.
-    fn part(&self, entity: Entity) -> Option<&Part<'_>> {
+    fn part(&self, entity: Entity) -> Option<&Part> {
         self.parts.iter().find(|part| part.entity == entity)
     }
 
     /// The face seen at pixel `at`: its part, its number, and where it's hit
     /// (world). Only the surface's (a cutter's where it cuts; elsewhere it
     /// has none).
-    fn face_hit(&self, at: Vec2) -> Option<(&Part<'_>, u32, Vec3)> {
+    fn face_hit(&self, at: Vec2) -> Option<(&Part, u32, Vec3)> {
         let (origin, direction) = super::view::world_ray(self.camera, self.size, at)?;
         let (local, along) = (self.to_local.transform_point3(origin), self.to_local.transform_vector3(direction));
         let (face, t) = self.solid.raycast(local, along)?;
@@ -537,7 +515,7 @@ fn pick(sight: &Sight, pointer: Vec2, mode: CsgMode) -> Option<(Entity, ElementP
         CsgMode::Vertex => [true, false].into_iter().find_map(|vertices| nearest(sight, pointer, hit.map(|(part, _)| part.entity), vertices)),
         CsgMode::Face => {
             let (part, face) = hit?;
-            let name = super::face_name(part.shape, face);
+            let name = part.mesh.faces.name(face);
             (!name.is_empty()).then_some((part.entity, ElementPart::Face(name)))
         }
     }
@@ -632,7 +610,7 @@ fn draw_element(layer: &mut DebugLayer, sight: &Sight, entity: Entity, part: &El
             }
         }
         ElementPart::Face(name) => {
-            let Some(face) = super::face_number(of.shape, name) else { return };
+            let Some(face) = of.mesh.faces.find(name) else { return };
             let mut draw = |polygon: &CsgPolygon, to_world: Mat4| {
                 let place = |v: okami_visual::glam::DVec3| to_world.transform_point3(v.as_vec3());
                 for [a, b, c] in polygon.triangles() {

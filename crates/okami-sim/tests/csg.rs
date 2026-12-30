@@ -6,16 +6,39 @@
 use std::sync::{Arc, Mutex};
 
 use okami_block::{Block, In, Io, Ports};
-use okami_ecs::{DynamicDelta, Ecs, Entity, Parent, Prefab, PrefabBackend, PrefabInstance, Server};
-use okami_geometry::{Channels, CsgOp, EdgeTopology, FaceTopology, MeshRef, Points, PrimitiveShape, Ray};
+use okami_ecs::{DynamicDelta, Ecs, Entity, Parent, Prefab, PrefabBackend, PrefabInstance, Server, World};
+use okami_geometry::{BRUSH, Channels, CsgOp, EdgeTopology, FaceTopology, MeshRef, MeshShape, Points, PrimitiveShape, Ray};
 use okami_sim::{
-    ALL_LAYERS, COLLISION_WORLD, Collider, ColliderShape, Collision, Csg, CsgComposite, CsgShape, FaceChange, FaceMade, FaceOutput, GameBlock, KinematicBody,
+    ALL_LAYERS, COLLISION_WORLD, Collider, ColliderShape, Collision, Csg, CsgComposite, FaceChange, FaceMade, FaceOutput, GameBlock, KinematicBody,
     KinematicMotion, SimParallel, SimSettings,
     brush::{BrushMade, BrushTypes, MadeEntity},
     csg::{SOURCE_CHILD, SOURCE_FACE},
 };
 use okami_visual::okami_asset::{ContentPort, Registry};
 use okami_visual::{Transform, glam::Vec3, static_mesh::MeshDraw};
+
+/// `size`, a box or a wedge.
+fn cube(size: [f32; 3]) -> PrimitiveShape {
+    PrimitiveShape::Box { size: size.into() }
+}
+
+fn wedge(size: [f32; 3]) -> PrimitiveShape {
+    PrimitiveShape::Wedge { size: size.into() }
+}
+
+/// `entity` made a piece: `shape`'s mesh data, its faces' brushes by name.
+fn piece(world: &mut World, entity: Entity, shape: PrimitiveShape, op: CsgOp, brushes: &[(&str, u32)]) {
+    let mut mesh = shape.to_mesh().data().unwrap();
+    let mut numbers = vec![0u32; mesh.faces.len()];
+    for &(name, number) in brushes {
+        numbers[mesh.faces.find(name).unwrap() as usize] = number;
+    }
+    mesh.faces.channels.set(BRUSH, numbers);
+    world.insert(entity, mesh.points);
+    world.insert(entity, mesh.edges);
+    world.insert(entity, mesh.faces);
+    world.insert(entity, Csg::piece(op));
+}
 
 struct Game {
     ecs: Ecs,
@@ -34,12 +57,11 @@ fn game() -> Game {
         let block = world.spawn();
         world.insert(block, Parent::new(room));
         world.insert(block, Transform::default());
-        world.insert(block, CsgShape::default());
+        piece(&mut world, block, cube([1.0; 3]), CsgOp::Union, &[]);
         let cutter = world.spawn();
         world.insert(cutter, Parent::new(room));
         world.insert(cutter, Transform::from_translation(Vec3::new(0.5, 0.5, 0.5)));
-        let shape: CsgShape = toml::from_str("op = \"subtract\"").unwrap();
-        world.insert(cutter, shape);
+        piece(&mut world, cutter, cube([1.0; 3]), CsgOp::Subtract, &[]);
         (room, cutter)
     };
     let settings = SimSettings { deltas: 1000, fixed_dt: Some(0.1), ..SimSettings::default() };
@@ -133,12 +155,11 @@ fn an_objects_collider_is_every_face_drawn_or_not() {
         let floor = world.spawn();
         world.insert(floor, Parent::new(room));
         world.insert(floor, Transform::from_translation(Vec3::new(0.0, -0.5, 0.0)));
-        let shape = "shape = { box = { size = [6, 1, 6] } }\nfaces.top = 1";
-        world.insert(floor, toml::from_str::<CsgShape>(shape).unwrap());
+        piece(&mut world, floor, cube([6.0, 1.0, 6.0]), CsgOp::Union, &[("top", 1)]);
         let pit = world.spawn();
         world.insert(pit, Parent::new(room));
         world.insert(pit, Transform::from_translation(Vec3::new(2.0, 0.0, 0.0)));
-        world.insert(pit, toml::from_str::<CsgShape>("op = \"subtract\"").unwrap());
+        piece(&mut world, pit, cube([1.0; 3]), CsgOp::Subtract, &[]);
         room
     };
     let seen: Seen = Arc::default();
@@ -177,12 +198,12 @@ fn a_body_stands_on_a_csg_floor_and_walks_up_its_ramp() {
         let floor = world.spawn();
         world.insert(floor, Parent::new(room));
         world.insert(floor, Transform::from_translation(Vec3::new(0.0, -0.5, 0.0)));
-        world.insert(floor, toml::from_str::<CsgShape>("shape = { box = { size = [20, 1, 20] } }").unwrap());
+        piece(&mut world, floor, cube([20.0, 1.0, 20.0]), CsgOp::Union, &[]);
         // A ramp rising 1 over 4 towards -z, its foot at z = -1.
         let ramp = world.spawn();
         world.insert(ramp, Parent::new(room));
         world.insert(ramp, Transform::from_translation(Vec3::new(0.0, 0.5, -3.0)));
-        world.insert(ramp, toml::from_str::<CsgShape>("shape = { wedge = { size = [2, 1, 4] } }").unwrap());
+        piece(&mut world, ramp, wedge([2.0, 1.0, 4.0]), CsgOp::Union, &[]);
         let body = world.spawn();
         world.insert(body, Parent::new(level));
         world.insert(body, Transform::from_translation(Vec3::new(0.0, 2.0, 1.0)));
@@ -246,8 +267,7 @@ fn a_games_face_brush_type_makes_its_faces() {
         let block = world.spawn();
         world.insert(block, Parent::new(room));
         world.insert(block, Transform::from_translation(Vec3::new(0.0, 0.5, 0.0)));
-        let shape = "shape = { box = { size = [2, 1, 2] } }\nfaces.top = 1\nfaces.left = 2";
-        world.insert(block, toml::from_str::<CsgShape>(shape).unwrap());
+        piece(&mut world, block, cube([2.0, 1.0, 2.0]), CsgOp::Union, &[("top", 1), ("left", 2)]);
         room
     };
     let mut types = BrushTypes::default();
@@ -280,8 +300,8 @@ fn a_games_face_brush_type_makes_its_faces() {
     assert_eq!(drawn, 5 * 2 * 3);
 }
 
-/// The children's mesh data are on them and the composite's on the object,
-/// a step after they're there, as are the meshes made of it.
+/// The pieces' mesh on the object, a step after they're there, as are the
+/// meshes made of it.
 #[test]
 fn the_composite_is_on_the_object() {
     let mut g = game();
@@ -289,7 +309,7 @@ fn the_composite_is_on_the_object() {
     assert_eq!(made(&g).len(), 1, "drawn in the step that composed it");
     let world = g.ecs.world();
     let read = |e| MeshRef::new(world.get::<Points>(e).unwrap(), world.get::<EdgeTopology>(e).unwrap(), world.get::<FaceTopology>(e).unwrap()).unwrap();
-    assert_eq!((read(g.cutter).faces().len(), world.get::<CsgOp>(g.cutter)), (6, Some(&CsgOp::Subtract)));
+    assert_eq!(read(g.cutter).faces().len(), 6, "its own, as it was");
     let mesh = read(g.room);
     // A cube with a corner bitten out: its six faces, and three of the cutter's.
     assert!(mesh.is_closed());
@@ -309,12 +329,12 @@ fn the_composite_is_on_the_object() {
     assert!(std::ptr::eq(&*composite_of(&g), &*was));
     assert_ne!(made(&g), drawn);
 
-    // A shape gone: composed without it, and its mesh data gone. The object gone: its too.
-    g.ecs.world_mut().remove::<CsgShape>(g.cutter);
+    // A piece no more: composed without it, its mesh still its own. The object gone: its mesh too.
+    g.ecs.world_mut().remove::<Csg>(g.cutter);
     g.ws.step();
     g.ws.step();
     assert_eq!(made(&g).iter().map(|m| m.2).sum::<u32>(), 36, "a whole cube");
-    assert!(g.ecs.world().get::<Points>(g.cutter).is_none() && g.ecs.world().get::<CsgOp>(g.cutter).is_none());
+    assert!(g.ecs.world().get::<Points>(g.cutter).is_some());
     g.ecs.world_mut().remove::<Csg>(g.room);
     g.ws.step();
     g.ws.step();
@@ -325,23 +345,14 @@ fn composite_of(g: &Game) -> CsgComposite {
     g.ecs.world().get::<CsgComposite>(g.room).unwrap().clone()
 }
 
-/// Any child with mesh data and a `CsgOp` is combined, whatever gave it
-/// them, its faces' channels kept.
+/// The composite's faces have their pieces' channels.
 #[test]
-fn a_child_of_mesh_data_alone_is_combined() {
+fn a_pieces_channels_are_kept() {
     let mut g = game();
-    let mut mesh = PrimitiveShape::Box { size: Vec3::ONE }.to_mesh().data().unwrap();
-    let mut channels = Channels::new(6);
-    channels.set("heat", vec![1.0f32, 2.0, 3.0, 4.0, 5.0, 6.0]);
-    mesh.faces.channels = channels;
-    {
-        let mut world = g.ecs.world_mut();
-        world.remove::<CsgShape>(g.cutter);
-        world.insert(g.cutter, mesh.points);
-        world.insert(g.cutter, mesh.edges);
-        world.insert(g.cutter, mesh.faces);
-        world.insert(g.cutter, CsgOp::Subtract);
-    }
+    let mut faces = g.ecs.world().get::<FaceTopology>(g.cutter).unwrap().clone();
+    faces.channels = Channels::new(6);
+    faces.channels.set("heat", vec![1.0f32, 2.0, 3.0, 4.0, 5.0, 6.0]);
+    g.ecs.world_mut().insert(g.cutter, faces);
     g.ws.step();
     g.ws.step();
     assert!(made(&g).iter().map(|m| m.2).sum::<u32>() > 36, "the corner's bitten out");
@@ -381,15 +392,12 @@ fn faces_past_256_have_their_own_brushes() {
     // A drum of 300 sides, `f0`..`f299`, its lids last; side 260 isn't drawn.
     let sides = 300;
     let round = |y: f32| (0..sides).map(move |i| (i as f32 / sides as f32 * std::f32::consts::TAU, y));
-    let vertices: Vec<String> = round(0.0).chain(round(1.0)).map(|(a, y)| format!("[{:?}, {y:?}, {:?}]", a.cos() * 10.0, -a.sin() * 10.0)).collect();
+    let vertices: Vec<Vec3> = round(0.0).chain(round(1.0)).map(|(a, y)| Vec3::new(a.cos() * 10.0, y, -a.sin() * 10.0)).collect();
     let mut faces: Vec<Vec<u32>> = (0..sides).map(|i| vec![i, (i + 1) % sides, (i + 1) % sides + sides, i + sides]).collect();
     faces.push((0..sides).rev().collect());
     faces.push((sides..2 * sides).collect());
     let names: Vec<String> = (0..faces.len()).map(|i| format!("f{i}")).collect();
-    let text = format!(
-        "shape = {{ mesh = {{ vertices = [{}], faces = {faces:?}, names = {names:?} }} }}\nfaces.f260 = 1",
-        vertices.join(", ")
-    );
+    let shape = PrimitiveShape::Mesh(MeshShape { vertices, faces, names });
     let ecs = Ecs::new();
     {
         let mut world = ecs.world_mut();
@@ -399,7 +407,7 @@ fn faces_past_256_have_their_own_brushes() {
         world.insert(room, csg("grid = 0.0\npalette.1 = { type = \"marker\" }"));
         let drum = world.spawn();
         world.insert(drum, Parent::new(room));
-        world.insert(drum, toml::from_str::<CsgShape>(&text).unwrap());
+        piece(&mut world, drum, shape, CsgOp::Union, &[("f260", 1)]);
     }
     let seen: Arc<Mutex<Vec<(String, Vec3)>>> = Arc::default();
     let mut types = BrushTypes::default();
@@ -436,14 +444,14 @@ impl Lamps {
             let room = world.spawn();
             world.insert(room, Transform::default());
             world.insert(room, csg("palette.1 = { type = \"lamp\" }\npalette.2 = { type = \"material\", uv = { scale = 2.0 } }"));
-            let mut cube = |at: Vec3, text: &str| {
-                let cube = world.spawn();
-                world.insert(cube, Parent::new(room));
-                world.insert(cube, Transform::from_translation(at));
-                world.insert(cube, toml::from_str::<CsgShape>(text).unwrap());
-                cube
+            let mut spawn = |at: Vec3, brushes: &[(&str, u32)]| {
+                let entity = world.spawn();
+                world.insert(entity, Parent::new(room));
+                world.insert(entity, Transform::from_translation(at));
+                piece(&mut world, entity, cube([1.0; 3]), CsgOp::Union, brushes);
+                entity
             };
-            (room, cube(Vec3::ZERO, "faces.top = 1"), cube(Vec3::new(4.0, 0.0, 0.0), ""))
+            (room, spawn(Vec3::ZERO, &[("top", 1)]), spawn(Vec3::new(4.0, 0.0, 0.0), &[]))
         };
         let runs: Arc<Mutex<Vec<FaceChange>>> = Arc::default();
         let (mut types, log) = (BrushTypes::default(), runs.clone());
@@ -521,7 +529,7 @@ fn a_face_beside_a_changed_one_is_touched() {
     for reach in [0, 1] {
         let mut g = Lamps::new(reach);
         let (lamp, collider, meshes) = (g.all::<Tuft>(), g.all::<Collider>(), g.all::<MeshDraw>());
-        g.ecs.world_mut().insert(g.lit, toml::from_str::<CsgShape>("faces.top = 1\nfaces.left = 2").unwrap());
+        piece(&mut g.ecs.world_mut(), g.lit, cube([1.0; 3]), CsgOp::Union, &[("top", 1), ("left", 2)]);
         g.step();
         let touched = if reach == 0 { vec![] } else { vec![FaceChange::Touched] };
         assert_eq!((g.take_runs(), g.all::<Tuft>(), g.all::<Collider>()), (touched, lamp.clone(), collider.clone()));
@@ -531,7 +539,7 @@ fn a_face_beside_a_changed_one_is_touched() {
         // The same brushes by other numbers: nothing changes.
         let meshes = g.all::<MeshDraw>();
         g.ecs.world_mut().insert(g.room, csg("palette.4 = { type = \"lamp\" }\npalette.7 = { type = \"material\", uv = { scale = 2.0 } }"));
-        g.ecs.world_mut().insert(g.lit, toml::from_str::<CsgShape>("faces.top = 4\nfaces.left = 7").unwrap());
+        piece(&mut g.ecs.world_mut(), g.lit, cube([1.0; 3]), CsgOp::Union, &[("top", 4), ("left", 7)]);
         g.step();
         assert_eq!((g.take_runs(), g.all::<Tuft>(), g.all::<MeshDraw>()), (vec![], lamp.clone(), meshes.clone()));
 
@@ -575,7 +583,6 @@ fn csg(text: &str) -> Csg {
 #[test]
 fn a_faces_number_is_a_brush_of_its_objects_palette() {
     let mut g = game();
-    let shape = |text: &str| toml::from_str::<CsgShape>(text).unwrap();
     g.ecs.world_mut().insert(g.room, csg("brush = 2\npalette.1 = { type = \"material\" }\npalette.2 = { type = \"material\", emit = false }"));
     let steps = |g: &mut Game| {
         g.ws.step();
@@ -584,38 +591,67 @@ fn a_faces_number_is_a_brush_of_its_objects_palette() {
     };
     assert_eq!(steps(&mut g), 0, "every face the object's brush: none drawn");
     // The hole's three faces are the cutter's bottom, left and back.
-    g.ecs.world_mut().insert(g.cutter, shape("op = \"subtract\"\nfaces.bottom = 1"));
+    piece(&mut g.ecs.world_mut(), g.cutter, cube([1.0; 3]), CsgOp::Subtract, &[("bottom", 1)]);
     assert_eq!(steps(&mut g), 6, "one of two triangles");
     let world = g.ecs.world();
     let brushes = world.get::<FaceTopology>(g.room).unwrap().channels.get::<u32>("brush").unwrap().to_vec();
     assert_eq!((brushes.iter().filter(|&&b| b == 1).count(), brushes.iter().filter(|&&b| b == 0).count()), (1, 8));
     drop(world);
-    g.ecs.world_mut().insert(g.cutter, shape("op = \"subtract\"\nfaces.bottom = 9"));
+    piece(&mut g.ecs.world_mut(), g.cutter, cube([1.0; 3]), CsgOp::Subtract, &[("bottom", 9)]);
     assert_eq!(steps(&mut g), 6, "no such brush: drawn all the same");
 }
 
-/// An object under another isn't part of it, nor is a shape on an object:
-/// its mesh data are the object's own.
+/// A piece's own children aren't combined, and what an entity is follows
+/// what it's under: its mesh is its own as a piece, its pieces' as an object.
 #[test]
 fn objects_do_not_nest() {
     let mut g = game();
     let faces = |g: &Game, e| g.ecs.world().get::<FaceTopology>(e).map(|faces| faces.len());
-    g.ecs.world_mut().insert(g.cutter, Csg::default());
-    for _ in 0..4 {
-        g.ws.step();
-        assert_eq!(g.ecs.world().get::<CsgOp>(g.cutter), None);
-    }
-    assert_eq!((faces(&g, g.room), faces(&g, g.cutter)), (Some(6), Some(0)), "a whole cube, and an object of nothing");
-    // An object no longer: a shape again, of the one it's under.
-    g.ecs.world_mut().remove::<Csg>(g.cutter);
-    for _ in 0..4 {
-        g.ws.step();
-        assert_eq!((faces(&g, g.room), faces(&g, g.cutter)), (Some(9), Some(6)));
-    }
-    // And back.
-    g.ecs.world_mut().insert(g.cutter, Csg::default());
-    for _ in 0..4 {
-        g.ws.step();
-        assert_eq!((faces(&g, g.room), faces(&g, g.cutter)), (Some(6), Some(0)));
-    }
+    let steps = |g: &mut Game| (0..3).for_each(|_| g.ws.step());
+    // A piece of the cutter, a piece itself.
+    let deep = {
+        let mut world = g.ecs.world_mut();
+        let deep = world.spawn();
+        world.insert(deep, Parent::new(g.cutter));
+        world.insert(deep, Transform::default());
+        piece(&mut world, deep, cube([5.0; 3]), CsgOp::Union, &[]);
+        deep
+    };
+    steps(&mut g);
+    assert_eq!((faces(&g, g.room), faces(&g, g.cutter), faces(&g, deep)), (Some(9), Some(6), Some(6)));
+    assert!(g.ecs.world().get::<CsgComposite>(g.cutter).is_none());
+
+    // Out of the object: one itself, of what's under it.
+    g.ecs.world_mut().remove::<Parent>(g.cutter);
+    steps(&mut g);
+    assert_eq!((faces(&g, g.room), g.ecs.world().get::<CsgComposite>(g.cutter).unwrap().child(0)), (Some(6), Some(deep)));
+
+    // And in again: what it was made is gone, a mesh of its own is its to give.
+    g.ecs.world_mut().insert(g.cutter, Parent::new(g.room));
+    steps(&mut g);
+    assert!(faces(&g, g.cutter).is_none() && g.ecs.world().get::<CsgComposite>(g.cutter).is_none());
+    piece(&mut g.ecs.world_mut(), g.cutter, cube([1.0; 3]), CsgOp::Subtract, &[]);
+    steps(&mut g);
+    assert_eq!((faces(&g, g.room), faces(&g, g.cutter)), (Some(9), Some(6)));
+
+    // An object with no piece keeps its own mesh, and nothing's made of it.
+    g.ecs.world_mut().despawn(deep);
+    g.ecs.world_mut().remove::<Parent>(g.cutter);
+    steps(&mut g);
+    assert_eq!((faces(&g, g.room), faces(&g, g.cutter)), (Some(6), Some(6)));
+    assert!(g.ecs.world().get::<CsgComposite>(g.cutter).is_none());
+}
+
+/// A dump writes the pieces' meshes, not the object's: that's combined again.
+#[test]
+fn a_dump_leaves_the_combined_mesh_out() {
+    let mut g = game();
+    g.ws.step();
+    okami_sim::register_components();
+    let registry = okami_ecs::ComponentRegistry::global().read().unwrap();
+    let dump = okami_ecs::dump_world(&g.ecs.world(), &registry, |world, e| world.get::<BrushMade>(e).is_none());
+    let file: toml::Table = dump.text.parse().unwrap();
+    let written: Vec<(bool, bool)> =
+        file["entity"].as_array().unwrap().iter().map(|e| (e.get("Csg").is_some(), e.get("FaceTopology").is_some())).collect();
+    assert_eq!(written, [(true, false), (true, true), (true, true)], "{}", dump.text);
 }

@@ -121,7 +121,7 @@ pub use layers::{
 pub use kinematic::{BodyInput, KinematicBody, KinematicContact, KinematicMotion, MoveKinematicBodies, move_bodies, BodyCommand, BodyCommandLinks, BodyCommands};
 pub use messages::{MessageLinks, Messages};
 pub use module::{Game, GameFn, SimModule, SimSettings};
-pub use csg::{registered_face_types, Csg, CsgBlocks, CsgComposite, HIDE_BRUSH_MADE, CsgShape, Face, FaceBrush, FacePalette, FaceBrushTypes, FaceChange, FaceMade, FaceOutput, FaceUv, MaterialBrush, Neighbour};
+pub use csg::{registered_face_types, Csg, CsgBlocks, CsgComposite, HIDE_BRUSH_MADE, Face, FaceBrush, FacePalette, FaceBrushTypes, FaceChange, FaceMade, FaceOutput, FaceUv, MaterialBrush, Neighbour};
 pub use multiplayer::{MULTIPLAYER, MULTIPLAYER_REQUESTS, Multiplayer, MultiplayerMode, MultiplayerRequest};
 pub use navigation::{NavCosts, NavEdge, NavGraph, NavIndex, NavKeeper, NavNode, NavPath, NavSearch, NavStep, StepCost};
 pub use scene2d::Scene2D;
@@ -393,9 +393,7 @@ pub fn register_components() {
     if let Err(err) = registry.add_with_defaults::<Csg>("Csg") {
         log::warn!("Csg: {err}");
     }
-    if let Err(err) = registry.add_with_defaults::<CsgShape>("CsgShape") {
-        log::warn!("CsgShape: {err}");
-    }
+    register_mesh_data(&mut registry).unwrap_or_else(|err| log::warn!("mesh data: {err}"));
     if let Err(err) = registry.add::<brush::BrushOverride>("BrushOverride") {
         log::warn!("BrushOverride: {err}");
     }
@@ -413,6 +411,22 @@ pub fn register_components() {
             log::warn!("{grid}: {err}");
         }
     }
+}
+
+/// Points, edges and faces, in files as `Points`, `EdgeTopology` and `FaceTopology`.
+fn register_mesh_data(registry: &mut okami_ecs::ComponentRegistry) -> Result<(), okami_ecs::ComponentError> {
+    use okami_geometry::{EdgeTopology, FaceTopology, Points};
+    registry.add_with_defaults::<Points>("Points")?;
+    registry.add_with_defaults::<EdgeTopology>("EdgeTopology")?;
+    registry.add_with_defaults::<FaceTopology>("FaceTopology")?;
+    // A CSG object's are its pieces' combined.
+    registry.set_worked_out_by::<Points, CsgComposite>("Points")?;
+    registry.set_worked_out_by::<EdgeTopology, CsgComposite>("EdgeTopology")?;
+    registry.set_worked_out_by::<FaceTopology, CsgComposite>("FaceTopology")?;
+    // Edited in the viewport, not typed.
+    registry.set_tool_fields("Points", &["positions", "brush", "channels"])?;
+    registry.set_tool_fields("EdgeTopology", &["edges", "brush", "channels"])?;
+    registry.set_tool_fields("FaceTopology", &["faces", "names", "brush", "channels"])
 }
 
 /// Make the `sim` module available, with the game's blocks: `game` adds

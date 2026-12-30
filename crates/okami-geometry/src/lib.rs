@@ -60,7 +60,7 @@ mod tree;
 mod world;
 
 pub use aabb::Aabb;
-pub use channel::{Channel, ChannelKind, ChannelValue, Channels};
+pub use channel::{BRUSH, Channel, ChannelKind, ChannelValue, Channels};
 pub use collider::{Collider, Flow, Hit, MAX_PART_DEPTH, Part, Placement, QueryContext, QueryFilter};
 pub use csg::{CsgCache, CsgOp, CsgPolygon, CsgPrimitive, CsgSolid, CsgTriangle, FaceId, PLANE_EPSILON, Plane, PrimitiveShape};
 pub use csg_mesh::{MeshProblem, MeshShape, SplitFaces};

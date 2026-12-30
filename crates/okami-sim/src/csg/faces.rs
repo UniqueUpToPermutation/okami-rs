@@ -37,7 +37,7 @@ use crate::{
 };
 
 use super::{
-    COMPOSITES_MADE, CompositesMade, Csg, CsgComposite, CsgShape, FaceBrush, FaceBrushTypes, FaceChange, FaceMade, FaceOutput, HIDE_BRUSH_MADE,
+    COMPOSITES_MADE, CompositesMade, Csg, CsgComposite, FaceBrush, FaceBrushTypes, FaceChange, FaceMade, FaceOutput, HIDE_BRUSH_MADE,
     MaterialBrush, MeshParts, Neighbour, both, default_material, face_of, registry, welded,
 };
 
@@ -344,8 +344,6 @@ pub struct FaceBrushes {
     #[input(requests = Faces::CHANGES)]
     pub changes: In<DataChanges<Faces>>,
     #[input]
-    pub shapes: In<Query<(CsgShape,)>>,
-    #[input]
     pub looks: In<Query<(FaceLooks,)>>,
     /// Objects whose face brushes' entities are made hidden ([`HIDE_BRUSH_MADE`]).
     #[input(requests = HIDE_BRUSH_MADE)]
@@ -369,7 +367,6 @@ impl FaceBrushes {
     pub fn new(types: FaceBrushTypes) -> Self {
         Self {
             changes: In::default(),
-            shapes: In::default(),
             looks: In::default(),
             hide: In::default(),
             made: Out::default(),
@@ -437,8 +434,6 @@ impl Block for FaceBrushes {
         if changes.deltas.is_empty() {
             return;
         }
-        let shapes = io.read(self.shapes);
-        let shapes = shapes.view();
         let world_looks = io.read(self.looks);
         let world_looks = world_looks.view();
         let hide = io.read(self.hide);
@@ -466,11 +461,7 @@ impl Block for FaceBrushes {
                 io.write(self.write_looks).remove(object);
                 continue;
             };
-            // (A child with mesh data of another kind names no faces.)
-            let name_of = |id: FaceId| {
-                let shape = data.composite.child(id.primitive).and_then(|child| shapes.get(child));
-                shape.map_or("", |(shape,)| shape.face_name(id.face)).to_owned()
-            };
+            let name_of = |id: FaceId| data.composite.face_name(id);
             let (mut looks, faces) = match delta {
                 DataDelta::Items(items) => {
                     let looks = world_looks.get(object).map(|(looks,)| (*looks.0).clone()).unwrap_or_default();

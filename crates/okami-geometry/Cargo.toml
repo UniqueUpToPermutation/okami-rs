@@ -8,5 +8,11 @@ license.workspace = true
 [dependencies]
 # Vectors and matrices: the workspace's math (WorldTransform is a glam Mat4).
 glam.workspace = true
+# Mesh data and channels are read from and written to scene files.
+serde.workspace = true
 # Triangulates a CSG face (outline and holes) once its pieces are merged.
 earcut.workspace = true
+
+[dev-dependencies]
+# Reads back what serde writes, in the tests.
+serde_json.workspace = true

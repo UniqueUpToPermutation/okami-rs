@@ -88,7 +88,41 @@ impl MeshShape {
     /// Its points, edges and faces: point `i` is vertex `i`, face `i` face `i`.
     pub fn data(&self) -> Result<MeshData, MeshDataProblem> {
         let faces: Vec<Vec<Vec<u32>>> = self.faces.iter().map(|face| vec![face.clone()]).collect();
-        MeshData::from_loops(self.vertices.clone(), &faces)
+        let mut mesh = MeshData::from_loops(self.vertices.clone(), &faces)?;
+        mesh.faces.set_names(self.names.clone());
+        Ok(mesh)
+    }
+
+    /// Face `face` pushed `distance` along its normal (pulled in if
+    /// negative), and the faces that split ([`settled`](Self::settled)).
+    /// Its corners go straight out (a box's; a wedge's bottom, its slope
+    /// tilting). But if no edge leaves it straight, as a wedge's slope, each
+    /// slides along the one edge that leaves the face there, if there is
+    /// one: the faces beside it stay in their planes. None if what's left is
+    /// no solid.
+    pub fn push(&self, face: usize, distance: f32) -> Option<(Self, SplitFaces)> {
+        let (_, normal) = self.face_frame(face)?;
+        let outline = self.faces.get(face)?;
+        let edges = self.edges();
+        // The edges that leave each corner, off the face: which way, per unit out.
+        let leaving = |&corner: &u32| -> Vec<Vec3> {
+            let other = |&[a, b]: &[usize; 2]| match corner as usize {
+                c if c == a => Some(b),
+                c if c == b => Some(a),
+                _ => None,
+            };
+            let ends = edges.iter().filter_map(other).filter(|&end| !outline.contains(&(end as u32)));
+            let ways = ends.map(|end| (self.vertices[corner as usize] - self.vertices[end]).normalize_or_zero());
+            // (One nearly along the face would take the corner far.)
+            ways.map(|way| way / way.dot(normal)).filter(|way| way.is_finite() && way.length_squared() < 100.0).collect()
+        };
+        let leaving: Vec<Vec<Vec3>> = outline.iter().map(leaving).collect();
+        let straight = leaving.iter().flatten().any(|way| way.abs_diff_eq(normal, 1e-3));
+        let moves = outline.iter().zip(leaving).map(|(&corner, ways)| {
+            let way = if let ([way], false) = (&ways[..], straight) { *way } else { normal };
+            (corner as usize, self.vertices[corner as usize] + way * distance)
+        });
+        self.moved(moves).settled().ok()
     }
 
     /// The smallest and largest corner of the box round it.

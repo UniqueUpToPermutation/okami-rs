@@ -7,13 +7,11 @@ use std::{
 };
 
 use glam::{IVec3, UVec3};
+pub use okami_geometry::BRUSH;
 use okami_geometry::{ChannelKind, ChannelValue};
 use serde::{Deserialize, Serialize};
 
 use super::VoxelCells;
-
-/// A grid's brush numbers, as a channel: its `cells`.
-pub const BRUSH: &str = "brush";
 
 /// A grid's channels, by name (all but [`BRUSH`]).
 pub type GridChannels = BTreeMap<Arc<str>, GridChannel>;
