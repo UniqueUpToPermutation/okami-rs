@@ -5,9 +5,12 @@ use std::{collections::BTreeMap, num::NonZeroU32, sync::Arc};
 /// One brush of a [`BrushSet`]: what an item with its number is.
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
-pub struct Brush {
+pub struct Brush<P = ()> {
     /// Its brush type (the game's, or a content brush), by name.
     pub kind: Arc<str>,
+    /// What this brush of its type is like (a grid's have none of their
+    /// own; a face's is its [`FaceBrush`](crate::FaceBrush)).
+    pub properties: P,
 }
 
 /// A brush set: a brush per nonzero number (a grid's `palette`:
@@ -15,9 +18,16 @@ pub struct Brush {
 /// what each of its brushes makes of the items with its number, together.
 /// Brushes are compared by value: another number for the same brush
 /// changes nothing.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct BrushSet {
-    brushes: BTreeMap<NonZeroU32, Brush>,
+#[derive(Debug, Clone, PartialEq)]
+pub struct BrushSet<P = ()> {
+    brushes: BTreeMap<NonZeroU32, Brush<P>>,
+}
+
+// (Not derived: that would ask for a default `P`.)
+impl<P> Default for BrushSet<P> {
+    fn default() -> Self {
+        Self { brushes: BTreeMap::new() }
+    }
 }
 
 impl BrushSet {
@@ -25,8 +35,15 @@ impl BrushSet {
         Self::default()
     }
 
+    /// `number` is a brush of type `kind` (0 can't be: it's none).
+    pub fn set(&mut self, number: u32, kind: &str) {
+        self.set_with(number, kind, ());
+    }
+}
+
+impl<P> BrushSet<P> {
     /// `number`'s brush (`None` for 0 or a number it doesn't have).
-    pub fn brush(&self, number: u32) -> Option<&Brush> {
+    pub fn brush(&self, number: u32) -> Option<&Brush<P>> {
         self.brushes.get(&NonZeroU32::new(number)?)
     }
 
@@ -40,10 +57,11 @@ impl BrushSet {
         self.iter().find(|(_, k)| &***k == kind).map(|(number, _)| number)
     }
 
-    /// `number` is a brush of type `kind` (0 can't be: it's none).
-    pub fn set(&mut self, number: u32, kind: &str) {
+    /// `number` is a brush of type `kind`, with `properties` (0 can't be:
+    /// it's none).
+    pub fn set_with(&mut self, number: u32, kind: &str, properties: P) {
         if let Some(number) = NonZeroU32::new(number) {
-            self.brushes.insert(number, Brush { kind: kind.into() });
+            self.brushes.insert(number, Brush { kind: kind.into(), properties });
         }
     }
 

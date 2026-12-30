@@ -85,9 +85,14 @@ impl Composite {
     /// The number of `face`'s brush in the object's palette, as its child's
     /// mesh data have it ([`BRUSH`] channel; 0: none).
     pub fn face_brush(&self, face: FaceId) -> u32 {
-        let part = usize::try_from(face.primitive).ok().and_then(|place| self.parts.get(place));
-        let brushes = part.and_then(|part| part.shape.mesh.faces.channels.get::<u32>(BRUSH));
+        let brushes = self.channels(face).and_then(|channels| channels.get::<u32>(BRUSH));
         brushes.and_then(|brushes| brushes.get(face.face as usize)).copied().unwrap_or(0)
+    }
+
+    /// The channels of the shape `face` is of, by the face's number there.
+    pub fn channels(&self, face: FaceId) -> Option<&Channels> {
+        let part = self.parts.get(usize::try_from(face.primitive).ok()?)?;
+        Some(&part.shape.mesh.faces.channels)
     }
 
     /// The child at `place`.
@@ -100,6 +105,13 @@ impl Composite {
 /// [`FaceTopology`] is polygon `i` of the solid.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CsgComposite(Arc<Composite>);
+
+impl CsgComposite {
+    /// Whether it's the very same one (then it's equal).
+    pub fn is(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
 
 impl std::ops::Deref for CsgComposite {
     type Target = Composite;

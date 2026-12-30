@@ -1,9 +1,9 @@
 # Data components, brush sets, CSG
 
-Decided, 2026-12-30 (§6): steps 1–6 built. One model under the voxel and pixel
+Decided, 2026-12-30 (§6): steps 1–7 built. One model under the voxel and pixel
 brushes ([brushes](brushes.md), [2d](2d.md)), the content brushes
 ([content-brushes](content-brushes.md)) and the CSG face brushes
-([csg](csg.md)), which today are two separate runtimes.
+([csg](csg.md)), which were two separate runtimes until step 7.
 
 ## Owner's model (2026-12-29)
 
@@ -119,17 +119,21 @@ mustn't count on two.
 pub trait Data { type View; type Item; /* brushes, number, numbered, diff, near(item, reach), key(item) */ }
 
 pub enum DataDelta<I> { All, Items(Vec<ItemChange<I>>), Gone }
-enum Over { Item { reach: u32 }, Chunk }          // what one run covers; All comes with step 7
-pub enum Output { Keep, Replace(Vec<MadeEntity>) }   // a face's look too, with step 7
+enum Over { Item { reach: u32 }, Chunk }          // what one run of a grid's covers
+pub enum Output { Keep, Replace(Vec<MadeEntity>) }
+pub enum FaceOutput { Keep, Replace(FaceMade) }      // a face's look too
 
-pub struct BrushSet { brushes: BTreeMap<NonZeroU32, Brush> }   // the assignment
-pub struct Brush { kind: Arc<str> }               // properties: with the `Csg`'s palette (step 6)
+pub struct BrushSet<P = ()> { brushes: BTreeMap<NonZeroU32, Brush<P>> }   // the assignment
+pub struct Brush<P = ()> { kind: Arc<str>, properties: P }   // a face's: its `FaceBrush`
 ```
 
 - **Set brushes and global brushes are one type of thing**, registered with
   or without a number in a set. Today's `voxel_brush` and
   `pixel_brush_type` are set brushes over `Item`; `chunk_generator` is a
-  global one over `Chunk`; the CSG collider becomes a global one over `All`.
+  global one over `Chunk`; the CSG collider and
+  meshes are global ones over all of an object's faces (`MadeKey::AllFaces`),
+  blocks of the engine's: games can't register one over faces yet, as nothing
+  has asked.
 - **The frame delta is `Made`, keyed** by entity and `MadeKey`. No two
   brushes share a key, so a union can't conflict: a global brush's has its
   name, and a set brush's is its item, which has one number. (The plan was to
@@ -166,14 +170,15 @@ each point needn't look around; a fence's joints must).
 Only the matching **items** run again, not every item with that number,
 unless the brush is over `All`.
 
-**One keeper, generic over `Data`** (`DataKeeper`), replaces `GridKeeper` and half of
-`CsgKeeper`. It compares the data with `Heard<D>` in the world, as
+**One keeper, generic over `Data`** (`Keeping`), replaces `GridKeeper` and half of
+`CsgKeeper`. `DataKeeper` feeds it from the world; `face keeper` from the
+composites of this very step, which aren't there yet. It compares the data with `Heard<D>` in the world, as
 `GridKeeper` did, so a world gone back to makes nothing twice.
 
 ## 4. CSG
 
 ```text
-CsgShape ─▶ shape data ─▶ csg composer ─▶ mesh keeper ─▶ face, edge, point brushes ─▶ spawner
+CsgShape ─▶ shape data ─▶ csg composer ─▶ face keeper ─▶ face, edge, point brushes ─▶ spawner
 (child)    Points, Edges,   the same three   triggers       global: collider             face looks ─▶ one mesh
            Faces, brush     on the Csg                                                                 per material
 ```
@@ -221,8 +226,7 @@ CsgShape ─▶ shape data ─▶ csg composer ─▶ mesh keeper ─▶ face, e
   - **A face's number is its mesh data's `brush` channel**, as a grid's
     cells', set from `faces` by `shape data` and carried to the composite; a
     child of plain mesh data may have one too.
-  - **Brushes are compared by value** (from step 7, when each face's is kept),
-    so renumbering triggers nothing. A number the palette lacks draws the
+  - **Brushes are compared by value**, so renumbering triggers nothing. A number the palette lacks draws the
     default material, with a warning.
   - **A child pasted or moved into another `Csg` takes its brushes along**:
     the editor finds or adds the same entries there and renumbers its faces.
@@ -235,8 +239,15 @@ CsgShape ─▶ shape data ─▶ csg composer ─▶ mesh keeper ─▶ face, e
     converted by hand in the same change.
 - **Looks stay merged into one mesh per material**, so draw calls don't grow.
 - **What improves**: moving one box remakes only the brushes on faces it
-  touched. Today every lamp in the object is despawned and made again. The
-  collider and changed meshes are still built whole.
+  touched. Until step 7 every lamp in the object was despawned and made again.
+  An object's collider and meshes are still built whole, the collider only
+  when a shape or the layers change, the meshes when a shape or a look does.
+- **A face has changed** when its outline or holes have (compared corner by
+  corner, to 1e-8, from any corner on, leaving out corners along a straight
+  edge: a neighbour's), or a value in a channel. Nothing is kept of a place:
+  a child taken out shifts those after it, whose brushes run again.
+- **How each face is drawn is kept on the object** (`FaceLooks`), so a face
+  whose brush didn't run, or kept what it made, is drawn as it was.
 - **Fixed on the way**: a face's index was a `u8`, so past 256 a mesh
   primitive's faces took each other's brushes. It's a `u32`.
 - **No nesting** (owner, again 2026-12-30): a `Csg` under another isn't part
@@ -270,7 +281,7 @@ Each is one pull request into okami-rs, and the engine works after each.
    paste, reparent; *Make unique*), the Brush Palette showing the object's
    entries, both scenes converted. *Done when:* golden images are unchanged,
    and a child moved between objects keeps its looks.
-7. **Face brushes on the common runtime.** Face `Data`, looks,
+7. **Face brushes on the common runtime** (built, 2026-12-30). Face `Data`, looks,
    the collider as a global brush; `CsgKeeper` and `CsgMade` go. *Done when:*
    as 5, and a new test: moving one box leaves a distant lamp's entity alive.
    The riskiest step: the editor (`pick`, `hide made`) reads `CsgMade`.

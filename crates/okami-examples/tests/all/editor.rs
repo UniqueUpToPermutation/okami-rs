@@ -763,7 +763,7 @@ fn csg_brush_mode_hides_what_faces_made(session: &mut Session) {
     let centre = Vec2::new(WIDTH as f32 / 2.0, HEIGHT as f32 / 2.0);
     let crates = |session: &Session| -> Vec<bool> {
         let world = session.world();
-        let made: Vec<_> = world.entities().filter(|&e| world.get::<okami_sim::CsgMade>(e).is_some_and(|m| m.by_brush)).collect();
+        let made: Vec<_> = world.entities().filter(|&e| world.get::<okami_sim::brush::BrushMade>(e).is_some_and(|m| matches!(m.key, okami_sim::brush::MadeKey::Face { .. }))).collect();
         made.into_iter().map(|e| world.get::<Hidden>(e).is_some()).collect()
     };
     let mut with = render_until_drawn(session);

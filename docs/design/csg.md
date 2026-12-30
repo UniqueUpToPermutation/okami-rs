@@ -128,6 +128,11 @@ okami-geometry, plain data (glam), no ECS:
 
 ## 4. Face brushes (okami-sim)
 
+(As planned at first. Since 2026-12-30 faces are data like grids, on their
+runtime: [data-and-brushes](data-and-brushes.md) §3, §4. Below, `csg keeper` is
+now `face keeper`, `face brushes`, `csg meshes` and `csg collider`, and
+`CsgMade` is `BrushMade` with `MadeKey::Face` or `AllFaces`.)
+
 The brush runtime as voxel grids have it, with faces for cells:
 
 ```text
@@ -278,7 +283,7 @@ Tangents from the projection, for normal maps.
   `op` `union`/`intersect`/`subtract`). Face brushes are
   `FaceBrush::Material(MaterialBrush { material, emit, uv: FaceUv {
   scale, offset, rotation } })`, written `{ type = "material", ... }`.
-- (Three blocks since 2026-12-30, `CsgBlocks`: [data-and-brushes](data-and-brushes.md) §4.)
+- (Six blocks since 2026-12-30, `CsgBlocks`: [data-and-brushes](data-and-brushes.md) §4.)
   **One block, `csg keeper`** (`CsgKeeper`), not yet a `CsgBlocks`
   composite: game face brush types (step 4) will add the collector and a
   block per type beside it. It's in `SimParallel` and in
@@ -350,7 +355,8 @@ Tangents from the projection, for normal maps.
   `FaceMade::drawn(brush)`, `hidden()` (not drawn, still collides),
   `default()` (the checker), `.with(entity)`. Its entities go under the
   object (a `parent` naming another of the same face's), marked
-  `CsgMade`, and are made again with the object.
+  `BrushMade`, and are made again when the face or one beside it changes
+  (until 2026-12-30: with the object).
 - **No per-type blocks**, unlike the voxel brushes and unlike §4's
   diagram: the keeper calls the types itself, as `ContentBrushes` does
   content brush types. The object is rebuilt whole and its meshes need
@@ -452,15 +458,15 @@ Tangents from the projection, for normal maps.
   pass leave them out (not picked; their editor icons, sprites on them,
   go too); `Frame` leaves hidden lights out. Nothing else reads it: they
   run and collide as before.
-- `CsgMade { object, by_brush }`: `by_brush` on what face brush types
-  made, not on the object's meshes or collider.
+- `MadeKey::Face` (in `BrushMade`) is on what face brush types made, not on
+  the object's meshes or collider (`AllFaces`).
 - The editor's `hide made` block: brush mode on and a CSG object selected
   (or a primitive of one, found by its place in the file: the selection
-  marks come a step after an edit's new scene), its `by_brush` entities
+  marks come a step after an edit's new scene), those entities
   get `Hidden`; off, or the selection elsewhere, they lose it (only in a
   tab's current scene: an edit's old one, still shown, keeps them).
 - No flicker on a rebuild (a gizmo drag, an edit): `hide made` names the
-  objects to the `csg keeper` (`HIDE_BRUSH_MADE`, provided only in the
+  objects to `face brushes` (`HIDE_BRUSH_MADE`, provided only in the
   editor), which makes their face brushes' entities `Hidden` as it makes
   them. Marking them a step later showed them for a frame or two.
 - `paint_sets { base: csg }` with a CSG object selected: the page doesn't
@@ -509,7 +515,7 @@ has `Hidden`. Editor state, never written to the file.
 
 ### Geometry editing (a CSG selected, brush mode on)
 
-- **What the face brushes made is hidden**: every `CsgMade` entity but
+- **What the face brushes made is hidden**: every entity they made, not
   the object's meshes (a lamp's light, grass tufts) gets `Hidden` while
   brush mode is on, and loses it when it's turned off or the selection
   leaves the object. The meshes (the geometry) stay drawn.

@@ -16,11 +16,14 @@ use okami_visual::Transform;
 use okami_ecs::{Component, Despawn, DynamicStore, DynamicValue, Entity, Parent, Query, Spawn, Store};
 use serde::{Deserialize, Serialize};
 
+use crate::csg::Faces;
+
 use super::{Cause, Data, DataChanges, Dim, Pixels, Voxels};
 
 /// What a description replaces: a cell's brush's, or a chunk's (by its
 /// generator's name and the grid's chunk coordinate); a voxel grid's or a
-/// pixel grid's (the key says its dimension). No two brushes have the same
+/// pixel grid's (the key says its dimension); or a CSG object's face's, or
+/// what's made of all its faces. No two brushes have the same
 /// one, so what they make can't clash: a global brush's has its name, and
 /// a set brush's is its item, which has one number.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -31,9 +34,23 @@ pub enum MadeKey {
     Pixel(IVec2),
     /// A pixel grid's chunk.
     PixelChunk { generator: Arc<str>, chunk: IVec2 },
+    /// A CSG object's face: face `face` of the child at place `child`
+    /// ([`Composite::child`](crate::csg::Composite::child)), all its pieces
+    /// together. The same after the object is combined again, and in every
+    /// program playing.
+    Face { child: u32, face: u32 },
+    /// All of a CSG object's faces, by a global brush's name: its meshes, its
+    /// collider.
+    AllFaces { brush: Arc<str> },
 }
 
 impl MadeKey {
+    /// Whether it's of what a brush on a CSG object's faces makes, its
+    /// meshes and collider too.
+    pub fn is_faces(&self) -> bool {
+        Faces::made(self)
+    }
+
     /// The cell, if it's a brush's (a pixel's at z = 0).
     pub fn cell(&self) -> Option<IVec3> {
         match self {
@@ -183,7 +200,7 @@ impl Block for BrushOutputLinks {
     }
 }
 
-/// On every entity a brush made: which grid, which brush or chunk
+/// On every entity a brush made: which grid (or CSG object), which brush or chunk
 /// (`key`), and the brush's own name for it. How the spawner finds what
 /// to replace, and the editor what a brush made. On an override entity
 /// ([`BrushOverride`]), `written` lists the component types the spawner
@@ -200,6 +217,10 @@ impl Component for BrushMade {
     const MADE: bool = true;
 
     fn made_from(&self) -> Option<(Entity, String)> {
+        // (Not told apart: nothing changes or refers to an object's meshes.)
+        if matches!(self.key, MadeKey::AllFaces { .. }) {
+            return None;
+        }
         Some((self.grid, format!("{:?} {}", self.key, self.name)))
     }
 
@@ -280,6 +301,8 @@ impl From<BrushOverride> for OverrideFile {
             MadeKey::Pixel(cell) => (Some(cell.to_array().to_vec()), None, None),
             MadeKey::Chunk { generator, chunk } => (None, Some(chunk.to_array().to_vec()), Some(generator.to_string())),
             MadeKey::PixelChunk { generator, chunk } => (None, Some(chunk.to_array().to_vec()), Some(generator.to_string())),
+            // (Files have no overrides of what faces make.)
+            MadeKey::Face { .. } | MadeKey::AllFaces { .. } => (None, None, None),
         };
         Self { cell, chunk, generator, name: o.name }
     }
@@ -292,7 +315,7 @@ impl From<BrushOverride> for OverrideFile {
 /// given the brush's components but those it has of its own (its parent
 /// too). A `Remove` (a cell erased or repainted) despawns what its brush
 /// made, unless a description for it comes the same step (a repaint);
-/// a grid's `VoxelGrid` gone despawns all it made. At the end of the
+/// a grid's `VoxelGrid` (or an object's `Csg`) gone despawns all it made. At the end of the
 /// step, like every write: a removed brush's entities are still there
 /// while it reacts.
 #[derive(Ports, Default)]
@@ -301,6 +324,8 @@ pub struct BrushSpawner {
     pub changes: In<DataChanges<Voxels>>,
     #[input(requests = <Pixels as Dim>::CHANGES)]
     pub pixel_changes: In<DataChanges<Pixels>>,
+    #[input(requests = Faces::CHANGES)]
+    pub face_changes: In<DataChanges<Faces>>,
     /// Every block's descriptions (linked by [`BrushOutputLinks`]).
     #[input(merge = Drain, take)]
     pub made: In<BrushOutputs>,
@@ -331,12 +356,20 @@ pub struct BrushSpawner {
 #[okami_block::block]
 impl Block for BrushSpawner {
     fn process(&mut self, io: &Io) {
-        let (voxels, pixels) = (io.read(self.changes), io.read(self.pixel_changes));
+        let (voxels, pixels, faces) = (io.read(self.changes), io.read(self.pixel_changes), io.read(self.face_changes));
         let made = io.take(self.made).take();
         let mut removed: Vec<(Entity, MadeKey)> = removed_keys(&voxels);
         removed.extend(removed_keys(&pixels));
-        let cleared: HashSet<Entity> = voxels.gone().chain(pixels.gone()).collect();
-        if made.is_empty() && removed.is_empty() && cleared.is_empty() {
+        removed.extend(removed_keys(&faces));
+        // By its kind of data: an entity may have others left.
+        let (no_voxels, no_pixels, no_faces): (HashSet<_>, HashSet<_>, HashSet<_>) =
+            (voxels.gone().collect(), pixels.gone().collect(), faces.gone().collect());
+        let cleared = |source: Entity, key: &MadeKey| {
+            (no_voxels.contains(&source) && Voxels::made(key))
+                || (no_pixels.contains(&source) && Pixels::made(key))
+                || (no_faces.contains(&source) && Faces::made(key))
+        };
+        if made.is_empty() && removed.is_empty() && no_voxels.is_empty() && no_pixels.is_empty() && no_faces.is_empty() {
             return;
         }
         // What each key made, from the world as the step began.
@@ -347,7 +380,7 @@ impl Block for BrushSpawner {
         let mut by_key: HashMap<(Entity, &MadeKey), Vec<Entity>> = HashMap::new();
         let mut gone: Vec<Entity> = Vec::new();
         for (entity, (mark,)) in existing.iter() {
-            if cleared.contains(&mark.grid) {
+            if cleared(mark.grid, &mark.key) {
                 gone.push(entity);
             } else {
                 by_key.entry((mark.grid, &mark.key)).or_default().push(entity);
@@ -395,7 +428,7 @@ impl Block for BrushSpawner {
             }
         };
         for (i, m) in made.into_iter().enumerate() {
-            if last.get(&(m.grid, m.key.clone())) != Some(&i) || cleared.contains(&m.grid) {
+            if last.get(&(m.grid, m.key.clone())) != Some(&i) || cleared(m.grid, &m.key) {
                 continue;
             }
             let mut named: HashMap<String, (Entity, bool)> = HashMap::new();
@@ -408,7 +441,7 @@ impl Block for BrushSpawner {
             }
             for (&(grid, key, name), &o) in &overridden {
                 if grid == m.grid && *key == m.key && !named.contains_key(name) && self.warned.insert(o) {
-                    log::warn!("voxels: an override of `{name}` at {key:?}, which its brush doesn't make: it does nothing");
+                    log::warn!("brushes: an override of `{name}` at {key:?}, which its brush doesn't make: it does nothing");
                 }
             }
             for entity in m.entities {

@@ -24,43 +24,42 @@
 //! The object's **palette** numbers its face brushes, as a grid's does; its
 //! children's faces say a number of it (the mesh data's [`BRUSH`](crate::brush::BRUSH) channel).
 //!
-//! Three blocks ([`CsgBlocks`], `csg`): `shape data` works out each
+//! Its blocks ([`CsgBlocks`], `csg`): `shape data` works out each
 //! [`CsgShape`]'s points, edges and faces; `csg composer` combines an
 //! object's children into one mesh, on the object ([`CsgComposite`]), again
-//! when one changes ([`compose`]); and [`CsgKeeper`] (`csg keeper`) reads
-//! that, runs the face brushes and makes **one mesh per material**:
-//! entities under the object marked [`CsgMade`], each a `MeshDraw` of a
-//! mesh made in code (inserted into the registry, mailed to the renderer
-//! through content). A face with no brush is drawn in the engine's
-//! default material (the checker), so nothing goes missing. Every face,
-//! drawn or not, is in the object's **collider**: one triangle mesh
-//! ([`CollisionMesh`]) on another entity under it, on the object's
-//! `layers`.
+//! when one changes ([`compose`]); and the brushes run on that ([`faces`]):
+//! only those on faces that changed, or beside one that did. A face with no
+//! brush is drawn in the engine's default material (the checker), so nothing
+//! goes missing. All an object's faces of one material are **one mesh**, an
+//! entity under it, and every face, drawn or not, is in its **collider**, one
+//! triangle mesh ([`CollisionMesh`](okami_visual::okami_asset::CollisionMesh)) on another. What brushes made, these too,
+//! is marked [`BrushMade`](crate::brush::BrushMade), as a grid's.
 
 pub mod compose;
+pub mod faces;
 
 pub use compose::{COMPOSITES_MADE, Composite, CompositesMade, CsgComposer, CsgComposite, SHAPES_MADE, SOURCE_CHILD, SOURCE_FACE, ShapeData, ShapeMade, ShapesMade};
+pub use faces::{CsgCollider, CsgMeshes, FaceBrushes, FaceData, FaceKeeper, FaceLooks, Faces, LOOKS_MADE, LooksMade};
 
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
-    sync::{Arc, Mutex},
+    collections::{BTreeMap, HashMap},
+    sync::Arc,
 };
 
-use crate::{Collider, ColliderShape, layers::CollisionLayers, brush::{ContentTypeInfo, MadeEntity}};
+use crate::{layers::CollisionLayers, brush::{ContentTypeInfo, MadeEntity}};
 
 use glam::{Mat4, Vec2, Vec3};
-use okami_block::{Block, In, Io, Out, Outbox, Ports, Registrar, Tag};
-use okami_ecs::{Changed, Component, Despawn, DynamicStore, Entity, Hidden, Parent, Query, Spawn, Store};
-use okami_geometry::{CsgCache, CsgOp, CsgPrimitive, CsgSolid, FaceId, MeshShape, PrimitiveShape};
+use okami_block::{Block, Ports, Registrar, Tag};
+use okami_ecs::{Changed, Component, Entity};
+use okami_geometry::{ChannelValue, Channels, CsgCache, CsgOp, CsgPrimitive, CsgSolid, MeshShape, PrimitiveShape};
 use okami_visual::{
     Transform,
     okami_asset::{
-        Asset, CollisionMesh, ContentPort, LoadRequest, Material, Mesh, Resource,
+        ContentPort, Material, Resource,
         import::engine::DEFAULT_MATERIAL,
         mesh::{MeshData, Vertex},
         registry,
     },
-    static_mesh::MeshDraw,
 };
 use serde::{Deserialize, Serialize};
 
@@ -331,6 +330,16 @@ pub enum FaceBrush {
     Game { kind: String, properties: toml::Table },
 }
 
+impl FaceBrush {
+    /// Its type's name.
+    pub fn kind(&self) -> &str {
+        match self {
+            FaceBrush::Material(_) => "material",
+            FaceBrush::Game { kind, .. } => kind,
+        }
+    }
+}
+
 impl TryFrom<toml::Table> for FaceBrush {
     type Error = String;
 
@@ -442,6 +451,43 @@ pub struct Face<'a> {
     pub area: f32,
     /// Its middle (by area).
     pub centre: Vec3,
+    /// Why its brush runs.
+    pub change: FaceChange,
+    /// The faces across an edge from it (none for a type of reach 0).
+    pub neighbours: &'a [Neighbour],
+    /// Its shape's channels, and its number there.
+    channels: Option<(&'a Channels, u32)>,
+}
+
+impl Face<'_> {
+    /// Its value in the channel `name` (none: no such channel, or of
+    /// another type).
+    pub fn value<T: ChannelValue>(&self, name: &str) -> Option<T> {
+        let (channels, face) = self.channels?;
+        channels.get::<T>(name)?.get(face as usize).copied()
+    }
+}
+
+/// Why a face's brush runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum FaceChange {
+    /// It's new, or it was given this brush.
+    Created,
+    /// Its outline, or a value it has in a channel, is another.
+    Changed,
+    /// A face within its type's reach changed.
+    Touched,
+}
+
+/// A face across an edge from another.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Neighbour {
+    /// The primitive whose face it is.
+    pub primitive: Entity,
+    pub name: String,
+    pub normal: Vec3,
+    /// Its brush's type (none: no brush).
+    pub brush: Option<Arc<str>>,
 }
 
 /// What a face brush type makes of a face: how the face is drawn (or not),
@@ -480,12 +526,28 @@ impl FaceMade {
     }
 }
 
-type FaceFn = Arc<dyn Fn(&toml::Table, &Face<'_>) -> Result<FaceMade, String> + Send + Sync>;
+/// What a face brush answers when it runs.
+#[derive(Debug)]
+pub enum FaceOutput {
+    /// How it's drawn and what it made before stay as they are.
+    Keep,
+    /// This, in place of those.
+    Replace(FaceMade),
+}
 
-/// The game's face brush types, by name: given to [`CsgKeeper`].
+impl From<FaceMade> for FaceOutput {
+    fn from(made: FaceMade) -> Self {
+        Self::Replace(made)
+    }
+}
+
+type FaceFn = Arc<dyn Fn(&toml::Table, &Face<'_>) -> Result<FaceOutput, String> + Send + Sync>;
+
+/// The game's face brush types, by name: given to [`FaceBrushes`].
 #[derive(Clone, Default)]
 pub struct FaceBrushTypes {
-    types: HashMap<String, FaceFn>,
+    /// Each one's reach, and what it does.
+    types: HashMap<String, (u32, FaceFn)>,
     /// Each type's properties' defaults, for editors.
     defaults: std::collections::BTreeMap<String, crate::brush::content::TypeDefaults>,
 }
@@ -498,11 +560,23 @@ impl std::fmt::Debug for FaceBrushTypes {
 
 impl FaceBrushTypes {
     /// A type named `name`: its properties read as `P` (missing ones its
-    /// default's), `make` what it makes of a face.
+    /// default's), `make` what it makes of a face, again when that or one
+    /// across an edge from it changes.
     pub fn add<P: serde::Serialize + serde::de::DeserializeOwned + Default + 'static>(
         &mut self,
         name: &str,
         make: impl Fn(&P, &Face<'_>) -> FaceMade + Send + Sync + 'static,
+    ) -> &mut Self {
+        self.add_output(name, 1, move |p: &P, face| make(p, face).into())
+    }
+
+    /// As [`add`](Self::add), run when a face within `reach` changes (0: only
+    /// its own), and answering with what to make or to keep what it made.
+    pub fn add_output<P: serde::Serialize + serde::de::DeserializeOwned + Default + 'static>(
+        &mut self,
+        name: &str,
+        reach: u32,
+        run: impl Fn(&P, &Face<'_>) -> FaceOutput + Send + Sync + 'static,
     ) -> &mut Self {
         let read = move |properties: &toml::Table, face: &Face<'_>| {
             let p = if properties.is_empty() {
@@ -510,9 +584,9 @@ impl FaceBrushTypes {
             } else {
                 P::deserialize(toml::Value::Table(properties.clone())).map_err(|e| e.to_string())?
             };
-            Ok(make(&p, face))
+            Ok(run(&p, face))
         };
-        self.types.insert(name.to_owned(), Arc::new(read));
+        self.types.insert(name.to_owned(), (reach, Arc::new(read)));
         self.defaults.insert(name.to_owned(), crate::brush::content::defaults_of::<P>());
         self
     }
@@ -528,6 +602,11 @@ impl FaceBrushTypes {
                 layer_fields: d.layer_fields.clone(),
             })
             .collect()
+    }
+
+    /// Each type's reach.
+    fn reaches(&self) -> HashMap<Arc<str>, u32> {
+        self.types.iter().map(|(name, (reach, _))| (name.as_str().into(), *reach)).collect()
     }
 
     /// The types' names.
@@ -549,31 +628,11 @@ pub(crate) fn note_face_types(types: Vec<ContentTypeInfo>) {
     *REGISTERED_FACES.lock().unwrap_or_else(|p| p.into_inner()) = types;
 }
 
-/// The CSG objects whose face brushes' entities [`CsgKeeper`] makes
+/// The CSG objects whose face brushes' entities [`FaceBrushes`] makes
 /// [`Hidden`] as it makes them (the scene editor's brush mode, csg.md §9:
 /// provided by its `hide made` block, so a rebuild never shows them for a
 /// frame). Nothing provides it in a game: nothing hidden.
 pub const HIDE_BRUSH_MADE: Tag<Vec<Entity>> = Tag::named("okami_sim::csg::hide_brush_made");
-
-/// On an entity [`CsgKeeper`] made for a CSG object: made again whenever
-/// the object is, never written to a scene file.
-#[derive(Debug, Clone, PartialEq)]
-pub struct CsgMade {
-    pub object: Entity,
-    /// Made by a face brush (a lamp's light, grass tufts), not the object's
-    /// own meshes or collider: what the scene editor's brush mode hides
-    /// (csg.md §9).
-    pub by_brush: bool,
-}
-
-impl Component for CsgMade {
-    // (Not told apart: nothing refers to one of an object's meshes.)
-    const MADE: bool = true;
-
-    fn map_entities(&mut self, map: &mut dyn FnMut(Entity) -> Entity) {
-        self.object = map(self.object);
-    }
-}
 
 /// An object's faces by brush: the triangles of each material.
 #[derive(Default)]
@@ -590,10 +649,6 @@ impl MeshParts {
         self.data.indices.extend([base, base + 1, base + 2]);
     }
 }
-
-/// The registry's requests for assets of a kind, sent through an outbox
-/// (a [`ContentPort`] that queues them).
-type Queued<T> = (ContentPort<T>, Arc<Mutex<Vec<LoadRequest<T>>>>);
 
 /// The CSG objects' blocks (see the [module docs](self)): a composite in a
 /// Parallel phase with an ECS (the sim's, the play's, the editor's).
@@ -612,8 +667,8 @@ impl Ports for CsgBlocks {
     fn register_ports(&mut self, _r: &mut Registrar<'_>) {}
 
     fn doc(&self) -> &'static str {
-        "CSG objects: works out each shape's mesh data, combines an object's into one mesh, and makes what its faces' \
-         brushes say, the meshes drawn and the collider."
+        "CSG objects: works out each shape's mesh data, combines an object's into one mesh, and runs the brushes on \
+         its faces: what they make, the meshes drawn and the collider. (The brush spawner makes it.)"
     }
 }
 
@@ -627,271 +682,28 @@ impl Block for CsgBlocks {
     fn register(&mut self, r: &mut Registrar) {
         r.child("shape data", ShapeData::default());
         r.child("csg composer", CsgComposer::default());
-        r.child("csg keeper", CsgKeeper::new(self.types.clone()));
+        r.child("face keeper", FaceKeeper::new(&self.types));
+        r.child("face brushes", FaceBrushes::new(self.types.clone()));
+        r.child("csg meshes", CsgMeshes::default());
+        r.child("csg collider", CsgCollider::default());
     }
 }
 
-/// Finishes CSG objects: their composites' faces brushed, drawn and
-/// collided with, again whenever an object is composed again, or its [`Csg`]
-/// (its palette) changes.
-#[derive(Ports)]
-pub struct CsgKeeper {
-    #[input]
-    pub objects_changed: In<Changed<Csg>>,
-    #[input(requests = COMPOSITES_MADE)]
-    pub composed: In<CompositesMade>,
-    #[input]
-    pub objects: In<Query<(Csg, Option<CsgComposite>)>>,
-    #[input]
-    pub shapes: In<Query<(CsgShape,)>>,
-    #[input]
-    pub made: In<Query<(CsgMade,)>>,
-    /// Objects whose face brushes' entities are made hidden ([`HIDE_BRUSH_MADE`]).
-    #[input(requests = HIDE_BRUSH_MADE)]
-    pub hide: In<Vec<Entity>>,
-    #[output(initial = Spawn::derived())]
-    pub spawn: Out<Spawn>,
-    #[output(initial = Store::derived())]
-    pub hidden: Out<Store<Hidden>>,
-    #[output(initial = Despawn::derived())]
-    pub despawn: Out<Despawn>,
-    #[output(initial = Store::derived())]
-    pub parents: Out<Store<Parent>>,
-    #[output(initial = Store::derived())]
-    pub transforms: Out<Store<Transform>>,
-    #[output(initial = Store::derived())]
-    pub marks: Out<Store<CsgMade>>,
-    #[output(initial = Store::derived())]
-    pub draws: Out<Store<MeshDraw>>,
-    #[output(initial = Store::derived())]
-    pub colliders: Out<Store<Collider>>,
-    /// The components of what face brush types made (`Transform`s go
-    /// through `transforms`, typed).
-    #[output(initial = DynamicStore::derived())]
-    pub components: Out<DynamicStore>,
-    /// The meshes made, to content (which mails them to the renderer).
-    #[outbox(requests = Mesh::LOAD)]
-    pub meshes: Outbox<LoadRequest<Mesh>>,
-    /// The colliders' triangles, to content (which says when they're
-    /// released).
-    #[outbox(requests = CollisionMesh::LOAD)]
-    pub collision_meshes: Outbox<LoadRequest<CollisionMesh>>,
-    /// The default material's load.
-    #[outbox(requests = Material::LOAD)]
-    pub materials: Outbox<LoadRequest<Material>>,
-    /// The game's face brush types.
-    #[state]
-    types: FaceBrushTypes,
-    /// Faces whose brush failed, said once (object, type).
-    #[state]
-    warned: std::collections::HashSet<(Entity, String)>,
-    /// Builds so far: each build's meshes have paths of their own.
-    #[state]
-    builds: u64,
-    #[state]
-    default_material: Option<Resource<Material>>,
-    /// The registry's requests, sent through the outboxes.
-    #[state]
-    mesh_port: Queued<Mesh>,
-    #[state]
-    material_port: Queued<Material>,
-    #[state]
-    collision_port: Queued<CollisionMesh>,
-}
-
-fn queued<T: Asset>() -> Queued<T> {
-    let queue: Arc<Mutex<Vec<LoadRequest<T>>>> = Arc::default();
-    let sink = queue.clone();
-    (ContentPort::from_fn(move |request| sink.lock().unwrap_or_else(|p| p.into_inner()).push(request)), queue)
-}
-
-impl Default for CsgKeeper {
-    fn default() -> Self {
-        Self::new(FaceBrushTypes::default())
-    }
-}
-
-impl CsgKeeper {
-    /// With the game's face brush types.
-    pub fn new(types: FaceBrushTypes) -> Self {
-        Self {
-            objects_changed: In::default(),
-            composed: In::default(),
-            objects: In::default(),
-            shapes: In::default(),
-            made: In::default(),
-            hide: In::default(),
-            spawn: Out::default(),
-            hidden: Out::default(),
-            despawn: Out::default(),
-            parents: Out::default(),
-            transforms: Out::default(),
-            marks: Out::default(),
-            draws: Out::default(),
-            colliders: Out::default(),
-            components: Out::default(),
-            meshes: Outbox::default(),
-            collision_meshes: Outbox::default(),
-            materials: Outbox::default(),
-            types,
-            warned: Default::default(),
-            builds: 0,
-            default_material: None,
-            mesh_port: queued(),
-            material_port: queued(),
-            collision_port: queued(),
-        }
-    }
-}
-
-#[okami_block::block]
-impl Block for CsgKeeper {
-    fn process(&mut self, io: &Io) {
-        let objects = io.read(self.objects);
-        let objects = objects.view();
-        let shapes = io.read(self.shapes);
-        let shapes = shapes.view();
-
-        let composed = io.read(self.composed);
-        let dirty: BTreeSet<Entity> = both(&io.read(self.objects_changed)).chain(composed.0.keys().copied()).collect();
-        if dirty.is_empty() {
-            return;
-        }
-
-        // What was made for them goes; they're made again below.
-        let made = io.read(self.made);
-        let mut despawn = io.write(self.despawn);
-        for (e, (mark,)) in made.view().iter() {
-            if dirty.contains(&mark.object) {
-                despawn.despawn(e);
-            }
-        }
-
-        let mut spawn = io.write(self.spawn);
-        let mut parents = io.write(self.parents);
-        let mut transforms = io.write(self.transforms);
-        let mut marks = io.write(self.marks);
-        let mut draws = io.write(self.draws);
-        let mut colliders = io.write(self.colliders);
-        let mut components = io.write(self.components);
-        for object in dirty {
-            let Some((csg, was)) = objects.get(object) else { continue };
-            // As composed this step, else as the world has it.
-            let composite = match composed.0.get(&object) {
-                Some(composite) => composite.as_ref(),
-                None => was,
-            };
-            let Some(composite) = composite else { continue };
-            let solid = &composite.solid;
-            let triangles = solid.triangles();
-            self.builds += 1;
-
-            // The collider: every face, drawn or not.
-            let (vertices, indices) = welded(&triangles);
-            if !indices.is_empty() {
-                let path = format!("csg:{}/{}/collider", object.to_bits(), self.builds);
-                match CollisionMesh::insert(registry(), &self.collision_port.0, &path, vertices, indices) {
-                    Ok(mesh) => {
-                        let id = spawn.spawn();
-                        parents.set(id, Parent::new(object));
-                        transforms.set(id, Transform::IDENTITY);
-                        marks.set(id, CsgMade { object, by_brush: false });
-                        let shape = ColliderShape::Mesh { mesh };
-                        colliders.set(id, Collider { shape, offset: Vec3::ZERO, layers: csg.layers, mask: csg.mask });
-                    }
-                    Err(err) => log::warn!("csg: object {object:?}'s collider: {err}"),
-                }
-            }
-
-            // Each face's look, by its brush; game types make entities too.
-            let mut looks: HashMap<FaceId, Option<MaterialBrush>> = HashMap::new();
-            for (id, polygons) in solid.faces() {
-                let Some(child) = composite.child(id.primitive) else { continue };
-                // (A child with mesh data of another kind names no faces.)
-                let shape = shapes.get(child).map(|(shape,)| shape);
-                let name = shape.map_or("", |shape| shape.face_name(id.face));
-                let number = Some(composite.face_brush(id)).filter(|&number| number != 0).unwrap_or(csg.brush);
-                let brush = csg.palette.get(number);
-                if brush.is_none() && number != 0 && self.warned.insert((object, number.to_string())) {
-                    log::warn!("csg: object {object:?}, face `{name}`: its palette has no brush {number}; drawn in the default material");
-                }
-                let made = match brush {
-                    None => FaceMade::default(),
-                    Some(FaceBrush::Material(b)) => FaceMade { look: b.emit.then(|| b.clone()), entities: Vec::new() },
-                    Some(FaceBrush::Game { kind, properties }) => {
-                        let face = face_of(object, child, name, &polygons);
-                        let made = match self.types.types.get(kind) {
-                            Some(make) => make(properties, &face),
-                            None => Err(format!("no face brush type `{kind}` (the game's: {:?})", self.types)),
-                        };
-                        match made {
-                            Ok(made) => made,
-                            Err(err) => {
-                                if self.warned.insert((object, kind.clone())) {
-                                    log::warn!("csg: object {object:?}, face `{name}`: {err}; drawn in the default material");
-                                }
-                                FaceMade::default()
-                            }
-                        }
-                    }
-                };
-                let ids = spawn_made(object, made.entities, &mut spawn, &mut parents, &mut marks, &mut transforms, &mut components);
-                if io.read(self.hide).contains(&object) {
-                    let mut hidden = io.write(self.hidden);
-                    ids.into_iter().for_each(|id| hidden.set(id, Hidden));
-                }
-                looks.insert(id, made.look);
-            }
-
-            // The triangles by material (`None`: the default), in the order met.
-            let mut parts: Vec<(Option<Resource<Material>>, MeshParts)> = Vec::new();
-            for triangle in triangles {
-                let Some(Some(look)) = looks.get(&triangle.face) else { continue };
-                let (material, uv) = (look.material.clone(), &look.uv);
-                let path = |m: &Option<Resource<Material>>| m.as_ref().map(|r| r.path().to_owned());
-                let wanted = path(&material);
-                let i = match parts.iter().position(|(m, _)| path(m) == wanted) {
-                    Some(i) => i,
-                    None => {
-                        parts.push((material, MeshParts::default()));
-                        parts.len() - 1
-                    }
-                };
-                parts[i].1.triangle(triangle.corners, triangle.normal, uv);
-            }
-
-            for (i, (material, mut part)) in parts.into_iter().enumerate() {
-                part.data.compute_tangents();
-                let path = format!("csg:{}/{}/{i}", object.to_bits(), self.builds);
-                let mesh = Mesh::insert(registry(), &self.mesh_port.0, &path, part.data);
-                let material = match material {
-                    Some(m) => m,
-                    None => self
-                        .default_material
-                        .get_or_insert_with(|| registry().load(&self.material_port.0, DEFAULT_MATERIAL))
-                        .clone(),
-                };
-                let id = spawn.spawn();
-                parents.set(id, Parent::new(object));
-                transforms.set(id, Transform::IDENTITY);
-                marks.set(id, CsgMade { object, by_brush: false });
-                draws.set(id, MeshDraw::new(mesh, material));
-            }
-        }
-        for request in self.mesh_port.1.lock().unwrap_or_else(|p| p.into_inner()).drain(..) {
-            io.send(self.meshes, request);
-        }
-        for request in self.material_port.1.lock().unwrap_or_else(|p| p.into_inner()).drain(..) {
-            io.send(self.materials, request);
-        }
-        for request in self.collision_port.1.lock().unwrap_or_else(|p| p.into_inner()).drain(..) {
-            io.send(self.collision_meshes, request);
-        }
-    }
+/// The engine's default material, loaded through `port`.
+fn default_material(port: &ContentPort<Material>) -> Resource<Material> {
+    registry().load(port, DEFAULT_MATERIAL)
 }
 
 /// `polygons` (a face's, after CSG) as a face brush type sees them.
-fn face_of<'a>(object: Entity, primitive: Entity, name: &'a str, polygons: &[&okami_geometry::CsgPolygon]) -> Face<'a> {
+fn face_of<'a>(
+    object: Entity,
+    primitive: Entity,
+    name: &'a str,
+    polygons: &[&okami_geometry::CsgPolygon],
+    change: FaceChange,
+    neighbours: &'a [Neighbour],
+    channels: Option<(&'a Channels, u32)>,
+) -> Face<'a> {
     let normal = polygons.first().map_or(Vec3::Y, |p| p.plane.normal.as_vec3());
     let triangles: Vec<[Vec3; 3]> =
         polygons.iter().flat_map(|p| p.triangles()).map(|t| t.map(|v| v.as_vec3())).collect();
@@ -902,37 +714,7 @@ fn face_of<'a>(object: Entity, primitive: Entity, name: &'a str, polygons: &[&ok
         weighted += (a + b + c) / 3.0 * size;
     }
     let centre = if area > 0.0 { weighted / area } else { Vec3::ZERO };
-    Face { object, primitive, name, normal, triangles, area, centre }
-}
-
-/// What a face brush type made, under `object`: their ids.
-fn spawn_made(
-    object: Entity,
-    entities: Vec<MadeEntity>,
-    spawn: &mut Spawn,
-    parents: &mut Store<Parent>,
-    marks: &mut Store<CsgMade>,
-    transforms: &mut Store<Transform>,
-    components: &mut DynamicStore,
-) -> Vec<Entity> {
-    let ids: Vec<Entity> = entities.iter().map(|_| spawn.spawn()).collect();
-    let named: HashMap<&str, Entity> = entities.iter().zip(&ids).map(|(e, &id)| (e.name.as_str(), id)).collect();
-    let parent_of: Vec<Entity> =
-        entities.iter().map(|e| e.parent.as_deref().and_then(|p| named.get(p).copied()).unwrap_or(object)).collect();
-    for ((entity, &id), parent) in entities.into_iter().zip(&ids).zip(parent_of) {
-        parents.set(id, Parent::new(parent));
-        marks.set(id, CsgMade { object, by_brush: true });
-        for component in entity.components {
-            if component.as_any().is::<Transform>() {
-                if let Ok(transform) = component.into_any().downcast::<Transform>() {
-                    transforms.set(id, *transform);
-                }
-            } else {
-                components.set(id, component);
-            }
-        }
-    }
-    ids
+    Face { object, primitive, name, normal, triangles, area, centre, change, neighbours, channels }
 }
 
 /// `triangles` as one indexed mesh, corners at the same place one vertex

@@ -4,6 +4,7 @@
 //! says what changed and which items' brushes that triggers.
 
 use std::{
+    cell::Cell,
     collections::{HashMap, HashSet},
     fmt::Debug,
     hash::Hash,
@@ -19,30 +20,38 @@ use super::{BrushMade, BrushSet, MadeKey};
 const MAX_REACH: u32 = 8;
 
 /// A kind of data brushes run on. Implemented by a marker ([`Voxels`](super::Voxels),
-/// [`Pixels`](super::Pixels)); an entity's data is its [`View`](Self::View).
+/// [`Pixels`](super::Pixels), a CSG object's [`Faces`](crate::csg::Faces));
+/// an entity's data is its [`View`](Self::View).
 pub trait Data: Copy + Debug + Send + Sync + 'static {
     /// The component holding it, cheap to clone (its arrays shared).
     type View: Component + Clone;
-    /// What names one of its items: a grid's cell.
+    /// What names one of its items: a grid's cell, a face.
     type Item: Copy + Eq + Hash + Debug + Send + Sync + 'static;
+    /// What a brush of its set has besides its type.
+    type Properties: PartialEq;
     /// The keeper's output.
     const CHANGES: Tag<DataChanges<Self>>;
 
     /// Its brush set.
-    fn brushes(view: &Self::View) -> &BrushSet;
+    fn brushes(view: &Self::View) -> &BrushSet<Self::Properties>;
     /// `item`'s number (0: no brush).
     fn number(view: &Self::View, item: Self::Item) -> u32;
     /// Every item with a number, in a fixed order.
     fn numbered(view: &Self::View) -> Vec<(Self::Item, u32)>;
     /// The items that differ (their brush, compared by value, or a value in a
     /// channel), in a fixed order.
-    /// One that must be made again though its number didn't change (it
-    /// moved) goes and comes back: two changes, to 0 and from 0.
+    /// One that must be made anew though its number didn't change (a grid's
+    /// cells are of another size) goes and comes back: two changes, to 0 and
+    /// from 0.
     fn diff(before: &Self::View, now: &Self::View) -> Vec<ItemChange<Self::Item>>;
     /// Every item within `reach` of `item`, but itself, and how far.
+    /// None if it isn't in `view`.
     fn near(view: &Self::View, item: Self::Item, reach: u32, visit: &mut dyn FnMut(Self::Item, u32));
     /// The key of what `item`'s brush makes.
     fn key(item: Self::Item) -> MadeKey;
+    /// Whether what has `key` was made by a brush on this kind of data (a
+    /// set brush or a global one).
+    fn made(key: &MadeKey) -> bool;
 }
 
 /// An item changed: its number (`was` and `now` differ), its brush, or a
@@ -130,10 +139,132 @@ impl<D: Data> Clone for Heard<D> {
 
 impl<D: Data> Component for Heard<D> {}
 
+/// What every keeper does, wherever it has the data from: compares each
+/// entity's with what its brushes last [`Heard`], and says what changed and
+/// which brushes that triggers.
+#[derive(Debug)]
+pub struct Keeping<D: Data> {
+    /// Each brush type's reach (none: `others`).
+    reach: HashMap<Arc<str>, u32>,
+    /// The reach of kinds no brush type has (content brushes').
+    others: u32,
+    /// Every entity's data, as it is: a copy, to hand out.
+    kept: HashMap<Entity, D::View>,
+    /// `kept` as last output (shared, not copied, while nothing changes).
+    snapshot: Arc<HashMap<Entity, D::View>>,
+}
+
+impl<D: Data> Keeping<D> {
+    /// Knowing each brush type's reach; other kinds have `others`.
+    pub fn new(reach: HashMap<Arc<str>, u32>, others: u32) -> Self {
+        Self { reach, others, kept: HashMap::new(), snapshot: Arc::default() }
+    }
+
+    /// `source`'s data is `now`; its brushes last heard of it as `heard`.
+    /// `adopted`: what they made is there already.
+    pub fn hear(&mut self, source: Entity, now: &D::View, heard: Option<&D::View>, adopted: bool, out: &mut DataChanges<D>) {
+        // New to this keeper with nothing made: another's brushes may have
+        // heard of it and still be waiting for their brush set (the
+        // editor's, as Play begins), so all is made here.
+        let known = self.kept.insert(source, now.clone()).is_some() || adopted;
+        match heard.filter(|_| known) {
+            Some(before) => {
+                let changes = D::diff(before, now);
+                self.trigger(source, Some(before), now, &changes, &mut out.triggers);
+                if !changes.is_empty() {
+                    out.deltas.push((source, DataDelta::Items(changes)));
+                }
+            }
+            None if adopted => {}
+            None => {
+                let all: Vec<_> = D::numbered(now).into_iter().map(|(item, now)| ItemChange { item, was: 0, now }).collect();
+                self.trigger(source, None, now, &all, &mut out.triggers);
+                out.deltas.push((source, DataDelta::All));
+            }
+        }
+    }
+
+    /// `source` has no such data (any more). `adopted`: as [`hear`](Self::hear)'s.
+    pub fn gone(&mut self, source: Entity, adopted: bool, out: &mut DataChanges<D>) {
+        if self.kept.remove(&source).is_some() || adopted {
+            out.deltas.push((source, DataDelta::Gone));
+        }
+    }
+
+    /// `out` finished: in order, with every entity's data as it is now.
+    /// `heard`: whether any was heard of (or gone) since the last.
+    pub fn finish(&mut self, out: &mut DataChanges<D>, heard: bool) {
+        if heard {
+            out.deltas.sort_by_key(|(source, _)| *source);
+            self.snapshot = Arc::new(self.kept.clone());
+        }
+        out.now = self.snapshot.clone();
+    }
+
+    /// The set brushes `changes` triggers (docs/design/data-and-brushes.md
+    /// §3): the changed items', and those of items within their own type's
+    /// reach of one. `before`: the data `was` is of (none: nothing was).
+    fn trigger(
+        &self,
+        source: Entity,
+        before: Option<&D::View>,
+        now: &D::View,
+        changes: &[ItemChange<D::Item>],
+        out: &mut Vec<Trigger<D>>,
+    ) {
+        let changed: HashSet<D::Item> = changes.iter().map(|c| c.item).collect();
+        let brushes = D::brushes(now);
+        let reach = |kind: &Arc<str>| self.reach.get(kind).copied().unwrap_or(self.others);
+        let furthest = brushes.iter().map(|(_, kind)| reach(kind)).max().unwrap_or(0).min(MAX_REACH);
+        for &change in changes {
+            let ItemChange { item, was, now: number } = change;
+            // What it was, by the set it was numbered with.
+            let (old, new) = (before.and_then(|b| D::brushes(b).brush(was)), brushes.brush(number));
+            if let Some(brush) = new.filter(|_| old == new) {
+                out.push(Trigger { source, item, kind: brush.kind.clone(), cause: Cause::Changed });
+            } else {
+                if let Some(brush) = old {
+                    out.push(Trigger { source, item, kind: brush.kind.clone(), cause: Cause::Removed { by: number } });
+                }
+                if let Some(brush) = new {
+                    out.push(Trigger { source, item, kind: brush.kind.clone(), cause: Cause::Created });
+                }
+            }
+            if furthest == 0 {
+                continue;
+            }
+            let any = Cell::new(false);
+            let mut touch = |near: D::Item, distance: u32| {
+                any.set(true);
+                if changed.contains(&near) {
+                    return;
+                }
+                let Some(kind) = brushes.kind(D::number(now, near)) else { return };
+                if distance <= reach(kind) {
+                    out.push(Trigger { source, item: near, kind: kind.clone(), cause: Cause::Touched(change) });
+                }
+            };
+            D::near(now, item, furthest, &mut touch);
+            if !any.get() && let Some(before) = before {
+                // Gone: its neighbours are those it had.
+                D::near(before, item, furthest, &mut touch);
+            }
+        }
+    }
+}
+
+/// The entities something on data `D` made is under: those adopted, if
+/// their keeper hasn't seen them.
+pub fn adopted<D: Data>(made: &Query<(BrushMade,)>) -> HashSet<Entity> {
+    made.view().iter().filter(|(_, (m,))| D::made(&m.key)).map(|(_, (m,))| m.grid).collect()
+}
+
 /// Keeps every entity's data, and says what changed and which brushes that
 /// triggers: see the [module docs](super). Data it hasn't seen whose made
 /// entities are there already (`BrushMade`: the editor made them before
-/// Play, or a dump) is taken as it is, not made again.
+/// Play, or a dump) is taken as it is, not made again. For data that's in the
+/// world; what's worked out in the step it's used in has a keeper of its own
+/// ([`FaceKeeper`](crate::csg::FaceKeeper)) over the same [`Keeping`].
 #[derive(Ports)]
 pub struct DataKeeper<D: Data> {
     #[input]
@@ -149,18 +280,8 @@ pub struct DataKeeper<D: Data> {
     /// Those whose brushes heard something this step.
     #[output(name = "heard", initial = Store::derived())]
     pub write_heard: Out<Store<Heard<D>>>,
-    /// Each brush type's reach (none: `others`).
     #[state]
-    reach: HashMap<Arc<str>, u32>,
-    /// The reach of kinds no brush type has (content brushes').
-    #[state]
-    others: u32,
-    /// Every entity's data, as it is: a copy, to hand out.
-    #[state]
-    kept: HashMap<Entity, D::View>,
-    /// `kept` as last output (shared, not copied, while nothing changes).
-    #[state]
-    snapshot: Arc<HashMap<Entity, D::View>>,
+    keeping: Keeping<D>,
 }
 
 impl<D: Data> DataKeeper<D> {
@@ -173,57 +294,14 @@ impl<D: Data> DataKeeper<D> {
             heard: In::default(),
             changes: Out::default(),
             write_heard: Out::default(),
-            reach,
-            others: 0,
-            kept: HashMap::new(),
-            snapshot: Arc::default(),
+            keeping: Keeping::new(reach, 0),
         }
     }
 
     /// Kinds no brush type has (content brushes') reach `others` items.
     pub fn with_others(mut self, others: u32) -> Self {
-        self.others = others;
+        self.keeping.others = others;
         self
-    }
-
-    /// The set brushes `changes` triggers (docs/design/data-and-brushes.md
-    /// §3): the changed items', and those of items within their own type's
-    /// reach of one. `before`: the data `was` is of (none: nothing was).
-    fn trigger(
-        &self,
-        source: Entity,
-        before: Option<&D::View>,
-        now: &D::View,
-        changes: &[ItemChange<D::Item>],
-        out: &mut Vec<Trigger<D>>,
-    ) {
-        let changed: HashSet<D::Item> = changes.iter().map(|c| c.item).collect();
-        let furthest = self.reach.values().copied().chain([self.others]).max().unwrap_or(0).min(MAX_REACH);
-        let brushes = D::brushes(now);
-        for &change in changes {
-            let ItemChange { item, was, now: number } = change;
-            // What it was, by the set it was numbered with.
-            let (old, new) = (before.and_then(|b| D::brushes(b).brush(was)), brushes.brush(number));
-            if let Some(brush) = new.filter(|_| old == new) {
-                out.push(Trigger { source, item, kind: brush.kind.clone(), cause: Cause::Changed });
-            } else {
-                if let Some(brush) = old {
-                    out.push(Trigger { source, item, kind: brush.kind.clone(), cause: Cause::Removed { by: number } });
-                }
-                if let Some(brush) = new {
-                    out.push(Trigger { source, item, kind: brush.kind.clone(), cause: Cause::Created });
-                }
-            }
-            D::near(now, item, furthest, &mut |near, distance| {
-                if changed.contains(&near) {
-                    return;
-                }
-                let Some(kind) = brushes.kind(D::number(now, near)) else { return };
-                if distance <= self.reach.get(kind).copied().unwrap_or(self.others) {
-                    out.push(Trigger { source, item: near, kind: kind.clone(), cause: Cause::Touched(change) });
-                }
-            });
-        }
     }
 }
 
@@ -232,50 +310,23 @@ impl<D: Data> Block for DataKeeper<D> {
     fn process(&mut self, io: &Io) {
         let changed = io.read(self.changed);
         let mut out = DataChanges::<D>::default();
-        if changed.set().is_empty() && changed.removed().is_empty() {
-            out.now = self.snapshot.clone();
-            *io.write(self.changes) = out;
-            return;
-        }
-        for &source in changed.removed() {
-            if self.kept.remove(&source).is_some() {
-                out.deltas.push((source, DataDelta::Gone));
+        let any = !(changed.set().is_empty() && changed.removed().is_empty());
+        if any {
+            let (data, heard) = (io.read(self.data), io.read(self.heard));
+            let (data, heard) = (data.view(), heard.view());
+            let adopted = adopted::<D>(&io.read(self.made));
+            for &source in changed.removed() {
+                self.keeping.gone(source, adopted.contains(&source), &mut out);
+            }
+            let mut store = io.write(self.write_heard);
+            for &source in changed.set() {
+                let Some((now,)) = data.get(source) else { continue };
+                let before = heard.get(source).map(|(Heard(before),)| before);
+                self.keeping.hear(source, now, before, adopted.contains(&source), &mut out);
+                store.set(source, Heard(now.clone()));
             }
         }
-        let data = io.read(self.data);
-        let data = data.view();
-        let heard = io.read(self.heard);
-        let heard = heard.view();
-        let made = io.read(self.made);
-        let adopted: HashSet<Entity> = made.view().iter().map(|(_, (m,))| m.grid).collect();
-        let mut store = io.write(self.write_heard);
-        for &source in changed.set() {
-            let Some((now,)) = data.get(source) else { continue };
-            // New to this keeper with nothing made: another's brushes may have
-            // heard of it and still be waiting for their brush set (the
-            // editor's, as Play begins), so all is made here.
-            let known = self.kept.insert(source, now.clone()).is_some() || adopted.contains(&source);
-            match heard.get(source).filter(|_| known) {
-                Some((Heard(before),)) => {
-                    let changes = D::diff(before, now);
-                    self.trigger(source, Some(before), now, &changes, &mut out.triggers);
-                    if !changes.is_empty() {
-                        out.deltas.push((source, DataDelta::Items(changes)));
-                    }
-                }
-                None if adopted.contains(&source) => {}
-                None => {
-                    let all: Vec<_> =
-                        D::numbered(now).into_iter().map(|(item, now)| ItemChange { item, was: 0, now }).collect();
-                    self.trigger(source, None, now, &all, &mut out.triggers);
-                    out.deltas.push((source, DataDelta::All));
-                }
-            }
-            store.set(source, Heard(now.clone()));
-        }
-        out.deltas.sort_by_key(|(source, _)| *source);
-        self.snapshot = Arc::new(self.kept.clone());
-        out.now = self.snapshot.clone();
+        self.keeping.finish(&mut out, any);
         *io.write(self.changes) = out;
     }
 }

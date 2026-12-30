@@ -471,7 +471,7 @@ in the world from the next:
   comparison is what ends it. Islands are kept per object (`caches`, a
   `CsgCache`), so only those whose primitives changed are built again
   (csg.md §3, "Islands").
-- `csg keeper` (`CsgKeeper`): below.
+- `face keeper`, `face brushes`, `csg meshes`, `csg collider`: below.
 
 A face's brush is a number of its object's palette (`Csg::palette`,
 `FacePalette`, from 1; `CsgShape::faces`, by face name): `shape data` puts
@@ -485,37 +485,45 @@ Objects don't nest: a `Csg` under a `Csg` isn't composed into it, and a
 The scene editor's picking and outlines still work an object's solid out
 for themselves (`object_solid`), from the `CsgShape`s.
 
-`csg keeper` finishes an object when it's composed again (a face's number
-changed is), or its `Csg` (its palette) changes; its meshes and collider are
-made again whole. It despawns what it made before (`CsgMade`) and makes
-one `MeshDraw` entity per material under the object, each marked
-`CsgMade { object, by_brush: false }` (its collider's too); what face
-brush types make is `by_brush: true` (what the scene editor's brush mode
-hides, `Hidden`; csg.md §9: for the objects named by `HIDE_BRUSH_MADE`,
-an input only the editor provides, it sets `Hidden` on them as it makes
-them). Its meshes are
-inserted into the registry through a `ContentPort::from_fn` that queues the
-requests, then sent through the block's `Outbox<LoadRequest<Mesh>>` (which
-requests `Mesh::LOAD`), so content passes them on to the renderer.
+Brushes on an object's faces (`csg/faces.rs`) run as the grids' do:
 
-A face whose brush is a game's type (`Game::face_brush_type`, kept in
-`BrushTypes::faces`) is made by calling the type in the keeper:
-`FaceMade` gives the face's look and entities, spawned under the object
-like the meshes (typed `Transform`s, the rest through `Out<DynamicStore>`).
+- `face keeper` (`FaceKeeper`, tag `Faces::CHANGES`): `Faces` is a `Data`, its
+  view `FaceData` (the composite, the palette as a `BrushSet<FaceBrush>`, the
+  object's default number), its item a `FaceId` (the child's place, the
+  face's number there; all its pieces). It uses the grids' `Keeping`, but takes
+  composites from `COMPOSITES_MADE`, so all is in the step they're composed in.
+  A face changed if its outline did (`same_region`), its brush by value, or a
+  value in a channel; `near` is the faces across an edge, by reach.
+- `face brushes` (`FaceBrushes`): runs the triggered ones: `material` (a look
+  only), and the game's types (`Game::face_brush_type`: reach 1;
+  `face_brush_output`: any reach, may answer `FaceOutput::Keep`; kept in
+  `BrushTypes::faces`). A `Face` says why it runs (`change`), its
+  `neighbours` and its channels' values (`value`). Entities go to the `brush spawner` as
+  `Made` under `MadeKey::Face`; looks into `FaceLooks` on the object (tag
+  `LOOKS_MADE` in the step). Objects named by `HIDE_BRUSH_MADE` (only the
+  editor provides it; csg.md §9) have theirs made `Hidden`.
+- `csg meshes` (`CsgMeshes`): a global brush, one `MeshDraw` entity per
+  material under `MadeKey::AllFaces { brush: "meshes" }`, again when a shape or
+  a look changed. Its meshes are inserted into the registry through a
+  `ContentPort::from_fn` that queues the requests, then sent through the
+  block's `Outbox<LoadRequest<Mesh>>`, so content passes them on to the renderer.
+- `csg collider` (`CsgCollider`): another, every face's triangles welded into
+  a `CollisionMesh` on one entity, on the `Csg`'s `layers`/`mask`; built again
+  only when a shape changed (other layers take the same mesh).
 
-It also makes the object's collider: every face's triangles welded into a
-`CollisionMesh` (sent through `Outbox<LoadRequest<CollisionMesh>>`), on its
-own `CsgMade` entity with a `Collider` on the `Csg`'s `layers`/`mask`.
+What they make is marked `BrushMade`, its `grid` the object
+(`MadeKey::is_faces`). Faces have no overrides, and the editor doesn't list
+what they made.
 
 Gotchas:
 
 - `tests/collision.rs` checks no tag with "collision" in it goes
-  unanswered, except the keeper's `collision_mesh::load` (no content there).
+  unanswered, except `csg collider`'s `collision_mesh::load` (no content there).
 - A mesh path is new for every build (`csg:<object>/<build>/<n>`):
   `Registry::insert` returns the live resource when the path is taken.
 - Without content (sim tests), those outboxes go unanswered: `tests/sim.rs`
-  expects `csg/csg keeper/` among the unresolved tags.
-- `dump_scene` leaves out `CsgMade` entities.
+  expects `csg/` ones among the unresolved tags.
+- `dump_scene` leaves out what faces' brushes made.
 
 Tests: `tests/csg.rs`. The `csg` example in okami-examples has a golden
 image. Design: docs/design/csg.md.

@@ -153,11 +153,11 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
 - `hide made` (`HideMade`): brush mode on (`brush { on }`, per tab in
   `HideMadeState`) with a CSG object selected (`brush_csg`: the selected
   one, or the one a selected primitive is in), what its face brushes made
-  (`CsgMade { by_brush }`) gets `Hidden`; worked out from the world every
-  step (made entities are made anew with each rebuild), only the marks
+  (`MadeKey::Face`) gets `Hidden`; worked out from the world every
+  step (a face's are made anew when it changes), only the marks
   that differ change; the object found by the selection's file index (the
   marks lag a step after an edit); the objects provided as
-  `HIDE_BRUSH_MADE` to the `csg keeper`, which hides what it makes for
+  `HIDE_BRUSH_MADE` to the sim's `face brushes`, which hides what it makes for
   them as it makes it (no frame shown on a rebuild); only a tab's current
   scene un-hidden (an edit's old one keeps its marks while still shown). `paint` says `paint_sets { base: csg }` then (no
   painting; the gizmo edits the primitives).

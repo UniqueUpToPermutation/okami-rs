@@ -215,6 +215,7 @@ test("a face brush type is found where the game's Rust registers it", () => {
   const pattern = palette.rustFaceTypePattern("lamp");
   assert.ok(pattern.test('game.face_brush_type::<Lamp>("lamp", |p, face| {'));
   assert.ok(pattern.test('face_brush_type( "lamp", make)'));
+  assert.ok(pattern.test('game.face_brush_output::<Lamp>("lamp", 0, |p, face| {'));
   assert.ok(!pattern.test('game.pixel_brush_type::<Lamp>("lamp")'), "a content brush's isn't");
   assert.ok(!pattern.test('face_brush_type::<Lamp>("lamppost")'));
 });

@@ -51,7 +51,7 @@ fn sim(ecs: &Ecs, seen: &Seen) -> okami_block::Workstream {
     let parallel = SimParallel::default().with_game([GameBlock::new("probe", probe)]);
     let ws = okami_sim::workstream_with_parallel(&settings, ecs, parallel).unwrap();
     // Content's and the renderer's mail go unanswered here (CSG's collision meshes too); the world doesn't.
-    let unanswered = |u: &&okami_block::UnresolvedTag| u.tag.contains("collision") && !u.path.contains("csg keeper");
+    let unanswered = |u: &&okami_block::UnresolvedTag| u.tag.contains("collision") && !u.path.contains("csg collider");
     assert!(!ws.unresolved_tags().iter().any(|u| unanswered(&u)), "{:?}", ws.unresolved_tags());
     ws
 }

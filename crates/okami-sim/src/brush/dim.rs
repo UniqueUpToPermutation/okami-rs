@@ -44,6 +44,8 @@ pub trait Dim: Copy + Eq + Debug + Default + Send + Sync + 'static {
     fn cell_key(cell: IVec3) -> MadeKey;
     /// The key of what `generator` makes of `chunk`.
     fn chunk_key(generator: Arc<str>, chunk: IVec3) -> MadeKey;
+    /// Whether `key` is one of the two.
+    fn is_key(key: &MadeKey) -> bool;
 }
 
 /// 3D grids: [`VoxelGrid`](super::VoxelGrid), cells `IVec3`.
@@ -87,6 +89,9 @@ impl Dim for Voxels {
     fn chunk_key(generator: Arc<str>, chunk: IVec3) -> MadeKey {
         MadeKey::Chunk { generator, chunk }
     }
+    fn is_key(key: &MadeKey) -> bool {
+        matches!(key, MadeKey::Cell(_) | MadeKey::Chunk { .. })
+    }
 }
 
 impl Dim for Pixels {
@@ -121,6 +126,9 @@ impl Dim for Pixels {
     fn chunk_key(generator: Arc<str>, chunk: IVec3) -> MadeKey {
         MadeKey::PixelChunk { generator, chunk: chunk.truncate() }
     }
+    fn is_key(key: &MadeKey) -> bool {
+        matches!(key, MadeKey::Pixel(_) | MadeKey::PixelChunk { .. })
+    }
 }
 
 /// Both dimensions' grids are data: their items the cells, as kept, their
@@ -128,6 +136,7 @@ impl Dim for Pixels {
 impl<D: Dim> Data for D {
     type View = Grid<D>;
     type Item = IVec3;
+    type Properties = ();
     const CHANGES: Tag<DataChanges<Self>> = <D as Dim>::CHANGES;
 
     fn brushes(grid: &Grid<D>) -> &BrushSet {
@@ -190,5 +199,9 @@ impl<D: Dim> Data for D {
 
     fn key(cell: IVec3) -> MadeKey {
         D::cell_key(cell)
+    }
+
+    fn made(key: &MadeKey) -> bool {
+        D::is_key(key)
     }
 }

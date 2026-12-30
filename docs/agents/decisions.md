@@ -4592,3 +4592,10 @@ Owner's model, planned in [data-and-brushes](../design/data-and-brushes.md).
   added. Copied primitives carry their brushes in a comment, so the clipboard is still scene text.
 - **No nesting** of `Csg` objects (owner): a `Csg` under another isn't composed into it, and a `CsgShape` beside a `Csg` is
   ignored with a warning; before, the two wrote the same mesh components over each other.
+- **Step 7, face brushes on the grids' runtime:** faces are a `Data`, over the same `Keeping` and `brush spawner`; `CsgKeeper` and
+  `CsgMade` are gone. The keeper's core is a struct, not the block, because composites come by tag in the step they're made:
+  read from the world, every drag would lag a step. A `BrushSet` has properties (`P`), so faces compare brushes by value with
+  their materials, not a text of them. Looks are kept per face on the object, in the world: only the brushes that ran know
+  theirs anew, and a snapshot takes them back. `face_brush_type` has reach 1 (owner: neighbours by default);
+  `face_brush_output` takes a reach and may keep. What faces make can now be told apart by programs playing together, as a
+  grid's tiles are: a change the host makes to one is sent. An object's meshes and collider still aren't.

@@ -5,8 +5,8 @@
 //!
 //! In the model's words (docs/design/data-and-brushes.md): a grid is
 //! [`Data`], its items cells; its palette is its [`BrushSet`]; a chunk
-//! generator is a global brush. Other kinds of data will run on the same
-//! keeper.
+//! generator is a global brush. A CSG object's faces ([`crate::csg`]) are
+//! another kind, over the same [`Keeping`] and [`BrushSpawner`].
 //!
 //! Everything here is
 //! generic over the grid's dimension ([`Dim`]: [`Voxels`], [`Pixels`]);
@@ -60,7 +60,7 @@ pub use content::{
     ColliderBrush, ContentBrushes, ContentFn, ContentTypeInfo, Drawn, SpriteBrush, Tile, TileLook, registered_content_types,
 };
 pub use channel::{BRUSH, GridChannel, GridChannels};
-pub use data::{Cause, Data, DataChanges, DataDelta, DataKeeper, Heard, ItemChange, Trigger};
+pub use data::{Cause, Data, DataChanges, DataDelta, DataKeeper, Heard, ItemChange, Keeping, Trigger, adopted};
 pub use dim::{Dim, Pixels, Voxels};
 pub use grid::{Grid, MAX_CHUNK, PixelGrid, VoxelCells, VoxelGrid, VoxelHit};
 pub(crate) use paint::{GRID_SIGNALS, GridSignals};

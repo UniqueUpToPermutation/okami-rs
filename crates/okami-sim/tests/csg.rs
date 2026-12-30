@@ -6,12 +6,12 @@
 use std::sync::{Arc, Mutex};
 
 use okami_block::{Block, In, Io, Ports};
-use okami_ecs::{DynamicDelta, Ecs, Entity, Parent, Prefab, PrefabBackend, PrefabInstance};
+use okami_ecs::{DynamicDelta, Ecs, Entity, Parent, Prefab, PrefabBackend, PrefabInstance, Server};
 use okami_geometry::{Channels, CsgOp, EdgeTopology, FaceTopology, MeshRef, Points, PrimitiveShape, Ray};
 use okami_sim::{
-    ALL_LAYERS, COLLISION_WORLD, Collider, ColliderShape, Collision, Csg, CsgComposite, CsgMade, CsgShape, FaceMade, GameBlock, KinematicBody,
+    ALL_LAYERS, COLLISION_WORLD, Collider, ColliderShape, Collision, Csg, CsgComposite, CsgShape, FaceChange, FaceMade, FaceOutput, GameBlock, KinematicBody,
     KinematicMotion, SimParallel, SimSettings,
-    brush::{MadeEntity, BrushTypes},
+    brush::{BrushMade, BrushTypes, MadeEntity},
     csg::{SOURCE_CHILD, SOURCE_FACE},
 };
 use okami_visual::okami_asset::{ContentPort, Registry};
@@ -47,15 +47,15 @@ fn game() -> Game {
     Game { ecs, ws, room, cutter }
 }
 
-/// What the keeper made: each entity, its parent and its mesh's vertex count.
+/// What's drawn of the object: each entity, its parent and its mesh's vertex count.
 fn made(g: &Game) -> Vec<(Entity, Entity, u32)> {
     let world = g.ecs.world();
     world
         .entities()
         .filter_map(|e| {
-            let mark = world.get::<CsgMade>(e)?;
+            let mark = world.get::<BrushMade>(e)?;
             let parent = world.get::<Parent>(e)?.get();
-            assert_eq!(mark.object, parent);
+            assert_eq!(mark.grid, parent);
             let draw = world.get::<MeshDraw>(e)?;
             Some((e, parent, draw.mesh.get().map_or(0, |m| m.vertices)))
         })
@@ -150,7 +150,7 @@ fn an_objects_collider_is_every_face_drawn_or_not() {
         ws.step();
     }
     let world = ecs.world();
-    let colliders: Vec<_> = world.entities().filter(|&e| world.get::<CsgMade>(e).is_some() && world.get::<Collider>(e).is_some()).collect();
+    let colliders: Vec<_> = world.entities().filter(|&e| world.get::<BrushMade>(e).is_some() && world.get::<Collider>(e).is_some()).collect();
     assert_eq!(colliders.len(), 1, "one collider");
     assert_eq!(world.get::<Parent>(colliders[0]).map(|p| p.get()), Some(room));
     drop(world);
@@ -273,7 +273,7 @@ fn a_games_face_brush_type_makes_its_faces() {
     assert_eq!(world.get::<Tuft>(tuft), Some(&Tuft { face: "top".into(), height: 0.25 }));
     assert_eq!(world.get::<Transform>(tuft).unwrap().translation, Vec3::new(0.0, 1.25, 0.0), "above the top's middle");
     assert_eq!(world.get::<Parent>(tuft).map(|p| p.get()), Some(room));
-    assert_eq!(world.get::<CsgMade>(tuft).map(|m| m.object), Some(room));
+    assert_eq!(world.get::<BrushMade>(tuft).map(|m| m.grid), Some(room));
     // The top isn't drawn: five faces of two triangles, three vertices each
     // (the left, an unknown type, in the default material like the rest).
     let drawn: u32 = world.entities().filter_map(|e| world.get::<MeshDraw>(e)?.mesh.get().map(|m| m.vertices)).sum();
@@ -358,6 +358,8 @@ fn a_child_of_mesh_data_alone_is_combined() {
 #[test]
 fn going_back_composes_again() {
     let mut g = game();
+    // (Only what's shared goes back.)
+    g.ecs.world_mut().insert(g.room, Server::default());
     g.ws.step();
     g.ecs.world_mut().insert(g.cutter, Transform::from_translation(Vec3::new(5.0, 0.0, 0.0)));
     // The move is in, what comes of it isn't.
@@ -369,6 +371,7 @@ fn going_back_composes_again() {
         g.ws.step();
         assert_eq!(triangles(&g), 36, "a whole cube");
         g.ecs.world_mut().load_snapshot(&before);
+        assert!(triangles(&g) > 36, "as it was");
     }
 }
 
@@ -412,6 +415,154 @@ fn faces_past_256_have_their_own_brushes() {
     assert_eq!(seen.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>(), ["f260"], "once, its own (not f4's too)");
     let middle = 260.5 / sides as f32 * std::f32::consts::TAU;
     assert!(seen[0].1.abs_diff_eq(Vec3::new(middle.cos(), 0.0, -middle.sin()), 1e-3), "{}", seen[0].1);
+}
+
+/// Two boxes apart, a lamp on the first's top. What its brush was run for,
+/// and the lamps there are.
+struct Lamps {
+    ecs: Ecs,
+    ws: okami_block::Workstream,
+    room: Entity,
+    lit: Entity,
+    other: Entity,
+    runs: Arc<Mutex<Vec<FaceChange>>>,
+}
+
+impl Lamps {
+    fn new(reach: u32) -> Self {
+        let ecs = Ecs::new();
+        let (room, lit, other) = {
+            let mut world = ecs.world_mut();
+            let room = world.spawn();
+            world.insert(room, Transform::default());
+            world.insert(room, csg("palette.1 = { type = \"lamp\" }\npalette.2 = { type = \"material\", uv = { scale = 2.0 } }"));
+            let mut cube = |at: Vec3, text: &str| {
+                let cube = world.spawn();
+                world.insert(cube, Parent::new(room));
+                world.insert(cube, Transform::from_translation(at));
+                world.insert(cube, toml::from_str::<CsgShape>(text).unwrap());
+                cube
+            };
+            (room, cube(Vec3::ZERO, "faces.top = 1"), cube(Vec3::new(4.0, 0.0, 0.0), ""))
+        };
+        let runs: Arc<Mutex<Vec<FaceChange>>> = Arc::default();
+        let (mut types, log) = (BrushTypes::default(), runs.clone());
+        types.faces.add_output::<Grass>("lamp", reach, move |_, face| {
+            log.lock().unwrap().push(face.change);
+            assert_eq!(face.neighbours.len(), if reach == 0 { 0 } else { 4 }, "the sides");
+            if face.change == FaceChange::Touched {
+                return FaceOutput::Keep;
+            }
+            let tuft = Tuft { face: face.name.to_owned(), height: face.centre.y };
+            FaceMade::hidden().with(MadeEntity::new("lamp").with(tuft)).into()
+        });
+        let settings = SimSettings { deltas: 1000, fixed_dt: Some(0.1), ..SimSettings::default() };
+        let ws = okami_sim::workstream_with_parallel(&settings, &ecs, SimParallel::default().with_voxels(types)).unwrap();
+        let mut lamps = Self { ecs, ws, room, lit, other, runs };
+        lamps.step();
+        assert_eq!(lamps.take_runs(), [FaceChange::Created]);
+        lamps
+    }
+
+    fn step(&mut self) {
+        self.ws.step();
+        self.ws.step();
+    }
+
+    fn take_runs(&self) -> Vec<FaceChange> {
+        std::mem::take(&mut self.runs.lock().unwrap())
+    }
+
+    fn all<T: okami_ecs::Component>(&self) -> Vec<Entity> {
+        let world = self.ecs.world();
+        world.entities().filter(|&e| world.get::<T>(e).is_some()).collect()
+    }
+
+    fn drawn(&self) -> u32 {
+        let world = self.ecs.world();
+        world.entities().filter_map(|e| world.get::<MeshDraw>(e)?.mesh.get().map(|m| m.vertices)).sum()
+    }
+}
+
+/// Moving one box runs only the brushes on the faces that changes: a lamp
+/// on another stays the entity it was, its face still drawn as it said.
+#[test]
+fn moving_a_box_leaves_a_distant_lamp() {
+    let mut g = Lamps::new(1);
+    let (lamp, meshes) = (g.all::<Tuft>(), g.all::<MeshDraw>());
+    assert_eq!((lamp.len(), g.drawn()), (1, 11 * 6), "one top isn't drawn");
+
+    g.ecs.world_mut().insert(g.other, Transform::from_translation(Vec3::new(4.0, 0.5, 1.0)));
+    g.step();
+    assert_eq!((g.all::<Tuft>(), g.take_runs()), (lamp.clone(), vec![]));
+    assert_ne!(g.all::<MeshDraw>(), meshes);
+    assert_eq!(g.drawn(), 11 * 6, "still not drawn");
+
+    // Its own box moved: made again.
+    g.ecs.world_mut().insert(g.lit, Transform::from_translation(Vec3::new(0.0, 1.0, 0.0)));
+    g.step();
+    assert_eq!(g.take_runs(), [FaceChange::Changed]);
+    let moved = g.all::<Tuft>();
+    assert!(moved.len() == 1 && moved != lamp, "{moved:?}");
+    assert_eq!(g.ecs.world().get::<Tuft>(moved[0]).unwrap().height, 1.5);
+
+    // Its box gone, though another still stands: gone too. (The other is in
+    // its place now, and has no lamp.)
+    g.ecs.world_mut().despawn(g.lit);
+    g.step();
+    assert_eq!((g.all::<Tuft>(), g.drawn()), (vec![], 12 * 3));
+}
+
+/// A face beside one that changed runs its brush again if its type looks
+/// that far, and may keep what it made; the collider stays the one it was
+/// unless a shape changes, or the layers.
+#[test]
+fn a_face_beside_a_changed_one_is_touched() {
+    for reach in [0, 1] {
+        let mut g = Lamps::new(reach);
+        let (lamp, collider, meshes) = (g.all::<Tuft>(), g.all::<Collider>(), g.all::<MeshDraw>());
+        g.ecs.world_mut().insert(g.lit, toml::from_str::<CsgShape>("faces.top = 1\nfaces.left = 2").unwrap());
+        g.step();
+        let touched = if reach == 0 { vec![] } else { vec![FaceChange::Touched] };
+        assert_eq!((g.take_runs(), g.all::<Tuft>(), g.all::<Collider>()), (touched, lamp.clone(), collider.clone()));
+        assert_ne!(g.all::<MeshDraw>(), meshes, "the left has another look");
+        assert_eq!(g.drawn(), 11 * 6, "the top still not drawn");
+
+        // The same brushes by other numbers: nothing changes.
+        let meshes = g.all::<MeshDraw>();
+        g.ecs.world_mut().insert(g.room, csg("palette.4 = { type = \"lamp\" }\npalette.7 = { type = \"material\", uv = { scale = 2.0 } }"));
+        g.ecs.world_mut().insert(g.lit, toml::from_str::<CsgShape>("faces.top = 4\nfaces.left = 7").unwrap());
+        g.step();
+        assert_eq!((g.take_runs(), g.all::<Tuft>(), g.all::<MeshDraw>()), (vec![], lamp.clone(), meshes.clone()));
+
+        let mut object = g.ecs.world().get::<Csg>(g.room).unwrap().clone();
+        object.layers = okami_sim::CollisionLayers::NONE;
+        g.ecs.world_mut().insert(g.room, object);
+        g.step();
+        let moved = g.all::<Collider>();
+        assert!(moved.len() == 1 && moved != collider, "{moved:?}");
+        assert_eq!(g.ecs.world().get::<Collider>(moved[0]).unwrap().layers, okami_sim::CollisionLayers::NONE);
+        assert_eq!((g.all::<Tuft>(), g.all::<MeshDraw>()), (lamp, meshes));
+    }
+}
+
+/// Gone back to before a lamp's box moved: the lamp that was there then.
+#[test]
+fn going_back_takes_back_what_a_face_made() {
+    let mut g = Lamps::new(1);
+    // (Only what's shared goes back.)
+    g.ecs.world_mut().insert(g.room, Server::default());
+    let before = g.ecs.world_mut().snapshot();
+    let height = |g: &Lamps| g.all::<Tuft>().iter().map(|&e| g.ecs.world().get::<Tuft>(e).unwrap().height).collect::<Vec<_>>();
+    for _ in 0..2 {
+        g.ecs.world_mut().insert(g.lit, Transform::from_translation(Vec3::new(0.0, 1.0, 0.0)));
+        g.step();
+        assert_eq!((height(&g), g.take_runs()), (vec![1.5], vec![FaceChange::Changed]));
+        g.ecs.world_mut().load_snapshot(&before);
+        g.step();
+        assert_eq!((height(&g), g.take_runs()), (vec![0.5], vec![]), "as it was, not made again");
+        assert_eq!(g.drawn(), 11 * 6);
+    }
 }
 
 /// A `Csg` as a file writes it.

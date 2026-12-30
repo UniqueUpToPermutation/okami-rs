@@ -246,11 +246,11 @@ function rustBrushPattern(kind) {
 
 /**
  * A pattern finding where Rust registers the face brush type `name`:
- * `face_brush_type::<Lamp>("name"`, `face_brush_type("name"`.
+ * `face_brush_type::<Lamp>("name"`, `face_brush_type("name"`, or `face_brush_output`.
  * @param {string} name
  */
 function rustFaceTypePattern(name) {
-  return new RegExp(`\\bface_brush_type\\s*(?:::<[^>]*>)?\\(\\s*"${escapeRegExp(name)}"`);
+  return new RegExp(`\\bface_brush_(?:type|output)\\s*(?:::<[^>]*>)?\\(\\s*"${escapeRegExp(name)}"`);
 }
 
 /**

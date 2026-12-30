@@ -271,7 +271,8 @@ impl<'a> Game<'a> {
     /// brush has `type = name` is drawn as, and what it makes. Its other
     /// fields are its properties, read as `P` (missing ones its default's).
     /// What it makes goes under the object, placed in its space, and is
-    /// made again whenever the object is.
+    /// made again when the face, or one across an edge from it, changes
+    /// (another reach: [`face_brush_output`](Self::face_brush_output)).
     ///
     /// ```ignore
     /// #[derive(serde::Deserialize, serde::Serialize, Default)]
@@ -287,6 +288,22 @@ impl<'a> Game<'a> {
         make: impl Fn(&P, &crate::csg::Face<'_>) -> crate::csg::FaceMade + Send + Sync + 'static,
     ) -> &mut Self {
         self.voxels.faces.add::<P>(name, make);
+        self
+    }
+
+    /// A face brush type run when a face within `reach` edges of its own
+    /// changes (0: only its own, for one that doesn't look around): it
+    /// answers what to make in place of what it made
+    /// ([`FaceOutput::Replace`](crate::FaceOutput::Replace)), or to leave that
+    /// ([`FaceOutput::Keep`](crate::FaceOutput::Keep));
+    /// [`Face::change`](crate::Face::change) says why it runs.
+    pub fn face_brush_output<P: serde::Serialize + serde::de::DeserializeOwned + Default + 'static>(
+        &mut self,
+        name: &str,
+        reach: u32,
+        run: impl Fn(&P, &crate::csg::Face<'_>) -> crate::csg::FaceOutput + Send + Sync + 'static,
+    ) -> &mut Self {
+        self.voxels.faces.add_output::<P>(name, reach, run);
         self
     }
 
