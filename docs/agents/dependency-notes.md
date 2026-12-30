@@ -39,6 +39,13 @@ instead of guessing.
   has `apply_limit_buckets`, so use `..Default::default()`.
 - `push_error_scope(filter)` returns a guard; `guard.pop()` is a future
   resolving to `Option<Error>` (block on it with pollster).
+- **`device.poll(wait_indefinitely())` returning doesn't mean your `map_async`
+  callback has run.** Every `queue.submit` also takes the device's finished
+  mappings, and calls their callbacks after letting go of its locks: a
+  submit on another thread may have taken yours and not called it yet. So
+  after `poll`, wait for the callback itself (a blocking `recv`, not
+  `try_recv`/`try_iter`; not in the browser, where it comes only once your
+  code returns). It made picks answer "nothing" now and then (2026-12-30).
 - `surface.get_current_texture()` returns `CurrentSurfaceTexture`:
   `Success(t) | Suboptimal(t) | Timeout | Occluded | Outdated | Lost | Validation`.
 - Present with **`queue.present(surface_texture)`** (not `surface_texture.present()`).
