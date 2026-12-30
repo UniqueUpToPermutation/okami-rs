@@ -1,7 +1,7 @@
 # Design: materials as shader graphs
 
 **Status:** draft (2026-12-03). **Since 2026-12-07 a material is a
-generator's output** (`kind = "material"` in a `.gen.toml`,
+generator's output** (`op = "material"` in a `.gen.toml`,
 [scene-generators.md](scene-generators.md)), not a `.material.toml` of
 its own; the graph format and the compiler below are unchanged. The owner's decisions are under
 *Decisions*; sections marked **Proposal** are the agent's; **Open** marks

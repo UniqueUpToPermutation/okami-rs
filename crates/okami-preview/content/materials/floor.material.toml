@@ -14,6 +14,6 @@ what = { text = "The preview's floor: a grey checker of half-metre squares, lit 
 ambient = { text = "Never quite dark: a quarter of its colour on top.", node = "output.material.color" }
 
 [generators.floor.outputs.material]
-kind = "material"
+op = "material"
 domain = "mesh"
 color = { op = "add", a = "lit.color", b = { op = "mul", a = "shade", b = 0.25 } }

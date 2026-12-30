@@ -17,6 +17,6 @@ what = { text = "Textured (albedo, set by the example), lit by a fixed light, ti
 fixed_light = { text = "A fixed light from above, never quite dark (0.2 ambient).", node = "diffuse" }
 
 [generators.lit.outputs.material]
-kind = "material"
+op = "material"
 domain = "mesh"
 color = { op = "mul", a = { op = "mul", a = "texel.rgb", b = "vertex_color.rgb" }, b = "diffuse" }

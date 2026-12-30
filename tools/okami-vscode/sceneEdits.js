@@ -99,8 +99,9 @@ function dropAsset(copy, { kind, path, point, entity, file, face }) {
   const naming = (key) => `${key} = ${JSON.stringify(ref)}`;
   switch (kind) {
     case "scene":
-      if (source === file) return { error: "A scene can't be placed inside itself." };
-      return placed(copy, name, point, { name: "PrefabInstance", text: naming("prefab") });
+      // (A prefab one of its generators makes can be.)
+      if (source === file && !part) return { error: "A scene can't be placed inside itself." };
+      return placed(copy, output, point, { name: "PrefabInstance", text: naming("prefab") });
     case "mesh":
       return placed(copy, output, point, { name: "MeshDraw", text: naming("mesh") });
     case "particles":

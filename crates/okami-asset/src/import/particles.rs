@@ -75,7 +75,7 @@ impl Importer for ParticlesImporter {
 
     fn compile(_source: &[u8], _params: &ParticlesParams) -> Result<Vec<u8>, ContentError> {
         Err(ContentError::Invalid(
-            "particles are a generator's output (`kind = \"particles\"` in a `.particles.toml`)".into(),
+            "particles are a generator's output (`op = \"particles\"`, in a `.particles.toml`)".into(),
         ))
     }
 

@@ -34,9 +34,12 @@ rows = 2
 3 = { name = "coin", type = "pickup", value = 5 }
 5 = { name = "mystery", type = "nothing_registered" }
 
-[generators.tiles.outputs.brushes]
-kind = "brushes"
+[generators.tiles.nodes.set]
+op = "brush_set"
 tiles = "sheet"
+
+[generators.tiles.outputs]
+brushes = "set"
 "#;
 
 /// The game's `pickup` type's properties.

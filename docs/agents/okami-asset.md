@@ -161,6 +161,13 @@ depend on this crate and find each other by its tags.
     doesn't know, so add each new op there too. A function in a `.wgsl`
     file gives zeros (nothing runs WGSL on the CPU); its values are tested on the GPU,
     okami-visual's `tests/shading.rs`.
+  - `prefab.rs` (scene-generators.md §2.1): **the prefab ops** (`entity`,
+    `prefab`, `combine`, `attach`, `place`, `repeat`, `scatter`: `Entities`,
+    `[[entity]]` tables), run by `build.rs` a block per node (`plan_prefab`),
+    saved as `@prefabs/<key>.scene`, which okami-ecs's `PrefabImporter`
+    loads as a scene. What's written on a node beside its inputs is
+    `Node::settings` (`Op::settings`: an entity's `components`, a
+    tileset's `tiles`), strings in it naming outputs made full by `split`.
   - `bake.rs` (asset-graphs.md): **a texture graph (a generator's texture
     output, split out) baked a texture at a time.** `plan_bake(graph, functions, values, pictures)` → `BakePlan`
     (checked as a material, then planned from the output: per node a
@@ -190,7 +197,7 @@ depend on this crate and find each other by its tags.
     or a function run per texel).
   - `generator.rs` (scene-generators.md step 1): **generator files**
     (`.gen.toml`: `[parameters]` and `[generators.<name>]`, each with
-    `[nodes]` and typed `[outputs.<name>]`: `kind` texture, material or
+    `[nodes]` and `[outputs]`, values whose type says what is saved (`OutputKind::of_op`; no `kind`): texture, brush set, prefab, material or
     mesh), in a scene (beside its `[[entity]]` tables, which it skips) or
     a library (`GeneratorFile::LIBRARIES`: `.material.toml`, `.mesh.toml`, `.texture.toml`, `.brushes.toml`, `.particles.toml`
     by the kind it makes, `.gen.toml` for several; its path alone is its main output, `main_output`: its only one, or the one its others are for). `GeneratorFile::parse` (other top-level keys

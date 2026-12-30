@@ -104,6 +104,7 @@ test("dropping assets: a scene or mesh placed as a new entity, a material onto o
   assert.deepEqual(placed(drop("scene", "props/lamp.scene.toml")), ["lamp", "PrefabInstance", 'prefab = "props/lamp.scene.toml"']);
   assert.deepEqual(placed(drop("mesh", `${FILE}#rock.mesh`)), ["rock", "MeshDraw", 'mesh = "#rock.mesh"'], "this scene's own output");
   assert.deepEqual(placed(drop("mesh", "lib/rocks.gen.toml#cube.mesh")), ["cube 2", "MeshDraw", 'mesh = "lib/rocks.gen.toml#cube.mesh"']);
+  assert.deepEqual(placed(drop("scene", `${FILE}#camp.lamps`)), ["camp", "PrefabInstance", 'prefab = "#camp.lamps"'], "a prefab its generator makes");
   // A material: onto the entity under the pointer, if it draws a mesh.
   assert.deepEqual(drop("material", "moss.material.toml", 0), { changes: [field(0, "MeshDraw", ["material"], '"moss.material.toml"')], select: 0 });
   for (const refused of [drop("material", "moss.material.toml", 1), drop("material", "moss.material.toml"), drop("scene", FILE), drop("texture", "t.png")]) {

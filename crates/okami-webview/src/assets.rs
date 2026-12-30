@@ -915,8 +915,8 @@ mod tests {
     fn generator_outputs_are_assets() {
         let mut l: Listing = serde_json::from_str(
             r#"{"root":"/p/content","dirs":["scenes"],"files":[
-                {"path":"scenes/a.scene.toml","text":"[[entity]]\n[generators.box.outputs.mesh]\nkind = \"mesh\"\n[generators.small.outputs.material]\nkind = \"material\"\n"},
-                {"path":"scenes/lib.gen.toml","text":"[generators.rock.outputs.albedo]\nkind = \"texture\"\n"}],
+                {"path":"scenes/a.scene.toml","text":"[[entity]]\n[generators.box.outputs.mesh]\n[generators.small.outputs.material]\nop = \"material\"\n"},
+                {"path":"scenes/lib.gen.toml","text":"[generators.rock.outputs.albedo]\n"}],
                "thumbnails":{"scenes/lib.gen.toml#rock.albedo":{"file":"r.png","kind":"texture"}}}"#,
         )
         .unwrap();

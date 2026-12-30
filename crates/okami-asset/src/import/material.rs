@@ -1,4 +1,4 @@
-//! Materials: a generator's material outputs (`kind = "material"` in a
+//! Materials: a generator's material outputs (`op = "material"` in a
 //! `.gen.toml`, docs/design/scene-generators.md), each a **material
 //! graph** (docs/design/materials.md: `domain`, parameters, nodes,
 //! outputs) compiled by the material compiler ([`crate::graph`]), which
@@ -227,7 +227,7 @@ impl Importer for MaterialImporter {
 
     fn compile(_source: &[u8], _params: &MaterialParams) -> Result<Vec<u8>, ContentError> {
         Err(ContentError::Invalid(
-            "a material is a generator's output (`kind = \"material\"` in a `.material.toml`)".into(),
+            "a material is a generator's output (`op = \"material\"` in a `.material.toml`)".into(),
         ))
     }
 

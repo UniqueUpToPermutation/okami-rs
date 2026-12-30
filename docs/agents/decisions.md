@@ -4830,3 +4830,15 @@ scene's, by the rule of 2026-12-24.
 - **Only sets an entity can use are offered**, and the rest counted ("2 sets for
   voxel grids not shown"; owner asked where the others were): a CSG object's menu
   had left out grids' sets without a word, and a voxel grid's offered pixel grids'.
+
+## 2026-12-30: An output's value says what's saved
+
+- **Owner:** "The prefab/scene type should be a valid data type to be passed in generator graphs, furthermore, brush set should also be
+  a valid type. [...] the "output" block in a generator graph determines what gets saved by the content compiler."
+  ([scene-generators](../design/scene-generators.md) G15, §2.1.)
+- **`kind` is refused, not read**, with a message saying what to write: every file in both repositories is converted.
+- Agent's choices: `material` and `particles` stay whole things an output is (`op = "material"`), as a shader's colour is computed per
+  pixel and can't be passed on when content builds; a brush set is a `brush_set` node over the `tileset`.
+- **Prefabs are plain `[[entity]]` tables to okami-asset**, which can't depend on okami-ecs: components are checked at load, as before.
+- **File names keep their kinds** (`.brushes.toml`, `.mesh.toml`; owner's G14): a label for views and pickers, checked against what's
+  made, no longer what decides it. A prefab's generator is a `.gen.toml`, as `.prefab.toml` is a scene.

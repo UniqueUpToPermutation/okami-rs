@@ -173,7 +173,7 @@ pub fn inspect_generator(content: &Path, out: &Path, path: &str) -> MaterialInsp
     let nodes = generator.reads(shown_output);
     let comments = comments_on(&generator.comments, &nodes, output);
     match made {
-        Some(Split::Material(mut graph) | Split::Texture(mut graph) | Split::Mesh(mut graph) | Split::Brushes { mut graph, .. }) => {
+        Some(Split::Material(mut graph) | Split::Texture(mut graph) | Split::Mesh(mut graph) | Split::Brushes(mut graph) | Split::Prefab(mut graph)) => {
             graph.layout = generator.layout.clone();
             graph.comments = comments;
             describe_graph(&mut inspection, &graph, &library, content, out, name);
@@ -289,17 +289,18 @@ fn describe_graph(
     let (typed, _) = check_material_partly(material, library);
     let names = material.parameters.iter().map(|p| p.name.clone()).collect();
     let mut authored = described(&material.graph, &Describe { typed: &typed, names, functions: library }, "");
-    // Where each node runs: a shader's stages (a mesh is built once, a
-    // brush set cut once: none).
-    let placed = if material.domain.is_geometry() || material.domain.is_brushes() { Vec::new() } else { placement(material) };
+    // Where each node runs: a shader's stages (a mesh or a prefab is built
+    // once, a brush set cut once: none).
+    let built = material.domain.is_geometry() || material.domain.is_brushes() || material.domain.is_prefab();
+    let placed = if built { Vec::new() } else { placement(material) };
     for node in &mut authored.nodes {
         node.stages = placed.iter().filter(|(id, _)| *id == node.id).map(|(_, s)| s.name().to_owned()).collect();
         node.position = material.layout.iter().find(|(id, _)| *id == node.id).map(|(_, at)| *at);
     }
     authored.layout = material.layout.clone();
     authored.comments = material.comments.iter().map(comment).collect();
-    if material.domain.is_geometry() {
-        // A mesh isn't compiled: it's planned, and its blocks are the
+    if material.domain.is_geometry() || material.domain.is_prefab() {
+        // A mesh or prefab isn't compiled: it's planned, and its blocks are the
         // build's (a block per node), or the checking ones when it doesn't
         // plan.
         match graph::plan_mesh(material, library, &[]) {
@@ -428,7 +429,7 @@ fn inspection_error(err: &GraphError) -> InspectionError {
 
 /// How it's blended (`""` for a texture: it isn't drawn).
 fn blend_name(material: &MaterialGraph) -> String {
-    if material.domain.is_texture() || material.domain.is_geometry() || material.domain.is_brushes() || material.domain.is_particles() {
+    if material.domain.has_free_outputs() || material.domain.is_particles() {
         return String::new();
     }
     match material.blend {
@@ -589,6 +590,16 @@ fn described_in(graph: &Graph, cx: &Describe<'_>, prefix: &str, outer: &[&Graph]
                     })
                     .unwrap_or_default()
             };
+            // What's written on it beside them (an entity's name and
+            // components; a tileset's tiles have a view of their own).
+            for (name, setting) in &node.settings {
+                let source = match setting {
+                    toml::Value::String(text) => text.clone(),
+                    toml::Value::Table(t) if name == "components" => t.keys().cloned().collect::<Vec<_>>().join(", "),
+                    _ => continue,
+                };
+                inputs.push(InspectedPort { name: name.clone(), ty: String::new(), source, from: None });
+            }
             for (name, default, ty) in &declared {
                 match node.input(name) {
                     Some(input) => inputs.push(port(&key, name, input)),

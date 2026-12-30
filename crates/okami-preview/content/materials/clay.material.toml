@@ -7,11 +7,11 @@
 lit = { op = "engine:functions/lambert", base_color = [0.72, 0.70, 0.66] }
 
 [generators.clay.outputs.material]
-kind = "material"
+op = "material"
 domain = "mesh"
 color = { op = "add", a = "lit.color", b = [0.144, 0.14, 0.132] }
 
 [generators.clay.outputs.skinned]
-kind = "material"
+op = "material"
 domain = "skinned"
 color = { op = "add", a = "lit.color", b = [0.144, 0.14, 0.132] }

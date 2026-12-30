@@ -19,7 +19,7 @@ both_sides = { text = "The back's normal flipped, so the inside is lit as if it 
 edge_on = { text = "0 face-on, 1 edge-on: more opaque at the edges, like glass.", node = "edge" }
 
 [generators.glass.outputs.material]
-kind = "material"
+op = "material"
 domain = "mesh"
 blend = "alpha"
 double_sided = true

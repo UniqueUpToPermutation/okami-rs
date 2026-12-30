@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Inside {
     /// Its generators' outputs, in file order: (`<generator>.<output>`,
-    /// kind: `texture`, `material`, `mesh`, or `?` when it doesn't say).
+    /// kind: `texture`, `material`, `mesh`, ...: [`kind_of_op`]).
     pub outputs: Vec<(String, String)>,
     /// Other assets it names, in file order, once each: files of the
     /// content folder (`textures/checker.png`, `scenes/tree.scene.toml`)
@@ -103,7 +103,8 @@ pub fn inside(text: &str, exists: impl Fn(&str) -> bool) -> Result<Inside, Strin
                 continue;
             };
             for (output, fields) in outputs.iter() {
-                let kind = fields.as_table_like().and_then(|f| f.get("kind")).and_then(|k| k.as_str()).unwrap_or("?");
+                let nodes = table.as_table_like().and_then(|t| t.get("nodes")).and_then(|n| n.as_table_like());
+                let kind = saved(fields, nodes, outputs, 0);
                 found.outputs.push((format!("{generator}.{output}"), kind.to_owned()));
             }
         }
@@ -135,6 +136,40 @@ pub fn inside(text: &str, exists: impl Fn(&str) -> bool) -> Result<Inside, Strin
         }
     }
     Ok(found)
+}
+
+/// The kind of asset an output wired to a node of op `op` saves
+/// (okami-asset's `OutputKind::of_op`, which this can't use, as the web
+/// builds have no okami-asset; a test checks they agree).
+pub fn kind_of_op(op: &str) -> &'static str {
+    match op {
+        "material" => "material",
+        "particles" => "particles",
+        "cube" | "quad" | "sphere" | "tube" => "mesh",
+        "brush_set" | "tileset" => "brushes",
+        "entity" | "prefab" | "combine" | "attach" | "place" | "repeat" | "scatter" => "scene",
+        _ => "texture",
+    }
+}
+
+/// What an output wired to `value` saves: the op of the node it names, in
+/// `nodes`, or is; or another of `outputs`.
+fn saved(value: &toml_edit::Item, nodes: Option<&dyn toml_edit::TableLike>, outputs: &dyn toml_edit::TableLike, depth: usize) -> &'static str {
+    if depth > 16 {
+        return "texture";
+    }
+    if let Some(table) = value.as_table_like() {
+        return match (table.get("op").and_then(|op| op.as_str()), table.get("value")) {
+            (Some(op), _) => kind_of_op(op),
+            (None, Some(value)) => saved(value, nodes, outputs, depth + 1),
+            (None, None) => "texture",
+        };
+    }
+    let base = value.as_str().and_then(|name| name.split('.').next());
+    match base.and_then(|base| nodes.and_then(|n| n.get(base)).or_else(|| outputs.get(base))) {
+        Some(value) => saved(value, nodes, outputs, depth + 1),
+        None => "texture",
+    }
 }
 
 /// Whether `s` names another asset: a file of the content folder, or an
@@ -171,6 +206,34 @@ fn strings_in_value(value: &toml_edit::Value, out: &mut Vec<String>) {
 mod tests {
     use super::*;
 
+    /// The build decides what an output saves by its value's type; the
+    /// browser says the same from the text alone.
+    #[test]
+    fn an_outputs_kind_is_as_the_build_says() {
+        use okami_asset::graph::{OutputKind, ops::OPS};
+        for op in OPS.iter().map(|op| op.name).chain(["material", "particles", "functions/x"]) {
+            assert_eq!(kind_of_op(op), OutputKind::of_op(op).name(), "{op}");
+        }
+        let text = r##"
+[generators.g.nodes]
+ball = { op = "sphere", radius = 1.0 }
+look = { op = "material", domain = "mesh", color = [1.0, 0.0, 0.0] }
+lamp = { op = "entity", name = "lamp" }
+grey = { op = "add", a = 0.1, b = 0.2 }
+[generators.g.outputs]
+mesh = "ball"
+look = "look"
+lamp = "lamp"
+again = "lamps"
+lamps = { op = "repeat", prefab = "lamp", count = 2, step = [1.0, 0.0, 0.0] }
+grey = { value = "grey.x", srgb = false }
+flat = 0.5
+"##;
+        let found = inside(text, |_| false).unwrap();
+        let kinds: Vec<&str> = found.outputs.iter().map(|(_, kind)| kind.as_str()).collect();
+        assert_eq!(kinds, ["mesh", "material", "scene", "scene", "scene", "texture", "texture"]);
+    }
+
     const SCENE: &str = r##"
 [[entity]]
 name = "rock"
@@ -186,10 +249,8 @@ scene = "scenes/tree.scene.toml"
 grain = { op = "sample", texture = "textures/checker.png", uv = "uv" }
 again = { op = "sample", texture = "textures/checker.png", uv = "uv" }
 [generators.rock.outputs.mesh]
-kind = "mesh"
 value = { op = "sphere" }
 [generators.rock.outputs.albedo]
-kind = "texture"
 value = "grain"
 [generators.bare.outputs.thing]
 value = 1.0
@@ -201,7 +262,7 @@ value = 1.0
         let found = inside(SCENE, |p| files.contains(&p)).unwrap();
         assert_eq!(
             found.outputs,
-            [("rock.mesh".into(), "mesh".into()), ("rock.albedo".into(), "texture".into()), ("bare.thing".into(), "?".into())]
+            [("rock.mesh".into(), "mesh".into()), ("rock.albedo".into(), "texture".into()), ("bare.thing".into(), "texture".into())]
         );
         assert_eq!(found.references, ["textures.gen.toml#rock.material", "scenes/tree.scene.toml", "textures/checker.png"]);
         // Only files that are there: "rock", "uv", "#rock.mesh" aren't.

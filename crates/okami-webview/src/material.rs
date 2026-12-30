@@ -1126,6 +1126,7 @@ impl MaterialInspector {
                     "geometry" => "(built, not compiled)",
                     "particles" => "(moved by functions in WGSL, not a graph)",
                     "brushes" => "(cut into brushes, not compiled)",
+                    "prefab" => "(built into a scene, not compiled)",
                     _ => "(not compiled)",
                 });
             }
@@ -2377,7 +2378,7 @@ mod tests {
                     [generators.rock.layout]\nface = [1.0, 2.0]\n\"output.normal\" = [9.0, 9.0]\n\n\
                     [generators.rock.comments]\nwhat = { text = \"rock\" }\nn = { text = \"normal\", node = \"output.normal\" }\n\
                     a = { text = \"albedo\", node = \"output.albedo.value\" }\nb = { text = \"bare\", node = \"output\" }\n\n\
-                    [generators.rock.outputs.albedo]\nkind = \"texture\"\nvalue = \"face\"\n";
+                    [generators.rock.outputs.albedo]\nvalue = \"face\"\n";
         let tables = Tables { generator: Some("rock".into()), output: "albedo".into() };
         let (layout, comments) = places_in(text, &tables).unwrap();
         assert_eq!(layout, [("face".to_owned(), [1.0, 2.0])], "not the normal's box");
@@ -2390,7 +2391,7 @@ mod tests {
         assert_eq!(layout["output.albedo"].as_array().unwrap().len(), 2);
         assert_eq!(layout["face"][0].as_float(), Some(3.0));
         assert!(layout.get("output.normal").is_some(), "kept");
-        assert!(moved.contains("kind = \"texture\""), "the rest as written");
+        assert!(moved.contains("[generators.rock.outputs.albedo]\nvalue = \"face\""), "the rest as written");
 
         let noted = FileChange::SetComment { id: "why".into(), place: "#why".into(), text: "here".into(), node: Some("output".into()), at: None }
             .apply(text, &tables)
@@ -2398,7 +2399,7 @@ mod tests {
         let doc: toml_edit::DocumentMut = noted.parse().unwrap();
         assert_eq!(doc["generators"]["rock"]["comments"]["why"]["node"].as_str(), Some("output.albedo"));
         // A generator with no layout yet: made, under it.
-        let bare = "[generators.sky.outputs.material]\nkind = \"material\"\ndomain = \"sky\"\ncolor = [0.0, 0.0, 1.0]\n";
+        let bare = "[generators.sky.outputs.material]\nop = \"material\"\ndomain = \"sky\"\ncolor = [0.0, 0.0, 1.0]\n";
         let sky = Tables { generator: Some("sky".into()), output: "material".into() };
         let made = with_layout(bare, &sky, &[("output".into(), [1.0, 1.0])]).unwrap();
         let doc: toml_edit::DocumentMut = made.parse().unwrap();
@@ -2823,7 +2824,7 @@ mod tests {
           "outputs":[{"name":"out","ty":"tileset"}],"stages":["fragment"]}],
           "outputs":[{"name":"brushes","ty":"tileset","source":"sheet","from":{"kind":"node","node":"sheet","output":"out","path":[]}}]},
         "functions":[],"compiled":null,"errors":[]},
-      "text":"[generators.tiles.parameters]\nimage = { type = \"texture\", default = \"icons/platformer.png\" }\n\n[generators.tiles.nodes.sheet]\nop = \"tileset\"\ntexture = \"image\"\ncolumns = 4\nrows = 2\n\n[generators.tiles.nodes.sheet.tiles]\n0 = { name = \"ground\", type = \"collider\" }\n\n[generators.tiles.outputs.brushes]\nkind = \"brushes\"\ntiles = \"sheet\"\n"}"#;
+      "text":"[generators.tiles.parameters]\nimage = { type = \"texture\", default = \"icons/platformer.png\" }\n\n[generators.tiles.nodes.sheet]\nop = \"tileset\"\ntexture = \"image\"\ncolumns = 4\nrows = 2\n\n[generators.tiles.nodes.sheet.tiles]\n0 = { name = \"ground\", type = \"collider\" }\n\n[generators.tiles.nodes.set]\nop = \"brush_set\"\ntiles = \"sheet\"\n\n[generators.tiles.outputs]\nbrushes = \"set\"\n"}"#;
 
     #[test]
     fn a_selected_tileset_is_told_with_its_tiles_and_a_tile_edit_edits_the_file() {

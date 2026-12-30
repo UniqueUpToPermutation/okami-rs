@@ -64,7 +64,7 @@ fn animated_components_name_assets_as_their_scene_did() {
     let file = "[[entity]]\nname = \"lamp\"\n[entity.Lamp]\nmesh = \"#box.mesh\"\nglow = 0.0\n\n\
                 [[track]]\nentity = \"lamp\"\nfield = \"Lamp.glow\"\n\
                 keys = [{ time = 0, value = 0, interpolation = \"linear\" }, { time = 2, value = 1 }]\n\n\
-                [generators.box.outputs.mesh]\nkind = \"mesh\"\nvalue = { op = \"cube\", size = 1.0 }\n";
+                [generators.box.outputs.mesh]\nvalue = { op = \"cube\", size = 1.0 }\n";
     write(&root, "lamp.scene.toml", file);
     let cx = LoadContext::new(Registry::new());
     cx.set_port(ContentPort::direct_in::<MeshImporter>(&root, &cx, |_| {}));
@@ -79,6 +79,51 @@ fn animated_components_name_assets_as_their_scene_did() {
     .expect("made");
     assert_eq!(lamp.glow, 0.5);
     assert_eq!(lamp.mesh.get().unwrap().indices, 36, "the scene's own #box.mesh");
+}
+
+/// A generator's prefab output is a scene: loaded by its path, its entities
+/// naming the generator's other outputs.
+#[test]
+fn a_prefab_a_generator_makes_loads_as_a_scene() {
+    register_model();
+    let root = folder("made prefab");
+    let file = r##"
+[generators.yard.parameters]
+gap = { type = "f32", default = 3.0 }
+
+[generators.yard.nodes]
+box = { op = "entity", name = "box", components = { Model = { mesh = "#crate" } } }
+row = { op = "repeat", prefab = "box", count = 3, step = { op = "vec3", x = "gap", y = 0.0, z = 0.0 } }
+
+[generators.yard.outputs]
+cubes = "row"
+crate = { op = "cube", size = 1.0 }
+"##;
+    write(&root, "yard.gen.toml", file);
+    let cx = LoadContext::new(Registry::new());
+    cx.set_port(ContentPort::direct_in::<MeshImporter>(&root, &cx, |_| {}));
+    // By the file's path alone: the prefab is what it's for, the mesh what it uses.
+    let (scene, data) = okami_asset::import::load_file::<PrefabImporter>(&root, "yard.gen.toml", &cx).unwrap();
+    let names: Vec<&str> = scene.entities.iter().filter_map(|e| e.name.as_deref()).collect();
+    assert_eq!(names, ["box place", "box", "box place 2", "box 2", "box place 3", "box 3"]);
+    assert_eq!(scene.entities[5].parent, Some(4));
+    let ids: Vec<Entity> = data.entities().collect();
+    assert_eq!(data.get::<Transform>(ids[4]).unwrap().translation, Vec3::X * 6.0);
+    assert_eq!(data.get::<Model>(ids[5]).unwrap().mesh.get().unwrap().indices, 36);
+
+    // A scene places a prefab its own generators make.
+    let room = file.replace("[generators.yard.nodes]", "[[entity]]\nname = \"here\"\n[entity.PrefabInstance]\nprefab = \"#yard.cubes\"\n\n[generators.yard.nodes]");
+    write(&root, "room.scene.toml", &room);
+    let cx = LoadContext::new(Registry::new());
+    cx.set_port(ContentPort::direct_in::<PrefabImporter>(&root, &cx, |_| {}));
+    cx.set_port(ContentPort::direct_in::<MeshImporter>(&root, &cx, |_| {}));
+    let compiled = compile(&room).unwrap();
+    let (scene, data) = cx.within("room.scene.toml", || PrefabImporter::load(&compiled, &cx)).unwrap();
+    assert_eq!(scene.entities.len(), 1, "only its own");
+    let here = data.entities().next().unwrap();
+    let placed = &data.get::<okami_ecs::PrefabInstance>(here).unwrap().prefab;
+    assert_eq!(placed.path(), "room.scene.toml#yard.cubes");
+    assert_eq!(placed.get().unwrap_or_else(|| panic!("{:?}", placed.state())).entities.len(), 6);
 }
 
 // ---- the file -------------------------------------------------------------------------
@@ -104,7 +149,7 @@ fn loading_reads_components_and_the_assets_they_name() {
     // The scene's mesh is an output of its own generators.
     let file = "[[entity]]\nname = \"ring\"\n[entity.Transform]\ntranslation = [0.0, 2.0, 0.0]\n\
                 [[entity]]\nname = \"box\"\nparent = \"ring\"\n[entity.Model]\nmesh = \"#box.mesh\"\n\n\
-                [generators.box.outputs.mesh]\nkind = \"mesh\"\nvalue = { op = \"cube\", size = 1.0 }\n";
+                [generators.box.outputs.mesh]\nvalue = { op = \"cube\", size = 1.0 }\n";
     write(&root, "room.scene.toml", file);
     let compiled = String::from_utf8(compile(file).unwrap()).unwrap();
     assert!(compiled.contains("ring") && !compiled.contains("generators"), "only its entities: {compiled}");

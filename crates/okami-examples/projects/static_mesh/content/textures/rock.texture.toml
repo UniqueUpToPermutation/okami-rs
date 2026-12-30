@@ -25,16 +25,13 @@ rough  = { op = "add", a = 0.9, b = { op = "mul", a = "face", b = -0.35 } }
 what = { text = "Voronoi cells (stones) plus fbm (grain): a colour per stone, dark cracks (albedo); the height blurred a little, then height_normal (normal, green up); rough cracks, smoother faces (roughness). Each output is a texture of its own." }
 
 [generators.rock.outputs.albedo]
-kind = "texture"
 value = { op = "mix", a = "crack", b = { op = "mul", a = "tint", b = { op = "add", a = 0.8, b = { op = "mul", a = "grain.value", b = 0.4 } } }, t = "face" }
 
 [generators.rock.outputs.normal]
-kind = "texture"
 srgb = false
 value = { op = "height_normal", height = "soft", strength = "strength" }
 
 [generators.rock.outputs.roughness]
-kind = "texture"
 srgb = false
 size = 128
 value = { op = "sub", a = "rough", b = { op = "mul", a = "grain.value", b = 0.1 } }

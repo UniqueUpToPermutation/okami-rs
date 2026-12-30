@@ -23,9 +23,15 @@ pub enum Type {
     /// (not in [`ALL`](Self::ALL): no parameter or function input is).
     Mesh,
     /// A texture cut into tiles: what a `tileset` node gives, read only by
-    /// a `brushes` output (docs/design/content-brushes.md). Not in
+    /// a `brush_set` node (docs/design/content-brushes.md). Not in
     /// [`ALL`](Self::ALL), as [`Mesh`](Self::Mesh) isn't.
     Tileset,
+    /// A brush set: a tileset's tiles as brushes, and what draws them (a
+    /// `brush_set` node's). Not in [`ALL`](Self::ALL).
+    Brushes,
+    /// Entities, as a scene has them: what the prefab ops (`entity`,
+    /// `combine`, ...) make. Not in [`ALL`](Self::ALL).
+    Prefab,
 }
 
 impl Type {
@@ -47,6 +53,8 @@ impl Type {
             Self::Lights => "lights",
             Self::Mesh => "mesh",
             Self::Tileset => "tileset",
+            Self::Brushes => "brush set",
+            Self::Prefab => "prefab",
         }
     }
 

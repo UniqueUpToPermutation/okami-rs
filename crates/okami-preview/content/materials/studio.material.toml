@@ -8,6 +8,6 @@ up = { op = "clamp", x = { op = "add", a = { op = "mul", a = "sky_dir.y", b = 0.
 what = { text = "The preview's backdrop: a soft grey studio, lighter above." }
 
 [generators.studio.outputs.material]
-kind = "material"
+op = "material"
 domain = "sky"
 color = { op = "mix", a = [0.10, 0.10, 0.11], b = [0.36, 0.37, 0.40], t = "up" }

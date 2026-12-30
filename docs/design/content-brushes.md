@@ -29,7 +29,8 @@ CB2. **Tiles are edited in a tile grid in the Properties view**: selecting
      a `tileset` node in the inspector shows its texture cut into tiles;
      click one, pick its type, fill in its name and properties. A tile left
      blank is no brush.
-CB3. **A `brushes` output is a brush set**, named by path as any output
+CB3. **An output wired to a `brush_set` is a brush set** (until
+     2026-12-30, `kind = "brushes"`), named by path as any output
      (`platformer/tiles.brushes.toml`). A grid's `BrushSets` names such
      outputs in `sets`; its palette names brushes in them by name (`coin`). Brushes
      registered in Rust (`pixel_brush_fn`, `voxel_brush`) keep working.
@@ -44,7 +45,7 @@ CB4. **2D first**: pixel grids, the platformer moved into content. Voxel
   its tile. `coin` is a `pickup` with `value = 1` showing tile 3.
 - **Tileset**: a texture cut into `columns` × `rows` tiles, numbered from
   the top left, row by row.
-- **Brush set**: the brushes a `brushes` output makes: the set a grid
+- **Brush set**: the brushes a `brush_set` node makes: the set a grid
   names and the palette shows.
 
 ## 2. The file
@@ -68,10 +69,13 @@ rows = 2
 3 = { name = "coin", type = "pickup", value = 1 }   # the rest: the type's properties
 4 = { name = "spike", type = "hazard" }
 
-[generators.tiles.outputs.brushes]
-kind = "brushes"
+[generators.tiles.nodes.set]
+op = "brush_set"
 tiles = "sheet"              # the tileset node
 material = "#tile.material"  # what draws a tile (a sprite material reading the same texture)
+
+[generators.tiles.outputs]
+brushes = "set"
 ```
 
 - A tile's `name` is the brush's name (unique in the set), `type` its
@@ -80,8 +84,8 @@ material = "#tile.material"  # what draws a tile (a sprite material reading the 
   file's); the tile's place in the texture reaches it as the sprite's
   `uv_rect`.
 - The `tileset` node is a node like any: shown in the inspector's graph,
-  wired to the output's `tiles`. Only a `brushes` output can use it, and
-  a `brushes` output's graph is only its tileset.
+  wired to a `brush_set` node's `tiles`; the output is that node. A brush
+  set's graph is only those two.
 
 The scene names the set:
 
@@ -129,7 +133,7 @@ neighbours.
 
 ## 3. Building
 
-A `brushes` output builds into one shared file, `@brushes/<key>.toml`
+A brush set output builds into one shared file, `@brushes/<key>.toml`
 (keyed by its bytes, as meshes are), listing its brushes:
 
 ```toml

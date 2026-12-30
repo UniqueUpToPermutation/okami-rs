@@ -17,5 +17,4 @@ face  = { op = "mul", a = "brick", b = { op = "mul", a = { op = "mix", a = 0.7, 
 what = { text = "Bricks (4 across, 8 rows), each shaded by a hash of its cell, fbm on the faces, mortar between." }
 
 [generators.bricks.outputs.color]
-kind = "texture"
 value = { op = "mix", a = "mortar", b = "face", t = "wall.brick" }

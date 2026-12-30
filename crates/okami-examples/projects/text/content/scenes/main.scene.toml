@@ -316,7 +316,7 @@ sun_disc = { text = "How directly this pixel looks at the sun: 1 straight at it.
 sun_glow = { text = "A sharp disc (power 800) and a broad glow (power 8).", node = "glow" }
 
 [generators.sky.outputs.material]
-kind = "material"
+op = "material"
 domain = "sky"
 color = { op = "add", a = "base", b = { op = "mul", a = [1.0, 0.85, 0.6], b = "glow" } }
 
@@ -338,7 +338,7 @@ t = { op = "functions/glow_text", outline_color = "outline_color", outline_px = 
 what = { text = "Small glowing text: functions/glow_text with a thin outline and no wave. The game sets its energy per text: src/text.rs." }
 
 [generators.small.outputs.material]
-kind = "material"
+op = "material"
 domain = "text"
 blend = "alpha"
 color   = "t.color"
@@ -364,7 +364,7 @@ t = { op = "functions/glow_text", outline_color = "outline_color", outline_px = 
 what = { text = "The title: functions/glow_text with a thick outline and a wave. The game sets its energy per text: src/text.rs." }
 
 [generators.title.outputs.material]
-kind = "material"
+op = "material"
 domain = "text"
 blend = "alpha"
 color   = "t.color"
