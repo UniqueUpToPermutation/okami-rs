@@ -4738,7 +4738,8 @@ face against the old build on 6,000 random solids.
   name: it is the `brush` channel, written shortly. Same for points and edges.
 - **An object's own mesh data aren't written or sent**
   (`set_worked_out_by`): they're its pieces', combined again by each program.
-- **Old scenes don't load** (`CsgShape` is unknown): the two there were are
+- **Old scenes don't load** (`CsgShape` is unknown): the three there were (the
+  `csg` example, okami-demos' courtyard and its particles' camp) are
   converted. No reader for the old form, as nobody else has one.
 - **A piece moved or pasted takes its brushes along** in the helper
   (`okami-editor/src/scene/csg.rs`), since `main` moved scene editing there: one
