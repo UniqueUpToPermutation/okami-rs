@@ -1,5 +1,5 @@
 //! Brushes made in content (docs/design/content-brushes.md): a grid's
-//! `sets` may name a generator's `brushes` output
+//! [`BrushSets`](super::BrushSets) may name a generator's `brushes` output
 //! (`platformer.gen.toml#tiles.brushes`), whose brushes are tiles given a
 //! name, a **brush type** and properties. A brush type is the game's Rust
 //! (or the engine's: `sprite`, `collider`), registered with the struct its
@@ -24,14 +24,14 @@ use okami_visual::{
     Transform,
     okami_asset::{
         ContentPort, LoadState, Material, Resource,
-        import::{BrushLibrary, ContentBrush, Piece, Quarter, TileVariant, is_content_set},
+        import::{BrushLibrary, ContentBrush, Piece, Quarter, TileVariant},
         registry,
     },
     sprite::SpriteDraw,
 };
 use serde::de::DeserializeOwned;
 
-use super::{BrushEvent, BrushEvents, Change, Dim, Grid, MadeEntity, Pixels, BrushOutputs};
+use super::{BrushEvent, BrushEvents, Change, Dim, MadeEntity, Painted, Pixels, BrushOutputs};
 use crate::Collider2D;
 
 /// One content brush's tile, as its type is given it: the brush (its
@@ -166,7 +166,7 @@ pub(super) fn look_of<D: Dim>(brush: &ContentBrush, event: &BrushEvent<D>) -> Ti
 fn changes_look<D: Dim>(brush: &ContentBrush, event: &BrushEvent<D>) -> bool {
     let Change::NeighbourChanged { at, was, now } = event.change else { return true };
     let d = D::to3(at) - D::to3(event.cell);
-    let palette = &event.now.palette;
+    let palette = &event.now.brushes.palette;
     let joins = |id: u32| palette.kind(id).is_some_and(|k| brush.joins(k));
     brush.looks_around() && d.x.abs() <= 1 && d.y.abs() <= 1 && d.z == 0 && joins(was) != joins(now)
 }
@@ -203,6 +203,10 @@ pub struct ContentTypeInfo {
     /// edited as a set of the project's.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub layer_fields: Vec<String>,
+    /// The brush sets it's in (a face brush type's; a content type's brushes
+    /// say theirs).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sets: Vec<String>,
 }
 
 /// A content type's properties as an editor needs them: `P::default()` as
@@ -309,7 +313,7 @@ pub struct ContentBrushes<D: Dim> {
     /// Each grid as last heard of: a waiting create of a cell painted
     /// over since is dropped.
     #[state]
-    latest: HashMap<Entity, Grid<D>>,
+    latest: HashMap<Entity, Painted<D>>,
     #[state]
     warned: HashSet<String>,
 }
@@ -339,9 +343,9 @@ impl<D: Dim> ContentBrushes<D> {
 
     /// The grid's content sets (those naming a part: `file#gen.out`),
     /// requested if new; `None` while any is loading.
-    fn sets_of(&mut self, grid: &Grid<D>) -> Option<Vec<Resource<BrushLibrary>>> {
+    fn sets_of(&mut self, grid: &Painted<D>) -> Option<Vec<Resource<BrushLibrary>>> {
         let mut out = Vec::new();
-        for path in grid.sets.iter().filter(|s| is_content_set(s)) {
+        for path in grid.brushes.content_sets() {
             let resource = match self.sets.get(path) {
                 Some(r) => r.clone(),
                 None => {
@@ -422,8 +426,11 @@ impl<D: Dim> Block for ContentBrushes<D> {
             if matches!(event.change, Change::Remove { .. }) {
                 continue;
             }
-            // Painted over (or erased) since: what it would make is gone.
-            let stale = self.latest.get(&event.grid).is_some_and(|g| g.kind_at(event.cell) != Some(&event.kind));
+            // Painted over (or erased) since: what it would make is gone. Or
+            // its grid has other content sets now: every cell was told again.
+            let stale = self.latest.get(&event.grid).is_some_and(|g| {
+                g.kind_at(event.cell) != Some(&event.kind) || !g.brushes.content_sets().eq(event.now.brushes.content_sets())
+            });
             if stale {
                 continue;
             }
@@ -441,7 +448,7 @@ mod tests {
     use okami_visual::okami_asset::import::{Neighbour, Subtiles};
 
     use super::*;
-    use crate::brush::PixelGrid;
+    use crate::brush::{PaintedPixels, PixelGrid};
 
     fn brush(name: &str, tile: u32) -> ContentBrush {
         ContentBrush {
@@ -460,7 +467,7 @@ mod tests {
         TileVariant { tile, uv_rect: [tile as f32, 0.0, 0.0, 0.0], when: when.to_vec() }
     }
 
-    fn event(grid: &PixelGrid, cell: IVec2, change: Change<Pixels>) -> BrushEvent<Pixels> {
+    fn event(grid: &PaintedPixels, cell: IVec2, change: Change<Pixels>) -> BrushEvent<Pixels> {
         BrushEvent { grid: Entity::from_bits(1), cell, kind: "ground".into(), change, now: grid.clone() }
     }
 
@@ -483,7 +490,7 @@ mod tests {
             variant(12, &[(Above, true), (Left, true), (AboveLeft, false)]),
         ];
         let mut grid = PixelGrid::new(Vec2::ONE, UVec2::splat(4)).with_kind(1, "ground").with_kind(2, "coin").with_kind(3, "dirt");
-        let shows = |grid: &PixelGrid| shown(look_of(&ground, &event(grid, IVec2::ZERO, Change::Create)));
+        let shows = |grid: &PaintedPixels| shown(look_of(&ground, &event(grid, IVec2::ZERO, Change::Create)));
         grid.paint(IVec2::ZERO, 1).paint(IVec2::new(-1, 0), 1).paint(IVec2::new(1, 0), 1);
         assert_eq!(shows(&grid), 0, "on top, sides joined: its own");
         grid.paint(IVec2::new(0, 1), 2);
@@ -504,7 +511,7 @@ mod tests {
         let mut ground = brush("ground", 0);
         ground.subtiles = Some(Subtiles { quarters: std::array::from_fn(|q| std::array::from_fn(|p| [q as f32, p as f32, 0.0, 0.0])) });
         let mut grid = PixelGrid::new(Vec2::ONE, UVec2::splat(4)).with_kind(1, "ground").with_kind(2, "coin");
-        let pieces = |grid: &PixelGrid| match look_of(&ground, &event(grid, IVec2::ZERO, Change::Create)) {
+        let pieces = |grid: &PaintedPixels| match look_of(&ground, &event(grid, IVec2::ZERO, Change::Create)) {
             TileLook::Quarters(q) => q.map(|r| Piece::ALL[r[1] as usize]),
             TileLook::Whole(_) => panic!("whole"),
         };

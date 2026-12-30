@@ -372,7 +372,7 @@ impl Block for CsgComposer {
                         continue;
                     }
                     if of.is_for_an_object() {
-                        self.warn(child, "is a piece of a CSG object: its Csg's brush, palette, grid, layers and mask don't count");
+                        self.warn(child, "is a piece of a CSG object: its Csg's brush, grid, collision_layers and collision_mask don't count");
                     }
                     // (One that was an object still has its composite this step.)
                     let (Some(points), Some(edges), Some(faces)) = (points, edges, faces.filter(|faces| !is_composed(Some(faces)))) else {

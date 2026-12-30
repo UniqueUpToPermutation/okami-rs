@@ -4796,3 +4796,37 @@ scene's, by the rule of 2026-12-24.
   line up. The MSDF's three channels are baked to one (corners a little
   rounder, 132 KB instead of 512).
 - A debug console was asked for next, then dropped by the owner.
+
+## 2026-12-30: `BrushSets`, a component of its own
+
+- **What an entity's brush numbers mean is one component** (owner), `BrushSets`,
+  holding both the sets named and the numbered palette, beside a `VoxelGrid`, a
+  `PixelGrid` or a `Csg`, which keep only data. Before, grids had `sets` and
+  `palette` of their own and a `Csg` a palette of another type.
+- **One palette form for all**: an entry is a type's name, or a table of it and
+  its properties. Names alone for grids and tables alone for CSG objects would
+  have meant a component that reads differently by its neighbours.
+- **`Csg::brush` stays**: it's a number (the faces' that have none), not what a
+  number means.
+- **Brushes hear a `Painted` grid**, the two components together, rather than
+  the grid with a palette copied into it: a brush needs both, and the grid as a
+  component mustn't seem to have what it doesn't.
+- **`material brushes` is made by the editor, not written** (owner: it can't
+  be edited; it lists only the object's materials). It's what the palette's
+  `material` entries already are, so a file has nothing to disagree with.
+- **Face brush types have sets** as the grids' do (`.set("lamps")`):
+  `face_brush_type` gives a `FaceBrushType` instead of the `Game`, so calls
+  aren't chained any more.
+- **No sets named still means every brush**, so taking away the last one offers
+  all of them.
+- **Point and edge brushes keep their own palettes**: an entity can have both,
+  and a `Csg`'s, each numbered apart.
+- **Old scenes don't load** (an unknown field): okami's and okami-demos' are
+  converted. No reader for the old form.
+- **A `Csg`'s `layers` and `mask` are `collision_layers` and
+  `collision_mask`** (owner): on a component that isn't a collider, "layers" alone
+  doesn't say of what. `Collider`'s keep their short names. The webview pairs a mask
+  with its layers by name (`layers::layers_of_mask`).
+- **Only sets an entity can use are offered**, and the rest counted ("2 sets for
+  voxel grids not shown"; owner asked where the others were): a CSG object's menu
+  had left out grids' sets without a word, and a voxel grid's offered pixel grids'.

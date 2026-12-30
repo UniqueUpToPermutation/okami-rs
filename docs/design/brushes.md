@@ -43,7 +43,7 @@ edited), the painting tool.
    types in Rust; a graph-defined type can be one more implementation
    later.
 3. **A voxel grid holds integers**, painted by a tool. Each integer names a
-   brush type through **a palette in the grid** (`1 = "wall"`); types are
+   brush type through **a palette beside the grid** (`1 = "wall"`); types are
    registered by name. 0 is empty.
 4. **One brush per painted cell** ("local"), created with the whole grid
    and its cell's coordinate, and generating itself from them.
@@ -125,15 +125,17 @@ name = "maze"
 [entity.VoxelGrid]
 cell = [1.0, 1.0, 1.0]            # a cell's size, per axis
 chunk = [32, 8, 32]               # a chunk's size in cells (the maze fits in one)
-palette = { 1 = "wall", 2 = "curb", 3 = "crate", 4 = "goal", 5 = "start" }
 cells = "AQAAABAAAAA…"            # the painted chunks, binary, base64: written by tools, not by hand
+[entity.BrushSets]                # its brushes (data-and-brushes.md §4)
+sets = ["maze"]                   # those the editor offers
+palette = { 1 = "wall", 2 = "curb", 3 = "crate", 4 = "goal", 5 = "start" }
 [entity.MazeChunks]               # the chunk generator: a component of the game's
 rebuild_after = 1                 # local edits a dirty chunk waits for
 wall_height = 1.4                 # its own settings, as any component
 ```
 
 - **`VoxelGrid`** is okami's (registered by okami-sim): `cell`, `chunk`,
-  `palette`, `cells`. In memory a **sparse map of chunks** by chunk
+  `cells`; what its numbers mean is the `BrushSets` beside it. In memory a **sparse map of chunks** by chunk
   coordinate (`HashMap<IVec3, Chunk>`, each `chunk.x × chunk.y × chunk.z`
   `u32`s): any coordinate, negative too, no bounds; a chunk is made when a
   cell in it is painted and dropped when its last cell is erased.
@@ -333,8 +335,8 @@ pub fn game(game: &mut Game<'_>) -> Result<(), ModuleError> {
   theirs. okami-demos' maze: `content/icons/maze.png`.
 - **As built (2026-12-22): brush sets.** A brush type is put in sets at
   registration (`.set("maze")`, any number); a grid names the sets it's
-  painted with (`VoxelGrid::sets`, `sets = ["maze"]` in the file, always
-  written; none: every brush). `ready { voxel_sets }` says the game's
+  painted with (`BrushSets::sets`, `sets = ["maze"]` in the file; none: every
+  brush). `ready { voxel_sets }` says the game's
   sets (name and types, in order). The paint block says the painted
   grid's sets as `paint_sets { sets }` when they change (the selected
   grid, the grid of what's selected, or the file's only one; not while

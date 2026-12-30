@@ -58,6 +58,7 @@ name = "gate"
 translation = [0, 0, -2]
 [entity.Csg]
 brush = 1
+[entity.BrushSets]
 palette.1 = { type = "material", material = "#stone.material", uv = { scale = 2.0 } }
 [entity.EdgeBrushes]
 brush = 1

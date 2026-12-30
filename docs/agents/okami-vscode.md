@@ -1502,13 +1502,17 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   leaving them clears the elements; in face mode 1–9 in the viewport
   post `face-brush-key`, the extension applying the brush with that
   number (`paletteKeys`) to the selected face): its face brushes
-  (`csgGroups`, each tile showing the key the user gave it): the object's own
-  palette as `brush:<number>` tiles (`editor.objectBrushes` →
-  `sceneModel.csgBrushes`; a `material` one's picture from the thumbnails
-  index), then `material` and the game's face brush types
-  (`editor.faceTypeNames`, from `OKAMI_DESCRIBE=brush_types`'s
-  `face_types`) as `type:<name>` tiles, to start another from (a material
-  also reaches the object by a drop on a face); a click is
+  (`csgGroups`, each tile showing the key the user gave it). First the set
+  `material brushes` (`builtIn`: always there, headed "(built in)"): the
+  `material` entries of the object's own palette, as `brush:<number>` tiles
+  (`editor.objectBrushes` → `sceneModel.csgBrushes`; their pictures from the
+  thumbnails index; a turned one's label says by how much), added to by a drop on a face.
+  Then a group per brush set the object names (`editor.paintSets`; none:
+  every one, then the types in none): its brushes of the set's types, then
+  the types (`editor.faceTypes`, from `OKAMI_DESCRIBE=brush_types`'s
+  `face_types`, each with its `sets`) as `type:<name>` tiles, to start
+  another from. Last, its brushes of types no set shown has. A type
+  outside its sets is refused (a number key's). A click is
   `editor.applyFaceBrush`: every face of `editor.elements` (the helper's
   `picked { elements }`, sent back with `select`) gets its brush
   (`faceBrushOf`: a number, or a brush, `{ type }`, which the object's palette
@@ -1628,9 +1632,9 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   outside geometry edit selects the primitive whole, so `editor.face`
   stays null). `showEntity` puts the face's section
   first (`sceneModel.faceModel`: `Face: <name>`, its `brush` a drop-down of
-  `object`, the object's palette, each with how many faces have it, and
+  `object`, the object's palette (its `BrushSets`'), each with how many faces have it, and
   `make unique`, a copy under a number of its own; then that brush's `type`,
-  `material` or one of the game's face types from `brushTypes.js`, and its
+  `material` or one of the game's face types from `brushTypes.js` (in the object's sets), and its
   fields, defaults dimmed). Its edits (component starting
   `sceneModel.FACE_SECTION`) are of the piece's `FaceTopology.brush`, or the object's palette
   (`sceneEdits.setFaceField`, `setFaceBrushes`). A material dropped on a face (`placed { face }`) sets that
@@ -1664,22 +1668,31 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   since an override's component replaces
   the brush's whole; removing one is refused.
   Fields a tool writes, not a person (`ready { tool_fields }`, from
-  `ComponentRegistry::set_tool_fields`: a `VoxelGrid`'s `palette` and
-  `cells`) aren't shown at all (`sceneModel.withoutToolFields`).
+  `ComponentRegistry::set_tool_fields`: a `VoxelGrid`'s `cells`, a
+  `BrushSets`' `palette`) aren't shown at all (`sceneModel.withoutToolFields`).
   A component with no value to show (`sceneModel.withNotes`): mesh data says
   how much there is ("8 points, edited in the viewport"); one with nothing to
   set (its `defaults` an empty list: `Client`, `PointBvh`) is its name alone,
   with no arrow; one whose defaults aren't known says so.
   The entity's name is a title at the top, its icon the scene tree's
-  (`sceneModel.entityIcon`), both in line with the components' below; pointed
+  (`sceneModel.entityIcon`) standing on the name's baseline, in line with the components' below; pointed
   at it has an outline, clicked it's a text box (`EntityView::title`).
   Component names are shown in words (`okami_ui::spaced`: `MeshDraw` as "Mesh
   Draw", `Collider2D` as "Collider 2D"), the name files use on hover.
+  Assets are named without the `.<kind>.toml` of okami's own files (`content::asset_name`:
+  `cube`, `mesh · scenes/lib`), the whole path on hover; one that isn't there as written.
   **Each component has an icon**, before its name and in *Add component*
   (`ready { component_icons }`, from `ComponentRegistry::set_icon`, a Codicon's
   name; `entity.rs`'s `component_icon`): a new component of the engine's needs one
   no other has (`every_component_has_an_icon`, okami-examples' tests); a game's
   without one gets `symbol-misc`.
+  **Brush sets** (`BrushSets.sets`): `sceneModel.withSetOptions` gives the field
+  `brush_sets { names, built_in, content, elsewhere }` (`names`: the sets with brushes for the
+  entity, a voxel grid's, a pixel grid's (a set's `grids` in `ready { voxel_sets }`) or a CSG object's faces'), and the webview draws a row per set
+  (an icon, its name, a content one's path under it) with a ✕ and *Add brush set* (`brush_sets.rs`; `content`: the content folder's
+  `brushes` outputs too, from its listing); `built_in`, a CSG object's `material
+  brushes`, a row that can't be taken away; `elsewhere`, the sets for something else, counted
+  under the menu's list, named on hover.
   With the helper's `ready { defaults }`, the fields the file leaves out
   are there too (`default: true`, the default's text and value; in the
   component's order after the written fields that have none, a mesh's

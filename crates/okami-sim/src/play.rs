@@ -145,9 +145,7 @@ pub fn play_workstream(settings: &SimSettings, ecs: &Ecs, mut parallel: SimParal
         .with_editor_blocks(parallel.editor_blocks().to_vec())
         .with_voxel_kinds(parallel.voxels().kinds().map(|k| k.to_string()).collect())
         .with_voxel_icons(parallel.voxels().icons().map(|(k, icon)| (k.to_string(), icon.clone())).collect())
-        .with_voxel_sets(
-            parallel.voxels().sets().map(|(set, kinds)| (set.to_string(), kinds.iter().map(|k| k.to_string()).collect())).collect(),
-        );
+        .with_voxel_sets(parallel.voxels().sets().collect());
     crate::blocks::build(ecs, begin, "await play", parallel, PlayPublish::default())
 }
 
@@ -193,8 +191,8 @@ pub struct AwaitPlay {
     voxel_kinds: Vec<String>,
     /// Their icons, for the palette (those that have one).
     voxel_icons: Vec<(String, crate::brush::BrushIcon)>,
-    /// The brush sets: each its name and brush types.
-    voxel_sets: Vec<(String, Vec<String>)>,
+    /// The brush sets.
+    voxel_sets: Vec<crate::brush::BrushSetInfo>,
 }
 
 impl AwaitPlay {
@@ -240,14 +238,13 @@ impl AwaitPlay {
         &self.voxel_icons
     }
 
-    fn with_voxel_sets(mut self, sets: Vec<(String, Vec<String>)>) -> Self {
+    fn with_voxel_sets(mut self, sets: Vec<crate::brush::BrushSetInfo>) -> Self {
         self.voxel_sets = sets;
         self
     }
 
-    /// The game's brush sets, each its name and brush types (for the
-    /// editor's palette and paint tool).
-    pub fn voxel_sets(&self) -> &[(String, Vec<String>)] {
+    /// The game's brush sets (for the editor's palette and paint tool).
+    pub fn voxel_sets(&self) -> &[crate::brush::BrushSetInfo] {
         &self.voxel_sets
     }
 

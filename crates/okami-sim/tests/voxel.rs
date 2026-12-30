@@ -11,7 +11,7 @@ use okami_ecs::{Component, Ecs, Entity, Parent, Query};
 use okami_sim::SignalMail;
 use okami_sim::brush::{
     BrushMade, BrushOutputs, BrushOverride, BrushTypes, ChunkPolicy, ChunkSettings, MadeEntity, MadeKey, Output,
-    VOXEL_EVENTS, VoxelChange, VoxelEvents, VoxelGrid, Voxels,
+    VOXEL_EVENTS, VoxelChange, VoxelEvents, BrushSets, PaintedVoxels, VoxelGrid, Voxels,
 };
 use okami_sim::{SimParallel, SimSettings};
 use okami_visual::{
@@ -116,13 +116,13 @@ struct Game {
     queue: Arc<Mutex<Vec<SignalMail>>>,
 }
 
-fn game(grid: VoxelGrid, rebuild_after: u32) -> Game {
+fn game(grid: impl Into<PaintedVoxels>, rebuild_after: u32) -> Game {
     let ecs = Ecs::new();
     let entity = {
         let mut world = ecs.world_mut();
         let e = world.spawn();
         world.insert(e, Transform::default());
-        world.insert(e, grid);
+        grid.into().insert(&mut world, e);
         world.insert(e, Walls { policy: ChunkPolicy { rebuild_after } });
         e
     };
@@ -180,7 +180,7 @@ fn count(g: &Game) -> Vec<usize> {
     made(g).into_iter().filter_map(|m| m.4).map(|c| c.0).collect()
 }
 
-fn maze() -> VoxelGrid {
+fn maze() -> PaintedVoxels {
     let mut grid = VoxelGrid::new(Vec3::ONE, UVec3::splat(8)).with_kind(1, "wall").with_kind(2, "crate");
     grid.paint(IVec3::new(0, 0, 0), 1).paint(IVec3::new(1, 0, 0), 1).paint(IVec3::new(5, 0, 5), 2);
     grid
@@ -259,8 +259,8 @@ fn neighbours_within_reach_hear_changes_and_make_themselves_again() {
     g.ws.step();
     assert_eq!(g.log.lock().unwrap().len(), log.len());
     // The edit is written back into the component (a dump keeps it).
-    let grid = g.ecs.world().get::<VoxelGrid>(g.grid).unwrap().clone();
-    assert_eq!(grid.kind_at(IVec3::new(7, 0, 5)).map(|k| &**k), Some("wall"));
+    let world = g.ecs.world();
+    assert_eq!(PaintedVoxels::of(&world, g.grid).unwrap().kind_at(IVec3::new(7, 0, 5)).map(|k| &**k), Some("wall"));
 }
 
 #[test]
@@ -382,9 +382,10 @@ fn an_override_reads_and_writes_as_a_file_does() {
 fn a_number_taken_out_of_the_palette_takes_what_it_made() {
     let mut g = game(maze(), 1);
     g.ws.step();
-    let mut grid = g.ecs.world().get::<VoxelGrid>(g.grid).unwrap().clone();
-    Arc::make_mut(&mut grid.palette).remove(2);
-    g.ecs.world_mut().insert(g.grid, grid);
+    // (Its brushes alone: the grid is as it was.)
+    let mut brushes = g.ecs.world().get::<BrushSets>(g.grid).unwrap().clone();
+    Arc::make_mut(&mut brushes.palette).remove(2);
+    g.ecs.world_mut().insert(g.grid, brushes);
     g.ws.step();
     assert_eq!(g.log.lock().unwrap().last().unwrap(), "Remove by 2 [5, 0, 5] (2 still there)");
     assert_eq!(of_cell(&g, IVec3::new(5, 0, 5), "box"), None, "nothing is left of the crate");
@@ -394,17 +395,39 @@ fn a_number_taken_out_of_the_palette_takes_what_it_made() {
 fn a_number_given_another_brush_tells_the_one_it_had() {
     let mut g = game(maze(), 1);
     g.ws.step();
-    let mut grid = g.ecs.world().get::<VoxelGrid>(g.grid).unwrap().clone();
-    let palette = Arc::make_mut(&mut grid.palette);
+    let mut brushes = g.ecs.world().get::<BrushSets>(g.grid).unwrap().clone();
+    let palette = Arc::make_mut(&mut brushes.palette);
     palette.set(1, "crate");
     palette.set(2, "wall");
-    g.ecs.world_mut().insert(g.grid, grid);
+    g.ecs.world_mut().insert(g.grid, brushes);
     g.ws.step();
     let log = g.log.lock().unwrap().clone();
     assert!(log.iter().any(|l| l.starts_with("Remove by 2 [5, 0, 5]")), "the crate hears it goes: {log:?}");
     assert!(!log.iter().any(|l| l.starts_with("Remove by 1")), "it had no crates: {log:?}");
     assert!(of_cell(&g, IVec3::new(5, 0, 5), "cube").is_some(), "a wall now");
     assert!(of_cell(&g, IVec3::ZERO, "box").is_some(), "a crate now");
+}
+
+/// The component taken away takes what every brush made; back, they make it
+/// again. Which of the game's sets it names changes nothing.
+#[test]
+fn brushes_come_and_go_with_their_component() {
+    let mut g = game(maze(), 1);
+    g.ws.step();
+    let brushes = g.ecs.world().get::<BrushSets>(g.grid).unwrap().clone();
+    let cells = |g: &Game| made(g).into_iter().filter(|m| matches!(m.0, MadeKey::Cell(_))).count();
+    let there = cells(&g);
+    assert!(there > 0);
+    g.ecs.world_mut().insert(g.grid, brushes.clone().with_set("maze"));
+    let told = g.log.lock().unwrap().len();
+    g.ws.step();
+    assert_eq!((cells(&g), g.log.lock().unwrap().len()), (there, told), "only what the editor offers");
+    g.ecs.world_mut().remove::<BrushSets>(g.grid);
+    g.ws.step();
+    assert_eq!(cells(&g), 0, "numbers that mean nothing");
+    g.ecs.world_mut().insert(g.grid, brushes);
+    g.ws.step();
+    assert_eq!(cells(&g), there);
 }
 
 /// A function brush answers its neighbours' changes: another, or as it was.

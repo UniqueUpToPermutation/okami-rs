@@ -170,7 +170,7 @@ impl<'a> Game<'a> {
     }
 
     /// A voxel brush type (design/brushes.md §4): the cells painted with
-    /// `kind` (by a grid's palette) are its brushes, told what happens to
+    /// `kind` (by a grid's `BrushSets`) are its brushes, told what happens to
     /// them by the block `make` makes (it reads
     /// [`VOXEL_EVENTS`](crate::brush::VOXEL_EVENTS) and answers with
     /// descriptions in an `Out<BrushOutputs>`); it hears its neighbours'
@@ -273,6 +273,7 @@ impl<'a> Game<'a> {
     /// What it makes goes under the object, placed in its space, and is
     /// made again when the face, or one across an edge from it, changes
     /// (another reach: [`face_brush_output`](Self::face_brush_output)).
+    /// `.set("lamps")` puts it in a brush set of the scene editor's.
     ///
     /// ```ignore
     /// #[derive(serde::Deserialize, serde::Serialize, Default)]
@@ -286,9 +287,9 @@ impl<'a> Game<'a> {
         &mut self,
         name: &str,
         make: impl Fn(&P, &crate::csg::Face<'_>) -> crate::csg::FaceMade + Send + Sync + 'static,
-    ) -> &mut Self {
+    ) -> crate::csg::FaceBrushType<'_> {
         self.voxels.faces.add::<P>(name, make);
-        self
+        self.voxels.faces.face_type(name)
     }
 
     /// A face brush type run when a face within `reach` edges of its own
@@ -302,9 +303,9 @@ impl<'a> Game<'a> {
         name: &str,
         reach: u32,
         run: impl Fn(&P, &crate::csg::Face<'_>) -> crate::csg::FaceOutput + Send + Sync + 'static,
-    ) -> &mut Self {
+    ) -> crate::csg::FaceBrushType<'_> {
         self.voxels.faces.add_output::<P>(name, reach, run);
-        self
+        self.voxels.faces.face_type(name)
     }
 
     /// A point brush type (`[entity.PointBrushes]`: [`elements`](crate::brush::elements)):

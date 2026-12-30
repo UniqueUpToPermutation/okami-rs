@@ -30,8 +30,8 @@ CB2. **Tiles are edited in a tile grid in the Properties view**: selecting
      click one, pick its type, fill in its name and properties. A tile left
      blank is no brush.
 CB3. **A `brushes` output is a brush set**, named by path as any output
-     (`platformer/tiles.brushes.toml`). A grid's `sets` names such
-     outputs; its palette names brushes in them by name (`coin`). Brushes
+     (`platformer/tiles.brushes.toml`). A grid's `BrushSets` names such
+     outputs in `sets`; its palette names brushes in them by name (`coin`). Brushes
      registered in Rust (`pixel_brush_fn`, `voxel_brush`) keep working.
 CB4. **2D first**: pixel grids, the platformer moved into content. Voxel
      grids keep their Rust brushes until a later step.
@@ -87,6 +87,7 @@ The scene names the set:
 
 ```toml
 [entity.PixelGrid]
+[entity.BrushSets]
 sets = ["platformer/tiles.brushes.toml"]
 palette = { 1 = "ground", 2 = "dirt", 4 = "coin" }
 ```

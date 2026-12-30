@@ -29,6 +29,7 @@ name = "room"
 [entity.Transform]
 [entity.Csg]
 brush = 1
+[entity.BrushSets]
 palette.1 = { type = "material", material = "#stone.material", uv = { scale = 2.0 } }
 palette.2 = { type = "material", material = "#tiles.material", uv = { scale = 2.0 } }
 palette.3 = { type = "material", material = "#planks.material", uv = { scale = 2.0, rotation = 90 } }

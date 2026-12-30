@@ -171,6 +171,9 @@ pub struct Field {
     /// extension adds them, from the helper's `layer_fields`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub layers: Option<crate::layers::LayerOptions>,
+    /// A field of brush sets: what there is to add (the extension adds it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brush_sets: Option<crate::brush_sets::SetOptions>,
 }
 
 impl Field {
@@ -396,23 +399,33 @@ impl EntityView {
         let frame = egui::Frame::new().inner_margin(egui::Margin::symmetric(PADDING, 3)).corner_radius(3).stroke(egui::Stroke::new(OUTLINE, stroke)).fill(fill);
         let saved = model.name.clone().unwrap_or_default();
         let mut text = self.name.clone().unwrap_or_else(|| saved.clone());
+        let font = egui::FontId::proportional(18.0);
         let edit = egui::TextEdit::singleline(&mut text)
             .id(id)
-            .font(egui::FontId::proportional(18.0))
+            .font(font.clone())
             .text_color(ui.visuals().strong_text_color())
             .frame(frame)
             .hint_text("(no name)")
             .desired_width(f32::INFINITY);
         let icon = model.icon.as_deref().and_then(icons::by_name).unwrap_or(PLAIN_ICON);
-        // As tall as the box, for the icon to be at its middle.
         let size = egui::vec2(ui.available_width(), 30.0);
         let row = ui.allocate_ui_with_layout(size, egui::Layout::left_to_right(egui::Align::Center), |ui| {
             let gap = ui.spacing().item_spacing.x;
             ui.spacing_mut().item_spacing.x = 0.0;
             ui.add_space(ui.spacing().indent);
-            ui.label(icon.to_string());
+            let color = ui.visuals().text_color();
+            let layout = |ui: &Ui, text: String, font| ui.painter().layout_no_wrap(text, font, color);
+            let icon = layout(ui, icon.to_string(), egui::TextStyle::Body.resolve(ui.style()));
+            let (place, _) = ui.allocate_exact_size(icon.size(), egui::Sense::hover());
             ui.add_space((gap - f32::from(PADDING) - OUTLINE).max(0.0)); // the name itself a gap away
-            ui.add(edit)
+            let name = edit.show(ui);
+            // The icon stands on the line the name's letters do: by what's drawn
+            // of it, a glyph's box having room under it. (Any letter's
+            // baseline: the name may be empty.)
+            let letter = layout(ui, "x".to_owned(), font);
+            let baseline = name.galley_pos.y + letter.rows.first().and_then(|r| r.glyphs.first()).map_or(0.0, |g| g.pos.y);
+            ui.painter().galley(egui::pos2(place.left(), baseline - icon.mesh_bounds.bottom()), icon, color);
+            name.response.response
         });
         let response = row.inner.on_hover_text("The entity's name (children name their parent by it)");
         if response.changed() || response.has_focus() {
@@ -551,12 +564,20 @@ impl EntityView {
                                 }
                                 _ => None,
                             };
+                            // Brush sets: a row each, to add and take away.
+                            if let Some(options) = &field.brush_sets {
+                                if let Some(value) = crate::brush_sets::sets_field(ui, field.value.as_ref(), options, assets.listing) {
+                                    let (component, key) = (component.name.clone(), field.key.clone());
+                                    self.change(EntityChange::Set { component, key, value });
+                                }
+                                return;
+                            }
                             // Collision layers: the project's, as checkboxes. A
                             // mask left out is its layers' row of the matrix.
                             if let Some(options) = &field.layers {
                                 let value = if field.default { None } else { field.value.as_ref() };
-                                let matrix = (field.key == "mask").then(|| {
-                                    let layers = component.fields.iter().find(|f| f.key == "layers" && !f.default);
+                                let matrix = crate::layers::layers_of_mask(&field.key).map(|key| {
+                                    let layers = component.fields.iter().find(|f| f.key == key && !f.default);
                                     options.row(layers.and_then(|f| f.value.as_ref()))
                                 });
                                 if let Some(value) = crate::layers::layers_field(ui, value, options, matrix.as_deref()) {
@@ -662,6 +683,7 @@ impl EntityView {
                             label: None,
                             warning: None,
                             layers: None,
+                            brush_sets: None,
                         };
                         ui.push_id(&variable.key, |ui| {
                             if let Some(value) = editor(ui, &field) {

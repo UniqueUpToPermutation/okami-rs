@@ -171,21 +171,21 @@ test("a Rust brush registered by a loop or a constant is found where its name is
 });
 
 test("the palette asks for a grid until brush mode has one to paint", () => {
-  assert.strictEqual(palette.paletteEmpty({ paintBase: null }, [{}]), "Select a grid or a CSG object.", "nothing selected: no brushes shown");
-  assert.strictEqual(palette.paletteEmpty({ paintBase: "voxels" }, [{}]), null);
+  assert.strictEqual(palette.paletteEmpty({ paintBase: null }, [{ items: [1] }]), "Select a grid or a CSG object.", "nothing selected: no brushes shown");
+  assert.strictEqual(palette.paletteEmpty({ paintBase: "voxels" }, [{ items: [1] }]), null);
   assert.match(palette.paletteEmpty({ paintBase: "csg" }, []), /No face brushes/);
-  assert.match(palette.paletteEmpty({ paintBase: "csg", csgMode: "object" }, [{}]), /^Object mode/);
-  assert.match(palette.paletteEmpty({ paintBase: "csg", csgMode: "vertex" }, [{}]), /^Vertex mode/);
-  assert.match(palette.paletteEmpty({ paintBase: "csg", csgMode: "face", elements: [] }, [{}]), /^Click a face/);
-  assert.match(palette.paletteEmpty({ paintBase: "csg", csgMode: "face", elements: [{ entity: 1, face: "top" }] }, [{}]), /^A face selected/);
+  assert.match(palette.paletteEmpty({ paintBase: "csg", csgMode: "object" }, [{ items: [1] }]), /^Object mode/);
+  assert.match(palette.paletteEmpty({ paintBase: "csg", csgMode: "vertex" }, [{ items: [1] }]), /^Vertex mode/);
+  assert.match(palette.paletteEmpty({ paintBase: "csg", csgMode: "face", elements: [] }, [{ items: [1] }]), /^Click a face/);
+  assert.match(palette.paletteEmpty({ paintBase: "csg", csgMode: "face", elements: [{ entity: 1, face: "top" }] }, [{ items: [1] }]), /^A face selected/);
   assert.match(palette.paletteEmpty({ paintBase: "mesh" }, []), /no CSG object/);
-  assert.strictEqual(palette.paletteEmpty({ paintBase: "pixels", paintSets: ["walls"] }, []), "No brushes in this grid's sets.");
+  assert.strictEqual(palette.paletteEmpty({ paintBase: "pixels", paintSets: ["walls"] }, []), "No brushes in this grid's sets (Brush Sets, in Properties).");
   assert.strictEqual(palette.paletteEmpty({ paintBase: "voxels", paintSets: [] }, []), "The game has no brushes.");
 });
 
-test("a CSG object's palette: its own brushes, then the types to start another from", () => {
+test("a CSG object's palette: its material brushes, always there, then its brush sets'", () => {
   const editor = {
-    faceTypes: ["material", "lamp"],
+    faceTypes: [{ name: "lamp", sets: ["lamps"] }, { name: "ivy", sets: ["plants"] }, { name: "plain" }],
     brushes: [
       { number: 1, label: "rock", type: "material", material: "rock.gen.toml#rock.material" },
       { number: 3, label: "lamp", type: "lamp", material: null },
@@ -194,13 +194,25 @@ test("a CSG object's palette: its own brushes, then the types to start another f
   };
   const groups = palette.csgGroups(editor, { 3: "type:lamp", 5: "brush:1" }, (file) => `src:${file}`);
   assert.deepStrictEqual(
-    groups.map((g) => [g.set, g.items.map((i) => [i.kind, i.label, i.src, i.key])]),
+    groups.map((g) => [g.set, g.builtIn, g.items.map((i) => [i.kind, i.label, i.src, i.key])]),
     [
-      ["this object's brushes", [["brush:1", "1: rock", "src:/thumbs/rock.png", "5"], ["brush:3", "3: lamp", null, null]]],
-      ["new brush", [["type:material", "material", null, null], ["type:lamp", "lamp", null, "3"]]],
+      ["material brushes", true, [["brush:1", "1: rock", "src:/thumbs/rock.png", "5"]]],
+      ["lamps", false, [["brush:3", "3: lamp", null, null], ["type:lamp", "lamp", null, "3"]]],
+      ["plants", false, [["type:ivy", "ivy", null, null]]],
+      [null, false, [["type:plain", "plain", null, null]]],
     ],
+    "no sets named: every one, then the types in none",
   );
-  assert.deepStrictEqual(palette.csgGroups({ ...editor, brushes: [] }, {}, String).map((g) => g.set), ["new brush"]);
+  const kinds = (/** @type {any} */ e) => palette.csgGroups(e, {}, String).map((g) => [g.set, g.items.map((i) => i.kind)]);
+  assert.deepStrictEqual(
+    kinds({ ...editor, sets: ["plants"] }),
+    [["material brushes", ["brush:1"]], ["plants", ["type:ivy"]], [null, ["brush:3"]]],
+    "its sets only; a brush it has already still shown",
+  );
+  const bare = palette.csgGroups({ ...editor, faceTypes: [], brushes: [] }, {}, String);
+  assert.deepStrictEqual(bare.map((g) => g.set), ["material brushes"], "there with nothing in it");
+  assert.match(String(palette.paletteEmpty({ paintBase: "csg", csgMode: "face" }, bare)), /drop a material on a face/);
+  assert.strictEqual(palette.allowedKinds({ paintBase: "csg", paintSets: ["lamps"], voxelSets: [] }), null, "its sets are no grid's");
   // What each tile writes: a number of the object's, or a brush (a scene's own material as `#gen.out`).
   const file = "scenes/court.scene.toml";
   assert.strictEqual(palette.faceBrushOf("brush:12", file), 12);

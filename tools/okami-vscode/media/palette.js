@@ -14,16 +14,17 @@ const BRUSH = `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" strok
 
 /**
  * @typedef {{ kind: string, label?: string, image: string | null, src: string | null, key: string | null, current: boolean, style: { size: string, position: string } }} Tile
- * @param {{ set: string | null, items: Tile[] }[]} groups @param {string | null} message
+ * @param {{ set: string | null, builtIn?: boolean, items: Tile[] }[]} groups @param {string | null} message
  */
 function show(groups, message) {
-  // Set names only when there's more than one group to tell apart.
-  const named = groups.length > 1;
+  // Set names only when there's more than one group to tell apart (or it's one that's always there).
+  const named = groups.length > 1 || groups.some((g) => g.builtIn);
   tiles.replaceChildren(
     ...groups.flatMap((group) => {
       const heading = document.createElement("div");
       heading.className = "set";
-      heading.textContent = group.set ?? "other";
+      heading.textContent = `${group.set ?? "other"}${group.builtIn ? " (built in)" : ""}`;
+      if (group.builtIn) heading.title = "Every CSG object has this set: the materials its faces use. Drop a material on a face to add one.";
       const grid = document.createElement("div");
       grid.className = "grid";
       grid.append(...group.items.map(tile));

@@ -639,14 +639,14 @@ impl Block for GizmoBlock {
             // every pointer event the view's and the painting tool's.
             // Geometry edit on a CSG object: on the selected vertices and
             // edges (its clicks pick elements, its faces are dragged).
+            let selections = selections.view();
             let geometry = state.brush
                 && state.geometry
                 && super::hide_made::edited_mesh(edited.root, &io.read(self.marks), &parents, &io.read(self.csgs), &io.read(self.pointed)).is_some();
             let painting = geometry
                 || state.brush
-                    && super::paint::brush_grid(&edited, &io.read(self.grids), &io.read(self.pixel_grids), &io.read(self.marks), &parents).is_some();
+                    && super::paint::brush_grid(&edited, &io.read(self.grids), &io.read(self.pixel_grids), &io.read(self.marks), &parents, selections.get(tab).and_then(|(_, s, _)| s)).is_some();
             let found = if phase.playing() || painting { None } else { state.find(&scene) };
-            let selections = selections.view();
             let (elements, file) = selections.get(tab).map_or((None, None), |(_, s, file)| (s.map(SelectionState::elements), file));
             let (elements, file) = (elements.unwrap_or_default(), file.filter(|_| geometry && !phase.playing()));
             let points = file.and_then(|file| state.points(&scene, elements, file, &shapes));

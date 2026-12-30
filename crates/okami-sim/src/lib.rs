@@ -123,7 +123,7 @@ pub use kinematic::{BodyInput, KinematicBody, KinematicContact, KinematicMotion,
 pub use messages::{MessageLinks, Messages};
 pub use module::{Game, GameFn, SimModule, SimSettings};
 pub use bvh::BvhKeeper;
-pub use csg::{registered_face_types, Csg, CsgBlocks, CsgComposite, HIDE_BRUSH_MADE, Face, FaceBrush, FacePalette, FaceBrushTypes, FaceChange, FaceMade, FaceOutput, FaceUv, MaterialBrush, Neighbour};
+pub use csg::{registered_face_types, Csg, CsgBlocks, CsgComposite, HIDE_BRUSH_MADE, Face, FaceBrush, FaceBrushType, FaceBrushTypes, FaceChange, FaceMade, FaceOutput, FaceUv, MaterialBrush, Neighbour};
 pub use multiplayer::{MULTIPLAYER, MULTIPLAYER_REQUESTS, Multiplayer, MultiplayerMode, MultiplayerRequest};
 pub use navigation::{NavCosts, NavEdge, NavGraph, NavIndex, NavKeeper, NavNode, NavPath, NavSearch, NavStep, StepCost};
 pub use scene2d::Scene2D;
@@ -389,6 +389,11 @@ pub fn register_components() {
     if let Err(err) = registry.add_with_defaults::<brush::PixelGrid>("PixelGrid") {
         log::warn!("PixelGrid: {err}");
     }
+    // Its palette is the painting tools', a face's Properties'.
+    let sets = registry.add_with_defaults::<brush::BrushSets>("BrushSets").and_then(|()| registry.set_tool_fields("BrushSets", &["palette"]));
+    if let Err(err) = sets {
+        log::warn!("BrushSets: {err}");
+    }
     if let Err(err) = registry.add_with_defaults::<Scene2D>("Scene2D") {
         log::warn!("Scene2D: {err}");
     }
@@ -407,6 +412,7 @@ pub fn register_components() {
         ("NavNode", "location"),
         ("VoxelGrid", "symbol-method"), // a cube
         ("PixelGrid", "table"),
+        ("BrushSets", "symbol-color"), // a palette
         ("Scene2D", "layout"),
         ("Csg", "combine"),
         ("Points", "circle-filled"), // a point, a line, a triangle
@@ -433,7 +439,7 @@ pub fn register_components() {
         if let Err(err) = registry.set_generates(grid) {
             log::warn!("{grid}: {err}");
         }
-        if let Err(err) = registry.set_tool_fields(grid, &["palette", "cells", "channels"]) {
+        if let Err(err) = registry.set_tool_fields(grid, &["cells", "channels"]) {
             log::warn!("{grid}: {err}");
         }
     }

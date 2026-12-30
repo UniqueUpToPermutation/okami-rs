@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 use okami_ecs::{Component, Ecs, Entity};
 use okami_sim::SignalMail;
-use okami_sim::brush::{BrushMade, MadeKey, PixelGrid, BrushTypes};
+use okami_sim::brush::{BrushMade, BrushSets, MadeKey, PixelGrid, BrushTypes};
 use okami_sim::{Collider2D, ColliderShape2D, SimParallel, SimSettings};
 use okami_visual::{
     Transform,
@@ -89,14 +89,14 @@ fn a_grids_content_brushes_make_what_their_types_make() {
         .with_kind(2, "coin")
         .with_kind(3, "mystery")
         .with_kind(4, "unheard_of")
-        .with_kind(5, "grass")
-        .with_set("level.gen.toml#tiles.brushes");
+        .with_kind(5, "grass");
+    grid.brushes = grid.brushes.with_set("level.gen.toml#tiles.brushes");
     grid.paint(IVec2::new(0, 0), 1).paint(IVec2::new(3, 1), 2).paint(IVec2::new(4, 0), 3).paint(IVec2::new(5, 0), 4).paint(IVec2::new(7, 0), 5);
     let entity: Entity = {
         let mut world = ecs.world_mut();
         let e = world.spawn();
         world.insert(e, Transform::default());
-        world.insert(e, grid);
+        grid.insert(&mut world, e);
         e
     };
     let mut types = BrushTypes::with_engine_types();
@@ -165,4 +165,18 @@ fn a_grids_content_brushes_make_what_their_types_make() {
     ws.step();
     ws.step();
     assert!(made(&ecs).iter().all(|m| m.2.is_none()), "the coin is gone");
+
+    // Its brush set taken away: its brushes are no type's, what they made
+    // goes; added again, they make it again. The grid isn't touched.
+    let count = made(&ecs).len();
+    assert!(count > 0);
+    let brushes = ecs.world().get::<BrushSets>(entity).unwrap().clone();
+    ecs.world_mut().insert(entity, BrushSets { sets: vec![], ..brushes.clone() });
+    ws.step();
+    ws.step();
+    assert_eq!(made(&ecs).len(), 0, "no set has these brushes");
+    ecs.world_mut().insert(entity, brushes);
+    ws.step();
+    ws.step();
+    assert_eq!(made(&ecs).len(), count);
 }

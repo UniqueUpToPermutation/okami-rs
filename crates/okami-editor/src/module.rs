@@ -93,7 +93,11 @@ pub fn add_editor(
             image: icon.image.clone(),
             part: icon.part,
         });
-        let sets = begin.voxel_sets().iter().map(|(name, kinds)| okami_protocol::scene::VoxelSet { name: name.clone(), kinds: kinds.clone() });
+        let sets = begin.voxel_sets().iter().map(|set| okami_protocol::scene::VoxelSet {
+            name: set.name.clone(),
+            kinds: set.kinds.clone(),
+            grids: set.grids.iter().map(|g| g.to_string()).collect(),
+        });
         let kinds = crate::blocks::VoxelKinds { kinds: begin.voxel_kinds().to_vec(), icons: icons.collect(), sets: sets.collect() };
         Some((begin.ecs().clone(), begin.editor_blocks().to_vec(), kinds))
     });

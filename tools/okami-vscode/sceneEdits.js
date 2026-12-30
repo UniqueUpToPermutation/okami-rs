@@ -10,7 +10,7 @@ const sceneModel = require("./sceneModel");
 const { uniqueName } = require("./entityTree");
 const { formatValue, inlineTable, entries } = require("./tomlValues");
 
-const { componentOf, CSG, FACES, EMITTER, FACE_SECTION, OBJECT_BRUSH, MAKE_UNIQUE } = sceneModel;
+const { componentOf, CSG, BRUSH_SETS, FACES, EMITTER, FACE_SECTION, OBJECT_BRUSH, MAKE_UNIQUE } = sceneModel;
 
 /**
  * @typedef {import("./sceneCopy").SceneCopy} SceneCopy
@@ -32,14 +32,14 @@ const spawn = (id, name, parent, components) => ({ change: "spawn", id, name, ..
 
 // ---- added and dropped in the viewport ---------------------------------------------------
 
-/** What `addAt` makes for each `what`: its name and component (sceneMenu.KINDS). */
+/** What `addAt` makes for each `what`: its name and component, and another beside it (sceneMenu.KINDS). */
 const ADDED = {
   // Slanting down, so it lights the ground (it shines along its -Z).
   directional_light: { base: "directional light", component: "Light", body: 'kind = "directional"', rotation: [-50, 30, 0] },
   point_light: { base: "point light", component: "Light", body: 'kind = "point"' },
   camera: { base: "camera", component: "Camera" },
-  voxel_grid: { base: "voxel grid", component: "VoxelGrid" },
-  pixel_grid: { base: "pixel grid", component: "PixelGrid" },
+  voxel_grid: { base: "voxel grid", component: "VoxelGrid", also: "BrushSets" },
+  pixel_grid: { base: "pixel grid", component: "PixelGrid", also: "BrushSets" },
 };
 
 /**
@@ -68,13 +68,13 @@ const has = (table, key) => Object.prototype.hasOwnProperty.call(table, key);
 
 /**
  * A new entity at `point`, called `base` (or that and a number).
- * @param {SceneCopy} copy @param {string} base @param {number[]} point @param {ComponentText} component @param {number[]} [rotation]
+ * @param {SceneCopy} copy @param {string} base @param {number[]} point @param {ComponentText | ComponentText[]} component @param {number[]} [rotation]
  * @returns {Added}
  */
 function placed(copy, base, point, component, rotation) {
   const id = copy.top + 1;
   const transform = `translation = ${vector(point)}${rotation ? `\nrotation_degrees = ${vector(rotation)}` : ""}`;
-  return { changes: [spawn(id, uniqueName(copy.list(), base), null, [{ name: "Transform", text: transform }, component])], select: id };
+  return { changes: [spawn(id, uniqueName(copy.list(), base), null, [{ name: "Transform", text: transform }].concat(component))], select: id };
 }
 
 /**
@@ -138,7 +138,7 @@ function addCsgShape(copy, what, point, entity) {
   if (object === null) {
     object = id++;
     const name = uniqueName(copy.list(), "csg object");
-    changes.push(spawn(object, name, null, [{ name: "Transform", text: `translation = ${vector(point)}` }, { name: "Csg", text: "" }]));
+    changes.push(spawn(object, name, null, [{ name: "Transform", text: `translation = ${vector(point)}` }, { name: CSG, text: "" }, { name: BRUSH_SETS, text: "" }]));
   } else {
     // In the object's space: from where it is (not turned or scaled by it).
     const own = sceneModel.valueOf(componentOf(copy.entities.get(object), "Transform"), "translation");
@@ -181,7 +181,8 @@ function addAt(copy, { what, path, point, file, entity = null }) {
   }
   if (!has(ADDED, what)) return { error: `Nothing called ${what} can be added.` };
   const made = ADDED[/** @type {keyof typeof ADDED} */ (what)];
-  const component = { name: made.component, text: "body" in made ? made.body : "" };
+  const component = [{ name: made.component, text: "body" in made ? made.body : "" }];
+  if ("also" in made) component.push({ name: made.also, text: "" });
   return placed(copy, made.base, point, component, "rotation" in made ? made.rotation : undefined);
 }
 
@@ -286,7 +287,7 @@ class FaceEdit {
       for (const number of changed) {
         const value = inlineTable(palette[number]);
         if (value === null) return null;
-        changes.push(setField(object, CSG, ["palette", String(number)], value));
+        changes.push(setField(object, BRUSH_SETS, ["palette", String(number)], value));
       }
     }
     for (const [id, numbers] of this.numbers) {

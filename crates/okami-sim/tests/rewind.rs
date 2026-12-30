@@ -68,7 +68,7 @@ fn sim() -> Sim {
         grid.paint(IVec2::new(0, 0), 1).paint(IVec2::new(2, 0), 1);
         // The scene's root is local, as in a file: its clock goes back all the same.
         let tiles = world.spawn();
-        world.insert(tiles, grid);
+        grid.insert(&mut world, tiles);
         world.insert(tiles, Parent::new(root));
         world.insert(tiles, Server::default());
         root
@@ -144,7 +144,7 @@ fn add_scenery(sim: &Sim) -> Entity {
     let mut grid = PixelGrid::new(Vec2::ONE, UVec2::splat(4)).with_kind(1, "lamp");
     grid.paint(IVec2::new(0, 0), 1).paint(IVec2::new(3, 0), 1);
     let scenery = world.spawn();
-    world.insert(scenery, grid);
+    grid.insert(&mut world, scenery);
     world.insert(scenery, Parent::new(sim.root));
     scenery
 }

@@ -229,13 +229,15 @@ fn a_scene_from_text_is_drawn_and_its_entities_moved_turned_and_scaled_with_the_
     let mut session = session();
     assert!(okami_editor::components().iter().any(|c| c == "Orbit"), "the game's components are registered");
     sim_blocks_in_the_editor(&mut session);
-    // A voxel grid's palette and cells are painted, not typed: Properties
+    // A voxel grid's cells and its brushes' palette are painted, not typed: Properties
     // isn't told of them.
-    assert_eq!(okami_editor::tool_fields()["VoxelGrid"], ["palette", "cells", "channels"]);
+    assert_eq!(okami_editor::tool_fields()["VoxelGrid"], ["cells", "channels"]);
+    assert_eq!(okami_editor::tool_fields()["BrushSets"], ["palette"]);
     every_component_has_an_icon();
     let grid: Vec<_> = okami_editor::defaults()["VoxelGrid"].iter().map(|d| d.field.clone()).collect();
-    assert!(!grid.iter().any(|f| f == "palette" || f == "cells"), "{grid:?}");
-    assert!(grid.iter().any(|f| f == "sets"), "a grid's brush sets are typed in Properties: {grid:?}");
+    assert!(!grid.iter().any(|f| f == "sets" || f == "cells"), "{grid:?}");
+    let brushes = &okami_editor::defaults()["BrushSets"];
+    assert!(brushes.iter().any(|d| d.field == "sets" && d.value == "[]"), "brush sets are a component of their own: {brushes:?}");
     let choices = okami_editor::choices();
     assert_eq!(choices["SpriteDraw"]["billboard"], ["fixed", "camera", "upright"], "an enum field's words, as files write them");
     assert_eq!(session.scene(SCENE), Ok(2));
@@ -246,9 +248,9 @@ fn a_scene_from_text_is_drawn_and_its_entities_moved_turned_and_scaled_with_the_
         part: Some([0.25, 0.0, 0.25, 0.5]),
     };
     assert_eq!(session.voxel_icons, [crate_icon]);
-    let crates = okami_protocol::scene::VoxelSet { name: "crates".into(), kinds: vec!["crate".into()] };
-    let tiles = okami_protocol::scene::VoxelSet { name: "tiles".into(), kinds: vec!["tile".into()] };
-    assert_eq!(session.voxel_sets, [crates, tiles], "the brush sets, said in `ready` (a pixel brush's too)");
+    let crates = okami_protocol::scene::VoxelSet { name: "crates".into(), kinds: vec!["crate".into()], grids: vec!["voxels".into()] };
+    let tiles = okami_protocol::scene::VoxelSet { name: "tiles".into(), kinds: vec!["tile".into()], grids: vec!["pixels".into()] };
+    assert_eq!(session.voxel_sets, [crates, tiles], "the brush sets, said in `ready` (a pixel brush's too), and the grids they're for");
     render_until_drawn(&mut session);
     {
         let world = session.world();
@@ -810,7 +812,7 @@ fn csg_faces_picked(session: &mut Session) {
     let floor = Vec2::new(WIDTH as f32 * 0.2, HEIGHT as f32 * 0.85);
     let background = pixel(&render_until_drawn(session), Vec2::new(2.0, 2.0));
     for scale in 1..=6 {
-        let palette = format!("[entity.Csg]\npalette.1 = {{ type = \"material\", uv = {{ scale = {scale} }} }}\n");
+        let palette = format!("[entity.Csg]\n[entity.BrushSets]\npalette.1 = {{ type = \"material\", uv = {{ scale = {scale} }} }}\n");
         let edited = scene(1).replacen("[entity.Csg]\n", &palette, 1);
         // Every step drawn, as the helper draws them.
         session.queue(okami_protocol::scene::SceneCommand::Scene { text: edited, path: None });
@@ -894,7 +896,7 @@ fn meshes_of_no_object_are_edited(session: &mut Session) {
 /// brush mode goes off.
 fn csg_brush_mode_hides_what_faces_made(session: &mut Session) {
     use okami_ecs::Hidden;
-    let scene = "[[entity]]\nname = \"room\"\n[entity.Transform]\n[entity.Csg]\npalette.1 = { type = \"marker\" }\n\n\
+    let scene = "[[entity]]\nname = \"room\"\n[entity.Transform]\n[entity.Csg]\n[entity.BrushSets]\npalette.1 = { type = \"marker\" }\n\n\
                  [[entity]]\nname = \"floor\"\nparent = \"room\"\n[entity.Transform]\ntranslation = [0, -0.5, 0]\n\
                  ";
     let scene = |size| scene.to_owned() + &piece(slab(size, 1.0), CsgOp::Union, 1);
@@ -1581,10 +1583,10 @@ fn voxels_in_the_editor_and_play(session: &mut Session) {
     use okami_visual::glam::{IVec3, UVec3, Vec3};
     let mut grid = VoxelGrid::new(Vec3::ONE, UVec3::splat(8)).with_kind(1, "crate");
     grid.paint(IVec3::new(0, 0, 0), 1).paint(IVec3::new(2, 0, 0), 1).paint(IVec3::new(-9, 0, 4), 1);
-    let cells = toml::Value::try_from(&grid).unwrap()["cells"].as_str().unwrap().to_owned();
+    let cells = toml::Value::try_from(&grid.grid).unwrap()["cells"].as_str().unwrap().to_owned();
     let scene = format!(
         "[[entity]]\nname = \"grid\"\n[entity.Transform]\n[entity.VoxelGrid]\nchunk = [8, 8, 8]\n\
-         palette = {{ 1 = \"crate\" }}\ncells = \"{cells}\"\n\n\
+         cells = \"{cells}\"\n[entity.BrushSets]\npalette = {{ 1 = \"crate\" }}\n\n\
          [[entity]]\nname = \"raised\"\nparent = \"grid\"\n[entity.BrushOverride]\ncell = [2, 0, 0]\nname = \"box\"\n\
          [entity.Transform]\ntranslation = [2.5, 3, 0.5]\n"
     );
@@ -1640,12 +1642,12 @@ fn made_entities_are_picked_and_moved(session: &mut Session) {
     use okami_visual::glam::{IVec3, UVec3, Vec3};
     let mut grid = VoxelGrid::new(Vec3::ONE, UVec3::splat(8)).with_kind(1, "crate");
     grid.paint(IVec3::ZERO, 1);
-    let cells = toml::Value::try_from(&grid).unwrap()["cells"].as_str().unwrap().to_owned();
+    let cells = toml::Value::try_from(&grid.grid).unwrap()["cells"].as_str().unwrap().to_owned();
     // The crate's box at the origin, where the view looks.
     let scene = format!(
         "[[entity]]\nname = \"camera\"\n[entity.Transform]\ntranslation = [0, 1.5, 4]\nrotation_degrees = [-20.556, 0, 0]\n[entity.Camera]\n\n\
          [[entity]]\nname = \"grid\"\n[entity.Transform]\ntranslation = [-0.5, -0.5, -0.5]\n[entity.VoxelGrid]\nchunk = [8, 8, 8]\n\
-         palette = {{ 1 = \"crate\" }}\ncells = \"{cells}\"\n"
+         cells = \"{cells}\"\n[entity.BrushSets]\npalette = {{ 1 = \"crate\" }}\n"
     );
     assert_eq!(session.scene(&scene), Ok(2), "{scene}");
     session.select(None);
@@ -1809,7 +1811,7 @@ fn pixel_painting(session: &mut Session) {
     use okami_sim::brush::{BrushMade, PixelGrid};
     use okami_visual::glam::{IVec2, Vec3};
     let scene = "[[entity]]\nname = \"camera\"\n[entity.Transform]\ntranslation = [0, 0, 10]\n[entity.Camera]\nprojection = \"orthographic\"\n\n\
-                 [[entity]]\nname = \"grid\"\n[entity.Transform]\ntranslation = [-0.5, -0.5, 0]\n[entity.PixelGrid]\nchunk = [8, 8]\nsets = [\"tiles\"]\n";
+                 [[entity]]\nname = \"grid\"\n[entity.Transform]\ntranslation = [-0.5, -0.5, 0]\n[entity.PixelGrid]\nchunk = [8, 8]\n[entity.BrushSets]\nsets = [\"tiles\"]\n";
     assert_eq!(session.scene(scene), Ok(2));
     session.select(None);
     session.home();
@@ -1833,7 +1835,8 @@ fn pixel_painting(session: &mut Session) {
         let painted = events.iter().find_map(|e| match e {
             SceneEvent::VoxelsPainted { grid: 1, component, palette, cells, .. } => {
                 assert_eq!(component, "PixelGrid");
-                Some(toml::from_str(&format!("chunk = [8, 8]\npalette = {palette}\ncells = \"{cells}\"\n")).expect("reads back"))
+                assert_eq!(kinds(palette), ["tile"]);
+                Some(toml::from_str(&format!("chunk = [8, 8]\ncells = \"{cells}\"\n")).expect("reads back"))
             }
             _ => None,
         });
@@ -1858,8 +1861,8 @@ fn pixel_painting(session: &mut Session) {
         session.pointer(pointer(PointerKind::Move, centre + Vec2::new(k as f32 * 20.0, 0.0)));
     }
     let events = session.pointer(pointer(PointerKind::Up, centre + Vec2::new(160.0, 0.0)));
-    let [SceneEvent::VoxelsPainted { cells, palette, .. }] = &events[..] else { panic!("one edit a stroke: {events:?}") };
-    let grid: PixelGrid = toml::from_str(&format!("chunk = [8, 8]\npalette = {palette}\ncells = \"{cells}\"\n")).unwrap();
+    let [SceneEvent::VoxelsPainted { cells, .. }] = &events[..] else { panic!("one edit a stroke: {events:?}") };
+    let grid: PixelGrid = toml::from_str(&format!("chunk = [8, 8]\ncells = \"{cells}\"\n")).unwrap();
     let row = painted(&grid);
     assert!(row.len() > 1 && row.contains(&expected), "{row:?}");
     session.render().unwrap();
@@ -1875,6 +1878,12 @@ fn pixel_painting(session: &mut Session) {
     assert!(click(session, centre, false).is_none(), "crate isn't in the tiles set");
     session.set_brush(false);
     session.render().unwrap();
+}
+
+/// The brush types of a palette, as `voxels_painted` says it.
+fn kinds(palette: &str) -> Vec<String> {
+    let brushes: okami_sim::brush::BrushSets = toml::from_str(&format!("palette = {palette}")).expect("the palette reads back");
+    brushes.palette.iter().map(|(_, kind)| kind.to_string()).collect()
 }
 
 /// The painting tool: clicks paint a grid's cells (on its floor, against
@@ -1918,7 +1927,7 @@ fn painting(session: &mut Session) {
             _ => None,
         });
         let (palette, cells) = painted.unwrap_or_else(|| panic!("painted: {events:?}"));
-        let grid = toml::from_str(&format!("chunk = [8, 8, 8]\npalette = {palette}\ncells = \"{cells}\"\n")).expect("the grid reads back");
+        let grid = toml::from_str(&format!("chunk = [8, 8, 8]\ncells = \"{cells}\"\n")).expect("the grid reads back");
         assert!(session.picks.is_empty() && session.made_picks.is_empty(), "a paint click picks nothing");
         (palette, grid)
     };
@@ -1984,10 +1993,24 @@ fn painting(session: &mut Session) {
     session.render().unwrap();
     // Replace: painted over with a new kind, the palette's next number; the
     // old kind's last cell gone, it leaves the palette.
+    // With what the brush made selected, which goes as its cell is painted
+    // over: still its grid's to paint, and nothing else said meanwhile (the
+    // palette flickered).
+    let made = session.made.as_ref().and_then(|made| made.first()).expect("the crate").made.clone();
+    session.command(SceneCommand::Select { entity: None, entities: vec![], made: Some(made), face: None, elements: vec![] });
+    session.render().unwrap();
+    assert_eq!(session.paint_bases.last(), Some(&Some(BrushBase::Voxels)));
+    session.made_picks.clear(); // the selecting's own
+    let said = session.paint_bases.len();
     session.command(SceneCommand::Paint { kind: "other".into(), replace: true, shape: PaintShape::Free });
     let (palette, grid) = click(session, false);
+    for _ in 0..4 {
+        session.render().unwrap();
+    }
+    assert_eq!(session.paint_bases[said..], [], "the same grid all along");
+    session.select(Some(1));
     assert_eq!(palette, r#"{ 2 = "other" }"#);
-    assert_eq!(grid.kind_at(IVec3::ZERO).map(|k| &**k), Some("other"));
+    assert_eq!(grid.get(IVec3::ZERO), 2);
     session.render().unwrap();
 
     // A drag paints a stroke: said once, when it's let go; the view holds.
@@ -1999,10 +2022,10 @@ fn painting(session: &mut Session) {
             assert!(session.pointer(Pointer { ctrl, ..pointer(PointerKind::Move, at) }).is_empty(), "nothing said while dragging");
         }
         let events = session.pointer(Pointer { ctrl, ..pointer(PointerKind::Up, to) });
-        let [SceneEvent::VoxelsPainted { grid: 1, palette, cells, .. }] = &events[..] else { panic!("one edit a stroke: {events:?}") };
+        let [SceneEvent::VoxelsPainted { grid: 1, cells, .. }] = &events[..] else { panic!("one edit a stroke: {events:?}") };
         assert!(session.orbit().eye().distance(eye) < 1e-5, "the view didn't turn");
         session.render().unwrap();
-        toml::from_str(&format!("chunk = [8, 8, 8]\npalette = {palette}\ncells = \"{cells}\"\n")).unwrap()
+        toml::from_str(&format!("chunk = [8, 8, 8]\ncells = \"{cells}\"\n")).unwrap()
     };
     session.command(SceneCommand::Paint { kind: "crate".into(), replace: false, shape: PaintShape::Free });
     // Along the floor in front of the cell, left to right: a row on layer 0, no gaps.
@@ -2041,8 +2064,8 @@ fn painting(session: &mut Session) {
         session.pointer(Pointer { shift: true, ..pointer(PointerKind::Move, b - Vec2::Y * (35.0 * k as f32)) });
     }
     let events = session.pointer(Pointer { shift: true, ..pointer(PointerKind::Up, b - Vec2::Y * 140.0) });
-    let [SceneEvent::VoxelsPainted { palette, cells, .. }] = &events[..] else { panic!("one edit: {events:?}") };
-    let grid: VoxelGrid = toml::from_str(&format!("chunk = [8, 8, 8]\npalette = {palette}\ncells = \"{cells}\"\n")).unwrap();
+    let [SceneEvent::VoxelsPainted { cells, .. }] = &events[..] else { panic!("one edit: {events:?}") };
+    let grid: VoxelGrid = toml::from_str(&format!("chunk = [8, 8, 8]\ncells = \"{cells}\"\n")).unwrap();
     let cells: Vec<IVec3> = painted(&grid).into_iter().filter(|&c| c != IVec3::ZERO).collect();
     let low = cells.iter().fold(IVec3::MAX, |a, &c| a.min(c));
     let high = cells.iter().fold(IVec3::MIN, |a, &c| a.max(c));
@@ -2069,7 +2092,7 @@ fn painting(session: &mut Session) {
     let (palette, cells) = one_cell;
     let with_override = format!(
         "[[entity]]\nname = \"camera\"\n[entity.Transform]\ntranslation = [0, 1.5, 4]\nrotation_degrees = [-20.556, 0, 0]\n[entity.Camera]\n\n\
-         [[entity]]\nname = \"grid\"\n[entity.Transform]\ntranslation = [-0.5, 0, -0.5]\n[entity.VoxelGrid]\nchunk = [8, 8, 8]\npalette = {palette}\ncells = \"{cells}\"\n\n\
+         [[entity]]\nname = \"grid\"\n[entity.Transform]\ntranslation = [-0.5, 0, -0.5]\n[entity.VoxelGrid]\nchunk = [8, 8, 8]\ncells = \"{cells}\"\n[entity.BrushSets]\npalette = {palette}\n\n\
          [[entity]]\nname = \"edited\"\nparent = \"grid\"\n[entity.BrushOverride]\ncell = [0, 0, 0]\nname = \"box\"\n"
     );
     assert_eq!(session.scene(&with_override), Ok(3));
@@ -2083,19 +2106,19 @@ fn painting(session: &mut Session) {
 
     // Brush sets: a grid naming sets is painted only with theirs, and
     // they're said for the palette.
-    let with_sets = |sets: &str| {
+    let with_sets = |sets: &str, cells: &str| {
         format!(
             "[[entity]]\nname = \"camera\"\n[entity.Transform]\ntranslation = [0, 1.5, 4]\nrotation_degrees = [-20.556, 0, 0]\n[entity.Camera]\n\n\
-             [[entity]]\nname = \"grid\"\n[entity.Transform]\ntranslation = [-0.5, 0, -0.5]\n[entity.VoxelGrid]\nchunk = [8, 8, 8]\nsets = {sets}\n"
+             [[entity]]\nname = \"grid\"\n[entity.Transform]\ntranslation = [-0.5, 0, -0.5]\n[entity.VoxelGrid]\nchunk = [8, 8, 8]\ncells = \"{cells}\"\n[entity.BrushSets]\nsets = {sets}\n"
         )
     };
-    assert_eq!(session.scene(&with_sets(r#"["walls"]"#)), Ok(2));
+    assert_eq!(session.scene(&with_sets(r#"["walls"]"#, "")), Ok(2));
     session.render().unwrap();
     assert_eq!(session.paint_sets.last().map(Vec::as_slice), Some(&["walls".to_string()][..]), "the painted grid's sets said");
     session.pointer(pointer(PointerKind::Down, centre));
     let events = session.pointer(pointer(PointerKind::Up, centre));
     assert!(!events.iter().any(|e| matches!(e, SceneEvent::VoxelsPainted { .. })), "crate isn't a wall: {events:?}");
-    assert_eq!(session.scene(&with_sets(r#"["walls", "crates"]"#)), Ok(2));
+    assert_eq!(session.scene(&with_sets(r#"["walls", "crates"]"#, "")), Ok(2));
     session.render().unwrap();
     assert_eq!(session.paint_sets.last().map(Vec::len), Some(2));
     let (palette, grid) = click(session, false);
@@ -2103,7 +2126,7 @@ fn painting(session: &mut Session) {
     // The text written back (as the extension does after a stroke): placed
     // again, the grid's sets aren't said to be none on the way.
     let said = session.paint_sets.len();
-    let painted = format!("{}palette = {palette}\ncells = \"{}\"\n", with_sets(r#"["walls", "crates"]"#), grid.cells_text());
+    let painted = format!("{}palette = {palette}\n", with_sets(r#"["walls", "crates"]"#, &grid.cells_text()));
     assert_eq!(session.scene(&painted), Ok(2));
     for _ in 0..3 {
         session.render().unwrap();

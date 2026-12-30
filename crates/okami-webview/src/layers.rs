@@ -33,6 +33,13 @@ impl LayerOptions {
     }
 }
 
+/// The field of layers a mask field goes with (`mask`: `layers`; a `Csg`'s
+/// `collision_mask`: `collision_layers`); `None`: `key` isn't a mask.
+pub fn layers_of_mask(key: &str) -> Option<String> {
+    let before = key.strip_suffix("mask").filter(|b| b.is_empty() || b.ends_with('_'))?;
+    Some(format!("{before}layers"))
+}
+
 /// The names `value` chooses: every one for `"all"` or none written.
 fn chosen(value: Option<&Value>, names: &[String]) -> Vec<String> {
     match value {
@@ -148,6 +155,13 @@ mod tests {
         assert_eq!(o.row(Some(&serde_json::json!(["player"]))), ["crate", "level"]);
         assert_eq!(o.row(Some(&serde_json::json!(["crate", "player"]))), ["crate", "level", "player"]);
         assert_eq!(o.row(None), ["crate", "level", "player"], "every layer: every row");
+    }
+
+    #[test]
+    fn a_mask_goes_with_the_layers_of_its_name() {
+        assert_eq!(layers_of_mask("mask").as_deref(), Some("layers"));
+        assert_eq!(layers_of_mask("collision_mask").as_deref(), Some("collision_layers"));
+        assert_eq!((layers_of_mask("layers"), layers_of_mask("unmask")), (None, None));
     }
 
     #[test]

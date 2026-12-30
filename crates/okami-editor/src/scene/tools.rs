@@ -66,7 +66,7 @@ pub fn values(scene: &SceneModel, event: &SceneEvent) -> Vec<Change> {
             let id = SceneId(*grid as u32);
             let palette = format!("palette = {palette}").parse::<Table>().ok().and_then(|mut t| t.remove("palette"));
             let mut changes = vec![field(id, component, &["cells"], Value::String(cells.clone()))];
-            changes.extend(palette.map(|palette| field(id, component, &["palette"], palette)));
+            changes.extend(palette.map(|palette| field(id, "BrushSets", &["palette"], palette)));
             changes
         }
         _ => Vec::new(),

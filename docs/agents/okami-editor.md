@@ -229,13 +229,15 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
   4)"), on while brush mode is (`brush { on }`, csg.md §9): the grid
   painted is `brush_grid`'s (the selected one, or the one holding what's
   selected; nothing else: nothing painted, clicks select, the view and
-  the gizmo asking the same function), said with its sets as
+  the gizmo asking the same function; what a brush made selected: the grid
+  its `MadeRef` names, since the entity itself goes and comes as cells are
+  painted), said with its sets as
   `paint_sets { sets, base }` (`base`: `voxels`, `pixels`, `csg`, `mesh`, none; held
-  while the selection is marked again after an edit), the ray through its cells
+  while the selection is marked again after an edit, or made again by its brush), the ray through its cells
   (`VoxelGrid::raycast`), the cell a click would change drawn as a ghost
   with the face it grows from, its layer's grid and a line to the floor;
   a press and its drag → a stroke on one plane, the grid written as it
-  goes (`Store<VoxelGrid>`: its brushes make it at once), and on release
+  goes (`Store<VoxelGrid>`, and `Store<BrushSets>` for its palette: its brushes make it at once), and on release
   `voxels_painted { grid, palette, cells, gone }` for the file (`gone`:
   overrides of cells the stroke erased or repainted; a type whose last
   cell went leaves the palette). A `PixelGrid` (2d.md step 1) is painted
@@ -243,8 +245,8 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
   (`as_voxels`/`as_pixels`, `Target.flat`): the cell where the ray meets
   its plane z = 0, a square preview and a fading grid on the plane, no
   boxes (Shift ignored), written through `Store<PixelGrid>`, said with
-  `component: "PixelGrid"` (the extension's `setVoxels` writes that
-  table). The painted grid's sets that name a part (content brush sets,
+  `component: "PixelGrid"` (`tool edits` writes that
+  component's `cells`, and the palette into `BrushSets`). The painted grid's sets that name a part (content brush sets,
   content-brushes.md) are loaded through the editor's `LoadContext` and,
   once loaded (and whenever one changes), said as `brush_sets { sets,
   icons }`: each set's brush names, and their tiles as icons (the set's

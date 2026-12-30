@@ -1,5 +1,5 @@
 //! Pieces that change CSG object (docs/design/data-and-brushes.md §4): their
-//! faces' brush numbers are of the object's palette, so moved or pasted
+//! faces' brush numbers are of the object's `BrushSets`, so moved or pasted
 //! into another object they get the numbers of the same brushes there,
 //! added to its palette if it hasn't them.
 
@@ -10,6 +10,8 @@ use toml::{Table, Value};
 use super::{Change, SceneId, SceneModel};
 
 const CSG: &str = "Csg";
+/// What has an object's palette.
+const BRUSHES: &str = "BrushSets";
 const FACES: &str = "FaceTopology";
 
 /// The CSG object `id` is a piece of.
@@ -27,7 +29,7 @@ fn numbers(scene: &SceneModel, id: SceneId) -> Vec<i64> {
 }
 
 fn palette(scene: &SceneModel, object: SceneId) -> Table {
-    let palette = scene.entities.get(&object).and_then(|entity| entity.component(CSG)?.get("palette")?.as_table());
+    let palette = scene.entities.get(&object).and_then(|entity| entity.component(BRUSHES)?.get("palette")?.as_table());
     palette.cloned().unwrap_or_default()
 }
 
@@ -59,7 +61,7 @@ fn renumber(scene: &SceneModel, piece: SceneId, source: &Table) -> Vec<Change> {
             let free = (1..).find(|n: &i64| !palette.contains_key(&n.to_string()) && !said.contains(n)).unwrap_or(number);
             palette.insert(free.to_string(), brush.clone());
             let path = vec!["palette".to_owned(), free.to_string()];
-            changes.push(Change::SetField { entity: object, component: CSG.into(), path, value: Some(brush.clone()) });
+            changes.push(Change::SetField { entity: object, component: BRUSHES.into(), path, value: Some(brush.clone()) });
             free
         });
         to.insert(number, new);
@@ -107,6 +109,7 @@ mod tests {
 [[entity]]
 name = "a"
 [entity.Csg]
+[entity.BrushSets]
 palette.1 = { type = "material", material = "stone" }
 palette.2 = { type = "lamp" }
 [[entity]]
@@ -119,6 +122,7 @@ brush = [2, 0, 1, 2, 7]
 name = "b"
 [entity.Csg]
 brush = 2
+[entity.BrushSets]
 palette.1 = { type = "lamp" }
 [[entity]]
 name = "beam"

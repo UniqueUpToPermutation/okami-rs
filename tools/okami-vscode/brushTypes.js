@@ -9,7 +9,7 @@
 
 const { describeBrushTypes } = require("./describeSettings");
 
-/** @typedef {{ name: string, grid: string, properties: Record<string, any>, layer_fields?: string[] }} BrushType */
+/** @typedef {{ name: string, grid: string, properties: Record<string, any>, layer_fields?: string[], sets?: string[] }} BrushType `sets`: a face brush type's brush sets */
 /** @typedef {{ names: string[], hits: Record<string, string[]> }} Layers the project's collision layers */
 /** @typedef {{ types: BrushType[], faceTypes: BrushType[], note: string | null, layers: Layers }} Known */
 

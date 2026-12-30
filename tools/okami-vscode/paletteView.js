@@ -51,15 +51,16 @@ function register(context, log) {
       return;
     }
     const toSrc = (/** @type {string} */ file) => webview.asWebviewUri(vscode.Uri.file(file)).toString();
-    // A CSG object: its palette's face brushes, and the types of new ones;
+    // A CSG object: its material brushes, and its brush sets' face brushes;
     // a grid: its brush types.
     const found = !editor.paintBase || editor.paintBase === "mesh"
       ? []
       : editor.paintBase === "csg"
-        ? palette.csgGroups({ faceTypes: editor.faceTypeNames(), brushes: editor.objectBrushes(), iconFile: editor.iconFile }, keys, toSrc)
+        ? palette.csgGroups({ faceTypes: editor.faceTypes(), sets: editor.paintSets, brushes: editor.objectBrushes(), iconFile: editor.iconFile }, keys, toSrc)
         : palette.paletteGroups(editor, keys, toSrc);
     const groups = found.map((g) => ({
       set: g.set,
+      builtIn: "builtIn" in g && g.builtIn,
       items: g.items.map((item) => ({ ...item, set: g.set, style: palette.partStyle(item.part) })),
     }));
     const empty = palette.paletteEmpty(editor, groups);

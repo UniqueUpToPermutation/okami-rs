@@ -11,13 +11,13 @@ use std::marker::PhantomData;
 
 use base64::Engine as _;
 use glam::{IVec2, IVec3, UVec2, UVec3, Vec2, Vec3};
-use okami_ecs::Component;
+use okami_ecs::{Component, Entity, World};
 use serde::{Deserialize, Serialize};
 
 use okami_geometry::ChannelValue;
 
 use super::channel::{BRUSH, ChannelFile, GridChannel, GridChannels, changed_cells};
-use super::{BrushSet, Dim, Pixels, Voxels};
+use super::{BrushSets, Dim, Pixels, Voxels};
 
 /// A chunk's size in cells, at most, per axis (a chunk is allocated
 /// whole: 256³ is 64 MiB).
@@ -301,7 +301,7 @@ impl<'a> Reader<'a> {
 }
 
 /// A grid of brushes (design/brushes.md, design/2d.md): cells painted with
-/// palette numbers, each a brush of its number's type. [`VoxelGrid`] (3D,
+/// numbers, each a brush: which, its entity's [`BrushSets`] say. [`VoxelGrid`] (3D,
 /// cells `IVec3`) and [`PixelGrid`] (2D, cells `IVec2` in the entity's XY
 /// plane) are its two dimensions. The entity's transform places cell 0's
 /// corner; a cell is `cell` in size, along +x +y (+z).
@@ -312,9 +312,11 @@ impl<'a> Reader<'a> {
 /// [entity.VoxelGrid]
 /// cell = [1.0, 1.0, 1.0]     # a cell's size, per axis
 /// chunk = [32, 8, 32]        # a chunk's size in cells (each axis at most 256)
-/// palette = { 1 = "wall", 2 = "crate" }
 /// cells = "AQ…"              # binary, base64 (VoxelCells::encode): written by tools
-/// sets = ["maze"]            # the brush sets the editor paints it with (none: every brush)
+///
+/// [entity.BrushSets]
+/// sets = ["maze"]
+/// palette = { 1 = "wall", 2 = "crate" }
 ///
 /// [entity.PixelGrid]         # the same, two numbers where VoxelGrid has three
 /// cell = [1.0, 1.0]
@@ -322,21 +324,15 @@ impl<'a> Reader<'a> {
 /// channels.height = { type = "f32", values = ["AQ…"] }   # other values by cell, if any
 /// ```
 ///
-/// Cloning is cheap (the palette and the cells are shared).
+/// Cloning is cheap (the cells are shared).
 pub struct Grid<D: Dim> {
     /// A cell's size, as kept (a pixel's depth is 1): see [`cell_size`](Self::cell_size).
     pub cell: Vec3,
-    /// Its brush set.
-    pub palette: Arc<BrushSet>,
     /// Kept as 3D cells: a pixel grid's are at z = 0, its chunks one deep.
     pub cells: Arc<VoxelCells>,
     /// Its other channels: values by cell beside `cells`' brush numbers
     /// ([`value`](Self::value), [`set_value`](Self::set_value)).
     pub channels: Arc<GridChannels>,
-    /// The brush sets (`BrushType::set`) the scene editor paints it with:
-    /// its palette shows theirs, and it paints no other. None: every
-    /// brush. An editing aid: the game may paint any cell (`SignalMail::paint`).
-    pub sets: Vec<String>,
     pub _dim: PhantomData<fn() -> D>,
 }
 
@@ -348,17 +344,15 @@ pub type PixelGrid = Grid<Pixels>;
 // By hand, not derived: a derive would ask `D` itself to be Clone, Debug…
 impl<D: Dim> Clone for Grid<D> {
     fn clone(&self) -> Self {
-        Self { cell: self.cell, palette: self.palette.clone(), cells: self.cells.clone(), channels: self.channels.clone(), sets: self.sets.clone(), _dim: PhantomData }
+        Self { cell: self.cell, cells: self.cells.clone(), channels: self.channels.clone(), _dim: PhantomData }
     }
 }
 
 impl<D: Dim> PartialEq for Grid<D> {
     fn eq(&self, other: &Self) -> bool {
         self.cell == other.cell
-            && self.palette == other.palette
             && self.cells == other.cells
             && self.channels == other.channels
-            && self.sets == other.sets
     }
 }
 
@@ -366,10 +360,8 @@ impl<D: Dim> std::fmt::Debug for Grid<D> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct(D::COMPONENT)
             .field("cell", &self.cell)
-            .field("palette", &self.palette)
             .field("cells", &self.cells.len())
             .field("channels", &self.channels.iter().map(|(name, c)| (name, c.kind())).collect::<Vec<_>>())
-            .field("sets", &self.sets)
             .finish()
     }
 }
@@ -461,7 +453,7 @@ impl PixelGrid {
 impl<D: Dim> Grid<D> {
     /// Empty, from the kept forms of its sizes.
     fn kept(cell: Vec3, chunk: UVec3) -> Self {
-        Self { cell, palette: Arc::default(), cells: Arc::new(VoxelCells::new(chunk)), channels: Arc::default(), sets: Vec::new(), _dim: PhantomData }
+        Self { cell, cells: Arc::new(VoxelCells::new(chunk)), channels: Arc::default(), _dim: PhantomData }
     }
 
     /// A cell's size.
@@ -469,24 +461,9 @@ impl<D: Dim> Grid<D> {
         D::size_from3(self.cell)
     }
 
-    /// Painted in the editor with the brushes of `set` (and any others given).
-    pub fn with_set(mut self, set: &str) -> Self {
-        if !self.sets.iter().any(|s| s == set) {
-            self.sets.push(set.to_owned());
-        }
-        self
-    }
-
-    /// Whether the editor may paint it with `kind`, in the sets `kind_sets`
-    /// (its brush type's): yes if the grid names no sets or shares one.
-    pub fn allows(&self, kind_sets: &[String]) -> bool {
-        self.sets.is_empty() || self.sets.iter().any(|s| kind_sets.contains(s))
-    }
-
-    /// With `kind` as number `id`.
-    pub fn with_kind(mut self, id: u32, kind: &str) -> Self {
-        Arc::make_mut(&mut self.palette).set(id, kind);
-        self
+    /// With brushes, `kind` the one numbered `id`.
+    pub fn with_kind(self, id: u32, kind: &str) -> Painted<D> {
+        Painted::from(self).with_kind(id, kind)
     }
 
     /// Paint `cell` with `id` (0: erase).
@@ -546,11 +523,6 @@ impl<D: Dim> Grid<D> {
         changed_cells(&before.channels, &self.channels)
     }
 
-    /// The type painted at `cell`, if any.
-    pub fn kind_at(&self, cell: D::Cell) -> Option<&Arc<str>> {
-        self.palette.kind(self.get(cell))
-    }
-
     /// Every painted cell and its number, chunk by chunk.
     pub fn painted(&self) -> impl Iterator<Item = (D::Cell, u32)> + '_ {
         self.cells.painted().map(|(c, id)| (D::from3(c), id))
@@ -571,26 +543,89 @@ impl<D: Dim> Grid<D> {
         at
     }
 
-    /// `kind`'s number in the palette, given the next free one if it has
-    /// none yet.
-    pub fn id_for(&mut self, kind: &str) -> u32 {
-        if let Some(id) = self.palette.id_of(kind) {
-            return id;
-        }
-        let id = self.palette.iter().map(|(id, _)| id).max().unwrap_or(0) + 1;
-        Arc::make_mut(&mut self.palette).set(id, kind);
-        id
-    }
-
     /// Its cells as its file writes them (`cells = "..."`'s string).
     pub fn cells_text(&self) -> String {
         self.cells.encode()
     }
+}
 
-    /// Its palette as its file writes it, an inline table: `{ 1 = "block" }`.
-    pub fn palette_text(&self) -> String {
-        let kinds: Vec<String> = self.palette.iter().map(|(id, kind)| format!("{id} = {}", toml::Value::from(kind.to_string()))).collect();
-        if kinds.is_empty() { "{}".to_owned() } else { format!("{{ {} }}", kinds.join(", ")) }
+/// A grid and its brushes ([`BrushSets`]), as those hear of it: its cells, and
+/// what each number in them is. Reads as the [`Grid`] it has. Not in the world
+/// itself: there the two are components of one entity.
+pub struct Painted<D: Dim> {
+    pub grid: Grid<D>,
+    pub brushes: BrushSets,
+}
+
+/// A voxel grid and its brushes.
+pub type PaintedVoxels = Painted<Voxels>;
+/// A pixel grid and its brushes.
+pub type PaintedPixels = Painted<Pixels>;
+
+impl<D: Dim> Clone for Painted<D> {
+    fn clone(&self) -> Self {
+        Self { grid: self.grid.clone(), brushes: self.brushes.clone() }
+    }
+}
+
+impl<D: Dim> PartialEq for Painted<D> {
+    fn eq(&self, other: &Self) -> bool {
+        self.grid == other.grid && self.brushes == other.brushes
+    }
+}
+
+impl<D: Dim> std::fmt::Debug for Painted<D> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Painted").field("grid", &self.grid).field("brushes", &self.brushes).finish()
+    }
+}
+
+impl<D: Dim> From<Grid<D>> for Painted<D> {
+    /// With no brushes: its numbers mean nothing yet.
+    fn from(grid: Grid<D>) -> Self {
+        Self { grid, brushes: BrushSets::default() }
+    }
+}
+
+impl<D: Dim> std::ops::Deref for Painted<D> {
+    type Target = Grid<D>;
+
+    fn deref(&self) -> &Grid<D> {
+        &self.grid
+    }
+}
+
+impl<D: Dim> std::ops::DerefMut for Painted<D> {
+    fn deref_mut(&mut self) -> &mut Grid<D> {
+        &mut self.grid
+    }
+}
+
+impl<D: Dim> Painted<D> {
+    pub fn new(grid: &Grid<D>, brushes: Option<&BrushSets>) -> Self {
+        Self { grid: grid.clone(), brushes: brushes.cloned().unwrap_or_default() }
+    }
+
+    /// The grid and brushes `entity` has in `world`.
+    pub fn of(world: &World, entity: Entity) -> Option<Self> {
+        Some(Self::new(world.get::<Grid<D>>(entity)?, world.get::<BrushSets>(entity)))
+    }
+
+    /// Put both on `entity`.
+    pub fn insert(self, world: &mut World, entity: Entity) {
+        world.insert(entity, self.grid);
+        world.insert(entity, self.brushes);
+    }
+
+    /// With `kind` as number `id`.
+    pub fn with_kind(mut self, id: u32, kind: &str) -> Self {
+        self.brushes = self.brushes.with_kind(id, kind);
+        self
+    }
+
+    /// The type painted at `cell`, if any.
+    pub fn kind_at(&self, cell: D::Cell) -> Option<&Arc<str>> {
+        self.brushes.palette.kind(self.get(cell))
     }
 }
 
@@ -623,15 +658,10 @@ struct GridFile {
     #[serde(default)]
     chunk: Option<Vec<u32>>,
     #[serde(default)]
-    palette: BTreeMap<String, String>,
-    #[serde(default)]
     cells: String,
     /// Not written when there are none: most grids.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     channels: BTreeMap<String, ChannelFile>,
-    /// Always written, so Properties offers it (an empty list: every brush).
-    #[serde(default)]
-    sets: Vec<String>,
 }
 
 impl<D: Dim> Grid<D> {
@@ -659,13 +689,6 @@ impl<D: Dim> Grid<D> {
         if chunk.min_element() == 0 || chunk.max_element() > MAX_CHUNK {
             return Err(format!("chunk: {chunk} (each part 1 to {MAX_CHUNK})"));
         }
-        let mut palette = BrushSet::new();
-        for (id, kind) in &file.palette {
-            match id.parse::<u32>() {
-                Ok(0) | Err(_) => return Err(format!("palette: `{id}` isn't a number above 0")),
-                Ok(id) => palette.set(id, kind),
-            }
-        }
         let cells = VoxelCells::decode(&file.cells, chunk)?;
         if axes == 2 && cells.painted().any(|(c, _)| c.z != 0) {
             return Err("cells: a pixel grid's cells are all at z = 0".into());
@@ -678,7 +701,7 @@ impl<D: Dim> Grid<D> {
             }
             channels.insert(name.as_str().into(), channel);
         }
-        Ok(Self { cell, palette: Arc::new(palette), cells: Arc::new(cells), channels: Arc::new(channels), sets: file.sets, _dim: PhantomData })
+        Ok(Self { cell, cells: Arc::new(cells), channels: Arc::new(channels), _dim: PhantomData })
     }
 
     fn to_file(&self) -> GridFile {
@@ -686,10 +709,8 @@ impl<D: Dim> Grid<D> {
         GridFile {
             cell: Some(self.cell.to_array()[..axes].to_vec()),
             chunk: Some(self.cells.chunk_size().to_array()[..axes].to_vec()),
-            palette: self.palette.iter().map(|(id, kind)| (id.to_string(), kind.to_string())).collect(),
             cells: self.cells.encode(),
             channels: self.channels.iter().map(|(name, channel)| (name.to_string(), ChannelFile::of(channel))).collect(),
-            sets: self.sets.clone(),
         }
     }
 }
@@ -738,18 +759,6 @@ mod tests {
         // The floor under a ray from above.
         assert_eq!(grid.floor_cell(Vec3::new(1.5, 4.0, -2.5), Vec3::new(0.0, -2.0, 0.0)), Some((IVec3::new(1, 0, -3), 2.0)));
         assert_eq!(grid.floor_cell(Vec3::new(1.5, 4.0, -2.5), Vec3::Y), None, "looking up");
-    }
-
-    #[test]
-    fn a_new_kind_gets_the_next_number_and_the_palette_reads_as_a_file_writes_it() {
-        let mut grid = VoxelGrid::new(Vec3::ONE, UVec3::splat(8)).with_kind(1, "block").with_kind(4, "wall");
-        assert_eq!(grid.id_for("wall"), 4);
-        assert_eq!(grid.id_for("crate"), 5);
-        assert_eq!(grid.palette_text(), r#"{ 1 = "block", 4 = "wall", 5 = "crate" }"#);
-        grid.paint(IVec3::ONE, 5);
-        let text = format!("palette = {}\ncells = \"{}\"\n", grid.palette_text(), grid.cells_text());
-        let read: VoxelGrid = toml::from_str(&format!("chunk = [8, 8, 8]\n{text}")).unwrap();
-        assert_eq!(read.kind_at(IVec3::ONE).map(|k| &**k), Some("crate"));
     }
 
     #[test]
@@ -803,21 +812,21 @@ mod tests {
 
     #[test]
     fn a_grid_reads_and_writes_as_a_file_does() {
-        let grid = VoxelGrid::new(Vec3::new(1.0, 0.5, 1.0), UVec3::new(32, 8, 32)).with_kind(1, "wall").with_kind(2, "crate");
+        let grid = VoxelGrid::new(Vec3::new(1.0, 0.5, 1.0), UVec3::new(32, 8, 32));
         let mut grid = grid;
         grid.paint(IVec3::new(2, 0, 3), 2);
         let text = toml::to_string(&grid).unwrap();
         let back: VoxelGrid = toml::from_str(&text).unwrap();
         assert_eq!(back, grid, "{text}");
-        assert_eq!(back.kind_at(IVec3::new(2, 0, 3)).map(|k| &**k), Some("crate"));
-        let bad: Result<VoxelGrid, _> = toml::from_str("palette = { 0 = \"wall\" }");
+        assert_eq!(back.get(IVec3::new(2, 0, 3)), 2);
+        let bad: Result<VoxelGrid, _> = toml::from_str("palette = { 1 = \"wall\" }");
         assert!(bad.is_err());
         let bad: Result<VoxelGrid, _> = toml::from_str("chunk = [0, 1, 1]");
         assert!(bad.is_err());
     }
     #[test]
     fn channels_read_and_write_as_a_file_does_and_are_rechunked() {
-        let mut grid = VoxelGrid::new(Vec3::ONE, UVec3::new(8, 4, 8)).with_kind(1, "wall");
+        let mut grid = VoxelGrid::new(Vec3::ONE, UVec3::new(8, 4, 8));
         grid.paint(IVec3::ONE, 1);
         assert!(!toml::to_string(&grid).unwrap().contains("channels"), "none: written as before there were any");
         let far = IVec3::new(-20, 3, 9);
@@ -840,7 +849,7 @@ mod tests {
 
     #[test]
     fn a_channel_is_of_one_type_and_brush_is_the_cells() {
-        let mut grid = VoxelGrid::default().with_kind(1, "wall");
+        let mut grid = VoxelGrid::default();
         assert_eq!(grid.value::<f32>("height", IVec3::ZERO), None, "no such channel");
         assert!(grid.set_value("height", IVec3::ZERO, 1.0f32));
         assert!(!grid.set_value("height", IVec3::ZERO, 1u32), "refused");

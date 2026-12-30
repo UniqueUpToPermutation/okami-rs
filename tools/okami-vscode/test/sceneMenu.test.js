@@ -54,6 +54,7 @@ test("a light, camera or grid is added where the click was, with its component",
     const own = components(added(ground(), { what, point: [1.23456, 0, -2] }));
     const component = { directional_light: "Light", point_light: "Light", camera: "Camera", voxel_grid: "VoxelGrid", pixel_grid: "PixelGrid" }[what];
     assert.ok(component in own, what);
+    assert.strictEqual("BrushSets" in own, component.endsWith("Grid"), what);
     assert.match(own.Transform, /^translation = \[1\.235, 0, -2\]/);
   }
   const point = [0, 0, 0];
@@ -74,7 +75,7 @@ test("CSG: an object with a box, and boxes and wedges added to the object clicke
   // An object where the click was, a unit box under it, sitting on the ground.
   const scene = ground();
   const object = added(scene, { what: "csg_object", point: [2, 0, -1] });
-  assert.deepStrictEqual([object.name, components(object)], ["csg object", { Transform: "translation = [2, 0, -1]", Csg: "" }]);
+  assert.deepStrictEqual([object.name, components(object)], ["csg object", { Transform: "translation = [2, 0, -1]", Csg: "", BrushSets: "" }]);
   const box = scene.entities.get(object.id + 1);
   assert.deepStrictEqual([box.name, box.parent], ["box", object.id]);
   const mesh = components(box);

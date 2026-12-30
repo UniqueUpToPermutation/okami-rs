@@ -21,6 +21,10 @@ const POSE_PARTS = ["translation", "rotation_degrees", "scale"];
 const EMITTER = "ParticleEmitter";
 /** A CSG object's, and its pieces'. */
 const CSG = "Csg";
+/** The brushes an entity's numbers stand for: the sets offered, the palette. */
+const BRUSH_SETS = "BrushSets";
+/** The brush set every CSG object has, its palette's materials: never written, never taken away (okami-sim's `MATERIAL_BRUSHES`). */
+const MATERIAL_BRUSHES = "material brushes";
 /** A mesh's faces: their names, their brush numbers. */
 const FACES = "FaceTopology";
 
@@ -389,10 +393,64 @@ function objectOfPiece(copy, id) {
   return object !== null && copy.entities.get(id)?.parent === object ? object : null;
 }
 
-/** CSG object `id`'s palette: its face brushes by number, each `type` and its properties. @param {SceneCopy} copy @param {number} id @returns {Record<string, Record<string, any>>} */
+/** CSG object `id`'s palette (its `BrushSets`'): its face brushes by number, each `type` and its properties (one written as its type alone too). @param {SceneCopy} copy @param {number} id @returns {Record<string, Record<string, any>>} */
 function csgPalette(copy, id) {
-  const palette = valueOf(componentOf(copy.entities.get(id), CSG), "palette");
-  return palette && typeof palette === "object" && !Array.isArray(palette) ? palette : {};
+  const palette = valueOf(componentOf(copy.entities.get(id), BRUSH_SETS), "palette");
+  if (!palette || typeof palette !== "object" || Array.isArray(palette)) return {};
+  return Object.fromEntries(Object.entries(palette).map(([number, brush]) => [number, typeof brush === "string" ? { type: brush } : brush]));
+}
+
+/** The brush sets entity `id` names (none: every brush is offered). @param {SceneCopy} copy @param {number} id @returns {string[]} */
+function brushSets(copy, id) {
+  const sets = valueOf(componentOf(copy.entities.get(id), BRUSH_SETS), "sets");
+  return Array.isArray(sets) ? sets.filter((s) => typeof s === "string") : [];
+}
+
+/** Those of `faceTypes` an object naming `sets` is offered: the types in them, or every one if it names none. @template {{ sets?: string[] }} T @param {T[]} faceTypes @param {string[]} sets @returns {T[]} */
+const offeredFaceTypes = (faceTypes, sets) => (sets.length ? faceTypes.filter((t) => (t.sets || []).some((s) => sets.includes(s))) : faceTypes);
+
+/** What a brush set is for, by what paints with it. */
+const PAINTED = { voxels: "voxel grids", pixels: "pixel grids", faces: "CSG objects" };
+
+/**
+ * `model` with its `BrushSets`' `sets` carrying what there is to add as
+ * `brush_sets`: `names`, the sets with brushes for the entity (a voxel
+ * grid's, a pixel grid's, a CSG object's faces'; one that's none of these:
+ * every set); `elsewhere`, the others, by what they're for; `content`,
+ * whether those made in content are for it too (pixel grids', unless the
+ * game has content brush types for voxels, `voxelContent`); `built_in`, the
+ * one a CSG object always has.
+ * @template {{ components: { name: string, fields: any[] }[] }} M
+ * @param {M} model
+ * @param {{ grids: { name: string, grids?: string[] }[], faces: string[], voxelContent?: boolean }} known
+ *   `grids`: the grids' sets (one that doesn't say its `grids` is made in content)
+ * @returns {M}
+ */
+function withSetOptions(model, known) {
+  const has = (/** @type {string} */ name) => model.components.some((c) => c.name === name);
+  const is = { voxels: has("VoxelGrid"), pixels: has("PixelGrid"), faces: has(CSG) };
+  const any = !is.voxels && !is.pixels && !is.faces;
+  const content = any || is.pixels || (is.voxels && !!known.voxelContent);
+  const said = known.grids.filter((s) => s.grids && s.grids.length);
+  const all = {
+    voxels: said.filter((s) => s.grids?.includes("voxels")).map((s) => s.name),
+    pixels: said.filter((s) => s.grids?.includes("pixels")).map((s) => s.name),
+    faces: known.faces,
+  };
+  const kinds = /** @type {(keyof typeof PAINTED)[]} */ (Object.keys(PAINTED));
+  const names = [...new Set(kinds.filter((k) => any || is[k]).flatMap((k) => all[k]))];
+  const elsewhere = kinds
+    .filter((k) => !any && !is[k])
+    .map((k) => ({ what: PAINTED[k], names: [...new Set(all[k])].filter((n) => !names.includes(n)) }))
+    .filter((e) => e.names.length > 0);
+  const brush_sets = { names, built_in: is.faces ? [MATERIAL_BRUSHES] : [], content, elsewhere };
+  const components = model.components.map((component) => {
+    if (component.name !== BRUSH_SETS) return component;
+    const fields = component.fields.map((field) => (field.key === "sets" ? { ...field, brush_sets } : field));
+    if (!fields.some((f) => f.key === "sets")) fields.push({ key: "sets", value: [], text: "[]", default: true, brush_sets });
+    return { ...component, fields };
+  });
+  return { ...model, components };
 }
 
 /** Entity `id`'s faces' brush numbers, in their order (0: none; not said: empty). @param {SceneCopy} copy @param {number} id @returns {number[]} */
@@ -446,7 +504,8 @@ function brushLabel(brush) {
  * The palette of the CSG object entity `id` is or is a piece of, for the
  * Brush Palette: each brush's number, what to call it, its type, and a
  * `material` one's material (a scene's own, `#stone.material`, as the
- * content path `<file>#stone.material`).
+ * content path `<file>#stone.material`; one turned says by how much, to
+ * tell it from the same material's others).
  * @param {SceneCopy | null} copy @param {number | null} id @param {string} file
  * @returns {{ number: number, label: string, type: string, material: string | null }[]}
  */
@@ -455,7 +514,8 @@ function csgBrushes(copy, id, file) {
   if (!copy || object === null) return [];
   return Object.entries(csgPalette(copy, object)).map(([number, brush]) => {
     const path = brush.type === "material" && typeof brush.material === "string" ? brush.material : null;
-    return { number: Number(number), label: brushLabel(brush), type: String(brush.type), material: path?.startsWith("#") ? file + path : path };
+    const turned = path && brush.uv && typeof brush.uv === "object" && brush.uv.rotation ? ` ${brush.uv.rotation}°` : "";
+    return { number: Number(number), label: brushLabel(brush) + turned, type: String(brush.type), material: path?.startsWith("#") ? file + path : path };
   });
 }
 
@@ -465,10 +525,10 @@ function csgBrushes(copy, id, file) {
  * `brush`, a drop-down (`object`, its object's own; each of the object's
  * palette, with how many faces have it; `make unique`, a copy under a new
  * number), then that palette brush's `type` (`material`; the game's face
- * brush types, `faceTypes`) and properties (unwritten ones dimmed, at their
+ * brush types, `faceTypes`, in the object's brush sets) and properties (unwritten ones dimmed, at their
  * defaults: the material brush's, else the type's). Null if it's no piece's.
  * @param {SceneCopy} copy @param {number} id @param {string} face
- * @param {{ name: string, properties: Record<string, any> }[]} faceTypes
+ * @param {{ name: string, properties: Record<string, any>, sets?: string[] }[]} faceTypes
  */
 function faceModel(copy, id, face, faceTypes) {
   const object = objectOfPiece(copy, id);
@@ -495,7 +555,7 @@ function faceModel(copy, id, face, faceTypes) {
   const fields = [{ ...field("brush", current, !number), choices: [OBJECT_BRUSH, ...Object.keys(palette).map(choice), MAKE_UNIQUE] }];
   if (brush) {
     const type = String(brush.type);
-    const types = ["material", ...faceTypes.map((t) => t.name).filter((n) => n !== "material")];
+    const types = ["material", ...offeredFaceTypes(faceTypes, brushSets(copy, object)).map((t) => t.name).filter((n) => n !== "material")];
     if (!types.includes(type)) types.push(type);
     fields.push({ ...field("type", type, false), choices: types });
     const known = faceTypes.find((t) => t.name === type);
@@ -519,6 +579,8 @@ module.exports = {
   MAIN,
   EMITTER,
   CSG,
+  BRUSH_SETS,
+  MATERIAL_BRUSHES,
   FACES,
   FACE_SECTION,
   OBJECT_BRUSH,
@@ -541,6 +603,9 @@ module.exports = {
   csgObjectOf,
   objectOfPiece,
   csgPalette,
+  brushSets,
+  offeredFaceTypes,
+  withSetOptions,
   faceNumbers,
   faceIndex,
   faceCount,

@@ -11,7 +11,7 @@ use okami_geometry::{BRUSH, Channels, CsgOp, EdgeTopology, FaceTopology, MeshRef
 use okami_sim::{
     ALL_LAYERS, COLLISION_WORLD, Collider, ColliderShape, Collision, Csg, CsgComposite, FaceChange, FaceMade, FaceOutput, GameBlock, KinematicBody,
     KinematicMotion, SimParallel, SimSettings,
-    brush::{BrushMade, BrushTypes, MadeEntity},
+    brush::{BrushMade, BrushSets, BrushTypes, MadeEntity},
     csg::{SOURCE_CHILD, SOURCE_FACE},
 };
 use okami_visual::okami_asset::{ContentPort, Registry};
@@ -151,7 +151,7 @@ fn an_objects_collider_is_every_face_drawn_or_not() {
         let room = world.spawn();
         world.insert(room, Parent::new(root));
         world.insert(room, Transform::default());
-        world.insert(room, csg("palette.1 = { type = \"material\", emit = false }"));
+        dress(&mut world, room, "palette.1 = { type = \"material\", emit = false }");
         let floor = world.spawn();
         world.insert(floor, Parent::new(room));
         world.insert(floor, Transform::from_translation(Vec3::new(0.0, -0.5, 0.0)));
@@ -263,7 +263,7 @@ fn a_games_face_brush_type_makes_its_faces() {
         let mut world = ecs.world_mut();
         let room = world.spawn();
         world.insert(room, Transform::default());
-        world.insert(room, csg("palette.1 = { type = \"grass\", height = 0.25 }\npalette.2 = { type = \"moss\" }"));
+        dress(&mut world, room, "palette.1 = { type = \"grass\", height = 0.25 }\npalette.2 = { type = \"moss\" }");
         let block = world.spawn();
         world.insert(block, Parent::new(room));
         world.insert(block, Transform::from_translation(Vec3::new(0.0, 0.5, 0.0)));
@@ -323,7 +323,7 @@ fn the_composite_is_on_the_object() {
 
     // Its palette changed: finished again, not composed again.
     let (was, drawn) = (composite_of(&g), made(&g));
-    g.ecs.world_mut().insert(g.room, csg("brush = 1\npalette.1 = { type = \"material\", uv = { scale = 2.0 } }"));
+    dress(&mut g.ecs.world_mut(), g.room, "brush = 1\npalette.1 = { type = \"material\", uv = { scale = 2.0 } }");
     g.ws.step();
     g.ws.step();
     assert!(std::ptr::eq(&*composite_of(&g), &*was));
@@ -404,7 +404,7 @@ fn faces_past_256_have_their_own_brushes() {
         let room = world.spawn();
         world.insert(room, Transform::default());
         // (Not snapped: that turns sides this narrow.)
-        world.insert(room, csg("grid = 0.0\npalette.1 = { type = \"marker\" }"));
+        dress(&mut world, room, "grid = 0.0\npalette.1 = { type = \"marker\" }");
         let drum = world.spawn();
         world.insert(drum, Parent::new(room));
         piece(&mut world, drum, shape, CsgOp::Union, &[("f260", 1)]);
@@ -443,7 +443,7 @@ impl Lamps {
             let mut world = ecs.world_mut();
             let room = world.spawn();
             world.insert(room, Transform::default());
-            world.insert(room, csg("palette.1 = { type = \"lamp\" }\npalette.2 = { type = \"material\", uv = { scale = 2.0 } }"));
+            dress(&mut world, room, "palette.1 = { type = \"lamp\" }\npalette.2 = { type = \"material\", uv = { scale = 2.0 } }");
             let mut spawn = |at: Vec3, brushes: &[(&str, u32)]| {
                 let entity = world.spawn();
                 world.insert(entity, Parent::new(room));
@@ -538,13 +538,13 @@ fn a_face_beside_a_changed_one_is_touched() {
 
         // The same brushes by other numbers: nothing changes.
         let meshes = g.all::<MeshDraw>();
-        g.ecs.world_mut().insert(g.room, csg("palette.4 = { type = \"lamp\" }\npalette.7 = { type = \"material\", uv = { scale = 2.0 } }"));
+        dress(&mut g.ecs.world_mut(), g.room, "palette.4 = { type = \"lamp\" }\npalette.7 = { type = \"material\", uv = { scale = 2.0 } }");
         piece(&mut g.ecs.world_mut(), g.lit, cube([1.0; 3]), CsgOp::Union, &[("top", 4), ("left", 7)]);
         g.step();
         assert_eq!((g.take_runs(), g.all::<Tuft>(), g.all::<MeshDraw>()), (vec![], lamp.clone(), meshes.clone()));
 
         let mut object = g.ecs.world().get::<Csg>(g.room).unwrap().clone();
-        object.layers = okami_sim::CollisionLayers::NONE;
+        object.collision_layers = okami_sim::CollisionLayers::NONE;
         g.ecs.world_mut().insert(g.room, object);
         g.step();
         let moved = g.all::<Collider>();
@@ -573,9 +573,12 @@ fn going_back_takes_back_what_a_face_made() {
     }
 }
 
-/// A `Csg` as a file writes it.
-fn csg(text: &str) -> Csg {
-    toml::from_str(text).unwrap()
+/// `entity` made an object as `text` says: its `palette` the [`BrushSets`]', the
+/// rest its [`Csg`]'s.
+fn dress(world: &mut World, entity: Entity, text: &str) {
+    let (brushes, csg): (Vec<&str>, Vec<&str>) = text.lines().partition(|line| line.starts_with("palette"));
+    world.insert(entity, toml::from_str::<Csg>(&csg.join("\n")).unwrap());
+    world.insert(entity, toml::from_str::<BrushSets>(&brushes.join("\n")).unwrap());
 }
 
 /// A face's number is its brush in its own object's palette; a number not
@@ -583,7 +586,7 @@ fn csg(text: &str) -> Csg {
 #[test]
 fn a_faces_number_is_a_brush_of_its_objects_palette() {
     let mut g = game();
-    g.ecs.world_mut().insert(g.room, csg("brush = 2\npalette.1 = { type = \"material\" }\npalette.2 = { type = \"material\", emit = false }"));
+    dress(&mut g.ecs.world_mut(), g.room, "brush = 2\npalette.1 = { type = \"material\" }\npalette.2 = { type = \"material\", emit = false }");
     let steps = |g: &mut Game| {
         g.ws.step();
         g.ws.step();

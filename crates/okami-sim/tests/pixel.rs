@@ -9,7 +9,7 @@ use okami_ecs::{Component, Ecs, Entity, Parent};
 use okami_sim::SignalMail;
 use okami_sim::brush::{
     BrushMade, BrushOverride, ChunkPolicy, ChunkSettings, MadeEntity, MadeKey, PIXEL_EVENTS, PixelChange, PixelEvents,
-    PixelGrid, BrushOutputs, BrushTypes,
+    PaintedPixels, PixelGrid, BrushOutputs, BrushTypes,
 };
 use okami_sim::{SimParallel, SimSettings};
 use okami_visual::{
@@ -88,20 +88,20 @@ struct Game {
     log: Log,
 }
 
-fn level() -> PixelGrid {
+fn level() -> PaintedPixels {
     let mut grid =
         PixelGrid::new(Vec2::new(2.0, 1.0), UVec2::splat(4)).with_kind(1, "ground").with_kind(2, "coin").with_kind(3, "flag");
     grid.paint(IVec2::new(0, 0), 1).paint(IVec2::new(1, 0), 1).paint(IVec2::new(5, 1), 2).paint(IVec2::new(9, 9), 3);
     grid
 }
 
-fn game(grid: PixelGrid, extra: impl FnOnce(&mut Ecs, Entity)) -> Game {
+fn game(grid: impl Into<PaintedPixels>, extra: impl FnOnce(&mut Ecs, Entity)) -> Game {
     let mut ecs = Ecs::new();
     let entity = {
         let mut world = ecs.world_mut();
         let e = world.spawn();
         world.insert(e, Transform::default());
-        world.insert(e, grid);
+        grid.into().insert(&mut world, e);
         world.insert(e, Ground);
         e
     };
@@ -183,7 +183,7 @@ fn neighbours_in_the_plane_hear_whats_painted() {
     g.queue.lock().unwrap().extend([SignalMail::paint(g.grid, IVec2::new(10, 10).extend(0), 1, g.grid), SignalMail::paint(g.grid, IVec2::new(6, 2).extend(0), 1, g.grid)]);
     g.ws.step();
     g.ws.step();
-    assert_eq!(g.ecs.world().get::<PixelGrid>(g.grid).unwrap().kind_at(IVec2::new(6, 2)).map(|k| &**k), Some("ground"));
+    assert_eq!(PaintedPixels::of(&g.ecs.world(), g.grid).unwrap().kind_at(IVec2::new(6, 2)).map(|k| &**k), Some("ground"));
     assert_eq!(g.log.lock().unwrap()[1], "NeighbourChanged { at: IVec2(10, 10), was: 0, now: 1 } [9, 9]");
     let flag = made(&g).into_iter().find(|m| m.1 == "flag").unwrap();
     assert!(flag.2.unwrap().1.starts_with("NeighbourChanged"), "made again");
@@ -220,10 +220,10 @@ fn a_pixel_override_is_named_by_its_two_numbers() {
 #[test]
 fn a_pixel_grid_reads_and_writes_as_a_file_does() {
     let grid = level();
-    let text = toml::to_string(&grid).unwrap();
+    let text = toml::to_string(&grid.grid).unwrap();
     assert!(text.contains("cell = [2.0, 1.0]") && text.contains("chunk = [4, 4]"), "{text}");
     let back: PixelGrid = toml::from_str(&text).unwrap();
-    assert_eq!(back, grid);
+    assert_eq!(back, grid.grid);
     assert_eq!(back.painted().count(), 4);
     assert!(toml::from_str::<PixelGrid>("chunk = [4, 4, 4]").is_err(), "two numbers for a pixel grid");
     let chunk: BrushOverride = toml::from_str("chunk = [1, 0]\ngenerator = \"Ground\"\nname = \"ground\"").unwrap();

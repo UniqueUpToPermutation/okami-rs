@@ -4,6 +4,8 @@
 // tests can run it.
 "use strict";
 
+const { MATERIAL_BRUSHES } = require("./sceneModel");
+
 /** The digits a brush can be given. */
 const DIGITS = ["1", "2", "3", "4", "5", "6", "7", "8", "9"];
 
@@ -39,13 +41,13 @@ function paletteItems(editor, keys, toSrc) {
 /**
  * The brush types a scene editor may paint now: those of the painted
  * grid's sets (`paintSets`, from the helper's `paint_sets`), or null when
- * it names none (every type).
- * @param {{ voxelSets?: { name: string, kinds: string[] }[], paintSets?: string[] }} editor
+ * it names none (every type; a CSG object's are face brushes, none of these).
+ * @param {{ paintBase?: string | null, voxelSets?: { name: string, kinds: string[] }[], paintSets?: string[] }} editor
  * @returns {string[] | null}
  */
 function allowedKinds(editor) {
   const named = editor.paintSets || [];
-  if (named.length === 0) return null;
+  if (named.length === 0 || editor.paintBase === "csg") return null;
   const sets = editor.voxelSets || [];
   return [...new Set(named.flatMap((name) => (sets.find((s) => s.name === name) || { kinds: [] }).kinds))];
 }
@@ -55,14 +57,14 @@ function allowedKinds(editor) {
  * selected that brush mode works on (`paintBase`, from the helper's
  * `paint_sets`), or no brushes for it (`groups` empty).
  * @param {{ paintBase?: string | null, paintSets?: string[], csgMode?: string, elements?: { face?: string }[] }} editor
- * @param {unknown[]} groups
+ * @param {{ items?: unknown[] }[]} groups
  * @returns {string | null}
  */
 function paletteEmpty(editor, groups) {
   if (!editor.paintBase) return "Select a grid or a CSG object.";
   if (editor.paintBase === "csg") {
     const faces = (editor.elements || []).filter((e) => typeof e.face === "string").length;
-    if (!groups.length) return "No face brushes: the game has none, and the object uses no materials yet (drop one on a face).";
+    if (!groups.some((g) => (g.items || []).length)) return "No face brushes: drop a material on a face, or add brush sets in Properties (Brush Sets).";
     if (editor.csgMode !== "face") return `${editor.csgMode === "vertex" ? "Vertex" : "Object"} mode. Switch to face mode (Tab) to choose the face a brush finishes. Hover a tile and press 1–9 to give it a number.`;
     return faces
       ? "A face selected: click a brush (or press its number) to finish it with it, Ctrl/Cmd-click to take its brush away."
@@ -70,7 +72,7 @@ function paletteEmpty(editor, groups) {
   }
   if (editor.paintBase === "mesh") return "This mesh is in no CSG object: it has no brushes.";
   if (groups.length) return null;
-  return (editor.paintSets || []).length ? "No brushes in this grid's sets." : "The game has no brushes.";
+  return (editor.paintSets || []).length ? "No brushes in this grid's sets (Brush Sets, in Properties)." : "The game has no brushes.";
 }
 
 /**
@@ -128,13 +130,18 @@ const brushKind = (number) => `brush:${number}`;
 const isFaceKind = (kind) => /^(brush|type|material):/.test(kind);
 
 /**
- * The palette for a CSG object in brush mode (csg.md §9), in groups: the
- * object's own palette (`brushes`, `sceneModel.csgBrushes`; a `material`
- * brush with its material's thumbnail, through `iconFile`), then the
- * game's face brush types (their defaults) and `material`, to start a new
- * one.
+ * The palette for a CSG object in brush mode (csg.md §9), in groups. First
+ * the set every object has, `material brushes` (`builtIn`: always there,
+ * not one to add or take away): the materials of the object's own palette
+ * (`brushes`, `sceneModel.csgBrushes`), each with its thumbnail (through
+ * `iconFile`); dropping a material on a face adds to it. Then a group per
+ * brush set the object names (`sets`; none: every set, then the types in
+ * none): the object's brushes of the set's types, then the types
+ * themselves, to begin another with their defaults. Last, the object's
+ * brushes whose type no set shown has (set null).
  * Each tile's `kind` names its brush (`faceBrushOf`), `label` what's shown.
- * @param {{ faceTypes: string[], brushes: { number: number, label: string, type: string, material: string | null }[],
+ * @param {{ faceTypes: { name: string, sets?: string[] }[], sets?: string[],
+ *   brushes: { number: number, label: string, type: string, material: string | null }[],
  *   iconFile: (image: string) => string | null }} editor
  * @param {Record<string, string>} keys digit → tile kind (the user's numbers, face mode's keys)
  * @param {(file: string) => string} toSrc
@@ -146,10 +153,23 @@ function csgGroups(editor, keys, toSrc) {
     const key = Object.keys(keys).find((digit) => keys[digit] === kind) ?? null;
     return { kind, label, image, src: file ? toSrc(file) : null, part: null, key, current: false };
   };
+  const own = (/** @type {typeof editor.brushes} */ brushes) => brushes.map((b) => tile(brushKind(b.number), `${b.number}: ${b.label}`, b.material));
+  const types = editor.faceTypes.filter((t) => t.name !== "material");
+  const named = editor.sets || [];
+  const sets = named.length ? [...new Set(named)] : [...new Set(types.flatMap((t) => t.sets || []))];
+  const shown = new Set(["material"]);
+  const groups = sets.map((set) => {
+    const inSet = types.filter((t) => (t.sets || []).includes(set)).map((t) => t.name);
+    for (const name of inSet) shown.add(name);
+    return { set: /** @type {string | null} */ (set), builtIn: false, items: [...own(editor.brushes.filter((b) => inSet.includes(b.type))), ...inSet.map((name) => tile(typeKind(name), name, null))] };
+  });
+  const loose = named.length ? [] : types.filter((t) => !shown.has(t.name)).map((t) => tile(typeKind(t.name), t.name, null));
+  const rest = [...own(editor.brushes.filter((b) => !shown.has(b.type))), ...loose];
   return [
-    { set: "this object's brushes", items: editor.brushes.map((b) => tile(brushKind(b.number), `${b.number}: ${b.label}`, b.material)) },
-    { set: "new brush", items: ["material", ...editor.faceTypes.filter((n) => n !== "material")].map((name) => tile(typeKind(name), name, null)) },
-  ].filter((g) => g.items.length > 0);
+    { set: /** @type {string | null} */ (MATERIAL_BRUSHES), builtIn: true, items: own(editor.brushes.filter((b) => b.type === "material")) },
+    ...groups,
+    { set: null, builtIn: false, items: rest },
+  ].filter((g) => g.builtIn || g.items.length > 0);
 }
 
 /**

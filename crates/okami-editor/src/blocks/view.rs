@@ -161,6 +161,8 @@ pub struct View {
     #[input]
     pub tabs: In<Query<(EditorTab, Option<ViewState>)>>,
     #[input]
+    pub selections: In<Query<(EditorTab, Option<super::SelectionState>)>>,
+    #[input]
     pub cameras: In<SceneCameras>,
     #[input]
     pub placed: In<Placed>,
@@ -445,9 +447,12 @@ impl Block for View {
             }
 
             // Painting: brush mode on and a grid selected.
+            let selections = io.read(self.selections);
+            let selections = selections.view();
+            let selection = selections.get(tab).and_then(|(_, selection)| selection);
             let painting = state.painting
                 && !phase.playing()
-                && super::paint::brush_grid(&edited, &io.read(self.grids), &io.read(self.pixel_grids), &io.read(self.selected), &io.read(self.parents))
+                && super::paint::brush_grid(&edited, &io.read(self.grids), &io.read(self.pixel_grids), &io.read(self.selected), &io.read(self.parents), selection)
                     .is_some();
             // Face or vertex mode (brush mode on a CSG object or a mesh): clicks pick its elements.
             let elements = state.painting

@@ -145,8 +145,8 @@ test("fields of collision layers are given the project's; those a tool writes ar
   assert.deepEqual(given.components[0].fields.map((f) => [f.key, f.default || false, f.layers === layers]), [["layers", false, true], ["mask", true, true]]);
   assert.equal(given.components[1], collider.components[1], "others as they were");
 
-  const grid = model.entityModel(scene([["grid", null, { VoxelGrid: 'cell = [1, 1, 1]\nchunk = [8, 8, 8]\npalette = { 1 = "block" }\ncells = "AQgAAA"' }]]), 0);
-  assert.deepEqual(model.withoutToolFields(grid, { VoxelGrid: ["palette", "cells"] }).components[0].fields.map((f) => f.key), ["cell", "chunk"]);
+  const grid = model.entityModel(scene([["grid", null, { VoxelGrid: 'cell = [1, 1, 1]\nchunk = [8, 8, 8]\ncells = "AQgAAA"', BrushSets: 'sets = ["blocks"]\npalette = { 1 = "block" }' }]]), 0);
+  assert.deepEqual(model.withoutToolFields(grid, { VoxelGrid: ["cells"], BrushSets: ["palette"] }).components.map((c) => c.fields.map((f) => f.key)), [["cell", "chunk"], ["sets"]]);
   assert.deepEqual(model.withoutToolFields(grid, {}), grid);
 });
 
@@ -215,12 +215,12 @@ test("an emitter's settings: its effect's own where it sets none, one it hasn't 
   assert.deepEqual(fields(0, {}).map((f) => f.key), ["particles", "rate", "values"], "not loaded: as the scene has it");
 });
 
-const ROOM = 'brush = 1\npalette = { 1 = { type = "material", material = "#tiles.material", uv = { scale = 2.0 } }, 2 = { type = "lamp", color = [1, 0.5, 0.2] } }';
+const ROOM = 'palette = { 1 = { type = "material", material = "#tiles.material", uv = { scale = 2.0 } }, 2 = { type = "lamp", color = [1, 0.5, 0.2] } }';
 const FLOOR = { Csg: 'op = "union"', FaceTopology: 'faces = [[0, 2, 4], [6, 8, 10], [1, 3, 5], [7, 9, 11]]\nnames = ["top", "bottom", "left", "front"]\nbrush = [1, 0, 2, 7]' };
 const LAMP = { name: "lamp", grid: "faces", properties: { color: [1, 1, 1], intensity: 4, range: 6 } };
 
 test("a selected face is a section of Properties: its number, then that brush's fields", () => {
-  const copy = scene([["room", null, { Csg: ROOM }], ["floor", 0, FLOOR], ["ball", null, { FaceTopology: FLOOR.FaceTopology }]]);
+  const copy = scene([["room", null, { Csg: "brush = 1", BrushSets: ROOM }], ["floor", 0, FLOOR], ["ball", null, { FaceTopology: FLOOR.FaceTopology }]]);
   const face = (name) => model.faceModel(copy, 1, name, [LAMP]);
   const byKey = (m) => Object.fromEntries(m.fields.map((f) => [f.key, f]));
   const top = byKey(face("top"));
@@ -242,11 +242,59 @@ test("a selected face is a section of Properties: its number, then that brush's 
 });
 
 test("the Brush Palette's own brushes are the object's, whichever of its pieces is selected", () => {
-  const copy = scene([["room", null, { Csg: ROOM }], ["floor", 0, FLOOR], ["lamp", null, { Light: "" }]]);
+  const copy = scene([["room", null, { Csg: "brush = 1", BrushSets: ROOM }], ["floor", 0, FLOOR], ["lamp", null, { Light: "" }]]);
   const of = (id) => model.csgBrushes(copy, id, "scenes/a.scene.toml");
   const want = [
     { number: 1, label: "tiles", type: "material", material: "scenes/a.scene.toml#tiles.material" },
     { number: 2, label: "lamp", type: "lamp", material: null },
   ];
   assert.deepEqual([of(0), of(1), of(2), of(null)], [want, want, [], []]);
+});
+
+test("a CSG object's palette tells a material's brushes apart, and reads one written as its type alone", () => {
+  const palette = 'palette = { 1 = { type = "material", material = "#planks.material" }, 2 = { type = "material", material = "#planks.material", uv = { rotation = 90 } }, 3 = "lamp" }';
+  const copy = scene([["room", null, { Csg: "", BrushSets: palette }]]);
+  assert.deepEqual(model.csgBrushes(copy, 0, "a.scene.toml").map((b) => [b.number, b.label, b.type]), [[1, "planks", "material"], [2, "planks 90°", "material"], [3, "lamp", "lamp"]]);
+});
+
+test("a face's type is one of its object's brush sets', or what it is already", () => {
+  const types = [{ ...LAMP, sets: ["lamps"] }, { name: "ivy", grid: "faces", properties: {}, sets: ["plants"] }, { name: "plain", grid: "faces", properties: {} }];
+  const choices = (sets, face) => {
+    const copy = scene([["room", null, { Csg: "brush = 1", BrushSets: `${sets}\n${ROOM}` }], ["floor", 0, FLOOR]]);
+    return model.faceModel(copy, 1, face, types).fields.find((f) => f.key === "type").choices;
+  };
+  assert.deepEqual(choices("sets = []", "top"), ["material", "lamp", "ivy", "plain"], "no sets named: every type");
+  assert.deepEqual(choices('sets = ["plants"]', "top"), ["material", "ivy"]);
+  assert.deepEqual(choices('sets = ["plants"]', "left"), ["material", "ivy", "lamp"], "a lamp already");
+});
+
+test("an entity's brush sets carry those it can use, and the others by what they're for", () => {
+  const known = {
+    grids: [
+      { name: "maze", grids: ["voxels"] },
+      { name: "tiles", grids: ["pixels"] },
+      { name: "both", grids: ["voxels", "pixels"] },
+      { name: "a/b.brushes.toml" }, // made in content: the content folder's listing has it
+    ],
+    faces: ["lamps", "lamps", "both"],
+  };
+  const options = (components, more = {}) => {
+    const shown = model.withSetOptions(model.entityModel(scene([["it", null, components]]), 0), { ...known, ...more });
+    return shown.components.at(-1).fields.find((f) => f.key === "sets");
+  };
+  const voxels = (...names) => ({ what: "voxel grids", names });
+  const pixels = (...names) => ({ what: "pixel grids", names });
+  const faces = { what: "CSG objects", names: ["lamps"] };
+  assert.deepEqual(options({ Csg: "", BrushSets: 'sets = ["lamps"]' }).brush_sets, {
+    names: ["lamps", "both"],
+    built_in: ["material brushes"],
+    content: false,
+    elsewhere: [voxels("maze"), pixels("tiles")],
+  });
+  assert.deepEqual(options({ VoxelGrid: "", BrushSets: "" }).brush_sets, { names: ["maze", "both"], built_in: [], content: false, elsewhere: [pixels("tiles"), faces] });
+  assert.deepEqual(options({ PixelGrid: "", BrushSets: "" }).brush_sets, { names: ["tiles", "both"], built_in: [], content: true, elsewhere: [voxels("maze"), faces] });
+  assert.equal(options({ VoxelGrid: "", BrushSets: "" }, { voxelContent: true }).brush_sets.content, true, "the game has content brushes for voxels");
+  const alone = options({ BrushSets: "" });
+  assert.deepEqual([alone.value, alone.default], [[], true], "not written: none");
+  assert.deepEqual(alone.brush_sets, { names: ["maze", "both", "tiles", "lamps"], built_in: [], content: true, elsewhere: [] }, "nothing to paint yet: every set");
 });

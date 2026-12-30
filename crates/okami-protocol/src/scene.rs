@@ -476,7 +476,7 @@ pub enum SceneEvent {
         #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
         defaults: BTreeMap<String, Vec<FieldDefault>>,
         /// For each component that has them, its fields a tool writes, not
-        /// a person (a voxel grid's palette and cells): Properties doesn't
+        /// a person (a voxel grid's cells): Properties doesn't
         /// show them.
         #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
         tool_fields: BTreeMap<String, Vec<String>>,
@@ -666,7 +666,7 @@ pub enum SceneEvent {
     },
     /// What brush mode works on now, said when it changes: the selected
     /// brush base (`base`; none: nothing to paint, the palette says so)
-    /// and its brush sets (`sets`; none: every brush). The palette shows
+    /// and its brush sets (`sets`, its `BrushSets`'; none: every brush). The palette shows
     /// theirs, and other brushes aren't painted.
     PaintSets {
         sets: Vec<String>,
@@ -683,8 +683,8 @@ pub enum SceneEvent {
         icons: Vec<VoxelIcon>,
     },
     /// The painting tool changed the file's entity `grid`'s grid (its
-    /// `component`: `VoxelGrid` or `PixelGrid`): its `palette` (an inline
-    /// table's TOML text, `{ 1 = "wall" }`) and `cells` (the string) as
+    /// `component`: `VoxelGrid` or `PixelGrid`): its `BrushSets`' `palette` (an
+    /// inline table's TOML text, `{ 1 = "wall" }`) and its `cells` (the string) as
     /// they are now, to write into the file; and the file's entities to
     /// delete with it (`gone`): overrides of what a cell the stroke erased
     /// or repainted made, which nothing makes now.
@@ -720,6 +720,10 @@ pub struct VoxelIcon {
 pub struct VoxelSet {
     pub name: String,
     pub kinds: Vec<String>,
+    /// The grids its brush types paint (`voxels`, `pixels`): the game's sets
+    /// say; one made in content doesn't.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub grids: Vec<String>,
 }
 
 /// An entity a brush made ([`SceneEvent::Made`]): which, and the made

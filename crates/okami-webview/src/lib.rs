@@ -33,6 +33,7 @@
 pub mod assets;
 pub mod behaviour_form;
 pub mod behaviours;
+pub mod brush_sets;
 mod code_text;
 pub mod content;
 pub mod entity;

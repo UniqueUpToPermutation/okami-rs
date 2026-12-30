@@ -60,7 +60,7 @@ const PLAYING = "The scene is playing: stop it (■ in the scene editor's toolba
  *   madeList: { made: import("./sceneModel").MadeRef, parent?: string }[],
  *   voxelKinds: string[],
  *   voxelIcons: { kind: string, image: string, part?: number[] }[],
- *   voxelSets: { name: string, kinds: string[] }[],
+ *   voxelSets: { name: string, kinds: string[], grids?: string[] }[],
  *   paintSets: string[],
  *   paintBase: string | null,
  *   paintKind: string | null,
@@ -74,7 +74,7 @@ const PLAYING = "The scene is playing: stop it (■ in the scene editor's toolba
  *   elements: CsgElement[],
  *   csgMode: string,
  *   csgGeometry: boolean,
- *   faceTypeNames: () => string[],
+ *   faceTypes: () => import("./brushTypes").BrushType[],
  *   objectBrushes: () => { number: number, label: string, type: string, material: string | null }[],
  *   applyFaceBrush: (kind: string, remove: boolean) => Promise<void>,
  *   run: (ask: (session: import("./sceneSession").SceneSession) => Promise<any>) => Promise<any>,
@@ -257,10 +257,12 @@ function attach(context, panel, document, dir, rel, file, log) {
    * app the first time (brushTypes.js): shown again once it answers.
    * @returns {import("./brushTypes").BrushType[]}
    */
-  const faceTypes = () =>
+  const faceTypes = () => gameTypes().faceTypes;
+  /** The game's content and face brush types, asked likewise. */
+  const gameTypes = () =>
     brushTypes.brushTypes(dir, helperRun(dir), () => !disposed && showEntity(), {
       log: (/** @type {string} */ line) => log.appendLine(line),
-    }).faceTypes;
+    });
   /** @type {string | null} */
   let loadError = null;
   /** This tab's Properties source (propertiesView.js). */
@@ -416,15 +418,15 @@ function attach(context, panel, document, dir, rel, file, log) {
     },
     // The palette's tiles for a CSG object: its own palette, and the game's
     // face brush types, to add one of (a material reaches it by a drop on a
-    // face too).
-    faceTypeNames: () =>
+    // face).
+    faceTypes: () =>
       brushTypes
         .brushTypes(dir, helperRun(dir), () => {
           if (disposed) return;
           showEntity();
           if (current === editor) changed.fire(undefined); // the palette too
         }, { log: (/** @type {string} */ line) => log.appendLine(line) })
-        .faceTypes.map((t) => t.name),
+        .faceTypes,
     objectBrushes: () => sceneModel.csgBrushes(session.copy, editor.selected, file),
     // A palette tile clicked in brush mode on a CSG object: the faces
     // selected (Shift-click) finished with its brush, or (`remove`) their
@@ -439,6 +441,14 @@ function attach(context, panel, document, dir, rel, file, log) {
       }
       const brush = remove ? null : palette.faceBrushOf(kind, file);
       if (!remove && brush === null) return;
+      // (A number key's: a type outside the object's sets isn't offered it.)
+      if (brush && typeof brush === "object" && brush.type !== "material") {
+        const offered = sceneModel.offeredFaceTypes(faceTypes(), editor.paintSets);
+        if (!offered.some((t) => t.name === brush.type)) {
+          vscode.window.showInformationMessage(`${brush.type} is in none of this object's brush sets (Brush Sets, in Properties).`);
+          return;
+        }
+      }
       let written = true;
       await editor.change((copy) => {
         const changes = sceneEdits.setFaceBrushes(copy, faces, brush);
@@ -534,11 +544,20 @@ function attach(context, panel, document, dir, rel, file, log) {
       : own && brushComponents && brushComponents.entity === editor.selected
         ? sceneModel.withBrushComponents(own, brushComponents.components, defaults)
         : own;
+    // Its brush sets, to add and take away (the face types' asked for only then).
+    const withSets = (/** @type {any} */ shown) =>
+      shown.components.some((/** @type {any} */ c) => c.name === sceneModel.BRUSH_SETS)
+        ? sceneModel.withSetOptions(shown, {
+            grids: editor.voxelSets,
+            faces: faceTypes().flatMap((t) => t.sets || []),
+            voxelContent: gameTypes().types.some((t) => t.grid === "voxels"),
+          })
+        : shown;
     const state = {
       type: "entity",
       source: source.key,
       model: model && {
-        ...sceneModel.withLayers(withChoices(sceneModel.withEffects(sceneModel.withoutToolFields(sceneModel.withNotes(model, toolFields, defaults), toolFields), effects, file), choices), layerFields, collisionLayers),
+        ...sceneModel.withLayers(withChoices(sceneModel.withEffects(withSets(sceneModel.withoutToolFields(sceneModel.withNotes(model, toolFields, defaults), toolFields)), effects, file), choices), layerFields, collisionLayers),
         file: path.basename(file),
         scene: file,
         available: components,
@@ -574,7 +593,11 @@ function attach(context, panel, document, dir, rel, file, log) {
             editor.voxelSets = Array.isArray(event.voxel_sets)
               ? event.voxel_sets
                   .filter((s) => s && typeof s.name === "string" && Array.isArray(s.kinds))
-                  .map((s) => ({ name: s.name, kinds: s.kinds.filter((k) => typeof k === "string") }))
+                  .map((s) => ({
+                    name: s.name,
+                    kinds: s.kinds.filter((/** @type {unknown} */ k) => typeof k === "string"),
+                    grids: Array.isArray(s.grids) ? s.grids.filter((/** @type {unknown} */ g) => typeof g === "string") : [],
+                  }))
               : [];
             editor.paintSets = [];
             editor.paintBase = null;

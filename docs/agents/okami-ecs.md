@@ -133,8 +133,8 @@ blocks, port marks, order edges and `MergeMode::Drain`
   (`from`/`try_from`) write theirs with `into`, `Pose`, `TextString`);
   `set_generates(name)`: a component that makes entities of its own (the
   maze demo's `Maze`), left out of dumps; `set_tool_fields(name, fields)`:
-  fields a tool writes, never a person (a `VoxelGrid`'s `palette` and
-  `cells`), which editors don't show (`tool_fields(name)`); `set_icon(name, icon)`,
+  fields a tool writes, never a person (a `VoxelGrid`'s `cells`, a
+  `BrushSets`' `palette`), which editors don't show (`tool_fields(name)`); `set_icon(name, icon)`,
   `set_icons`: a Codicon's name, shown beside it in editors (`icon(name)`); `writers()`; `add` is
   idempotent for the same type, `NameTaken` for another;
   `global()` = `LazyLock<RwLock<_>>` with the builtins (`Transform`)),
