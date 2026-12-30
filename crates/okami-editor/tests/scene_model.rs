@@ -270,11 +270,27 @@ fn every_scene_is_written_as_it_was() {
     for path in scenes {
         let text = std::fs::read_to_string(&path).unwrap();
         let scene = file::read(&text).unwrap_or_else(|err| panic!("{}: {err}", path.display()));
-        assert_eq!(file::write(&text, &scene.order, &scene).unwrap(), text, "{}", path.display());
+        // Whichever line endings git gave it (CRLF on Windows).
+        let lf = text.replace("\r\n", "\n");
+        for text in [lf.replace('\n', "\r\n"), lf] {
+            assert_eq!(file::write(&text, &scene.order, &scene).unwrap(), text, "{}", path.display());
+        }
         // And as a new file it's the same scene.
         let plain = file::write("", &[], &scene).unwrap();
         assert_same_scene(&file::read(&plain).unwrap(), &scene, &plain);
     }
+}
+
+#[test]
+fn an_edit_keeps_the_files_line_endings() {
+    let mut scene = scene();
+    let ids = scene.order.clone();
+    let new = Authored { name: Some("new".into()), ..Default::default() };
+    scene.apply(&[Change::Spawn(NewEntity { id: None, entity: new, before: None })]).unwrap();
+    let lf = file::write(SCENE, &ids, &scene).unwrap();
+    assert!(lf.contains("\"new\"") && !lf.contains('\r'), "{lf}");
+    let crlf = file::write(&SCENE.replace('\n', "\r\n"), &ids, &scene).unwrap();
+    assert_eq!(crlf, lf.replace('\n', "\r\n"));
 }
 
 /// Any edits, undone, are as if never made; redone, as if never undone; and

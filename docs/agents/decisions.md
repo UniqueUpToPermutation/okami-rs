@@ -4649,3 +4649,8 @@ Reverses materials.md's M7 for functions ([materials](../design/materials.md) §
 - **Bug (owner):** a crate of the maze moved, then undone, stayed where it was dragged. Since edits no longer make the scene again,
   nothing told a grid's brush of an override: the brush's entity stayed beside an empty one.
 - **The keeper does it, not the editor:** an override is the sim's idea, and the same holds for one added while a game runs.
+
+## A scene's file keeps its line endings (2026-12-30)
+
+- **Bug (Windows CI):** `toml_edit` writes `\n` whatever it read, so saving a scene checked out with CRLF changed its every line.
+  `scene::file::write` gives back CRLF to a file that had it; the tests write every scene both ways, on every system.

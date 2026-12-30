@@ -73,8 +73,8 @@ fn entity_keys(document: &DocumentMut, i: usize) -> Vec<String> {
 }
 
 /// `scene` written into `text`, a file whose entities are `ids`, in order
-/// (those it had when it was read, or last written). An empty text: a new
-/// file.
+/// (those it had when it was read, or last written), its line endings
+/// kept. An empty text: a new file.
 pub fn write(text: &str, ids: &[SceneId], scene: &SceneModel) -> Result<String, String> {
     let mut document: DocumentMut = text.parse().map_err(|err: toml_edit::TomlError| err.to_string())?;
     let mut old: Table = text.parse().map_err(|err: toml::de::Error| err.to_string())?;
@@ -149,7 +149,12 @@ pub fn write(text: &str, ids: &[SceneId], scene: &SceneModel) -> Result<String, 
         let only = |table: &Table| table.get(part).map(|value| (part.clone(), value.clone())).into_iter().collect::<Table>();
         sync(document.as_table_mut(), &only(&old), &only(&scene.parts), part_depth(part))?;
     }
-    Ok(document.to_string())
+    let written = document.to_string();
+    // `toml_edit` writes `\n` whatever it read, and git gives Windows CRLF.
+    Ok(match text.contains("\r\n") {
+        true => written.replace("\r\n", "\n").replace('\n', "\r\n"),
+        false => written,
+    })
 }
 
 /// How far down a scene's own table `part` has headers: `[[track]]`,
