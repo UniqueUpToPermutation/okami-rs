@@ -4777,3 +4777,9 @@ Owner: spaces between the capitals of component names. Only how the panel draws
 them (headers, *Add component*, the Rust half of *Add behaviour*): files, messages
 and code keep `MeshDraw`, which shows on hover. A graph's and a CSG face's names
 are the scene's own and stay as written.
+
+## 2026-12-30: The entity's name is a title, not a box
+
+Owner: the name at the top of Properties looked ugly. It was a text box in a
+heading's size: the darkest thing in the panel, its text duller than the headers
+below. It now looks like a box only while edited.

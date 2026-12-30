@@ -100,6 +100,16 @@ function shownComponents(components, defaults, animated = new Set()) {
 }
 
 /**
+ * An entity's icon (a Codicon), in the scene tree and Properties.
+ * @param {string[]} components their names @param {boolean} children whether it has any
+ */
+function entityIcon(components, children) {
+  if (components.includes("Camera")) return "device-camera";
+  if (components.includes("Light")) return "lightbulb";
+  return children ? "symbol-namespace" : "symbol-misc";
+}
+
+/**
  * Entity `id` as the Properties view shows it; null: there's none.
  * @param {SceneCopy | null} copy @param {number | null} id
  * @param {string} [animation] the one whose tracks count as animating it (any: `undefined`)
@@ -111,6 +121,7 @@ function entityModel(copy, id, animation, defaults = {}) {
   return {
     entity: entity.id,
     name: entity.name ?? null,
+    icon: entityIcon(entity.components.map((c) => c.name), [...copy.entities.values()].some((e) => e.parent === entity.id)),
     parent: copy.nameOf(entity.parent),
     components: shownComponents(entity.components, defaults, trackFields(copy, entity.name, animation)),
     behaviours: behaviourInfo(copy),
@@ -519,6 +530,7 @@ module.exports = {
   shownComponents,
   behaviourInfo,
   behaviourRuns,
+  entityIcon,
   withoutToolFields,
   withNotes,
   layersInfo,

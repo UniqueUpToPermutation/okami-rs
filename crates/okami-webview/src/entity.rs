@@ -29,7 +29,7 @@
 
 use std::collections::BTreeMap;
 
-use egui::{Pos2, Rect, RichText, Ui};
+use egui::{Color32, Pos2, Rect, RichText, Ui};
 use okami_ui::{humanize, icons, spaced};
 
 use crate::{
@@ -55,6 +55,9 @@ pub struct EntityModel {
     pub entity: usize,
     #[serde(default)]
     pub name: Option<String>,
+    /// Its icon in the scene tree: a Codicon's name.
+    #[serde(default)]
+    pub icon: Option<String>,
     #[serde(default)]
     pub parent: Option<String>,
     #[serde(default)]
@@ -354,7 +357,8 @@ impl EntityView {
 
     fn fields(&mut self, ui: &mut Ui, model: &EntityModel, assets: &mut AssetsAt<'_>) {
         let model = model.clone();
-        self.name_box(ui, &model);
+        self.title(ui, &model);
+        ui.add_space(3.0);
         ui.separator();
         if model.components.is_empty() {
             ui.weak("No components.");
@@ -375,14 +379,42 @@ impl EntityView {
         });
     }
 
-    fn name_box(&mut self, ui: &mut Ui, model: &EntityModel) {
+    /// The entity's icon and name, in line with the components' below. A
+    /// title until it's pointed at (an outline) or clicked (a text box).
+    fn title(&mut self, ui: &mut Ui, model: &EntityModel) {
+        const PADDING: i8 = 4;
+        const OUTLINE: f32 = 1.0;
+        let id = ui.make_persistent_id("entity-name");
+        let (stroke, fill) = if ui.memory(|m| m.has_focus(id)) {
+            (ui.visuals().selection.stroke.color, ui.visuals().extreme_bg_color)
+        } else if ui.is_enabled() && ui.ctx().read_response(id).is_some_and(|last| last.hovered()) {
+            (ui.visuals().widgets.noninteractive.bg_stroke.color, Color32::TRANSPARENT)
+        } else {
+            (Color32::TRANSPARENT, Color32::TRANSPARENT)
+        };
+        // An outline is there always, seen or not: nothing moves.
+        let frame = egui::Frame::new().inner_margin(egui::Margin::symmetric(PADDING, 3)).corner_radius(3).stroke(egui::Stroke::new(OUTLINE, stroke)).fill(fill);
         let saved = model.name.clone().unwrap_or_default();
         let mut text = self.name.clone().unwrap_or_else(|| saved.clone());
         let edit = egui::TextEdit::singleline(&mut text)
-            .font(egui::TextStyle::Heading)
+            .id(id)
+            .font(egui::FontId::proportional(18.0))
+            .text_color(ui.visuals().strong_text_color())
+            .frame(frame)
             .hint_text("(no name)")
             .desired_width(f32::INFINITY);
-        let response = ui.add(edit).on_hover_text("The entity's name (children name their parent by it)");
+        let icon = model.icon.as_deref().and_then(icons::by_name).unwrap_or(PLAIN_ICON);
+        // As tall as the box, for the icon to be at its middle.
+        let size = egui::vec2(ui.available_width(), 30.0);
+        let row = ui.allocate_ui_with_layout(size, egui::Layout::left_to_right(egui::Align::Center), |ui| {
+            let gap = ui.spacing().item_spacing.x;
+            ui.spacing_mut().item_spacing.x = 0.0;
+            ui.add_space(ui.spacing().indent);
+            ui.label(icon.to_string());
+            ui.add_space((gap - f32::from(PADDING) - OUTLINE).max(0.0)); // the name itself a gap away
+            ui.add(edit)
+        });
+        let response = row.inner.on_hover_text("The entity's name (children name their parent by it)");
         if response.changed() || response.has_focus() {
             self.name = Some(text.clone());
         }

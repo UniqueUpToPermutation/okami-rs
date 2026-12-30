@@ -62,6 +62,7 @@ test("an entity's components and values, those it leaves out at their defaults",
   assert.deepEqual(model.entityModel(copy, 1), {
     entity: 1,
     name: "cube",
+    icon: "symbol-misc",
     parent: "camera",
     components: [
       {
@@ -147,6 +148,11 @@ test("fields of collision layers are given the project's; those a tool writes ar
   const grid = model.entityModel(scene([["grid", null, { VoxelGrid: 'cell = [1, 1, 1]\nchunk = [8, 8, 8]\npalette = { 1 = "block" }\ncells = "AQgAAA"' }]]), 0);
   assert.deepEqual(model.withoutToolFields(grid, { VoxelGrid: ["palette", "cells"] }).components[0].fields.map((f) => f.key), ["cell", "chunk"]);
   assert.deepEqual(model.withoutToolFields(grid, {}), grid);
+});
+
+test("an entity has the same icon in Properties as in the scene tree", () => {
+  const copy = scene([["rig", null, {}], ["eye", 0, { Camera: "" }], ["sun", 0, { Light: "" }], ["box", 0, { MeshDraw: "" }]]);
+  assert.deepEqual([0, 1, 2, 3].map((id) => model.entityModel(copy, id)?.icon), ["symbol-namespace", "device-camera", "lightbulb", "symbol-misc"]);
 });
 
 test("a component with no value to show says how much there is, or nothing", () => {

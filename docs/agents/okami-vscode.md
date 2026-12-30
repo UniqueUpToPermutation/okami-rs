@@ -1670,6 +1670,9 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   how much there is ("8 points, edited in the viewport"); one with nothing to
   set (its `defaults` an empty list: `Client`, `PointBvh`) is its name alone,
   with no arrow; one whose defaults aren't known says so.
+  The entity's name is a title at the top, its icon the scene tree's
+  (`sceneModel.entityIcon`), both in line with the components' below; pointed
+  at it has an outline, clicked it's a text box (`EntityView::title`).
   Component names are shown in words (`okami_ui::spaced`: `MeshDraw` as "Mesh
   Draw", `Collider2D` as "Collider 2D"), the name files use on hover.
   **Each component has an icon**, before its name and in *Add component*
