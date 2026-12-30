@@ -192,7 +192,7 @@ every one at that time.
   and its length (auto: its last key), loop and autoplay set; the scene's
   frame rate and **Snap** (on by default). Its tracks a row each grouped by
   entity (a `Transform` row lists its parts), keys as diamonds, a line
-  between keys when `linear`, a bar when `constant`, a time ruler (seconds, frame ticks when there's room, shaded
+  between keys when `linear`, a bar when `constant`, a time ruler (seconds, frames when zoomed in; frame ticks when there's room, shaded
   past the length) with the playhead (drag to scrub), play/pause (Space;
   round again at the length when looping, else stopping there; ←/→ a
   frame), delete, and the selected key's time, value (a Transform key: its parts;

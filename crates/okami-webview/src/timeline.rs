@@ -152,6 +152,29 @@ pub(crate) fn read(text: &str) -> Result<Read, String> {
     Ok(Read { rows, clips, fps: tracks.fps() })
 }
 
+/// The gap between the ruler's numbers.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Step {
+    Seconds(f32),
+    Frames(i64),
+}
+
+impl Step {
+    /// The `n`th number: its time.
+    fn time(self, n: i64, fps: f32) -> f32 {
+        match self {
+            Step::Seconds(s) => n as f32 * s,
+            Step::Frames(frames) => (n * frames) as f32 / fps,
+        }
+    }
+    fn label(self, n: i64) -> String {
+        match self {
+            Step::Seconds(s) => seconds(n as f32 * s),
+            Step::Frames(frames) => format!("{}f", n * frames),
+        }
+    }
+}
+
 /// The view's time window: the time at its left edge, and its zoom.
 #[derive(Debug, Clone, Copy)]
 struct Window {
@@ -166,23 +189,33 @@ impl Window {
     fn time(&self, lanes: Rect, x: f32) -> f32 {
         self.start + (x - lanes.left()) / self.px_per_s
     }
-    /// The time between the ruler's numbers: room for each at this zoom.
-    fn step(&self) -> f32 {
-        [0.05, 0.1, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0, 30.0, 60.0]
-            .into_iter()
-            .find(|s| s * self.px_per_s >= 56.0)
-            .unwrap_or(120.0)
+    /// What the ruler counts at this zoom, each number with room: frames
+    /// (`fps` a second) once a second is `FRAMES_FROM` wide, a number of
+    /// them that whole seconds fall on; else seconds.
+    fn step(&self, fps: f32) -> Step {
+        /// Pixels a second: room for four numbers in it.
+        const FRAMES_FROM: f32 = 224.0;
+        let fits = |seconds: f32| seconds * self.px_per_s >= 56.0;
+        let second = fps.round() as i64;
+        let whole = (fps - second as f32).abs() < 1e-3;
+        // (23.976 fps: no frame is on a second, so any handy number.)
+        let handy = |n: &i64| if whole { second % n == 0 } else { [1, 2, 5, 10, 20].contains(n) };
+        let frames = (1..second).filter(handy).find(|&n| fits(n as f32 / fps));
+        if let Some(frames) = frames.filter(|_| self.px_per_s >= FRAMES_FROM) {
+            return Step::Frames(frames);
+        }
+        Step::Seconds([1.0, 2.0, 5.0, 10.0, 30.0, 60.0].into_iter().find(|&s| fits(s)).unwrap_or(120.0))
     }
-    /// The vertical stripes over `area`: every other gap between the
-    /// ruler's numbers, from the second.
-    fn bands(&self, area: Rect) -> Vec<Rect> {
-        let step = self.step();
-        let first = (self.start / step).floor().max(0.0) as i64;
-        let last = (self.time(area, area.right()) / step).ceil() as i64;
+    /// The vertical stripes over `area`: the second half of every gap
+    /// between the ruler's numbers.
+    fn bands(&self, area: Rect, fps: f32) -> Vec<Rect> {
+        let half = self.step(fps).time(1, fps) / 2.0;
+        let first = (self.start / half).floor().max(0.0) as i64;
+        let last = (self.time(area, area.right()) / half).ceil() as i64;
         (first..last)
             .filter(|n| n % 2 == 1)
             .map(|n| {
-                let x = |n: i64| self.x(area, n as f32 * step).clamp(area.left(), area.right());
+                let x = |n: i64| self.x(area, n as f32 * half).clamp(area.left(), area.right());
                 Rect::from_min_max(pos2(x(n), area.top()), pos2(x(n + 1), area.bottom()))
             })
             .collect()
@@ -882,7 +915,7 @@ impl TimelineApp {
     /// The stripes behind the keys (`Window::bands`), faint in any theme.
     fn draw_bands(&self, painter: &egui::Painter, area: Rect, visuals: &egui::Visuals) {
         let color = visuals.text_color().gamma_multiply(0.06);
-        for band in self.window.bands(area) {
+        for band in self.window.bands(area, self.fps) {
             painter.rect_filled(band, 0.0, color);
         }
     }
@@ -913,17 +946,17 @@ impl TimelineApp {
                 painter.line_segment([pos2(x, ruler.bottom() - 3.0), pos2(x, ruler.bottom())], visuals.widgets.noninteractive.bg_stroke);
             }
         }
-        let step = self.window.step();
-        let first = (self.window.start / step).floor() as i64;
-        let last = (to / step).ceil() as i64;
+        let step = self.window.step(self.fps);
+        let gap = step.time(1, self.fps);
+        let first = (self.window.start / gap).floor() as i64;
+        let last = (to / gap).ceil() as i64;
         for n in first.max(0)..=last {
-            let t = n as f32 * step;
-            let x = self.window.x(ruler, t);
+            let x = self.window.x(ruler, step.time(n, self.fps));
             painter.line_segment([pos2(x, ruler.bottom() - 6.0), pos2(x, ruler.bottom())], visuals.widgets.noninteractive.fg_stroke);
             painter.text(
                 pos2(x + 3.0, ruler.center().y - 2.0),
                 Align2::LEFT_CENTER,
-                seconds(t),
+                step.label(n),
                 FontId::proportional(11.0),
                 visuals.weak_text_color(),
             );
@@ -1358,20 +1391,36 @@ keys = [{ time = 1, value = 3 }, { time = 0.5, value = 1 }]
         assert_eq!((app.playing, app.time), (true, 0.0), "played at its end: from the start");
     }
 
-    /// The stripes are every other gap between the ruler's numbers, cut at
-    /// the lanes' edges, at any zoom.
+    /// The stripes are the second half of each gap between the ruler's
+    /// numbers, cut at the lanes' edges, at any zoom.
     #[test]
     fn stripes_line_up_with_the_rulers_numbers() {
         let area = Rect::from_min_max(pos2(200.0, 0.0), pos2(1000.0, 90.0));
         let lefts = |start, px_per_s| -> Vec<(f32, f32)> {
-            Window { start, px_per_s }.bands(area).iter().map(|b| (b.left(), b.right())).collect()
+            Window { start, px_per_s }.bands(area, 10.0).iter().map(|b| (b.left(), b.right())).collect()
         };
-        // A number every 0.5 s, 100 px apart; 0 is 50 px in.
-        assert_eq!(lefts(-0.25, 200.0), [(350.0, 450.0), (550.0, 650.0), (750.0, 850.0), (950.0, 1000.0)]);
+        // A number every second, 200 px apart; 0 is 50 px in.
+        assert_eq!(lefts(-0.25, 200.0)[..], [(350.0, 450.0), (550.0, 650.0), (750.0, 850.0), (950.0, 1000.0)]);
         // Panned to 0.75 s: starts inside a stripe (0.5 to 1).
         assert_eq!(lefts(0.75, 200.0)[..2], [(200.0, 250.0), (350.0, 450.0)]);
-        // Zoomed out, the numbers and the stripes are 1 s apart.
-        assert_eq!(lefts(0.0, 100.0)[0], (300.0, 400.0));
+        // Zoomed out: still a second, 100 px.
+        assert_eq!(lefts(0.0, 100.0)[..2], [(250.0, 300.0), (350.0, 400.0)]);
+        // Zoomed in: a number every 5 frames (10 a second), 128 px.
+        assert_eq!(lefts(0.0, 256.0)[..2], [(264.0, 328.0), (392.0, 456.0)]);
+    }
+
+    /// Zoomed in until a second is wide, the ruler counts frames, and
+    /// whole seconds are always on one of its numbers.
+    #[test]
+    fn the_ruler_counts_frames_zoomed_in() {
+        let step = |px_per_s, fps| Window { start: 0.0, px_per_s }.step(fps);
+        assert_eq!([step(4.0, 24.0), step(30.0, 24.0), step(223.0, 24.0)], [Step::Seconds(30.0), Step::Seconds(2.0), Step::Seconds(1.0)]);
+        assert_eq!([step(224.0, 24.0), step(400.0, 24.0), step(4000.0, 24.0)], [Step::Frames(6), Step::Frames(4), Step::Frames(1)]);
+        assert_eq!([step(224.0, 30.0), step(300.0, 30.0)], [Step::Frames(10), Step::Frames(6)]);
+        // Not a whole number of frames a second; a frame a second.
+        assert_eq!([step(240.0, 23.976), step(4000.0, 1.0)], [Step::Frames(10), Step::Seconds(1.0)]);
+        assert_eq!((Step::Frames(12).label(3), Step::Frames(12).time(3, 24.0)), ("36f".into(), 1.5));
+        assert_eq!(Step::Seconds(2.0).label(3), "6s");
     }
 
     #[test]

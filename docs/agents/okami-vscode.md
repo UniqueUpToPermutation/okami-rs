@@ -1764,8 +1764,10 @@ Design: [design/timeline.md](../design/timeline.md) §5.
   at a fixed width (`steady`: their widest text), so the bar doesn't
   jump. The names column is `names_width`, dragged
   by an edge hit-box over the ruler and rows.
-- **Stripes** (owner: as Blender's): every other gap between the ruler's
-  numbers is a faint vertical band behind the keys (`Window::bands`, by the
+- **The ruler** counts seconds, and frames (`24f`) once zoomed in until a second is 224 px wide (owner, 2026-12-29; `Window::step`): a number
+  of frames that divides the frame rate, so whole seconds stay on it.
+- **Stripes** (owner: as Blender's): the second half of each gap between the
+  ruler's numbers is a faint vertical band behind the keys (`Window::bands`, by the
   ruler's own `Window::step`), so they follow zoom and pan.
 - **Asks by kind:** `time { seconds, animation }` (the editor's
   `setTime`: sent to the helper as `time`, again when it restarts; a
