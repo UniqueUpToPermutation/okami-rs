@@ -161,23 +161,6 @@ test("TOML values read and written", () => {
   assert.equal(formatValue({ a: 1 }), null);
 });
 
-test("the painting tool's cells written into a grid, its other keys kept", () => {
-  const grid = `[[entity]]\nname = "camera"\n[entity.Camera]\n\n[[entity]]\nname = "grid"\n[entity.VoxelGrid]\nchunk = [8, 8, 8]\ncells = "AAAA"\n\n[[entity]]\nname = "after"\n`;
-  const text = setVoxels(grid, 1, '{ 1 = "wall", 2 = "crate" }', "AQgA+/==") || "";
-  assert.match(text, /\[entity\.VoxelGrid\]\npalette = \{ 1 = "wall", 2 = "crate" \}\nchunk = \[8, 8, 8\]\ncells = "AQgA\+\/=="\n\n\[\[entity\]\]\nname = "after"/);
-  // The first paint of a grid without a palette yet: both added.
-  const fresh = setVoxels(grid.replace('cells = "AAAA"\n', ""), 1, "{}", "") || "";
-  assert.match(fresh, /\[entity\.VoxelGrid\]\n(palette = \{\}\n|cells = ""\n){2}chunk = \[8, 8, 8\]\n/);
-  // Not what the helper writes: nothing.
-  assert.equal(setVoxels(grid, 1, "1 = 2", "AAAA"), null);
-  assert.equal(setVoxels(grid, 1, "{}", 'x"\ny = 1'), null);
-  assert.equal(setVoxels(grid, 7, "{}", "AAAA"), null, "no such entity");
-  // A pixel grid's table, by its component.
-  const pixels = grid.replace("VoxelGrid]\nchunk = [8, 8, 8]", "PixelGrid]\nchunk = [8, 8]");
-  assert.match(setVoxels(pixels, 1, '{ 1 = "ground" }', "AQ==", "PixelGrid") || "", /\[entity\.PixelGrid\]\npalette = \{ 1 = "ground" \}\nchunk = \[8, 8\]\ncells = "AQ=="/);
-  assert.equal(setVoxels(pixels, 1, "{}", "", "Transform"), null, "only grids");
-});
-
 test("a component's value set, a component added and removed", () => {
   const text = setComponentKey(SCENE, 1, "MeshDraw", "mesh", '"meshes/ball.mesh.toml"');
   assert.match(text || "", /\[entity\.MeshDraw\]\nmesh = "meshes\/ball\.mesh\.toml"\n/);
@@ -268,20 +251,12 @@ test("added at the end with a free name; under an unnamed parent, the parent is 
   assert.deepEqual(addEntity("", null), { text: `[[entity]]\nname = "entity"\n`, index: 0 });
 });
 
-test("deleted with everything under it", () => {
-  assert.deepEqual(entities(deleteEntity(TREE, 0)).map((e) => e.components), [["Light"]]);
-  assert.deepEqual(entities(deleteEntity(TREE, 1)).map((e) => e.name), ["ring", null]);
-});
-
 test("a scene's generators after its last entity are kept out of it", () => {
   const text = `${TREE}\n# The scene's generators.\n[generators.ball.outputs.mesh]\nkind = "mesh"\nvalue = { op = "sphere", radius = 0.5 }\n\n[generators.ball.layout]\nout = [1.0, 2.0]\n`;
   assert.deepEqual(entities(text)[2].components, ["Light"]);
-  const gone = deleteEntity(text, 2);
-  assert.ok(gone.includes("# The scene's generators.\n[generators.ball.outputs.mesh]") && gone.includes("[generators.ball.layout]"), gone);
-  assert.ok(!gone.includes("[entity.Light]"), gone);
   // An array's lines aren't headers.
   const arrays = `[[entity]]\n[entity.Points]\nat = [\n  [1.0, 0.0],\n  [0.0, 1.0],\n]\n`;
-  assert.equal(deleteEntity(arrays, 0).trim(), "");
+  assert.deepEqual(require("../sceneText").entityRanges(arrays.split("\n")), [[0, 7]]);
 });
 
 test("renamed, its children following; a taken or empty name refused", () => {
@@ -292,18 +267,6 @@ test("renamed, its children following; a taken or empty name refused", () => {
   assert.equal(renameEntity(TREE, 1, "  "), null);
   const named = renameEntity(TREE, 2, "sun");
   assert.ok(named && named.includes(`[[entity]]\nname = "sun"\n[entity.Light]`), named || "");
-});
-
-test("reparented, to the top, never under itself", () => {
-  const under = reparentEntity(TREE, 2, 1);
-  assert.ok(under);
-  assert.deepEqual(entities(under)[2].parent, "cube");
-  const top = reparentEntity(TREE, 1, null);
-  assert.ok(top);
-  assert.equal(entities(top)[1].parent, null);
-  assert.ok(!top.includes("parent"));
-  assert.equal(reparentEntity(TREE, 0, 1), null, "under its own child");
-  assert.equal(reparentEntity(TREE, 0, 0), null);
 });
 
 // ---- animation tracks ----------------------------------------------------------------
@@ -512,10 +475,9 @@ keys = [
   assert.deepEqual(removed && tracks(removed), []);
 });
 
-test("renaming an entity renames its tracks; deleting it or the component deletes them", () => {
+test("renaming an entity renames its tracks; removing the component deletes them", () => {
   const renamed = renameEntity(ANIMATED, 0, "box");
   assert.deepEqual(renamed && tracks(renamed).map((t) => t.entity), ["box", "lamp"]);
-  assert.deepEqual(tracks(deleteEntity(ANIMATED, 1)).map((t) => t.entity), ["cube"]);
   const removed = removeComponent(ANIMATED, 1, "Light");
   assert.deepEqual(removed && tracks(removed).map((t) => t.entity), ["cube"]);
   assert.equal(removeComponent(ANIMATED, 1, "Transform"), null);
@@ -623,92 +585,6 @@ test("dropping assets: a scene or mesh placed as a new entity, a material onto o
   assert.ok("error" in dropAsset(text, { kind: "material", path: "m.gen.toml#a.material", point: [0, 0, 0], entity: null, file }), "nothing under it");
   assert.ok("error" in dropAsset(text, { kind: "scene", path: file, point: [0, 0, 0], entity: null, file }), "not inside itself");
   assert.ok("error" in dropAsset(text, { kind: "texture", path: "t.png", point: [0, 0, 0], entity: null, file }));
-});
-
-test("copied entities paste renamed, under their own parent or the one given", () => {
-  const { copyEntities, pasteEntities, entities } = require("../sceneText");
-  const scene = `[[entity]]
-name = "ring"
-[entity.Transform]
-translation = [0, 1, 0]
-
-[[entity]]
-name = "lamp"
-parent = "ring"
-[entity.Light]
-intensity = 2
-
-[[entity]]
-name = "bulb"
-parent = "lamp"
-
-[[entity]]
-name = "floor"
-
-# a generator after the entities
-[generators.g]
-`;
-  const clip = /** @type {string} */ (copyEntities(scene, 1));
-  assert.strictEqual(clip, `[[entity]]\nname = "lamp"\nparent = "ring"\n[entity.Light]\nintensity = 2\n\n[[entity]]\nname = "bulb"\nparent = "lamp"\n`);
-  assert.strictEqual(copyEntities(scene, 9), null);
-
-  // Nothing selected: beside the original (its parent is here).
-  const same = pasteEntities(scene, clip, undefined);
-  assert.ok("text" in same);
-  const list = entities(same.text);
-  assert.deepStrictEqual(
-    list.map((e) => [e.name, e.parent]),
-    [["ring", null], ["lamp", "ring"], ["bulb", "lamp"], ["floor", null], ["lamp 2", "ring"], ["bulb 2", "lamp 2"]],
-  );
-  assert.strictEqual(same.index, 4, "the pasted top one");
-  assert.match(same.text, /\[generators\.g\]/, "the generator kept");
-  assert.match(same.text, /name = "lamp 2"\nparent = "ring"\n\[entity\.Light\]\nintensity = 2/, "its components too");
-
-  // Pasted again: the next free names; under the floor; at the top.
-  const again = pasteEntities(same.text, clip, undefined);
-  assert.ok("text" in again);
-  assert.deepStrictEqual(entities(again.text).slice(6).map((e) => e.name), ["lamp 3", "bulb 3"]);
-  const under = pasteEntities(scene, clip, 3);
-  assert.ok("text" in under);
-  assert.deepStrictEqual(entities(under.text)[4].parent, "floor");
-  const top = pasteEntities(scene, clip, null);
-  assert.ok("text" in top);
-  assert.deepStrictEqual(entities(top.text)[4].parent, null);
-
-  // Into a scene without the parent: at the top.
-  const elsewhere = pasteEntities(`[[entity]]\nname = "camera"\n`, clip, undefined);
-  assert.ok("text" in elsewhere);
-  assert.deepStrictEqual(entities(elsewhere.text).map((e) => [e.name, e.parent]), [["camera", null], ["lamp", null], ["bulb", "lamp"]]);
-
-  // Not entities: refused.
-  assert.ok("error" in pasteEntities(scene, "hello", undefined));
-  assert.ok("error" in pasteEntities(scene, "[generators.x]\nout = 1\n", undefined));
-});
-
-test("several entities copy, paste and delete together", () => {
-  const { copyEntities, pasteEntities, deleteEntity, entities } = require("../sceneText");
-  const scene = `[[entity]]
-name = "ring"
-
-[[entity]]
-name = "lamp"
-parent = "ring"
-
-[[entity]]
-name = "floor"
-
-[[entity]]
-name = "wall"
-`;
-  // The ring takes its lamp; the lamp chosen too isn't copied twice.
-  const clip = /** @type {string} */ (copyEntities(scene, [0, 1, 3]));
-  assert.deepStrictEqual(entities(clip).map((e) => e.name), ["ring", "lamp", "wall"]);
-  const pasted = pasteEntities(scene, clip, undefined);
-  assert.ok("text" in pasted);
-  assert.deepStrictEqual(entities(pasted.text).slice(4).map((e) => [e.name, e.parent]), [["ring 2", null], ["lamp 2", "ring 2"], ["wall 2", null]]);
-  assert.deepStrictEqual(pasted.tops, [4, 6], "the top ones, to select");
-  assert.deepStrictEqual(entities(deleteEntity(scene, [0, 3])).map((e) => e.name), ["floor"]);
-  assert.strictEqual(copyEntities(scene, []), null);
 });
 
 test("a view's whole new text is written only over the text it was made from", () => {

@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use okami_editor::scene::{Authored, Change, EditHistory, NewEntity, SceneDiff, SceneId, SceneModel, file};
+use okami_editor::scene::{Authored, Change, EditHistory, NewEntity, SceneDiff, SceneId, SceneModel, file, wire};
 use toml::{Table, Value};
 
 const SCENE: &str = r#"# A yard at night.
@@ -279,6 +279,36 @@ fn every_scene_is_written_as_it_was() {
 
 /// Any edits, undone, are as if never made; redone, as if never undone; and
 /// what's written of them, into the file as it was, reads the same.
+#[test]
+fn what_vs_code_is_told_of_every_scene_is_the_scene() {
+    let mut told = vec![(PathBuf::from("lines"), "[[entity]]\n[entity.Text]\ntext = \"a \\\"b\\\"\\n[c]\\t\\\\\"\nlist = [{ x = \"1\\n2\" }]\n".to_owned())];
+    told.extend(scenes().into_iter().map(|path| (path.clone(), std::fs::read_to_string(path).unwrap())));
+    for (path, text) in told {
+        let scene = file::read(&text).unwrap();
+        let (entities, parts) = wire::said(&scene, &scene.order, scene.parts.keys());
+        for (entity, id) in entities.iter().zip(&scene.order) {
+            for (said, (name, value)) in entity.components.iter().zip(&scene.entities[id].components) {
+                assert_eq!((&said.name, &table(&said.text)), (name, value), "{}", path.display());
+                assert_eq!(said.text.lines().count(), value.len(), "a line each: {}", said.text);
+            }
+        }
+        for (part, said) in parts {
+            assert_eq!(table(&said.unwrap()).get(&part), scene.parts.get(&part), "{}: {part}", path.display());
+        }
+    }
+}
+
+#[test]
+fn a_behaviour_added_has_its_nodes_a_line_each() {
+    let mut scene = scene();
+    let Some(Value::Table(mut behaviours)) = scene.parts.get("behaviours").cloned() else { panic!() };
+    behaviours.insert("close".into(), Value::Table(table("nodes.start = { op = \"on_start\", then = \"tell\" }\nnodes.tell = { op = \"stop\" }")));
+    scene.apply(&[Change::SetPart { part: "behaviours".into(), value: Some(Value::Table(behaviours)) }]).unwrap();
+    let ids: Vec<SceneId> = file::read(SCENE).unwrap().order;
+    let text = file::write(SCENE, &ids, &scene).unwrap();
+    assert!(text.contains("[behaviours.close.nodes]\nstart = { op = \"on_start\", then = \"tell\" }\ntell = "), "{text}");
+}
+
 #[test]
 fn random_edits_are_undone_redone_and_written() {
     let mut seed = 7u64;

@@ -30,10 +30,10 @@ fn change(change: &EditChange) -> Result<Change, String> {
             Change::SetField { entity: SceneId(*entity), component: component.clone(), path: path.clone(), value }
         }
         EditChange::Remove { entity, component } => Change::Remove { entity: SceneId(*entity), component: component.clone() },
-        EditChange::Spawn { name, parent, components, before } => {
+        EditChange::Spawn { id, name, parent, components, before } => {
             let components = components.iter().map(|c| Ok((c.name.clone(), table(&c.text).map_err(|err| named(&c.name, err))?)));
             let entity = Authored { name: name.clone(), parent: parent.map(SceneId), components: components.collect::<Result<_, String>>()? };
-            Change::Spawn(NewEntity { id: None, entity, before: before.map(SceneId) })
+            Change::Spawn(NewEntity { id: id.map(SceneId), entity, before: before.map(SceneId) })
         }
         EditChange::Despawn { entity } => Change::Despawn(SceneId(*entity)),
         EditChange::Rename { entity, name } => Change::Rename { entity: SceneId(*entity), name: name.clone() },
@@ -58,7 +58,7 @@ pub fn said<'a>(
         Some(SceneEntity { id: id.0, name: entity.name.clone(), parent: entity.parent.map(|p| p.0), components: components.collect() })
     };
     let part = |part: &String| {
-        let text = scene.parts.get(part).map(|value| Table::from_iter([(part.clone(), value.clone())]).to_string());
+        let text = scene.parts.get(part).map(|value| file::part_text(part, value));
         (part.clone(), text)
     };
     (ids.into_iter().filter_map(entity).collect(), parts.into_iter().map(part).collect::<BTreeMap<_, _>>())
@@ -71,8 +71,31 @@ pub fn changed(diff: &SceneDiff) -> std::collections::BTreeSet<SceneId> {
 
 /// `value`'s keys, a line each, tables inline.
 fn lines(value: &Table) -> String {
-    let lines: Vec<String> = value.iter().map(|(key, value)| format!("{} = {value}", key_text(key))).collect();
+    let lines: Vec<String> = value.iter().map(|(key, value)| format!("{} = {}", key_text(key), inline(value))).collect();
     lines.join("\n")
+}
+
+/// `value` on one line (`toml` writes a text with line ends over several).
+fn inline(value: &Value) -> String {
+    match value {
+        Value::String(text) if text.contains('\n') => {
+            let escaped = text.chars().map(|c| match c {
+                '"' => "\\\"".to_owned(),
+                '\\' => "\\\\".to_owned(),
+                '\n' => "\\n".to_owned(),
+                c if c.is_control() => format!("\\u{:04X}", c as u32),
+                c => c.to_string(),
+            });
+            format!("\"{}\"", escaped.collect::<String>())
+        }
+        Value::Array(items) => format!("[{}]", items.iter().map(inline).collect::<Vec<_>>().join(", ")),
+        Value::Table(table) if table.is_empty() => "{}".into(),
+        Value::Table(table) => {
+            let keys: Vec<String> = table.iter().map(|(key, value)| format!("{} = {}", key_text(key), inline(value))).collect();
+            format!("{{ {} }}", keys.join(", "))
+        }
+        value => value.to_string(),
+    }
 }
 
 /// `key`, in quotes if it needs them.

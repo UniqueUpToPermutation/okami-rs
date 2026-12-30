@@ -2,11 +2,10 @@
 // The scene editor's file side (docs/design/scene-editor.md), with no
 // `vscode` import so `npm test` covers it: how to run a project's helper
 // (its own program in editor mode, crates/okami-editor), and edits to a
-// scene file's text (`.scene.toml`: `[[entity]]` tables, components as
-// `[entity.Name]` subtables; animation `[[track]]`s, docs/design/timeline.md).
-// Every edit of the scene's text is made here, the tracks' too (the
-// Timeline view asks for them by kind): keying from Properties and the gizmo
-// works whether or not the Timeline is open.
+// scene laid out as TOML (`[[entity]]` tables, components as `[entity.Name]`
+// subtables; animation `[[track]]`s, docs/design/timeline.md). That's not its
+// file: sceneCopy.js lays out what the helper told, and sends it what an
+// edit here changed (docs/design/scene-session.md).
 "use strict";
 
 const path = require("path");
@@ -103,74 +102,6 @@ function setTransform(text, index, change) {
     lines = next;
   }
   return lines.join("\n");
-}
-
-/**
- * `text` with CSG primitive `index` resized (geometry edit's `resized`):
- * its `CsgShape`'s `shape` a `kind` (`box` or `wedge`) of `size`, its
- * `Transform`'s `translation` (its faces and the rest kept). Null if
- * there's no such entity or the kind isn't one.
- * @param {string} text @param {number} index @param {string} kind @param {number[]} size @param {number[]} translation
- * @returns {string | null}
- */
-function setCsgSize(text, index, kind, size, translation) {
-  if (kind !== "box" && kind !== "wedge") return null;
-  const shaped = setComponentKey(text, index, "CsgShape", "shape", `{ ${kind} = { size = [${size.map(number).join(", ")}] } }`);
-  return shaped === null ? null : setTransform(shaped, index, { translation });
-}
-
-/**
- * `text` with CSG primitive `index` a mesh (geometry edit reshaped it,
- * csg.md §9: the helper's `reshaped`): its `shape` set to
- * `{ mesh = { vertices, faces, names } }` on one line, and for each
- * `[new, from]` of `made` (faces a bent face split into) a
- * `faces.<new>` line with `faces.<from>`'s brush, if it has one. Null if
- * the mesh doesn't look like one or there's no such entity.
- * @param {string} text @param {number} index @param {number[][]} vertices @param {number[][]} faces
- * @param {string[]} names @param {string[][]} [made] @returns {string | null}
- */
-function setCsgMesh(text, index, vertices, faces, names, made = []) {
-  const point = (/** @type {any} */ v) => Array.isArray(v) && v.length === 3 && v.every(Number.isFinite);
-  const loop = (/** @type {any} */ f) =>
-    Array.isArray(f) && f.length >= 3 && f.every((/** @type {any} */ i) => Number.isInteger(i) && i >= 0 && i < vertices.length);
-  if (!Array.isArray(vertices) || !vertices.every(point)) return null;
-  if (!Array.isArray(faces) || faces.length < 4 || !faces.every(loop)) return null;
-  if (!Array.isArray(names) || names.length !== faces.length || !names.every((n) => typeof n === "string" && /^[A-Za-z0-9_-]+$/.test(n))) {
-    return null;
-  }
-  const list = (/** @type {string[]} */ xs) => `[${xs.join(", ")}]`;
-  const mesh =
-    `{ mesh = { vertices = ${list(vertices.map((v) => list(v.map(number))))}, ` +
-    `faces = ${list(faces.map((f) => list(f.map(String))))}, names = ${list(names.map((n) => JSON.stringify(n)))} } }`;
-  let out = setComponentKey(text, index, "CsgShape", "shape", mesh);
-  if (out === null) return null;
-  for (const pair of Array.isArray(made) ? made : []) {
-    const [fresh, from] = Array.isArray(pair) ? pair : [];
-    if (typeof fresh !== "string" || !/^[A-Za-z0-9_-]+$/.test(fresh) || typeof from !== "string") continue;
-    const brush = faceBrush(out, index, from);
-    if (brush === null || faceBrush(out, index, fresh) !== null) continue;
-    out = setComponentKey(out, index, "CsgShape", `faces.${fresh}`, brush) ?? out;
-  }
-  return out;
-}
-
-/**
- * The brush (its TOML text, comment left off) entity `index`'s
- * `[entity.CsgShape]` gives face `name` (`faces.<name> = ...`), else null.
- * @param {string} text @param {number} index @param {string} name @returns {string | null}
- */
-function faceBrush(text, index, name) {
-  const lines = text.split("\n");
-  const range = entityRanges(lines)[index];
-  const found = range && tableRange(lines, range, "CsgShape");
-  if (!found) return null;
-  for (let i = found[0] + 1; i < found[1]; i++) {
-    const line = lines[i].match(/^\s*faces\s*\.\s*(?:"([^"]*)"|([A-Za-z0-9_-]+))\s*=/);
-    if (!line || (line[1] ?? line[2]) !== name) continue;
-    const written = lines.slice(i, i + valueLines(lines.slice(i, found[1]))).join("\n");
-    return stripComment(written.slice(written.indexOf("=") + 1)).trim();
-  }
-  return null;
 }
 
 /** {@link setTransform} for a translation alone. */
@@ -649,23 +580,6 @@ function setComponentKey(text, index, component, key, value) {
 }
 
 /**
- * `text` with entity `index`'s grid as the painting tool left it (the
- * helper's `voxels_painted`): its `palette` (an inline table's text) and
- * `cells` (base64), the rest of its `[entity.<component>]` (`VoxelGrid` or
- * `PixelGrid`) kept. Null if either doesn't look like what the helper
- * writes, the component is neither, or there's no entity.
- * @param {string} text @param {number} index @param {string} palette @param {string} cells @param {string} [component]
- * @returns {string | null}
- */
-function setVoxels(text, index, palette, cells, component = "VoxelGrid") {
-  if (component !== "VoxelGrid" && component !== "PixelGrid") return null;
-  if (typeof palette !== "string" || !/^\{[^\n]*\}$/.test(palette.trim())) return null;
-  if (typeof cells !== "string" || !/^[A-Za-z0-9+/=]*$/.test(cells)) return null;
-  const withPalette = setComponentKey(text, index, component, "palette", palette.trim());
-  return withPalette === null ? null : setComponentKey(withPalette, index, component, "cells", JSON.stringify(cells));
-}
-
-/**
  * `text` without `key` in entity `index`'s component `component` (its
  * default then, or what the project says: a mask's row of the collision
  * matrix). The text as it is if the key isn't there; null if no such entity.
@@ -915,28 +829,6 @@ function addEntity(text, parent, base = "entity") {
 }
 
 /**
- * `text` without entity `index` (or each of several) and everything under
- * it, and their tracks.
- * @param {string} text @param {number | number[]} index
- */
-function deleteEntity(text, index) {
-  const list = entities(text);
-  const indices = (Array.isArray(index) ? index : [index]).filter((i) => list[i]);
-  if (!indices.length) return text;
-  /** @type {Set<number>} */
-  const gone = new Set();
-  for (const i of indices) for (const n of subtree(list, i)) gone.add(n);
-  const lines = text.split("\n");
-  const ranges = entityRanges(lines);
-  let keep = lines.filter((_, i) => !ranges.some(([start, end], n) => gone.has(n) && i >= start && i < end));
-  for (const n of gone) {
-    const name = list[n].name;
-    if (name !== null) keep = dropTracksOf(keep, name);
-  }
-  return keep.join("\n");
-}
-
-/**
  * `text` with entity `index` named `name`, and the entities under it and
  * its tracks pointing at the new name. `null` if the name is empty or
  * another's.
@@ -957,130 +849,6 @@ function renameEntity(text, index, name) {
     }
   }
   return lines.join("\n");
-}
-
-/**
- * `text` with entity `index` moved under entity `parent` (`null`: to the
- * top). `null` if that would put it under itself. A parent without a name
- * is given one.
- * @param {string} text @param {number} index @param {number | null} parent
- * @returns {string | null}
- */
-function reparentEntity(text, index, parent) {
-  let list = entities(text);
-  if (!list[index] || (parent !== null && (!list[parent] || subtree(list, index).has(parent)))) return null;
-  const lines = text.split("\n");
-  /** @type {string | null} */
-  let parentName = null;
-  if (parent !== null) {
-    parentName = list[parent].name;
-    if (parentName === null) {
-      parentName = uniqueName(list, "entity");
-      setHeadKey(lines, parent, "name", parentName);
-      list = entities(lines.join("\n"));
-    }
-  }
-  setHeadKey(lines, index, "parent", parentName);
-  return lines.join("\n");
-}
-
-// ---- copy and paste -----------------------------------------------------------------------
-//
-// What's copied is the entities' own text (`[[entity]]` tables and their
-// components), so it pastes into another scene, or a text editor, as it is.
-// Tracks and state machines naming them stay behind.
-
-/**
- * The text of entity `index` (or of each of several) and everything under
- * it, in file order (a copied entity keeps its `parent`: where a paste with
- * nothing selected puts it). `null` if there's no such entity.
- * @param {string} text @param {number | number[]} index @returns {string | null}
- */
-function copyEntities(text, index) {
-  const list = entities(text);
-  const indices = (Array.isArray(index) ? index : [index]).filter((i) => list[i]);
-  if (!indices.length) return null;
-  /** @type {Set<number>} */
-  const taken = new Set();
-  for (const i of indices) for (const n of subtree(list, i)) taken.add(n);
-  const lines = text.split("\n");
-  /** @type {string[]} */
-  const blocks = [];
-  entityRanges(lines).forEach(([start, end], n) => {
-    if (!taken.has(n)) return;
-    const block = lines.slice(start, end);
-    while (block.length && block[block.length - 1].trim() === "") block.pop();
-    blocks.push(block.join("\n"));
-  });
-  return `${blocks.join("\n\n")}\n`;
-}
-
-/**
- * `text` with the entities of `clip` (copied by `copyEntities`, or any
- * `[[entity]]` tables) added at its end: each renamed if its name is taken
- * (`cube` → `cube 2`, `cube 2` → `cube 3`), their parents following. The
- * top ones go under entity `parent` (`null`: the top); `undefined` keeps
- * the parent they name if this scene has it, else the top. The text, the
- * first top one's index and every top one's, or an error.
- * @param {string} text @param {string} clip @param {number | null | undefined} parent
- * @returns {{ text: string, index: number, tops: number[] } | { error: string }}
- */
-function pasteEntities(text, clip, parent) {
-  const pasted = clip.replace(/\r\n?/g, "\n").split("\n");
-  const ranges = entityRanges(pasted);
-  const inside = (/** @type {number} */ i) => ranges.some(([start, end]) => i >= start && i < end);
-  if (!ranges.length || pasted.some((l, i) => !inside(i) && !/^\s*(#.*)?$/.test(l))) {
-    return { error: "The clipboard doesn't hold entities: copy one in a scene editor or the Scene panel first." };
-  }
-  let list = entities(text);
-  let lines = text.split("\n");
-  /** @type {string | null | undefined} the name the top ones go under */
-  let under;
-  if (parent !== undefined && parent !== null) {
-    if (!list[parent]) return { error: "The entity to paste under is gone." };
-    under = list[parent].name;
-    if (under === null) {
-      under = uniqueName(list, "entity");
-      setHeadKey(lines, parent, "name", under);
-      list = entities(lines.join("\n"));
-    }
-  } else if (parent === null) {
-    under = null;
-  }
-  const copied = entities(pasted.join("\n"));
-  const names = new Set(copied.map((e) => e.name).filter((n) => n !== null));
-  /** @type {SceneEntity[]} names taken so far: the scene's and those given */
-  const taken = [...list];
-  /** @type {Map<string, string>} */
-  const renamed = new Map();
-  for (const entity of copied) {
-    if (entity.name === null) continue;
-    const name = uniqueName(taken, entity.name.replace(/ \d+$/, "") || entity.name);
-    renamed.set(entity.name, name);
-    taken.push({ index: -1, name, parent: null, components: [] });
-  }
-  const has = (/** @type {string} */ name) => list.some((e) => e.name === name);
-  for (const entity of copied) {
-    const top = entity.parent === null || !names.has(entity.parent);
-    const to =
-      !top ? renamed.get(/** @type {string} */ (entity.parent)) ?? null
-      : under !== undefined ? under
-      : entity.parent !== null && has(entity.parent) ? entity.parent
-      : null;
-    if (entity.name !== null) setHeadKey(pasted, entity.index, "name", /** @type {string} */ (renamed.get(entity.name)));
-    setHeadKey(pasted, entity.index, "parent", to);
-  }
-  const tops = copied.filter((e) => e.parent === null || !names.has(e.parent));
-  const first = tops[0] || copied[0];
-  // The entities alone (the renames moved lines: their ranges again).
-  const blocks = entityRanges(pasted).map(([start, end]) => {
-    const block = pasted.slice(start, end);
-    while (block.length && block[block.length - 1].trim() === "") block.pop();
-    return block.join("\n");
-  });
-  while (lines.length && lines[lines.length - 1].trim() === "") lines.pop();
-  lines = [...lines, ...(lines.length ? [""] : []), blocks.join("\n\n"), ""];
-  return { text: lines.join("\n"), index: list.length + first.index, tops: tops.map((e) => list.length + e.index) };
 }
 
 // ---- animations ---------------------------------------------------------------------------
@@ -2596,77 +2364,7 @@ function withBrushComponents(model, components, defaults = {}) {
   return { ...model, components: [...model.components, ...added] };
 }
 
-/** A component's table, or one in it: `[entity.Name]`, `[entity.Name.more]`. */
-const PART = /^\s*\[\s*entity\s*\.\s*([A-Za-z_][A-Za-z0-9_]*)\s*(?:\.\s*([^\]]*?)\s*)?\]\s*(#.*)?$/;
-
-/**
- * A scene's text in parts, to compare: what isn't an entity's, and each
- * entity's head and components (their lines under `[entity.X]`, a table
- * `[entity.X.y]` as `[y]`). Without blank lines and comments. Null: written
- * in a way this doesn't take apart.
- * @param {string} text @returns {{ rest: string, entities: { head: string, components: Map<string, string> }[] } | null}
- */
-function sceneParts(text) {
-  if (/"""|'''/.test(text)) return null; // a blank line or a `#` may be in one
-  const lines = text.split(/\r?\n/);
-  const said = (/** @type {string[]} */ some) => some.filter((line) => !/^\s*(#.*)?$/.test(line));
-  const rest = [];
-  const list = [];
-  let from = 0;
-  for (const [start, end] of entityRanges(lines)) {
-    rest.push(...lines.slice(from, start));
-    from = end;
-    /** @type {string[]} */
-    const head = [];
-    /** @type {Map<string, string[]>} */
-    const components = new Map();
-    let into = head;
-    for (const line of said(lines.slice(start + 1, end))) {
-      if (!COMPONENT.test(line)) {
-        into.push(line);
-        continue;
-      }
-      const part = line.match(PART);
-      if (!part) return null;
-      const known = components.get(part[1]);
-      into = known ?? [];
-      if (part[2] !== undefined) into.push(`[${part[2]}]`);
-      else if (known) return null; // its own lines after a table's of it
-      components.set(part[1], into);
-    }
-    list.push({ head: head.join("\n"), components: new Map([...components].map(([name, body]) => [name, body.join("\n")])) });
-  }
-  rest.push(...lines.slice(from));
-  return { rest: said(rest).join("\n"), entities: list };
-}
-
-/**
- * What an edit from `before` to `after` changed, if it's only entities'
- * components: each with its text as it is now (null: taken away). Null if
- * anything else changed too (an entity, its name or parent, a track, a
- * generator): the whole scene is sent then.
- * @param {string} before @param {string} after
- * @returns {{ entity: number, component: string, value: string | null }[] | null}
- */
-function componentEdits(before, after) {
-  const [old, now] = [sceneParts(before), sceneParts(after)];
-  if (!old || !now || old.rest !== now.rest || old.entities.length !== now.entities.length) return null;
-  const edits = [];
-  for (const [entity, { head, components }] of now.entities.entries()) {
-    const was = old.entities[entity];
-    if (was.head !== head) return null;
-    for (const [component, value] of components) {
-      if (was.components.get(component) !== value) edits.push({ entity, component, value });
-    }
-    for (const component of was.components.keys()) {
-      if (!components.has(component)) edits.push({ entity, component, value: null });
-    }
-  }
-  return edits;
-}
-
 module.exports = {
-  componentEdits,
   removeComponentKey,
   csgObjectOf,
   faceBrushes,
@@ -2678,7 +2376,6 @@ module.exports = {
   FACE_SECTION,
   layersInfo,
   withLayers,
-  setVoxels,
   textIfStill,
   withBrushComponents,
   withoutToolFields,
@@ -2687,8 +2384,6 @@ module.exports = {
   helperRun,
   setTranslation,
   setTransform,
-  setCsgSize,
-  setCsgMesh,
   entityModel,
   behaviourNames,
   behaviourInfo,
@@ -2700,6 +2395,9 @@ module.exports = {
   addComponent,
   removeComponent,
   entityRanges,
+  tableRange,
+  inlineEntries,
+  uniqueName,
   entities,
   hierarchy,
   subtree,
@@ -2708,11 +2406,7 @@ module.exports = {
   withEffects,
   setEffectValue,
   valuesElsewhere,
-  deleteEntity,
   renameEntity,
-  reparentEntity,
-  copyEntities,
-  pasteEntities,
   tracks,
   animations,
   fps,

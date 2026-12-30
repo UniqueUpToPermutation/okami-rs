@@ -53,8 +53,12 @@ pub enum EditChange {
         value: Option<String>,
     },
     Remove { entity: u32, component: String },
-    /// A new entity, before the scene's `before` (none: last).
+    /// A new entity, before the scene's `before` (none: last). `id`: its
+    /// number, for the edit's other changes to name it: one no entity ever
+    /// had (none: the next).
     Spawn {
+        #[serde(default)]
+        id: Option<u32>,
         #[serde(default)]
         name: Option<String>,
         #[serde(default)]

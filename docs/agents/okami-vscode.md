@@ -1340,15 +1340,29 @@ argument `{ project: { path }, content, file }`; hidden from the palette
   `runBuilder` with a fake cargo). Not automated: how it looks (nothing
   renders egui to an image here).
 
-## The scene editor (`sceneEditor.js`, `sceneText.js`, `media/sceneView.js`)
+## The scene editor (`sceneEditor.js`, `sceneDocument.js`, `sceneSession.js`, `sceneCopy.js`, `media/sceneView.js`)
 
 Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
 [okami-editor.md](okami-editor.md).
 
-- **The default editor of `*.scene.toml`** (custom text editor
+- **The default editor of `*.scene.toml`** (custom editor
   `okami.sceneEditor`; *Reopen Editor With… → Text Editor* for the TOML).
   `projects.locateContent` finds the project (an example project inside
   the okami source counts as one).
+- **The helper holds the scene** ([scene-session](../design/scene-session.md), 2026-12-29); VS Code asks and is told:
+  - `sceneDocument.js`: a `CustomDocument`. For each edit made (whoever made it: Properties, the gizmo) VS Code is given an
+    `undo` and a `redo` that send those messages; save, revert and backup are messages too. Its file changed on disk: `reload`, one
+    more step, then saved so that VS Code shows it clean (there's no other way to say so); with unsaved edits, it asks which to keep.
+    A new helper opens the last backup (`keep` makes one before *Restart*); steps from before a restart undo nothing.
+  - `sceneSession.js` (no `vscode`): one question at a time, the next once it's answered (or 1 s went by), so an edit is always made
+    from the scene as it is. A value changed again within 400 ms is the same `step`: a drag undone at once.
+  - `sceneCopy.js`: what was told (`scene_opened`, `scene_changed`), by id. **Everything outside sceneText.js names entities by id**
+    (`editor.selected`, `madeList`'s grids, `elements`); `session.place(id)` is its place in the text.
+  - **`text()` lays the copy out as TOML** (each header with its id: `[[entity]] # 12`), for sceneText.js and the three views, and
+    `changes(after)` is what an edit made to that text asks: the components that differ whole, the scene's own tables that differ
+    whole, entities added (numbers past any seen) or gone. It isn't the file's text and isn't kept. To go with sceneText.js.
+  - The Scene panel's commands are messages directly (`spawn`, `despawn`, `rename`, `reparent`, `copy`, `paste`).
+  - `generators` are the inspector's: it edits the file, and the scene is told by the file changing.
 - **The helper** is **one per project, shared by its scene tabs and its inspectors' previews**
   (`sharedHelper.js`; scene-forest step 3d), through
   `materialPreview.startPreview` (`label`: its name in the log):
@@ -1394,9 +1408,7 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   the badge says so) beside the
   modes while painting, kept in the webview's state as `painting` and
   sent as `paint { kind, replace }`, remembered by the extension like
-  `gizmo`; the helper's `voxels_painted { grid, palette, cells, gone }` is
-  written into the grid's `[entity.VoxelGrid]` by `sceneText.setVoxels`,
-  the `gone` overrides deleted (`sceneText.deleteEntity`) in the same edit,
+  `gizmo`; the helper writes what's painted into the scene itself (`tool edits`),
   one edit per stroke (a click or a drag): brushes.md, "As built (step
   4)"; pressing or letting go of Ctrl, Cmd or Shift with the pointer
   over the viewport sends a `move` where it last was, so the preview
@@ -1427,15 +1439,8 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   graph views' `fail`, the panels' own) goes to the log and a notification.
   Kept in the views: the inspector's compile errors and the State
   Machines view's parse error (what the content says, not a failure).
-- **Undo and save are VS Code's own:** the document is the one file the
-  editor changes, so a gizmo drag (`moved`) is one `WorkspaceEdit` of the
-  document (`sceneText.setTransform`: whichever of `translation`,
-  `rotation_degrees` and `scale` it carries, the line replaced (an array
-  over several lines too), its comment kept, or added to its
-  `[entity.Transform]`, or that table added at the entity's end; a
-  rotation replaces a quaternion `rotation =`, since a file may give only
-  one; an even scale is written as one number), unsaved until Ctrl+S, one
-  Ctrl+Z.
+- **Undo and save are VS Code's own**, answered by the helper (above): what the
+  gizmo and the tools do is written there, one Ctrl+Z each.
   The page doesn't stop key events, so VS Code's keys work in it.
 - **Dropping assets** (`media/sceneView.js` → `sceneEditor.js` →
   `sceneText.dropAsset`): a content browser tile dragged onto the
@@ -1566,18 +1571,10 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   `editor.selectMade` (`select { made }`), revealed when the viewport
   picks one (`onDidPick`'s `made`); test/sceneTree.test.js fakes
   `vscode` and the editor to check it,
-  **parsed from the document's text** in JS (`sceneText.entities`: name,
-  parent, component tables, in file order; `hierarchy` by parent name,
-  an unknown parent shown at the top), so it is right before any helper
-  is up and can't drift from the file. An entity's lines
-  (`entityRanges`) end at the next table header that isn't one of its
-  components (`TABLE`, not an array's `[1.0, 0.0],` line), the comments
-  just above it going with it: a scene's generators (G13), wherever the
-  inspector's edits put their tables, are never taken for the last
-  entity's and survive its deletion. Items show names only, not their
-  components (owner, 2026-12-05: those are in the Properties tab). Elements are file indices (adds go
-  at the end, so indices hold but for deletes); item ids are
-  `index:label`. Selecting one is `editor.select(index)`: the helper's
+  **as the helper told them** (`session.copy.list()`), so empty until one is
+  up. Items show names only, not their
+  components (owner, 2026-12-05: those are in the Properties tab). Elements are ids; item ids are
+  `id:label`. Selecting one is `editor.select(id)`: the helper's
   `select` (sent again when it's ready). A rename from elsewhere (the
   Properties tab, the text) replaces the selected item, and VS Code then
   reports an empty selection: while the entity is still there it stays
@@ -1598,15 +1595,7 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   would draw every animation's tracks, while a gizmo move is keyed only
   into the Timeline's (else written as the entity's own value, which
   another animation's track then puts back: the lights example's lamps,
-  each bobbing, wouldn't move). A drag of several says
-  `moved` per entity, all but the last `more`: one edit; geometry edit's
-  face pushes say `resized` per CSG primitive likewise (`resized`:
-  `sceneText.setCsgSize`, its `shape` and `translation`), and its vertex
-  drags (and a mesh's face pushes) `reshaped` (`sceneText.setCsgMesh`:
-  `shape = { mesh = { vertices, faces, names } }` on one line, TOML 1.0's
-  inline tables being one line; for each `[new, from]` of `made` a
-  `faces.<new>` line copying `faces.<from>`'s brush, if any), in the same
-  batch: one edit. Commands: Add Entity (title
+  each bobbing, wouldn't move). Commands: Add Entity (title
   bar), Add Child (inline, menu), Rename… (F2, Enter on macOS: refuses a
   taken or empty name, renames the `parent =` lines naming it), Delete
   (inline, Delete / Cmd+Backspace; asks when it has children, which go
@@ -1617,28 +1606,26 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   page's copy/cut/paste events, `sceneView.js` posts `clipboard`, once
   within 150 ms as one can come twice; D is its keydown; the extension
   runs the same commands and gives the tab the keyboard back): the
-  entity and everything under it as its own text on VS Code's clipboard
-  (`sceneText.copyEntities`, the copied one keeping its `parent`), so it
-  pastes into another scene or a text file; `pasteEntities` adds them at
-  the end, a taken name made free (`lamp` → `lamp 2`, `lamp 2` →
-  `lamp 3`) with their `parent`s following, the top ones beside the
-  selected entity (its parent), or with nothing selected under the
-  parent they name if this scene has it, else at the top; the first
+  entity and everything under it as a scene's text on VS Code's clipboard
+  (`copy`), so it pastes into another scene or a text file; `paste` adds
+  them at the end, a taken name made free (`lamp` → `lamp 2`) with their
+  `parent`s following, the top ones beside the selected entity (its
+  parent), or with nothing selected at the top; all of those
   selected. Duplicate pastes beside the original, the clipboard
   untouched. Tracks and state machines naming them aren't copied;
   anything but `[[entity]]` tables on the clipboard is refused;
   dragging onto an entity reparents, onto the empty space
   below: to the top (never under itself). A parent without a name is
-  given one. Each is one whole-text `WorkspaceEdit` of the document
-  (`editor.edit`): Ctrl+Z in the scene editor tab undoes it (the tree,
-  focused, has no undo of its own).
+  given one. Each is one step: Ctrl+Z in the scene editor tab undoes it (the
+  tree, focused, has no undo of its own).
 - Tests: `test/sceneText.test.js` (translations written, the helper's
   command for a project and an example; entities parsed, the hierarchy,
   add, delete with descendants, rename with children following, reparent
   refusing cycles; transforms written; an entity's model, TOML values read
   and written, component values set, components added and removed).
-  `sceneTree.js` and the Properties source were exercised against a
-  stand-in `vscode` module (not kept: no harness for it in the repo yet).
+  `test/sceneSession.test.js`: the copy, its changes, steps, with a fake
+  helper. The whole tab was run against a stand-in `vscode` and the real
+  helper (not kept; the page must answer each `frame`, or no drop is placed).
 - **A CSG face** (design/csg.md, "As built (step 5)"): the one face
   selected in geometry edit (`editor.elements`, `selectedFace()`; a click
   outside geometry edit selects the primitive whole, so `editor.face`
@@ -1705,18 +1692,13 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
     change to its own copy at once and sends `entity_change { entity,
     change: { kind: set | rename | add_component | remove_component, … },
     source }`; consecutive sets of one value send only the latest.
-  - `set`: the text with the value (`formatValue`: written as the old
-    text was, floats keeping a decimal point, `sceneText.setComponentKey`
-    keeping its comment) goes to the helper at once (`pending`), and into
-    the document after 400 ms without changes: one undo step per drag. A
-    gizmo `moved` writes what's pending first; an edit from elsewhere
-    meanwhile drops it. Rename (`renameEntity`: a taken or empty name is
-    refused with a warning), add (an empty `[entity.X]` at the entity's
-    end: the helper then says what it lacks, shown in the view) and
-    remove (the table) are written at once.
-  - Undo/Redo in the Properties tab: what's pending is written, the
-    scene editor tab is shown (VS Code's `undo` acts on the active
-    editor) and `undo`/`redo` run there.
+  - Each is an edit (`changedEntity`), one step; a value dragged, one for the
+    drag. A set keeps how its number was written (`formatValue`). One the
+    helper refuses (the scene wouldn't load) is a warning, and the form goes
+    back to what the scene has. Of what a brush made, the change makes its
+    override too, which is selected once told.
+  - Undo/Redo in the Properties tab: the scene editor tab is shown (VS Code's
+    `undo` acts on the active editor) and `undo`/`redo` run there.
   - **Asset fields** (owner, 2026-12-05): the source's `context` (sent
     before its state whenever it's followed: `propertiesView.setContext`)
     is `assets { listing: { root, dirs, files, thumbnails } }`, the

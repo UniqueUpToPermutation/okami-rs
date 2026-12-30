@@ -175,11 +175,11 @@ fn values(s: &mut Opened) {
 
 fn structure(s: &mut Opened) {
     // Added under the lamp, and drawn where it is.
-    let post = EditChange::Spawn { name: Some("post".into()), parent: Some(LAMP), components: vec![component("Transform", "translation = [2, 0, 0]")], before: None };
+    let post = EditChange::Spawn { id: None, name: Some("post".into()), parent: Some(LAMP), components: vec![component("Transform", "translation = [2, 0, 0]")], before: None };
     let SceneEvent::SceneChanged { spawned, order: Some(order), .. } = s.edit(vec![post]) else { panic!() };
     assert_eq!((spawned, order), (vec![4], vec![0, 1, 2, 3, 4]));
     assert_eq!(s.place(4), Vec3::new(2.0, 1.0, 0.0));
-    let top = EditChange::Spawn { name: None, parent: None, components: vec![component("Transform", "")], before: Some(CAMERA) };
+    let top = EditChange::Spawn { id: None, name: None, parent: None, components: vec![component("Transform", "")], before: Some(CAMERA) };
     s.edit(vec![top]);
     assert_eq!(s.place(5), Vec3::ZERO);
 

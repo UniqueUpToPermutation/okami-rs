@@ -145,8 +145,31 @@ pub fn write(text: &str, ids: &[SceneId], scene: &SceneModel) -> Result<String, 
             false => document["entity"] = Item::ArrayOfTables(written.into_iter().collect()),
         }
     }
-    sync(document.as_table_mut(), &old, &scene.parts, 2)?;
+    for part in old.keys().chain(scene.parts.keys().filter(|part| !old.contains_key(*part))) {
+        let only = |table: &Table| table.get(part).map(|value| (part.clone(), value.clone())).into_iter().collect::<Table>();
+        sync(document.as_table_mut(), &only(&old), &only(&scene.parts), part_depth(part))?;
+    }
     Ok(document.to_string())
+}
+
+/// How far down a scene's own table `part` has headers: `[[track]]`,
+/// `[behaviours.open.nodes]`, `[generators.rock.outputs.material]`.
+fn part_depth(part: &str) -> usize {
+    match part {
+        "behaviours" => 3,
+        "generators" => 4,
+        _ => 2,
+    }
+}
+
+/// `part` of a scene, alone, as a file has it.
+pub fn part_text(part: &str, value: &Value) -> String {
+    let mut document = DocumentMut::new();
+    match new_item(value, part_depth(part)) {
+        Ok(item) => _ = document.insert(part, item),
+        Err(_) => return Table::from_iter([(part.to_owned(), value.clone())]).to_string(),
+    }
+    document.to_string()
 }
 
 /// Make `table`, which says `old`, say `new`. Tables added down to `depth`

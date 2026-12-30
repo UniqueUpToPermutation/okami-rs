@@ -1,7 +1,7 @@
 # Design: the editor holds the scene
 
-**Status:** being built (2026-12-29). The helper's half of step 1 works (`tests/all/scene_session.rs` in okami-examples): the blocks of
-§2, edits, undo, saving, the tools. VS Code still sends the whole text (`scene`, `components`): next. Replaces decision E5 of [scene-editor.md](scene-editor.md) ("the `.scene.toml` is the
+**Status:** steps 1 and 2 built (2026-12-29), tested in the repository but not yet tried by hand in VS Code: the helper's blocks
+(`tests/all/scene_session.rs` in okami-examples), the `CustomDocument`, the panels. Next: 3 and 4. Replaces decision E5 of [scene-editor.md](scene-editor.md) ("the `.scene.toml` is the
 truth") while a scene is open, and `SceneCommand::Scene`/`Components` with their `text`.
 
 ## Owner's brief (2026-12-29)
@@ -109,6 +109,10 @@ loses at most the last moment's edits, and the undo list.
 - **Unsaved typing isn't seen live.** The text editor beside the scene shows the saved file; its edits arrive on save.
 
 ## 10. Steps
+
+**As built,** VS Code still works out some edits itself (Properties' values, faces, tracks, machines, behaviours): `sceneCopy.js` lays the scene
+out as TOML when asked, sceneText.js or a view edits that, and what differs is sent as `edit`. It goes with `sceneText.js` in step 4,
+those edits becoming the helper's.
 
 1. `scene files`, `SceneId`, `Authored`, `apply edits` for entities and components, `describe scene`, saving; the scene as a
    `CustomDocument`; the Scene panel, Properties, gizmo and tools on it; undo. (Undo comes with the first step: a `CustomDocument` has none of

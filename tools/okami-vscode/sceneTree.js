@@ -1,10 +1,10 @@
 // @ts-check
 // The Scene panel (docs/design/scene-editor.md): the entities of the scene
-// editor last active, as a tree (by `parent`), read from its document's
-// text as it is (saved or not). Selecting one puts the gizmo on it. Its
+// editor last active, as a tree (by `parent`), as the helper told them
+// (sceneCopy.js), by their ids. Selecting one puts the gizmo on it. Its
 // commands (add, add child, rename, delete) and dragging one onto another
-// (reparent; onto the empty space below: to the top) are edits of the
-// document, one Ctrl+Z each in the scene editor (sceneText.js makes them).
+// (reparent; onto the empty space below: to the top) are asked of the
+// helper, one Ctrl+Z each in the scene editor (sceneSession.js).
 // Under a voxel grid, what its brushes made (the helper's `made`), a group
 // per cell or chunk, greyed: not the file's, but selecting one selects it
 // (`select { made }`), and its first edit writes an override.
@@ -21,7 +21,7 @@ const DRAG = "application/vnd.code.tree.okami.scene";
 const GRIDS = ["VoxelGrid", "PixelGrid"];
 
 /**
- * A tree element: an entity, by its place in the file; a cell's or chunk's
+ * A tree element: an entity, by its id (`index`); a cell's or chunk's
  * group of what a brush made, under its grid; or one of those.
  * @typedef {import("./sceneText").MadeRef} MadeRef
  * @typedef {{ index: number }} FileElement
@@ -55,6 +55,7 @@ function register(context, log) {
   /** The current editor's entities, read once per change. */
   /** @type {sceneText.SceneEntity[]} */
   let list = [];
+  const byId = (/** @type {number} */ id) => list.find((e) => e.index === id);
   let tree = sceneText.hierarchy(list);
   /** @type {Map<number, Element>} one element per index, so selection and reveal match */
   let elements = new Map();
@@ -72,16 +73,14 @@ function register(context, log) {
   let mades = new Map();
   const read = () => {
     const editor = sceneEditor.currentEditor();
-    list = editor ? sceneText.entities(sceneEditor.textOf(editor.document)) : [];
+    list = editor?.document.session.copy?.list() ?? [];
     tree = sceneText.hierarchy(list);
     elements = new Map();
     groups = new Map();
     members = new Map();
     mades = new Map();
     for (const { made, parent } of editor ? editor.madeList : []) {
-      // By place in the file as the helper last loaded it: another entity may be
-      // there now (a text it hasn't loaded, or can't).
-      if (!list[made.grid]?.components.some((c) => GRIDS.includes(c))) continue;
+      if (!byId(made.grid)?.components.some((c) => GRIDS.includes(c))) continue;
       const group = groupKey(made);
       if (!members.has(group)) {
         members.set(group, []);
@@ -113,20 +112,20 @@ function register(context, log) {
     getParent(child) {
       if ("made" in child) return madeParent(child) || (groups.get(child.made.grid) || []).find((g) => g.group === child.group);
       if (!isFile(child)) return element(child.grid);
-      const parent = list.find((e) => e.name !== null && e.name === list[child.index]?.parent);
+      const parent = list.find((e) => e.name !== null && e.name === byId(child.index)?.parent);
       return parent && parent.index !== child.index ? element(parent.index) : undefined;
     },
     getTreeItem(e) {
       if (!isFile(e)) return madeItem(e);
       const { index } = e;
-      const entity = list[index];
+      const entity = byId(index);
       const label = entity?.name ?? `entity ${index + 1}`;
       const children = [...(tree.children.get(index) || []), ...(groups.get(index) || [])];
       const item = new vscode.TreeItem(
         label,
         children.length ? vscode.TreeItemCollapsibleState.Expanded : vscode.TreeItemCollapsibleState.None,
       );
-      // By place and name: a rename or a new order makes a new item.
+      // By name too: a rename makes a new item.
       item.id = `${index}:${label}`;
       item.tooltip = entity?.name === null ? `entity ${index + 1} (no name)` : label;
       item.iconPath = new vscode.ThemeIcon(entity?.components.includes("Camera") ? "device-camera"
@@ -178,17 +177,14 @@ function register(context, log) {
       const item = data.get(DRAG);
       const editor = sceneEditor.currentEditor();
       if (!item || !editor) return;
-      let text = sceneEditor.textOf(editor.document);
-      for (const index of /** @type {number[]} */ (item.value)) {
-        if (target && !isFile(target)) return; // not into what a brush made
-        const after = sceneText.reparentEntity(text, index, target ? target.index : null);
-        if (after === null) {
-          vscode.window.showInformationMessage("An entity can't go under itself or one of its children.");
-          return;
-        }
-        text = after;
+      if (target && !isFile(target)) return; // not into what a brush made
+      const parent = target ? target.index : null;
+      const moved = /** @type {number[]} */ (item.value);
+      if (parent !== null && moved.some((id) => sceneText.subtree(list, id).has(parent))) {
+        vscode.window.showInformationMessage("An entity can't go under itself or one of its children.");
+        return;
       }
-      await editor.edit(text);
+      await editor.run((session) => session.edit(() => moved.map((entity) => ({ change: "reparent", entity, parent }))));
     },
   };
 
@@ -240,25 +236,39 @@ function register(context, log) {
     }, 500);
     return view.reveal(made, { select: true, focus: false, expand: true });
   };
-  /** Apply `after` to the current editor, then select entity `select` (if any; with `also`, those too). */
-  const apply = async (/** @type {string} */ after, /** @type {number | null} */ select, /** @type {number[]} */ also = []) => {
+  /** Select entity `select` (with `also`, those too), just added or changed, or nothing. */
+  const choose = async (/** @type {number | null} */ select, /** @type {number[]} */ also = []) => {
     const editor = sceneEditor.currentEditor();
-    if (!editor || !(await editor.edit(after))) return;
+    if (!editor) return;
     refresh();
-    if (select !== null) {
-      editor.selectMany([...also, select], select);
-      try {
-        await show(select, true);
-      } catch (err) {
-        log.appendLine(`scene panel: ${String(err)}`);
-      }
-    } else {
+    if (select === null) {
       editor.select(null);
+      return;
+    }
+    editor.selectMany([...also, select], select);
+    try {
+      await show(select, true);
+    } catch (err) {
+      log.appendLine(`scene panel: ${String(err)}`);
     }
   };
-  const text = () => {
-    const editor = sceneEditor.currentEditor();
-    return editor ? sceneEditor.textOf(editor.document) : undefined;
+  /** Add an entity under `parent`, and select it. */
+  const add = async (/** @type {number | null} */ parent) => {
+    let id = 0;
+    const done = await sceneEditor.currentEditor()?.run((session) =>
+      session.edit((copy) => {
+        id = copy.top + 1;
+        return [{ change: "spawn", id, name: sceneText.uniqueName(copy.list(), "entity"), parent }];
+      }),
+    );
+    if (done) await choose(id);
+  };
+  /** Delete `ids` and everything under them. */
+  const remove = async (/** @type {number[]} */ ids) => {
+    const done = await sceneEditor.currentEditor()?.run((session) =>
+      session.edit((copy) => copy.tops(ids.filter((id) => copy.entities.has(id))).map((entity) => ({ change: "despawn", entity }))),
+    );
+    if (done) await choose(null);
   };
 
   context.subscriptions.push(
@@ -311,7 +321,7 @@ function register(context, log) {
       // text). While the entity is still there, it stays selected (its new
       // item selected again, not focused); deleting it deselects (`apply`).
       const kept = editor.selected;
-      if (kept !== null && kept < list.length) {
+      if (kept !== null && byId(kept)) {
         if (view.visible) {
           show(kept, false).then(undefined, (err) => {
             log.appendLine(`scene panel: ${String(err)}`);
@@ -331,24 +341,12 @@ function register(context, log) {
         if (double) sceneEditor.currentEditor()?.showProperties();
       });
     })(),
-    vscode.commands.registerCommand("okami.sceneAddEntity", async () => {
-      const now = text();
-      if (now === undefined) return;
-      const added = sceneText.addEntity(now, null);
-      await apply(added.text, added.index);
-    }),
-    vscode.commands.registerCommand("okami.sceneAddChild", async (/** @type {Element | undefined} */ given) => {
-      const now = text();
-      const parent = target(given);
-      if (now === undefined) return;
-      const added = sceneText.addEntity(now, parent ? parent.index : null);
-      await apply(added.text, added.index);
-    }),
+    vscode.commands.registerCommand("okami.sceneAddEntity", () => add(null)),
+    vscode.commands.registerCommand("okami.sceneAddChild", (/** @type {Element | undefined} */ given) => add(target(given)?.index ?? null)),
     vscode.commands.registerCommand("okami.sceneRename", async (/** @type {Element | undefined} */ given) => {
-      const now = text();
       const entity = target(given);
-      if (now === undefined || !entity) return;
-      const old = list[entity.index]?.name ?? "";
+      if (!entity) return;
+      const old = byId(entity.index)?.name ?? "";
       const name = await vscode.window.showInputBox({
         title: "Rename entity",
         value: old,
@@ -358,20 +356,18 @@ function register(context, log) {
           : undefined,
       });
       if (name === undefined || name.trim() === old) return;
-      const latest = text();
-      const after = latest === undefined ? null : sceneText.renameEntity(latest, entity.index, name);
-      if (after !== null) await apply(after, entity.index);
+      const change = { change: "rename", entity: entity.index, name: name.trim() };
+      if (await sceneEditor.currentEditor()?.run((session) => session.edit(() => [change]))) await choose(entity.index);
     }),
     vscode.commands.registerCommand("okami.sceneDelete", async (/** @type {Element | undefined} */ given) => {
-      const now = text();
       const indices = chosenAll(given);
-      if (now === undefined || !indices.length) return;
+      if (!indices.length) return;
       /** @type {Set<number>} */
       const gone = new Set();
       for (const i of indices) for (const n of sceneText.subtree(list, i)) gone.add(n);
       const under = gone.size - indices.length;
       if (under > 0) {
-        const label = indices.length === 1 ? (list[indices[0]]?.name ?? `entity ${indices[0] + 1}`) : `these ${indices.length} entities`;
+        const label = indices.length === 1 ? (byId(indices[0])?.name ?? `entity ${indices[0] + 1}`) : `these ${indices.length} entities`;
         const yes = "Delete";
         const pick = await vscode.window.showWarningMessage(
           `Delete ${label} and the ${under} ${under === 1 ? "entity" : "entities"} under ${indices.length === 1 ? "it" : "them"}?`,
@@ -380,28 +376,30 @@ function register(context, log) {
         );
         if (pick !== yes) return;
       }
-      await apply(sceneText.deleteEntity(now, indices), null);
+      await remove(indices);
     }),
     // Copy, cut, paste, duplicate: the entity and everything under it, as
-    // its text on the clipboard (sceneText.copyEntities); from the menu,
+    // as a scene's text on the clipboard; from the menu,
     // the panel's keys or the viewport's (sceneEditor.js).
     vscode.commands.registerCommand("okami.sceneCopy", async (/** @type {Element | undefined} */ given) => {
-      const copied = copy(given);
-      if (copied) await vscode.env.clipboard.writeText(copied.text);
+      const text = await copy(chosenAll(given));
+      if (text !== null) await vscode.env.clipboard.writeText(text);
     }),
     vscode.commands.registerCommand("okami.sceneCut", async (/** @type {Element | undefined} */ given) => {
-      const copied = copy(given);
-      if (!copied) return;
-      await vscode.env.clipboard.writeText(copied.text);
-      await apply(sceneText.deleteEntity(copied.scene, copied.indices), null);
+      const ids = chosenAll(given);
+      const text = await copy(ids);
+      if (text === null) return;
+      await vscode.env.clipboard.writeText(text);
+      await remove(ids);
     }),
     vscode.commands.registerCommand("okami.scenePaste", async (/** @type {Element | undefined} */ given) => {
       await paste(await vscode.env.clipboard.readText(), chosen(given));
     }),
     vscode.commands.registerCommand("okami.sceneDuplicate", async (/** @type {Element | undefined} */ given) => {
-      const copied = copy(given);
+      const ids = chosenAll(given);
+      const text = await copy(ids);
       // Beside the original, the clipboard untouched.
-      if (copied) await paste(copied.text, null);
+      if (text !== null) await paste(text, ids[0]);
     }),
   );
 
@@ -422,32 +420,23 @@ function register(context, log) {
     if (given && !selection.includes(given.index)) return [given.index];
     return [...selection];
   }
-  /** The chosen entities' text (and the scene's, and their indices), if there are some. */
-  function copy(/** @type {Element | undefined} */ given) {
-    const scene = text();
-    const indices = chosenAll(given);
-    if (scene === undefined || !indices.length) return undefined;
-    const copied = sceneText.copyEntities(scene, indices);
-    return copied === null ? undefined : { text: copied, scene, indices };
+  /** `ids` and everything under them, as a scene's text; null: nothing. @param {number[]} ids @returns {Promise<string | null>} */
+  async function copy(ids) {
+    const session = sceneEditor.currentEditor()?.document.session;
+    return session && ids.length ? session.copied(ids) : null;
   }
   /**
    * Paste `clip`: beside entity `beside` (under its parent), or with nothing
-   * chosen, where the copy was (its parent, if this scene has it).
+   * chosen, at the top.
    * @param {string} clip @param {number | null} beside
    */
   async function paste(clip, beside) {
-    const scene = text();
-    if (scene === undefined) return;
-    const all = sceneText.entities(scene);
-    const parentName = beside === null ? undefined : all[beside]?.parent;
-    const parent = parentName === undefined ? undefined : parentName === null ? null : all.find((e) => e.name === parentName)?.index ?? null;
-    const result = sceneText.pasteEntities(scene, clip, parent);
-    if ("error" in result) {
-      vscode.window.showInformationMessage(result.error);
-      return;
-    }
+    const tops = await sceneEditor.currentEditor()?.run((session) => {
+      const parent = beside === null ? undefined : session.copy?.entities.get(beside)?.parent;
+      return session.paste(clip, parent ?? null);
+    });
     // Every top one pasted selected, the first the active one.
-    await apply(result.text, result.index, result.tops);
+    if (tops && tops.length) await choose(tops[0], tops);
   }
 }
 

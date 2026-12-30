@@ -84,7 +84,6 @@ function load(editor) {
   const picked = new vscode.EventEmitter();
   const sceneEditor = {
     currentEditor: () => editor,
-    textOf: (document) => document.text,
     onDidChange: changed.event,
     onDidPick: picked.event,
   };
@@ -104,6 +103,12 @@ function load(editor) {
   return { made, changed, picked };
 }
 
+/** A document of the scene `text`, as the helper would tell it. */
+function documentOf(text) {
+  const list = require("../sceneText").entities(text);
+  return { session: { copy: { list: () => list } }, uri: { path: "/x/main.scene.toml" } };
+}
+
 const SCENE = '[[entity]]\nname = "camera"\n\n[[entity]]\nname = "grid"\n[entity.VoxelGrid]\nchunk = [8, 8, 8]\n';
 
 test("what brushes made is under its grid, a group per cell or chunk; choosing one selects it by name", () => {
@@ -112,7 +117,7 @@ test("what brushes made is under its grid, a group per cell or chunk; choosing o
   const floor = { grid: 1, chunk: [0, 0, 0], generator: "Maze", name: "floor" };
   const chosen = [];
   const editor = {
-    document: { text: SCENE, uri: { path: "/x/main.scene.toml" } },
+    document: documentOf(SCENE),
     selected: null,
     selection: [],
     made: null,
@@ -163,8 +168,8 @@ test("what brushes made is under its grid, a group per cell or chunk; choosing o
 
 test("what a grid's brushes made isn't shown under another entity that has its place now; a mark says so", () => {
   const editor = {
-    // An entity written before the grid, which the helper hasn't loaded.
-    document: { text: SCENE.replace('[[entity]]\nname = "grid"', '[[entity]]\nname = "player 2"\n[entity.Server]\npredicted = true\n[entity.Disabled]\n\n[[entity]]\nname = "grid"'), uri: { path: "/x/main.scene.toml" } },
+    // The grid is gone: what it made isn't told gone yet.
+    document: documentOf(SCENE.replace('[[entity]]\nname = "grid"', '[[entity]]\nname = "player 2"\n[entity.Server]\npredicted = true\n[entity.Disabled]\n\n[[entity]]\nname = "grid"')),
     selected: null,
     selection: [],
     made: null,

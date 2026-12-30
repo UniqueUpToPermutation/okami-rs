@@ -4619,3 +4619,6 @@ Reverses materials.md's M7 for functions ([materials](../design/materials.md) §
 - **The root is the editor's own**, not the file's only top entity.
 - Deleting an entity a behaviour names is refused; renaming one renames it in tracks and behaviours.
 - Replaces `SceneText`, its hidden swap and `emplace`.
+- **VS Code is moved over** by laying out the scene it was told as TOML for the code that edits TOML (sceneText.js, the Behaviours view),
+  and sending what differs. Rather than writing those edits anew first: undo, saving and ids had to change all at once, these didn't.
+- A scene whose file changed is saved again once it's read, as VS Code has no way to be told a document is clean.
