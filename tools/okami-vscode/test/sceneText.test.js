@@ -166,6 +166,13 @@ test("the painting tool's cells written into a grid, its other keys kept", () =>
   const text = setVoxels(grid, 1, '{ 1 = "wall", 2 = "crate" }', "AQgA+/==") || "";
   assert.match(text, /\[entity\.VoxelGrid\]\npalette = \{ 1 = "wall", 2 = "crate" \}\nchunk = \[8, 8, 8\]\ncells = "AQgA\+\/=="\n\n\[\[entity\]\]\nname = "after"/);
   // The first paint of a grid without a palette yet: both added.
+  // What painting doesn't write stays: its other channels.
+  for (const height of ['channels.height = { type = "f32", values = ["AAAA"] }\n', '\n[entity.VoxelGrid.channels.height]\ntype = "f32"\nvalues = ["AAAA"]\n']) {
+    const tall = grid.replace('cells = "AAAA"\n', 'cells = "AAAA"\n' + height);
+    const repainted = setVoxels(tall, 1, '{ 1 = "wall" }', "AQgA+/==") || "";
+    assert.ok(repainted.includes(height) && repainted.includes('cells = "AQgA+/=="'), repainted);
+    assert.ok(repainted.indexOf("cells =") < repainted.indexOf(height), "in the grid's own table");
+  }
   const fresh = setVoxels(grid.replace('cells = "AAAA"\n', ""), 1, "{}", "") || "";
   assert.match(fresh, /\[entity\.VoxelGrid\]\n(palette = \{\}\n|cells = ""\n){2}chunk = \[8, 8, 8\]\n/);
   // Not what the helper writes: nothing.

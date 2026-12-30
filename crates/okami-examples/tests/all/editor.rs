@@ -193,7 +193,7 @@ fn a_scene_from_text_is_drawn_and_its_entities_moved_turned_and_scaled_with_the_
     sim_blocks_in_the_editor(&mut session);
     // A voxel grid's palette and cells are painted, not typed: Properties
     // isn't told of them.
-    assert_eq!(okami_editor::tool_fields()["VoxelGrid"], ["palette", "cells"]);
+    assert_eq!(okami_editor::tool_fields()["VoxelGrid"], ["palette", "cells", "channels"]);
     let grid: Vec<_> = okami_editor::defaults()["VoxelGrid"].iter().map(|d| d.field.clone()).collect();
     assert!(!grid.iter().any(|f| f == "palette" || f == "cells"), "{grid:?}");
     assert!(grid.iter().any(|f| f == "sets"), "a grid's brush sets are typed in Properties: {grid:?}");

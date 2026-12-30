@@ -71,6 +71,7 @@ fn as_voxels(grid: &PixelGrid) -> VoxelGrid {
         cell: grid.cell,
         palette: grid.palette.clone(),
         cells: grid.cells.clone(),
+        channels: grid.channels.clone(),
         sets: grid.sets.clone(),
         _dim: std::marker::PhantomData,
     }
@@ -82,6 +83,7 @@ fn as_pixels(grid: &VoxelGrid) -> PixelGrid {
         cell: grid.cell,
         palette: grid.palette.clone(),
         cells: grid.cells.clone(),
+        channels: grid.channels.clone(),
         sets: grid.sets.clone(),
         _dim: std::marker::PhantomData,
     }

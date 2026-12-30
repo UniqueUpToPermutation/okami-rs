@@ -1,6 +1,6 @@
 # Data components, brush sets, CSG
 
-Decided, 2026-12-30 (§6): steps 1–2 built. One model under the voxel and pixel
+Decided, 2026-12-30 (§6): steps 1–3 built. One model under the voxel and pixel
 brushes ([brushes](brushes.md), [2d](2d.md)), the content brushes
 ([content-brushes](content-brushes.md)) and the CSG face brushes
 ([csg](csg.md)), which today are two separate runtimes.
@@ -70,8 +70,19 @@ pub struct FaceTopology { next: Arc<[u32]>, face: Arc<[u32]>,     // per half-ed
 - **`MeshRef { points, edges, faces }`** borrows the three and checks that
   they agree; everything that walks a mesh goes through it.
 - **The brush array is the `u32` channel `brush`**, 0 for none. For a grid it
-  is today's `cells`. Grids gain more channels by chunk, stored beside
-  `cells` in an optional `channels` table, so existing files don't change.
+  is `cells`. Its other channels are kept by chunk beside them, and written
+  in a `channels` table only when there are any, so existing files don't
+  change:
+
+  ```toml
+  [entity.VoxelGrid]
+  channels.height = { type = "f32", values = ["AQ…"] }   # a text per word: a vec3 has three
+  ```
+
+  Each word is a `VoxelCells` of the values' bits, so sharing, diffing,
+  re-chunking and the binary form are `cells`' own. **A value is its cell's,
+  not its brush's**: painting or erasing the cell leaves it, and a cell with
+  nothing painted may have one.
 - **Not in scene files at first.** Mesh data is worked out from a source
   component that is (`CsgShape`: box, wedge, mesh), so dumps and multiplayer
   need no new rule: each program derives it, as it does what brushes make.
@@ -135,7 +146,9 @@ pub struct Brush { kind: Arc<str> }               // properties: with the `Csg`'
 | Edges | Changed edges (added, an end moved, a channel changed), and those sharing an end with one |
 | Points | Changed points (added, moved, a channel changed), and those joined to one by an edge; without edges, only themselves |
 
-The number is a channel too. What's removed loses what it made, and its
+The number is a channel too. An item whose number stays and whose value in
+another channel changes isn't removed and created: its brush hears that it
+changed (`ValueChanged`), its neighbours as of any change. What's removed loses what it made, and its
 neighbours run again. **Point, edge and face brush types have a `reach`** like
 the grids': 1, their neighbours, unless they say 0, only themselves (a lamp on
 each point needn't look around; a fence's joints must).
@@ -216,7 +229,7 @@ Each is one pull request into okami-rs, and the engine works after each.
    voxels moved onto it. *Done when:* the voxel, pixel, content brush and
    rewind tests pass with their expectations unchanged, and so do
    okami-demos' three grid games.
-3. **Channels**, and on grids. *Done when:* a grid with a second channel is
+3. **Channels**, and on grids (built, 2026-12-30). *Done when:* a grid with a second channel is
    read, written and re-chunked; files without one are written as before.
 4. **Mesh data** in okami-geometry: the three types, `MeshRef`, builders from
    `MeshShape` and `CsgSolid`. *Done when:* §2's five objects round-trip

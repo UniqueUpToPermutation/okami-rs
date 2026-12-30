@@ -4568,3 +4568,7 @@ Owner's model, planned in [data-and-brushes](../design/data-and-brushes.md).
   `BrushOverride` would go when it's repainted. `Over::All` and a brush's properties wait for the steps that use them (7, 6).
 - **Fixed on the way:** a removal was looked up in the new palette, so a number taken out left what its cells made behind, and one
   given another brush told the wrong type. The keeper reads the palette the cell had.
+- **Step 3, channels:** `Channels` in okami-geometry (whole arrays, for the mesh data of step 4) and, on grids, `GridChannel`, a
+  sparse `VoxelCells` per 32-bit word of the values: one tested form of chunks for both, at a look-up per word. A value is its
+  cell's, and stays when the cell is painted or erased (a height map isn't the walls' on it). A brush whose own value changed
+  hears `ValueChanged`, not removed and created, so it may keep what it made. Painting values in the editor isn't built.

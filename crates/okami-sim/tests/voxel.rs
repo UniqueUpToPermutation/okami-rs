@@ -67,7 +67,7 @@ impl Block for CrateBrush {
         for event in events.of("crate") {
             let mut log = self.log.lock().unwrap();
             match event.change {
-                VoxelChange::Create | VoxelChange::NeighbourChanged { .. } => {
+                VoxelChange::Create | VoxelChange::ValueChanged | VoxelChange::NeighbourChanged { .. } => {
                     self.times += 1;
                     log.push(format!("{:?} {}", event.change, event.cell));
                     let centre = event.now.centre(event.cell);
@@ -401,4 +401,51 @@ fn a_function_brush_makes_itself_again_or_keeps_what_it_made() {
     let third = paint(&mut g, at + IVec3::X, 0);
     assert_eq!(of_cell(&g, at, "rails"), Some(Made(at, 1)), "kept");
     assert_eq!(second, third, "the same entity");
+}
+
+/// A value in a channel is its cell's as its number is: changed, the cell's
+/// brush runs again, and those near it hear.
+#[test]
+fn a_value_changed_runs_its_cells_brush_and_those_near() {
+    let mut g = game(maze(), 1);
+    g.ws.step();
+    let (crate_, wall) = (IVec3::new(5, 0, 5), IVec3::ZERO);
+    let set = |g: &mut Game, cell: IVec3, value: f32| {
+        let mut grid = g.ecs.world().get::<VoxelGrid>(g.grid).unwrap().clone();
+        assert!(grid.set_value("height", cell, value));
+        g.ecs.world_mut().insert(g.grid, grid);
+        g.ws.step();
+        g.log.lock().unwrap().clone()
+    };
+    let entity = |g: &Game, name: &str, cell: IVec3| {
+        let world = g.ecs.world();
+        world.entities().find(|&e| world.get::<BrushMade>(e).is_some_and(|m| m.name == name && m.key == MadeKey::Cell(cell)))
+    };
+    let (cube, other) = (entity(&g, "cube", wall), entity(&g, "cube", IVec3::X));
+    // Its own: heard as that, not as erased and painted.
+    let log = set(&mut g, crate_, 2.0);
+    assert_eq!(log[1..], ["ValueChanged [5, 0, 5]"]);
+    assert_eq!(of_cell(&g, crate_, "box"), Some(Made(crate_, 2)), "made again");
+    // An empty neighbour's: heard as a neighbour's change, its number the same.
+    let log = set(&mut g, crate_ + IVec3::X, 1.0);
+    assert_eq!(log[2..], ["NeighbourChanged { at: IVec3(6, 0, 5), was: 0, now: 0 } [5, 0, 5]"]);
+    // The same value again: nothing changed.
+    assert_eq!(set(&mut g, crate_, 2.0).len(), 3);
+    // A function brush makes itself again; the wall beside it keeps its own.
+    set(&mut g, wall, 1.0);
+    assert!(entity(&g, "cube", wall).is_some());
+    assert_ne!(entity(&g, "cube", wall), cube);
+    assert_eq!(entity(&g, "cube", IVec3::X), other);
+}
+
+/// A chunk with values and nothing painted is a chunk generator's too.
+#[test]
+fn a_chunk_of_values_alone_is_built() {
+    let mut grid = maze();
+    grid.set_value("water", IVec3::new(40, 0, 0), 1.0f32);
+    let mut g = game(grid, 1);
+    g.ws.step();
+    let mut counts = count(&g);
+    counts.sort();
+    assert_eq!(counts, [0, 3]);
 }

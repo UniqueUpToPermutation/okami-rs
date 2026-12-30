@@ -532,6 +532,13 @@ chunk build call the grid `now` (was `voxels`). `Scene2D`
 - `paint.rs`: `paint grids` (`PaintGrids`, beside `run behaviours`, which hands it the signals for grids): the signal
   `paint` (`GridSignal`, the engine's own, declared beside the game's) written into the grid's component. The keeper hears
   in the next step. One that isn't shared is refused while playing together.
+- `channel.rs`: a grid's other channels (`GridChannel`: a `u32`, `i32`, `f32` or
+  `vec2`–`vec4` per cell, a `VoxelCells` of bits per word; `Grid::value`,
+  `set_value`; `brush` is the cells), in the file's `channels` table, left out
+  when there are none. A value changed runs its cell's brush again
+  (`ValueChanged`: `voxel_brush_fn`'s makes itself again) and tells those near.
+  A chunk with values alone is a chunk generator's too (`Grid::chunks`). No signal sets
+  one yet (`paint` is the brush number's): a block writes the grid.
 - `set.rs`: `BrushSet`, a `Brush` per nonzero number: a grid's `palette`.
 - `data.rs` ([data-and-brushes](../design/data-and-brushes.md) §3): the model, for
   any kind of data. `Data` (its component, items, set, `diff`, `near`, `key`;
@@ -541,7 +548,7 @@ chunk build call the grid `now` (was `voxels`). `Scene2D`
   grid's entity), brushes by value (a renumbered palette changes
   nothing; a new cell size places everything again); a `Trigger` for each item
   changed: `Removed { by }` to the brush it had (by the palette it had it from),
-  `Created` to the new, then
+  `Created` to the new, or `Changed` (the same brush, another value in a channel), then
   `Touched` to numbered items whose type's reach covers it (items
   changed this step left out); `VoxelChanges` on `VOXEL_CHANGES`, with each
   grid's `DataDelta` (`All`, `Items`, `Gone`: what global brushes read) and
@@ -550,7 +557,7 @@ chunk build call the grid `now` (was `voxels`). `Scene2D`
   how ▶ plays what the editor made, and why the editor and the play don't
   make things twice in their shared world.
 - `mod.rs`: `voxel brushes`
-  (`VoxelBrushes`): the triggers as events (`Remove`, `Create`,
+  (`VoxelBrushes`): the triggers as events (`Remove`, `Create`, `ValueChanged`,
   `NeighbourChanged`), by type (`VoxelEvents::of(kind)`,
   `VOXEL_EVENTS`); a kind no Rust type has goes to `content` (for the
   content brushes). `ChunkGeneratorBlock<C>`:

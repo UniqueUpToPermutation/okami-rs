@@ -34,7 +34,8 @@ pub trait Data: Copy + Debug + Send + Sync + 'static {
     fn number(view: &Self::View, item: Self::Item) -> u32;
     /// Every item with a number, in a fixed order.
     fn numbered(view: &Self::View) -> Vec<(Self::Item, u32)>;
-    /// The items that differ, in a fixed order; brushes compared by value.
+    /// The items that differ (their brush, compared by value, or a value in a
+    /// channel), in a fixed order.
     /// One that must be made again though its number didn't change (it
     /// moved) goes and comes back: two changes, to 0 and from 0.
     fn diff(before: &Self::View, now: &Self::View) -> Vec<ItemChange<Self::Item>>;
@@ -44,7 +45,8 @@ pub trait Data: Copy + Debug + Send + Sync + 'static {
     fn key(item: Self::Item) -> MadeKey;
 }
 
-/// An item's number changed, or its brush.
+/// An item changed: its number (`was` and `now` differ), its brush, or a
+/// value it has in another channel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ItemChange<I> {
     pub item: I,
@@ -82,6 +84,8 @@ pub enum Cause<I> {
     /// Its item was given another (`by`; 0: none), or its number means
     /// another brush now: it's going.
     Removed { by: u32 },
+    /// Its item has the brush it had, and another value in a channel.
+    Changed,
     /// An item within its type's reach changed.
     Touched(ItemChange<I>),
 }
@@ -199,11 +203,16 @@ impl<D: Data> DataKeeper<D> {
         for &change in changes {
             let ItemChange { item, was, now: number } = change;
             // What it was, by the set it was numbered with.
-            if let Some(kind) = before.and_then(|b| D::brushes(b).kind(was)) {
-                out.push(Trigger { source, item, kind: kind.clone(), cause: Cause::Removed { by: number } });
-            }
-            if let Some(kind) = brushes.kind(number) {
-                out.push(Trigger { source, item, kind: kind.clone(), cause: Cause::Created });
+            let (old, new) = (before.and_then(|b| D::brushes(b).brush(was)), brushes.brush(number));
+            if let Some(brush) = new.filter(|_| old == new) {
+                out.push(Trigger { source, item, kind: brush.kind.clone(), cause: Cause::Changed });
+            } else {
+                if let Some(brush) = old {
+                    out.push(Trigger { source, item, kind: brush.kind.clone(), cause: Cause::Removed { by: number } });
+                }
+                if let Some(brush) = new {
+                    out.push(Trigger { source, item, kind: brush.kind.clone(), cause: Cause::Created });
+                }
             }
             D::near(now, item, furthest, &mut |near, distance| {
                 if changed.contains(&near) {

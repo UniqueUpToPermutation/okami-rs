@@ -409,7 +409,7 @@ pub fn register_components() {
         if let Err(err) = registry.set_generates(grid) {
             log::warn!("{grid}: {err}");
         }
-        if let Err(err) = registry.set_tool_fields(grid, &["palette", "cells"]) {
+        if let Err(err) = registry.set_tool_fields(grid, &["palette", "cells", "channels"]) {
             log::warn!("{grid}: {err}");
         }
     }

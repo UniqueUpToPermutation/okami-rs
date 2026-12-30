@@ -4,7 +4,7 @@
 //! underneath, cells are kept the same way (a pixel grid's chunks are one
 //! cell deep, its cells at z = 0).
 
-use std::{collections::BTreeSet, fmt::Debug, hash::Hash, sync::Arc};
+use std::{collections::{BTreeSet, HashSet}, fmt::Debug, hash::Hash, sync::Arc};
 
 use glam::{IVec2, IVec3, UVec2, UVec3, Vec2, Vec3};
 use okami_block::Tag;
@@ -149,16 +149,25 @@ impl<D: Dim> Data for D {
             let gone = before.cells.painted().map(|(c, id)| (c, id, 0));
             return gone.chain(now.cells.painted().map(|(c, id)| (c, 0, id))).map(change).collect();
         }
+        // Another value in a channel: changed too, with the number it had.
+        let values = now.values_changed_from(before);
         if before.palette == now.palette {
-            return now.cells.changes_from(&before.cells).into_iter().map(change).collect();
+            let mut changes: Vec<_> = now.cells.changes_from(&before.cells);
+            if !values.is_empty() {
+                let numbers: HashSet<IVec3> = changes.iter().map(|&(c, ..)| c).collect();
+                let kept = values.into_iter().map(IVec3::from_array).filter(|c| !numbers.contains(c));
+                changes.extend(kept.map(|c| (c, now.cells.get(c), now.cells.get(c))));
+                changes.sort_by_key(|(c, ..)| c.to_array());
+            }
+            return changes.into_iter().map(change).collect();
         }
         let cells: BTreeSet<[i32; 3]> =
-            before.cells.painted().chain(now.cells.painted()).map(|(c, _)| c.to_array()).collect();
+            before.cells.painted().chain(now.cells.painted()).map(|(c, _)| c.to_array()).chain(values.iter().copied()).collect();
         cells
             .into_iter()
             .map(IVec3::from_array)
             .map(|c| (c, before.cells.get(c), now.cells.get(c)))
-            .filter(|&(_, was, id)| before.palette.brush(was) != now.palette.brush(id))
+            .filter(|&(c, was, id)| before.palette.brush(was) != now.palette.brush(id) || values.contains(&c.to_array()))
             .map(change)
             .collect()
     }

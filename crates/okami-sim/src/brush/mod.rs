@@ -33,6 +33,7 @@
 
 pub(crate) mod content;
 pub(crate) use content::note_content_types;
+mod channel;
 mod data;
 mod dim;
 mod grid;
@@ -58,6 +59,7 @@ use crate::GameBlock;
 pub use content::{
     ColliderBrush, ContentBrushes, ContentFn, ContentTypeInfo, Drawn, SpriteBrush, Tile, TileLook, registered_content_types,
 };
+pub use channel::{BRUSH, GridChannel, GridChannels};
 pub use data::{Cause, Data, DataChanges, DataDelta, DataKeeper, Heard, ItemChange, Trigger};
 pub use dim::{Dim, Pixels, Voxels};
 pub use grid::{Grid, MAX_CHUNK, PixelGrid, VoxelCells, VoxelGrid, VoxelHit};
@@ -86,7 +88,11 @@ pub enum Change<D: Dim> {
     /// despawns it at the end of it (unless a description of the same cell
     /// comes this step: the new type's, when repainted).
     Remove { by: u32 },
-    /// A cell within its type's reach changed (`at`, from `was` to `now`):
+    /// Its cell has another value in one of the grid's channels
+    /// ([`Grid::value`]): answer as for a neighbour's change.
+    ValueChanged,
+    /// A cell within its type's reach changed (`at`, from `was` to `now`; the
+    /// same if it's a value of it in another channel that did):
     /// answer with a [`Made`] to make yourself again, or with nothing to
     /// keep what you made.
     NeighbourChanged { at: D::Cell, was: u32, now: u32 },
@@ -120,6 +126,7 @@ impl<D: Dim> BrushEvent<D> {
         let change = match trigger.cause {
             Cause::Created => Change::Create,
             Cause::Removed { by } => Change::Remove { by },
+            Cause::Changed => Change::ValueChanged,
             Cause::Touched(ItemChange { item, was, now }) => Change::NeighbourChanged { at: D::from3(item), was, now },
         };
         Self { grid: trigger.source, cell: D::from3(trigger.item), kind: trigger.kind.clone(), change, now: now.clone() }
@@ -233,7 +240,7 @@ pub type BrushFn<D = Voxels> = Arc<dyn Fn(&BrushEvent<D>) -> Output + Send + Syn
 
 /// A brush type made of a function ([`Game::voxel_brush_fn`](crate::Game::voxel_brush_fn),
 /// [`Game::voxel_brush_output`](crate::Game::voxel_brush_output) and the pixel
-/// ones): run on `Create` and on a neighbour's change; on `Remove` what it
+/// ones): run on `Create`, and when a value of its cell or a neighbour changes; on `Remove` what it
 /// made goes.
 #[derive(Ports)]
 pub struct FnBrush<D: Dim = Voxels> {
@@ -396,7 +403,7 @@ impl<C: ChunkSettings, D: Dim> Block for ChunkGeneratorBlock<C, D> {
         }
         for &grid in &whole {
             if let Some(now) = changes.now.get(&grid) {
-                due.extend(now.cells.chunks().into_iter().map(|c| (grid, c.to_array())));
+                due.extend(now.chunks().into_iter().map(|c| (grid, c.to_array())));
             }
         }
         if due.is_empty() {
@@ -661,7 +668,8 @@ impl BrushTypes {
     }
 
     /// A brush type of grids of `D` made by a function of the event: run
-    /// when a cell is painted, and what it made kept until it's erased.
+    /// when a cell is painted or a value of it changes, and what it made kept
+    /// while its neighbours change.
     pub fn brush_fn_of<D: Dim>(
         &mut self,
         kind: &str,
@@ -669,7 +677,7 @@ impl BrushTypes {
         make: impl Fn(&BrushEvent<D>) -> Vec<MadeEntity> + Send + Sync + 'static,
     ) -> &mut Self {
         self.brush_output_of::<D>(kind, reach, move |event| match event.change {
-            Change::Create => Output::Replace(make(event)),
+            Change::Create | Change::ValueChanged => Output::Replace(make(event)),
             _ => Output::Keep,
         })
     }

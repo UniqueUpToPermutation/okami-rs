@@ -32,12 +32,15 @@
 //!   only by applying a [`CollisionWorldDelta`] (everything named by entity;
 //!   only assets shared), with an [`Owner`] per node who alone may move it.
 //!   Each scene answers as a [`Collider`] ([`SceneRef`]).
+//! - [`Channels`]: named arrays of values, one per item (a point's normal, a
+//!   face's brush number); each a [`Channel`] of a [`ChannelKind`].
 //!
 //! Plain data, no blocks: the blocks keeping a tree (the renderer's
 //! `BoundsTree`) live in the workstream that owns it. Nothing here panics on
 //! bad input (a NaN box, an unknown proxy): it's on the live path.
 
 mod aabb;
+mod channel;
 mod collider;
 mod contact;
 mod convex;
@@ -52,6 +55,7 @@ mod tree;
 mod world;
 
 pub use aabb::Aabb;
+pub use channel::{Channel, ChannelKind, ChannelValue, Channels};
 pub use collider::{Collider, Flow, Hit, MAX_PART_DEPTH, Part, Placement, QueryContext, QueryFilter};
 pub use csg::{CsgCache, CsgOp, CsgPolygon, CsgPrimitive, CsgSolid, CsgTriangle, FaceId, PLANE_EPSILON, Plane, PrimitiveShape};
 pub use csg_mesh::{MeshProblem, MeshShape, SplitFaces};

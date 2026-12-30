@@ -118,6 +118,7 @@ fn game(grid: PixelGrid, extra: impl FnOnce(&mut Ecs, Entity)) -> Game {
     types.brush_fn_of::<okami_sim::brush::Pixels>("coin", 1, |e| {
         let heard = match e.change {
             PixelChange::Create => "create".to_owned(),
+            PixelChange::ValueChanged => "value".to_owned(),
             PixelChange::NeighbourChanged { at, .. } => format!("neighbour {at}"),
             PixelChange::Remove { .. } => return vec![],
         };

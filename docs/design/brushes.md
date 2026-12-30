@@ -173,6 +173,9 @@ wall_height = 1.4                 # its own settings, as any component
     world this step (readable through queries, by its `BrushMade`
     marker); the spawner despawns it at the end of the step. A repaint is
     a `Remove` for the old type, then a `Create` for the new one.
+  - `ValueChanged`: its cell has another value in one of the grid's other
+    channels ([data-and-brushes](data-and-brushes.md) §2): answer as for a
+    neighbour's change.
   - `NeighbourChanged { at: IVec3, was: u32, now: u32 }`: a cell within
     its type's reach changed. Answer with a `Made` to generate again, or
     with nothing to keep what it made.

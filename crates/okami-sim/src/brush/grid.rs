@@ -3,7 +3,7 @@
 //! [`PixelGrid`] (docs/design/brushes.md §2, docs/design/2d.md).
 
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     sync::Arc,
 };
 
@@ -14,6 +14,9 @@ use glam::{IVec2, IVec3, UVec2, UVec3, Vec2, Vec3};
 use okami_ecs::Component;
 use serde::{Deserialize, Serialize};
 
+use okami_geometry::ChannelValue;
+
+use super::channel::{BRUSH, ChannelFile, GridChannel, GridChannels, changed_cells};
 use super::{BrushSet, Dim, Pixels, Voxels};
 
 /// A chunk's size in cells, at most, per axis (a chunk is allocated
@@ -316,6 +319,7 @@ impl<'a> Reader<'a> {
 /// [entity.PixelGrid]         # the same, two numbers where VoxelGrid has three
 /// cell = [1.0, 1.0]
 /// chunk = [32, 32]
+/// channels.height = { type = "f32", values = ["AQ…"] }   # other values by cell, if any
 /// ```
 ///
 /// Cloning is cheap (the palette and the cells are shared).
@@ -326,6 +330,9 @@ pub struct Grid<D: Dim> {
     pub palette: Arc<BrushSet>,
     /// Kept as 3D cells: a pixel grid's are at z = 0, its chunks one deep.
     pub cells: Arc<VoxelCells>,
+    /// Its other channels: values by cell beside `cells`' brush numbers
+    /// ([`value`](Self::value), [`set_value`](Self::set_value)).
+    pub channels: Arc<GridChannels>,
     /// The brush sets (`BrushType::set`) the scene editor paints it with:
     /// its palette shows theirs, and it paints no other. None: every
     /// brush. An editing aid: the game may paint any cell (`SignalMail::paint`).
@@ -341,13 +348,17 @@ pub type PixelGrid = Grid<Pixels>;
 // By hand, not derived: a derive would ask `D` itself to be Clone, Debug…
 impl<D: Dim> Clone for Grid<D> {
     fn clone(&self) -> Self {
-        Self { cell: self.cell, palette: self.palette.clone(), cells: self.cells.clone(), sets: self.sets.clone(), _dim: PhantomData }
+        Self { cell: self.cell, palette: self.palette.clone(), cells: self.cells.clone(), channels: self.channels.clone(), sets: self.sets.clone(), _dim: PhantomData }
     }
 }
 
 impl<D: Dim> PartialEq for Grid<D> {
     fn eq(&self, other: &Self) -> bool {
-        self.cell == other.cell && self.palette == other.palette && self.cells == other.cells && self.sets == other.sets
+        self.cell == other.cell
+            && self.palette == other.palette
+            && self.cells == other.cells
+            && self.channels == other.channels
+            && self.sets == other.sets
     }
 }
 
@@ -357,6 +368,7 @@ impl<D: Dim> std::fmt::Debug for Grid<D> {
             .field("cell", &self.cell)
             .field("palette", &self.palette)
             .field("cells", &self.cells.len())
+            .field("channels", &self.channels.iter().map(|(name, c)| (name, c.kind())).collect::<Vec<_>>())
             .field("sets", &self.sets)
             .finish()
     }
@@ -449,7 +461,7 @@ impl PixelGrid {
 impl<D: Dim> Grid<D> {
     /// Empty, from the kept forms of its sizes.
     fn kept(cell: Vec3, chunk: UVec3) -> Self {
-        Self { cell, palette: Arc::default(), cells: Arc::new(VoxelCells::new(chunk)), sets: Vec::new(), _dim: PhantomData }
+        Self { cell, palette: Arc::default(), cells: Arc::new(VoxelCells::new(chunk)), channels: Arc::default(), sets: Vec::new(), _dim: PhantomData }
     }
 
     /// A cell's size.
@@ -486,6 +498,52 @@ impl<D: Dim> Grid<D> {
     /// `cell`'s palette number (0: empty).
     pub fn get(&self, cell: D::Cell) -> u32 {
         self.cells.get(D::to3(cell))
+    }
+
+    /// `cell`'s value in the channel `name` (0 where none was given); none
+    /// if there's no such channel, or it's of another type. `brush` is the
+    /// palette numbers, a `u32` channel.
+    pub fn value<T: ChannelValue>(&self, name: &str, cell: D::Cell) -> Option<T> {
+        if name == BRUSH {
+            return (T::KIND == u32::KIND).then(|| T::from_words([self.get(cell), 0, 0, 0]));
+        }
+        self.channels.get(name)?.get(D::to3(cell))
+    }
+
+    /// Give `cell` a value in the channel `name`, made if it's new. Its brush
+    /// and those near it run again, as when it's painted. Refused (`false`) if
+    /// the channel is of another type.
+    pub fn set_value<T: ChannelValue>(&mut self, name: &str, cell: D::Cell, value: T) -> bool {
+        if name == BRUSH {
+            let fits = T::KIND == u32::KIND;
+            if fits {
+                self.paint(cell, value.to_words()[0]);
+            }
+            return fits;
+        }
+        match self.channels.get(name).map(|channel| channel.get::<T>(D::to3(cell))) {
+            Some(None) => return false,
+            // As it was: the channels stay shared.
+            Some(Some(was)) if was.to_words() == value.to_words() => return true,
+            _ => {}
+        }
+        let chunk = self.cells.chunk_size();
+        let channels = Arc::make_mut(&mut self.channels);
+        channels.entry(name.into()).or_insert_with(|| GridChannel::new(T::KIND, chunk)).set(D::to3(cell), value)
+    }
+
+    /// The chunks with a painted cell or a value in a channel, in coordinate order.
+    pub fn chunks(&self) -> Vec<IVec3> {
+        let mut chunks = self.cells.chunks();
+        chunks.extend(self.channels.values().flat_map(GridChannel::chunks));
+        chunks.sort_by_key(|c| c.to_array());
+        chunks.dedup();
+        chunks
+    }
+
+    /// The cells whose value in some channel (but `brush`) was another in `before`.
+    pub(super) fn values_changed_from(&self, before: &Self) -> BTreeSet<[i32; 3]> {
+        changed_cells(&before.channels, &self.channels)
     }
 
     /// The type painted at `cell`, if any.
@@ -568,6 +626,9 @@ struct GridFile {
     palette: BTreeMap<String, String>,
     #[serde(default)]
     cells: String,
+    /// Not written when there are none: most grids.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    channels: BTreeMap<String, ChannelFile>,
     /// Always written, so Properties offers it (an empty list: every brush).
     #[serde(default)]
     sets: Vec<String>,
@@ -609,7 +670,15 @@ impl<D: Dim> Grid<D> {
         if axes == 2 && cells.painted().any(|(c, _)| c.z != 0) {
             return Err("cells: a pixel grid's cells are all at z = 0".into());
         }
-        Ok(Self { cell, palette: Arc::new(palette), cells: Arc::new(cells), sets: file.sets, _dim: PhantomData })
+        let mut channels = GridChannels::new();
+        for (name, channel) in &file.channels {
+            let channel = channel.read(name, chunk)?;
+            if axes == 2 && channel.cells().any(|c| c.z != 0) {
+                return Err(format!("channels: `{name}`: a pixel grid's cells are all at z = 0"));
+            }
+            channels.insert(name.as_str().into(), channel);
+        }
+        Ok(Self { cell, palette: Arc::new(palette), cells: Arc::new(cells), channels: Arc::new(channels), sets: file.sets, _dim: PhantomData })
     }
 
     fn to_file(&self) -> GridFile {
@@ -619,6 +688,7 @@ impl<D: Dim> Grid<D> {
             chunk: Some(self.cells.chunk_size().to_array()[..axes].to_vec()),
             palette: self.palette.iter().map(|(id, kind)| (id.to_string(), kind.to_string())).collect(),
             cells: self.cells.encode(),
+            channels: self.channels.iter().map(|(name, channel)| (name.to_string(), ChannelFile::of(channel))).collect(),
             sets: self.sets.clone(),
         }
     }
@@ -744,5 +814,57 @@ mod tests {
         assert!(bad.is_err());
         let bad: Result<VoxelGrid, _> = toml::from_str("chunk = [0, 1, 1]");
         assert!(bad.is_err());
+    }
+    #[test]
+    fn channels_read_and_write_as_a_file_does_and_are_rechunked() {
+        let mut grid = VoxelGrid::new(Vec3::ONE, UVec3::new(8, 4, 8)).with_kind(1, "wall");
+        grid.paint(IVec3::ONE, 1);
+        assert!(!toml::to_string(&grid).unwrap().contains("channels"), "none: written as before there were any");
+        let far = IVec3::new(-20, 3, 9);
+        assert!(grid.set_value("height", IVec3::ONE, 2.5f32));
+        assert!(grid.set_value("height", far, -1.0f32), "where nothing is painted too");
+        assert!(grid.set_value("tint", IVec3::ONE, Vec3::new(1.0, 0.0, 0.5)));
+        let text = toml::to_string(&grid).unwrap();
+        let back: VoxelGrid = toml::from_str(&text).unwrap();
+        assert_eq!(back, grid, "{text}");
+        assert_eq!(toml::to_string(&back).unwrap(), text, "stable");
+        // Another chunk size in the file: the same values, re-chunked.
+        let other = text.replace("chunk = [8, 4, 8]", "chunk = [3, 3, 3]");
+        assert_ne!(other, text);
+        let other: VoxelGrid = toml::from_str(&other).unwrap();
+        assert_eq!(other.value::<f32>("height", far), Some(-1.0));
+        assert_eq!(other.value::<Vec3>("tint", IVec3::ONE), Some(Vec3::new(1.0, 0.0, 0.5)));
+        assert!(other.values_changed_from(&grid).is_empty());
+        assert_eq!(other.chunks(), [IVec3::ZERO, IVec3::new(-7, 1, 3)].into_iter().rev().collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn a_channel_is_of_one_type_and_brush_is_the_cells() {
+        let mut grid = VoxelGrid::default().with_kind(1, "wall");
+        assert_eq!(grid.value::<f32>("height", IVec3::ZERO), None, "no such channel");
+        assert!(grid.set_value("height", IVec3::ZERO, 1.0f32));
+        assert!(!grid.set_value("height", IVec3::ZERO, 1u32), "refused");
+        assert_eq!(grid.value::<u32>("height", IVec3::ZERO), None);
+        assert_eq!(grid.value::<f32>("height", IVec3::X), Some(0.0), "never given one");
+        assert!(grid.set_value("brush", IVec3::ZERO, 1u32));
+        assert!(!grid.set_value("brush", IVec3::ZERO, 1.0f32));
+        assert_eq!((grid.get(IVec3::ZERO), grid.value::<u32>("brush", IVec3::ZERO)), (1, Some(1)));
+        // The same value again leaves the channels shared, so nothing is compared.
+        let before = grid.clone();
+        assert!(grid.set_value("height", IVec3::ZERO, 1.0f32));
+        assert!(Arc::ptr_eq(&grid.channels, &before.channels));
+    }
+
+    #[test]
+    fn a_broken_channel_is_an_error() {
+        let read = |channel: &str| toml::from_str::<PixelGrid>(&format!("channels.{channel}")).map_err(|e| e.to_string());
+        assert!(read(r#"height = { type = "f32" }"#).is_ok());
+        assert!(read(r#"height = { type = "mat4" }"#).unwrap_err().contains("no type `mat4`"));
+        assert!(read(r#"height = { type = "vec2", values = [""] }"#).unwrap_err().contains("1 values"));
+        assert!(read(r#"height = { type = "f32", values = ["not base64!"] }"#).is_err());
+        assert!(read(r#"brush = { type = "u32" }"#).unwrap_err().contains("`cells`"));
+        let mut deep = VoxelCells::new(UVec3::splat(4));
+        deep.set(IVec3::Z, 1);
+        assert!(read(&format!(r#"height = {{ type = "f32", values = ["{}"] }}"#, deep.encode())).unwrap_err().contains("z = 0"));
     }
 }
