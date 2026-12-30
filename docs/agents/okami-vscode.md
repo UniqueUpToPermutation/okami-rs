@@ -1666,6 +1666,20 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   Fields a tool writes, not a person (`ready { tool_fields }`, from
   `ComponentRegistry::set_tool_fields`: a `VoxelGrid`'s `palette` and
   `cells`) aren't shown at all (`sceneModel.withoutToolFields`).
+  A component with no value to show (`sceneModel.withNotes`): mesh data says
+  how much there is ("8 points, edited in the viewport"); one with nothing to
+  set (its `defaults` an empty list: `Client`, `PointBvh`) is its name alone,
+  with no arrow; one whose defaults aren't known says so.
+  The entity's name is a title at the top, its icon the scene tree's
+  (`sceneModel.entityIcon`), both in line with the components' below; pointed
+  at it has an outline, clicked it's a text box (`EntityView::title`).
+  Component names are shown in words (`okami_ui::spaced`: `MeshDraw` as "Mesh
+  Draw", `Collider2D` as "Collider 2D"), the name files use on hover.
+  **Each component has an icon**, before its name and in *Add component*
+  (`ready { component_icons }`, from `ComponentRegistry::set_icon`, a Codicon's
+  name; `entity.rs`'s `component_icon`): a new component of the engine's needs one
+  no other has (`every_component_has_an_icon`, okami-examples' tests); a game's
+  without one gets `symbol-misc`.
   With the helper's `ready { defaults }`, the fields the file leaves out
   are there too (`default: true`, the default's text and value; in the
   component's order after the written fields that have none, a mesh's
@@ -1759,7 +1773,8 @@ Design: [design/timeline.md](../design/timeline.md) §5.
   components, their tracks (a `Transform`, all one track, is a line beside the
   components); `closed` holds what's closed, by name, until another scene is
   shown. `toggle` also drops a selection it hides, so Delete can't take a key
-  nobody sees.
+  nobody sees. Their icons come with `scene`: `entity_icons`
+  (`sceneModel.entityIcons`) and `component_icons` (`editor.componentIcons`, the helper's).
 - **Reads only.** `read` parses the text as a `toml::Table`, each `track`
   item into an okami-animation `Track` (then `check`), keeping its
   animation, entity and field even when it fails, so a broken track is a

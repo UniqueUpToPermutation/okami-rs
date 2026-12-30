@@ -136,7 +136,8 @@ blocks, port marks, order edges and `MergeMode::Drain`
   fields a tool writes, never a person (a `VoxelGrid`'s `palette` and
   `cells`), which editors don't show (`tool_fields(name)`);
   `set_range(name, field, a..=b)`, `set_color(name, field)` (`FieldMark`; `marks(name)`): what a
-  field's numbers mean, only for showing (the Timeline's curves and gradients); `writers()`; `add` is
+  field's numbers mean, only for showing (the Timeline's curves and gradients); `set_icon(name, icon)`,
+  `set_icons`: a Codicon's name, shown beside it in editors (`icon(name)`); `writers()`; `add` is
   idempotent for the same type, `NameTaken` for another;
   `global()` = `LazyLock<RwLock<_>>` with the builtins (`Transform`)),
   `ComponentError { Unknown, Invalid { name, message }, NameTaken }`;

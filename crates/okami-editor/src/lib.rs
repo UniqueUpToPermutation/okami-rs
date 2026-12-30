@@ -392,19 +392,20 @@ pub fn choices() -> BTreeMap<String, BTreeMap<String, Vec<String>>> {
 }
 
 /// For each component scene files can use that has them, its fields'
-/// defaults (`ComponentRegistry::defaults`) as TOML text.
+/// defaults (`ComponentRegistry::defaults`) as TOML text. One with an empty
+/// list has nothing to set (`Client`, or only fields a tool writes).
 pub fn defaults() -> BTreeMap<String, Vec<okami_protocol::scene::FieldDefault>> {
     let registry = okami_ecs::ComponentRegistry::global().read().unwrap_or_else(|p| p.into_inner());
     registry
         .names()
         .into_iter()
+        .filter(|name| registry.has_defaults(name))
         .map(|name| {
             let tool = registry.tool_fields(name);
             let fields = registry.defaults(name).into_iter().filter(|(field, _)| !tool.contains(field));
             let fields = fields.map(|(field, value)| okami_protocol::scene::FieldDefault { field, value: toml_text(&value) });
             (name.to_owned(), fields.collect::<Vec<_>>())
         })
-        .filter(|(_, fields)| !fields.is_empty())
         .collect()
 }
 
@@ -432,6 +433,13 @@ pub fn field_marks() -> okami_protocol::scene::FieldMarks {
     let marks = |name| registry.marks(name).into_iter().map(|(field, mark)| (field, told(mark))).collect();
     let all = registry.names().into_iter().map(|name| (name.to_owned(), marks(name)));
     all.filter(|(_, fields): &(_, BTreeMap<_, _>)| !fields.is_empty()).collect()
+}
+
+/// The icon of each component that has one (`ComponentRegistry::set_icon`),
+/// a Codicon's name: Properties shows it beside the component.
+pub fn component_icons() -> BTreeMap<String, String> {
+    let registry = okami_ecs::ComponentRegistry::global().read().unwrap_or_else(|p| p.into_inner());
+    registry.names().into_iter().filter_map(|name| Some((name.to_owned(), registry.icon(name)?.to_owned()))).collect()
 }
 
 /// For each component that has them, its fields of collision layers

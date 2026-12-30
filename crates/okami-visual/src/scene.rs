@@ -144,6 +144,22 @@ pub fn register_components(registry: &mut ComponentRegistry) -> Result<(), Compo
     registry.add_with_defaults::<Light>("Light")?;
     registry.add_with_defaults::<Ambient>("Ambient")?;
     registry.add_with_defaults::<EditorIcon>("EditorIcon")?;
+    registry.set_icons(&[
+        // As the asset browser shows what they draw.
+        ("MeshDraw", "symbol-structure"),
+        ("SpriteDraw", "file-media"),
+        ("ParticleEmitter", "sparkle"),
+        ("SkinnedDraw", "robot"),
+        ("Pose", "type-hierarchy"),
+        ("TextDraw", "text-size"),
+        ("TextString", "symbol-string"),
+        ("Camera", "device-camera-video"),
+        ("CullCamera", "eye-closed"),
+        ("Sky", "cloud"),
+        ("Light", "lightbulb"),
+        ("Ambient", "color-mode"),
+        ("EditorIcon", "pin"),
+    ])?;
     // What editors show for fields a file leaves out (the asset fields
     // have none): as the types' `Deserialize` fills them in
     // (`defaults_are_what_files_get`).

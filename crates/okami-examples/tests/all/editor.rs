@@ -236,6 +236,7 @@ fn a_scene_from_text_is_drawn_and_its_entities_moved_turned_and_scaled_with_the_
     let marks = okami_editor::field_marks();
     assert_eq!(marks["Light"]["color"], FieldMark::Color);
     assert_eq!(marks["SpriteDraw"]["anchor"], FieldMark::Range { min: 0.0, max: 1.0 });
+    every_component_has_an_icon();
     let grid: Vec<_> = okami_editor::defaults()["VoxelGrid"].iter().map(|d| d.field.clone()).collect();
     assert!(!grid.iter().any(|f| f == "palette" || f == "cells"), "{grid:?}");
     assert!(grid.iter().any(|f| f == "sets"), "a grid's brush sets are typed in Properties: {grid:?}");
@@ -406,6 +407,10 @@ fn a_scene_from_text_is_drawn_and_its_entities_moved_turned_and_scaled_with_the_
     assert_eq!(text("Transform", "rotation_degrees"), "[0.0, 0.0, 0.0]");
     assert_eq!(text("MeshDraw", "color"), "[1.0, 1.0, 1.0, 1.0]");
     assert!(!defaults["MeshDraw"].iter().any(|d| d.field == "mesh"), "assets have none");
+    // Nothing a person sets: known, and empty (Properties says nothing for them).
+    for name in ["Client", "Disabled", "PointBvh", "FaceBvh", "Points", "EdgeTopology", "FaceTopology"] {
+        assert!(defaults.get(name).is_some_and(Vec::is_empty), "{name}: {:?}", defaults.get(name));
+    }
 
     // Looking through the scene's camera, as its track has it.
     let flying = format!(
@@ -2149,4 +2154,20 @@ fn dumps(session: &mut Session) {
 
     // It loads again: the same entities (and nothing made twice).
     assert_eq!(session.scene(&played), Ok(list.len()), "{played}");
+}
+
+/// Every component scene files can use has an icon of its own, one VS Code's font has.
+fn every_component_has_an_icon() {
+    let table = include_str!("../../../../third_party/codicons/codicon.csv");
+    let icons = okami_editor::component_icons();
+    // Tests' own, and behaviours in Rust (they share one).
+    let ours = okami_editor::components().into_iter().filter(|name| icons.get(name).is_none_or(|icon| icon != "symbol-event"));
+    let mut used = std::collections::BTreeMap::new();
+    for name in ours {
+        let icon = icons.get(&name).unwrap_or_else(|| panic!("{name} has no icon (ComponentRegistry::set_icon)"));
+        assert!(table.lines().any(|line| line.split(',').next() == Some(icon)), "{name}: no icon is called {icon:?}");
+        if let Some(other) = used.insert(icon.clone(), name.clone()) {
+            panic!("{name} and {other} have the same icon, {icon:?}");
+        }
+    }
 }

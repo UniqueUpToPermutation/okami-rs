@@ -15,7 +15,7 @@ use crate::Orbit;
 
 /// The game: [`Ring`].
 pub fn game(game: &mut Game<'_>) -> Result<(), ModuleError> {
-    crate::register_component::<Orbit>("Orbit")?;
+    crate::register_component::<Orbit>("Orbit", "sync")?;
     game.add("ring", Ring::default);
     Ok(())
 }

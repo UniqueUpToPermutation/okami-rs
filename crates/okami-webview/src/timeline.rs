@@ -30,7 +30,8 @@
 //! same code keys from Properties and the gizmo, into this animation):
 //!
 //! ```text
-//! extension ──scene { file, text, time, animation, marks } · clear──▶ Timeline
+//! extension ──scene { file, text, time, animation, marks,
+//!           │   entity_icons, component_icons } · clear──▶ Timeline
 //!           ◀──time { seconds, animation } · track_edit { edit } · key { edit }
 //!              · animation_edit { edit } · fps { fps } · undo · redo──
 //! ```
@@ -38,16 +39,17 @@
 //! Changes show at once in the view's copy where they're dragged; the
 //! extension sends the text again once it has them.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 use egui::{Align2, Color32, FontId, Pos2, Rect, RichText, Sense, Shape, Stroke, Ui, Vec2, pos2, vec2};
 use okami_animation::{Animation, Clip, DEFAULT_FPS, Interpolation, Key, MAIN, Part, Sample, TimelineSettings, Track, Tracks, Value as TrackValue, degrees_near,
     edit::{AnimationEdit, KeyEdit, TrackEdit, TrackEditKind},
 };
 use okami_protocol::scene::{FieldMark, FieldMarks};
-use okami_ui::icons;
+use okami_ui::{icons, spaced};
 use serde::{Deserialize, Serialize};
 
+use crate::entity::icon_of;
 use crate::history::{self, HistoryRequest};
 
 /// A row's height, the ruler's too.
@@ -58,6 +60,9 @@ const CURVE_ROW: f32 = 52.0;
 const NAMES: f32 = 230.0;
 /// How much further in a component's name is than its entity's, and its fields' than its.
 const INDENT: f32 = 14.0;
+/// Where a name's icon is (its middle), and the name: after what closes it.
+const ICON: f32 = 27.0;
+const NAME: f32 = 38.0;
 /// A key's mark: its half size.
 const MARK: f32 = 5.0;
 
@@ -77,6 +82,12 @@ pub enum TimelineMessage {
         /// Which components' fields are colours or have a range.
         #[serde(default)]
         marks: FieldMarks,
+        /// The entities' icons, by name, as in the scene tree, and the
+        /// components' (Codicons' names).
+        #[serde(default)]
+        entity_icons: BTreeMap<String, String>,
+        #[serde(default)]
+        component_icons: BTreeMap<String, String>,
     },
     /// No scene editor is open.
     Clear,
@@ -354,6 +365,9 @@ pub struct TimelineApp {
     fit: bool,
     /// Which fields are colours or have a range (the helper's; none yet: empty).
     marks: FieldMarks,
+    /// The entities' icons, and the components'.
+    entity_icons: BTreeMap<String, String>,
+    component_icons: BTreeMap<String, String>,
     outgoing: Vec<String>,
 }
 
@@ -382,6 +396,8 @@ impl Default for TimelineApp {
             window: Window { start: 0.0, px_per_s: 100.0 },
             fit: true,
             marks: FieldMarks::new(),
+            entity_icons: BTreeMap::new(),
+            component_icons: BTreeMap::new(),
             outgoing: Vec::new(),
         }
     }
@@ -396,8 +412,10 @@ impl TimelineApp {
     pub fn receive(&mut self, json: &str) {
         let Ok(message) = serde_json::from_str::<TimelineMessage>(json) else { return };
         match message {
-            TimelineMessage::Scene { file, text, time, animation, marks } => {
+            TimelineMessage::Scene { file, text, time, animation, marks, entity_icons, component_icons } => {
                 self.marks = marks;
+                self.entity_icons = entity_icons;
+                self.component_icons = component_icons;
                 let new_file = self.file.as_ref() != Some(&file);
                 if new_file {
                     self.track = None;
@@ -1061,17 +1079,20 @@ impl TimelineApp {
         let closed = self.closed.contains(group);
         let visuals = ui.visuals().clone();
         let (entity, component) = group;
-        let (name, left, size, color) = match component {
-            Some(component) => (component.as_str(), rect.left() + INDENT, 13.0, visuals.text_color()),
-            None if entity.is_empty() => ("(no entity)", rect.left(), 13.0, visuals.strong_text_color()),
-            None => (entity.as_str(), rect.left(), 13.0, visuals.strong_text_color()),
+        let (name, glyph, left, color) = match component {
+            Some(component) => (spaced(component), icon_of(&self.component_icons, component), rect.left() + INDENT, visuals.text_color()),
+            None => {
+                let name = if entity.is_empty() { "(no entity)" } else { entity.as_str() };
+                (name.to_owned(), icon_of(&self.entity_icons, entity), rect.left(), visuals.strong_text_color())
+            }
         };
         let color = if response.hovered() { visuals.strong_text_color() } else { color };
         let painter = ui.painter_at(names);
         let y = rect.center().y;
         let chevron = if closed { icons::CHEVRON_RIGHT } else { icons::CHEVRON_DOWN };
         painter.text(pos2(left + 10.0, y), Align2::CENTER_CENTER, chevron, FontId::proportional(12.0), visuals.weak_text_color());
-        painter.text(pos2(left + 20.0, y), Align2::LEFT_CENTER, name, FontId::proportional(size), color);
+        painter.text(pos2(left + ICON, y), Align2::CENTER_CENTER, glyph, FontId::proportional(14.0), color);
+        painter.text(pos2(left + NAME, y), Align2::LEFT_CENTER, name, FontId::proportional(13.0), color);
         if closed {
             let lane = Rect::from_min_max(pos2(lanes_left, rect.top()), pos2(lanes_left + lanes_width, rect.bottom()));
             let painter = ui.painter_at(lane);
@@ -1198,8 +1219,13 @@ impl TimelineApp {
         child.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
             // Under its component; one that's all one track, beside the others' names.
             let (_, field) = parts_of(&row.field);
-            let name = field.unwrap_or(&row.field);
-            ui.add_space(if field.is_some() { 2.0 * INDENT + 16.0 } else { INDENT + 16.0 });
+            let name = field.map_or_else(|| spaced(&row.field), str::to_owned);
+            ui.add_space(NAME - 4.0 + if field.is_some() { 2.0 * INDENT } else { INDENT });
+            if field.is_none() {
+                let at = pos2(names.left() + INDENT + ICON, names.center().y);
+                let glyph = icon_of(&self.component_icons, &row.field);
+                ui.painter().text(at, Align2::CENTER_CENTER, glyph, FontId::proportional(14.0), visuals.text_color());
+            }
             let label = if let Some(error) = &error {
                 ui.add(egui::Label::new(RichText::new(format!("{} {name}", icons::WARNING)).color(visuals.warn_fg_color)).truncate())
                     .on_hover_text(error)
@@ -1207,7 +1233,7 @@ impl TimelineApp {
                 // A Transform: one row, the parts it keys after its name.
                 let parts: Vec<&str> = track.parts().map(part_label).collect();
                 let mut text = egui::text::LayoutJob::default();
-                text.append(&row.field, 0.0, egui::TextFormat { color: visuals.text_color(), ..Default::default() });
+                text.append(&name, 0.0, egui::TextFormat { color: visuals.text_color(), ..Default::default() });
                 text.append(&format!("  {}", parts.join(" · ")), 0.0, egui::TextFormat {
                     color: visuals.weak_text_color(),
                     font_id: FontId::proportional(11.0),
@@ -1805,6 +1831,32 @@ keys = [{ time = 1, value = 3 }, { time = 0.5, value = 1 }]
             frame(&mut app, egui::RawInput::default());
         }
         assert!(app.take_outgoing().iter().all(|m| !m.contains("edit")), "drawing changes nothing");
+    }
+
+    /// Each entity and component has its icon, drawn beside its name.
+    #[test]
+    fn entities_and_components_have_icons() {
+        let mut app = TimelineApp::new();
+        let text = "[[track]]\nentity = \"lamp\"\nfield = \"Light.intensity\"\nkeys = [{ time = 0, value = 1 }]\n\
+                    [[track]]\nentity = \"lamp\"\nfield = \"Transform\"\nkeys = [{ time = 0, scale = 1 }]\n";
+        let icons = (serde_json::json!({ "lamp": "lightbulb" }), serde_json::json!({ "Transform": "move" }));
+        app.receive(&serde_json::json!({ "type": "scene", "file": "a", "text": text, "entity_icons": icons.0, "component_icons": icons.1 }).to_string());
+        let ctx = egui::Context::default();
+        let mut drawn = String::new();
+        for _ in 0..2 {
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| app.ui(ui));
+            output.textures_delta.clear();
+            drawn.clear();
+            for shape in &output.shapes {
+                if let Shape::Text(text) = &shape.shape {
+                    drawn.push_str(text.galley.text());
+                }
+            }
+        }
+        for (icon, name) in [("lightbulb", "lamp"), ("symbol-misc", "Light"), ("move", "Transform")] {
+            let icon = okami_ui::icons::by_name(icon).unwrap();
+            assert!(drawn.contains(icon) && drawn.contains(name), "{name}: {drawn:?}");
+        }
     }
 
     /// Entities and components close and open; what's hidden isn't selected.

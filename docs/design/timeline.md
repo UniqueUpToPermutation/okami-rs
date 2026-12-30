@@ -60,7 +60,8 @@ T12. **A field marked with a range shows its curve in its row, and a colour
 
 T13. **Entities and the components in them open and close** in the Timeline
     (2026-12-30: "make it so that I can expand entities and components
-    within those entities").
+    within those entities"), each with its icon: an entity's as in the
+    scene tree, a component's as in Properties.
 
 ## 1. The file (Proposal)
 

@@ -4763,3 +4763,34 @@ face against the old build on 6,000 random solids.
 - Agent's choices: **a range is for showing, not a limit** (a light may be brighter than 10), so Properties doesn't hold a value to it;
   a curve outside its range is drawn at the lane's edge. RGB counts as a colour too (`Light.color`). The engine's own ranges are only where there's a natural
   end: `Camera.fov_y` 0–π, `SpriteDraw`'s `anchor` and `uv_rect` 0–1.
+
+## 2026-12-30: Component types have icons
+
+Owner: an icon for every component type, in Properties and in *Add
+component*. A type is given its icon where it's registered
+(`ComponentRegistry::set_icon`, a Codicon's name) and the helper says them in
+`ready`, so a game's components can have theirs, and the panel keeps no list of
+the engine's. The names aren't checked at run time (okami-ecs has no font); one
+that isn't there draws the plain icon. A test holds the engine's to one each, all
+different. Drawn in the text's colour: colours mean kinds of asset here.
+
+## 2026-12-30: Properties says nothing for a component with nothing to set
+
+"No values in the file" was shown for three different things, and was wrong
+for mesh data, which the file has and Properties hides. Owner: nothing for a
+component without settings; mesh data says how much there is. `ready`'s
+`defaults` now lists a component whose defaults are known and empty, which is
+how the panel tells it from one registered without defaults.
+
+## 2026-12-30: Component names are shown in words
+
+Owner: spaces between the capitals of component names. Only how the panel draws
+them (headers, *Add component*, the Rust half of *Add behaviour*): files, messages
+and code keep `MeshDraw`, which shows on hover. A graph's and a CSG face's names
+are the scene's own and stay as written.
+
+## 2026-12-30: The entity's name is a title, not a box
+
+Owner: the name at the top of Properties looked ugly. It was a text box in a
+heading's size: the darkest thing in the panel, its text duller than the headers
+below. It now looks like a box only while edited.

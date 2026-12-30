@@ -89,6 +89,7 @@ const PLAYING = "The scene is playing: stop it (■ in the scene editor's toolba
  *   tags: string[],
  *   signals: {name: string, doc?: string}[] | null,
  *   fieldMarks: import("./sceneModel").FieldMarks,
+ *   componentIcons: Record<string, string>,
  *   gameEnums: Record<string, {name: string, doc?: string}[]> | null,
  *   componentFields: Record<string, string[]>,
  * }} SceneEditor
@@ -458,6 +459,7 @@ function attach(context, panel, document, dir, rel, file, log) {
     tags: [],
     signals: null,
     fieldMarks: {},
+    componentIcons: {},
     gameEnums: null,
     componentFields: {},
   };
@@ -538,10 +540,11 @@ function attach(context, panel, document, dir, rel, file, log) {
       type: "entity",
       source: source.key,
       model: model && {
-        ...sceneModel.withLayers(withChoices(sceneModel.withEffects(sceneModel.withColors(sceneModel.withoutToolFields(model, toolFields), editor.fieldMarks), effects, file), choices), layerFields, collisionLayers),
+        ...sceneModel.withLayers(withChoices(sceneModel.withEffects(sceneModel.withColors(sceneModel.withoutToolFields(sceneModel.withNotes(model, toolFields, defaults), toolFields), editor.fieldMarks), effects, file), choices), layerFields, collisionLayers),
         file: path.basename(file),
         scene: file,
         available: components,
+        component_icons: editor.componentIcons,
         rust_behaviours: rustBehaviours,
         // Load errors are notifications now (notify.js), not shown here.
         error: null,
@@ -593,6 +596,7 @@ function attach(context, panel, document, dir, rel, file, log) {
             rustBehaviours = Array.isArray(event.rust_behaviours) ? event.rust_behaviours : [];
             choices = event.choices && typeof event.choices === "object" ? event.choices : {};
             defaults = event.defaults && typeof event.defaults === "object" ? event.defaults : {};
+            editor.componentIcons = event.component_icons && typeof event.component_icons === "object" ? event.component_icons : {};
             toolFields = event.tool_fields && typeof event.tool_fields === "object" ? event.tool_fields : {};
             collisionLayers = sceneModel.layersInfo(event.collision_layers);
             layerFields = event.layer_fields && typeof event.layer_fields === "object" ? event.layer_fields : {};

@@ -62,6 +62,7 @@ test("an entity's components and values, those it leaves out at their defaults",
   assert.deepEqual(model.entityModel(copy, 1), {
     entity: 1,
     name: "cube",
+    icon: "symbol-misc",
     parent: "camera",
     components: [
       {
@@ -148,11 +149,37 @@ test("fields of collision layers are given the project's; those a tool writes ar
   assert.deepEqual(model.withoutToolFields(grid, { VoxelGrid: ["palette", "cells"] }).components[0].fields.map((f) => f.key), ["cell", "chunk"]);
   assert.deepEqual(model.withoutToolFields(grid, {}), grid);
 
+  // The Timeline's entities, each its icon in the scene tree.
+  const yard = scene([["yard", null, {}], ["lamp", 0, { Light: "" }], ["box", 0, {}], [null, null, { Camera: "" }]]);
+  assert.deepEqual(model.entityIcons(yard), { yard: "symbol-namespace", lamp: "lightbulb", box: "symbol-misc" });
+
   // One the helper says is a colour is told so; a range changes nothing here.
   const lamp = model.entityModel(scene([["lamp", null, { Lamp: "glow = [1, 0, 0]\npower = 2" }]]), 0);
   const marked = model.withColors(lamp, { Lamp: { glow: { kind: "color" }, power: { kind: "range", min: 0, max: 5 } } });
   assert.deepEqual(marked.components[0].fields.map((f) => f.color), [true, undefined]);
   assert.deepEqual(model.withColors(lamp, {}), lamp);
+});
+
+test("an entity has the same icon in Properties as in the scene tree", () => {
+  const copy = scene([["rig", null, {}], ["eye", 0, { Camera: "" }], ["sun", 0, { Light: "" }], ["box", 0, { MeshDraw: "" }]]);
+  assert.deepEqual([0, 1, 2, 3].map((id) => model.entityModel(copy, id)?.icon), ["symbol-namespace", "device-camera", "lightbulb", "symbol-misc"]);
+});
+
+test("a component with no value to show says how much there is, or nothing", () => {
+  const entity = { Points: "positions = [[0, 0, 0], [1, 0, 0], [0, 1, 0]]\nbrush = [0, 1, 0]", EdgeTopology: "edges = [[0, 1]]", FaceTopology: "", Client: "", Odd: "", VoxelGrid: "cell = [1, 1, 1]" };
+  const tool = { Points: ["positions", "brush"], EdgeTopology: ["edges"], FaceTopology: ["faces"], VoxelGrid: ["cells"] };
+  const shown = model.withNotes(model.entityModel(scene([["it", null, entity]]), 0), tool, { Client: [], Points: [], VoxelGrid: [] });
+  assert.deepEqual(
+    Object.fromEntries(shown.components.map((c) => [c.name, c.note])),
+    {
+      Points: "3 points, edited in the viewport",
+      EdgeTopology: "1 edge, edited in the viewport",
+      FaceTopology: "0 faces, edited in the viewport",
+      Client: "",
+      Odd: undefined,
+      VoxelGrid: undefined,
+    },
+  );
 });
 
 test("an entity a brush made, and an override with what its brush made, dimmed", () => {

@@ -27,8 +27,10 @@
 //! follows the pointer); the scene editor sends the model again once the
 //! text has it.
 
-use egui::{Pos2, Rect, RichText, Ui};
-use okami_ui::{humanize, icons};
+use std::collections::BTreeMap;
+
+use egui::{Color32, Pos2, Rect, RichText, Ui};
+use okami_ui::{humanize, icons, spaced};
 
 use crate::{
     assets::{self, AssetRef, Listing},
@@ -53,6 +55,9 @@ pub struct EntityModel {
     pub entity: usize,
     #[serde(default)]
     pub name: Option<String>,
+    /// Its icon in the scene tree: a Codicon's name.
+    #[serde(default)]
+    pub icon: Option<String>,
     #[serde(default)]
     pub parent: Option<String>,
     #[serde(default)]
@@ -61,6 +66,9 @@ pub struct EntityModel {
     /// component*; empty until its helper has said).
     #[serde(default)]
     pub available: Vec<String>,
+    /// The components' icons, those given one: Codicon names.
+    #[serde(default)]
+    pub component_icons: BTreeMap<String, String>,
     /// The helper couldn't load the scene as it is (shown above).
     #[serde(default)]
     pub error: Option<String>,
@@ -115,6 +123,17 @@ pub struct ComponentModel {
     pub name: String,
     #[serde(default)]
     pub fields: Vec<Field>,
+    /// What to say when it has no `fields` to show ("8 points, ..."); empty:
+    /// it has nothing to set, so nothing's under its name.
+    #[serde(default)]
+    pub note: Option<String>,
+}
+
+impl ComponentModel {
+    /// Whether there's nothing under its name, not even something to say.
+    fn bare(&self) -> bool {
+        self.fields.is_empty() && self.note.as_deref() == Some("")
+    }
 }
 
 /// One value of a component.
@@ -341,7 +360,8 @@ impl EntityView {
 
     fn fields(&mut self, ui: &mut Ui, model: &EntityModel, assets: &mut AssetsAt<'_>) {
         let model = model.clone();
-        self.name_box(ui, &model);
+        self.title(ui, &model);
+        ui.add_space(3.0);
         ui.separator();
         if model.components.is_empty() {
             ui.weak("No components.");
@@ -358,18 +378,46 @@ impl EntityView {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = gap;
             self.add_behaviour(ui, &model, &behaviours, width);
-            self.add_component(ui, &components, width);
+            self.add_component(ui, &model, &components, width);
         });
     }
 
-    fn name_box(&mut self, ui: &mut Ui, model: &EntityModel) {
+    /// The entity's icon and name, in line with the components' below. A
+    /// title until it's pointed at (an outline) or clicked (a text box).
+    fn title(&mut self, ui: &mut Ui, model: &EntityModel) {
+        const PADDING: i8 = 4;
+        const OUTLINE: f32 = 1.0;
+        let id = ui.make_persistent_id("entity-name");
+        let (stroke, fill) = if ui.memory(|m| m.has_focus(id)) {
+            (ui.visuals().selection.stroke.color, ui.visuals().extreme_bg_color)
+        } else if ui.is_enabled() && ui.ctx().read_response(id).is_some_and(|last| last.hovered()) {
+            (ui.visuals().widgets.noninteractive.bg_stroke.color, Color32::TRANSPARENT)
+        } else {
+            (Color32::TRANSPARENT, Color32::TRANSPARENT)
+        };
+        // An outline is there always, seen or not: nothing moves.
+        let frame = egui::Frame::new().inner_margin(egui::Margin::symmetric(PADDING, 3)).corner_radius(3).stroke(egui::Stroke::new(OUTLINE, stroke)).fill(fill);
         let saved = model.name.clone().unwrap_or_default();
         let mut text = self.name.clone().unwrap_or_else(|| saved.clone());
         let edit = egui::TextEdit::singleline(&mut text)
-            .font(egui::TextStyle::Heading)
+            .id(id)
+            .font(egui::FontId::proportional(18.0))
+            .text_color(ui.visuals().strong_text_color())
+            .frame(frame)
             .hint_text("(no name)")
             .desired_width(f32::INFINITY);
-        let response = ui.add(edit).on_hover_text("The entity's name (children name their parent by it)");
+        let icon = model.icon.as_deref().and_then(icons::by_name).unwrap_or(PLAIN_ICON);
+        // As tall as the box, for the icon to be at its middle.
+        let size = egui::vec2(ui.available_width(), 30.0);
+        let row = ui.allocate_ui_with_layout(size, egui::Layout::left_to_right(egui::Align::Center), |ui| {
+            let gap = ui.spacing().item_spacing.x;
+            ui.spacing_mut().item_spacing.x = 0.0;
+            ui.add_space(ui.spacing().indent);
+            ui.label(icon.to_string());
+            ui.add_space((gap - f32::from(PADDING) - OUTLINE).max(0.0)); // the name itself a gap away
+            ui.add(edit)
+        });
+        let response = row.inner.on_hover_text("The entity's name (children name their parent by it)");
         if response.changed() || response.has_focus() {
             self.name = Some(text.clone());
         }
@@ -382,32 +430,50 @@ impl EntityView {
         }
     }
 
+    /// A component's name, its icon before it, and ✕ to remove it.
+    fn component_header(&mut self, ui: &mut Ui, component: &ComponentModel) {
+        let rust = self.model.as_ref().and_then(|m| m.rust_behaviours.iter().find(|b| b.name == component.name).cloned());
+        if let Some(rust) = &rust {
+            let (glyph, color) = assets::part_glyph(PartKind::Behaviour);
+            ui.label(RichText::new(glyph.to_string()).color(color)).on_hover_text("A behaviour, written in Rust");
+            ui.label(RichText::new(spaced(&component.name)).strong()).on_hover_text(if rust.doc.is_empty() { &rust.name } else { &rust.doc });
+            if !rust.type_name.is_empty() {
+                let (at, _) = ui.allocate_exact_size(egui::Vec2::splat(assets::OPEN_BUTTON), egui::Sense::hover());
+                if assets::open_button(ui, at, ui.scope_id().with("open-code"), "Open its code") {
+                    self.open = Some(OpenBehaviour::Rust(rust.type_name.clone()));
+                }
+            }
+        } else {
+            let icon = self.model.as_ref().map_or(PLAIN_ICON, |m| component_icon(m, &component.name));
+            ui.label(icon.to_string());
+            // A CSG face's section has the face's own name, as it is.
+            let name = if component.name.starts_with(FACE_SECTION) { component.name.clone() } else { spaced(&component.name) };
+            let label = ui.label(RichText::new(&name).strong());
+            if name != component.name {
+                label.on_hover_text(RichText::new(&component.name).monospace()); // as files write it
+            }
+        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let remove = ui.small_button(icons::CLOSE.to_string()).on_hover_text("Remove this component");
+            if remove.clicked() {
+                self.change(EntityChange::RemoveComponent { component: component.name.clone() });
+            }
+        });
+    }
+
     fn component(&mut self, ui: &mut Ui, component: &ComponentModel, assets: &mut AssetsAt<'_>) {
         let scene = self.model.as_ref().map(|m| m.scene.clone()).unwrap_or_default();
+        // Nothing to open: its name alone, where the others' are.
+        if component.bare() && component.name != "Behaviour" {
+            ui.horizontal(|ui| {
+                ui.add_space(ui.spacing().indent);
+                self.component_header(ui, component);
+            });
+            return;
+        }
         let id = ui.make_persistent_id(("component", &component.name));
         egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, true)
-            .show_header(ui, |ui| {
-                let rust = self.model.as_ref().and_then(|m| m.rust_behaviours.iter().find(|b| b.name == component.name).cloned());
-                if let Some(rust) = &rust {
-                    let (glyph, color) = assets::part_glyph(PartKind::Behaviour);
-                    ui.label(RichText::new(glyph.to_string()).color(color)).on_hover_text("A behaviour, written in Rust");
-                    ui.label(RichText::new(&component.name).strong()).on_hover_text(if rust.doc.is_empty() { &rust.name } else { &rust.doc });
-                    if !rust.type_name.is_empty() {
-                        let (at, _) = ui.allocate_exact_size(egui::Vec2::splat(assets::OPEN_BUTTON), egui::Sense::hover());
-                        if assets::open_button(ui, at, ui.scope_id().with("open-code"), "Open its code") {
-                            self.open = Some(OpenBehaviour::Rust(rust.type_name.clone()));
-                        }
-                    }
-                } else {
-                    ui.label(RichText::new(&component.name).strong());
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let remove = ui.small_button(icons::CLOSE.to_string()).on_hover_text("Remove this component");
-                    if remove.clicked() {
-                        self.change(EntityChange::RemoveComponent { component: component.name.clone() });
-                    }
-                });
-            })
+            .show_header(ui, |ui| self.component_header(ui, component))
             .body(|ui| {
                 // The behaviours it runs: a section of its own (when the table reads).
                 let runs = self.model.as_ref().and_then(|m| m.runs.clone());
@@ -418,7 +484,8 @@ impl EntityView {
                     return;
                 }
                 if component.fields.is_empty() {
-                    ui.weak("No values in the file (the component's defaults, if it has them, aren't known here).");
+                    let unknown = "Nothing set in the file, and its defaults aren't known.";
+                    ui.weak(component.note.as_deref().unwrap_or(unknown));
                 }
                 egui::Grid::new(("fields", &component.name)).num_columns(2).spacing([8.0, 4.0]).show(ui, |ui| {
                     for field in &component.fields {
@@ -651,7 +718,7 @@ impl EntityView {
         }
     }
 
-    fn add_component(&mut self, ui: &mut Ui, offered: &[String], width: f32) {
+    fn add_component(&mut self, ui: &mut Ui, model: &EntityModel, offered: &[String], width: f32) {
         if offered.is_empty() {
             return;
         }
@@ -661,7 +728,7 @@ impl EntityView {
             ui.set_width(width.max(240.0));
             egui::ScrollArea::vertical().max_height(300.0).auto_shrink([false, true]).show(ui, |ui| {
                 for name in offered {
-                    if ui.selectable_label(false, name).clicked() {
+                    if ui.selectable_label(false, format!("{}  {}", component_icon(model, name), spaced(name))).clicked() {
                         picked = Some(name.clone());
                     }
                 }
@@ -671,6 +738,27 @@ impl EntityView {
             self.change(EntityChange::AddComponent { component });
         }
     }
+}
+
+/// What the section of a CSG face is called, before the face's name.
+const FACE_SECTION: &str = "Face: ";
+
+/// The icon of a component without one of its own (`symbol-misc`).
+pub(crate) const PLAIN_ICON: char = '\u{EB63}';
+
+/// The icon beside the component `name`: its own, else a plain one. The
+/// section of a CSG face (`Face: top`) has the faces', a graph's runs a behaviour's.
+fn component_icon(model: &EntityModel, name: &str) -> char {
+    if name == "Behaviour" {
+        return assets::part_glyph(PartKind::Behaviour).0;
+    }
+    let name = if name.starts_with(FACE_SECTION) { "FaceTopology" } else { name };
+    icon_of(&model.component_icons, name)
+}
+
+/// The icon `named` gives `name` (a Codicon's name), else a plain one.
+pub(crate) fn icon_of(named: &BTreeMap<String, String>, name: &str) -> char {
+    named.get(name).and_then(|icon| icons::by_name(icon)).unwrap_or(PLAIN_ICON)
 }
 
 /// The components `model`'s entity can be given: those it doesn't have, but behaviours, which have a
@@ -1025,10 +1113,28 @@ mod tests {
         let changes = vec![EntityChange::AddComponent { component: "Door".into() }, EntityChange::Behaviours { runs: vec![run("lamp")] }];
         assert_eq!(view.take_changes(), Some((3, changes)));
         // One that can't be read here is left alone.
-        model.components.push(ComponentModel { name: "Behaviour".into(), fields: Vec::new() });
+        model.components.push(ComponentModel { name: "Behaviour".into(), fields: Vec::new(), note: None });
         assert_eq!(behaviours_offered(&model).len(), 1);
         model.runs = Some(vec![run("lamp")]);
         assert_eq!(behaviours_offered(&model).len(), 2, "the same graph again");
+    }
+
+    /// A component has its own icon; one with none, or with one the font
+    /// lacks, a plain one.
+    #[test]
+    fn components_have_icons() {
+        let model: EntityModel = serde_json::from_value(serde_json::json!({
+            "entity": 0,
+            "available": ["Camera", "Light", "Odd"],
+            "component_icons": { "Light": "lightbulb", "FaceTopology": "triangle-up", "Odd": "no-such-icon" },
+        }))
+        .unwrap();
+        let icon = |name| component_icon(&model, name);
+        assert_eq!(Some(PLAIN_ICON), icons::by_name("symbol-misc"));
+        assert_eq!(Some(icon("Light")), icons::by_name("lightbulb"));
+        assert_eq!(Some(icon("Face: top")), icons::by_name("triangle-up"));
+        assert_eq!(Some(icon("Behaviour")), icons::by_name("symbol-event"));
+        assert_eq!((icon("Camera"), icon("Odd")), (PLAIN_ICON, PLAIN_ICON));
     }
 
     /// The behaviours it runs come with the model and draw as their own

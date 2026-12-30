@@ -100,6 +100,26 @@ function shownComponents(components, defaults, animated = new Set()) {
 }
 
 /**
+ * An entity's icon (a Codicon), in the scene tree and Properties.
+ * @param {string[]} components their names @param {boolean} children whether it has any
+ */
+function entityIcon(components, children) {
+  if (components.includes("Camera")) return "device-camera";
+  if (components.includes("Light")) return "lightbulb";
+  return children ? "symbol-namespace" : "symbol-misc";
+}
+
+/**
+ * Every named entity's icon, by name (the Timeline names a track's entity).
+ * @param {SceneCopy} copy @returns {Record<string, string>}
+ */
+function entityIcons(copy) {
+  const parents = new Set([...copy.entities.values()].map((e) => e.parent));
+  const named = [...copy.entities.values()].filter((e) => e.name);
+  return Object.fromEntries(named.map((e) => [e.name, entityIcon(e.components.map((c) => c.name), parents.has(e.id))]));
+}
+
+/**
  * Entity `id` as the Properties view shows it; null: there's none.
  * @param {SceneCopy | null} copy @param {number | null} id
  * @param {string} [animation] the one whose tracks count as animating it (any: `undefined`)
@@ -111,6 +131,7 @@ function entityModel(copy, id, animation, defaults = {}) {
   return {
     entity: entity.id,
     name: entity.name ?? null,
+    icon: entityIcon(entity.components.map((c) => c.name), [...copy.entities.values()].some((e) => e.parent === entity.id)),
     parent: copy.nameOf(entity.parent),
     components: shownComponents(entity.components, defaults, trackFields(copy, entity.name, animation)),
     behaviours: behaviourInfo(copy),
@@ -172,6 +193,33 @@ function withoutToolFields(model, toolFields) {
     const hidden = toolFields[component.name];
     if (!Array.isArray(hidden) || hidden.length === 0) return component;
     return { ...component, fields: component.fields.filter((field) => !hidden.includes(field.key)) };
+  });
+  return { ...model, components };
+}
+
+/** What there is of each mesh component, by the field that lists it. @type {Record<string, [string, string, string]>} */
+const MESH_ITEMS = { Points: ["positions", "point", "points"], EdgeTopology: ["edges", "edge", "edges"], FaceTopology: ["faces", "face", "faces"] };
+
+/**
+ * `model` with a `note` on each component that has no value to show: how
+ * much there is of mesh data (its fields, among `toolFields`, are edited in
+ * the viewport), else "" if it has nothing to set. None if its defaults
+ * aren't known. Before `withoutToolFields`, which takes what's counted out.
+ * @template {{ components: { name: string, fields: Field[] }[] }} M
+ * @param {M} model @param {Record<string, string[]>} toolFields @param {Record<string, FieldDefault[]>} defaults @returns {M}
+ */
+function withNotes(model, toolFields, defaults) {
+  const components = model.components.map((component) => {
+    const hidden = toolFields[component.name] ?? [];
+    if (component.fields.some((field) => !hidden.includes(field.key))) return component;
+    const mesh = MESH_ITEMS[component.name];
+    if (mesh) {
+      const written = component.fields.find((field) => field.key === mesh[0]);
+      const items = written ? parseValue(written.text, true) : [];
+      const count = Array.isArray(items) ? items.length : 0;
+      return { ...component, note: `${count} ${count === 1 ? mesh[1] : mesh[2]}, edited in the viewport` };
+    }
+    return Array.isArray(defaults[component.name]) ? { ...component, note: "" } : component;
   });
   return { ...model, components };
 }
@@ -512,8 +560,11 @@ module.exports = {
   shownComponents,
   behaviourInfo,
   behaviourRuns,
+  entityIcon,
+  entityIcons,
   withoutToolFields,
   withColors,
+  withNotes,
   layersInfo,
   withLayers,
   withEffects,

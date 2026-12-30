@@ -461,6 +461,8 @@ impl CollisionLayersInfo {
 /// The helper → the scene editor.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
+// (`Ready` is big, but said once by a helper.)
+#[allow(clippy::large_enum_variant)]
 pub enum SceneEvent {
     /// Up: every component name scene files can use in this program, and
     /// for each its fields that take one of a list of words (an enum, like
@@ -471,7 +473,8 @@ pub enum SceneEvent {
         choices: BTreeMap<String, BTreeMap<String, Vec<String>>>,
         /// For each component that has them, its fields' values when a
         /// file leaves them out, in its fields' order, as TOML text: what
-        /// Properties shows for a field the file doesn't write.
+        /// Properties shows for a field the file doesn't write. An empty
+        /// list: it has nothing a person sets.
         #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
         defaults: BTreeMap<String, Vec<FieldDefault>>,
         /// For each component that has them, its fields a tool writes, not
@@ -483,6 +486,10 @@ pub enum SceneEvent {
         /// (a colour, a range): the Timeline draws them by it.
         #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
         field_marks: FieldMarks,
+        /// The components' icons, those that have one: VS Code's
+        /// (Codicons), by name. Shown beside them in Properties.
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        component_icons: BTreeMap<String, String>,
         /// The game's voxel brush types: what the painting tool offers.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         voxel_kinds: Vec<String>,

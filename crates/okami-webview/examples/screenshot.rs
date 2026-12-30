@@ -163,7 +163,9 @@ fn main() {
                 "Light": { "color": { "kind": "color" } },
                 "SpriteDraw": { "anchor": { "kind": "range", "min": 0, "max": 1 } },
             });
-            app.receive(&serde_json::json!({ "type": "scene", "file": file, "text": json, "time": 0.5, "marks": marks }).to_string());
+            app.receive(&serde_json::json!({ "type": "scene", "file": file, "text": json, "time": 0.5, "marks": marks,
+                "entity_icons": { "lamp": "lightbulb" },
+                "component_icons": { "Transform": "move", "Light": "lightbulb", "SpriteDraw": "file-media", "MeshDraw": "symbol-structure" } }).to_string());
             View::Timeline(Box::new(app))
         }
         "machines" => {

@@ -402,6 +402,30 @@ pub fn register_components() {
     if let Err(err) = registry.add::<brush::BrushOverride>("BrushOverride") {
         log::warn!("BrushOverride: {err}");
     }
+    let icons = [
+        ("Collider", "shield"),
+        ("Collider2D", "primitive-square"),
+        ("KinematicBody", "rocket"),
+        ("NavGraph", "map"),
+        ("NavNode", "location"),
+        ("VoxelGrid", "symbol-method"), // a cube
+        ("PixelGrid", "table"),
+        ("Scene2D", "layout"),
+        ("Csg", "combine"),
+        ("Points", "circle-filled"), // a point, a line, a triangle
+        ("EdgeTopology", "symbol-interface"),
+        ("FaceTopology", "triangle-up"),
+        ("PointBrushes", "paintcan"),
+        ("EdgeBrushes", "edit"),
+        ("PointBvh", "list-tree"),
+        ("FaceBvh", "type-hierarchy-sub"),
+        ("BrushOverride", "replace"),
+    ];
+    for (name, icon) in icons {
+        if let Err(err) = registry.set_icon(name, icon) {
+            log::warn!("{name}: {err}");
+        }
+    }
     // Made while playing, and sent to others.
     let state = [registry.add_state::<KinematicMotion>("KinematicMotion"), registry.add_state::<SceneTime>("SceneTime"), registry.add_state::<TimelineEnd>("TimelineEnd"), registry.add_state::<NavEdge>("NavEdge")];
     state.into_iter().filter_map(Result::err).for_each(|err| log::warn!("{err}"));
