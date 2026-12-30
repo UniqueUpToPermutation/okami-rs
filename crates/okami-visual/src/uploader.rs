@@ -354,30 +354,44 @@ fn upload_texture(ctx: &RenderContext, contents: &Contents<Texture>) -> Result<w
 fn font_backend(ctx: &RenderContext, contents: &Contents<Font>) -> Result<FontBackend, String> {
     let (font, data) = (&*contents.front, &*contents.data);
     font.check(data)?;
+    let size = (font.width, font.height);
+    let bind_group = font_bind_group(ctx, size, wgpu::TextureFormat::Rgba8Unorm, &data.pixels, font.px_range);
+    Ok(FontBackend { layout: Arc::new(FontLayout::new(font.glyphs.clone(), font.line_height)), bind_group })
+}
+
+/// A font's atlas on the GPU, bound with its distance range
+/// (`RenderContext::font_layout`). `pixels` are distances, not colours: a
+/// `format` without sRGB conversion.
+pub(crate) fn font_bind_group(
+    ctx: &RenderContext,
+    (width, height): (u32, u32),
+    format: wgpu::TextureFormat,
+    pixels: &[u8],
+    px_range: f32,
+) -> wgpu::BindGroup {
     let gpu = ctx.gpu();
     let texture = gpu.device.create_texture_with_data(
         &gpu.queue,
         &wgpu::TextureDescriptor {
             label: Some("font atlas"),
-            size: wgpu::Extent3d { width: font.width, height: font.height, depth_or_array_layers: 1 },
+            size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            // Distances, not colours: no sRGB conversion.
-            format: wgpu::TextureFormat::Rgba8Unorm,
+            format,
             usage: wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
         },
         wgpu::util::TextureDataOrder::LayerMajor,
-        &data.pixels,
+        pixels,
     );
     let view = texture.create_view(&Default::default());
     let info = gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: Some("font info"),
-        contents: bytemuck::cast_slice(&[font.px_range, 0.0, 0.0, 0.0]),
+        contents: bytemuck::cast_slice(&[px_range, 0.0, 0.0, 0.0]),
         usage: wgpu::BufferUsages::UNIFORM,
     });
-    let bind_group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+    gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("font"),
         layout: &ctx.font_layout,
         entries: &[
@@ -385,8 +399,7 @@ fn font_backend(ctx: &RenderContext, contents: &Contents<Font>) -> Result<FontBa
             wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&ctx.font_sampler) },
             wgpu::BindGroupEntry { binding: 2, resource: info.as_entire_binding() },
         ],
-    });
-    Ok(FontBackend { layout: Arc::new(FontLayout::new(font.glyphs.clone(), font.line_height)), bind_group })
+    })
 }
 
 fn mesh_backend(ctx: &RenderContext, geometry: &MeshGeometry, mesh: &Mesh) -> Result<MeshBackend, String> {

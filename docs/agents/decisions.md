@@ -4783,3 +4783,16 @@ are the scene's own and stay as written.
 Owner: the name at the top of Properties looked ugly. It was a text box in a
 heading's size: the darkest thing in the panel, its text duller than the headers
 below. It now looks like a box only while edited.
+
+## 2026-12-30: Debug text
+
+Owner: debug drawing should write text, in the 3D scene or in 2D over
+everything. `text` and `text_in_world` are among a `DebugLayer`'s primitives
+(so depth-tested or on top); `SceneDraw::screen` is the 2D one, still a
+scene's, by the rule of 2026-12-24.
+
+- **A font of its own, baked in**, not a `Font` asset: debug text must work in a
+  project with no fonts, before anything has loaded. A monospace, so columns
+  line up. The MSDF's three channels are baked to one (corners a little
+  rounder, 132 KB instead of 512).
+- A debug console was asked for next, then dropped by the owner.
