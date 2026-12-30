@@ -49,7 +49,7 @@ pub struct EditedSceneState {
     /// There's a scene (read from its file, or a text given).
     open: bool,
     /// It's edited here, and VS Code told what it is; not a text VS Code
-    /// has and sends whole (`scene`, `components`).
+    /// has and sends whole (`scene`).
     ours: bool,
     /// Which of the tab's roots it shows: its scene's, or the play's.
     generation: u64,
@@ -251,13 +251,12 @@ impl ApplyEdits {
     /// values they set already.
     fn take_tools(&self, io: &Io, state: &mut EditedSceneState, checked: &mut Option<(Prefab, DynamicDelta)>, events: &[SceneEvent], at: &tools::At) -> Result<(), String> {
         let (indices, mades) = (io.read(self.indices), io.read(self.mades));
-        let mut track = None;
         // (Of a text of VS Code's: it writes the rest there itself.)
         let (mut there, mut rest) = (Vec::new(), Vec::new());
         for event in events {
             if state.ours {
-                if let Some(keyed) = tools::key(&state.scene, track.as_ref(), event, at) {
-                    track = Some(keyed);
+                if let Some(keyed) = tools::keys(&state.scene, event, at) {
+                    rest.extend(keyed);
                     continue;
                 }
                 rest.extend(tools::gone(&state.scene, event));
@@ -272,7 +271,6 @@ impl ApplyEdits {
             }
             there.extend(tools::values(&state.scene, event));
         }
-        rest.extend(track.map(|track| Change::SetPart { part: "track".into(), value: Some(track) }));
         let mut placed = (*state.placed).clone();
         placed.apply(&there)?;
         let step = TOOL_STEPS + state.tools;
@@ -603,10 +601,10 @@ impl Block for ApplyEdits {
                         }
                         continue;
                     }
-                    SceneCommand::Scene { text, .. } | SceneCommand::Components { text, .. } => {
-                        // A text VS Code has: the scene is it, its entities
+                    SceneCommand::Scene { text, path } => {
+                        // Given as text: the scene is it, its entities
                         // named by their places in it.
-                        if let SceneCommand::Scene { path: Some(path), .. } = command
+                        if let Some(path) = path
                             && state.path.as_ref() != Some(path)
                         {
                             state.path = Some(path.clone());

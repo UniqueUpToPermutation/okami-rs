@@ -62,16 +62,6 @@ class SceneSession {
     if (waiting) waiting.done(null);
   }
 
-  /** The scene's text (sceneCopy.js); empty: not opened. */
-  text() {
-    return this.copy ? this.copy.text() : "";
-  }
-
-  /** @param {number | null | undefined} id */
-  place(id) {
-    return this.copy ? this.copy.place(id) : -1;
-  }
-
   /** An event of the helper's. @param {any} event */
   event(event) {
     const waiting = this.waiting;
@@ -166,25 +156,6 @@ class SceneSession {
       EDIT_MS,
     );
     return same || answer?.type === "scene_changed";
-  }
-
-  /**
-   * Edit it as text: `make` is given {@link text} and returns it changed
-   * (null: not done). Null if it wasn't done; else the ids of the entities
-   * of the text it made, by place.
-   * @param {(text: string) => string | null} make @param {string} [key] @returns {Promise<number[] | null>}
-   */
-  async editText(make, key) {
-    /** @type {number[]} */
-    let ids = [];
-    const done = await this.edit((copy) => {
-      const after = make(copy.text());
-      if (after === null) return null;
-      const made = copy.changes(after);
-      ids = made.ids;
-      return made.changes;
-    }, key);
-    return done ? ids : null;
   }
 
   /** Paste `text`'s entities under `parent`: the ids of those at its top; null: not done. @param {string} text @param {number | null} parent @returns {Promise<number[] | null>} */

@@ -18,14 +18,14 @@
 //!   Shift+scroll pans; ⛶ fits the animation.
 //!
 //! The view only reads the text (with `toml` and okami-animation, which
-//! also samples values); every change is asked of the extension by kind,
-//! which makes it in the text (tools/okami-vscode/sceneText.js `editTrack`,
-//! `keyTrack`, `editAnimation`, `setFps`: the same code keys from
-//! Properties and the gizmo, into this animation):
+//! also samples values); `text` is the scene's own tracks and
+//! animations); every change is asked of the extension by kind, which passes
+//! it on to the scene editor's helper (okami-editor `scene::animations`: the
+//! same code keys from Properties and the gizmo, into this animation):
 //!
 //! ```text
 //! extension ──scene { file, text, time, animation } · clear──▶ Timeline
-//!           ◀──time { seconds, animation } · track_edit { edit } · key { animation, entity, field, time, value }
+//!           ◀──time { seconds, animation } · track_edit { edit } · key { edit }
 //!              · animation_edit { edit } · fps { fps } · undo · redo──
 //! ```
 //!
@@ -33,7 +33,9 @@
 //! extension sends the text again once it has them.
 
 use egui::{Align2, Color32, FontId, Pos2, Rect, RichText, Sense, Shape, Stroke, Ui, Vec2, pos2, vec2};
-use okami_animation::{Animation, Clip, DEFAULT_FPS, Interpolation, Key, MAIN, Part, Sample, TimelineSettings, Track, Tracks, Value as TrackValue, degrees_near};
+use okami_animation::{Animation, Clip, DEFAULT_FPS, Interpolation, Key, MAIN, Part, Sample, TimelineSettings, Track, Tracks, Value as TrackValue, degrees_near,
+    edit::{AnimationEdit, KeyEdit, TrackEdit, TrackEditKind},
+};
 use okami_ui::icons;
 use serde::{Deserialize, Serialize};
 
@@ -68,60 +70,6 @@ pub enum TimelineMessage {
     Unknown,
 }
 
-/// An edit of one track, as sceneText.js's `editTrack` takes it. `entity`
-/// and `field` say which track `track` (its index in the file) was, so an
-/// edit made against an older text is refused rather than misplaced.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct TrackEdit {
-    #[serde(flatten)]
-    pub kind: EditKind,
-    pub track: usize,
-    pub entity: String,
-    pub field: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum EditKind {
-    /// Key `key` moved or changed (what's `None` stays).
-    SetKey {
-        key: usize,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        time: Option<f32>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        value: Option<TrackValue>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        interpolation: Option<&'static str>,
-    },
-    /// A `Transform` track's key `key`: its part `part` set.
-    #[serde(rename = "set_key")]
-    SetPart { key: usize, part: &'static str, value: TrackValue },
-    DeleteKey { key: usize },
-    DeleteTrack,
-}
-
-/// An edit of an animation, as sceneText.js's `editAnimation` takes it.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum AnimationEdit {
-    Add { name: String },
-    /// Its settings (what's `None` stays; `length: Some(None)`: its last key).
-    // `Option<Option<f32>>`: absent (unchanged), `null` (auto) or a number.
-    Set {
-        name: String,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        length: Option<Option<f32>>,
-        #[serde(rename = "loop", skip_serializing_if = "Option::is_none")]
-        looping: Option<bool>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        autoplay: Option<bool>,
-    },
-    /// Its table and its tracks.
-    Rename { name: String, to: String },
-    /// Its table and its tracks.
-    Delete { name: String },
-}
-
 /// What the view asks of the extension.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -130,9 +78,7 @@ pub enum TimelineRequest {
     /// editor draws that animation there, and keys into it).
     Time { seconds: f32, animation: String },
     TrackEdit { edit: TrackEdit },
-    /// `value` keyed at `time` on `entity`'s `field` in `animation` (into
-    /// its track there, or a new one).
-    Key { animation: String, entity: String, field: String, time: f32, value: TrackValue },
+    Key { edit: KeyEdit },
     AnimationEdit { edit: AnimationEdit },
     /// The scene's frame rate (`[timeline] fps`).
     Fps { fps: f32 },
@@ -430,7 +376,7 @@ impl TimelineApp {
     }
 
     /// Ask for `kind` on track `track`.
-    fn edit(&mut self, track: usize, kind: EditKind) {
+    fn edit(&mut self, track: usize, kind: TrackEditKind) {
         let Some(row) = self.rows.get(track) else { return };
         let edit = TrackEdit { kind, track, entity: row.entity.clone(), field: row.field.clone() };
         self.post(&TimelineRequest::TrackEdit { edit });
@@ -480,14 +426,13 @@ impl TimelineApp {
     }
 
     /// Key track `track`'s own value at `time` (a key where there was
-    /// none). A `Transform`'s: one part is asked for, and the extension
-    /// keys the whole Transform with it (sceneText.js `keyPose`), as one
-    /// edit.
+    /// none). A `Transform`'s: one part is asked for, and the helper
+    /// keys the whole Transform with it, as one edit.
     fn key_at(&mut self, track: usize, time: f32) {
         let Some(row) = self.rows.get(track) else { return };
         let Ok(t) = &row.track else { return };
         let Some((_, field, value)) = self.keyable_at(t, time).into_iter().next() else { return };
-        let request = TimelineRequest::Key { animation: row.animation.clone(), entity: row.entity.clone(), field, time, value };
+        let request = TimelineRequest::Key { edit: KeyEdit { animation: row.animation.clone(), entity: row.entity.clone(), field, time, value } };
         self.post(&request);
     }
 
@@ -592,7 +537,7 @@ impl TimelineApp {
             self.set_time(frame / self.fps);
         }
         if delete && let (Some(track), Some(key)) = (self.track, self.key) {
-            self.edit(track, EditKind::DeleteKey { key });
+            self.edit(track, TrackEditKind::DeleteKey { key });
             self.key = None;
         }
     }
@@ -757,7 +702,7 @@ impl TimelineApp {
         if (response.changed() && !response.dragged()) || response.drag_stopped() {
             let time = self.selected_track().and_then(|t| t.keys.get(k)).map_or(time, |key| key.time);
             self.reselect = Some((track, time));
-            self.edit(track, EditKind::SetKey { key: k, time: Some(time), value: None, interpolation: None });
+            self.edit(track, TrackEditKind::SetKey { key: k, time: Some(time), value: None, part: None, interpolation: None });
         }
         let Some(t) = self.selected_track().cloned() else { return };
         for part in Part::ALL {
@@ -773,7 +718,7 @@ impl TimelineApp {
                     self.set_key_local(track, k, |key| {
                         key.set_part(part, Some(value));
                     });
-                    self.edit(track, EditKind::SetKey { key: k, time: None, value: Some(value), interpolation: None });
+                    self.edit(track, TrackEditKind::SetKey { key: k, time: None, value: Some(value), part: None, interpolation: None });
                 }
                 continue;
             }
@@ -800,8 +745,8 @@ impl TimelineApp {
                 self.value_edit = None;
                 if let Some(value) = TrackValue::from_slice(&values) {
                     let kind = match part {
-                        Part::Value => EditKind::SetKey { key: k, time: None, value: Some(value), interpolation: None },
-                        _ => EditKind::SetPart { key: k, part: part.word(), value },
+                        Part::Value => TrackEditKind::SetKey { key: k, time: None, value: Some(value), part: None, interpolation: None },
+                        _ => TrackEditKind::SetKey { key: k, time: None, value: Some(value), part: Some(part), interpolation: None },
                     };
                     self.edit(track, kind);
                 }
@@ -826,10 +771,10 @@ impl TimelineApp {
         }));
         if let Some(way) = picked {
             self.set_key_local(track, k, |key| key.interpolation = way);
-            self.edit(track, EditKind::SetKey { key: k, time: None, value: None, interpolation: Some(way.word()) });
+            self.edit(track, TrackEditKind::SetKey { key: k, time: None, value: None, part: None, interpolation: Some(way) });
         }
         if ui.button(icons::TRASH.to_string()).on_hover_text("Delete this key (Delete)").clicked() {
-            self.edit(track, EditKind::DeleteKey { key: k });
+            self.edit(track, TrackEditKind::DeleteKey { key: k });
             self.key = None;
         }
     }
@@ -1032,7 +977,7 @@ impl TimelineApp {
                 .layout(egui::Layout::right_to_left(egui::Align::Center)),
         );
         if child.small_button(icons::TRASH.to_string()).on_hover_text("Delete this track").clicked() {
-            self.edit(i, EditKind::DeleteTrack);
+            self.edit(i, TrackEditKind::DeleteTrack);
         }
         child.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
             ui.add_space(12.0);
@@ -1126,7 +1071,7 @@ impl TimelineApp {
             {
                 self.set_key_local(i, k, |key| key.time = drag.time);
                 self.reselect = Some((i, drag.time));
-                self.edit(i, EditKind::SetKey { key: k, time: Some(drag.time), value: None, interpolation: None });
+                self.edit(i, TrackEditKind::SetKey { key: k, time: Some(drag.time), value: None, part: None, interpolation: None });
             }
             let response = response.on_hover_text(format!(
                 "{} (frame {}) · {} · {}",
@@ -1338,8 +1283,8 @@ keys = [{ time = 1, value = 3 }, { time = 0.5, value = 1 }]
         app.receive(&scene(SCENE, 0.0));
         app.pick("bounce".into());
         app.take_outgoing();
-        app.edit(0, EditKind::SetKey { key: 1, time: Some(1.5), value: None, interpolation: None });
-        app.edit(0, EditKind::SetPart { key: 1, part: "rotation_degrees", value: TrackValue::vector(&[0.0, 45.0, 0.0]).unwrap() });
+        app.edit(0, TrackEditKind::SetKey { key: 1, time: Some(1.5), value: None, part: None, interpolation: None });
+        app.edit(0, TrackEditKind::SetKey { key: 1, time: None, value: TrackValue::vector(&[0.0, 45.0, 0.0]), part: Some(Part::Rotation), interpolation: None });
         app.key_at(0, 1.0);
         app.set_time(0.25);
         app.edit_animation(AnimationEdit::Set { name: "bounce".into(), length: Some(None), looping: Some(false), autoplay: None });
@@ -1349,9 +1294,9 @@ keys = [{ time = 1, value = 3 }, { time = 0.5, value = 1 }]
             app.take_outgoing(),
             [
                 r#"{"type":"track_edit","edit":{"kind":"set_key","key":1,"time":1.5,"track":0,"entity":"cube","field":"Transform"}}"#,
-                r#"{"type":"track_edit","edit":{"kind":"set_key","key":1,"part":"rotation_degrees","value":[0.0,45.0,0.0],"track":0,"entity":"cube","field":"Transform"}}"#,
-                // A Transform keyed: one part, as it is there; the extension adds the rest.
-                r#"{"type":"key","animation":"bounce","entity":"cube","field":"Transform.translation","time":1.0,"value":[0.0,0.5,0.0]}"#,
+                r#"{"type":"track_edit","edit":{"kind":"set_key","key":1,"value":[0.0,45.0,0.0],"part":"rotation_degrees","track":0,"entity":"cube","field":"Transform"}}"#,
+                // A Transform keyed: one part, as it is there; the helper adds the rest.
+                r#"{"type":"key","edit":{"animation":"bounce","entity":"cube","field":"Transform.translation","time":1.0,"value":[0.0,0.5,0.0]}}"#,
                 r#"{"type":"time","seconds":0.25,"animation":"bounce"}"#,
                 r#"{"type":"animation_edit","edit":{"kind":"set","name":"bounce","length":null,"loop":false}}"#,
                 r#"{"type":"animation_edit","edit":{"kind":"rename","name":"bounce","to":"hop"}}"#,

@@ -5,7 +5,7 @@
 // and prefabs, the ones placed lately first (this window's project:
 // workspaceState), then the content folder's others. What's picked is
 // placed on the ground under the click, as a drop is (`place` → `placed`,
-// sceneText.addAt).
+// sceneEdits.addAt).
 "use strict";
 
 const fs = require("fs");
@@ -26,7 +26,7 @@ const SKIP = new Set(["node_modules", "target"]);
 
 /**
  * What Add Entity makes, besides prefabs: the menu's label and
- * `sceneText.addAt`'s `what`, or a submenu of such (`items`).
+ * `sceneEdits.addAt`'s `what`, or a submenu of such (`items`).
  * @type {{ label: string, what?: string, items?: { what: string, label: string }[] }[]}
  */
 const KINDS = [

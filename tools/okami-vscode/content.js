@@ -187,7 +187,7 @@ function gameThumbnailsStale(out) {
 
 /**
  * Draw the scenes' thumbnails with the project's app (`run`:
- * sceneText.helperRun), `OKAMI_THUMBNAILS` set: every scene as the game
+ * helperRun), `OKAMI_THUMBNAILS` set: every scene as the game
  * draws it, brushes and all. `OKAMI_EDITOR` too, and no stdin: an app from
  * before the mode starts as the scene editor's helper and quits at once,
  * never as the game.

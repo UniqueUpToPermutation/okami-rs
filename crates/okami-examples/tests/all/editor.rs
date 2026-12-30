@@ -1162,9 +1162,9 @@ fn default_material(session: &mut Session) {
 
 /// An edit of components (`components`) is put on the entities there are:
 /// nothing is made again, and what follows from them (an icon, an animated
-/// value) follows. What can't be is the scene made again from the text.
+/// value) follows.
 fn components_are_put_on_their_entities(session: &mut Session) {
-    use okami_protocol::scene::ComponentEdit;
+    use okami_protocol::scene::EditChange;
     use okami_visual::{Transform, glam::Vec3, sprite::SpriteDraw, static_mesh::MeshDraw};
 
     let scene = |cube: &str, light: &str, slider: &str| {
@@ -1183,22 +1183,21 @@ fn components_are_put_on_their_entities(session: &mut Session) {
     session.render().unwrap();
     let all = |s: &Session| (0..4).map(|i| s.entity(i).unwrap()).collect::<Vec<_>>();
     let before = all(session);
-    let edit = |entity, component: &str, value: Option<&str>| ComponentEdit {
-        entity,
-        component: component.into(),
-        value: value.map(str::to_owned),
+    let edit = |entity, component: &str, value: Option<&str>| match value {
+        Some(value) => EditChange::Set { entity, component: component.into(), value: value.into() },
+        None => EditChange::Remove { entity, component: component.into() },
     };
-    let send = |s: &mut Session, text: &str, components: Vec<ComponentEdit>| {
-        let said = s.command(SceneCommand::Components { text: text.into(), components });
+    let mut step = 0;
+    let mut send = |s: &mut Session, changes: Vec<EditChange>| {
+        step += 1;
+        let said = s.command(SceneCommand::Edit { step, changes });
         (0..3).for_each(|_| drop(s.render().unwrap()));
         said
     };
 
-    let blue_lamp = lamp.replace("[1, 0, 0]", "[0, 0, 1]");
-    let edited = scene(&green, &blue_lamp, "scale = 2");
     let light = edit(2, "Light", Some("color = [0, 0, 1]"));
-    let said = send(session, &edited, vec![edit(1, "MeshDraw", Some(&green)), light, edit(3, "Transform", Some("scale = 2"))]);
-    assert!(said.contains(&SceneEvent::Loaded { entities: 4 }), "{said:?}");
+    let said = send(session, vec![edit(1, "MeshDraw", Some(&green)), light, edit(3, "Transform", Some("scale = 2"))]);
+    assert!(!said.iter().any(|e| matches!(e, SceneEvent::Refused { .. })), "{said:?}");
     assert_eq!(all(session), before, "the same entities");
     {
         let world = session.world();
@@ -1209,12 +1208,11 @@ fn components_are_put_on_their_entities(session: &mut Session) {
     }
 
     // One that doesn't load: said, and nothing changes.
-    let wrong = scene(&mesh("\"green\""), &blue_lamp, "scale = 2");
-    let said = send(session, &wrong, vec![edit(1, "MeshDraw", Some(&mesh("\"green\"")))]);
-    assert!(matches!(&said[..], [SceneEvent::Error { message }] if message.contains("cube")), "{said:?}");
+    let said = send(session, vec![edit(1, "MeshDraw", Some(&mesh("\"green\"")))]);
+    assert!(said.iter().any(|e| matches!(e, SceneEvent::Refused { message } if message.contains("cube"))), "{said:?}");
     assert_eq!(all(session), before);
 
-    // Played: what's on screen, from the text kept; and after it.
+    // Played: what's on screen, the scene as edited; and after it.
     let color = |s: &Session| s.world().get::<MeshDraw>(s.entity(1).unwrap()).unwrap().color.to_array();
     assert!(session.play());
     session.stop_play();
@@ -1223,8 +1221,7 @@ fn components_are_put_on_their_entities(session: &mut Session) {
 
     // Taken away: off its entity, with its icon; nothing is made again.
     let before = all(session);
-    let dark = scene(&green, "[entity.Transform]\n", "scale = 2");
-    send(session, &dark, vec![edit(2, "Light", None)]);
+    send(session, vec![edit(2, "Light", None)]);
     let after = all(session);
     assert_eq!(after, before);
     assert!(session.world().get::<SpriteDraw>(after[2]).is_none());

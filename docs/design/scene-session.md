@@ -1,8 +1,9 @@
 # Design: the editor holds the scene
 
-**Status:** steps 1 to 3 built, and ▶ and ■ of step 4 (2026-12-29), tested in the repository but not yet tried by hand in VS Code: the helper's blocks
-(`tests/all/scene_session.rs` in okami-examples), the `CustomDocument`, the panels. Next: `sceneText.js` deleted. Replaces decision E5 of [scene-editor.md](scene-editor.md) ("the `.scene.toml` is the
-truth") while a scene is open, and `SceneCommand::Scene`/`Components` with their `text`.
+**Status:** built (2026-12-29): the helper's blocks
+(`tests/all/scene_session.rs` in okami-examples), the `CustomDocument`, the panels, `sceneText.js` deleted. Replaces decision E5 of [scene-editor.md](scene-editor.md) ("the `.scene.toml` is the
+truth") while a scene is open, and the commands that sent the text (`SceneCommand::Scene` is left for the scene
+thumbnails and tests).
 
 ## Owner's brief (2026-12-29)
 
@@ -88,7 +89,7 @@ Undoing puts them back through the same code as an edit, and keeps what it repla
 | Timeline, State Machines, Behaviours | Tracks, animations, machines, behaviour graphs, as data |
 | Copy, paste, duplicate | `copy` answers a scene as TOML for the clipboard; `paste` takes one |
 
-`sceneText.js` (2,700 lines editing TOML by lines) goes, and the panels' own copies of the text. The content browser still reads
+`sceneText.js` (2,700 lines editing TOML by lines) went, and the panels' own copies of the text. The content browser still reads
 saved files.
 
 ## 7. Saving
@@ -116,15 +117,16 @@ So while playing the world has both. Blocks don't notice: queries leave the edit
 
 ## 10. Steps
 
-**As built,** VS Code still works out some edits itself (Properties' values, faces, tracks, machines, behaviours): `sceneCopy.js` lays the scene
-out as TOML when asked, sceneText.js or a view edits that, and what differs is sent as `edit`. It goes with `sceneText.js` in step 4,
-those edits becoming the helper's.
+**As built,** what an edit needs the whole scene for is the helper's: `key`, `track`, `animation`, `fps` and `machine` changes, beside those
+on entities and components. The rest VS Code says with the plain changes (`set_field`, `set`, `spawn`), made from its copy:
+Properties, faces, drops (`sceneEdits.js`), and the Behaviours view, which works out its own (`set_part` of `behaviours`).
+The three views are given the scene's own tables as text, which they read (`partsText`); no text of the scene is made.
 
 1. `scene files`, `SceneId`, `Authored`, `apply edits` for entities and components, `describe scene`, saving; the scene as a
    `CustomDocument`; the Scene panel, Properties, gizmo and tools on it; undo. (Undo comes with the first step: a `CustomDocument` has none of
    its own, so Ctrl+Z would be gone until then.)
 2. Tracks, animations, machines and behaviours; their three views.
 3. Prefabs, grids and overrides made again alone. Nothing makes the scene again: the hidden swap and the emitters' hand-over go. **Built.**
-4. ▶ and ■ without making the scene again (§8): **built**. `sceneText.js` deleted: to do.
+4. ▶ and ■ without making the scene again (§8): **built**. `sceneText.js` deleted: **built**.
 
 Until step 2 the Timeline, State Machines and Behaviours would have nothing to edit, so 1 and 2 are merged together.

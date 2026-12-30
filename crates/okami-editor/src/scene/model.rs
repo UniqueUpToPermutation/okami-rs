@@ -2,7 +2,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use okami_animation::edit::{AnimationEdit, KeyEdit, MachineEdit, TrackEdit};
 use toml::{Table, Value};
+
+use super::{animations, machines, text_of};
 
 /// An entity's number in its scene, for as long as the scene is open: its
 /// place in the file when it was read, or the next free one. Never
@@ -54,6 +57,7 @@ pub enum Change {
     /// One value of a component: `path`, the keys down to it. `None`: not
     /// written any more, so the component's default.
     SetField { entity: SceneId, component: String, path: Vec<String>, value: Option<Value> },
+    /// With the tracks animating it.
     Remove { entity: SceneId, component: String },
     Spawn(NewEntity),
     /// The entity and everything under it, with their tracks.
@@ -64,6 +68,12 @@ pub enum Change {
     /// A table of the scene's own (`track`, `behaviours`, `generators`...),
     /// all of it. `None`: none.
     SetPart { part: String, value: Option<Value> },
+    Key(KeyEdit),
+    Track(TrackEdit),
+    Animation(AnimationEdit),
+    /// The frame rate keys snap to.
+    Fps(f32),
+    Machine(MachineEdit),
     /// Another state of the scene, whole (its file, changed on disk).
     Replace(Box<SceneModel>),
 }
@@ -259,7 +269,9 @@ impl SceneModel {
                     None => {
                         let at = at.unwrap_or(usize::MAX).min(entity.components.len());
                         entity.components.insert(at, (component.clone(), value.clone()));
-                        Change::Remove { entity: id, component: component.clone() }
+                        // (Tracks of it are left as they were.)
+                        let tracks = self.parts.get("track").cloned().map(|value| Change::SetPart { part: "track".into(), value: Some(value) });
+                        return Ok([Change::Remove { entity: id, component: component.clone() }].into_iter().chain(tracks).collect());
                     }
                 };
                 Ok(vec![undo])
@@ -273,7 +285,13 @@ impl SceneModel {
                 let entity = self.get_mut(*id)?;
                 let at = entity.place(component).ok_or_else(|| format!("{} has no {component}", who(*id, entity)))?;
                 let (component, value) = entity.components.remove(at);
-                Ok(vec![Change::Set { entity: *id, component, value, at: Some(at) }])
+                let name = entity.name.clone();
+                let mut undo = vec![Change::Set { entity: *id, component: component.clone(), value, at: Some(at) }];
+                undo.extend(self.drop_tracks(|track| {
+                    let field = text_of(track, "field").unwrap_or_default();
+                    name.is_some() && text_of(track, "entity") == name.as_deref() && field.split('.').next() == Some(&component)
+                })?);
+                Ok(undo)
             }
             Change::Spawn(new) => self.spawn(new),
             Change::Despawn(id) => self.despawn(*id),
@@ -291,6 +309,11 @@ impl SceneModel {
                 undo.extend(self.name_parent(*parent)?);
                 Ok(undo)
             }
+            Change::Key(edit) => self.edit_parts(|scene, parts| animations::key(scene, parts, edit)),
+            Change::Track(edit) => self.edit_parts(|_, parts| animations::track(parts, edit)),
+            Change::Animation(edit) => self.edit_parts(|_, parts| animations::animation(parts, edit)),
+            Change::Fps(fps) => self.edit_parts(|_, parts| animations::fps(parts, *fps)),
+            Change::Machine(edit) => self.edit_parts(|_, parts| machines::edit(parts, edit)),
             Change::Replace(scene) => {
                 let next = self.next.max(scene.next);
                 let old = std::mem::replace(self, SceneModel { next, ..(**scene).clone() });
@@ -361,13 +384,32 @@ impl SceneModel {
             undo.insert(0, Change::Spawn(NewEntity { id: Some(e), entity, before }));
         }
         undo.extend(parents);
-        let of_theirs = |track: &Value| track.get("entity").and_then(Value::as_str).is_some_and(|e| names.contains(e));
-        if let Some(Value::Array(tracks)) = self.parts.get("track")
-            && tracks.iter().any(of_theirs)
-        {
-            let kept: Vec<Value> = tracks.iter().filter(|t| !of_theirs(t)).cloned().collect();
-            let value = (!kept.is_empty()).then_some(Value::Array(kept));
-            undo.extend(self.change(&Change::SetPart { part: "track".into(), value })?);
+        undo.extend(self.drop_tracks(|track| text_of(track, "entity").is_some_and(|e| names.contains(e)))?);
+        Ok(undo)
+    }
+
+    /// The scene without the tracks `gone` says; what undoes it.
+    fn drop_tracks(&mut self, gone: impl Fn(&Value) -> bool) -> Result<Vec<Change>, String> {
+        let Some(Value::Array(tracks)) = self.parts.get("track").filter(|t| t.as_array().is_some_and(|t| t.iter().any(&gone))) else {
+            return Ok(Vec::new());
+        };
+        let kept: Vec<Value> = tracks.iter().filter(|t| !gone(t)).cloned().collect();
+        self.change(&Change::SetPart { part: "track".into(), value: (!kept.is_empty()).then_some(Value::Array(kept)) })
+    }
+
+    /// Do `edit` to the scene's own tables (a list left empty isn't there);
+    /// what undoes it.
+    fn edit_parts(&mut self, edit: impl FnOnce(&Self, &mut Table) -> Result<(), String>) -> Result<Vec<Change>, String> {
+        let mut parts = self.parts.clone();
+        edit(self, &mut parts)?;
+        parts.retain(|_, part| part.as_array().is_none_or(|list| !list.is_empty()));
+        let names: BTreeSet<String> = self.parts.keys().chain(parts.keys()).cloned().collect();
+        let mut undo = Vec::new();
+        for part in names {
+            if self.parts.get(&part) != parts.get(&part) {
+                let value = parts.remove(&part);
+                undo.extend(self.change(&Change::SetPart { part, value })?);
+            }
         }
         Ok(undo)
     }

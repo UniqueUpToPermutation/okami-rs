@@ -29,7 +29,7 @@ const properties = require("./propertiesView");
 const sharedHelper = require("./sharedHelper");
 const { webviewHtml } = require("./webviewHtml");
 const brushTypes = require("./brushTypes");
-const { helperRun } = require("./sceneText");
+const { helperRun } = require("./helperRun");
 
 /** The custom editor's view type (package.json `customEditors`). */
 const VIEW_TYPE = "okami.inspector";

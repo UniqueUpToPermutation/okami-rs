@@ -4632,3 +4632,14 @@ Reverses materials.md's M7 for functions ([materials](../design/materials.md) §
 - Nothing is made again on ■: the entities, the undo list and the emitters' particles go on. It costs the scene's memory twice while playing.
 - The emitters' hand-over (`ParticlePrep` giving a gone emitter's particles to the nearest new one) is gone: an edit changes the emitter there is.
 - Tests that look through the world while playing find both scenes: `Session::all::<T>()` gives the play's.
+
+## sceneText.js is gone: edits are the helper's messages (2026-12-29)
+
+- **What needs the scene to work out became messages** (keys, tracks, animations, state machines), one per kind of edit, made in
+  okami-editor; what doesn't is said with the changes there are already (a value: `set_field`). Rather than a message for every button.
+- The views' edit types live in okami-animation (`edit.rs`), so the views, the protocol and the helper share them.
+- **The extension no longer samples tracks** (pose.js gone): the helper runs whenever a scene is open.
+- **The gizmo keys the whole Transform** of an animated entity, as the Timeline does (one drag had keyed only the parts moved).
+- **The Behaviours view works out its own changes** from a `revision` of the scene, refused if it's no longer that one: its edits are
+  rewrites of a graph, which the view alone understands.
+- `SceneCommand::Components` is gone; `Scene { text }` stays for the thumbnails' driver and tests.

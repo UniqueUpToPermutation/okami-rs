@@ -174,8 +174,7 @@ okami-preview's, made generic over the commands (owner, 2026-12-05:
   within 1.5 units of it: from Home it would cover everything. The component itself draws nothing: not in the
   game, nor while the scene plays. A scene that draws nothing else has its
   icons as its thumbnail.
-- **Edits** (owner, 2026-12-29): one that changed only components is sent as those (`components`; `sceneText.componentEdits` compares
-  the text with the last sent, whoever edited it) and put on their entities; any other is the whole text (`scene`), made again.
+- **Edits** (owner, 2026-12-29) are messages to the helper, which holds the scene: [scene-session.md](scene-session.md).
 - **Frames:** as okami-preview's (JPEG, at most two in flight, up to 60 a
   second), at the viewport's size (`resize { width, height }`:
   `OffscreenTarget::resize`, so the GPU's copies of assets survive it).

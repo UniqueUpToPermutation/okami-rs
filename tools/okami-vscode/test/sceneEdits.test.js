@@ -1,0 +1,143 @@
+// @ts-nocheck
+// `npm test`: what an edit made in the scene editor's views asks of the
+// helper (sceneEdits.js).
+"use strict";
+
+const test = require("node:test");
+const assert = require("node:assert");
+const { SceneCopy } = require("../sceneCopy");
+const edits = require("../sceneEdits");
+
+const FILE = "scenes/main.scene.toml";
+const FLOOR = 'faces = { top = { type = "material", material = "#tiles.material", uv = { scale = 2.0 } }, left = { type = "lamp", color = [1, 0.5, 0.2] } }';
+const COPY = new SceneCopy({
+  entities: [
+    { id: 0, name: "cube", components: [{ name: "Transform", text: "translation = [0.0, 0.0, 0.0]" }, { name: "MeshDraw", text: 'mesh = "#cube.mesh"\nmaterial = "#cube.material"' }] },
+    { id: 1, name: "sun", components: [{ name: "Light", text: "intensity = 2" }] },
+    { id: 2, components: [{ name: "Light", text: "" }] },
+    { id: 3, name: "grid", components: [{ name: "VoxelGrid", text: "" }] },
+    { id: 4, name: "top (0, 0, 0)", parent: 3, components: [{ name: "BrushOverride", text: 'cell = [0, 0, 0]\nname = "top"' }] },
+    { id: 5, name: "room", components: [{ name: "Csg", text: "" }] },
+    { id: 6, name: "floor", parent: 5, components: [{ name: "CsgShape", text: FLOOR }] },
+    { id: 9, name: "fire", components: [{ name: "ParticleEmitter", text: 'particles = "a.particles.toml"\nvalues = { heat = 1.0 }' }] },
+  ],
+  parts: {
+    track: '[[track]]\nentity = "sun"\nfield = "Light.intensity"\nkeys = [{ time = 0, value = 2 }]\n',
+    behaviours: "[behaviours.door.variables]\nspeed = 1.0\n",
+  },
+});
+const CONTEXT = {
+  animation: "main",
+  time: 1.5,
+  defaults: { Light: [{ field: "range", value: "10.0" }] },
+  effects: { "a.particles.toml": { rate: "1.0", values: [{ field: "heat", value: "1.0" }] } },
+  brush: [],
+  firstEffect: () => "b.particles.toml",
+  face: null,
+};
+const change = (id, c, context = {}) => edits.propertyChange(COPY, id, c, { ...CONTEXT, ...context });
+const field = (entity, component, path, value) => ({ change: "set_field", entity, component, path, ...(value === undefined ? {} : { value }) });
+
+test("a value set is written like the one it replaces, or its default; taken out; keyed if it's animated", () => {
+  const set = (id, component, key, value) => change(id, { kind: "set", component, key, value });
+  assert.deepEqual(set(0, "Transform", "translation", [1, 2, 3]), [field(0, "Transform", ["translation"], "[1.0, 2.0, 3.0]")]);
+  assert.deepEqual(set(1, "Light", "range", 5), [field(1, "Light", ["range"], "5.0")]);
+  assert.deepEqual(set(1, "Collider", "mask", null), [field(1, "Collider", ["mask"])]);
+  assert.equal(set(0, "Transform", "translation", { a: 1 }), null);
+  const edit = { animation: "main", entity: "sun", field: "Light.intensity", time: 1.5, value: 3 };
+  assert.deepEqual(set(1, "Light", "intensity", 3), [{ change: "key", edit }]);
+  assert.deepEqual(change(1, { kind: "set", component: "Light", key: "intensity", value: 3 }, { animation: "other" }), [field(1, "Light", ["intensity"], "3")]);
+  assert.deepEqual(change(1, { kind: "key", component: "Light", key: "range", value: 3 }), [{ change: "key", edit: { ...edit, field: "Light.range" } }]);
+  assert.ok("error" in change(2, { kind: "key", component: "Light", key: "range", value: 3 }), "tracks name their entity");
+  assert.equal(set(8, "Light", "range", 5), null, "no such entity");
+  // A setting of an effect: one of its `values`, the others left.
+  assert.deepEqual(set(9, "ParticleEmitter", "values.heat", 2), [field(9, "ParticleEmitter", ["values", "heat"], "2.0")]);
+  assert.deepEqual(set(9, "ParticleEmitter", "values.heat", null), [field(9, "ParticleEmitter", ["values", "heat"])]);
+});
+
+test("components added and taken away, an entity renamed, its behaviours", () => {
+  const add = (id, component) => change(id, { kind: "add_component", component });
+  assert.deepEqual(add(0, "Orbit"), [{ change: "set", entity: 0, component: "Orbit", value: "" }]);
+  assert.deepEqual(add(0, "ParticleEmitter"), [{ change: "set", entity: 0, component: "ParticleEmitter", value: 'particles = "b.particles.toml"' }]);
+  assert.ok("error" in add(0, "MeshDraw"), "it has one");
+  assert.deepEqual(change(1, { kind: "remove_component", component: "Light" }), [{ change: "remove", entity: 1, component: "Light" }]);
+  assert.equal(change(1, { kind: "remove_component", component: "Nope" }), null);
+  assert.deepEqual(change(0, { kind: "rename", name: " box " }), [{ change: "rename", entity: 0, name: "box" }]);
+  assert.ok("error" in change(0, { kind: "rename", name: "sun" }) && "error" in change(0, { kind: "rename", name: " " }));
+  const runs = [{ graph: "door", values: { speed: 3 } }, { graph: "blink" }];
+  const value = 'run = [{ graph = "door", speed = 3.0 }, { graph = "blink" }]';
+  assert.deepEqual(change(0, { kind: "behaviours", runs }), [{ change: "set", entity: 0, component: "Behaviour", value }]);
+  assert.deepEqual(change(0, { kind: "behaviours", runs: [] })[0].value, "run = []");
+});
+
+test("an override's component from its brush is copied whole, then changed", () => {
+  const brush = [{ name: "Tile", text: 'paint = "white"\nheight = 1.0' }];
+  const copied = { change: "set", entity: 4, component: "Tile", value: brush[0].text };
+  assert.deepEqual(change(4, { kind: "set", component: "Tile", key: "height", value: 2 }, { brush }), [copied, field(4, "Tile", ["height"], "2.0")]);
+  assert.ok("error" in change(4, { kind: "remove_component", component: "Tile" }, { brush }));
+});
+
+test("what a brush made gets an override under its grid, with what's edited", () => {
+  const components = [{ name: "Transform", text: "translation = [0.5, 1, 0.5]" }, { name: "Tile", text: 'paint = "white"\ngoal = "none"' }];
+  const made = { grid: 3, cell: [0, 0, 0], name: "top" };
+  const asked = (c, which = made) => edits.madeChange(COPY, which, components, c, CONTEXT);
+  const which = { name: "BrushOverride", text: 'cell = [0, 0, 0]\nname = "top"' };
+  const spawn = { change: "spawn", id: 10, name: "top (0, 0, 0) 2", parent: 3, components: [which, components[1]] };
+  assert.deepEqual(asked({ kind: "set", component: "Tile", key: "paint", value: "red" }), [spawn, field(10, "Tile", ["paint"], '"red"')]);
+  assert.deepEqual(asked({ kind: "key", component: "Tile", key: "size", value: 1 })[1].edit.entity, "top (0, 0, 0) 2");
+  assert.deepEqual(asked({ kind: "rename", name: "lid" }), [{ ...spawn, name: "lid", components: [which] }]);
+  assert.ok("error" in asked({ kind: "remove_component", component: "Tile" }));
+  const maze = asked({ kind: "add_component", component: "Light" }, { grid: 3, chunk: [0, 0, 1], generator: "maze", name: "wall.3" });
+  assert.deepEqual(maze[0].components, [{ name: "BrushOverride", text: 'chunk = [0, 0, 1]\ngenerator = "maze"\nname = "wall.3"' }]);
+  assert.equal(asked({ kind: "add_component", component: "Light" }, { ...made, grid: 7 }), null, "no grid");
+});
+
+test("dropping assets: a scene or mesh placed as a new entity, a material onto one", () => {
+  const drop = (kind, path, entity = null, face = null) => edits.dropAsset(COPY, { kind, path, point: [1, 0, -2.00004], entity, file: FILE, face });
+  const placed = (made) => {
+    assert.deepEqual([made.select, made.changes.length], [10, 1]);
+    const [{ change, id, name, components }] = made.changes;
+    assert.deepEqual([change, id, components[0]], ["spawn", 10, { name: "Transform", text: "translation = [1, 0, -2]" }]);
+    return [name, components[1].name, components[1].text];
+  };
+  assert.deepEqual(placed(drop("scene", "props/lamp.scene.toml")), ["lamp", "PrefabInstance", 'prefab = "props/lamp.scene.toml"']);
+  assert.deepEqual(placed(drop("mesh", `${FILE}#rock.mesh`)), ["rock", "MeshDraw", 'mesh = "#rock.mesh"'], "this scene's own output");
+  assert.deepEqual(placed(drop("mesh", "lib/rocks.gen.toml#cube.mesh")), ["cube 2", "MeshDraw", 'mesh = "lib/rocks.gen.toml#cube.mesh"']);
+  // A material: onto the entity under the pointer, if it draws a mesh.
+  assert.deepEqual(drop("material", "moss.material.toml", 0), { changes: [field(0, "MeshDraw", ["material"], '"moss.material.toml"')], select: 0 });
+  for (const refused of [drop("material", "moss.material.toml", 1), drop("material", "moss.material.toml"), drop("scene", FILE), drop("texture", "t.png")]) {
+    assert.ok("error" in refused);
+  }
+  // On a CSG face: its brush, its uv kept; one of another type's, replaced.
+  const top = '{ type = "material", material = "moss.material.toml", uv = { scale = 2 } }';
+  assert.deepEqual(drop("material", "moss.material.toml", 6, "top"), { changes: [field(6, "CsgShape", ["faces", "top"], top)], select: 6 });
+  assert.equal(drop("material", "moss.material.toml", 6, "left").changes[0].value, '{ type = "material", material = "moss.material.toml" }');
+  assert.ok("error" in drop("material", "moss.material.toml", 6), "the floor draws no mesh of its own");
+});
+
+test("a face's fields: a brush made, its properties set inside tables, its type changed or taken away", () => {
+  const set = (face, key, value) => change(5, { kind: "set", component: `Face: ${face}`, key, value }, { face: { entity: 6, face } });
+  const at = (...path) => ["faces", ...path];
+  assert.deepEqual(set("bottom", "uv.rotation", 90), [field(6, "CsgShape", at("bottom"), '{ type = "material" }'), field(6, "CsgShape", at("bottom", "uv", "rotation"), "90")]);
+  assert.deepEqual(set("top", "uv.offset", [0.5, 0]), [field(6, "CsgShape", at("top", "uv", "offset"), "[0.5, 0]")]);
+  assert.deepEqual(set("top", "uv.scale", null), [field(6, "CsgShape", at("top", "uv", "scale"))]);
+  assert.deepEqual(set("top", "type", "lamp"), [field(6, "CsgShape", at("top"), '{ type = "lamp" }')]);
+  assert.deepEqual(set("top", "type", "material"), [], "the same: nothing to do");
+  assert.deepEqual(set("top", "type", "object"), [field(6, "CsgShape", at("top"))]);
+  assert.deepEqual(change(6, { kind: "remove_component", component: "Face: left" }), [field(6, "CsgShape", at("left"))]);
+  assert.ok("error" in change(6, { kind: "key", component: "Face: left", key: "color", value: 1 }));
+  assert.equal(change(0, { kind: "set", component: "Face: top", key: "emit", value: true }), null, "not a primitive");
+});
+
+test("the palette finishes every selected face in one edit, or takes their brushes away", () => {
+  const faces = [{ entity: 6, face: "top" }, { entity: 6, vertex: 3 }, { entity: 6, face: "front" }];
+  const stone = edits.setFaceBrushes(COPY, faces, { type: "material", material: "#stone.material" });
+  assert.deepEqual(stone.map((c) => [c.path[1], c.value]), [
+    ["top", '{ type = "material", material = "#stone.material", uv = { scale = 2 } }'],
+    ["front", '{ type = "material", material = "#stone.material" }'],
+  ]);
+  assert.equal(edits.setFaceBrushes(COPY, faces.slice(0, 1), { type: "lamp" })[0].value, '{ type = "lamp" }');
+  assert.deepEqual(edits.setFaceBrushes(COPY, faces, null), [field(6, "CsgShape", ["faces", "top"])], "the front has none");
+  assert.equal(edits.setFaceBrushes(COPY, [{ entity: 6, vertex: 2 }], null), null, "no face: nothing to write");
+  assert.equal(edits.setFaceBrushes(COPY, [{ entity: 5, face: "top" }], { type: "lamp" }), null, "not a primitive");
+});

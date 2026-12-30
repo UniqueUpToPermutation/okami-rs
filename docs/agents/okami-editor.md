@@ -134,11 +134,12 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
   - `save scene` (`SaveScene`): `save`, `backup`; after `apply edits`, so it has the step's edits. `SceneFileState`: which entity each
     of the file's is, and its hash.
   - `describe scene` (`DescribeScene`): `scene_opened`, then `scene_changed` with only what did, compared with what it last told.
-  - `scene { text }` and `components` (VS Code until it's moved over, thumbnails, tests) go the same way: the text's entities
+  - `scene { text }` (thumbnails, tests) goes the same way: the text's entities
     recognized (`recognize`), what differs applied, the ids then renumbered to places. Nothing is told, `loaded` aside.
 - `tool edits` (`ToolEdits`): what the gizmo, painting and CSG tools said (`TOOLS_DID`), kept on the tab for `apply edits`, which runs
   before them: it takes them at the next step (`scene/tools.rs`), as one undo step. The world has their values already, so `placed` gets
-  them too. An animated `Transform` dragged is keyed at the playhead (only the parts dragged); a brush's entity gets an override.
+  them too. An animated `Transform` dragged is keyed at the playhead (the whole of it); a brush's entity gets an override,
+  and an override with none of its own a `Transform`, whole.
 - `gizmo` (`GizmoBlock`): the mode, snapping, the pointer on the gizmo:
   drags → `Store<Transform>`, `moving`/`moved` (below); drawn on top
   (`DebugDraw`); the pointer events it didn't take go to `view`
@@ -215,8 +216,8 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
   `PrimitiveShape::push`, the primitive's `CsgShape` (`resized`) and
   `Transform` (`moves`) written as it goes; a push leaving a side under
   `LEAST_SIDE` keeps the last valid place. Let go (or the pointer gone):
-  `resized { entity, shape, size, translation }`, written by the
-  extension (`sceneText.setCsgSize`). Nothing hovered meanwhile.
+  `resized { entity, shape, size, translation }`, written into the
+  scene (`tool edits`). Nothing hovered meanwhile.
 - `paint` (`Paint`): the painting tool (brushes.md, "As built (step
   4)"), on while brush mode is (`brush { on }`, csg.md §9): the grid
   painted is `brush_grid`'s (the selected one, or the one holding what's
@@ -247,7 +248,7 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
   `values`, as TOML at the effect's own values): its functions' inputs and
   its material's per-instance parameters by name; once loaded, again when one
   changes; those no emitter has now stay in it. Properties' fields
-  `values.<name>` (`sceneText.withEffects`, `setEffectValue`).
+  `values.<name>` (`sceneModel.withEffects`).
 - `made list` (`MadeList`): `made { entities }`, every entity a brush or
   chunk generator made in the file's grids but overrides, with the made
   entity it's under; said when it changes, not while playing (the Scene

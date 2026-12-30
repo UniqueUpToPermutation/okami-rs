@@ -12,7 +12,7 @@
 
 const vscode = require("vscode");
 const sceneEditor = require("./sceneEditor");
-const sceneText = require("./sceneText");
+const { hierarchy, subtree, uniqueName } = require("./entityTree");
 
 const VIEW = "okami.scene";
 const DRAG = "application/vnd.code.tree.okami.scene";
@@ -23,7 +23,7 @@ const GRIDS = ["VoxelGrid", "PixelGrid"];
 /**
  * A tree element: an entity, by its id (`index`); a cell's or chunk's
  * group of what a brush made, under its grid; or one of those.
- * @typedef {import("./sceneText").MadeRef} MadeRef
+ * @typedef {import("./sceneModel").MadeRef} MadeRef
  * @typedef {{ index: number }} FileElement
  * @typedef {{ group: string, grid: number, ref: MadeRef }} GroupElement
  * @typedef {{ made: MadeRef, key: string, group: string, parent?: string }} MadeElement
@@ -53,10 +53,10 @@ const DOUBLE_CLICK = 500;
 function register(context, log) {
   const emitter = new vscode.EventEmitter();
   /** The current editor's entities, read once per change. */
-  /** @type {sceneText.SceneEntity[]} */
+  /** @type {import("./entityTree").ListedEntity[]} */
   let list = [];
   const byId = (/** @type {number} */ id) => list.find((e) => e.index === id);
-  let tree = sceneText.hierarchy(list);
+  let tree = hierarchy(list);
   /** @type {Map<number, Element>} one element per index, so selection and reveal match */
   let elements = new Map();
   const element = (/** @type {number} */ index) => {
@@ -74,7 +74,7 @@ function register(context, log) {
   const read = () => {
     const editor = sceneEditor.currentEditor();
     list = editor?.document.session.copy?.list() ?? [];
-    tree = sceneText.hierarchy(list);
+    tree = hierarchy(list);
     elements = new Map();
     groups = new Map();
     members = new Map();
@@ -180,7 +180,7 @@ function register(context, log) {
       if (target && !isFile(target)) return; // not into what a brush made
       const parent = target ? target.index : null;
       const moved = /** @type {number[]} */ (item.value);
-      if (parent !== null && moved.some((id) => sceneText.subtree(list, id).has(parent))) {
+      if (parent !== null && moved.some((id) => subtree(list, id).has(parent))) {
         vscode.window.showInformationMessage("An entity can't go under itself or one of its children.");
         return;
       }
@@ -258,7 +258,7 @@ function register(context, log) {
     const done = await sceneEditor.currentEditor()?.run((session) =>
       session.edit((copy) => {
         id = copy.top + 1;
-        return [{ change: "spawn", id, name: sceneText.uniqueName(copy.list(), "entity"), parent }];
+        return [{ change: "spawn", id, name: uniqueName(copy.list(), "entity"), parent }];
       }),
     );
     if (done) await choose(id);
@@ -364,7 +364,7 @@ function register(context, log) {
       if (!indices.length) return;
       /** @type {Set<number>} */
       const gone = new Set();
-      for (const i of indices) for (const n of sceneText.subtree(list, i)) gone.add(n);
+      for (const i of indices) for (const n of subtree(list, i)) gone.add(n);
       const under = gone.size - indices.length;
       if (under > 0) {
         const label = indices.length === 1 ? (byId(indices[0])?.name ?? `entity ${indices[0] + 1}`) : `these ${indices.length} entities`;

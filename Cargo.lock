@@ -3243,6 +3243,7 @@ dependencies = [
 name = "okami-protocol"
 version = "0.1.0"
 dependencies = [
+ "okami-animation",
  "serde",
  "serde_json",
 ]

@@ -11,8 +11,8 @@
 // gizmo and the tools do it writes into the scene itself, and says. The
 // selected entity is shown in the Properties tab (propertiesView.js; a
 // source of it, as a content browser is). Entities are named by their ids
-// (sceneCopy.js); sceneText.js, which works on the scene as text, by their
-// places in that. Each editor has a playhead (seconds, set by the Timeline
+// (sceneCopy.js). What the views show of the scene: sceneModel.js; what an
+// edit here asks: sceneEdits.js. Each editor has a playhead (seconds, set by the Timeline
 // view, timelinePanel.js): the helper draws the scene's animation tracks at
 // it, and a value of an animated field changed here is keyed there rather
 // than written into the entity (docs/design/timeline.md).
@@ -30,7 +30,9 @@ const ERROR_DELAY_MS = 1000;
 const materialPreview = require("./materialPreview");
 const sharedHelper = require("./sharedHelper");
 const projects = require("./projects");
-const sceneText = require("./sceneText");
+const { helperRun } = require("./helperRun");
+const sceneModel = require("./sceneModel");
+const sceneEdits = require("./sceneEdits");
 const sceneDocument = require("./sceneDocument");
 const sceneMenu = require("./sceneMenu");
 const properties = require("./propertiesView");
@@ -54,8 +56,8 @@ const PLAYING = "The scene is playing: stop it (■ in the scene editor's toolba
  *   panel: vscode.WebviewPanel,
  *   selected: number | null,
  *   selection: number[],
- *   made: { ref: import("./sceneText").MadeRef, components: import("./sceneText").ComponentText[] } | null,
- *   madeList: { made: import("./sceneText").MadeRef, parent?: string }[],
+ *   made: { ref: import("./sceneModel").MadeRef, components: import("./sceneCopy").ComponentText[] } | null,
+ *   madeList: { made: import("./sceneModel").MadeRef, parent?: string }[],
  *   voxelKinds: string[],
  *   voxelIcons: { kind: string, image: string, part?: number[] }[],
  *   voxelSets: { name: string, kinds: string[] }[],
@@ -65,7 +67,7 @@ const PLAYING = "The scene is playing: stop it (■ in the scene editor's toolba
  *   pickKind: (kind: string) => void,
  *   iconFile: (image: string) => string | null,
  *   select: (index: number | null) => void,
- *   selectMade: (ref: import("./sceneText").MadeRef) => void,
+ *   selectMade: (ref: import("./sceneModel").MadeRef) => void,
  *   showProperties: () => void,
  *   selectMany: (indices: number[], active: number | null, face?: string | null, elements?: CsgElement[]) => void,
  *   face: string | null,
@@ -80,7 +82,7 @@ const PLAYING = "The scene is playing: stop it (■ in the scene editor's toolba
  *   animation: string,
  *   setTime: (seconds: number, animation?: string) => void,
  *   showLayers: (layers: { animation: string, time: number, weight: number }[]) => void,
- *   change: (make: (text: string) => string | null) => Promise<boolean>,
+ *   change: (make: (copy: import("./sceneCopy").SceneCopy) => import("./sceneCopy").EditChange[] | null) => Promise<boolean>,
  *   history: (command: "undo" | "redo") => Promise<void>,
  *   playing: boolean,
  *   behaviourBlocks: any[] | null,
@@ -167,9 +169,9 @@ function validElements(list) {
   );
 }
 
-/** The scene as text, as it is now (sceneCopy.js). @param {sceneDocument.SceneDocument} document */
-function textOf(document) {
-  return document.session.text();
+/** The scene's own tables `names` (none said: all of them) as text (sceneCopy.js). @param {sceneDocument.SceneDocument} document @param {string[]} [names] */
+function partsOf(document, names) {
+  return document.session.copy?.partsText(names) ?? "";
 }
 
 /**
@@ -188,8 +190,8 @@ function attach(context, panel, document, dir, rel, file, log) {
   /** @param {any} message */
   const post = (message) => panel.webview.postMessage(message);
   const { session } = document;
-  /** Entity `id`'s place in the scene as text. @param {number | null | undefined} id */
-  const place = (id) => session.place(id);
+  /** Whether the scene has entity `id`. @param {any} id */
+  const has = (id) => session.copy?.entities.has(id) ?? false;
   let disposed = false;
   /** Drops asked about (`place`), and answered (`placed`): a helper that never answers is said. */
   let dropsAsked = 0;
@@ -230,13 +232,10 @@ function attach(context, panel, document, dir, rel, file, log) {
   /** @type {Record<string, Record<string, string[]>>} */
   let choices = {};
   /** Its components' fields' defaults (what Properties shows for fields the file leaves out). */
-  /** @type {Record<string, import("./sceneText").FieldDefault[]>} */
+  /** @type {Record<string, import("./sceneModel").FieldDefault[]>} */
   let defaults = {};
-  /** The scene's particle effects' settings, by path (`effects`): shown under their emitters. @type {Record<string, import("./sceneText").EffectInfo>} */
+  /** The scene's particle effects' settings, by path (`effects`): shown under their emitters. @type {Record<string, import("./sceneModel").EffectInfo>} */
   let effects = {};
-  /** `model` with its emitter's settings, if it has one. @template {{ components: { name: string, fields: any[] }[] }} M @param {M} model @param {string} text @returns {M} */
-  const withEffects = (model, text) =>
-    sceneText.withEffects(model, effects, file, !editor.made && editor.selected !== null && sceneText.valuesElsewhere(text, place(editor.selected)));
   /** Its components' fields a tool writes (Properties leaves them out). @type {Record<string, string[]>} */
   let toolFields = {};
   // The project's collision layers (names, each one's row of the matrix)
@@ -248,7 +247,7 @@ function attach(context, panel, document, dir, rel, file, log) {
   /**
    * The selected override's components as the world has them (the
    * helper's `made_components`): the brush's are shown too.
-   * @type {{ entity: number, components: import("./sceneText").ComponentText[] } | null}
+   * @type {{ entity: number, components: import("./sceneCopy").ComponentText[] } | null}
    */
   let brushComponents = null;
   /**
@@ -257,17 +256,9 @@ function attach(context, panel, document, dir, rel, file, log) {
    * @returns {import("./brushTypes").BrushType[]}
    */
   const faceTypes = () =>
-    brushTypes.brushTypes(dir, sceneText.helperRun(dir), () => !disposed && showEntity(), {
+    brushTypes.brushTypes(dir, helperRun(dir), () => !disposed && showEntity(), {
       log: (/** @type {string} */ line) => log.appendLine(line),
     }).faceTypes;
-  /** `text` with the component `component` of the entity at `index` copied whole from what its brush made, if the scene doesn't write it. @param {string} text @param {number} index @param {string} component */
-  const withBrushCopy = (text, index, component) => {
-    if (!brushComponents || place(brushComponents.entity) !== index) return text;
-    const entity = sceneText.entities(text)[index];
-    const made = brushComponents.components.find((c) => c.name === component);
-    if (!entity || !made || entity.components.includes(component)) return text;
-    return sceneText.addComponent(text, index, component, made.text) ?? text;
-  };
   /** @type {string | null} */
   let loadError = null;
   /** This tab's Properties source (propertiesView.js). */
@@ -402,7 +393,7 @@ function attach(context, panel, document, dir, rel, file, log) {
     // animation's tracks at it (the others at the file's values), and
     // animated values are keyed there.
     time: 0,
-    animation: sceneText.MAIN,
+    animation: sceneModel.MAIN,
     setTime(seconds, animation = editor.animation) {
       if (!Number.isFinite(seconds) || seconds < 0 || typeof animation !== "string" || animation === "") return;
       // After a preview's layers, the playhead again even if it hasn't moved.
@@ -426,13 +417,13 @@ function attach(context, panel, document, dir, rel, file, log) {
     // its faces'; another reaches it by a drop on a face).
     faceTypeNames: () =>
       brushTypes
-        .brushTypes(dir, sceneText.helperRun(dir), () => {
+        .brushTypes(dir, helperRun(dir), () => {
           if (disposed) return;
           showEntity();
           if (current === editor) changed.fire(undefined); // the palette too
         }, { log: (/** @type {string} */ line) => log.appendLine(line) })
         .faceTypes.map((t) => t.name),
-    materialPaths: () => sceneText.csgMaterials(textOf(document), editor.selected === null ? null : place(editor.selected), file),
+    materialPaths: () => sceneModel.csgMaterials(session.copy, editor.selected, file),
     // A palette tile clicked in brush mode on a CSG object: the faces
     // selected (Shift-click) finished with its brush, or (`remove`) their
     // brushes taken away; one edit.
@@ -446,11 +437,11 @@ function attach(context, panel, document, dir, rel, file, log) {
       }
       const brush = remove ? null : palette.faceBrushOf(kind, file);
       if (!remove && !brush) return;
-      await editor.change((text) => sceneText.setFaceBrushes(text, faces.map((f) => ({ ...f, entity: place(f.entity) })), brush));
+      await editor.change((copy) => sceneEdits.setFaceBrushes(copy, faces, brush));
     },
-    // An edit made from the scene as text (`make`: null if it can't be).
+    // An edit, made from the scene as it is then (`make`: null if it can't be).
     async change(make) {
-      return (await editor.run((session) => session.editText(make))) !== null;
+      return (await editor.run((session) => session.edit(make))) === true;
     },
     history: (command) => history(command),
     // Playing (the toolbar's ▶; the helper said so): edits wait for Stop.
@@ -491,7 +482,7 @@ function attach(context, panel, document, dir, rel, file, log) {
   // The content folder, for asset fields and their pickers: listed now and
   // again a little after it changes (this scene as it is in the editor).
   const sendAssets = () => {
-    properties.setContext(source, assetListing.assets(contentRoot, out, { file, text: textOf(document) }));
+    properties.setContext(source, assetListing.assets(contentRoot, out, { file, text: partsOf(document) }));
   };
   sendAssets();
   const assetsWatch = assetListing.watch(contentRoot, out, sendAssets);
@@ -522,29 +513,23 @@ function attach(context, panel, document, dir, rel, file, log) {
 
   /** The selected entity, as the scene has it, to the Properties tab. */
   const showEntity = () => {
-    const text = textOf(document);
+    const { copy } = session;
     /** @type {any} */
-    let own = sceneText.entityModel(text, place(editor.selected), editor.animation, defaults);
-    if (own) own.entity = editor.selected;
+    let own = sceneModel.entityModel(copy, editor.selected, editor.animation, defaults);
     // A face selected in geometry edit: its brush, first.
     const at = selectedFace();
-    const face = own && at ? sceneText.faceModel(text, place(at.entity), at.face, faceTypes()) : null;
+    const face = copy && own && at ? sceneModel.faceModel(copy, at.entity, at.face, faceTypes()) : null;
     if (own && face) own = { ...own, components: [face, ...own.components] };
     const model = editor.made
-      ? sceneText.madeModel(
-          editor.made.ref,
-          editor.made.components,
-          defaults,
-          (sceneText.entities(text)[place(editor.made.ref.grid)] || { name: null }).name,
-        )
+      ? sceneModel.madeModel(copy, editor.made.ref, editor.made.components, defaults)
       : own && brushComponents && brushComponents.entity === editor.selected
-        ? sceneText.withBrushComponents(own, brushComponents.components, defaults)
+        ? sceneModel.withBrushComponents(own, brushComponents.components, defaults)
         : own;
     const state = {
       type: "entity",
       source: source.key,
       model: model && {
-        ...sceneText.withLayers(withChoices(withEffects(sceneText.withoutToolFields(model, toolFields), text), choices), layerFields, collisionLayers),
+        ...sceneModel.withLayers(withChoices(sceneModel.withEffects(sceneModel.withoutToolFields(model, toolFields), effects, file), choices), layerFields, collisionLayers),
         file: path.basename(file),
         scene: file,
         available: components,
@@ -566,7 +551,7 @@ function attach(context, panel, document, dir, rel, file, log) {
     // engine shows under Workstreams through its pipes.
     const handle = sharedHelper.attach({
       key: path.resolve(dir),
-      run: sceneText.helperRun(dir),
+      run: helperRun(dir),
       path: file,
       start: materialPreview.startPreview,
       onEvent: (/** @type {any} */ event) => {
@@ -600,7 +585,7 @@ function attach(context, panel, document, dir, rel, file, log) {
             choices = event.choices && typeof event.choices === "object" ? event.choices : {};
             defaults = event.defaults && typeof event.defaults === "object" ? event.defaults : {};
             toolFields = event.tool_fields && typeof event.tool_fields === "object" ? event.tool_fields : {};
-            collisionLayers = sceneText.layersInfo(event.collision_layers);
+            collisionLayers = sceneModel.layersInfo(event.collision_layers);
             layerFields = event.layer_fields && typeof event.layer_fields === "object" ? event.layer_fields : {};
             brushComponents = null; // the new helper says them again
             effects = {};
@@ -648,38 +633,30 @@ function attach(context, panel, document, dir, rel, file, log) {
             }
             break;
           case "placed": {
-            // Where a drop lands (asked by `asset_drop`): made in the text, selected.
+            // Where a drop lands (asked by `asset_drop`): made there, selected.
             dropsAnswered += 1;
             const drop = drops.shift();
             if (!drop || !Array.isArray(event.point)) break;
-            /** @type {number | null} */
-            let index = null;
-            /** @type {string | null} */
-            let problem = null;
-            const make = (/** @type {string} */ text) => {
-                const at = Number.isInteger(event.entity) && place(event.entity) >= 0 ? place(event.entity) : null;
-                const result =
-                  drop.kind === "add"
-                    ? sceneText.addAt(text, { what: drop.what || "", path: drop.path, point: event.point, file, entity: at })
-                    : sceneText.dropAsset(text, { ...drop, point: event.point, entity: at, file, face: typeof event.face === "string" ? event.face : null });
-                if ("error" in result) {
-                  problem = result.error;
-                  return null;
-                }
-                index = result.index;
-                return result.text;
-              };
-            editor
-              .run((session) => session.editText(make))
-              .then((/** @type {number[] | null} */ ids) => {
-                if (ids && index !== null) {
-                  const id = ids[index];
-                  // A prefab placed: first among the menu's prefabs.
-                  if (drop.path && drop.path.endsWith(".prefab.toml")) sceneMenu.recordPrefab(path.join(contentRoot, ...drop.path.split("/")));
-                  editor.select(id);
-                  picked.fire({ editor, index: id });
-                } else if (problem) vscode.window.showInformationMessage(problem);
-              });
+            /** @type {{ changes: import("./sceneCopy").EditChange[], select: number } | { error: string } | null} */
+            let made = null;
+            const make = (/** @type {import("./sceneCopy").SceneCopy} */ copy) => {
+              const at = { point: event.point, entity: has(event.entity) ? event.entity : null, file };
+              made =
+                drop.kind === "add"
+                  ? sceneEdits.addAt(copy, { what: drop.what || "", path: drop.path, ...at })
+                  : sceneEdits.dropAsset(copy, { kind: drop.kind, path: drop.path || "", face: typeof event.face === "string" ? event.face : null, ...at });
+              return "error" in made ? null : made.changes;
+            };
+            editor.change(make).then((done) => {
+              if (!made) return;
+              if ("error" in made) vscode.window.showInformationMessage(made.error);
+              else if (done) {
+                // A prefab placed: first among the menu's prefabs.
+                if (drop.path && drop.path.endsWith(".prefab.toml")) sceneMenu.recordPrefab(path.join(contentRoot, ...drop.path.split("/")));
+                editor.select(made.select);
+                picked.fire({ editor, index: made.select });
+              }
+            });
             break;
           }
           case "brush_sets": {
@@ -739,7 +716,7 @@ function attach(context, panel, document, dir, rel, file, log) {
             break;
           case "collision_layers":
             // The config's layers edited: offered at once.
-            collisionLayers = sceneText.layersInfo(event.collision_layers);
+            collisionLayers = sceneModel.layersInfo(event.collision_layers);
             showEntity();
             break;
           case "scene_changed": {
@@ -797,96 +774,31 @@ function attach(context, panel, document, dir, rel, file, log) {
    */
   const change = async (id, change) => {
     if (!Number.isInteger(id) || !change || typeof change.kind !== "string") return;
-    const component = String(change.component);
     /** Why it can't be. @type {string | null} */
     let problem = null;
-    const made = editor.made;
-    /** The scene's text with the change. @param {string} text @returns {string | null} */
-    const make = (text) => {
-      if (!made) return changedEntity(text, place(id));
-      // An entity a brush made: its override written (with the component
-      // edited, as it is), changed as any other; selected once it's told.
-      if (change.kind === "remove_component") {
-        problem = `${made.ref.name} is the brush's: its components come from the brush.`;
-        return null;
-      }
-      const carry = change.kind === "set" || change.kind === "key" ? [component] : [];
-      const added = sceneText.addOverride(text, { ...made.ref, grid: place(made.ref.grid) }, made.components, carry);
-      return added && changedEntity(added.text, added.index);
+    const { made } = editor;
+    const context = {
+      animation: editor.animation,
+      time: editor.time,
+      defaults,
+      effects,
+      brush: !made && brushComponents?.entity === id ? brushComponents.components : [],
+      firstEffect: () => sceneMenu.listEffects(contentRoot)[0],
+      face: selectedFace(),
     };
-    /** @param {string} text @param {number} index the entity's place in it @returns {string | null} */
-    const changedEntity = (text, index) => {
-      // The selected face's section: its brush, a line of the primitive's CsgShape.
-      if (component.startsWith(sceneText.FACE_SECTION)) {
-        const face = component.slice(sceneText.FACE_SECTION.length);
-        // Written into the face's primitive (geometry edit selects its object).
-        const at = selectedFace();
-        if (at && at.face === face) index = place(at.entity);
-        if (change.kind === "set" && typeof change.key === "string") return sceneText.setFaceField(text, index, face, change.key, change.value);
-        if (change.kind === "remove_component") return sceneText.setFaceBrush(text, index, face, null);
-        problem = "A face's brush isn't animated.";
-        return null;
-      }
-      const entity = sceneText.entities(text)[index];
-      if (!entity) return null;
-      // A component an override has from its brush, not the file: copied whole first.
-      if (change.kind === "set" || change.kind === "key") text = withBrushCopy(text, index, component);
-      switch (change.kind) {
-        case "set": {
-          if (typeof change.key !== "string") return null;
-          const setting = component === "ParticleEmitter" && /^values\.(.+)$/.exec(change.key);
-          if (setting) {
-            // A setting of its effect: one of its `values` (null: the effect's again).
-            const info = Object.values(effects).flatMap((e) => e.values).find((v) => v.field === setting[1]);
-            return sceneText.setEffectValue(text, index, setting[1], change.value, info ? info.value : "");
-          }
-          // Taken out of the file (a mask back to the collision matrix's).
-          if (change.value === null) return sceneText.removeComponentKey(text, index, component, change.key);
-          const model = sceneText.entityModel(text, index, editor.animation, defaults);
-          const field = model?.components.find((c) => c.name === component)?.fields.find((f) => f.key === change.key);
-          const value = sceneText.formatValue(change.value, field ? field.text : "");
-          if (value === null) return null;
-          // Animated: keyed at the playhead, the entity's own value kept.
-          return field?.animated && entity.name !== null
-            ? sceneText.keyTrack(text, editor.animation, entity.name, `${component}.${change.key}`, editor.time, change.value)
-            : sceneText.setComponentKey(text, index, component, change.key, value);
-        }
-        case "behaviours":
-          // The behaviours it runs (Properties' Behaviour section).
-          return sceneText.setBehaviours(text, index, change.runs);
-        case "rename": {
-          const after = typeof change.name === "string" ? sceneText.renameEntity(text, index, change.name.trim()) : null;
-          if (after === null) problem = `"${change.name}" is empty or another entity's name.`;
-          return after;
-        }
-        case "add_component": {
-          // (An emitter gives off something: the project's first effect, to change.)
-          const [first] = component === "ParticleEmitter" ? sceneMenu.listEffects(contentRoot) : [];
-          return sceneText.addComponent(text, index, component, first ? `particles = ${JSON.stringify(first)}` : "");
-        }
-        case "remove_component":
-          if (brushComponents && place(brushComponents.entity) === index && !entity.components.includes(component)) {
-            problem = `${component} is the brush's: an override can't take it away.`;
-            return null;
-          }
-          return sceneText.removeComponent(text, index, component);
-        case "key": {
-          // The key button: the value keyed at the playhead (a new track if it has none).
-          if (entity.name === null) {
-            problem = "Name the entity to animate it: tracks name their entity.";
-            return null;
-          }
-          const field = `${component}.${change.key}`;
-          const after = sceneText.keyTrack(text, editor.animation, entity.name, field, editor.time, change.value);
-          if (after === null) problem = `${field} can't be keyed: its track's keys aren't readable here.`;
-          return after;
-        }
-      }
+    /** @param {import("./sceneCopy").SceneCopy} copy */
+    const make = (copy) => {
+      // An entity a brush made: its override added, changed; selected once it's told.
+      const changes = made
+        ? sceneEdits.madeChange(copy, made.ref, made.components, change, context)
+        : sceneEdits.propertyChange(copy, id, change, context);
+      if (Array.isArray(changes)) return changes;
+      problem = changes && changes.error;
       return null;
     };
     // (Of what a brush made, the first change makes the override: a step of its own.)
-    const drag = made ? undefined : change.kind === "set" ? `${id} ${component} ${change.key}` : change.kind === "behaviours" ? `${id} behaviours` : undefined;
-    const done = await editor.run((session) => session.editText(make, drag));
+    const drag = made ? undefined : change.kind === "set" ? `${id} ${change.component} ${change.key}` : change.kind === "behaviours" ? `${id} behaviours` : undefined;
+    const done = await editor.run((session) => session.edit(make, drag));
     if (problem !== null) vscode.window.showWarningMessage(problem);
     if (!done) showEntity(); // the view's own copy back to the scene's
   };
@@ -905,7 +817,7 @@ function attach(context, panel, document, dir, rel, file, log) {
   const onTold = document.onTold(() => {
     if (disposed) return;
     // What's selected may be gone.
-    const kept = editor.selection.filter((id) => place(id) >= 0);
+    const kept = editor.selection.filter(has);
     if (kept.length < editor.selection.length) {
       editor.selectMany(kept, editor.selected !== null && kept.includes(editor.selected) ? editor.selected : null);
     }
@@ -1270,4 +1182,4 @@ function pageHtml(webview, media) {
 </html>`;
 }
 
-module.exports = { register, VIEW_TYPE, currentEditor, onDidChange: changed.event, onDidPick: picked.event, textOf, setPaletteKeys };
+module.exports = { register, VIEW_TYPE, currentEditor, onDidChange: changed.event, onDidPick: picked.event, partsOf, setPaletteKeys };

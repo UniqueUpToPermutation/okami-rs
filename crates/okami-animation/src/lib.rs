@@ -40,6 +40,7 @@
 use glam::{EulerRot, Quat, Vec3};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
+pub mod edit;
 pub mod machine;
 pub use machine::{Layer, Machine, MachinePlayer, Machines, Running, blend_rotations, blend_values};
 
@@ -139,10 +140,12 @@ pub struct Key {
 }
 
 /// What a key holds: a field's value, or one of a `Transform`'s parts.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Part {
     Value,
     Translation,
+    #[serde(rename = "rotation_degrees")]
     Rotation,
     Scale,
 }
@@ -409,12 +412,16 @@ pub fn degrees(rotation: Quat) -> [f32; 3] {
     [x, y, z].map(f32::to_degrees)
 }
 
-/// `rotation` as Euler degrees (X, then Y, then Z) written as near
-/// `reference` as they can be: of the two ways to write it, the nearer,
-/// each angle a whole number of turns from the reference's. So a key added
-/// between keys turns from them the way they turn (at most 180° an axis).
+/// `rotation` as Euler degrees, written [`near_degrees`] `reference`.
 pub fn degrees_near(rotation: Quat, reference: [f32; 3]) -> [f32; 3] {
-    let [x, y, z] = degrees(rotation);
+    near_degrees(degrees(rotation), reference)
+}
+
+/// Euler degrees (X, then Y, then Z) written as near `reference` as they
+/// can be: of the two ways to write the rotation, the nearer, each angle a
+/// whole number of turns from the reference's. So a key added between keys
+/// turns from them the way they turn (at most 180° an axis).
+pub fn near_degrees([x, y, z]: [f32; 3], reference: [f32; 3]) -> [f32; 3] {
     let near = |a: f32, r: f32| a + ((r - a) / 360.0).round() * 360.0;
     let fit = |d: [f32; 3]| [near(d[0], reference[0]), near(d[1], reference[1]), near(d[2], reference[2])];
     let (one, other) = (fit([x, y, z]), fit([x + 180.0, 180.0 - y, z + 180.0]));
@@ -1250,11 +1257,10 @@ keys = [{ time = 1, value = 3 }]
         assert!(!t.seamless(once.cycle()) && speed(&once, 0.0) < 0.05);
     }
 
-    /// The VS Code extension samples a `Transform` track too, to key the
-    /// whole of it (tools/okami-vscode/pose.js): both play this file alike.
+    /// `Transform` tracks beside what they play as.
     #[test]
-    fn poses_as_the_extension_samples_them() {
-        let file: Tracks = toml::from_str(include_str!("../../../tools/okami-vscode/test/poses.scene.toml")).unwrap();
+    fn poses_are_played_as_written() {
+        let file: Tracks = toml::from_str(include_str!("poses.scene.toml")).unwrap();
         for clip in file.clips() {
             let [track, want] = clip.tracks[..] else { panic!("a track and what's wanted of it") };
             let (track, want) = (&file.tracks[track], &file.tracks[want]);

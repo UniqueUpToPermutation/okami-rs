@@ -1,6 +1,6 @@
 // @ts-check
 // `npm test`: the scene editor's viewport menu (sceneMenu.js) and what it
-// adds (sceneText.addAt).
+// adds (sceneEdits.addAt).
 "use strict";
 
 const test = require("node:test");
@@ -9,7 +9,23 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { listPrefabs, listEffects, effectItems, menu, prefabItems, KINDS } = require("../sceneMenu");
-const sceneText = require("../sceneText");
+const { SceneCopy } = require("../sceneCopy");
+const { addAt } = require("../sceneEdits");
+
+/** A scene with a ground. */
+const ground = () => new SceneCopy({ entities: [{ id: 0, name: "ground", components: [] }] });
+
+/** What `add` adds to `copy`: the entities, and the one selected. @param {any} add */
+function added(copy, add) {
+  const made = addAt(copy, { file: "scenes/a.scene.toml", ...add });
+  assert.ok(!("error" in made), JSON.stringify(made));
+  assert.ok(made.changes.every((c) => c.change === "spawn"));
+  copy.changed({ entities: made.changes, order: [...copy.order, ...made.changes.map((c) => c.id)] });
+  return copy.entities.get(made.select);
+}
+
+/** @param {any} entity */
+const components = (entity) => Object.fromEntries(entity.components.map((c) => [c.name, c.text]));
 
 test("every prefab of the content folder, wherever it is", () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "okami-menu-"));
@@ -33,54 +49,41 @@ test("the prefabs placed lately first, then the others; never the scene itself",
 });
 
 test("a light, camera or grid is added where the click was, with its component", () => {
-  const scene = "[[entity]]\nname = \"ground\"\n";
   const flat = KINDS.flatMap((k) => k.items || [k]).filter((k) => !k.what.startsWith("csg_"));
   for (const { what } of flat) {
-    const added = sceneText.addAt(scene, { what, point: [1.23456, 0, -2], file: "scenes/a.scene.toml" });
-    assert.ok(!("error" in added), what);
-    const entity = sceneText.entities(added.text)[added.index];
+    const own = components(added(ground(), { what, point: [1.23456, 0, -2] }));
     const component = { directional_light: "Light", point_light: "Light", camera: "Camera", voxel_grid: "VoxelGrid", pixel_grid: "PixelGrid" }[what];
-    assert.ok(entity.components.includes(component), `${what}: ${added.text}`);
-    assert.match(added.text, /translation = \[1\.235, 0, -2\]/);
+    assert.ok(component in own, what);
+    assert.match(own.Transform, /^translation = \[1\.235, 0, -2\]/);
   }
-  const sun = sceneText.addAt(scene, { what: "directional_light", point: [0, 0, 0], file: "x" });
-  assert.ok(!("error" in sun));
-  assert.match(sun.text, /\[entity\.Light\]\nkind = "directional"/);
-  assert.match(sun.text, /rotation_degrees = \[-50, 30, 0\]/);
-  const bulb = sceneText.addAt(scene, { what: "point_light", point: [0, 0, 0], file: "x" });
-  assert.ok(!("error" in bulb));
-  assert.match(bulb.text, /\[entity\.Light\]\nkind = "point"/);
-  assert.match(bulb.text, /name = "point light"/);
-  const prefab = sceneText.addAt(scene, { what: "prefab", path: "prefabs/door.prefab.toml", point: [0, 0, 0], file: "scenes/a.scene.toml" });
-  assert.ok(!("error" in prefab));
-  assert.match(prefab.text, /\[entity\.PrefabInstance\]\nprefab = "prefabs\/door\.prefab\.toml"/);
-  assert.match(prefab.text, /name = "door"/);
-  assert.ok("error" in sceneText.addAt(scene, { what: "dragon", point: [0, 0, 0], file: "x" }));
+  const point = [0, 0, 0];
+  const sun = components(added(ground(), { what: "directional_light", point }));
+  assert.strictEqual(sun.Light, 'kind = "directional"');
+  assert.match(sun.Transform, /rotation_degrees = \[-50, 30, 0\]/);
+  const scene = ground();
+  assert.strictEqual(added(scene, { what: "point_light", point }).name, "point light");
+  assert.strictEqual(added(scene, { what: "point_light", point }).name, "point light 2");
+  const door = added(ground(), { what: "prefab", path: "prefabs/door.prefab.toml", point });
+  assert.deepStrictEqual([door.id, door.name, components(door).PrefabInstance], [1, "door", 'prefab = "prefabs/door.prefab.toml"']);
+  assert.ok("error" in addAt(ground(), { what: "dragon", point, file: "x" }));
 });
 
 test("CSG: an object with a box, and boxes and wedges added to the object clicked", () => {
-  const scene = "[[entity]]\nname = \"ground\"\n";
   const flat = KINDS.flatMap((k) => k.items || [k]).map((k) => k.what);
   assert.deepStrictEqual(flat.filter((w) => w.startsWith("csg_")), ["csg_object", "csg_box", "csg_wedge"]);
   // An object where the click was, a unit box under it, sitting on the ground.
-  const object = sceneText.addAt(scene, { what: "csg_object", point: [2, 0, -1], file: "x" });
-  assert.ok(!("error" in object));
-  const list = sceneText.entities(object.text);
-  assert.deepStrictEqual(list[object.index].components, ["Transform", "Csg"]);
-  assert.match(object.text, /name = "box"\nparent = "csg object"\n\[entity\.Transform\]\ntranslation = \[0, 0\.5, 0\]/);
-  assert.match(object.text, /shape = \{ box = \{ size = \[1, 1, 1\] \} \}/);
+  const scene = ground();
+  const object = added(scene, { what: "csg_object", point: [2, 0, -1] });
+  assert.deepStrictEqual([object.name, components(object)], ["csg object", { Transform: "translation = [2, 0, -1]", Csg: "" }]);
+  const box = scene.entities.get(object.id + 1);
+  assert.deepStrictEqual([box.name, box.parent], ["box", object.id]);
+  assert.deepStrictEqual(components(box), { Transform: "translation = [0, 0.5, 0]", CsgShape: "shape = { box = { size = [1, 1, 1] } }" });
   // A wedge on the box clicked (one of the object's): under the object, in its space.
-  const box = list.findIndex((e) => e.name === "box");
-  const wedge = sceneText.addAt(object.text, { what: "csg_wedge", point: [3, 1, -1], file: "x", entity: box });
-  assert.ok(!("error" in wedge));
-  const added = sceneText.entities(wedge.text)[wedge.index];
-  assert.strictEqual(added.parent, "csg object");
-  assert.match(wedge.text, /name = "wedge"\nparent = "csg object"\n\[entity\.Transform\]\ntranslation = \[1, 1\.5, 0\]/);
-  assert.strictEqual(sceneText.csgObjectOf(wedge.text, wedge.index), object.index);
+  const wedge = added(scene, { what: "csg_wedge", point: [3, 1, -1], entity: box.id });
+  assert.deepStrictEqual([wedge.name, wedge.parent, components(wedge).Transform], ["wedge", object.id, "translation = [1, 1.5, 0]"]);
   // Nothing of CSG's clicked: a new object for it.
-  const alone = sceneText.addAt(scene, { what: "csg_box", point: [0, 0, 0], file: "x", entity: 0 });
-  assert.ok(!("error" in alone));
-  assert.strictEqual(sceneText.entities(alone.text)[alone.index].parent, "csg object");
+  const alone = added(scene, { what: "csg_box", point: [0, 0, 0], entity: 0 });
+  assert.deepStrictEqual([alone.name, scene.nameOf(alone.parent)], ["box 2", "csg object 2"]);
 });
 
 test("particles: the project's effects, an emitter of the one picked where the click was", () => {
@@ -93,9 +96,8 @@ test("particles: the project's effects, an emitter of the one picked where the c
   const item = { what: "particles", label: "embers", detail: "effects", path: "effects/embers.particles.toml" };
   assert.deepStrictEqual(submenu(), [item]);
   assert.strictEqual(effectItems(Array(100).fill("a.particles.toml")).items.length, 24);
-  const scene = "[[entity]]\nname = \"ground\"\n";
-  const added = sceneText.addAt(scene, { ...item, point: [1, 0, 2], file: "scenes/a.scene.toml" });
-  assert.ok(!("error" in added));
-  assert.match(added.text, /name = "embers"\n\[entity\.Transform\]\ntranslation = \[1, 0, 2\]\n\[entity\.ParticleEmitter\]\nparticles = "effects\/embers\.particles\.toml"/);
-  assert.ok("error" in sceneText.addAt(scene, { what: "particles", point: [0, 0, 0], file: "x" }));
+  const embers = added(ground(), { ...item, point: [1, 0, 2] });
+  assert.strictEqual(embers.name, "embers");
+  assert.deepStrictEqual(components(embers), { Transform: "translation = [1, 0, 2]", ParticleEmitter: 'particles = "effects/embers.particles.toml"' });
+  assert.ok("error" in addAt(ground(), { what: "particles", point: [0, 0, 0], file: "x" }));
 });

@@ -103,13 +103,15 @@ function load(editor) {
   return { made, changed, picked };
 }
 
-/** A document of the scene `text`, as the helper would tell it. */
-function documentOf(text) {
-  const list = require("../sceneText").entities(text);
-  return { session: { copy: { list: () => list } }, uri: { path: "/x/main.scene.toml" } };
+/** A document of the scene with `entities`, as the helper would tell it. */
+function documentOf(entities) {
+  const { SceneCopy } = require("../sceneCopy");
+  const component = (name) => ({ name, text: "" });
+  const told = entities.map(([name, ...components], id) => ({ id, name, components: components.map(component) }));
+  return { session: { copy: new SceneCopy({ entities: told }) }, uri: { path: "/x/main.scene.toml" } };
 }
 
-const SCENE = '[[entity]]\nname = "camera"\n\n[[entity]]\nname = "grid"\n[entity.VoxelGrid]\nchunk = [8, 8, 8]\n';
+const SCENE = [["camera"], ["grid", "VoxelGrid"]];
 
 test("what brushes made is under its grid, a group per cell or chunk; choosing one selects it by name", () => {
   const box = { grid: 1, cell: [0, 0, 2], name: "box" };
@@ -169,7 +171,7 @@ test("what brushes made is under its grid, a group per cell or chunk; choosing o
 test("what a grid's brushes made isn't shown under another entity that has its place now; a mark says so", () => {
   const editor = {
     // The grid is gone: what it made isn't told gone yet.
-    document: documentOf(SCENE.replace('[[entity]]\nname = "grid"', '[[entity]]\nname = "player 2"\n[entity.Server]\npredicted = true\n[entity.Disabled]\n\n[[entity]]\nname = "grid"')),
+    document: documentOf([SCENE[0], ["player 2", "Server", "Disabled"], SCENE[1]]),
     selected: null,
     selection: [],
     made: null,

@@ -38,6 +38,11 @@ fn change(change: &EditChange) -> Result<Change, String> {
         EditChange::Despawn { entity } => Change::Despawn(SceneId(*entity)),
         EditChange::Rename { entity, name } => Change::Rename { entity: SceneId(*entity), name: name.clone() },
         EditChange::Reparent { entity, parent } => Change::Reparent { entity: SceneId(*entity), parent: parent.map(SceneId) },
+        EditChange::Key { edit } => Change::Key(edit.clone()),
+        EditChange::Track { edit } => Change::Track(edit.clone()),
+        EditChange::Animation { edit } => Change::Animation(edit.clone()),
+        EditChange::Fps { fps } => Change::Fps(*fps),
+        EditChange::Machine { edit } => Change::Machine(edit.clone()),
         EditChange::SetPart { part, value } => {
             let value = value.as_ref().map(|text| table(text)).transpose().map_err(|err| named(part, err))?;
             Change::SetPart { part: part.clone(), value: value.and_then(|mut table| table.remove(part)) }

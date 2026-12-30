@@ -3,17 +3,17 @@
 // its own in the bottom panel (beside the Timeline and State Machines),
 // running okami-webview's BehavioursApp (crates/okami-webview/src/behaviours.rs)
 // on the graph canvas. It shows the active scene editor's behaviours. Every
-// change is made by the view itself, in the scene's text, and comes back
-// whole with the text it was made from: written as one edit of the scene
-// editor's document (its undo, its save) only if the document still has
-// that text (otherwise the view gets the text again). The selected node is
+// change is worked out by the view itself and comes back as the changes of the
+// scene it comes to, with the `revision` it was made from: one edit of the
+// scene editor's document (its undo, its save), only if the scene is still
+// that one (otherwise the view gets it again). The selected node is
 // shown in the Properties view, whose changes go to the view to be made.
 //
-//   Behaviours ──text { base, text }──▶ the scene editor's document (if still `base`)
+//   Behaviours ──edit { revision, changes }▶ the scene editor's document (if still `revision`)
 //              ──select { item? }─────▶ the Properties view (a form for it; its behaviour_edit back)
 //              ──undo · redo──────────▶ the scene editor's undo
 //              ◀─blocks { blocks, tags, signals, game_enums, fields } the game's own nodes, and the names pins choose from (the scene editor's helper says them)
-//              ◀─scene { file, text } · clear── whenever the editor or its text changes
+//              ◀─scene { file, revision, text, entities } · clear── whenever the editor or its scene changes (`text`: its own tables)
 //              ◀─apply { edit }───────── the Properties form's changes
 "use strict";
 
@@ -23,7 +23,10 @@ const { webviewHtml } = require("./webviewHtml");
 const sceneEditor = require("./sceneEditor");
 const sceneParts = require("./sceneParts");
 const properties = require("./propertiesView");
-const { textIfStill } = require("./sceneText");
+const { componentOf } = require("./sceneModel");
+
+/** The scene's own tables it shows, or takes names from. */
+const PARTS = ["behaviours", "machine", "state", "transition", "timeline", "animation", "track"];
 
 /**
  * Register the Behaviours view (at activation).
@@ -68,7 +71,13 @@ function attach(view, log) {
       blocksSent = editor.behaviourBlocks;
       post({ type: "blocks", blocks: blocksSent, tags: editor.tags, signals: editor.signals, game_enums: editor.gameEnums, fields: editor.componentFields });
     }
-    post({ type: "scene", file: path.basename(editor.document.uri.fsPath), text: sceneEditor.textOf(editor.document) });
+    const { copy } = editor.document.session;
+    const entities = [...(copy?.order ?? [])].flatMap((id) => {
+      const entity = copy?.entities.get(id);
+      return entity ? [{ id, name: entity.name, behaviour: componentOf(entity, "Behaviour")?.text }] : [];
+    });
+    const file = path.basename(editor.document.uri.fsPath);
+    post({ type: "scene", file, revision: copy?.revision ?? 0, text: sceneEditor.partsOf(editor.document, PARTS), entities });
     // What the content browser asked to see, once this scene is shown.
     const asked = ready ? sceneParts.take("behaviour", editor.document.uri.fsPath) : null;
     if (asked !== null) post({ type: "show", name: asked });
@@ -116,11 +125,11 @@ function attach(view, log) {
         properties.follow(source);
         properties.reveal();
         return;
-      case "text": {
+      case "edit": {
         const editor = sceneEditor.currentEditor();
         if (!editor) return;
-        const done = await editor.change((text) => textIfStill(text, message));
-        if (!done) send(); // made from an older text: the view's copy again
+        const done = await editor.change((copy) => (copy.revision === message.revision ? message.changes : null));
+        if (!done) send(); // made from an older one: the view's copy again
         return;
       }
       case "undo":

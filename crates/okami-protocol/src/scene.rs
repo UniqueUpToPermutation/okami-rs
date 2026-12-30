@@ -11,6 +11,7 @@
 
 use std::collections::BTreeMap;
 
+use okami_animation::edit::{AnimationEdit, KeyEdit, MachineEdit, TrackEdit};
 use serde::{Deserialize, Serialize};
 
 use crate::preview::PreviewCommand;
@@ -22,19 +23,6 @@ pub struct ShownLayer {
     pub animation: String,
     pub time: f32,
     pub weight: f32,
-}
-
-/// A component as an edit left it ([`SceneCommand::Components`]).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ComponentEdit {
-    /// The file's entity, by its place.
-    pub entity: usize,
-    /// Its registered name (`ParticleEmitter`).
-    pub component: String,
-    /// All of it as the file has it now, TOML: the lines under its
-    /// `[entity.X]`, a table `[entity.X.y]` as `[y]`. None: taken away.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub value: Option<String>,
 }
 
 /// One thing an edit does ([`SceneCommand::Edit`]). Entities by their
@@ -88,6 +76,13 @@ pub enum EditChange {
         #[serde(default)]
         value: Option<String>,
     },
+    /// A value keyed on a track.
+    Key { edit: KeyEdit },
+    Track { edit: TrackEdit },
+    Animation { edit: AnimationEdit },
+    /// The scene's frame rate (`[timeline] fps`).
+    Fps { fps: f32 },
+    Machine { edit: MachineEdit },
 }
 
 /// An entity of the edited scene, as its file would have it.
@@ -109,23 +104,17 @@ pub type SceneParts = BTreeMap<String, Option<String>>;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum SceneCommand {
-    /// The scene file as it is now (saved or not): drawn instead of the
-    /// last one (a text that doesn't load isn't: an [`SceneEvent::Error`]).
-    /// `path`: another scene file's (its path in the content folder, which
-    /// its `#gen.out` names are of) instead of the one the helper was
-    /// started on; the scene thumbnails' driver shows one after another.
+    /// A scene given as text, instead of the one there is (a text that
+    /// doesn't load isn't: an [`SceneEvent::Error`]): by the scene
+    /// thumbnails' driver, one after another, and tests; VS Code has the
+    /// helper [open](Self::LoadFile) the file. `path`: whose it is (in the
+    /// content folder; its `#gen.out` names are of it), if not the one the
+    /// helper was started on.
     Scene {
         text: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         path: Option<String>,
     },
-    /// Only components changed since the last text: each is put on its
-    /// entity as it is in the world, so what's drawn of it goes on (an
-    /// emitter's particles). `text`: the whole file as it is now, kept for
-    /// ▶ and ■. What can't be changed so (a prefab placed, a grid, a
-    /// component taken away) has the helper make the scene again, as
-    /// [`Scene`](Self::Scene) does.
-    Components { text: String, components: Vec<ComponentEdit> },
     /// Open the scene in `file` (on disk; `path`: in the content folder),
     /// kept and edited by the helper from now on (docs/design/scene-session.md):
     /// answered by [`SceneEvent::SceneOpened`]. `backup`: a file with edits

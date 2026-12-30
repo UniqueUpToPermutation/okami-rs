@@ -387,7 +387,7 @@ Tangents from the projection, for normal maps.
   its `FaceId`, i.e. what's left of it after the cuts, rebuilt by
   `object_solid` only while a face is selected.
 - **Properties**: the selected face is a section of its own, first,
-  `Face: <name>` (sceneText.js `faceModel`):
+  `Face: <name>` (`sceneModel.faceModel`):
   - `type` is a drop-down: `object` (no brush of its own: the object's),
     `material`, or the game's face brush types.
   - Then the brush's fields. For `material` these are `material`, `emit`,
@@ -654,8 +654,8 @@ faces.top = { type = "material", material = "#stone.material" }
    some volume, no faces crossing), bent faces split (`split_bent`);
    vertices and edges moved, turned and scaled by the gizmo, a mesh's
    faces pushed; boxes and wedges turned into meshes on the first such
-   edit; `reshaped` written by the extension (`sceneText.setCsgMesh`,
-   split faces given their face's brush). Faces tilted: not yet.
+   edit; `reshaped` written into the scene by the helper
+   (split faces given their face's brush). Faces tilted: not yet.
 6. **Face brush sets in content:** the `face_brushes` output and
    `Csg.sets`.
 

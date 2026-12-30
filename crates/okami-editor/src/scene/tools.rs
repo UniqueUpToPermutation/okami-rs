@@ -1,26 +1,17 @@
 //! What the editor's tools did (the gizmo, the painting and CSG tools), as
 //! [`Change`]s of the scene.
 
+use okami_animation::{Part, TRANSFORM, Value as KeyValue, edit::KeyEdit};
 use okami_protocol::scene::SceneEvent;
 use toml::{Table, Value};
 
-use super::{Change, SceneId, SceneModel};
-
-/// Two keys this close (seconds) are at one time.
-const SAME_TIME: f64 = 1e-4;
+use super::{Change, SceneId, SceneModel, animations, number};
 
 /// The playhead: the animation shown (`None`: every one) and where.
 #[derive(Debug, Clone, Default)]
 pub struct At {
     pub animation: Option<String>,
     pub time: f32,
-}
-
-/// A length, angle or factor as a person would write it: to four places,
-/// whole numbers without any.
-fn number(x: f32) -> Value {
-    let x = (f64::from(x) * 1e4).round() / 1e4;
-    if x.fract() == 0.0 && x.abs() < 1e9 { Value::Integer(x as i64) } else { Value::Float(x) }
 }
 
 fn vector(v: &[f32; 3]) -> Value {
@@ -38,7 +29,7 @@ fn field(entity: SceneId, component: &str, path: &[&str], value: Value) -> Chang
 
 /// What a tool's event changes of the file's own entities: the values it
 /// set, which the world has already. (Not of an entity a brush made, nor
-/// what's keyed: [`key`].)
+/// what's keyed: [`keys`].)
 pub fn values(scene: &SceneModel, event: &SceneEvent) -> Vec<Change> {
     match event {
         SceneEvent::Moved { entity, made: None, .. } => {
@@ -103,33 +94,17 @@ fn pose(event: &SceneEvent) -> Vec<(&'static str, Value)> {
     parts.into_iter().filter_map(|(part, value)| Some((part, value?))).collect()
 }
 
-/// An entity whose `Transform` is animated, moved: `track` with a key of
-/// what the drag changed where the playhead is. `None`: it isn't animated.
-/// `track`: the scene's tracks, or those an entity before it keyed.
-pub fn key(scene: &SceneModel, track: Option<&Value>, event: &SceneEvent, at: &At) -> Option<Value> {
-    let SceneEvent::Moved { entity, made: None, .. } = event else { return None };
+/// An entity whose `Transform` is animated, moved: what the drag changed
+/// keyed where the playhead is. `None`: it isn't animated.
+pub fn keys(scene: &SceneModel, event: &SceneEvent, at: &At) -> Option<Vec<Change>> {
+    let SceneEvent::Moved { entity, made: None, translation, rotation_degrees, scale, .. } = event else { return None };
     let name = scene.get(SceneId(*entity as u32)).ok()?.name.as_deref()?;
-    let mut tracks = track.or_else(|| scene.parts.get("track"))?.clone();
-    let text = |track: &Value, key: &str| track.get(key).and_then(Value::as_str).map(str::to_owned);
-    let ours = tracks.as_array_mut()?.iter_mut().find(|t| {
-        let animation = text(t, "animation").unwrap_or_else(|| "main".into());
-        text(t, "entity").as_deref() == Some(name)
-            && text(t, "field").as_deref() == Some("Transform")
-            && at.animation.as_ref().is_none_or(|a| *a == animation)
-    })?;
-    let keys = ours.get_mut("keys")?.as_array_mut()?;
-    let time = |key: &Value| key.get("time").and_then(|t| t.as_float().or_else(|| t.as_integer().map(|i| i as f64))).unwrap_or(0.0);
-    let now = f64::from(at.time);
-    let place = keys.iter().position(|k| (time(k) - now).abs() < SAME_TIME).unwrap_or_else(|| {
-        let place = keys.iter().position(|k| time(k) > now).unwrap_or(keys.len());
-        keys.insert(place, Value::Table(Table::from_iter([("time".to_owned(), number(at.time))])));
-        place
-    });
-    let key = keys[place].as_table_mut()?;
-    for (part, value) in pose(event) {
-        // A track's scales are all numbers or all lists: this one as it was.
-        let even = part == "scale" && matches!(key.get(part), Some(Value::Array(_))) && !value.is_array();
-        key.insert(part.into(), if even { Value::Array(vec![value; 3]) } else { value });
-    }
-    Some(tracks)
+    let animation = animations::moving(scene, at.animation.as_deref(), name)?;
+    let parts = [(Part::Translation, translation), (Part::Rotation, rotation_degrees), (Part::Scale, scale)];
+    let keyed = parts.into_iter().filter_map(|(part, value)| Some((part, KeyValue::vector(value.as_ref()?)?)));
+    let key = |(part, value): (Part, KeyValue)| {
+        let (animation, field) = (animation.clone(), format!("{TRANSFORM}.{}", part.word()));
+        Change::Key(KeyEdit { animation, entity: name.to_owned(), field, time: at.time, value })
+    };
+    Some(keyed.map(key).collect())
 }

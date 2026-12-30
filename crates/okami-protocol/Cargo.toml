@@ -6,6 +6,8 @@ version.workspace = true
 license.workspace = true
 
 [dependencies]
+# The edits of animations and state machines the views ask for (plain data).
+okami-animation.workspace = true
 serde.workspace = true
 
 [dev-dependencies]

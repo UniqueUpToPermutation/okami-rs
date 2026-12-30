@@ -7,7 +7,6 @@ const test = require("node:test");
 const assert = require("node:assert");
 const { SceneCopy } = require("../sceneCopy");
 const { SceneSession } = require("../sceneSession");
-const sceneText = require("../sceneText");
 
 const opened = () => ({
   type: "scene_opened",
@@ -19,40 +18,18 @@ const opened = () => ({
   parts: { track: '[[track]]\nentity = "lamp"\nfield = "Light.intensity"\nkeys = [{ time = 0.0, value = 4.0 }]\n', generators: "[generators.rock.outputs.material]\nin = 1\n" },
 });
 
-/** What `edit` of the scene's text asks. */
-const asked = (edit, copy = new SceneCopy(opened())) => copy.changes(edit(copy.text()));
-
-test("the scene laid out as text asks nothing; its entities by their ids", () => {
+test("the scene as told, and what changed of it", () => {
   const copy = new SceneCopy(opened());
-  assert.deepStrictEqual(copy.changes(copy.text()), { changes: [], ids: [0, 4, 2] });
-  assert.strictEqual(copy.place(2), 2);
-  assert.strictEqual(copy.place(7), -1);
-  assert.deepStrictEqual(sceneText.entities(copy.text()).map((e) => [e.name, e.parent]), [["yard", null], ["lamp", "yard"], ["wall", "yard"]]);
-});
-
-test("an edit of the text asks for what it changed only", () => {
-  const value = asked((t) => sceneText.setComponentKey(t, 1, "Light", "intensity", "5.0"));
-  assert.deepStrictEqual(value.changes, [{ change: "set", entity: 4, component: "Light", value: 'kind = "point"\nintensity = 5.0' }]);
-  const face = asked((t) => sceneText.setFaceField(t, 2, "top", "uv.scale", 3));
-  assert.strictEqual(face.changes[0].value, 'faces.top = { type = "material", uv = { scale = 3 } }\nshape = { box = { size = [1, 1, 1] } }');
-  const removed = asked((t) => sceneText.removeComponent(t, 1, "Light"));
-  assert.deepStrictEqual(removed.changes, [{ change: "remove", entity: 4, component: "Light" }, { change: "set_part", part: "track" }]);
-  const machine = asked((t) => sceneText.editMachine(t, { kind: "add_machine", name: "door" }));
-  assert.deepStrictEqual(machine.changes.map((c) => [c.change, c.part]), [["set_part", "machine"]]);
-});
-
-test("an object and its child added at once: numbers no entity had, the child's parent the new one", () => {
-  const copy = new SceneCopy(opened());
-  copy.changed({ entities: [], gone: [4], order: [0, 2] });
-  const { changes, ids } = asked((t) => sceneText.addAt(t, { what: "csg_object", point: [0, 0, 0], file: "a.scene.toml" }).text, copy);
-  assert.deepStrictEqual(ids, [0, 2, 5, 6]);
-  assert.deepStrictEqual(changes.map((c) => [c.change, c.id, c.parent]), [["spawn", 5, undefined], ["spawn", 6, 5]]);
-});
-
-test("entities taken out of the text: only the topmost is asked to go", () => {
-  const { changes } = asked(() => "");
-  assert.deepStrictEqual(changes.filter((c) => c.change === "despawn"), [{ change: "despawn", entity: 0 }]);
-  assert.ok(!changes.some((c) => c.part === "generators"), "those are the inspector's");
+  const first = copy.revision;
+  assert.deepStrictEqual(copy.list().map((e) => [e.index, e.name, e.parent]), [[0, "yard", null], [4, "lamp", "yard"], [2, "wall", "yard"]]);
+  assert.match(copy.partsText(["track", "machine"]), /^\[\[track\]\]\nentity = "lamp"[^]*\]\n\n$/, "those it has, of those asked");
+  assert.match(copy.partsText(), /generators/);
+  copy.changed({ entities: [{ id: 7, parent: 0, components: [] }], gone: [4], order: [7, 0, 2], parts: { track: null, machine: "[[machine]]\nname = \"door\"\n" } });
+  assert.notStrictEqual(copy.revision, first);
+  assert.notStrictEqual(new SceneCopy(opened()).revision, first, "another scene's isn't it");
+  assert.deepStrictEqual([copy.top, copy.list().map((e) => [e.index, e.name])], [7, [[7, null], [0, "yard"], [2, "wall"]]]);
+  assert.deepStrictEqual([...copy.parts.keys()], ["generators", "machine"]);
+  assert.deepStrictEqual(copy.tops([0, 7, 2]), [0], "the others are under it");
 });
 
 /** A session with a helper that answers with `answer(command)`, a moment later. */
