@@ -179,6 +179,12 @@ impl Component for EditorOnly {}
 /// write this impl.
 impl Component for okami_asset::Transform {}
 
+/// Mesh data, for the same reason. In no registry, so in no scene file, dump or
+/// shared state: each program works it out from what it's made of.
+impl Component for okami_geometry::Points {}
+impl Component for okami_geometry::EdgeTopology {}
+impl Component for okami_geometry::FaceTopology {}
+
 /// One workstream's ECS: its [`World`], shared by its database load (reading,
 /// from any pool thread) and database store (writing, at End, when nothing else
 /// runs). Cheap to clone (shared).

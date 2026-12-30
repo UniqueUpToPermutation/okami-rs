@@ -1,6 +1,6 @@
 # Data components, brush sets, CSG
 
-Decided, 2026-12-30 (§6): steps 1–3 built. One model under the voxel and pixel
+Decided, 2026-12-30 (§6): steps 1–4 built. One model under the voxel and pixel
 brushes ([brushes](brushes.md), [2d](2d.md)), the content brushes
 ([content-brushes](content-brushes.md)) and the CSG face brushes
 ([csg](csg.md)), which today are two separate runtimes.
@@ -56,19 +56,23 @@ pub enum Channel { U32(Arc<[u32]>), I32(..), F32(..), Vec2(..), Vec3(..), Vec4(.
 pub struct Channels(BTreeMap<Arc<str>, Channel>);    // each as long as there are items
 
 pub struct Points       { pub positions: Arc<[Vec3]>, pub channels: Channels }
-pub struct EdgeTopology { vertex: Arc<[u32]>, twin: Arc<[u32]>, pub channels: Channels }
+pub struct EdgeTopology { to: Arc<[u32]>, pub channels: Channels }   // per half-edge; its twin is h ^ 1
 pub struct FaceTopology { next: Arc<[u32]>, face: Arc<[u32]>,     // per half-edge
                           loops: Arc<[u32]>, face_loops: Arc<[u32]>, // per loop, per face
                           pub channels: Channels }
 ```
 
+- **An edge's halves are `2e` and `2e + 1`**, so the half pair is worked out,
+  not stored: nothing to disagree, and an edge's channel value is at `h / 2`.
 - **`next` is added to the owner's list**: without it a face can't be walked.
 - **A face has one half-edge per loop**, its outline's first, not just one:
   composites have faces with holes (measured below).
 - **Edges alone work**: a half-edge's face may be none. Edge channels are
   per edge, not per half-edge.
 - **`MeshRef { points, edges, faces }`** borrows the three and checks that
-  they agree; everything that walks a mesh goes through it.
+  they agree; everything that walks a mesh goes through it. `MeshData` holds
+  the three as made: `MeshData::from_loops`, `MeshShape::data`,
+  `CsgSolid::mesh` (face `i` is polygon `i`, so its `FaceId` is there).
 - **The brush array is the `u32` channel `brush`**, 0 for none. For a grid it
   is `cells`. Its other channels are kept by chunk beside them, and written
   in a `channels` table only when there are any, so existing files don't
@@ -100,8 +104,16 @@ every directed edge had its reverse each time, so half-edges can be built:
 | Two boxes sharing only an edge | 12 | 0 | 0 | 2 directed |
 | Two cuts meeting at an edge | 14 | 2 | 0 | 2 directed |
 
-The last two are non-manifold: four faces round one edge. The builder must
-make that two edges, pairing the faces round the same piece of solid.
+The last two are non-manifold: four faces round one edge. The builder makes
+that two edges, pairing the faces round the same piece of solid; the points
+stay one.
+
+**Not every composite is closed** (found building step 4): of 2,000 random
+ones, 71 had gaps, 63 of them with an intersection. An edge at a gap has a
+face on one side only, so what reads a composite mustn't count on two. And
+`CsgSolid::build` never ends on some turned primitives snapped to the grid
+(two unit boxes, one turned 50° about Y and 35° about X). Both are the CSG
+builder's, older than this design, and still to be mended.
 
 ## 3. Brushes
 
@@ -231,7 +243,7 @@ Each is one pull request into okami-rs, and the engine works after each.
    okami-demos' three grid games.
 3. **Channels**, and on grids (built, 2026-12-30). *Done when:* a grid with a second channel is
    read, written and re-chunked; files without one are written as before.
-4. **Mesh data** in okami-geometry: the three types, `MeshRef`, builders from
+4. **Mesh data** in okami-geometry (built, 2026-12-30): the three types, `MeshRef`, builders from
    `MeshShape` and `CsgSolid`. *Done when:* §2's five objects round-trip
    with every invariant checked. Can be done beside 2 and 3.
 5. **CSG composes.** `CsgKeeper` split into `shape data`, `csg composer`, and

@@ -3105,6 +3105,7 @@ dependencies = [
  "okami-asset",
  "okami-behaviour",
  "okami-block",
+ "okami-geometry",
  "serde",
  "thiserror 2.0.21",
  "toml",

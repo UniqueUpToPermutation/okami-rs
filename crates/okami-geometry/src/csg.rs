@@ -26,6 +26,7 @@ use glam::{DVec3, Mat4, Vec3};
 
 use crate::csg_faces;
 use crate::csg_mesh::{MeshShape, SplitFaces};
+use crate::{MeshData, MeshDataProblem};
 
 /// How far from a plane a point still counts as on it (world units).
 pub const PLANE_EPSILON: f64 = 1e-6;
@@ -848,6 +849,25 @@ impl CsgSolid {
             }
         }
         out
+    }
+
+    /// Its points, edges and faces: face `i` is polygon `i` (its
+    /// [`FaceId`] says where it came from), points shared by the polygons
+    /// that meet there.
+    pub fn mesh(&self) -> Result<MeshData, MeshDataProblem> {
+        let mut points: Vec<Vec3> = Vec::new();
+        // By their bits: a built solid's corners are welded, copies of one another
+        // (`+ 0.0`: -0 is 0).
+        let mut numbered: HashMap<[u64; 3], u32> = HashMap::new();
+        let mut number = |v: &DVec3| {
+            *numbered.entry((*v + 0.0).to_array().map(f64::to_bits)).or_insert_with(|| {
+                points.push(v.as_vec3());
+                points.len() as u32 - 1
+            })
+        };
+        let faces: Vec<Vec<Vec<u32>>> =
+            self.polygons.iter().map(|p| p.rings().map(|ring| ring.iter().map(&mut number).collect()).collect()).collect();
+        MeshData::from_loops(points, &faces)
     }
 
     /// Its volume (positive for a solid facing out).

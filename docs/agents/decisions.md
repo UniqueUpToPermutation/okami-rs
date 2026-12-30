@@ -4572,3 +4572,6 @@ Owner's model, planned in [data-and-brushes](../design/data-and-brushes.md).
   sparse `VoxelCells` per 32-bit word of the values: one tested form of chunks for both, at a look-up per word. A value is its
   cell's, and stays when the cell is painted or erased (a height map isn't the walls' on it). A brush whose own value changed
   hears `ValueChanged`, not removed and created, so it may keep what it made. Painting values in the editor isn't built.
+- **Step 4, mesh data:** no `twin` array, against the plan: an edge's halves are `2e` and `2e + 1`. Where two pieces of solid touch
+  along a line there's an edge for each, its faces paired by the angle round the line. A mesh with gaps is one all the same (a
+  half-edge of no face), since the CSG builder leaves some. Components in no registry, so in no file or shared state.

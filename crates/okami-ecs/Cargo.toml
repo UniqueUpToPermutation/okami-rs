@@ -11,6 +11,8 @@ license.workspace = true
 okami-block.workspace = true
 # The asset section is keyed by AssetKey (a path as a Copy key).
 okami-asset.workspace = true
+# Points, edges and faces are components (plain data of its own).
+okami-geometry.workspace = true
 # The world, shared by database load (reading, from any pool thread) and database
 # store (writing, at End): a checked borrow, no locks.
 atomic_refcell.workspace = true

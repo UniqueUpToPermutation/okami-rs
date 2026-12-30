@@ -16,6 +16,8 @@ use std::collections::{BTreeSet, HashMap};
 
 use glam::{DVec2, DVec3, Vec3};
 
+use crate::{MeshData, MeshDataProblem};
+
 /// A closed polygon mesh, in the primitive's own space.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct MeshShape {
@@ -81,6 +83,12 @@ impl MeshShape {
             }
         }
         edges
+    }
+
+    /// Its points, edges and faces: point `i` is vertex `i`, face `i` face `i`.
+    pub fn data(&self) -> Result<MeshData, MeshDataProblem> {
+        let faces: Vec<Vec<Vec<u32>>> = self.faces.iter().map(|face| vec![face.clone()]).collect();
+        MeshData::from_loops(self.vertices.clone(), &faces)
     }
 
     /// The smallest and largest corner of the box round it.
