@@ -2,6 +2,8 @@
 
 use std::{collections::BTreeMap, num::NonZeroU32, sync::Arc};
 
+use serde::{Deserialize, Serialize};
+
 /// One brush of a [`BrushSet`]: what an item with its number is.
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
@@ -73,5 +75,68 @@ impl<P> BrushSet<P> {
     /// `number` no longer a brush (free again). Whether it was one.
     pub fn remove(&mut self, number: u32) -> bool {
         NonZeroU32::new(number).is_some_and(|n| self.brushes.remove(&n).is_some())
+    }
+}
+
+/// A brush set as files write it: each brush whole, by number
+/// (`palette.1 = { type = ... }`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(
+    try_from = "BTreeMap<String, B>",
+    into = "BTreeMap<String, B>",
+    bound(serialize = "B: Serialize + Clone", deserialize = "B: Deserialize<'de>")
+)]
+pub struct Palette<B>(BTreeMap<u32, B>);
+
+// (Not derived: that would ask for a default `B`.)
+impl<B> Default for Palette<B> {
+    fn default() -> Self {
+        Self(BTreeMap::new())
+    }
+}
+
+impl<B> Palette<B> {
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// The brush numbered `number` (0 is none's).
+    pub fn get(&self, number: u32) -> Option<&B> {
+        self.0.get(&number)
+    }
+
+    /// `brush` under `number`; false if it's 0, which means no brush.
+    pub fn set(&mut self, number: u32, brush: B) -> bool {
+        if number > 0 {
+            self.0.insert(number, brush);
+        }
+        number > 0
+    }
+
+    /// Its numbers and brushes, in order.
+    pub fn iter(&self) -> impl Iterator<Item = (u32, &B)> {
+        self.0.iter().map(|(&number, brush)| (number, brush))
+    }
+}
+
+impl<B> TryFrom<BTreeMap<String, B>> for Palette<B> {
+    type Error = String;
+
+    fn try_from(written: BTreeMap<String, B>) -> Result<Self, String> {
+        let mut palette = Self::default();
+        for (key, brush) in written {
+            // (`01` isn't: it'd be `1` again.)
+            let number = key.parse().ok().filter(|n: &u32| n.to_string() == key);
+            if !number.is_some_and(|number| palette.set(number, brush)) {
+                return Err(format!("a palette's keys are numbers from 1, not `{key}`"));
+            }
+        }
+        Ok(palette)
+    }
+}
+
+impl<B> From<Palette<B>> for BTreeMap<String, B> {
+    fn from(palette: Palette<B>) -> Self {
+        palette.0.into_iter().map(|(number, brush)| (number.to_string(), brush)).collect()
     }
 }

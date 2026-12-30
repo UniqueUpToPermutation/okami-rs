@@ -307,6 +307,44 @@ impl<'a> Game<'a> {
         self
     }
 
+    /// A point brush type (`[entity.PointBrushes]`: [`elements`](crate::brush::elements)):
+    /// what a point of a mesh whose brush has `type = name` makes. Its other
+    /// fields are its properties, read as `P` (missing ones its default's).
+    /// What it makes goes under the entity with the mesh, placed in its
+    /// space. Run when the point, or one within `reach` edges of it, changes
+    /// (1: those joined to it; 0: only itself), it answers what to make in
+    /// place of what it made, or to keep that.
+    ///
+    /// ```ignore
+    /// #[derive(serde::Deserialize, Default)]
+    /// struct Post { height: f32 }
+    /// game.point_brush_type::<Post>("post", 0, |p, point| {
+    ///     Output::Replace(vec![MadeEntity::new("post").with(Transform::from_translation(point.position)).with(Tall(p.height))])
+    /// });
+    /// ```
+    pub fn point_brush_type<P: serde::de::DeserializeOwned + Default + 'static>(
+        &mut self,
+        name: &str,
+        reach: u32,
+        run: impl Fn(&P, &crate::brush::Point<'_>) -> crate::brush::Output + Send + Sync + 'static,
+    ) -> &mut Self {
+        self.voxels.points.add::<P>(name, reach, run);
+        self
+    }
+
+    /// An edge brush type (`[entity.EdgeBrushes]`): as
+    /// [`point_brush_type`](Self::point_brush_type), of a mesh's edges; those
+    /// within its reach share an end with it (1), or with one that does (2).
+    pub fn edge_brush_type<P: serde::de::DeserializeOwned + Default + 'static>(
+        &mut self,
+        name: &str,
+        reach: u32,
+        run: impl Fn(&P, &crate::brush::Edge<'_>) -> crate::brush::Output + Send + Sync + 'static,
+    ) -> &mut Self {
+        self.voxels.edges.add::<P>(name, reach, run);
+        self
+    }
+
     /// A pixel brush type made of a function: what a cell makes when it's
     /// painted (kept while its neighbours change, gone when it's erased).
     pub fn pixel_brush_fn(

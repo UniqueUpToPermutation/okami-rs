@@ -38,8 +38,9 @@ face and what material to use."
 
 - **CSG object**: an entity with a `Csg` component; its solid is its
   primitives combined.
-- **Primitive**: a child entity of a CSG object with a `CsgShape`: a box or
-  a wedge, placed by its `Transform`, and how it combines (`op`).
+- **Primitive** (a *piece* in the code): a child entity of a CSG object with a
+  `Csg` of its own, how it combines (`op`), and its shape as mesh data, placed by
+  its `Transform`. (Until 2026-12-30 a `CsgShape` with a box, wedge or mesh.)
 - **Face**: one face of a primitive, by name (`top`, `slope`, …). After
   CSG, a face of the solid is a set of polygons that all came from the same
   primitive face: it keeps its identity while the shapes around it change.
@@ -66,35 +67,42 @@ name = "floor"
 parent = "room"
 [entity.Transform]
 translation = [0, -0.5, 0]
-[entity.CsgShape]
-shape = { box = { size = [10, 1, 10] } }
-faces.top = 2
+[entity.Csg]
+[entity.Points]
+positions = [[-5, -0.5, -5], [5, -0.5, -5], ...]
+[entity.EdgeTopology]
+edges = [[6, 7], [7, 3], ...]
+[entity.FaceTopology]
+faces = [[0, 2, 4, 6], ...]
+names = ["top", ...]
+brush = [2, 0, 0, 0, 0, 0]
 
 [[entity]]
 name = "doorway"
 parent = "room"
-[entity.CsgShape]
-shape = { box = { size = [1, 2, 3] } }
+[entity.Csg]
 op = "subtract"
+# its Points, EdgeTopology and FaceTopology
 
 [[entity]]
 name = "ramp"
 parent = "room"
-[entity.CsgShape]
-shape = { wedge = { size = [2, 1, 4] } }
-faces.slope = 3
+[entity.Csg]
+# likewise, `brush` 3 at the face named "slope"
 ```
 
 - **`Csg`** (the object): `palette`, its face brushes by number; `brush`, the
   number of every face that has none; `grid` (snap, default 1/64): what positions are rounded to before
   CSG, so edits come out the same each time.
-- **`CsgShape`** (a primitive): `shape`, `op` (`union`, the default;
-  `subtract`; `intersect`), `faces` (a palette number by face name). Applied
+- **A primitive**: `Csg { op }` (`union`, the default; `subtract`;
+  `intersect`) and mesh data ([data-and-brushes](data-and-brushes.md) §2), a
+  palette number per face in its `brush` array. Applied
   unions first, then intersections, then subtractions (decision 7), each
   in child order.
   A subtracted primitive's faces finish the hole it cuts (turned inside
-  out): `faces` on a subtract are the hole's.
-- **Shapes**, centred on their entity:
+  out): a subtract's `brush` numbers are the hole's.
+- **Shapes the editor starts one from**, centred on their entity, with these
+  names for their faces:
   - `box { size }`: faces `top`, `bottom`, `left`, `right` (−x, +x),
     `front`, `back` (+z, −z).
   - `wedge { size }`: a box with its top edge at the front dropped to the
@@ -130,6 +138,9 @@ okami-geometry, plain data (glam), no ECS:
 runtime: [data-and-brushes](data-and-brushes.md) §3, §4. Below, `csg keeper` is
 now `face keeper`, `face brushes`, `csg meshes` and `csg collider`, and
 `CsgMade` is `BrushMade` with `MadeKey::Face` or `AllFaces`.)
+
+(`CsgShape`, below and in the steps as built, is what a primitive was until
+2026-12-30.)
 
 The brush runtime as voxel grids have it, with faces for cells:
 
@@ -607,8 +618,8 @@ has `Hidden`. Editor state, never written to the file.
   its bottom or back, sharing their edges); a wedge's slope grows the
   wedge evenly about its bottom back edge, the slope moving parallel to
   itself (okami-geometry `PrimitiveShape::push`). Drawn live (the
-  primitive's `CsgShape` and `Transform` in the editor's world); let go,
-  `resized { entity, shape, size, translation }`: one edit. A side pulled
+  primitive's `Points` and `Transform` in the editor's world); let go,
+  `reshaped { entity, components }`: one edit. A side pulled
   in below 0.01 stops the drag where it last was.
 - **Transforming** (vertices and edges built in step 5, 2026-12-24):
   with vertices or edges selected (an edge is its two vertices) the
@@ -625,7 +636,7 @@ has `Hidden`. Editor state, never written to the file.
 - **Face brushes:** in face mode select a face, then click a tile in the Brush
   Palette, or press the number the user gave it (hovering a tile and
   pressing 1–9, as for grids' brushes; owner, 2026-12-24): the face gets
-  that brush (its `faces.<name>`'s number), one edit. Ctrl/Cmd-click on a tile
+  that brush (its number in `FaceTopology`'s `brush`), one edit. Ctrl/Cmd-click on a tile
   takes its brush away (back to the object's). Dropping a material on a face still sets it. The selected
   face's brush is also edited in Properties (`Face: <name>`, step 5).
 - **The palette's tiles** for a CSG: the presets of the face brush sets
@@ -639,7 +650,10 @@ has `Hidden`. Editor state, never written to the file.
 
 Moving a face along its normal keeps a box a box (a resize: `size` and
 `translation` written). Anything else (an edge, a vertex, a tilted face)
-can't be written as a box or a wedge. A brush **needn't be convex**, so
+can't be written as a box or a wedge. (Since 2026-12-30 nothing is: every
+primitive is mesh data in the file, as [data-and-brushes](data-and-brushes.md)
+§2 has it, and no edit turns one into another. What follows is how it
+was decided and first built.) A brush **needn't be convex**, so
 the new primitive is a **closed polygon mesh**, kept as a **half-edge
 structure** while editing:
 

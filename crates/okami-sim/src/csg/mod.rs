@@ -48,15 +48,16 @@
 pub mod compose;
 pub mod faces;
 
+pub(crate) use compose::is_composed;
 pub use compose::{COMPOSITES_MADE, Composite, CompositesMade, CsgComposer, CsgComposite, SOURCE_CHILD, SOURCE_FACE};
 pub use faces::{CsgCollider, CsgMeshes, FaceBrushes, FaceData, FaceKeeper, FaceLooks, Faces, LOOKS_MADE, LooksMade};
 
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::HashMap,
     sync::Arc,
 };
 
-use crate::{layers::CollisionLayers, brush::{ContentTypeInfo, MadeEntity}};
+use crate::{layers::CollisionLayers, brush::{ContentTypeInfo, MadeEntity, Palette}};
 
 use glam::{Vec2, Vec3};
 use okami_block::{Block, Ports, Registrar, Tag};
@@ -127,55 +128,7 @@ pub fn object_of(entity: Entity, parent: impl Fn(Entity) -> Option<Entity>, is_c
 }
 
 /// A [`Csg`]'s face brushes, by number (`palette.1 = { type = ... }`).
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(try_from = "BTreeMap<String, FaceBrush>", into = "BTreeMap<String, FaceBrush>")]
-pub struct FacePalette(BTreeMap<u32, FaceBrush>);
-
-impl FacePalette {
-    pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
-
-    /// The brush numbered `number` (0 is none's).
-    pub fn get(&self, number: u32) -> Option<&FaceBrush> {
-        self.0.get(&number)
-    }
-
-    /// `brush` under `number`; false if it's 0, which means no brush.
-    pub fn set(&mut self, number: u32, brush: FaceBrush) -> bool {
-        if number > 0 {
-            self.0.insert(number, brush);
-        }
-        number > 0
-    }
-
-    /// Its numbers and brushes, in order.
-    pub fn iter(&self) -> impl Iterator<Item = (u32, &FaceBrush)> {
-        self.0.iter().map(|(&number, brush)| (number, brush))
-    }
-}
-
-impl TryFrom<BTreeMap<String, FaceBrush>> for FacePalette {
-    type Error = String;
-
-    fn try_from(written: BTreeMap<String, FaceBrush>) -> Result<Self, String> {
-        let mut palette = Self::default();
-        for (key, brush) in written {
-            // (`01` isn't: it'd be `1` again.)
-            let number = key.parse().ok().filter(|n: &u32| n.to_string() == key);
-            if !number.is_some_and(|number| palette.set(number, brush)) {
-                return Err(format!("a palette's keys are numbers from 1, not `{key}`"));
-            }
-        }
-        Ok(palette)
-    }
-}
-
-impl From<FacePalette> for BTreeMap<String, FaceBrush> {
-    fn from(palette: FacePalette) -> Self {
-        palette.0.into_iter().map(|(number, brush)| (number.to_string(), brush)).collect()
-    }
-}
+pub type FacePalette = Palette<FaceBrush>;
 
 /// A face brush's number as files write it: a brush written in its place
 /// (as they were before the palette) says where it goes.

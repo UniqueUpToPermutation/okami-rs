@@ -164,8 +164,8 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
   painting; the gizmo edits the primitives).
 - `elements` (`Elements`, csg.md §9 step 3): reads mesh data, not shapes
   (`edited_mesh`: the CSG object, else the active entity if it has
-  `Points`, said as `paint_sets { base: mesh }`); without a `CsgShape` to
-  write edits to, its elements are only selected. A face without a name goes
+  `Points`, said as `paint_sets { base: mesh }`); a mesh with
+  none in the file to write edits to is only selected. A face without a name goes
   by its number (`face_name`). Face and vertex mode (brush
   mode on a CSG object, `brush_csg`, with `csg_edit { mode, xray }`:
   `ViewState::csg_mode`, `geometry()`, `xray()`), a left press is the
@@ -220,10 +220,10 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
   the press's ray), how far it went up in pixels over the pixels a unit
   across the normal there; snapped to the move step (the tab's
   `GizmoState::snap`, Ctrl/Cmd inverting), through okami-geometry's
-  `PrimitiveShape::push`, the primitive's `CsgShape` (`resized`) and
+  push, the primitive's mesh data and
   `Transform` (`moves`) written as it goes; a push leaving a side under
   `LEAST_SIDE` keeps the last valid place. Let go (or the pointer gone):
-  `resized { entity, shape, size, translation }`, written into the
+  `reshaped { entity, components }` (each its TOML), written into the
   scene (`tool edits`). Nothing hovered meanwhile.
 - `paint` (`Paint`): the painting tool (brushes.md, "As built (step
   4)"), on while brush mode is (`brush { on }`, csg.md §9): the grid
@@ -381,19 +381,17 @@ No gizmo on a camera the view is at.
 selected (`SelectionState::elements`; an edge its two ends; faces are
 dragged by `elements`, above), `GizmoState::points` puts the gizmo of
 the mode (W/E/R) on their centre in the world, along the world's axes,
-and holds each primitive they're of (`HeldPoints`: its shape as a mesh,
-`PrimitiveShape::to_mesh`, a box's or wedge's corners keeping their
-numbers so the selection stays; its own space to the world and back). A
+and holds each primitive they're of (`HeldPoints`: its mesh data then;
+its own space to the world and back). A
 drag is the same `Drag` (`points` set, `held` empty, `start` the
 identity: its scale the snapping base), its `Change` (move, turn, scale,
 snapped as any) applied to each vertex in the world about the gizmo,
 then back in the primitive's space; each mesh `settled` (okami-geometry:
 bent faces split, `SplitFaces`; checked a solid); if any isn't, all stay
 where they last were. Written into the world as it goes (`reshaped`, a
-`Store<CsgShape>`; a mesh now, its `Transform` untouched); let go:
-`reshaped { entity, vertices, faces, names, made }` per primitive, all
-but the last `more` (`shape_said`, shared with `elements`' push, which
-says `reshaped` for a mesh's face and `resized` for a box's or wedge's).
+store per part of the mesh data, its `Transform` untouched; a face split takes its
+brush and other channels along); let go: `reshaped { entity, components }` per
+primitive, all but the last `more`, as `elements`' push says it.
 A press on the gizmo takes it, so a click right beside a selected vertex
 grabs the gizmo rather than picking.
 

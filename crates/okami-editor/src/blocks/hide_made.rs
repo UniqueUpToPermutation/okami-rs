@@ -69,8 +69,8 @@ fn csg_of_index(root: Entity, index: usize, indices: &Query<(PrefabIndex,)>, par
 }
 
 /// While a tab's brush mode is on (`brush { on }`) and a CSG object is
-/// selected ([`brush_csg`]), what its face brushes made (`MadeKey::Face`:
-/// a lamp's light, grass tufts) gets [`Hidden`], leaving the bare geometry,
+/// selected ([`brush_csg`]), what its face, edge and point brushes made (a
+/// lamp's light, grass tufts) gets [`Hidden`], leaving the bare geometry,
 /// its meshes, to edit; it loses it when brush mode goes off or the
 /// selection leaves the object. Worked out again every step from the world
 /// (a face's are made anew when it changes), so only
@@ -134,7 +134,7 @@ impl Block for HideMade {
         io.write(self.objects).clone_from(&objects);
         let mut hidden = io.write(self.hidden);
         for (entity, (made, now)) in io.read(self.made).view().iter() {
-            if !matches!(made.key, MadeKey::Face { .. }) {
+            if !matches!(made.key, MadeKey::Face { .. } | MadeKey::Point { .. } | MadeKey::Edge { .. }) {
                 continue;
             }
             let wanted = objects.contains(&made.grid);

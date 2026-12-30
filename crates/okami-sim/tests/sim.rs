@@ -235,6 +235,8 @@ fn sim_and_renderer_step_each_other() {
         path.starts_with("sim/simulate/main/scene uploader/")
             || path.starts_with("sim/simulate/main/clicks/")
             || path.starts_with("sim/simulate/main/csg/")
+            // Whose brushes' things to hide: only the scene editor says.
+            || path.starts_with("sim/simulate/main/mesh brushes/")
             || path == "sim/simulate/main/run behaviours/keys"
             || path == "sim/simulate/main/run behaviours/text"
             || path == "sim/simulate/main/draw visualizers/chosen"

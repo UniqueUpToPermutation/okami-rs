@@ -13,7 +13,7 @@ use std::{
     sync::Arc,
 };
 
-use glam::Mat4;
+use glam::{Mat4, Vec3};
 use okami_block::{Block, In, Io, Out, Ports, Tag};
 use okami_ecs::{Changed, Children, Component, Entity, Parent, Query, Store};
 use okami_geometry::{
@@ -57,6 +57,9 @@ pub struct Composite {
     /// Its polygons, each corner as exact as it was worked out;
     /// `face.primitive` is a place in [`children`](Self::children).
     pub solid: CsgSolid,
+    /// The same as mesh data, which the object is given (none: it's no
+    /// mesh). Face `i` is polygon `i`.
+    pub mesh: Option<MeshData>,
 }
 
 impl Composite {
@@ -204,8 +207,9 @@ pub struct CsgComposer {
 
 
 /// The mesh data of `solid`, made of `parts`: each face with its child's
-/// face's channels, and which it was.
-fn composite_mesh(solid: &CsgSolid, parts: &[Part]) -> Option<MeshData> {
+/// face's channels, and which it was; its points and edges with those of
+/// the children's they are ([`carried`]).
+fn composite_mesh(solid: &CsgSolid, parts: &[Part], grid: f32) -> Option<MeshData> {
     let mut mesh = match solid.mesh() {
         Ok(mesh) => mesh,
         Err(err) => {
@@ -219,11 +223,77 @@ fn composite_mesh(solid: &CsgSolid, parts: &[Part]) -> Option<MeshData> {
     channels.set(SOURCE_CHILD, picks.iter().map(|&(child, _)| child).collect::<Vec<u32>>());
     channels.set(SOURCE_FACE, picks.iter().map(|&(_, face)| face).collect::<Vec<u32>>());
     mesh.faces.channels = channels;
+    let (points, edges) = carried(solid, &mesh, parts, grid);
+    let of = |channels: fn(&MeshData) -> &Channels| parts.iter().map(|part| channels(&part.mesh)).collect::<Vec<_>>();
+    if let Some(picks) = points {
+        mesh.points.channels = Channels::gathered(&of(|mesh| &mesh.points.channels), &picks);
+    }
+    if let Some(picks) = edges {
+        mesh.edges.channels = Channels::gathered(&of(|mesh| &mesh.edges.channels), &picks);
+    }
     Some(mesh)
 }
 
+/// Which child, and which of its points or edges.
+type Picks = Vec<(u32, u32)>;
+
+/// The child's point each point of `mesh` (`solid`'s) is, and the child's
+/// edge each edge lies along; none if no child has a channel to carry. An
+/// edge between two faces of one child lies along the one those had between
+/// them, and an end of it at that one's end is that point. What CSG made
+/// (where two children's faces cross, or a new corner along an edge) is
+/// none's: its values are the defaults, 0.
+fn carried(solid: &CsgSolid, mesh: &MeshData, parts: &[Part], grid: f32) -> (Option<Picks>, Option<Picks>) {
+    let any = |channels: fn(&MeshData) -> &Channels| parts.iter().any(|part| channels(&part.mesh).iter().next().is_some());
+    let (any_points, any_edges) = (any(|mesh| &mesh.points.channels), any(|mesh| &mesh.edges.channels));
+    let Some(view) = mesh.view().ok().filter(|_| any_points || any_edges) else { return (None, None) };
+    // Each child's edges, by the two faces each is between.
+    let mut between: HashMap<(u64, [u32; 2]), Vec<u32>> = HashMap::new();
+    for (place, part) in parts.iter().enumerate() {
+        let Ok(view) = part.mesh.view() else { continue };
+        for edge in 0..part.mesh.edges.len() as u32 {
+            if let Some((a, b)) = view.face(2 * edge).zip(view.face(2 * edge + 1)) {
+                between.entry((place as u64, [a.min(b), a.max(b)])).or_default().push(edge);
+            }
+        }
+    }
+    let none = (u32::MAX, u32::MAX);
+    let (mut points, mut edges) = (vec![none; mesh.points.positions.len()], vec![none; mesh.edges.len()]);
+    // (A corner is moved to the grid: half a step at most, each way.)
+    let near = grid.abs() * 0.9 + 1e-4;
+    for (edge, pick) in edges.iter_mut().enumerate() {
+        let edge = edge as u32;
+        let face = |half| Some(solid.polygons.get(view.face(half)? as usize)?.face);
+        let Some((a, b)) = face(2 * edge).zip(face(2 * edge + 1)).filter(|(a, b)| a.primitive == b.primitive) else { continue };
+        let Some(along) = between.get(&(a.primitive, [a.face.min(b.face), a.face.max(b.face)])) else { continue };
+        let part = &parts[a.primitive as usize];
+        let ends = |of: &MeshData, edge| of.edges.ends(edge).map(|ends| ends.map(|point| (point, of.points.positions[point as usize])));
+        let Some(here) = ends(mesh, edge) else { continue };
+        let theirs = along.iter().filter_map(|&edge| Some((edge, ends(&part.mesh, edge)?)));
+        let theirs = theirs.map(|(edge, ends)| (edge, ends.map(|(point, at)| (point, part.transform.transform_point3(at)))));
+        // (Two faces may have several edges between them, in a line.)
+        let middle = here[0].1.midpoint(here[1].1);
+        let far = |[(_, from), (_, to)]: &[(u32, Vec3); 2]| {
+            let along = *to - *from;
+            let t = ((middle - *from).dot(along) / along.length_squared().max(f32::MIN_POSITIVE)).clamp(0.0, 1.0);
+            middle.distance_squared(*from + along * t)
+        };
+        let Some((of, theirs)) = theirs.min_by(|a, b| far(&a.1).total_cmp(&far(&b.1))) else { continue };
+        *pick = (a.primitive as u32, of);
+        for (point, at) in here {
+            let nearest = theirs.iter().map(|(p, there)| (*p, there.distance(at))).min_by(|a, b| a.1.total_cmp(&b.1));
+            if let Some((corner, _)) = nearest.filter(|&(_, far)| far <= near) {
+                // (Where children's corners meet: the first child's.)
+                let pick = &mut points[point as usize];
+                *pick = (*pick).min((a.primitive as u32, corner));
+            }
+        }
+    }
+    (any_points.then_some(points), any_edges.then_some(edges))
+}
+
 /// Whether these faces are ones [`CsgComposer`] made.
-fn is_composed(faces: Option<&FaceTopology>) -> bool {
+pub(crate) fn is_composed(faces: Option<&FaceTopology>) -> bool {
     faces.is_some_and(|faces| faces.channels.channel(SOURCE_CHILD).is_some())
 }
 
@@ -357,11 +427,12 @@ impl Block for CsgComposer {
                 }
             }
             let solid = CsgSolid::build_cached(&primitives, csg.grid, self.caches.entry(object).or_default());
-            match composite_mesh(&solid, &parts) {
-                Some(mesh) => outs.set(io, object, mesh),
+            let mesh = composite_mesh(&solid, &parts, csg.grid);
+            match &mesh {
+                Some(mesh) => outs.set(io, object, mesh.clone()),
                 None => outs.remove(io, object),
             }
-            let composite = CsgComposite(Arc::new(Composite { parts, grid, solid }));
+            let composite = CsgComposite(Arc::new(Composite { parts, grid, solid, mesh }));
             io.write(self.write_composites).set(object, composite.clone());
             out.0.insert(object, Some(composite));
         }

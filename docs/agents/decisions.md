@@ -4724,3 +4724,30 @@ faster. Not chosen: exact arithmetic (corners on a grid allow it, but nothing
 ordinary is left that needs it), and filling gaps with polygons afterwards
 (it would hide a wrong solid). A face keeps the owner it had, checked face by
 face against the old build on 6,000 random solids.
+
+## 2026-12-30: One `Csg`, its pieces mesh data; point and edge brushes
+
+- **A piece is a `Csg` and mesh data** (owner: "it should just hold a mesh",
+  then "`CsgShape` should just hold the operation, and the mesh should be stored
+  in point, line, and face data", renamed `Csg`). Boxes and wedges are only
+  what the editor starts one from. Files are longer; in return there's one
+  shape for the file, the world, the editor's tools and the brushes, and no
+  `shape data` block. A `Csg` is a piece if it's under another, else an object:
+  no field says which, so none can disagree with the tree.
+- **Brush numbers are an array beside the faces** (owner), not a table by face
+  name: it is the `brush` channel, written shortly. Same for points and edges.
+- **An object's own mesh data aren't written or sent**
+  (`set_worked_out_by`): they're its pieces', combined again by each program.
+- **Old scenes don't load** (`CsgShape` is unknown): the two there were are
+  converted. No reader for the old form, as nobody else has one.
+- **A piece moved or pasted takes its brushes along** in the helper
+  (`okami-editor/src/scene/csg.rs`), since `main` moved scene editing there: one
+  undo step, the numbers looked up by the brush's value.
+- **Point and edge brushes** (step 10) are one generic implementation. Items
+  are told by index, as a list has no other name for them. What cutting makes
+  has number 0: a set's own `brush` takes it. Channels aren't interpolated,
+  since a brush number between two others means nothing.
+- **Trees are components asked for** by adding one, a step behind the data:
+  within the step they'd have to be handed on by tag, and nothing needs that yet.
+- **Not built:** painting point and edge numbers in the editor, listing their
+  types there, and global brushes of a game's own over mesh data.

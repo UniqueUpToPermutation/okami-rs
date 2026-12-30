@@ -1,6 +1,6 @@
 # Data components, brush sets, CSG
 
-Decided, 2026-12-30 (§6): steps 1–8 built. One model under the voxel and pixel
+Decided, 2026-12-30 (§6): all ten steps built. One model under the voxel and pixel
 brushes ([brushes](brushes.md), [2d](2d.md)), the content brushes
 ([content-brushes](content-brushes.md)) and the CSG face brushes
 ([csg](csg.md)), which were two separate runtimes until step 7.
@@ -21,9 +21,9 @@ brushes ([brushes](brushes.md), [2d](2d.md)), the content brushes
 3. **CSG**: children with mesh data and an operation are composed into a
    mesh on the CSG entity, and that entity's brushes run on the composite.
 
-## 1. Where the code is now
+## 1. Where the code was before
 
-| Model | Today | Gap |
+| Model | Then | Gap |
 |---|---|---|
 | Pixel, voxel grid | `Grid<D>`, sparse chunks of `u32` | Only one array: no other channels |
 | Points, edges, faces | `MeshShape` (vertices, face loops) and `CsgPolygon`; neither is a component | All of it |
@@ -37,7 +37,7 @@ brushes ([brushes](brushes.md), [2d](2d.md)), the content brushes
 | CSG | `CsgKeeper` composed, brushed, meshed and collided in one block (until step 5) | The composite was never stored |
 | Editors | Paint: any grid. Vertices, edges, faces: only a `Csg`'s `CsgShape` children | Not on data components |
 
-So grids already fit the model and mostly need naming. **The work is mesh
+So grids already fitted the model and mostly needed naming. **The work is mesh
 data and taking `CsgKeeper` apart.**
 
 One difference from the brief: the platformer's grid doesn't make one vertex
@@ -87,11 +87,29 @@ pub struct FaceTopology { next: Arc<[u32]>, face: Arc<[u32]>,     // per half-ed
   re-chunking and the binary form are `cells`' own. **A value is its cell's,
   not its brush's**: painting or erasing the cell leaves it, and a cell with
   nothing painted may have one.
-- **Not in scene files at first.** Mesh data is worked out from a source
-  component that is (`CsgShape`: box, wedge, mesh), so dumps and multiplayer
-  need no new rule: each program derives it, as it does what brushes make.
-- **BVHs are separate components** (`FaceBvh`, `PointBvh`) kept by a block
-  from `Changed`, only on entities that ask for one.
+- **In scene files** (owner, step 9: a CSG piece *is* its mesh data; there
+  are no boxes and wedges in files, only what the editor starts one from):
+
+  ```toml
+  [entity.Points]
+  positions = [[-1, 0, 0], [1, 0, 0], [0, 1, 0]]
+  brush = [0, 2, 0]                                        # any of the three; left out: all 0
+  channels.height = { type = "f32", values = [1, 1, 2] }   # likewise
+  [entity.EdgeTopology]
+  edges = [[0, 1], [1, 2], [2, 0]]     # from, to: edge e's halves are 2e and 2e + 1
+  [entity.FaceTopology]
+  faces = [[0, 2, 4]]                  # half-edges in turn; a face with holes, a list of such loops
+  names = ["front"]
+  ```
+
+  `brush` is the channel of that name, an array beside the items (owner).
+  What doesn't add up fails to load, saying why. A CSG object's own, being
+  worked out from its pieces', is neither written nor sent
+  (`ComponentRegistry::set_worked_out_by`).
+- **BVHs are separate components** (`FaceBvh`: `raycast`, `overlapping`;
+  `PointBvh`: `within`, `nearest`), on `DynamicTree`, each an empty table in a
+  file (`[entity.PointBvh]`). `mesh trees` keeps them from `Changed`, only on
+  entities that have one, in the world a step after the data.
 
 **Checked, 2026-12-30.** `CsgSolid::build` run on real and awkward objects;
 every directed edge had its reverse each time, so half-edges can be built:
@@ -176,6 +194,29 @@ each point needn't look around; a fence's joints must).
 Only the matching **items** run again, not every item with that number,
 unless the brush is over `All`.
 
+**Points and edges** (step 10) have sets of their own on the entity with the
+data, whatever made it, a CSG object's composite too:
+
+```toml
+[entity.PointBrushes]
+brush = 1                                   # points with no number of their own
+palette.1 = { type = "post" }
+palette.2 = { type = "post", lamp = [1, 0.6, 0.25] }
+[entity.EdgeBrushes]
+brush = 1
+palette.1 = { type = "rails", count = 2 }
+```
+
+A game registers the types: `Game::point_brush_type::<P>(name, reach, |p,
+point| ..)`, `Game::edge_brush_type::<P>(..)`, answering an `Output`. A
+`Point` says its place, why it runs, its channels' values (`value`) and the
+points joined to it; an `Edge` its ends, `middle`, `direction`, `length` and
+those sharing an end. Both are one implementation (`ElementBrushes<E>`, the
+data `Elements<E>`), keyed by the item's index (`MadeKey::Point`, `Edge`): a
+point taken out of a list renumbers those after it, whose brushes run again. The
+`fence` example has both. Not built: painting their numbers in the editor,
+and listing their types there.
+
 **One keeper, generic over `Data`** (`Keeping`), replaces `GridKeeper` and half of
 `CsgKeeper`. `DataKeeper` feeds it from the world; `face keeper` from the
 composites of this very step, which aren't there yet. It compares the data with `Heard<D>` in the world, as
@@ -184,24 +225,27 @@ composites of this very step, which aren't there yet. It compares the data with 
 ## 4. CSG
 
 ```text
-CsgShape ─▶ shape data ─▶ csg composer ─▶ face keeper ─▶ face, edge, point brushes ─▶ spawner
-(child)    Points, Edges,   the same three   triggers       global: collider             face looks ─▶ one mesh
-           Faces, brush     on the Csg                                                                 per material
+a piece: Csg { op }, ─▶ csg composer ─▶ the keepers ─▶ face, edge, point brushes ─▶ spawner
+Points, EdgeTopology,   the same three   triggers       global: collider             face looks ─▶ one mesh
+FaceTopology            on the object                                                              per material
 ```
 
 - **All in one step**, handed on by tags as the grids' blocks do, and written
   to the world as well. Going through the world alone would add a step per
   arrow and show as lag while dragging.
-- **The operation becomes its own component**, `CsgOp`, set from `op` in
-  `CsgShape`, which is still what files say. The order stays unions,
-  intersections, subtractions.
-- **Any child with mesh data and a `CsgOp` is combined**, whatever gave it
-  them; a `CsgShape` is one source. (Not one with a hole in a face yet: it's
-  left out, with a warning.)
+- **One component, `Csg`** (owner, 2026-12-30; first a `CsgShape` on the
+  pieces, holding a box, wedge or mesh, from which `shape data` made these).
+  Under another `Csg` it's a **piece**, and only its `op` counts; else it's the
+  **object** its pieces make. A piece's shape is its mesh data, in the file and
+  the world alike. The order stays unions, intersections, subtractions.
+- **Any piece with mesh data is combined**, whatever gave it them. (Not one
+  with a hole in a face yet: it's left out, with a warning.)
 - **Channels carry over**: a composite's face takes its child face's
   channels, plus `source_child` and `source_face`: which child, by its place,
-  and which of its faces. Points' and edges' channels, with new corners
-  interpolated, come with the brushes that read them (step 9).
+  and which of its faces. A corner or an edge that is a piece's (an edge: a
+  stretch of it) takes that one's channels; what cutting made has 0, so it gets
+  the set's own `brush`. (The plan was to interpolate: a brush number has no
+  in-between.)
 - **The object has the exact solid too** (`CsgComposite`): mesh data are
   `f32`s, and triangles cut from corners rounded to them can miss the
   neighbours' corners along an edge. Face `i` is its polygon `i`. It keeps
@@ -221,17 +265,18 @@ CsgShape ─▶ shape data ─▶ csg composer ─▶ face keeper ─▶ face, e
   palette.1 = { type = "material", material = "#stone.material", uv = { scale = 2.0 } }
   palette.2 = { type = "lamp", color = [1.0, 0.6, 0.3], intensity = 4.0 }
 
-  [entity.CsgShape]        # a child
-  shape = { box = { size = [1, 3, 1] } }
-  faces.top = 2
+  [entity.Csg]             # a piece, with its Points and EdgeTopology
+  op = "union"
+  [entity.FaceTopology]
+  faces = [[0, 2, 4, 6], ...]
+  brush = [2, 0, 0, 0, 0, 0]
   ```
 
   - **One edit changes every face with that number.** To change one face
     alone, Properties offers *Make unique*: its entry copied under a new
     number. Two faces differing only in `uv` need two entries.
   - **A face's number is its mesh data's `brush` channel**, as a grid's
-    cells', set from `faces` by `shape data` and carried to the composite; a
-    child of plain mesh data may have one too.
+    cells', carried to the composite.
   - **Brushes are compared by value**, so renumbering triggers nothing. A number the palette lacks draws the
     default material, with a warning.
   - **A child pasted or moved into another `Csg` takes its brushes along**:
@@ -256,13 +301,12 @@ CsgShape ─▶ shape data ─▶ csg composer ─▶ face keeper ─▶ face, e
   whose brush didn't run, or kept what it made, is drawn as it was.
 - **Fixed on the way**: a face's index was a `u8`, so past 256 a mesh
   primitive's faces took each other's brushes. It's a `u32`.
-- **No nesting** (owner, again 2026-12-30): a `Csg` under another isn't part
-  of it, and a `CsgShape` on a `Csg` is left out, with a warning: the mesh
-  data on that entity are the object's.
+- **No nesting** (owner, again 2026-12-30): a `Csg` under another isn't there
+  as an object of its own: it's a piece, and what's under it isn't combined.
 
 ## 5. Steps
 
-Each is one pull request into okami-rs, and the engine works after each.
+Planned as a pull request each; one for all in the end (owner).
 
 1. **Names** (built, 2026-12-30). okami-sim's `voxel` module becomes `brush`; `VoxelTypes`,
    `VoxelMade`, `VoxelBlocks` become `BrushTypes`, `BrushOutputs`,
@@ -291,11 +335,13 @@ Each is one pull request into okami-rs, and the engine works after each.
    the collider as a global brush; `CsgKeeper` and `CsgMade` go. *Done when:*
    as 5, and a new test: moving one box leaves a distant lamp's entity alive.
    The riskiest step: the editor (`pick`, `hide made`) reads `CsgMade`.
-8. **Editors by data, not by component.** Element selection reads `MeshRef`,
+8. **Editors by data, not by component** (built, 2026-12-30). Element selection reads `MeshRef`,
    so the point, edge and face tools work on whatever has that data; painting
    a face goes through the brush set. Edits are written to the source. (Built:
    mesh data with no source in the file are selected, not dragged.)
-9. **Point and edge brushes**, point and edge sets of their own in scene
+9. **One `Csg`, mesh data in files** (built, 2026-12-30; added by the owner):
+   `CsgShape` goes, §2's file form, `brush` an array beside the faces.
+10. **Point and edge brushes** (built, 2026-12-30), point and edge sets of their own in scene
    files, BVH components. *Done when:* an example of each.
 
 okami-demos follows after 1, 2, 6 and 7, by moving its `.okami` submodule.

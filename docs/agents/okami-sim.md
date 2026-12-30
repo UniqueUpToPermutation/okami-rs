@@ -445,24 +445,18 @@ Parallel phase is skipped, `RUN_PARALLEL`).
 
 ## CSG objects (`csg.rs`)
 
-A primitive's `CsgShape.shape` is a `box`, a `wedge`, or (csg.md §9 step
-5) a `mesh { vertices, faces, names }`: faces loops of vertices,
-anticlockwise from outside, each named (`face_names`, `face_name`,
-`face_index` work on all three; `primitive()` gives okami-geometry's
-`PrimitiveShape`, `MeshShape` for a mesh). The CSG build takes a mesh's
-faces as they turn (all reversed under a mirroring transform) and
-triangulates any face not flat and convex, each piece keeping its
-`FaceId`.
+A `Csg` under another is a piece: `op`, and its shape as `Points`,
+`EdgeTopology`, `FaceTopology` (their file form: data-and-brushes.md §2). One
+that isn't is the object. The CSG build takes a mesh's faces as they turn (all
+reversed under a mirroring transform) and triangulates any face not flat and
+convex, each piece keeping its `FaceId`.
 
 `csg` (`CsgBlocks`, a composite, `in_editor`) sits in `SimParallel` and in
 `editor_blocks`. Its blocks hand on in one step, by tag; what they make is
 in the world from the next:
 
-- `shape data` (`ShapeData`, `csg/compose.rs`; tag `SHAPES_MADE`): each
-  `CsgShape` changed → `Points`, `EdgeTopology`, `FaceTopology`, `CsgOp`
-  on its entity (removed with it; none for a shape without volume).
-- `csg composer` (`CsgComposer`; tag `COMPOSITES_MADE`): the children of a
-  `Csg` with those four, whatever gave them, → the object's own `Points`,
+- `csg composer` (`CsgComposer`; tag `COMPOSITES_MADE`): the pieces
+  of a `Csg` with mesh data → the object's own `Points`,
   `EdgeTopology`, `FaceTopology` (its faces' channels the children's, and
   `source_child`, `source_face`) and `CsgComposite` (the exact solid, the
   children by place). A child's data, `Transform` or `Parent` changing makes it
@@ -474,13 +468,15 @@ in the world from the next:
 - `face keeper`, `face brushes`, `csg meshes`, `csg collider`: below.
 
 A face's brush is a number of its object's palette (`Csg::palette`,
-`FacePalette`, from 1; `CsgShape::faces`, by face name): `shape data` puts
-them in the `brush` channel of the shape's faces, `Composite::face_brush`
-reads it. 0 (or no channel) is `Csg::brush`, 0 again the default material. A
-brush written where its number goes fails to load, saying where it belongs.
-Objects don't nest: a `Csg` under a `Csg` isn't composed into it, and a
-`CsgShape` on a `Csg` is left out with a warning (`shape data` gives it no
-`CsgOp`, and leaves the mesh data there to the composer).
+`FacePalette`, from 1), in the `brush` channel of its piece's faces, which the
+composite carries; `Composite::face_brush` reads it. 0 (or no channel) is the
+object's `Csg::brush`, 0 again the default material. A brush written where its
+number goes fails to load, saying where it belongs. Objects don't nest: a
+piece's own children aren't combined. The object's own mesh data are left out
+of dumps and what's sent to other programs
+(`ComponentRegistry::set_worked_out_by::<Points, CsgComposite>` and so on).
+A piece's corner and edge channels carry over too (`compose.rs`'s `carried`);
+corners and edges the cutting made have 0.
 
 The scene editor's picking, outlines and element editing read these too
 (`Composite::parts`, `solid`), a step behind a drag.
@@ -512,7 +508,7 @@ Brushes on an object's faces (`csg/faces.rs`) run as the grids' do:
   only when a shape changed (other layers take the same mesh).
 
 What they make is marked `BrushMade`, its `grid` the object
-(`MadeKey::is_faces`). Faces have no overrides, and the editor doesn't list
+(`MadeKey::is_of_mesh`). Faces have no overrides, and the editor doesn't list
 what they made.
 
 Gotchas:
@@ -527,6 +523,23 @@ Gotchas:
 
 Tests: `tests/csg.rs`. The `csg` example in okami-examples has a golden
 image. Design: docs/design/csg.md.
+
+## Point and edge brushes, trees (`brush/elements.rs`, `bvh.rs`)
+
+`mesh brushes` (`MeshBrushBlocks`) sits beside `csg`: `point keeper` →
+`point brushes`, `edge keeper` → `edge brushes`, on any entity with
+`PointBrushes` or `EdgeBrushes` and the mesh data. One generic pair over
+`Element` (`AtPoints`, `OnEdges`), on the grids' `Keeping`; a composite is
+taken from `COMPOSITES_MADE`, so all is in the step it's composed in. Types:
+`Game::point_brush_type`, `edge_brush_type` (a `reach`, may answer
+`Output::Keep`; `BrushTypes::points`, `edges`). Items are told by index
+(`MadeKey::Point`, `Edge`); no overrides, and dumps leave them out, as faces'
+(`MadeKey::is_of_mesh`).
+
+`mesh trees` (`BvhKeeper`) brings `PointBvh` and `FaceBvh` up to the mesh data
+of the entities that have one: in the world a step after the data.
+
+Tests: `tests/elements.rs`; the `fence` example, with a golden image.
 
 ## Brushes (`brush/`)
 

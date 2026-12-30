@@ -37,13 +37,15 @@
 //! - Mesh data: [`Points`], [`EdgeTopology`] (half-edges) and
 //!   [`FaceTopology`] (which go round each face, holes too), each with its
 //!   channels, made together as a [`MeshData`] and read together as a
-//!   [`MeshRef`].
+//!   [`MeshRef`]. Trees over it, to find points and faces by: [`PointBvh`],
+//!   [`FaceBvh`].
 //!
 //! Plain data, no blocks: the blocks keeping a tree (the renderer's
 //! `BoundsTree`) live in the workstream that owns it. Nothing here panics on
 //! bad input (a NaN box, an unknown proxy): it's on the live path.
 
 mod aabb;
+mod bvh;
 mod channel;
 mod collider;
 mod contact;
@@ -60,6 +62,7 @@ mod tree;
 mod world;
 
 pub use aabb::Aabb;
+pub use bvh::{FaceBvh, FaceHit, PointBvh};
 pub use channel::{BRUSH, Channel, ChannelKind, ChannelValue, Channels};
 pub use collider::{Collider, Flow, Hit, MAX_PART_DEPTH, Part, Placement, QueryContext, QueryFilter};
 pub use csg::{CsgCache, CsgOp, CsgPolygon, CsgPrimitive, CsgSolid, CsgTriangle, FaceId, PLANE_EPSILON, Plane, PrimitiveShape};

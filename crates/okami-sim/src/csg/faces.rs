@@ -32,7 +32,8 @@ use okami_visual::{
 use crate::{
     Collider, ColliderShape,
     brush::{
-        BRUSH, BrushMade, BrushOutputs, BrushSet, Cause, Data, DataChanges, DataDelta, Heard, ItemChange, Keeping, Made, MadeEntity, MadeKey, adopted,
+        BrushMade, BrushOutputs, BrushSet, Cause, Data, DataChanges, DataDelta, Heard, ItemChange, Keeping, Made, MadeEntity, MadeKey, adopted,
+        data::{channel_values, walk},
     },
 };
 
@@ -93,8 +94,7 @@ impl FaceData {
         let adjacent = self.adjacent.get_or_init(|| {
             let solid = &self.composite.solid;
             let mut adjacent: HashMap<FaceId, BTreeSet<FaceId>> = HashMap::new();
-            let Ok(mesh) = solid.mesh() else { return Adjacent::new() };
-            let Ok(view) = mesh.view() else { return Adjacent::new() };
+            let Some(Ok(view)) = self.composite.mesh.as_ref().map(|mesh| mesh.view()) else { return Adjacent::new() };
             // Face `i` of the mesh is polygon `i`; a face may be several.
             for (i, polygon) in solid.polygons.iter().enumerate() {
                 let across = view.neighbours(i as u32).into_iter().map(|j| solid.polygons[j as usize].face);
@@ -156,18 +156,7 @@ impl Data for Faces {
     }
 
     fn near(view: &FaceData, face: FaceId, reach: u32, visit: &mut dyn FnMut(FaceId, u32)) {
-        let mut seen = HashSet::from([face]);
-        let mut edge = vec![face];
-        for distance in 1..=reach {
-            let mut next = Vec::new();
-            for &near in edge.iter().flat_map(|&at| view.neighbours(at)) {
-                if seen.insert(near) {
-                    visit(near, distance);
-                    next.push(near);
-                }
-            }
-            edge = next;
-        }
+        walk(face, reach, |at| view.neighbours(at), visit);
     }
 
     fn key(face: FaceId) -> MadeKey {
@@ -188,13 +177,7 @@ impl Data for Faces {
 
 /// `face`'s values in its channels, but its brush's number.
 fn values(view: &FaceData, face: FaceId) -> Option<Channels> {
-    let channels = view.composite.channels(face)?;
-    if channels.iter().all(|(name, _)| &**name == BRUSH) {
-        return None;
-    }
-    let mut row = Channels::gathered(&[channels], &[(0, face.face)]);
-    row.remove(BRUSH);
-    Some(row)
+    channel_values(view.composite.channels(face)?, face.face)
 }
 
 /// Whether two builds of a face cover the same: its pieces' outlines and

@@ -61,6 +61,7 @@
 // `#[behaviour]`'s code names this crate `::okami_sim`: here too.
 extern crate self as okami_sim;
 
+mod bvh;
 mod animate;
 mod behaviour_blocks;
 mod behaviours;
@@ -121,6 +122,7 @@ pub use layers::{
 pub use kinematic::{BodyInput, KinematicBody, KinematicContact, KinematicMotion, MoveKinematicBodies, move_bodies, BodyCommand, BodyCommandLinks, BodyCommands};
 pub use messages::{MessageLinks, Messages};
 pub use module::{Game, GameFn, SimModule, SimSettings};
+pub use bvh::BvhKeeper;
 pub use csg::{registered_face_types, Csg, CsgBlocks, CsgComposite, HIDE_BRUSH_MADE, Face, FaceBrush, FacePalette, FaceBrushTypes, FaceChange, FaceMade, FaceOutput, FaceUv, MaterialBrush, Neighbour};
 pub use multiplayer::{MULTIPLAYER, MULTIPLAYER_REQUESTS, Multiplayer, MultiplayerMode, MultiplayerRequest};
 pub use navigation::{NavCosts, NavEdge, NavGraph, NavIndex, NavKeeper, NavNode, NavPath, NavSearch, NavStep, StepCost};
@@ -413,12 +415,17 @@ pub fn register_components() {
     }
 }
 
-/// Points, edges and faces, in files as `Points`, `EdgeTopology` and `FaceTopology`.
+/// Points, edges and faces, in files as `Points`, `EdgeTopology` and `FaceTopology`;
+/// the brush sets on points and edges; the trees over them.
 fn register_mesh_data(registry: &mut okami_ecs::ComponentRegistry) -> Result<(), okami_ecs::ComponentError> {
     use okami_geometry::{EdgeTopology, FaceTopology, Points};
     registry.add_with_defaults::<Points>("Points")?;
     registry.add_with_defaults::<EdgeTopology>("EdgeTopology")?;
     registry.add_with_defaults::<FaceTopology>("FaceTopology")?;
+    registry.add_with_defaults::<brush::PointBrushes>("PointBrushes")?;
+    registry.add_with_defaults::<brush::EdgeBrushes>("EdgeBrushes")?;
+    registry.add_with_defaults::<okami_geometry::PointBvh>("PointBvh")?;
+    registry.add_with_defaults::<okami_geometry::FaceBvh>("FaceBvh")?;
     // A CSG object's are its pieces' combined.
     registry.set_worked_out_by::<Points, CsgComposite>("Points")?;
     registry.set_worked_out_by::<EdgeTopology, CsgComposite>("EdgeTopology")?;

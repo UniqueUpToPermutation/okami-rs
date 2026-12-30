@@ -15,7 +15,9 @@ use okami_block::{Block, In, Io, Out, Ports, Tag};
 use glam::IVec3;
 use okami_ecs::{Changed, Component, Entity, Parent, Query, Store};
 
-use super::{BrushMade, BrushOverride, BrushSet, MadeKey};
+use okami_geometry::Channels;
+
+use super::{BRUSH, BrushMade, BrushOverride, BrushSet, MadeKey};
 
 /// The furthest a brush looks, whatever its type's reach says.
 const MAX_REACH: u32 = 8;
@@ -276,6 +278,33 @@ impl<D: Data> Keeping<D> {
             }
         }
     }
+}
+
+/// Every item within `reach` steps of `item`, but itself, each once, nearest first:
+/// `beside` gives those a step away.
+pub(crate) fn walk<'a, I: Copy + Eq + Hash + 'a>(item: I, reach: u32, beside: impl Fn(I) -> &'a [I], visit: &mut dyn FnMut(I, u32)) {
+    let mut seen = HashSet::from([item]);
+    let mut edge = vec![item];
+    for distance in 1..=reach {
+        let mut next = Vec::new();
+        for &near in edge.iter().flat_map(|&at| beside(at)) {
+            if seen.insert(near) {
+                visit(near, distance);
+                next.push(near);
+            }
+        }
+        edge = next;
+    }
+}
+
+/// `item`'s values in `channels`, but its brush's number (none: they've no other).
+pub(crate) fn channel_values(channels: &Channels, item: u32) -> Option<Channels> {
+    if channels.iter().all(|(name, _)| &**name == BRUSH) {
+        return None;
+    }
+    let mut row = Channels::gathered(&[channels], &[(0, item)]);
+    row.remove(BRUSH);
+    Some(row)
 }
 
 /// The entities something on data `D` made is under: those adopted, if

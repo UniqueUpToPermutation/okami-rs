@@ -147,7 +147,7 @@ impl Pick {
     fn csg_face(&self, io: &Io, picked: Option<Entity>, ray: Option<(Vec3, Vec3)>) -> Option<(Entity, String)> {
         let (made, objects) = (io.read(self.mades), io.read(self.csg_objects));
         let objects = objects.view();
-        let object = Some(made.view().get(picked?)?.0).filter(|made| made.key.is_faces())?.grid;
+        let object = Some(made.view().get(picked?)?.0).filter(|made| made.key.is_of_mesh())?.grid;
         let (composite, world) = objects.get(object)?;
         let (origin, direction) = ray?;
         let to_local = world.map_or(Mat4::IDENTITY, |w| w.matrix()).inverse();

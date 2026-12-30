@@ -1632,14 +1632,14 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   `make unique`, a copy under a number of its own; then that brush's `type`,
   `material` or one of the game's face types from `brushTypes.js`, and its
   fields, defaults dimmed). Its edits (component starting
-  `sceneModel.FACE_SECTION`) are of the primitive's `faces.<name>`
+  `sceneModel.FACE_SECTION`) are of the piece's `FaceTopology.brush`, or the object's palette
   (`sceneEdits.setFaceField`, `setFaceBrushes`). A material dropped on a face (`placed { face }`) sets that
   face's brush (`dropAsset`). The viewport's menu adds CSG objects, boxes
-  and wedges (`addCsgShape`). A primitive moved to another object
-  (`reparentEntity`) or pasted there gets that palette's numbers for its
-  brushes (`carryBrushes`); one copied without its object has them in a
-  comment ahead of it (`# brushes of "room": { 2 = ... }`), read by
-  `pasteEntities` and not pasted. Tests: `test/sceneEdits.test.js`.
+  and wedges (`addCsgShape`, as mesh data). A piece moved to another object
+  or pasted there gets that palette's numbers for its
+  brushes (the helper's `scene/csg.rs`, in the same undo step); one copied without its object has them in a
+  comment ahead of it (`# brushes of "room": { 2 = ... }`), which
+  its `paste` reads. Tests: `test/sceneEdits.test.js`.
 - **The entity's properties** (the Properties tab, while a scene editor
   is the source followed: `sceneEditor.js`'s `source`, `showEntity`;
   the view `crates/okami-webview/src/entity.rs`): on every selection,

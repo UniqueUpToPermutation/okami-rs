@@ -396,7 +396,7 @@ pub struct PickedFile {
 
 /// How the protocol names `made` (an entity a brush made): its grid's
 /// place in the edited file, and what an override of it names. None if
-/// its grid isn't the file's, or it's a CSG object (what those make isn't
+/// its grid isn't the file's, or it's a mesh (what brushes on those make isn't
 /// overridden).
 pub fn made_ref(edited: &Edited, indices: &Query<(PrefabIndex,)>, made: &BrushMade) -> Option<MadeRef> {
     let root = edited.root?;
@@ -410,7 +410,7 @@ pub fn made_ref(edited: &Edited, indices: &Query<(PrefabIndex,)>, made: &BrushMa
         MadeKey::Pixel(cell) => (Some(cell.to_array().to_vec()), None, None),
         MadeKey::Chunk { generator, chunk } => (None, Some(chunk.to_array().to_vec()), Some(generator.to_string())),
         MadeKey::PixelChunk { generator, chunk } => (None, Some(chunk.to_array().to_vec()), Some(generator.to_string())),
-        MadeKey::Face { .. } | MadeKey::AllFaces { .. } => return None,
+        MadeKey::Face { .. } | MadeKey::AllFaces { .. } | MadeKey::Point { .. } | MadeKey::Edge { .. } => return None,
     };
     Some(MadeRef { grid, cell, chunk, generator, name: made.name.clone() })
 }

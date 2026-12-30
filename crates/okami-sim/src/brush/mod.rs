@@ -34,8 +34,9 @@
 pub(crate) mod content;
 pub(crate) use content::note_content_types;
 mod channel;
-mod data;
+pub(crate) mod data;
 mod dim;
+pub mod elements;
 mod grid;
 mod made;
 mod paint;
@@ -66,7 +67,11 @@ pub use grid::{Grid, MAX_CHUNK, PixelGrid, VoxelCells, VoxelGrid, VoxelHit};
 pub(crate) use paint::{GRID_SIGNALS, GridSignals};
 pub use paint::{GridSignal, PaintGrids};
 pub use made::{BrushMade, BrushOverride, BrushSpawner, Made, MadeEntity, MadeKey, BrushOutputs, BrushOutputLinks};
-pub use set::{Brush, BrushSet};
+pub use elements::{
+    AtPoints, Edge, EdgeBrushes, EdgeNeighbour, Element, ElementBrush, ElementBrushes, ElementChange, ElementTypes, Elements, MeshBrushBlocks, OnEdges,
+    Point, PointBrushes, PointNeighbour,
+};
+pub use set::{Brush, BrushSet, Palette};
 
 /// The tag of the voxel keeper's output: what happened to the voxel grids this step.
 pub const VOXEL_CHANGES: Tag<VoxelChanges> = <Voxels as Dim>::CHANGES;
@@ -492,6 +497,9 @@ pub struct BrushTypes {
     brush_sets: Option<ContentPort<BrushLibrary>>,
     /// CSG objects' face brush types (design/csg.md step 4).
     pub faces: crate::csg::FaceBrushTypes,
+    /// Meshes' point brush types, and edge brush types ([`elements`]).
+    pub points: ElementTypes<AtPoints>,
+    pub edges: ElementTypes<OnEdges>,
 }
 
 /// A brush type's icon in the scene editor's palette: an image (a texture

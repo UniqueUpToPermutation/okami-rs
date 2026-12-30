@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::csg::Faces;
 
-use super::{Cause, Data, DataChanges, Dim, Pixels, Voxels};
+use super::{AtPoints, Cause, Data, DataChanges, Dim, Elements, OnEdges, Pixels, Voxels};
 
 /// What a description replaces: a cell's brush's, or a chunk's (by its
 /// generator's name and the grid's chunk coordinate); a voxel grid's or a
@@ -39,16 +39,19 @@ pub enum MadeKey {
     /// together. The same after the object is combined again, and in every
     /// program playing.
     Face { child: u32, face: u32 },
+    /// A mesh's point or edge, by its number.
+    Point { point: u32 },
+    Edge { edge: u32 },
     /// All of a CSG object's faces, by a global brush's name: its meshes, its
     /// collider.
     AllFaces { brush: Arc<str> },
 }
 
 impl MadeKey {
-    /// Whether it's of what a brush on a CSG object's faces makes, its
-    /// meshes and collider too.
-    pub fn is_faces(&self) -> bool {
-        Faces::made(self)
+    /// Whether it's of what a brush on mesh data makes: a CSG object's
+    /// faces' (its meshes and collider too), a mesh's points' or edges'.
+    pub fn is_of_mesh(&self) -> bool {
+        Faces::made(self) || Elements::<AtPoints>::made(self) || Elements::<OnEdges>::made(self)
     }
 
     /// The cell, if it's a brush's (a pixel's at z = 0).
@@ -301,8 +304,8 @@ impl From<BrushOverride> for OverrideFile {
             MadeKey::Pixel(cell) => (Some(cell.to_array().to_vec()), None, None),
             MadeKey::Chunk { generator, chunk } => (None, Some(chunk.to_array().to_vec()), Some(generator.to_string())),
             MadeKey::PixelChunk { generator, chunk } => (None, Some(chunk.to_array().to_vec()), Some(generator.to_string())),
-            // (Files have no overrides of what faces make.)
-            MadeKey::Face { .. } | MadeKey::AllFaces { .. } => (None, None, None),
+            // (Files have no overrides of what brushes on meshes make.)
+            MadeKey::Face { .. } | MadeKey::AllFaces { .. } | MadeKey::Point { .. } | MadeKey::Edge { .. } => (None, None, None),
         };
         Self { cell, chunk, generator, name: o.name }
     }
@@ -326,6 +329,10 @@ pub struct BrushSpawner {
     pub pixel_changes: In<DataChanges<Pixels>>,
     #[input(requests = Faces::CHANGES)]
     pub face_changes: In<DataChanges<Faces>>,
+    #[input(requests = Elements::<AtPoints>::CHANGES)]
+    pub point_changes: In<DataChanges<Elements<AtPoints>>>,
+    #[input(requests = Elements::<OnEdges>::CHANGES)]
+    pub edge_changes: In<DataChanges<Elements<OnEdges>>>,
     /// Every block's descriptions (linked by [`BrushOutputLinks`]).
     #[input(merge = Drain, take)]
     pub made: In<BrushOutputs>,
@@ -356,20 +363,18 @@ pub struct BrushSpawner {
 #[okami_block::block]
 impl Block for BrushSpawner {
     fn process(&mut self, io: &Io) {
-        let (voxels, pixels, faces) = (io.read(self.changes), io.read(self.pixel_changes), io.read(self.face_changes));
         let made = io.take(self.made).take();
-        let mut removed: Vec<(Entity, MadeKey)> = removed_keys(&voxels);
-        removed.extend(removed_keys(&pixels));
-        removed.extend(removed_keys(&faces));
+        let going = [
+            Going::of(&io.read(self.changes)),
+            Going::of(&io.read(self.pixel_changes)),
+            Going::of(&io.read(self.face_changes)),
+            Going::of(&io.read(self.point_changes)),
+            Going::of(&io.read(self.edge_changes)),
+        ];
+        let removed: Vec<&(Entity, MadeKey)> = going.iter().flat_map(|going| &going.keys).collect();
         // By its kind of data: an entity may have others left.
-        let (no_voxels, no_pixels, no_faces): (HashSet<_>, HashSet<_>, HashSet<_>) =
-            (voxels.gone().collect(), pixels.gone().collect(), faces.gone().collect());
-        let cleared = |source: Entity, key: &MadeKey| {
-            (no_voxels.contains(&source) && Voxels::made(key))
-                || (no_pixels.contains(&source) && Pixels::made(key))
-                || (no_faces.contains(&source) && Faces::made(key))
-        };
-        if made.is_empty() && removed.is_empty() && no_voxels.is_empty() && no_pixels.is_empty() && no_faces.is_empty() {
+        let cleared = |source: Entity, key: &MadeKey| going.iter().any(|going| going.all.contains(&source) && (going.made)(key));
+        if made.is_empty() && removed.is_empty() && going.iter().all(|going| going.all.is_empty()) {
             return;
         }
         // What each key made, from the world as the step began.
@@ -396,7 +401,7 @@ impl Block for BrushSpawner {
         for (i, m) in made.iter().enumerate() {
             last.insert((m.grid, m.key.clone()), i);
         }
-        for (grid, key) in &removed {
+        for (grid, key) in removed {
             if !last.contains_key(&(*grid, key.clone())) {
                 // Erased: overrides go too (run time; the editor makes all
                 // again from its text).
@@ -472,12 +477,18 @@ impl Block for BrushSpawner {
     }
 }
 
-/// The keys of the brushes `changes` removes.
-fn removed_keys<D: Data>(changes: &DataChanges<D>) -> Vec<(Entity, MadeKey)> {
-    changes
-        .triggers
-        .iter()
-        .filter(|t| matches!(t.cause, Cause::Removed { .. }))
-        .map(|t| (t.source, D::key(t.item)))
-        .collect()
+/// What goes with a kind of data's changes.
+struct Going {
+    /// What items' brushes made that they no longer have.
+    keys: Vec<(Entity, MadeKey)>,
+    /// The entities whose data of this kind is gone: all it `made`.
+    all: HashSet<Entity>,
+    made: fn(&MadeKey) -> bool,
+}
+
+impl Going {
+    fn of<D: Data>(changes: &DataChanges<D>) -> Self {
+        let removed = changes.triggers.iter().filter(|t| matches!(t.cause, Cause::Removed { .. }));
+        Self { keys: removed.map(|t| (t.source, D::key(t.item))).collect(), all: changes.gone().collect(), made: D::made }
+    }
 }
