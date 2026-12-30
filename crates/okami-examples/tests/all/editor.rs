@@ -736,10 +736,9 @@ fn csg_faces_picked(session: &mut Session) {
     let floor = Vec2::new(WIDTH as f32 * 0.2, HEIGHT as f32 * 0.85);
     let background = pixel(&render_until_drawn(session), Vec2::new(2.0, 2.0));
     for scale in 1..=6 {
-        let edited = scene.replace(
-            "shape = { box = { size = [6, 1, 6] } }\n",
-            &format!("shape = {{ box = {{ size = [6, 1, 6] }} }}\nfaces.top = {{ type = \"material\", uv = {{ scale = {scale} }} }}\n"),
-        );
+        let edited = scene
+            .replace("[entity.Csg]\n", &format!("[entity.Csg]\npalette.1 = {{ type = \"material\", uv = {{ scale = {scale} }} }}\n"))
+            .replace("shape = { box = { size = [6, 1, 6] } }\n", "shape = { box = { size = [6, 1, 6] } }\nfaces.top = 1\n");
         // Every step drawn, as the helper draws them.
         session.queue(okami_protocol::scene::SceneCommand::Scene { text: edited, path: None });
         for frame in 0..4 {
@@ -754,9 +753,9 @@ fn csg_faces_picked(session: &mut Session) {
 /// brush mode goes off.
 fn csg_brush_mode_hides_what_faces_made(session: &mut Session) {
     use okami_ecs::Hidden;
-    let scene = "[[entity]]\nname = \"room\"\n[entity.Transform]\n[entity.Csg]\n\n\
+    let scene = "[[entity]]\nname = \"room\"\n[entity.Transform]\n[entity.Csg]\npalette.1 = { type = \"marker\" }\n\n\
                  [[entity]]\nname = \"floor\"\nparent = \"room\"\n[entity.Transform]\ntranslation = [0, -0.5, 0]\n\
-                 [entity.CsgShape]\nshape = { box = { size = [6, 1, 6] } }\nfaces.top = { type = \"marker\" }\n";
+                 [entity.CsgShape]\nshape = { box = { size = [6, 1, 6] } }\nfaces.top = 1\n";
     assert_eq!(session.scene(scene), Ok(2));
     session.select(None);
     session.home();

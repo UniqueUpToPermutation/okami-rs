@@ -26,7 +26,9 @@ face and what material to use."
 4. **A collider by default**, from the solid's triangles. Opting faces out
    can come later.
 5. **Face brushes inline** in the scene file to start; named sets in
-   content later.
+   content later. *(Since 2026-12-30: a numbered palette on the `Csg`, its
+   children's faces numbers of it: [data-and-brushes](data-and-brushes.md)
+   §4. Examples below are as they're written now.)*
 6. **No nesting**: a primitive is a box or a wedge, never a CSG object.
 7. **Subtractions always after unions**, whatever the children's order
    (as Hammer's carving). Intersections come between the two: unions,
@@ -54,7 +56,10 @@ name = "room"
 [entity.Transform]
 translation = [0, 0, 0]
 [entity.Csg]
-brush = { type = "material", material = "materials/stone.material.toml" }
+brush = 1
+palette.1 = { type = "material", material = "materials/stone.material.toml" }
+palette.2 = { type = "material", material = "materials/grass.material.toml" }
+palette.3 = { type = "material", material = "materials/planks.material.toml", uv = { scale = 0.5 } }
 
 [[entity]]
 name = "floor"
@@ -63,7 +68,7 @@ parent = "room"
 translation = [0, -0.5, 0]
 [entity.CsgShape]
 shape = { box = { size = [10, 1, 10] } }
-faces.top = { type = "material", material = "materials/grass.material.toml" }
+faces.top = 2
 
 [[entity]]
 name = "doorway"
@@ -77,14 +82,14 @@ name = "ramp"
 parent = "room"
 [entity.CsgShape]
 shape = { wedge = { size = [2, 1, 4] } }
-faces.slope = { type = "material", material = "materials/planks.material.toml", uv = { scale = 0.5 } }
+faces.slope = 3
 ```
 
-- **`Csg`** (the object): `brush`, the face brush of every face that names
-  none; `grid` (snap, default 1/64): what positions are rounded to before
+- **`Csg`** (the object): `palette`, its face brushes by number; `brush`, the
+  number of every face that has none; `grid` (snap, default 1/64): what positions are rounded to before
   CSG, so edits come out the same each time.
 - **`CsgShape`** (a primitive): `shape`, `op` (`union`, the default;
-  `subtract`; `intersect`), `faces` (a face brush by face name). Applied
+  `subtract`; `intersect`), `faces` (a palette number by face name). Applied
   unions first, then intersections, then subtractions (decision 7), each
   in child order.
   A subtracted primitive's faces finish the hole it cuts (turned inside
@@ -95,7 +100,7 @@ faces.slope = { type = "material", material = "materials/planks.material.toml", 
   - `wedge { size }`: a box with its top edge at the front dropped to the
     bottom, a ramp up towards −z. Faces `bottom`, `back`, `slope`,
     `left`, `right`.
-- **Face brushes inline**, as above (decision 5). Named sets (a
+- **Face brushes in the object's palette**, as above (decision 5). Named sets (a
   generator's `face_brushes` output, as content brushes' `brushes`) later.
 
 ## 3. The geometry
@@ -389,14 +394,14 @@ Tangents from the projection, for normal maps.
   `object_solid` only while a face is selected.
 - **Properties**: the selected face is a section of its own, first,
   `Face: <name>` (sceneText.js `faceModel`):
-  - `type` is a drop-down: `object` (no brush of its own: the object's),
-    `material`, or the game's face brush types.
+  - `brush` is a drop-down: `object` (no number: the object's own), each of
+    the object's palette, or `make unique` (a copy, for this face alone);
+    `type` one of `material` and the game's face brush types.
   - Then the brush's fields. For `material` these are `material`, `emit`,
     `uv.scale`, `uv.offset` and `uv.rotation`. For a game type they are its
     properties. Unwritten fields are dimmed at their defaults.
-  - Edits are written as the primitive's `faces.<name> = { ... }` line
-    (`setFaceField`, `setFaceBrush`). Dotted keys go inside tables. A
-    field of a face without a brush gives it a `material` brush first.
+  - Edits are written into the brush's `palette.<number>` line, for every
+    face that has it (`setFaceField`). Dotted keys go inside tables.
     Removing the section takes the brush away. Faces written as one
     `faces = { ... }` table aren't rewritten.
 - **The game's face brush types**: `Game::face_brush_type::<P>` now needs
@@ -583,7 +588,7 @@ has `Hidden`. Editor state, never written to the file.
 - **Face brushes:** in face mode select a face, then click a tile in the Brush
   Palette, or press the number the user gave it (hovering a tile and
   pressing 1–9, as for grids' brushes; owner, 2026-12-24): the face gets
-  that brush (its `faces.<name>`), one edit. Ctrl/Cmd-click on a tile
+  that brush (its `faces.<name>`'s number), one edit. Ctrl/Cmd-click on a tile
   takes its brush away (back to the object's). Dropping a material on a face still sets it. The selected
   face's brush is also edited in Properties (`Face: <name>`, step 5).
 - **The palette's tiles** for a CSG: the presets of the face brush sets
@@ -606,7 +611,7 @@ structure** while editing:
 shape = { mesh = { vertices = [[-1, 0, -1], [1, 0, -1], ...],
                    faces = [[0, 1, 2, 3], [4, 5, 6, 7], ...],
                    names = ["bottom", "top", ...] } }
-faces.top = { type = "material", material = "#stone.material" }
+faces.top = 1
 ```
 
 - **In the file:** vertices (in the primitive's space), faces as loops of

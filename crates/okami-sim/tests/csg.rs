@@ -129,11 +129,11 @@ fn an_objects_collider_is_every_face_drawn_or_not() {
         let room = world.spawn();
         world.insert(room, Parent::new(root));
         world.insert(room, Transform::default());
-        world.insert(room, Csg::default());
+        world.insert(room, csg("palette.1 = { type = \"material\", emit = false }"));
         let floor = world.spawn();
         world.insert(floor, Parent::new(room));
         world.insert(floor, Transform::from_translation(Vec3::new(0.0, -0.5, 0.0)));
-        let shape = "shape = { box = { size = [6, 1, 6] } }\nfaces.top = { type = \"material\", emit = false }";
+        let shape = "shape = { box = { size = [6, 1, 6] } }\nfaces.top = 1";
         world.insert(floor, toml::from_str::<CsgShape>(shape).unwrap());
         let pit = world.spawn();
         world.insert(pit, Parent::new(room));
@@ -242,11 +242,11 @@ fn a_games_face_brush_type_makes_its_faces() {
         let mut world = ecs.world_mut();
         let room = world.spawn();
         world.insert(room, Transform::default());
-        world.insert(room, Csg::default());
+        world.insert(room, csg("palette.1 = { type = \"grass\", height = 0.25 }\npalette.2 = { type = \"moss\" }"));
         let block = world.spawn();
         world.insert(block, Parent::new(room));
         world.insert(block, Transform::from_translation(Vec3::new(0.0, 0.5, 0.0)));
-        let shape = "shape = { box = { size = [2, 1, 2] } }\nfaces.top = { type = \"grass\", height = 0.25 }\nfaces.left = { type = \"moss\" }";
+        let shape = "shape = { box = { size = [2, 1, 2] } }\nfaces.top = 1\nfaces.left = 2";
         world.insert(block, toml::from_str::<CsgShape>(shape).unwrap());
         room
     };
@@ -301,10 +301,9 @@ fn the_composite_is_on_the_object() {
     assert_eq!((composite.children().len(), composite.child(1)), (2, Some(g.cutter)));
     drop(world);
 
-    // A face's brush changed: finished again, not composed again.
+    // Its palette changed: finished again, not composed again.
     let (was, drawn) = (composite_of(&g), made(&g));
-    let brushed: CsgShape = toml::from_str("op = \"subtract\"\nfaces.top = { type = \"material\", emit = false }").unwrap();
-    g.ecs.world_mut().insert(g.cutter, brushed);
+    g.ecs.world_mut().insert(g.room, csg("brush = 1\npalette.1 = { type = \"material\", uv = { scale = 2.0 } }"));
     g.ws.step();
     g.ws.step();
     assert!(std::ptr::eq(&*composite_of(&g), &*was));
@@ -385,7 +384,7 @@ fn faces_past_256_have_their_own_brushes() {
     faces.push((sides..2 * sides).collect());
     let names: Vec<String> = (0..faces.len()).map(|i| format!("f{i}")).collect();
     let text = format!(
-        "shape = {{ mesh = {{ vertices = [{}], faces = {faces:?}, names = {names:?} }} }}\nfaces.f260 = {{ type = \"marker\" }}",
+        "shape = {{ mesh = {{ vertices = [{}], faces = {faces:?}, names = {names:?} }} }}\nfaces.f260 = 1",
         vertices.join(", ")
     );
     let ecs = Ecs::new();
@@ -394,7 +393,7 @@ fn faces_past_256_have_their_own_brushes() {
         let room = world.spawn();
         world.insert(room, Transform::default());
         // (Not snapped: that turns sides this narrow.)
-        world.insert(room, Csg { grid: 0.0, ..Csg::default() });
+        world.insert(room, csg("grid = 0.0\npalette.1 = { type = \"marker\" }"));
         let drum = world.spawn();
         world.insert(drum, Parent::new(room));
         world.insert(drum, toml::from_str::<CsgShape>(&text).unwrap());
@@ -413,4 +412,59 @@ fn faces_past_256_have_their_own_brushes() {
     assert_eq!(seen.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>(), ["f260"], "once, its own (not f4's too)");
     let middle = 260.5 / sides as f32 * std::f32::consts::TAU;
     assert!(seen[0].1.abs_diff_eq(Vec3::new(middle.cos(), 0.0, -middle.sin()), 1e-3), "{}", seen[0].1);
+}
+
+/// A `Csg` as a file writes it.
+fn csg(text: &str) -> Csg {
+    toml::from_str(text).unwrap()
+}
+
+/// A face's number is its brush in its own object's palette; a number not
+/// there is the default material, and 0 the object's own brush.
+#[test]
+fn a_faces_number_is_a_brush_of_its_objects_palette() {
+    let mut g = game();
+    let shape = |text: &str| toml::from_str::<CsgShape>(text).unwrap();
+    g.ecs.world_mut().insert(g.room, csg("brush = 2\npalette.1 = { type = \"material\" }\npalette.2 = { type = \"material\", emit = false }"));
+    let steps = |g: &mut Game| {
+        g.ws.step();
+        g.ws.step();
+        made(g).iter().map(|m| m.2).sum::<u32>()
+    };
+    assert_eq!(steps(&mut g), 0, "every face the object's brush: none drawn");
+    // The hole's three faces are the cutter's bottom, left and back.
+    g.ecs.world_mut().insert(g.cutter, shape("op = \"subtract\"\nfaces.bottom = 1"));
+    assert_eq!(steps(&mut g), 6, "one of two triangles");
+    let world = g.ecs.world();
+    let brushes = world.get::<FaceTopology>(g.room).unwrap().channels.get::<u32>("brush").unwrap().to_vec();
+    assert_eq!((brushes.iter().filter(|&&b| b == 1).count(), brushes.iter().filter(|&&b| b == 0).count()), (1, 8));
+    drop(world);
+    g.ecs.world_mut().insert(g.cutter, shape("op = \"subtract\"\nfaces.bottom = 9"));
+    assert_eq!(steps(&mut g), 6, "no such brush: drawn all the same");
+}
+
+/// An object under another isn't part of it, nor is a shape on an object:
+/// its mesh data are the object's own.
+#[test]
+fn objects_do_not_nest() {
+    let mut g = game();
+    let faces = |g: &Game, e| g.ecs.world().get::<FaceTopology>(e).map(|faces| faces.len());
+    g.ecs.world_mut().insert(g.cutter, Csg::default());
+    for _ in 0..4 {
+        g.ws.step();
+        assert_eq!(g.ecs.world().get::<CsgOp>(g.cutter), None);
+    }
+    assert_eq!((faces(&g, g.room), faces(&g, g.cutter)), (Some(6), Some(0)), "a whole cube, and an object of nothing");
+    // An object no longer: a shape again, of the one it's under.
+    g.ecs.world_mut().remove::<Csg>(g.cutter);
+    for _ in 0..4 {
+        g.ws.step();
+        assert_eq!((faces(&g, g.room), faces(&g, g.cutter)), (Some(9), Some(6)));
+    }
+    // And back.
+    g.ecs.world_mut().insert(g.cutter, Csg::default());
+    for _ in 0..4 {
+        g.ws.step();
+        assert_eq!((faces(&g, g.room), faces(&g, g.cutter)), (Some(6), Some(0)));
+    }
 }

@@ -6,7 +6,9 @@
 //! [[entity]]
 //! name = "room"
 //! [entity.Csg]
-//! brush = { type = "material", material = "#stone.material" }
+//! brush = 1
+//! palette.1 = { type = "material", material = "#stone.material" }
+//! palette.2 = { type = "material", material = "#planks.material", uv = { scale = 0.5 } }
 //!
 //! [[entity]]
 //! name = "doorway"
@@ -16,8 +18,11 @@
 //! [entity.CsgShape]
 //! shape = { box = { size = [1, 2, 1] } }
 //! op = "subtract"
-//! faces.top = { type = "material", material = "#planks.material", uv = { scale = 0.5 } }
+//! faces.top = 2
 //! ```
+//!
+//! The object's **palette** numbers its face brushes, as a grid's does; its
+//! children's faces say a number of it (the mesh data's [`BRUSH`](crate::brush::BRUSH) channel).
 //!
 //! Three blocks ([`CsgBlocks`], `csg`): `shape data` works out each
 //! [`CsgShape`]'s points, edges and faces; `csg composer` combines an
@@ -64,8 +69,13 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Csg {
-    /// The face brush of every face that names none.
-    pub brush: Option<FaceBrush>,
+    /// The number of the face brush of every face that has none (0: the
+    /// engine's default material).
+    #[serde(deserialize_with = "face_number")]
+    pub brush: u32,
+    /// Its face brushes by number, from 1.
+    #[serde(skip_serializing_if = "FacePalette::is_empty")]
+    pub palette: FacePalette,
     /// What positions are rounded to before CSG (object space), so the
     /// same edits make the same solid. 0: not rounded.
     pub grid: f32,
@@ -79,11 +89,91 @@ pub struct Csg {
 
 impl Default for Csg {
     fn default() -> Self {
-        Self { brush: None, grid: 1.0 / 64.0, layers: CollisionLayers::ALL, mask: None }
+        Self { brush: 0, palette: FacePalette::default(), grid: 1.0 / 64.0, layers: CollisionLayers::ALL, mask: None }
     }
 }
 
 impl Component for Csg {}
+
+/// A [`Csg`]'s face brushes, by number (`palette.1 = { type = ... }`).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "BTreeMap<String, FaceBrush>", into = "BTreeMap<String, FaceBrush>")]
+pub struct FacePalette(BTreeMap<u32, FaceBrush>);
+
+impl FacePalette {
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// The brush numbered `number` (0 is none's).
+    pub fn get(&self, number: u32) -> Option<&FaceBrush> {
+        self.0.get(&number)
+    }
+
+    /// `brush` under `number`; false if it's 0, which means no brush.
+    pub fn set(&mut self, number: u32, brush: FaceBrush) -> bool {
+        if number > 0 {
+            self.0.insert(number, brush);
+        }
+        number > 0
+    }
+
+    /// Its numbers and brushes, in order.
+    pub fn iter(&self) -> impl Iterator<Item = (u32, &FaceBrush)> {
+        self.0.iter().map(|(&number, brush)| (number, brush))
+    }
+}
+
+impl TryFrom<BTreeMap<String, FaceBrush>> for FacePalette {
+    type Error = String;
+
+    fn try_from(written: BTreeMap<String, FaceBrush>) -> Result<Self, String> {
+        let mut palette = Self::default();
+        for (key, brush) in written {
+            // (`01` isn't: it'd be `1` again.)
+            let number = key.parse().ok().filter(|n: &u32| n.to_string() == key);
+            if !number.is_some_and(|number| palette.set(number, brush)) {
+                return Err(format!("a palette's keys are numbers from 1, not `{key}`"));
+            }
+        }
+        Ok(palette)
+    }
+}
+
+impl From<FacePalette> for BTreeMap<String, FaceBrush> {
+    fn from(palette: FacePalette) -> Self {
+        palette.0.into_iter().map(|(number, brush)| (number.to_string(), brush)).collect()
+    }
+}
+
+/// A face brush's number as files write it: a brush written in its place
+/// (as they were before the palette) says where it goes.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum FaceNumber {
+    Number(u32),
+    Other(serde::de::IgnoredAny),
+}
+
+impl FaceNumber {
+    fn read<E: serde::de::Error>(self) -> Result<u32, E> {
+        match self {
+            Self::Number(number) => Ok(number),
+            Self::Other(_) => Err(E::custom(
+                "a face's brush is a number of its Csg's palette: write the brush there, under [entity.Csg] \
+                 (`palette.1 = { type = \"material\", ... }`), and its number here (`faces.top = 1`, or `brush = 1` on the Csg)",
+            )),
+        }
+    }
+}
+
+fn face_number<'de, D: serde::Deserializer<'de>>(from: D) -> Result<u32, D::Error> {
+    FaceNumber::deserialize(from)?.read()
+}
+
+fn face_numbers<'de, D: serde::Deserializer<'de>>(from: D) -> Result<BTreeMap<String, u32>, D::Error> {
+    BTreeMap::<String, FaceNumber>::deserialize(from)?.into_iter().map(|(name, number)| Ok((name, number.read()?))).collect()
+}
 
 /// A primitive of the [`Csg`] object it's a child of, placed by its own
 /// `Transform` (relative to the object).
@@ -92,10 +182,11 @@ impl Component for Csg {}
 pub struct CsgShape {
     pub shape: ShapeKind,
     pub op: Operation,
-    /// A face brush by face name (a box's `top`, `bottom`, `left`, `right`,
+    /// The number of a face's brush in the object's palette, by face name (a box's `top`, `bottom`, `left`, `right`,
     /// `front`, `back`; a wedge's `bottom`, `back`, `slope`, `left`,
     /// `right`). On a subtract, the hole's faces.
-    pub faces: BTreeMap<String, FaceBrush>,
+    #[serde(deserialize_with = "face_numbers")]
+    pub faces: BTreeMap<String, u32>,
 }
 
 impl Default for CsgShape {
@@ -130,6 +221,12 @@ impl CsgShape {
     /// The name of its face number `face` (`""`: no such face).
     pub fn face_name(&self, face: u32) -> &str {
         self.face_names().get(face as usize).copied().unwrap_or("")
+    }
+
+    /// Each face's brush number, by its own number; none if no face has one.
+    pub fn face_brushes(&self) -> Option<Vec<u32>> {
+        let brushes: Vec<u32> = self.face_names().iter().map(|&name| self.faces.get(name).copied().unwrap_or(0)).collect();
+        brushes.iter().any(|&number| number != 0).then_some(brushes)
     }
 
     /// The number of its face named `name` (none: no such face).
@@ -535,21 +632,18 @@ impl Block for CsgBlocks {
 }
 
 /// Finishes CSG objects: their composites' faces brushed, drawn and
-/// collided with, again whenever an object is composed again or changes, or
-/// a primitive's face brushes do.
+/// collided with, again whenever an object is composed again, or its [`Csg`]
+/// (its palette) changes.
 #[derive(Ports)]
 pub struct CsgKeeper {
     #[input]
     pub objects_changed: In<Changed<Csg>>,
     #[input(requests = COMPOSITES_MADE)]
     pub composed: In<CompositesMade>,
-    /// (Their face brushes; what else changes composes the object again.)
-    #[input]
-    pub shapes_changed: In<Changed<CsgShape>>,
     #[input]
     pub objects: In<Query<(Csg, Option<CsgComposite>)>>,
     #[input]
-    pub shapes: In<Query<(CsgShape, Option<Parent>)>>,
+    pub shapes: In<Query<(CsgShape,)>>,
     #[input]
     pub made: In<Query<(CsgMade,)>>,
     /// Objects whose face brushes' entities are made hidden ([`HIDE_BRUSH_MADE`]).
@@ -623,7 +717,6 @@ impl CsgKeeper {
         Self {
             objects_changed: In::default(),
             composed: In::default(),
-            shapes_changed: In::default(),
             objects: In::default(),
             shapes: In::default(),
             made: In::default(),
@@ -660,10 +753,7 @@ impl Block for CsgKeeper {
         let shapes = shapes.view();
 
         let composed = io.read(self.composed);
-        let mut dirty: BTreeSet<Entity> = both(&io.read(self.objects_changed)).chain(composed.0.keys().copied()).collect();
-        let brushed = io.read(self.shapes_changed);
-        let parents = brushed.set().iter().filter_map(|&e| shapes.get(e)?.1).map(|parent| parent.get());
-        dirty.extend(parents.filter(|&object| objects.get(object).is_some()));
+        let dirty: BTreeSet<Entity> = both(&io.read(self.objects_changed)).chain(composed.0.keys().copied()).collect();
         if dirty.is_empty() {
             return;
         }
@@ -718,9 +808,14 @@ impl Block for CsgKeeper {
             for (id, polygons) in solid.faces() {
                 let Some(child) = composite.child(id.primitive) else { continue };
                 // (A child with mesh data of another kind names no faces.)
-                let shape = shapes.get(child).map(|(shape, _)| shape);
+                let shape = shapes.get(child).map(|(shape,)| shape);
                 let name = shape.map_or("", |shape| shape.face_name(id.face));
-                let made = match shape.and_then(|shape| shape.faces.get(name)).or(csg.brush.as_ref()) {
+                let number = Some(composite.face_brush(id)).filter(|&number| number != 0).unwrap_or(csg.brush);
+                let brush = csg.palette.get(number);
+                if brush.is_none() && number != 0 && self.warned.insert((object, number.to_string())) {
+                    log::warn!("csg: object {object:?}, face `{name}`: its palette has no brush {number}; drawn in the default material");
+                }
+                let made = match brush {
                     None => FaceMade::default(),
                     Some(FaceBrush::Material(b)) => FaceMade { look: b.emit.then(|| b.clone()), entities: Vec::new() },
                     Some(FaceBrush::Game { kind, properties }) => {
@@ -874,13 +969,19 @@ mod tests {
             r#"
             shape = { wedge = { size = [2, 1, 4] } }
             op = "subtract"
-            faces.slope = { type = "material", emit = false, uv = { scale = 0.5, rotation = 90 } }
+            faces.slope = 3
             "#,
         )
         .unwrap();
         assert_eq!(shape.shape, ShapeKind::Wedge { size: Vec3::new(2.0, 1.0, 4.0) });
         assert_eq!(shape.op, Operation::Subtract);
-        let Some(FaceBrush::Material(slope)) = shape.faces.get("slope") else { panic!("a material brush") };
+        // By face: a wedge's are bottom, back, slope...
+        assert_eq!((shape.faces["slope"], shape.face_brushes()), (3, Some(vec![0, 0, 3, 0, 0])));
+        assert_eq!(CsgShape::default().face_brushes(), None);
+        let object: Csg =
+            toml::from_str("brush = 1\npalette.3 = { type = \"material\", emit = false, uv = { scale = 0.5, rotation = 90 } }").unwrap();
+        assert_eq!(object.brush, 1);
+        let Some(FaceBrush::Material(slope)) = object.palette.get(3) else { panic!("a material brush") };
         assert!(!slope.emit && slope.material.is_none());
         assert_eq!(slope.uv, FaceUv { scale: 0.5, offset: Vec2::ZERO, rotation: 90.0 });
         let object: Csg = toml::from_str("").unwrap();
@@ -893,7 +994,7 @@ mod tests {
         let shape: CsgShape = toml::from_str(
             r##"
             shape = { mesh = { vertices = [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]], faces = [[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]], names = ["bottom", "back", "left", "f0"] } }
-            faces.f0 = { type = "material", uv = { scale = 2.0 } }
+            faces.f0 = 2
             "##,
         )
         .unwrap();
@@ -910,25 +1011,34 @@ mod tests {
 
     #[test]
     fn face_brushes_of_the_games_types_keep_their_properties() {
-        let shape: CsgShape = toml::from_str(
+        let object: Csg = toml::from_str(
             r#"
-            faces.top = { type = "grass", height = 0.3 }
-            faces.left = { type = "material", emit = false }
+            palette.1 = { type = "grass", height = 0.3 }
+            palette.12 = { type = "material", emit = false }
             "#,
         )
         .unwrap();
         let mut properties = toml::Table::new();
         properties.insert("height".into(), toml::Value::Float(0.3));
-        assert_eq!(shape.faces["top"], FaceBrush::Game { kind: "grass".into(), properties });
+        assert_eq!(object.palette.get(1), Some(&FaceBrush::Game { kind: "grass".into(), properties }));
         // Written back as read.
-        let top = toml::Table::from(shape.faces["top"].clone());
+        assert_eq!(toml::from_str::<Csg>(&toml::to_string(&object).unwrap()).unwrap(), object);
+        let brushes: Vec<toml::Table> = object.palette.iter().map(|(_, brush)| brush.clone().into()).collect();
+        let (top, left) = (&brushes[0], &brushes[1]);
         assert_eq!(top["type"].as_str(), Some("grass"));
         assert_eq!(top["height"].as_float(), Some(0.3));
-        let left = toml::Table::from(shape.faces["left"].clone());
         assert_eq!((left["type"].as_str(), left["emit"].as_bool()), (Some("material"), Some(false)));
         // A brush needs its type; a material brush knows its fields.
-        assert!(toml::from_str::<CsgShape>("faces.top = { height = 1 }").is_err());
-        assert!(toml::from_str::<CsgShape>("faces.top = { type = \"material\", colour = 1 }").is_err());
+        assert!(toml::from_str::<Csg>("palette.1 = { height = 1 }").is_err());
+        assert!(toml::from_str::<Csg>("palette.1 = { type = \"material\", colour = 1 }").is_err());
+        // Numbers from 1.
+        for key in ["0", "01", "stone"] {
+            assert!(toml::from_str::<Csg>(&format!("palette.{key} = {{ type = \"material\" }}")).is_err(), "{key}");
+        }
+        // A brush where its number goes: told where it does.
+        let face = toml::from_str::<CsgShape>("faces.top = { type = \"material\" }").unwrap_err().to_string();
+        let whole = toml::from_str::<Csg>("brush = { type = \"material\" }").unwrap_err().to_string();
+        assert!(face.contains("palette.1 = ") && whole.contains("palette.1 = "), "{face}\n{whole}");
     }
 
     #[test]

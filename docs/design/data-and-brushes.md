@@ -1,6 +1,6 @@
 # Data components, brush sets, CSG
 
-Decided, 2026-12-30 (§6): steps 1–5 built. One model under the voxel and pixel
+Decided, 2026-12-30 (§6): steps 1–6 built. One model under the voxel and pixel
 brushes ([brushes](brushes.md), [2d](2d.md)), the content brushes
 ([content-brushes](content-brushes.md)) and the CSG face brushes
 ([csg](csg.md)), which today are two separate runtimes.
@@ -218,11 +218,18 @@ CsgShape ─▶ shape data ─▶ csg composer ─▶ mesh keeper ─▶ face, e
   - **One edit changes every face with that number.** To change one face
     alone, Properties offers *Make unique*: its entry copied under a new
     number. Two faces differing only in `uv` need two entries.
-  - **Brushes are compared by value**, so renumbering triggers nothing. A
-    number the palette lacks draws the default material, with a warning.
+  - **A face's number is its mesh data's `brush` channel**, as a grid's
+    cells', set from `faces` by `shape data` and carried to the composite; a
+    child of plain mesh data may have one too.
+  - **Brushes are compared by value** (from step 7, when each face's is kept),
+    so renumbering triggers nothing. A number the palette lacks draws the
+    default material, with a warning.
   - **A child pasted or moved into another `Csg` takes its brushes along**:
     the editor finds or adds the same entries there and renumbers its faces.
-    Otherwise its numbers would mean another object's brushes.
+    Otherwise its numbers would mean another object's brushes. A face
+    without a number takes the new object's own brush.
+  - **An entry no face has stays**, until taken out by hand: it's a brush to
+    use again, as an unpainted one of a grid's.
   - **Inline brushes stop loading**, with an error naming the palette. Two
     scenes use them (the `csg` example, 4 faces; okami-demos' courtyard, 8),
     converted by hand in the same change.
@@ -232,7 +239,9 @@ CsgShape ─▶ shape data ─▶ csg composer ─▶ mesh keeper ─▶ face, e
   collider and changed meshes are still built whole.
 - **Fixed on the way**: a face's index was a `u8`, so past 256 a mesh
   primitive's faces took each other's brushes. It's a `u32`.
-- No nesting still (csg.md, decision 6), though composites would allow it.
+- **No nesting** (owner, again 2026-12-30): a `Csg` under another isn't part
+  of it, and a `CsgShape` on a `Csg` is left out, with a warning: the mesh
+  data on that entity are the object's.
 
 ## 5. Steps
 
@@ -256,7 +265,7 @@ Each is one pull request into okami-rs, and the engine works after each.
 5. **CSG composes** (built, 2026-12-30). `CsgKeeper` split into `shape data`, `csg composer`, and
    the rest reading the composite; `CsgOp`; `u32` faces. *Done when:* the
    `csg` golden image and `tests/csg.rs` are unchanged.
-6. **The `Csg` palette.** The file format, the extension (`sceneText.js`:
+6. **The `Csg` palette** (built, 2026-12-30). The file format, the extension (`sceneText.js`:
    setting, reading and dropping a face's brush, mesh edits' split faces,
    paste, reparent; *Make unique*), the Brush Palette showing the object's
    entries, both scenes converted. *Done when:* golden images are unchanged,

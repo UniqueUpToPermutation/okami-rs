@@ -1493,19 +1493,18 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   leaving them clears the elements; in face mode 1–9 in the viewport
   post `face-brush-key`, the extension applying the brush with that
   number (`paletteKeys`) to the selected face): its face brushes
-  (`csgGroups`, each tile showing the number the user gave it): the game's face brush types
+  (`csgGroups`, each tile showing the key the user gave it): the object's own
+  palette as `brush:<number>` tiles (`editor.objectBrushes` →
+  `sceneText.csgBrushes`; a `material` one's picture from the thumbnails
+  index), then `material` and the game's face brush types
   (`editor.faceTypeNames`, from `OKAMI_DESCRIBE=brush_types`'s
-  `face_types`, `material` left out) as `type:<name>` tiles, then a
-  `material:<path>` tile per material the selected object already uses
-  (`editor.materialPaths` → `sceneText.csgMaterials`: its `Csg.brush`'s
-  and its primitives' `faces.*`, a scene's own `#x.material` as
-  `<file>#x.material`; their pictures from the thumbnails index; owner,
-  2026-12-24: not every material built; another reaches the object by a
-  drop on a face); a click is
+  `face_types`) as `type:<name>` tiles, to start another from (a material
+  also reaches the object by a drop on a face); a click is
   `editor.applyFaceBrush`: every face of `editor.elements` (the helper's
   `picked { elements }`, sent back with `select`) gets its brush
-  (`faceBrushOf`: `{ type }`, or `{ type = "material", material }`, the
-  scene's own as `#gen.out`; `sceneText.setFaceBrushes`, one edit, a
+  (`faceBrushOf`: a number, or a brush, `{ type }`, which the object's palette
+  finds by value or gets under the first unused number;
+  `sceneText.setFaceBrushes`, one edit, a
   material brush keeping a face's `uv`), Ctrl/Cmd-click takes theirs
   away; the message under the tiles says how many faces are selected
   (`paletteEmpty`); a double-click opens a material's generator, or where
@@ -1602,7 +1601,7 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   drags (and a mesh's face pushes) `reshaped` (`sceneText.setCsgMesh`:
   `shape = { mesh = { vertices, faces, names } }` on one line, TOML 1.0's
   inline tables being one line; for each `[new, from]` of `made` a
-  `faces.<new>` line copying `faces.<from>`'s brush, if any), in the same
+  `faces.<new>` line copying `faces.<from>`'s number, if any), in the same
   batch: one edit. Commands: Add Entity (title
   bar), Add Child (inline, menu), Rename… (F2, Enter on macOS: refuses a
   taken or empty name, renames the `parent =` lines naming it), Delete
@@ -1640,14 +1639,21 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   selected in geometry edit (`editor.elements`, `selectedFace()`; a click
   outside geometry edit selects the primitive whole, so `editor.face`
   stays null). `showEntity` puts the face's section
-  first (`sceneText.faceModel`: `Face: <name>`, its `type` a drop-down of
-  `object`, `material` and the game's face types from `brushTypes.js`, then
-  the brush's fields, defaults dimmed). Its edits (component starting
-  `sceneText.FACE_SECTION`) go to `setFaceField` and `setFaceBrush`
+  first (`sceneText.faceModel`: `Face: <name>`, its `brush` a drop-down of
+  `object`, the object's palette, each with how many faces have it, and
+  `make unique`, a copy under a number of its own; then that brush's `type`,
+  `material` or one of the game's face types from `brushTypes.js`, and its
+  fields, defaults dimmed). Its edits (component starting
+  `sceneText.FACE_SECTION`) go to `setFaceField` (every face with that number
+  changes) and `setFaceBrush` (this one)
   instead of the component writers: drawn at once, written once changes
   pause. A material dropped on a face (`placed { face }`) sets that
   face's brush (`dropAsset`). The viewport's menu adds CSG objects, boxes
-  and wedges (`addCsgShape`). Tests: `test/csgFaces.test.js`.
+  and wedges (`addCsgShape`). A primitive moved to another object
+  (`reparentEntity`) or pasted there gets that palette's numbers for its
+  brushes (`carryBrushes`); one copied without its object has them in a
+  comment ahead of it (`# brushes of "room": { 2 = ... }`), read by
+  `pasteEntities` and not pasted. Tests: `test/csgFaces.test.js`.
 - **The entity's properties** (the Properties tab, while a scene editor
   is the source followed: `sceneEditor.js`'s `source`, `showEntity`;
   the view `crates/okami-webview/src/entity.rs`): on every selection,

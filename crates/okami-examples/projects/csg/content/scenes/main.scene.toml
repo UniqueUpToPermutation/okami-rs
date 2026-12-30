@@ -1,7 +1,8 @@
 # A room as a CSG object (docs/design/csg.md): `room` is the object, its
 # children with a CsgShape its primitives, combined unions first, then
 # subtractions. The meshes are made when the game starts, one per
-# material: the object's brush (stone) wherever a face names none.
+# material: the object's brush (1, stone) wherever a face says no number
+# of its palette.
 
 [[entity]]
 name = "camera"
@@ -27,7 +28,11 @@ intensity = 0.15
 name = "room"
 [entity.Transform]
 [entity.Csg]
-brush = { type = "material", material = "#stone.material", uv = { scale = 2.0 } }
+brush = 1
+palette.1 = { type = "material", material = "#stone.material", uv = { scale = 2.0 } }
+palette.2 = { type = "material", material = "#tiles.material", uv = { scale = 2.0 } }
+palette.3 = { type = "material", material = "#planks.material", uv = { scale = 2.0, rotation = 90 } }
+palette.4 = { type = "material", material = "#planks.material" }
 
 [[entity]]
 name = "floor"
@@ -36,7 +41,7 @@ parent = "room"
 translation = [0, -0.25, 0]
 [entity.CsgShape]
 shape = { box = { size = [8, 0.5, 8] } }
-faces.top = { type = "material", material = "#tiles.material", uv = { scale = 2.0 } }
+faces.top = 2
 
 [[entity]]
 name = "back wall"
@@ -64,7 +69,7 @@ translation = [0.5, 1.2, -3.8]
 [entity.CsgShape]
 shape = { box = { size = [1.2, 2.2, 1] } }
 op = "subtract"
-faces.bottom = { type = "material", material = "#planks.material" }
+faces.bottom = 4
 
 [[entity]]
 name = "window"
@@ -83,7 +88,7 @@ parent = "room"
 translation = [2.4, 0.6, 0.6]
 [entity.CsgShape]
 shape = { wedge = { size = [1.6, 1.2, 3] } }
-faces.slope = { type = "material", material = "#planks.material", uv = { scale = 2.0, rotation = 90 } }
+faces.slope = 3
 
 # A platform the ramp leads up to.
 [[entity]]
@@ -93,7 +98,7 @@ parent = "room"
 translation = [2.4, 0.6, -2.6]
 [entity.CsgShape]
 shape = { box = { size = [1.6, 1.2, 2] } }
-faces.top = { type = "material", material = "#planks.material", uv = { scale = 2.0, rotation = 90 } }
+faces.top = 3
 
 # ------------------------------------------------------------------------
 [generators.stone]

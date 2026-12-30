@@ -124,7 +124,7 @@ function setCsgSize(text, index, kind, size, translation) {
  * csg.md §9: the helper's `reshaped`): its `shape` set to
  * `{ mesh = { vertices, faces, names } }` on one line, and for each
  * `[new, from]` of `made` (faces a bent face split into) a
- * `faces.<new>` line with `faces.<from>`'s brush, if it has one. Null if
+ * `faces.<new>` line with `faces.<from>`'s number, if it has one. Null if
  * the mesh doesn't look like one or there's no such entity.
  * @param {string} text @param {number} index @param {number[][]} vertices @param {number[][]} faces
  * @param {string[]} names @param {string[][]} [made] @returns {string | null}
@@ -155,7 +155,7 @@ function setCsgMesh(text, index, vertices, faces, names, made = []) {
 }
 
 /**
- * The brush (its TOML text, comment left off) entity `index`'s
+ * The brush's number (its TOML text, comment left off) entity `index`'s
  * `[entity.CsgShape]` gives face `name` (`faces.<name> = ...`), else null.
  * @param {string} text @param {number} index @param {string} name @returns {string | null}
  */
@@ -962,7 +962,8 @@ function renameEntity(text, index, name) {
 /**
  * `text` with entity `index` moved under entity `parent` (`null`: to the
  * top). `null` if that would put it under itself. A parent without a name
- * is given one.
+ * is given one. A CSG primitive put into another object takes its faces'
+ * brushes along, into that object's palette.
  * @param {string} text @param {number} index @param {number | null} parent
  * @returns {string | null}
  */
@@ -980,15 +981,21 @@ function reparentEntity(text, index, parent) {
       list = entities(lines.join("\n"));
     }
   }
+  const from = csgObjectOf(text, index);
   setHeadKey(lines, index, "parent", parentName);
-  return lines.join("\n");
+  const moved = lines.join("\n");
+  return from === null || from === index || csgObjectOf(moved, index) === from ? moved : carryBrushes(moved, index, csgPalette(text, from));
 }
 
 // ---- copy and paste -----------------------------------------------------------------------
 //
 // What's copied is the entities' own text (`[[entity]]` tables and their
 // components), so it pastes into another scene, or a text editor, as it is.
-// Tracks and state machines naming them stay behind.
+// Tracks and state machines naming them stay behind. The palette brushes of
+// CSG primitives copied without their object go ahead of them, in a comment.
+
+/** `# brushes of "<object>": { 2 = { ... } }`: what a copy's primitives' numbers mean. */
+const COPIED_BRUSHES = /^# brushes of ("(?:[^"\\]|\\.)*"): (.*)$/;
 
 /**
  * The text of entity `index` (or of each of several) and everything under
@@ -1012,6 +1019,21 @@ function copyEntities(text, index) {
     while (block.length && block[block.length - 1].trim() === "") block.pop();
     blocks.push(block.join("\n"));
   });
+  /** @type {Map<number, Record<string, Record<string, any>>>} */
+  const brushes = new Map();
+  for (const n of taken) {
+    const object = csgObjectOf(text, n);
+    if (object === null || taken.has(object)) continue;
+    const palette = csgPalette(text, object);
+    const used = brushes.get(object) || {};
+    for (const number of Object.values(faceNumbers(text, n))) if (palette[number]) used[number] = palette[number];
+    brushes.set(object, used);
+  }
+  const notes = [...brushes].flatMap(([object, used]) => {
+    const written = Object.keys(used).length ? inlineTable(used) : null;
+    return written === null ? [] : [`# brushes of ${JSON.stringify(list[object].name)}: ${written}`];
+  });
+  if (notes.length) blocks.unshift(notes.join("\n"));
   return `${blocks.join("\n\n")}\n`;
 }
 
@@ -1020,7 +1042,8 @@ function copyEntities(text, index) {
  * `[[entity]]` tables) added at its end: each renamed if its name is taken
  * (`cube` → `cube 2`, `cube 2` → `cube 3`), their parents following. The
  * top ones go under entity `parent` (`null`: the top); `undefined` keeps
- * the parent they name if this scene has it, else the top. The text, the
+ * the parent they name if this scene has it, else the top. CSG primitives
+ * keep their faces' brushes, whatever object they go into. The text, the
  * first top one's index and every top one's, or an error.
  * @param {string} text @param {string} clip @param {number | null | undefined} parent
  * @returns {{ text: string, index: number, tops: number[] } | { error: string }}
@@ -1080,7 +1103,19 @@ function pasteEntities(text, clip, parent) {
   });
   while (lines.length && lines[lines.length - 1].trim() === "") lines.pop();
   lines = [...lines, ...(lines.length ? [""] : []), blocks.join("\n\n"), ""];
-  return { text: lines.join("\n"), index: list.length + first.index, tops: tops.map((e) => list.length + e.index) };
+  let next = lines.join("\n");
+  /** @type {Map<string, Record<string, any>>} */
+  const brushes = new Map();
+  for (const l of clip.split(/\r\n?|\n/)) {
+    const note = l.match(COPIED_BRUSHES);
+    const palette = note && parseValue(note[2], true);
+    if (note && palette && typeof palette === "object") brushes.set(JSON.parse(note[1]), palette);
+  }
+  for (const top of tops) {
+    const palette = top.parent === null ? undefined : brushes.get(top.parent);
+    if (palette) next = carryBrushes(next, list.length + top.index, palette);
+  }
+  return { text: next, index: list.length + first.index, tops: tops.map((e) => list.length + e.index) };
 }
 
 // ---- animations ---------------------------------------------------------------------------
@@ -1736,8 +1771,14 @@ const ADDED = {
 
 // ---- CSG face brushes (okami's docs/design/csg.md) -----------------------------------
 
+//
+// The object's `Csg` has the brushes, by number (`palette.2 = { type = ... }`), a primitive's
+// `CsgShape` each face's number (`faces.top = 2`).
+
 /** A `faces.<name> = ...` line of a `CsgShape` table: its face's name. */
 const FACE_LINE = /^\s*faces\s*\.\s*([A-Za-z_][A-Za-z0-9_]*)\s*=/;
+/** A `palette.<number> = ...` line of a `Csg` table: its number. */
+const PALETTE_LINE = /^\s*palette\s*\.\s*([1-9][0-9]*)\s*=/;
 
 /**
  * An object as a TOML inline table (nested ones too). Null if a value
@@ -1755,13 +1796,175 @@ function inlineTable(table) {
 }
 
 /**
- * `text` with each face of `faces` (`{ entity, face }`: the file's entity
- * of a CSG primitive and its face's name; other elements left out)
- * finished by `brush` (null: their brushes taken away, the object's
- * then). A material brush keeps the rest of a face's material brush (its
- * `uv`). Null if there's no face, or one can't be written
- * (`setFaceBrush`).
- * @param {string} text @param {{ entity: number, face?: string }[]} faces @param {Record<string, any> | null} brush
+ * The `<group>.<key> = value` lines of entity `index`'s `[entity.<component>]` (`pattern` one's
+ * start, its key captured), in order. None if it has no such table.
+ * @param {string[]} lines @param {number} index @param {string} component @param {RegExp} pattern
+ * @returns {{ key: string, value: any, at: [number, number] }[]}
+ */
+function groupLines(lines, index, component, pattern) {
+  const range = entityRanges(lines)[index];
+  const table = range && tableRange(lines, range, component);
+  /** @type {{ key: string, value: any, at: [number, number] }[]} */
+  const out = [];
+  for (let i = table ? table[0] + 1 : 0; table && i < table[1]; ) {
+    const found = lines[i].match(pattern);
+    const count = valueLines(lines.slice(i, table[1]));
+    if (found) {
+      const source = lines.slice(i, i + count).join("\n");
+      out.push({ key: found[1], value: parseValue(source.slice(source.indexOf("=") + 1), true), at: [i, count] });
+    }
+    i += count;
+  }
+  return out;
+}
+
+/**
+ * `text` with `<group>.<key> = value` (TOML text; null: taken out) in entity `index`'s
+ * `[entity.<component>]`: its line replaced (a comment after it kept), else added after the
+ * group's last, else after the table's last. Null if it has no such table, or writes the group
+ * as one value (`faces = { ... }`: not ours to rewrite).
+ * @param {string} text @param {number} index @param {string} component @param {string} group @param {RegExp} pattern
+ * @param {string} key @param {string | null} value @returns {string | null}
+ */
+function setGroupLine(text, index, component, group, pattern, key, value) {
+  const lines = text.split("\n");
+  const range = entityRanges(lines)[index];
+  const table = range && tableRange(lines, range, component);
+  if (!table) return null;
+  let end = table[0] + 1; // past the table's last value
+  for (let i = end; i < table[1]; ) {
+    if (keyOf(lines[i]) === group) return null;
+    const count = valueLines(lines.slice(i, table[1]));
+    if (!/^\s*(#.*)?$/.test(lines[i])) end = i + count;
+    i += count;
+  }
+  const written = groupLines(lines, index, component, pattern);
+  const found = written.find((entry) => entry.key === key);
+  if (found) {
+    const last = lines[found.at[0] + found.at[1] - 1];
+    const comment = last.slice(stripComment(last).length);
+    lines.splice(found.at[0], found.at[1], ...(value === null ? [] : [`${group}.${key} = ${value}${comment}`]));
+  } else if (value !== null) {
+    const after = written[written.length - 1];
+    lines.splice(after ? after.at[0] + after.at[1] : end, 0, `${group}.${key} = ${value}`);
+  }
+  return lines.join("\n");
+}
+
+/**
+ * CSG object `index`'s palette: its face brushes by number, each an object (`type` and its
+ * properties).
+ * @param {string} text @param {number} index @returns {Record<string, Record<string, any>>}
+ */
+function csgPalette(text, index) {
+  const found = groupLines(text.split("\n"), index, "Csg", PALETTE_LINE);
+  return Object.fromEntries(found.filter((e) => e.value && typeof e.value === "object" && !Array.isArray(e.value)).map((e) => [e.key, e.value]));
+}
+
+/**
+ * The palette number each of primitive `index`'s faces has, by face name (one without isn't there).
+ * @param {string} text @param {number} index @returns {Record<string, number>}
+ */
+function faceNumbers(text, index) {
+  const found = groupLines(text.split("\n"), index, "CsgShape", FACE_LINE);
+  return Object.fromEntries(found.filter((e) => Number.isInteger(e.value) && e.value > 0).map((e) => [e.key, e.value]));
+}
+
+/**
+ * Primitive `index`'s face brushes, by face name: its numbers' in its object's palette.
+ * @param {string} text @param {number} index @returns {Record<string, Record<string, any>>}
+ */
+function faceBrushes(text, index) {
+  const object = csgObjectOf(text, index);
+  const palette = object === null ? {} : csgPalette(text, object);
+  return Object.fromEntries(
+    Object.entries(faceNumbers(text, index))
+      .filter(([, number]) => palette[number])
+      .map(([face, number]) => [face, palette[number]]),
+  );
+}
+
+/**
+ * How many faces of CSG object `index` have each palette number, and the object's own (`brush`,
+ * 0: none).
+ * @param {string} text @param {number} index @returns {{ faces: Record<string, number>, own: number }}
+ */
+function brushUses(text, index) {
+  const list = entities(text);
+  const name = list[index] ? list[index].name : null;
+  /** @type {Record<string, number>} */
+  const faces = {};
+  for (const child of name === null ? [] : list.filter((e) => e.parent === name && e.components.includes("CsgShape"))) {
+    for (const number of Object.values(faceNumbers(text, child.index))) faces[number] = (faces[number] || 0) + 1;
+  }
+  const own = groupLines(text.split("\n"), index, "Csg", /^\s*(brush)\s*=/)[0];
+  return { faces, own: own && Number.isInteger(own.value) ? own.value : 0 };
+}
+
+/** `value` as text two equal values share, whatever their keys' order. @param {any} value @returns {string} */
+function canonical(value) {
+  if (Array.isArray(value)) return `[${value.map(canonical).join()}]`;
+  if (!value || typeof value !== "object") return JSON.stringify(value);
+  return `{${Object.keys(value).sort().map((key) => `${key}:${canonical(value[key])}`).join()}}`;
+}
+
+/**
+ * `text` with `brush` in CSG object `index`'s palette, and its number: the one it has there
+ * already (unless `fresh`: always an entry of its own), else the first nothing uses. Null if it
+ * can't be written.
+ * @param {string} text @param {number} index @param {Record<string, any>} brush @param {boolean} [fresh]
+ * @returns {{ text: string, number: number } | null}
+ */
+function withBrush(text, index, brush, fresh = false) {
+  const palette = csgPalette(text, index);
+  const same = fresh ? undefined : Object.keys(palette).find((n) => canonical(palette[n]) === canonical(brush));
+  if (same !== undefined) return { text, number: Number(same) };
+  const uses = brushUses(text, index);
+  let number = 1;
+  while (palette[number] || uses.faces[number] || uses.own === number) number++;
+  const next = setPaletteBrush(text, index, number, brush);
+  return next === null ? null : { text: next, number };
+}
+
+/** `text` with CSG object `index`'s palette's `number` as `brush`, for every face that has it. Null if it can't be written. @param {string} text @param {number} index @param {number} number @param {Record<string, any>} brush */
+function setPaletteBrush(text, index, number, brush) {
+  const value = inlineTable(brush);
+  return value === null ? null : setGroupLine(text, index, "Csg", "palette", PALETTE_LINE, String(number), value);
+}
+
+/**
+ * `text` with primitive `index`'s face `face` given its object's palette's `number` (null: none,
+ * the object's own brush). Null if it has no `CsgShape`, or it writes its faces otherwise.
+ * @param {string} text @param {number} index @param {string} face @param {number | null} number
+ * @returns {string | null}
+ */
+function setFaceNumber(text, index, face, number) {
+  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(face)) return null;
+  return setGroupLine(text, index, "CsgShape", "faces", FACE_LINE, face, number === null ? null : String(number));
+}
+
+/**
+ * `text` with primitive `index`'s face `face` finished by `brush` (`type` and properties; null:
+ * none, the object's own): its number in the object's palette, `brush` added there if it hasn't
+ * it (`fresh`: even if it has). Other faces stay as they are. Null if it can't be written, or
+ * the primitive is under no CSG object.
+ * @param {string} text @param {number} index @param {string} face @param {Record<string, any> | null} brush
+ * @param {boolean} [fresh] @returns {string | null}
+ */
+function setFaceBrush(text, index, face, brush, fresh = false) {
+  if (brush === null) return setFaceNumber(text, index, face, null);
+  const object = csgObjectOf(text, index);
+  if (object === null || object === index) return null;
+  const added = withBrush(text, object, brush, fresh);
+  return added && setFaceNumber(added.text, index, face, added.number);
+}
+
+/**
+ * `text` with each face of `faces` (`{ entity, face }`: the file's entity of a CSG primitive and
+ * its face's name; other elements left out) finished by `brush`: a brush, a number of the
+ * object's palette, or null (theirs taken away, the object's then). A material brush keeps the
+ * rest of a face's material brush (its `uv`). Null if there's no face, or one can't be written.
+ * @param {string} text @param {{ entity: number, face?: string }[]} faces @param {Record<string, any> | number | null} brush
  * @returns {string | null}
  */
 function setFaceBrushes(text, faces, brush) {
@@ -1771,6 +1974,12 @@ function setFaceBrushes(text, faces, brush) {
   let next = text;
   for (const { entity, face } of named) {
     if (next === null) return null;
+    if (typeof brush === "number") {
+      const object = csgObjectOf(next, entity);
+      if (object === null || !csgPalette(next, object)[brush]) return null;
+      next = setFaceNumber(next, entity, /** @type {string} */ (face), brush);
+      continue;
+    }
     const before = faceBrushes(next, entity)[/** @type {string} */ (face)];
     const kept = brush && brush.type === "material" && before && before.type === "material" ? { ...before, ...brush } : brush;
     next = setFaceBrush(next, entity, /** @type {string} */ (face), kept);
@@ -1779,119 +1988,56 @@ function setFaceBrushes(text, faces, brush) {
 }
 
 /**
- * Entity `index`'s face brushes as written: `faces.<name> = { ... }` lines
- * of its `[entity.CsgShape]`, by face name (each brush an object, `type`
- * and its properties). Faces written otherwise (`faces = { ... }`) aren't
- * read.
- * @param {string} text @param {number} index @returns {Record<string, Record<string, any>>}
+ * `text` with primitive `index`'s faces, numbered by the palette `source` (another object's),
+ * given the numbers of the same brushes in its own object's, added there if it hasn't them. A
+ * number `source` lacks stays.
+ * @param {string} text @param {number} index @param {Record<string, Record<string, any>>} source
  */
-function faceBrushes(text, index) {
-  const lines = text.split("\n");
-  const range = entityRanges(lines)[index];
-  const table = range && tableRange(lines, range, "CsgShape");
-  /** @type {Record<string, Record<string, any>>} */
-  const out = {};
-  if (!table) return out;
-  for (let i = table[0] + 1; i < table[1]; ) {
-    const face = lines[i].match(FACE_LINE);
-    const count = face ? valueLines(lines.slice(i, table[1])) : 1;
-    if (face) {
-      const source = lines.slice(i, i + count).join("\n");
-      const value = parseValue(source.slice(source.indexOf("=") + 1), true);
-      if (value && typeof value === "object" && !Array.isArray(value)) out[face[1]] = value;
-    }
-    i += count;
+function carryBrushes(text, index, source) {
+  let next = text;
+  for (const [face, number] of Object.entries(faceNumbers(text, index))) {
+    if (source[number]) next = setFaceBrush(next, index, face, source[number]) ?? next;
   }
-  return out;
+  return next;
+}
+
+/** What to call a face brush: its material's name, else its type. @param {Record<string, any>} brush @returns {string} */
+function brushLabel(brush) {
+  if (brush.type !== "material") return String(brush.type);
+  if (typeof brush.material !== "string") return "material";
+  // `rock.gen.toml#rock.material`: rock; a scene's `#stone.material`: stone;
+  // `blocks/stone.material.toml`, its only one: stone.
+  const path = brush.material;
+  return (path.split("#")[1] || path.split("/").pop() || path).replace(/\.material(\.toml)?$/, "");
 }
 
 /**
- * The materials CSG object `index` (or the object holding primitive
- * `index`) is finished with: its own `brush`'s and its primitives' face
- * brushes', each once, in the order met. A scene's own material
- * (`#stone.material`) as the content path the palette uses,
- * `<file>#stone.material`.
+ * The palette of CSG object `index` (or of the object primitive `index` is in), for the Brush
+ * Palette: each brush's number, what to call it, its type, and a `material` one's material (a
+ * scene's own, `#stone.material`, as the content path `<file>#stone.material`).
  * @param {string} text @param {number | null} index @param {string} file
- * @returns {string[]}
+ * @returns {{ number: number, label: string, type: string, material: string | null }[]}
  */
-function csgMaterials(text, index, file) {
-  if (index === null) return [];
-  const list = entities(text);
-  /** @type {SceneEntity | undefined} */
-  let object = list[index];
-  for (let hops = 0; object && !object.components.includes("Csg") && hops < list.length; hops++) {
-    const parent = object.parent;
-    object = parent === null ? undefined : list.find((e) => e.name === parent);
-  }
-  if (!object) return [];
-  /** @type {string[]} */
-  const found = [];
-  /** @param {any} brush */
-  const add = (brush) => {
-    if (!brush || typeof brush !== "object" || typeof brush.material !== "string") return;
-    if (brush.type !== undefined && brush.type !== "material") return;
-    const path = brush.material.startsWith("#") ? `${file}${brush.material}` : brush.material;
-    if (!found.includes(path)) found.push(path);
-  };
-  const lines = text.split("\n");
-  const range = entityRanges(lines)[object.index];
-  const table = range && tableRange(lines, range, "Csg");
-  if (table) {
-    for (let i = table[0] + 1; i < table[1]; ) {
-      const count = Math.max(1, valueLines(lines.slice(i, table[1])));
-      if (/^\s*brush\s*=/.test(lines[i])) {
-        const source = lines.slice(i, i + count).join("\n");
-        add(parseValue(source.slice(source.indexOf("=") + 1), true));
-      }
-      i += count;
-    }
-  }
-  const name = object.name;
-  for (const child of list.filter((e) => e.parent === name && e.components.includes("CsgShape"))) {
-    for (const brush of Object.values(faceBrushes(text, child.index))) add(brush);
-  }
-  return found;
-}
-
-/**
- * `text` with entity `index`'s face `face` finished by `brush` (`type` and
- * properties; null: its brush taken away, the object's then), as a
- * `faces.<face> = { ... }` line of its `[entity.CsgShape]`. Null if it has
- * no `CsgShape`, writes its faces otherwise (`faces = { ... }`), or the
- * brush can't be written.
- * @param {string} text @param {number} index @param {string} face @param {Record<string, any> | null} brush
- * @returns {string | null}
- */
-function setFaceBrush(text, index, face, brush) {
-  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(face)) return null;
-  const lines = text.split("\n");
-  const range = entityRanges(lines)[index];
-  const table = range && tableRange(lines, range, "CsgShape");
-  if (!table) return null;
-  let found = null;
-  for (let i = table[0] + 1; i < table[1]; ) {
-    if (keyOf(lines[i]) === "faces") return null; // an inline table of them: not ours to rewrite
-    const match = lines[i].match(FACE_LINE);
-    const count = match ? valueLines(lines.slice(i, table[1])) : 1;
-    if (match && match[1] === face) found = [i, count];
-    i += count;
-  }
-  const value = brush === null ? null : inlineTable(brush);
-  if (brush !== null && value === null) return null;
-  const line = `faces.${face} = ${value}`;
-  if (found) lines.splice(found[0], found[1], ...(value === null ? [] : [line]));
-  else if (value !== null) {
-    let at = table[1];
-    while (at > table[0] + 1 && lines[at - 1].trim() === "") at--;
-    lines.splice(at, 0, line);
-  } else return text;
-  return lines.join("\n");
+function csgBrushes(text, index, file) {
+  const object = csgObjectOf(text, index);
+  if (object === null) return [];
+  return Object.entries(csgPalette(text, object)).map(([number, brush]) => {
+    const path = brush.type === "material" && typeof brush.material === "string" ? brush.material : null;
+    return {
+      number: Number(number),
+      label: brushLabel(brush),
+      type: String(brush.type),
+      material: path && path.startsWith("#") ? `${file}${path}` : path,
+    };
+  });
 }
 
 /** The Properties section of a selected face: `Face: <name>`. */
 const FACE_SECTION = "Face: ";
-/** A face's `type` when it has no brush of its own: the object's. */
+/** A face's `brush` when it has no number: the object's. */
 const OBJECT_BRUSH = "object";
+/** The `brush` choice giving a face a copy of its brush, under a number of its own. */
+const MAKE_UNIQUE = "make unique";
 /** The `material` brush's fields as Properties shows them, and their defaults (okami-sim's `MaterialBrush`). */
 const MATERIAL_FIELDS = [
   ["material", ""],
@@ -1923,29 +2069,43 @@ function setPath(table, key, value) {
 }
 
 /**
- * Entity `index`'s face `face` as a section of Properties (`Face: <face>`,
- * shown when geometry edit selects one face of a CSG primitive): its brush's
- * `type` (a drop-down: `object`, its object's brush; `material`; the game's
- * face brush types, `faceTypes`) and its properties (unwritten ones
- * dimmed, at their defaults: the material brush's, else the type's). Null
- * if it has no `CsgShape`.
+ * Entity `index`'s face `face` as a section of Properties (`Face: <face>`, shown when geometry
+ * edit selects one face of a CSG primitive): its `brush`, a drop-down (`object`, its object's
+ * own; each of the object's palette, with how many faces have it; `make unique`, a copy under a
+ * new number), then that palette brush's `type` (`material`; the game's face brush types,
+ * `faceTypes`) and properties (unwritten ones dimmed, at their defaults: the material brush's,
+ * else the type's). Null if it has no `CsgShape`.
  * @param {string} text @param {number} index @param {string} face
  * @param {{ name: string, properties: Record<string, any> }[]} faceTypes
  */
 function faceModel(text, index, face, faceTypes) {
   const entity = entities(text)[index];
   if (!entity || !entity.components.includes("CsgShape")) return null;
-  const brush = faceBrushes(text, index)[face] || null;
-  const type = brush && typeof brush.type === "string" ? brush.type : brush ? "material" : OBJECT_BRUSH;
-  const choices = [OBJECT_BRUSH, "material", ...faceTypes.map((t) => t.name).filter((n) => n !== "material")];
-  if (!choices.includes(type)) choices.push(type);
+  const object = csgObjectOf(text, index);
+  const palette = object === null ? {} : csgPalette(text, object);
+  const uses = object === null ? { faces: {}, own: 0 } : brushUses(text, object);
+  const number = faceNumbers(text, index)[face];
+  const brush = palette[number] || null;
+  /** @param {string} n */
+  const choice = (n) => {
+    const count = uses.faces[n] || 0;
+    const users = [...(uses.own === Number(n) ? ["the object's"] : []), ...(count ? [`${count} face${count > 1 ? "s" : ""}`] : [])];
+    return `${n}: ${brushLabel(palette[n])} (${users.join(", ") || "unused"})`;
+  };
   /** @param {string} key @param {any} value @param {boolean} unwritten */
   const field = (key, value, unwritten) => {
     const shown = formatValue(value, "") ?? JSON.stringify(value);
     return unwritten ? { key, value, text: shown, default: true } : { key, value, text: shown };
   };
-  const fields = [{ ...field("type", type, !brush), choices }];
+  // (A number the palette lacks: shown as it is, none of the choices.)
+  const current = number === undefined ? OBJECT_BRUSH : brush ? choice(String(number)) : String(number);
+  /** @type {any[]} */
+  const fields = [{ ...field("brush", current, number === undefined), choices: [OBJECT_BRUSH, ...Object.keys(palette).map(choice), MAKE_UNIQUE] }];
   if (brush) {
+    const type = String(brush.type);
+    const types = ["material", ...faceTypes.map((t) => t.name).filter((n) => n !== "material")];
+    if (!types.includes(type)) types.push(type);
+    fields.push({ ...field("type", type, false), choices: types });
     const known = faceTypes.find((t) => t.name === type);
     const defaults =
       type === "material" ? MATERIAL_FIELDS : Object.entries(known ? known.properties : {}).map(([k, v]) => [k, v]);
@@ -1964,24 +2124,35 @@ function faceModel(text, index, face, faceTypes) {
 }
 
 /**
- * `text` with a field of entity `index`'s face `face` (its Properties
- * section, `faceModel`) set to `value`: `type` gives it a brush of that type
- * (`object`: none, its object's), another its brush's property (dotted:
- * inside a table; null: taken out). A face without a brush gets a
- * `material` one first. Null if it can't be written (`setFaceBrush`).
+ * `text` with a field of entity `index`'s face `face` (its Properties section, `faceModel`) set
+ * to `value`. `brush`: which the face has (one of the choices). Another: its palette brush's
+ * `type` or property (dotted: inside a table; null: taken out), for every face with that number;
+ * a face without a brush gets one of its own first. Null if it can't be written.
  * @param {string} text @param {number} index @param {string} face @param {string} key @param {any} value
  * @returns {string | null}
  */
 function setFaceField(text, index, face, key, value) {
-  if (key === "type") {
-    if (value === OBJECT_BRUSH) return setFaceBrush(text, index, face, null);
-    if (typeof value !== "string" || !/^[A-Za-z0-9_-]+$/.test(value)) return null;
-    const brush = faceBrushes(text, index)[face];
-    if (brush && (brush.type || "material") === value) return text;
-    return setFaceBrush(text, index, face, { type: value });
+  const object = csgObjectOf(text, index);
+  if (object === null || object === index) return null;
+  const palette = csgPalette(text, object);
+  const number = faceNumbers(text, index)[face];
+  const brush = palette[number];
+  if (key === "brush") {
+    if (value === OBJECT_BRUSH) return setFaceNumber(text, index, face, null);
+    if (value === MAKE_UNIQUE) {
+      return setFaceBrush(text, index, face, brush || palette[brushUses(text, object).own] || { type: "material" }, true);
+    }
+    const chosen = String(value).match(/^\d+/);
+    return chosen && palette[chosen[0]] ? setFaceNumber(text, index, face, Number(chosen[0])) : null;
   }
-  const brush = faceBrushes(text, index)[face] || { type: "material" };
-  return setFaceBrush(text, index, face, setPath(brush, key, value === null ? undefined : value));
+  /** @type {Record<string, any>} */
+  let changed;
+  if (key === "type") {
+    if (typeof value !== "string" || !/^[A-Za-z0-9_-]+$/.test(value)) return null;
+    if (brush && brush.type === value) return text;
+    changed = { type: value };
+  } else changed = setPath(brush || { type: "material" }, key, value === null ? undefined : value);
+  return brush ? setPaletteBrush(text, object, number, changed) : setFaceBrush(text, index, face, changed, true);
 }
 
 /** CSG primitives `addAt` adds (okami's docs/design/csg.md): name and shape. */
@@ -2457,7 +2628,10 @@ module.exports = {
   removeComponentKey,
   csgObjectOf,
   faceBrushes,
-  csgMaterials,
+  faceNumbers,
+  csgPalette,
+  setFaceNumber,
+  csgBrushes,
   setFaceBrush,
   setFaceBrushes,
   faceModel,

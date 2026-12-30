@@ -4584,3 +4584,11 @@ Owner's model, planned in [data-and-brushes](../design/data-and-brushes.md).
   was composed is kept with its inputs in the world (`CsgComposite`), not in the composer: a snapshot can hold a moved
   primitive with the meshes from before it, and a block remembering only its last build would leave them. The keeper draws from
   the exact (`f64`) solid there, so what's drawn is as it was. A child is known by its place in the object, not its entity.
+- **Step 6, the `Csg` palette:** `palette.<n>` on the `Csg`, `faces.<name> = <n>` on its children, `brush = <n>` for the rest;
+  inline brushes fail to load, saying where they go now. A face's number is its mesh data's `brush` channel, the same as a
+  grid's cells'. In Properties a face's `brush` drop-down holds *make unique* as a choice, so nothing new was needed between
+  the page and the extension; every other field edits the palette's entry, for all its faces, and each choice says how many
+  that is. Painting or dropping a material on a face changes that face only: the brush is found in the palette by value, or
+  added. Copied primitives carry their brushes in a comment, so the clipboard is still scene text.
+- **No nesting** of `Csg` objects (owner): a `Csg` under another isn't composed into it, and a `CsgShape` beside a `Csg` is
+  ignored with a warning; before, the two wrote the same mesh components over each other.

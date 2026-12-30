@@ -75,7 +75,7 @@ const COMMIT_MS = 400;
  *   csgMode: string,
  *   csgGeometry: boolean,
  *   faceTypeNames: () => string[],
- *   materialPaths: () => string[],
+ *   objectBrushes: () => { number: number, label: string, type: string, material: string | null }[],
  *   applyFaceBrush: (kind: string, remove: boolean) => Promise<void>,
  *   edit: (after: string) => Promise<boolean>,
  *   time: number,
@@ -429,9 +429,9 @@ function attach(context, panel, document, dir, rel, file, log) {
       layered = true;
       if (helper && ready) helper.send({ type: "layers", layers });
     },
-    // The palette's tiles for a CSG object: the game's face brush types,
-    // and the materials the object is finished with (its own brush's and
-    // its faces'; another reaches it by a drop on a face).
+    // The palette's tiles for a CSG object: its own palette's brushes, and
+    // the face brush types to start another from (a material also reaches
+    // it by a drop on a face).
     faceTypeNames: () =>
       brushTypes
         .brushTypes(dir, sceneText.helperRun(dir), () => {
@@ -440,7 +440,7 @@ function attach(context, panel, document, dir, rel, file, log) {
           if (current === editor) changed.fire(undefined); // the palette too
         }, { log: (/** @type {string} */ line) => log.appendLine(line) })
         .faceTypes.map((t) => t.name),
-    materialPaths: () => sceneText.csgMaterials(pending ?? textOf(document), editor.selected, file),
+    objectBrushes: () => sceneText.csgBrushes(pending ?? textOf(document), editor.selected, file),
     // A palette tile clicked in brush mode on a CSG object: the faces
     // selected (Shift-click) finished with its brush, or (`remove`) their
     // brushes taken away; one edit.
@@ -453,9 +453,12 @@ function attach(context, panel, document, dir, rel, file, log) {
         return;
       }
       const brush = remove ? null : palette.faceBrushOf(kind, file);
-      if (!remove && !brush) return;
+      if (!remove && brush === null) return;
       const done = await editor.change((text) => sceneText.setFaceBrushes(text, faces, brush));
-      if (!done) notify.errors().error(`faces ${file}`, `couldn't write the faces' brushes into ${path.basename(file)}.`);
+      if (done) return;
+      // (A number key's, bound at another object.)
+      if (typeof brush === "number") vscode.window.showInformationMessage(`This object's palette has no brush ${brush}.`);
+      else notify.errors().error(`faces ${file}`, `couldn't write the faces' brushes into ${path.basename(file)}.`);
     },
     // An edit made from the text as it is (Properties' changes written first); false if `make` can't.
     async change(make) {
@@ -953,7 +956,7 @@ function attach(context, panel, document, dir, rel, file, log) {
             : null;
       if (change.kind === "key") vscode.window.showInformationMessage("A face's brush isn't animated.");
       if (after === null) {
-        if (change.kind !== "key") vscode.window.showWarningMessage(`The ${face} face's brush couldn't be written (are the faces written as one table?).`);
+        if (change.kind !== "key") vscode.window.showWarningMessage(`The ${face} face's brush couldn't be written (are the faces, or the object's palette, written as one table?).`);
         showEntity();
         return;
       }
@@ -1183,7 +1186,7 @@ function attach(context, panel, document, dir, rel, file, log) {
       case "face-brush-key": {
         // Face mode: a number key, the palette's brush of that number on the selected face.
         const kind = paletteKeys[String(message.digit)];
-        if (typeof kind === "string" && /^(type|material):/.test(kind)) void editor.applyFaceBrush(kind, false);
+        if (typeof kind === "string" && palette.isFaceKind(kind)) void editor.applyFaceBrush(kind, false);
         else vscode.window.showInformationMessage(`No face brush has the number ${message.digit}: hover a Brush Palette tile and press it to give it.`);
         return;
       }

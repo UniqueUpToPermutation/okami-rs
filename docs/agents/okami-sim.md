@@ -473,11 +473,20 @@ in the world from the next:
   (csg.md §3, "Islands").
 - `csg keeper` (`CsgKeeper`): below.
 
+A face's brush is a number of its object's palette (`Csg::palette`,
+`FacePalette`, from 1; `CsgShape::faces`, by face name): `shape data` puts
+them in the `brush` channel of the shape's faces, `Composite::face_brush`
+reads it. 0 (or no channel) is `Csg::brush`, 0 again the default material. A
+brush written where its number goes fails to load, saying where it belongs.
+Objects don't nest: a `Csg` under a `Csg` isn't composed into it, and a
+`CsgShape` on a `Csg` is left out with a warning (`shape data` gives it no
+`CsgOp`, and leaves the mesh data there to the composer).
+
 The scene editor's picking and outlines still work an object's solid out
 for themselves (`object_solid`), from the `CsgShape`s.
 
-`csg keeper` finishes an object when it's composed again, or its `Csg` or a
-primitive's `CsgShape` (its face brushes) changes; its meshes and collider are
+`csg keeper` finishes an object when it's composed again (a face's number
+changed is), or its `Csg` (its palette) changes; its meshes and collider are
 made again whole. It despawns what it made before (`CsgMade`) and makes
 one `MeshDraw` entity per material under the object, each marked
 `CsgMade { object, by_brush: false }` (its collider's too); what face
