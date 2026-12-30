@@ -1775,6 +1775,9 @@ Design: [design/timeline.md](../design/timeline.md) §5.
   shown. `toggle` also drops a selection it hides, so Delete can't take a key
   nobody sees. Their icons come with `scene`: `entity_icons`
   (`sceneModel.entityIcons`) and `component_icons` (`editor.componentIcons`, the helper's).
+  A field's icon is its type's (`entity.rs`, `FieldType`): Properties tells it by
+  the value, choices and layers (`of`), the Timeline by the keys (`field_type`).
+  A right-click on a track or a key opens `track_menu` (delete it).
 - **Reads only.** `read` parses the text as a `toml::Table`, each `track`
   item into an okami-animation `Track` (then `check`), keeping its
   animation, entity and field even when it fails, so a broken track is a

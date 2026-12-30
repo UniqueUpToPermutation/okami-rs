@@ -49,7 +49,7 @@ use okami_protocol::scene::{FieldMark, FieldMarks};
 use okami_ui::{icons, spaced};
 use serde::{Deserialize, Serialize};
 
-use crate::entity::icon_of;
+use crate::entity::{FieldType, icon_of};
 use crate::history::{self, HistoryRequest};
 
 /// A row's height, the ruler's too.
@@ -231,6 +231,21 @@ fn graph(track: &Track, clip: Option<&Clip>, marks: &FieldMarks) -> Option<Graph
         return (min <= max).then_some(Graph::Curve { min, max });
     }
     ((mark.is_some() || crate::entity::is_color(field)) && first.len() >= 3).then_some(Graph::Gradient)
+}
+
+/// What `track`'s field holds, by its keys: as Properties tells it.
+fn field_type(track: &Track, marks: &FieldMarks) -> FieldType {
+    let Some(value) = track.keys.first().and_then(|k| k.value) else { return FieldType::Other };
+    if value.as_bool().is_some() {
+        return FieldType::Bool;
+    }
+    if value.is_number() {
+        return FieldType::Number;
+    }
+    let (component, field) = parts_of(&track.field);
+    let field = field.unwrap_or_default();
+    let marked = marks.get(component).and_then(|fields| fields.get(field)) == Some(&FieldMark::Color);
+    FieldType::of_numbers(value.len(), marked || crate::entity::is_color(field))
 }
 
 /// `track` as it is with key `key` dragged to `time`: a key already there
@@ -1201,33 +1216,37 @@ impl TimelineApp {
             ui.painter().rect_filled(rect, 0.0, visuals.selection.bg_fill.gamma_multiply(0.35));
         }
 
-        // The name: click selects the track.
+        // The name: click selects the track; right-click, its menu.
         let pick = ui.interact(names, ui.make_persistent_id(("track", i)), Sense::click());
-        if pick.clicked() {
+        if pick.clicked() || pick.secondary_clicked() {
             self.track = Some(i);
             self.key = None;
         }
+        self.track_menu(&pick, i, None);
         let error = row.track.as_ref().err().cloned();
         let mut child = ui.new_child(
             egui::UiBuilder::new()
                 .max_rect(names.shrink2(vec2(4.0, 0.0)))
-                .layout(egui::Layout::right_to_left(egui::Align::Center)),
+                .layout(egui::Layout::left_to_right(egui::Align::Center)),
         );
-        if child.small_button(icons::TRASH.to_string()).on_hover_text("Delete this track").clicked() {
-            self.edit(i, TrackEditKind::DeleteTrack);
-        }
-        child.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+        // (Text that can be selected would take the row's clicks.)
+        child.style_mut().interaction.selectable_labels = false;
+        child.scope(|ui| {
             // Under its component; one that's all one track, beside the others' names.
             let (_, field) = parts_of(&row.field);
             let name = field.map_or_else(|| spaced(&row.field), str::to_owned);
-            ui.add_space(NAME - 4.0 + if field.is_some() { 2.0 * INDENT } else { INDENT });
-            if field.is_none() {
-                let at = pos2(names.left() + INDENT + ICON, names.center().y);
-                let glyph = icon_of(&self.component_icons, &row.field);
-                ui.painter().text(at, Align2::CENTER_CENTER, glyph, FontId::proportional(14.0), visuals.text_color());
-            }
+            let indent = if field.is_some() { 2.0 * INDENT } else { INDENT };
+            ui.add_space(NAME - 4.0 + indent);
+            // Its icon: what's wrong, a component's own, else the field's type's.
+            let (glyph, size, color) = match &row.track {
+                Err(_) => (icons::WARNING, 14.0, visuals.warn_fg_color),
+                Ok(_) if field.is_none() => (icon_of(&self.component_icons, &row.field), 14.0, visuals.text_color()),
+                Ok(track) => (field_type(track, &self.marks).icon(), 13.0, visuals.weak_text_color()),
+            };
+            let at = pos2(names.left() + indent + ICON, names.center().y);
+            ui.painter().text(at, Align2::CENTER_CENTER, glyph, FontId::proportional(size), color);
             let label = if let Some(error) = &error {
-                ui.add(egui::Label::new(RichText::new(format!("{} {name}", icons::WARNING)).color(visuals.warn_fg_color)).truncate())
+                ui.add(egui::Label::new(RichText::new(name).color(visuals.warn_fg_color)).truncate())
                     .on_hover_text(error)
             } else if let Some(track) = row.track.as_ref().ok().filter(|t| t.is_pose()) {
                 // A Transform: one row, the parts it keys after its name.
@@ -1269,10 +1288,11 @@ impl TimelineApp {
         let mid = lane.center().y;
         // Double-click: a key of the track's own value there.
         let background = ui.interact(lane, ui.make_persistent_id(("lane", i)), Sense::click());
-        if background.clicked() {
+        if background.clicked() || background.secondary_clicked() {
             self.track = Some(i);
             self.key = None;
         }
+        self.track_menu(&background, i, None);
         if background.double_clicked()
             && let Some(at) = background.interact_pointer_pos()
         {
@@ -1309,11 +1329,12 @@ impl TimelineApp {
             let center = pos2(self.window.x(lane, time), y);
             let hit = Rect::from_center_size(center, Vec2::splat(MARK * 2.0 + 4.0));
             let response = ui.interact(hit, ui.make_persistent_id(("key", i, k)), Sense::click_and_drag());
-            if response.clicked() || response.drag_started() {
+            if response.clicked() || response.secondary_clicked() || response.drag_started() {
                 self.track = Some(i);
                 self.key = Some(k);
                 self.value_edit = None;
             }
+            self.track_menu(&response, i, Some(k));
             if response.dragged()
                 && let Some(at) = response.interact_pointer_pos()
             {
@@ -1340,6 +1361,24 @@ impl TimelineApp {
             let fill = if on { visuals.selection.stroke.color } else if response.hovered() { visuals.strong_text_color() } else { visuals.text_color() };
             mark(&painter, center, fill, visuals.extreme_bg_color);
         }
+    }
+
+    /// The menu a right-click on `response` opens: delete track `i`, or first
+    /// its key `key`, if that's what was clicked.
+    fn track_menu(&mut self, response: &egui::Response, i: usize, key: Option<usize>) {
+        response.context_menu(|ui| {
+            if let Some(key) = key
+                && ui.button(format!("{} Delete key", icons::TRASH)).clicked()
+            {
+                self.edit(i, TrackEditKind::DeleteKey { key });
+                self.key = None;
+                ui.close();
+            }
+            if ui.button(format!("{} Delete track", icons::TRASH)).clicked() {
+                self.edit(i, TrackEditKind::DeleteTrack);
+                ui.close();
+            }
+        });
     }
 
     /// `track`'s values over `lane`, from the animation's start on, as they
@@ -1893,5 +1932,52 @@ keys = [{ time = 1, value = 3 }, { time = 0.5, value = 1 }]
         assert_eq!(app.lines(), [lamp[0].clone(), sign[0].clone()]);
         app.toggle(&group("lamp", None));
         assert_eq!(app.lines().len(), 4, "as it was inside");
+    }
+
+    /// A track's field has the icon of what its keys hold.
+    #[test]
+    fn a_tracks_field_has_its_type() {
+        let mut app = TimelineApp::new();
+        let tracks = [("Light.intensity", "1"), ("Light.color", "[1, 1, 1]"), ("Lamp.glow", "[1, 1, 1, 1]"), ("Lamp.at", "[1, 1, 1]"), ("Lamp.on", "true")];
+        let text: String = tracks.map(|(field, v)| format!("[[track]]\nentity = \"a\"\nfield = \"{field}\"\nkeys = [{{ time = 0, value = {v} }}]\n")).concat();
+        app.receive(&scene(&text, 0.0));
+        let marks = FieldMarks::from([("Lamp".to_owned(), [("glow".to_owned(), FieldMark::Color)].into())]);
+        let types: Vec<FieldType> = app.rows.iter().map(|r| field_type(r.track.as_ref().unwrap(), &marks)).collect();
+        assert_eq!(types, [FieldType::Number, FieldType::Color, FieldType::Color, FieldType::Vector, FieldType::Bool]);
+    }
+
+    /// A right-click on a track's name opens a menu that deletes it.
+    #[test]
+    fn a_right_click_deletes_a_track() {
+        let mut app = TimelineApp::new();
+        app.receive(&scene("[[track]]\nentity = \"a\"\nfield = \"Light.intensity\"\nkeys = [{ time = 0, value = 1 }]\n", 0.0));
+        let ctx = egui::Context::default();
+        let mut time = 0.0;
+        // Where `text` is drawn, after a click of `button` at `at`.
+        let mut click = |app: &mut TimelineApp, at: Option<(Pos2, egui::PointerButton)>, text: &str| {
+            let mut found = None;
+            let press = |pos, button, pressed| egui::Event::PointerButton { pos, button, pressed, modifiers: Default::default() };
+            let events = at.map_or([vec![], vec![], vec![]], |(pos, button)| {
+                [vec![egui::Event::PointerMoved(pos)], vec![press(pos, button, true)], vec![press(pos, button, false)]]
+            });
+            for events in events.into_iter().chain([vec![], vec![]]) {
+                time += 0.05;
+                let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, vec2(900.0, 400.0)));
+                let mut output = ctx.run_ui(egui::RawInput { events, screen_rect, time: Some(time), ..Default::default() }, |ui| app.ui(ui));
+                output.textures_delta.clear();
+                found = output.shapes.iter().find_map(|shape| match &shape.shape {
+                    Shape::Text(t) if t.galley.text().ends_with(text) => Some(t.pos + t.galley.size() / 2.0),
+                    _ => None,
+                });
+            }
+            found
+        };
+        let name = click(&mut app, None, "intensity").expect("the track's name");
+        assert_eq!(click(&mut app, None, "Delete track"), None);
+        let delete = click(&mut app, Some((name, egui::PointerButton::Secondary)), "Delete track").expect("the menu");
+        assert_eq!(app.track, Some(0));
+        app.outgoing.clear();
+        click(&mut app, Some((delete, egui::PointerButton::Primary)), "Delete track");
+        assert!(app.outgoing.iter().any(|m| m.contains("delete_track")), "{:?}", app.outgoing);
     }
 }

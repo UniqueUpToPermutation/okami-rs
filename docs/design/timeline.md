@@ -61,7 +61,9 @@ T12. **A field marked with a range shows its curve in its row, and a colour
 T13. **Entities and the components in them open and close** in the Timeline
     (2026-12-30: "make it so that I can expand entities and components
     within those entities"), each with its icon: an entity's as in the
-    scene tree, a component's as in Properties.
+    scene tree, a component's as in Properties, a field's by its type.
+T14. **A track is deleted from its right-click menu** (2026-12-30), on its
+    name or its lane; on a key, the menu deletes the key too. No button a row.
 
 ## 1. The file (Proposal)
 

@@ -4794,3 +4794,15 @@ are the scene's own and stay as written.
 Owner: the name at the top of Properties looked ugly. It was a text box in a
 heading's size: the darkest thing in the panel, its text duller than the headers
 below. It now looks like a box only while edited.
+
+## 2026-12-30: Fields have icons, by their type
+
+Owner: icons for component fields, based on their type. In Properties (a
+behaviour's variables too) and the Timeline, dimmer than the components'. The
+type is told by the value as the panels already have it, not said by the
+helper: what they edit it as is what its icon says.
+
+## 2026-12-30: Tracks are deleted from a menu
+
+Owner: deleting a track is a right-click on it, then Delete, not a button on
+every row of the Timeline. The same menu on a key offers the key as well.

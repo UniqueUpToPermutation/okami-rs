@@ -191,6 +191,85 @@ impl Field {
     }
 }
 
+/// What a component's field holds, by the look of its value: the icon
+/// beside its name, here and in the Timeline.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FieldType {
+    Number,
+    Bool,
+    Text,
+    Color,
+    /// 2 to 4 numbers.
+    Vector,
+    /// One of some words.
+    Choice,
+    /// A file, or a generator's output.
+    Asset,
+    Layers,
+    List,
+    /// A table, or what can't be told.
+    Other,
+}
+
+impl FieldType {
+    /// `field`'s; `asset`: its text names one (which takes the listing to tell).
+    fn of(field: &Field, asset: bool) -> Self {
+        if field.layers.is_some() {
+            return Self::Layers;
+        }
+        if !field.choices.is_empty() {
+            return Self::Choice;
+        }
+        match &field.value {
+            Some(Value::Bool(_)) => Self::Bool,
+            Some(Value::Number(_)) => Self::Number,
+            Some(Value::String(_)) if asset => Self::Asset,
+            Some(Value::String(_)) => Self::Text,
+            Some(Value::Array(items)) if items.iter().all(Value::is_number) => Self::of_numbers(items.len(), field.color || is_color(&field.key)),
+            Some(Value::Array(_)) => Self::List,
+            _ if field.text.trim_start().starts_with('[') => Self::List,
+            _ => Self::Other,
+        }
+    }
+
+    /// `count` numbers', in a list; `color`: they're marked or called one.
+    pub(crate) fn of_numbers(count: usize, color: bool) -> Self {
+        match count {
+            3 | 4 if color => Self::Color,
+            2..=4 => Self::Vector,
+            _ => Self::List,
+        }
+    }
+
+    /// Its icon (a Codicon's name), and what it's called.
+    fn look(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Number => ("symbol-numeric", "Number"),
+            Self::Bool => ("symbol-boolean", "True or false"),
+            Self::Text => ("symbol-string", "Text"),
+            Self::Color => ("symbol-color", "Colour"),
+            Self::Vector => ("symbol-array", "Vector"),
+            Self::Choice => ("symbol-enum", "Choice"),
+            Self::Asset => ("symbol-file", "Asset"),
+            Self::Layers => ("layers", "Collision layers"),
+            Self::List => ("list-unordered", "List"),
+            Self::Other => ("symbol-field", "Value"),
+        }
+    }
+
+    pub(crate) fn icon(self) -> char {
+        icons::by_name(self.look().0).unwrap_or(PLAIN_ICON)
+    }
+}
+
+/// A field's icon before its name, as wide whatever it is; hovered, its type.
+fn type_icon(ui: &mut Ui, kind: FieldType) {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(TYPE_ICON, ui.spacing().interact_size.y), egui::Sense::hover());
+    let font = egui::FontId::proportional(13.0);
+    ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, kind.icon(), font, ui.visuals().weak_text_color());
+    response.on_hover_text(kind.look().1);
+}
+
 /// What the user changed.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -489,6 +568,14 @@ impl EntityView {
                 }
                 egui::Grid::new(("fields", &component.name)).num_columns(2).spacing([8.0, 4.0]).show(ui, |ui| {
                     for field in &component.fields {
+                        // A value naming an asset (a file, or a generator's
+                        // output) is a tile opening the picker, never text.
+                        let asset = match (&field.value, assets.listing) {
+                            (Some(Value::String(value)), Some(listing)) if AssetRef::of(value, listing, &scene).is_some() => {
+                                Some((value.clone(), listing))
+                            }
+                            _ => None,
+                        };
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 4.0;
                             if field.animatable() {
@@ -513,6 +600,7 @@ impl EntityView {
                             } else {
                                 ui.add_space(KEY_BUTTON + 4.0);
                             }
+                            type_icon(ui, FieldType::of(field, asset.is_some()));
                             let label = humanize(field.label.as_deref().unwrap_or(&field.key));
                             if let Some(warning) = &field.warning {
                                 let color = ui.visuals().warn_fg_color;
@@ -544,16 +632,6 @@ impl EntityView {
                                 }
                                 return;
                             }
-                            // A value naming an asset (a file, or a generator's
-                            // output) is a tile opening the picker, never text.
-                            let asset = match (&field.value, assets.listing) {
-                                (Some(Value::String(value)), Some(listing))
-                                    if AssetRef::of(value, listing, &scene).is_some() =>
-                                {
-                                    Some((value.clone(), listing))
-                                }
-                                _ => None,
-                            };
                             // Collision layers: the project's, as checkboxes. A
                             // mask left out is its layers' row of the matrix.
                             if let Some(options) = &field.layers {
@@ -636,23 +714,6 @@ impl EntityView {
                 egui::Grid::new("variables").num_columns(2).spacing([8.0, 4.0]).show(ui, |ui| {
                     for variable in &graph.variables {
                         let own = run.values.get(&variable.key);
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 4.0;
-                            if own.is_some() {
-                                if ui.small_button("↺").on_hover_text(format!("Back to the behaviour's {}", variable.text)).clicked() {
-                                    let mut list = runs.to_vec();
-                                    list[i].values.remove(&variable.key);
-                                    next = Some(list);
-                                }
-                                ui.label(humanize(&variable.key)).on_hover_text(RichText::new(&variable.key).monospace());
-                            } else {
-                                ui.add_space(KEY_BUTTON + 6.0);
-                                ui.label(RichText::new(humanize(&variable.key)).weak()).on_hover_ui(|ui| {
-                                    ui.label(RichText::new(&variable.key).monospace());
-                                    ui.label("The behaviour's starting value. Editing it gives this entity its own.");
-                                });
-                            }
-                        });
                         let field = Field {
                             key: variable.key.clone(),
                             value: own.cloned().or_else(|| variable.value.clone()),
@@ -667,6 +728,25 @@ impl EntityView {
                             warning: None,
                             layers: None,
                         };
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 4.0;
+                            if own.is_some() {
+                                if ui.small_button("↺").on_hover_text(format!("Back to the behaviour's {}", variable.text)).clicked() {
+                                    let mut list = runs.to_vec();
+                                    list[i].values.remove(&variable.key);
+                                    next = Some(list);
+                                }
+                                type_icon(ui, FieldType::of(&field, false));
+                                ui.label(humanize(&variable.key)).on_hover_text(RichText::new(&variable.key).monospace());
+                            } else {
+                                ui.add_space(KEY_BUTTON + 6.0);
+                                type_icon(ui, FieldType::of(&field, false));
+                                ui.label(RichText::new(humanize(&variable.key)).weak()).on_hover_ui(|ui| {
+                                    ui.label(RichText::new(&variable.key).monospace());
+                                    ui.label("The behaviour's starting value. Editing it gives this entity its own.");
+                                });
+                            }
+                        });
                         ui.push_id(&variable.key, |ui| {
                             if let Some(value) = editor(ui, &field) {
                                 let mut list = runs.to_vec();
@@ -794,6 +874,8 @@ fn behaviours_offered(model: &EntityModel) -> Vec<Offered> {
 
 /// The key button's size.
 const KEY_BUTTON: f32 = 12.0;
+/// How wide a field's type icon is.
+const TYPE_ICON: f32 = 16.0;
 
 /// A diamond: filled when the field is animated, an outline when not.
 fn key_button(ui: &mut Ui, animated: bool) -> egui::Response {
@@ -1117,6 +1199,32 @@ mod tests {
         assert_eq!(behaviours_offered(&model).len(), 1);
         model.runs = Some(vec![run("lamp")]);
         assert_eq!(behaviours_offered(&model).len(), 2, "the same graph again");
+    }
+
+    /// A field's icon is its type's, by its value; each type has one of its own.
+    #[test]
+    fn fields_have_their_types_icons() {
+        let of = |json: serde_json::Value| FieldType::of(&serde_json::from_value(json).unwrap(), false);
+        assert_eq!(of(serde_json::json!({ "key": "range", "value": 2.0 })), FieldType::Number);
+        assert_eq!(of(serde_json::json!({ "key": "on", "value": true })), FieldType::Bool);
+        assert_eq!(of(serde_json::json!({ "key": "at", "value": [0, 1, 2] })), FieldType::Vector);
+        assert_eq!(of(serde_json::json!({ "key": "tint_color", "value": [0, 1, 2] })), FieldType::Color);
+        assert_eq!(of(serde_json::json!({ "key": "glow", "value": [0, 1, 2, 1], "color": true })), FieldType::Color);
+        assert_eq!(of(serde_json::json!({ "key": "color", "value": [0, 1] })), FieldType::Vector);
+        assert_eq!(of(serde_json::json!({ "key": "cells", "value": [0, 1, 2, 3, 4] })), FieldType::List);
+        assert_eq!(of(serde_json::json!({ "key": "tags", "value": ["a"] })), FieldType::List);
+        assert_eq!(of(serde_json::json!({ "key": "sets", "text": "[{ a = 1 }]" })), FieldType::List);
+        assert_eq!(of(serde_json::json!({ "key": "side", "value": "left", "choices": ["left", "right"] })), FieldType::Choice);
+        assert_eq!(of(serde_json::json!({ "key": "params", "text": "{ a = 1 }" })), FieldType::Other);
+        let mesh: Field = serde_json::from_value(serde_json::json!({ "key": "mesh", "value": "a.glb" })).unwrap();
+        assert_eq!([false, true].map(|asset| FieldType::of(&mesh, asset)), [FieldType::Text, FieldType::Asset]);
+
+        use FieldType::*;
+        let all = [Number, Bool, Text, Color, Vector, Choice, Asset, Layers, List, Other];
+        let mut drawn: Vec<char> = all.iter().map(|t| icons::by_name(t.look().0).expect("in the font")).collect();
+        drawn.sort_unstable();
+        drawn.dedup();
+        assert_eq!(drawn.len(), all.len());
     }
 
     /// A component has its own icon; one with none, or with one the font
