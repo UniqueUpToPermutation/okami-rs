@@ -4597,3 +4597,19 @@ Owner's model, planned in [data-and-brushes](../design/data-and-brushes.md).
 - **Step 8, editors by data:** picking, outlines and element editing read composites and mesh data; nothing in the editor builds a
   solid any more. Vertex and face mode work on any entity with `Points` (and edges, faces), a CSG object or not. Edits go to the
   source in the file, so data a block made can be selected, not dragged: a drag that no file keeps would be lost at the next edit.
+
+## 2026-12-30: The CSG judges faces by primitives alone
+
+`CsgSolid::build` left some solids open, and never ended on some turned
+boxes (csg.md, "Closed, and always finished"). The gaps came from csg.js's
+way of adding each operation's polygons to the tree of the solid so far.
+Making that tree anew after each operation was the small change, and mended
+the first 4,000 random solids; of turned and snapped ones 1 in 30,000 was
+still open with a real patch missing, since a tree made of rounded pieces can be
+wrong about a whole region. So no tree is made of results: every face is cut
+by the other primitives, as given. Union, subtract, intersect and turning
+solids inside out all went, for one rule (solid on one side alone), and it's
+faster. Not chosen: exact arithmetic (corners on a grid allow it, but nothing
+ordinary is left that needs it), and filling gaps with polygons afterwards
+(it would hide a wrong solid). A face keeps the owner it had, checked face by
+face against the old build on 6,000 random solids.

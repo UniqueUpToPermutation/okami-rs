@@ -1,30 +1,141 @@
 //! A CSG face made whole again (docs/design/csg.md §3, "One polygon per
 //! face"): the BSP leaves a face in many convex pieces, cut along the planes
 //! of everything near it. Once the solid is built, each face's pieces are
-//! merged into its outline and holes ([`merge_faces`]), triangulated once
-//! ([`face_triangles`]), and T-junctions mended again against what's left.
+//! made to meet exactly ([`close`]), merged into its outline and holes
+//! ([`merge_faces`]), rid of the corners the cuts left ([`drop_straight`])
+//! and triangulated once ([`face_triangles`]).
 //!
-//! The pieces of one face share their edges exactly (welded, T-junctions
-//! mended, `close`), so an edge two pieces share appears once each way:
-//! those cancel, and what's left is the face's boundary, traced into loops.
-//! Vertices along a straight stretch of a loop are dropped (put back by the
-//! mending wherever a neighbour has a corner there). A face whose merge
-//! doesn't hold up (loops not closing, an area that changed) keeps its
-//! pieces.
+//! Closed is a matter of counting: every side of a polygon has another
+//! running back along it, between the same two vertices to the bit.
+//! [`close`] makes it so, and what follows keeps it so:
+//!
+//! - An edge two pieces of a face share appears once each way: those
+//!   cancel, and what's left is the face's boundary, traced into loops. A
+//!   face whose merge doesn't hold up (loops not closing, an area that
+//!   changed) keeps its pieces.
+//! - A vertex along a straight stretch is dropped from every polygon that
+//!   has it or, if it's a corner of one, from none.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use glam::{DVec2, DVec3};
 
-use crate::csg::{CsgPolygon, Plane};
+use crate::csg::{CsgPolygon, Plane, WELD};
 
-/// How close two vertices are to be one, and a vertex to a line to be on
-/// it (world units; the CSG's own weld).
-const WELD: f64 = 1e-6;
+/// The furthest [`close`] moves a vertex to meet a neighbour's (world
+/// units). A vertex up to `PLANE_EPSILON` off a plane counts as on it, so
+/// where two faces meet at a shallow angle, each may have their shared
+/// corner that much over the angle's sine from the other's. A gap wider
+/// than this is no such thing, and is left.
+const STITCH: f64 = 1e-3;
 
-/// The vertices of a polygon, as bits (exact: welded vertices are copies).
+/// The vertices of a polygon, as bits (exact: welded vertices are copies;
+/// `+ 0.0`: -0 is 0).
 fn key(v: DVec3) -> [u64; 3] {
-    [v.x.to_bits(), v.y.to_bits(), v.z.to_bits()]
+    (v + 0.0).to_array().map(f64::to_bits)
+}
+
+/// Vertices made one where they're within `reach` of each other: each
+/// moves to the first seen there.
+struct Welder {
+    reach: f64,
+    cells: HashMap<[i64; 3], Vec<DVec3>>,
+}
+
+impl Welder {
+    fn new(reach: f64) -> Self {
+        Self { reach, cells: HashMap::new() }
+    }
+
+    /// Where `v` goes.
+    fn weld(&mut self, v: DVec3) -> DVec3 {
+        // Cells wider than the reach, so few vertices look in more than one.
+        let cell = |p: DVec3| (p / (self.reach * 8.0)).floor().to_array().map(|c| c as i64);
+        let (low, high) = (cell(v - self.reach), cell(v + self.reach));
+        for x in low[0]..=high[0] {
+            for y in low[1]..=high[1] {
+                for z in low[2]..=high[2] {
+                    let near = self.cells.get(&[x, y, z]).and_then(|c| c.iter().find(|w| w.distance(v) < self.reach));
+                    if let Some(&w) = near {
+                        return w;
+                    }
+                }
+            }
+        }
+        self.cells.entry(cell(v)).or_default().push(v);
+        v
+    }
+}
+
+/// The polygon's rings, to change.
+fn rings_mut(polygon: &mut CsgPolygon) -> impl Iterator<Item = &mut Vec<DVec3>> {
+    std::iter::once(&mut polygon.vertices).chain(&mut polygon.holes)
+}
+
+/// Every vertex moved to where `to` says; polygons left without three go
+/// (their sides run back along each other).
+fn move_vertices(polygons: &mut Vec<CsgPolygon>, mut to: impl FnMut(DVec3) -> DVec3) {
+    for ring in polygons.iter_mut().flat_map(rings_mut) {
+        ring.iter_mut().for_each(|v| *v = to(*v));
+        ring.dedup();
+        while ring.len() > 1 && ring.first() == ring.last() {
+            ring.pop();
+        }
+    }
+    polygons.retain(|p| p.vertices.len() >= 3);
+}
+
+/// `polygons` (a solid's pieces, no holes yet) made to meet exactly:
+/// vertices within [`WELD`] made one, the vertices of others along each
+/// side put into it, then what's still open stitched.
+pub(crate) fn close(mut polygons: Vec<CsgPolygon>) -> Vec<CsgPolygon> {
+    let mut welder = Welder::new(WELD);
+    move_vertices(&mut polygons, |v| welder.weld(v));
+    let all = Vertices::new(polygons.iter().flat_map(CsgPolygon::rings).flatten().copied());
+    mend(&mut polygons, &all, WELD, |_| true);
+    stitch(&mut polygons);
+    polygons
+}
+
+/// The sides no other runs back along, once each.
+fn open_sides(polygons: &[CsgPolygon]) -> Vec<[DVec3; 2]> {
+    let mut sides: HashMap<[[u64; 3]; 2], i32> = HashMap::new();
+    let all = || polygons.iter().flat_map(CsgPolygon::rings).flat_map(|r| (0..r.len()).map(move |i| [r[i], r[(i + 1) % r.len()]]));
+    for side in all() {
+        *sides.entry(side.map(key)).or_default() += 1;
+    }
+    all()
+        .filter(|&[a, b]| {
+            let back = sides.get(&[b, a].map(key)).copied().unwrap_or(0);
+            sides.get_mut(&[a, b].map(key)).is_some_and(|n| {
+                let open = *n > back;
+                *n -= i32::from(open);
+                open
+            })
+        })
+        .collect()
+}
+
+/// Closes the slits left where neighbours have a shared corner a little
+/// apart ([`STITCH`]): only the open sides and their vertices are touched,
+/// first those hardly apart, then further, so nothing moves more than it
+/// has to. A vertex moves in every polygon that has it, so nothing opens.
+fn stitch(polygons: &mut Vec<CsgPolygon>) {
+    let mut reach = WELD;
+    while reach < STITCH {
+        reach = (reach * 4.0).min(STITCH);
+        let open = open_sides(polygons);
+        if open.is_empty() {
+            return;
+        }
+        let mut welder = Welder::new(reach);
+        let moved: HashMap<[u64; 3], DVec3> = open.iter().flatten().map(|&v| (key(v), welder.weld(v))).collect();
+        move_vertices(polygons, |v| moved.get(&key(v)).copied().unwrap_or(v));
+        let open = open_sides(polygons);
+        let ends = Vertices::new(open.iter().flatten().copied());
+        let sides: HashSet<[[u64; 3]; 2]> = open.iter().map(|side| side.map(key)).collect();
+        mend(polygons, &ends, reach, |side| sides.contains(&side.map(key)));
+    }
 }
 
 /// Twice the signed area of `points` seen along `normal` (positive:
@@ -75,9 +186,7 @@ fn merge(pieces: &[CsgPolygon]) -> Option<Vec<CsgPolygon>> {
     let first = pieces.first()?;
     let (plane, face, normal) = (first.plane, first.face, first.plane.normal);
     if pieces.len() == 1 && pieces[0].holes.is_empty() {
-        // Nothing to merge; still drop the vertices along its edges.
-        let simple = simplify(pieces[0].vertices.clone());
-        return (simple.len() >= 3).then(|| vec![CsgPolygon { vertices: simple, holes: Vec::new(), plane, face }]);
+        return None; // nothing to merge
     }
 
     // The vertices, numbered, and the edges no other piece runs back along.
@@ -157,15 +266,13 @@ fn merge(pieces: &[CsgPolygon]) -> Option<Vec<CsgPolygon>> {
     let mut outlines: Vec<(Vec<DVec3>, f64, Vec<Vec<DVec3>>)> = Vec::new();
     let mut holes: Vec<Vec<DVec3>> = Vec::new();
     for ring in loops {
-        let ring = simplify(ring);
-        if ring.len() < 3 {
-            continue;
-        }
         let area = loop_area(&ring, normal);
         if area > WELD * WELD {
             outlines.push((ring, area, Vec::new()));
         } else if area < -WELD * WELD {
             holes.push(ring);
+        } else if ring.len() > 2 {
+            return None; // a slit: without it the solid would be open
         }
     }
     for hole in holes {
@@ -187,25 +294,69 @@ fn merge(pieces: &[CsgPolygon]) -> Option<Vec<CsgPolygon>> {
     ((after - before).abs() <= before * 1e-6 + 1e-9).then_some(merged)
 }
 
-/// `ring` without repeated vertices or vertices along a straight stretch
-/// (nor spikes running out and back).
-fn simplify(mut ring: Vec<DVec3>) -> Vec<DVec3> {
-    let mut changed = true;
-    while changed && ring.len() >= 3 {
-        changed = false;
-        let mut i = 0;
-        while i < ring.len() && ring.len() >= 3 {
-            let n = ring.len();
-            let (a, v, b) = (ring[(i + n - 1) % n], ring[i], ring[(i + 1) % n]);
-            if v == a || on_line(v, a, b) {
-                ring.remove(i);
-                changed = true;
-            } else {
-                i += 1;
-            }
+/// `polygons` (closed) without the vertices along straight stretches: a
+/// vertex goes from every ring that has it, or, a corner of any, stays in
+/// them all. The sides either side of it become one in each, still running
+/// back along each other, so what's closed stays closed. (Each ring
+/// deciding alone, one could keep what its neighbour dropped, as each
+/// vertex dropped shifts the line the next is judged by.)
+pub(crate) fn drop_straight(mut polygons: Vec<CsgPolygon>) -> Vec<CsgPolygon> {
+    /// A vertex in a ring, and its neighbours there.
+    struct Stop {
+        vertex: usize,
+        before: usize,
+        after: usize,
+        dropped: bool,
+    }
+    let mut index: HashMap<[u64; 3], usize> = HashMap::new();
+    let mut vertices: Vec<DVec3> = Vec::new();
+    let mut stops: Vec<Stop> = Vec::new();
+    let mut at: Vec<Vec<usize>> = Vec::new();
+    for ring in polygons.iter().flat_map(CsgPolygon::rings) {
+        let (first, n) = (stops.len(), ring.len());
+        for (i, &v) in ring.iter().enumerate() {
+            let vertex = *index.entry(key(v)).or_insert_with(|| {
+                vertices.push(v);
+                at.push(Vec::new());
+                vertices.len() - 1
+            });
+            at[vertex].push(stops.len());
+            stops.push(Stop { vertex, before: first + (i + n - 1) % n, after: first + (i + 1) % n, dropped: false });
         }
     }
-    ring
+    // Until nothing goes: dropping one makes its neighbours' stretches longer.
+    let mut left: Vec<usize> = (0..vertices.len()).collect();
+    loop {
+        let count = left.len();
+        left.retain(|&vertex| {
+            // Between the same two everywhere, and straight.
+            let mut ends = at[vertex].iter().map(|&s| {
+                let (a, b) = (stops[stops[s].before].vertex, stops[stops[s].after].vertex);
+                (a.min(b), a.max(b))
+            });
+            let Some((a, b)) = ends.next() else { return false };
+            if ends.any(|e| e != (a, b)) || !on_line(vertices[vertex], vertices[a], vertices[b]) {
+                return true;
+            }
+            for &s in &at[vertex] {
+                let (before, after) = (stops[s].before, stops[s].after);
+                stops[before].after = after;
+                stops[after].before = before;
+                stops[s].dropped = true;
+            }
+            false
+        });
+        if left.len() == count {
+            break;
+        }
+    }
+    let mut stops = stops.into_iter();
+    for ring in polygons.iter_mut().flat_map(rings_mut) {
+        ring.retain(|_| stops.next().is_some_and(|s| !s.dropped));
+    }
+    polygons.iter_mut().for_each(|p| p.holes.retain(|h| h.len() >= 3));
+    polygons.retain(|p| p.vertices.len() >= 3);
+    polygons
 }
 
 /// Whether `v` lies on the line through `a` and `b` (within [`WELD`]).
@@ -219,15 +370,16 @@ fn on_line(v: DVec3, a: DVec3, b: DVec3) -> bool {
     (a + along * t).distance(v) < WELD
 }
 
-/// Whether `v` lies strictly inside the segment from `a` to `b`.
-fn on_segment(v: DVec3, a: DVec3, b: DVec3) -> bool {
+/// Whether `v` lies strictly inside the segment from `a` to `b`, within
+/// `reach` of it.
+fn on_segment(v: DVec3, a: DVec3, b: DVec3, reach: f64) -> bool {
     let along = b - a;
     let length_sq = along.length_squared();
-    if length_sq <= WELD * WELD || v == a || v == b {
+    if length_sq <= reach * reach || v == a || v == b {
         return false;
     }
     let t = (v - a).dot(along) / length_sq;
-    t > 0.0 && t < 1.0 && (a + along * t).distance(v) < WELD
+    t > 0.0 && t < 1.0 && (a + along * t).distance(v) < reach
 }
 
 /// Two directions across the plane of `normal`, for flat coordinates.
@@ -292,7 +444,7 @@ fn split_at(points: &[DVec3], [a, b, c]: [DVec3; 3], normal: DVec3, out: &mut Ve
     }
     if depth < 64 {
         for [p, q, r] in [[a, b, c], [b, c, a], [c, a, b]] {
-            if let Some(&m) = points.iter().find(|&&m| on_segment(m, p, q)) {
+            if let Some(&m) = points.iter().find(|&&m| on_segment(m, p, q, WELD)) {
                 split_at(points, [p, m, r], normal, out, depth + 1);
                 split_at(points, [m, q, r], normal, out, depth + 1);
                 return;
@@ -302,63 +454,71 @@ fn split_at(points: &[DVec3], [a, b, c]: [DVec3; 3], normal: DVec3, out: &mut Ve
     out.push([a, b, c]);
 }
 
-/// Puts into every ring the vertices of the others lying along its edges,
-/// so neighbouring polygons share their edges' vertices exactly.
-pub(crate) fn mend(polygons: &mut [CsgPolygon]) {
-    let mut seen: HashMap<[u64; 3], ()> = HashMap::new();
-    let mut unique: Vec<DVec3> = Vec::new();
-    for polygon in polygons.iter() {
-        for &v in std::iter::once(&polygon.vertices).chain(&polygon.holes).flatten() {
-            if seen.insert(key(v), ()).is_none() {
-                unique.push(v);
-            }
-        }
-    }
-    // A coarse grid over the vertices, so each edge looks only near itself.
-    let cell = {
-        let (low, high) = unique.iter().fold((DVec3::splat(f64::MAX), DVec3::splat(f64::MIN)), |(l, h), &v| (l.min(v), h.max(v)));
+/// Vertices (each once) in a coarse grid, so a side looks only near itself.
+struct Vertices {
+    all: Vec<DVec3>,
+    cell: f64,
+    cells: HashMap<[i64; 3], Vec<DVec3>>,
+}
+
+impl Vertices {
+    fn new(vertices: impl Iterator<Item = DVec3>) -> Self {
+        let mut seen: HashSet<[u64; 3]> = HashSet::new();
+        let all: Vec<DVec3> = vertices.filter(|&v| seen.insert(key(v))).collect();
+        let (low, high) = all.iter().fold((DVec3::splat(f64::MAX), DVec3::splat(f64::MIN)), |(l, h), &v| (l.min(v), h.max(v)));
         let extent = (high - low).max_element().max(1e-3);
-        (extent / (unique.len() as f64).cbrt().max(1.0)).max(1e-3)
-    };
-    let to_cell = |v: DVec3| ((v.x / cell).floor() as i64, (v.y / cell).floor() as i64, (v.z / cell).floor() as i64);
-    let mut grid: HashMap<(i64, i64, i64), Vec<DVec3>> = HashMap::new();
-    for &v in &unique {
-        grid.entry(to_cell(v)).or_default().push(v);
+        let cell = (extent / (all.len() as f64).cbrt().max(1.0)).max(1e-3);
+        let mut made = Self { all, cell, cells: HashMap::new() };
+        for &v in &made.all {
+            made.cells.entry(made.to_cell(v)).or_default().push(v);
+        }
+        made
     }
-    let along_edge = |a: DVec3, b: DVec3| -> Vec<DVec3> {
-        let (low, high) = (to_cell(a.min(b) - DVec3::splat(WELD)), to_cell(a.max(b) + DVec3::splat(WELD)));
-        let cells = ((high.0 - low.0 + 1) * (high.1 - low.1 + 1) * (high.2 - low.2 + 1)) as usize;
+
+    fn to_cell(&self, v: DVec3) -> [i64; 3] {
+        (v / self.cell).floor().to_array().map(|c| c as i64)
+    }
+
+    /// Those along the side from `a` to `b`, within `reach` of it, in order.
+    fn along(&self, a: DVec3, b: DVec3, reach: f64) -> Vec<DVec3> {
+        let (low, high) = (self.to_cell(a.min(b) - reach), self.to_cell(a.max(b) + reach));
+        let cells: i64 = (0..3).map(|i| high[i] - low[i] + 1).product();
         let mut on: Vec<(f64, DVec3)> = Vec::new();
         let mut look = |v: DVec3| {
-            if on_segment(v, a, b) {
+            if on_segment(v, a, b, reach) {
                 on.push(((v - a).dot(b - a), v));
             }
         };
-        if cells > unique.len() {
-            unique.iter().for_each(|&v| look(v));
+        if cells as usize > self.all.len() {
+            self.all.iter().for_each(|&v| look(v));
         } else {
-            for x in low.0..=high.0 {
-                for y in low.1..=high.1 {
-                    for z in low.2..=high.2 {
-                        grid.get(&(x, y, z)).into_iter().flatten().for_each(|&v| look(v));
+            for x in low[0]..=high[0] {
+                for y in low[1]..=high[1] {
+                    for z in low[2]..=high[2] {
+                        self.cells.get(&[x, y, z]).into_iter().flatten().for_each(|&v| look(v));
                     }
                 }
             }
         }
         on.sort_by(|x, y| x.0.total_cmp(&y.0));
         on.into_iter().map(|(_, v)| v).collect()
-    };
-    for polygon in polygons.iter_mut() {
-        for ring in std::iter::once(&mut polygon.vertices).chain(polygon.holes.iter_mut()) {
-            let n = ring.len();
-            let mut with = Vec::with_capacity(n);
-            for i in 0..n {
-                let (a, b) = (ring[i], ring[(i + 1) % n]);
-                with.push(a);
-                with.extend(along_edge(a, b));
+    }
+}
+
+/// Puts into every side `which` picks the `vertices` lying along it (within
+/// `reach`), so neighbouring polygons share their sides' vertices exactly.
+fn mend(polygons: &mut [CsgPolygon], vertices: &Vertices, reach: f64, which: impl Fn([DVec3; 2]) -> bool) {
+    for ring in polygons.iter_mut().flat_map(rings_mut) {
+        let n = ring.len();
+        let mut with = Vec::with_capacity(n);
+        for i in 0..n {
+            let (a, b) = (ring[i], ring[(i + 1) % n]);
+            with.push(a);
+            if which([a, b]) {
+                with.extend(vertices.along(a, b, reach));
             }
-            *ring = with;
         }
+        *ring = with;
     }
 }
 
@@ -381,7 +541,7 @@ mod tests {
     #[test]
     fn a_grid_of_pieces_is_one_square() {
         let pieces: Vec<CsgPolygon> = (0..3).flat_map(|i| (0..3).map(move |j| square(i as f64, -(j as f64), 1.0))).collect();
-        let merged = merge_faces(pieces);
+        let merged = drop_straight(merge_faces(pieces));
         assert_eq!(merged.len(), 1);
         assert_eq!(merged[0].vertices.len(), 4, "{:?}", merged[0].vertices);
         assert!(merged[0].holes.is_empty());
@@ -397,7 +557,7 @@ mod tests {
             .filter(|&(i, j)| (i, j) != (1, 1))
             .map(|(i, j)| square(i as f64, -(j as f64), 1.0))
             .collect();
-        let merged = merge_faces(pieces);
+        let merged = drop_straight(merge_faces(pieces));
         assert_eq!(merged.len(), 1);
         assert_eq!((merged[0].vertices.len(), merged[0].holes.len()), (4, 1));
         assert_eq!(merged[0].holes[0].len(), 4);
@@ -412,7 +572,7 @@ mod tests {
 
     #[test]
     fn regions_meeting_at_a_corner_stay_two() {
-        let merged = merge_faces(vec![square(0.0, 0.0, 1.0), square(1.0, -1.0, 1.0)]);
+        let merged = drop_straight(merge_faces(vec![square(0.0, 0.0, 1.0), square(1.0, -1.0, 1.0)]));
         assert_eq!(merged.len(), 2);
         assert!(merged.iter().all(|p| p.vertices.len() == 4 && p.holes.is_empty()));
     }
