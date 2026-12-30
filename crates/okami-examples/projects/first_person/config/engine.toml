@@ -1,0 +1,22 @@
+# okami's first person character in a small course: stairs, a ramp, crates to
+# jump on, a passage to crouch through (docs/design/first-person.md).
+# cargo run -p okami-examples -- first_person
+
+[engine]
+modules = ["winit", "content", "render", "sim"]
+
+[modules.winit]
+title = "first person"
+width = 1280
+height = 720
+
+[modules.content]
+out = "target/content"
+
+[modules.sim]
+clear_color = [0.45, 0.6, 0.8]
+scene = "scenes/main.scene.toml"
+
+[modules.render.shadows]
+distance = 40.0
+cascades = 3

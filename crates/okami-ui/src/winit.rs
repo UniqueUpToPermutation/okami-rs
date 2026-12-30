@@ -18,6 +18,7 @@
 //!                      steps `ui` at once, else `rate` times a s.   │
 //!  ui workstream:  Ui (root) └─ window: WindowInput ──▶ pointer / keys / text / window / events
 //!                  │                  └──▶ other modules' inboxes (connect_mail)
+//!                  ├─ cursor: CaptureCursor ◀── the game's wish (CURSOR_CAPTURE)
 //!                  └─ controllers: the game's, the step's events as its signals ──▶ sim
 //! ```
 //!
@@ -37,6 +38,10 @@
 //!   ([`POINTER_INPUT`], [`KEY_INPUT`], [`TEXT_INPUT`], [`WINDOW_INPUT`],
 //!   [`ALL_INPUT`]); an inbox requesting it is linked when its workstream
 //!   is added (a game block in the sim does this).
+//! - **The cursor is captured when the game asks** ([`CaptureCursor`]): hidden and
+//!   held, the mouse heard as motion. Escape, or another window, gives it back.
+//!   The motion is the mouse's own, without the system's pointer acceleration: winit
+//!   says so by itself but on macOS (`raw_mouse.rs`). In the browser it's the pointer's.
 //! - **The window itself** reaches other modules through the **startup
 //!   workstream**: this module's startup block outputs it, tagged
 //!   [`okami_engine::window::WINDOW`]; the `render` module (okami-visual)
@@ -57,25 +62,28 @@
 //!   the engine doesn't run.
 //! - The window is empty until a visual module draws into it.
 
+#[cfg(target_os = "macos")]
+mod raw_mouse;
+
 use std::{
     panic,
     sync::{
         Arc, OnceLock,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::Duration,
 };
 
 use ::winit::{
     application::ApplicationHandler,
-    dpi::LogicalSize,
-    event::{ElementState, MouseScrollDelta, TouchPhase, WindowEvent as WinitEvent},
+    dpi::{LogicalSize, PhysicalPosition},
+    event::{DeviceEvent, DeviceId, ElementState, MouseScrollDelta, TouchPhase, WindowEvent as WinitEvent},
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
     keyboard::{KeyCode, ModifiersState, PhysicalKey},
-    window::{Fullscreen, Window, WindowAttributes, WindowId},
+    window::{CursorGrabMode, Fullscreen, Window, WindowAttributes, WindowId},
 };
 use okami_block::{
-    Block, Child, Engine, Inbox, Io, MailSender, Out, Outbox, Ports, Registrar, SHOULD_LOOP, Workstream, WorkstreamId,
+    Block, Child, Engine, In, Inbox, Io, MailSender, Out, Outbox, Ports, Registrar, SHOULD_LOOP, Workstream, WorkstreamId,
 };
 use okami_core::{
     Clock, InputEvent, Instant, Key, KeyEvent, Modifiers, MouseButton, PointerEvent, PointerEventKind, ScrollDelta, TextEvent,
@@ -98,7 +106,7 @@ pub const WORKSTREAM: &str = "ui";
 /// a block in another workstream (a game block in the sim) gets it by
 /// asking. They're the engine's: the scene editor provides the same ones
 /// while it plays a scene.
-pub use okami_engine::input::{ALL_INPUT, KEY_INPUT, POINTER_INPUT, TEXT_INPUT, WINDOW_EVENTS, WINDOW_INPUT};
+pub use okami_engine::input::{ALL_INPUT, CURSOR_CAPTURE, CursorCapture, KEY_INPUT, POINTER_INPUT, TEXT_INPUT, WINDOW_EVENTS, WINDOW_INPUT};
 
 /// `[modules.winit]`.
 #[derive(Debug, Clone, Deserialize)]
@@ -135,12 +143,15 @@ impl Default for WinitSettings {
 pub struct Ui {
     #[child]
     pub window: Child<WindowInput>,
+    pub cursor: Child<CaptureCursor>,
     /// Asks for another step (always): the window's input is forwarded
     /// until the engine shuts down. The event loop stops stepping the
     /// workstream once no block asks any more.
     #[output(initial = true, provides = SHOULD_LOOP)]
     pub should_loop: Out<bool>,
     controllers: Controllers,
+    /// Where the window will be (none: a test's `ui`, without one).
+    slot: Arc<WindowSlot>,
 }
 
 impl Ui {
@@ -152,6 +163,7 @@ impl Ui {
 #[okami_block::block]
 impl Block for Ui {
     fn register(&mut self, r: &mut Registrar<'_>) {
+        self.cursor = r.child("cursor", CaptureCursor { slot: self.slot.clone(), ..CaptureCursor::default() });
         self.controllers.register(r);
     }
 }
@@ -202,6 +214,69 @@ impl Block for WindowInput {
     }
 }
 
+/// Captures the cursor while the game wants it ([`CURSOR_CAPTURE`]): hidden and
+/// held, so that the mouse only turns the view.
+///
+/// It's captured as soon as the game asks, given back when the game stops
+/// asking, and always when the player presses Escape or goes to another
+/// window; a click in the window captures it again.
+#[derive(Ports, Default)]
+pub struct CaptureCursor {
+    #[inbox(provides = CURSOR_CAPTURE)]
+    pub wish: Inbox<CursorCapture>,
+    #[input(requests = WINDOW_EVENTS)]
+    pub events: In<Vec<InputEvent>>,
+    hold: Hold,
+    slot: Arc<WindowSlot>,
+}
+
+#[okami_block::block]
+impl Block for CaptureCursor {
+    fn process(&mut self, io: &Io) {
+        let wish = io.receive(self.wish).last();
+        let captured = self.slot.get().is_some_and(|w| w.is_captured());
+        let Some(capture) = self.hold.next(wish, &io.read(self.events), captured) else { return };
+        if let Some(window) = self.slot.get() {
+            window.capture(capture);
+        }
+    }
+}
+
+/// Whether the cursor should be captured: what [`CaptureCursor`] knows.
+#[derive(Debug, Default)]
+struct Hold {
+    wanted: bool,
+    /// Another window has the keyboard.
+    away: bool,
+}
+
+impl Hold {
+    /// To capture the cursor (`true`) or give it back, or neither: after the
+    /// game's `wish`, if it said one, and this step's `events`.
+    fn next(&mut self, wish: Option<CursorCapture>, events: &[InputEvent], captured: bool) -> Option<bool> {
+        let mut now = captured;
+        if let Some(CursorCapture(wanted)) = wish {
+            self.wanted = wanted;
+            now = wanted && !self.away;
+        }
+        for event in events {
+            match event {
+                InputEvent::Key(KeyEvent { key: Key::Escape, pressed: true, .. }) => now = false,
+                InputEvent::Window(WindowEvent { kind: WindowEventKind::Focused(focused), .. }) => {
+                    self.away = !focused;
+                    now &= focused;
+                }
+                // (A click's in this window, whatever was said of its focus.)
+                InputEvent::Pointer(PointerEvent { kind: PointerEventKind::Button { button: MouseButton::Left, pressed: true }, .. }) => {
+                    now |= self.wanted;
+                }
+                _ => {}
+            }
+        }
+        (now != captured).then_some(now)
+    }
+}
+
 /// The `ui` workstream's outboxes (see [`WindowInput`]), to connect to.
 #[derive(Debug, Clone, Copy)]
 pub struct WindowOutboxes {
@@ -244,9 +319,47 @@ struct SharedWindow {
     /// Width in the high 32 bits, height in the low: one atomic, so a
     /// reader never sees half a resize.
     size: AtomicU64,
+    /// The cursor is hidden and held here (in the browser: asked to be).
+    captured: AtomicBool,
 }
 
 impl SharedWindow {
+    /// Hide the cursor and hold it here, or give it back.
+    fn capture(&self, on: bool) {
+        let done = if on {
+            // Into the window first: held outside it, clicks would go to
+            // whatever is there. (Not possible everywhere: then it's held where it is.)
+            let size = self.window.inner_size();
+            let _ = self.window.set_cursor_position(PhysicalPosition::new(size.width / 2, size.height / 2));
+            // Held still where that's possible, else kept inside (X11).
+            self.window.set_cursor_grab(CursorGrabMode::Locked).or_else(|_| self.window.set_cursor_grab(CursorGrabMode::Confined))
+        } else {
+            self.window.set_cursor_grab(CursorGrabMode::None)
+        };
+        if let Err(err) = &done {
+            log::warn!("winit: the cursor can't be {}: {err}", if on { "captured" } else { "given back" });
+        }
+        let on = on && done.is_ok();
+        self.captured.store(on, Ordering::Relaxed);
+        // The browser hides the one it holds, and shows it when the player
+        // takes it back, which nobody tells us.
+        #[cfg(not(target_arch = "wasm32"))]
+        self.window.set_cursor_visible(!on);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn is_captured(&self) -> bool {
+        self.captured.load(Ordering::Relaxed)
+    }
+
+    /// As the browser has it: it may refuse, and Escape is its own (the page
+    /// never hears that key).
+    #[cfg(target_arch = "wasm32")]
+    fn is_captured(&self) -> bool {
+        let document = web_sys::window().and_then(|w| w.document());
+        self.captured.load(Ordering::Relaxed) && document.is_some_and(|d| d.pointer_lock_element().is_some())
+    }
+
     fn set_size(&self, width: u32, height: u32) {
         self.size.store((u64::from(width) << 32) | u64::from(height), Ordering::Relaxed);
     }
@@ -344,7 +457,7 @@ impl Module for WinitModule {
             attributes = attributes.with_fullscreen(Some(Fullscreen::Borderless(None)));
         }
 
-        let workstream = Workstream::build(Ui::new(cx.controllers().clone()))?;
+        let workstream = Workstream::build(Ui { slot: self.slot.clone(), ..Ui::new(cx.controllers().clone()) })?;
         let mut engine = cx.engine();
         let id = engine.add(WORKSTREAM, workstream);
         engine.set_icon(id, "record-keys")?;
@@ -385,6 +498,10 @@ impl Module for WinitModule {
             pending: false,
             next_step: Instant::now(),
             next_update: Instant::now(),
+            #[cfg(target_os = "macos")]
+            mouse: None,
+            #[cfg(target_os = "macos")]
+            next_motion: Instant::now(),
         };
         Some(Box::new(WinitLoop { event_loop: self.event_loop.take()?, app }))
     }
@@ -453,6 +570,10 @@ impl ApplicationHandler for Spawned {
         self.handler().window_event(event_loop, window, event);
     }
 
+    fn device_event(&mut self, event_loop: &ActiveEventLoop, device: DeviceId, event: DeviceEvent) {
+        self.handler().device_event(event_loop, device, event);
+    }
+
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         self.handler().about_to_wait(event_loop);
     }
@@ -476,6 +597,11 @@ fn in_page(attributes: WindowAttributes, size: LogicalSize<u32>) -> WindowAttrib
     }
 }
 
+/// The mouse's motion is posted at most this often, a gaming mouse's thousand events a
+/// second added up: each post is a ui step.
+#[cfg(target_os = "macos")]
+const MOTION_EVERY: Duration = Duration::from_millis(2);
+
 /// The event loop's state (outlives the handler, which borrows the host).
 struct App {
     attributes: WindowAttributes,
@@ -495,9 +621,46 @@ struct App {
     pending: bool,
     next_step: Instant,
     next_update: Instant,
+    /// The mouse's own movement, there while the window is; and when it's next posted.
+    #[cfg(target_os = "macos")]
+    mouse: Option<raw_mouse::RawMouse>,
+    #[cfg(target_os = "macos")]
+    next_motion: Instant,
 }
 
 impl App {
+    fn is_captured(&self) -> bool {
+        self.window.as_ref().is_some_and(|w| w.is_captured())
+    }
+
+    /// The mouse moved, with the cursor captured.
+    fn post_motion(&mut self, dx: f32, dy: f32) {
+        let kind = PointerEventKind::Motion { dx, dy };
+        let (time, modifiers) = (self.clock.now(), self.modifiers);
+        self.post(InputEvent::Pointer(PointerEvent { time, kind, modifiers }));
+    }
+
+    /// Posts how far the mouse itself has moved, if it's the game's. When to look
+    /// again: some was held back.
+    #[cfg(target_os = "macos")]
+    fn hear_mouse(&mut self, now: Instant) -> Option<Instant> {
+        let captured = self.is_captured();
+        let mouse = self.mouse.as_ref()?;
+        mouse.tell_each(captured);
+        if !captured {
+            mouse.take(); // the pointer's, not the game's
+            return None;
+        }
+        if now < self.next_motion {
+            return mouse.has_moved().then_some(self.next_motion);
+        }
+        if let Some((dx, dy)) = mouse.take() {
+            self.next_motion = now + MOTION_EVERY;
+            self.post_motion(dx, dy);
+        }
+        None
+    }
+
     fn post(&mut self, event: InputEvent) {
         self.sender.send(event);
         self.pending = true;
@@ -538,11 +701,15 @@ impl ApplicationHandler for Handler<'_> {
                     WindowEventKind::Resized { width: size.width, height: size.height },
                 ));
                 log::info!("winit: window open ({}x{} px, scale {scale})", size.width, size.height);
-                let shared = Arc::new(SharedWindow { window, size: AtomicU64::new(0) });
+                let shared = Arc::new(SharedWindow { window, size: AtomicU64::new(0), captured: AtomicBool::new(false) });
                 shared.set_size(size.width, size.height);
                 // Only the first window is ever set (resumed returns early above).
                 let _ = self.app.slot.set(shared.clone());
                 self.app.window = Some(shared);
+                #[cfg(target_os = "macos")]
+                {
+                    self.app.mouse = raw_mouse::RawMouse::new();
+                }
             }
             Err(err) => log::error!("winit: no window ({err})"),
         }
@@ -599,8 +766,25 @@ impl ApplicationHandler for Handler<'_> {
         }
     }
 
+    /// The mouse itself, whatever the cursor does: the game's only while the
+    /// cursor is captured.
+    fn device_event(&mut self, _event_loop: &ActiveEventLoop, _device: DeviceId, event: DeviceEvent) {
+        let DeviceEvent::MouseMotion { delta: (dx, dy) } = event else { return };
+        #[cfg(target_os = "macos")]
+        if self.app.mouse.is_some() {
+            return; // heard by itself (`hear_mouse`)
+        }
+        if self.app.is_captured() {
+            self.app.post_motion(dx as f32, dy as f32);
+        }
+    }
+
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         let now = Instant::now();
+        #[cfg(target_os = "macos")]
+        let motion = self.app.hear_mouse(now);
+        #[cfg(not(target_os = "macos"))]
+        let motion: Option<Instant> = None;
         if self.app.pending || now >= self.app.next_step {
             self.app.step(now);
         }
@@ -617,7 +801,7 @@ impl ApplicationHandler for Handler<'_> {
             event_loop.exit();
             return;
         }
-        event_loop.set_control_flow(ControlFlow::WaitUntil(self.app.next_step.min(self.app.next_update)));
+        event_loop.set_control_flow(ControlFlow::WaitUntil(motion.into_iter().fold(self.app.next_step.min(self.app.next_update), Instant::min)));
     }
 }
 
@@ -737,12 +921,32 @@ fn key(physical: PhysicalKey) -> Key {
 #[cfg(test)]
 mod tests {
     use ::winit::{
-        dpi::{PhysicalPosition, PhysicalSize},
-        event::DeviceId,
+        dpi::PhysicalSize,
     };
     use okami_block::Delivery;
 
     use super::*;
+
+    #[test]
+    fn the_cursor_is_the_games_until_the_player_takes_it_back() {
+        let time = Timestamp::default();
+        let escape = InputEvent::Key(KeyEvent { time, key: Key::Escape, pressed: true, repeat: false, modifiers: Modifiers::NONE });
+        let button = PointerEventKind::Button { button: MouseButton::Left, pressed: true };
+        let click = InputEvent::Pointer(PointerEvent { time, kind: button, modifiers: Modifiers::NONE });
+        let focus = |on| window_event(time, WindowEventKind::Focused(on));
+        let mut hold = Hold::default();
+        assert_eq!(hold.next(None, std::slice::from_ref(&click), false), None, "a game that doesn't ask");
+        assert_eq!(hold.next(Some(CursorCapture(true)), &[], false), Some(true));
+        assert_eq!(hold.next(None, &[], true), None, "already");
+        assert_eq!(hold.next(None, &[escape], true), Some(false));
+        assert_eq!(hold.next(None, &[], false), None, "not taken again by itself");
+        assert_eq!(hold.next(None, std::slice::from_ref(&click), false), Some(true));
+        assert_eq!(hold.next(None, &[focus(false)], true), Some(false));
+        assert_eq!(hold.next(Some(CursorCapture(true)), &[], false), None, "not while in another window");
+        assert_eq!(hold.next(None, &[focus(true)], false), None, "back, but not clicked");
+        assert_eq!(hold.next(None, &[click], false), Some(true));
+        assert_eq!(hold.next(Some(CursorCapture(false)), &[], true), Some(false));
+    }
 
     fn translated(event: WinitEvent, modifiers: &mut Modifiers) -> Vec<InputEvent> {
         let mut out = Vec::new();

@@ -306,6 +306,10 @@ with the camera button). While it plays, edits wait: the gizmo, drops,
 the Scene panel, Properties (shown greyed) and the other tabs' changes are
 refused until ■ stops it and the scene shows as the file has it again.
 
+The button beside ▶ (a window with an arrow out of it) runs the scene in a
+window of its own instead, as the Scene panel's *Run Scene* does: it saves the
+scene, then builds and starts the game with it in a terminal.
+
 To see a camera track play, press the camera button in the scene editor
 (beside Home): the viewport looks through the scene's camera at the
 playhead while you scrub or play the Timeline. Turning, panning or zooming

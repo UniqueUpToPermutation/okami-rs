@@ -111,10 +111,34 @@ test = true
 name = "ambient"
 test = true
 
+# Blended things of every kind sorted together, for two cameras at once.
+[[example]]
+name = "transparent"
+test = true
+
+# Layers: a weapon inside a wall and a HUD, each with a camera of its own.
+[[example]]
+name = "layers"
+test = true
+
+# Post-processing: fog and a vignette from a `PostProcess` under the camera.
+[[example]]
+name = "post"
+test = true
+
+# Passes after `post`: a HUD whose colours the exposure doesn't touch.
+[[example]]
+name = "hud"
+test = true
+
 [[example]]
 name = "id_pass"
 test = true
 
 [[example]]
 name = "debug_draw"
+test = true
+
+[[example]]
+name = "debug_text"
 test = true

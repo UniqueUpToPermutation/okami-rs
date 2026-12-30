@@ -3067,6 +3067,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "okami-character"
+version = "0.1.0"
+dependencies = [
+ "okami-behaviour",
+ "okami-block",
+ "okami-core",
+ "okami-ecs",
+ "okami-engine",
+ "okami-geometry",
+ "okami-sim",
+ "okami-visual",
+ "serde",
+]
+
+[[package]]
 name = "okami-content"
 version = "0.1.0"
 dependencies = [
@@ -3168,6 +3183,7 @@ dependencies = [
  "log",
  "okami-behaviour",
  "okami-block",
+ "okami-character",
  "okami-content",
  "okami-core",
  "okami-ecs",
@@ -3275,9 +3291,14 @@ dependencies = [
 name = "okami-ui"
 version = "0.1.0"
 dependencies = [
+ "block2 0.6.2",
  "egui",
  "env_logger",
  "log",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
  "okami-block",
  "okami-core",
  "okami-engine",
@@ -3337,6 +3358,7 @@ dependencies = [
  "js-sys",
  "log",
  "okami-animation",
+ "okami-asset",
  "okami-behaviour",
  "okami-protocol",
  "okami-ui",

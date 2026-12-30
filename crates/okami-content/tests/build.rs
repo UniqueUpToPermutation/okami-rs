@@ -259,7 +259,7 @@ fn a_function_written_in_wgsl_is_read_and_changing_it_rebuilds_what_calls_it() {
     write(&content.join("functions/glow.wgsl"), &glow("0.5"));
     write(
         &content.join("lib.gen.toml"),
-        "[generators.a.nodes]\ng = { op = \"functions/glow\", a = \"world_normal\" }\n\n[generators.a.outputs.material]\nkind = \"material\"\ndomain = \"mesh\"\ncolor = \"g\"\n",
+        "[generators.a.nodes]\ng = { op = \"functions/glow\", a = \"world_normal\" }\n\n[generators.a.outputs.material]\nop = \"material\"\ndomain = \"mesh\"\ncolor = \"g\"\n",
     );
     let first = run(&content, &out);
     assert!(first.failed.is_empty() && first.warnings.is_empty(), "{first:?}");
@@ -345,22 +345,22 @@ fn generators_build_materials_and_meshes_and_load_what_they_name() {
     write(
         &content.join("things.gen.toml"),
         "[generators.red.parameters]\ntint = { type = \"vec3\", default = [1.0, 0.0, 0.0] }\n\
-         [generators.red.outputs.material]\nkind = \"material\"\ndomain = \"mesh\"\ncolor = \"tint\"\n\
-         [generators.crate.outputs.mesh]\nkind = \"mesh\"\nvalue = { op = \"cube\", size = 0.5 }\n",
+         [generators.red.outputs.material]\nop = \"material\"\ndomain = \"mesh\"\ncolor = \"tint\"\n\
+         [generators.crate.outputs.mesh]\nvalue = { op = \"cube\", size = 0.5 }\n",
     );
     write(
         &content.join("bad.gen.toml"),
-        "[generators.bad.outputs.material]\nkind = \"material\"\ndomain = \"mesh\"\nblend = \"glow\"\ncolor = [1.0, 0.0, 0.0]\n",
+        "[generators.bad.outputs.material]\nop = \"material\"\ndomain = \"mesh\"\nblend = \"glow\"\ncolor = [1.0, 0.0, 0.0]\n",
     );
-    let ball = "[generators.ball.outputs.mesh]\nkind = \"mesh\"\nvalue = { op = \"sphere\", radius = 0.5 }\n";
+    let ball = "[generators.ball.outputs.mesh]\nvalue = { op = \"sphere\", radius = 0.5 }\n";
     write(&content.join("ball.mesh.toml"), ball);
     write(&content.join("odd.material.toml"), ball);
 
     // An effect, and what it's drawn with: not told to be a `.gen.toml`.
     write(
         &content.join("fizz.particles.toml"),
-        "[generators.fizz.outputs.particles]\nkind = \"particles\"\nmaterial = \"material\"\n\
-         [generators.fizz.outputs.material]\nkind = \"material\"\ndomain = \"sprite\"\ncolor = [0.0, 1.0, 1.0]\n",
+        "[generators.fizz.outputs.particles]\nop = \"particles\"\nmaterial = \"material\"\n\
+         [generators.fizz.outputs.material]\nop = \"material\"\ndomain = \"sprite\"\ncolor = [0.0, 1.0, 1.0]\n",
     );
 
     let report = run(&content, &out);
@@ -475,7 +475,7 @@ fn a_scene_is_sent_once_the_assets_it_names_have_settled() {
     // Its meshes are its own generators' outputs, named `#..`.
     let scene = "[[entity]]\n[entity.Model]\nmesh = \"#box.mesh\"\n\
                  [[entity]]\n[entity.Model]\nmesh = \"#missing.mesh\"\n\n\
-                 [generators.box.outputs.mesh]\nkind = \"mesh\"\nvalue = { op = \"cube\", size = 1.0 }\n";
+                 [generators.box.outputs.mesh]\nvalue = { op = \"cube\", size = 1.0 }\n";
     write(&content.join("scenes/room.scene.toml"), scene);
     let report = run(&content, &out);
     assert!(report.failed.is_empty(), "{report:?}");
@@ -523,7 +523,7 @@ fn graph_material(name: &str, tint: &str, function: &str, input: &str) -> String
         "[generators.{name}.parameters]\n\
          tint = {{ type = \"vec3\", default = {tint} }}\n\
          [generators.{name}.outputs.material]\n\
-         kind = \"material\"\n\
+         op = \"material\"\n\
          domain = \"mesh\"\n\
          color = {{ op = \"{function}\", {input} = \"tint\" }}\n"
     )
@@ -673,7 +673,7 @@ fn a_source_cant_be_named_like_a_generated_file() {
 /// squares, `size` texels across.
 fn checker_texture(name: &str, cells: f32, size: u32) -> String {
     format!(
-        "[generators.{name}]\nsize = {size}\nmips = false\n[generators.{name}.nodes]\nboard = {{ op = \"engine:functions/checker\", cells = [{cells:.1}, {cells:.1}] }}\n[generators.{name}.outputs.color]\nkind = \"texture\"\nvalue = {{ op = \"vec3\", x = \"board.value\", y = \"board.value\", z = \"board.value\" }}\n"
+        "[generators.{name}]\nsize = {size}\nmips = false\n[generators.{name}.nodes]\nboard = {{ op = \"engine:functions/checker\", cells = [{cells:.1}, {cells:.1}] }}\n[generators.{name}.outputs.color]\nvalue = {{ op = \"vec3\", x = \"board.value\", y = \"board.value\", z = \"board.value\" }}\n"
     )
 }
 
@@ -692,7 +692,7 @@ fn textures_bake_once_per_texture_and_load_like_pictures() {
     write(&content.join("textures/fine.gen.toml"), &checker_texture("fine", 4.0, 8));
     write(
         &content.join("floor.gen.toml"),
-        "[generators.floor.parameters]\nimage = { type = \"texture\", default = \"textures/board.gen.toml#board.color\" }\n[generators.floor.outputs.material]\nkind = \"material\"\ndomain = \"mesh\"\ncolor = { op = \"sample\", texture = \"image\", uv = \"uv\" }\n",
+        "[generators.floor.parameters]\nimage = { type = \"texture\", default = \"textures/board.gen.toml#board.color\" }\n[generators.floor.outputs.material]\nop = \"material\"\ndomain = \"mesh\"\ncolor = { op = \"sample\", texture = \"image\", uv = \"uv\" }\n",
     );
 
     let report = run(&content, &out);
@@ -741,11 +741,11 @@ fn each_texture_output_is_a_texture_of_its_own_and_a_material_beside_it_binds_on
     write(
         &content.join("textures/rock.gen.toml"),
         "[generators.rock]\nsize = 8\nmips = false\n[generators.rock.nodes]\nh = { op = \"step\", edge = 0.5, x = \"uv.x\" }\n\
-         [generators.rock.outputs.albedo]\nkind = \"texture\"\nvalue = { op = \"vec3\", x = \"h\", y = \"h\", z = \"h\" }\n\
-         [generators.rock.outputs.normal]\nkind = \"texture\"\nsrgb = false\nvalue = { op = \"height_normal\", height = \"h\", strength = 0.5 }\n\
-         [generators.rock.outputs.roughness]\nkind = \"texture\"\nsrgb = false\nsize = 4\nvalue = \"h\"\n\
+         [generators.rock.outputs.albedo]\nvalue = { op = \"vec3\", x = \"h\", y = \"h\", z = \"h\" }\n\
+         [generators.rock.outputs.normal]\nsrgb = false\nvalue = { op = \"height_normal\", height = \"h\", strength = 0.5 }\n\
+         [generators.rock.outputs.roughness]\nsrgb = false\nsize = 4\nvalue = \"h\"\n\
          [generators.look.nodes]\nbumps = { op = \"sample\", texture = \"#rock.normal\", uv = \"uv\" }\n\
-         [generators.look.outputs.material]\nkind = \"material\"\ndomain = \"mesh\"\ncolor = \"bumps.rgb\"\n",
+         [generators.look.outputs.material]\nop = \"material\"\ndomain = \"mesh\"\ncolor = \"bumps.rgb\"\n",
     );
     let report = run(&content, &out);
     assert!(report.failed.is_empty(), "{:?}", report.failed);
@@ -782,7 +782,7 @@ fn a_generator_reading_a_picture_is_rebuilt_when_it_changes() {
     png(&content.join("textures/photo.png"), 4, 4, 40);
     write(
         &content.join("textures/blurred.gen.toml"),
-        "[generators.blurred]\nsize = 8\nmips = false\n[generators.blurred.parameters]\nphoto = { type = \"texture\", default = \"textures/photo.png\" }\n[generators.blurred.nodes]\nread = { op = \"sample\", texture = \"photo\", uv = \"uv\" }\nsoft = { op = \"blur\", x = \"read\", radius = 0.1 }\n[generators.blurred.outputs.color]\nkind = \"texture\"\nvalue = \"soft\"\n",
+        "[generators.blurred]\nsize = 8\nmips = false\n[generators.blurred.parameters]\nphoto = { type = \"texture\", default = \"textures/photo.png\" }\n[generators.blurred.nodes]\nread = { op = \"sample\", texture = \"photo\", uv = \"uv\" }\nsoft = { op = \"blur\", x = \"read\", radius = 0.1 }\n[generators.blurred.outputs.color]\nvalue = \"soft\"\n",
     );
     let report = run(&content, &out);
     assert!(report.failed.is_empty(), "{:?}", report.failed);

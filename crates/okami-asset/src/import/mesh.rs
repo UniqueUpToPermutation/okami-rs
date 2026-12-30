@@ -7,7 +7,6 @@
 //!
 //! ```toml
 //! [generators.crate.outputs.mesh]
-//! kind = "mesh"
 //! value = { op = "cube", size = 0.8 }   # cube, quad, sphere or tube
 //! ```
 //!
@@ -211,7 +210,7 @@ impl Importer for MeshImporter {
 
     fn compile(_source: &[u8], _params: &MeshParams) -> Result<Vec<u8>, ContentError> {
         Err(ContentError::Invalid(
-            "a mesh is a generator's output (`kind = \"mesh\"` in a `.mesh.toml`)".into(),
+            "a mesh is a generator's output (a mesh node, `cube` or `sphere`, in a `.mesh.toml`)".into(),
         ))
     }
 

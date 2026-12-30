@@ -2,7 +2,10 @@
 //! an [`OffscreenTarget`] whose pixels can be read back, for golden-image
 //! tests, recording or thumbnails).
 
-use std::sync::{Arc, Mutex, mpsc};
+use std::{
+    sync::{Arc, Mutex, mpsc},
+    time::Duration,
+};
 
 use okami_block::{Block, In, Inbox, Io, Out, Ports, Tag};
 use okami_engine::window::NativeWindow;
@@ -14,7 +17,7 @@ use crate::{Gpu, RenderContext, RenderError};
 pub const CONTEXT: Tag<Option<RenderContext>> = Tag::named("okami_visual::render::context");
 
 /// The tag of [`Target`]'s `target` output (this frame's), requested by
-/// [`Frame`](crate::Frame) and [`ColorPass`](crate::ColorPass).
+/// [`Frame`](crate::Frame) and [`HdrPasses`](crate::HdrPasses).
 pub const TARGET: Tag<FrameTargets> = Tag::named("okami_visual::render::target");
 
 /// The tag of [`Target`]'s inbox for named targets added and taken away
@@ -56,8 +59,9 @@ pub struct WindowSurface {
 impl WindowSurface {
     /// Make `window`'s surface, open a GPU that can present to it and
     /// configure the surface: sRGB if it can be, waiting for the display if
-    /// `vsync`. Awaits the GPU: natively `pollster::block_on` it.
-    pub async fn open(window: Arc<dyn NativeWindow>, vsync: bool) -> Result<Self, String> {
+    /// `vsync`, with at most `queued_frames` pictures on their way to it
+    /// ([`RenderSettings`](crate::runtime::RenderSettings)). Awaits the GPU: natively `pollster::block_on` it.
+    pub async fn open(window: Arc<dyn NativeWindow>, vsync: bool, queued_frames: u32) -> Result<Self, String> {
         #[cfg(target_arch = "wasm32")]
         if !wgpu::util::is_browser_webgpu_supported().await {
             return Err("this browser can't draw okami's scenes: it has no WebGPU (or it's turned off)".into());
@@ -77,6 +81,10 @@ impl WindowSurface {
             config.format = srgb;
         }
         config.present_mode = if vsync { wgpu::PresentMode::AutoVsync } else { wgpu::PresentMode::AutoNoVsync };
+        if vsync {
+            // (Without, few images would hold it to the display's rate again.)
+            config.desired_maximum_frame_latency = queued_frames;
+        }
         surface.configure(&gpu.device, &config);
         log::info!("render: drawing into the window ({width}x{height} px, {:?})", config.format);
         Ok(WindowSurface { gpu, surface: Arc::new(surface), config, window })
@@ -84,12 +92,12 @@ impl WindowSurface {
 }
 
 /// This frame's target: a view to draw into and its size. A window's
-/// surface texture rides along, for [`ColorPass`](crate::ColorPass) to present.
+/// surface texture rides along, for [`Present`](crate::Present).
 pub struct FrameTarget {
     pub view: wgpu::TextureView,
     pub width: u32,
     pub height: u32,
-    /// Taken (and presented) by TonemapPass.
+    /// Taken (and presented) by `Present`.
     pub(crate) present: Mutex<Option<wgpu::SurfaceTexture>>,
     /// An offscreen target's texture, to read the frame back from.
     pub offscreen: Option<Arc<OffscreenTarget>>,
@@ -144,12 +152,19 @@ pub struct WindowImage {
 /// The tag of [`AwaitDisplay`]'s output, for [`Target`].
 pub const WINDOW_IMAGE: Tag<WindowImage> = Tag::named("okami_visual::render::window_image");
 
+/// How long a frame takes while the window can't be seen: about a display's.
+const UNSEEN_FRAME: Duration = Duration::from_millis(16);
+
 /// Waits until the display is ready for the window's next image.
 ///
 /// First in the render workstream's Begin phase, **before anything is chosen to show**:
 /// with `vsync` this waits up to a whole refresh of the display, and what was
 /// chosen before it would be that much older once it's seen. Without a window
 /// (an offscreen target) it does nothing.
+///
+/// A window that can't be seen (covered, minimised) has no image, and the display
+/// doesn't hold anything back: then this waits [`UNSEEN_FRAME`], so the game goes on at
+/// about its usual pace instead of as fast as it can.
 #[derive(Ports, Default)]
 pub struct AwaitDisplay {
     /// A window to draw into, from the startup workstream.
@@ -183,6 +198,9 @@ impl Block for AwaitDisplay {
         }
         if let Some(Window { surface, config, window, gpu }) = &mut self.window {
             out.image = next_surface_texture(surface, config, &**window, gpu);
+            if out.image.is_none() {
+                let _ = io.sleep(UNSEEN_FRAME);
+            }
         }
     }
 }

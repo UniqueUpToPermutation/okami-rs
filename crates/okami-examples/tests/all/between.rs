@@ -49,7 +49,7 @@ sudden = { type = "f32", per = "instance", smooth = false }
 shared = { type = "f32" }
 
 [generators.patch.outputs.material]
-kind = "material"
+op = "material"
 domain = "sprite"
 color = { op = "vec3", x = "smooth", y = "sudden", z = "shared" }
 "##;

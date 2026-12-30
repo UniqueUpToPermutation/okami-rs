@@ -235,6 +235,19 @@ pub fn display_name(name: &str) -> &str {
     }
 }
 
+/// An asset's path (or file name) as Properties shows it: without the
+/// `.<kind>.toml` of okami's own files, whose kind is shown beside it
+/// (`scenes/lib.gen.toml` → `scenes/lib`). Other files (`logo.png`) keep
+/// their extension.
+pub fn asset_name(path: &str) -> &str {
+    let file = path.len() - file_name(path).len();
+    let Some((stem, "toml")) = path.rsplit_once('.') else { return path };
+    match stem.rfind('.') {
+        Some(dot) if dot > file => &path[..dot],
+        _ => path,
+    }
+}
+
 /// A generator's output `name` as the views show it beside its `kind`:
 /// `character.mesh`, a mesh, is `character`; `rock.albedo`, a texture, all
 /// of it (`albedo` says more than its kind does).
@@ -1849,6 +1862,16 @@ mod tests {
     }
 
     #[test]
+    fn okamis_own_files_are_named_without_their_kind() {
+        assert_eq!(asset_name("scenes/lib.gen.toml"), "scenes/lib");
+        assert_eq!(asset_name("cube.mesh.toml"), "cube");
+        assert_eq!(asset_name("a.b/rock.old.mesh.toml"), "a.b/rock.old");
+        for whole in ["textures/logo.png", "a.b/textures.toml", "a/.mesh.toml", "maze", ""] {
+            assert_eq!(asset_name(whole), whole);
+        }
+    }
+
+    #[test]
     fn paths() {
         assert_eq!(folders_down_to("a/b"), ["", "a", "a/b"]);
         assert_eq!(folders_down_to(""), [""]);
@@ -2257,8 +2280,8 @@ mod tests {
     fn with_scene() -> ContentBrowser {
         let mut b = ContentBrowser::new();
         let scene = "[[entity]]\n[entity.MeshDraw]\nmesh = \"#ball.mesh\"\nmaterial = \"lib.gen.toml#lit.material\"\n\
-                     [generators.ball.outputs.mesh]\nkind = \"mesh\"\nvalue = { op = \"sphere\" }\n";
-        let library = "[generators.lit.outputs.material]\nkind = \"material\"\ndomain = \"mesh\"\n";
+                     [generators.ball.outputs.mesh]\nvalue = { op = \"sphere\" }\n";
+        let library = "[generators.lit.outputs.material]\nop = \"material\"\ndomain = \"mesh\"\n";
         b.receive(
             &serde_json::json!({ "type": "content", "project": "p", "dirs": ["scenes"], "files": [
                 { "path": "scenes/main.scene.toml", "text": scene },

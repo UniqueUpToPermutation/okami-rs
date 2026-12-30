@@ -67,6 +67,11 @@ pub struct PointerEvent {
 pub enum PointerEventKind {
     /// The pointer is now at `(x, y)`, in physical pixels.
     Moved { x: f32, y: f32 },
+    /// The mouse itself moved this far while the cursor is **captured** (hidden and
+    /// held: a first person camera; okami-engine's `CURSOR_CAPTURE`), y down, in the
+    /// mouse's own units: without the system's pointer acceleration, where it can be had
+    /// without (not in a browser's page). Never otherwise.
+    Motion { dx: f32, dy: f32 },
     Button { button: MouseButton, pressed: bool },
     Scrolled(ScrollDelta),
     /// The pointer came over the window.

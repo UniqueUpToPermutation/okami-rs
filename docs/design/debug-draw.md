@@ -1,6 +1,6 @@
 # Debug drawing (immediate mode)
 
-Status: **built** (2026-12-10). Owner's request: "a new subrenderer for
+Status: **built** (2026-12-10; text 2026-12-30). Owner's request: "a new subrenderer for
 immediate mode debug 3d. It should be able to draw points, lines, and
 triangles (like im3d) … submitted to the renderer every frame, as opposed
 to stored in the registry. There should be an aggregator for immediate
@@ -8,7 +8,7 @@ mode 3d that collects all debug output from other blocks."
 
 ## 1. What it is
 
-Any block draws points, lines and triangles for **one frame**: nothing is
+Any block draws points, lines, triangles and text for **one frame**: nothing is
 kept, so what isn't drawn again next frame is gone. Nothing goes into the
 ECS or the `RenderDelta`s ("the registry"): the drawing travels as mail,
 a fresh one every step.
@@ -41,8 +41,9 @@ impl Block for ShowBounds {
   drawing, and a game played in one tab doesn't draw into the others; a
   block drawing about an entity draws into `scene_of(entity)`'s.
 - **`SceneDraw`**: two `DebugLayer`s: `depth_tested` (hidden behind the
-  scene; `SceneDraw` derefs to it) and `on_top` (always seen). Helpers
-  that draw take a `&mut SceneDraw`.
+  scene; `SceneDraw` derefs to it) and `on_top` (always seen); and a
+  **`ScreenLayer`**, `screen`: text over both (below). Helpers that draw
+  take a `&mut SceneDraw`.
 - **`DebugLayer`**: the primitives, like im3d's:
   - `point(at, size_px, color)`: a round point, its size in pixels;
     `square(at, size_px, color)`: a square one (a negative size to the
@@ -54,7 +55,16 @@ impl Block for ShowBounds {
     transformed: an entity's box), `axes(Mat4, length)` (red/green/blue),
     `circle(center, normal, radius)`, `sphere` (three circles), `grid`,
     `frustum(view_proj)` (a camera's: near and far rectangles, joined).
+  - `text(at, "words", color)` (16 px), `text_size(at, size_px, ..)`: a
+    label just above a point of the scene, facing the camera, the same size
+    however far. The whole label is as deep as its point.
+  - `text_in_world(transform, size, "words", color)`: lying in the scene
+    like a sign, `size` in the transform's units.
   - Colours are linear RGBA; alpha blends.
+- **`ScreenLayer`**: `draw.screen.text(Vec2::new(8.0, 8.0), "words", color)`
+  (and `text_size`): its top left corner at a place on the picture, pixels
+  from the top left, over everything else. Still a scene's: each view
+  drawing the scene has it.
 - Sizes are **pixels**, whatever the distance (lines and points are
   screen-space quads, antialiased over a pixel's fringe).
 
@@ -111,6 +121,13 @@ fragment stage, with the frame's globals at group 0 (like every kind):
 - Pipelines: alpha blending, no culling, no depth writes; depth test
   `LessEqual` (`depth_tested`) or `Always` (`on_top`).
 
+- **Text:** instanced quads, one a letter, laid out as `TextDraw`s are
+  (`FontLayout`), in a font of the renderer's own (`src/debug/font.rs`:
+  Hack, a monospace; its atlas baked into `font.bin`, one distance per
+  texel), so it needs no content. ASCII, Western punctuation and some
+  symbols; a character it lacks is a `?`. Every letter has a dark edge.
+  Drawn after a layer's points; the screen's after every layer.
+
 Not drawn by other passes: debug drawing has fixed pipelines, not a
 material, so `DrawList::replay` plays it only for `Variant::Main`. Picking
 never hits it.
@@ -143,7 +160,8 @@ makes is there only while playing.
 
 ## 5. Not yet
 
-- Text labels (im3d's `Text`): needs the MSDF kind in screen space.
+- Sizes in points rather than pixels: on a high-density display debug text
+  (and lines) are half the size.
 - A per-drawing lifetime ("keep for 2 seconds"): the caller redraws
   instead.
 - Game blocks' own debug drawing in the scene editor while not playing (it

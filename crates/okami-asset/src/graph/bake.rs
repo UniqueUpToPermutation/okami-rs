@@ -484,6 +484,10 @@ impl Planner<'_> {
         let node = self.graph.graph.node(id).expect("a node of the graph").clone();
         let outputs = self.typed.outputs(id).map(<[_]>::to_vec).unwrap_or_default();
         let builtin = ops::builtin(&node.op);
+        if builtin.is_some_and(|op| op.reads_picture()) {
+            self.errors.push(GraphError::node(id, ops::no_picture(&node.op)));
+            return None;
+        }
         // Inputs in a fixed order: the op's, or (a function's) by name.
         let names: Vec<String> = match builtin {
             Some(op) => op.inputs.iter().map(|n| (*n).to_owned()).collect(),
@@ -533,7 +537,7 @@ impl Planner<'_> {
             from_function: false,
             left_to_default: false,
             resolution: None,
-            tiles: None,
+            settings: Default::default(),
         };
         for (name, ty, _) in inputs {
             let Some(zero) = zero(*ty) else {

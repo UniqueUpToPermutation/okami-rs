@@ -18,7 +18,7 @@ const COPY = new SceneCopy({
     { id: 2, components: [{ name: "Light", text: "" }] },
     { id: 3, name: "grid", components: [{ name: "VoxelGrid", text: "" }] },
     { id: 4, name: "top (0, 0, 0)", parent: 3, components: [{ name: "BrushOverride", text: 'cell = [0, 0, 0]\nname = "top"' }] },
-    { id: 5, name: "room", components: [{ name: "Csg", text: PALETTE }] },
+    { id: 5, name: "room", components: [{ name: "Csg", text: "" }, { name: "BrushSets", text: PALETTE }] },
     { id: 6, name: "floor", parent: 5, components: [{ name: "Csg", text: "" }, { name: "FaceTopology", text: FACES }] },
     { id: 9, name: "fire", components: [{ name: "ParticleEmitter", text: 'particles = "a.particles.toml"\nvalues = { heat = 1.0 }' }] },
   ],
@@ -104,6 +104,7 @@ test("dropping assets: a scene or mesh placed as a new entity, a material onto o
   assert.deepEqual(placed(drop("scene", "props/lamp.scene.toml")), ["lamp", "PrefabInstance", 'prefab = "props/lamp.scene.toml"']);
   assert.deepEqual(placed(drop("mesh", `${FILE}#rock.mesh`)), ["rock", "MeshDraw", 'mesh = "#rock.mesh"'], "this scene's own output");
   assert.deepEqual(placed(drop("mesh", "lib/rocks.gen.toml#cube.mesh")), ["cube 2", "MeshDraw", 'mesh = "lib/rocks.gen.toml#cube.mesh"']);
+  assert.deepEqual(placed(drop("scene", `${FILE}#camp.lamps`)), ["camp", "PrefabInstance", 'prefab = "#camp.lamps"'], "a prefab its generator makes");
   // A material: onto the entity under the pointer, if it draws a mesh.
   assert.deepEqual(drop("material", "moss.material.toml", 0), { changes: [field(0, "MeshDraw", ["material"], '"moss.material.toml"')], select: 0 });
   for (const refused of [drop("material", "moss.material.toml", 1), drop("material", "moss.material.toml"), drop("scene", FILE), drop("texture", "t.png")]) {
@@ -117,7 +118,7 @@ test("dropping assets: a scene or mesh placed as a new entity, a material onto o
 });
 
 /** The room's palette's `number`, and the floor's faces' numbers, set. */
-const brush = (number, value) => field(5, "Csg", ["palette", String(number)], value);
+const brush = (number, value) => field(5, "BrushSets", ["palette", String(number)], value);
 const numbers = (...all) => field(6, "FaceTopology", ["brush"], `[${all.join(", ")}]`);
 
 test("a face's fields: which brush it has, one of its own made, a brush changed for every face with it", () => {

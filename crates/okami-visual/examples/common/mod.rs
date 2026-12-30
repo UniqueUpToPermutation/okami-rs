@@ -65,6 +65,11 @@ pub trait Example: 'static {
     /// The passes its render workstream has: every one for a scene, one
     /// for an example testing a pass block on its own.
     const PASSES: Passes = Passes::ALL;
+
+    /// The stack of passes (a project's `[modules.render] passes`).
+    fn stack() -> okami_visual::RenderStack {
+        okami_visual::RenderStack::default()
+    }
     /// The headless target's format (tests): sRGB, as windows usually are.
     const TARGET_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
     /// How it draws shadows: a project's `[modules.render.shadows]`.
@@ -425,7 +430,7 @@ impl<E: Example> Simulation<E> {
     fn new(target: Target) -> Self {
         let mut engine = Engine::new();
         let settings =
-            okami_visual::runtime::RenderSettings { shadows: E::SHADOWS, visibility: E::VISIBILITY, ..Default::default() };
+            okami_visual::runtime::RenderSettings { shadows: E::SHADOWS, visibility: E::VISIBILITY, stack: E::stack(), ..Default::default() };
         let root = okami_visual::runtime::root(&Ecs::new(), target, E::PASSES, &settings);
         let render = engine.add("render", Workstream::build(root).expect("the render workstream builds"));
         let frames = engine.sender_tag(FRAME_DELTA).unwrap();
@@ -471,14 +476,18 @@ impl<E: Example> Simulation<E> {
     }
 }
 
-/// What a sim's `PropagateTransforms` does, for scenes without a hierarchy (every
-/// example's): each `Transform` as a `WorldTransform`, written only when it
-/// changed, so deltas carry only what moved.
+/// What a sim's `PropagateTransforms` does: each `Transform`, under its
+/// parents', as a `WorldTransform`, written only when it changed, so deltas
+/// carry only what moved.
 fn world_transforms(world: &mut World) {
     let Some(transforms) = world.storage::<Transform>() else { return };
     let moved: Vec<_> = transforms
         .iter()
-        .map(|(e, t)| (e, t.to_matrix()))
+        .map(|(e, t)| {
+            let above = |&e: &Entity| world.get::<okami_ecs::Parent>(e).map(|p| p.get());
+            let parents = std::iter::successors(above(&e), above).filter_map(|p| world.get::<Transform>(p));
+            (e, parents.fold(t.to_matrix(), |m, parent| parent.to_matrix() * m))
+        })
         .filter(|&(e, m)| world.get::<WorldTransform>(e).map(|w| w.matrix()) != Some(m))
         .collect();
     for (entity, matrix) in moved {

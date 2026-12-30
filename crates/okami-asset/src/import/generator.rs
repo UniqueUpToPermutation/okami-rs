@@ -52,6 +52,9 @@ use crate::{
 
 /// The registry's folder of built materials: `@materials/<key>.material`.
 pub const MATERIALS: &str = "@materials";
+/// The registry's folder of prefabs generators made, as scenes compile:
+/// `@prefabs/<key>.scene`.
+pub const PREFABS: &str = "@prefabs";
 /// The registry's folder of built meshes: `@meshes/<key>.mesh`.
 pub const MESHES: &str = "@meshes";
 
@@ -91,7 +94,7 @@ impl Importer for GeneratorImporter {
     const CONFIG: &'static str = "generators.toml";
     const EXTENSIONS: &'static [&'static str] = GeneratorFile::LIBRARIES;
     const OUTPUT: &'static str = "gen";
-    const VERSION: u32 = 8; // 2: shaders with the coverage and ID variants (render-passes.md); 3: meshes with the OKAMIMSH header; 4: lights' attenuation with shadows; 5: materials' `at_once`; 6: the engine's functions in Rust and WGSL; 7: a file's only output by its path alone; 8: particles, and a file's main output by its path alone
+    const VERSION: u32 = 9; // 2: shaders with the coverage and ID variants (render-passes.md); 3: meshes with the OKAMIMSH header; 4: lights' attenuation with shadows; 5: materials' `at_once`; 6: the engine's functions in Rust and WGSL; 7: a file's only output by its path alone; 8: particles, and a file's main output by its path alone; 9: prefabs
     const READS: &'static [&'static str] = &["function.toml", "wgsl"];
     /// Its compiled file is the redirect: loading it lists its parts.
     const REDIRECTS: bool = false;
@@ -135,7 +138,8 @@ impl Importer for GeneratorImporter {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Built {
     pub part: Part,
-    /// `texture`, `material`, `mesh`, `brushes` or `particles`.
+    /// `texture`, `material`, `mesh`, `brushes`, `particles` or `scene` (a
+    /// prefab).
     pub kind: &'static str,
     /// In the output folder: `@textures/<key>.ktx2`.
     pub path: String,
@@ -277,13 +281,14 @@ impl GeneratorBuild {
     }
 }
 
-/// An output's kind, as its `kind` is written.
+/// An output's kind, as its asset's is called ([`Asset::KIND`]).
 fn kind(made: &Split) -> &'static str {
     match made {
         Split::Texture(_) => "texture",
         Split::Material(_) => "material",
         Split::Mesh(_) => "mesh",
-        Split::Brushes { .. } => "brushes",
+        Split::Brushes(_) => "brushes",
+        Split::Prefab(_) => "scene",
         Split::Particles { .. } => "particles",
     }
 }
@@ -339,8 +344,19 @@ impl Baker<'_> {
                 self.cx.share(&path, bytes).map_err(at)?;
                 Built { part, kind: "mesh", path }
             }
-            Split::Brushes { graph, material } => {
-                let bytes = super::brushes::build_brushes(&graph, material.as_deref(), self.cx).map_err(at)?;
+            Split::Prefab(graph) => {
+                let scene = self
+                    .prefab_plan(&graph)
+                    .map_err(at)?
+                    .build_prefab()
+                    .and_then(|entities| entities.to_scene())
+                    .map_err(|e| at(ContentError::Invalid(e)))?;
+                let path = format!("{PREFABS}/{:016x}.scene", graph::fnv1a(scene.as_bytes()));
+                self.cx.share(&path, scene.into_bytes()).map_err(at)?;
+                Built { part, kind: "scene", path }
+            }
+            Split::Brushes(graph) => {
+                let bytes = super::brushes::build_brushes(&graph, self.cx).map_err(at)?;
                 let path = super::brushes::share_brushes(bytes, self.cx).map_err(at)?;
                 Built { part, kind: "brushes", path }
             }
@@ -354,6 +370,11 @@ impl Baker<'_> {
     /// A mesh graph of one output, planned: a block per node.
     fn mesh_plan(&self, graph: &MaterialGraph) -> Result<MeshPlan, ContentError> {
         graph::plan_mesh(graph, self.functions, self.values).map_err(|errors| broken_graph(&errors))
+    }
+
+    /// A prefab graph of one output, planned as a mesh's is.
+    fn prefab_plan(&self, graph: &MaterialGraph) -> Result<MeshPlan, ContentError> {
+        graph::plan_prefab(graph, self.functions, self.values).map_err(|errors| broken_graph(&errors))
     }
 
     /// A texture graph of one output: baked, shared, and its texels kept.
@@ -488,15 +509,13 @@ mod tests {
 [generators.rock.nodes]
 texel = { op = "sample", texture = "albedo", uv = "uv" }
 [generators.rock.outputs.albedo]
-kind = "texture"
 size = 8
 value = { op = "vec3", x = "uv.x", y = 0.5, z = 0.25 }
 [generators.rock.outputs.material]
-kind = "material"
+op = "material"
 domain = "mesh"
 color = "texel.rgb"
 [generators.rock.outputs.mesh]
-kind = "mesh"
 value = { op = "cube", size = 1.0 }
 "##;
         let cx = CompileContext::detached();
@@ -524,18 +543,16 @@ value = { op = "cube", size = 1.0 }
 [generators.a.parameters]
 level = { type = "f32", default = 0.25 }
 [generators.a.outputs.grey]
-kind = "texture"
 size = 4
 srgb = false
 value = "level"
 [generators.b.nodes]
 texel = { op = "sample", texture = "#a.grey", uv = "uv" }
 [generators.b.outputs.material]
-kind = "material"
+op = "material"
 domain = "mesh"
 color = "texel.rgb"
 [generators.b.outputs.ball]
-kind = "mesh"
 value = { op = "sphere", radius = 0.5 }
 "##;
         let values = vec![("level".to_owned(), Constant::F32(1.0))];
@@ -562,10 +579,10 @@ value = { op = "sphere", radius = 0.5 }
         use crate::import::TextureImporter;
         let root = std::env::temp_dir().join(format!("okami-only-output-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
-        let grey = "[generators.a.outputs.grey]\nkind = \"texture\"\nsize = 4\nsrgb = false\nvalue = 1.0\n";
+        let grey = "[generators.a.outputs.grey]\nsize = 4\nsrgb = false\nvalue = 1.0\n";
         let reads = "[generators.b.parameters]\nimage = { type = \"texture\", default = \"grey.texture.toml\" }\n\
                      [generators.b.nodes]\ntexel = { op = \"sample\", texture = \"image\", uv = \"uv\" }\n\
-                     [generators.b.outputs.same]\nkind = \"texture\"\nsize = 4\nsrgb = false\nvalue = \"texel.r\"\n";
+                     [generators.b.outputs.same]\nsize = 4\nsrgb = false\nvalue = \"texel.r\"\n";
         std::fs::write(root.join("grey.texture.toml"), grey).unwrap();
         std::fs::write(root.join("same.texture.toml"), reads).unwrap();
         let cx = LoadContext::default();
@@ -574,7 +591,7 @@ value = { op = "sphere", radius = 0.5 }
             let (_, data) = load(path).unwrap_or_else(|e| panic!("{path}: {e}"));
             assert_eq!(data.levels[0][0], 255, "{path}");
         }
-        let two = grey.to_owned() + "[generators.a.outputs.dark]\nkind = \"texture\"\nsize = 4\nvalue = 0.0\n";
+        let two = grey.to_owned() + "[generators.a.outputs.dark]\nsize = 4\nvalue = 0.0\n";
         std::fs::write(root.join("grey.texture.toml"), two).unwrap();
         for path in ["grey.texture.toml", "same.texture.toml"] {
             let why = load(path).unwrap_err().to_string();
@@ -592,14 +609,12 @@ value = { op = "sphere", radius = 0.5 }
     fn a_texture_reads_another_as_its_texels() {
         let text = r##"
 [generators.a.outputs.grey]
-kind = "texture"
 size = 4
 srgb = false
 value = 0.5
 [generators.b.nodes]
 texel = { op = "sample", texture = "#a.grey", uv = "uv" }
 [generators.b.outputs.twice]
-kind = "texture"
 size = 4
 srgb = false
 value = { op = "mul", a = "texel.r", b = 2.0 }

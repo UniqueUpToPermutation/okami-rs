@@ -2,16 +2,16 @@
 //! workstream, on a thread of its own, steps the world (an ECS) and mails
 //! a [`RenderDelta`] (what changed in the scene since its previous one) to
 //! the render workstream each step. Played alone ([`Timing::Variable`], drawn
-//! here) it runs one step ahead of the renderer: sim step N+1 runs while frame
-//! N is drawn.
+//! here) each step runs just before the frame that shows it is drawn (or, with more
+//! `deltas`, while the one before is).
 //!
 //! ```text
 //!  sim thread                                             render thread
 //!  Begin  SimBegin: the first n steps go at once; after
 //!         that, park until a delta comes back ◀──── DRAWN ──── Begin: AwaitDeltas
-//!         measure dt ── SIM_CLOCK                                  (joins every delta,
-//!         the emptied delta (None: none yet) ── EMPTY_RENDER_DELTA keeps the newest,
-//!  Parallel   database load: the queries                                     returns the one before)
+//!         measure dt ── SIM_CLOCK                                  (gives back the one it
+//!         the emptied delta (None: none yet) ── EMPTY_RENDER_DELTA had, waits, joins every
+//!  Parallel   database load: the queries                                     delta, keeps the newest)
 //!         SimParallel: SceneClock, the clock (SIM_STEP, the scene's   Parallel: database load applies them
 //!         time), PrefabUploader (the scenes content loaded),
 //!         DefaultScene, PropagateTransforms, the game's blocks
@@ -26,7 +26,7 @@
 //!   the scene's globals (time, camera, clear colour, sky); the settings'
 //!   clear colour starts there. Database store watches the set and sends only
 //!   what changed (the first delta: everything); the renderer mirrors it.
-//! - **n deltas circulate** (`deltas`, default 2), so the sim runs at most
+//! - **n deltas circulate** (`deltas`, default 1), so the sim runs at most
 //!   n − 1 steps ahead of the renderer. Nothing allocates per step once
 //!   they all exist (but values that own memory): applied deltas come back
 //!   emptied and are refilled.
@@ -35,7 +35,7 @@
 //!   clock (`server_tick_rate`), the renderer drawing between them. What's said
 //!   here of circulating and pacing is the first's.
 //! - **Pacing is the return mail:** vsync slows the renderer, which
-//!   returns deltas more slowly, which slows the sim. The sim's rate
+//!   returns deltas once the display is ready for another frame, which slows the sim. The sim's rate
 //!   follows the display's.
 //! - **No renderer** (no `render` module): nothing comes back, so after n
 //!   steps the sim parks until the engine shuts down (the build warns that
@@ -49,7 +49,7 @@
 //!
 //! ```toml
 //! [modules.sim]
-//! deltas = 2                       # deltas in circulation: the sim runs up to deltas − 1 steps ahead
+//! deltas = 1                       # deltas in circulation: the sim runs up to deltas − 1 steps ahead
 //! max_dt = 0.1                     # longest step, in seconds (a stall doesn't become one huge step)
 //! fixed_dt = 0.02                  # optional: every step this long, whatever the clock says
 //! server_tick_rate = 60.0          # ticks a second in multiplayer, unless a server says another
@@ -119,11 +119,11 @@ pub use collision::{
 pub use layers::{
     CollisionLayers, LayerSettings, MAX_COLLISION_LAYERS, declare_collision_layers, declared_collision_layers, default_mask,
 };
-pub use kinematic::{BodyInput, KinematicBody, KinematicContact, KinematicMotion, MoveKinematicBodies, move_bodies, BodyCommand, BodyCommandLinks, BodyCommands};
+pub use kinematic::{BODY_MOTIONS, BodyMotions, BodyInput, KinematicBody, KinematicContact, KinematicMotion, MoveKinematicBodies, move_bodies, BodyCommand, BodyCommandLinks, BodyCommands};
 pub use messages::{MessageLinks, Messages};
 pub use module::{Game, GameFn, SimModule, SimSettings};
 pub use bvh::BvhKeeper;
-pub use csg::{registered_face_types, Csg, CsgBlocks, CsgComposite, HIDE_BRUSH_MADE, Face, FaceBrush, FacePalette, FaceBrushTypes, FaceChange, FaceMade, FaceOutput, FaceUv, MaterialBrush, Neighbour};
+pub use csg::{registered_face_types, Csg, CsgBlocks, CsgComposite, HIDE_BRUSH_MADE, Face, FaceBrush, FaceBrushType, FaceBrushTypes, FaceChange, FaceMade, FaceOutput, FaceUv, MaterialBrush, Neighbour};
 pub use multiplayer::{MULTIPLAYER, MULTIPLAYER_REQUESTS, Multiplayer, MultiplayerMode, MultiplayerRequest};
 pub use navigation::{NavCosts, NavEdge, NavGraph, NavIndex, NavKeeper, NavNode, NavPath, NavSearch, NavStep, StepCost};
 pub use scene2d::Scene2D;
@@ -153,6 +153,7 @@ pub use {okami_ecs, serde};
 /// #[behaviour]
 /// pub struct Door {
 ///     /// Seconds it stays open.
+///     #[range(0.0..=10.0)]
 ///     pub open_for: f32,
 ///     #[state]
 ///     open: bool,
@@ -185,7 +186,9 @@ pub use {okami_ecs, serde};
 /// `[entity.Door]`, with `open_for = 3.0` or whatever else isn't as its `Default` has it.
 ///
 /// **The struct** is a component. Its fields are the behaviour's variables, each something it can
-/// [`Keep`]; those marked `#[state]` are for itself, and editors don't show them. It gets `Clone`, `PartialEq`,
+/// [`Keep`]; those marked `#[state]` are for itself, and editors don't show them. `#[range(0.0..=10.0)]` says what
+/// a number (or each of a vector's) is normally within, and `#[color]` that a `Vec3` or `Vec4` is a colour: the
+/// Timeline draws one's animation as a curve, the other's as a gradient. It gets `Clone`, `PartialEq`,
 /// `Serialize`, `Deserialize` and `Component` from this; `Default` is for you to write or derive.
 ///
 /// **Its functions** are `fn name(&mut self, cx: &mut Cx, ...)`. `#[on(...)]` says what calls one: `start` (once, first),
@@ -389,6 +392,11 @@ pub fn register_components() {
     if let Err(err) = registry.add_with_defaults::<brush::PixelGrid>("PixelGrid") {
         log::warn!("PixelGrid: {err}");
     }
+    // Its palette is the painting tools', a face's Properties'.
+    let sets = registry.add_with_defaults::<brush::BrushSets>("BrushSets").and_then(|()| registry.set_tool_fields("BrushSets", &["palette"]));
+    if let Err(err) = sets {
+        log::warn!("BrushSets: {err}");
+    }
     if let Err(err) = registry.add_with_defaults::<Scene2D>("Scene2D") {
         log::warn!("Scene2D: {err}");
     }
@@ -398,6 +406,31 @@ pub fn register_components() {
     register_mesh_data(&mut registry).unwrap_or_else(|err| log::warn!("mesh data: {err}"));
     if let Err(err) = registry.add::<brush::BrushOverride>("BrushOverride") {
         log::warn!("BrushOverride: {err}");
+    }
+    let icons = [
+        ("Collider", "shield"),
+        ("Collider2D", "primitive-square"),
+        ("KinematicBody", "rocket"),
+        ("NavGraph", "map"),
+        ("NavNode", "location"),
+        ("VoxelGrid", "symbol-method"), // a cube
+        ("PixelGrid", "table"),
+        ("BrushSets", "symbol-color"), // a palette
+        ("Scene2D", "layout"),
+        ("Csg", "combine"),
+        ("Points", "circle-filled"), // a point, a line, a triangle
+        ("EdgeTopology", "symbol-interface"),
+        ("FaceTopology", "triangle-up"),
+        ("PointBrushes", "paintcan"),
+        ("EdgeBrushes", "edit"),
+        ("PointBvh", "list-tree"),
+        ("FaceBvh", "type-hierarchy-sub"),
+        ("BrushOverride", "replace"),
+    ];
+    for (name, icon) in icons {
+        if let Err(err) = registry.set_icon(name, icon) {
+            log::warn!("{name}: {err}");
+        }
     }
     // Made while playing, and sent to others.
     let state = [registry.add_state::<KinematicMotion>("KinematicMotion"), registry.add_state::<SceneTime>("SceneTime"), registry.add_state::<TimelineEnd>("TimelineEnd"), registry.add_state::<NavEdge>("NavEdge")];
@@ -409,7 +442,7 @@ pub fn register_components() {
         if let Err(err) = registry.set_generates(grid) {
             log::warn!("{grid}: {err}");
         }
-        if let Err(err) = registry.set_tool_fields(grid, &["palette", "cells", "channels"]) {
+        if let Err(err) = registry.set_tool_fields(grid, &["cells", "channels"]) {
             log::warn!("{grid}: {err}");
         }
     }

@@ -54,6 +54,11 @@ impl SelectionState {
         self.selected.last().copied()
     }
 
+    /// Selected: an entity a brush made. The file's entity of its grid.
+    pub fn made_in(&self) -> Option<usize> {
+        self.made.as_ref().map(|made| made.grid)
+    }
+
     /// The active entity's face selected too, if it's a CSG primitive's.
     pub fn face(&self) -> Option<&str> {
         self.face.as_deref()

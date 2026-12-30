@@ -11,4 +11,5 @@ okami-ui.workspace = true
 okami-content.workspace = true
 okami-visual.workspace = true
 okami-sim.workspace = true
+okami-character.workspace = true
 okami-editor.workspace = true

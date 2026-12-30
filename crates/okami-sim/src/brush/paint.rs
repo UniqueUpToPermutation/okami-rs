@@ -17,12 +17,12 @@ use crate::BehaviourValue;
 /// The engine's own signals, beside the game's: what a grid is told.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, BehaviourEnum)]
 pub enum GridSignal {
-    /// To a grid: paint a cell. A vec4: the cell (z 0 on a pixel grid) and the palette's number, 0 to erase.
+    /// To a grid: paint a cell. A vec4: the cell (z 0 on a pixel grid) and its brush's number, 0 to erase.
     Paint,
 }
 
 impl SignalMail {
-    /// To the grid on `grid`: paint `cell` (z 0 on a pixel grid) with its palette's `id`, 0 to erase.
+    /// To the grid on `grid`: paint `cell` (z 0 on a pixel grid) with the brush numbered `id` in its [`BrushSets`](super::BrushSets), 0 to erase.
     /// The brushes hear of it in the next step. Several cells: one each, in order.
     ///
     /// On a client nobody hears it: grids aren't predicted. Its player does the same at the host, and
@@ -117,7 +117,7 @@ impl Block for PaintGrids {
                 continue;
             }
             let Some(at) = cell_and_id(value) else {
-                refuse("`paint` takes a vec4, a cell and its palette's number");
+                refuse("`paint` takes a vec4, a cell and its brush's number");
                 continue;
             };
             if !paint(&voxels, &mut painted_voxels, *grid, at) && !paint(&pixels, &mut painted_pixels, *grid, at) {

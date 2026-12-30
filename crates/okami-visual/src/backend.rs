@@ -193,6 +193,12 @@ impl Pipelines {
         Self { main, context, shader, blend, double_sided, variants: Default::default() }
     }
 
+    /// Drawn by the transparent pass, not the colour pass. (The sky and
+    /// effects ignore their material's blend: they cover everything.)
+    pub(crate) fn blended(&self) -> bool {
+        self.blend != BlendMode::Opaque && !self.shader.kind.fullscreen()
+    }
+
     /// The pipeline drawing as `variant`, if the shader has it.
     pub(crate) fn get(&self, variant: Variant) -> Option<&wgpu::RenderPipeline> {
         let slot = match variant {

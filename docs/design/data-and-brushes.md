@@ -30,7 +30,7 @@ brushes ([brushes](brushes.md), [2d](2d.md)), the content brushes
 | Half-edges | None: `MeshShape::check` pairs directed edges, then drops them | All of it |
 | BVH | `DynamicTree`; `TriangleMesh` has one inside | No component |
 | BSP | Private to `csg.rs`, thrown away after a build | No component |
-| Brush set | A grid's `palette` (number → name) and the game's registered types | No type of its own; `BrushSet` is the name of the content asset |
+| Brush set | `BrushSets::palette`, beside a grid or a `Csg` (was the grid's own), and the game's registered types | `BrushSet` |
 | Set brush | `voxel_brush`, `pixel_brush_type`: run per cell | Faces go another way (`FaceFn`, inside `CsgKeeper`) |
 | Global brush | `chunk_generator` | Not called one; none for faces (the CSG collider is one, hard-coded) |
 | Retrigger | Grids: by cell and `reach` | CSG: any change despawns and makes again everything |
@@ -256,12 +256,14 @@ FaceTopology            on the object                                           
   make one light. This is what happens now, and it gives a key that survives
   a rebuild. The child is keyed by its place in the object, the same in every
   program, not by its entity.
-- **The `Csg` holds a palette, its children numbers** (owner, 2026-12-30),
+- **The object holds a palette, its children numbers** (owner, 2026-12-30; on
+  the `Csg` at first, in its `BrushSets` now, below),
   as grids do. This replaces csg.md's decision 5, brushes inline on faces:
 
   ```toml
   [entity.Csg]
   brush = 1                # faces with no number of their own
+  [entity.BrushSets]
   palette.1 = { type = "material", material = "#stone.material", uv = { scale = 2.0 } }
   palette.2 = { type = "lamp", color = [1.0, 0.6, 0.3], intensity = 4.0 }
 
@@ -288,6 +290,32 @@ FaceTopology            on the object                                           
   - **Inline brushes stop loading**, with an error naming the palette. Two
     scenes use them (the `csg` example, 4 faces; okami-demos' courtyard, 8),
     converted by hand in the same change.
+- **`BrushSets`** (owner, 2026-12-30: "a separate BrushSets component that
+  allowed the user to add and remove brush sets"): what an entity's numbers
+  mean, in one component beside its data, for grids and CSG objects alike:
+
+  ```toml
+  [entity.BrushSets]
+  sets = ["lamps"]         # the brush sets the editor offers; none: every brush
+  palette = { 1 = "wall", 2 = { type = "lamp", intensity = 4.0 } }
+  ```
+
+  - `VoxelGrid`, `PixelGrid` and `Csg` hold data only. A palette's brush is its
+    type, or a table of it and its properties, whichever it's beside. Old files
+    don't load (`palette` and `sets` are unknown fields there).
+  - `sets` are added and taken away in Properties. The game's are named when
+    their types are registered (`.set("lamps")`, a face brush type's too);
+    content's are paths (`tiles.brushes.toml`). What the game's sets offer is the
+    editor's business alone; content's are also where the brushes' definitions
+    come from, so changing those makes a grid's cells again.
+  - **`material brushes`** (`MATERIAL_BRUSHES`) is a set every CSG object
+    has: the `material` entries of its own palette (owner: "only this object's
+    materials"). It's never written, and can't be taken away or edited; a material
+    dropped on a face joins it.
+  - What brushes and chunk generators hear is a `Painted` grid: the grid and
+    its `BrushSets` as they are now, reading as the grid.
+  - `PointBrushes` and `EdgeBrushes` keep palettes of their own: one mesh can
+    have both, numbered apart, beside a `Csg`'s.
 - **Looks stay merged into one mesh per material**, so draw calls don't grow.
 - **What improves**: moving one box remakes only the brushes on faces it
   touched. Until step 7 every lamp in the object was despawned and made again.
@@ -351,7 +379,7 @@ changed), edge smoothing, navigation graphs as point and edge data.
 
 ## 6. Decided (owner, 2026-12-30)
 
-- **Face brushes are a palette on the `Csg`**, its children's faces storing
+- **Face brushes are a palette on the object** (its `BrushSets`), its children's faces storing
   numbers (§4).
 - **A brush triggered again may keep what it made** (`Output::Keep`, §3).
 - **Edges and points trigger as grids and faces do**: what changed and its

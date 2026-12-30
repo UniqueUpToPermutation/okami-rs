@@ -95,7 +95,7 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
   the world: `PlayPhase::away`); commands for the Parallel phase that come
   then are held until it runs again.
 - `hello`: says `ready { components, choices, defaults, tool_fields, settings }`
-  (`tool_fields`: what Properties doesn't show, `okami_editor::tool_fields`) on the
+  (`tool_fields`: what Properties doesn't show, `okami_editor::tool_fields`; `field_marks`: colours and ranges, `okami_editor::field_marks`) on the
   first step (`settings`: the project's **live settings**,
   `okami_editor::live_settings`: sections of `PropertySchema`s at
   `[modules.<module>.<path>]`, render's `shadows` and `visibility` now;
@@ -229,13 +229,15 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
   4)"), on while brush mode is (`brush { on }`, csg.md §9): the grid
   painted is `brush_grid`'s (the selected one, or the one holding what's
   selected; nothing else: nothing painted, clicks select, the view and
-  the gizmo asking the same function), said with its sets as
+  the gizmo asking the same function; what a brush made selected: the grid
+  its `MadeRef` names, since the entity itself goes and comes as cells are
+  painted), said with its sets as
   `paint_sets { sets, base }` (`base`: `voxels`, `pixels`, `csg`, `mesh`, none; held
-  while the selection is marked again after an edit), the ray through its cells
+  while the selection is marked again after an edit, or made again by its brush), the ray through its cells
   (`VoxelGrid::raycast`), the cell a click would change drawn as a ghost
   with the face it grows from, its layer's grid and a line to the floor;
   a press and its drag → a stroke on one plane, the grid written as it
-  goes (`Store<VoxelGrid>`: its brushes make it at once), and on release
+  goes (`Store<VoxelGrid>`, and `Store<BrushSets>` for its palette: its brushes make it at once), and on release
   `voxels_painted { grid, palette, cells, gone }` for the file (`gone`:
   overrides of cells the stroke erased or repainted; a type whose last
   cell went leaves the palette). A `PixelGrid` (2d.md step 1) is painted
@@ -243,8 +245,8 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
   (`as_voxels`/`as_pixels`, `Target.flat`): the cell where the ray meets
   its plane z = 0, a square preview and a fading grid on the plane, no
   boxes (Shift ignored), written through `Store<PixelGrid>`, said with
-  `component: "PixelGrid"` (the extension's `setVoxels` writes that
-  table). The painted grid's sets that name a part (content brush sets,
+  `component: "PixelGrid"` (`tool edits` writes that
+  component's `cells`, and the palette into `BrushSets`). The painted grid's sets that name a part (content brush sets,
   content-brushes.md) are loaded through the editor's `LoadContext` and,
   once loaded (and whenever one changes), said as `brush_sets { sets,
   icons }`: each set's brush names, and their tiles as icons (the set's
@@ -375,7 +377,11 @@ or `{ entity, scale }`. With several selected the gizmo is on the active
 one and a drag holds them all (those under another selected entity left
 out): moved by the same world offset, turned around the active one's start
 position, or scaled each in place; a `moved` each, all but the last `more`.
-No gizmo on a camera the view is at.
+No gizmo on a camera the view is at. On an entity in a render layer with a
+camera of its own it's seen, hit and drawn through that one
+(`okami_visual::seen_from`), as its outline is; painting, geometry edit and
+CSG picking go through the scene's camera whatever the layer. A `LayerCamera`'s
+camera is never the scene's (`View::find_camera`).
 
 **Geometry edit's gizmo** (csg.md §9 step 5): with vertices or edges
 selected (`SelectionState::elements`; an edge its two ends; faces are
@@ -442,7 +448,8 @@ editor's Parallel phase is skipped and the editor **forwards**
   (`input.rs`'s `GameInput`) turns those, the keys and the viewport's size
   into `okami_engine::input`'s `POINTER_INPUT`, `KEY_INPUT`,
   `WINDOW_INPUT`, `ALL_INPUT`, as a window does in a game (and `WINDOW_EVENTS`,
-  for the game's `controllers`, beside it); through off lets
+  for the game's `controllers`, beside it); the game asking for the cursor is said to the page (`capture`), whose
+  `motion`s are the game's; through off lets
   go of held buttons and says `Left`. `publish frame` mails the view when
   it changes (`PlayMail::View`: the play's `follow editor view` places the
   editor's camera, or copies the scene camera's lens and placement onto it) and a

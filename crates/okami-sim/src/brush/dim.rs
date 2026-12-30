@@ -9,7 +9,8 @@ use std::{collections::{BTreeSet, HashSet}, fmt::Debug, hash::Hash, sync::Arc};
 use glam::{IVec2, IVec3, UVec2, UVec3, Vec2, Vec3};
 use okami_block::Tag;
 
-use super::{BrushEvents, BrushSet, Data, DataChanges, Grid, ItemChange, MadeKey};
+use super::{BrushEvents, BrushSet, Data, DataChanges, ItemChange, MadeKey, Painted};
+use crate::csg::FaceBrush;
 
 /// A grid's dimension: its cell type, how a cell is kept (as an `IVec3`),
 /// its tags and its made entities' keys. Implemented by [`Voxels`] and
@@ -132,35 +133,36 @@ impl Dim for Pixels {
 }
 
 /// Both dimensions' grids are data: their items the cells, as kept, their
-/// brush set the palette.
+/// brush set the palette of the entity's [`BrushSets`](super::BrushSets).
 impl<D: Dim> Data for D {
-    type View = Grid<D>;
+    type View = Painted<D>;
     type Item = IVec3;
-    type Properties = ();
+    type Properties = FaceBrush;
     const CHANGES: Tag<DataChanges<Self>> = <D as Dim>::CHANGES;
 
-    fn brushes(grid: &Grid<D>) -> &BrushSet {
-        &grid.palette
+    fn brushes(grid: &Painted<D>) -> &BrushSet {
+        &grid.brushes.palette
     }
 
-    fn number(grid: &Grid<D>, cell: IVec3) -> u32 {
+    fn number(grid: &Painted<D>, cell: IVec3) -> u32 {
         grid.cells.get(cell)
     }
 
-    fn numbered(grid: &Grid<D>) -> Vec<(IVec3, u32)> {
+    fn numbered(grid: &Painted<D>) -> Vec<(IVec3, u32)> {
         grid.cells.painted().collect()
     }
 
-    fn diff(before: &Grid<D>, now: &Grid<D>) -> Vec<ItemChange<IVec3>> {
+    fn diff(before: &Painted<D>, now: &Painted<D>) -> Vec<ItemChange<IVec3>> {
         let change = |(item, was, now)| ItemChange { item, was, now };
-        if before.cell != now.cell {
-            // Every brush is placed again.
+        if before.cell != now.cell || !before.brushes.content_sets().eq(now.brushes.content_sets()) {
+            // Every brush is placed again; or a content set came or went,
+            // and with it what the names in the palette are.
             let gone = before.cells.painted().map(|(c, id)| (c, id, 0));
             return gone.chain(now.cells.painted().map(|(c, id)| (c, 0, id))).map(change).collect();
         }
         // Another value in a channel: changed too, with the number it had.
         let values = now.values_changed_from(before);
-        if before.palette == now.palette {
+        if before.brushes.palette == now.brushes.palette {
             let mut changes: Vec<_> = now.cells.changes_from(&before.cells);
             if !values.is_empty() {
                 let numbers: HashSet<IVec3> = changes.iter().map(|&(c, ..)| c).collect();
@@ -176,13 +178,13 @@ impl<D: Dim> Data for D {
             .into_iter()
             .map(IVec3::from_array)
             .map(|c| (c, before.cells.get(c), now.cells.get(c)))
-            .filter(|&(c, was, id)| before.palette.brush(was) != now.palette.brush(id) || values.contains(&c.to_array()))
+            .filter(|&(c, was, id)| before.brushes.palette.brush(was) != now.brushes.palette.brush(id) || values.contains(&c.to_array()))
             .map(change)
             .collect()
     }
 
     /// A square (a cube, in 3D) of cells around it.
-    fn near(_: &Grid<D>, cell: IVec3, reach: u32, visit: &mut dyn FnMut(IVec3, u32)) {
+    fn near(_: &Painted<D>, cell: IVec3, reach: u32, visit: &mut dyn FnMut(IVec3, u32)) {
         let reach = reach as i32;
         let depth = D::depth(reach);
         for dz in -depth..=depth {

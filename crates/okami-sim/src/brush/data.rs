@@ -17,7 +17,7 @@ use okami_ecs::{Changed, Component, Entity, Parent, Query, Store};
 
 use okami_geometry::Channels;
 
-use super::{BRUSH, BrushMade, BrushOverride, BrushSet, MadeKey};
+use super::{BRUSH, BrushMade, BrushOverride, BrushSet, BrushSets, Dim, Grid, MadeKey, Painted};
 
 /// The furthest a brush looks, whatever its type's reach says.
 const MAX_REACH: u32 = 8;
@@ -26,8 +26,8 @@ const MAX_REACH: u32 = 8;
 /// [`Pixels`](super::Pixels), a CSG object's [`Faces`](crate::csg::Faces));
 /// an entity's data is its [`View`](Self::View).
 pub trait Data: Copy + Debug + Send + Sync + 'static {
-    /// The component holding it, cheap to clone (its arrays shared).
-    type View: Component + Clone;
+    /// It and the brushes on it, cheap to clone (its arrays shared).
+    type View: Clone + Send + Sync + 'static;
     /// What names one of its items: a grid's cell, a face.
     type Item: Copy + Eq + Hash + Debug + Send + Sync + 'static;
     /// What a brush of its set has besides its type.
@@ -313,7 +313,7 @@ pub fn adopted<D: Data>(made: &Query<(BrushMade,)>) -> HashSet<Entity> {
     made.view().iter().filter(|(_, (m,))| D::made(&m.key)).map(|(_, (m,))| m.grid).collect()
 }
 
-/// Keeps every entity's data, and says what changed and which brushes that
+/// Keeps every grid with its [`BrushSets`], and says what changed in either and which brushes that
 /// triggers: see the [module docs](super). Data it hasn't seen whose made
 /// entities are there already (`BrushMade`: the editor made them before
 /// Play, or a dump) is taken as it is, not made again. For data that's in the
@@ -324,11 +324,13 @@ pub fn adopted<D: Data>(made: &Query<(BrushMade,)>) -> HashSet<Entity> {
 /// chunk) make again: `Created`, as the item's own; into the override, or
 /// without it. (Not one that's what its brush made already.)
 #[derive(Ports)]
-pub struct DataKeeper<D: Data> {
+pub struct DataKeeper<D: Dim> {
     #[input]
-    pub changed: In<Changed<D::View>>,
+    pub changed: In<Changed<Grid<D>>>,
     #[input]
-    pub data: In<Query<(D::View,)>>,
+    pub sets_changed: In<Changed<BrushSets>>,
+    #[input]
+    pub data: In<Query<(Grid<D>, Option<BrushSets>)>>,
     #[input]
     pub made: In<Query<(BrushMade,)>>,
     #[input]
@@ -337,7 +339,7 @@ pub struct DataKeeper<D: Data> {
     pub overrides_changed: In<Changed<BrushOverride>>,
     #[input]
     pub overrides: In<Query<(BrushOverride, Parent, Option<BrushMade>)>>,
-    #[output(provides = D::CHANGES)]
+    #[output(provides = <D as Data>::CHANGES)]
     pub changes: Out<DataChanges<D>>,
     /// Those whose brushes heard something this step.
     #[output(name = "heard", initial = Store::derived())]
@@ -349,11 +351,12 @@ pub struct DataKeeper<D: Data> {
     overridden: HashMap<Entity, (Entity, MadeKey)>,
 }
 
-impl<D: Data> DataKeeper<D> {
+impl<D: Dim> DataKeeper<D> {
     /// Knowing each brush type's reach.
     pub fn new(reach: HashMap<Arc<str>, u32>) -> Self {
         Self {
             changed: In::default(),
+            sets_changed: In::default(),
             data: In::default(),
             made: In::default(),
             heard: In::default(),
@@ -396,24 +399,30 @@ impl<D: Data> DataKeeper<D> {
 }
 
 #[okami_block::block]
-impl<D: Data> Block for DataKeeper<D> {
+impl<D: Dim> Block for DataKeeper<D> {
     fn process(&mut self, io: &Io) {
-        let changed = io.read(self.changed);
+        let (changed, sets) = (io.read(self.changed), io.read(self.sets_changed));
+        let (data, heard) = (io.read(self.data), io.read(self.heard));
+        let (data, heard) = (data.view(), heard.view());
         let mut out = DataChanges::<D>::default();
-        let any = !(changed.set().is_empty() && changed.removed().is_empty());
+        // Those whose brushes changed and not their cells, after the rest.
+        // (Most entities with brushes have no grid of this kind.)
+        let cells: HashSet<Entity> = changed.set().iter().copied().collect();
+        let brushes = sets.set().iter().chain(sets.removed()).filter(|e| !cells.contains(e) && data.get(**e).is_some());
+        let set: Vec<Entity> = changed.set().iter().chain(brushes).copied().collect();
+        let any = !(set.is_empty() && changed.removed().is_empty());
         if any {
-            let (data, heard) = (io.read(self.data), io.read(self.heard));
-            let (data, heard) = (data.view(), heard.view());
             let adopted = adopted::<D>(&io.read(self.made));
             for &source in changed.removed() {
                 self.keeping.gone(source, adopted.contains(&source), &mut out);
             }
             let mut store = io.write(self.write_heard);
-            for &source in changed.set() {
-                let Some((now,)) = data.get(source) else { continue };
+            for source in set {
+                let Some((grid, brushes)) = data.get(source) else { continue };
+                let now = Painted::new(grid, brushes);
                 let before = heard.get(source).map(|(Heard(before),)| before);
-                self.keeping.hear(source, now, before, adopted.contains(&source), &mut out);
-                store.set(source, Heard(now.clone()));
+                self.keeping.hear(source, &now, before, adopted.contains(&source), &mut out);
+                store.set(source, Heard(now));
             }
         }
         for (source, key) in self.overrides_of(io) {

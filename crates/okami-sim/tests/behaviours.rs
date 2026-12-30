@@ -1338,7 +1338,7 @@ go = { op = "load_scene", scene = "to" }
     assert!(kind.contains("`to` is text"), "{kind}");
 }
 
-/// A scene's own behaviour paints a grid of it: the cell, then the palette's number.
+/// A scene's own behaviour paints a grid of it: the cell, then its brush's number.
 #[test]
 fn a_behaviour_paints_a_grid() {
     let text = r#"
@@ -1347,6 +1347,7 @@ name = "tiles"
 [entity.VoxelGrid]
 cell = [1, 1, 1]
 chunk = [4, 4, 4]
+[entity.BrushSets]
 palette = { 1 = "wall", 2 = "door" }
 
 [[entity]]
@@ -1362,6 +1363,7 @@ door = { op = "send", signal = "paint", to = { op = "entity", name = "tiles" }, 
     {
         let mut registry = ComponentRegistry::global().write().unwrap();
         registry.add::<okami_sim::brush::VoxelGrid>("VoxelGrid").unwrap();
+        registry.add::<okami_sim::brush::BrushSets>("BrushSets").unwrap();
     }
     let ecs = Ecs::new();
     let mut ws = sim_of(&ecs, text);

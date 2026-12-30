@@ -12,8 +12,14 @@
 //!           Parallel: database load (the scene and the backends, into the render ECS)
 //!                     Frame ─▶ a renderer per kind (SkyRenderer, MeshRenderer, ...):
 //!                              its prep, then a sub-block per pass it takes part in
-//!                           ─▶ ColorPass (the kinds' bundles, one render pass, HDR)
-//!                           ─▶ TonemapPass (to the target, present)
+//!                           ─▶ TransparentSort (every kind's blended draws, back to front)
+//!                           ─▶ ColorPass, TransparentPass: a block per pass of the project's stack
+//!                           ─▶ HdrPasses (plays them in one render pass, HDR)
+//!                           ─▶ PostEffects (the camera's effects over light)
+//!                           ─▶ TonemapPass (to the target; to an image, if something comes after it)
+//!                           ─▶ PostEffects (its effects over the screen's colours)
+//!                           ─▶ DisplayPasses (the stack's passes after `post`: a HUD)
+//!                           ─▶ Present
 //! ```
 //!
 //! * **The scene is ECS components** ([`WorldTransform`](okami_ecs::WorldTransform),
@@ -36,15 +42,16 @@
 //!   uploads its instances and lists its draws ([`DrawList`]) once a
 //!   frame; each pass's sub-block draws that list through the pass's
 //!   camera: the colour pass's and the ID pass's record it as a render
-//!   bundle ([`MeshColorPass`], [`MeshIdPass`]) which the pass block plays
-//!   in its one render pass, in draw order ([`ColorPass`], the picture;
+//!   bundle ([`MeshColorPass`], [`MeshIdPass`]) which the pass's block
+//!   plays in draw order ([`ColorPass`], [`TransparentPass`], the picture's,
+//!   through [`HdrPasses`]: the project's stack, [`RenderStack`];
 //!   [`IdPass`], which entity is drawn where, only when asked
 //!   ([`PickRequest`])); the shadow pass's draws into the shadow map
 //!   ([`MeshShadow`]). A workstream may have only some kinds
 //!   ([`runtime::Passes`]).
 //! * **Shaders** are written against their kind's contract, a WGSL
 //!   prelude prepended to your code (see [`static_mesh::PRELUDE`],
-//!   [`skinned_mesh::PRELUDE`], [`sky::PRELUDE`], [`sprite::PRELUDE`],
+//!   [`skinned_mesh::PRELUDE`], [`sky::PRELUDE`], [`post::PRELUDE`], [`sprite::PRELUDE`],
 //!   [`text::PRELUDE`]); a shader's kind is its TOML setting.
 //! * **Named parameters**: a shader declares `struct Material { .. }` and/or
 //!   `struct Instance { .. }`; their layouts are reflected, and you set
@@ -67,10 +74,15 @@ mod frame;
 mod id_pass;
 mod gpu;
 mod instancing;
+mod layers;
 mod light;
 mod color_pass;
+mod hdr_passes;
+mod merge_depth;
+mod stack;
 mod params;
 pub mod particles;
+pub mod post;
 pub mod runtime;
 mod scene;
 mod shader;
@@ -83,6 +95,7 @@ mod target;
 pub mod text;
 mod ticks;
 mod tonemap;
+mod transparent;
 mod visibility;
 
 // Re-exports: the crate's public API, flattened so users write
@@ -100,40 +113,45 @@ pub use context::{DEPTH_FORMAT, HDR_FORMAT, MAX_TEXTURES, RenderContext};
 pub use okami_asset::{BlendMode, Transform};
 pub use editor_icon::{EditorIcon, Icon};
 pub use error::RenderError;
-pub use debug::{DEBUG_DRAW, DebugDraw, DebugLayer, SceneDraw};
+pub use debug::{DEBUG_DRAW, DebugDraw, DebugLayer, DebugText, SceneDraw, ScreenLayer, TextPlace};
 pub use draws::{DEBUG_DRAWS, DrawList, MESH_DRAWS, PassBundle, SKINNED_DRAWS, SKY_DRAWS, SPRITE_DRAWS, TEXT_DRAWS};
-pub use debug::{DEBUG_COLOR, DebugColorPass, DebugRenderer};
+pub use debug::{DEBUG_COLOR, DebugBundles, DebugColorPass, DebugRenderer};
 pub use frame::{FRAME, Frame, FrameInfo};
 pub use gpu::{Gpu, GpuError};
+pub use layers::{Layer, LayerCamera, LayerPlace, Layers, MAX_LAYERS, seen_from};
 pub use light::{Ambient, Light, LightKind, MAX_LIGHTS};
-pub use id_pass::{IdPass, IdRegion, PICK, PICKED, PickRequest, Picked, Picks};
-pub use color_pass::{ColorPass, HDR, HdrImage};
+pub use id_pass::{IdBundles, IdPass, IdRegion, PICK, PICKED, PickRequest, Picked, Picks};
+pub use color_pass::{ColorPass, PassDraws, TransparentPass};
+pub use hdr_passes::{HDR, HdrImage, HdrPasses, DisplayPasses};
+pub use stack::{Below, Clears, DrawnPass, Draws, LayerPass, RenderStack, StackPass};
 pub use shadow::{MAX_CASCADES, SHADOW_MAP_SIZES, ShadowSettings, ShadowTarget};
 pub use ticks::{TICKS, Tick};
-pub use tonemap::TonemapPass;
+pub use post::{PostEffect, PostEffects, PostProcess, PostQuery, ViewEffect};
+pub use tonemap::{Present, TonemapPass};
 pub use visibility::{
-    BOUNDS, BOUNDS_DRAW, BoundsTree, Drawn, MAX_FRUSTUMS, SKINNED_MARGIN, SceneBounds, ShowBounds, Source,
+    BOUNDS, BOUNDS_DRAW, BoundsTree, Drawn, MAX_FRUSTUMS, SKINNED_MARGIN, SceneBounds, SeenBy, ShowBounds, Source,
     Sources, VISIBLE, Visibility, VisibilityScratch, VisibilitySettings, Visible, mesh_bounds,
 };
 pub use params::{Param, ParamInfo, ParamKind, ParamType};
 pub use runtime::{Passes, RenderBegin, RenderParallel};
 pub use scene::{
-    AmbientQuery, CameraQuery, CullCameraQuery, GlobalsQuery, InstanceValues, LightQuery, MaterialValues, MeshQuery, Pose, RenderDelta, RenderSceneGlobals,
-    EmitterQuery, RenderSet, SkinnedQuery, Sky, SkyQuery, SpriteQuery, TextQuery, TextString, register_components,
+    AmbientQuery, CameraQuery, CullCameraQuery, LayerCameraQuery, GlobalsQuery, InstanceValues, LightQuery, MaterialValues, MeshQuery, Pose, RenderDelta, RenderSceneGlobals,
+    EmitterQuery, RenderSet, SkinnedQuery, SortOffset, SortOffsetQuery, Sky, SkyQuery, SpriteQuery, TextQuery, TextString, register_components,
     TimeFrom,
 };
 pub use shader::{GLOBALS_WGSL, ID_FORMAT, Variant, compose_shader};
 pub use skinned_mesh::{
-    SKINNED_COLOR, SKINNED_ID, SKINNED_SHADOW, SkinnedColorPass, SkinnedIdPass, SkinnedPrep, SkinnedRenderer, SkinnedShadow,
+    SKINNED_COLOR, SKINNED_ID, SKINNED_SHADOW, SkinnedColorPass, SkinnedIdPass, SkinnedPrep, SkinnedRenderer, SkinnedTransparent, SKINNED_TRANSPARENT, SkinnedShadow,
 };
 pub use sky::{SKY_COLOR, SkyColorPass, SkyPrep, SkyRenderer};
 pub use particles::{
-    PARTICLE_COLOR, PARTICLE_ID, ParticleBackend, ParticleColorPass, ParticleEmitter, ParticleIdPass, ParticlePrep, ParticleRenderer,
+    PARTICLE_COLOR, PARTICLE_ID, ParticleBackend, ParticleColorPass, ParticleEmitter, ParticleIdPass, ParticlePrep, ParticleRenderer, ParticleTransparent, PARTICLE_TRANSPARENT,
 };
-pub use sprite::{SPRITE_COLOR, SPRITE_ID, SpriteColorPass, SpriteIdPass, SpritePrep, SpriteRenderer};
-pub use static_mesh::{MESH_COLOR, MESH_ID, MESH_SHADOW, MeshColorPass, MeshIdPass, MeshPrep, MeshRenderer, MeshShadow};
+pub use sprite::{SPRITE_COLOR, SPRITE_ID, SpriteColorPass, SpriteIdPass, SpritePrep, SpriteRenderer, SpriteTransparent, SPRITE_TRANSPARENT};
+pub use static_mesh::{MESH_COLOR, MESH_ID, MESH_SHADOW, MeshColorPass, MeshIdPass, MeshPrep, MeshRenderer, MeshTransparent, MESH_TRANSPARENT, MeshShadow};
 pub use target::{AwaitDisplay, CONTEXT, FrameTarget, FrameTargets, OffscreenTarget, SURFACE, TARGET, TARGETS, Target, TargetMail, WINDOW_IMAGE, Wanted, WindowImage, WindowSurface};
-pub use text::{TEXT_COLOR, TEXT_ID, TextColorPass, TextIdPass, TextPrep, TextRenderer};
+pub use transparent::{TRANSPARENT, TransparentDraws, TransparentSort};
+pub use text::{TEXT_COLOR, TEXT_ID, TextColorPass, TextIdPass, TextPrep, TextRenderer, TextTransparent, TEXT_TRANSPARENT};
 
 /// Make the `render` module available to `config/engine.toml` (see
 /// [`runtime`]).

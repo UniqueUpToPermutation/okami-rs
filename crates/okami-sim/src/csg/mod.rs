@@ -6,6 +6,7 @@
 //! name = "room"
 //! [entity.Csg]
 //! brush = 1
+//! [entity.BrushSets]
 //! palette.1 = { type = "material", material = "#stone.material" }
 //! palette.2 = { type = "material", material = "#planks.material", uv = { scale = 0.5 } }
 //!
@@ -32,8 +33,9 @@
 //! One that isn't is the **object** its pieces make: it gets their mesh.
 //! Two levels, no more: a piece's own children aren't combined.
 //!
-//! The object's **palette** numbers its face brushes, as a grid's does; its
-//! pieces' faces say a number of it (their `brush`).
+//! The object's [`BrushSets`](crate::brush::BrushSets) number its face
+//! brushes, as a grid's do its cells'; its pieces' faces say a number (their
+//! `brush`).
 //!
 //! Its blocks ([`CsgBlocks`], `csg`): `csg composer` combines an
 //! object's pieces into one mesh, on the object ([`CsgComposite`]), again
@@ -57,7 +59,7 @@ use std::{
     sync::Arc,
 };
 
-use crate::{layers::CollisionLayers, brush::{ContentTypeInfo, MadeEntity, Palette}};
+use crate::{layers::CollisionLayers, brush::{ContentTypeInfo, MadeEntity}};
 
 use glam::{Vec2, Vec3};
 use okami_block::{Block, Ports, Registrar, Tag};
@@ -86,23 +88,20 @@ pub struct Csg {
     /// engine's default material).
     #[serde(deserialize_with = "face_number")]
     pub brush: u32,
-    /// Its face brushes by number, from 1.
-    #[serde(skip_serializing_if = "FacePalette::is_empty")]
-    pub palette: FacePalette,
     /// What positions are rounded to before CSG (object space), so the
     /// same edits make the same solid. 0: not rounded.
     pub grid: f32,
     /// Its collider's layers, as a [`Collider`]'s (default: every one).
-    pub layers: CollisionLayers,
+    pub collision_layers: CollisionLayers,
     /// What its collider hits (`None`: its layers' row of the project's
     /// matrix).
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub mask: Option<CollisionLayers>,
+    pub collision_mask: Option<CollisionLayers>,
 }
 
 impl Default for Csg {
     fn default() -> Self {
-        Self { op: CsgOp::Union, brush: 0, palette: FacePalette::default(), grid: 1.0 / 64.0, layers: CollisionLayers::ALL, mask: None }
+        Self { op: CsgOp::Union, brush: 0, grid: 1.0 / 64.0, collision_layers: CollisionLayers::ALL, collision_mask: None }
     }
 }
 
@@ -127,9 +126,6 @@ pub fn object_of(entity: Entity, parent: impl Fn(Entity) -> Option<Entity>, is_c
     std::iter::successors(Some(nearest), |&e| parent(e).filter(|&up| is_csg(up))).last()
 }
 
-/// A [`Csg`]'s face brushes, by number (`palette.1 = { type = ... }`).
-pub type FacePalette = Palette<FaceBrush>;
-
 /// A face brush's number as files write it: a brush written in its place
 /// (as they were before the palette) says where it goes.
 #[derive(Deserialize)]
@@ -144,7 +140,7 @@ impl FaceNumber {
         match self {
             Self::Number(number) => Ok(number),
             Self::Other(_) => Err(E::custom(
-                "a face's brush is a number of its Csg's palette: write the brush there (`palette.1 = { type = \"material\", ... }`), \
+                "a face's brush is a number of its object's BrushSets: write the brush there (`palette.1 = { type = \"material\", ... }`), \
                  and its number here (`brush = 1`)",
             )),
         }
@@ -155,11 +151,13 @@ fn face_number<'de, D: serde::Deserializer<'de>>(from: D) -> Result<u32, D::Erro
     FaceNumber::deserialize(from)?.read()
 }
 
-/// What finishes a face of a CSG object, by its `type`: the engine's
+/// A brush as a palette's file has it ([`BrushSets`](crate::brush::BrushSets)):
+/// its `type` and that type's properties, or the type's name alone (`"wall"`:
+/// all a grid's brushes are). What finishes a face of a CSG object: the engine's
 /// `material`, or a type of the game's ([`Game::face_brush_type`](crate::Game::face_brush_type)),
 /// its other fields the type's properties.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(try_from = "toml::Table", into = "toml::Table")]
+#[serde(try_from = "toml::Value", into = "toml::Value")]
 pub enum FaceBrush {
     /// `type = "material"`: drawn in a material.
     Material(MaterialBrush),
@@ -169,6 +167,14 @@ pub enum FaceBrush {
 }
 
 impl FaceBrush {
+    /// Of type `kind`, with nothing said of it.
+    pub fn of(kind: &str) -> Self {
+        match kind {
+            "material" => Self::Material(MaterialBrush::default()),
+            _ => Self::Game { kind: kind.to_owned(), properties: toml::Table::new() },
+        }
+    }
+
     /// Its type's name.
     pub fn kind(&self) -> &str {
         match self {
@@ -178,10 +184,15 @@ impl FaceBrush {
     }
 }
 
-impl TryFrom<toml::Table> for FaceBrush {
+impl TryFrom<toml::Value> for FaceBrush {
     type Error = String;
 
-    fn try_from(mut table: toml::Table) -> Result<Self, String> {
+    fn try_from(value: toml::Value) -> Result<Self, String> {
+        let mut table = match value {
+            toml::Value::String(kind) if !kind.is_empty() => return Ok(Self::of(&kind)),
+            toml::Value::Table(table) => table,
+            other => return Err(format!("a brush is its type's name, or `{{ type = ... }}` with its properties, not {other}")),
+        };
         let kind = match table.remove("type") {
             Some(toml::Value::String(kind)) => kind,
             Some(other) => return Err(format!("a face brush's `type` is a name, not {other}")),
@@ -196,14 +207,15 @@ impl TryFrom<toml::Table> for FaceBrush {
     }
 }
 
-impl From<FaceBrush> for toml::Table {
+impl From<FaceBrush> for toml::Value {
     fn from(brush: FaceBrush) -> Self {
         let (kind, mut table) = match brush {
+            FaceBrush::Game { kind, properties } if properties.is_empty() => return Self::String(kind),
             FaceBrush::Material(b) => ("material".to_owned(), toml::Table::try_from(b).unwrap_or_default()),
             FaceBrush::Game { kind, properties } => (kind, properties),
         };
-        table.insert("type".into(), toml::Value::String(kind));
-        table
+        table.insert("type".into(), Self::String(kind));
+        Self::Table(table)
     }
 }
 
@@ -388,6 +400,28 @@ pub struct FaceBrushTypes {
     types: HashMap<String, (u32, FaceFn)>,
     /// Each type's properties' defaults, for editors.
     defaults: std::collections::BTreeMap<String, crate::brush::content::TypeDefaults>,
+    /// Each type's brush sets, as they were given.
+    sets: HashMap<String, Vec<String>>,
+}
+
+/// A face brush type just registered ([`Game::face_brush_type`](crate::Game::face_brush_type)):
+/// give it the brush sets it's in.
+pub struct FaceBrushType<'t> {
+    types: &'t mut FaceBrushTypes,
+    name: String,
+}
+
+impl FaceBrushType<'_> {
+    /// In the brush set `set` (as well as any others given): the editor
+    /// offers it for the faces of an object naming `set`
+    /// ([`BrushSets::sets`](crate::brush::BrushSets::sets)).
+    pub fn set(self, set: &str) -> Self {
+        let sets = self.types.sets.entry(self.name.clone()).or_default();
+        if !sets.iter().any(|s| s == set) {
+            sets.push(set.to_owned());
+        }
+        self
+    }
 }
 
 impl std::fmt::Debug for FaceBrushTypes {
@@ -429,6 +463,11 @@ impl FaceBrushTypes {
         self
     }
 
+    /// The type `name`, registered already: to give it a brush set.
+    pub fn face_type(&mut self, name: &str) -> FaceBrushType<'_> {
+        FaceBrushType { types: self, name: name.to_owned() }
+    }
+
     /// The types as an editor sees them (`grid` is `"faces"`), by name.
     pub fn infos(&self) -> Vec<ContentTypeInfo> {
         self.defaults
@@ -438,6 +477,7 @@ impl FaceBrushTypes {
                 grid: "faces".into(),
                 properties: d.properties.clone(),
                 layer_fields: d.layer_fields.clone(),
+                sets: self.sets.get(name).cloned().unwrap_or_default(),
             })
             .collect()
     }
@@ -581,13 +621,15 @@ fn both<T>(changed: &Changed<T>) -> impl Iterator<Item = Entity> + '_ {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::brush::BrushSets;
 
     #[test]
     fn objects_and_pieces_read_from_toml() {
-        let object: Csg =
-            toml::from_str("brush = 1\npalette.3 = { type = \"material\", emit = false, uv = { scale = 0.5, rotation = 90 } }").unwrap();
+        let object: Csg = toml::from_str("brush = 1").unwrap();
+        let brushes: BrushSets =
+            toml::from_str("palette.3 = { type = \"material\", emit = false, uv = { scale = 0.5, rotation = 90 } }").unwrap();
         assert_eq!(object.brush, 1);
-        let Some(FaceBrush::Material(slope)) = object.palette.get(3) else { panic!("a material brush") };
+        let Some(FaceBrush::Material(slope)) = brushes.palette.brush(3).map(|b| &b.properties) else { panic!("a material brush") };
         assert!(!slope.emit && slope.material.is_none());
         assert_eq!(slope.uv, FaceUv { scale: 0.5, offset: Vec2::ZERO, rotation: 90.0 });
         assert!(object.is_for_an_object());
@@ -600,7 +642,7 @@ mod tests {
 
     #[test]
     fn face_brushes_of_the_games_types_keep_their_properties() {
-        let object: Csg = toml::from_str(
+        let object: BrushSets = toml::from_str(
             r#"
             palette.1 = { type = "grass", height = 0.3 }
             palette.12 = { type = "material", emit = false }
@@ -609,20 +651,20 @@ mod tests {
         .unwrap();
         let mut properties = toml::Table::new();
         properties.insert("height".into(), toml::Value::Float(0.3));
-        assert_eq!(object.palette.get(1), Some(&FaceBrush::Game { kind: "grass".into(), properties }));
+        assert_eq!(object.palette.brush(1).map(|b| &b.properties), Some(&FaceBrush::Game { kind: "grass".into(), properties }));
         // Written back as read.
-        assert_eq!(toml::from_str::<Csg>(&toml::to_string(&object).unwrap()).unwrap(), object);
-        let brushes: Vec<toml::Table> = object.palette.iter().map(|(_, brush)| brush.clone().into()).collect();
+        assert_eq!(toml::from_str::<BrushSets>(&toml::to_string(&object).unwrap()).unwrap(), object);
+        let brushes: Vec<toml::Table> = object.palette.iter().map(|(id, _)| toml::Table::try_from(&object.palette.brush(id).unwrap().properties).unwrap()).collect();
         let (top, left) = (&brushes[0], &brushes[1]);
         assert_eq!(top["type"].as_str(), Some("grass"));
         assert_eq!(top["height"].as_float(), Some(0.3));
         assert_eq!((left["type"].as_str(), left["emit"].as_bool()), (Some("material"), Some(false)));
         // A brush needs its type; a material brush knows its fields.
-        assert!(toml::from_str::<Csg>("palette.1 = { height = 1 }").is_err());
-        assert!(toml::from_str::<Csg>("palette.1 = { type = \"material\", colour = 1 }").is_err());
+        assert!(toml::from_str::<BrushSets>("palette.1 = { height = 1 }").is_err());
+        assert!(toml::from_str::<BrushSets>("palette.1 = { type = \"material\", colour = 1 }").is_err());
         // Numbers from 1.
         for key in ["0", "01", "stone"] {
-            assert!(toml::from_str::<Csg>(&format!("palette.{key} = {{ type = \"material\" }}")).is_err(), "{key}");
+            assert!(toml::from_str::<BrushSets>(&format!("palette.{key} = {{ type = \"material\" }}")).is_err(), "{key}");
         }
         // A brush where its number goes: told where it does.
         let whole = toml::from_str::<Csg>("brush = { type = \"material\" }").unwrap_err().to_string();

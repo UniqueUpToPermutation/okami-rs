@@ -1,5 +1,5 @@
 //! Building a mesh output's graph (domain `geometry`,
-//! docs/design/scene-generators.md): **every node a block**, run once when
+//! docs/design/scene-generators.md), or a prefab output's (`prefab`): **every node a block**, run once when
 //! the content builds, as the texture bake's are run per texel
 //! ([`bake`](super::bake)).
 //!
@@ -8,17 +8,19 @@
 //!   [`apply_op`]).
 //! - **Primitives** (`cube`, `quad`, `sphere`, `tube`: the op table's
 //!   mesh ops) make a mesh from their sizes ([`MeshSource`]).
-//! - **The output** passes on the mesh its `value` reads.
+//! - **Prefab ops** (`entity`, `place`, `scatter`, ...) make entities
+//!   ([`Entities`]).
+//! - **The output** passes on the mesh or the entities its `value` reads.
 //!
-//! A mesh graph has no stage inputs (no point, no texel), calls no
-//! functions and reads no textures, for now: planning says so.
+//! Neither graph has stage inputs (no point, no texel), calls
+//! functions or reads textures, for now: planning says so.
 
 use std::{collections::HashMap, sync::Arc};
 
 use okami_block::{Block, Child, In, Io, Key, LinkError, Linker, Nothing, Out, Phase, Phased, Ports, Registrar, Spec, Workstream};
 
 use super::{
-    Constant, FunctionGraphs, Graph, GraphError, Input, MaterialGraph, ParamDefault, Parameter, Ref, Type, Typed,
+    Constant, Entities, FunctionGraphs, Graph, GraphError, Input, MaterialGraph, ParamDefault, Parameter, Ref, Type, Typed,
     Value, apply_op, check_material, eval::swizzle, ops,
 };
 use crate::{MeshGeometry, import::mesh::MeshSource};
@@ -30,6 +32,8 @@ pub enum Made {
     Value(Value),
     /// A primitive's mesh.
     Mesh(Arc<MeshGeometry>),
+    /// A prefab op's entities.
+    Prefab(Arc<Entities>),
     /// Nothing: what went wrong (a size out of range), or what it read
     /// failed.
     Failed(String),
@@ -57,7 +61,9 @@ enum Kind {
     Op(&'static ops::Op),
     /// A mesh op: its sizes in, a mesh out.
     Primitive(&'static ops::Op),
-    /// The output: the mesh its value reads.
+    /// A prefab op, with what's written on its node: entities out.
+    Prefab(&'static ops::Op, toml::Table),
+    /// The output: the mesh or entities its value reads.
     Output,
 }
 
@@ -74,7 +80,7 @@ struct Planned {
     ty: Type,
 }
 
-/// A mesh graph checked and planned: each node after what it reads, the
+/// A mesh or prefab graph checked and planned: each node after what it reads, the
 /// output last. Built into blocks by [`workstream`](Self::workstream), or
 /// run by [`build`](Self::build).
 pub struct MeshPlan {
@@ -96,7 +102,16 @@ impl MeshPlan {
     pub fn build(&self) -> Result<MeshGeometry, String> {
         match self.run(self.nodes.len().checked_sub(1).ok_or("nothing to build")?)? {
             Made::Mesh(mesh) => Ok(Arc::unwrap_or_clone(mesh)),
-            Made::Value(_) => Err("its output is a number, not a mesh".into()),
+            Made::Value(_) | Made::Prefab(_) => Err("its output isn't a mesh".into()),
+            Made::Failed(message) => Err(message),
+        }
+    }
+
+    /// Build a prefab graph's: the entities its output reads.
+    pub fn build_prefab(&self) -> Result<Entities, String> {
+        match self.run(self.nodes.len().checked_sub(1).ok_or("nothing to build")?)? {
+            Made::Prefab(entities) => Ok(Arc::unwrap_or_clone(entities)),
+            Made::Value(_) | Made::Mesh(_) => Err("its output isn't a prefab".into()),
             Made::Failed(message) => Err(message),
         }
     }
@@ -171,6 +186,16 @@ pub fn plan_mesh(
     if planner.errors.is_empty() { Ok(MeshPlan { nodes: planner.nodes }) } else { Err(planner.errors) }
 }
 
+/// As [`plan_mesh`], for a prefab graph (domain `prefab`, one output):
+/// built by [`MeshPlan::build_prefab`].
+pub fn plan_prefab(
+    graph: &MaterialGraph,
+    functions: &dyn FunctionGraphs,
+    values: &[(String, Constant)],
+) -> Result<MeshPlan, Vec<GraphError>> {
+    plan_mesh(graph, functions, values)
+}
+
 struct Planner<'g> {
     graph: &'g MaterialGraph,
     values: &'g [(String, Constant)],
@@ -185,15 +210,18 @@ impl Planner<'_> {
     /// What a mesh graph doesn't have: stage inputs, lights, functions,
     /// textures (whole-texture ops, `sample`, texture parameters).
     fn refuse_what_a_mesh_lacks(&mut self, graph: &Graph) {
+        let what = self.what();
         for node in &graph.nodes {
             let refuse = if node.op == "for_each" {
-                Some("a mesh graph has no lights to run a `for_each` over".to_owned())
+                Some(format!("a {what} graph has no lights to run a `for_each` over"))
             } else if node.calls_function() {
-                Some(format!("`{}`: a mesh graph doesn't call functions yet", node.op))
+                Some(format!("`{}`: a {what} graph doesn't call functions yet", node.op))
             } else if node.op == "sample" || ops::builtin(&node.op).is_some_and(|o| o.whole_texture()) {
-                Some(format!("`{}` works on textures: a mesh graph doesn't read textures yet", node.op))
+                Some(format!("`{}` works on textures: a {what} graph doesn't read textures yet", node.op))
+            } else if ops::builtin(&node.op).is_some_and(|o| o.reads_picture()) {
+                Some(ops::no_picture(&node.op))
             } else if node.inputs.is_empty() && ops::stage_input(&node.op).is_some() {
-                Some(stage_message(&node.op))
+                Some(stage_message(&node.op, what))
             } else {
                 None
             };
@@ -221,12 +249,18 @@ impl Planner<'_> {
         }
         match self.parameter(&r.base) {
             Some(p) if p.ty == Type::Texture => Some(format!(
-                "`{}` is a texture: a mesh graph doesn't read textures yet",
-                if let ParamDefault::Texture(Some(path)) = &p.default { path.as_str() } else { r.base.as_str() }
+                "`{}` is a texture: a {} graph doesn't read textures yet",
+                if let ParamDefault::Texture(Some(path)) = &p.default { path.as_str() } else { r.base.as_str() },
+                self.what()
             )),
             Some(_) => None,
-            None => ops::stage_input(&r.base).map(|_| stage_message(&r.base)),
+            None => ops::stage_input(&r.base).map(|_| stage_message(&r.base, self.what())),
         }
+    }
+
+    /// What the graph makes, for messages.
+    fn what(&self) -> &'static str {
+        if self.graph.domain.is_prefab() { "prefab" } else { "mesh" }
     }
 
     fn parameter(&self, name: &str) -> Option<&Parameter> {
@@ -240,7 +274,7 @@ impl Planner<'_> {
     /// The graph's output (one: the mesh), and every node it reads.
     fn output(&mut self) {
         let [(name, input)] = &self.graph.graph.output[..] else {
-            self.errors.push(GraphError::file("a mesh graph has one output: the mesh"));
+            self.errors.push(GraphError::file(format!("a {0} graph has one output: the {0}", self.what())));
             return;
         };
         let (name, input) = (name.clone(), input.clone());
@@ -277,7 +311,7 @@ impl Planner<'_> {
             }
             _ => {
                 // Refused before planning; checked again so it can't slip.
-                self.errors.push(GraphError::at(node, input, format!("`{}` isn't something a mesh graph reads", reference.base)));
+                self.errors.push(GraphError::at(node, input, format!("`{}` isn't something a {} graph reads", reference.base, self.what())));
                 None
             }
         }
@@ -300,7 +334,13 @@ impl Planner<'_> {
             let input_ty = self.input_type(id, name);
             inputs.push(((*name).to_owned(), input_ty, self.source(value, id, name)?));
         }
-        let kind = if op.makes_mesh() { Kind::Primitive(op) } else { Kind::Op(op) };
+        let kind = if op.makes_mesh() {
+            Kind::Primitive(op)
+        } else if op.makes_prefab() {
+            Kind::Prefab(op, node.settings.clone())
+        } else {
+            Kind::Op(op)
+        };
         let index = self.nodes.len();
         self.nodes.push(Planned { id: id.to_owned(), kind, inputs, ty });
         self.done.insert(id.to_owned(), index);
@@ -308,8 +348,8 @@ impl Planner<'_> {
     }
 }
 
-fn stage_message(name: &str) -> String {
-    format!("`{name}` isn't available in a mesh graph: it's built once, with no point or texel to be at")
+fn stage_message(name: &str, what: &str) -> String {
+    format!("`{name}` isn't available in a {what} graph: it's built once, with no point or texel to be at")
 }
 
 // ---- the blocks -----------------------------------------------------------------------
@@ -429,6 +469,22 @@ impl MeshNode {
                     Err(message) => Made::Failed(format!("`{}`: {message}", self.planned.id)),
                 }
             }
+            Kind::Prefab(op, settings) => {
+                let given = |name: &str| values.iter().find(|(n, _)| n == name).map(|(_, made)| made);
+                let number = |name: &str| match given(name) {
+                    Some(Made::Value(v)) => Ok(*v),
+                    Some(_) => Err(format!("{name} isn't a number")),
+                    None => op.default_of(name).map(|d| Value::constant(&Constant::F32(d))).ok_or_else(|| format!("no {name}")),
+                };
+                let entities = |name: &str| match given(name) {
+                    Some(Made::Prefab(entities)) => Ok(Entities::clone(entities)),
+                    _ => Err(format!("{name} isn't a prefab")),
+                };
+                match Entities::make(op.name, settings, &number, &entities) {
+                    Ok(made) => Made::Prefab(Arc::new(made)),
+                    Err(message) => Made::Failed(format!("`{}`: {message}", self.planned.id)),
+                }
+            }
             Kind::Output => values.into_iter().next().map_or(Made::Failed("no value".into()), |(_, made)| made),
         }
     }
@@ -448,14 +504,18 @@ impl Ports for MeshNode {
                 self.reads.push((*node, r.input(Spec::from(name), Made::default())));
             }
         }
-        let name = if self.planned.ty == Type::Mesh { "mesh" } else { "value" };
+        let name = match self.planned.ty {
+            Type::Mesh => "mesh",
+            Type::Prefab => "entities",
+            _ => "value",
+        };
         self.out = r.output(name, Made::default());
     }
 
     fn doc(&self) -> &'static str {
         match &self.planned.kind {
-            Kind::Op(op) | Kind::Primitive(op) => op.doc,
-            Kind::Output => "The graph's output: the mesh it makes.",
+            Kind::Op(op) | Kind::Primitive(op) | Kind::Prefab(op, _) => op.doc,
+            Kind::Output => "The graph's output: the mesh or prefab it makes.",
         }
     }
 }
@@ -498,7 +558,7 @@ mod tests {
             from_function: false,
             left_to_default: false,
             resolution: None,
-            tiles: None,
+            settings: Default::default(),
         }
     }
 

@@ -47,6 +47,7 @@ impl<const N: u32> Example for CascadesExample<N> {
         distance: 60.0,
         cascades: N,
         map_size: if N == 1 { 2048 } else { ShadowSettings::DEFAULT.map_size },
+        layers: None,
     };
 
     fn init(setup: &mut Setup<'_>) -> Self {

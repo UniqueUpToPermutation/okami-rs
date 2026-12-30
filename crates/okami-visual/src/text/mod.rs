@@ -27,10 +27,10 @@ use glam::{Vec3, Vec4};
 use okami_geometry::Aabb;
 
 pub use okami_core::{FontAtlas, Glyph};
-pub(crate) use font::FontLayout;
+pub(crate) use font::{FontLayout, PlacedGlyph};
 pub(crate) use prep::VERTEX_BUFFERS;
 pub use prep::TextPrep;
-pub use renderer::{TEXT_COLOR, TEXT_ID, TextColorPass, TextIdPass, TextRenderer};
+pub use renderer::{TEXT_COLOR, TEXT_ID, TextColorPass, TextIdPass, TextRenderer, TEXT_TRANSPARENT, TextTransparent};
 
 /// The WGSL contract prepended to every text shader (after the globals and
 /// material declarations).

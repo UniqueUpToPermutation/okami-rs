@@ -219,6 +219,9 @@ pub enum SceneCommand {
         #[serde(default)]
         repeat: bool,
     },
+    /// The mouse moved this far (in the page's pixels, y down) while the
+    /// played game has the cursor ([`SceneEvent::Capture`]).
+    Motion { dx: f32, dy: f32 },
     /// Draw frames this size (pixels).
     Resize { width: u32, height: u32 },
     /// The last frame was shown: send the next.
@@ -461,6 +464,8 @@ impl CollisionLayersInfo {
 /// The helper → the scene editor.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
+// (`Ready` is big, but said once by a helper.)
+#[allow(clippy::large_enum_variant)]
 pub enum SceneEvent {
     /// Up: every component name scene files can use in this program, and
     /// for each its fields that take one of a list of words (an enum, like
@@ -471,14 +476,23 @@ pub enum SceneEvent {
         choices: BTreeMap<String, BTreeMap<String, Vec<String>>>,
         /// For each component that has them, its fields' values when a
         /// file leaves them out, in its fields' order, as TOML text: what
-        /// Properties shows for a field the file doesn't write.
+        /// Properties shows for a field the file doesn't write. An empty
+        /// list: it has nothing a person sets.
         #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
         defaults: BTreeMap<String, Vec<FieldDefault>>,
         /// For each component that has them, its fields a tool writes, not
-        /// a person (a voxel grid's palette and cells): Properties doesn't
+        /// a person (a voxel grid's cells): Properties doesn't
         /// show them.
         #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
         tool_fields: BTreeMap<String, Vec<String>>,
+        /// For each component that has them, what its fields' numbers mean
+        /// (a colour, a range): the Timeline draws them by it.
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        field_marks: FieldMarks,
+        /// The components' icons, those that have one: VS Code's
+        /// (Codicons), by name. Shown beside them in Properties.
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        component_icons: BTreeMap<String, String>,
         /// The game's voxel brush types: what the painting tool offers.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         voxel_kinds: Vec<String>,
@@ -602,6 +616,10 @@ pub enum SceneEvent {
     /// Whether the scene is playing, said when it changes (or why it
     /// couldn't: `error` then too).
     Playing { on: bool },
+    /// Whether the played game wants the cursor captured (a first person
+    /// camera), said when it changes: a click in the viewport then does,
+    /// until Escape. Never while the view is the editor's; off when the play stops.
+    Capture { on: bool },
     /// A click in the viewport picked the file's `entity` (the one drawn
     /// there, or the file's entity it's part of: an instance of a nested
     /// scene), or nothing (`None`): the helper selected it already; the
@@ -661,7 +679,7 @@ pub enum SceneEvent {
     },
     /// What brush mode works on now, said when it changes: the selected
     /// brush base (`base`; none: nothing to paint, the palette says so)
-    /// and its brush sets (`sets`; none: every brush). The palette shows
+    /// and its brush sets (`sets`, its `BrushSets`'; none: every brush). The palette shows
     /// theirs, and other brushes aren't painted.
     PaintSets {
         sets: Vec<String>,
@@ -678,8 +696,8 @@ pub enum SceneEvent {
         icons: Vec<VoxelIcon>,
     },
     /// The painting tool changed the file's entity `grid`'s grid (its
-    /// `component`: `VoxelGrid` or `PixelGrid`): its `palette` (an inline
-    /// table's TOML text, `{ 1 = "wall" }`) and `cells` (the string) as
+    /// `component`: `VoxelGrid` or `PixelGrid`): its `BrushSets`' `palette` (an
+    /// inline table's TOML text, `{ 1 = "wall" }`) and its `cells` (the string) as
     /// they are now, to write into the file; and the file's entities to
     /// delete with it (`gone`): overrides of what a cell the stroke erased
     /// or repainted made, which nothing makes now.
@@ -715,6 +733,10 @@ pub struct VoxelIcon {
 pub struct VoxelSet {
     pub name: String,
     pub kinds: Vec<String>,
+    /// The grids its brush types paint (`voxels`, `pixels`): the game's sets
+    /// say; one made in content doesn't.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub grids: Vec<String>,
 }
 
 /// An entity a brush made ([`SceneEvent::Made`]): which, and the made
@@ -874,6 +896,19 @@ pub struct EffectInfo {
     pub rate: String,
     /// What an emitter's `values` can set, each at the effect's own value.
     pub values: Vec<FieldDefault>,
+}
+
+/// Components' marked fields, by component and field ([`SceneEvent::Ready`]).
+pub type FieldMarks = BTreeMap<String, BTreeMap<String, FieldMark>>;
+
+/// What a field's numbers mean (okami-ecs's `FieldMark`).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum FieldMark {
+    /// A colour: linear RGB or RGBA.
+    Color,
+    /// Normally from `min` to `max`.
+    Range { min: f32, max: f32 },
 }
 
 /// A component field's default ([`SceneEvent::Ready`]).

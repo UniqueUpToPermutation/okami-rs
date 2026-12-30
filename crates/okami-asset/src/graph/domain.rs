@@ -18,10 +18,14 @@ pub enum Domain {
     /// mesh its primitives make (a generator's mesh output, split out).
     /// Not in [`ALL`](Self::ALL): no file says `domain = "geometry"`.
     Geometry,
-    /// A brush set: a `brushes` output's graph, its tileset, read when the
+    /// A brush set: its output's graph (a `brush_set` and its tileset), read when the
     /// content builds (docs/design/content-brushes.md). Not in
     /// [`ALL`](Self::ALL).
     Brushes,
+    /// Entities: a prefab output's graph, run once when the content builds
+    /// into a scene (docs/design/scene-generators.md). Not in
+    /// [`ALL`](Self::ALL).
+    Prefab,
     /// Particles: a `particles` output, moved by functions in WGSL, not
     /// nodes (docs/design/particles.md): its graph is empty. Not in
     /// [`ALL`](Self::ALL).
@@ -30,12 +34,13 @@ pub enum Domain {
 
 impl Domain {
     /// Every domain, in the order messages list them.
-    pub const ALL: [Domain; 6] = [
+    pub const ALL: [Domain; 7] = [
         Self::Shader(ShaderKind::Mesh),
         Self::Shader(ShaderKind::Skinned),
         Self::Shader(ShaderKind::Sky),
         Self::Shader(ShaderKind::Sprite),
         Self::Shader(ShaderKind::Text),
+        Self::Shader(ShaderKind::Post),
         Self::Texture,
     ];
 
@@ -46,6 +51,7 @@ impl Domain {
             Self::Texture => "texture",
             Self::Geometry => "geometry",
             Self::Brushes => "brushes",
+            Self::Prefab => "prefab",
             Self::Particles => "particles",
         }
     }
@@ -54,7 +60,7 @@ impl Domain {
     pub fn shader(self) -> Option<ShaderKind> {
         match self {
             Self::Shader(kind) => Some(kind),
-            Self::Texture | Self::Geometry | Self::Brushes | Self::Particles => None,
+            Self::Texture | Self::Geometry | Self::Brushes | Self::Prefab | Self::Particles => None,
         }
     }
 
@@ -70,6 +76,17 @@ impl Domain {
     /// A `brushes` output's graph.
     pub fn is_brushes(self) -> bool {
         self == Self::Brushes
+    }
+
+    /// A prefab output's graph.
+    pub fn is_prefab(self) -> bool {
+        self == Self::Prefab
+    }
+
+    /// Its output is one value of its own, named freely (a texture, a
+    /// mesh, a brush set, a prefab), not a pass's (`color`, `opacity`).
+    pub fn has_free_outputs(self) -> bool {
+        matches!(self, Self::Texture | Self::Geometry | Self::Brushes | Self::Prefab)
     }
 
     /// A `particles` output's.

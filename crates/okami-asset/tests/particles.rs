@@ -17,14 +17,14 @@ drag  = { type = "f32", default = 0.5 }
 tint  = { type = "vec3", default = [1.0, 0.6, 0.2] }
 
 [generators.embers.outputs.particles]
-kind = "particles"
+op = "particles"
 rate = 90.0
 lifetime = [1.5, 3.0]
 update = "fx/rise"
 material = "material"
 
 [generators.embers.outputs.material]
-kind = "material"
+op = "material"
 domain = "sprite"
 blend = "additive"
 color = { op = "mul", a = "tint", b = "heat" }

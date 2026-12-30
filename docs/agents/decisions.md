@@ -4752,3 +4752,269 @@ face against the old build on 6,000 random solids.
   within the step they'd have to be handed on by tag, and nothing needs that yet.
 - **Not built:** painting point and edge numbers in the editor, listing their
   types there, and global brushes of a game's own over mesh data.
+
+## 2026-12-30: Curves and gradients in the Timeline
+
+- **Owner:** fields marked with a finite range show their curve "as one might see an automation curve in a DAW"; colours a gradient.
+  Then: every single number does, over "the range of the quantity over the animation. But if range is set, then it should use that range"
+  ([timeline](../design/timeline.md) T12).
+- **Nothing was marked before**, so the marks are new: in the component registry (`set_range`, `set_color`), beside its other hints for
+  editors, and as `#[range]` and `#[color]` on a behaviour's fields.
+- Agent's choices: **a range is for showing, not a limit** (a light may be brighter than 10), so Properties doesn't hold a value to it;
+  a curve outside its range is drawn at the lane's edge. RGB counts as a colour too (`Light.color`). The engine's own ranges are only where there's a natural
+  end: `Camera.fov_y` 0–π, `SpriteDraw`'s `anchor` and `uv_rect` 0–1.
+
+## 2026-12-30: Component types have icons
+
+Owner: an icon for every component type, in Properties and in *Add
+component*. A type is given its icon where it's registered
+(`ComponentRegistry::set_icon`, a Codicon's name) and the helper says them in
+`ready`, so a game's components can have theirs, and the panel keeps no list of
+the engine's. The names aren't checked at run time (okami-ecs has no font); one
+that isn't there draws the plain icon. A test holds the engine's to one each, all
+different. Drawn in the text's colour: colours mean kinds of asset here.
+
+## 2026-12-30: Properties says nothing for a component with nothing to set
+
+"No values in the file" was shown for three different things, and was wrong
+for mesh data, which the file has and Properties hides. Owner: nothing for a
+component without settings; mesh data says how much there is. `ready`'s
+`defaults` now lists a component whose defaults are known and empty, which is
+how the panel tells it from one registered without defaults.
+
+## 2026-12-30: Component names are shown in words
+
+Owner: spaces between the capitals of component names. Only how the panel draws
+them (headers, *Add component*, the Rust half of *Add behaviour*): files, messages
+and code keep `MeshDraw`, which shows on hover. A graph's and a CSG face's names
+are the scene's own and stay as written.
+
+## 2026-12-30: The entity's name is a title, not a box
+
+Owner: the name at the top of Properties looked ugly. It was a text box in a
+heading's size: the darkest thing in the panel, its text duller than the headers
+below. It now looks like a box only while edited.
+
+## 2026-12-30: Debug text
+
+Owner: debug drawing should write text, in the 3D scene or in 2D over
+everything. `text` and `text_in_world` are among a `DebugLayer`'s primitives
+(so depth-tested or on top); `SceneDraw::screen` is the 2D one, still a
+scene's, by the rule of 2026-12-24.
+
+- **A font of its own, baked in**, not a `Font` asset: debug text must work in a
+  project with no fonts, before anything has loaded. A monospace, so columns
+  line up. The MSDF's three channels are baked to one (corners a little
+  rounder, 132 KB instead of 512).
+- A debug console was asked for next, then dropped by the owner.
+
+## 2026-12-30: `BrushSets`, a component of its own
+
+- **What an entity's brush numbers mean is one component** (owner), `BrushSets`,
+  holding both the sets named and the numbered palette, beside a `VoxelGrid`, a
+  `PixelGrid` or a `Csg`, which keep only data. Before, grids had `sets` and
+  `palette` of their own and a `Csg` a palette of another type.
+- **One palette form for all**: an entry is a type's name, or a table of it and
+  its properties. Names alone for grids and tables alone for CSG objects would
+  have meant a component that reads differently by its neighbours.
+- **`Csg::brush` stays**: it's a number (the faces' that have none), not what a
+  number means.
+- **Brushes hear a `Painted` grid**, the two components together, rather than
+  the grid with a palette copied into it: a brush needs both, and the grid as a
+  component mustn't seem to have what it doesn't.
+- **`material brushes` is made by the editor, not written** (owner: it can't
+  be edited; it lists only the object's materials). It's what the palette's
+  `material` entries already are, so a file has nothing to disagree with.
+- **Face brush types have sets** as the grids' do (`.set("lamps")`):
+  `face_brush_type` gives a `FaceBrushType` instead of the `Game`, so calls
+  aren't chained any more.
+- **No sets named still means every brush**, so taking away the last one offers
+  all of them.
+- **Point and edge brushes keep their own palettes**: an entity can have both,
+  and a `Csg`'s, each numbered apart.
+- **Old scenes don't load** (an unknown field): okami's and okami-demos' are
+  converted. No reader for the old form.
+- **A `Csg`'s `layers` and `mask` are `collision_layers` and
+  `collision_mask`** (owner): on a component that isn't a collider, "layers" alone
+  doesn't say of what. `Collider`'s keep their short names. The webview pairs a mask
+  with its layers by name (`layers::layers_of_mask`).
+- **Only sets an entity can use are offered**, and the rest counted ("2 sets for
+  voxel grids not shown"; owner asked where the others were): a CSG object's menu
+  had left out grids' sets without a word, and a voxel grid's offered pixel grids'.
+
+## 2026-12-30: An output's value says what's saved
+
+- **Owner:** "The prefab/scene type should be a valid data type to be passed in generator graphs, furthermore, brush set should also be
+  a valid type. [...] the "output" block in a generator graph determines what gets saved by the content compiler."
+  ([scene-generators](../design/scene-generators.md) G15, §2.1.)
+- **`kind` is refused, not read**, with a message saying what to write: every file in both repositories is converted.
+- Agent's choices: `material` and `particles` stay whole things an output is (`op = "material"`), as a shader's colour is computed per
+  pixel and can't be passed on when content builds; a brush set is a `brush_set` node over the `tileset`.
+- **Prefabs are plain `[[entity]]` tables to okami-asset**, which can't depend on okami-ecs: components are checked at load, as before.
+- **File names keep their kinds** (`.brushes.toml`, `.mesh.toml`; owner's G14): a label for views and pickers, checked against what's
+  made, no longer what decides it. A prefab's generator is a `.gen.toml`, as `.prefab.toml` is a scene.
+
+## 2026-12-30: A first person character, shipped with the engine
+
+[design/first-person.md](../design/first-person.md). Owner's choices: built in rather than copied into projects;
+moving and looking before shooting; a modern feel.
+
+- **A crate of its own, `okami-character`**, over okami-sim: a game that doesn't want it doesn't register it.
+- **The engine ships prefabs** (`engine:prefabs/...`): in okami-asset's `ENGINE_FILES` with its materials, loaded by
+  whichever importer asks. Their components are registered by another crate; a prefab naming one that isn't fails to
+  load, as any does.
+- **Capturing the cursor is a wish mailed by the game**, not a setting of the window: only the scene playing knows it,
+  and the scene editor and a browser can't do it without a click.
+- **Mouse motion is an event of its own**, sent only while captured: positions stop changing then, and no game should
+  turn a camera by an uncaptured mouse by accident.
+- **`MoveKinematicBodies` outputs this step's motions** (`BODY_MOTIONS`): a camera that smooths a stair a step late jumps
+  up and back down first.
+- **Signals look by mouse units, not angles**: the sensitivity is the character's.
+- **No sprint** (owner, the same day: "I don't like sprinting in FPS games. I would prefer to just have a fast movement
+  speed"): one `speed`, 8 m/s, the first version's sprint, every way alike. Shift is free for a game.
+
+## 2026-12-30: A stack of render passes (draft)
+
+Owner: a project should define its passes in order, each saying how it treats
+what's below, so a first-person weapon never clips into the scene. Designed in
+[render-stack.md](../design/render-stack.md), nothing built yet.
+
+- **Layers apart from passes** (agent's proposal): "scene colour" and "weapon
+  colour" are one pass type on two sets of entities. Shadow maps stay out of
+  the stack; which layers cast is a setting (owner).
+- **Transparent draws of every kind go to one sorting block** (owner), as
+  records, not the callbacks first suggested: neighbours can be merged into
+  one draw, and nothing allocates per object. Sorted by the box's centre.
+- **The editor's orbit view draws the full stack** (owner), not every layer as
+  part of the scene, which the agent had proposed.
+
+## 2026-12-30: Sorted transparency, as built
+
+Step 1 of [render-stack.md](../design/render-stack.md). It differs from the
+draft in one way: kinds hand over *runs already sorted*, not an item per
+entity with its box. A kind has to write its instances in sorted order anyway,
+or neighbours couldn't share an instanced draw; given that, the sorting block
+merges by depth alone, and a stable merge leaves equally far things in the
+kinds' old order without comparing kinds, batches or entities.
+
+- **Blended instances are written twice** (grouped, and per camera in order)
+  instead of making shadows and picking draw in sorted order too: there are
+  few of them, and the passes that don't care keep their batches.
+- **A draw remembers what was bound** (`draws::Bound`) rather than each prep
+  block listing its blended draws separately: preps list draws as before.
+
+## 2026-12-30: The stack of passes as settings; post-processing in the scene
+
+Step 2 of [render-stack.md](../design/render-stack.md).
+
+- **Post-processing is components on an entity, not project settings**
+  (owner): the project's `passes` only say where it happens (`post`). It sits
+  under the camera (owner), usually as a standard prefab, so each camera has
+  its own. To be built in step 5; `post` is tone mapping until then.
+- **The stack is read once, at start.** Rebuilding the render workstream while
+  it runs, as the draft had it, would panic: database load borrows the world
+  when it's built (`track_also`), and the render thread may have it.
+- **`RenderSettings` is checked as it's read** (`#[serde(try_from)]`): a
+  `RenderStack` that exists can be drawn, so nothing downstream checks again.
+
+## 2026-12-30: Render layers and their cameras
+
+Step 3 of [render-stack.md](../design/render-stack.md), as designed. What was
+settled while building it:
+
+- **A frustum carries all that depends on the camera** (its layers' bits, view
+  matrix, group 0), and bundles and blended runs are kept by frustum, not by
+  view: prep blocks and passes needed no notion of layers, only which frustum.
+- **A layer takes a frustum only when something in the scene names it**, so a
+  project's layers cost nothing in scenes without them.
+- **Debug drawing says its layer** and is recorded as two bundles: what's
+  depth-tested must be drawn while its layer's depth is there, the gizmo last.
+- **The CPU tools keep the scene's camera** (painting, geometry edit, CSG
+  picking): nobody edits levels in a layer with another lens.
+- **A layer added in Project Settings brings its passes**, or it would be a
+  layer that isn't drawn; the order of passes stays the text file's.
+
+## 2026-12-30: The mouse's own movement, without pointer acceleration
+
+Looking around in first person felt off to the owner on macOS, and much better with
+the system's pointer acceleration switched off: winit's motion has it there.
+
+- **okami reads the unaccelerated movement itself on macOS** (`raw_mouse.rs`), rather than
+  patching winit or asking players to change a system setting. winit's is the
+  fallback. The `objc2` crates it takes are the versions wgpu already uses.
+- **No setting for it**: raw is what a captured cursor is for. The units are the
+  mouse's, so `FirstPerson`'s `sensitivity` is what adjusts to it (0.2 by default, was 0.12).
+- VS Code's Play asks its browser for the same (`unadjustedMovement`), and takes the
+  accelerated movement where that's refused. winit's web page still has the accelerated one.
+
+## 2026-12-30: A step just before its frame, and one picture queued
+
+Looking around still trailed the mouse with vsync (owner). Two of the refreshes between them were
+ours to save:
+
+- **The sim no longer steps a frame ahead** (`deltas = 1`, the default now): the renderer gives its delta back
+  when the display is ready for a frame, and the sim steps then. In okami-demos' first person course, from
+  a step's beginning to its frame handed to the display: 17.5 ms before, 1 to 4 ms after, still 60 frames a second.
+  `deltas = 2` is as it was, for scenes whose steps are too long to fit with the drawing.
+- **One finished picture waits for the display, not two** (`[modules.render] queued_frames = 1`). The cost: CPU and
+  GPU share one refresh, so a heavy scene drops frames sooner. By wgpu's and Metal's documentation a
+  refresh less; not measured on a screen.
+- **A window that can't be seen is paced by a 16 ms sleep** (`AwaitDisplay`): wgpu says `Occluded` at once, and
+  the sim and the renderer ran flat out (7 cores; 0.4 since). The game goes on, as someone may be listening, or hosting.
+
+## 2026-12-30: Fields have icons, by their type
+
+Owner: icons for component fields, based on their type. In Properties (a
+behaviour's variables too) and the Timeline, dimmer than the components'. The
+type is told by the value as the panels already have it, not said by the
+helper: what they edit it as is what its icon says.
+
+## 2026-12-30: Tracks are deleted from a menu
+
+Owner: deleting a track is a right-click on it, then Delete, not a button on
+every row of the Timeline. The same menu on a key offers the key as well.
+
+## 2026-12-30: Passes after tone mapping
+
+Step 4 of [render-stack.md](../design/render-stack.md), as designed: tone
+mapping into a second image, the passes after `post` over it, `Present`.
+
+- **Whether a view needs the second image is worked out each frame**
+  (`FrameView::display`), so a project with a HUD layer pays nothing in scenes
+  without a HUD.
+- **`Present` is a block in every stack**, even where it only shows the window:
+  one place presents, last, whatever comes before it.
+- **The depth buffer goes on past `post`**, so `keep` means the same there.
+- **Clicks on a HUD aren't built** (O2): the sim doesn't know the stack's
+  order, and where it should learn it is the owner's to decide.
+
+## 2026-12-30: Post-processing is a component under the camera
+
+Step 5 of [render-stack.md](../design/render-stack.md). The owner: effects are
+components on entities, not project settings; usually a prefab, a child of the
+camera.
+
+- **`PostProcess` lists materials** of a new domain, `post`, so an effect is a
+  graph (or WGSL functions) like any material, with the inspector, preview, hot
+  reload and per-use values that brings.
+- **Reading the picture is two ops** (`picture`, `picture_distance`), not stage
+  inputs, as an effect reads other places than its own pixel.
+- **Two images taking turns, one block type used twice.** No effects, no cost.
+- **Images have unique generations**: tone mapping keeps its bind group by
+  them, and the image it reads now depends on how many effects there are.
+- **The orbit view takes the scene camera's effects**, as its exposure.
+- **No built-in bloom yet** (O5): a wide one needs smaller images.
+
+## 2026-12-30: A layer that clears the depth keeps the scene's for effects
+
+The owner asked for a second depth buffer, so fog works with a weapon's layer
+([render-stack.md](../design/render-stack.md) §5, O1).
+
+- **Two buffers, then one.** Fog reading only the scene's depth would fog the
+  weapon as the wall behind it, so the weapon's is stamped into the scene's once
+  drawn. Effects go on reading one buffer; no material changes.
+- **Turned into the scene's lens**: a depth means nothing without the lens it
+  was drawn through. Only distance matters for that, so it's a 2 × 2 worked out
+  on the CPU.
+- **Not a second `post`** before the weapon (O4), which would leave weapons out
+  of the fog altogether; it may still come for effects that should.

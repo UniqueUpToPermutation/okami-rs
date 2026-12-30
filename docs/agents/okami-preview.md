@@ -354,6 +354,7 @@ preview · <file>`; its session goes when it stops.
   - **text:** two lines of Noto Sans;
   - **sky:** the material is the sky, the camera looks out (and turns)
     from the origin;
+  - **post:** the ball in clay, the material a `PostProcess` on the camera;
   - **texture:** a camera-facing sprite, a card (`card.material`: the
     texture sampled, unlit; `raw` 1 for a data texture, so its stored
     numbers show), sized to the texture's shape (`card_size`), as big as

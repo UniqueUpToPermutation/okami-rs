@@ -43,7 +43,7 @@ impl Component for Spark {}
 
 /// The game: [`Play`].
 pub fn game(game: &mut Game<'_>) -> Result<(), ModuleError> {
-    crate::register_component::<Orbit>("Orbit")?;
+    crate::register_component::<Orbit>("Orbit", "sync")?;
     let spark = crate::load::<Mesh>(game, "scenes/main.scene.toml#spark.mesh")?;
     let spark_material = crate::load::<Material>(game, "scenes/main.scene.toml#spark.material")?;
     let key = crate::load::<Material>(game, "scenes/main.scene.toml#key.material")?;

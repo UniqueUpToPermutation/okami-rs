@@ -415,7 +415,11 @@ inspector's live preview):
   browser → `error` in the view. The browser refuses a change whose
   owner (the asset, or the folder) is gone, rather than make an orphan
   settings file. Undo/Redo here is the shared history (below).
-- **project settings** (`projectSettings.js`, `project_settings.rs`): a
+- **project settings** (`projectSettings.js`, `project_settings.rs`; its Render
+  Layers section `render_layers.rs`: a layer added with its two passes before
+  `post`, removed with them, `casts shadows` and `after post` (its passes moved
+  past `post`: a HUD) checkboxes; comments stay with their
+  passes): a
   project's **live settings** (owner, 2026-12-10: "project globals ...
   editable via the properties window"): `settings { title, sections,
   text, source, note? }`, the sections the project's scene editor helper
@@ -1483,7 +1487,8 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   shell). The terminal serves the page; the next press closes it. The
   visualizers keep their view in the Debugging tab and their command.
 - **Run and debug a scene** (`sceneRun.js`, 2026-12-11): the Scene
-  panel's title bar has ▶ *Run Scene* (`okami.sceneRun`: `cargo run -p
+  panel's title bar has ▶ *Run Scene* (`okami.sceneRun`, also the scene editor's
+  toolbar button beside ▶, whose page posts `run`: `cargo run -p
   app` in a terminal) and *Debug Scene* (`okami.sceneDebug`: CodeLLDB's
   cargo launch, `vscode.debug.startDebugging`; without CodeLLDB it offers
   to install it or to run instead) for the scene the panel shows, saved
@@ -1502,13 +1507,17 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   leaving them clears the elements; in face mode 1–9 in the viewport
   post `face-brush-key`, the extension applying the brush with that
   number (`paletteKeys`) to the selected face): its face brushes
-  (`csgGroups`, each tile showing the key the user gave it): the object's own
-  palette as `brush:<number>` tiles (`editor.objectBrushes` →
-  `sceneModel.csgBrushes`; a `material` one's picture from the thumbnails
-  index), then `material` and the game's face brush types
-  (`editor.faceTypeNames`, from `OKAMI_DESCRIBE=brush_types`'s
-  `face_types`) as `type:<name>` tiles, to start another from (a material
-  also reaches the object by a drop on a face); a click is
+  (`csgGroups`, each tile showing the key the user gave it). First the set
+  `material brushes` (`builtIn`: always there, headed "(built in)"): the
+  `material` entries of the object's own palette, as `brush:<number>` tiles
+  (`editor.objectBrushes` → `sceneModel.csgBrushes`; their pictures from the
+  thumbnails index; a turned one's label says by how much), added to by a drop on a face.
+  Then a group per brush set the object names (`editor.paintSets`; none:
+  every one, then the types in none): its brushes of the set's types, then
+  the types (`editor.faceTypes`, from `OKAMI_DESCRIBE=brush_types`'s
+  `face_types`, each with its `sets`) as `type:<name>` tiles, to start
+  another from. Last, its brushes of types no set shown has. A type
+  outside its sets is refused (a number key's). A click is
   `editor.applyFaceBrush`: every face of `editor.elements` (the helper's
   `picked { elements }`, sent back with `select`) gets its brush
   (`faceBrushOf`: a number, or a brush, `{ type }`, which the object's palette
@@ -1628,9 +1637,9 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   outside geometry edit selects the primitive whole, so `editor.face`
   stays null). `showEntity` puts the face's section
   first (`sceneModel.faceModel`: `Face: <name>`, its `brush` a drop-down of
-  `object`, the object's palette, each with how many faces have it, and
+  `object`, the object's palette (its `BrushSets`'), each with how many faces have it, and
   `make unique`, a copy under a number of its own; then that brush's `type`,
-  `material` or one of the game's face types from `brushTypes.js`, and its
+  `material` or one of the game's face types from `brushTypes.js` (in the object's sets), and its
   fields, defaults dimmed). Its edits (component starting
   `sceneModel.FACE_SECTION`) are of the piece's `FaceTopology.brush`, or the object's palette
   (`sceneEdits.setFaceField`, `setFaceBrushes`). A material dropped on a face (`placed { face }`) sets that
@@ -1664,8 +1673,31 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   since an override's component replaces
   the brush's whole; removing one is refused.
   Fields a tool writes, not a person (`ready { tool_fields }`, from
-  `ComponentRegistry::set_tool_fields`: a `VoxelGrid`'s `palette` and
-  `cells`) aren't shown at all (`sceneModel.withoutToolFields`).
+  `ComponentRegistry::set_tool_fields`: a `VoxelGrid`'s `cells`, a
+  `BrushSets`' `palette`) aren't shown at all (`sceneModel.withoutToolFields`).
+  A component with no value to show (`sceneModel.withNotes`): mesh data says
+  how much there is ("8 points, edited in the viewport"); one with nothing to
+  set (its `defaults` an empty list: `Client`, `PointBvh`) is its name alone,
+  with no arrow; one whose defaults aren't known says so.
+  The entity's name is a title at the top, its icon the scene tree's
+  (`sceneModel.entityIcon`) standing on the name's baseline, in line with the components' below; pointed
+  at it has an outline, clicked it's a text box (`EntityView::title`).
+  Component names are shown in words (`okami_ui::spaced`: `MeshDraw` as "Mesh
+  Draw", `Collider2D` as "Collider 2D"), the name files use on hover.
+  Assets are named without the `.<kind>.toml` of okami's own files (`content::asset_name`:
+  `cube`, `mesh · scenes/lib`), the whole path on hover; one that isn't there as written.
+  **Each component has an icon**, before its name and in *Add component*
+  (`ready { component_icons }`, from `ComponentRegistry::set_icon`, a Codicon's
+  name; `entity.rs`'s `component_icon`): a new component of the engine's needs one
+  no other has (`every_component_has_an_icon`, okami-examples' tests); a game's
+  without one gets `symbol-misc`.
+  **Brush sets** (`BrushSets.sets`): `sceneModel.withSetOptions` gives the field
+  `brush_sets { names, built_in, content, elsewhere }` (`names`: the sets with brushes for the
+  entity, a voxel grid's, a pixel grid's (a set's `grids` in `ready { voxel_sets }`) or a CSG object's faces'), and the webview draws a row per set
+  (an icon, its name, a content one's path under it) with a ✕ and *Add brush set* (`brush_sets.rs`; `content`: the content folder's
+  `brushes` outputs too, from its listing); `built_in`, a CSG object's `material
+  brushes`, a row that can't be taken away; `elsewhere`, the sets for something else, counted
+  under the menu's list, named on hover.
   With the helper's `ready { defaults }`, the fields the file leaves out
   are there too (`default: true`, the default's text and value; in the
   component's order after the written fields that have none, a mesh's
@@ -1747,7 +1779,23 @@ Design: [design/timeline.md](../design/timeline.md) §5.
   under the content browser); `webviewHtml(…, "timeline")` runs
   `TimelineApp`. It follows `sceneEditor.currentEditor()` (its
   `onDidChange`: another editor, or its text changed) and posts
-  `scene { file, text, time, animation }` or `clear`.
+  `scene { file, text, time, animation, marks }` or `clear`.
+- **Curves and gradients** (design T12): `graph(track, clip, marks)` says how a
+  lane shows its track (`Graph::Curve { min, max }`, the field's range, else a number's lowest and highest in the clip;
+  `Graph::Gradient`), `draw_graph` samples it every other pixel and just
+  before and at each key (a constant key's jump). `marks` is the helper's
+  `ready { field_marks }`, kept as `editor.fieldMarks`; Properties gets the
+  colours as `Field::color` (`sceneModel.withColors`). While a key is
+  dragged the track drawn is `dragged(…)`.
+- **The rows are a tree** (design T13): `lines()` gives each entity, its
+  components, their tracks (a `Transform`, all one track, is a line beside the
+  components); `closed` holds what's closed, by name, until another scene is
+  shown. `toggle` also drops a selection it hides, so Delete can't take a key
+  nobody sees. Their icons come with `scene`: `entity_icons`
+  (`sceneModel.entityIcons`) and `component_icons` (`editor.componentIcons`, the helper's).
+  A field's icon is its type's (`entity.rs`, `FieldType`): Properties tells it by
+  the value, choices and layers (`of`), the Timeline by the keys (`field_type`).
+  A right-click on a track or a key opens `track_menu` (delete it).
 - **Reads only.** `read` parses the text as a `toml::Table`, each `track`
   item into an okami-animation `Track` (then `check`), keeping its
   animation, entity and field even when it fails, so a broken track is a

@@ -14,6 +14,6 @@ lit = { op = "engine:functions/cook_torrance", base_color = "vertex_color.rgb", 
 what = { text = "Cook-Torrance in the draw's colour: under ambient light alone, the environment BRDF table decides what's reflected." }
 
 [generators.ambient.outputs.material]
-kind = "material"
+op = "material"
 domain = "mesh"
 color = "lit.color"

@@ -190,6 +190,8 @@ impl<A: FromSignal, B: FromSignal> FromSignal for (A, B) {
 pub trait BehaviourData: Component {
     /// Its `#[state]` fields: what it remembers, not what a scene gives it. Editors don't show them.
     const STATE: &'static [&'static str];
+    /// Its `#[range(0.0..=1.0)]` and `#[color]` fields: how editors show them (the Timeline's curves).
+    const MARKS: &'static [(&'static str, okami_ecs::FieldMark)];
     /// Its doc comment: an editor's tip.
     const DOC: &'static str;
 }
@@ -617,6 +619,10 @@ pub(crate) fn register<T: RustBehaviour>(name: &str) -> Result<(), okami_ecs::Co
     let mut registry = okami_ecs::ComponentRegistry::global().write().unwrap_or_else(|p| p.into_inner());
     registry.add_with_defaults::<T>(name)?;
     registry.set_tool_fields(name, T::STATE)?;
+    for &(field, mark) in T::MARKS {
+        registry.set_mark(name, field, mark)?;
+    }
+    registry.set_icon(name, "symbol-event")?; // as every behaviour is shown
     registry.add_state::<Waits<T::Parts>>(&format!("{name} waits"))?;
     let info = BehaviourInfo { doc: T::DOC, type_name: std::any::type_name::<T>() };
     REGISTERED.write().unwrap_or_else(|p| p.into_inner()).insert(name.into(), info);

@@ -11,7 +11,7 @@ use okami_ui::icons;
 use serde::Deserialize;
 
 use crate::{
-    content::{FileInfo, Thumbnail, file_name, folders_down_to, generated_kind, is_library, output_name, parent},
+    content::{asset_name, FileInfo, Thumbnail, file_name, folders_down_to, generated_kind, is_library, output_name, parent},
     inside::{Inside, PartKind, split_part_path},
     history,
     preview::{Preview, Previews},
@@ -114,6 +114,8 @@ impl AssetRef {
     /// Whether the content folder has it.
     pub fn exists(&self, listing: &Listing) -> bool {
         match self {
+            // (The engine's own aren't in the content folder.)
+            Self::File(file) | Self::Output { file, .. } if file.starts_with("engine:") => true,
             Self::File(path) => listing.contains(path),
             Self::Output { file, name } => listing.output(file, name).is_some(),
         }
@@ -300,7 +302,7 @@ pub fn tile(ui: &mut Ui, path: &str, look: &TileLook, preview: Option<&Preview>)
     }
 
     let color = if look.selected { visuals.selection.stroke.color } else { visuals.text_color() };
-    let name = elided(ui, look.label.as_deref().unwrap_or(file_name(path)), FontId::proportional(12.0), color, side - 8.0);
+    let name = elided(ui, look.label.as_deref().unwrap_or(asset_name(file_name(path))), FontId::proportional(12.0), color, side - 8.0);
     let text_pos = egui::pos2(rect.center().x - name.size().x / 2.0, square.bottom() + 6.0);
     painter.galley(text_pos, name, visuals.text_color());
     let kind = elided(ui, &look.kind, FontId::proportional(10.0), visuals.weak_text_color(), side - 8.0);
@@ -371,7 +373,7 @@ pub fn art(painter: &Painter, square: Rect, is_dir: bool, path: &str, preview: O
 }
 
 /// `text` on one line, cut with "…" to fit `width`.
-fn elided(ui: &Ui, text: &str, font: FontId, color: Color32, width: f32) -> std::sync::Arc<egui::Galley> {
+pub(crate) fn elided(ui: &Ui, text: &str, font: FontId, color: Color32, width: f32) -> std::sync::Arc<egui::Galley> {
     let mut job = egui::text::LayoutJob::simple_singleline(text.to_owned(), font, color);
     job.wrap = egui::text::TextWrapping::truncate_at_width(width);
     ui.painter().layout_job(job)
@@ -543,10 +545,13 @@ pub fn behaviour_field(ui: &mut Ui, salt: &str, offered: &[crate::entity::Offere
             let wanted = filter.to_lowercase();
             egui::ScrollArea::vertical().max_height(300.0).auto_shrink([false, true]).show(ui, |ui| {
                 for (rust, heading) in [(false, "In this scene"), (true, "In Rust")] {
+                    // A Rust type's name in words, found by either.
+                    let label = |o: &crate::entity::Offered| if o.rust { okami_ui::spaced(&o.name) } else { o.name.clone() };
+                    let found = |name: &str| name.to_lowercase().contains(&wanted);
                     let shown: Vec<_> = offered
                         .iter()
                         .enumerate()
-                        .filter(|(_, o)| o.rust == rust && (wanted.is_empty() || o.name.to_lowercase().contains(&wanted)))
+                        .filter(|(_, o)| o.rust == rust && (found(&o.name) || found(&label(o))))
                         .collect();
                     if shown.is_empty() {
                         continue;
@@ -555,7 +560,7 @@ pub fn behaviour_field(ui: &mut Ui, salt: &str, offered: &[crate::entity::Offere
                     ui.horizontal_wrapped(|ui| {
                         ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
                         for (i, one) in shown {
-                            if part_row(ui, &one.tip, PartKind::Behaviour, &one.name, false, 160.0).clicked() {
+                            if part_row(ui, &one.tip, PartKind::Behaviour, &label(one), false, 160.0).clicked() {
                                 chosen = Some(i);
                             }
                         }
@@ -700,7 +705,7 @@ impl AssetPicker {
                 for output in outputs {
                     let asset = AssetRef::Output { file: output.file.clone(), name: output.name.clone() };
                     let path = asset.path();
-                    let from = if output.file == scene { "this scene".to_owned() } else { file_name(&output.file).to_owned() };
+                    let from = if output.file == scene { "this scene".to_owned() } else { asset_name(file_name(&output.file)).to_owned() };
                     let look = TileLook {
                         side: PICKER_TILE,
                         // Where it's from (its kind is the field's).
@@ -793,7 +798,8 @@ fn field(
         let missing = Preview::Failed(String::new());
         let (name, from) = match &asset {
             AssetRef::File(_) if none => ("None".to_owned(), String::new()),
-            AssetRef::File(path) => (file_name(path).to_owned(), parent(path).to_owned()),
+            // (One that isn't there as it's written: its ending may be what's wrong.)
+            AssetRef::File(path) => (if found { asset_name(file_name(path)) } else { file_name(path) }.to_owned(), parent(path).to_owned()),
             AssetRef::Output { file, name } => {
                 // (One that isn't there has no kind under it.)
                 let name = if found { output_name(name, &kind) } else { name };
@@ -812,7 +818,7 @@ fn field(
         let below = match (&asset, found) {
             _ if none => format!("Click to choose a {kind}"),
             (_, true) if from.is_empty() => kind.clone(),
-            (_, true) => format!("{kind} · {from}"),
+            (_, true) => format!("{kind} · {}", asset_name(&from)),
             (AssetRef::File(_), false) => "not in the content folder".to_owned(),
             (AssetRef::Output { .. }, false) => format!("no such output in {}", file_name(&from)),
         };
@@ -911,8 +917,8 @@ mod tests {
     fn generator_outputs_are_assets() {
         let mut l: Listing = serde_json::from_str(
             r#"{"root":"/p/content","dirs":["scenes"],"files":[
-                {"path":"scenes/a.scene.toml","text":"[[entity]]\n[generators.box.outputs.mesh]\nkind = \"mesh\"\n[generators.small.outputs.material]\nkind = \"material\"\n"},
-                {"path":"scenes/lib.gen.toml","text":"[generators.rock.outputs.albedo]\nkind = \"texture\"\n"}],
+                {"path":"scenes/a.scene.toml","text":"[[entity]]\n[generators.box.outputs.mesh]\n[generators.small.outputs.material]\nop = \"material\"\n"},
+                {"path":"scenes/lib.gen.toml","text":"[generators.rock.outputs.albedo]\n"}],
                "thumbnails":{"scenes/lib.gen.toml#rock.albedo":{"file":"r.png","kind":"texture"}}}"#,
         )
         .unwrap();
@@ -942,6 +948,8 @@ mod tests {
         let l = listing();
         assert!(is_asset_path("meshes/cube.mesh.toml", &l));
         assert!(is_asset_path("meshes/gone.mesh.toml", &l), "missing, but a path");
+        let ours = AssetRef::of("engine:prefabs/first_person.prefab.toml", &l, "a.scene.toml").unwrap();
+        assert!(ours.exists(&l), "the engine's own is never missing");
         assert!(!is_asset_path("camera", &l) && !is_asset_path("center", &l) && !is_asset_path("a b/c.d", &l));
         assert!(!is_asset_path("scenes/main.gen.toml#cube.mesh", &l), "a generator's output: not a file");
         let (dirs, files) = entries(&l.dirs, &l.files, "meshes", "", |f| kind_of(f) == "mesh");

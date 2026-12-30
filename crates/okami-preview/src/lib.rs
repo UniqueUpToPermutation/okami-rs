@@ -681,7 +681,7 @@ fn drawn(source: &Source, assets: &Assets, props: &Props, cards: &mut Cards) -> 
             let geometry = match viewing.map(|node| plan.build_node(node)) {
                 Some(Ok(Made::Mesh(mesh))) => Arc::unwrap_or_clone(mesh),
                 Some(Ok(Made::Failed(message))) | Some(Err(message)) => return Err(message),
-                Some(Ok(Made::Value(_))) | None => plan.build()?,
+                Some(Ok(Made::Value(_) | Made::Prefab(_))) | None => plan.build()?,
             };
             let skinned = matches!(geometry, MeshGeometry::Skinned(_));
             let model = Model::new(assets, "model", geometry);
@@ -709,7 +709,9 @@ fn drawn(source: &Source, assets: &Assets, props: &Props, cards: &mut Cards) -> 
         }
         // Its tiles are shown in the Properties view, the tileset node's
         // tile grid (docs/design/content-brushes.md §5).
-        Split::Brushes { .. } => Err("a brush set isn't drawn here: select its `tileset` node to see its tiles".into()),
+        Split::Brushes(_) => Err("a brush set isn't drawn here: select its `tileset` node to see its tiles".into()),
+        // Its components are the game's to know: the scene editor's to draw.
+        Split::Prefab(_) => Err("a prefab isn't drawn here: place it in a scene to see it".into()),
     }
 }
 

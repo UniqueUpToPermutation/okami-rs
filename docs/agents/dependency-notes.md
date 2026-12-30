@@ -75,3 +75,8 @@ glam::camera::rh::proj::directx::perspective(fov_y, aspect, near, far) // wgpu: 
 `ApplicationHandler` trait (`resumed`, `window_event`); create the window in
 `resumed`. Use `Arc<Window>` so `instance.create_surface(window.clone())`
 gives `Surface<'static>`.
+
+`DeviceEvent::MouseMotion` is raw on Windows, but on macOS it's `NSEvent.deltaX/Y`: with
+pointer acceleration in it. The mouse's own movement is in the same event's
+`CGEvent`, fields 170 and 171 (`EventUnacceleratedPointerMovementX/Y`); okami-ui's
+`raw_mouse.rs` reads them in a local event monitor, called within winit's `sendEvent:`.

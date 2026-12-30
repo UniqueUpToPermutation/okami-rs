@@ -21,5 +21,4 @@ what = { text = "fbm at half the size, warped (lookup) by a quarter-size fbm, th
 warp = { text = "Each texel reads the noise a little to one side: lookup reads a texture anywhere.", node = "warped" }
 
 [generators.clouds.outputs.color]
-kind = "texture"
 value = { op = "mix", a = "sky", b = "cloud", t = { op = "smoothstep", low = { op = "sub", a = 1.0, b = "cover" }, high = 1.0, x = { op = "add", a = { op = "mul", a = "warped", b = 0.5 }, b = 0.5 } } }

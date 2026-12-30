@@ -267,6 +267,69 @@ fn sim_and_renderer_step_each_other() {
     assert!(world.storage::<Transform>().is_none(), "nothing else in the scene yet");
 }
 
+/// Counts the steps begun while a frame was drawn, once both are going.
+#[derive(Ports)]
+struct Overlaps {
+    drawing: Arc<AtomicU64>,
+    count: Arc<AtomicU64>,
+}
+
+#[okami_block::block]
+impl Block for Overlaps {
+    fn process(&mut self, _io: &Io) {
+        // Odd: within a frame. (The first two may be: the first waits for no step.)
+        let frame = self.drawing.load(SeqCst);
+        if frame > 4 && frame % 2 == 1 {
+            self.count.fetch_add(1, SeqCst);
+        }
+    }
+}
+
+/// A frame that takes a while; `frames` is odd in the meantime.
+#[derive(Ports)]
+struct SlowFrame {
+    frames: Arc<AtomicU64>,
+}
+
+#[okami_block::block]
+impl Block for SlowFrame {
+    fn process(&mut self, _io: &Io) {
+        self.frames.fetch_add(1, SeqCst);
+        thread::sleep(Duration::from_millis(5));
+        self.frames.fetch_add(1, SeqCst);
+    }
+}
+
+/// With one delta a step begins once the renderer is at the next frame, so it has the
+/// newest input; with two it's done while the frame before is drawn.
+#[test]
+fn with_one_delta_a_step_waits_for_its_frame() {
+    let overlaps = |deltas: usize| {
+        let (frames, count) = (Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(0)));
+        let mut engine = Engine::new();
+        let game = Overlaps { drawing: frames.clone(), count: count.clone() };
+        let parallel = SimParallel::default().with_game([GameBlock::new("overlaps", game)]);
+        let sim = engine.add("sim", okami_sim::workstream_with_parallel(&settings(deltas), &okami_ecs::Ecs::new(), parallel).unwrap());
+        let draw = SlowFrame { frames: frames.clone() };
+        let root = okami_ecs::phased(&okami_ecs::Ecs::new(), AwaitDeltas::default(), draw, Repeat::default());
+        let render = engine.add("render", Workstream::build(root).unwrap());
+        let render = Running::start(engine.take(render).unwrap());
+        let sim = Running::start(engine.take(sim).unwrap());
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while frames.load(SeqCst) < 40 {
+            assert!(Instant::now() < deadline, "{deltas} deltas: only {} frames", frames.load(SeqCst) / 2);
+            thread::sleep(Duration::from_millis(1));
+        }
+        // Before stopping: a renderer waiting for a delta then goes on without.
+        let count = count.load(SeqCst);
+        sim.stop();
+        render.stop();
+        count
+    };
+    assert_eq!(overlaps(1), 0);
+    assert!(overlaps(2) > 0);
+}
+
 // ---- with a fixed tick (docs/design/multiplayer.md §1) ------------------------------
 
 fn ticking(rate: f64) -> SimSettings {

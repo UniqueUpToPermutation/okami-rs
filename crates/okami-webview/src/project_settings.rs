@@ -6,22 +6,28 @@
 //! text here, with `toml_edit` (its comments and layout kept), and posts
 //! it back for the extension to write: one edit, one undo there.
 //!
-//! Above those, two sections read from the text alone: **Simulation** (the
-//! sim module's `scene`, `server_tick_rate` and `max_players`, which a game reads as it starts) and
-//! **Collision Layers**.
+//! Above those, three sections read from the text alone: **Simulation** (the
+//! sim module's `scene`, `server_tick_rate` and `max_players`, which a game reads as it starts),
+//! **Collision Layers** and **Render Layers** ([`render_layers`](crate::render_layers)).
 
 use egui::{RichText, Ui};
 use okami_protocol::{content::PropertyValue, scene::SettingsSection};
 use okami_ui::{Property, PropertyChange, PropertyInspector, icons};
 use toml_edit::{DocumentMut, Item, Table, Value};
 
-use crate::{assets::file_field, entity::AssetsAt};
+use crate::{
+    assets::file_field,
+    entity::AssetsAt,
+    render_layers::{self, MAX_RENDER_LAYERS, RenderLayerChange, RenderLayers},
+};
 
 /// The engine's `server_tick_rate`, for a project that says none.
 const SERVER_TICK_RATE: f64 = 60.0;
 /// Its `max_players`, and how many that may be.
 const MAX_PLAYERS: i64 = 4;
 const PLAYER_LIMITS: std::ops::RangeInclusive<i64> = 1..=32;
+/// The most collision layers a project can have.
+const MAX_COLLISION_LAYERS: usize = 32;
 
 /// An edit of `config/engine.toml`: its text before, and after. Written only
 /// while the file is still `base`, so an old copy never overwrites changes
@@ -50,6 +56,8 @@ pub struct SettingsView {
     sent: Vec<String>,
     /// A collision layer's name being typed, to add.
     new_layer: String,
+    /// A render layer's, likewise.
+    new_render_layer: String,
     /// The tick rate being typed or dragged, until it's let go.
     rate: Option<f64>,
     /// The player limit, likewise.
@@ -68,6 +76,7 @@ impl SettingsView {
             edits: Vec::new(),
             sent: Vec::new(),
             new_layer: String::new(),
+            new_render_layer: String::new(),
             rate: None,
             players: None,
         };
@@ -125,6 +134,7 @@ impl SettingsView {
         // Read from the text: shown whether the helper has said the rest yet.
         self.simulation_ui(ui, assets);
         self.collision_layers_ui(ui);
+        self.render_layers_ui(ui);
         if self.sections.is_empty() {
             ui.weak(self.note.as_deref().unwrap_or("This project's settings haven't been read yet."));
             return;
@@ -271,23 +281,62 @@ impl SettingsView {
                     });
                 });
             }
-            ui.horizontal(|ui| {
-                let typed = ui.add(egui::TextEdit::singleline(&mut self.new_layer).hint_text("new layer").desired_width(140.0));
-                let name = self.new_layer.trim().to_owned();
-                let problem = layer_name_problem(&name, &matrix.names);
-                let add = ui.add_enabled(problem.is_none(), egui::Button::new("Add"));
-                let add = add.on_disabled_hover_text(problem.unwrap_or_default());
-                if add.clicked() || (typed.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && layer_name_problem(&name, &matrix.names).is_none()) {
-                    change = Some(LayerChange::Add(name));
-                    self.new_layer.clear();
-                }
-            });
+            if let Some(name) = add_layer_ui(ui, &mut self.new_layer, &matrix.names, MAX_COLLISION_LAYERS) {
+                change = Some(LayerChange::Add(name));
+            }
         });
         if let Some(change) = change {
             let mut doc = self.doc.clone();
             edit_layers(&mut doc, &change);
             let text = doc.to_string();
             self.edited(text);
+        }
+    }
+
+    /// The project's render layers (`[modules.<render>] layers`): which cast
+    /// shadows, each but the first removable with its passes, and one to add,
+    /// with passes that draw it over the others.
+    fn render_layers_ui(&mut self, ui: &mut Ui) {
+        let layers = RenderLayers::read(&self.doc);
+        let mut change = None;
+        egui::CollapsingHeader::new(RichText::new("Render Layers").strong()).id_salt("render layers").default_open(true).show(ui, |ui| {
+            ui.weak("Each is drawn over those above it, whatever it's inside of (a weapon, a HUD). A `Layer` component puts an entity, and all under it, in one.");
+            ui.weak("What the passes do, and their order, is `passes` in config/engine.toml. Close and reopen the project's scenes to see a layer added or removed.");
+            egui::Grid::new("render layers grid").spacing([12.0, 4.0]).show(ui, |ui| {
+                for (i, name) in layers.names.iter().enumerate() {
+                    ui.horizontal(|ui| {
+                        let remove = ui.add_enabled(i > 0, egui::Button::new(icons::CLOSE.to_string()).small());
+                        let remove = remove.on_disabled_hover_text("The first layer: what's in no other is in it");
+                        if remove.on_hover_text(format!("Remove layer `{name}` and its passes (what's in it is drawn in the first)")).clicked() {
+                            change = Some(RenderLayerChange::Remove(name.clone()));
+                        }
+                        ui.label(name);
+                    });
+                    let mut casts = layers.casts(name);
+                    if ui.checkbox(&mut casts, "casts shadows").on_hover_text("Whether what's in it is in the shadow maps. Every layer gets shadows.").changed() {
+                        change = Some(RenderLayerChange::Casts(name.clone(), casts));
+                    }
+                    let mut after = layers.after_post[i];
+                    let tip = "Drawn after post-processing, in the screen's own colours: exposure and tone mapping don't touch it (a HUD). Its passes move past `post`.";
+                    let toggle = ui.add_enabled(i > 0 && layers.drawn[i], egui::Checkbox::new(&mut after, "after post"));
+                    if toggle.on_hover_text(tip).on_disabled_hover_text(tip).changed() {
+                        change = Some(RenderLayerChange::AfterPost(name.clone(), after));
+                    }
+                    if !layers.drawn[i] {
+                        let warning = RichText::new(format!("{} not drawn", icons::WARNING)).color(ui.visuals().warn_fg_color);
+                        ui.label(warning).on_hover_text("No pass in `passes` draws it");
+                    }
+                    ui.end_row();
+                }
+            });
+            if let Some(name) = add_layer_ui(ui, &mut self.new_render_layer, &layers.names, MAX_RENDER_LAYERS) {
+                change = Some(RenderLayerChange::Add(name));
+            }
+        });
+        if let Some(change) = change {
+            let mut doc = self.doc.clone();
+            render_layers::edit(&mut doc, &change);
+            self.edited(doc.to_string());
         }
     }
 
@@ -377,29 +426,52 @@ enum LayerChange {
     Hit(String, String, bool),
 }
 
+/// A field to type a new layer's name in (`typed`), beside those there are;
+/// the name once it's added.
+fn add_layer_ui(ui: &mut Ui, typed: &mut String, names: &[String], most: usize) -> Option<String> {
+    ui.horizontal(|ui| {
+        let field = ui.add(egui::TextEdit::singleline(typed).hint_text("new layer").desired_width(140.0));
+        let name = typed.trim().to_owned();
+        let problem = layer_name_problem(&name, names, most);
+        let good = problem.is_none();
+        let add = ui.add_enabled(good, egui::Button::new("Add")).on_disabled_hover_text(problem.unwrap_or_default());
+        let entered = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && good;
+        (add.clicked() || entered).then(|| {
+            typed.clear();
+            name
+        })
+    })
+    .inner
+}
+
 /// Why `name` can't be a new layer, if it can't (as okami-sim reads them).
-fn layer_name_problem(name: &str, names: &[String]) -> Option<String> {
+fn layer_name_problem(name: &str, names: &[String], most: usize) -> Option<String> {
     if name.is_empty() {
         Some("Type its name".into())
     } else if name == "all" || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
         Some("A layer is letters, digits, `_` and `-` (and not `all`)".into())
     } else if names.iter().any(|n| n == name) {
         Some(format!("There's a layer `{name}` already"))
-    } else if names.len() >= 32 {
-        Some("A project has at most 32 layers".into())
+    } else if names.len() >= most {
+        Some(format!("A project has at most {most} layers"))
     } else {
         None
     }
 }
 
-/// The sim module's name in the config (`[modules.<name>]`): the module
-/// of kind `sim` (its name, unless it says `kind = "sim"`).
+/// The sim module's name in the config.
 fn sim_module(doc: &DocumentMut) -> String {
+    module_of_kind(doc, "sim")
+}
+
+/// The name in the config (`[modules.<name>]`) of the module of kind `kind`:
+/// that, unless one says `kind = "<kind>"`.
+pub(crate) fn module_of_kind(doc: &DocumentMut, kind: &str) -> String {
     let modules = doc.get("modules").and_then(Item::as_table);
     let named = modules.and_then(|m| {
-        m.iter().find(|(_, item)| item.get("kind").and_then(Item::as_str) == Some("sim")).map(|(name, _)| name.to_owned())
+        m.iter().find(|(_, item)| item.get("kind").and_then(Item::as_str) == Some(kind)).map(|(name, _)| name.to_owned())
     });
-    named.unwrap_or_else(|| "sim".to_owned())
+    named.unwrap_or_else(|| kind.to_owned())
 }
 
 fn layers_table(doc: &DocumentMut) -> Option<&Table> {
@@ -410,19 +482,7 @@ fn layers_table(doc: &DocumentMut) -> Option<&Table> {
 /// be): each layer `name = { hits = [...] }`.
 fn edit_layers(doc: &mut DocumentMut, change: &LayerChange) {
     let module = sim_module(doc);
-    let mut table = doc.as_table_mut();
-    for key in ["modules", module.as_str(), "collision_layers"] {
-        let item = table.entry(key).or_insert_with(|| {
-            let mut t = Table::new();
-            t.set_implicit(true);
-            Item::Table(t)
-        });
-        if !item.is_table() {
-            *item = Item::Table(Table::new());
-        }
-        table = item.as_table_mut().expect("made a table above");
-    }
-    table.set_implicit(false);
+    let table = table_at(doc, &["modules", &module, "collision_layers"]);
     let hits_of = |table: &mut Table, name: &str| -> Vec<String> {
         table
             .get(name)
@@ -526,21 +586,8 @@ fn edit(doc: &mut DocumentMut, section: &SettingsSection, change: &PropertyChang
     let path = table_path(section);
     match change {
         PropertyChange::Set { name, value } => {
-            let mut table = doc.as_table_mut();
-            for key in &path {
-                let item = table.entry(key).or_insert_with(|| {
-                    let mut t = Table::new();
-                    t.set_implicit(true);
-                    Item::Table(t)
-                });
-                if !item.is_table() {
-                    // A value where a table belongs (`shadows = 3`): replaced.
-                    *item = Item::Table(Table::new());
-                }
-                table = item.as_table_mut().expect("made a table above");
-            }
-            // The last table holds values: shown as a header of its own.
-            table.set_implicit(false);
+            let path: Vec<&str> = path.iter().map(String::as_str).collect();
+            let table = table_at(doc, &path);
             let value = match value {
                 PropertyValue::Bool(b) => Value::from(*b),
                 PropertyValue::Int(i) => Value::from(*i),
@@ -565,10 +612,30 @@ fn edit(doc: &mut DocumentMut, section: &SettingsSection, change: &PropertyChang
     }
 }
 
+/// The table at `path`, those on the way made if need be; its own header shown.
+pub(crate) fn table_at<'a>(doc: &'a mut DocumentMut, path: &[&str]) -> &'a mut Table {
+    let mut table = doc.as_table_mut();
+    for key in path {
+        let item = table.entry(key).or_insert_with(|| {
+            let mut t = Table::new();
+            t.set_implicit(true);
+            Item::Table(t)
+        });
+        if !item.is_table() {
+            // A value where a table belongs (`shadows = 3`): replaced.
+            *item = Item::Table(Table::new());
+        }
+        table = item.as_table_mut().expect("made a table above");
+    }
+    // The last table holds values: shown as a header of its own.
+    table.set_implicit(false);
+    table
+}
+
 /// Removes `name` from the table at `path`, and then any table on the way
 /// it leaves empty (an empty `[modules.render.shadows]` isn't left
 /// behind). Returns whether `table` itself is empty now.
-fn remove(table: &mut Table, path: &[String], name: &str) -> bool {
+pub(crate) fn remove(table: &mut Table, path: &[String], name: &str) -> bool {
     match path.split_first() {
         None => {
             table.remove(name);
@@ -752,9 +819,10 @@ mod tests {
         // The sim module under another name.
         let named = change("[modules.game]\nkind = \"sim\"\n", LayerChange::Add("level".into()));
         assert!(named.contains("[modules.game.collision_layers]"), "{named}");
-        assert!(layer_name_problem("all", &[]).is_some());
-        assert!(layer_name_problem("level", &["level".into()]).is_some());
-        assert!(layer_name_problem("crate-2", &[]).is_none());
+        assert!(layer_name_problem("all", &[], 32).is_some());
+        assert!(layer_name_problem("level", &["level".into()], 32).is_some());
+        assert!(layer_name_problem("crate-2", &[], 32).is_none());
+        assert!(layer_name_problem("two", &["one".into()], 1).is_some());
     }
 
     #[test]

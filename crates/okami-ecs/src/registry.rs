@@ -198,6 +198,17 @@ impl SentType {
     }
 }
 
+/// What a field's numbers mean, for editors to show them by
+/// ([`ComponentRegistry::set_range`], [`set_color`](ComponentRegistry::set_color)).
+/// Only for showing: any value still loads.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum FieldMark {
+    /// A colour: linear RGB, or RGBA with its opacity.
+    Color,
+    /// Normally from `min` to `max` (each of its numbers, if it has several).
+    Range { min: f32, max: f32 },
+}
+
 struct Entry {
     component: TypeId,
     type_name: &'static str,
@@ -220,6 +231,10 @@ struct Entry {
     /// Its fields a tool writes, not a person: editors don't show them
     /// ([`set_tool_fields`](ComponentRegistry::set_tool_fields)).
     tool_fields: Vec<String>,
+    /// What its fields' numbers mean, those marked.
+    marks: BTreeMap<String, FieldMark>,
+    /// Its icon in editors ([`set_icon`](ComponentRegistry::set_icon)).
+    icon: Option<String>,
 }
 
 /// What went wrong reading a component by name.
@@ -283,6 +298,16 @@ impl ComponentRegistry {
         registry.add_with_defaults::<crate::Server>("Server").expect("an empty registry");
         registry.add_with_defaults::<crate::PlayedBy>("PlayedBy").expect("an empty registry");
         registry.add_with_defaults::<crate::Disabled>("Disabled").expect("an empty registry");
+        let icons = [
+            ("Transform", "move"),
+            ("PrefabInstance", "extensions"),
+            ("Tags", "tag"),
+            ("Client", "vm"),
+            ("Server", "server"),
+            ("PlayedBy", "person"),
+            ("Disabled", "circle-slash"),
+        ];
+        registry.set_icons(&icons).expect("registered just now");
         registry.add_state::<crate::Jump>("Jump").expect("an empty registry");
         registry.state.insert("Animator".into(), SentType::of_animators());
         registry
@@ -369,6 +394,8 @@ impl ComponentRegistry {
             fields: crate::choices::field_names::<T>,
             defaults: None,
             tool_fields: Vec::new(),
+            marks: BTreeMap::new(),
+            icon: None,
         };
         self.by_name.insert(name.into(), entry);
         Ok(())
@@ -445,9 +472,76 @@ impl ComponentRegistry {
         Ok(())
     }
 
+    /// Give `name` an icon, shown beside it in editors (the scene editor's
+    /// Properties, and its *Add component*): one of VS Code's, by its name
+    /// there ([Codicons](https://microsoft.github.io/vscode-codicons/dist/codicon.html)).
+    /// Without one, or with a name the font lacks, it gets a plain one.
+    ///
+    /// ```
+    /// # use okami_ecs::{Component, ComponentRegistry};
+    /// # #[derive(Clone, serde::Deserialize, serde::Serialize)]
+    /// # struct Speed(f32);
+    /// # impl Component for Speed {}
+    /// # let mut registry = ComponentRegistry::new();
+    /// registry.add::<Speed>("Speed").unwrap();
+    /// registry.set_icon("Speed", "dashboard").unwrap();
+    /// ```
+    pub fn set_icon(&mut self, name: &str, icon: &str) -> Result<(), ComponentError> {
+        let entry = self.by_name.get_mut(name).ok_or_else(|| ComponentError::Unknown(name.into()))?;
+        entry.icon = Some(icon.to_owned());
+        Ok(())
+    }
+
+    /// [`set_icon`](Self::set_icon) for each `(name, icon)`.
+    pub fn set_icons(&mut self, icons: &[(&str, &str)]) -> Result<(), ComponentError> {
+        icons.iter().try_for_each(|(name, icon)| self.set_icon(name, icon))
+    }
+
+    /// `name`'s icon ([`set_icon`](Self::set_icon)), if it was given one.
+    pub fn icon(&self, name: &str) -> Option<&str> {
+        self.by_name.get(name)?.icon.as_deref()
+    }
+
     /// `name`'s fields a tool writes ([`set_tool_fields`](Self::set_tool_fields)).
     pub fn tool_fields(&self, name: &str) -> &[String] {
         self.by_name.get(name).map_or(&[], |entry| &entry.tool_fields)
+    }
+
+    /// Mark `name`'s field `field` as normally within `range` (`0.0..=1.0`):
+    /// the Timeline draws its animation as a curve between the two (a number not marked, between its
+    /// lowest and highest in the animation). A value
+    /// outside still loads. A setting in a table is `table.setting`.
+    pub fn set_range(&mut self, name: &str, field: &str, range: std::ops::RangeInclusive<f32>) -> Result<(), ComponentError> {
+        self.set_mark(name, field, FieldMark::Range { min: *range.start(), max: *range.end() })
+    }
+
+    /// Mark `name`'s field `field` (3 or 4 numbers) as a colour, linear: the
+    /// Timeline draws its animation as a gradient, and Properties a swatch.
+    /// (One with `color` in its name is taken for one unmarked.)
+    pub fn set_color(&mut self, name: &str, field: &str) -> Result<(), ComponentError> {
+        self.set_mark(name, field, FieldMark::Color)
+    }
+
+    /// Mark `name`'s field `field`: [`set_range`](Self::set_range), [`set_color`](Self::set_color).
+    pub fn set_mark(&mut self, name: &str, field: &str, mark: FieldMark) -> Result<(), ComponentError> {
+        let entry = self.by_name.get_mut(name).ok_or_else(|| ComponentError::Unknown(name.into()))?;
+        let invalid = |message: String| Err(ComponentError::Invalid { name: name.into(), message });
+        if let FieldMark::Range { min, max } = mark
+            && !(min.is_finite() && max.is_finite() && min < max)
+        {
+            return invalid(format!("`{field}`'s range {min}..={max} isn't from a number to a greater one"));
+        }
+        let (known, first) = ((entry.fields)(), field.split('.').next().unwrap_or(field));
+        if !known.is_empty() && !known.contains(&first) {
+            return invalid(format!("no field `{first}` to mark (it has {})", known.join(", ")));
+        }
+        entry.marks.insert(field.into(), mark);
+        Ok(())
+    }
+
+    /// `name`'s fields marked ([`set_mark`](Self::set_mark)).
+    pub fn marks(&self, name: &str) -> BTreeMap<String, FieldMark> {
+        self.by_name.get(name).map(|entry| entry.marks.clone()).unwrap_or_default()
     }
 
     /// `name`'s defaults ([`set_defaults`](Self::set_defaults)), in its
@@ -460,6 +554,12 @@ impl ComponentRegistry {
         let mut fields: Vec<(String, toml::Value)> = defaults.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
         fields.sort_by(|(a, _), (b, _)| place(a).cmp(&place(b)).then_with(|| a.cmp(b)));
         fields
+    }
+
+    /// Whether `name`'s defaults are known: with none in
+    /// [`defaults`](Self::defaults), that it has no fields.
+    pub fn has_defaults(&self, name: &str) -> bool {
+        self.by_name.get(name).is_some_and(|entry| entry.defaults.is_some())
     }
 
     pub fn contains(&self, name: &str) -> bool {

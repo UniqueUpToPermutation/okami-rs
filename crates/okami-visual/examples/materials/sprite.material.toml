@@ -20,7 +20,7 @@ tint = { text = "The texture times the sprite's colour (and alpha).", node = "te
 cut_out = { text = "Texels under cutoff alpha are discarded; 0 cuts nothing.", node = "cutoff" }
 
 [generators.sprite.outputs.material]
-kind = "material"
+op = "material"
 domain = "sprite"
 color   = { op = "append", a = { op = "mul", a = "texel.rgb", b = { op = "add", a = 1.0, b = "emissive" } }, b = "texel.a" }
 discard = { op = "lt", a = "texel.a", b = "cutoff" }

@@ -19,7 +19,7 @@ soft_ball = { text = "Brightest where the surface faces the camera: a soft ball 
 additive = { text = "Its energy is also its alpha: it fades out as it dies.", node = "output.material" }
 
 [generators.note_spark.outputs.material]
-kind = "material"
+op = "material"
 domain = "mesh"
 blend = "additive"
 color = { op = "append", a = "light", b = "energy" }

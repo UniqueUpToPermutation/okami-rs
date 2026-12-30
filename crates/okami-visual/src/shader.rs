@@ -22,7 +22,7 @@ use crate::{
     RenderContext, RenderError,
     backend::ShaderBackend,
     params::{ParamLayout, declares_struct},
-    skinned_mesh, sky, sprite, static_mesh, text,
+    post, skinned_mesh, sky, sprite, static_mesh, text,
 };
 
 /// Which fragment stage a pipeline draws a material's shader with
@@ -252,7 +252,7 @@ pub(crate) fn instance_group(kind: ShaderKind) -> Option<u32> {
     match kind {
         ShaderKind::Sky => None,
         ShaderKind::Mesh | ShaderKind::Sprite => Some(2),
-        ShaderKind::Skinned | ShaderKind::Text => Some(3),
+        ShaderKind::Skinned | ShaderKind::Text | ShaderKind::Post => Some(3),
     }
 }
 
@@ -261,10 +261,11 @@ pub(crate) fn instance_group(kind: ShaderKind) -> Option<u32> {
 /// placeholders for the `Material` / `Instance` structs it doesn't declare.
 /// A source without a `vs_main` (a material without a vertex graph) gets
 /// the kind's default vertex stage (`DEFAULT_VERTEX`: `struct VsOut` and
-/// `vs_main`); the sky's vertex stage is always its prelude's.
+/// `vs_main`); the sky's and an effect's vertex stage is always their prelude's.
 pub fn compose_shader(kind: ShaderKind, source: &str) -> String {
     match kind {
         ShaderKind::Sky => compose_with_structs(&[MATERIAL_WGSL, sky::PRELUDE], source, &["Material"]),
+        ShaderKind::Post => compose_with_structs(&[MATERIAL_WGSL, post::PRELUDE], source, &["Material", "Instance"]),
         _ => {
             let (prelude, vertex) = match kind {
                 ShaderKind::Mesh => (static_mesh::PRELUDE, static_mesh::DEFAULT_VERTEX),
@@ -319,8 +320,8 @@ pub(crate) fn build_shader(
 }
 
 /// The pipeline drawing `shader` with `blend` (and back faces too, if
-/// `double_sided`; sprites and text always are, the sky ignores both), as
-/// `variant`. A shader without the variants (the sky's, a hand-written
+/// `double_sided`; sprites and text always are, the sky and effects ignore both), as
+/// `variant`. A shader without the variants (the sky's, an effect's, a hand-written
 /// one) has only [`Variant::Main`]: asking for another is an error.
 pub(crate) fn pipeline(
     ctx: &RenderContext,
@@ -335,17 +336,18 @@ pub(crate) fn pipeline(
     if variant != Variant::Main && !shader.variants {
         return Err(RenderError::ShaderCompile {
             label: label.to_owned(),
-            message: format!("the shader has no {variant:?} variant (not made by the material compiler, or the sky)"),
+            message: format!("the shader has no {variant:?} variant (not made by the material compiler, the sky's or an effect's)"),
         });
     }
-    if shader.kind == ShaderKind::Sky {
+    if shader.kind.fullscreen() {
+        let sky = shader.kind == ShaderKind::Sky;
         return capture_errors(device, label, || {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
                 layout: Some(layout),
                 vertex: wgpu::VertexState {
                     module: &shader.module,
-                    entry_point: Some("sky_vs_main"),
+                    entry_point: Some(if sky { "sky_vs_main" } else { "post_vs_main" }),
                     compilation_options: Default::default(),
                     buffers: &[], // positions come from @builtin(vertex_index)
                 },
@@ -354,10 +356,11 @@ pub(crate) fn pipeline(
                     cull_mode: None,
                     ..Default::default()
                 },
-                // The pass has a depth buffer, so the pipeline must declare
+                // An effect's pass has no depth buffer (it reads it). The
+                // sky's has, so the pipeline must declare
                 // it, but the sky neither tests against nor writes depth:
                 // it is drawn first and everything else lands on top.
-                depth_stencil: Some(wgpu::DepthStencilState {
+                depth_stencil: sky.then(|| wgpu::DepthStencilState {
                     format: ctx.depth_format,
                     depth_write_enabled: Some(false),
                     depth_compare: Some(wgpu::CompareFunction::Always),
@@ -481,7 +484,7 @@ mod tests {
     /// Every variant of a compiled material links into a pipeline (the
     /// shared `vs_main` and `VsOut`, the instance's `entity`, the
     /// `okami_cutoff` override, the ID target), for every domain with them,
-    /// opaque and blended; the sky has only the main one.
+    /// opaque and blended; the sky and effects have only the main one.
     #[test]
     fn every_variant_of_a_compiled_material_builds() {
         let gpu = Gpu::new_blocking(Gpu::create_instance(), None).expect("this test needs a GPU adapter");
@@ -492,7 +495,7 @@ mod tests {
             let mut text = format!(
                 "domain = \"{kind}\"\n[parameters]\nalbedo = {{ type = \"texture\" }}\n[nodes]\ntap = {{ op = \"sample\", texture = \"albedo\", uv = \"uv\" }}\n[output]\ncolor = \"tap.xyz\"\n"
             );
-            if kind == ShaderKind::Sky {
+            if kind.fullscreen() {
                 text = format!("domain = \"{kind}\"\n[output]\ncolor = [0.2, 0.4, 0.8]\n");
             } else {
                 text.push_str("opacity = \"tap.w\"\ndiscard = { op = \"lt\", a = \"tap.x\", b = 0.1 }\n");
@@ -506,13 +509,13 @@ mod tests {
                 .unwrap_or_else(|e| panic!("{kind}: {:?}", e.iter().map(ToString::to_string).collect::<Vec<_>>()));
             let shader = build_shader(&ctx, kind, &format!("{kind}"), &compiled.wgsl)
                 .unwrap_or_else(|e| panic!("{kind}: {e}\n{}", compiled.wgsl));
-            assert_eq!(shader.variants, kind != ShaderKind::Sky, "{kind}");
+            assert_eq!(shader.variants, !kind.fullscreen(), "{kind}");
             assert!(build_shader(&ctx, kind, "alpha", &compile_alpha(kind)).is_ok(), "{kind}: a vec4 colour");
             for blend in [BlendMode::Opaque, BlendMode::Alpha] {
                 for variant in [Variant::Main, Variant::Coverage, Variant::Id] {
                     let built = pipeline(&ctx, &shader, blend, false, variant);
-                    if kind == ShaderKind::Sky && variant != Variant::Main {
-                        assert!(built.is_err(), "the sky has no {variant:?} variant");
+                    if kind.fullscreen() && variant != Variant::Main {
+                        assert!(built.is_err(), "{kind} has no {variant:?} variant");
                     } else {
                         built.unwrap_or_else(|e| panic!("{kind} {blend:?} {variant:?}: {e}\n{}", compiled.wgsl));
                     }

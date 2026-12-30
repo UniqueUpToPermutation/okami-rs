@@ -26,8 +26,8 @@ face and what material to use."
 4. **A collider by default**, from the solid's triangles. Opting faces out
    can come later.
 5. **Face brushes inline** in the scene file to start; named sets in
-   content later. *(Since 2026-12-30: a numbered palette on the `Csg`, its
-   children's faces numbers of it: [data-and-brushes](data-and-brushes.md)
+   content later. *(Since 2026-12-30: a numbered palette in the object's
+   `BrushSets`, its children's faces numbers of it: [data-and-brushes](data-and-brushes.md)
    §4. Examples below are as they're written now.)*
 6. **No nesting**: a primitive is a box or a wedge, never a CSG object.
 7. **Subtractions always after unions**, whatever the children's order
@@ -58,6 +58,7 @@ name = "room"
 translation = [0, 0, 0]
 [entity.Csg]
 brush = 1
+[entity.BrushSets]
 palette.1 = { type = "material", material = "materials/stone.material.toml" }
 palette.2 = { type = "material", material = "materials/grass.material.toml" }
 palette.3 = { type = "material", material = "materials/planks.material.toml", uv = { scale = 0.5 } }
@@ -91,8 +92,8 @@ parent = "room"
 # likewise, `brush` 3 at the face named "slope"
 ```
 
-- **`Csg`** (the object): `palette`, its face brushes by number; `brush`, the
-  number of every face that has none; `grid` (snap, default 1/64): what positions are rounded to before
+- **`Csg`** (the object): `brush`, the number of every face that has none, in
+  the `palette` of the `BrushSets` beside it, its face brushes by number; `grid` (snap, default 1/64): what positions are rounded to before
   CSG, so edits come out the same each time.
 - **A primitive**: `Csg { op }` (`union`, the default; `subtract`;
   `intersect`) and mesh data ([data-and-brushes](data-and-brushes.md) §2), a
@@ -375,7 +376,7 @@ Tangents from the projection, for normal maps.
   sent to content through `Outbox<LoadRequest<CollisionMesh>>`). It sits
   on its own entity under the object (`Collider { shape: Mesh, layers,
   mask }`, `CsgMade`), made again with the meshes.
-- `Csg` has `layers` (default: every one) and `mask` (default: the
+- `Csg` has `collision_layers` (default: every one) and `collision_mask` (default: the
   layers' row of the project's matrix), passed on to that `Collider`.
 - The object needs a scene above it (a `PrefabInstance` root), like any
   collider.
@@ -639,8 +640,13 @@ has `Hidden`. Editor state, never written to the file.
   that brush (its number in `FaceTopology`'s `brush`), one edit. Ctrl/Cmd-click on a tile
   takes its brush away (back to the object's). Dropping a material on a face still sets it. The selected
   face's brush is also edited in Properties (`Face: <name>`, step 5).
-- **The palette's tiles** for a CSG: the presets of the face brush sets
-  the object names (`Csg { sets = [...] }`, made in content: a
+- **The palette's tiles** for a CSG, *as built (2026-12-30;
+  [data-and-brushes](data-and-brushes.md) §4, "`BrushSets`")*: the built-in set
+  `material brushes` (the materials of the object's own palette; a material dropped
+  on a face joins them), then the brush sets the object names, each its
+  brushes of the set's types and the types, to begin another. *As first
+  thought, not built:* the presets of the face brush sets
+  the object names (`sets`, made in content: a
   generator's `face_brushes` output, each preset a name, a type and its
   properties, e.g. "stone floor" = `material` stone at `uv.scale` 2),
   else the game's face brush types (their defaults) and a `material` tile
@@ -714,7 +720,7 @@ faces.top = 1
    edit; `reshaped` written into the scene by the helper
    (split faces given their face's brush). Faces tilted: not yet.
 6. **Face brush sets in content:** the `face_brushes` output and
-   `Csg.sets`.
+   `BrushSets.sets` naming them.
 
 ### Later
 

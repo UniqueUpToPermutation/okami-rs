@@ -15,6 +15,12 @@ fn main() -> std::process::ExitCode {
     okami_ui::register(&mut registry);
     okami_content::register(&mut registry);
     okami_visual::register(&mut registry);
-    okami_sim::register(&mut registry);
+    // What the sim runs: okami's first person character, for scenes that place
+    // it, and your game's own blocks and components.
+    okami_sim::register_with_game(&mut registry, |game| {
+        okami_character::game(game)?;
+        Ok(())
+    });
+    okami_character::controllers(&mut registry);
     okami_editor::main(registry)
 }

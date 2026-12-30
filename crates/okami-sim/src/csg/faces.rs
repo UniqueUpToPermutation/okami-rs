@@ -32,7 +32,7 @@ use okami_visual::{
 use crate::{
     Collider, ColliderShape,
     brush::{
-        BrushMade, BrushOutputs, BrushSet, Cause, Data, DataChanges, DataDelta, Heard, ItemChange, Keeping, Made, MadeEntity, MadeKey, adopted,
+        BrushMade, BrushOutputs, BrushSet, BrushSets, Cause, Data, DataChanges, DataDelta, Heard, ItemChange, Keeping, Made, MadeEntity, MadeKey, adopted,
         data::{channel_values, walk},
     },
 };
@@ -57,28 +57,18 @@ type Adjacent = HashMap<FaceId, Vec<FaceId>>;
 #[derive(Debug, Clone)]
 pub struct FaceData {
     pub composite: CsgComposite,
-    /// The object's palette.
-    pub brushes: Arc<BrushSet<FaceBrush>>,
+    /// The palette of the object's [`BrushSets`].
+    pub brushes: Arc<BrushSet>,
     /// The number of the faces that have none.
     pub default: u32,
     /// Worked out when first asked for.
     adjacent: Arc<OnceLock<Adjacent>>,
 }
 
-impl Component for FaceData {
-    fn map_entities(&mut self, map: &mut dyn FnMut(Entity) -> Entity) {
-        self.composite.map_entities(map);
-    }
-}
-
 impl FaceData {
-    /// Of `csg`, its children combined into `composite`.
-    pub fn new(csg: &Csg, composite: CsgComposite) -> Self {
-        let mut brushes = BrushSet::default();
-        for (number, brush) in csg.palette.iter() {
-            brushes.set_with(number, brush.kind(), brush.clone());
-        }
-        Self { composite, brushes: Arc::new(brushes), default: csg.brush, adjacent: Arc::default() }
+    /// Of `csg` with `brushes`, its children combined into `composite`.
+    pub fn new(csg: &Csg, brushes: Option<&BrushSets>, composite: CsgComposite) -> Self {
+        Self { composite, brushes: brushes.map(|b| b.palette.clone()).unwrap_or_default(), default: csg.brush, adjacent: Arc::default() }
     }
 
     /// The number of `face`'s brush: its own, or the object's.
@@ -112,7 +102,7 @@ impl Data for Faces {
     type Properties = FaceBrush;
     const CHANGES: Tag<DataChanges<Self>> = Tag::named("okami_sim::csg::face_changes");
 
-    fn brushes(view: &FaceData) -> &BrushSet<FaceBrush> {
+    fn brushes(view: &FaceData) -> &BrushSet {
         &view.brushes
     }
 
@@ -221,6 +211,9 @@ fn same_ring(a: &[DVec3], b: &[DVec3]) -> bool {
     n == b.len() && (n == 0 || (0..n).any(|turn| (0..n).all(|i| close(a[i], b[(i + turn) % n]))))
 }
 
+/// What [`FaceKeeper`] reads of an object: its brushes, and what it's composed of.
+type Objects = (Csg, Option<BrushSets>, Option<CsgComposite>);
+
 /// Keeps every CSG object's faces ([`FaceData`]), and says which changed and
 /// which brushes that triggers (see the [module docs](self)): as a grid's
 /// [`DataKeeper`](crate::brush::DataKeeper), but of objects combined this very
@@ -229,10 +222,12 @@ fn same_ring(a: &[DVec3], b: &[DVec3]) -> bool {
 pub struct FaceKeeper {
     #[input]
     pub objects_changed: In<Changed<Csg>>,
+    #[input]
+    pub sets_changed: In<Changed<BrushSets>>,
     #[input(requests = COMPOSITES_MADE)]
     pub composed: In<CompositesMade>,
     #[input]
-    pub objects: In<Query<(Csg, Option<CsgComposite>)>>,
+    pub objects: In<Query<Objects>>,
     #[input]
     pub made: In<Query<(BrushMade,)>>,
     #[input]
@@ -250,6 +245,7 @@ impl FaceKeeper {
     pub fn new(types: &FaceBrushTypes) -> Self {
         Self {
             objects_changed: In::default(),
+            sets_changed: In::default(),
             composed: In::default(),
             objects: In::default(),
             made: In::default(),
@@ -265,7 +261,8 @@ impl FaceKeeper {
 impl Block for FaceKeeper {
     fn process(&mut self, io: &Io) {
         let composed = io.read(self.composed);
-        let sources: BTreeSet<Entity> = both(&io.read(self.objects_changed)).chain(composed.0.keys().copied()).collect();
+        let sources: BTreeSet<Entity> =
+            both(&io.read(self.objects_changed)).chain(both(&io.read(self.sets_changed))).chain(composed.0.keys().copied()).collect();
         let mut out = DataChanges::default();
         if !sources.is_empty() {
             let (objects, heard) = (io.read(self.objects), io.read(self.heard));
@@ -275,12 +272,12 @@ impl Block for FaceKeeper {
             for &source in &sources {
                 let adopted = adopted.contains(&source);
                 // As composed this step, else as the world has it.
-                let data = objects.get(source).and_then(|(csg, was)| {
+                let data = objects.get(source).and_then(|(csg, brushes, was)| {
                     let composite = match composed.0.get(&source) {
                         Some(composite) => composite.as_ref(),
                         None => was,
                     };
-                    Some(FaceData::new(csg, composite?.clone()))
+                    Some(FaceData::new(csg, brushes, composite?.clone()))
                 });
                 let Some(now) = data else {
                     self.keeping.gone(source, adopted, &mut out);
@@ -646,7 +643,7 @@ impl Block for CsgCollider {
         let (objects, heard, colliders) = (objects.view(), heard.view(), colliders.view());
         let key = MadeKey::AllFaces { brush: "collider".into() };
         let collider = |csg: &Csg, mesh| {
-            let collider = Collider { shape: ColliderShape::Mesh { mesh }, offset: Vec3::ZERO, layers: csg.layers, mask: csg.mask };
+            let collider = Collider { shape: ColliderShape::Mesh { mesh }, offset: Vec3::ZERO, layers: csg.collision_layers, mask: csg.collision_mask };
             vec![MadeEntity::new("collider").with(Transform::IDENTITY).with(collider)]
         };
         let mut made = io.write(self.made);
@@ -674,7 +671,7 @@ impl Block for CsgCollider {
         for &object in changed.set().iter().filter(|&object| !done.contains(object)) {
             let Some((csg,)) = objects.get(object) else { continue };
             let had = colliders.iter().find(|(_, (mark, _))| mark.grid == object && mark.key == key);
-            let Some((_, (_, had))) = had.filter(|(_, (_, had))| (had.layers, had.mask) != (csg.layers, csg.mask)) else { continue };
+            let Some((_, (_, had))) = had.filter(|(_, (_, had))| (had.layers, had.mask) != (csg.collision_layers, csg.collision_mask)) else { continue };
             if let ColliderShape::Mesh { mesh } = &had.shape {
                 made.push(Made { grid: object, key: key.clone(), entities: collider(csg, mesh.clone()) });
             }

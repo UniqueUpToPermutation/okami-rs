@@ -9,11 +9,11 @@ use okami_ecs::{Assets, Disabled, Entity, ParentQuery, Query};
 
 use super::ParticleBackend;
 use crate::{
-    EmitterQuery, GlobalsQuery, MaterialBackend, RenderContext,
+    EmitterQuery, GlobalsQuery, MaterialBackend, RenderContext, SortOffsetQuery,
     draws::DrawList,
     TimeFrom,
     frame::{FRAME, FrameInfo, LONGEST_STEP},
-    instancing::ViewRanges,
+    instancing::{SortPoint, ViewRanges, farthest_first},
     sprite::INSTANCE_SIZE,
     visibility::{VISIBLE, Visible},
 };
@@ -59,7 +59,8 @@ const PARTICLE_SIZE: u64 = 64;
 /// particles'), so there's no list of free ones to keep. One compute pass
 /// runs each effect's shader (its `start` and `update`, `step.wgsl`): it sets
 /// up the newborn, moves the rest and writes each as a sprite's instance,
-/// drawn with the effect's `sprite` material, oldest first; the emitters blended ones last, back to front. Output `list`
+/// drawn with the effect's `sprite` material, oldest first; blended emitters
+/// as wholes, back to front for each camera. Output `list`
 /// (tag [`PARTICLE_DRAWS`]). They move by their scene's time: not at all
 /// while it stands; or by the renderer's own clock
 /// ([`TimeFrom::Renderer`]: a scene being edited), where an effect that is
@@ -86,6 +87,9 @@ pub struct ParticlePrep {
     pub materials: In<Assets<MaterialBackend>>,
     #[input]
     pub systems: In<Assets<ParticleBackend>>,
+    /// What's moved in the transparent pass's order.
+    #[input]
+    pub offsets: In<SortOffsetQuery>,
     #[output(provides = PARTICLE_DRAWS)]
     pub list: Out<DrawList>,
     /// Each emitter's particles. Only a picture: nothing of the game's.
@@ -286,13 +290,15 @@ impl Block for ParticlePrep {
         let systems = systems.view();
         let (globals, parents, materials) = (globals.view(), parents.view(), materials.view());
         let visible = io.read(self.visible);
+        let offsets = io.read(self.offsets);
+        let offsets = offsets.view();
 
         let mut encoder = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("particles") });
         let mut pass =
             encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("particles"), timestamp_writes: None });
         // Particles copied into bigger rings, before the pass moves them.
         let mut copies: Option<wgpu::CommandEncoder> = None;
-        // Those to draw: blended, how far away, whose, in which frustums.
+        // Those to draw: blended, where, whose, in which frustums.
         let mut drawn = Vec::new();
         let (mut params, mut settings) = (Vec::new(), Vec::new());
         let disabled = io.read(self.disabled);
@@ -376,17 +382,18 @@ impl Block for ParticlePrep {
 
             let seen = visible.mask(entity) & frame.camera_frustums();
             if seen != 0 {
-                let camera = frame.views[frame.frustums[seen.trailing_zeros() as usize].view].view;
-                drawn.push((material.blended(), camera.transform_point3(place).z, entity, seen, material));
+                let at = SortPoint { center: place, towards_camera: offsets.get(entity).map_or(0.0, |(o,)| o.towards_camera) };
+                drawn.push((material.blended(), at, entity, seen, material));
             }
         }
         drop(pass);
         // Before any pass that draws them: they wait for `list`.
         gpu.queue.submit(copies.into_iter().chain([encoder]).map(wgpu::CommandEncoder::finish));
 
-        // Opaque ones, then the blended, the farthest (lowest z) first.
-        drawn.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)).then(a.2.cmp(&b.2)));
-        for (_, _, entity, seen, material) in drawn {
+        drawn.sort_by_key(|&(blended, _, entity, ..)| (blended, entity)); // the same order every frame
+        // The blended ones' draws, for each camera: where, which, its instances.
+        let mut rings = Vec::new();
+        for (blended, at, entity, seen, material) in drawn {
             let emission = &self.emissions[&entity];
             list.pipeline(&material.pipelines);
             list.bind_group(1, &material.bind_group);
@@ -397,6 +404,19 @@ impl Block for ParticlePrep {
                 let mut ranges = ViewRanges::default();
                 (0..frame.frustums.len()).filter(|f| seen & (1 << f) != 0).for_each(|f| ranges.set(f, part.clone()));
                 list.draw(0..6, ranges);
+                if blended {
+                    rings.push((at, seen, part));
+                }
+            }
+        }
+        let mut order = Vec::new();
+        for frustum in frame.cameras() {
+            order.clear();
+            let sees = rings.iter().enumerate().filter(|(_, (_, seen, _))| seen & (1 << frustum) != 0);
+            order.extend(sees.map(|(i, (at, ..))| (at.depth(frame, frustum), i)));
+            order.sort_by(|a, b| farthest_first(a.0, b.0));
+            for &(depth, i) in &order {
+                list.blended_run(frustum, depth, i, rings[i].2.clone());
             }
         }
     }

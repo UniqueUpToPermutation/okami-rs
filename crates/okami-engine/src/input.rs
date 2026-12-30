@@ -29,7 +29,20 @@ pub const TEXT_INPUT: Tag<TextEvent> = Tag::named("okami_engine::input::text");
 pub const WINDOW_INPUT: Tag<WindowEvent> = Tag::named("okami_engine::input::window");
 /// Everything, in order.
 pub const ALL_INPUT: Tag<InputEvent> = Tag::named("okami_engine::input::events");
+/// The game asking for the mouse ([`CursorCapture`]), mailed when it changes to
+/// whoever has the window: `#[outbox(requests = CURSOR_CAPTURE)]`.
+pub const CURSOR_CAPTURE: Tag<CursorCapture> = Tag::named("okami_engine::input::cursor_capture");
 /// Everything of this step, in order, **within the workstream that has the
 /// input**: what a controller there reads
 /// (`#[input(requests = WINDOW_EVENTS)] events: In<Vec<InputEvent>>`).
 pub const WINDOW_EVENTS: Tag<Vec<InputEvent>> = Tag::named("okami_engine::input::step");
+
+/// Whether the game wants the cursor captured: hidden and held where it is, the
+/// mouse heard as [`PointerEventKind::Motion`](okami_core::PointerEventKind::Motion)
+/// (a first person camera).
+///
+/// It's a wish: the player can always have their cursor back (Escape, or
+/// switching to another window), and a click in the window captures it again. A
+/// browser captures only on a click.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct CursorCapture(pub bool);

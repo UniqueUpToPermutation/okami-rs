@@ -145,9 +145,7 @@ pub fn play_workstream(settings: &SimSettings, ecs: &Ecs, mut parallel: SimParal
         .with_editor_blocks(parallel.editor_blocks().to_vec())
         .with_voxel_kinds(parallel.voxels().kinds().map(|k| k.to_string()).collect())
         .with_voxel_icons(parallel.voxels().icons().map(|(k, icon)| (k.to_string(), icon.clone())).collect())
-        .with_voxel_sets(
-            parallel.voxels().sets().map(|(set, kinds)| (set.to_string(), kinds.iter().map(|k| k.to_string()).collect())).collect(),
-        );
+        .with_voxel_sets(parallel.voxels().sets().collect());
     crate::blocks::build(ecs, begin, "await play", parallel, PlayPublish::default())
 }
 
@@ -193,8 +191,8 @@ pub struct AwaitPlay {
     voxel_kinds: Vec<String>,
     /// Their icons, for the palette (those that have one).
     voxel_icons: Vec<(String, crate::brush::BrushIcon)>,
-    /// The brush sets: each its name and brush types.
-    voxel_sets: Vec<(String, Vec<String>)>,
+    /// The brush sets.
+    voxel_sets: Vec<crate::brush::BrushSetInfo>,
 }
 
 impl AwaitPlay {
@@ -240,14 +238,13 @@ impl AwaitPlay {
         &self.voxel_icons
     }
 
-    fn with_voxel_sets(mut self, sets: Vec<(String, Vec<String>)>) -> Self {
+    fn with_voxel_sets(mut self, sets: Vec<crate::brush::BrushSetInfo>) -> Self {
         self.voxel_sets = sets;
         self
     }
 
-    /// The game's brush sets, each its name and brush types (for the
-    /// editor's palette and paint tool).
-    pub fn voxel_sets(&self) -> &[(String, Vec<String>)] {
+    /// The game's brush sets (for the editor's palette and paint tool).
+    pub fn voxel_sets(&self) -> &[crate::brush::BrushSetInfo] {
         &self.voxel_sets
     }
 
@@ -328,7 +325,7 @@ impl okami_block::Block for AwaitPlay {
 }
 
 /// Every camera: its lens, and where it is.
-type Cameras = Query<(Camera, Option<WorldTransform>, Option<Transform>)>;
+type Cameras = Query<(Camera, Option<WorldTransform>, Option<Transform>, Option<okami_visual::View>)>;
 
 /// The scene editor's view during Play, in the played world: the editor's
 /// camera (the one with the [`View`](okami_visual::View), showing the
@@ -361,6 +358,10 @@ impl okami_block::Block for FollowEditorView {
         let (lens, transform) = match look {
             EditorLook::At { camera, transform } => (camera, transform),
             EditorLook::Through(scene) => {
+                // The one the game itself looks through, if it chose
+                // (`View`: a player's own), as in its window.
+                let chosen = |(_, (_, _, _, view)): &(_, (_, _, _, Option<&okami_visual::View>))| view.is_some_and(|v| v.target == okami_visual::MAIN_TARGET);
+                let scene = cameras.iter().filter(|(e, _)| *e != editor).find(chosen).map_or(scene, |(e, _)| e);
                 let Some((camera, world, ..)) = cameras.get(scene) else { return };
                 let matrix = world.map_or(Mat4::IDENTITY, |w| w.matrix());
                 *io.write(self.scene_view) = Some(PlacedCamera::new(*camera, matrix));
@@ -368,7 +369,7 @@ impl okami_block::Block for FollowEditorView {
                 (*camera, Transform { translation, rotation, scale })
             }
         };
-        if let Some((now, _, placed)) = cameras.get(editor) {
+        if let Some((now, _, placed, _)) = cameras.get(editor) {
             if *now != lens {
                 io.write(self.lens).set(editor, lens);
             }

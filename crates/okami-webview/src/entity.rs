@@ -27,8 +27,10 @@
 //! follows the pointer); the scene editor sends the model again once the
 //! text has it.
 
-use egui::{Pos2, Rect, RichText, Ui};
-use okami_ui::{humanize, icons};
+use std::collections::BTreeMap;
+
+use egui::{Color32, Pos2, Rect, RichText, Ui};
+use okami_ui::{humanize, icons, spaced};
 
 use crate::{
     assets::{self, AssetRef, Listing},
@@ -53,6 +55,9 @@ pub struct EntityModel {
     pub entity: usize,
     #[serde(default)]
     pub name: Option<String>,
+    /// Its icon in the scene tree: a Codicon's name.
+    #[serde(default)]
+    pub icon: Option<String>,
     #[serde(default)]
     pub parent: Option<String>,
     #[serde(default)]
@@ -61,6 +66,9 @@ pub struct EntityModel {
     /// component*; empty until its helper has said).
     #[serde(default)]
     pub available: Vec<String>,
+    /// The components' icons, those given one: Codicon names.
+    #[serde(default)]
+    pub component_icons: BTreeMap<String, String>,
     /// The helper couldn't load the scene as it is (shown above).
     #[serde(default)]
     pub error: Option<String>,
@@ -115,6 +123,17 @@ pub struct ComponentModel {
     pub name: String,
     #[serde(default)]
     pub fields: Vec<Field>,
+    /// What to say when it has no `fields` to show ("8 points, ..."); empty:
+    /// it has nothing to set, so nothing's under its name.
+    #[serde(default)]
+    pub note: Option<String>,
+}
+
+impl ComponentModel {
+    /// Whether there's nothing under its name, not even something to say.
+    fn bare(&self) -> bool {
+        self.fields.is_empty() && self.note.as_deref() == Some("")
+    }
 }
 
 /// One value of a component.
@@ -128,6 +147,9 @@ pub struct Field {
     /// As written in the file.
     #[serde(default)]
     pub text: String,
+    /// Marked a colour (`ComponentRegistry::set_color`): a swatch, whatever its name.
+    #[serde(default)]
+    pub color: bool,
     /// The words it may take (an enum's, from the helper): a drop-down.
     #[serde(default)]
     pub choices: Vec<String>,
@@ -152,6 +174,9 @@ pub struct Field {
     /// extension adds them, from the helper's `layer_fields`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub layers: Option<crate::layers::LayerOptions>,
+    /// A field of brush sets: what there is to add (the extension adds it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brush_sets: Option<crate::brush_sets::SetOptions>,
 }
 
 impl Field {
@@ -167,6 +192,85 @@ impl Field {
             _ => false,
         }
     }
+}
+
+/// What a component's field holds, by the look of its value: the icon
+/// beside its name, here and in the Timeline.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FieldType {
+    Number,
+    Bool,
+    Text,
+    Color,
+    /// 2 to 4 numbers.
+    Vector,
+    /// One of some words.
+    Choice,
+    /// A file, or a generator's output.
+    Asset,
+    Layers,
+    List,
+    /// A table, or what can't be told.
+    Other,
+}
+
+impl FieldType {
+    /// `field`'s; `asset`: its text names one (which takes the listing to tell).
+    fn of(field: &Field, asset: bool) -> Self {
+        if field.layers.is_some() {
+            return Self::Layers;
+        }
+        if !field.choices.is_empty() {
+            return Self::Choice;
+        }
+        match &field.value {
+            Some(Value::Bool(_)) => Self::Bool,
+            Some(Value::Number(_)) => Self::Number,
+            Some(Value::String(_)) if asset => Self::Asset,
+            Some(Value::String(_)) => Self::Text,
+            Some(Value::Array(items)) if items.iter().all(Value::is_number) => Self::of_numbers(items.len(), field.color || is_color(&field.key)),
+            Some(Value::Array(_)) => Self::List,
+            _ if field.text.trim_start().starts_with('[') => Self::List,
+            _ => Self::Other,
+        }
+    }
+
+    /// `count` numbers', in a list; `color`: they're marked or called one.
+    pub(crate) fn of_numbers(count: usize, color: bool) -> Self {
+        match count {
+            3 | 4 if color => Self::Color,
+            2..=4 => Self::Vector,
+            _ => Self::List,
+        }
+    }
+
+    /// Its icon (a Codicon's name), and what it's called.
+    fn look(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Number => ("symbol-numeric", "Number"),
+            Self::Bool => ("symbol-boolean", "True or false"),
+            Self::Text => ("symbol-string", "Text"),
+            Self::Color => ("symbol-color", "Colour"),
+            Self::Vector => ("symbol-array", "Vector"),
+            Self::Choice => ("symbol-enum", "Choice"),
+            Self::Asset => ("symbol-file", "Asset"),
+            Self::Layers => ("layers", "Collision layers"),
+            Self::List => ("list-unordered", "List"),
+            Self::Other => ("symbol-field", "Value"),
+        }
+    }
+
+    pub(crate) fn icon(self) -> char {
+        icons::by_name(self.look().0).unwrap_or(PLAIN_ICON)
+    }
+}
+
+/// A field's icon before its name, as wide whatever it is; hovered, its type.
+fn type_icon(ui: &mut Ui, kind: FieldType) {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(TYPE_ICON, ui.spacing().interact_size.y), egui::Sense::hover());
+    let font = egui::FontId::proportional(13.0);
+    ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, kind.icon(), font, ui.visuals().weak_text_color());
+    response.on_hover_text(kind.look().1);
 }
 
 /// What the user changed.
@@ -338,7 +442,8 @@ impl EntityView {
 
     fn fields(&mut self, ui: &mut Ui, model: &EntityModel, assets: &mut AssetsAt<'_>) {
         let model = model.clone();
-        self.name_box(ui, &model);
+        self.title(ui, &model);
+        ui.add_space(3.0);
         ui.separator();
         if model.components.is_empty() {
             ui.weak("No components.");
@@ -355,18 +460,56 @@ impl EntityView {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = gap;
             self.add_behaviour(ui, &model, &behaviours, width);
-            self.add_component(ui, &components, width);
+            self.add_component(ui, &model, &components, width);
         });
     }
 
-    fn name_box(&mut self, ui: &mut Ui, model: &EntityModel) {
+    /// The entity's icon and name, in line with the components' below. A
+    /// title until it's pointed at (an outline) or clicked (a text box).
+    fn title(&mut self, ui: &mut Ui, model: &EntityModel) {
+        const PADDING: i8 = 4;
+        const OUTLINE: f32 = 1.0;
+        let id = ui.make_persistent_id("entity-name");
+        let (stroke, fill) = if ui.memory(|m| m.has_focus(id)) {
+            (ui.visuals().selection.stroke.color, ui.visuals().extreme_bg_color)
+        } else if ui.is_enabled() && ui.ctx().read_response(id).is_some_and(|last| last.hovered()) {
+            (ui.visuals().widgets.noninteractive.bg_stroke.color, Color32::TRANSPARENT)
+        } else {
+            (Color32::TRANSPARENT, Color32::TRANSPARENT)
+        };
+        // An outline is there always, seen or not: nothing moves.
+        let frame = egui::Frame::new().inner_margin(egui::Margin::symmetric(PADDING, 3)).corner_radius(3).stroke(egui::Stroke::new(OUTLINE, stroke)).fill(fill);
         let saved = model.name.clone().unwrap_or_default();
         let mut text = self.name.clone().unwrap_or_else(|| saved.clone());
+        let font = egui::FontId::proportional(18.0);
         let edit = egui::TextEdit::singleline(&mut text)
-            .font(egui::TextStyle::Heading)
+            .id(id)
+            .font(font.clone())
+            .text_color(ui.visuals().strong_text_color())
+            .frame(frame)
             .hint_text("(no name)")
             .desired_width(f32::INFINITY);
-        let response = ui.add(edit).on_hover_text("The entity's name (children name their parent by it)");
+        let icon = model.icon.as_deref().and_then(icons::by_name).unwrap_or(PLAIN_ICON);
+        let size = egui::vec2(ui.available_width(), 30.0);
+        let row = ui.allocate_ui_with_layout(size, egui::Layout::left_to_right(egui::Align::Center), |ui| {
+            let gap = ui.spacing().item_spacing.x;
+            ui.spacing_mut().item_spacing.x = 0.0;
+            ui.add_space(ui.spacing().indent);
+            let color = ui.visuals().text_color();
+            let layout = |ui: &Ui, text: String, font| ui.painter().layout_no_wrap(text, font, color);
+            let icon = layout(ui, icon.to_string(), egui::TextStyle::Body.resolve(ui.style()));
+            let (place, _) = ui.allocate_exact_size(icon.size(), egui::Sense::hover());
+            ui.add_space((gap - f32::from(PADDING) - OUTLINE).max(0.0)); // the name itself a gap away
+            let name = edit.show(ui);
+            // The icon stands on the line the name's letters do: by what's drawn
+            // of it, a glyph's box having room under it. (Any letter's
+            // baseline: the name may be empty.)
+            let letter = layout(ui, "x".to_owned(), font);
+            let baseline = name.galley_pos.y + letter.rows.first().and_then(|r| r.glyphs.first()).map_or(0.0, |g| g.pos.y);
+            ui.painter().galley(egui::pos2(place.left(), baseline - icon.mesh_bounds.bottom()), icon, color);
+            name.response.response
+        });
+        let response = row.inner.on_hover_text("The entity's name (children name their parent by it)");
         if response.changed() || response.has_focus() {
             self.name = Some(text.clone());
         }
@@ -379,32 +522,50 @@ impl EntityView {
         }
     }
 
+    /// A component's name, its icon before it, and ✕ to remove it.
+    fn component_header(&mut self, ui: &mut Ui, component: &ComponentModel) {
+        let rust = self.model.as_ref().and_then(|m| m.rust_behaviours.iter().find(|b| b.name == component.name).cloned());
+        if let Some(rust) = &rust {
+            let (glyph, color) = assets::part_glyph(PartKind::Behaviour);
+            ui.label(RichText::new(glyph.to_string()).color(color)).on_hover_text("A behaviour, written in Rust");
+            ui.label(RichText::new(spaced(&component.name)).strong()).on_hover_text(if rust.doc.is_empty() { &rust.name } else { &rust.doc });
+            if !rust.type_name.is_empty() {
+                let (at, _) = ui.allocate_exact_size(egui::Vec2::splat(assets::OPEN_BUTTON), egui::Sense::hover());
+                if assets::open_button(ui, at, ui.scope_id().with("open-code"), "Open its code") {
+                    self.open = Some(OpenBehaviour::Rust(rust.type_name.clone()));
+                }
+            }
+        } else {
+            let icon = self.model.as_ref().map_or(PLAIN_ICON, |m| component_icon(m, &component.name));
+            ui.label(icon.to_string());
+            // A CSG face's section has the face's own name, as it is.
+            let name = if component.name.starts_with(FACE_SECTION) { component.name.clone() } else { spaced(&component.name) };
+            let label = ui.label(RichText::new(&name).strong());
+            if name != component.name {
+                label.on_hover_text(RichText::new(&component.name).monospace()); // as files write it
+            }
+        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let remove = ui.small_button(icons::CLOSE.to_string()).on_hover_text("Remove this component");
+            if remove.clicked() {
+                self.change(EntityChange::RemoveComponent { component: component.name.clone() });
+            }
+        });
+    }
+
     fn component(&mut self, ui: &mut Ui, component: &ComponentModel, assets: &mut AssetsAt<'_>) {
         let scene = self.model.as_ref().map(|m| m.scene.clone()).unwrap_or_default();
+        // Nothing to open: its name alone, where the others' are.
+        if component.bare() && component.name != "Behaviour" {
+            ui.horizontal(|ui| {
+                ui.add_space(ui.spacing().indent);
+                self.component_header(ui, component);
+            });
+            return;
+        }
         let id = ui.make_persistent_id(("component", &component.name));
         egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, true)
-            .show_header(ui, |ui| {
-                let rust = self.model.as_ref().and_then(|m| m.rust_behaviours.iter().find(|b| b.name == component.name).cloned());
-                if let Some(rust) = &rust {
-                    let (glyph, color) = assets::part_glyph(PartKind::Behaviour);
-                    ui.label(RichText::new(glyph.to_string()).color(color)).on_hover_text("A behaviour, written in Rust");
-                    ui.label(RichText::new(&component.name).strong()).on_hover_text(if rust.doc.is_empty() { &rust.name } else { &rust.doc });
-                    if !rust.type_name.is_empty() {
-                        let (at, _) = ui.allocate_exact_size(egui::Vec2::splat(assets::OPEN_BUTTON), egui::Sense::hover());
-                        if assets::open_button(ui, at, ui.scope_id().with("open-code"), "Open its code") {
-                            self.open = Some(OpenBehaviour::Rust(rust.type_name.clone()));
-                        }
-                    }
-                } else {
-                    ui.label(RichText::new(&component.name).strong());
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let remove = ui.small_button(icons::CLOSE.to_string()).on_hover_text("Remove this component");
-                    if remove.clicked() {
-                        self.change(EntityChange::RemoveComponent { component: component.name.clone() });
-                    }
-                });
-            })
+            .show_header(ui, |ui| self.component_header(ui, component))
             .body(|ui| {
                 // The behaviours it runs: a section of its own (when the table reads).
                 let runs = self.model.as_ref().and_then(|m| m.runs.clone());
@@ -415,10 +576,19 @@ impl EntityView {
                     return;
                 }
                 if component.fields.is_empty() {
-                    ui.weak("No values in the file (the component's defaults, if it has them, aren't known here).");
+                    let unknown = "Nothing set in the file, and its defaults aren't known.";
+                    ui.weak(component.note.as_deref().unwrap_or(unknown));
                 }
                 egui::Grid::new(("fields", &component.name)).num_columns(2).spacing([8.0, 4.0]).show(ui, |ui| {
                     for field in &component.fields {
+                        // A value naming an asset (a file, or a generator's
+                        // output) is a tile opening the picker, never text.
+                        let asset = match (&field.value, assets.listing) {
+                            (Some(Value::String(value)), Some(listing)) if AssetRef::of(value, listing, &scene).is_some() => {
+                                Some((value.clone(), listing))
+                            }
+                            _ => None,
+                        };
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 4.0;
                             if field.animatable() {
@@ -443,6 +613,7 @@ impl EntityView {
                             } else {
                                 ui.add_space(KEY_BUTTON + 4.0);
                             }
+                            type_icon(ui, FieldType::of(field, asset.is_some()));
                             let label = humanize(field.label.as_deref().unwrap_or(&field.key));
                             if let Some(warning) = &field.warning {
                                 let color = ui.visuals().warn_fg_color;
@@ -474,22 +645,20 @@ impl EntityView {
                                 }
                                 return;
                             }
-                            // A value naming an asset (a file, or a generator's
-                            // output) is a tile opening the picker, never text.
-                            let asset = match (&field.value, assets.listing) {
-                                (Some(Value::String(value)), Some(listing))
-                                    if AssetRef::of(value, listing, &scene).is_some() =>
-                                {
-                                    Some((value.clone(), listing))
+                            // Brush sets: a row each, to add and take away.
+                            if let Some(options) = &field.brush_sets {
+                                if let Some(value) = crate::brush_sets::sets_field(ui, field.value.as_ref(), options, assets.listing) {
+                                    let (component, key) = (component.name.clone(), field.key.clone());
+                                    self.change(EntityChange::Set { component, key, value });
                                 }
-                                _ => None,
-                            };
+                                return;
+                            }
                             // Collision layers: the project's, as checkboxes. A
                             // mask left out is its layers' row of the matrix.
                             if let Some(options) = &field.layers {
                                 let value = if field.default { None } else { field.value.as_ref() };
-                                let matrix = (field.key == "mask").then(|| {
-                                    let layers = component.fields.iter().find(|f| f.key == "layers" && !f.default);
+                                let matrix = crate::layers::layers_of_mask(&field.key).map(|key| {
+                                    let layers = component.fields.iter().find(|f| f.key == key && !f.default);
                                     options.row(layers.and_then(|f| f.value.as_ref()))
                                 });
                                 if let Some(value) = crate::layers::layers_field(ui, value, options, matrix.as_deref()) {
@@ -566,6 +735,21 @@ impl EntityView {
                 egui::Grid::new("variables").num_columns(2).spacing([8.0, 4.0]).show(ui, |ui| {
                     for variable in &graph.variables {
                         let own = run.values.get(&variable.key);
+                        let field = Field {
+                            key: variable.key.clone(),
+                            value: own.cloned().or_else(|| variable.value.clone()),
+                            // A number is written like the graph's (2.0, not 2).
+                            text: own.filter(|v| !v.is_number()).map_or_else(|| variable.text.clone(), |v| v.to_string()),
+                            color: false,
+                            choices: Vec::new(),
+                            animated: false,
+                            default: own.is_none(),
+                            inherited: false,
+                            label: None,
+                            warning: None,
+                            layers: None,
+                            brush_sets: None,
+                        };
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 4.0;
                             if own.is_some() {
@@ -574,28 +758,17 @@ impl EntityView {
                                     list[i].values.remove(&variable.key);
                                     next = Some(list);
                                 }
+                                type_icon(ui, FieldType::of(&field, false));
                                 ui.label(humanize(&variable.key)).on_hover_text(RichText::new(&variable.key).monospace());
                             } else {
                                 ui.add_space(KEY_BUTTON + 6.0);
+                                type_icon(ui, FieldType::of(&field, false));
                                 ui.label(RichText::new(humanize(&variable.key)).weak()).on_hover_ui(|ui| {
                                     ui.label(RichText::new(&variable.key).monospace());
                                     ui.label("The behaviour's starting value. Editing it gives this entity its own.");
                                 });
                             }
                         });
-                        let field = Field {
-                            key: variable.key.clone(),
-                            value: own.cloned().or_else(|| variable.value.clone()),
-                            // A number is written like the graph's (2.0, not 2).
-                            text: own.filter(|v| !v.is_number()).map_or_else(|| variable.text.clone(), |v| v.to_string()),
-                            choices: Vec::new(),
-                            animated: false,
-                            default: own.is_none(),
-                            inherited: false,
-                            label: None,
-                            warning: None,
-                            layers: None,
-                        };
                         ui.push_id(&variable.key, |ui| {
                             if let Some(value) = editor(ui, &field) {
                                 let mut list = runs.to_vec();
@@ -647,7 +820,7 @@ impl EntityView {
         }
     }
 
-    fn add_component(&mut self, ui: &mut Ui, offered: &[String], width: f32) {
+    fn add_component(&mut self, ui: &mut Ui, model: &EntityModel, offered: &[String], width: f32) {
         if offered.is_empty() {
             return;
         }
@@ -657,7 +830,7 @@ impl EntityView {
             ui.set_width(width.max(240.0));
             egui::ScrollArea::vertical().max_height(300.0).auto_shrink([false, true]).show(ui, |ui| {
                 for name in offered {
-                    if ui.selectable_label(false, name).clicked() {
+                    if ui.selectable_label(false, format!("{}  {}", component_icon(model, name), spaced(name))).clicked() {
                         picked = Some(name.clone());
                     }
                 }
@@ -667,6 +840,27 @@ impl EntityView {
             self.change(EntityChange::AddComponent { component });
         }
     }
+}
+
+/// What the section of a CSG face is called, before the face's name.
+const FACE_SECTION: &str = "Face: ";
+
+/// The icon of a component without one of its own (`symbol-misc`).
+pub(crate) const PLAIN_ICON: char = '\u{EB63}';
+
+/// The icon beside the component `name`: its own, else a plain one. The
+/// section of a CSG face (`Face: top`) has the faces', a graph's runs a behaviour's.
+fn component_icon(model: &EntityModel, name: &str) -> char {
+    if name == "Behaviour" {
+        return assets::part_glyph(PartKind::Behaviour).0;
+    }
+    let name = if name.starts_with(FACE_SECTION) { "FaceTopology" } else { name };
+    icon_of(&model.component_icons, name)
+}
+
+/// The icon `named` gives `name` (a Codicon's name), else a plain one.
+pub(crate) fn icon_of(named: &BTreeMap<String, String>, name: &str) -> char {
+    named.get(name).and_then(|icon| icons::by_name(icon)).unwrap_or(PLAIN_ICON)
 }
 
 /// The components `model`'s entity can be given: those it doesn't have, but behaviours, which have a
@@ -702,6 +896,8 @@ fn behaviours_offered(model: &EntityModel) -> Vec<Offered> {
 
 /// The key button's size.
 const KEY_BUTTON: f32 = 12.0;
+/// How wide a field's type icon is.
+const TYPE_ICON: f32 = 16.0;
 
 /// A diamond: filled when the field is animated, an outline when not.
 fn key_button(ui: &mut Ui, animated: bool) -> egui::Response {
@@ -731,6 +927,8 @@ fn choice(ui: &mut Ui, field: &Field) -> Option<Value> {
     let label = |word: &str| glyph(word).map_or_else(|| humanize(word), |g| format!("{g} {}", humanize(word)));
     let shown = match current {
         Some(word) if known => RichText::new(label(word)),
+        // Not chosen yet (a `Layer` just added): no mistake.
+        Some("") => RichText::new("Choose\u{2026}").weak(),
         Some(word) => RichText::new(format!("{} {word}", icons::WARNING)).color(ui.visuals().warn_fg_color),
         None => RichText::new(&field.text).weak(),
     };
@@ -772,7 +970,7 @@ fn editor(ui: &mut Ui, field: &Field) -> Option<Value> {
             let mut values: Vec<f64> = items.iter().map(|v| v.as_f64().unwrap_or(0.0)).collect();
             let mut changed = false;
             ui.horizontal(|ui| {
-                let color = is_color(&field.key) && values.len() >= 3;
+                let color = (field.color || is_color(&field.key)) && values.len() >= 3;
                 if color {
                     changed |= color_button(ui, &mut values);
                 }
@@ -812,7 +1010,7 @@ fn written_as_float(text: &str) -> bool {
 }
 
 /// `color`, `base_colour`, `tint_color`.
-fn is_color(key: &str) -> bool {
+pub(crate) fn is_color(key: &str) -> bool {
     let key = key.to_ascii_lowercase();
     key.contains("color") || key.contains("colour")
 }
@@ -1021,10 +1219,54 @@ mod tests {
         let changes = vec![EntityChange::AddComponent { component: "Door".into() }, EntityChange::Behaviours { runs: vec![run("lamp")] }];
         assert_eq!(view.take_changes(), Some((3, changes)));
         // One that can't be read here is left alone.
-        model.components.push(ComponentModel { name: "Behaviour".into(), fields: Vec::new() });
+        model.components.push(ComponentModel { name: "Behaviour".into(), fields: Vec::new(), note: None });
         assert_eq!(behaviours_offered(&model).len(), 1);
         model.runs = Some(vec![run("lamp")]);
         assert_eq!(behaviours_offered(&model).len(), 2, "the same graph again");
+    }
+
+    /// A field's icon is its type's, by its value; each type has one of its own.
+    #[test]
+    fn fields_have_their_types_icons() {
+        let of = |json: serde_json::Value| FieldType::of(&serde_json::from_value(json).unwrap(), false);
+        assert_eq!(of(serde_json::json!({ "key": "range", "value": 2.0 })), FieldType::Number);
+        assert_eq!(of(serde_json::json!({ "key": "on", "value": true })), FieldType::Bool);
+        assert_eq!(of(serde_json::json!({ "key": "at", "value": [0, 1, 2] })), FieldType::Vector);
+        assert_eq!(of(serde_json::json!({ "key": "tint_color", "value": [0, 1, 2] })), FieldType::Color);
+        assert_eq!(of(serde_json::json!({ "key": "glow", "value": [0, 1, 2, 1], "color": true })), FieldType::Color);
+        assert_eq!(of(serde_json::json!({ "key": "color", "value": [0, 1] })), FieldType::Vector);
+        assert_eq!(of(serde_json::json!({ "key": "cells", "value": [0, 1, 2, 3, 4] })), FieldType::List);
+        assert_eq!(of(serde_json::json!({ "key": "tags", "value": ["a"] })), FieldType::List);
+        assert_eq!(of(serde_json::json!({ "key": "sets", "text": "[{ a = 1 }]" })), FieldType::List);
+        assert_eq!(of(serde_json::json!({ "key": "side", "value": "left", "choices": ["left", "right"] })), FieldType::Choice);
+        assert_eq!(of(serde_json::json!({ "key": "params", "text": "{ a = 1 }" })), FieldType::Other);
+        let mesh: Field = serde_json::from_value(serde_json::json!({ "key": "mesh", "value": "a.glb" })).unwrap();
+        assert_eq!([false, true].map(|asset| FieldType::of(&mesh, asset)), [FieldType::Text, FieldType::Asset]);
+
+        use FieldType::*;
+        let all = [Number, Bool, Text, Color, Vector, Choice, Asset, Layers, List, Other];
+        let mut drawn: Vec<char> = all.iter().map(|t| icons::by_name(t.look().0).expect("in the font")).collect();
+        drawn.sort_unstable();
+        drawn.dedup();
+        assert_eq!(drawn.len(), all.len());
+    }
+
+    /// A component has its own icon; one with none, or with one the font
+    /// lacks, a plain one.
+    #[test]
+    fn components_have_icons() {
+        let model: EntityModel = serde_json::from_value(serde_json::json!({
+            "entity": 0,
+            "available": ["Camera", "Light", "Odd"],
+            "component_icons": { "Light": "lightbulb", "FaceTopology": "triangle-up", "Odd": "no-such-icon" },
+        }))
+        .unwrap();
+        let icon = |name| component_icon(&model, name);
+        assert_eq!(Some(PLAIN_ICON), icons::by_name("symbol-misc"));
+        assert_eq!(Some(icon("Light")), icons::by_name("lightbulb"));
+        assert_eq!(Some(icon("Face: top")), icons::by_name("triangle-up"));
+        assert_eq!(Some(icon("Behaviour")), icons::by_name("symbol-event"));
+        assert_eq!((icon("Camera"), icon("Odd")), (PLAIN_ICON, PLAIN_ICON));
     }
 
     /// The behaviours it runs come with the model and draw as their own

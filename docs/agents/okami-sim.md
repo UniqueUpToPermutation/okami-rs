@@ -110,7 +110,7 @@ black background while the scene loads).
   Option<String>`, `paused` (configure runs the game's setup, so its
   components are registered, and adds no workstream: the scene editor's
   helper), `play` (with `paused`: adds the `play` workstream instead,
-  below); `check()`: `deltas` ≥ 2, positive `max_dt`/`fixed_dt`,
+  below); `check()`: `deltas` ≥ 1, positive `max_dt`/`fixed_dt`,
   `scene` a content path), `SimModule` (`with_game(GameFn)`; configure
   loads the scene through `ContentPort::<Scene>::from_engine`, so
   **content must come before the sim**, an error otherwise; calls the
@@ -131,8 +131,9 @@ black background while the scene loads).
 
 ## How deltas circulate
 
-n = `deltas` (default 2, at least 2) deltas exist; the sim runs at most
-n − 1 steps ahead of the renderer.
+n = `deltas` (default 1; at least 2 when taking turns, without threads) deltas exist; the sim runs at most
+n − 1 steps ahead of the renderer. With 1, a step begins when the display is ready for its
+frame (`AwaitDisplay`, then `AwaitDeltas` gives back what it held), so it has the newest input.
 
 1. **`SimBegin` (Begin)** owns the `DRAWN` inbox (capacity n) and a
    pool of returned deltas (`#[state]`, so a rebuild loses none).
@@ -145,10 +146,9 @@ n − 1 steps ahead of the renderer.
      wait, so time counts from when the step really starts), clamped to
      `max_dt`, or `fixed_dt` if set; the first step's is 0. `time` is
      the sum of the `dt`s. Provided as `SIM_CLOCK`.
-   - **At most n − 1 deltas come back:** the render Begin
-     (`AwaitDeltas`) takes every delta that comes but keeps the newest
-     until the next arrives, returning the one it held. That's why n = 1
-     can't work. (The render module used to send a first delta of its
+   - **The newest delta comes back last:** the render Begin
+     (`AwaitDeltas`) keeps it until its next step begins, and gives it back before it waits
+     for another. (The render module used to send a first delta of its
      own, which came back too and had to be dropped here; since
      2026-12-02 its first step simply doesn't wait.)
 2. **Parallel:** database load (queries); `PrefabUploader` (scene
@@ -467,8 +467,8 @@ in the world from the next:
   (csg.md §3, "Islands").
 - `face keeper`, `face brushes`, `csg meshes`, `csg collider`: below.
 
-A face's brush is a number of its object's palette (`Csg::palette`,
-`FacePalette`, from 1), in the `brush` channel of its piece's faces, which the
+A face's brush is a number of its object's palette (`BrushSets::palette`,
+from 1), in the `brush` channel of its piece's faces, which the
 composite carries; `Composite::face_brush` reads it. 0 (or no channel) is the
 object's `Csg::brush`, 0 again the default material. A brush written where its
 number goes fails to load, saying where it belongs. Objects don't nest: a
@@ -484,7 +484,7 @@ The scene editor's picking, outlines and element editing read these too
 Brushes on an object's faces (`csg/faces.rs`) run as the grids' do:
 
 - `face keeper` (`FaceKeeper`, tag `Faces::CHANGES`): `Faces` is a `Data`, its
-  view `FaceData` (the composite, the palette as a `BrushSet<FaceBrush>`, the
+  view `FaceData` (the composite, its `BrushSets`' palette, the
   object's default number), its item a `FaceId` (the child's place, the
   face's number there; all its pieces). It uses the grids' `Keeping`, but takes
   composites from `COMPOSITES_MADE`, so all is in the step they're composed in.
@@ -492,7 +492,8 @@ Brushes on an object's faces (`csg/faces.rs`) run as the grids' do:
   value in a channel; `near` is the faces across an edge, by reach.
 - `face brushes` (`FaceBrushes`): runs the triggered ones: `material` (a look
   only), and the game's types (`Game::face_brush_type`: reach 1;
-  `face_brush_output`: any reach, may answer `FaceOutput::Keep`; kept in
+  `face_brush_output`: any reach, may answer `FaceOutput::Keep`; both give a
+  `FaceBrushType`, to put in brush sets with `.set("lamps")`; kept in
   `BrushTypes::faces`). A `Face` says why it runs (`change`), its
   `neighbours` and its channels' values (`value`). Entities go to the `brush spawner` as
   `Made` under `MadeKey::Face`; looks into `FaceLooks` on the object (tag
@@ -504,7 +505,7 @@ Brushes on an object's faces (`csg/faces.rs`) run as the grids' do:
   `ContentPort::from_fn` that queues the requests, then sent through the
   block's `Outbox<LoadRequest<Mesh>>`, so content passes them on to the renderer.
 - `csg collider` (`CsgCollider`): another, every face's triangles welded into
-  a `CollisionMesh` on one entity, on the `Csg`'s `layers`/`mask`; built again
+  a `CollisionMesh` on one entity, on the `Csg`'s `collision_layers`/`collision_mask`; built again
   only when a shape changed (other layers take the same mesh).
 
 What they make is marked `BrushMade`, its `grid` the object
@@ -575,8 +576,11 @@ chunk build call the grid `now` (was `voxels`). `Scene2D`
   both share; `encode`/`decode`: the binary base64 form, re-chunked when
   the file's `chunk` differs, broken text an error), and the
   `VoxelGrid` component (file form `VoxelGridFile`: `cell`, `chunk`,
-  `palette` with string keys, `cells`), registered as `VoxelGrid` and
-  marked `set_generates` (dumps write the made entities, not the grid).
+  `cells`), registered as `VoxelGrid` and
+  marked `set_generates` (dumps write the made entities, not the grid). `Painted<D>` (`PaintedVoxels`, `PaintedPixels`) is a grid with
+  its `BrushSets`: what brushes and chunk generators hear (`event.now`,
+  `chunk.now`: `kind_at(cell)`), and `Painted::of(&world, entity)` for anyone
+  else; it reads as the grid (`Deref`) and is no component.
 - `paint.rs`: `paint grids` (`PaintGrids`, beside `run behaviours`, which hands it the signals for grids): the signal
   `paint` (`GridSignal`, the engine's own, declared beside the game's) written into the grid's component. The keeper hears
   in the next step. One that isn't shared is refused while playing together.
@@ -587,14 +591,18 @@ chunk build call the grid `now` (was `voxels`). `Scene2D`
   (`ValueChanged`: `voxel_brush_fn`'s makes itself again) and tells those near.
   A chunk with values alone is a chunk generator's too (`Grid::chunks`). No signal sets
   one yet (`paint` is the brush number's): a block writes the grid.
-- `set.rs`: `BrushSet`, a `Brush` per nonzero number: a grid's `palette`.
+- `set.rs`: `BrushSet`, a `Brush` per nonzero number, and the component
+  `BrushSets` beside a grid or a `Csg`: `sets`, the brush sets the editor offers
+  (`allows`; none: every brush), and `palette`, a `BrushSet` whose entries are
+  a type's name or a `FaceBrush` table. `MATERIAL_BRUSHES` names the set every
+  CSG object has (never in `sets`).
 - `data.rs` ([data-and-brushes](../design/data-and-brushes.md) §3): the model, for
   any kind of data. `Data` (its component, items, set, `diff`, `near`, `key`;
   every `Dim` is one, in `dim.rs`), and `voxel keeper` / `pixel keeper`
   (`DataKeeper<D>`: a copy of each grid to hand out;
-  `Changed<VoxelGrid>` diffed, from what its brushes last heard (`Heard`, on the
+  `Changed<VoxelGrid>` and `Changed<BrushSets>` diffed, from what its brushes last heard (`Heard`, on the
   grid's entity), brushes by value (a renumbered palette changes
-  nothing; a new cell size places everything again); a `Trigger` for each item
+  nothing; a new cell size, or other content sets, makes everything again); a `Trigger` for each item
   changed: `Removed { by }` to the brush it had (by the palette it had it from),
   `Created` to the new, or `Changed` (the same brush, another value in a channel), then
   `Touched` to numbered items whose type's reach covers it (items
@@ -624,7 +632,7 @@ chunk build call the grid `now` (was `voxels`). `Scene2D`
   the module's `ContentPort<BrushLibrary>` (`BrushTypes::set_brush_sets`, from
   content); a grid's events wait in order while any of its sets is
   pending; a waiting `Create` whose cell has been painted over since is
-  dropped; a kind no set has, a type the game hasn't, properties that
+  dropped, as is one whose grid has other content sets since; a kind no set has, a type the game hasn't, properties that
   don't read: warned once, nothing made.
 - `made.rs`: `Made`/`MadeEntity` (descriptions), `BrushOutputs` (Marked,
   drained; `BrushOutputLinks`, late, links every block's `Out<BrushOutputs>` to

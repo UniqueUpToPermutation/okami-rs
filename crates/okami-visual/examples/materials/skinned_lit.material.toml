@@ -14,6 +14,6 @@ bands = { text = "Stripes along the length (10 over v), so the bending shows.", 
 rim_light = { text = "A rim of the draw's colour where the surface turns away.", node = "rim" }
 
 [generators.skinned_lit.outputs.material]
-kind = "material"
+op = "material"
 domain = "skinned"
 color = { op = "add", a = { op = "mul", a = { op = "mul", a = "vertex_color.rgb", b = "diffuse" }, b = "bands" }, b = { op = "mul", a = { op = "mul", a = "vertex_color.rgb", b = "rim" }, b = 0.6 } }

@@ -25,9 +25,11 @@ pub const PLAYER_LIMITS: std::ops::RangeInclusive<u32> = 1..=32;
 #[serde(deny_unknown_fields, default)]
 pub struct SimSettings {
     /// How many `RenderDelta`s circulate between sim and renderer:
-    /// the sim runs at most `deltas − 1` steps ahead. At least 2, because
-    /// the renderer keeps one (the newest it applied) until the next comes.
-    /// (No upper bound: the render inbox never drops a delta.) `worlds`,
+    /// the sim runs at most `deltas − 1` steps ahead. With 1, a step begins once the
+    /// display is ready for the frame it's for: the least lag, but the frame waits for the
+    /// step. With 2, the sim steps while the renderer draws the step before: a frame
+    /// more lag, for scenes whose steps are long. (Without threads they take
+    /// turns, and it's at least 2.) (No upper bound: the render inbox never drops a delta.) `worlds`,
     /// its old name, still works.
     #[serde(alias = "worlds")]
     pub deltas: usize,
@@ -79,7 +81,7 @@ pub struct SimSettings {
 impl Default for SimSettings {
     fn default() -> Self {
         Self {
-            deltas: 2,
+            deltas: 1,
             max_dt: 0.1,
             fixed_dt: None,
             server_tick_rate: 60.0,
@@ -104,11 +106,8 @@ impl SimSettings {
 
     /// Settings that make sense, or why not.
     pub fn check(&self) -> Result<(), String> {
-        if self.deltas < 2 {
-            return Err(format!(
-                "deltas must be at least 2 (the renderer keeps one until the next comes), not {}",
-                self.deltas
-            ));
+        if self.deltas < 1 {
+            return Err("deltas must be at least 1, not 0: the renderer would never hear of the scene".into());
         }
         if !(self.max_dt.is_finite() && self.max_dt > 0.0) {
             return Err(format!("max_dt must be a positive number of seconds, not {}", self.max_dt));
@@ -170,7 +169,7 @@ impl<'a> Game<'a> {
     }
 
     /// A voxel brush type (design/brushes.md §4): the cells painted with
-    /// `kind` (by a grid's palette) are its brushes, told what happens to
+    /// `kind` (by a grid's `BrushSets`) are its brushes, told what happens to
     /// them by the block `make` makes (it reads
     /// [`VOXEL_EVENTS`](crate::brush::VOXEL_EVENTS) and answers with
     /// descriptions in an `Out<BrushOutputs>`); it hears its neighbours'
@@ -273,6 +272,7 @@ impl<'a> Game<'a> {
     /// What it makes goes under the object, placed in its space, and is
     /// made again when the face, or one across an edge from it, changes
     /// (another reach: [`face_brush_output`](Self::face_brush_output)).
+    /// `.set("lamps")` puts it in a brush set of the scene editor's.
     ///
     /// ```ignore
     /// #[derive(serde::Deserialize, serde::Serialize, Default)]
@@ -286,9 +286,9 @@ impl<'a> Game<'a> {
         &mut self,
         name: &str,
         make: impl Fn(&P, &crate::csg::Face<'_>) -> crate::csg::FaceMade + Send + Sync + 'static,
-    ) -> &mut Self {
+    ) -> crate::csg::FaceBrushType<'_> {
         self.voxels.faces.add::<P>(name, make);
-        self
+        self.voxels.faces.face_type(name)
     }
 
     /// A face brush type run when a face within `reach` edges of its own
@@ -302,9 +302,9 @@ impl<'a> Game<'a> {
         name: &str,
         reach: u32,
         run: impl Fn(&P, &crate::csg::Face<'_>) -> crate::csg::FaceOutput + Send + Sync + 'static,
-    ) -> &mut Self {
+    ) -> crate::csg::FaceBrushType<'_> {
         self.voxels.faces.add_output::<P>(name, reach, run);
-        self
+        self.voxels.faces.face_type(name)
     }
 
     /// A point brush type (`[entity.PointBrushes]`: [`elements`](crate::brush::elements)):
@@ -477,6 +477,7 @@ impl Module for SimModule {
             }
         };
         let ecs = okami_ecs::Ecs::new();
+        let takes_turns = cx.takes_turns();
         let mut game = Game {
             cx,
             ecs: ecs.clone(),
@@ -520,7 +521,12 @@ impl Module for SimModule {
             .with_game(game.blocks.iter().map(crate::BlockFactory::make))
             .with_behaviour_blocks(game.behaviour_blocks)
             .with_voxels(game.voxels);
-        let workstream = crate::workstream_with_parallel(&self.settings, &ecs, parallel)?;
+        let mut settings = self.settings.clone();
+        if takes_turns {
+            // The renderer has one until its next turn, which comes after the sim's.
+            settings.deltas = settings.deltas.max(2);
+        }
+        let workstream = crate::workstream_with_parallel(&settings, &ecs, parallel)?;
         let id = cx.add_workstream(WORKSTREAM, workstream, Schedule::Turn(Stage::Simulate))?;
         cx.engine().set_icon(id, "globe")?;
         Ok(())

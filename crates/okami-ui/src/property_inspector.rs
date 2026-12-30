@@ -93,6 +93,26 @@ pub fn humanize(name: &str) -> String {
     }
 }
 
+/// A type's name in words: `MeshDraw` → `Mesh Draw`, `Collider2D` →
+/// `Collider 2D`, `HTTPServer` → `HTTP Server`.
+pub fn spaced(name: &str) -> String {
+    let chars: Vec<char> = name.chars().collect();
+    let mut words = String::with_capacity(name.len() + 4);
+    for (i, &c) in chars.iter().enumerate() {
+        let before = i.checked_sub(1).map(|i| chars[i]);
+        // A capital that starts a word: `S` in `HTTPServer`, not `D` in `2D`.
+        let starts = c.is_uppercase() && chars.get(i + 1).is_some_and(|next| next.is_lowercase());
+        let split = before.is_some_and(|before| {
+            (before.is_lowercase() && (c.is_uppercase() || c.is_numeric())) || (starts && (before.is_uppercase() || before.is_numeric()))
+        });
+        if split {
+            words.push(' ');
+        }
+        words.push(c);
+    }
+    words
+}
+
 fn row(ui: &mut Ui, property: &Property<'_>, label_width: f32) -> Option<PropertyChange> {
     let schema = property.schema;
     let set_here = property.own.is_some();
@@ -325,6 +345,9 @@ mod tests {
         assert_eq!(humanize("max_size"), "Max size");
         assert_eq!(humanize("srgb"), "Srgb");
         assert_eq!(humanize(""), "");
+        let names = ["Transform", "MeshDraw", "Collider2D", "Scene2D", "PlayedBy", "PointBvh", "HTTPServer", "Level2Door", "Two Words", "door", "ÉtatÉté", ""];
+        let words = ["Transform", "Mesh Draw", "Collider 2D", "Scene 2D", "Played By", "Point Bvh", "HTTP Server", "Level 2 Door", "Two Words", "door", "État Été", ""];
+        assert_eq!(names.map(spaced), words);
     }
 
     /// Every editor draws, set or inherited, with matching and mismatched

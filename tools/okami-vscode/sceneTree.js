@@ -12,6 +12,7 @@
 
 const vscode = require("vscode");
 const sceneEditor = require("./sceneEditor");
+const { entityIcon } = require("./sceneModel");
 const { hierarchy, subtree, uniqueName } = require("./entityTree");
 
 const VIEW = "okami.scene";
@@ -128,9 +129,7 @@ function register(context, log) {
       // By name too: a rename makes a new item.
       item.id = `${index}:${label}`;
       item.tooltip = entity?.name === null ? `entity ${index + 1} (no name)` : label;
-      item.iconPath = new vscode.ThemeIcon(entity?.components.includes("Camera") ? "device-camera"
-        : entity?.components.includes("Light") ? "lightbulb"
-        : children.length ? "symbol-namespace" : "symbol-misc");
+      item.iconPath = new vscode.ThemeIcon(entityIcon(entity?.components ?? [], children.length > 0));
       item.contextValue = "sceneEntity";
       // Who shares it (okami-ecs `marks.rs`): what's under it goes by it too.
       const marks = [["Server", "server"], ["Client", "client"], ["Disabled", "disabled"]];

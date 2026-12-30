@@ -7,6 +7,7 @@
 
 mod between;
 mod editor;
+mod first_person;
 mod editor_helper;
 mod golden;
 mod scene_session;

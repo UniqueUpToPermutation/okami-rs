@@ -49,11 +49,12 @@ test("the prefabs placed lately first, then the others; never the scene itself",
 });
 
 test("a light, camera or grid is added where the click was, with its component", () => {
-  const flat = KINDS.flatMap((k) => k.items || [k]).filter((k) => !k.what.startsWith("csg_"));
+  const flat = KINDS.flatMap((k) => k.items || [k]).filter((k) => !k.what.startsWith("csg_") && k.what !== "first_person");
   for (const { what } of flat) {
     const own = components(added(ground(), { what, point: [1.23456, 0, -2] }));
     const component = { directional_light: "Light", point_light: "Light", camera: "Camera", voxel_grid: "VoxelGrid", pixel_grid: "PixelGrid" }[what];
     assert.ok(component in own, what);
+    assert.strictEqual("BrushSets" in own, component.endsWith("Grid"), what);
     assert.match(own.Transform, /^translation = \[1\.235, 0, -2\]/);
   }
   const point = [0, 0, 0];
@@ -68,13 +69,28 @@ test("a light, camera or grid is added where the click was, with its component",
   assert.ok("error" in addAt(ground(), { what: "dragon", point, file: "x" }));
 });
 
+test("the first person character: offered where the game has it, each for another player", () => {
+  const offered = (/** @type {string[]} */ has) => menu(os.tmpdir(), null, has).kinds.some((k) => "what" in k && k.what === "first_person");
+  assert.deepStrictEqual([offered(["Camera"]), offered(["FirstPerson"])], [false, true]);
+  const scene = ground();
+  const player = added(scene, { what: "first_person", point: [1, 0, 2] });
+  assert.deepStrictEqual([player.name, components(player)], ["player 1", {
+    Transform: "translation = [1, 0, 2]",
+    PrefabInstance: 'prefab = "engine:prefabs/first_person.prefab.toml"',
+    PlayedBy: "player = 1",
+    FirstPerson: "",
+  }]);
+  const second = added(scene, { what: "first_person", point: [0, 0, 0] });
+  assert.deepStrictEqual([second.name, components(second).PlayedBy], ["player 2", "player = 2"]);
+});
+
 test("CSG: an object with a box, and boxes and wedges added to the object clicked", () => {
   const flat = KINDS.flatMap((k) => k.items || [k]).map((k) => k.what);
   assert.deepStrictEqual(flat.filter((w) => w.startsWith("csg_")), ["csg_object", "csg_box", "csg_wedge"]);
   // An object where the click was, a unit box under it, sitting on the ground.
   const scene = ground();
   const object = added(scene, { what: "csg_object", point: [2, 0, -1] });
-  assert.deepStrictEqual([object.name, components(object)], ["csg object", { Transform: "translation = [2, 0, -1]", Csg: "" }]);
+  assert.deepStrictEqual([object.name, components(object)], ["csg object", { Transform: "translation = [2, 0, -1]", Csg: "", BrushSets: "" }]);
   const box = scene.entities.get(object.id + 1);
   assert.deepStrictEqual([box.name, box.parent], ["box", object.id]);
   const mesh = components(box);

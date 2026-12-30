@@ -84,6 +84,9 @@ test("Ctrl or Cmd pressed and let go with the pointer still: the pointer said ag
   await import(pathToFileURL(path.join(__dirname, "..", "media", "sceneView.js")).href);
   page.fire("window", "message", { data: { type: "event", event: { type: "ready", voxel_kinds: ["wall"] } } });
   page.fire("window", "message", { data: { type: "event", event: { type: "frame", width: 200, height: 100, jpeg: "" } } });
+  page.sent.length = 0;
+  page.fire("run", "click", {});
+  assert.deepStrictEqual(page.sent, [{ type: "run" }], "a window of its own: the extension starts it");
   // Brush mode on (as the page was left), but no grid selected: nothing painted, no badge.
   assert.strictEqual(page.byId("paint-mode").className, "", "no grid selected: no painting");
   assert.ok(!page.byId("paint-tools").classList.contains("on"));
@@ -237,4 +240,49 @@ test("Ctrl or Cmd pressed and let go with the pointer still: the pointer said ag
   page.sent.length = 0;
   key("keydown", "Control", true);
   assert.deepStrictEqual(pointers(), []);
+});
+
+test("a game that asks has the cursor after a click: the mouse as how far it moved, Ctrl as a key", async () => {
+  const page = fakePage();
+  const viewport = page.byId("viewport");
+  let asked = 0;
+  const ways = [];
+  // A system without the mouse's own movement refuses to give it.
+  viewport.requestPointerLock = (options) => {
+    asked += 1;
+    ways.push(options);
+    return options ? Promise.reject(Object.assign(new Error("no"), { name: "NotSupportedError" })) : Promise.resolve();
+  };
+  document.exitPointerLock = () => (document.pointerLockElement = null);
+  document.pointerLockElement = null;
+  // (Another copy of the page's script, for this page.)
+  await import(`${pathToFileURL(path.join(__dirname, "..", "media", "sceneView.js")).href}?captured`);
+  const event = (e) => page.fire("window", "message", { data: { type: "event", event: e } });
+  const commands = (type) => page.sent.filter((m) => m.command && m.command.type === type).map((m) => m.command);
+  const at = { clientX: 50, clientY: 40, button: 0, pointerId: 1, movementX: 3, movementY: -2 };
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
+  const ctrl = { key: "Control", code: "ControlLeft", ctrlKey: true, repeat: false, target: {}, preventDefault() {}, stopImmediatePropagation() {} };
+  event({ type: "playing", on: true });
+  page.fire("viewport", "pointerdown", at);
+  assert.strictEqual(asked, 0, "nobody asked for it");
+  page.sent.length = 0;
+
+  event({ type: "capture", on: true });
+  page.fire("viewport", "pointerdown", at);
+  assert.strictEqual(asked, 1);
+  await settle();
+  assert.deepStrictEqual(ways, [{ unadjustedMovement: true }, undefined], "the pointer's movement, if there's no other");
+  assert.deepStrictEqual(commands("pointer"), [], "that click takes the cursor, no more");
+  document.pointerLockElement = viewport;
+  page.fire("viewport", "pointermove", at);
+  page.fire("viewport", "pointermove", at);
+  await settle();
+  assert.deepStrictEqual(commands("motion"), [{ type: "motion", dx: 6, dy: -4 }], "a frame's moves at once");
+  assert.deepStrictEqual(commands("pointer"), []);
+  page.fire("window", "keydown", ctrl);
+  page.fire("window", "keydown", { ...ctrl, key: "w", code: "KeyW" });
+  assert.deepStrictEqual(commands("key").map((k) => k.key), ["ControlLeft", "KeyW"], "crouching forwards");
+
+  event({ type: "playing", on: false });
+  assert.strictEqual(document.pointerLockElement, null, "given back when the play stops");
 });

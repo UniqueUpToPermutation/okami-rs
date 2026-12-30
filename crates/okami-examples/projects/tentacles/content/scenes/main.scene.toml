@@ -161,7 +161,7 @@ sun_disc = { text = "How directly this pixel looks at the sun: 1 straight at it.
 sun_glow = { text = "A sharp disc (power 800) and a broad glow (power 8).", node = "glow" }
 
 [generators.sky.outputs.material]
-kind = "material"
+op = "material"
 domain = "sky"
 color = { op = "add", a = "base", b = { op = "mul", a = [1.0, 0.85, 0.6], b = "glow" } }
 
@@ -181,7 +181,7 @@ bands = { text = "Stripes along the length (10 over v), so the bending shows.", 
 rim_light = { text = "A rim of the draw's colour where the surface turns away.", node = "rim" }
 
 [generators.tentacle.outputs.material]
-kind = "material"
+op = "material"
 domain = "skinned"
 color = { op = "add", a = { op = "mul", a = { op = "mul", a = "vertex_color.rgb", b = "diffuse" }, b = "bands" }, b = { op = "mul", a = { op = "mul", a = "vertex_color.rgb", b = "rim" }, b = 0.6 } }
 
@@ -190,5 +190,4 @@ color = { op = "add", a = { op = "mul", a = { op = "mul", a = "vertex_color.rgb"
 # Skinned to the chain skeleton: the same joints and length.
 
 [generators.tube.outputs.mesh]
-kind = "mesh"
 value = { op = "tube", radius = 0.18, length = 3.0, joints = 10, around = 16, along = 40 }

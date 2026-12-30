@@ -79,8 +79,12 @@ window.addEventListener("message", (e) => {
       // Taken: the next may come (at most two are on their way).
       send({ type: "frame" });
       return;
+    case "capture":
+      setCapture(!!event.on);
+      return;
     // "loaded" and "error": the extension's (errors are notifications).
     case "playing":
+      if (!event.on) setCapture(false);
       showPlaying(!!event.on);
       return;
     case "camera":
@@ -93,6 +97,7 @@ window.addEventListener("message", (e) => {
         : "The scene has no camera to look through";
       return;
     case "stopped":
+      setCapture(false);
       showPlaying(false);
       through.classList.remove("on");
       through.disabled = true;
@@ -143,6 +148,46 @@ function pointer(kind, e, more = {}) {
   send({ type: "pointer", kind, x, y, button: BUTTONS[e.button] || "left", shift: e.shiftKey, ctrl, space: spaceHeld, alt: e.altKey, ...more });
 }
 
+// ---- the cursor, the played game's --------------------------------------------------
+//
+// A game that asks for it (a first person camera: the helper's `capture`)
+// gets the cursor at a click in the viewport: hidden and held (the page's
+// Pointer Lock, which wants a click), the mouse sent as how far it moved.
+// Escape gives it back (the browser's own doing: no key comes); a click
+// captures it again.
+
+/** The played game wants the cursor. */
+let wantsCursor = false;
+const captureHint = document.createElement("div");
+captureHint.className = "capture-hint";
+document.body.appendChild(captureHint);
+const captured = () => document.pointerLockElement === viewport;
+function showCaptureHint() {
+  captureHint.style.display = wantsCursor && !captured() ? "block" : "none";
+  captureHint.textContent = "Click to play with the mouse (Esc gives it back)";
+}
+/** @param {boolean} on */
+function setCapture(on) {
+  wantsCursor = on;
+  if (!on && captured()) document.exitPointerLock();
+  showCaptureHint();
+}
+document.addEventListener("pointerlockchange", showCaptureHint);
+/** How far the mouse moved since it was last sent. */
+let motion = { dx: 0, dy: 0 };
+let motionDue = false;
+/** @param {PointerEvent} e */
+function moveCaptured(e) {
+  motion = { dx: motion.dx + e.movementX, dy: motion.dy + e.movementY };
+  if (motionDue) return;
+  motionDue = true;
+  requestAnimationFrame(() => {
+    motionDue = false;
+    if (motion.dx || motion.dy) send({ type: "motion", ...motion });
+    motion = { dx: 0, dy: 0 };
+  });
+}
+
 /** A move waiting for the next animation frame (moves come faster than frames). */
 /** @type {PointerEvent | undefined} */
 let pendingMove;
@@ -156,7 +201,18 @@ let focusPress = false;
 let focusedAt = -Infinity;
 const FOCUS_CLICK_MS = 150;
 viewport.addEventListener("pointerdown", (e) => {
-  viewport.setPointerCapture(e.pointerId);
+  if (wantsCursor && !captured() && e.button === 0) {
+    // This click only takes the cursor: it's not the game's. (Refused, just
+    // after Escape: the next click may.)
+    // The mouse's own movement, not the pointer's sped up by the system; or that, where
+    // there's no other.
+    Promise.resolve(viewport.requestPointerLock({ unadjustedMovement: true }))
+      .catch((err) => (err && err.name === "NotSupportedError" ? viewport.requestPointerLock() : undefined))
+      .catch(() => {});
+    return;
+  }
+  // (Held, the pointer has no place to capture.)
+  if (!captured()) viewport.setPointerCapture(e.pointerId);
   const gettingFocus = !document.hasFocus() || performance.now() - focusedAt < FOCUS_CLICK_MS;
   if (paintingNow() && e.button === 0 && gettingFocus) {
     focusPress = true;
@@ -179,6 +235,7 @@ viewport.addEventListener("dblclick", (e) => {
 const unfocused = () => paintingNow() && !document.hasFocus();
 let leftUnfocused = false;
 viewport.addEventListener("pointermove", (e) => {
+  if (captured()) return moveCaptured(e);
   if (focusPress) return;
   if (unfocused()) {
     if (!leftUnfocused) pointer("leave", e);
@@ -465,14 +522,16 @@ for (const button of document.querySelectorAll("#modes button")) {
 }
 /**
  * While the scene plays, its keys are the game's: those with no Ctrl, Cmd or
- * Alt (VS Code's), and none typed in a step box. Let go ones always, so a key
+ * Alt (VS Code's), and none typed in a step box; with Ctrl too once it has the
+ * cursor, and Ctrl itself (crouching). Let go ones always, so a key
  * isn't left held. First, so no shortcut of the editor's below sees them.
  * @param {KeyboardEvent} e
  */
 function gameKey(e) {
   if (!play.classList.contains("on") || e.target instanceof HTMLInputElement) return;
   const pressed = e.type === "keydown";
-  if (pressed && (e.ctrlKey || e.metaKey || e.altKey)) return;
+  const ctrl = e.ctrlKey && e.key !== "Control" && !captured();
+  if (pressed && (ctrl || e.metaKey || e.altKey)) return;
   e.preventDefault();
   e.stopImmediatePropagation();
   send({ type: "key", key: e.code, pressed, repeat: e.repeat });
@@ -603,6 +662,9 @@ const dump = /** @type {HTMLButtonElement} */ (document.getElementById("dump"));
 dump.addEventListener("click", () => send({ type: "dump" }));
 play.addEventListener("click", () => send({ type: "play", on: !play.classList.contains("on") }));
 through.addEventListener("click", () => send({ type: "through", on: !through.classList.contains("on") }));
+const run = /** @type {HTMLButtonElement} */ (document.getElementById("run"));
+// (The extension's to do, not the helper's: it works with no helper running.)
+run.addEventListener("click", () => vscode.postMessage({ type: "run" }));
 restart.addEventListener("click", () => vscode.postMessage({ type: "restart" }));
 
 vscode.postMessage({ type: "ready" });

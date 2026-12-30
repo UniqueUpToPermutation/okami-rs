@@ -1,12 +1,12 @@
-//! Immediate-mode debug drawing in 3D (design/debug-draw.md): points,
-//! lines and triangles any block draws **anew every step**, gathered by
+//! Immediate-mode debug drawing (design/debug-draw.md): points, lines,
+//! triangles and text any block draws **anew every step**, gathered by
 //! one block and mailed to the renderer, never kept in the scene.
 //!
 //! ```text
 //!  sim Parallel:  game blocks ── Out<DebugDraw> ──┐  (linked by the late DebugDrawLinks)
 //!                                                 ▼
 //!                 CollectDebugDraw: drains them all into one ──DEBUG_DRAW──▶ render
-//!  render Begin:  AwaitDebugDraw: the newest, every step ─▶ Parallel: DebugPrep ─▶ ColorPass
+//!  render Begin:  AwaitDebugDraw: the newest, every step ─▶ Parallel: DebugPrep ─▶ HdrPasses
 //! ```
 //!
 //! A game block writes what it wants drawn this step:
@@ -16,14 +16,19 @@
 //! pub debug: Out<DebugDraw>,
 //! // in process:
 //! let mut debug = io.write(self.debug);
-//! debug.line(a, b, Vec4::new(1.0, 0.0, 0.0, 1.0));
-//! debug.on_top.point(target, 8.0, Vec4::ONE);
+//! let draw = debug.scene(scene);
+//! draw.line(a, b, Vec4::new(1.0, 0.0, 0.0, 1.0));
+//! draw.on_top.point(target, 8.0, Vec4::ONE);
+//! draw.text(target, "target", Vec4::ONE);
+//! draw.screen.text(Vec2::new(8.0, 8.0), format!("speed {speed:.1}"), Vec4::ONE);
 //! ```
 //!
 //! Lines and points are sized in screen pixels; colours are linear RGBA,
 //! blended by their alpha. The depth-tested layer hides behind what's
-//! drawn; [`on_top`](DebugDraw::on_top) shows through everything.
+//! drawn; [`on_top`](DebugDraw::on_top) shows through everything, and
+//! [`screen`](SceneDraw::screen) is text at a place on the screen, over it all.
 
+mod font;
 mod prep;
 mod renderer;
 
@@ -37,10 +42,10 @@ use okami_block::{
     Block, In, Inbox, InterfaceKind, Io, Mark, Marked, Merge, MergeMode, Out, Outbox, Phase, PortType, Ports, Registrar,
     Tag, Unlinked,
 };
-use glam::{Mat4, Vec3, Vec4};
+use glam::{Mat4, Vec2, Vec3, Vec4};
 
 pub use prep::DebugPrep;
-pub use renderer::{DEBUG_COLOR, DebugColorPass, DebugRenderer};
+pub use renderer::{DEBUG_COLOR, DebugBundles, DebugColorPass, DebugRenderer};
 
 /// The collected drawing of a step, mailed from [`CollectDebugDraw`] to
 /// the renderer's [`AwaitDebugDraw`].
@@ -50,6 +55,8 @@ pub const DEBUG_FRAME: Tag<DebugDraw> = Tag::named("okami_visual::render::debug_
 
 /// How wide a line is unless given (screen pixels).
 pub const LINE_WIDTH: f32 = 2.0;
+/// How big text is unless given (screen pixels per em: a line is a little more).
+pub const TEXT_SIZE: f32 = 16.0;
 /// Segments of a circle.
 const CIRCLE_SEGMENTS: usize = 48;
 
@@ -61,24 +68,53 @@ const CIRCLE_SEGMENTS: usize = 48;
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct DebugDraw {
     /// Each scene's (by its root).
-    scenes: Vec<(okami_ecs::Entity, SceneDraw)>,
+    scenes: Vec<(Scope, SceneDraw)>,
 }
 
 /// One scene's drawing: a depth-tested layer (`draw.line(..)`: through
-/// `Deref`, the usual one) and one drawn over everything (`on_top`).
+/// `Deref`, the usual one), one drawn over everything (`on_top`), and text
+/// at a place on the screen, over that (`screen`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SceneDraw {
     pub depth_tested: DebugLayer,
     pub on_top: DebugLayer,
+    pub screen: ScreenLayer,
 }
 
-/// Points, lines and triangles, as the GPU reads them.
+/// Text at places on the screen (of each view that draws the scene), over
+/// everything else.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ScreenLayer {
+    pub(crate) texts: Vec<DebugText>,
+}
+
+/// Something to say, and where.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DebugText {
+    pub text: String,
+    pub place: TextPlace,
+    pub color: Vec4,
+}
+
+/// Where a [`DebugText`] is, and how big an em of it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum TextPlace {
+    /// Above a point of the scene, facing the camera; `size` in pixels.
+    Label { at: Vec3, size: f32 },
+    /// Lying in the scene, `transform` placing its first baseline's start.
+    World { transform: Mat4, size: f32 },
+    /// Right and down of `at`, pixels from the top left; `size` in pixels.
+    Screen { at: Vec2, size: f32 },
+}
+
+/// Points, lines and triangles, as the GPU reads them, and text.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct DebugLayer {
     pub(crate) points: Vec<PointRaw>,
     pub(crate) lines: Vec<LineRaw>,
     /// Three per triangle.
     pub(crate) vertices: Vec<VertexRaw>,
+    pub(crate) texts: Vec<DebugText>,
 }
 
 #[repr(C)]
@@ -107,8 +143,13 @@ pub(crate) struct VertexRaw {
 }
 
 
-/// A layer of debug drawing and the scene whose views draw it.
-pub(crate) type ScopedLayer<'a> = (okami_ecs::Entity, &'a DebugLayer);
+/// Which views draw some debug drawing: those showing the scene, through
+/// the camera of the layer (empty: the first).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Scope {
+    pub scene: okami_ecs::Entity,
+    pub layer: String,
+}
 
 impl DebugDraw {
     pub fn is_empty(&self) -> bool {
@@ -123,48 +164,86 @@ impl DebugDraw {
     /// Move everything in `other` into this (`other` left empty, its memory
     /// kept).
     pub fn append(&mut self, other: &mut DebugDraw) {
-        for (scene, draw) in &mut other.scenes {
-            let into = self.scene(*scene);
+        for (scope, draw) in &mut other.scenes {
+            let into = self.layer(scope.scene, &scope.layer);
             into.depth_tested.append(&mut draw.depth_tested);
             into.on_top.append(&mut draw.on_top);
+            into.screen.texts.append(&mut draw.screen.texts);
         }
     }
 
     /// The drawing of the scene whose root is `scene`: the views showing it
     /// (or the whole world) draw it.
     pub fn scene(&mut self, scene: okami_ecs::Entity) -> &mut SceneDraw {
-        let at = match self.scenes.iter().position(|(s, _)| *s == scene) {
+        self.layer(scene, "")
+    }
+
+    /// The same, drawn as what's in the scene's layer `layer` is
+    /// ([`Layer`](crate::Layer); empty, the first): through its camera, and
+    /// hidden by what's in it, not by what's in others.
+    pub fn layer(&mut self, scene: okami_ecs::Entity, layer: &str) -> &mut SceneDraw {
+        let at = match self.scenes.iter().position(|(s, _)| s.scene == scene && s.layer == layer) {
             Some(at) => at,
             None => {
-                self.scenes.push((scene, SceneDraw::default()));
+                self.scenes.push((Scope { scene, layer: layer.to_owned() }, SceneDraw::default()));
                 self.scenes.len() - 1
             }
         };
         &mut self.scenes[at].1
     }
 
-    /// Each scene's drawing, by its root.
+    /// Each scene's drawing, by its root (one for each layer drawn in).
     pub fn scenes(&self) -> impl Iterator<Item = (okami_ecs::Entity, &SceneDraw)> {
-        self.scenes.iter().map(|(s, d)| (*s, d))
+        self.scenes.iter().map(|(s, d)| (s.scene, d))
     }
 
-    /// The layers, each with the scene whose views draw it: the
-    /// depth-tested ones first, then those on top.
-    pub(crate) fn scoped_layers(&self) -> (Vec<ScopedLayer<'_>>, Vec<ScopedLayer<'_>>) {
-        let depth = self.scenes.iter().map(|(s, d)| (*s, &d.depth_tested)).collect();
-        let top = self.scenes.iter().map(|(s, d)| (*s, &d.on_top)).collect();
-        (depth, top)
+    /// What's `on_top`, or what's depth-tested, and which views draw it.
+    pub(crate) fn scoped(&self, on_top: bool) -> impl Iterator<Item = (&Scope, &DebugLayer)> {
+        self.scenes.iter().map(move |(s, d)| (s, if on_top { &d.on_top } else { &d.depth_tested }))
+    }
+
+    /// The text on the screen, and which views draw it.
+    pub(crate) fn on_screen(&self) -> impl Iterator<Item = (&Scope, &ScreenLayer)> {
+        self.scenes.iter().map(|(s, d)| (s, &d.screen))
     }
 }
 
 impl SceneDraw {
     pub fn is_empty(&self) -> bool {
-        self.depth_tested.is_empty() && self.on_top.is_empty()
+        self.depth_tested.is_empty() && self.on_top.is_empty() && self.screen.is_empty()
     }
 
     pub fn clear(&mut self) {
         self.depth_tested.clear();
         self.on_top.clear();
+        self.screen.clear();
+    }
+}
+
+impl ScreenLayer {
+    pub fn is_empty(&self) -> bool {
+        self.texts.is_empty()
+    }
+
+    pub fn clear(&mut self) {
+        self.texts.clear();
+    }
+
+    /// `text` with its top left corner at `at`, in pixels from the
+    /// picture's top left. `\n` starts another line.
+    pub fn text(&mut self, at: Vec2, text: impl Into<String>, color: Vec4) -> &mut Self {
+        self.text_size(at, TEXT_SIZE, text, color)
+    }
+
+    /// [`text`](Self::text), `size` pixels per em.
+    pub fn text_size(&mut self, at: Vec2, size: f32, text: impl Into<String>, color: Vec4) -> &mut Self {
+        self.texts.push(DebugText { text: text.into(), place: TextPlace::Screen { at, size }, color });
+        self
+    }
+
+    /// What it says (for tests and tools).
+    pub fn texts(&self) -> &[DebugText] {
+        &self.texts
     }
 }
 
@@ -184,19 +263,21 @@ impl DerefMut for SceneDraw {
 
 impl DebugLayer {
     pub fn is_empty(&self) -> bool {
-        self.points.is_empty() && self.lines.is_empty() && self.vertices.is_empty()
+        self.points.is_empty() && self.lines.is_empty() && self.vertices.is_empty() && self.texts.is_empty()
     }
 
     pub fn clear(&mut self) {
         self.points.clear();
         self.lines.clear();
         self.vertices.clear();
+        self.texts.clear();
     }
 
     pub fn append(&mut self, other: &mut DebugLayer) {
         self.points.append(&mut other.points);
         self.lines.append(&mut other.lines);
         self.vertices.append(&mut other.vertices);
+        self.texts.append(&mut other.texts);
     }
 
     /// How many points, lines and triangles.
@@ -204,7 +285,6 @@ impl DebugLayer {
         (self.points.len(), self.lines.len(), self.vertices.len() / 3)
     }
 
-    /// A round dot `size` pixels across.
     /// Where the points are (for tests and tools: the GPU layout stays private).
     pub fn point_positions(&self) -> impl Iterator<Item = Vec3> + '_ {
         self.points.iter().map(|p| Vec3::from(p.position))
@@ -220,6 +300,32 @@ impl DebugLayer {
         self.vertices.iter().map(|v| Vec3::from(v.position))
     }
 
+    /// What it says (for tests and tools).
+    pub fn texts(&self) -> &[DebugText] {
+        &self.texts
+    }
+
+    /// `text` just above `at`, centred on it: the same size on the screen
+    /// however far, and always facing the camera. `\n` starts another line.
+    pub fn text(&mut self, at: Vec3, text: impl Into<String>, color: Vec4) -> &mut Self {
+        self.text_size(at, TEXT_SIZE, text, color)
+    }
+
+    /// [`text`](Self::text), `size` pixels per em.
+    pub fn text_size(&mut self, at: Vec3, size: f32, text: impl Into<String>, color: Vec4) -> &mut Self {
+        self.texts.push(DebugText { text: text.into(), place: TextPlace::Label { at, size }, color });
+        self
+    }
+
+    /// `text` lying in the scene, as a sign does, `size` of `transform`'s
+    /// units per em: it runs along its +X, +Y up, the first line's baseline
+    /// starting at its origin. Seen from both sides (mirrored from behind).
+    pub fn text_in_world(&mut self, transform: Mat4, size: f32, text: impl Into<String>, color: Vec4) -> &mut Self {
+        self.texts.push(DebugText { text: text.into(), place: TextPlace::World { transform, size }, color });
+        self
+    }
+
+    /// A round dot `size` pixels across.
     pub fn point(&mut self, at: Vec3, size: f32, color: Vec4) -> &mut Self {
         self.points.push(PointRaw { position: at.to_array(), size: size.max(0.0), color: color.to_array() });
         self
@@ -475,10 +581,13 @@ mod tests {
         all.scene(b).point(Vec3::Z, 4.0, Vec4::ONE);
         one.scene(a).line(Vec3::ZERO, Vec3::X, Vec4::ONE);
         one.scene(a).on_top.point(Vec3::Y, 4.0, Vec4::ONE);
+        one.scene(a).text(Vec3::Y, "up", Vec4::ONE);
+        one.scene(a).screen.text(Vec2::ZERO, "corner", Vec4::ONE);
         Merge::drain(&mut all, &mut one);
         assert!(one.is_empty());
         let a_draw = all.scene(a);
         assert_eq!((a_draw.counts(), a_draw.on_top.counts()), ((0, 1, 0), (1, 0, 0)));
+        assert_eq!((&*a_draw.texts()[0].text, &*a_draw.screen.texts()[0].text), ("up", "corner"));
         assert_eq!(all.scene(b).counts(), (1, 0, 0), "each scene's kept apart");
     }
 }

@@ -557,8 +557,9 @@ impl Block for DefaultScene {
 /// - A step starts once the renderer has fewer than `deltas` of the sim's
 ///   deltas. The first few start at once; after that, this parks the sim's
 ///   thread until an applied one comes back ([`DRAWN`]).
-/// - The renderer keeps the newest until the next comes, so the sim is at
-///   most `deltas − 1` steps ahead of what's drawn.
+/// - The renderer keeps the newest until the display is ready for another frame, so
+///   the sim is at most `deltas − 1` steps ahead of what's drawn: with 1, each step begins just
+///   before it's drawn, with the newest input.
 /// - A step is as long as the last one really took (at most `max_dt`),
 ///   measured after the wait; or `fixed_dt`, if it's set (for tests).
 ///

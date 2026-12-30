@@ -20,8 +20,8 @@ pub const ANIMATED: Tag<Vec<String>> = Tag::named("okami_visual::render::animate
 ///
 /// Of the views whose scene runs on the renderer's clock
 /// ([`TimeFrom::Renderer`](crate::TimeFrom)): those with an emitter whose
-/// effect is loaded, or that see something (or a sky) drawn with a material
-/// reading the time. Output `targets` (tag [`ANIMATED`]): their names.
+/// effect is loaded, or that see something (or a sky, or have an effect
+/// over the picture) drawn with a material reading the time. Output `targets` (tag [`ANIMATED`]): their names.
 /// Without such a scene (a game) it does nothing.
 #[derive(Ports, Default)]
 pub struct Animated {
@@ -89,7 +89,7 @@ impl Block for Animated {
         let seen = seen & live & bits(frame.frustums.len());
         for (v, view) in frame.views.iter().enumerate().filter(|(_, view)| view.live) {
             let sees = (0..frame.frustums.len()).any(|f| frame.frustums[f].view == v && seen & (1 << f) != 0);
-            if sees || view.sky.is_some_and(reads_time) {
+            if sees || view.sky.is_some_and(reads_time) || view.effects.iter().any(|e| reads_time(e.material)) {
                 targets.push(view.target.clone());
             }
         }

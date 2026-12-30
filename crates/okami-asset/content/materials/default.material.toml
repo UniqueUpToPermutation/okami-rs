@@ -14,6 +14,6 @@ what = { text = "The engine's default material: a purple and orange checker, for
 ambient = { text = "Never quite dark: a fifth of its colour on top.", node = "output.material.color" }
 
 [generators.default.outputs.material]
-kind = "material"
+op = "material"
 domain = "mesh"
 color = { op = "add", a = "lit.color", b = { op = "mul", a = "base", b = 0.2 } }

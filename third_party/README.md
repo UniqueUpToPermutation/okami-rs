@@ -6,6 +6,7 @@ files, and record here where each came from and what we changed.
 | Crate | Upstream | Licence | Changes |
 |---|---|---|---|
 | `codicons` (font, not a crate) | https://github.com/microsoft/vscode-codicons (npm `@vscode/codicons` 0.0.46-24) | CC BY 4.0 | None: `codicon.ttf` and `codicon.csv` as published. Used by `enso-ui`'s graph view; see its README. |
+| `hack` (font, not a crate) | https://github.com/source-foundry/Hack 3 (as in `epaint_default_fonts` 0.37.0) | MIT, Bitstream Vera | None. Debug text's font: baked into `crates/okami-visual/src/debug/font.bin`, by a test in `font.rs` beside it. |
 
 **Why vendor a crate?** enso pins egui 0.37 because egui-wgpu 0.37 uses
 wgpu 30, the renderer's version. Two egui versions can't share one UI, so

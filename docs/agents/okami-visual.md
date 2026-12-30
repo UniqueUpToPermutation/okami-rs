@@ -48,7 +48,7 @@ let root = runtime::root(&Ecs::new(), Target::offscreen(gpu, offscreen), Passes:
   `Param::checked(backend.material_params(), "name")` where a
   `ShaderBackend` is at hand (render side). Unknown names are ignored.
 - **Crate root**: the blocks (`Target`, `GpuUploader`, `Frame`, `SkyPrep`,
-  `MeshPrep`, `SkinnedPrep`, `SpritePrep`, `TextPrep`, `ColorPass`,
+  `MeshPrep`, `SkinnedPrep`, `SpritePrep`, `TextPrep`, `ColorPass`, `TransparentPass`, `HdrPasses`,
   `TonemapPass`, `RenderBegin`, `RenderParallel`, `Passes`), their tags (`CONTEXT`,
   `TARGET`, `SURFACE`, `FRAME`, `*_DRAWS`, `HDR`), the backends
   (`TextureBackend`, ..., `Backends`, `BackendDelta`), `RenderContext`,
@@ -69,21 +69,28 @@ let root = runtime::root(&Ecs::new(), Target::offscreen(gpu, offscreen), Passes:
 | `src/target.rs` | `AwaitDisplay` block (Begin, first: the window's surface and its next image) and `Target` block (Begin): makes the context, outputs this frame's `FrameTarget` (window: acquire, resize, Suboptimal/Lost/minimised; offscreen: the texture); `WindowSurface` (+ `open`), `OffscreenTarget` (`read_pixels`); tags `CONTEXT`, `TARGET`, `SURFACE` |
 | `src/uploader.rs` | `GpuUploader` block (Begin): 12 inboxes (`Loaded`/`Release` per kind), output `delta: Out<BackendDelta>`; builds backends; materials once their shader and textures are known, rebuilt when one is replaced; pipelines cached per (shader, blend, double-sided) |
 | `src/backend.rs` | The backends (components of the render ECS's asset section; `MeshBackend::bounds`, the mesh's `min`/`max`, for visibility), `Backends`, `BackendDelta`; `Pipelines` (a material's: the main pipeline, and the variants built the first time a pass asks, in `OnceLock`s; shared by materials with the same shader, blend and culling) |
-| `src/frame.rs` | `Frame` block (Parallel): globals uniform, lights uniform (from `LightQuery`), material params packed + uploaded when changed; `FrameInfo` (`views`: a `FrameView` per active view, its target, camera, globals, sky, lights and shadow cascades from its scene; `frustums`: every view's camera frustum then its cascades', `FrustumInfo`, up to `MAX_FRUSTUMS`); `FrameState` keeps GPU state per target; the renderer's own clock, which scenes with `TimeFrom::Renderer` go by (`FrameInfo::time`; design/particles.md, Whose clock); tag `FRAME` |
+| `src/frame.rs` | `Frame` block (Parallel): globals uniform, lights uniform (from `LightQuery`), material params packed + uploaded when changed; `FrameInfo` (`views`: a `FrameView` per active view, its target, camera, globals, sky, lights and shadow cascades from its scene; `frustums`: every view's cameras' (one per layer something in its scene is in: `FrameView::layers`), then its cascades', `FrustumInfo` (its layers' bits, view matrix, group 0), up to `MAX_FRUSTUMS`); `FrameState` keeps GPU state per target; the renderer's own clock, which scenes with `TimeFrom::Renderer` go by (`FrameInfo::time`; design/particles.md, Whose clock); tag `FRAME` |
 | `src/animated.rs` | `Animated` block: the targets of the views on the renderer's clock that would change by themselves (an emitter, or something seen whose material reads the time: `MaterialBackend::reads_time`, from its WGSL); tag `ANIMATED`. Does nothing without such a scene |
 | `src/particles/` | Particles (design/particles.md): `ParticleEmitter`, `ParticleBackend` (an effect's compute pipeline: its functions and `step.wgsl`, which writes sprite instances; its settings by name), `ParticlePrep` (births; the compute pass), `ParticleRenderer` (colour and ID passes) |
 | `src/visibility.rs` | Visibility (design/visibility.md): `VisibilitySettings` (`cull`, `show_bounds`, `show_tree`: for tests and examples, not in the config; through `Frame` into `FrameInfo::visibility`), `ShowBounds` block (each box, and the tree, as debug drawing, tag `BOUNDS_DRAW`, a second input of `DebugPrep`), `SceneBounds` (plain data: an `okami_geometry::DynamicTree<Entity>` of the world boxes of entities drawing meshes, sprites or text, entity → proxy and the `Source`s its box came from (a mesh, a font), entities waiting for one, every mesh's and font's fingerprint as last seen; `update(changed, assets, drawn)`, `drawn` an entity's `Drawn`: the union of its draws' boxes, or waiting), `BoundsTree` block (six `Changed<..>` (`WorldTransform`, `MeshDraw`, `SkinnedDraw`, `SpriteDraw`, `TextDraw`, `TextString`) + the four kinds' queries + mesh and font backends; keeps `SceneBounds` in its output, tag `BOUNDS`; `mesh_bounds` (skinned grown by `SKINNED_MARGIN`), `SpriteDraw::world_bounds`, `FontLayout::bounds`), `Visible` (a byte per entity index: `TRACKED` + a bit per view; an entity not in the tree is seen by every view), `Visibility` block (`FrameInfo::views` + `BOUNDS` → `Visible`, tag `VISIBLE`; the views' queries side by side on rayon), `MAIN_VIEW`, `cascade_view(i)`, `MAX_VIEWS` |
 | `src/draws.rs` | `DrawList`: a kind's draws as recorded commands (pipeline, bind groups 1+, buffers, draws), group 0 left to the pass; `replay(encoder, variant)` (a render pass or a bundle's encoder); `PassBundle` and `record` (a list as a bundle for one pass) (a material without the variant draws nothing); `covers_target` (the sky); `entity_id`; tags `SKY_DRAWS`..`TEXT_DRAWS`, `DEBUG_DRAWS`; `Command::Fixed` (a pipeline that isn't a material's: drawn by the main variant only) |
-| `src/debug/mod.rs` | Debug drawing (design/debug-draw.md): `DebugDraw` (only per scene: `scene(root)` → `SceneDraw`, layers `depth_tested`, `on_top`; drawn by the views showing that scene, or the whole world), `DebugLayer` (points, lines, triangles; aabb, box, frustum, axes, circle, sphere, grid), the raw GPU structs; `CollectDebugDraw` (the aggregator: a drained `In<DebugDraw>`, mailed to `DEBUG_DRAW` every step), `DebugDrawLinks` (late: links Parallel `Out<DebugDraw>`s to it), `AwaitDebugDraw` (render Begin: the newest drawing, tag `DEBUG_FRAME`) |
-| `src/debug/prep.rs`, `debug.wgsl` | `DebugPrep` (a prep block, `Passes::debug`): three growing vertex buffers, fixed pipelines (`DrawList::fixed_pipeline`: main variant only), per layer triangles → lines → points; the shader (screen-space line and point quads, antialiased) |
-| `src/id_pass.rs` | `Picks` block (Parallel): the `PickRequest`s in its inbox (tag `PICK`) as output `picks` (tag `PICKS`; left waiting while there's no frame). `IdPass` block: only with picks: every kind's ID bundle (`MESH_ID`..`TEXT_ID`), into its own `ID_FORMAT` image + depth (state, remade on resize); each request's square (`radius` around the pixel, clipped) copied back, mapped and waited for in the step (`map_and_wait`: for the callbacks themselves, not only `poll`, as another block's `submit` may be the one calling them; [dependency-notes](dependency-notes.md)); the nearest non-zero ID mapped to an entity through the draw queries; a `Picked { request, entity, region: IdRegion }` per request (outbox, tag `PICKED`). Requests wait while there's no frame |
-| `src/color_pass.rs` | `ColorPass` block (Parallel): one render pass into its own HDR image (`Rgba16Float`, state, with the depth buffer), playing each kind's colour bundle in draw order (debug drawing last), submit; output `hdr` (tag `HDR`) |
+| `src/debug/mod.rs` | Debug drawing (design/debug-draw.md): `DebugDraw` (only per scene: `scene(root)` → `SceneDraw`, layers `depth_tested`, `on_top`, and `screen`: 2D text; drawn by the views showing that scene, or the whole world), `DebugLayer` (points, lines, triangles, text; aabb, box, frustum, axes, circle, sphere, grid), the raw GPU structs; `CollectDebugDraw` (the aggregator: a drained `In<DebugDraw>`, mailed to `DEBUG_DRAW` every step), `DebugDrawLinks` (late: links Parallel `Out<DebugDraw>`s to it), `AwaitDebugDraw` (render Begin: the newest drawing, tag `DEBUG_FRAME`) |
+| `src/debug/font.rs`, `font.bin` | Debug text's own font (Hack), baked: `cargo test -p okami-visual bake_the_font -- --ignored` writes it again |
+| `src/debug/prep.rs`, `debug.wgsl`, `text.wgsl` | `DebugPrep` (a prep block, `Passes::debug`): four growing vertex buffers, fixed pipelines (`DrawList::fixed_pipeline`: main variant only), per layer triangles → lines → points → text, then the screen's text, over everything; the shaders (screen-space line and point quads, antialiased) |
+| `src/id_pass.rs` | `Picks` block (Parallel): the `PickRequest`s in its inbox (tag `PICK`) as output `picks` (tag `PICKS`; left waiting while there's no frame). `IdPass` block: only with picks: every kind's ID bundles (`MESH_ID`..`TEXT_ID`, `IdBundles`: opaque and blended apart), played as the stack's passes are (its layers' cameras and clears: what's seen on top is picked), into its own `ID_FORMAT` image + depth (state, remade on resize); each request's square (`radius` around the pixel, clipped) copied back, mapped and waited for in the step (`map_and_wait`: for the callbacks themselves, not only `poll`, as another block's `submit` may be the one calling them; [dependency-notes](dependency-notes.md)); the nearest non-zero ID mapped to an entity through the draw queries; a `Picked { request, entity, region: IdRegion }` per request (outbox, tag `PICKED`). Requests wait while there's no frame |
+| `src/stack.rs` | The project's stack of passes (design/render-stack.md §2): `RenderStack` (checked when made: `new`), `StackPass`, `Below`; `runs`: the passes shared out among as few GPU render passes as can be (a clear begins one) |
+| `src/layers.rs` | Layers (design/render-stack.md §3): the components `Layer { name }` (inherited, the nearest above) and `LayerCamera { layer, place }` (beside a `Camera`: that layer's, not the scene's; `place`: where the view is, or where its entity is); `Layers` (the project's, looked up by name: `of`, `mask`, `camera`), `seen_from` (which camera an entity is seen through: the editor's gizmo), `MAX_LAYERS` |
+| `src/color_pass.rs` | `ColorPass`, `TransparentPass` blocks (Parallel): one per entry of the stack; each gathers its layer's bundles, in draw order (the sky first in one that clears the picture), as `PassDraws` |
+| `src/hdr_passes.rs` | The blocks (Parallel) that play the stack's passes, by `steps` (each layer's depth-tested debug drawing after its last pass, all that's on top last) and `play`: `HdrPasses`, those before `post`, into its own HDR image (`Rgba16Float`, state, with the depth buffer; tag `HDR`); `DisplayPasses`, those after it and what's on top of everything, over the tone mapped image, with the same depth buffer |
+| `src/post/` | Post-processing (design/render-stack.md §5): `PostProcess` (`PostEffect`s: a material of the domain `post`, `after_tonemap`, `values`), `effects_of` (the nearest under a camera; `Frame` puts it on `FrameView::effects`), `PRELUDE` (`post_vs_main`, `PostIn`; group 2 the picture, 3 the effect's own values), `effects.rs`: the `PostEffects` block (Parallel), twice: over light, over the screen's colours; reads one image, draws into the other, in turns |
+| `src/merge_depth.rs`, `merge_depth.wgsl` | `MergeDepth` (`HdrPasses`' own): layers that clear the depth drawn with a buffer of their own where the depth is read later (effects), then stamped into the scene's, through its lens (`to_scene`: 2 × 2, from the two projections; `FrustumInfo::projection`) |
 | `src/kind_pass.rs` | `color_pass!` / `id_pass!`: define a kind's colour / ID pass sub-block and its tag (each records the kind's list with `draws::record` as a `PassBundle` for its pass's formats; the ID one only when `Picks` has requests) |
+| `src/transparent.rs` | `TransparentSort` block (Parallel): every kind's blended draws (`TransparentDraws`, tags `<KIND>_TRANSPARENT`, from `transparent_pass!` sub-blocks) merged back to front per camera (`merge`: a stable sort of stretches already sorted; ties in the kinds' order; neighbours of a batch one draw), recorded as a `PassBundle` (tag `TRANSPARENT`) for `TransparentPass` |
 | `src/shadow.rs`, `src/<kind>/renderer.rs` | Shadows (design/render-passes.md, "Shadows"): cascades (`splits` of the camera's view, `cascade`: the light's texel-snapped camera over a slice's sphere, its bias; `MAX_CASCADES`), `ShadowUniform` (every cascade's matrix, far end and bias), `draw_shadow` (a kind's list into each cascade's layer, `Variant::Shadow`), `clear_shadow` (by `Frame`, the layers in use); `<Kind>Renderer` (every kind): a composite of the kind's prep and a sub-block per pass it takes part in (`<Kind>ColorPass`, `<Kind>IdPass`, and for the mesh kinds `MeshShadow`/`SkinnedShadow`, tags `MESH_SHADOW`/`SKINNED_SHADOW`, which `ColorPass` requests) |
-| `src/tonemap.rs`, `src/tonemap.wgsl` | `TonemapPass` block (Parallel, last): a fullscreen triangle reading the HDR image a texel per pixel, times 2^`Camera.exposure`, through `Camera.tonemap` (`none` clips, `reinhard`, `aces`, `agx`, `uncharted2`: Hable's filmic curve, its 2x bias and 11.2 white point), then to the power 1/`Camera.gamma` (1: as tone mapped), into the target, sRGB-encoded by the target if it's an sRGB format, else by the shader; submit, present |
+| `src/tonemap.rs`, `src/tonemap.wgsl` | `TonemapPass` block (Parallel): a fullscreen triangle reading the HDR image a texel per pixel, times 2^`Camera.exposure`, through `Camera.tonemap` (`none` clips, `reinhard`, `aces`, `agx`, `uncharted2`: Hable's filmic curve, its 2x bias and 11.2 white point), then to the power 1/`Camera.gamma` (1: as tone mapped), into the target, sRGB-encoded by the target if it's an sRGB format, else by the shader; submit. In a view with something to draw after `post` (`FrameView::display`), into an image of its own instead (screen colours, linear, `HDR_FORMAT`). `Present` block (last): that image to the target, encoded; presents a window's texture |
 | `src/runtime.rs` | The `render` engine module (`register`, `RenderModule`, `RenderSettings`), startup block `OpenGpu`, `AwaitDeltas`, `RenderBegin`, `RenderParallel` + `Passes`, `RenderRoot`, `root`, `workstream`/`workstream_with`, `FRAME_DELTA`, `DRAWN` |
 | `src/ticks.rs` | A sim's fixed ticks: `Tick`, `TICKS`, `Playback` (which tick is shown when), how the camera, poses and time blend |
-| `src/scene.rs` | The scene as components (draws, `Pose`, `TextString`, `InstanceValues`, `RenderSceneGlobals` (time, clear colour), `Sky`, `Light`, `MaterialValues` by `(AssetKey, ParamName)`), `RenderSet`, `RenderDelta`, query aliases; `register_components` (scene files: `MeshDraw`, `SkinnedDraw`, `SpriteDraw`, `TextDraw`, `TextString`, `Pose`, `Camera`, `CullCamera`, `Sky`, `Light` by their names, serde with defaults as their `new`; `register` does it for the global registry) |
+| `src/scene.rs` | The scene as components (draws, `Pose`, `TextString`, `InstanceValues`, `RenderSceneGlobals` (time, clear colour), `Sky`, `Light`, `MaterialValues` by `(AssetKey, ParamName)`), `RenderSet`, `RenderDelta`, query aliases; `register_components` (scene files: `MeshDraw`, `SkinnedDraw`, `SpriteDraw`, `TextDraw`, `TextString`, `Pose`, `Camera`, `PostProcess`, `CullCamera`, `Sky`, `Light` by their names, serde with defaults as their `new`; `register` does it for the global registry) |
 | `src/params.rs` | `Param<T>` (`new`, `checked`)/`ParamType`/`ParamKind`/`ParamInfo`; `ParamName` interning, `ParamValue`, `ParamLayout` (naga reflection, `pack`, `write`) + tests |
 | `src/shader.rs` + `material.wgsl` | `GLOBALS_WGSL`, `MATERIAL_WGSL`, `compose`/`compose_with_structs`, `compose_shader(kind, source)` (pub: the whole module a shader compiles as), `reflect_params`, `capture_errors`, `build_shader(ctx, kind, label, source)`, `pipeline(ctx, shader, blend, double_sided, variant)`; `Variant` (`Main`, `Coverage`, `Id`), `ID_FORMAT` |
 | `src/instancing.rs` | `InstanceBatches`: sort by `BatchKey`, batch, instance vertex buffer + per-shader parameter segments (storage buffer, one bind group per segment); **per view** (design/visibility.md): `push(key, instance, views_mask, ..)` (a mask of 0: not pushed), `upload(gpu, views)` lays out a section of instances per view (copies share their parameter slot; one shared section when every instance is seen by every view), each `Batch::instances` a `ViewRanges` |
@@ -99,7 +106,12 @@ let root = runtime::root(&Ecs::new(), Target::offscreen(gpu, offscreen), Passes:
 | `src/*/vertex.wgsl` | Each kind's default vertex stage (`DEFAULT_VERTEX`: `struct VsOut`, `vs_main`), for materials without a vertex graph (M17) |
 | `src/light.rs` | `Light` (`LightKind::{Directional, Point}`, colour, intensity, range; scene files: `[entity.Light]`), `MAX_LIGHTS`, `GpuLight`/`LightsUniform` (`pack`: directional first, the first 16) |
 | `examples/debug_draw.rs` | Debug drawing beside a lit cube and ball: grid, axes, wire sphere and ring, a box on top seen through the cube, points and lines of several sizes, a see-through fan, a line through the near plane (`Example::debug`, sent every frame like a sim's aggregator) |
+| `examples/debug_text.rs` | Debug text: labels (hidden by the cube, on top of it), signs in the world, columns on the screen |
 | `examples/culling.rs` | Culling: 24 × 24 pillars, the camera in the middle, 4 cascades, a quarter turning, sprites (all three billboards, fixed ones spinning) and numbers (text) above some; `CullingExample<CULL, SHOW>`; tests: culling on/off pixel-identical, the camera's mesh and sprite instances (`Headless::mesh_instances`, `sprite_instances`) = what `Visible` says it sees, fewer glyphs (`glyph_instances`), `golden/culling.bounds.png` (the tree drawn) |
+| `examples/hud.rs` | A HUD (see-through panel, bar, text, a lit cube) after `post`, over patches of light at exposures −3 and 3: `HudExample<EXPOSURE, LINEAR, HUD_THERE>`; tests: its colours the same to the bit, a target that isn't sRGB the same picture, nothing in the layer (straight to the target), picking |
+| `examples/post.rs` | Fog (before tone mapping) and a vignette (after), from an entity under the camera; `PostExample<WITH>`; tests: the HUD and the debug line on top the same to the bit, each effect alone, a material of another domain ignored, the fog round a gun whose layer clears the depth the same as without it (`GUN`) |
+| `examples/layers.rs` | A gun (layer `weapon`, a lens of its own) pushed into a wall, a glow at its muzzle, a HUD text (layer `hud`, an orthographic camera at its entity), a debug line on the wall behind the gun; tests: which frustum sees what (the gun casts no shadow), the gun picked through the wall |
+| `examples/transparent.rs` | Blended things of every kind between each other (smoke, glass, a glow, text), a solid skinned tube behind glass, a floor with a `SortOffset`; drawn by two cameras at once, front and behind (`Headless::with_target`), a golden image each; another with a stack whose transparent pass clears depth |
 | `examples/id_pass.rs` | The ID pass: a cube, a sphere behind a soft glow, a cut-out tree, a glass cube, text; its tests pick (`Headless::pick`) and compare the false-coloured ID image with `golden/id_pass.ids.png` |
 | `examples/lights.rs` | Lights and tangents: a sun and three circling point lights over ridged meshes (`materials/lights.material.toml`: a `for_each` over the lights) |
 | `examples/particles.rs` | A fountain, embers (their own WGSL), smoke, a comet's trail, bursts: `examples/particles/*.particles.toml`, read again when saved; its golden image draws every frame (`GOLDEN_DRAWS_ALL`), since the renderer moves them; a pick test |
@@ -117,7 +129,10 @@ let root = runtime::root(&Ecs::new(), Target::offscreen(gpu, offscreen), Passes:
 ## The `render` engine module
 
 `src/runtime.rs`; `okami_visual::register(&mut registry)` adds the kind.
-Settings (`RenderSettings`): `vsync` (`AutoVsync` / `AutoNoVsync`) and
+Settings (`RenderSettings`): `vsync` (`AutoVsync` / `AutoNoVsync`), `queued_frames`
+(default 1; with vsync, wgpu's `desired_maximum_frame_latency`),
+`layers` and `passes` (`RenderStack`, a block per pass; like `vsync` read
+once, at start: a running ECS workstream can't be rebuilt) and
 `[modules.render.shadows]` (`ShadowSettings`: `distance`, `cascades`,
 `map_size`; given to `Frame` when the workstream is built, so every
 builder (`runtime::root`, `root_with_end`, okami-preview's `add_render`)
@@ -153,7 +168,7 @@ see [okami-sim.md](okami-sim.md)), like everything in the scene.
   `okami_ecs::phased(ecs, RenderBegin, RenderParallel, Repeat)`: **the
   scene and the backends live in the workstream's ECS** (the scene a
   mirror of the sim's; the backends in its asset section, by key).
-  - **Begin, `RenderBegin`:** `AwaitDisplay` (the window's next image: up to a refresh of the display, so it comes before what's shown is chosen) → `AwaitDeltas` → `Target` (ordered with
+  - **Begin, `RenderBegin`:** `AwaitDisplay` (the window's next image: up to a refresh of the display, so it comes before what's shown is chosen; a window that can't be seen has none, and it sleeps 16 ms instead, or everything would run flat out) → `AwaitDeltas` → `Target` (ordered with
     `r.order`) → `GpuUploader` (linked by the `CONTEXT` tag);
     `AwaitDebugDraw` ordered after `AwaitDeltas` (it looks for the
     debug drawing without waiting: the sim mailed it before the delta).
@@ -203,9 +218,10 @@ see [okami-sim.md](okami-sim.md)), like everything in the scene.
   - **Parallel, `RenderParallel`:** `Frame` → the kinds' prep blocks
     (side by side, each uploads its instances and lists its draws in a
     `DrawList`; the mesh kinds' shadow sub-blocks then draw theirs into
-    the shadow map, which `Frame` cleared) → `ColorPass` (one render pass
-    into the HDR image) →
-    `TonemapPass` (into the target, submit, present), and
+    the shadow map, which `Frame` cleared) → the stack's passes (`scene color`, `scene transparent`)
+    → `HdrPasses` (one render pass into the HDR image) →
+    `PostEffects` → `TonemapPass` (into the target) → `PostEffects` (those
+    after it) → `DisplayPasses` (the stack's passes after `post`) → `Present`, and
     `IdPass` beside it (draws only when a `PickRequest` waits). Linked
     by tags only. **The workstream steps only when a delta arrives**
     (`AwaitDeltas`): whoever sends a `PickRequest` mails a delta too (an
@@ -414,7 +430,11 @@ globals + parts length. Mapping them back to the user file is a known TODO.
    camera a `PlacedCamera` (the inverse of its `WorldTransform` without
    scale); `delta_time` = the scene's time minus the last drawn one's; its
    globals uniform written; its camera frustum pushed to `frustums` (the
-   cull camera's instead, if any), then its cascades'. Per material
+   cull camera's instead, if any), then one per other layer something in its
+   scene is in (a `LayerCamera`'s with globals of its own (`LayerGpu`), else a
+   copy of the first with that layer's bit), then its cascades' (the casting
+   layers' bits: `ShadowSettings::layers`). A layer name the project hasn't
+   got is warned of once. Per material
    backend: its default bytes, then the first view's scene's
    `MaterialValues` for it, uploaded if the bytes
    changed. Names go through the material's `parameters` (a graph
@@ -426,7 +446,7 @@ globals + parts length. Mapping them back to the user file is a known TODO.
    or changed, moved in the tree; then **`Visibility`** (after both): the
    tree of each scene root (and the shared tree of parentless entities)
    walked once per frustum of a view showing that scene → `Visible`, a
-   `u64` mask per entity. A hidden entity (`okami_ecs::Hidden`, its own or
+   `u64` mask per entity, only in the frustums of its layer. A hidden entity (`okami_ecs::Hidden`, its own or
    an ancestor's: `World::is_hidden`; in `RenderSet`) gets no bits
    (`drawn_entities`), so no pass draws it: colour, shadows, the ID pass
    (not picked) and its editor icon (a sprite on it). `Frame` leaves
@@ -436,8 +456,8 @@ globals + parts length. Mapping them back to the user file is a known TODO.
    or with a material of another kind; mesh and skinned skip draws no view
    sees (`Visible`, tag `VISIBLE`) and upload a section per frustum
    (`FrameInfo::frustums`); sprites and text upload a section per view's
-   camera frustum. Each records one bundle per view (`PassBundle::views`);
-   `ColorPass`, `TonemapPass` and `IdPass` (the picked view: into main,
+   camera frustum. Each records one bundle per camera (`PassBundle::frustums`);
+   The stack's passes, `HdrPasses`, `TonemapPass` and `IdPass` (the picked view: into main,
    else the first) run per view into its target:
    - **sky**: the scene's sky material, if of kind sky: 3 vertices;
      `covers_target` unless its shader mentions `discard`.
@@ -446,10 +466,12 @@ globals + parts length. Mapping them back to the user file is a known TODO.
      makes it from `Transform` and the hierarchy, and `RenderSet` sends
      it, not `Transform`; examples/common syncs it by hand); `InstanceValues` packed into the shader's
      `struct Instance` (by name); pushed into `InstanceBatches`, whose
-     `upload` sorts by `(blended, shader, material, mesh)` (blended
-     sprites by depth first), assigns
+     `upload` sorts by `(blended, shader, material, mesh)`, assigns
      `param_slot`s per shader segment, uploads. Text lays each string out
-     (one instance per glyph).
+     (one instance per glyph). What's blended is written **once more per
+     camera, back to front** (`SortPoint`: the middle of its box; a text's
+     glyphs as one; an entity's `SortOffset`), and listed as runs
+     (`DrawList::blended_run`) for `TransparentSort`.
    - **skinned**: as mesh, plus per draw `Skeleton::skinning_matrices`
      on its pose into one frame-wide `Vec<Mat4>`, its start as the
      instance's `joint_offset`; uploaded to the joint storage buffer
@@ -461,19 +483,23 @@ globals + parts length. Mapping them back to the user file is a known TODO.
      mesh buffers / font bind group (on a change), one instanced draw.
      wgpu's buffers, bind groups and pipelines are reference-counted
      handles, so a list holds clones, not borrows.
-5. **`ColorPass`:** colour load op `DontCare` if the sky's list covers the
+5. **`HdrPasses`** (the default stack; one that clears in the middle takes
+   another render pass): colour load op `DontCare` if the sky's list covers the
    target (unsafe token; sound because the sky REPLACE-writes every pixel
    first), else `Clear(clear_color)`; depth cleared to 1.0. One render
    pass replaying the lists in draw order, its globals bound at 0
    before each: **sky first** (depth
-   `Always`, no depth write), meshes, skinned meshes, sprites, **text**
-   (blended, so last), all into the HDR image (`HDR_FORMAT`, the
+   `Always`, no depth write), what's opaque of meshes, skinned meshes,
+   sprites, particles and text (`replay` leaves blended materials out of
+   the main variant), `TransparentSort`'s bundle (`TransparentPass`), debug drawing, all into the HDR image (`HDR_FORMAT`, the
    target's size: every material pipeline is built for it,
    `RenderContext::color_format`). Submit.
 6. **`TonemapPass`:** exposure and the camera's tone mapping, the HDR
    image into the target (`RenderContext::output_format`, sRGB-encoded
    by the target if it's sRGB); `DontCare` load (the triangle writes
-   every pixel). Submit; present a window's texture. Light past 1.0
+   every pixel). Submit; `Present` shows a window's texture. Where something
+   is drawn after it (an effect, a HUD), into an image instead, `PostEffects`
+   and `DisplayPasses` over it, and `Present` copies that to the target. Light past 1.0
    blends as itself: a glow brighter than white, half transparent, adds
    its real colour (before HDR, the 8-bit target clipped it per channel
    first, so warm glows turned yellow-white).
@@ -556,13 +582,12 @@ globals + parts length. Mapping them back to the user file is a known TODO.
     (column lengths), not its rotation.
 - Texture = material `texture0` (Repeat sampler: keep texture borders
   transparent). Cut-outs: `discard` + `BlendMode::Opaque` (depth-correct).
-  Soft sprites: Alpha/Additive. **Blended sprites draw back to front**
-  (2026-12-11), by how far in front of the camera the middle of each is
-  (`SpriteDraw::world_bounds`), after the opaque ones: `SpritePrep` gives
-  `InstanceBatches::push` a `depth`. Only neighbours in that order with the
-  same material share a batch, so interleaved materials cost more draws.
-  Two that cross each other are still drawn one whole after the other.
-  Text and blended meshes aren't sorted.
+  Soft sprites: Alpha/Additive. **Blended things draw back to front**,
+  every kind among the others, after the opaque ones (`TransparentSort`),
+  by how far in front of the camera the middle of each is; a `SortOffset`
+  moves one in that order. Only neighbours in it with the same material
+  share a batch, so interleaved materials cost more draws. Two that cross
+  each other are still drawn one whole after the other.
 - One shader with several materials of different blend modes: blend is
   the material's (a pipeline each); the sprites example does this.
 
@@ -618,11 +643,14 @@ globals + parts length. Mapping them back to the user file is a known TODO.
    `static_mesh/renderer.rs` if it casts shadows): `<Kind>Renderer`, a
    composite of the prep and a sub-block per pass it takes part in,
    linked prep → each: `color_pass!(<Kind>ColorPass, <KIND>_COLOR, ..)`
-   and `id_pass!(..)` (`kind_pass.rs`) define the colour and ID ones,
-   a shadow one calls `draw_shadow` and outputs a tag `ColorPass`
+   `transparent_pass!(..)` and `id_pass!(..)` (`kind_pass.rs`) define the
+   colour, transparent and ID ones (`InstanceBatches::list_blended` after
+   the draws gives the transparent one its order; add its tag to
+   `TransparentSort`),
+   a shadow one calls `draw_shadow` and outputs a tag `HdrPasses`
    requests.
 3. Add the draw component (`impl Component`, `scene.rs`) to `RenderSet`
-   (at most 22 types, `component_set!` in okami-ecs `delta.rs`; the order is the apply order) and a query alias.
+   (at most 23 types, `component_set!` in okami-ecs `delta.rs`; the order is the apply order) and a query alias.
 4. Add the renderer to `RenderParallel` and `Passes`, and its bundles to
    each pass block that plays them (`ColorPass`, `IdPass`: an input
    requesting its tag, in draw order).

@@ -13,6 +13,6 @@ texel = { op = "sample", texture = "image", uv = "uv" }
 data  = { op = "engine:functions/srgb_to_linear", color = "texel.rgb" }
 
 [generators.card.outputs.material]
-kind = "material"
+op = "material"
 domain = "sprite"
 color = { op = "mix", a = "texel.rgb", b = "data.color", t = "raw" }

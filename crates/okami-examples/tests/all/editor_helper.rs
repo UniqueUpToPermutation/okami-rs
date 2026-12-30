@@ -224,6 +224,10 @@ fn the_helper_runs_as_workstreams_speaking_through_its_pipes() {
     // A text that doesn't read: said, nothing else changes.
     shown.say(serde_json::json!({"type": "config", "text": "[engine]\nmodules = [\"render\"]\n[modules.render.shadows]\ncascades = \"many\"\n"}));
     output.wait_for(shown, "an error for a bad config", |l| is(l, "error"));
+    // Another stack of passes: said that it needs a new helper.
+    shown.say(serde_json::json!({"type": "config", "text": "[engine]\nmodules = [\"render\"]\n[modules.render]\npasses = [{ type = \"color\" }]\n"}));
+    let reopen = |l: &serde_json::Value| is(l, "error") && l["message"].as_str().is_some_and(|m| m.contains("render passes changed"));
+    output.wait_for(shown, "told of the changed passes", reopen);
 
     // Each debug visualizer changes the picture; off again, it's as it was.
     let picture = |shown: &mut Shown, visualizers: &[&str]| {
@@ -286,7 +290,7 @@ fn the_helper_runs_as_workstreams_speaking_through_its_pipes() {
     let last_camera = || output.lines().into_iter().rfind(|l| is(l, "camera"));
     output.wait_for(shown, "the view as it was", |_| last_camera().is_some_and(|l| l["through"] == false));
     let errors: Vec<_> = output.lines().into_iter().filter(|l| is(l, "error")).collect();
-    assert_eq!(errors.len(), 1, "only the bad config's: {errors:#?}");
+    assert_eq!(errors.len(), 2, "only the bad config's and the changed passes': {errors:#?}");
 
     previews(&output, shown);
 
@@ -355,5 +359,69 @@ fn previews(output: &Output, shown: &mut Shown) {
     picture(shown, "p2");
     assert_eq!(frames("p1").len(), last, "closed");
     let errors: Vec<_> = output.lines().into_iter().filter(|l| is(l, "error") && l["tab"] != "p3").collect();
-    assert_eq!(errors.len(), 1, "still only the bad config's: {errors:#?}");
+    assert_eq!(errors.len(), 2, "still only the config's: {errors:#?}");
+}
+
+/// ▶ on the first person example (docs/design/first-person.md): the game asks for the
+/// cursor, the page is told while the view is the game's, and the mouse turns its camera.
+#[test]
+fn the_first_person_character_plays_in_the_scene_editor() {
+    let _alone = crate::alone();
+    let (input, commands) = std::io::pipe().expect("a pipe");
+    let output = Output::default();
+    let written = output.clone();
+    let helper = thread::spawn(move || {
+        let mut registry = okami_engine::Registry::new();
+        okami_content::register(&mut registry);
+        okami_visual::register(&mut registry);
+        okami_sim::register_with_game(&mut registry, okami_examples::first_person::game);
+        okami_examples::first_person::controllers(&mut registry);
+        let out = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("content").join("first_person_editor");
+        let dir = okami_examples::project_dir("first_person");
+        let code = okami_editor::run_helper(&dir, registry, "scenes/main.scene.toml", Some(&out), Some(Box::new(BufReader::new(input))), Box::new(written));
+        code == ExitCode::SUCCESS
+    });
+    let shown = &mut Shown { commands, frames: 0 };
+    let ready = output.wait_for(shown, "ready", |l| is(l, "ready"));
+    assert!(ready["components"].as_array().unwrap().iter().any(|c| c == "FirstPerson"), "for the menu");
+    shown.say(serde_json::json!({"type": "resize", "width": 160, "height": 90}));
+    let scene = std::fs::read_to_string(okami_examples::project_dir("first_person").join("content/scenes/main.scene.toml")).unwrap();
+    shown.say(serde_json::json!({"type": "scene", "text": scene}));
+    output.wait_for(shown, "a camera, the prefab's", |l| is(l, "camera") && l["available"] == true);
+    let captures = || output.lines().into_iter().filter(|l| is(l, "capture")).map(|l| l["on"] == true).collect::<Vec<_>>();
+    assert_eq!(captures(), [false; 0], "not while it's edited");
+
+    shown.say(serde_json::json!({"type": "play", "on": true}));
+    output.wait_for(shown, "the cursor asked for", |l| is(l, "capture") && l["on"] == true);
+    // Until the picture stands still, then turned.
+    let last = || output.lines().into_iter().rfind(|l| is(l, "frame")).map(|l| l["jpeg"].clone());
+    let mut settled = Instant::now();
+    let mut before = last();
+    output.wait_for(shown, "a still picture", |_| true);
+    while settled.elapsed() < Duration::from_millis(600) {
+        output.wait_for(shown, "a frame", |l| is(l, "frame"));
+        let now = last();
+        if now != before {
+            (before, settled) = (now, Instant::now());
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    shown.say(serde_json::json!({"type": "motion", "dx": 400, "dy": 0}));
+    output.wait_for(shown, "the view turned", |_| last() != before);
+
+    // The editor's view: its cursor. The game's again; and stopped.
+    shown.say(serde_json::json!({"type": "through", "on": false}));
+    output.wait_for(shown, "the cursor back", |_| captures() == [true, false]);
+    shown.say(serde_json::json!({"type": "through", "on": true}));
+    output.wait_for(shown, "asked for again", |_| captures() == [true, false, true]);
+    shown.say(serde_json::json!({"type": "play", "on": false}));
+    output.wait_for(shown, "the cursor back at the end", |_| captures() == [true, false, true, false]);
+    // A second play asks anew.
+    output.wait_for(shown, "stopped", |l| is(l, "playing") && l["on"] == false);
+    shown.say(serde_json::json!({"type": "play", "on": true}));
+    output.wait_for(shown, "asked for in another play", |_| captures().len() == 5);
+    let errors: Vec<_> = output.lines().into_iter().filter(|l| is(l, "error")).collect();
+    assert!(errors.is_empty(), "{errors:#?}");
+    shown.say(serde_json::json!({"type": "quit"}));
+    assert!(helper.join().expect("the helper doesn't panic"), "the helper failed");
 }

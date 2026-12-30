@@ -380,31 +380,35 @@ pub fn components() -> Vec<String> {
 }
 
 /// For each component scene files can use, the words its enum fields take
-/// (`okami_ecs::field_choices`); components with none left out.
-pub fn choices() -> BTreeMap<String, BTreeMap<String, Vec<String>>> {
+/// (`okami_ecs::field_choices`); components with none left out. Where a
+/// field names one of the project's render `layers`, those.
+pub fn choices(layers: &[String]) -> BTreeMap<String, BTreeMap<String, Vec<String>>> {
     let registry = okami_ecs::ComponentRegistry::global().read().unwrap_or_else(|p| p.into_inner());
-    registry
-        .names()
-        .into_iter()
-        .map(|name| (name.to_owned(), registry.choices(name)))
-        .filter(|(_, fields)| !fields.is_empty())
-        .collect()
+    let mut choices: BTreeMap<_, _> = registry.names().into_iter().map(|name| (name.to_owned(), registry.choices(name))).collect();
+    for (component, field) in [("Layer", "name"), ("LayerCamera", "layer")] {
+        if let Some(fields) = choices.get_mut(component) {
+            fields.insert(field.to_owned(), layers.to_vec());
+        }
+    }
+    choices.retain(|_, fields| !fields.is_empty());
+    choices
 }
 
 /// For each component scene files can use that has them, its fields'
-/// defaults (`ComponentRegistry::defaults`) as TOML text.
+/// defaults (`ComponentRegistry::defaults`) as TOML text. One with an empty
+/// list has nothing to set (`Client`, or only fields a tool writes).
 pub fn defaults() -> BTreeMap<String, Vec<okami_protocol::scene::FieldDefault>> {
     let registry = okami_ecs::ComponentRegistry::global().read().unwrap_or_else(|p| p.into_inner());
     registry
         .names()
         .into_iter()
+        .filter(|name| registry.has_defaults(name))
         .map(|name| {
             let tool = registry.tool_fields(name);
             let fields = registry.defaults(name).into_iter().filter(|(field, _)| !tool.contains(field));
             let fields = fields.map(|(field, value)| okami_protocol::scene::FieldDefault { field, value: toml_text(&value) });
             (name.to_owned(), fields.collect::<Vec<_>>())
         })
-        .filter(|(_, fields)| !fields.is_empty())
         .collect()
 }
 
@@ -418,6 +422,27 @@ pub fn tool_fields() -> BTreeMap<String, Vec<String>> {
         .map(|name| (name.to_owned(), registry.tool_fields(name).to_vec()))
         .filter(|(_, fields)| !fields.is_empty())
         .collect()
+}
+
+/// For each component that has them, what its fields' numbers mean
+/// (`ComponentRegistry::set_mark`): the Timeline draws them by it.
+pub fn field_marks() -> okami_protocol::scene::FieldMarks {
+    use okami_protocol::scene::FieldMark;
+    let registry = okami_ecs::ComponentRegistry::global().read().unwrap_or_else(|p| p.into_inner());
+    let told = |mark| match mark {
+        okami_ecs::FieldMark::Color => FieldMark::Color,
+        okami_ecs::FieldMark::Range { min, max } => FieldMark::Range { min, max },
+    };
+    let marks = |name| registry.marks(name).into_iter().map(|(field, mark)| (field, told(mark))).collect();
+    let all = registry.names().into_iter().map(|name| (name.to_owned(), marks(name)));
+    all.filter(|(_, fields): &(_, BTreeMap<_, _>)| !fields.is_empty()).collect()
+}
+
+/// The icon of each component that has one (`ComponentRegistry::set_icon`),
+/// a Codicon's name: Properties shows it beside the component.
+pub fn component_icons() -> BTreeMap<String, String> {
+    let registry = okami_ecs::ComponentRegistry::global().read().unwrap_or_else(|p| p.into_inner());
+    registry.names().into_iter().filter_map(|name| Some((name.to_owned(), registry.icon(name)?.to_owned()))).collect()
 }
 
 /// For each component that has them, its fields of collision layers
@@ -602,7 +627,7 @@ impl Session {
             let (render, _readback) = okami_preview::viewport::add_render(&mut engine, &viewport, &render_settings.settings)?;
             let quit = Arc::new(AtomicBool::new(false));
             let run = EditorRun { quit, pace: Pace::ByHand, controllers: registry.controllers().clone() };
-            let editor = add_editor(&mut engine, viewport, scene, &render_settings.name, EditorLook::editing(clear_color), run)
+            let editor = add_editor(&mut engine, viewport, scene, &render_settings, EditorLook::editing(clear_color), run)
                 .map_err(|err| err.to_string())?;
             let delivery = okami_block::Delivery::default();
             let err = |err: okami_block::EngineError| err.to_string();
@@ -1007,7 +1032,7 @@ impl Drop for Session {
 /// where each is in `config/engine.toml` (the render module is called
 /// `render_module` there), described for Properties. Sent in `ready`;
 /// edited there, the file's new text comes back as a `config` command
-/// ([`live_render_settings`]).
+/// ([`render_settings`]).
 pub fn live_settings(render_module: &str) -> Vec<okami_protocol::scene::SettingsSection> {
     use okami_content::{PropertiesExt, infer_properties};
     use okami_protocol::content::{PropertyEditor, PropertyValue};
@@ -1028,15 +1053,14 @@ pub fn live_settings(render_module: &str) -> Vec<okami_protocol::scene::Settings
     ]
 }
 
-/// The live render settings `config/engine.toml`'s `text` gives the
+/// The render settings `config/engine.toml`'s `text` gives the
 /// module called `render_module` (its defaults if the file has none).
-pub fn live_render_settings(text: &str, render_module: &str) -> Result<okami_visual::runtime::LiveRenderSettings, String> {
+pub fn render_settings(text: &str, render_module: &str) -> Result<RenderSettings, String> {
     let config = okami_engine::EngineConfig::parse(text)?;
-    let settings = match config.modules.iter().find(|m| m.name == render_module) {
-        Some(module) => module.settings.parse::<RenderSettings>().map_err(|err| format!("[modules.{render_module}]: {err}"))?,
-        None => RenderSettings::default(),
-    };
-    Ok(settings.live())
+    match config.modules.iter().find(|m| m.name == render_module) {
+        Some(module) => module.settings.parse::<RenderSettings>().map_err(|err| format!("[modules.{render_module}]: {err}")),
+        None => Ok(RenderSettings::default()),
+    }
 }
 
 /// The project's render module, as its config has it: its name there

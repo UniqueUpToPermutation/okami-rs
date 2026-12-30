@@ -58,6 +58,7 @@ name = "gate"
 translation = [0, 0, -2]
 [entity.Csg]
 brush = 1
+[entity.BrushSets]
 palette.1 = { type = "material", material = "#stone.material", uv = { scale = 2.0 } }
 [entity.EdgeBrushes]
 brush = 1
@@ -104,7 +105,7 @@ base   = { op = "mix", a = [0.25, 0.24, 0.22], b = [0.62, 0.6, 0.56], t = "brick
 lit    = { op = "engine:functions/lambert", base_color = "base" }
 
 [generators.stone.outputs.material]
-kind = "material"
+op = "material"
 domain = "mesh"
 color = { op = "add", a = "lit.color", b = { op = "mul", a = "base", b = 0.15 } }
 
@@ -118,7 +119,7 @@ base   = { op = "mix", a = [0.25, 0.14, 0.07], b = [0.6, 0.38, 0.2], t = "boards
 lit    = { op = "engine:functions/lambert", base_color = "base" }
 
 [generators.wood.outputs.material]
-kind = "material"
+op = "material"
 domain = "mesh"
 color = { op = "add", a = "lit.color", b = { op = "mul", a = "base", b = 0.15 } }
 
@@ -132,12 +133,11 @@ base    = { op = "mix", a = [0.16, 0.28, 0.12], b = [0.19, 0.32, 0.14], t = "squ
 lit     = { op = "engine:functions/lambert", base_color = "base" }
 
 [generators.ground.outputs.material]
-kind = "material"
+op = "material"
 domain = "mesh"
 color = { op = "add", a = "lit.color", b = { op = "mul", a = "base", b = 0.15 } }
 
 [generators.ground.outputs.mesh]
-kind = "mesh"
 value = { op = "quad", size = 16.0 }
 
 # ------------------------------------------------------------------------
@@ -145,12 +145,11 @@ value = { op = "quad", size = 16.0 }
 # A lamp's bulb: its draw colour, unlit (it is the light).
 
 [generators.bulb.outputs.material]
-kind = "material"
+op = "material"
 domain = "mesh"
 color = "vertex_color.rgb"
 
 [generators.bulb.outputs.mesh]
-kind = "mesh"
 value = { op = "sphere", radius = 0.13, segments = 16, rings = 8 }
 
 # ------------------------------------------------------------------------
@@ -158,5 +157,4 @@ value = { op = "sphere", radius = 0.13, segments = 16, rings = 8 }
 # What posts, rails and beams are, stretched.
 
 [generators.cube.outputs.mesh]
-kind = "mesh"
 value = { op = "cube", size = 1.0 }

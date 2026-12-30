@@ -1,0 +1,20 @@
+[generators.fog]
+# An effect (docs/design/render-stack.md §5): fog over the light of the
+# scene, thicker the farther away what's seen is.
+
+[generators.fog.parameters]
+color   = { type = "vec3", default = [0.05, 0.07, 0.12] }
+density = { type = "f32", default = 0.08, per = "instance" }   # how much of the rest each metre takes
+
+[generators.fog.nodes]
+picture = { op = "picture", uv = "screen_uv" }
+far     = { op = "picture_distance", uv = "screen_uv" }
+clear   = { op = "exp", x = { op = "neg", x = { op = "mul", a = "far", b = "density" } } }
+
+[generators.fog.comments]
+what = { text = "Fog: the picture so far fading into the fog's colour with distance." }
+
+[generators.fog.outputs.material]
+op = "material"
+domain = "post"
+color = { op = "mix", a = "color", b = "picture.rgb", t = "clear" }

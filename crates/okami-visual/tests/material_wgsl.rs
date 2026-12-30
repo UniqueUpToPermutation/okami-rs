@@ -108,12 +108,17 @@ fn everything(domain: ShaderKind) -> String {
             ],
         ),
         ShaderKind::Sky => ("screen_uv", "camera_position", &["sky_dir"]),
+        ShaderKind::Post => ("uv", "world_position", &["screen_uv", "view_dir", "texture_size"]),
     };
     nodes.push(format!("where = {{ op = \"value\", x = \"{where_uv}\" }}"));
     for input in extra {
         term(&format!("in_{input}"), format!("{{ op = \"length\", x = \"{input}\" }}"), &mut nodes);
     }
-    if domain != ShaderKind::Sky {
+    if domain == ShaderKind::Post {
+        term("below", "{ op = \"length\", x = { op = \"picture\", uv = \"where\" } }".into(), &mut nodes);
+        term("far", "{ op = \"picture_distance\", uv = \"where\" }".into(), &mut nodes);
+    }
+    if !domain.fullscreen() {
         term("front", "{ op = \"select\", if = \"front_facing\", then = 1.0, else = 0.0 }".into(), &mut nodes);
         term(
             "smooth_v",
@@ -161,7 +166,7 @@ color   = {{ op = "add", a = {{ op = "mul", a = "lit", b = "total" }}, b = "glow
         per = if domain == ShaderKind::Sky { "" } else { ", per = \"instance\"" },
         nodes = nodes.join("\n"),
     );
-    if domain != ShaderKind::Sky {
+    if !domain.fullscreen() {
         text.push_str("opacity = { op = \"saturate\", x = \"rough\" }\n");
         text.push_str("discard = { op = \"lt\", a = \"rough\", b = 0.1 }\n");
     }
@@ -193,9 +198,9 @@ fn validate(domain: ShaderKind, label: &str, text: &str) -> String {
         .unwrap_or_else(|e| panic!("{label}: {}\n{}", e.emit_to_string(&composed), compiled.wgsl));
     let entries: Vec<&str> = module.entry_points.iter().map(|e| e.name.as_str()).collect();
     assert!(entries.contains(&"fs_main"), "{label}: {entries:?}");
-    assert_eq!(entries.contains(&"vs_main"), domain != ShaderKind::Sky, "{label}: {entries:?}");
+    assert_eq!(entries.contains(&"vs_main"), !domain.fullscreen(), "{label}: {entries:?}");
     for variant in ["fs_coverage", "fs_id"] {
-        assert_eq!(entries.contains(&variant), domain != ShaderKind::Sky, "{label}: {entries:?}");
+        assert_eq!(entries.contains(&variant), !domain.fullscreen(), "{label}: {entries:?}");
     }
     compiled.wgsl
 }
@@ -213,7 +218,7 @@ fn function<'a>(wgsl: &'a str, name: &str) -> &'a str {
 /// kept; the ID variant then writes the entity.
 #[test]
 fn the_variants_keep_only_coverage() {
-    for domain in ShaderKind::ALL.into_iter().filter(|d| *d != ShaderKind::Sky) {
+    for domain in ShaderKind::ALL.into_iter().filter(|d| !d.fullscreen()) {
         let wgsl = validate(domain, &format!("{domain}: everything"), &everything(domain));
         let main = function(&wgsl, "fs_main");
         assert!(main.contains("okami_light_count()"), "{domain}: the colour is lit:\n{main}");

@@ -60,6 +60,12 @@ impl GameInput {
         self.events(kinds, modifiers)
     }
 
+    /// The mouse moved while the game has the cursor.
+    pub fn motion(&self, dx: f32, dy: f32) -> InputEvent {
+        let kind = PointerEventKind::Motion { dx, dy };
+        InputEvent::Pointer(PointerEvent { time: self.clock.now(), kind, modifiers: Modifiers::NONE })
+    }
+
     /// A key, by the name of its place (`KeyA`); one okami doesn't name
     /// says nothing.
     pub fn key(&self, key: &str, pressed: bool, repeat: bool) -> Option<InputEvent> {

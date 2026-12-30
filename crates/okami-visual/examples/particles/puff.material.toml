@@ -6,7 +6,7 @@
 dot = { op = "particles/soft_dot" }
 
 [generators.puff.outputs.material]
-kind = "material"
+op = "material"
 domain = "sprite"
 blend = "alpha"
 color = "vertex_color.rgb"

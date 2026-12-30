@@ -10,7 +10,7 @@ const sceneModel = require("./sceneModel");
 const { uniqueName } = require("./entityTree");
 const { formatValue, inlineTable, entries } = require("./tomlValues");
 
-const { componentOf, CSG, FACES, EMITTER, FACE_SECTION, OBJECT_BRUSH, MAKE_UNIQUE } = sceneModel;
+const { componentOf, CSG, BRUSH_SETS, FACES, EMITTER, FACE_SECTION, OBJECT_BRUSH, MAKE_UNIQUE } = sceneModel;
 
 /**
  * @typedef {import("./sceneCopy").SceneCopy} SceneCopy
@@ -32,14 +32,14 @@ const spawn = (id, name, parent, components) => ({ change: "spawn", id, name, ..
 
 // ---- added and dropped in the viewport ---------------------------------------------------
 
-/** What `addAt` makes for each `what`: its name and component (sceneMenu.KINDS). */
+/** What `addAt` makes for each `what`: its name and component, and another beside it (sceneMenu.KINDS). */
 const ADDED = {
   // Slanting down, so it lights the ground (it shines along its -Z).
   directional_light: { base: "directional light", component: "Light", body: 'kind = "directional"', rotation: [-50, 30, 0] },
   point_light: { base: "point light", component: "Light", body: 'kind = "point"' },
   camera: { base: "camera", component: "Camera" },
-  voxel_grid: { base: "voxel grid", component: "VoxelGrid" },
-  pixel_grid: { base: "pixel grid", component: "PixelGrid" },
+  voxel_grid: { base: "voxel grid", component: "VoxelGrid", also: "BrushSets" },
+  pixel_grid: { base: "pixel grid", component: "PixelGrid", also: "BrushSets" },
 };
 
 /**
@@ -63,18 +63,29 @@ const CSG_SHAPES = {
   } },
 };
 
+/** The engine's first person character (okami's docs/design/first-person.md). */
+const FIRST_PERSON = "engine:prefabs/first_person.prefab.toml";
+
+/** The first player's number nobody in the scene has. @param {SceneCopy} copy */
+function nextPlayer(copy) {
+  const numbers = [...copy.entities.values()].flatMap((entity) =>
+    entity.components.filter((c) => c.name === "PlayedBy").map((c) => Number(/player\s*=\s*(\d+)/.exec(c.text)?.[1] ?? 0)),
+  );
+  return Math.max(0, ...numbers) + 1;
+}
+
 /** @param {object} table @param {string} key */
 const has = (table, key) => Object.prototype.hasOwnProperty.call(table, key);
 
 /**
  * A new entity at `point`, called `base` (or that and a number).
- * @param {SceneCopy} copy @param {string} base @param {number[]} point @param {ComponentText} component @param {number[]} [rotation]
+ * @param {SceneCopy} copy @param {string} base @param {number[]} point @param {ComponentText | ComponentText[]} component @param {number[]} [rotation]
  * @returns {Added}
  */
 function placed(copy, base, point, component, rotation) {
   const id = copy.top + 1;
   const transform = `translation = ${vector(point)}${rotation ? `\nrotation_degrees = ${vector(rotation)}` : ""}`;
-  return { changes: [spawn(id, uniqueName(copy.list(), base), null, [{ name: "Transform", text: transform }, component])], select: id };
+  return { changes: [spawn(id, uniqueName(copy.list(), base), null, [{ name: "Transform", text: transform }].concat(component))], select: id };
 }
 
 /**
@@ -99,8 +110,9 @@ function dropAsset(copy, { kind, path, point, entity, file, face }) {
   const naming = (key) => `${key} = ${JSON.stringify(ref)}`;
   switch (kind) {
     case "scene":
-      if (source === file) return { error: "A scene can't be placed inside itself." };
-      return placed(copy, name, point, { name: "PrefabInstance", text: naming("prefab") });
+      // (A prefab one of its generators makes can be.)
+      if (source === file && !part) return { error: "A scene can't be placed inside itself." };
+      return placed(copy, output, point, { name: "PrefabInstance", text: naming("prefab") });
     case "mesh":
       return placed(copy, output, point, { name: "MeshDraw", text: naming("mesh") });
     case "particles":
@@ -138,7 +150,7 @@ function addCsgShape(copy, what, point, entity) {
   if (object === null) {
     object = id++;
     const name = uniqueName(copy.list(), "csg object");
-    changes.push(spawn(object, name, null, [{ name: "Transform", text: `translation = ${vector(point)}` }, { name: "Csg", text: "" }]));
+    changes.push(spawn(object, name, null, [{ name: "Transform", text: `translation = ${vector(point)}` }, { name: CSG, text: "" }, { name: BRUSH_SETS, text: "" }]));
   } else {
     // In the object's space: from where it is (not turned or scaled by it).
     const own = sceneModel.valueOf(componentOf(copy.entities.get(object), "Transform"), "translation");
@@ -160,7 +172,8 @@ function addCsgShape(copy, what, point, entity) {
 /**
  * An entity added from the viewport's menu (sceneMenu.js) at `point` (what's
  * under the click, else the ground): a directional or point light, a camera, a
- * voxel or pixel grid (the component with its defaults), a CSG object (with
+ * voxel or pixel grid (the component with its defaults), the engine's first
+ * person character (for the next player), a CSG object (with
  * a box) or a CSG box or wedge (under the CSG object `entity`, the entity
  * clicked, is or is part of: {@link addCsgShape}), or a prefab placed, or an
  * emitter of a particle effect (`what` "prefab", "particles", `path` its path
@@ -179,9 +192,19 @@ function addAt(copy, { what, path, point, file, entity = null }) {
     if (typeof path !== "string") return { error: what === "prefab" ? "No prefab named." : "No effect named." };
     return dropAsset(copy, { kind: what === "prefab" ? "scene" : what, path, point, entity: null, file });
   }
+  if (what === "first_person") {
+    // Its settings beside it, to change in Properties.
+    const player = nextPlayer(copy);
+    return placed(copy, `player ${player}`, point, [
+      { name: "PrefabInstance", text: `prefab = ${JSON.stringify(FIRST_PERSON)}` },
+      { name: "PlayedBy", text: `player = ${player}` },
+      { name: "FirstPerson", text: "" },
+    ]);
+  }
   if (!has(ADDED, what)) return { error: `Nothing called ${what} can be added.` };
   const made = ADDED[/** @type {keyof typeof ADDED} */ (what)];
-  const component = { name: made.component, text: "body" in made ? made.body : "" };
+  const component = [{ name: made.component, text: "body" in made ? made.body : "" }];
+  if ("also" in made) component.push({ name: made.also, text: "" });
   return placed(copy, made.base, point, component, "rotation" in made ? made.rotation : undefined);
 }
 
@@ -286,7 +309,7 @@ class FaceEdit {
       for (const number of changed) {
         const value = inlineTable(palette[number]);
         if (value === null) return null;
-        changes.push(setField(object, CSG, ["palette", String(number)], value));
+        changes.push(setField(object, BRUSH_SETS, ["palette", String(number)], value));
       }
     }
     for (const [id, numbers] of this.numbers) {

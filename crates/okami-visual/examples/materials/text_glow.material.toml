@@ -28,7 +28,7 @@ reach = { text = "The outline's width, but never past what the atlas knows: smal
 bob = { text = "Each letter bobs with a phase set by its place in the string.", node = "bob" }
 
 [generators.text_glow.outputs.material]
-kind = "material"
+op = "material"
 domain = "text"
 blend = "alpha"
 color   = { op = "mix", a = "outline_color", b = "body", t = "fill" }

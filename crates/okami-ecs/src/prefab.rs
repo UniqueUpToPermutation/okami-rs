@@ -88,7 +88,6 @@ impl Asset for Prefab {
 /// ]
 ///
 /// [generators.cube.outputs.mesh]  # the scene's generators (okami_asset::graph): `#cube.mesh`
-/// kind = "mesh"
 /// value = { op = "cube", size = 0.4 }
 /// ```
 ///

@@ -54,6 +54,7 @@ mod generator;
 mod library;
 pub mod ops;
 mod particles;
+mod prefab;
 mod types;
 mod variable;
 mod view;
@@ -83,7 +84,9 @@ pub use library::{
     ENGINE, ENGINE_FUNCTIONS, EXTENSION, engine_functions, EngineOnly, Folder, FunctionGraphs, FunctionSource, FunctionText,
     Library, WGSL_EXTENSION, function_files,
 };
-pub use build::{Made, MeshGraph, MeshNode, MeshPlan, plan_mesh};
+pub use build::{Made, MeshGraph, MeshNode, MeshPlan, plan_mesh, plan_prefab};
+pub use prefab::Entities;
+use prefab::check_setting;
 pub use bake::{BakeGraph, BakeNode, BakePlan, BakedNode, Encode, Field, Fields, PlannedTexture, plan_bake};
 pub(crate) use bake::srgb_to_linear;
 pub(crate) use compile::fnv1a;

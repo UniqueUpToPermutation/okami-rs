@@ -67,7 +67,7 @@ use glam::{Mat4, Vec3};
 use std::{any::TypeId, sync::Arc};
 
 use okami_block::{
-    Block, In, InterfaceKind, Io, Mark, Marked, Merge, MergeMode, Out, Phase, PortType, Ports, Registrar, Unlinked,
+    Block, In, InterfaceKind, Io, Mark, Marked, Merge, MergeMode, Out, Phase, PortType, Ports, Registrar, Tag, Unlinked,
 };
 use okami_ecs::{Children, Component, Entity, Jump, Name, Parent, Query, Store, World, WorldTransform};
 use okami_geometry::{
@@ -265,6 +265,15 @@ impl Component for KinematicMotion {
         }
     }
 }
+
+/// This step's motions, from [`MoveKinematicBodies`] ([`BODY_MOTIONS`]): in the
+/// world only at the end of the step, here at once.
+#[derive(Debug, Clone, Default)]
+pub struct BodyMotions(pub HashMap<Entity, KinematicMotion>);
+
+/// How each body moved **this** step: what a block that places something by it
+/// asks for, to run after the bodies have moved.
+pub const BODY_MOTIONS: Tag<BodyMotions> = Tag::named("okami_sim::body_motions");
 
 /// Something a body met in its step ([`KinematicMotion::contacts`]).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -894,6 +903,9 @@ pub struct MoveKinematicBodies {
     pub transforms: Out<Store<Transform>>,
     #[output]
     pub motions: Out<Store<KinematicMotion>>,
+    /// The same, for blocks after this one in the step (a camera on a body).
+    #[output(provides = BODY_MOTIONS)]
+    pub moved: Out<BodyMotions>,
     /// Teleported: put there, not moved (it isn't drawn on its way).
     #[output]
     pub jumps: Out<Store<Jump>>,
@@ -926,6 +938,8 @@ impl Block for MoveKinematicBodies {
         let (parents, children) = (parents.view(), children.view());
         let (mut transforms, mut motions) = (io.write(self.transforms), io.write(self.motions));
         let mut velocities = io.write(self.velocities);
+        let mut body_motions = io.write(self.moved);
+        body_motions.0.clear();
 
         // This step's commands: each body's velocity change, and where it's put.
         let mut changes: HashMap<Entity, Vec3> = HashMap::new();
@@ -958,6 +972,7 @@ impl Block for MoveKinematicBodies {
             if let Some(&to) = teleports.get(&entity) {
                 transforms.set(entity, Transform { translation: to, ..*transform });
                 motions.set(entity, KinematicMotion::default());
+                body_motions.0.insert(entity, KinematicMotion::default());
                 io.write(self.jumps).set(entity, Jump(index));
                 if velocity != body.velocity {
                     velocities.set(entity, KinematicBody { velocity, ..*body });
@@ -1063,6 +1078,7 @@ impl Block for MoveKinematicBodies {
                     );
                 }
             }
+            body_motions.0.insert(entity, motion.clone());
             motions.set(entity, motion);
         }
     }

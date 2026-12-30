@@ -138,6 +138,24 @@ fn each_domain_draws_its_stand_in_scene() {
     }
 }
 
+/// An effect is seen over the ball: here the picture inverted, or by how
+/// much its `per = "instance"` value says.
+#[test]
+fn an_effect_over_the_picture_draws_the_ball_through_it() {
+    let color = "{ op = \"mix\", a = \"p.rgb\", b = [0.0, 1.0, 0.0], t = \"strength\" }";
+    let file = |strength: f32| {
+        material("post", &format!("strength = {{ type = \"f32\", default = {strength:?}, per = \"instance\" }}\n[generators.m.nodes]\np = {{ op = \"picture\", uv = \"screen_uv\" }}"), color)
+    };
+    let dir = folder("post", &[("clear.gen.toml", &file(0.0)), ("green.gen.toml", &file(1.0))]);
+    let clear = settle(&mut preview(&dir, "clear.gen.toml").unwrap());
+    save("post", &clear);
+    assert!(drawn_above_the_horizon(&clear) > 0.01, "the ball");
+    let green = settle(&mut preview(&dir, "green.gen.toml").unwrap());
+    let [r, g, b] = at(&green, 0.5, 0.5);
+    assert!(g > 180 && r < 60 && b < 60, "all green: {r} {g} {b}");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 /// A mesh output stands on the floor in clay: a static one, and a skinned
 /// one (the tentacles' tube) swaying on a chain.
 #[test]
@@ -173,7 +191,6 @@ size = { type = "f32", default = 0.3 }
 twice = { op = "mul", a = "size", b = 2.0 }
 
 [generators.box.outputs.mesh]
-kind = "mesh"
 value = { op = "sphere", radius = "twice", segments = 6, rings = 3 }
 "#,
         )],
@@ -248,7 +265,7 @@ fn values_set_in_the_inspector_change_the_frame() {
 /// table's lines, and its colour.
 fn material(domain: &str, parameters: &str, color: &str) -> String {
     format!(
-        "[generators.m.parameters]\n{parameters}\n[generators.m.outputs.material]\nkind = \"material\"\ndomain = \"{domain}\"\ncolor = {color}\n"
+        "[generators.m.parameters]\n{parameters}\n[generators.m.outputs.material]\nop = \"material\"\ndomain = \"{domain}\"\ncolor = {color}\n"
     )
 }
 
@@ -314,7 +331,6 @@ size = [64, 32]
 top = { type = "vec3", default = [1.0, 0.0, 0.0] }
 
 [generators.halves.outputs.color]
-kind = "texture"
 value = { op = "select", if = { op = "lt", a = "uv.y", b = 0.5 }, then = "top", else = [0.0, 1.0, 0.0] }
 "#,
         )],
@@ -379,7 +395,7 @@ fn a_node_inside_a_textures_function_is_seen() {
     .unwrap();
     std::fs::write(
         folder.join("t.gen.toml"),
-        "[generators.a]\nsize = 32\n[generators.a.nodes]\nb = { op = \"functions/bands\", x = \"uv.x\" }\n[generators.a.outputs.out]\nkind = \"texture\"\nvalue = \"b\"\n",
+        "[generators.a]\nsize = 32\n[generators.a.nodes]\nb = { op = \"functions/bands\", x = \"uv.x\" }\n[generators.a.outputs.out]\nvalue = \"b\"\n",
     )
     .unwrap();
     let mut p = preview(&folder, "t.gen.toml#a.out").unwrap();
@@ -403,7 +419,7 @@ fn a_variable_of_a_function_is_seen() {
         &[
             ("lit.wgsl", code),
             ("m.gen.toml", &material("mesh", "", "{ op = \"functions/lit\", a = [1.0, 0.0, 0.0], n = \"world_normal\" }")),
-            ("t.gen.toml", "[generators.a]\nsize = 32\n[generators.a.nodes]\nb = { op = \"engine:functions/noise\", p = \"uv\" }\n[generators.a.outputs.out]\nkind = \"texture\"\nvalue = \"b.value\"\n"),
+            ("t.gen.toml", "[generators.a]\nsize = 32\n[generators.a.nodes]\nb = { op = \"engine:functions/noise\", p = \"uv\" }\n[generators.a.outputs.out]\nvalue = \"b.value\"\n"),
         ],
     );
     std::fs::create_dir_all(dir.join("functions")).unwrap();
@@ -464,7 +480,7 @@ fn a_materials_node_is_seen() {
         "view",
         &[(
             "view.gen.toml",
-            "[generators.m.nodes]\npaint = { op = \"vec3\", x = 0.0, y = 0.0, z = 1.0 }\ndim = { op = \"mul\", a = \"paint\", b = 0.05 }\n[generators.m.outputs.material]\nkind = \"material\"\ndomain = \"mesh\"\ncolor = \"dim\"\n",
+            "[generators.m.nodes]\npaint = { op = \"vec3\", x = 0.0, y = 0.0, z = 1.0 }\ndim = { op = \"mul\", a = \"paint\", b = 0.05 }\n[generators.m.outputs.material]\nop = \"material\"\ndomain = \"mesh\"\ncolor = \"dim\"\n",
         )],
     );
     let mut p = preview(&root, "view.gen.toml").unwrap();
@@ -498,14 +514,13 @@ fn a_material_reading_its_files_texture_draws_it() {
 size = 8
 
 [generators.paint.outputs.color]
-kind = "texture"
 value = [0.0, 0.0, 1.0]
 
 [generators.m.nodes]
 texel = { op = "sample", texture = "#paint.color", uv = "uv" }
 
 [generators.m.outputs.material]
-kind = "material"
+op = "material"
 domain = "mesh"
 color = "texel.rgb"
 "##,

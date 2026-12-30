@@ -24,8 +24,10 @@ pub mod headless;
 pub mod chess;
 pub mod csg;
 pub mod fence;
+pub mod first_person;
 pub mod lights;
 pub mod notes;
+pub mod post;
 pub mod signals;
 pub mod sky;
 pub mod sprites;
@@ -53,8 +55,10 @@ pub const EXAMPLES: &[Example] = &[
     Example { name: "chess", about: "A chess set imported from glTF, under a low sun", game: chess::game },
     Example { name: "csg", about: "A room made of boxes and a wedge: walls, a doorway, a window, a ramp", game: csg::game },
     Example { name: "fence", about: "A fence made of points and edges, and a gate with beams along its edges", game: fence::game },
+    Example { name: "first_person", about: "The first person character: stairs, a ramp, crates, a low passage", game: first_person::game },
     Example { name: "lights", about: "A sun and three coloured lamps over ridged shapes", game: lights::game },
     Example { name: "notes", about: "A twelve-key keyboard playing a melody", game: notes::game },
+    Example { name: "post", about: "Lanterns down a street: fog, glow and a vignette from a prefab under the camera", game: post::game },
     Example { name: "signals", about: "A conductor's beat running along a row of cubes, all behaviours", game: signals::game },
     Example { name: "sky", about: "A procedural sky, its sun circling, over a ring of cubes", game: sky::game },
     Example { name: "sprites", about: "Sprites: trees standing in a ring, glowing orbs, a spinning decal", game: sprites::game },
@@ -77,6 +81,8 @@ pub fn run(name: &str, game: GameFn) -> ExitCode {
     okami_content::register(&mut registry);
     okami_visual::register(&mut registry);
     okami_sim::register_with_game(&mut registry, game);
+    // (Heard only where there's such a character.)
+    first_person::controllers(&mut registry);
     okami_editor::run_project(&project_dir(name), registry)
 }
 
@@ -111,13 +117,14 @@ pub fn load<T: okami_visual::okami_asset::Asset>(
     Ok(okami_visual::okami_asset::registry().load(&port, path))
 }
 
-/// Register `T` as a component scene files can hold, named `name`.
-pub fn register_component<T>(name: &str) -> Result<(), ModuleError>
+/// Register `T` as a component scene files can hold, named `name`, with
+/// `icon` (one of VS Code's, by name) beside it in the scene editor.
+pub fn register_component<T>(name: &str, icon: &str) -> Result<(), ModuleError>
 where
     T: okami_ecs::Component + Clone + serde::de::DeserializeOwned + serde::Serialize,
 {
     let mut registry = okami_ecs::ComponentRegistry::global().write().unwrap_or_else(|p| p.into_inner());
-    registry.add::<T>(name).map_err(|err| -> ModuleError { err.to_string().into() })
+    registry.add::<T>(name).and_then(|()| registry.set_icon(name, icon)).map_err(|err| -> ModuleError { err.to_string().into() })
 }
 
 #[cfg(test)]
