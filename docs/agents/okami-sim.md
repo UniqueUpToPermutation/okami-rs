@@ -87,7 +87,7 @@ black background while the scene loads).
   blocks (`with_game(GameBlock…)`, added with `child_boxed` under their
   labels; `Game::add(label, make)` keeps a `BlockFactory`, so the sim,
   Play and the editor each make their own; `editor_blocks` picks those
-  whose block says `in_editor()` (okami's `VoxelBlocks` among them),
+  whose block says `in_editor()` (okami's `BrushBlocks` among them),
   carried by `SimParallel::with_editor_blocks` to `AwaitPlay::editor_blocks()`; `with_scene(Option<Resource<Prefab>>)` for the default scene:
   the builder hands it to `SimBegin`, which outputs it on `START_SCENE` on
   its first step); `with_scenes(Option<ContentPort<Prefab>>)`: what loads
@@ -472,7 +472,7 @@ requests, then sent through the block's `Outbox<LoadRequest<Mesh>>` (which
 requests `Mesh::LOAD`), so content passes them on to the renderer.
 
 A face whose brush is a game's type (`Game::face_brush_type`, kept in
-`VoxelTypes::faces`) is made by calling the type in the keeper:
+`BrushTypes::faces`) is made by calling the type in the keeper:
 `FaceMade` gives the face's look and entities, spawned under the object
 like the meshes (typed `Transform`s, the rest through `Out<DynamicStore>`).
 
@@ -493,23 +493,23 @@ Gotchas:
 Tests: `tests/csg.rs`. The `csg` example in okami-examples has a golden
 image. Design: docs/design/csg.md.
 
-## Voxel brushes (`voxel/`)
+## Brushes (`brush/`)
 
-design/brushes.md (§8 step 1 built, 2026-12-22). `VoxelBlocks` (a
+design/brushes.md (§8 step 1 built, 2026-12-22). `BrushBlocks` (a
 composite, child `voxels`) sits in `SimParallel`, so in the sim and in
-Play, and in the editor's `EditorParallel` (`VoxelBlocks::in_editor` is true:
+Play, and in the editor's `EditorParallel` (`BrushBlocks::in_editor` is true:
 the editor makes its own from `AwaitPlay::editor_blocks()`, as any sim
 block that says so). The game adds types through `Game::voxel_brush`
 (a block factory), `voxel_brush_fn` (a function, wrapped in `FnBrush`) and
 `chunk_generator::<C>` (a function of its component and a `BuildChunk`);
-they become `VoxelTypes`, factories so each workstream makes its own
+they become `BrushTypes`, factories so each workstream makes its own
 blocks.
 
 **Pixel grids** (design/2d.md step 1): everything below is generic over a
 `Dim` (`dim.rs`: `Voxels`, `Pixels`: the cell and size types, the
 component's name, its tags, `to3`/`from3`); the voxel names are aliases
 (`VoxelGrid = Grid<Voxels>`, `VoxelKeeper = GridKeeper<Voxels>`, ...).
-`VoxelBlocks` holds a keeper and a collector per dimension (`pixel
+`BrushBlocks` holds a keeper and a collector per dimension (`pixel
 keeper`, `pixel brushes`) on their own tags (`PIXEL_CHANGES`,
 `PIXEL_EVENTS`), so a voxel brush never hears a pixel
 grid; one spawner takes both. Inside, cells stay 3D (`VoxelCells`, a
@@ -549,21 +549,21 @@ chunk build call the grid `now` (was `voxels`). `Scene2D`
   reached, every chunk of a new grid or of one whose `C` changed; keyed
   `MadeKey::Chunk { generator: C's type name, chunk }`.
 - `content.rs` (docs/design/content-brushes.md): content brush types
-  (`VoxelTypes::content_type_of::<D, P>`, `Game::pixel_brush_type`: a
+  (`BrushTypes::content_type_of::<D, P>`, `Game::pixel_brush_type`: a
   `ContentFn<D>`, the brush's TOML properties read as `P`, its default when
   it has none; kept as `Arc<dyn Any>` and downcast by dimension), the
-  engine's `sprite` and `collider` (`VoxelTypes::with_engine_types`, which
+  engine's `sprite` and `collider` (`BrushTypes::with_engine_types`, which
   the sim module starts from; `SpriteBrush`, `ColliderBrush`), `Tile`
   (`number`, `uv_rect`, `material`, `sprite(event)`/`tinted`), and
   `ContentBrushes<D>` (`voxel content brushes`, `pixel content brushes`):
   every `content` event's grid's sets that name a part (`#`) loaded through
-  the module's `ContentPort<BrushSet>` (`VoxelTypes::set_brush_sets`, from
+  the module's `ContentPort<BrushLibrary>` (`BrushTypes::set_brush_sets`, from
   content); a grid's events wait in order while any of its sets is
   pending; a waiting `Create` whose cell has been painted over since is
   dropped; a kind no set has, a type the game hasn't, properties that
   don't read: warned once, nothing made.
-- `made.rs`: `Made`/`MadeEntity` (descriptions), `VoxelMade` (Marked,
-  drained; `VoxelMadeLinks`, late, links every block's `Out<VoxelMade>` to
+- `made.rs`: `Made`/`MadeEntity` (descriptions), `BrushOutputs` (Marked,
+  drained; `BrushOutputLinks`, late, links every block's `Out<BrushOutputs>` to
   the spawner), `BrushMade` (on every made entity), `brush spawner`
   (`BrushSpawner`): the last description of a key this step wins; it
   despawns what the key made (found by `BrushMade` in the step's start

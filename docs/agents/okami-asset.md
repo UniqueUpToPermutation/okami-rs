@@ -411,7 +411,7 @@ depend on this crate and find each other by its tags.
   `name`, a `type`; the other keys its properties) and writes TOML
   (`[[brush]]`: name, type, tile, `uv_rect` half a texel in when the
   picture's size can be read through the `CompileContext`); shared as
-  `@brushes/<fnv>.toml`. Loading gives a `BrushSet` (material loaded,
+  `@brushes/<fnv>.toml`. Loading gives a `BrushLibrary` (material loaded,
   `#` names resolved in the generator file being loaded). The graph
   side: `Type::Tileset`, `Domain::Brushes`, op `tileset`
   (`Rule::Tileset`, `makes_tileset`), `OutputKind::Brushes`,

@@ -11,7 +11,7 @@ use okami_geometry::Ray;
 use okami_sim::{
     ALL_LAYERS, COLLISION_WORLD, Collider, ColliderShape, Collision, Csg, CsgMade, CsgShape, FaceMade, GameBlock, KinematicBody,
     KinematicMotion, SimParallel, SimSettings,
-    voxel::{MadeEntity, VoxelTypes},
+    brush::{MadeEntity, BrushTypes},
 };
 use okami_visual::okami_asset::{ContentPort, Registry};
 use okami_visual::{Transform, glam::Vec3, static_mesh::MeshDraw};
@@ -249,7 +249,7 @@ fn a_games_face_brush_type_makes_its_faces() {
         world.insert(block, toml::from_str::<CsgShape>(shape).unwrap());
         room
     };
-    let mut types = VoxelTypes::default();
+    let mut types = BrushTypes::default();
     types.faces.add::<Grass>("grass", |p, face| {
         let at = face.centre + face.normal * p.height;
         FaceMade::hidden().with(

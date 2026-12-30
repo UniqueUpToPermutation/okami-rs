@@ -3,7 +3,7 @@
 use okami_block::{Block, In, Io, Out, Ports};
 use okami_ecs::{Entity, Parent, Query, PrefabIndex, Store, WorldTransform};
 use okami_protocol::scene::MadeRef;
-use okami_sim::voxel::BrushMade;
+use okami_sim::brush::BrushMade;
 use okami_geometry::MeshShape;
 use okami_protocol::scene::{
     CsgElement, ElementPart, GizmoMode, Pointer, PointerButton, PointerKind, SceneCommand, SceneEvent, Snap, TabCommand, TabEvent,

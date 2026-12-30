@@ -7,8 +7,8 @@ use okami_ecs::{Entity, Parent, Query, PrefabIndex, Store, WorldTransform};
 use okami_protocol::scene::{
     BrushBase, PaintShape, Pointer, PointerButton, PointerKind, SceneCommand, SceneEvent, TabCommand, TabEvent, VoxelIcon, VoxelSet,
 };
-use okami_sim::voxel::{BrushOverride, PixelGrid, VoxelGrid, VoxelHit};
-use okami_visual::okami_asset::{Resource, import::{BrushSet, LoadContext, is_content_set}};
+use okami_sim::brush::{BrushOverride, PixelGrid, VoxelGrid, VoxelHit};
+use okami_visual::okami_asset::{Resource, import::{BrushLibrary, LoadContext, is_content_set}};
 use okami_visual::{
     CameraQuery, DebugDraw, DebugLayer, PlacedCamera, SceneDraw,
     glam::{IVec3, Mat4, Vec2, Vec3, Vec4},
@@ -348,7 +348,7 @@ pub struct Paint {
     load: Option<LoadContext>,
     /// Content sets named by the painted grids, as loaded or loading, and
     /// what was last said of each (`brush_sets`, to every tab).
-    content: Vec<(String, Resource<BrushSet>, Option<VoxelSet>)>,
+    content: Vec<(String, Resource<BrushLibrary>, Option<VoxelSet>)>,
     #[input(requests = COMMANDS)]
     pub commands: In<Vec<TabCommand>>,
     #[input(requests = POINTER_LEFT)]
@@ -438,7 +438,7 @@ impl Paint {
                 continue;
             }
             let Some(load) = &self.load else { continue };
-            match load.load::<BrushSet>(name) {
+            match load.load::<BrushLibrary>(name) {
                 Ok(set) => self.content.push((name.clone(), set, None)),
                 Err(err) => log::warn!("brush set `{name}`: {err}"),
             }

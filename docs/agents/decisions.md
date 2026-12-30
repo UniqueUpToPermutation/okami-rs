@@ -4546,7 +4546,7 @@ Reverses materials.md's M7 for functions ([materials](../design/materials.md) §
 
 ## 2026-12-30: One model for brushes: data components and brush sets
 
-Owner's model, planned in [data-and-brushes](../design/data-and-brushes.md); nothing built yet.
+Owner's model, planned in [data-and-brushes](../design/data-and-brushes.md).
 
 - **Owner:** data components (points, edges, faces, pixel and voxel grids) with channels; a brush a function from a scene and what
   changed to a frame delta; a brush set numbers its brushes, a global brush has no number; a CSG object's children composed into a
@@ -4557,3 +4557,7 @@ Owner's model, planned in [data-and-brushes](../design/data-and-brushes.md); not
   aren't quite pure functions.
 - **Edges and points trigger their neighbours too** (owner, asked): edges sharing an end, points joined by an edge; a joint needs
   both sides. A type may say it doesn't look (`reach` 0).
+- **Step 1, the names:** okami-sim's `voxel` module is `brush`; `VoxelTypes`, `VoxelMade`, `VoxelBlocks` are `BrushTypes`,
+  `BrushOutputs`, `BrushBlocks`; the asset `BrushSet` is `BrushLibrary`. The old names are deprecated aliases until okami-demos moves
+  (`BrushSet`'s until step 2 takes the name). Names that are the 3D grids' own (`VoxelGrid`, `VoxelEvent`, `Game::voxel_brush`)
+  stay, as do scene files, messages to the editor and `with_voxels`.

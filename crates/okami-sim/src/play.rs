@@ -192,7 +192,7 @@ pub struct AwaitPlay {
     /// The game's voxel brush types.
     voxel_kinds: Vec<String>,
     /// Their icons, for the palette (those that have one).
-    voxel_icons: Vec<(String, crate::voxel::BrushIcon)>,
+    voxel_icons: Vec<(String, crate::brush::BrushIcon)>,
     /// The brush sets: each its name and brush types.
     voxel_sets: Vec<(String, Vec<String>)>,
 }
@@ -230,13 +230,13 @@ impl AwaitPlay {
         &self.voxel_kinds
     }
 
-    fn with_voxel_icons(mut self, icons: Vec<(String, crate::voxel::BrushIcon)>) -> Self {
+    fn with_voxel_icons(mut self, icons: Vec<(String, crate::brush::BrushIcon)>) -> Self {
         self.voxel_icons = icons;
         self
     }
 
     /// The brush types' icons: the scene editor's palette.
-    pub fn voxel_icons(&self) -> &[(String, crate::voxel::BrushIcon)] {
+    pub fn voxel_icons(&self) -> &[(String, crate::brush::BrushIcon)] {
         &self.voxel_icons
     }
 

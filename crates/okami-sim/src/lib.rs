@@ -83,7 +83,23 @@ mod share;
 mod rust_behaviours;
 mod signals;
 pub mod visualizers;
-pub mod voxel;
+pub mod brush;
+
+/// [`brush`]'s old name, and its types' old names, so projects written
+/// with them still build (docs/design/data-and-brushes.md, step 1).
+#[deprecated(note = "renamed: use `okami_sim::brush`")]
+pub mod voxel {
+    pub use crate::brush::*;
+
+    #[deprecated(note = "renamed: use `okami_sim::brush::BrushTypes`")]
+    pub type VoxelTypes = crate::brush::BrushTypes;
+    #[deprecated(note = "renamed: use `okami_sim::brush::BrushOutputs`")]
+    pub type VoxelMade = crate::brush::BrushOutputs;
+    #[deprecated(note = "renamed: use `okami_sim::brush::BrushBlocks`")]
+    pub type VoxelBlocks = crate::brush::BrushBlocks;
+    #[deprecated(note = "renamed: use `okami_sim::brush::BrushOutputLinks`")]
+    pub type VoxelMadeLinks = crate::brush::BrushOutputLinks;
+}
 
 pub use animate::Animate;
 pub use behaviour_blocks::{BehaviourBlocks, BlockArgs, BlockContext, BlockWrites, NewTimeline};
@@ -363,10 +379,10 @@ pub fn register_components() {
     if let Err(err) = registry.add_with_defaults::<NavNode>("NavNode") {
         log::warn!("NavNode: {err}");
     }
-    if let Err(err) = registry.add_with_defaults::<voxel::VoxelGrid>("VoxelGrid") {
+    if let Err(err) = registry.add_with_defaults::<brush::VoxelGrid>("VoxelGrid") {
         log::warn!("VoxelGrid: {err}");
     }
-    if let Err(err) = registry.add_with_defaults::<voxel::PixelGrid>("PixelGrid") {
+    if let Err(err) = registry.add_with_defaults::<brush::PixelGrid>("PixelGrid") {
         log::warn!("PixelGrid: {err}");
     }
     if let Err(err) = registry.add_with_defaults::<Scene2D>("Scene2D") {
@@ -378,7 +394,7 @@ pub fn register_components() {
     if let Err(err) = registry.add_with_defaults::<CsgShape>("CsgShape") {
         log::warn!("CsgShape: {err}");
     }
-    if let Err(err) = registry.add::<voxel::BrushOverride>("BrushOverride") {
+    if let Err(err) = registry.add::<brush::BrushOverride>("BrushOverride") {
         log::warn!("BrushOverride: {err}");
     }
     // Made while playing, and sent to others.

@@ -87,7 +87,7 @@ use okami_engine::Controllers;
 use okami_ecs::{Component, Entity, PropagateTransforms, Query, PrefabIndex, PrefabUploader};
 use okami_preview::viewport::Viewport;
 use okami_protocol::scene::{ComponentText, MadeRef, Pointer, TabCommand, TabEvent};
-use okami_sim::voxel::{BrushMade, MadeKey};
+use okami_sim::brush::{BrushMade, MadeKey};
 use okami_sim::play::PlayFrame;
 use okami_visual::{DebugDraw, PickRequest, glam::{Vec2, Vec3}, okami_asset::import::LoadContext};
 

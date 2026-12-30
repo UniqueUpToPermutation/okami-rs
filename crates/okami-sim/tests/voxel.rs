@@ -9,9 +9,9 @@ use std::sync::{Arc, Mutex};
 use okami_block::{Block, In, Io, Out, Ports};
 use okami_ecs::{Component, Ecs, Entity, Parent, Query};
 use okami_sim::SignalMail;
-use okami_sim::voxel::{
+use okami_sim::brush::{
     BrushMade, BrushOverride, ChunkPolicy, ChunkSettings, MadeEntity, MadeKey, VOXEL_EVENTS, VoxelChange,
-    VoxelEvents, VoxelGrid, VoxelMade, VoxelTypes,
+    VoxelEvents, VoxelGrid, BrushOutputs, BrushTypes,
 };
 use okami_sim::{SimParallel, SimSettings};
 use okami_visual::{
@@ -53,7 +53,7 @@ struct CrateBrush {
     #[input]
     made_now: In<Query<(BrushMade,)>>,
     #[output]
-    made: Out<VoxelMade>,
+    made: Out<BrushOutputs>,
     log: Log,
     times: u32,
 }
@@ -128,7 +128,7 @@ fn game(grid: VoxelGrid, rebuild_after: u32) -> Game {
     };
     let log: Log = Arc::default();
     let queue: Arc<Mutex<Vec<SignalMail>>> = Arc::default();
-    let mut types = VoxelTypes::default();
+    let mut types = BrushTypes::default();
     let l = log.clone();
     types.brush("crate", 1, move || CrateBrush {
         events: In::default(),

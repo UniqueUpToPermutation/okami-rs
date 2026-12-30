@@ -3,7 +3,7 @@
 use okami_block::{Block, In, Io, Out, Ports};
 use okami_ecs::{Entity, Parent, Query, PrefabIndex, Store};
 use okami_protocol::scene::{ComponentText, CsgElement, CsgMode, MadeRef, SceneCommand, SceneEvent, TabCommand, TabEvent};
-use okami_sim::{Csg, CsgShape, voxel::BrushMade};
+use okami_sim::{Csg, CsgShape, brush::BrushMade};
 
 use super::{COMMANDS, EDITED, ELEMENT_PICKED, EditorTab, Edited, ElementHow, ElementPick, PICKED_FILE, PLAY_PHASE, PerTab, PickedFile, Play, Selected, commands_for};
 

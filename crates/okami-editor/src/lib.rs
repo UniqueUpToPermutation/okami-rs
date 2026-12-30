@@ -190,7 +190,7 @@ fn describe_brush_types(project: &Project, registry: &Registry) -> Result<String
     if !failed.is_empty() {
         return Err(failed.join("; "));
     }
-    let types = okami_sim::voxel::registered_content_types();
+    let types = okami_sim::brush::registered_content_types();
     let face_types = okami_sim::registered_face_types();
     // Declared by the sim module as it was configured.
     let layers = collision_layers();

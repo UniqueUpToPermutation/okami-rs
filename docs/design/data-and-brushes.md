@@ -1,6 +1,6 @@
 # Data components, brush sets, CSG
 
-Decided, 2026-12-30 (§6): nothing built. One model under the voxel and pixel
+Decided, 2026-12-30 (§6): step 1 built. One model under the voxel and pixel
 brushes ([brushes](brushes.md), [2d](2d.md)), the content brushes
 ([content-brushes](content-brushes.md)) and the CSG face brushes
 ([csg](csg.md)), which today are two separate runtimes.
@@ -203,7 +203,7 @@ CsgShape ─▶ shape data ─▶ csg composer ─▶ mesh keeper ─▶ face, e
 
 Each is one pull request into okami-rs, and the engine works after each.
 
-1. **Names.** okami-sim's `voxel` module becomes `brush`; `VoxelTypes`,
+1. **Names** (built, 2026-12-30). okami-sim's `voxel` module becomes `brush`; `VoxelTypes`,
    `VoxelMade`, `VoxelBlocks` become `BrushTypes`, `BrushOutputs`,
    `BrushBlocks`; the content asset `BrushSet` becomes `BrushLibrary`, freeing
    the name. Old names stay as deprecated aliases until okami-demos moves.

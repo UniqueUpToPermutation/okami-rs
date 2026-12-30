@@ -146,7 +146,7 @@ properties = { value = 1 }
 ```
 
 The redirect names it, so `platformer/tiles.brushes.toml`
-loads as a **`BrushSet`** asset (okami-asset): its brushes, the material
+loads as a **`BrushLibrary`** asset (okami-asset): its brushes, the material
 loaded (a `#` name resolved in the generator file that made it), the
 texture's name (for icons).
 
@@ -179,7 +179,7 @@ texture's name (for icons).
   one of its eight neighbours joining it or no longer joining it.
 - **`ContentBrushes<D>`**, a block per dimension: the collector
   (`GridBrushes`) hands it every event whose kind no Rust brush has. It
-  loads the brush sets the event's grid names (a `Resource<BrushSet>`
+  loads the brush sets the event's grid names (a `Resource<BrushLibrary>`
   each, kept while a grid names it), finds the brush named by the kind,
   and calls its type with the brush's properties (read once per brush, as
   `P`) and tile. An event whose grid's sets haven't loaded yet waits (kept
@@ -227,7 +227,7 @@ texture's name (for icons).
 ## 7. Steps
 
 1. **okami-asset**: the `tileset` op, the `brushes` output, its build into
-   `@brushes/`, the `BrushSet` asset and its loader. Tests.
+   `@brushes/`, the `BrushLibrary` asset and its loader. Tests.
 2. **okami-sim**: brush types (`pixel_brush_type`), `sprite` and
    `collider`, `ContentBrushes`, grids' sets naming outputs. Tests.
 3. **Editor and palette**: `brush_sets`, content brushes painted, their
@@ -239,5 +239,5 @@ texture's name (for icons).
    engine's `collider` (a box per cell: the runner doesn't snag on their
    seams, `tests/play.rs`), the coin, spike and flag the game's `pickup`
    (`value`), `hazard` and `goal`; its chunk generator gone. The editor
-   needed a `BrushSet` port in its `LoadContext` (`okami-editor`'s
+   needed a `BrushLibrary` port in its `LoadContext` (`okami-editor`'s
    `module.rs`), beside the other kinds'.

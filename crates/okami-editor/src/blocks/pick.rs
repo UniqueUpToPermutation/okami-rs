@@ -5,7 +5,7 @@ use std::collections::VecDeque;
 use okami_block::{Block, In, Inbox, Io, Out, Ports};
 use okami_ecs::{Entity, Parent, Query, PrefabIndex, Store};
 use okami_ecs::{Children, WorldTransform};
-use okami_sim::{Csg, CsgMade, CsgShape, object_solid, voxel::BrushMade};
+use okami_sim::{Csg, CsgMade, CsgShape, object_solid, brush::BrushMade};
 use okami_visual::{
     Transform,
     glam::{Mat4, Vec3},

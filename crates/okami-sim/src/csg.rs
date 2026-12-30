@@ -36,7 +36,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use crate::{Collider, ColliderShape, layers::CollisionLayers, voxel::{ContentTypeInfo, MadeEntity}};
+use crate::{Collider, ColliderShape, layers::CollisionLayers, brush::{ContentTypeInfo, MadeEntity}};
 
 use glam::{Mat4, Vec2, Vec3};
 use okami_block::{Block, In, Io, Out, Outbox, Ports, Tag};
@@ -380,7 +380,7 @@ type FaceFn = Arc<dyn Fn(&toml::Table, &Face<'_>) -> Result<FaceMade, String> + 
 pub struct FaceBrushTypes {
     types: HashMap<String, FaceFn>,
     /// Each type's properties' defaults, for editors.
-    defaults: std::collections::BTreeMap<String, crate::voxel::content::TypeDefaults>,
+    defaults: std::collections::BTreeMap<String, crate::brush::content::TypeDefaults>,
 }
 
 impl std::fmt::Debug for FaceBrushTypes {
@@ -406,7 +406,7 @@ impl FaceBrushTypes {
             Ok(make(&p, face))
         };
         self.types.insert(name.to_owned(), Arc::new(read));
-        self.defaults.insert(name.to_owned(), crate::voxel::content::defaults_of::<P>());
+        self.defaults.insert(name.to_owned(), crate::brush::content::defaults_of::<P>());
         self
     }
 

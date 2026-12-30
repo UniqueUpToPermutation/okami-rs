@@ -25,7 +25,12 @@ use serde::{Serialize, de::DeserializeOwned};
 
 use crate::Asset;
 
-pub use brushes::{BrushSet, BrushesImporter, BrushesParams, ContentBrush, Neighbour, Piece, Quarter, Subtiles, TileVariant, is_content_set};
+pub use brushes::{BrushLibrary, BrushesImporter, BrushesParams, ContentBrush, Neighbour, Piece, Quarter, Subtiles, TileVariant, is_content_set};
+
+/// [`BrushLibrary`]'s old name. Goes when brush sets proper take it
+/// (docs/design/data-and-brushes.md, step 2).
+#[deprecated(note = "renamed: use `BrushLibrary`")]
+pub type BrushSet = BrushLibrary;
 pub use compile_context::{CompileContext, CompileExtras};
 pub use context::LoadContext;
 pub use font::{FontImporter, FontParams};

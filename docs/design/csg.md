@@ -152,7 +152,7 @@ The brush runtime as voxel grids have it, with faces for cells:
   inserted into the registry (`Resource<Mesh>` made in code, as skeletons
   are with `Inserts`) and released when the object is rebuilt or goes.
 - **`CsgBlocks`**, a composite in the sim's, the play's and the editor's
-  Parallel phase (`in_editor`), as `VoxelBlocks`.
+  Parallel phase (`in_editor`), as `BrushBlocks`.
 
 ### UVs
 
@@ -346,7 +346,7 @@ Tangents from the projection, for normal maps.
   content brush types. The object is rebuilt whole and its meshes need
   every face's look before they can be built, so a round trip through
   other blocks would add a step of lag. `FaceBrushTypes` (name →
-  function) lives in `VoxelTypes::faces`, the game's brush registry,
+  function) lives in `BrushTypes::faces`, the game's brush registry,
   which already reaches the sim, Play and the editor.
 - `FaceBrush` is `Material(MaterialBrush)` or `Game { kind, properties }`,
   read from and written back to a TOML table (`try_from`/`into`):

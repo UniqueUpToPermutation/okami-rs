@@ -17,7 +17,7 @@ use okami_engine::input::{KEY_INPUT, TEXT_INPUT};
 use okami_visual::{PlacedCamera, Transform};
 use rayon::prelude::*;
 
-use crate::voxel::{GRID_SIGNALS, GridSignals};
+use crate::brush::{GRID_SIGNALS, GridSignals};
 use crate::{
     CHANGE_SCENE, CLICKS, COLLISION_WORLD, ChangeScene, Click, Collision, MULTIPLAYER, MULTIPLAYER_REQUESTS, Messages, MOUSE_MOVE, MOUSE_RAY, SEEN_THROUGH, MouseMove, Multiplayer, MultiplayerRequest, NavIndex, PLAYER_INPUT, PlayerSignals, SIM_STEP, SignalMail, SimStep,
     behaviour_blocks::{BehaviourBlocks, BlockContext, BlockWrites, NewTimeline, TimelineSet},
@@ -159,7 +159,7 @@ pub struct RunBehaviours {
     /// Signals the game's blocks send this step.
     #[input(merge = Drain)]
     pub sent: In<Messages<SignalMail>>,
-    /// Those of the step's signals that are for grids, to [`PaintGrids`](crate::voxel::PaintGrids).
+    /// Those of the step's signals that are for grids, to [`PaintGrids`](crate::brush::PaintGrids).
     #[output(provides = GRID_SIGNALS)]
     pub(crate) to_grids: Out<GridSignals>,
     /// What `find_path` goes through.

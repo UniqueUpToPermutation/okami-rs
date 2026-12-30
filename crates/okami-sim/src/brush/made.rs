@@ -1,6 +1,6 @@
 //! What brushes make: descriptions ([`Made`]), gathered from every brush
-//! type's and chunk generator's block ([`VoxelMade`], linked by
-//! [`VoxelMadeLinks`]) and made by [`BrushSpawner`].
+//! type's and chunk generator's block ([`BrushOutputs`], linked by
+//! [`BrushOutputLinks`]) and made by [`BrushSpawner`].
 
 use std::{
     any::TypeId,
@@ -99,12 +99,12 @@ pub struct Made {
 }
 
 /// A block's descriptions this step: every brush type's and chunk
-/// generator's `Out<VoxelMade>` is linked to the spawner (by
-/// [`VoxelMadeLinks`]), which drains them all.
+/// generator's `Out<BrushOutputs>` is linked to the spawner (by
+/// [`BrushOutputLinks`]), which drains them all.
 #[derive(Debug, Default)]
-pub struct VoxelMade(Vec<Made>);
+pub struct BrushOutputs(Vec<Made>);
 
-impl VoxelMade {
+impl BrushOutputs {
     pub fn push(&mut self, made: Made) {
         self.0.push(made);
     }
@@ -127,7 +127,7 @@ impl VoxelMade {
 }
 
 /// Many blocks write it: the spawner drains them all.
-impl Merge for VoxelMade {
+impl Merge for BrushOutputs {
     fn supports(mode: MergeMode) -> bool {
         matches!(mode, MergeMode::Single | MergeMode::Drain)
     }
@@ -141,21 +141,21 @@ impl Merge for VoxelMade {
     }
 }
 
-/// Marked, so [`VoxelMadeLinks`] finds every block's.
-impl Marked for VoxelMade {
+/// Marked, so [`BrushOutputLinks`] finds every block's.
+impl Marked for BrushOutputs {
     fn mark() -> Mark {
-        Mark { kind: TypeId::of::<VoxelMade>(), info: Arc::new(PortType::merging::<VoxelMade>()) }
+        Mark { kind: TypeId::of::<BrushOutputs>(), info: Arc::new(PortType::merging::<BrushOutputs>()) }
     }
 }
 
-/// Links every block's unlinked `Out<VoxelMade>` in a workstream's
-/// Parallel phase to the spawner's `In<VoxelMade>`: a game's brush types
+/// Links every block's unlinked `Out<BrushOutputs>` in a workstream's
+/// Parallel phase to the spawner's `In<BrushOutputs>`: a game's brush types
 /// and chunk generators write descriptions without a tag. A late block; it
 /// does nothing when it runs.
 #[derive(Default)]
-pub struct VoxelMadeLinks;
+pub struct BrushOutputLinks;
 
-impl Ports for VoxelMadeLinks {
+impl Ports for BrushOutputLinks {
     fn register_ports(&mut self, _r: &mut Registrar<'_>) {}
 
     fn doc(&self) -> &'static str {
@@ -164,13 +164,13 @@ impl Ports for VoxelMadeLinks {
 }
 
 #[okami_block::block]
-impl Block for VoxelMadeLinks {
+impl Block for BrushOutputLinks {
     fn register_late(&mut self, r: &mut Registrar<'_>, unlinked: &[Unlinked]) {
         let of = |kind: InterfaceKind| {
             unlinked
                 .iter()
                 .filter(move |u| u.kind == kind && u.phase == Some(Phase::Parallel))
-                .filter(|u| u.type_id == TypeId::of::<VoxelMade>())
+                .filter(|u| u.type_id == TypeId::of::<BrushOutputs>())
         };
         for to in of(InterfaceKind::In) {
             for from in of(InterfaceKind::Out) {
@@ -299,9 +299,9 @@ pub struct BrushSpawner {
     pub changes: In<GridChanges<Voxels>>,
     #[input(requests = Pixels::CHANGES)]
     pub pixel_changes: In<GridChanges<Pixels>>,
-    /// Every block's descriptions (linked by [`VoxelMadeLinks`]).
+    /// Every block's descriptions (linked by [`BrushOutputLinks`]).
     #[input(merge = Drain, take)]
-    pub made: In<VoxelMade>,
+    pub made: In<BrushOutputs>,
     #[input]
     pub existing: In<Query<(BrushMade,)>>,
     #[input]

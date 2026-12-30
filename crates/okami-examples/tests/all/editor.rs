@@ -57,10 +57,10 @@ fn session() -> Session {
         game.voxel_brush_fn("crate", 0, move |event| {
             let at = event.now.centre(event.cell);
             let draw = okami_visual::static_mesh::MeshDraw::new(mesh.clone(), material.clone());
-            vec![okami_sim::voxel::MadeEntity::new("box").with(okami_visual::Transform::from_translation(at)).with(draw)]
+            vec![okami_sim::brush::MadeEntity::new("box").with(okami_visual::Transform::from_translation(at)).with(draw)]
         })
         // In the palette: the second of an atlas of 4 × 2.
-        .icon(okami_sim::voxel::BrushIcon::image("textures/icons.png").cell(1, 0, 4, 2))
+        .icon(okami_sim::brush::BrushIcon::image("textures/icons.png").cell(1, 0, 4, 2))
         .set("crates");
         // A pixel brush type: a flat tile (pixel_painting).
         let (mesh, material) = (mesh_for_tiles, material_for_tiles);
@@ -68,7 +68,7 @@ fn session() -> Session {
             let at = event.now.centre(event.cell);
             let draw = okami_visual::static_mesh::MeshDraw::new(mesh.clone(), material.clone());
             let place = okami_visual::Transform { scale: okami_visual::glam::Vec3::new(1.0, 1.0, 0.1), ..okami_visual::Transform::from_translation(at) };
-            vec![okami_sim::voxel::MadeEntity::new("tile").with(place).with(draw)]
+            vec![okami_sim::brush::MadeEntity::new("tile").with(place).with(draw)]
         })
         .set("tiles");
         // A face brush type: a crate on the face, beside it
@@ -82,7 +82,7 @@ fn session() -> Session {
             let draw = okami_visual::static_mesh::MeshDraw::new(mesh.clone(), material.clone());
             okami_sim::FaceMade {
                 look: Some(okami_sim::MaterialBrush::default()),
-                entities: vec![okami_sim::voxel::MadeEntity::new("crate").with(okami_visual::Transform::from_translation(at)).with(draw)],
+                entities: vec![okami_sim::brush::MadeEntity::new("crate").with(okami_visual::Transform::from_translation(at)).with(draw)],
             }
         });
         Ok(())
@@ -1356,7 +1356,7 @@ fn visualizers_in_play(session: &mut Session) {
 /// types run there too); ▶ plays them as they are (not made twice), ■
 /// makes them again from the text.
 fn voxels_in_the_editor_and_play(session: &mut Session) {
-    use okami_sim::voxel::{BrushMade, VoxelGrid};
+    use okami_sim::brush::{BrushMade, VoxelGrid};
     use okami_visual::glam::{IVec3, UVec3, Vec3};
     let mut grid = VoxelGrid::new(Vec3::ONE, UVec3::splat(8)).with_kind(1, "crate");
     grid.paint(IVec3::new(0, 0, 0), 1).paint(IVec3::new(2, 0, 0), 1).paint(IVec3::new(-9, 0, 4), 1);
@@ -1372,7 +1372,7 @@ fn voxels_in_the_editor_and_play(session: &mut Session) {
     let raised = |session: &mut Session| {
         session.render().unwrap();
         let world = session.world();
-        let found = world.entities().find(|&e| world.get::<okami_sim::voxel::BrushOverride>(e).is_some());
+        let found = world.entities().find(|&e| world.get::<okami_sim::brush::BrushOverride>(e).is_some());
         let o = found.expect("the override entity");
         assert!(world.get::<BrushMade>(o).is_some(), "it is the made box");
         world.get::<okami_visual::Transform>(o).unwrap().translation.y
@@ -1414,7 +1414,7 @@ fn voxels_in_the_editor_and_play(session: &mut Session) {
 /// grid's place and which), for the editor to write an override.
 fn made_entities_are_picked_and_moved(session: &mut Session) {
     use okami_protocol::scene::MadeRef;
-    use okami_sim::voxel::VoxelGrid;
+    use okami_sim::brush::VoxelGrid;
     use okami_visual::glam::{IVec3, UVec3, Vec3};
     let mut grid = VoxelGrid::new(Vec3::ONE, UVec3::splat(8)).with_kind(1, "crate");
     grid.paint(IVec3::ZERO, 1);
@@ -1479,7 +1479,7 @@ fn made_entities_are_picked_and_moved(session: &mut Session) {
     session.select(Some(0));
     session.render().unwrap();
     let world = session.world();
-    let marked = world.entities().filter(|&e| world.get::<okami_sim::voxel::BrushMade>(e).is_some()).filter(|&e| {
+    let marked = world.entities().filter(|&e| world.get::<okami_sim::brush::BrushMade>(e).is_some()).filter(|&e| {
         world.get::<okami_editor::blocks::Selected>(e).is_some()
     });
     assert_eq!(marked.count(), 0);
@@ -1584,7 +1584,7 @@ fn two_d_view(session: &mut Session) {
 /// `PixelGrid`; Ctrl erases; a drag paints a row on the plane; replace
 /// paints empty cells too; brushes outside the grid's sets are refused.
 fn pixel_painting(session: &mut Session) {
-    use okami_sim::voxel::{BrushMade, PixelGrid};
+    use okami_sim::brush::{BrushMade, PixelGrid};
     use okami_visual::glam::{IVec2, Vec3};
     let scene = "[[entity]]\nname = \"camera\"\n[entity.Transform]\ntranslation = [0, 0, 10]\n[entity.Camera]\nprojection = \"orthographic\"\n\n\
                  [[entity]]\nname = \"grid\"\n[entity.Transform]\ntranslation = [-0.5, -0.5, 0]\n[entity.PixelGrid]\nchunk = [8, 8]\nsets = [\"tiles\"]\n";
@@ -1659,7 +1659,7 @@ fn pixel_painting(session: &mut Session) {
 /// a face, over a cell), Ctrl-clicks erase, each said as `voxels_painted`
 /// and put in the world at once.
 fn painting(session: &mut Session) {
-    use okami_sim::voxel::{BrushMade, VoxelGrid};
+    use okami_sim::brush::{BrushMade, VoxelGrid};
     use okami_visual::glam::IVec3;
     // An empty grid, its cell (0, 0, 0) at the origin, where the view looks.
     let scene = "[[entity]]\nname = \"camera\"\n[entity.Transform]\ntranslation = [0, 1.5, 4]\nrotation_degrees = [-20.556, 0, 0]\n[entity.Camera]\n\n\

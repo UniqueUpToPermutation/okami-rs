@@ -5,7 +5,7 @@
 //! generic over the grid's dimension ([`Dim`]: [`Voxels`], [`Pixels`]);
 //! the voxel names (`VoxelEvent`, `VOXEL_EVENTS`, …) are the 3D ones.
 //!
-//! The blocks, all in the Parallel phase ([`VoxelBlocks`], in the sim, the
+//! The blocks, all in the Parallel phase ([`BrushBlocks`], in the sim, the
 //! play and the editor), for each dimension:
 //!
 //! - **`voxel keeper`** / **`pixel keeper`** ([`GridKeeper`]) keeps every
@@ -17,7 +17,7 @@
 //!   brush types' blocks.
 //! - **A block per brush type** (the game's, [`Game::voxel_brush`](crate::Game::voxel_brush),
 //!   [`Game::pixel_brush`](crate::Game::pixel_brush)) answers with
-//!   descriptions ([`Made`], into an `Out<VoxelMade>`).
+//!   descriptions ([`Made`], into an `Out<BrushOutputs>`).
 //! - **A block per chunk generator** ([`ChunkGeneratorBlock`]) builds the
 //!   chunks that are due, from its component's settings.
 //!
@@ -40,7 +40,7 @@ use std::{
 use glam::{IVec3, UVec3};
 use okami_block::{Block, In, Io, LateScope, Out, Ports, Registrar, Tag};
 use okami_ecs::{Changed, Component, Entity, Query, Store};
-use okami_visual::okami_asset::{ContentPort, import::BrushSet};
+use okami_visual::okami_asset::{ContentPort, import::BrushLibrary};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
@@ -53,7 +53,7 @@ pub use dim::{Dim, Pixels, Voxels};
 pub use grid::{Grid, MAX_CHUNK, Palette, PixelGrid, VoxelCells, VoxelGrid, VoxelHit};
 pub(crate) use paint::{GRID_SIGNALS, GridSignals};
 pub use paint::{GridSignal, PaintGrids};
-pub use made::{BrushMade, BrushOverride, BrushSpawner, Made, MadeEntity, MadeKey, VoxelMade, VoxelMadeLinks};
+pub use made::{BrushMade, BrushOverride, BrushSpawner, Made, MadeEntity, MadeKey, BrushOutputs, BrushOutputLinks};
 
 /// The tag of the voxel keeper's output: what happened to the voxel grids this step.
 pub const VOXEL_CHANGES: Tag<VoxelChanges> = Voxels::CHANGES;
@@ -430,7 +430,7 @@ pub struct FnBrush<D: Dim = Voxels> {
     #[input(requests = D::EVENTS)]
     pub events: In<BrushEvents<D>>,
     #[output]
-    pub made: Out<VoxelMade>,
+    pub made: Out<BrushOutputs>,
     kind: Arc<str>,
     make: BrushFn<D>,
 }
@@ -529,7 +529,7 @@ pub struct ChunkGeneratorBlock<C: ChunkSettings, D: Dim = Voxels> {
     #[input]
     pub changed: In<Changed<C>>,
     #[output]
-    pub made: Out<VoxelMade>,
+    pub made: Out<BrushOutputs>,
     name: Arc<str>,
     build: ChunkFn<C, D>,
     /// Edits per (grid, chunk) since it was last built.
@@ -629,7 +629,7 @@ type ContentType = (Arc<str>, Arc<dyn std::any::Any + Send + Sync>, GridKind);
 /// factories, so the sim, the play and the editor each build their own
 /// blocks. A type's name names one type, of one dimension. Cheap to clone.
 #[derive(Clone, Default)]
-pub struct VoxelTypes {
+pub struct BrushTypes {
     brushes: Vec<(Arc<str>, u32, BrushFactory, GridKind)>,
     generators: Vec<(Arc<str>, BrushFactory)>,
     icons: Vec<(Arc<str>, BrushIcon)>,
@@ -642,7 +642,7 @@ pub struct VoxelTypes {
     /// by name and dimension: what an editor offers.
     content_defaults: Vec<(Arc<str>, GridKind, content::TypeDefaults)>,
     /// What loads content brush sets (none: their brushes make nothing).
-    brush_sets: Option<ContentPort<BrushSet>>,
+    brush_sets: Option<ContentPort<BrushLibrary>>,
     /// CSG objects' face brush types (design/csg.md step 4).
     pub faces: crate::csg::FaceBrushTypes,
 }
@@ -682,7 +682,7 @@ impl BrushIcon {
 /// A brush type just registered ([`Game::voxel_brush`](crate::Game::voxel_brush)):
 /// give it an icon for the palette, and the sets it's in.
 pub struct BrushType<'t> {
-    types: &'t mut VoxelTypes,
+    types: &'t mut BrushTypes,
     kind: Arc<str>,
 }
 
@@ -712,9 +712,9 @@ impl BrushType<'_> {
     }
 }
 
-impl std::fmt::Debug for VoxelTypes {
+impl std::fmt::Debug for BrushTypes {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("VoxelTypes")
+        f.debug_struct("BrushTypes")
             .field("brushes", &self.brushes.iter().map(|(k, r, _, d)| (k, r, d)).collect::<Vec<_>>())
             .field("generators", &self.generators.iter().map(|(k, _)| k).collect::<Vec<_>>())
             .field("content", &self.content.iter().map(|(k, _, d)| (k, d)).collect::<Vec<_>>())
@@ -722,7 +722,7 @@ impl std::fmt::Debug for VoxelTypes {
     }
 }
 
-impl VoxelTypes {
+impl BrushTypes {
     /// No brush types but the engine's content brush types (`sprite`,
     /// `collider`: [`SpriteBrush`], [`ColliderBrush`]).
     pub fn with_engine_types() -> Self {
@@ -753,7 +753,7 @@ impl VoxelTypes {
     }
 
     /// Content brush sets load through `port` (the sim's content's).
-    pub fn set_brush_sets(&mut self, port: Option<ContentPort<BrushSet>>) {
+    pub fn set_brush_sets(&mut self, port: Option<ContentPort<BrushLibrary>>) {
         self.brush_sets = port;
     }
 
@@ -886,17 +886,17 @@ impl VoxelTypes {
 /// the collector, a block per brush type and chunk generator, the spawner
 /// and the late block linking their descriptions to it. A composite in a
 /// Parallel phase with an ECS (the sim's, the play's, the editor's).
-pub struct VoxelBlocks {
-    types: VoxelTypes,
+pub struct BrushBlocks {
+    types: BrushTypes,
 }
 
-impl VoxelBlocks {
-    pub fn new(types: VoxelTypes) -> Self {
+impl BrushBlocks {
+    pub fn new(types: BrushTypes) -> Self {
         Self { types }
     }
 }
 
-impl Ports for VoxelBlocks {
+impl Ports for BrushBlocks {
     fn register_ports(&mut self, _r: &mut Registrar<'_>) {}
 
     fn doc(&self) -> &'static str {
@@ -906,7 +906,7 @@ impl Ports for VoxelBlocks {
 }
 
 #[okami_block::block]
-impl Block for VoxelBlocks {
+impl Block for BrushBlocks {
     /// What's painted is made in the scene editor too.
     fn in_editor(&self) -> bool {
         true
@@ -939,6 +939,6 @@ impl Block for VoxelBlocks {
         }
         r.child("brush spawner", BrushSpawner::default());
         // Late: every brush type's and generator's descriptions to the spawner.
-        r.late_child("voxel made links", VoxelMadeLinks, LateScope::Parallel);
+        r.late_child("brush output links", BrushOutputLinks, LateScope::Parallel);
     }
 }
