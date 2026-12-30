@@ -1666,6 +1666,10 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   Fields a tool writes, not a person (`ready { tool_fields }`, from
   `ComponentRegistry::set_tool_fields`: a `VoxelGrid`'s `palette` and
   `cells`) aren't shown at all (`sceneModel.withoutToolFields`).
+  A component with no value to show (`sceneModel.withNotes`): mesh data says
+  how much there is ("8 points, edited in the viewport"); one with nothing to
+  set (its `defaults` an empty list: `Client`, `PointBvh`) is its name alone,
+  with no arrow; one whose defaults aren't known says so.
   **Each component has an icon**, before its name and in *Add component*
   (`ready { component_icons }`, from `ComponentRegistry::set_icon`, a Codicon's
   name; `entity.rs`'s `component_icon`): a new component of the engine's needs one

@@ -403,6 +403,10 @@ fn a_scene_from_text_is_drawn_and_its_entities_moved_turned_and_scaled_with_the_
     assert_eq!(text("Transform", "rotation_degrees"), "[0.0, 0.0, 0.0]");
     assert_eq!(text("MeshDraw", "color"), "[1.0, 1.0, 1.0, 1.0]");
     assert!(!defaults["MeshDraw"].iter().any(|d| d.field == "mesh"), "assets have none");
+    // Nothing a person sets: known, and empty (Properties says nothing for them).
+    for name in ["Client", "Disabled", "PointBvh", "FaceBvh", "Points", "EdgeTopology", "FaceTopology"] {
+        assert!(defaults.get(name).is_some_and(Vec::is_empty), "{name}: {:?}", defaults.get(name));
+    }
 
     // Looking through the scene's camera, as its track has it.
     let flying = format!(

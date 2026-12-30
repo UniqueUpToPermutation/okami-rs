@@ -4762,3 +4762,11 @@ component*. A type is given its icon where it's registered
 the engine's. The names aren't checked at run time (okami-ecs has no font); one
 that isn't there draws the plain icon. A test holds the engine's to one each, all
 different. Drawn in the text's colour: colours mean kinds of asset here.
+
+## 2026-12-30: Properties says nothing for a component with nothing to set
+
+"No values in the file" was shown for three different things, and was wrong
+for mesh data, which the file has and Properties hides. Owner: nothing for a
+component without settings; mesh data says how much there is. `ready`'s
+`defaults` now lists a component whose defaults are known and empty, which is
+how the panel tells it from one registered without defaults.

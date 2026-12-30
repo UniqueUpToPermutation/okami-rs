@@ -120,6 +120,17 @@ pub struct ComponentModel {
     pub name: String,
     #[serde(default)]
     pub fields: Vec<Field>,
+    /// What to say when it has no `fields` to show ("8 points, ..."); empty:
+    /// it has nothing to set, so nothing's under its name.
+    #[serde(default)]
+    pub note: Option<String>,
+}
+
+impl ComponentModel {
+    /// Whether there's nothing under its name, not even something to say.
+    fn bare(&self) -> bool {
+        self.fields.is_empty() && self.note.as_deref() == Some("")
+    }
 }
 
 /// One value of a component.
@@ -384,34 +395,45 @@ impl EntityView {
         }
     }
 
+    /// A component's name, its icon before it, and ✕ to remove it.
+    fn component_header(&mut self, ui: &mut Ui, component: &ComponentModel) {
+        let rust = self.model.as_ref().and_then(|m| m.rust_behaviours.iter().find(|b| b.name == component.name).cloned());
+        if let Some(rust) = &rust {
+            let (glyph, color) = assets::part_glyph(PartKind::Behaviour);
+            ui.label(RichText::new(glyph.to_string()).color(color)).on_hover_text("A behaviour, written in Rust");
+            ui.label(RichText::new(&component.name).strong()).on_hover_text(if rust.doc.is_empty() { &rust.name } else { &rust.doc });
+            if !rust.type_name.is_empty() {
+                let (at, _) = ui.allocate_exact_size(egui::Vec2::splat(assets::OPEN_BUTTON), egui::Sense::hover());
+                if assets::open_button(ui, at, ui.scope_id().with("open-code"), "Open its code") {
+                    self.open = Some(OpenBehaviour::Rust(rust.type_name.clone()));
+                }
+            }
+        } else {
+            let icon = self.model.as_ref().map_or(PLAIN_ICON, |m| component_icon(m, &component.name));
+            ui.label(icon.to_string());
+            ui.label(RichText::new(&component.name).strong());
+        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let remove = ui.small_button(icons::CLOSE.to_string()).on_hover_text("Remove this component");
+            if remove.clicked() {
+                self.change(EntityChange::RemoveComponent { component: component.name.clone() });
+            }
+        });
+    }
+
     fn component(&mut self, ui: &mut Ui, component: &ComponentModel, assets: &mut AssetsAt<'_>) {
         let scene = self.model.as_ref().map(|m| m.scene.clone()).unwrap_or_default();
+        // Nothing to open: its name alone, where the others' are.
+        if component.bare() && component.name != "Behaviour" {
+            ui.horizontal(|ui| {
+                ui.add_space(ui.spacing().indent);
+                self.component_header(ui, component);
+            });
+            return;
+        }
         let id = ui.make_persistent_id(("component", &component.name));
         egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, true)
-            .show_header(ui, |ui| {
-                let rust = self.model.as_ref().and_then(|m| m.rust_behaviours.iter().find(|b| b.name == component.name).cloned());
-                if let Some(rust) = &rust {
-                    let (glyph, color) = assets::part_glyph(PartKind::Behaviour);
-                    ui.label(RichText::new(glyph.to_string()).color(color)).on_hover_text("A behaviour, written in Rust");
-                    ui.label(RichText::new(&component.name).strong()).on_hover_text(if rust.doc.is_empty() { &rust.name } else { &rust.doc });
-                    if !rust.type_name.is_empty() {
-                        let (at, _) = ui.allocate_exact_size(egui::Vec2::splat(assets::OPEN_BUTTON), egui::Sense::hover());
-                        if assets::open_button(ui, at, ui.scope_id().with("open-code"), "Open its code") {
-                            self.open = Some(OpenBehaviour::Rust(rust.type_name.clone()));
-                        }
-                    }
-                } else {
-                    let icon = self.model.as_ref().map_or(PLAIN_ICON, |m| component_icon(m, &component.name));
-                    ui.label(icon.to_string());
-                    ui.label(RichText::new(&component.name).strong());
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let remove = ui.small_button(icons::CLOSE.to_string()).on_hover_text("Remove this component");
-                    if remove.clicked() {
-                        self.change(EntityChange::RemoveComponent { component: component.name.clone() });
-                    }
-                });
-            })
+            .show_header(ui, |ui| self.component_header(ui, component))
             .body(|ui| {
                 // The behaviours it runs: a section of its own (when the table reads).
                 let runs = self.model.as_ref().and_then(|m| m.runs.clone());
@@ -422,7 +444,8 @@ impl EntityView {
                     return;
                 }
                 if component.fields.is_empty() {
-                    ui.weak("No values in the file (the component's defaults, if it has them, aren't known here).");
+                    let unknown = "Nothing set in the file, and its defaults aren't known.";
+                    ui.weak(component.note.as_deref().unwrap_or(unknown));
                 }
                 egui::Grid::new(("fields", &component.name)).num_columns(2).spacing([8.0, 4.0]).show(ui, |ui| {
                     for field in &component.fields {
@@ -1041,7 +1064,7 @@ mod tests {
         let changes = vec![EntityChange::AddComponent { component: "Door".into() }, EntityChange::Behaviours { runs: vec![run("lamp")] }];
         assert_eq!(view.take_changes(), Some((3, changes)));
         // One that can't be read here is left alone.
-        model.components.push(ComponentModel { name: "Behaviour".into(), fields: Vec::new() });
+        model.components.push(ComponentModel { name: "Behaviour".into(), fields: Vec::new(), note: None });
         assert_eq!(behaviours_offered(&model).len(), 1);
         model.runs = Some(vec![run("lamp")]);
         assert_eq!(behaviours_offered(&model).len(), 2, "the same graph again");

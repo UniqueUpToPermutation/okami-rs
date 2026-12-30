@@ -471,7 +471,8 @@ pub enum SceneEvent {
         choices: BTreeMap<String, BTreeMap<String, Vec<String>>>,
         /// For each component that has them, its fields' values when a
         /// file leaves them out, in its fields' order, as TOML text: what
-        /// Properties shows for a field the file doesn't write.
+        /// Properties shows for a field the file doesn't write. An empty
+        /// list: it has nothing a person sets.
         #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
         defaults: BTreeMap<String, Vec<FieldDefault>>,
         /// For each component that has them, its fields a tool writes, not

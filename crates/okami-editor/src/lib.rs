@@ -392,19 +392,20 @@ pub fn choices() -> BTreeMap<String, BTreeMap<String, Vec<String>>> {
 }
 
 /// For each component scene files can use that has them, its fields'
-/// defaults (`ComponentRegistry::defaults`) as TOML text.
+/// defaults (`ComponentRegistry::defaults`) as TOML text. One with an empty
+/// list has nothing to set (`Client`, or only fields a tool writes).
 pub fn defaults() -> BTreeMap<String, Vec<okami_protocol::scene::FieldDefault>> {
     let registry = okami_ecs::ComponentRegistry::global().read().unwrap_or_else(|p| p.into_inner());
     registry
         .names()
         .into_iter()
+        .filter(|name| registry.has_defaults(name))
         .map(|name| {
             let tool = registry.tool_fields(name);
             let fields = registry.defaults(name).into_iter().filter(|(field, _)| !tool.contains(field));
             let fields = fields.map(|(field, value)| okami_protocol::scene::FieldDefault { field, value: toml_text(&value) });
             (name.to_owned(), fields.collect::<Vec<_>>())
         })
-        .filter(|(_, fields)| !fields.is_empty())
         .collect()
 }
 

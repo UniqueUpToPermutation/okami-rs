@@ -176,6 +176,33 @@ function withoutToolFields(model, toolFields) {
   return { ...model, components };
 }
 
+/** What there is of each mesh component, by the field that lists it. @type {Record<string, [string, string, string]>} */
+const MESH_ITEMS = { Points: ["positions", "point", "points"], EdgeTopology: ["edges", "edge", "edges"], FaceTopology: ["faces", "face", "faces"] };
+
+/**
+ * `model` with a `note` on each component that has no value to show: how
+ * much there is of mesh data (its fields, among `toolFields`, are edited in
+ * the viewport), else "" if it has nothing to set. None if its defaults
+ * aren't known. Before `withoutToolFields`, which takes what's counted out.
+ * @template {{ components: { name: string, fields: Field[] }[] }} M
+ * @param {M} model @param {Record<string, string[]>} toolFields @param {Record<string, FieldDefault[]>} defaults @returns {M}
+ */
+function withNotes(model, toolFields, defaults) {
+  const components = model.components.map((component) => {
+    const hidden = toolFields[component.name] ?? [];
+    if (component.fields.some((field) => !hidden.includes(field.key))) return component;
+    const mesh = MESH_ITEMS[component.name];
+    if (mesh) {
+      const written = component.fields.find((field) => field.key === mesh[0]);
+      const items = written ? parseValue(written.text, true) : [];
+      const count = Array.isArray(items) ? items.length : 0;
+      return { ...component, note: `${count} ${count === 1 ? mesh[1] : mesh[2]}, edited in the viewport` };
+    }
+    return Array.isArray(defaults[component.name]) ? { ...component, note: "" } : component;
+  });
+  return { ...model, components };
+}
+
 /**
  * The helper's collision layers (`{ names, hits }`), checked.
  * @param {any} info @returns {{ names: string[], hits: Record<string, string[]> }}
@@ -493,6 +520,7 @@ module.exports = {
   behaviourInfo,
   behaviourRuns,
   withoutToolFields,
+  withNotes,
   layersInfo,
   withLayers,
   withEffects,

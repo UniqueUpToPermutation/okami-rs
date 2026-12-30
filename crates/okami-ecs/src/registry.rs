@@ -505,6 +505,12 @@ impl ComponentRegistry {
         fields
     }
 
+    /// Whether `name`'s defaults are known: with none in
+    /// [`defaults`](Self::defaults), that it has no fields.
+    pub fn has_defaults(&self, name: &str) -> bool {
+        self.by_name.get(name).is_some_and(|entry| entry.defaults.is_some())
+    }
+
     pub fn contains(&self, name: &str) -> bool {
         self.by_name.contains_key(name)
     }

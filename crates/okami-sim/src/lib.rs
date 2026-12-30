@@ -409,8 +409,8 @@ pub fn register_components() {
         ("PixelGrid", "table"),
         ("Scene2D", "layout"),
         ("Csg", "combine"),
-        ("Points", "graph-scatter"),
-        ("EdgeTopology", "graph-line"),
+        ("Points", "circle-filled"), // a point, a line, a triangle
+        ("EdgeTopology", "symbol-interface"),
         ("FaceTopology", "triangle-up"),
         ("PointBrushes", "paintcan"),
         ("EdgeBrushes", "edit"),

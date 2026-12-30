@@ -149,6 +149,23 @@ test("fields of collision layers are given the project's; those a tool writes ar
   assert.deepEqual(model.withoutToolFields(grid, {}), grid);
 });
 
+test("a component with no value to show says how much there is, or nothing", () => {
+  const entity = { Points: "positions = [[0, 0, 0], [1, 0, 0], [0, 1, 0]]\nbrush = [0, 1, 0]", EdgeTopology: "edges = [[0, 1]]", FaceTopology: "", Client: "", Odd: "", VoxelGrid: "cell = [1, 1, 1]" };
+  const tool = { Points: ["positions", "brush"], EdgeTopology: ["edges"], FaceTopology: ["faces"], VoxelGrid: ["cells"] };
+  const shown = model.withNotes(model.entityModel(scene([["it", null, entity]]), 0), tool, { Client: [], Points: [], VoxelGrid: [] });
+  assert.deepEqual(
+    Object.fromEntries(shown.components.map((c) => [c.name, c.note])),
+    {
+      Points: "3 points, edited in the viewport",
+      EdgeTopology: "1 edge, edited in the viewport",
+      FaceTopology: "0 faces, edited in the viewport",
+      Client: "",
+      Odd: undefined,
+      VoxelGrid: undefined,
+    },
+  );
+});
+
 test("an entity a brush made, and an override with what its brush made, dimmed", () => {
   const copy = scene([["grid", null, { VoxelGrid: "" }], ["top (0, 0, 0)", 0, { BrushOverride: 'cell = [0, 0, 0]\nname = "top"', Tile: 'paint = "blue"' }]]);
   const made = { grid: 0, cell: [1, 0, -1], name: "top" };
