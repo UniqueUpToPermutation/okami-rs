@@ -34,7 +34,7 @@ use okami_ecs::{Component, Ecs, Entity, World, WorldTransform};
 use okami_visual::{
     Camera, DEBUG_DRAW, DebugDraw, MaterialValues, Passes, RenderDelta, RenderSceneGlobals, SceneDraw, Sky, Target, Transform,
     okami_asset::{
-        Asset, Contents, ContentPort, Font, Loaded, Material, Mesh, ParticleSystem, Registry, Release, Resource, Shader, Skeleton,
+        Asset, Contents, ContentPort, Font, Heightmap, Loaded, Material, Mesh, ParticleSystem, Registry, Release, Resource, Shader, Skeleton,
         Texture, TextureData, TextureFormat,
         import::{LoadContext, MaterialImporter, ParticlesImporter, ShaderImporter, TextureImporter, load_file},
         mesh::MeshGeometry,
@@ -208,6 +208,10 @@ impl Setup<'_> {
         Mesh::insert(&self.assets.registry, &self.assets.meshes, &format!("gen:{name}"), geometry)
     }
 
+    pub fn heightmap(&mut self, name: &str, map: Heightmap) -> Resource<Heightmap> {
+        map.insert(&self.assets.registry, &self.assets.heightmaps, &format!("gen:{name}"))
+    }
+
     pub fn skeleton(&mut self, name: &str, skeleton: Skeleton) -> Resource<Skeleton> {
         skeleton.insert(&self.assets.registry, &self.assets.skeletons, &format!("gen:{name}")).unwrap()
     }
@@ -235,6 +239,7 @@ struct Assets {
     fonts: ContentPort<Font>,
     meshes: ContentPort<Mesh>,
     skeletons: ContentPort<Skeleton>,
+    heightmaps: ContentPort<Heightmap>,
     materials: ContentPort<Material>,
     /// Effects from files, in `examples/`.
     particle_files: ContentPort<ParticleSystem>,
@@ -257,6 +262,7 @@ struct Releases {
     skeletons: MailSender<Release<Skeleton>>,
     materials: MailSender<Release<Material>>,
     particles: MailSender<Release<ParticleSystem>>,
+    heightmaps: MailSender<Release<Heightmap>>,
 }
 
 /// A port of kind `T` whose `Loaded`s go straight into `mail`.
@@ -290,6 +296,7 @@ impl Assets {
             fonts: ContentPort::made_in_code(mailing(engine.sender(uploader.fonts).unwrap())),
             meshes: ContentPort::made_in_code(mailing(engine.sender(uploader.meshes).unwrap())),
             skeletons: ContentPort::made_in_code(mailing(engine.sender(uploader.skeletons).unwrap())),
+            heightmaps: ContentPort::made_in_code(mailing(engine.sender(uploader.heightmaps).unwrap())),
             materials: ContentPort::made_in_code(mailing(material_mail.clone())),
             material_mail,
             particle_files,
@@ -302,6 +309,7 @@ impl Assets {
                 skeletons: engine.sender(uploader.skeleton_releases).unwrap(),
                 materials: engine.sender(uploader.material_releases).unwrap(),
                 particles: engine.sender(uploader.particle_releases).unwrap(),
+                heightmaps: engine.sender(uploader.heightmap_releases).unwrap(),
             },
             watched: Vec::new(),
             effects: Vec::new(),
@@ -319,6 +327,7 @@ impl Assets {
         }
         let (r, s) = (&self.registry, &self.releases);
         mail(r, &s.particles);
+        mail(r, &s.heightmaps);
         mail(r, &s.materials);
         mail(r, &s.textures);
         mail(r, &s.fonts);

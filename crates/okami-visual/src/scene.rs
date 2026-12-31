@@ -30,6 +30,7 @@ use crate::{
     skinned_mesh::SkinnedDraw,
     sprite::SpriteDraw,
     static_mesh::MeshDraw,
+    terrain::Terrain,
     text::TextDraw,
 };
 
@@ -142,7 +143,7 @@ pub(crate) fn white() -> glam::Vec4 {
 }
 
 /// Register the scene's components that scene files can hold
-/// (`MeshDraw`, `SkinnedDraw`, `SpriteDraw`, `TextDraw`, `TextString`, `ParticleEmitter`,
+/// (`MeshDraw`, `SkinnedDraw`, `SpriteDraw`, `TextDraw`, `TextString`, `ParticleEmitter`, `Terrain`,
 /// `Pose`, `Camera`, `CullCamera`, `Sky`, `SortOffset`, `Layer`, `LayerCamera`, `PostProcess`, `EditorIcon`) in `registry`, under their type names. [`register`](crate::register)
 /// does it for the global one.
 pub fn register_components(registry: &mut ComponentRegistry) -> Result<(), ComponentError> {
@@ -151,6 +152,7 @@ pub fn register_components(registry: &mut ComponentRegistry) -> Result<(), Compo
     registry.add::<SpriteDraw>("SpriteDraw")?;
     registry.add::<TextDraw>("TextDraw")?;
     registry.add::<ParticleEmitter>("ParticleEmitter")?;
+    registry.add::<Terrain>("Terrain")?;
     registry.add::<TextString>("TextString")?;
     registry.add::<Pose>("Pose")?;
     registry.add_state::<InstanceValues>("InstanceValues")?;
@@ -169,6 +171,7 @@ pub fn register_components(registry: &mut ComponentRegistry) -> Result<(), Compo
         ("MeshDraw", "symbol-structure"),
         ("SpriteDraw", "file-media"),
         ("ParticleEmitter", "sparkle"),
+        ("Terrain", "globe"),
         ("SkinnedDraw", "robot"),
         ("Pose", "type-hierarchy"),
         ("TextDraw", "text-size"),
@@ -219,6 +222,7 @@ const DRAW_DEFAULTS: &[(&str, &str)] = &[
         "size = [1.0, 1.0]\nanchor = [0.5, 0.5]\nspin = 0.0\nuv_rect = [0.0, 0.0, 1.0, 1.0]\ncolor = [1.0, 1.0, 1.0, 1.0]\nbillboard = \"fixed\"",
     ),
     ("TextDraw", "color = [1.0, 1.0, 1.0, 1.0]\nsize = 1.0\nalign = \"left\""),
+    ("Terrain", "size = [1000.0, 1000.0]\nheight = 100.0\ndetail = 1.0"),
 ];
 
 impl TextString {
@@ -435,6 +439,7 @@ pub type RenderSet = (
     Layer,
     LayerCamera,
     crate::PostProcess,
+    Terrain,
 );
 
 /// What changed in the scene since the previous frame: the message from
@@ -473,6 +478,8 @@ pub type SkinnedQuery =
 pub type SpriteQuery = Query<(Shown<SpriteDraw>, Option<Shown<WorldTransform>>, Option<Shown<InstanceValues>>)>;
 /// What gives off particles.
 pub type EmitterQuery = Query<(ParticleEmitter, Option<Shown<WorldTransform>>, Option<Shown<InstanceValues>>)>;
+/// The ground.
+pub type TerrainQuery = Query<(Terrain, Option<Shown<WorldTransform>>, Option<Shown<InstanceValues>>)>;
 /// Texts (those that have a string).
 pub type TextQuery = Query<(Shown<TextDraw>, TextString, Option<Shown<WorldTransform>>, Option<Shown<InstanceValues>>)>;
 

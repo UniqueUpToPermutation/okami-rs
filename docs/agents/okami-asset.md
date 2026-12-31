@@ -475,6 +475,11 @@ depend on this crate and find each other by its tags.
   follow the redirect (the target must start with `@`; a part of what
   isn't a redirect, a missing part, or the bare name of what makes
   several without a `color` is an error naming the parts).
+  - `heightmap.rs`: `HeightmapImporter` (`heightmap.png`, config
+  `heightmaps.toml`, nothing to set; docs/design/terrain.md): a grey picture as
+  16-bit samples (`OKHM`, the size, `u16`s); loading makes the
+  `HeightmapData`: levels of detail (every other sample), slopes with
+  mips (`Rg16Float`), the `HeightTree` (lowest and highest per patch).
   - `font.rs`: `FontImporter` (`ttf`/`otf` → `ktx2`; `FontParams { chars
   (default DEFAULT_CHARS), glyph_px 48, range_px 6 }`, folder file
   `fonts.toml`), `build_atlas(bytes, params) -> okami_core::FontAtlas`

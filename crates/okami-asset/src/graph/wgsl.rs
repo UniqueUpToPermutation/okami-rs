@@ -107,6 +107,11 @@ fn stage_input(domain: ShaderKind, stage: Stage, name: &str) -> Option<String> {
         (Post, Fragment, "world_position") => s("okami_picture_position(in.uv)"),
         (Post, Fragment, "view_dir") => s("normalize(globals.camera_position.xyz - okami_picture_position(in.uv))"),
         (Post, ..) => None,
+        // The ground's normal is its heightmap's, per pixel (`fragment`
+        // reads it first: `SURFACE`); its vertices are too far apart.
+        (Terrain, Fragment, "world_normal") => s("surface"),
+        (Terrain, Fragment, "world_tangent") => s("okami_tangent(surface, in.world_tangent)"),
+        (Terrain, Fragment, "world_bitangent") => s("cross(okami_tangent(surface, in.world_tangent), surface)"),
         // Every other domain's fragment stage reads what its vertex stage wrote.
         (_, Fragment, "uv") => s("in.uv"),
         (_, Fragment, "world_position") => s("in.world_position"),
@@ -114,7 +119,7 @@ fn stage_input(domain: ShaderKind, stage: Stage, name: &str) -> Option<String> {
         (_, Fragment, "vertex_color") => s("in.color"),
         (_, Fragment, "view_dir") => s("normalize(globals.camera_position.xyz - in.world_position)"),
         (_, Fragment, "screen_uv") => s("(in.clip.xy / globals.resolution)"),
-        (Mesh | Skinned, Fragment, "position") => s("in.position"),
+        (Mesh | Skinned | Terrain, Fragment, "position") => s("in.position"),
         // Made perpendicular to the interpolated normal again.
         (Mesh | Skinned, Fragment, "world_tangent") => s("okami_tangent(in.world_normal, in.world_tangent)"),
         (Mesh | Skinned, Fragment, "world_bitangent") => s(
@@ -140,6 +145,12 @@ fn stage_input(domain: ShaderKind, stage: Stage, name: &str) -> Option<String> {
         (Mesh | Skinned, Vertex, "view_dir") => {
             s("normalize(globals.camera_position.xyz - (model * vec4<f32>(v.position, 1.0)).xyz)")
         }
+        (Terrain, Vertex, "uv") => s("point.uv"),
+        (Terrain, Vertex, "position") => s("point.position"),
+        (Terrain, Vertex, "world_position") => s("point.world_position"),
+        (Terrain, Vertex, "world_normal") => s("point.world_normal"),
+        (Terrain, Vertex, "vertex_color") => s("vec4<f32>(1.0)"),
+        (Terrain, Vertex, "view_dir") => s("normalize(globals.camera_position.xyz - point.world_position)"),
         (Sprite, Vertex, "uv") => s("corner.uv"),
         (Sprite, Vertex, "world_position") => s("corner.world_position"),
         (Sprite, Vertex, "world_normal") => s("corner.normal"),
@@ -340,6 +351,10 @@ fn vs_out(compiled: &CompiledMaterial) -> String {
             );
             location = 8;
         }
+        ShaderKind::Terrain => {
+            out.push_str("    @location(5) position: vec3<f32>,\n    @location(6) world_tangent: vec4<f32>,\n");
+            location = 7;
+        }
         ShaderKind::Text => {
             out.push_str("    @location(5) @interpolate(flat) glyph: f32,\n");
             location = 6;
@@ -384,6 +399,13 @@ fn vertex(compiled: &CompiledMaterial, graph: &StageGraph) -> String {
             ),
             "    var out: VsOut;\n    out.clip = globals.view_proj * vec4<f32>(corner.world_position, 1.0);\n    out.world_position = corner.world_position;\n    out.world_normal = corner.normal;\n    out.uv = corner.uv;\n    out.color = sprite.color;\n    out.param_slot = sprite.param_slot;\n    out.entity = sprite.entity;\n".to_owned(),
         ),
+        ShaderKind::Terrain => (
+            format!(
+                "fn vs_main(@builtin(vertex_index) vertex: u32, patch_in: PatchIn) -> VsOut {{\n    let point = terrain_point(vertex, patch_in);\n{}",
+                if instance { "    let inst = instance_data(patch_in);\n" } else { "" }
+            ),
+            "    var out: VsOut;\n    out.clip = globals.view_proj * vec4<f32>(point.world_position, 1.0);\n    out.world_position = point.world_position;\n    out.world_normal = point.world_normal;\n    out.uv = point.uv;\n    out.color = vec4<f32>(1.0);\n    out.param_slot = patch_in.param_slot;\n    out.entity = patch_in.entity;\n    out.position = point.position;\n    out.world_tangent = point.world_tangent;\n".to_owned(),
+        ),
         ShaderKind::Text => (
             format!(
                 "fn vs_main(@builtin(vertex_index) vertex: u32, glyph: GlyphIn) -> VsOut {{\n    let corner = glyph_corner(vertex, glyph);\n    let model = instance_model(glyph);\n    let world = model * vec4<f32>(corner.position, 0.0, 1.0);\n{}",
@@ -414,13 +436,22 @@ fn vertex(compiled: &CompiledMaterial, graph: &StageGraph) -> String {
     without_unused_instance(out)
 }
 
-/// `function` without its `let inst = ..` line if nothing reads `inst`.
+/// `function` without its `let inst = ..` line if nothing reads `inst`,
+/// nor its [`SURFACE`] if nothing reads that.
 fn without_unused_instance(function: String) -> String {
+    let code = function.replace(SURFACE, "");
+    let surface = code.split(|c: char| !(c.is_alphanumeric() || c == '_')).any(|word| word == "surface");
+    let function = if surface { function } else { code };
     if function.contains("inst.") {
         return function;
     }
     function.lines().filter(|l| !l.trim_start().starts_with("let inst = ")).map(|l| format!("{l}\n")).collect()
 }
+
+/// The first line of a terrain material's fragment stage: the ground's
+/// normal. Read once and first, since WGSL lets a texture be sampled at the
+/// right level only where every pixel goes (not in a branch).
+const SURFACE: &str = "    let surface = terrain_normal(in.uv);\n";
 
 /// The fragment stage's parameters.
 fn fragment_input(compiled: &CompiledMaterial) -> String {
@@ -439,6 +470,9 @@ fn fragment_input(compiled: &CompiledMaterial) -> String {
 fn fragment(compiled: &CompiledMaterial) -> String {
     let input = fragment_input(compiled);
     let mut out = format!("\n@fragment\nfn fs_main({input}) -> @location(0) vec4<f32> {{\n");
+    if kind(compiled) == ShaderKind::Terrain {
+        out.push_str(SURFACE);
+    }
     if !compiled.instance.is_empty() {
         out.push_str("    let inst = instances[in.param_slot];\n");
     }
@@ -484,6 +518,9 @@ fn variants(compiled: &CompiledMaterial) -> String {
     let block = needed(&graph.block, discard.into_iter().chain(opacity).chain(alpha));
     writer.block(&block, 1);
     let mut body = String::new();
+    if kind(compiled) == ShaderKind::Terrain {
+        body.push_str(SURFACE);
+    }
     if !compiled.instance.is_empty() {
         body.push_str("    let inst = instances[in.param_slot];\n");
     }

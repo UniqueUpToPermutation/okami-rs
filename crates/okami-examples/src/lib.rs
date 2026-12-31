@@ -33,6 +33,7 @@ pub mod sky;
 pub mod sprites;
 pub mod static_mesh;
 pub mod tentacles;
+pub mod terrain;
 pub mod text;
 
 /// What a scene's module gives the sim: its game blocks (and the
@@ -64,6 +65,7 @@ pub const EXAMPLES: &[Example] = &[
     Example { name: "sprites", about: "Sprites: trees standing in a ring, glowing orbs, a spinning decal", game: sprites::game },
     Example { name: "static_mesh", about: "A ring of textured cubes around a breathing sphere", game: static_mesh::game },
     Example { name: "tentacles", about: "Skinned tentacles swaying under a dusk sky", game: tentacles::game },
+    Example { name: "terrain", about: "Hills from a heightmap, drawn in patches finer near the camera", game: terrain::game },
     Example { name: "text", about: "MSDF text under a violet sky", game: text::game },
 ];
 

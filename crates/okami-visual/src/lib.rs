@@ -92,6 +92,7 @@ pub mod sprite;
 pub mod static_mesh;
 mod shadow;
 mod target;
+pub mod terrain;
 pub mod text;
 mod ticks;
 mod tonemap;
@@ -102,7 +103,7 @@ mod visibility;
 // `okami_visual::GpuUploader` instead of `okami_visual::uploader::GpuUploader`.
 pub use animated::{ANIMATED, Animated};
 pub use backend::{
-    BackendDelta, Backends, FontBackend, MaterialBackend, MeshBackend, ShaderBackend, SkeletonBackend, TextureBackend,
+    BackendDelta, Backends, FontBackend, HeightmapBackend, MaterialBackend, MeshBackend, ShaderBackend, SkeletonBackend, TextureBackend,
 };
 pub use uploader::GpuUploader;
 pub use camera::{
@@ -114,7 +115,7 @@ pub use okami_asset::{BlendMode, Transform};
 pub use editor_icon::{EditorIcon, Icon};
 pub use error::RenderError;
 pub use debug::{DEBUG_DRAW, DebugDraw, DebugLayer, DebugText, SceneDraw, ScreenLayer, TextPlace};
-pub use draws::{DEBUG_DRAWS, DrawList, MESH_DRAWS, PassBundle, SKINNED_DRAWS, SKY_DRAWS, SPRITE_DRAWS, TEXT_DRAWS};
+pub use draws::{DEBUG_DRAWS, DrawList, MESH_DRAWS, PassBundle, SKINNED_DRAWS, SKY_DRAWS, SPRITE_DRAWS, TERRAIN_DRAWS, TEXT_DRAWS};
 pub use debug::{DEBUG_COLOR, DebugBundles, DebugColorPass, DebugRenderer};
 pub use frame::{FRAME, Frame, FrameInfo};
 pub use gpu::{Gpu, GpuError};
@@ -136,7 +137,7 @@ pub use params::{Param, ParamInfo, ParamKind, ParamType};
 pub use runtime::{Passes, RenderBegin, RenderParallel};
 pub use scene::{
     AmbientQuery, CameraQuery, CullCameraQuery, LayerCameraQuery, GlobalsQuery, InstanceValues, LightQuery, MaterialValues, MeshQuery, Pose, RenderDelta, RenderSceneGlobals,
-    EmitterQuery, RenderSet, SkinnedQuery, SortOffset, SortOffsetQuery, Sky, SkyQuery, SpriteQuery, TextQuery, TextString, register_components,
+    EmitterQuery, RenderSet, SkinnedQuery, SortOffset, SortOffsetQuery, Sky, SkyQuery, SpriteQuery, TerrainQuery, TextQuery, TextString, register_components,
     TimeFrom,
 };
 pub use shader::{GLOBALS_WGSL, ID_FORMAT, Variant, compose_shader};
@@ -150,6 +151,7 @@ pub use particles::{
 pub use sprite::{SPRITE_COLOR, SPRITE_ID, SpriteColorPass, SpriteIdPass, SpritePrep, SpriteRenderer, SpriteTransparent, SPRITE_TRANSPARENT};
 pub use static_mesh::{MESH_COLOR, MESH_ID, MESH_SHADOW, MeshColorPass, MeshIdPass, MeshPrep, MeshRenderer, MeshTransparent, MESH_TRANSPARENT, MeshShadow};
 pub use target::{AwaitDisplay, CONTEXT, FrameTarget, FrameTargets, OffscreenTarget, SURFACE, TARGET, TARGETS, Target, TargetMail, WINDOW_IMAGE, Wanted, WindowImage, WindowSurface};
+pub use terrain::{TERRAIN_COLOR, Terrain, TerrainColorPass, TerrainPrep, TerrainRenderer};
 pub use transparent::{TRANSPARENT, TransparentDraws, TransparentSort};
 pub use text::{TEXT_COLOR, TEXT_ID, TextColorPass, TextIdPass, TextPrep, TextRenderer, TextTransparent, TEXT_TRANSPARENT};
 

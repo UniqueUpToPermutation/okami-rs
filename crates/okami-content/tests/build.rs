@@ -7,6 +7,7 @@ use okami_asset::{
     Asset, ContentPort, LoadState, Material, Mesh, Registry, Shader, Texture, TextureData, TextureFormat,
     mesh::MeshData,
 };
+use okami_asset::import::HeightmapImporter;
 use okami_block::{Delivery, Engine, Workstream};
 use okami_content::{BUNDLED, BuildOptions, BuildReport, Content, FontImporter, Importers, MANIFEST, TextureImporter, build, bundle, load, load_from, runtime};
 use okami_engine::{Bundle, Project};
@@ -131,6 +132,24 @@ fn only_what_changed_is_rebuilt() {
     // --force: everything.
     let report = build(&content, &out, &Importers::builtin(), &BuildOptions { force: true, ..Default::default() }).unwrap();
     assert_eq!(report.compiled.len(), 3);
+}
+
+#[test]
+fn a_heightmap_is_not_a_texture() {
+    let dir = scratch("heightmap");
+    let (content, out) = (dir.join("content"), dir.join("out"));
+    std::fs::create_dir_all(&content).unwrap();
+    let grey = image::ImageBuffer::<image::Luma<u16>, _>::from_fn(5, 4, |x, y| image::Luma([(x * 10_000 + y) as u16]));
+    grey.save(content.join("hills.heightmap.png")).unwrap();
+    png(&content.join("hills.png"), 4, 4, 9);
+
+    let report = run(&content, &out);
+    assert!(report.failed.is_empty(), "{:?}", report.failed);
+    assert_eq!(report.compiled, ["hills.heightmap.png", "hills.png"], "each once");
+    let (map, _) = load::<HeightmapImporter>(&out, "hills.heightmap.png", &Default::default()).unwrap();
+    assert_eq!((map.width, map.height, map.heights()[5 * 2 + 3]), (5, 4, 30_002));
+    assert!(load::<TextureImporter>(&out, "hills.heightmap.png", &Default::default()).is_err());
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]

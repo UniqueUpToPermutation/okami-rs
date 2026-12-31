@@ -5018,3 +5018,23 @@ The owner asked for a second depth buffer, so fog works with a weapon's layer
   on the CPU.
 - **Not a second `post`** before the weapon (O4), which would leave weapons out
   of the fog altogether; it may still come for effects that should.
+
+## 2026-12-31: Terrain is patches chosen on the CPU, not tessellation
+
+Step 1 of [terrain.md](../design/terrain.md). The owner proposed points turned
+into quads by a geometry shader and refined by tessellation; wgpu has neither
+stage, so, agreed with the owner, a quadtree picks patches per camera and the
+vertex shader lays them on the heightmap (CDLOD).
+
+- **A patch slides into the next level** before it ends, by its vertices'
+  distance alone, so there are no cracks to hide with skirts and no popping.
+- **Levels pick samples, not averages**: a coarser level's vertices are some of the
+  finer's, which the seams depend on. Normals come from averaged slopes instead,
+  per pixel.
+- **Height counts for the distance once for the whole terrain**, not per vertex: a
+  cliff would make neighbours disagree.
+- **Heightmaps are an asset of their own** (`.heightmap.png`), not textures: 16
+  bits, their pixels vertices, read on the CPU too (culling now, collision
+  next). Importers now give a file to the longest suffix that fits.
+- **One entry in the visibility tree a terrain**; its patches are culled by
+  their quadtree.

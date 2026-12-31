@@ -1,7 +1,7 @@
 //! The stand-in scene a material is previewed on, by its domain (which pass
 //! draws it): a material ball on a floor (mesh), a swaying tube (skinned),
 //! one sprite filling the frame (sprite), sample text (text), the sky itself (sky), or the ball again, seen
-//! through it (post). A particle
+//! through it (post); a few hills (terrain). A particle
 //! effect's particles rise from the floor. Lit by
 //! a key and a fill light, before a soft studio backdrop. A mesh output
 //! stands on the floor in clay ([`Model`]); a texture is shown on a card
@@ -13,7 +13,7 @@ use okami_ecs::{Entity, World};
 use okami_visual::{
     Ambient, Camera, InstanceValues, Light, ParticleEmitter, PlacedCamera, PostEffect, PostProcess, RenderSceneGlobals, Pose, Sky, TextString, Transform,
     okami_asset::{
-        Material, ParticleSystem, Resource, ShaderKind, Skeleton,
+        Heightmap, Material, ParticleSystem, Resource, ShaderKind, Skeleton,
         graph::Domain,
         Mesh,
         mesh::{MeshData, MeshGeometry, SkinnedMeshData, Vertex},
@@ -22,6 +22,7 @@ use okami_visual::{
     skinned_mesh::SkinnedDraw,
     sprite::{Billboard, SpriteDraw},
     static_mesh::MeshDraw,
+    terrain::Terrain,
     text::{TextAlign, TextDraw},
 };
 
@@ -45,7 +46,7 @@ impl Orbit {
     pub fn home(domain: Domain) -> Self {
         match domain {
             // (A mesh output is drawn in clay, a mesh material: as one.)
-            Domain::Shader(ShaderKind::Mesh | ShaderKind::Skinned | ShaderKind::Post) | Domain::Geometry => Self { yaw: 0.6, pitch: 0.35 },
+            Domain::Shader(ShaderKind::Mesh | ShaderKind::Skinned | ShaderKind::Terrain | ShaderKind::Post) | Domain::Geometry => Self { yaw: 0.6, pitch: 0.35 },
             Domain::Shader(ShaderKind::Text) => Self { yaw: 0.0, pitch: 0.08 },
             Domain::Shader(ShaderKind::Sky) => Self { yaw: 0.0, pitch: 0.25 },
             Domain::Texture | Domain::Brushes | Domain::Prefab | Domain::Particles | Domain::Shader(ShaderKind::Sprite) => Self { yaw: 0.0, pitch: 0.0 },
@@ -283,6 +284,19 @@ impl Stage {
                     stage.drawn.push(line);
                 }
                 (stage.focus, stage.distance) = (Vec3::new(0.0, 0.72, 0.0), 4.2);
+            }
+            ShaderKind::Terrain => {
+                // A few hills, from flat to steep.
+                let hills = Heightmap::from_fn(129, 129, |at| {
+                    let from_middle = (at - 0.5) * 2.0;
+                    let rolling = 0.5 + 0.25 * (from_middle.x * 5.0).sin() + 0.25 * (from_middle.y * 4.0 + 1.0).cos();
+                    rolling * (1.0 - from_middle.length_squared()).max(0.0)
+                })?;
+                let ground = spawn(world, Transform::IDENTITY);
+                let hills = assets.heightmap("hills", hills);
+                world.insert(ground, Terrain::new(hills, material.clone(), Vec2::splat(3.0), 1.1));
+                stage.drawn.push(ground);
+                (stage.focus, stage.distance) = (Vec3::Y * 0.2, 3.7);
             }
             ShaderKind::Post => {
                 // The clay ball on its floor, seen through it.

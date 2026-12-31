@@ -18,7 +18,7 @@ use std::{
 use okami_block::{Engine, Forwarder, MailSender, Message, WorkstreamId};
 use okami_visual::{
     okami_asset::{
-        Asset, ContentPort, Contents, Dependency, Font, Loaded, Material, Mesh, ParticleSystem, Registry, Release, Resource, Shader, Skeleton,
+        Asset, ContentPort, Contents, Dependency, Font, Heightmap, Loaded, Material, Mesh, ParticleSystem, Registry, Release, Resource, Shader, Skeleton,
         Texture, TextureData, TextureFormat,
         graph::{Constant, Field, FunctionGraph, MaterialGraph, TextureSettings},
         import::{ContentError, FontImporter, LoadContext, MaterialImporter, ParticlesImporter, ShaderImporter, TextureImporter, load_file, material::load_graph},
@@ -68,6 +68,7 @@ pub struct AssetMail {
     pub skeletons: Mail<Loaded<Skeleton>>,
     pub materials: Mail<Loaded<Material>>,
     pub particles: Mail<Loaded<ParticleSystem>>,
+    pub heightmaps: Mail<Loaded<Heightmap>>,
     pub texture_releases: Mail<Release<Texture>>,
     pub font_releases: Mail<Release<Font>>,
     pub shader_releases: Mail<Release<Shader>>,
@@ -75,6 +76,7 @@ pub struct AssetMail {
     pub skeleton_releases: Mail<Release<Skeleton>>,
     pub material_releases: Mail<Release<Material>>,
     pub particle_releases: Mail<Release<ParticleSystem>>,
+    pub heightmap_releases: Mail<Release<Heightmap>>,
 }
 
 /// Goes nowhere.
@@ -102,6 +104,7 @@ impl AssetMail {
             skeletons: mail(engine.sender(u.skeletons).map_err(to("skeletons"))?),
             materials: mail(engine.sender(u.materials).map_err(to("materials"))?),
             particles: mail(engine.sender(u.particles).map_err(to("particles"))?),
+            heightmaps: mail(engine.sender(u.heightmaps).map_err(to("heightmaps"))?),
             texture_releases: mail(engine.sender(u.texture_releases).map_err(to("releases"))?),
             font_releases: mail(engine.sender(u.font_releases).map_err(to("releases"))?),
             shader_releases: mail(engine.sender(u.shader_releases).map_err(to("releases"))?),
@@ -109,6 +112,7 @@ impl AssetMail {
             skeleton_releases: mail(engine.sender(u.skeleton_releases).map_err(to("releases"))?),
             material_releases: mail(engine.sender(u.material_releases).map_err(to("releases"))?),
             particle_releases: mail(engine.sender(u.particle_releases).map_err(to("releases"))?),
+            heightmap_releases: mail(engine.sender(u.heightmap_releases).map_err(to("releases"))?),
         })
     }
 }
@@ -125,6 +129,7 @@ pub(crate) struct Assets {
     skeletons: ContentPort<Skeleton>,
     materials: ContentPort<Material>,
     particles: ContentPort<ParticleSystem>,
+    heightmaps: ContentPort<Heightmap>,
     mail: AssetMail,
     /// What its own assets' paths start with (`gen:preview/3`): a registry
     /// hands back the live asset at a path in use, and several previews may
@@ -179,6 +184,7 @@ impl Assets {
             skeletons: ContentPort::made_in_code(mailing(&mail.skeletons)),
             materials: ContentPort::made_in_code(mailing(&mail.materials)),
             particles: ContentPort::made_in_code(mailing(&mail.particles)),
+            heightmaps: ContentPort::made_in_code(mailing(&mail.heightmaps)),
             mail,
             registry,
             load,
@@ -297,6 +303,11 @@ impl Assets {
     /// made is new).
     pub fn mesh(&self, name: &str, geometry: impl Into<MeshGeometry>) -> Resource<Mesh> {
         Mesh::insert(&self.registry, &self.meshes, &self.unique(name), geometry)
+    }
+
+    /// `map` mailed as a heightmap named `name` (and a number, as a mesh).
+    pub fn heightmap(&self, name: &str, map: Heightmap) -> Resource<Heightmap> {
+        map.insert(&self.registry, &self.heightmaps, &self.unique(name))
     }
 
     pub fn skeleton(&self, name: &str, skeleton: Skeleton) -> Result<Resource<Skeleton>, String> {

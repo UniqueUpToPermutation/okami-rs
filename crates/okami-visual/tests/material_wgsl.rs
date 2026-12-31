@@ -107,6 +107,11 @@ fn everything(domain: ShaderKind) -> String {
                 "text_reach",
             ],
         ),
+        ShaderKind::Terrain => (
+            "uv",
+            "world_position",
+            &["position", "world_normal", "world_tangent", "world_bitangent", "view_dir", "vertex_color", "screen_uv"],
+        ),
         ShaderKind::Sky => ("screen_uv", "camera_position", &["sky_dir"]),
         ShaderKind::Post => ("uv", "world_position", &["screen_uv", "view_dir", "texture_size"]),
     };

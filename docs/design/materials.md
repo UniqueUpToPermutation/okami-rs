@@ -312,7 +312,7 @@ M18. **An input a material leaves to a function's default is a slot**
 
 ```toml
 # content/materials/brick.material.toml
-domain = "mesh"          # the pass: mesh, skinned, sprite, text, sky, post
+domain = "mesh"          # the pass: mesh, skinned, sprite, text, sky, terrain, post
 blend = "opaque"         # as now; double_sided = false too
 
 [parameters]             # the knobs: set by name, from files and from code

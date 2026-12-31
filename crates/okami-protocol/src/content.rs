@@ -21,14 +21,16 @@ impl ContentSchema {
 
     /// The kind that compiles a file named `file_name`: it ends in `.` and
     /// one of the kind's extensions (any case; an extension may have
-    /// several parts: `main.gen.toml`).
+    /// several parts: `main.gen.toml`). Of several such kinds, the one with
+    /// the longest: `hills.heightmap.png` is a heightmap, not a texture.
     pub fn kind_for_file(&self, file_name: &str) -> Option<&ContentKind> {
         let name = file_name.to_ascii_lowercase();
-        self.kinds.iter().find(|k| {
-            k.extensions.iter().any(|e| {
-                name.strip_suffix(&e.to_ascii_lowercase()).is_some_and(|stem| stem.len() > 1 && stem.ends_with('.'))
-            })
-        })
+        let handled = |e: &&String| {
+            name.strip_suffix(&e.to_ascii_lowercase()).is_some_and(|stem| stem.len() > 1 && stem.ends_with('.'))
+        };
+        let longest = |k: &ContentKind| k.extensions.iter().filter(handled).map(String::len).max();
+        // (Of equals, the first.)
+        self.kinds.iter().rev().filter_map(|k| Some((longest(k)?, k))).max_by_key(|(length, _)| *length).map(|(_, k)| k)
     }
 
     /// The kind whose folder settings file is named `file_name`.

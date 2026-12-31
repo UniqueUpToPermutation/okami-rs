@@ -39,7 +39,7 @@ use okami_protocol::scene::TabCommand;
 use okami_visual::{
 
     glam::Vec4,
-    okami_asset::{Asset, ContentPort, Font, Material, Mesh, ParticleSystem, Shader, Skeleton, Texture, import::{BrushLibrary, LoadContext}},
+    okami_asset::{Asset, ContentPort, Font, Heightmap, Material, Mesh, ParticleSystem, Shader, Skeleton, Texture, import::{BrushLibrary, LoadContext}},
 };
 
 use crate::{
@@ -114,6 +114,7 @@ pub fn add_editor(
     port::<Prefab>(engine, &load);
     port::<BrushLibrary>(engine, &load);
     port::<ParticleSystem>(engine, &load);
+    port::<Heightmap>(engine, &load);
 
     let parts = EditorParts {
         load,

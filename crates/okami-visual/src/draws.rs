@@ -35,6 +35,7 @@ pub const MESH_DRAWS: Tag<DrawList> = Tag::named("okami_visual::render::draws::m
 pub const SKINNED_DRAWS: Tag<DrawList> = Tag::named("okami_visual::render::draws::skinned");
 pub const SPRITE_DRAWS: Tag<DrawList> = Tag::named("okami_visual::render::draws::sprite");
 pub const TEXT_DRAWS: Tag<DrawList> = Tag::named("okami_visual::render::draws::text");
+pub const TERRAIN_DRAWS: Tag<DrawList> = Tag::named("okami_visual::render::draws::terrain");
 /// The debug drawing's (design/debug-draw.md): the colour pass draws it last.
 pub const DEBUG_DRAWS: Tag<DrawList> = Tag::named("okami_visual::render::draws::debug");
 

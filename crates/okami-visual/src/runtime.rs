@@ -112,7 +112,7 @@ use serde::Deserialize;
 use crate::{
     Animated, BoundsTree, ColorPass, DisplayPasses, Draws, Frame, GpuUploader, HdrPasses, IdPass, ParticleRenderer, Picks, PostEffects, Present, RenderStack, ShadowSettings, ShowBounds, StackPass, TonemapPass, TransparentPass, TransparentSort, Visibility,
     VisibilitySettings,
-    debug::{AwaitDebugDraw, DebugRenderer}, RenderDelta, SkyRenderer, SpriteRenderer, Target, TextRenderer,
+    debug::{AwaitDebugDraw, DebugRenderer}, RenderDelta, SkyRenderer, SpriteRenderer, Target, TerrainRenderer, TextRenderer,
     skinned_mesh::{SkinnedDraw, SkinnedRenderer}, static_mesh::{MeshDraw, MeshRenderer},
     target::{AwaitDisplay, SURFACE, WindowSurface},
     ticks::{Playback, TICKS, Tick}, Camera, InstanceValues, MaterialValues, Pose, RenderSceneGlobals, sprite::SpriteDraw,
@@ -521,15 +521,17 @@ pub struct Passes {
     pub texts: bool,
     /// Particles (design/particles.md).
     pub particles: bool,
+    /// Ground on a heightmap (design/terrain.md).
+    pub terrain: bool,
     /// Debug drawing (design/debug-draw.md).
     pub debug: bool,
 }
 
 impl Passes {
     /// Every pass.
-    pub const ALL: Self = Self { sky: true, meshes: true, skinned: true, sprites: true, texts: true, particles: true, debug: true };
+    pub const ALL: Self = Self { sky: true, meshes: true, skinned: true, sprites: true, texts: true, particles: true, terrain: true, debug: true };
     /// None (add the ones wanted: `Passes { sky: true, ..Passes::NONE }`).
-    pub const NONE: Self = Self { sky: false, meshes: false, skinned: false, sprites: false, texts: false, particles: false, debug: false };
+    pub const NONE: Self = Self { sky: false, meshes: false, skinned: false, sprites: false, texts: false, particles: false, terrain: false, debug: false };
 }
 
 impl Default for Passes {
@@ -551,7 +553,7 @@ pub enum StackBlock {
 /// [`Frame`] works out what this frame needs (camera, lights, the shadow
 /// map), [`BoundsTree`] keeps the meshes' boxes in a tree and
 /// [`Visibility`] works out what each view sees, then one block per kind of thing (sky, meshes, skinned meshes,
-/// sprites, text, particles, debug drawing), side by side, gets its draws ready and
+/// sprites, text, particles, terrain, debug drawing), side by side, gets its draws ready and
 /// draws them in each pass it takes part in (a sub-block per pass);
 /// [`TransparentSort`] puts the blended draws of them all in order, back to front;
 /// each pass of the project's stack ([`RenderStack`]) has a block that gathers what it
@@ -580,6 +582,7 @@ pub struct RenderParallel {
     pub sprites: Option<Child<SpriteRenderer>>,
     pub texts: Option<Child<TextRenderer>>,
     pub particles: Option<Child<ParticleRenderer>>,
+    pub terrain: Option<Child<TerrainRenderer>>,
     pub debug: Option<Child<DebugRenderer>>,
     /// Puts the blended draws of every kind in order, back to front.
     pub transparent: Child<TransparentSort>,
@@ -627,6 +630,7 @@ impl RenderParallel {
             sprites: None,
             texts: None,
             particles: None,
+            terrain: None,
             debug: None,
             transparent: Child::default(),
             stack_passes: Vec::new(),
@@ -671,6 +675,7 @@ impl Block for RenderParallel {
         self.sprites = passes.sprites.then(|| r.child("sprites", SpriteRenderer::default()));
         self.texts = passes.texts.then(|| r.child("text", TextRenderer::default()));
         self.particles = passes.particles.then(|| r.child("particles", ParticleRenderer::default()));
+        self.terrain = passes.terrain.then(|| r.child("terrain", TerrainRenderer::default()));
         self.debug = passes.debug.then(|| r.child("debug drawing", DebugRenderer::default()));
         self.transparent = r.child("transparent sort", TransparentSort::default());
         let drawn = self.stack.drawn();

@@ -1,0 +1,100 @@
+# Terrain
+
+Step 1 built (2026-12-31): ground on a heightmap, drawn in patches, culled per view. Next: shadows and picking (step 2).
+
+## Owner's brief (2026-12-30)
+
+"I want to build a terrain renderer. I think a reasonable way to do this is to have the renderer submit patches to the GPU,
+each patch can be culled by the visibility computation. A patch will be renderered as a point, then the geometry shader will
+transform it into a flat subdivided quad. Then afterwards, tesselation will add detail based on a heightmap texture and
+distance from the camera and set the vertical position of the output vertices to that heightmap (selecting the appropriate mip)"
+
+**No geometry or tessellation shaders**: wgpu has neither (WebGPU left them out; Metal has no geometry shaders, and tessellates
+in another way). Mesh shaders are experimental in wgpu 30 and native only, and okami also runs in the browser. What follows
+does the same with a vertex shader, a known technique (CDLOD: Strugar, *Continuous Distance-Dependent Level of Detail for
+Rendering Heightmaps*, 2009): a patch is still a point sent to the GPU, and its detail still depends on the distance, but it's
+chosen per patch, on the CPU, and smoothed in the vertex shader. Agreed with the owner.
+
+## 1. In a scene
+
+```toml
+[entity.Terrain]
+heightmap = "terrain/hills.heightmap.png"
+material = "terrain/ground.material.toml#ground.material"   # domain = "terrain"
+size = [1024.0, 1024.0]   # across (x) and down (z); default 1000 × 1000
+height = 160.0            # white's, over black's; default 100
+detail = 1.0              # how far each level of detail reaches; at least 1
+```
+
+- **`Terrain`** is a component (okami-visual `src/terrain/`): its middle is at the entity, the heightmap's black at the entity's
+  height, all of it moved, turned and scaled by the entity's transform.
+- **A heightmap is an asset** (okami-asset `Heightmap`): a grey picture named `<name>.heightmap.png`, 16 bits a pixel (8 make visible
+  steps), from 2 × 2, any size the GPU takes a texture of. **Its pixels are vertices**: 1025 × 1025 makes 1024 × 1024 cells. The size
+  in the world is the `Terrain`'s. A file is taken by the importer with the longest suffix that fits, so it isn't a texture too.
+  From Rust: `Heightmap::from_fn`, and `Heightmap::height(at)` for how high the ground is somewhere.
+- **The material** is a graph of the domain `terrain`: `uv` goes 0..1 over the whole terrain, `world_normal` is the ground's per
+  pixel, and the rest is as for a mesh. Tiling textures use `world_position`. Not `blend`ed: such a terrain isn't drawn (a warning).
+  It has no `offset` output.
+
+## 2. Patches
+
+A patch is **a grid of 32 × 32 quads** (`PATCH`), the same one at every level. At level 0 its vertices are a cell apart, at level
+`L`, `2^L` cells, so a level's patch covers four of the one below: a quadtree, whose top is one patch over everything.
+
+**Choosing** (`patches.rs::select`, on the CPU, for each camera): walk down from the top.
+
+- A node whose box is outside the camera's frustum is left out, with everything in it; once one is wholly inside, what's in it isn't
+  tested any more. Boxes are as high as the ground in them (`HeightTree`, made when the heightmap loads).
+- A node nearer to the eye than the level below reaches is split into its four children; else it's drawn. A level reaches
+  `5 · detail · 32 · 2^L` cells, twice as far as the one below.
+
+**Drawing** (`TerrainPrep`, `prelude.wgsl`): a patch is one instance of 40 bytes (where it is, its level, the eye, where it morphs), all of
+them in one instanced draw a terrain. There's no vertex buffer: the vertex shader makes the grid from the vertex's number and reads
+the height from the heightmap's mip for the level.
+
+**No cracks and no popping.** Over the last fifth of its reach a level **morphs** into the next: every odd vertex slides onto its even
+neighbour, to the height the next level has there. At the end the patch is triangle for triangle what the coarser one would be.
+Neighbours meet exactly because:
+
+1. how far a vertex has slid depends only on where it is (level, column, row) and the eye, so two patches of a level agree on their edge;
+2. neighbours are at most one level apart, and where they differ, the finer one has slid all the way along that edge (what the
+   `5` is for: at least 4.71 is needed);
+3. a level's vertices are every other one of the level below (heights are **picked**, not averaged), so no height is made up.
+
+The distance is measured in cells, along the ground and, up, to the whole terrain's highest point (lowest, from below): the same for every
+vertex, so a cliff can't break 1. The price: over ground far below the terrain's highest point it draws finer than it needs to.
+
+`patches.rs`'s tests check all of it: each cell drawn once, neighbours' edges the same points, from many eyes and with sizes that aren't
+powers of two. The example's `there_are_no_cracks` checks the picture itself.
+
+## 3. Normals
+
+A far patch's vertices are too far apart to light it by. So normals don't come from them: the heightmap's **slopes** are a second texture
+(`Rg16Float`, the height's change per cell, with averaged mips), read per pixel. Hills look the same lit from far away as from near, and lighting
+doesn't change as patches morph.
+
+## 4. Visibility
+
+The renderer's tree of boxes ([visibility](visibility.md)) has **one box a terrain**, the whole of it: a camera that sees none of it does
+nothing. The patches are the quadtree's, tested against the same frustum. Each camera gets its own patches, for its own eye. A `CullCamera`
+culls them from elsewhere, but their detail stays the real camera's.
+
+## 5. Where it's drawn
+
+In the colour pass, after the scene's other opaque kinds (they hide much of it). It receives shadows, fog and the scene's lights as meshes do.
+VS Code's preview shows a terrain material on a few hills.
+
+## Steps
+
+1. **Heightmaps, patches, culling, an example.** Built. Examples: `cargo run -p okami-visual --example terrain`, `cargo run -p okami-examples -- terrain`.
+2. **Shadows and picking.** Patches for each cascade: chosen by the *camera's* eye (the same ground in the shadow map as in the picture, or it shadows
+   itself), culled by the cascade's frustum. An ID pass, so a click in the scene editor picks it. Until then it casts no shadow, and a click goes through it.
+3. **Collision.** The ground as a `Collider` on the heightmap, for characters to stand on.
+4. **Editing in VS Code.** Sculpting; painting materials (weights per cell).
+
+## Open
+
+- **O1. Bigger than one texture** (8192 a side on many GPUs): tiles, loaded as the camera nears.
+- **O2. Holes** (caves): the material's `discard` cuts the picture; collision will need to know.
+- **O3. A heightmap made by a generator** (a graph's noise, as textures are baked) rather than a picture.
+- **O4. Finer than the heightmap** near the eye: a detail height in the material, or `offset`.

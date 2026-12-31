@@ -43,6 +43,14 @@ pub(crate) enum NodeKind {
     Compile { source: PathBuf, output: PathBuf },
 }
 
+/// Whether a file named `name` is a source of the importer number `i`: it
+/// takes it, and none takes it by a longer extension (`a.heightmap.png` is
+/// a heightmap, not a texture).
+fn handled_by(importers: &[Arc<dyn AnyImporter>], i: usize, name: &str) -> bool {
+    let longest = importers.iter().filter_map(|importer| importer.handles(name)).max();
+    longest.is_some() && importers[i].handles(name) == longest
+}
+
 /// Plan the build of everything in `content` into `out`.
 pub(crate) fn plan(content: &Path, out: &Path, importers: &Importers) -> Result<Plan, ContentError> {
     let files = scan(content)?;
@@ -91,7 +99,7 @@ pub(crate) fn plan(content: &Path, out: &Path, importers: &Importers) -> Result<
 
         // Each source file: its own override (`a.png.toml`) if any, then
         // its compile block.
-        for rel in files.iter().filter(|f| importer.handles(file_name(f))) {
+        for rel in files.iter().filter(|f| handled_by(&importers, i, file_name(f))) {
             let mut upstream = nearest(&folders, folder(rel)).unwrap_or(defaults);
             let own = format!("{rel}.toml");
             if files.contains(&own) {

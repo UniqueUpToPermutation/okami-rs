@@ -4,13 +4,14 @@ use okami_ecs::{ComponentRegistry, PrefabImporter, PrefabParams};
 use okami_visual::{
     Pose, SortOffset, TextString,
     okami_asset::{
-        ContentPort, Font, Material, Mesh, Registry, Skeleton,
+        ContentPort, Font, Heightmap, Material, Mesh, Registry, Skeleton,
         import::{Importer, LoadContext},
     },
     glam::{Vec2, Vec4},
     skinned_mesh::SkinnedDraw,
     sprite::{Billboard, SpriteDraw},
     static_mesh::MeshDraw,
+    terrain::Terrain,
     text::{TextAlign, TextDraw},
 };
 
@@ -41,6 +42,13 @@ billboard = "upright"
 towards_camera = -5.0
 
 [[entity]]
+name = "land"
+[entity.Terrain]
+heightmap = "hills.heightmap.png"
+material = "assets.gen.toml#ground.material"
+size = [500.0, 300.0]
+
+[[entity]]
 name = "title"
 [entity.TextDraw]
 font = "fonts/noto.ttf"
@@ -60,6 +68,7 @@ fn draws_read_from_a_scene_file() {
     cx.set_port(ContentPort::<Material>::from_fn(|_| {}));
     cx.set_port(ContentPort::<Skeleton>::from_fn(|_| {}));
     cx.set_port(ContentPort::<Font>::from_fn(|_| {}));
+    cx.set_port(ContentPort::<Heightmap>::from_fn(|_| {}));
 
     let compiled = PrefabImporter::compile(SCENE.as_bytes(), &PrefabParams::default()).unwrap();
     let (scene, data) = PrefabImporter::load(&compiled, &cx).unwrap();
@@ -76,6 +85,11 @@ fn draws_read_from_a_scene_file() {
         (Vec2::new(0.5, 1.0), Vec2::new(0.5, 0.0), Billboard::Upright, 0.0)
     );
     assert_eq!(data.get::<SortOffset>(id("tree")), Some(&SortOffset { towards_camera: -5.0 }));
+    let land = data.get::<Terrain>(id("land")).unwrap();
+    assert_eq!(
+        (land.heightmap.path(), land.size, land.height, land.detail),
+        ("hills.heightmap.png", Vec2::new(500.0, 300.0), 100.0, 1.0)
+    );
     let title = data.get::<TextDraw>(id("title")).unwrap();
     assert_eq!((title.size, title.align, title.color), (1.6, TextAlign::Center, Vec4::ONE));
     assert_eq!(data.get::<TextString>(id("title")), Some(&TextString::new("okami")));

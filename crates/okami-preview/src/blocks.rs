@@ -38,7 +38,7 @@ use okami_block::{Block, Engine, In, Inbox, Io, Out, Outbox, Phase, Phased, Port
 use okami_protocol::preview::TabPreview;
 use okami_visual::{
     OffscreenTarget, RenderDelta, TARGETS, TargetMail,
-    okami_asset::{Font, Loaded, Material, Mesh, ParticleSystem, Shader, Skeleton, Texture},
+    okami_asset::{Font, Heightmap, Loaded, Material, Mesh, ParticleSystem, Shader, Skeleton, Texture},
     runtime::FRAME_DELTA,
 };
 
@@ -295,6 +295,8 @@ pub struct Previews {
     pub materials: Outbox<Loaded<Material>>,
     #[outbox]
     pub particles: Outbox<Loaded<ParticleSystem>>,
+    #[outbox]
+    pub heightmaps: Outbox<Loaded<Heightmap>>,
 }
 
 /// `{"type":"loaded","tab":"t3",...}`.
@@ -328,6 +330,7 @@ impl Previews {
             skeletons: Outbox::default(),
             materials: Outbox::default(),
             particles: Outbox::default(),
+            heightmaps: Outbox::default(),
         }
     }
 
@@ -343,6 +346,7 @@ impl Previews {
             skeletons: mail(io.forward(self.skeletons)),
             materials: mail(io.forward(self.materials)),
             particles: mail(io.forward(self.particles)),
+            heightmaps: mail(io.forward(self.heightmaps)),
             texture_releases: nowhere(),
             font_releases: nowhere(),
             shader_releases: nowhere(),
@@ -350,6 +354,7 @@ impl Previews {
             skeleton_releases: nowhere(),
             material_releases: nowhere(),
             particle_releases: nowhere(),
+            heightmap_releases: nowhere(),
         }
     }
 
@@ -531,12 +536,12 @@ pub fn add_previews(engine: &mut Engine, render: WorkstreamId, viewport: Viewpor
     let (commands, drawn, unsent, frames) = (begin.commands, begin.drawn, begin.unsent, begin.frames);
     let previews = engine.get(root.parallel).map_err(err)?;
     let events = previews.events;
-    let particles = previews.particles;
+    let (particles, heightmaps) = (previews.particles, previews.heightmaps);
     let (textures, fonts, shaders) = (previews.textures, previews.fonts, previews.shaders);
     let (meshes, skeletons, materials) = (previews.meshes, previews.skeletons, previews.materials);
     let uploader = engine.get(engine.root::<RenderRoot>(render).map_err(err)?.begin).map_err(err)?.uploader;
     let uploader = engine.get(uploader).map_err(err)?;
-    let to_particles = uploader.particles;
+    let (to_particles, to_heightmaps) = (uploader.particles, uploader.heightmaps);
     let to = (uploader.textures, uploader.fonts, uploader.shaders, uploader.meshes, uploader.skeletons, uploader.materials);
     engine.connect_mail(textures, to.0).map_err(err)?;
     engine.connect_mail(fonts, to.1).map_err(err)?;
@@ -545,6 +550,7 @@ pub fn add_previews(engine: &mut Engine, render: WorkstreamId, viewport: Viewpor
     engine.connect_mail(skeletons, to.4).map_err(err)?;
     engine.connect_mail(materials, to.5).map_err(err)?;
     engine.connect_mail(particles, to_particles).map_err(err)?;
+    engine.connect_mail(heightmaps, to_heightmaps).map_err(err)?;
     engine.connect_mail(render_ports(engine, render)?.previews, drawn).map_err(err)?;
     Ok(PreviewHandles { id, commands, unsent, frames, events })
 }
