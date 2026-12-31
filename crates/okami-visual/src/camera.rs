@@ -219,11 +219,17 @@ pub struct View {
     /// a parent, else the whole world (every entity at the top: a world
     /// built by hand).
     pub shows: Option<okami_ecs::Entity>,
+    /// Meshes drawn as their triangles' edges, seen through, all in one
+    /// colour on a dark background: no sky, tone mapping or effects. The rest
+    /// (sprites, text, particles, debug drawing) as always. Where the GPU
+    /// can't ([`Gpu::draws_wireframes`](crate::Gpu::draws_wireframes)): drawn
+    /// as any other view.
+    pub wireframe: bool,
 }
 
 impl Default for View {
     fn default() -> Self {
-        Self { target: MAIN_TARGET.to_owned(), shows: None }
+        Self { target: MAIN_TARGET.to_owned(), shows: None, wireframe: false }
     }
 }
 
@@ -276,6 +282,8 @@ pub struct ActiveView {
     pub target: String,
     /// The scene it shows, by its root (`None`: the whole world).
     pub scene: Option<okami_ecs::Entity>,
+    /// [`View::wireframe`].
+    pub wireframe: bool,
 }
 
 /// The views to draw this frame: every camera with a [`View`] whose scene
@@ -305,7 +313,7 @@ pub fn active_views(
         if off(entity, scene) || views.iter().any(|v| v.target == view.target) {
             continue;
         }
-        views.push(ActiveView { camera: Some(entity), placed: placed(&camera, world.as_deref()), target: view.target.clone(), scene });
+        views.push(ActiveView { camera: Some(entity), placed: placed(&camera, world.as_deref()), target: view.target.clone(), scene, wireframe: view.wireframe });
     }
     if !any {
         let first = cameras.iter().find(|&(e, _)| played(e));
@@ -317,6 +325,7 @@ pub fn active_views(
                     placed: placed(&camera, world.as_deref()),
                     target: MAIN_TARGET.to_owned(),
                     scene,
+                    wireframe: false,
                 })
             }
             None => Some(ActiveView {
@@ -324,6 +333,7 @@ pub fn active_views(
                 placed: PlacedCamera::default(),
                 target: MAIN_TARGET.to_owned(),
                 scene: None,
+                wireframe: false,
             }),
         };
         views.extend(view);
@@ -449,7 +459,7 @@ mod tests {
             world.insert(inside, Camera::default());
             world.insert(inside, View::default());
             world.insert(editor, Camera::default());
-            world.insert(editor, View { target: "tab".into(), shows: Some(two) });
+            world.insert(editor, View { target: "tab".into(), shows: Some(two), ..View::default() });
             world.insert(other, Camera::default());
             world.insert(other, View::default());
             (one, two, inside, editor, other)

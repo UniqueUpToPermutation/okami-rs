@@ -188,8 +188,8 @@ pub struct Pipelines {
     shader: ShaderBackend,
     blend: BlendMode,
     double_sided: bool,
-    /// Coverage, ID, shadow: `None` if it failed (said once).
-    variants: [OnceLock<Option<wgpu::RenderPipeline>>; 3],
+    /// Coverage, ID, shadow, wire: `None` if it failed (said once).
+    variants: [OnceLock<Option<wgpu::RenderPipeline>>; 4],
 }
 
 impl Pipelines {
@@ -209,15 +209,24 @@ impl Pipelines {
         self.blend != BlendMode::Opaque && !self.shader.kind.fullscreen()
     }
 
-    /// The pipeline drawing as `variant`, if the shader has it.
+    /// A wireframe view draws it as edges: a mesh's. Everything else (quads:
+    /// sprites, text, particles) is drawn there as anywhere.
+    pub(crate) fn wired(&self) -> bool {
+        matches!(self.shader.kind, okami_asset::ShaderKind::Mesh | okami_asset::ShaderKind::Skinned)
+    }
+
+    /// The pipeline drawing as `variant`, if the shader has it
+    /// ([`Variant::Wire`]: the main one's of what isn't [`wired`](Self::wired)).
     pub(crate) fn get(&self, variant: Variant) -> Option<&wgpu::RenderPipeline> {
         let slot = match variant {
             Variant::Main => return Some(&self.main),
             Variant::Coverage => 0,
             Variant::Id => 1,
             Variant::Shadow => 2,
+            Variant::Wire if !self.wired() => return Some(&self.main),
+            Variant::Wire => 3,
         };
-        if !self.shader.variants {
+        if variant != Variant::Wire && !self.shader.variants {
             return None;
         }
         self.variants[slot]

@@ -16,7 +16,7 @@ use okami_visual::{
 };
 
 use super::{
-    EDITED, ELEMENT_ASK, ELEMENT_PICKED, EditorTab, Edited, EditedSceneState, ElementAsk, ElementHow, ElementPick, GizmoState, PLAY_PHASE, POINTER_LEFT, PerTab, Play,
+    EDITED, PANES, Panes, ELEMENT_ASK, ELEMENT_PICKED, EditorTab, Edited, EditedSceneState, ElementAsk, ElementHow, ElementPick, GizmoState, PLAY_PHASE, POINTER_LEFT, PerTab, Play,
     SIZE, Selected, SelectionState, ViewState,
 };
 use crate::camera::CLICK_SLOP;
@@ -214,6 +214,8 @@ pub struct Elements {
     pub ask: In<PerTab<ElementAsk>>,
     #[input(requests = POINTER_LEFT)]
     pub pointers: In<PerTab<Vec<Pointer>>>,
+    #[input(requests = PANES)]
+    pub panes: In<HashMap<String, Panes>>,
     #[input(requests = SIZE)]
     pub size: In<HashMap<String, (u32, u32)>>,
     #[input(requests = PLAY_PHASE)]
@@ -374,7 +376,9 @@ impl Block for Elements {
                 draw_element(layer, &sight, entity, &part, HOVER, HOVER_FILL);
             }
             if let Some((from, to)) = state.rect {
-                draw_box(layer, &camera, size, from, to);
+                // (Just in front of this camera: another pane's would see it there.)
+                let target = io.read(self.panes).get(id).filter(|p| p.split).map(|p| p.target(id));
+                draw_box(&mut draw.layer_in(root, "", target.as_deref()).on_top, &camera, size, from, to);
             }
             io.write(self.states).set(tab, state);
         }

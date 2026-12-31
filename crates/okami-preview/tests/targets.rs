@@ -70,7 +70,7 @@ fn scene(delta: &mut RenderDelta, spawn: &mut impl FnMut() -> Entity, colour: Ve
     delta.set(root, RenderSceneGlobals { clear_color: colour, ..Default::default() });
     delta.set(camera, Parent::new(root));
     delta.set(camera, Camera::default());
-    delta.set(camera, View { target: target.into(), shows: None });
+    delta.set(camera, View { target: target.into(), ..View::default() });
     root
 }
 

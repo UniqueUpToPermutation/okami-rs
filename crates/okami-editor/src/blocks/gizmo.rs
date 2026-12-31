@@ -13,7 +13,7 @@ use okami_visual::{
     glam::{EulerRot, Mat4, Quat, Vec2, Vec3},
 };
 
-use super::{COMMANDS, EDITED, EditorTab, Edited, EditedSceneState, PLAY_PHASE, POINTER_LEFT, PerTab, Play, SIZE, Scenes2D, Selected, SelectionState, commands_for};
+use super::{COMMANDS, EDITED, EditorTab, PANES, Panes, SIDES, ViewState, pane_target, Edited, EditedSceneState, PLAY_PHASE, POINTER_LEFT, PerTab, Play, SIZE, Scenes2D, Selected, SelectionState, commands_for};
 use crate::gizmo::{AXES, Gizmo, Handle};
 
 /// A selected entity a gizmo drag moves, as it was when the drag began.
@@ -160,6 +160,11 @@ pub struct GizmoBlock {
     layers: Layers,
     #[input(requests = COMMANDS)]
     pub commands: In<Vec<TabCommand>>,
+    #[input(requests = PANES)]
+    pub panes: In<std::collections::HashMap<String, Panes>>,
+    /// Where the other panes are seen from.
+    #[input]
+    pub views: In<Query<(EditorTab, ViewState)>>,
     #[input(requests = SIZE)]
     pub size: In<std::collections::HashMap<String, (u32, u32)>>,
     #[input(requests = PLAY_PHASE)]
@@ -764,7 +769,22 @@ impl Block for GizmoBlock {
                 None => state.current,
             };
             if let (Some(gizmo), Some(root)) = (shown, edited.root) {
-                gizmo.debug(&mut io.write(self.draw).layer(root, &layer).on_top, state.active_handle());
+                let panes = io.read(self.panes).get(id).copied().unwrap_or_default();
+                let target = panes.split.then(|| panes.target(id));
+                gizmo.debug(&mut io.write(self.draw).layer_in(root, &layer, target.as_deref()).on_top, state.active_handle());
+                // In the other panes: as each of them sees it, as big on screen.
+                let views = io.read(self.views);
+                let others = views.view().get(tab).filter(|_| panes.split).map(|(_, view)| view.clone());
+                for side in SIDES.into_iter().filter(|&side| side != panes.side) {
+                    let Some(others) = &others else { break };
+                    let mut view = others.view_from(side);
+                    if !geometry {
+                        view = self.seen(io, &selected, &parents, edited.root, view).0;
+                    }
+                    let there = Gizmo::new(gizmo.mode, gizmo.origin, gizmo.axes, &view, scene.size).flat(gizmo.flat);
+                    let target = pane_target(id, side);
+                    there.debug(&mut io.write(self.draw).layer_in(root, &layer, Some(&target)).on_top, state.active_handle());
+                }
             }
             io.write(self.states).set(tab, state);
         }

@@ -23,6 +23,8 @@
 //!             view            the orbit camera (turn, pan, zoom, Home, through) →
 //!                             the editor's camera; clicks and drops → a pick
 //!                             (painting: left presses and drags are `paint`'s)
+//!             pane cameras    the renderer's views of each tab: one, or four
+//!                             (split), a camera and a target each; wireframes
 //!             paint           the painting tool (B): a voxel grid's cells painted
 //!                             where clicked or dragged → the grid; `voxels_painted`
 //!             pick            a pick asked of the renderer with a frame; what it picked
@@ -39,7 +41,7 @@
 //!                            delta (the play's steps' too) ──▶ render; Play's
 //!                            start, view, steps, stop ──▶ play
 //!             say            the step's events ──▶ vscode-link
-//!             send frame     the frame drawn ──▶ encode
+//!             send frame     the frame drawn (its panes put together) ──▶ encode
 //!  render (its own thread) … Readback ──Image──▶ await editor;  AwaitDeltas ──DRAWN──▶ publish frame;
 //!             IdPass ──PICKED──▶ pick
 //!  play (the sim's) ──PLAYED──▶ await editor, on the editor's own world
@@ -70,6 +72,7 @@ mod hello;
 mod hide_made;
 mod icons;
 mod outline;
+mod panes;
 mod effects;
 mod made_list;
 mod paint;
@@ -109,6 +112,7 @@ pub use outline::Outline;
 pub use effects::{EffectSettings, EffectSettingsState};
 pub use made_list::{MadeList, MadeListState};
 pub use paint::{Paint, PaintState};
+pub use panes::{PaneCamera, PaneCameras, PaneRouter, Panes, SIDES, compose, layout, pane_target, tab_of_target};
 pub use pick::{Pick, PickState};
 pub use play_view::PlayView;
 pub use playhead::{Playhead, PlayheadState};
@@ -119,7 +123,7 @@ pub use describe_scene::{DescribeScene, ToldState};
 pub use tool_edits::{ToolEdits, ToolEditsState};
 pub use scene_files::{SaveScene, SceneFileState, SceneFiles};
 pub use selection::{SelectionBlock, SelectionState};
-pub use tabs::{EditorTab, PerTab, Play, Tabs, TabsBlock, commands_for, in_scene, other_tabs, tab_of_target, tab_scene, tab_view, target_name};
+pub use tabs::{EditorTab, PerTab, Play, Tabs, TabsBlock, commands_for, in_scene, other_tabs, tab_scene, tab_view};
 pub use to_game::ToGame;
 pub use view::{View, ViewState};
 pub use visualize::Visualize;
@@ -144,8 +148,15 @@ pub const PLAYED_FRAMES: Tag<Vec<PlayFrame>> = Tag::named("okami_editor::played_
 pub const PLAYED_CAMERA: Tag<Option<PlacedCamera>> = Tag::named("okami_editor::played_camera");
 /// [`AwaitEditor`]'s own events (Play's).
 pub const BEGIN_EVENTS: Tag<Vec<TabEvent>> = Tag::named("okami_editor::begin_events");
-/// Each tab's frames' size now, by its id (`resize` counts from the next frame).
+/// Each tab's view's size now, by its id (split, the pane the pointer is in;
+/// `resize` counts from the next frame).
 pub const SIZE: Tag<HashMap<String, (u32, u32)>> = Tag::named("okami_editor::size");
+/// Each tab's view ([`Panes`]), by its id: from one side, or split into panes.
+pub const PANES: Tag<HashMap<String, Panes>> = Tag::named("okami_editor::panes");
+/// Where each tab's scene is seen from, from each of the [`SIDES`], from `view`.
+pub const PANE_VIEWS: Tag<PerTab<[PlacedCamera; 4]>> = Tag::named("okami_editor::pane_views");
+/// The roots tabs show from this step on, from `apply edits` to `pane cameras`.
+pub const SHOWN: Tag<PerTab<Entity>> = Tag::named("okami_editor::shown");
 /// Each tab's edited scene ([`Edited`]).
 pub const EDITED: Tag<PerTab<Edited>> = Tag::named("okami_editor::edited");
 /// The scenes read from their files this step ([`SceneRead`]), each tab's,
@@ -487,6 +498,7 @@ pub struct EditorParallel {
     pub describe_scene: Child<DescribeScene>,
     pub gizmo: Child<GizmoBlock>,
     pub view: Child<View>,
+    pub pane_cameras: Child<PaneCameras>,
     pub paint: Child<Paint>,
     pub hide_made: Child<HideMade>,
     pub made_list: Child<MadeList>,
@@ -516,6 +528,7 @@ impl EditorParallel {
             describe_scene: Child::default(),
             gizmo: Child::default(),
             view: Child::default(),
+            pane_cameras: Child::default(),
             paint: Child::default(),
             hide_made: Child::default(),
             made_list: Child::default(),
@@ -557,6 +570,7 @@ impl Block for EditorParallel {
         self.describe_scene = r.child("describe scene", DescribeScene::default());
         self.gizmo = r.child("gizmo", GizmoBlock::new(parts.layers.clone()));
         self.view = r.child("view", View::default());
+        self.pane_cameras = r.child("pane cameras", PaneCameras::default());
         self.paint = r.child("paint", Paint::new(parts.voxel_sets.clone(), Some(parts.load.clone())));
         self.hide_made = r.child("hide made", HideMade::default());
         self.made_list = r.child("made list", MadeList::default());

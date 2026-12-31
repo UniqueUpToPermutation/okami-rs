@@ -2,7 +2,7 @@
 
 use okami_block::{Block, In, Io, Out, Outbox, Ports};
 use okami_ecs::{EditorOnly, Entity, Parent, Query, PrefabIndex, Store, Without, WorldTransform};
-use okami_protocol::scene::{CsgMode, PointerButton, PointerKind, SceneCommand, SceneEvent, TabCommand, TabEvent};
+use okami_protocol::scene::{CsgMode, PointerButton, PointerKind, SceneCommand, SceneEvent, TabCommand, TabEvent, ViewSide};
 use okami_visual::{
     Camera, LayerCamera, PlacedCamera, Transform,
     glam::{Mat4, Vec2, Vec3},
@@ -12,7 +12,7 @@ use okami_visual::{
 };
 
 use super::{
-    COMMANDS, EDITED, ELEMENT_ASK, ElementAsk, ElementHow, EditorTab, Edited, PICK_ASK, PLAY_PHASE, PLAYED_VIEW, POINTER_LEFT, PerTab, PickAsk, Play, PlayPhase, PlayedView,
+    COMMANDS, EDITED, ELEMENT_ASK, ElementAsk, ElementHow, EditorTab, Edited, PANES, PANE_VIEWS, PICK_ASK, Panes, PLAY_PHASE, PLAYED_VIEW, POINTER_LEFT, PerTab, PickAsk, Play, PlayPhase, PlayedView,
     SIZE, Scenes2D, VIEW_HANDOVER, ViewHandover, commands_for,
 };
 use crate::camera::{CLICK_SLOP, Looked, Looking, OrbitCamera};
@@ -29,7 +29,11 @@ type Placed = Query<(WorldTransform, Option<MeshDraw>, Option<SkinnedDraw>, Opti
 /// Each tab's view, on the tab ([`EditorTab`]'s entity, its camera).
 #[derive(Clone)]
 pub struct ViewState {
-    orbit: OrbitCamera,
+    /// The free view's camera, then each side's ([`ViewSide::index`]).
+    orbits: [OrbitCamera; 4],
+    /// The one the tab's view is.
+    side: ViewSide,
+    /// The free view is through the scene's camera.
     through: bool,
     /// Through again once the scene's camera is found (the scene was made
     /// again: on ▶, and after a play).
@@ -65,7 +69,8 @@ pub struct ViewState {
 impl Default for ViewState {
     fn default() -> Self {
         Self {
-            orbit: OrbitCamera::default(),
+            orbits: super::SIDES.map(|side| OrbitCamera::default().from_side(side)),
+            side: ViewSide::Free,
             through: false,
             through_pending: false,
             through_before: false,
@@ -144,6 +149,11 @@ impl Scope<'_> {
 /// camera is flat ([`OrbitCamera::flat`]): it pans and zooms about the
 /// pointer, never turns; Home frames the scene, or the scene's camera, from
 /// in front; a drop lands on the plane z = 0.
+///
+/// From a side ([`Panes::side`]: from the top, the bottom or the side, or the
+/// pane the pointer is in), the view is as a flat one is, along that side's
+/// axis. Each side keeps its place; Home frames the scene in all of them.
+/// Where they all are goes to `pane cameras` ([`PANE_VIEWS`]).
 #[derive(Ports, Default)]
 pub struct View {
     #[input(requests = COMMANDS)]
@@ -154,6 +164,8 @@ pub struct View {
     pub size: In<std::collections::HashMap<String, (u32, u32)>>,
     #[input(requests = PLAY_PHASE)]
     pub phase: In<Play>,
+    #[input(requests = PANES)]
+    pub panes: In<std::collections::HashMap<String, Panes>>,
     #[input(requests = EDITED)]
     pub edited: In<PerTab<Edited>>,
     /// Where the play's view was (read once it has stopped).
@@ -194,6 +206,9 @@ pub struct View {
     pub lens: Out<Store<Camera>>,
     #[output]
     pub transform: Out<Store<Transform>>,
+    /// Where each side is seen from.
+    #[output(provides = PANE_VIEWS)]
+    pub pane_views: Out<PerTab<[PlacedCamera; 4]>>,
     #[output(provides = PICK_ASK)]
     pub ask: Out<PerTab<PickAsk>>,
     #[output(provides = ELEMENT_ASK)]
@@ -226,14 +241,14 @@ impl ViewState {
         self.xray
     }
 
-
+    /// The camera moved by hand: the free view's, or the side's it's on.
     pub fn orbit(&self) -> OrbitCamera {
-        self.orbit
+        self.orbits[self.side.index()]
     }
 
     /// Whether the view is the scene's camera now.
     pub fn through(&self) -> bool {
-        self.through
+        self.through && self.side == ViewSide::Free
     }
 
     /// Whether the scene has a camera to look through.
@@ -250,7 +265,7 @@ impl ViewState {
     /// camera, from where it was. Without a scene camera, stays off.
     fn set_through(&mut self, on: bool, placed: &Placed, scene: &Scope) {
         if !on && let Some((_, camera)) = self.scene_camera.filter(|_| self.through) {
-            self.orbit = self.orbit_from(&camera, placed, scene);
+            self.orbits[0] = self.orbit_from(&camera, placed, scene);
         }
         self.through = on && self.scene_camera.is_some();
         self.through_pending = false;
@@ -259,15 +274,15 @@ impl ViewState {
     /// The orbit camera where `camera` is (flat, if the view is).
     fn orbit_from(&self, camera: &PlacedCamera, placed: &Placed, scene: &Scope) -> OrbitCamera {
         let ahead = self.distance_ahead(camera, placed, scene);
-        if self.orbit.flat { OrbitCamera::looking_flat(camera, ahead) } else { OrbitCamera::looking(camera, ahead) }
+        if self.orbits[0].flat { OrbitCamera::looking_flat(camera, ahead) } else { OrbitCamera::looking(camera, ahead) }
     }
 
-    /// The camera drawn through: the scene's, or the orbit camera, which
-    /// takes the scene camera's exposure, tone mapping and gamma.
-    fn compute_view(&self) -> PlacedCamera {
-        let orbit = self.orbit.camera();
+    /// The camera `side` is drawn through: the scene's, or the orbit camera,
+    /// which takes the scene camera's exposure, tone mapping and gamma.
+    pub fn view_from(&self, side: ViewSide) -> PlacedCamera {
+        let orbit = self.orbits[side.index()].camera();
         match self.scene_camera {
-            Some((_, scene)) if self.through => scene,
+            Some((_, scene)) if self.through && side == ViewSide::Free => scene,
             Some((_, scene)) => {
                 let Camera { exposure, tonemap, gamma, .. } = scene.camera;
                 PlacedCamera { camera: Camera { exposure, tonemap, gamma, ..orbit.camera }, ..orbit }
@@ -298,7 +313,7 @@ impl ViewState {
         }
         let middle = points.iter().sum::<Vec3>() / points.len().max(1) as f32;
         let ahead = (middle - camera.eye).dot(camera.forward());
-        if points.is_empty() || ahead.is_nan() || ahead < 0.1 { self.orbit.distance } else { ahead }
+        if points.is_empty() || ahead.is_nan() || ahead < 0.1 { self.orbits[0].distance } else { ahead }
     }
 
     /// The camera with every entity of the file in view.
@@ -348,16 +363,27 @@ impl ViewState {
 
     /// Something dropped at pixel (`x`, `y`): where its ray meets the
     /// ground (y = 0; flat: the plane z = 0), else in front of the camera
-    /// (as far as what it turns around).
+    /// (as far as what it turns around). From the side: level with the middle
+    /// of the view, where the pointer is.
     fn drop_point(&self, x: f32, y: f32, size: Vec2, placed: &Placed, scene: &Scope) -> Vec3 {
         let camera = self.view;
         let inverse = camera.view_proj(size.x / size.y.max(1.0)).inverse();
         let ndc = Vec2::new(x / size.x.max(1.0) * 2.0 - 1.0, 1.0 - y / size.y.max(1.0) * 2.0);
         let near = inverse.project_point3(ndc.extend(0.0));
         let ray = (inverse.project_point3(ndc.extend(1.0)) - near).normalize_or_zero();
-        let distance = if self.through { self.distance_ahead(&camera, placed, scene) } else { self.orbit.distance };
+        let orbit = self.orbit();
+        let onto = |on: f32, near: f32, ray: f32| (ray.abs() > 1e-3).then_some((on - near) / ray);
+        let across = match self.side {
+            ViewSide::Free => None,
+            ViewSide::Top | ViewSide::Bottom => onto(0.0, near.y, ray.y),
+            ViewSide::Side => onto(orbit.target.x, near.x, ray.x),
+        };
+        if let Some(point) = across.map(|t| near + ray * t).filter(|p| p.is_finite()) {
+            return point;
+        }
+        let distance = if self.through() { self.distance_ahead(&camera, placed, scene) } else { orbit.distance };
         let ahead = camera.eye + ray * distance;
-        if self.orbit.flat && ray.z.abs() > 1e-3 {
+        if orbit.flat && ray.z.abs() > 1e-3 {
             let on_plane = near + ray * (-near.z / ray.z);
             if on_plane.is_finite() {
                 return on_plane;
@@ -378,6 +404,8 @@ impl Block for View {
         let (pointers, scenes_2d) = (io.read(self.pointer_left), io.read(self.scenes_2d));
         let mut asks = PerTab::new();
         let mut element_asks = PerTab::new();
+        let mut pane_views = PerTab::new();
+        let panes = io.read(self.panes);
         for (tab, (EditorTab { id }, state)) in tabs.view().iter() {
             let mut state = state.cloned().unwrap_or_default();
             let phase = play.of(id);
@@ -386,6 +414,7 @@ impl Block for View {
             let size = Vec2::new(width as f32, height as f32);
             let scene = Scope { parents: parents.view(), root: edited.root };
             let mut ask = None;
+            state.side = panes.get(id).copied().unwrap_or_default().side;
 
             // The scene's camera: found again for a new text (but while the
             // play has the world: the one it started with).
@@ -403,11 +432,11 @@ impl Block for View {
             // (a paint stroke's text, say) the `Scene2D` is missing for a step,
             // and asking then flipped the view to 3D and back, homing it.
             let flat = edited.is_2d(&scenes_2d);
-            if placed_yet && flat != state.orbit.flat && !phase.playing() {
-                state.orbit.set_flat(flat);
+            if placed_yet && flat != state.orbits[0].flat && !phase.playing() {
+                state.orbits[0].set_flat(flat);
                 state.home_pending = true;
             }
-            state.looking.flat = state.orbit.flat;
+            state.looking.flat = state.orbit().is_flat();
             match phase {
                 PlayPhase::Starting => {
                     state.through_before = state.through;
@@ -421,7 +450,7 @@ impl Block for View {
                     state.through = false;
                     state.through_pending = state.through_before;
                     if let Some(played) = *io.read(self.played) {
-                        state.orbit = played.orbit;
+                        state.orbits[0] = played.orbit;
                     }
                 }
                 _ => {}
@@ -534,8 +563,11 @@ impl Block for View {
                     }
                     Looked::Nothing | Looked::Click { .. } => {}
                     looked => {
-                        state.set_through(false, &placed, &scene);
-                        state.orbit.apply(looked, size);
+                        if state.side == ViewSide::Free {
+                            state.set_through(false, &placed, &scene);
+                        }
+                        let side = state.side.index();
+                        state.orbits[side].apply(looked, size);
                     }
                 }
             }
@@ -543,14 +575,19 @@ impl Block for View {
             // Home, once there's something to go home to.
             if state.home_pending && (placed_yet || edited.generation == 0) && !phase.playing() {
                 state.home_pending = false;
-                state.orbit = match &state.scene_camera {
+                let whole = ViewState::framing(&edited, &entities, &placed, false);
+                for side in &super::SIDES[1..] {
+                    state.orbits[side.index()] = whole.from_side(*side);
+                }
+                state.orbits[0] = match &state.scene_camera {
                     Some((_, camera)) => state.orbit_from(camera, &placed, &scene),
-                    None => ViewState::framing(&edited, &entities, &placed, state.orbit.flat),
+                    None => ViewState::framing(&edited, &entities, &placed, state.orbits[0].flat),
                 };
             }
 
             // The tab's camera, as the view is.
-            state.view = state.compute_view();
+            state.view = state.view_from(state.side);
+            pane_views.insert(tab, super::SIDES.map(|side| state.view_from(side)));
             let now = (state.view.camera, state.view.transform());
             if state.written != Some(now) {
                 state.written = Some(now);
@@ -560,7 +597,7 @@ impl Block for View {
             if phase == PlayPhase::Handing {
                 io.send(
                     self.handover,
-                    ViewHandover { camera: tab, orbit: state.orbit, through: state.through, scene_camera: state.scene_camera },
+                    ViewHandover { camera: tab, orbit: state.orbits[0], through: state.through, scene_camera: state.scene_camera },
                 );
             }
             let said = (state.through, state.scene_camera.is_some());
@@ -573,6 +610,7 @@ impl Block for View {
             io.write(self.states).set(tab, state);
         }
         *io.write(self.ask) = asks;
+        *io.write(self.pane_views) = pane_views;
         *io.write(self.element_ask) = element_asks;
     }
 }

@@ -52,6 +52,11 @@ pub(crate) struct Bound {
 }
 
 impl Bound {
+    /// Whether a wireframe view draws it as edges ([`Pipelines::wired`]).
+    pub(crate) fn wired(&self) -> bool {
+        self.pipelines.as_ref().is_some_and(|p| p.wired())
+    }
+
     /// Bind this in `pass`, all but what `last` has bound already.
     pub(crate) fn bind<'a>(&'a self, pass: &mut impl RenderEncoder<'a>, last: Option<&Bound>) {
         let same = last.and_then(|l| l.pipelines.as_ref()).zip(self.pipelines.as_ref()).is_some_and(|(a, b)| Arc::ptr_eq(a, b));
@@ -228,14 +233,16 @@ impl DrawList {
     /// already, each material drawn as `variant`, each draw's instances
     /// `frustum` sees; `only` what's opaque, or what's blended. A material
     /// without the variant (the sky's, for any but the main one) draws
-    /// nothing. Whether it drew anything.
+    /// nothing. As [`Variant::Wire`], blended meshes are drawn with the opaque
+    /// ones: their edges aren't blended. Whether it drew anything.
     pub(crate) fn replay<'a>(&'a self, pass: &mut impl RenderEncoder<'a>, variant: Variant, only: Option<Draws>, frustum: usize) -> bool {
         let mut drawing = false;
         let mut drew = false;
         for command in &self.commands {
             match command {
                 Command::Pipeline(pipelines) => {
-                    let elsewhere = only.is_some_and(|only| (only == Draws::Blended) != pipelines.blended());
+                    let wired = variant == Variant::Wire && pipelines.wired();
+                    let elsewhere = !wired && only.is_some_and(|only| (only == Draws::Blended) != pipelines.blended());
                     let pipeline = pipelines.get(variant).filter(|_| !elsewhere);
                     drawing = pipeline.is_some();
                     if let Some(pipeline) = pipeline {
@@ -243,7 +250,7 @@ impl DrawList {
                     }
                 }
                 Command::Fixed(pipeline) => {
-                    drawing = variant == Variant::Main;
+                    drawing = matches!(variant, Variant::Main | Variant::Wire);
                     if drawing {
                         pass.set_pipeline(pipeline);
                     }
@@ -325,7 +332,8 @@ pub(crate) struct Recorded {
 
 /// `list` recorded as a bundle per camera of `frame`, for a pass drawing
 /// `what` into an image with the context's depth buffer, through its globals
-/// (group 0): what its frustum sees.
+/// (group 0): what its frustum sees. In a wireframe view the main variant is
+/// [`Variant::Wire`].
 pub(crate) fn record(
     frame: &FrameInfo,
     list: &DrawList,
@@ -343,9 +351,11 @@ pub(crate) fn record(
             if frustum.cascade.is_some() || what.view.is_some_and(|only| only != frustum.view) {
                 return None;
             }
+            let wire = what.variant == Variant::Main && frame.views[frustum.view].wireframe;
+            let variant = if wire { Variant::Wire } else { what.variant };
             let mut encoder = bundle_encoder(&frame.context, what.color_format, label);
             encoder.set_bind_group(0, Some(&frustum.globals), &[]);
-            let drew = list.replay(&mut encoder, what.variant, Some(what.draws), f);
+            let drew = list.replay(&mut encoder, variant, Some(what.draws), f);
             drew.then(|| encoder.finish(&wgpu::RenderBundleDescriptor { label: Some(label) }))
         })
         .collect();

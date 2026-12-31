@@ -80,6 +80,9 @@ impl FrameInfo {
 /// while without drawing it goes on, instead of leaping.
 pub(crate) const LONGEST_STEP: f32 = 0.1;
 
+/// A wireframe view's background, whatever its scene's.
+const WIREFRAME_CLEAR: Vec4 = Vec4::new(0.012, 0.013, 0.016, 1.0);
+
 /// The time of a scene with `globals`, the renderer's clock at `clock`.
 fn time_of(globals: &RenderSceneGlobals, clock: f64) -> f64 {
     match globals.time_from {
@@ -123,6 +126,8 @@ pub struct FrameView {
     pub scene: Option<okami_ecs::Entity>,
     /// Its scene goes by the renderer's clock ([`TimeFrom::Renderer`]).
     pub live: bool,
+    /// Its meshes are drawn as edges ([`View::wireframe`](crate::View)).
+    pub wireframe: bool,
     /// Its scene's sky material, if it has one.
     pub sky: Option<AssetKey>,
     /// Its scene's background.
@@ -226,6 +231,9 @@ pub struct Frame {
     /// The [`PostProcess`](crate::PostProcess)es that aren't used, said once each.
     #[state]
     ignored: HashSet<okami_ecs::Entity>,
+    /// Wireframes were asked of a GPU that can't draw them, said once.
+    #[state]
+    said_no_wireframe: bool,
     /// How visibility works, given once.
     visibility: crate::VisibilitySettings,
     /// The renderer's own clock, and when it was last moved on.
@@ -550,7 +558,11 @@ impl Block for Frame {
             let aspect = target.width as f32 / target.height.max(1) as f32;
             let camera = active.placed;
             let is_hidden = |e| parents.world().is_some_and(|w| w.is_hidden(e));
-            let sky = skies.iter().find(|&(e, _)| in_scene(e) && !is_hidden(e)).map(|(_, (sky,))| sky.material.key());
+            let wireframe = active.wireframe && context.gpu().draws_wireframes();
+            if active.wireframe && !wireframe && !std::mem::replace(&mut self.said_no_wireframe, true) {
+                log::warn!("render: this GPU can't draw wireframes: drawn as always");
+            }
+            let sky = skies.iter().find(|&(e, _)| in_scene(e) && !is_hidden(e)).map(|(_, (sky,))| sky.material.key()).filter(|_| !wireframe);
             let view = camera.view();
             let view_proj = camera.view_proj(aspect);
             let globals_of = |camera: &PlacedCamera| {
@@ -646,23 +658,26 @@ impl Block for Frame {
                 ShadowTarget { cascades: drawn }
             });
             // A camera from elsewhere (the editor's): the scene's camera's.
-            let effects = active.camera.zip(parents.world()).map(|(camera, world)| {
+            let effects = active.camera.filter(|_| !wireframe).zip(parents.world()).map(|(camera, world)| {
                 let elsewhere = active.scene.is_some_and(|root| world.scene_of(camera) != root);
                 let camera = if elsewhere { scene_camera(&scene_cameras, in_scene).unwrap_or(camera) } else { camera };
                 crate::post::effects_of(&posts, world, camera, &mut ignored)
             });
             let effects = effects.unwrap_or_default();
+            // Edges are as bright whatever the camera's exposure and curve.
+            let look = if wireframe { Camera::default() } else { camera.camera };
             views.push(FrameView {
+                wireframe,
                 target: active.target,
                 width: target.width,
                 height: target.height,
                 scene: active.scene,
                 live: scene.time_from == TimeFrom::Renderer,
                 sky,
-                clear_color: scene.clear_color,
-                exposure: camera.camera.exposure,
-                tonemap: camera.camera.tonemap,
-                gamma: camera.camera.gamma,
+                clear_color: if wireframe { WIREFRAME_CLEAR } else { scene.clear_color },
+                exposure: look.exposure,
+                tonemap: look.tonemap,
+                gamma: look.gamma,
                 display: !effects.is_empty() || layers.iter().enumerate().any(|(layer, seen)| seen.is_some() && self.display & (1 << layer) != 0),
                 effects,
                 terrain: options.terrain,

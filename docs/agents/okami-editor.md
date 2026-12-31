@@ -335,7 +335,7 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
   (deltas are never skipped; emptied ones come back on `DRAWN` to be
   filled again). Play's mail goes from here (below).
 - `say`: the step's events ──▶ vscode-link. `send frame`: the frames that came
-  back ──▶ encode, each naming its tab (the `frame` event's `tab`; none for
+  back (split, the panes' put together: `compose`) ──▶ encode, each naming its tab (the `frame` event's `tab`; none for
   the default).
 
 **The tab's camera** (`view`): the orbit camera (`OrbitCamera`; a drag
@@ -369,6 +369,27 @@ Shift) that moves less than 4 px before it's let go; further, it turns the
 view by all it moved. **Dropping** (`place`): the pointer's ray on the
 ground (y = 0, when it points down and meets it within 10⁴), else in front
 of the camera; asked with a radius-0 pick.
+
+**Sides, panes and wireframes** (`view { side, split, wireframe }`,
+`blocks/panes.rs`): seen from the `top`, the `bottom` or the `side` (+X), the
+orbit camera is as a flat one is, along that axis (`OrbitCamera::side`,
+`axes`; `is_flat`). `ViewState` keeps one per side; Home frames the scene in
+all of them, `through` is the free view's alone, and drops from the side land
+level with the pointer. **Split**, the picture is four panes (free, top,
+bottom, side; `layout`), each a camera entity and a renderer target of its own
+(`pane_target`: `tab:<id>`, `tab1:<id>`, ...). Every tool works in one view,
+the tab entity's, so that one *is* the pane the pointer is in: `await editor`
+(`PaneRouter`, which keeps each tab's view and says it as `PANES`) gives
+pointer events in that pane's pixels, `SIZE` is that pane's, and
+`pane cameras` (`PaneCameras`) gives the tab's camera that pane's target and
+makes three more (`PaneCamera`, `EditorOnly`) for the others, placed by
+`view`'s `PANE_VIEWS`. The pointer in another pane: the tab's view moves there
+that step, and the event with the tab's later commands waits for the next,
+which comes at once (tests: step twice). A drag stays its pane's until the
+button is let go. The gizmo is drawn in every pane as that pane's camera sees
+it (`DebugDraw::layer_in`), a box selection in its own. The four pictures are
+one frame to the pacing. `pane cameras` is the only writer of `View`s for the
+tabs. A playing tab is in one free view (its wireframes kept), back after ■.
 
 **The gizmo** (`gizmo`): left on a handle drags it, always from the
 transform it had when the drag began (`moving` once), and on release says

@@ -75,7 +75,7 @@ impl<const CLEAR: bool> Example for TransparentExample<CLEAR> {
         let sim = &mut setup.sim;
         sim.globals().clear_color = Vec4::new(0.03, 0.03, 0.05, 1.0);
         let target = Vec3::new(0.0, 0.9, 0.0);
-        for (z, view) in [(6.5, View::default()), (-6.5, View { target: BEHIND.into(), shows: None })] {
+        for (z, view) in [(6.5, View::default()), (-6.5, View { target: BEHIND.into(), ..View::default() })] {
             let camera = sim.spawn();
             sim.set(camera, Camera { fov_y: 0.6, ..Camera::default() });
             sim.set(camera, Transform::looking_at(Vec3::new(0.0, 1.5, z), target));

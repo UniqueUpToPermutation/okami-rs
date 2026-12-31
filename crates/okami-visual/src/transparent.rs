@@ -40,7 +40,9 @@ impl TransparentDraws {
         self.batches.extend_from_slice(list.blended());
         self.frustums.resize_with(frame.map_or(0, |f| f.frustums.len()), Vec::new);
         self.frustums.iter_mut().for_each(Vec::clear);
-        for run in list.runs() {
+        // (Meshes in a wireframe view are drawn with the opaque ones, as edges.)
+        let wireframe = |frustum: usize| frame.is_some_and(|f| f.frustums.get(frustum).is_some_and(|at| f.views[at.view].wireframe));
+        for run in list.runs().iter().filter(|run| !(wireframe(run.frustum) && list.blended()[run.batch].bound.wired())) {
             if let Some(runs) = self.frustums.get_mut(run.frustum) {
                 runs.push(run.clone());
             }

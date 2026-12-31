@@ -516,8 +516,139 @@ fn a_scene_from_text_is_drawn_and_its_entities_moved_turned_and_scaled_with_the_
     session.set_through(true);
     assert!(session.through());
     session.set_through(false);
+    views_and_panes(&mut session);
     two_tabs(&mut session);
     session.stop();
+}
+
+/// The scene from its sides, in four panes at once, and as wireframes. The
+/// tools work in each pane as they do in one view.
+fn views_and_panes(session: &mut Session) {
+    use okami_protocol::scene::ViewSide;
+    let look = |session: &mut Session, side, split, wireframe| {
+        session.command(SceneCommand::View { side, split, wireframe });
+        session.step(false);
+    };
+    let keep = |name: &str, image: &Image| {
+        let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("views_{name}.png"));
+        image::save_buffer(path, &image.pixels, image.width, image.height, image::ExtendedColorType::Rgba8).unwrap();
+    };
+    // Several steps: the pointer in another pane is the next step's.
+    let pointed = |session: &mut Session, kind, at| {
+        let mut said = session.pointer(pointer(kind, at));
+        said.extend(session.step(false));
+        said
+    };
+    let centre = Vec2::new(WIDTH as f32 / 2.0, HEIGHT as f32 / 2.0);
+    let red = |image: &Image, at: Vec2| {
+        let c = pixel(image, at);
+        c[0] > 40 && c[0] > c[2]
+    };
+    assert_eq!(session.scene(SCENE), Ok(2));
+    session.home();
+    session.select(None);
+    keep("free", &render_until_drawn(session));
+    let free = session.view();
+
+    // One side at a time: orthographic, on the scene; the free view as it was after.
+    for (name, side, forward) in [
+        ("top", ViewSide::Top, okami_visual::glam::Vec3::NEG_Y),
+        ("bottom", ViewSide::Bottom, okami_visual::glam::Vec3::Y),
+        ("side", ViewSide::Side, okami_visual::glam::Vec3::NEG_X),
+    ] {
+        look(session, side, false, false);
+        let view = session.view();
+        assert_eq!(view.camera.projection, okami_visual::Projection::Orthographic);
+        assert!(view.forward().abs_diff_eq(forward, 1e-4), "{name}: {}", view.forward());
+        let image = session.render().unwrap();
+        keep(name, &image);
+        let at = view.view_proj(WIDTH as f32 / HEIGHT as f32).project_point3(okami_visual::glam::Vec3::ZERO);
+        assert!(at.x.abs() < 1.0 && at.y.abs() < 1.0, "{name}: the cube's in view: {at}");
+    }
+    look(session, ViewSide::Free, false, false);
+    assert_eq!(session.view(), free);
+
+    // Four at once, in a picture as big as ever: a camera and a target each.
+    session.select(Some(1));
+    look(session, ViewSide::Free, true, false);
+    let image = session.render().unwrap();
+    assert_eq!((image.width, image.height), (WIDTH, HEIGHT));
+    keep("split", &image);
+    assert_eq!(pixel(&image, centre), [90, 90, 90], "the line between the panes");
+    let views = |session: &Session| session.world().storage::<okami_visual::View>().map_or(0, |s| s.iter().count());
+    assert_eq!(views(session), 4);
+    // Where the cube is in each pane, by that pane's camera.
+    let panes = okami_editor::blocks::layout((WIDTH, HEIGHT));
+    let cube_in = |session: &Session, pane: usize| {
+        let rect = panes[pane];
+        let view = session.view_from(okami_editor::blocks::SIDES[pane]);
+        let at = view.view_proj(rect.width as f32 / rect.height as f32).project_point3(okami_visual::glam::Vec3::ZERO);
+        Vec2::new(
+            rect.x as f32 + (at.x + 1.0) * 0.5 * rect.width as f32,
+            rect.y as f32 + (1.0 - at.y) * 0.5 * rect.height as f32,
+        )
+    };
+    session.select(None);
+    let image = session.render().unwrap();
+    for pane in 0..4 {
+        let at = cube_in(session, pane);
+        assert!(red(&image, at), "the cube in pane {pane} at {at}: {:?}", pixel(&image, at));
+        // Clicked there: picked, and the view the tools work in is that pane's.
+        session.select(None);
+        pointed(session, PointerKind::Move, at);
+        pointed(session, PointerKind::Down, at);
+        pointed(session, PointerKind::Up, at);
+        session.picks.clear();
+        session.render().unwrap();
+        assert_eq!(std::mem::take(&mut session.picks), [Some(1)], "pane {pane}");
+        assert_eq!(session.selected(), Some(1));
+    }
+
+    // The gizmo dragged in the top pane: along X, what's right there.
+    let at = cube_in(session, 1);
+    pointed(session, PointerKind::Move, at);
+    let gizmo = session.gizmo().expect("on the cube");
+    let corner = Vec2::new(panes[1].x as f32, panes[1].y as f32);
+    let (from, tip) = gizmo.line(0).expect("X, seen from the top");
+    let grab = corner + from.lerp(tip, 0.7);
+    pointed(session, PointerKind::Down, grab);
+    pointed(session, PointerKind::Move, grab + Vec2::new(10.0, 0.0));
+    let said = pointed(session, PointerKind::Up, grab + Vec2::new(20.0, 0.0));
+    let moved = said.iter().find_map(|e| match e {
+        SceneEvent::Moved { translation, .. } => *translation,
+        _ => None,
+    });
+    let moved = moved.unwrap_or_else(|| panic!("moved: {said:?}"));
+    assert!(moved[0] > 0.05 && moved[1].abs() < 1e-4 && moved[2].abs() < 1e-4, "{moved:?}");
+
+    // A play is in one free view; the panes are back after.
+    assert!(session.play());
+    session.render().unwrap();
+    session.step(false);
+    assert_eq!(views(session), 1, "one view while it plays");
+    let image = session.render().unwrap();
+    keep("played", &image);
+    assert_ne!(pixel(&image, centre), [90, 90, 90]);
+    session.stop_play();
+    session.step(false);
+    let image = session.render().unwrap();
+    assert_eq!((views(session), pixel(&image, centre)), (4, [90, 90, 90]));
+
+    // As wireframes: the cube seen through, its edges there.
+    session.select(None);
+    look(session, ViewSide::Free, true, true);
+    keep("split_wireframe", &session.render().unwrap());
+    look(session, ViewSide::Free, false, true);
+    assert_eq!(views(session), 1, "the panes' cameras gone");
+    let wire = session.render().unwrap();
+    keep("wireframe", &wire);
+    let lines = wire.pixels.as_chunks::<4>().0.iter().filter(|c| c[2] > 100 && c[2] > c[0]).count();
+    assert!((100..(WIDTH * HEIGHT / 10) as usize).contains(&lines), "{lines} pixels of edges");
+    // Solid again, the cube back where it was.
+    look(session, ViewSide::Free, false, false);
+    assert_eq!(session.scene(SCENE), Ok(2));
+    session.home();
+    assert!(red(&render_until_drawn(session), centre));
 }
 
 /// Two tabs in the one helper: each its own scene in the one world, its

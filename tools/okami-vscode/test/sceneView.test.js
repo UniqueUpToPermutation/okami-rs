@@ -87,6 +87,33 @@ test("Ctrl or Cmd pressed and let go with the pointer still: the pointer said ag
   page.sent.length = 0;
   page.fire("run", "click", {});
   assert.deepStrictEqual(page.sent, [{ type: "run" }], "a window of its own: the extension starts it");
+  // The views: a side, all four, wireframes; the scene's camera is the free view's.
+  const looks = () => page.sent.splice(0).map((m) => m.command);
+  looks();
+  page.fire("side-top", "click", {});
+  assert.deepStrictEqual(looks(), [{ type: "view", side: "top", split: false, wireframe: false }]);
+  assert.ok(page.byId("side-top").classList.contains("on") && !page.byId("side-free").classList.contains("on"));
+  page.fire("wireframe", "click", {});
+  page.fire("split", "click", {});
+  assert.deepStrictEqual(looks().at(-1), { type: "view", side: "top", split: true, wireframe: true });
+  assert.ok(page.byId("pane-names").classList.contains("on") && !page.byId("side-top").classList.contains("on"));
+  const playing = (on) => page.fire("window", "message", { data: { type: "event", event: { type: "playing", on } } });
+  playing(true);
+  assert.ok(!page.byId("pane-names").classList.contains("on") && page.byId("sides").classList.contains("locked"), "a play: one view");
+  playing(false);
+  assert.ok(page.byId("pane-names").classList.contains("on"), "four again");
+  looks();
+  page.fire("window", "message", { data: { type: "event", event: { type: "ready", voxel_kinds: ["wall"] } } });
+  assert.deepStrictEqual(looks().at(-1), { type: "view", side: "top", split: true, wireframe: true }, "a helper started again is told");
+  page.fire("split", "click", {});
+  looks();
+  page.fire("through", "click", {});
+  assert.deepStrictEqual(looks(), [
+    { type: "view", side: "free", split: false, wireframe: true },
+    { type: "through", on: true },
+  ]);
+  page.fire("wireframe", "click", {});
+  page.sent.length = 0;
   // Brush mode on (as the page was left), but no grid selected: nothing painted, no badge.
   assert.strictEqual(page.byId("paint-mode").className, "", "no grid selected: no painting");
   assert.ok(!page.byId("paint-tools").classList.contains("on"));

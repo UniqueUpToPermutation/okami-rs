@@ -149,6 +149,8 @@ pub(crate) struct VertexRaw {
 pub(crate) struct Scope {
     pub scene: okami_ecs::Entity,
     pub layer: String,
+    /// Only the view into this target (`None`: all of them).
+    pub target: Option<String>,
 }
 
 impl DebugDraw {
@@ -165,7 +167,7 @@ impl DebugDraw {
     /// kept).
     pub fn append(&mut self, other: &mut DebugDraw) {
         for (scope, draw) in &mut other.scenes {
-            let into = self.layer(scope.scene, &scope.layer);
+            let into = self.layer_in(scope.scene, &scope.layer, scope.target.as_deref());
             into.depth_tested.append(&mut draw.depth_tested);
             into.on_top.append(&mut draw.on_top);
             into.screen.texts.append(&mut draw.screen.texts);
@@ -182,10 +184,18 @@ impl DebugDraw {
     /// ([`Layer`](crate::Layer); empty, the first): through its camera, and
     /// hidden by what's in it, not by what's in others.
     pub fn layer(&mut self, scene: okami_ecs::Entity, layer: &str) -> &mut SceneDraw {
-        let at = match self.scenes.iter().position(|(s, _)| s.scene == scene && s.layer == layer) {
+        self.layer_in(scene, layer, None)
+    }
+
+    /// The same, drawn only by the view into `target` ([`View`](crate::View);
+    /// `None`: every view of the scene): what's shaped for one camera, as a
+    /// gizmo is where several look at the scene.
+    pub fn layer_in(&mut self, scene: okami_ecs::Entity, layer: &str, target: Option<&str>) -> &mut SceneDraw {
+        let is = |s: &Scope| s.scene == scene && s.layer == layer && s.target.as_deref() == target;
+        let at = match self.scenes.iter().position(|(s, _)| is(s)) {
             Some(at) => at,
             None => {
-                self.scenes.push((Scope { scene, layer: layer.to_owned() }, SceneDraw::default()));
+                self.scenes.push((Scope { scene, layer: layer.to_owned(), target: target.map(str::to_owned) }, SceneDraw::default()));
                 self.scenes.len() - 1
             }
         };

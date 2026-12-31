@@ -372,6 +372,20 @@ targets (main: the colour; coverage: none; ID: `ID_FORMAT`, `R32Uint`)
 and the cut-off; variants always write depth. `ShaderBackend::variants`
 says the source has them (not the sky's).
 
+**Wireframe** (`View::wireframe`, per view): `draws::record` records the
+view's main variant as `Variant::Wire`: the material's own `vs_main` with
+`PolygonMode::Line`, no culling, and a fragment stage of the renderer's own
+(one colour), so every material has it, whatever its source. Only meshes'
+(`Pipelines::wired`: static, skinned; their blended draws too, recorded with
+the opaque ones and left out of `TransparentDraws`); sprites, text, particles
+and debug drawing are drawn as always. `Frame` gives such a view a dark
+background and no sky, exposure, tone mapping or effects
+(`FrameView::wireframe`). It needs the device feature `POLYGON_MODE_LINE`,
+asked for where the adapter has it (`Gpu::draws_wireframes`; not in browsers):
+elsewhere the view is drawn as always, said once.
+
+Debug drawing for one view only: `DebugDraw::layer_in(root, layer, target)`.
+
 Bind groups:
 
 | Group | Static mesh | Skinned mesh | Sky | Text | Sprite |
