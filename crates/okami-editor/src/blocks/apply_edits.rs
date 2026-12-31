@@ -17,11 +17,11 @@ use okami_ecs::{
 use okami_protocol::scene::{SceneCommand, SceneEvent, TabCommand, TabEvent};
 use okami_sim::brush::BrushMade;
 use okami_visual::okami_asset::{ContentPort, Resource, import::LoadContext};
-use okami_visual::{RenderSceneGlobals, TimeFrom, Transform, View};
+use okami_visual::{RenderSceneGlobals, TimeFrom, Transform};
 
 use super::{
     COMMANDS, EDITED, Edited, EditorTab, PLAY_PHASE, PerTab, Play, PlayPhase, PlayheadState, SCENE_READ, SCENE_SAID, SceneRead, SceneSaid,
-    ToolEditsState, commands_for, component_texts, made_entity, target_name,
+    ToolEditsState, commands_for, component_texts, made_entity, SHOWN,
 };
 use crate::scene::{Authored, Change, EditHistory, NewEntity, SceneDiff, SceneId, SceneModel, csg, file, tools, unique_name, wire};
 
@@ -175,9 +175,10 @@ pub struct ApplyEdits {
     /// The root's globals: it's the edited scene's root (docs/design/scene-forest.md).
     #[output]
     pub globals: Out<Store<RenderSceneGlobals>>,
-    /// The tab's camera, outside every scene: shown the edited one.
-    #[output]
-    pub shows: Out<Store<View>>,
+    /// The roots the tabs show from this step on: `pane cameras` has their
+    /// cameras, outside every scene, show them.
+    #[output(provides = SHOWN)]
+    pub shows: Out<PerTab<Entity>>,
     #[output]
     pub disabled: Out<Store<Disabled>>,
     /// The root's, unless it's to be played.
@@ -303,7 +304,7 @@ impl ApplyEdits {
 
     /// A root of the tab's next generation, shown by the tab. `played`: for
     /// Play, so not marked as edited.
-    fn root(&self, io: &Io, (tab, id): (Entity, &str), state: &mut EditedSceneState, played: bool) -> Entity {
+    fn root(&self, io: &Io, tab: Entity, state: &mut EditedSceneState, played: bool) -> Entity {
         state.made += 1;
         state.generation = state.made;
         let root = io.write(self.spawn).spawn();
@@ -318,18 +319,18 @@ impl ApplyEdits {
         if state.hidden {
             io.write(self.disabled).set(root, Disabled {});
         }
-        self.show(io, (tab, id), root);
+        self.show(io, tab, root);
         // The tab draws from now on (`Disabled` till it had a scene).
         io.write(self.disabled).remove(tab);
         root
     }
 
-    fn show(&self, io: &Io, (tab, id): (Entity, &str), root: Entity) {
-        io.write(self.shows).set(tab, View { target: target_name(id), shows: Some(root) });
+    fn show(&self, io: &Io, tab: Entity, root: Entity) {
+        io.write(self.shows).insert(tab, root);
     }
 
     /// Place the scene as a game would, to be played.
-    fn place(&mut self, io: &Io, tab: (Entity, &str), state: &mut EditedSceneState, (front, data): (Prefab, DynamicDelta)) {
+    fn place(&mut self, io: &Io, tab: Entity, state: &mut EditedSceneState, (front, data): (Prefab, DynamicDelta)) {
         let path = format!("editor:play/{}", PLAYS.fetch_add(1, Ordering::Relaxed));
         let scene = okami_visual::okami_asset::registry().insert(&ContentPort::made_in_code(|_| {}), &path, front, data.clone());
         io.write(self.backends).set(scene.key(), PrefabBackend::Loaded(Arc::new(data)));
@@ -341,7 +342,7 @@ impl ApplyEdits {
     /// Bring the world from `state.placed` to `state.scene`, whose data is
     /// `data`: only what differs. `root`: the scene's (`None`: a new one,
     /// with everything). `renumber`: its ids are places in the text from now on.
-    fn sync(&self, io: &Io, tab: (Entity, &str), state: &mut EditedSceneState, data: &DynamicDelta, root: Option<Entity>, renumber: bool) -> Entity {
+    fn sync(&self, io: &Io, tab: Entity, state: &mut EditedSceneState, data: &DynamicDelta, root: Option<Entity>, renumber: bool) -> Entity {
         let registry = ComponentRegistry::global().read().unwrap_or_else(|p| p.into_inner());
         let (indices, mades) = (io.read(self.indices), io.read(self.mades));
         let scene = state.scene.clone();
@@ -549,6 +550,7 @@ impl Block for ApplyEdits {
         let (commands, tabs, roots, read) = (io.read(self.commands), io.read(self.tabs), io.read(self.roots), io.read(self.read));
         let roots = roots.view();
         let mut edited_out = PerTab::new();
+        io.write(self.shows).clear();
         let mut said = PerTab::new();
         let mut events = Vec::new();
         for (tab, (EditorTab { id }, state, tool_edits, playhead)) in tabs.view().iter() {
@@ -564,7 +566,7 @@ impl Block for ApplyEdits {
             if phase == PlayPhase::Stopped && let Some(aside) = state.aside.take() {
                 state.generation = aside;
                 if let Some(root) = root_of(&state) {
-                    self.show(io, (tab, id), root);
+                    self.show(io, tab, root);
                     if !state.hidden {
                         io.write(self.disabled).remove(root);
                     }
@@ -701,13 +703,13 @@ impl Block for ApplyEdits {
                             let old = root.filter(|_| !anew);
                             // (A text's entities are always numbered by their places.)
                             let renumber = renumber || !state.ours;
-                            root = Some(self.sync(io, (tab, id), &mut state, &data, old, renumber));
+                            root = Some(self.sync(io, tab, &mut state, &data, old, renumber));
                         }
                         // To be played: a copy, the edited one aside.
                         if start && let Some(root) = root {
                             io.write(self.disabled).set(root, Disabled {});
                             state.aside = Some(state.generation);
-                            self.place(io, (tab, id), &mut state, (front, data));
+                            self.place(io, tab, &mut state, (front, data));
                         }
                     }
                     Err(message) => events.push(TabEvent::new(id.clone(), SceneEvent::Error { message })),

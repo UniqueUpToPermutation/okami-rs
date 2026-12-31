@@ -1430,6 +1430,11 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   through the scene's camera** (`#through`: sends `through { on }`; lit
   and enabled by the helper's `camera { through, available }`, so it
   goes out when the view is turned; not kept across a restart);
+  **views** (`#views`, top left: `#side-free`, `-top`, `-bottom`, `-side`,
+  `#split` and `#wireframe`; in the webview's state as `look`, sent as `view {
+  side, split, wireframe }` on change and on `ready`; the sides locked while
+  playing; `#pane-names` over the four panes; the camera button on a side goes
+  to the free view first);
   **snapping** (`#snap`: a magnet button and the translate / rotate° /
   scale increments, in the webview's state as `snap`, sent as `snap {
   on, translate, rotate_degrees, scale }` on change and on `ready`; a

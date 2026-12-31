@@ -318,7 +318,7 @@ impl Preview {
     pub fn new_beside(mail: AssetMail, content: &Path, path: &str, target: String) -> Result<Self, String> {
         let registry = okami_visual::okami_asset::registry().clone();
         let assets = Assets::new_in(registry, mail, content, &own_content(), false);
-        Self::make(assets, content, path, View { target, shows: None }, TimeFrom::Renderer)
+        Self::make(assets, content, path, View { target, ..View::default() }, TimeFrom::Renderer)
     }
 
     fn make(assets: Assets, content: &Path, path: &str, view: View, time_from: TimeFrom) -> Result<Self, String> {

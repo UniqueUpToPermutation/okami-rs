@@ -7,7 +7,7 @@ use okami_preview::{vscode_link::VsCodeMail, viewport::Viewport};
 use okami_protocol::scene::{SceneCommand, TabCommand, TabEvent};
 use okami_visual::{DebugDraw, OffscreenTarget, TARGETS, TargetMail};
 
-use super::{BEGIN_EVENTS, COMMANDS, DRAWN_FRAME, EDIT_EVENTS, FRAME_DRAW, FRAME_DUE, HELLO_EVENTS, PLAY_EVENTS, SIZE, TOOLS_DID, tab_of_target, target_name};
+use super::{BEGIN_EVENTS, PANES, PLAY_EVENTS, Panes, SIDES, compose, layout, pane_target, COMMANDS, DRAWN_FRAME, EDIT_EVENTS, FRAME_DRAW, FRAME_DUE, HELLO_EVENTS, SIZE, TOOLS_DID};
 use crate::{Image, MAX_SIZE};
 
 /// The Parallel blocks' events, in the order they ran, for [`Say`].
@@ -89,7 +89,8 @@ impl Block for FrameDrawing {
 }
 
 /// Sends each tab's frame the renderer drew to be encoded (in End: during
-/// Play too), naming its tab (the `frame` event's `tab`; none for `""`).
+/// Play too), naming its tab (the `frame` event's `tab`; none for `""`): one
+/// split into panes, those put together ([`compose`]).
 #[derive(Ports, Default)]
 pub struct SendFrame {
     #[input(take, requests = DRAWN_FRAME)]
@@ -102,9 +103,7 @@ pub struct SendFrame {
 #[okami_block::block]
 impl Block for SendFrame {
     fn process(&mut self, io: &Io) {
-        for mut frame in io.take(self.frame) {
-            let tab = frame.target.as_deref().and_then(tab_of_target).filter(|tab| !tab.is_empty()).map(str::to_owned);
-            frame.target = tab;
+        for frame in compose(io.take(self.frame)) {
             io.send(self.frames, frame);
         }
     }
@@ -113,15 +112,16 @@ impl Block for SendFrame {
 /// Each tab's picture: `open` makes it (an offscreen target, added to
 /// the renderer by the tab's name: its camera's `View` draws into it),
 /// `close` takes it away; `resize` asks for another size, drawn from the
-/// next frame on (a frame being drawn keeps its size). In Begin: during
-/// Play too.
+/// next frame on (a frame being drawn keeps its size). Split into panes
+/// ([`Panes`]), a picture for each. `size` is that of the tab's view (the pane
+/// the pointer is in). In Begin: during Play too.
 #[derive(Ports)]
 pub struct ViewportSize {
     viewport: Viewport,
     /// Each tab's picture, by its id.
-    pictures: HashMap<String, Arc<OffscreenTarget>>,
-    /// Asked for: the size from the next frame on, by tab.
-    resize: HashMap<String, (u32, u32)>,
+    pictures: HashMap<String, TabPicture>,
+    #[input(requests = PANES)]
+    pub panes: In<HashMap<String, Panes>>,
     #[input(requests = COMMANDS)]
     pub commands: In<Vec<TabCommand>>,
     #[input(requests = FRAME_DUE)]
@@ -133,12 +133,20 @@ pub struct ViewportSize {
     pub targets: Outbox<TargetMail>,
 }
 
+/// A tab's picture.
+struct TabPicture {
+    /// Asked for: how big it is from the next frame on.
+    size: (u32, u32),
+    /// Its panes' targets: the first's alone while it isn't split.
+    panes: [Option<Arc<OffscreenTarget>>; 4],
+}
+
 impl ViewportSize {
     pub fn new(viewport: Viewport) -> Self {
         Self {
             viewport,
             pictures: HashMap::new(),
-            resize: HashMap::new(),
+            panes: In::default(),
             commands: In::default(),
             frame_due: In::default(),
             size: Out::default(),
@@ -154,33 +162,71 @@ impl Block for ViewportSize {
             let tab = &command.tab;
             match command.command {
                 SceneCommand::Open { .. } if !self.pictures.contains_key(tab) => {
-                    let (width, height) = crate::module::SIZE;
-                    let format = self.viewport.offscreen.format();
-                    let texture = Arc::new(OffscreenTarget::new(&self.viewport.gpu, width, height, format));
-                    io.send(self.targets, TargetMail::Add { name: target_name(tab), texture: texture.clone(), on_demand: true });
-                    self.pictures.insert(tab.clone(), texture);
+                    let mut picture = TabPicture { size: crate::module::SIZE, panes: Default::default() };
+                    self.fit(io, tab, &mut picture, Panes::default());
+                    self.pictures.insert(tab.clone(), picture);
                 }
                 SceneCommand::Close => {
-                    if self.pictures.remove(tab).is_some() {
-                        io.send(self.targets, TargetMail::Remove { name: target_name(tab) });
+                    let picture = self.pictures.remove(tab);
+                    for (side, _) in SIDES.into_iter().zip(picture.iter().flat_map(|p| &p.panes)).filter(|(_, pane)| pane.is_some()) {
+                        io.send(self.targets, TargetMail::Remove { name: pane_target(tab, side) });
                     }
-                    self.resize.remove(tab);
                 }
                 SceneCommand::Resize { width, height } => {
-                    self.resize.insert(tab.clone(), (width.clamp(1, MAX_SIZE), height.clamp(1, MAX_SIZE)));
+                    if let Some(picture) = self.pictures.get_mut(tab) {
+                        picture.size = (width.clamp(1, MAX_SIZE), height.clamp(1, MAX_SIZE));
+                    }
                 }
                 _ => {}
             }
         }
+        let panes = io.read(self.panes);
+        let panes_of = |tab: &str| panes.get(tab).copied().unwrap_or_default();
         if *io.read(self.frame_due) {
-            for (tab, (width, height)) in self.resize.drain() {
-                if let Some(picture) = self.pictures.get(&tab) {
-                    picture.resize(&self.viewport.gpu, width, height);
-                }
+            let mut pictures = std::mem::take(&mut self.pictures);
+            for (tab, picture) in &mut pictures {
+                self.fit(io, tab, picture, panes_of(tab));
             }
+            self.pictures = pictures;
         }
         let mut size = io.write(self.size);
         size.clear();
-        size.extend(self.pictures.iter().map(|(tab, picture)| (tab.clone(), picture.size())));
+        size.extend(self.pictures.iter().filter_map(|(tab, picture)| {
+            let panes = panes_of(tab);
+            let seen = picture.panes[if panes.split { panes.side.index() } else { 0 }].as_ref();
+            Some((tab.clone(), seen.or(picture.panes[0].as_ref())?.size()))
+        }));
+    }
+}
+
+impl ViewportSize {
+    /// The targets `panes` needs, as big as they should be: made, resized,
+    /// taken away.
+    fn fit(&self, io: &Io, tab: &str, picture: &mut TabPicture, panes: Panes) {
+        let sizes = match panes.split {
+            true => layout(picture.size).map(|pane| Some((pane.width, pane.height))),
+            false => [Some(picture.size), None, None, None],
+        };
+        for ((side, target), size) in SIDES.into_iter().zip(&mut picture.panes).zip(sizes) {
+            let name = || pane_target(tab, side);
+            match (size, &*target) {
+                (Some((width, height)), Some(target)) => {
+                    if target.size() != (width, height) {
+                        target.resize(&self.viewport.gpu, width, height);
+                    }
+                }
+                (Some((width, height)), None) => {
+                    let format = self.viewport.offscreen.format();
+                    let texture = Arc::new(OffscreenTarget::new(&self.viewport.gpu, width, height, format));
+                    io.send(self.targets, TargetMail::Add { name: name(), texture: texture.clone(), on_demand: true });
+                    *target = Some(texture);
+                }
+                (None, Some(_)) => {
+                    io.send(self.targets, TargetMail::Remove { name: name() });
+                    *target = None;
+                }
+                (None, None) => {}
+            }
+        }
     }
 }

@@ -201,7 +201,10 @@ impl Block for DebugPrep {
         // showing its scene, or the whole world, through its layer's camera.
         let in_views = |scope: &Scope, range: std::ops::Range<u32>| -> ViewRanges {
             let mut ranges = ViewRanges::default();
-            for view in frame.views.iter().filter(|view| view.scene.is_none_or(|s| s == scope.scene)) {
+            let drawn_by = |view: &&crate::frame::FrameView| {
+                view.scene.is_none_or(|s| s == scope.scene) && scope.target.as_ref().is_none_or(|target| *target == view.target)
+            };
+            for view in frame.views.iter().filter(drawn_by) {
                 // (One nothing is in: nothing to draw it over.)
                 if let Some(frustum) = view.layers.get(frame.layers.index(&scope.layer).unwrap_or(0)).copied().flatten() {
                     ranges.set(frustum, range.clone());

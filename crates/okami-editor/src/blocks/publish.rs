@@ -8,7 +8,7 @@ use okami_visual::{
     runtime::{DRAWN, FRAME_DELTA},
 };
 
-use super::{DUMP_PLAY, FRAME_DRAW, FRAME_DUE, FRAME_TABS, PICK_REQUEST, PLAY_PHASE, PLAY_VIEW, PLAYED_FRAMES, Play, PlayPhase, STEP_PLAY};
+use super::{DUMP_PLAY, FRAME_DRAW, FRAME_DUE, FRAME_TABS, PANES, Panes, PICK_REQUEST, PLAY_PHASE, PLAY_VIEW, PLAYED_FRAMES, Play, PlayPhase, STEP_PLAY};
 use okami_sim::play::EditorView;
 
 /// Emptied deltas kept to be filled again, at most.
@@ -47,6 +47,8 @@ pub struct PublishFrame {
     pub dump_play: In<bool>,
     #[input(requests = FRAME_TABS)]
     pub frame_tabs: In<Vec<String>>,
+    #[input(requests = PANES)]
+    pub panes: In<std::collections::HashMap<String, Panes>>,
     #[input(requests = PLAY_VIEW)]
     pub play_view: In<Option<EditorView>>,
     #[input(take, requests = PLAYED_FRAMES)]
@@ -86,6 +88,7 @@ impl PublishFrame {
             step_play: In::default(),
             dump_play: In::default(),
             frame_tabs: In::default(),
+            panes: In::default(),
             play_view: In::default(),
             played: In::default(),
             pick_request: In::default(),
@@ -144,7 +147,9 @@ impl Block for PublishFrame {
             io.send(self.debug, draw);
         }
         // The due tabs, and one a click picks in (its picture not due yet).
-        let mut names: Vec<String> = io.read(self.frame_tabs).iter().map(|tab| super::target_name(tab)).collect();
+        let panes = io.read(self.panes);
+        let targets = |tab: &String| panes.get(tab).copied().unwrap_or_default().targets(tab);
+        let mut names: Vec<String> = io.read(self.frame_tabs).iter().flat_map(targets).collect();
         names.extend(pick.iter().filter_map(|pick| pick.target.clone()));
         io.send(self.targets, TargetMail::Draw { names });
         // Before the delta: the renderer's step this delta wakes takes it

@@ -18,6 +18,7 @@ const through = /** @type {HTMLButtonElement} */ (document.getElementById("throu
 const play = /** @type {HTMLButtonElement} */ (document.getElementById("play"));
 const modes = /** @type {HTMLElement} */ (document.getElementById("modes"));
 const snapBar = /** @type {HTMLElement} */ (document.getElementById("snap"));
+const sidesBar = /** @type {HTMLElement} */ (document.getElementById("sides"));
 
 /** Show the Play button as playing (a stop square) or not (a triangle); editing tools off while it plays. */
 function showPlaying(/** @type {boolean} */ on) {
@@ -25,8 +26,9 @@ function showPlaying(/** @type {boolean} */ on) {
   play.innerHTML = decodeURIComponent((on ? play.dataset.stop : play.dataset.play) || "");
   play.title = on ? "Stop: the scene as the file has it again, to edit" : "Play the scene as the game would (its behaviours, animations and the game's blocks); edits wait until it stops";
   play.setAttribute("aria-label", on ? "Stop" : "Play");
-  for (const bar of [modes, snapBar]) bar.classList.toggle("locked", on);
+  for (const bar of [modes, snapBar, sidesBar]) bar.classList.toggle("locked", on);
   showBrushTools();
+  showLook();
 }
 
 /** @param {any} command */
@@ -71,6 +73,7 @@ window.addEventListener("message", (e) => {
       setKinds(event.voxel_kinds);
       setMode(mode);
       setSnap(snap);
+      setLook(look);
       return;
     case "frame":
       frame = { width: event.width, height: event.height };
@@ -657,11 +660,49 @@ for (const [key, input] of STEPS) {
 }
 setSnap(snap);
 
+// ---- how the scene is shown -------------------------------------------------------------
+
+const SIDES = ["free", "top", "bottom", "side"];
+/**
+ * How the viewport shows the scene (the helper's `view` command): seen from
+ * `side`, or all of them at once in four panes (`split`); its meshes as
+ * wireframes. Kept with the tab, and said again to a helper that starts.
+ * Playing, the helper shows one free view, and goes back to this after.
+ */
+let look = { side: "free", split: false, wireframe: false, ...((vscode.getState() || {}).look || {}) };
+if (!SIDES.includes(look.side)) look.side = "free";
+const splitButton = /** @type {HTMLButtonElement} */ (document.getElementById("split"));
+const wireframe = /** @type {HTMLButtonElement} */ (document.getElementById("wireframe"));
+const paneNames = /** @type {HTMLElement} */ (document.getElementById("pane-names"));
+const sideButtons = SIDES.map((side) => /** @type {HTMLButtonElement} */ (document.getElementById(`side-${side}`)));
+function showLook() {
+  sideButtons.forEach((button, i) => button.classList.toggle("on", !look.split && look.side === SIDES[i]));
+  splitButton.classList.toggle("on", look.split);
+  wireframe.classList.toggle("on", look.wireframe);
+  paneNames.classList.toggle("on", look.split && !play.classList.contains("on"));
+}
+/** @param {typeof look} next */
+function setLook(next) {
+  look = next;
+  vscode.setState({ ...(vscode.getState() || {}), look });
+  showLook();
+  send({ type: "view", ...look });
+}
+sideButtons.forEach((button, i) => button.addEventListener("click", () => setLook({ ...look, side: SIDES[i], split: false })));
+splitButton.addEventListener("click", () => setLook({ ...look, split: !look.split }));
+wireframe.addEventListener("click", () => setLook({ ...look, wireframe: !look.wireframe }));
+setLook(look);
+
 home.addEventListener("click", () => send({ type: "home" }));
 const dump = /** @type {HTMLButtonElement} */ (document.getElementById("dump"));
 dump.addEventListener("click", () => send({ type: "dump" }));
 play.addEventListener("click", () => send({ type: "play", on: !play.classList.contains("on") }));
-through.addEventListener("click", () => send({ type: "through", on: !through.classList.contains("on") }));
+through.addEventListener("click", () => {
+  const on = !through.classList.contains("on");
+  // (It's the free view that goes through the camera: from a side, there first.)
+  if (on && !look.split && look.side !== "free") setLook({ ...look, side: "free" });
+  send({ type: "through", on });
+});
 const run = /** @type {HTMLButtonElement} */ (document.getElementById("run"));
 // (The extension's to do, not the helper's: it works with no helper running.)
 run.addEventListener("click", () => vscode.postMessage({ type: "run" }));

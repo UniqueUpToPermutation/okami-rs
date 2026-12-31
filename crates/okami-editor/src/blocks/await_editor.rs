@@ -15,7 +15,7 @@ use okami_protocol::scene::{SceneCommand, SceneEvent, TabCommand, TabEvent};
 use okami_sim::play::{PLAYED, PlayFrame};
 
 use super::{
-    BEGIN_EVENTS, COMMANDS, DRAWN_FRAME, DUMP_PLAY, FRAME_DUE, FRAME_TABS, PLAY_PHASE, PLAYED_CAMERA, PLAYED_FRAMES, Play, PlayPhase,
+    BEGIN_EVENTS, COMMANDS, DRAWN_FRAME, DUMP_PLAY, FRAME_DUE, FRAME_TABS, PANES, PaneRouter, Panes, PLAY_PHASE, PLAYED_CAMERA, PLAYED_FRAMES, Play, PlayPhase,
     STEP_PLAY, tab_of_target,
 };
 use crate::Image;
@@ -84,6 +84,12 @@ pub enum Pace {
 /// its picture, `tabs` its entity) and again with the tab's other commands
 /// of that step on the next, once its entity is in the world. ▶ plays
 /// the tab that sent it, one tab at a time.
+///
+/// **Panes.** How each tab's scene is shown (`view`) is kept here, and said
+/// every step ([`PANES`]); the tab that plays is in one free view. Split into
+/// four, the pointer's place is its pane's ([`PaneRouter`]). In another pane
+/// than the last, the tab's view moves there first: that command, and the
+/// tab's after it, wait for the next step, which comes at once.
 #[derive(Ports)]
 pub struct AwaitEditor {
     quit: Arc<AtomicBool>,
@@ -113,6 +119,9 @@ pub struct AwaitEditor {
     pub frame_due: Out<bool>,
     #[output(provides = FRAME_TABS)]
     pub frame_tabs: Out<Vec<String>>,
+    /// Each tab's view.
+    #[output(provides = PANES)]
+    pub panes_out: Out<HashMap<String, Panes>>,
     #[output(provides = DRAWN_FRAME)]
     pub drawn: Out<Vec<Image>>,
     #[output(provides = PLAY_PHASE)]
@@ -135,6 +144,11 @@ pub struct AwaitEditor {
     pub dump_play: Out<bool>,
     /// Each open tab's pacing, by its id.
     tabs: HashMap<String, TabPace>,
+    /// Each open tab's view, by its id.
+    panes: HashMap<String, PaneRouter>,
+    /// Some of `next` waits for a tab's view to have moved to another pane:
+    /// the step for it at once.
+    crossing: bool,
     /// The tabs whose frames the render step being drawn is for.
     asked: HashSet<String>,
     /// When the frame being drawn was asked for, if one is.
@@ -219,6 +233,7 @@ impl AwaitEditor {
             received: Out::default(),
             frame_due: Out::default(),
             frame_tabs: Out::default(),
+            panes_out: Out::default(),
             drawn: Out::default(),
             phase: Out::default(),
             played_frames: Out::default(),
@@ -228,6 +243,8 @@ impl AwaitEditor {
             step_play: Out::default(),
             dump_play: Out::default(),
             tabs: HashMap::new(),
+            panes: HashMap::new(),
+            crossing: false,
             asked: HashSet::new(),
             rendering: None,
             quitting: false,
@@ -248,6 +265,7 @@ impl AwaitEditor {
     fn wait(&self, io: &Io) -> Waited {
         let now = Instant::now();
         let timeout = match (self.rendering, self.play) {
+            _ if self.crossing => Some(Duration::ZERO),
             (Some(asked), _) => Some((asked + RENDER_TIMEOUT).saturating_duration_since(now)),
             // A phase moves on by itself: a step at once.
             (None, PlayPhase::Starting | PlayPhase::Handing | PlayPhase::StopAsked | PlayPhase::Stopped) => {
@@ -322,11 +340,20 @@ impl Block for AwaitEditor {
             }
             let mut incoming: Vec<TabCommand> = std::mem::take(&mut self.next);
             incoming.extend(io.receive(self.commands));
-            for TabCommand { tab, command } in incoming {
+            // The tabs whose view moved to another pane: the rest is for the next step.
+            let mut crossed: HashSet<String> = HashSet::new();
+            for TabCommand { tab, mut command } in incoming {
                 let global = matches!(
                     command,
                     SceneCommand::Quit | SceneCommand::Unknown | SceneCommand::Preview { .. } | SceneCommand::Config { .. } | SceneCommand::Visualizers { .. }
                 );
+                if !global && crossed.contains(&tab) {
+                    self.next.push(TabCommand { tab, command });
+                    continue;
+                }
+                if let SceneCommand::Resize { width, height } = command {
+                    self.panes.entry(tab.clone()).or_default().size = (width.clamp(1, crate::MAX_SIZE), height.clamp(1, crate::MAX_SIZE));
+                }
                 let spawn = self.tabs.get(&tab).map(|pace| pace.spawn);
                 if !global && spawn != Some(Spawn::Yes) {
                     match command {
@@ -343,6 +370,7 @@ impl Block for AwaitEditor {
                         }
                         SceneCommand::Close => {
                             self.tabs.remove(&tab);
+                            self.panes.remove(&tab);
                             self.asked.remove(&tab);
                             self.next.retain(|c| c.tab != tab);
                             received.push(TabCommand { tab, command: SceneCommand::Close });
@@ -364,7 +392,22 @@ impl Block for AwaitEditor {
                         pace.busy_until = now + SETTLE;
                     }
                 };
+                // The played tab's picture is one view.
+                let played = self.play != PlayPhase::Off && self.playing.as_deref() == Some(&tab);
+                if let Some(panes) = self.panes.get_mut(&tab).filter(|_| !played)
+                    && !panes.route(&mut command)
+                {
+                    crossed.insert(tab.clone());
+                    self.next.push(TabCommand { tab, command });
+                    continue;
+                }
                 match command {
+                    SceneCommand::View { side, split, wireframe } => {
+                        busy(&mut self.tabs, &tab);
+                        if self.panes.entry(tab.clone()).or_default().look(side, split, wireframe) {
+                            crossed.insert(tab);
+                        }
+                    }
                     SceneCommand::Frame => {
                         if let Some(pace) = self.tabs.get_mut(&tab) {
                             pace.in_flight = pace.in_flight.saturating_sub(1);
@@ -387,6 +430,7 @@ impl Block for AwaitEditor {
                     }
                     SceneCommand::Close => {
                         self.tabs.remove(&tab);
+                        self.panes.remove(&tab);
                         self.asked.remove(&tab);
                         if self.playing.as_deref() == Some(&tab) && self.play == PlayPhase::On {
                             self.play = PlayPhase::StopAsked;
@@ -478,6 +522,7 @@ impl Block for AwaitEditor {
                     }
                 }
             }
+            self.crossing = !crossed.is_empty();
         }
         *io.write(self.played_camera) = played.iter().rev().find_map(|frame| frame.scene_camera);
         io.write(self.played_frames).extend(played);
@@ -496,6 +541,17 @@ impl Block for AwaitEditor {
         if self.play == PlayPhase::Off {
             self.playing = None;
         }
+        {
+            let playing = self.playing.as_deref();
+            let panes = self.panes.iter().map(|(tab, panes)| {
+                let now = panes.now();
+                let one = Panes { wireframe: now.wireframe, ..Panes::default() };
+                (tab.clone(), if playing == Some(tab) { one } else { now })
+            });
+            let mut out = io.write(self.panes_out);
+            out.clear();
+            out.extend(panes);
+        }
         *io.write(self.phase) = Play { phase: self.play, tab: self.playing.clone() };
         *io.write(self.run_parallel) = !self.play.away();
         io.write(self.events).extend(events);
@@ -509,6 +565,8 @@ impl Block for AwaitEditor {
         for frames in io.receive(self.frames) {
             // Only the answer to the frame asked for, the due tabs'.
             let answer = self.rendering.take().is_some();
+            // (A picture in panes comes in several, and is shown as one.)
+            let mut counted: HashSet<String> = HashSet::new();
             for frame in frames {
                 let Some(tab) = frame.target.as_deref().and_then(tab_of_target).map(str::to_owned) else { continue };
                 let wanted = match self.pace {
@@ -516,11 +574,12 @@ impl Block for AwaitEditor {
                     Pace::Live => answer && self.asked.contains(&tab),
                 };
                 if let Some(pace) = self.tabs.get_mut(&tab).filter(|_| wanted) {
-                    pace.in_flight += 1;
+                    let first = counted.insert(tab);
+                    pace.in_flight += u32::from(first);
                     if frame.animated && !pace.animated {
                         pace.next_frame = pace.next_frame.min(now);
                     }
-                    pace.animated = frame.animated;
+                    pace.animated = frame.animated || !first && pace.animated;
                     io.write(self.drawn).push(frame);
                 }
             }

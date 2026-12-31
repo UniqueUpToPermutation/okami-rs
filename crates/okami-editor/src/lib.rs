@@ -990,6 +990,11 @@ impl Session {
         self.tab_state::<blocks::ViewState>().view()
     }
 
+    /// The camera `side` is drawn through, shown or not.
+    pub fn view_from(&self, side: okami_protocol::scene::ViewSide) -> PlacedCamera {
+        self.tab_state::<blocks::ViewState>().view_from(side)
+    }
+
     pub fn through(&self) -> bool {
         self.tab_state::<blocks::ViewState>().through()
     }

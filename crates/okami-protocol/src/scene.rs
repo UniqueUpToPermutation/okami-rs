@@ -250,6 +250,18 @@ pub enum SceneCommand {
     /// has it), or through the editor's orbit camera, from there. Turning,
     /// panning or zooming the view turns it off. Off to start.
     Through { on: bool },
+    /// How the viewport shows the scene: seen from `side`; or `split` into
+    /// four panes, free, top, bottom and side, `side` the one shown once it
+    /// isn't any more; its meshes as wireframes. Nothing said: free, one
+    /// view, solid, as it starts. A play is seen in one free view.
+    View {
+        #[serde(default)]
+        side: ViewSide,
+        #[serde(default)]
+        split: bool,
+        #[serde(default)]
+        wireframe: bool,
+    },
     /// Whether the editor's tab is visible: a hidden tab's scene is
     /// switched off (`Disabled` on its root: not drawn;
     /// docs/design/scene-forest.md). Visible to start.
@@ -353,6 +365,28 @@ pub struct Snap {
 impl Default for Snap {
     fn default() -> Self {
         Self { on: true, translate: 0.25, rotate_degrees: 15.0, scale: 0.1 }
+    }
+}
+
+/// Where the viewport sees the scene from ([`SceneCommand::View`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ViewSide {
+    /// The camera turned and moved by hand (or the scene's: `through`).
+    #[default]
+    Free,
+    /// Straight down, orthographic: X to the right, Z towards the bottom.
+    Top,
+    /// Straight up: X to the right, Z towards the top.
+    Bottom,
+    /// From +X, looking along −X: Z to the left, Y up.
+    Side,
+}
+
+impl ViewSide {
+    /// Its place among the four.
+    pub fn index(self) -> usize {
+        self as usize
     }
 }
 
@@ -1032,6 +1066,8 @@ mod tests {
         assert_eq!(snap, SceneCommand::Snap(Snap { on: false, rotate_degrees: 5.0, ..Snap::default() }));
         let through: SceneCommand = serde_json::from_str(r#"{"type":"through","on":true}"#).unwrap();
         assert_eq!(through, SceneCommand::Through { on: true });
+        let view: SceneCommand = serde_json::from_str(r#"{"type":"view","side":"top","wireframe":true}"#).unwrap();
+        assert_eq!(view, SceneCommand::View { side: ViewSide::Top, split: false, wireframe: true });
         let visible: SceneCommand = serde_json::from_str(r#"{"type":"visible","on":false}"#).unwrap();
         assert_eq!(visible, SceneCommand::Visible { on: false });
         let play: SceneCommand = serde_json::from_str(r#"{"type":"play","on":true}"#).unwrap();

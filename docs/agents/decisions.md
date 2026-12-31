@@ -5018,3 +5018,20 @@ The owner asked for a second depth buffer, so fog works with a weapon's layer
   on the CPU.
 - **Not a second `post`** before the weapon (O4), which would leave weapons out
   of the fog altogether; it may still come for effects that should.
+
+## 2026-12-31: The scene editor's four panes are four cameras, one of them the tools'
+
+The owner asked for wireframes, top, bottom and side views, and all four views
+in a split screen.
+
+- **A pane is a renderer view with a target of its own**, put together by
+  `send frame`: the renderer draws any number of views already, and the
+  extension still gets one picture a tab.
+- **The tab's own camera is the pane the pointer is in.** Every tool reads one
+  camera, one size and one pointer; keeping that, none of them had to learn of
+  panes. The price: a pointer entering another pane waits a step.
+- **The fourth pane is the ordinary view**, turned freely.
+- **Wireframe is a view's, not a material's**: the material's vertex stage and
+  a fragment stage of the renderer's. Lines need a device feature browsers
+  don't have; the editor's helper is native.
+- **A play is in one view**: it's what the game would show.

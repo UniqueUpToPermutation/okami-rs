@@ -12,7 +12,7 @@ use okami_visual::{
 use okami_protocol::scene::{SceneEvent, TabEvent};
 use okami_visual::{PICKED, PickRequest, Picked};
 
-use super::{EDITED, EditorTab, Edited, FRAME_DUE, PICK_ASK, PICK_REQUEST, PICKED_FILE, PLAY_PHASE, PerTab, PickAsk, PickedFile, Play, target_name};
+use super::{EDITED, EditorTab, Edited, FRAME_DUE, PANES, Panes, PICK_ASK, PICK_REQUEST, PICKED_FILE, PLAY_PHASE, PerTab, PickAsk, PickedFile, Play, tab_of_target};
 
 /// How far around a click (pixels) a pick looks: thin things are hard to
 /// hit exactly.
@@ -21,8 +21,8 @@ const PICK_RADIUS: u32 = 3;
 /// Each tab's picks, on the tab ([`EditorTab`]'s entity).
 #[derive(Clone, Default)]
 pub struct PickState {
-    /// Asked, waiting for a frame.
-    asked: Option<PickAsk>,
+    /// Asked, waiting for a frame, in this target (split, its pane's).
+    asked: Option<(PickAsk, String)>,
     /// Sent, waiting for the answer (in order).
     sent: VecDeque<PickAsk>,
 }
@@ -47,6 +47,8 @@ pub struct Pick {
     pub frame_due: In<bool>,
     #[input(requests = PLAY_PHASE)]
     pub phase: In<Play>,
+    #[input(requests = PANES)]
+    pub panes: In<std::collections::HashMap<String, Panes>>,
     #[input(requests = EDITED)]
     pub edited: In<PerTab<Edited>>,
     #[input]
@@ -82,13 +84,14 @@ impl Block for Pick {
         let (asks, tabs, edited_all) = (io.read(self.ask), io.read(self.tabs), io.read(self.edited));
         let (entities, parents, mades) = (io.read(self.entities), io.read(self.parents), io.read(self.mades));
         let due = *io.read(self.frame_due);
+        let panes = io.read(self.panes);
         let mut requests = Vec::new();
         let mut picked_files = PerTab::new();
         for (tab, (EditorTab { id }, state)) in tabs.view().iter() {
             let mut state = state.cloned().unwrap_or_default();
-            let target = target_name(id);
+            let panes = panes.get(id).copied().unwrap_or_default();
             let (ours, others): (Vec<Picked>, Vec<Picked>) =
-                answers.drain(..).partition(|p| p.request.target.as_deref() == Some(target.as_str()));
+                answers.drain(..).partition(|p| p.request.target.as_deref().and_then(tab_of_target) == Some(id.as_str()));
             answers = others;
             if play.of(id).playing() {
                 // The play's entities: nothing of the file's (locked).
@@ -96,14 +99,15 @@ impl Block for Pick {
                 continue;
             }
             if let Some(ask) = asks.get(&tab) {
-                state.asked = Some(*ask);
+                state.asked = Some((*ask, panes.target(id)));
             }
-            if due && let Some(ask) = state.asked.take() {
+            // (Its pane gone since: nothing to answer it.)
+            if due && let Some((ask, target)) = state.asked.take().filter(|(_, target)| panes.targets(id).contains(target)) {
                 let (x, y, radius) = match ask {
                     PickAsk::Click { x, y, .. } => (x, y, PICK_RADIUS),
                     PickAsk::Place { x, y, .. } => (x, y, 0),
                 };
-                requests.push(PickRequest { x, y, radius, target: Some(target.clone()) });
+                requests.push(PickRequest { x, y, radius, target: Some(target) });
                 state.sent.push_back(ask);
             }
             let edited = edited_all.get(&tab).copied().unwrap_or_default();

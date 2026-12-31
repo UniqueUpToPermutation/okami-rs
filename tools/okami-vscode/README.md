@@ -315,6 +315,15 @@ To see a camera track play, press the camera button in the scene editor
 playhead while you scrub or play the Timeline. Turning, panning or zooming
 the view goes back to the editor's own camera, from that spot.
 
+The buttons at the top left choose how the scene is shown: in perspective,
+from the **top**, the **bottom** or the **side**, or **all four at once** in a
+split view. From a side the view is orthographic: the middle or right button
+(or Shift-drag, Space-drag) pans, the wheel zooms about the pointer. In the
+split view, selecting, dragging the gizmo and painting work in each part; the
+house button brings the scene into view in all of them. The last button draws
+the meshes as **wireframes** (if your graphics card can). While the scene
+plays, it's in one view.
+
 In the scene editor, the magnet button beside Move / Rotate / Scale turns
 **snapping** on (it is by default): moves go in steps of 0.25, turns of
 15°, scales of 0.1; the fields beside it change the steps. Hold Ctrl (Cmd
