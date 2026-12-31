@@ -63,7 +63,7 @@ use crate::{layers::CollisionLayers, brush::{ContentTypeInfo, MadeEntity}};
 
 use glam::{Vec2, Vec3};
 use okami_block::{Block, Ports, Registrar, Tag};
-use okami_ecs::{Changed, Component, Entity};
+use okami_ecs::{Changed, Entity};
 use okami_geometry::{ChannelValue, Channels, CsgOp};
 use okami_visual::{
     okami_asset::{
@@ -79,7 +79,7 @@ use serde::{Deserialize, Serialize};
 /// data join, and nothing else here counts. Else a CSG **object**: its pieces
 /// combined into one solid (unions, then intersections, then subtractions,
 /// each in child order), and `op` doesn't count.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, okami_ecs::Component)]
 #[serde(deny_unknown_fields, default)]
 pub struct Csg {
     /// How a piece joins the solid.
@@ -105,7 +105,6 @@ impl Default for Csg {
     }
 }
 
-impl Component for Csg {}
 
 impl Csg {
     /// A piece that joins by `op`.

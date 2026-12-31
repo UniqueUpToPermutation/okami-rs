@@ -5,12 +5,18 @@
 //! `[entity.Behaviour] run = [{ graph = "<name>", <variable> = <value> }]`
 //! (or one: `graph = "<name>"`); run by the sim's `RunBehaviours`.
 
-use std::sync::Arc;
+use std::{
+    any::TypeId,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 
 use okami_asset::import::LoadContext;
 use okami_behaviour::{Graph, Value};
 
-use crate::{Component, ComponentRegistry, DynamicValue, Entity, animation::set_field};
+use crate::{Component, DynamicValue, Entity, World, registry::EditFn};
 
 /// An entity's behaviours: graphs of its scene, each run (in order) when a
 /// signal reaches it that it handles. Their variables live here, written
@@ -46,12 +52,85 @@ pub(crate) struct SceneBehaviours {
     pub graphs: Vec<(String, Graph)>,
     /// Each entity's name.
     pub names: Vec<Option<String>>,
-    /// Each entity's components as the file has them: what `set` writes
-    /// over, as an animation track does.
-    pub bases: Vec<Vec<(String, toml::Table)>>,
-    /// Where the scene was loaded, so a component naming assets (a
-    /// `MeshDraw`'s mesh) is made the same way again.
+    /// The components its graphs' `set` nodes set fields of.
+    pub sets: Vec<SetComponent>,
+    /// Where the scene was loaded, so an asset a behaviour names (a
+    /// `MeshDraw`'s material) is found as the file's are.
     pub load: Option<(LoadContext, Option<String>)>,
+}
+
+/// A component behaviours set fields of.
+pub(crate) struct SetComponent {
+    pub name: String,
+    pub component: TypeId,
+    pub edit: EditFn,
+    /// What each of the scene's entities gets if it hasn't the component when a field is
+    /// set: the file's, else its defaults (`None`: it needs fields that have none).
+    pub bases: Vec<Option<Arc<dyn DynamicValue>>>,
+    /// Whether it has been said that one couldn't be set: once is enough.
+    pub said: AtomicBool,
+}
+
+/// Fields of one component a behaviour sets ([`Behaviour::edit`]), for a
+/// [`DynamicStore`](crate::DynamicStore).
+pub struct FieldEdit {
+    scene: Arc<SceneBehaviours>,
+    /// Which of the scene's `sets`, on which of its entities.
+    set: usize,
+    target: usize,
+    fields: Vec<(Arc<str>, Value<Entity>)>,
+}
+
+impl FieldEdit {
+    pub(crate) fn component(&self) -> TypeId {
+        self.scene.sets[self.set].component
+    }
+
+    /// Set them on `entity`'s component as it is now. Whether it could be.
+    pub(crate) fn apply(&self, world: &mut World, entity: Entity) -> bool {
+        let set = &self.scene.sets[self.set];
+        let refused = |field: &str, why: &dyn std::fmt::Display| {
+            if !set.said.swap(true, Ordering::Relaxed) {
+                log::warn!("a behaviour couldn't set `{}.{field}`: {why}", set.name);
+            }
+        };
+        let mut change = |value: &mut dyn DynamicValue| {
+            let mut changed = false;
+            for (field, to) in &self.fields {
+                match set_field(value, field, to) {
+                    Ok(()) => changed = true,
+                    Err(why) => refused(field, &why),
+                }
+            }
+            changed
+        };
+        let base = set.bases[self.target].as_deref();
+        let mut apply = || (set.edit)(world, entity, base, &mut change);
+        // Only a text can name an asset.
+        let applied = match &self.scene.load {
+            Some((cx, path)) if self.fields.iter().any(|(_, v)| matches!(v, Value::Text(_))) => cx.reenter(path.as_deref(), apply),
+            _ => apply(),
+        };
+        if !applied && world.contains(entity) {
+            refused(self.fields.first().map_or("", |(f, _)| f), &"its entity hasn't the component, which has no defaults for all its fields");
+        }
+        applied
+    }
+}
+
+fn set_field(value: &mut dyn DynamicValue, field: &str, to: &Value<Entity>) -> Result<(), crate::FieldError> {
+    use okami_animation::Value as Field;
+    let numbers = |v: &[f32]| Field::vector(v).expect("3 or 4 numbers");
+    let to = match to {
+        Value::Text(text) => return value.set_field_text(field, text),
+        Value::Bool(on) => Field::bool(*on),
+        Value::Number(x) => Field::number(*x),
+        Value::Vec3(v) => numbers(&v.to_array()),
+        Value::Vec4(v) => numbers(&v.to_array()),
+        // Nothing a component's field is set to.
+        Value::None | Value::Entity(_) | Value::Points(_) => return Ok(()),
+    };
+    value.set_field_value(field, to)
 }
 
 impl Behaviour {
@@ -142,27 +221,13 @@ impl Behaviour {
         }
     }
 
-    /// Component `component` of `target`, made from the file's value with
-    /// `fields` set over it: `None` if `target` isn't an entity of this
-    /// scene's instance or nobody registered the component; an error if it
-    /// refuses the values.
-    pub fn make(
-        &self,
-        target: Entity,
-        component: &str,
-        fields: &[(&str, toml::Value)],
-    ) -> Option<Result<Box<dyn DynamicValue>, String>> {
-        let at = self.entities.iter().position(|&e| e == target)?;
-        let make = ComponentRegistry::global().read().unwrap_or_else(|p| p.into_inner()).maker(component)?;
-        let mut table = self.scene.bases[at].iter().find(|(c, _)| c == component).map(|(_, t)| t.clone()).unwrap_or_default();
-        for (field, value) in fields {
-            set_field(&mut table, field, value.clone());
-        }
-        let made = || make(toml::Value::Table(table));
-        Some(match &self.scene.load {
-            Some((cx, path)) => cx.reenter(path.as_deref(), made),
-            None => made(),
-        })
+    /// `fields` of component `component` of `target` set, the rest as they are (as they are in the
+    /// file, or their defaults, if `target` hasn't the component). `None` if `target` isn't an entity
+    /// of this scene's instance, or no graph of the scene sets that component.
+    pub fn edit(&self, target: Entity, component: &str, fields: Vec<(Arc<str>, Value<Entity>)>) -> Option<FieldEdit> {
+        let target = self.entities.iter().position(|&e| e == target)?;
+        let set = self.scene.sets.iter().position(|set| set.name == component)?;
+        Some(FieldEdit { scene: self.scene.clone(), set, target, fields })
     }
 }
 

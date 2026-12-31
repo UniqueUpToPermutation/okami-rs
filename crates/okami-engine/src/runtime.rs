@@ -402,6 +402,12 @@ impl Runtime {
     /// ticks due) steps again before the next, a few times at most: if its
     /// steps take longer than they stand for, it would never be done.
     pub fn round(&mut self) {
+        self.round_by(|_| {});
+    }
+
+    /// [`round`](Self::round), telling `stepped` each workstream's label once
+    /// its turn is over: for measuring them apart.
+    pub fn round_by(&mut self, mut stepped: impl FnMut(&str)) {
         for turn in self.turns.iter_mut().filter(|turn| !turn.is_finished()) {
             for _ in 0..STEPS_A_ROUND {
                 turn.workstream.step();
@@ -409,6 +415,7 @@ impl Runtime {
                     break;
                 }
             }
+            stepped(&turn.label);
         }
     }
 

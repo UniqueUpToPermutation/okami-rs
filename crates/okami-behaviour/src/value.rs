@@ -81,19 +81,6 @@ impl<E: Copy> Value<E> {
         }
     }
 
-    /// As a scene file writes it (`None`, entities and points: nothing).
-    pub fn to_toml(&self) -> Option<toml::Value> {
-        let floats = |xs: &[f32]| toml::Value::Array(xs.iter().map(|&x| toml::Value::Float(x as f64)).collect());
-        match *self {
-            Value::Text(ref text) => Some(toml::Value::String(text.to_string())),
-            Value::Bool(b) => Some(toml::Value::Boolean(b)),
-            Value::Number(x) => Some(toml::Value::Float(x as f64)),
-            Value::Vec3(v) => Some(floats(&v.to_array())),
-            Value::Vec4(v) => Some(floats(&v.to_array())),
-            Value::None | Value::Entity(_) | Value::Points(_) => None,
-        }
-    }
-
     /// The same value for another entity type, its entity mapped.
     pub fn map<F: Copy>(self, entity: impl FnOnce(E) -> F) -> Value<F> {
         match self {
@@ -321,15 +308,12 @@ mod tests {
     }
 
     #[test]
-    fn constants_from_and_to_toml() {
+    fn constants_from_toml() {
         let read = |s: &str| Value::from_toml(&s.parse::<toml::Table>().unwrap()["v"]);
         assert_eq!(read("v = 2"), Some(Value::Number(2.0)));
         assert_eq!(read("v = [1, 2.5, 3]"), Some(Value::Vec3(Vec3::new(1.0, 2.5, 3.0))));
         assert_eq!(read("v = [1, 2]"), None);
         assert_eq!(read("v = \"x\""), Some(Value::Text("x".into())));
-        assert_eq!(V::Text("x".into()).to_toml(), Some("x".into()));
-        assert_eq!(V::Vec4(Vec4::ONE).to_toml().unwrap().as_array().unwrap().len(), 4);
-        assert_eq!(V::Entity(1).to_toml(), None);
     }
 
     #[test]
@@ -339,6 +323,5 @@ mod tests {
         assert_eq!(way().as_vec3(), None, "not one place");
         assert_eq!(BinOp::Eq.apply(way(), way()), V::Bool(true));
         assert_eq!(BinOp::Add.apply(way(), V::Number(1.0)), V::None);
-        assert_eq!(way().to_toml(), None, "no scene file writes one");
     }
 }

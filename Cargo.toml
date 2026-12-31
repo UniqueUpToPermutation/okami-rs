@@ -28,6 +28,7 @@ okami-engine = { path = "crates/okami-engine" }
 okami-content = { path = "crates/okami-content" }
 okami-sim = { path = "crates/okami-sim" }
 okami-ecs = { path = "crates/okami-ecs" }
+okami-ecs-derive = { path = "crates/okami-ecs-derive" }
 okami-animation = { path = "crates/okami-animation" }
 okami-behaviour = { path = "crates/okami-behaviour" }
 okami-behaviour-derive = { path = "crates/okami-behaviour-derive" }
@@ -37,7 +38,7 @@ okami-geometry = { path = "crates/okami-geometry" }
 okami-net = { path = "crates/okami-net" }
 okami-character = { path = "crates/okami-character" }
 
-# Procedural macros (okami-block-derive, okami-behaviour-derive,
+# Procedural macros (okami-block-derive, okami-behaviour-derive, okami-ecs-derive,
 # okami-material-derive). syn 2: already in the tree via
 # other dependencies; "full" parses arbitrary expressions in attributes.
 syn = { version = "2", features = ["full"] }
@@ -113,6 +114,9 @@ objc2-core-graphics = { version = "0.3", default-features = false, features = ["
 # `Instant` in the browser, where std's panics (okami-core's `Instant`); the
 # one winit uses there.
 web-time = "1"
+# Bump allocators: a block's scratch memory (`Io::scratch`). `collections`:
+# its own Vec and String, since std's can't be given an allocator yet.
+bumpalo = { version = "3.20", features = ["collections"] }
 # Tests only: abort if the audio path allocates.
 assert_no_alloc = "1.1"
 # PNG only: the full default feature set compiles a dozen codecs.

@@ -28,7 +28,7 @@ use crate::{Children, Component, ComponentRegistry, Entity, Parent, World, World
 /// [entity.Server]
 /// predicted = true     # what players are, touch or push
 /// ```
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Component)]
 #[serde(deny_unknown_fields, default)]
 pub struct Server {
     /// A client steps it ahead of the host, rather than wait to be told: it
@@ -37,7 +37,6 @@ pub struct Server {
     pub predicted: bool,
 }
 
-impl Component for Server {}
 
 /// On an entity under a [`Server`] one that isn't shared after all: a sound, a name
 /// over a player. It and everything under it are local, as if unmarked.

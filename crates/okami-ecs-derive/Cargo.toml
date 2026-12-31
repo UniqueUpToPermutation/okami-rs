@@ -1,0 +1,16 @@
+[package]
+name = "okami-ecs-derive"
+description = "#[derive(Component)]. Use it through okami_ecs::Component."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+# A procedural macro is a compiler plugin: Rust requires it to be its own
+# crate of this special type (as okami-block-derive).
+[lib]
+proc-macro = true
+
+[dependencies]
+proc-macro2.workspace = true
+quote.workspace = true
+syn.workspace = true

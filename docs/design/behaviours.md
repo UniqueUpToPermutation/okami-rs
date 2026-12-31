@@ -126,8 +126,8 @@ and writes out as one when it's edited or wired elsewhere.
 `to` of `send` takes an entity, or `"children"` (each child). `of`
 defaults to `self`. In step 1 `get` reads a `Transform`'s `translation`,
 `rotation_degrees` or `scale`; `set` writes those, or a field of any
-registered component of an entity of the behaviour's scene (over the
-file's value, as an animation track does: §6).
+registered component of an entity of the behaviour's scene (the rest
+of it stays as it is: §6).
 
 ## 4. Running: the `RunBehaviours` block (Proposal)
 
@@ -179,11 +179,12 @@ gets in one step counts them all. An action that uses a variable's old value goe
 
 ## 6. Limits of step 1
 
-- `set` on a component other than `Transform` starts from the entity's
-  value in the scene file (as tracks do), so two behaviours setting
-  different fields of one component in one step both land, but a value
-  set by game code is overwritten. Reading any registered component
-  through the registry is later.
+- `set` changes only its field: the rest of the component stays as it is now,
+  whoever set it (an entity without the component gets the file's, or its
+  defaults). The component's type `#[derive(Component)]`s (okami-ecs); a field
+  takes a number, 2–4 of them, true or false, or text: a `String`, an enum's
+  word, an asset's path. Reading any registered component through the
+  registry is later.
 - No timers (`delay`: behaviours in Rust have `cx.wait`), loops over entities, or events from MIDI
   yet (the mouse and keys: §8).
 

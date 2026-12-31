@@ -26,6 +26,8 @@ okami-visual = { path = ".okami/crates/okami-visual" }
 okami-sim = { path = ".okami/crates/okami-sim" }
 # The first person character: its prefab is `engine:prefabs/first_person.prefab.toml`.
 okami-character = { path = ".okami/crates/okami-character" }
+# For your own components: `#[derive(okami_ecs::Component)]`.
+okami-ecs = { path = ".okami/crates/okami-ecs" }
 # The scene editor's helper: the app is it when VS Code's scene editor
 # starts it (`OKAMI_EDITOR`).
 okami-editor = { path = ".okami/crates/okami-editor" }

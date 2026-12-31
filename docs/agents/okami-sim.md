@@ -44,13 +44,13 @@ black background while the scene loads).
   design/behaviours.md §4: every entity's `okami_ecs::Behaviour`; wave 0
   `start` (first step seen: no `Started` on it yet) and `tick`, then waves of
   the signals sent, each wave's entities in parallel with rayon (`par_iter`
-  over a `BTreeMap` in entity order, `collect` keeps it: deterministic),
+  over a flat list sorted by entity, in the step's scratch memory; split in shares of neighbours, each with a `Runner` (its arena and lists, kept), read back in order: deterministic),
   reading only start-of-step queries through a `View` implementing
   `okami_behaviour::World`, until none is pending or `MAX_WAVES` (64; the
   rest dropped, logged once); then the effects in order: `Transform` fields
-  over the start-of-step value (`Store<Transform>`), other components made
-  by `Behaviour::make` over the file's table (`DynamicStore`; a target
-  outside the setter's scene is skipped), `play`/`stop`/`fire` on its
+  over the start-of-step value (`Store<Transform>`), other components as
+  edits of their fields (`Behaviour::edit` → `DynamicStore::edit`, applied to the value the entity has
+  when it's stored; a target outside the setter's scene is skipped), `play`/`stop`/`fire` on its
   `Out<TrackControl>` for the instance (`Behaviour::instance()`,
   the entity placing its scene, the default scene's too;
   none only for entities spawned without one: every instance), variables as

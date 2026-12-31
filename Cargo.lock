@@ -3025,6 +3025,7 @@ dependencies = [
 name = "okami-behaviour"
 version = "0.1.0"
 dependencies = [
+ "bumpalo",
  "glam 0.34.2",
  "okami-behaviour-derive",
  "okami-core",
@@ -3047,6 +3048,7 @@ version = "0.1.0"
 dependencies = [
  "assert_no_alloc",
  "atomic_refcell",
+ "bumpalo",
  "crossbeam-queue",
  "log",
  "okami-block-derive",
@@ -3114,16 +3116,27 @@ name = "okami-ecs"
 version = "0.1.0"
 dependencies = [
  "atomic_refcell",
+ "bumpalo",
  "glam 0.34.2",
  "log",
  "okami-animation",
  "okami-asset",
  "okami-behaviour",
  "okami-block",
+ "okami-ecs-derive",
  "okami-geometry",
  "serde",
  "thiserror 2.0.21",
  "toml",
+]
+
+[[package]]
+name = "okami-ecs-derive"
+version = "0.1.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -3273,6 +3286,7 @@ name = "okami-sim"
 version = "0.1.0"
 dependencies = [
  "base64",
+ "bumpalo",
  "glam 0.34.2",
  "log",
  "okami-behaviour",

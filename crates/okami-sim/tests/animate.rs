@@ -17,11 +17,10 @@ use okami_visual::{
 };
 
 /// A level, to animate a component that isn't a transform.
-#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize, Component)]
 struct Level {
     value: f32,
 }
-impl Component for Level {}
 
 /// `ball` moves along x, 1 per second, from the start (the main
 /// animation); `Level.value` (animation `glow`) waits for the game, then

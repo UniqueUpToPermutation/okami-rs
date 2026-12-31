@@ -19,7 +19,7 @@ use okami_asset::Transform;
 /// The scene is drawn in HDR (light may go past 1.0); `exposure` scales it
 /// (in stops: +1 doubles it) and `tonemap` brings it into what the screen
 /// shows (the `Tonemap` block, after the colour pass).
-#[derive(Debug, Clone, Copy, PartialEq, serde::Deserialize, serde::Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Deserialize, serde::Serialize, okami_ecs::Component)]
 #[serde(default, deny_unknown_fields)]
 pub struct Camera {
     /// Vertical field of view, in radians.
@@ -139,7 +139,6 @@ impl Camera {
     }
 }
 
-impl okami_ecs::Component for Camera {}
 
 /// A [`Camera`] where it is: what's needed to look through it.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -345,7 +344,21 @@ pub fn active_views(
 #[serde(transparent)]
 pub struct CullCamera(pub Camera);
 
-impl okami_ecs::Component for CullCamera {}
+/// Its lens's fields are its own, as a file has them.
+impl okami_ecs::Component for CullCamera {
+    fn has_field(name: &str) -> bool {
+        Camera::has_field(name)
+    }
+    fn set_text(&mut self, name: &str, text: &str) -> Result<(), okami_ecs::FieldError> {
+        self.0.set_text(name, text)
+    }
+    fn field(&self, name: &str) -> Option<okami_ecs::Value> {
+        self.0.field(name)
+    }
+    fn set_field(&mut self, name: &str, value: okami_ecs::Value) -> Result<(), okami_ecs::FieldError> {
+        self.0.set_field(name, value)
+    }
+}
 
 #[cfg(test)]
 mod tests {

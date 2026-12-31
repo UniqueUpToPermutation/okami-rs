@@ -125,3 +125,7 @@ cargo xtask golden                             # review failures (examples/golde
   content has loaded it and everything it names: write motion against
   `SIM_STEP`, not wall time.
 - Not yet: shader hot reload is the content workstream's to add.
+
+`tests/allocations.rs` (a binary of its own, for its counting allocator): how
+often the sim's step allocates, per example, has a limit (`LIMITS`; a new
+example needs one). It tells the sim from the renderer by `Headless::round_by`.

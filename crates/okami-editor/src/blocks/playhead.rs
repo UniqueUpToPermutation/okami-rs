@@ -122,7 +122,6 @@ impl Block for Playhead {
                     None => animator.values_at(shown.time, shown.animation.as_deref()).collect(),
                 };
                 for (target, value) in found {
-                    let Ok(value) = value else { continue };
                     // Transforms typed: `propagate transforms` takes them, no lag.
                     match value.as_any().downcast_ref::<Transform>() {
                         Some(transform) => moves.set(target, *transform),

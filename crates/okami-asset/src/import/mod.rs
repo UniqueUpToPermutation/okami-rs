@@ -230,9 +230,13 @@ pub fn is_scene(file_name: &str) -> bool {
 
 /// Whether `file_name` ends in `.` and one of `extensions`, case ignored.
 pub fn has_extension(file_name: &str, extensions: &[&str]) -> bool {
-    let name = file_name.to_ascii_lowercase();
+    // By bytes, copying nothing: a behaviour setting a component's field comes by here every step.
+    let name = file_name.as_bytes();
     extensions.iter().any(|ext| {
-        name.strip_suffix(&ext.to_ascii_lowercase()).is_some_and(|stem| stem.len() > 1 && stem.ends_with('.'))
+        name.len().checked_sub(ext.len()).is_some_and(|at| {
+            let (stem, end) = name.split_at(at);
+            end.eq_ignore_ascii_case(ext.as_bytes()) && stem.len() > 1 && stem.ends_with(b".")
+        })
     })
 }
 

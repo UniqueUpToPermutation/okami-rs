@@ -83,7 +83,7 @@ onto blocks.
   compile time): the Parallel blocks (contiguous in the execution order:
   `order[start..end]`), `deps` (how many Parallel blocks each reads from, by
   port links, deduplicated), `dependents`, and per-step scratch
-  (`remaining: AtomicU32`, `cells: Mutex<Option<Box<dyn Block>>>`). A
+  (`remaining: AtomicU32`, `cells: Mutex<Cell>`: the block and its scratch memory). A
   pooled step: Begin inline (`run_inline`) → `run_pooled`: move the Parallel
   blocks into `cells` (pointer moves), reset `remaining`, then
   `rayon::in_place_scope`: spawn every block with no deps; each `Task::run`
@@ -95,6 +95,19 @@ onto blocks.
   `Io::wait`/`sleep` panic there (the block is switched off). Tests:
   `tests/pool.rs` (parallel meeting, diamond with a `Sum` merge, two
   workstreams on one pool, failures, inline cases).
+- **Scratch memory** (`Io::scratch() -> &bumpalo::Bump`): for lists a block
+  builds and drops in one `process`: `iter.collect_in(io.scratch())`,
+  `bumpalo::collections::Vec::new_in(io.scratch())`. `Shared::run` resets it
+  before the block runs; the biggest chunk is kept, so a warm step allocates
+  nothing. One per Parallel block (`graph::Cell`; not per pool thread: a block
+  waiting for rayon work of its own may run another block on the same thread
+  meanwhile), one for all the blocks run inline (`Graph::scratch`). It borrows
+  from `io`, so keeping it in the block, an output or mail doesn't compile
+  (std's `Vec` can't take an allocator in stable Rust; bumpalo's own does).
+  `Bump` isn't `Sync`: work given to rayon keeps arenas of its own in the
+  block's state (`RunBehaviours`' `Runner`s). Panics on a real-time
+  workstream. Tests: `tests/scratch.rs`; how often a sim step allocates has a
+  limit per example, `okami-examples/tests/allocations.rs`.
 - `Io` refuses ports of other blocks (panic → block disabled).
 - A panicking `process` is caught: the block is set to `None` and listed by
   `Workstream::disabled()`; the rest keep running. `Io::fail(message)`

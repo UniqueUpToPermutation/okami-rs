@@ -81,8 +81,13 @@
 //! assert_eq!(ecs.world().get::<Position>(thing), Some(&Position(4.0)));
 //! ```
 
+// `#[derive(Component)]` writes `::okami_ecs::...`: in this crate too.
+extern crate self as okami_ecs;
+
 mod blocks;
 mod changed;
+#[doc(hidden)]
+pub mod fields;
 mod choices;
 mod delta;
 mod dump;
@@ -104,7 +109,7 @@ mod tags;
 mod wire;
 mod world;
 
-pub use animation::{Animator, InstanceTracks, Playback, TrackAction, TrackCommand, TrackControl, TrackControlLinks, TriggerCommand};
+pub use animation::{Animated, Animator, InstanceTracks, Playback, TrackAction, TrackCommand, TrackControl, TrackControlLinks, TriggerCommand};
 pub use behaviour::Behaviour;
 pub use blocks::{DatabaseLoad, DatabaseStore, EcsParallel, phased};
 pub use changed::Changed;
@@ -117,12 +122,44 @@ pub use marks::{Client, PlayedBy, Role, Server, SpawnedBy};
 pub use hierarchy::{Children, Disabled, Editing, Hidden, Name, Parent, ParentQuery, PropagateTransforms, WorldTransform, propagate_transforms, scene_of};
 pub use query::{AssetView, Assets, ByScene, Query, QueryData, QueryView, Term, With, Without};
 pub use dump::{Dump, dump_world};
+pub use fields::{AnimatedField, FieldError};
+/// A field's value, as an animation track gives it.
+pub use okami_animation::Value;
+/// A [`Component`](trait@Component) whose fields can be set by name, so that a scene's
+/// animation tracks and behaviours can: a number, 2–4 of them (`[f32; 3]`, `Vec3`, ...),
+/// true or false, or an `Option` of one ([`AnimatedField`]); by a behaviour also from text, any
+/// field serde reads from one (a `String`, an enum, an asset's path). By the names files
+/// have (`#[serde(rename = "...")]`).
+///
+/// ```
+/// use okami_ecs::{Component, Value};
+///
+/// #[derive(Clone, Default, Component)]
+/// struct Glow {
+///     level: f32,
+///     color: [f32; 3],
+///     label: String, // a behaviour's to set, not a track's
+/// }
+///
+/// let mut glow = Glow::default();
+/// glow.set_field("level", Value::number(0.5)).unwrap();
+/// assert_eq!(glow.level, 0.5);
+/// assert!(glow.set_field("color", Value::number(0.5)).is_err());
+/// assert!(glow.set_field("label", Value::number(0.5)).is_err());
+/// glow.set_text("label", "lamp").unwrap();
+/// ```
+///
+/// In a crate that has okami_ecs only through another, say where it is:
+/// `#[component(crate = okami_sim::okami_ecs)]`. One holding entities:
+/// `#[component(map_entities = function)]`, called with each field and [`map_entities`](Component::map_entities)'s `map`.
+pub use okami_ecs_derive::Component;
 pub use registry::{ComponentError, ComponentRegistry, FieldMark, DynamicValue, MakeFn, RemoveFn, WriteFn};
 pub use prefab::{MAX_PREFAB_DEPTH, PrefabInstance, Prefab, PrefabBackend, PrefabUploader, PrefabEntity, PrefabIndex, PrefabImporter, PrefabParams};
 pub use snapshot::Snapshot;
 pub use state::{Corrected, SceneChanges, SharedName, SharedNames, StateReader, StateWriter};
 pub use wire::{from_bytes, to_bytes};
 pub use storage::{AssetSet, SparseSet};
+pub use behaviour::FieldEdit;
 pub use store::{AssetStore, Despawn, DynamicStore, Instantiate, Spawn, Store};
 pub use tags::{Tagged, TaggedView, Tags, check_tag, declare_tags, declared_tags};
 pub use world::World;
@@ -135,7 +172,8 @@ pub use atomic_refcell::{AtomicRef, AtomicRefMut};
 
 /// A component: any `Send + Sync + 'static` Rust type, marked with
 /// `impl Component for MyType {}` (the marker is what lets a query say
-/// `Option<T>` or `With<T>` next to plain types).
+/// `Option<T>` or `With<T>` next to plain types), or with
+/// [`#[derive(Component)]`](derive@Component), which lets a scene's animations and behaviours set its fields too.
 ///
 /// `Clone`, so that a world can be copied whole and gone back to
 /// ([`Snapshot`]): keep what's large in an `Arc`.
@@ -165,6 +203,34 @@ pub trait Component: Clone + Send + Sync + 'static {
     fn map_entities(&mut self, map: &mut dyn FnMut(Entity) -> Entity) {
         let _ = map;
     }
+
+    /// The field called `name`, if it's one an animation track can set.
+    /// [`#[derive(Component)]`](derive@Component) writes it.
+    fn field(&self, name: &str) -> Option<Value> {
+        let _ = name;
+        None
+    }
+
+    /// Whether it has a field called `name` that [`set_field`](Self::set_field) or
+    /// [`set_text`](Self::set_text) knows (its type may still take neither).
+    fn has_field(name: &str) -> bool {
+        let _ = name;
+        false
+    }
+
+    /// Set the field called `name`, as an animation track does each step.
+    /// [`#[derive(Component)]`](derive@Component) writes it; without it, no field can be animated.
+    fn set_field(&mut self, name: &str, value: Value) -> Result<(), FieldError> {
+        let _ = (name, value);
+        Err(FieldError::Unknown)
+    }
+
+    /// Set the field called `name` from text, as a behaviour may: read as from a file.
+    /// [`#[derive(Component)]`](derive@Component) writes it.
+    fn set_text(&mut self, name: &str, text: &str) -> Result<(), FieldError> {
+        let _ = (name, text);
+        Err(FieldError::Unknown)
+    }
 }
 
 /// An entity of the scene editor's own (its camera), in the world it
@@ -177,7 +243,12 @@ impl Component for EditorOnly {}
 /// Here, not in okami-asset (which defines it, and which okami-ecs depends
 /// on): the orphan rule lets only the trait's crate or the type's crate
 /// write this impl.
-impl Component for okami_asset::Transform {}
+impl Component for okami_asset::Transform {
+    /// What a behaviour sets of one (the sim does it, typed).
+    fn has_field(name: &str) -> bool {
+        matches!(name, "translation" | "rotation_degrees" | "scale")
+    }
+}
 
 /// Mesh data, for the same reason.
 impl Component for okami_geometry::Points {}

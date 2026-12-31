@@ -29,7 +29,7 @@ fn data(mut item: ItemStruct) -> Result<Tokens> {
     let Fields::Named(fields) = &mut item.fields else {
         return Err(Error::new_spanned(&item.ident, "a behaviour's fields have names: `struct Name { ... }`, or `struct Name {}`"));
     };
-    let (mut names, mut state, mut marks) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut state, mut marks) = (Vec::new(), Vec::new());
     for field in &mut fields.named {
         let name = field.ident.clone().expect("named");
         let before = field.attrs.len();
@@ -52,7 +52,6 @@ fn data(mut item: ItemStruct) -> Result<Tokens> {
             }
         }
         field.attrs.retain(|attr| !attr.path().is_ident("color") && !attr.path().is_ident("range"));
-        names.push(name);
     }
     let ident = &item.ident;
     let doc = crate::doc_comment(&item.attrs);
@@ -60,16 +59,11 @@ fn data(mut item: ItemStruct) -> Result<Tokens> {
         #[derive(
             ::core::clone::Clone, ::core::cmp::PartialEq,
             ::okami_sim::serde::Serialize, ::okami_sim::serde::Deserialize,
+            ::okami_sim::okami_ecs::Component,
         )]
+        #[component(crate = ::okami_sim::okami_ecs, map_entities = ::okami_sim::Keep::map_entities)]
         #[serde(crate = "::okami_sim::serde", default, deny_unknown_fields)]
         #item
-
-        impl ::okami_sim::okami_ecs::Component for #ident {
-            fn map_entities(&mut self, map: &mut dyn ::core::ops::FnMut(::okami_sim::okami_ecs::Entity) -> ::okami_sim::okami_ecs::Entity) {
-                let _ = &map;
-                #(::okami_sim::Keep::map_entities(&mut self.#names, map);)*
-            }
-        }
 
         impl ::okami_sim::BehaviourData for #ident {
             const STATE: &'static [&'static str] = &[#(#state),*];
