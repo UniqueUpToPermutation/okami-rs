@@ -158,6 +158,9 @@ What you see:
 
 - one **lane per workstream**, each block a box in a column by its depth
   along port links, ordered top to bottom by execution order (`#n`);
+- a block with others in it is a **frame** around them, or one box with the
+  pins that link out of it (`events ×6`: six alike); its arrow opens and
+  contracts it, **Expand all** and **Contract all** do every one;
 - **solid curves:** port links (same step), coloured by the type they carry;
 - **dashed grey:** mailbox links inside a workstream;
 - **dashed accent:** mailbox links the engine made, usually between

@@ -232,13 +232,24 @@ by default** (a title bar with a chevron over it; clicking that closes or
 opens the lane, until the tab is closed: `set_expanded`, `is_expanded`; `show_workstream(id)` opens
 and frames one, `select(block)` opens the block's). Links with a hidden
 end are drawn to the closed lane's title bar (inputs left, outputs
-right); links inside one closed lane aren't drawn. A workstream with
+right); links inside one closed lane aren't drawn. **The block tree is drawn
+nested** (owner, 2026-12-31): a block with children is a frame around them
+(`GroupBox`: its title selects it, its chevron contracts it) or, contracted, one
+box standing for all of them (`NodeBox::contains`), with pins only for what links
+out of it, alike ones (kind, label, type) as one: `events ×6`. What the user opened
+and contracted is kept by block id (`Folds`, `set_block_open`, the toolbar's
+**Expand all** / **Contract all**: `set_all_blocks_open`); until then the outermost
+frames are open and those inside them contracted. `select` opens what the block is
+in. `Tree::arrange` lays out one parent's children, a child parent first by itself
+(`lay_out`), as a box of its size. Two parents can read from each other (a kind's
+passes run at different times): the first to run goes left, and the links back to
+it run leftwards. A workstream with
 phases (`BlockNode::phase`) is laid out in three bands, **Begin**,
 **Parallel**, **End**, left to right (each phase starts right of the previous
 one's columns; an empty phase gets a narrow band of its own). Blocks
-drawn are those with interfaces of their own or leaves (pure composites
-appear only in the tree); column = depth along port links (one pass in
-execution order); rows by execution order. Drawing in an `egui::Scene`
+drawn as boxes are leaves, contracted parents, and an open parent's own interfaces
+(beside its children); the parent holding a phase's blocks is its band, not a frame.
+Column = depth along the port links between a parent's children; rows by execution order. Drawing in an `egui::Scene`
 (pan/zoom). **Canvas text is kept sharp** (`CanvasText`): the Scene zooms
 by scaling its layer's finished shapes, which stretches glyphs laid out
 at zoom 1 (blurry). So text is drawn on its own untransformed layer,
