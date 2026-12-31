@@ -35,11 +35,12 @@ use okami_protocol::{BlockNode, EngineGraph, FieldSchema, InterfaceNode, TypeSch
 
 use crate::canvas::{
     CanvasNode, CanvasText, CanvasViewer, CanvasWire, End as WireEnd, GraphCanvas, HEADER_HEIGHT, NodeFrame, NodeHeader, NodeState,
-    PAD, PIN_LABEL_SIZE, PinLook, PinShape, ROW_HEIGHT, line, node_stroke, type_color,
+    PAD, PIN_LABEL_SIZE, PinLook, PinShape, ROW_HEIGHT, TITLE_TOP, line, node_stroke, type_color,
 };
 
 // Layout metrics, in scene units (pixels at zoom 1).
-const HEADER: f32 = HEADER_HEIGHT;
+/// Only a title: no line under it, as other graphs' nodes have.
+const HEADER: f32 = HEADER_HEIGHT - 13.0;
 const ROW: f32 = ROW_HEIGHT;
 const CHAR: f32 = 7.2;
 const MIN_WIDTH: f32 = 150.0;
@@ -921,17 +922,15 @@ impl CanvasViewer for BlockViewer<'_> {
 
     fn header(&mut self, node: usize, ui: &mut Ui, words: &CanvasText) {
         let block = self.blocks[node].block;
-        let type_name = fold_params(&short_type(&block.type_name)).0;
         let contains = self.blocks[node].contains;
         let (mut icon, mut title) = (block_icon(block, None), title(block));
-        let mut subtitle = format!("{type_name} · #{}", block.order);
         if contains > 0 {
-            title = format!("{icon} {title}");
+            title = parent_title(block, contains);
             icon = crate::icons::CHEVRON_RIGHT;
-            subtitle = format!("{type_name} · {contains} blocks");
         }
-        let header = NodeHeader { icon, title: &title, subtitle: &subtitle };
-        let (rect, _) = ui.allocate_exact_size(header.size(ui.painter()), Sense::hover());
+        let header = NodeHeader { icon, title: &title, subtitle: "" };
+        let size = vec2(header.size(ui.painter()).x, HEADER - TITLE_TOP - 4.0);
+        let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
         if contains > 0 && chevron(ui, Rect::from_min_size(rect.min, vec2(CHEVRON, CHEVRON)), &block.id, "Show the blocks in it") {
             self.opened = Some((block.id.clone(), true));
         }
@@ -1623,7 +1622,7 @@ impl<'a> Tree<'a> {
         if self.folds.is_open(block, depth) {
             let own = (!block.interfaces.is_empty()).then_some(Piece::Own(block));
             let inside = self.arrange(own.into_iter().chain(self.children(block).map(Piece::Tree)).collect(), depth + 1);
-            let title = group_title(block, contains).chars().count() as f32 * CHAR + 2.0 * CHEVRON;
+            let title = parent_title(block, contains).chars().count() as f32 * CHAR + 2.0 * CHEVRON;
             let size = vec2(inside.size.x.max(title) + 2.0 * GROUP_PAD, inside.size.y + GROUP_TITLE + 2.0 * GROUP_PAD);
             return Laid { size, kind: LaidKind::Group { block, contains, inside } };
         }
@@ -1658,20 +1657,18 @@ impl<'a> Tree<'a> {
             pins.iter().map(|of| pin_label(&of[0].label, of.len()).chars().count()).max().unwrap_or(0)
         };
         let pins = (longest(&inputs) + longest(&outputs)) as f32 * CHAR + 50.0;
-        let type_name = fold_params(&short_type(&block.type_name)).0.chars().count();
-        // Its icon (a contracted one's chevron too); `· #12`, `· 12 blocks`.
-        let (icons, counts) = if contains > 0 { (5, 12) } else { (2, 5) };
-        let header = (title(block).chars().count() + icons).max(type_name + counts) as f32 * CHAR + 2.0 * PAD;
+        let title = if contains > 0 { parent_title(block, contains) } else { title(block) };
+        // Its icon, or a contracted one's chevron.
+        let header = (title.chars().count() + 2) as f32 * CHAR + 2.0 * PAD;
         let rows = inputs.len().max(outputs.len()) as f32;
         let size = vec2(pins.max(header).max(MIN_WIDTH), HEADER + rows * ROW + PAD);
         Laid { size, kind: LaidKind::Node { block, contains, inputs, outputs } }
     }
 }
 
-/// An open parent's title, without its chevron.
-fn group_title(block: &BlockNode, contains: usize) -> String {
-    let type_name = fold_params(&short_type(&block.type_name)).0;
-    format!("{} {} · {type_name} · {contains} blocks", block_icon(block, None), title(block))
+/// A parent's title, open or contracted, without its chevron.
+fn parent_title(block: &BlockNode, contains: usize) -> String {
+    format!("{} {} · {contains} blocks", block_icon(block, None), title(block))
 }
 
 impl Arranged<'_> {
@@ -1696,7 +1693,7 @@ impl Arranged<'_> {
                 LaidKind::Group { block, contains, inside } => {
                     layout.groups.push(GroupBox {
                         block: block.id.clone(),
-                        title: group_title(block, contains),
+                        title: parent_title(block, contains),
                         rect,
                         header: Rect::from_min_size(rect.min, vec2(rect.width(), GROUP_TITLE)),
                     });

@@ -14,9 +14,9 @@ color_pass!(SkyColorPass, SKY_COLOR, "sky", "the sky");
 /// draws that list: [`SkyColorPass`] (the picture).
 #[derive(Ports, Default)]
 pub struct SkyRenderer {
-    #[child(name = "prep", init = SkyPrep::default())]
+    #[child(name = "sky prep", init = SkyPrep::default())]
     pub prep: Child<SkyPrep>,
-    #[child(name = "color pass", init = SkyColorPass::default())]
+    #[child(name = "sky color pass", init = SkyColorPass::default())]
     pub color: Child<SkyColorPass>,
 }
 

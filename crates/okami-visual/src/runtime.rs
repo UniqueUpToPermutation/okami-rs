@@ -526,7 +526,7 @@ impl Block for RenderBegin {
         self.display = r.child("await display", AwaitDisplay::default());
         self.deltas = r.child("await deltas", AwaitDeltas::default());
         self.debug = r.child("await debug drawing", AwaitDebugDraw::default());
-        self.target = r.child("target", target);
+        self.target = r.child("acquire target", target);
         self.uploader = r.child("gpu uploader", GpuUploader::default());
         // Waiting for the display takes up to a refresh: what's shown is chosen after it.
         r.order(self.display, self.deltas);
@@ -692,9 +692,9 @@ impl Ports for RenderParallel {
 impl Block for RenderParallel {
     fn register(&mut self, r: &mut Registrar) {
         let Some(passes) = self.passes.take() else { return };
-        self.frame = r.child("frame", Frame::with_settings(self.live.clone(), self.culling, &self.stack));
+        self.frame = r.child("frame setup", Frame::with_settings(self.live.clone(), self.culling, &self.stack));
         self.bounds = r.child("bounds tree", BoundsTree::default());
-        self.visibility = r.child("visibility", Visibility::default());
+        self.visibility = r.child("visibility culling", Visibility::default());
         self.show_bounds = r.child("show bounds", ShowBounds::default());
         self.sky = passes.sky.then(|| r.child("sky", SkyRenderer::default()));
         self.meshes = passes.meshes.then(|| r.child("meshes", MeshRenderer::default()));
@@ -719,15 +719,15 @@ impl Block for RenderParallel {
                 Draws::Blended => StackBlock::Transparent(r.child(pass.name.as_str(), TransparentPass::new(pass.layer, pass.clears))),
             })
             .collect();
-        self.hdr = r.child("hdr passes", HdrPasses::new(drawn.clone()));
-        self.animated = r.child("animated", Animated::default());
-        self.post = r.child("post effects", PostEffects::over_light());
+        self.hdr = r.child("draw hdr passes", HdrPasses::new(drawn.clone()));
+        self.animated = r.child("animated views", Animated::default());
+        self.post = r.child("post effects (hdr)", PostEffects::over_light());
         self.tonemap = r.child("tone mapping", TonemapPass::default());
-        self.screen = r.child("screen effects", PostEffects::over_screen());
-        self.display = r.child("display passes", DisplayPasses::new(drawn.clone()));
+        self.screen = r.child("post effects (after tone mapping)", PostEffects::over_screen());
+        self.display = r.child("draw display passes", DisplayPasses::new(drawn.clone()));
         self.present = r.child("present", Present::default());
-        self.picks = r.child("picks", Picks::default());
-        self.ids = r.child("id pass", IdPass::new(drawn));
+        self.picks = r.child("pick requests", Picks::default());
+        self.ids = r.child("entity id pass", IdPass::new(drawn));
     }
 
     fn link(&mut self, l: &mut Linker) -> Result<(), LinkError> {
@@ -851,7 +851,7 @@ mod tests {
         assert_eq!(toml::from_str::<RenderSettings>("").unwrap().stack, RenderStack::default());
         let text = "layers = [\"world\"]\npasses = [{ type = \"color\" }, { type = \"transparent\", layer = \"world\", depth = \"clear\" }]\n";
         let drawn = toml::from_str::<RenderSettings>(text).unwrap().stack.drawn();
-        assert_eq!(drawn.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["world color", "world transparent"]);
+        assert_eq!(drawn.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["world color pass", "world transparent pass"]);
         let err = toml::from_str::<RenderSettings>("passes = [{ type = \"color\", layer = \"hud\" }]\n").unwrap_err().to_string();
         assert!(err.contains("no layer \"hud\""), "{err}");
 

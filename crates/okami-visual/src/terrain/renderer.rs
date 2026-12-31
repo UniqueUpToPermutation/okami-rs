@@ -18,13 +18,13 @@ shadow_pass!(TerrainShadow, TERRAIN_SHADOW, "terrain", "the ground");
 /// shadow map).
 #[derive(Ports, Default)]
 pub struct TerrainRenderer {
-    #[child(name = "prep", init = TerrainPrep::default())]
+    #[child(name = "terrain prep", init = TerrainPrep::default())]
     pub prep: Child<TerrainPrep>,
-    #[child(name = "color pass", init = TerrainColorPass::default())]
+    #[child(name = "terrain color pass", init = TerrainColorPass::default())]
     pub color: Child<TerrainColorPass>,
-    #[child(name = "id pass", init = TerrainIdPass::default())]
+    #[child(name = "terrain id pass", init = TerrainIdPass::default())]
     pub id: Child<TerrainIdPass>,
-    #[child(name = "shadow pass", init = TerrainShadow::default())]
+    #[child(name = "terrain shadow pass", init = TerrainShadow::default())]
     pub shadow: Child<TerrainShadow>,
 }
 

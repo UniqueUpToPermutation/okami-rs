@@ -61,9 +61,9 @@ impl Block for DebugColorPass {
 /// draws those lists: [`DebugColorPass`] (the picture).
 #[derive(Ports, Default)]
 pub struct DebugRenderer {
-    #[child(name = "prep", init = DebugPrep::default())]
+    #[child(name = "debug drawing prep", init = DebugPrep::default())]
     pub prep: Child<DebugPrep>,
-    #[child(name = "color pass", init = DebugColorPass::default())]
+    #[child(name = "debug drawing color pass", init = DebugColorPass::default())]
     pub color: Child<DebugColorPass>,
 }
 

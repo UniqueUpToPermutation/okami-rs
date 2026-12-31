@@ -250,14 +250,14 @@ replace `TransparentSort` with the kinds unchanged but for shader outputs.
 
 ```
 render parallel
-├─ frame, bounds tree, visibility
-├─ a renderer per kind: prep, shadow, and a sub-block per pass of the stack
-├─ "scene color", "scene transparent", ...   one block per pass: its bundles, its clears
-├─ hdr passes          plays those before tone mapping
-├─ post effects        the camera's effects, over light
+├─ frame setup, bounds tree, visibility culling
+├─ a renderer per kind: "mesh prep", "mesh shadow pass", "mesh color pass", ...
+├─ "scene color pass", "scene transparent pass", ...   one block per pass: its bundles, its clears
+├─ draw hdr passes     plays those before tone mapping
+├─ post effects (hdr)  the camera's effects, over light
 ├─ tone mapping
-├─ screen effects      its effects over the screen's colours
-├─ display passes      plays the passes after it, and on-top debug drawing
+├─ post effects (after tone mapping)   its effects over the screen's colours
+├─ draw display passes plays the passes after it, and on-top debug drawing
 └─ present
 ```
 

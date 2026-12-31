@@ -18,15 +18,15 @@ shadow_pass!(SkinnedShadow, SKINNED_SHADOW, "skinned", "the skinned meshes");
 /// entity is where, on a click) and [`SkinnedShadow`] (into the shadow map).
 #[derive(Ports, Default)]
 pub struct SkinnedRenderer {
-    #[child(name = "prep", init = SkinnedPrep::default())]
+    #[child(name = "skinned mesh prep", init = SkinnedPrep::default())]
     pub prep: Child<SkinnedPrep>,
-    #[child(name = "color pass", init = SkinnedColorPass::default())]
+    #[child(name = "skinned mesh color pass", init = SkinnedColorPass::default())]
     pub color: Child<SkinnedColorPass>,
-    #[child(name = "transparent pass", init = SkinnedTransparent::default())]
+    #[child(name = "skinned mesh transparent pass", init = SkinnedTransparent::default())]
     pub transparent: Child<SkinnedTransparent>,
-    #[child(name = "id pass", init = SkinnedIdPass::default())]
+    #[child(name = "skinned mesh id pass", init = SkinnedIdPass::default())]
     pub id: Child<SkinnedIdPass>,
-    #[child(name = "shadow pass", init = SkinnedShadow::default())]
+    #[child(name = "skinned mesh shadow pass", init = SkinnedShadow::default())]
     pub shadow: Child<SkinnedShadow>,
 }
 

@@ -18,15 +18,15 @@ shadow_pass!(MeshShadow, MESH_SHADOW, "mesh", "the meshes");
 /// entity is where, on a click) and [`MeshShadow`] (into the shadow map).
 #[derive(Ports, Default)]
 pub struct MeshRenderer {
-    #[child(name = "prep", init = MeshPrep::default())]
+    #[child(name = "mesh prep", init = MeshPrep::default())]
     pub prep: Child<MeshPrep>,
-    #[child(name = "color pass", init = MeshColorPass::default())]
+    #[child(name = "mesh color pass", init = MeshColorPass::default())]
     pub color: Child<MeshColorPass>,
-    #[child(name = "transparent pass", init = MeshTransparent::default())]
+    #[child(name = "mesh transparent pass", init = MeshTransparent::default())]
     pub transparent: Child<MeshTransparent>,
-    #[child(name = "id pass", init = MeshIdPass::default())]
+    #[child(name = "mesh id pass", init = MeshIdPass::default())]
     pub id: Child<MeshIdPass>,
-    #[child(name = "shadow pass", init = MeshShadow::default())]
+    #[child(name = "mesh shadow pass", init = MeshShadow::default())]
     pub shadow: Child<MeshShadow>,
 }
 
