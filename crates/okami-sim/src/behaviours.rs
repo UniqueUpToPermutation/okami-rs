@@ -2,9 +2,13 @@
 //! is left (docs/design/behaviours.md §4).
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
+use bumpalo::{
+    Bump,
+    collections::{CollectIn, Vec as BumpVec},
+};
 use glam::{EulerRot, Mat4, Quat, UVec2, Vec2, Vec3};
 use okami_behaviour::{Arg, Effect, Event, Resume, Signal, SignalName, Value, World};
 use okami_block::{Block, In, Inbox, Io, Out, Outbox, Ports};
@@ -14,12 +18,12 @@ use okami_ecs::{
 };
 use okami_core::{KeyEvent, TextEvent};
 use okami_engine::input::{KEY_INPUT, TEXT_INPUT};
-use okami_visual::{PlacedCamera, Transform};
+use okami_visual::{DebugDraw, PlacedCamera, Transform};
 use rayon::prelude::*;
 
 use crate::brush::{GRID_SIGNALS, GridSignals};
 use crate::{
-    CHANGE_SCENE, CLICKS, COLLISION_WORLD, ChangeScene, Click, Collision, MULTIPLAYER, MULTIPLAYER_REQUESTS, Messages, MOUSE_MOVE, MOUSE_RAY, SEEN_THROUGH, MouseMove, Multiplayer, MultiplayerRequest, NavIndex, PLAYER_INPUT, PlayerSignals, SIM_STEP, SignalMail, SimStep,
+    BodyCommands, CHANGE_SCENE, CLICKS, COLLISION_WORLD, ChangeScene, Click, Collision, MULTIPLAYER, MULTIPLAYER_REQUESTS, Messages, MOUSE_MOVE, MOUSE_RAY, SEEN_THROUGH, MouseMove, Multiplayer, MultiplayerRequest, NavIndex, PLAYER_INPUT, PlayerSignals, SIM_STEP, SignalMail, SimStep,
     behaviour_blocks::{BehaviourBlocks, BlockContext, BlockWrites, NewTimeline, TimelineSet},
     rust_behaviours::{Animate, Cx, Did, Held, Then, awaited},
     signals::{Delivered, ENTERED, EnteredIn},
@@ -73,14 +77,15 @@ impl Component for Started {}
 /// work comes from the world rather than from its links.
 ///
 /// - **Wave 0:** each behaviour with an `on_start` gets `start` the first
-///   step it's seen, and each with an `on_tick` gets `tick` (the scene's
-///   step: `dt`, `time`, `step`); `click`s ([`CLICKS`]) go to each with an
+///   step it's seen; `click`s ([`CLICKS`]) go to each with an
 ///   `on_click`, the mouse's move ([`MOUSE_MOVE`]) to each with an
 ///   `on_mouse_move`, a key pressed ([`KEY_INPUT`], not its repeats) to each
 ///   with an `on_key` for it, the text typed ([`TEXT_INPUT`], all of it together) to each with an `on_text`;
 ///   the signals from other workstreams ([`PLAYER_INPUT`])
 ///   and of the game's blocks ([`Messages`](crate::Messages)) go to whom
-///   they're for; and the runs waiting for a timeline that ended
+///   they're for; then each with an `on_tick` gets `tick` (the scene's
+///   step: `dt`, `time`, `step`), after all of those, so that one acting every
+///   step does so on what its player said in this one; and the runs waiting for a timeline that ended
 ///   ([`TimelineEnd`], then despawned) go on.
 /// - **Each wave** runs the entities with signals pending **in parallel**
 ///   (rayon), each its signals in the order they came. A run reads only
@@ -202,6 +207,13 @@ pub struct RunBehaviours {
     /// A timeline is its owner's: shared or not, as that is, and called by when it made it.
     #[output]
     pub made_by: Out<Store<SpawnedBy>>,
+    /// What behaviours tell kinematic bodies, linked to their solver by
+    /// [`BodyCommandLinks`](crate::BodyCommandLinks): it runs after them.
+    #[output]
+    pub bodies: Out<BodyCommands>,
+    /// What behaviours draw for this step.
+    #[output]
+    pub draw: Out<DebugDraw>,
     /// The scene a `load_scene` asked for, to `DefaultScene`.
     #[outbox(requests = CHANGE_SCENE)]
     pub change_scene: Outbox<ChangeScene>,
@@ -212,6 +224,9 @@ pub struct RunBehaviours {
     pub started: In<Query<(Started,)>>,
     #[output(name = "started")]
     pub set_started: Out<Store<Started>>,
+    /// What the pool's threads run them with. No state of the game: empty between steps.
+    #[state]
+    runners: Vec<Runner>,
     /// Whether it said that a step ran out of waves.
     #[state]
     warned: bool,
@@ -220,7 +235,7 @@ pub struct RunBehaviours {
 /// Fields set on one component of one entity: the entity, the component,
 /// the behaviour that set it last (whose scene's file value it's made
 /// over), the fields in order.
-type ComponentSets = (Entity, Arc<str>, Entity, Vec<(Arc<str>, toml::Value)>);
+type ComponentSets = (Entity, Arc<str>, Entity, Vec<(Arc<str>, Value<Entity>)>);
 
 /// The start-of-step world, as behaviours read it.
 pub(crate) struct View<'a> {
@@ -378,6 +393,10 @@ struct Working {
 }
 
 impl Working {
+    fn is_empty(&self) -> bool {
+        self.variables.borrow().is_empty() && self.rust.is_empty()
+    }
+
     /// The behaviour of type `kind`, if `entity` has one.
     fn rust(&mut self, world: &View<'_>, entity: Entity, kind: usize) -> Option<&mut Box<dyn Held>> {
         use std::collections::btree_map::Entry;
@@ -456,15 +475,40 @@ enum Pending {
     GoOn { kind: usize, wait: u32, lost: bool },
 }
 
-/// What one entity's behaviours did in a wave: each effect with which of
-/// them (its place in the entity's list) did it.
-type RunEffects = Vec<(usize, Did)>;
+/// What entities have to do in a wave, each with when it came: a flat list,
+/// sorted by entity once the wave begins ([`waves`]), in the step's scratch memory.
+struct Todo<'s>(BumpVec<'s, (Entity, u32, Pending)>);
+
+impl Todo<'_> {
+    fn push(&mut self, entity: Entity, pending: Pending) {
+        self.0.push((entity, self.0.len() as u32, pending));
+    }
+}
+
+/// What one entity does in a wave: its place in the sorted [`Todo`].
+struct Work {
+    entity: Entity,
+    todo: std::ops::Range<usize>,
+    working: Working,
+}
+
+/// What a share of a wave's entities is run with, on whichever pool thread: kept
+/// from wave to wave and step to step, so running them allocates nothing once
+/// they've grown. (The step's own scratch memory is for one thread.)
+#[derive(Default)]
+struct Runner {
+    scratch: Bump,
+    effects: Vec<Effect<Entity>>,
+    /// What its entities' behaviours did: each effect with the entity and which of
+    /// its behaviours (its place in the entity's list) did it.
+    did: Vec<(Entity, usize, Did)>,
+}
 
 /// What a step's behaviours did: each effect with the entity that did it
 /// and which of its behaviours, in order.
-struct Waves {
-    effects: Vec<(Entity, usize, Did)>,
-    /// How the behaviours that ran are now.
+struct Waves<'s> {
+    effects: BumpVec<'s, (Entity, usize, Did)>,
+    /// How the behaviours that ran are now, those anything changed in.
     working: BTreeMap<Entity, Working>,
     /// Signals still pending when [`MAX_WAVES`] ran out.
     dropped: usize,
@@ -473,7 +517,7 @@ struct Waves {
 }
 
 /// Adds `signal` to what its entity has to do, if one of its behaviours handles it.
-fn hear(world: &View<'_>, working: &BTreeMap<Entity, Working>, pending: &mut BTreeMap<Entity, Vec<Pending>>, signal: Delivered) {
+fn hear(world: &View<'_>, working: &BTreeMap<Entity, Working>, pending: &mut Todo<'_>, signal: Delivered) {
     let Delivered { to, signal, value, from, .. } = signal;
     let name: Arc<str> = signal.into();
     // Switched off (`Disabled`), or in a scene left out.
@@ -489,79 +533,97 @@ fn hear(world: &View<'_>, working: &BTreeMap<Entity, Working>, pending: &mut BTr
         })
     };
     if world.handles(to, &Event::Signal(name.clone())) || waits() {
-        pending.entry(to).or_default().push(Pending::Signal(Signal::Named { name, value, from }));
+        pending.push(to, Pending::Signal(Signal::Named { name, value, from }));
     }
 }
 
 /// Run the step's waves: `first`, what each entity has in wave 0, then what
 /// they send and what's `entering` in later ones, until nothing is pending. A
 /// pure function of the world.
-fn waves(world: &View<'_>, first: BTreeMap<Entity, Vec<Pending>>, entering: &[Delivered], to_grids: &mut GridSignals) -> Waves {
+fn waves<'s>(
+    world: &View<'_>,
+    first: Todo<'s>,
+    entering: &[Delivered],
+    to_grids: &mut GridSignals,
+    runners: &mut Vec<Runner>,
+    scratch: &'s Bump,
+) -> Waves<'s> {
     let mut hear = |working: &_, pending: &mut _, signal: Delivered| {
         to_grids.hear(&signal);
         hear(world, working, pending, signal);
     };
     let mut working: BTreeMap<Entity, Working> = BTreeMap::new();
     let mut pending = first;
-    let mut effects = Vec::new();
+    let mut effects = BumpVec::new_in(scratch);
     let mut entered = Vec::new();
+    let mut work: BumpVec<Work> = BumpVec::new_in(scratch);
+    let (mut enters, mut sent) = (BumpVec::new_in(scratch), BumpVec::new_in(scratch));
     let mut wave = 0;
     let last = entering.iter().map(|s| s.wave).max().unwrap_or(0);
-    while (!pending.is_empty() || wave <= last) && wave < MAX_WAVES {
+    while (!pending.0.is_empty() || wave <= last) && wave < MAX_WAVES {
         wave += 1;
-        // In entity order (a BTreeMap's), and `collect` keeps it: the same
-        // result however rayon splits the work.
-        let work: Vec<(Entity, Vec<Pending>, Working)> = std::mem::take(&mut pending)
-            .into_iter()
-            .map(|(entity, signals)| (entity, signals, working.remove(&entity).unwrap_or_default()))
-            .collect();
-        let done: Vec<(Entity, RunEffects, Working)> = work
-            .into_par_iter()
-            .map(|(entity, signals, mut working)| {
-                let mut out = Vec::new();
-                signals.iter().for_each(|signal| run_one(world, entity, signal, &mut working, &mut out));
-                (entity, out, working)
-            })
-            .collect();
+        // By entity, each one's in the order they came.
+        pending.0.sort_unstable_by_key(|&(entity, came, _)| (entity, came));
+        let mut start = 0;
+        for all in pending.0.chunk_by(|a, b| a.0 == b.0) {
+            let entity = all[0].0;
+            work.push(Work { entity, todo: start..start + all.len(), working: working.remove(&entity).unwrap_or_default() });
+            start += all.len();
+        }
+        // In shares of neighbours, more than there are threads (some take
+        // longer), each with a runner of its own. Read back in order: the same
+        // result however the work was split.
+        let shares = work.len().min(4 * rayon::current_num_threads()).max(1);
+        if runners.len() < shares {
+            runners.resize_with(shares, Runner::default);
+        }
+        let todo = &pending.0[..];
+        let each = work.len().div_ceil(shares).max(1);
+        work.par_chunks_mut(each).zip(&mut *runners).for_each(|(share, runner)| {
+            for Work { entity, todo: at, working } in share {
+                runner.scratch.reset();
+                todo[at.clone()].iter().for_each(|(_, _, signal)| run_one(world, *entity, signal, working, runner));
+            }
+        });
+        pending.0.clear();
+        working.extend(work.drain(..).filter(|w| !w.working.is_empty()).map(|w| (w.entity, w.working)));
         // The next wave: what enters the predicted entities, then the rest.
-        let mut sent = Vec::new();
-        for (from, out, after) in done {
-            working.insert(from, after);
-            for (run, effect) in out {
-                match effect {
-                    Did::Effect(Effect::Send { to, signal, value }) => {
-                        let signal = SignalName::from_file(signal);
-                        sent.push(Delivered { wave, to, signal, value, from: Some(from) });
-                    }
-                    other => effects.push((from, run, other)),
+        for (from, run, effect) in runners.iter_mut().flat_map(|runner| runner.did.drain(..)) {
+            match effect {
+                Did::Effect(Effect::Send { to, signal, value }) => {
+                    let signal = Delivered { wave, to, signal: SignalName::from_file(signal), value, from: Some(from) };
+                    if world.enters(&signal) { enters.push(signal) } else { sent.push(signal) }
                 }
+                other => effects.push((from, run, other)),
             }
         }
-        let (enters, sent): (Vec<_>, Vec<_>) = sent.into_iter().partition(|s| world.enters(s));
         entering.iter().filter(|s| s.wave == wave).for_each(|s| hear(&working, &mut pending, s.clone()));
-        enters.iter().for_each(|s| hear(&working, &mut pending, s.clone()));
-        entered.extend(enters);
-        sent.into_iter().filter(|s| !world.left_alone(s.to)).for_each(|s| hear(&working, &mut pending, s));
+        enters.iter().for_each(|s: &Delivered| hear(&working, &mut pending, s.clone()));
+        entered.extend(enters.drain(..));
+        sent.drain(..).filter(|s| !world.left_alone(s.to)).for_each(|s| hear(&working, &mut pending, s));
     }
-    let dropped = pending.values().map(Vec::len).sum();
-    Waves { effects, working, dropped, entered }
+    Waves { effects, working, dropped: pending.0.len(), entered }
 }
 
 /// One thing `entity` has to do in a wave: its graphs, in order, then its behaviours in Rust (one not handling it does nothing).
-fn run_one(world: &View<'_>, entity: Entity, signal: &Pending, working: &mut Working, out: &mut RunEffects) {
+fn run_one(world: &View<'_>, entity: Entity, signal: &Pending, working: &mut Working, runner: &mut Runner) {
+    let Runner { scratch, effects, did: out } = runner;
+    type Out = Vec<(Entity, usize, Did)>;
     let behaviour = world.behaviours.get(entity).map(|(b,)| b);
-    let mut effects = Vec::new();
-    let act = |out: &mut RunEffects, held: &mut Box<dyn Held>, act: &dyn Fn(&mut dyn Held, &mut Cx<'_>)| {
+    let act = |out: &mut Out, held: &mut Box<dyn Held>, act: &dyn Fn(&mut dyn Held, &mut Cx<'_>)| {
         let mut cx = Cx::new(BlockContext::new(world, entity), world.step);
         act(&mut **held, &mut cx);
         // (`0`: only a graph's effects say which it was.)
-        out.extend(cx.did.into_iter().map(|did| (0, did)));
+        out.extend(cx.did.into_iter().map(|did| (entity, 0, did)));
+        if !cx.drawn.is_empty() {
+            out.push((entity, 0, Did::Draw(cx.drawn)));
+        }
     };
     match signal {
         Pending::Signal(signal) => {
             for (run, graph) in behaviour.iter().flat_map(|b| b.graphs()).enumerate() {
-                okami_behaviour::run(graph, &RunView { world, run, set: &working.variables }, entity, signal, &mut effects);
-                out.extend(effects.drain(..).map(|e| (run, Did::Effect(e))));
+                okami_behaviour::run(graph, &RunView { world, run, set: &working.variables }, entity, signal, scratch, effects);
+                out.extend(effects.drain(..).map(|e| (entity, run, Did::Effect(e))));
             }
             for kind in 0..world.blocks.rust.len() {
                 if let Some(held) = working.rust(world, entity, kind) {
@@ -571,8 +633,8 @@ fn run_one(world: &View<'_>, entity: Entity, signal: &Pending, working: &mut Wor
         }
         Pending::Resume(run, at) => {
             if let Some(graph) = behaviour.and_then(|b| b.graphs().nth(*run)) {
-                okami_behaviour::resume(graph, &RunView { world, run: *run, set: &working.variables }, entity, at, &mut effects);
-                out.extend(effects.drain(..).map(|e| (*run, Did::Effect(e))));
+                okami_behaviour::resume(graph, &RunView { world, run: *run, set: &working.variables }, entity, at, scratch, effects);
+                out.extend(effects.drain(..).map(|e| (entity, *run, Did::Effect(e))));
             }
         }
         &Pending::GoOn { kind, wait, lost } => {
@@ -593,6 +655,7 @@ impl RunBehaviours {
 #[okami_block::block]
 impl Block for RunBehaviours {
     fn process(&mut self, io: &Io) {
+        let scratch = io.scratch();
         let step = io.read(self.step);
         let (behaviours, transforms) = (io.read(self.behaviours), io.read(self.transforms));
         let (parents, children) = (io.read(self.parents), io.read(self.children));
@@ -627,23 +690,23 @@ impl Block for RunBehaviours {
             step: *step,
         };
 
-        // Wave 0: start, tick, clicks, the mouse's move, keys, the signals from outside, then the
+        // Wave 0: start, clicks, the mouse's move, keys, the signals from outside, tick, then the
         // runs whose timelines ended.
         let clicks = io.read(self.clicks);
         let mouse_move = *io.read(self.mouse_move);
         // (Stepped again: what's pressed meanwhile waits for the next new step.)
         let again = behaviours.world().is_some_and(|w| w.is_again());
-        let keys: Vec<_> = match again {
-            true => Vec::new(),
-            false => io.receive(self.keys).filter(|k| k.pressed && !k.repeat).map(|k| k.key).collect(),
-        };
+        let mut keys = BumpVec::new_in(scratch);
+        if !again {
+            keys.extend(io.receive(self.keys).filter(|k| k.pressed && !k.repeat).map(|k| k.key));
+        }
         let typed: String = match again {
             true => String::new(),
             false => io.receive(self.text).flat_map(|t| t.text.chars().filter(|c| !c.is_control()).collect::<Vec<_>>()).collect(),
         };
         let typed: Option<Arc<str>> = (!typed.is_empty()).then(|| typed.into());
         let tick = Signal::Tick { dt: step.dt, time: step.time as f32, step: step.index };
-        let mut first: BTreeMap<Entity, Vec<Pending>> = BTreeMap::new();
+        let mut first = Todo(BumpVec::new_in(scratch));
         let started = io.read(self.started);
         let started = started.view();
         let mut set_started = io.write(self.set_started);
@@ -651,42 +714,38 @@ impl Block for RunBehaviours {
             let each = self.blocks.rust.iter().flat_map(move |kind| kind.entities(w));
             each.filter(move |&e| !w.is_left_out(e))
         });
-        let all: BTreeSet<Entity> = behaviours.iter().map(|(e, _)| e).chain(rust).collect();
+        let mut all: BumpVec<Entity> = behaviours.iter().map(|(e, _)| e).chain(rust).collect_in(scratch);
+        all.sort_unstable();
+        all.dedup();
         for &entity in all.iter().filter(|&&e| !world.left_alone(e)) {
-            let mut signals = Vec::new();
+            let mut hears = |signal| first.push(entity, Pending::Signal(signal));
             if started.get(entity).is_none() {
                 set_started.set(entity, Started);
                 if world.handles(entity, &Event::Start) {
-                    signals.push(Pending::Signal(Signal::Start));
+                    hears(Signal::Start);
                 }
-            }
-            if world.handles(entity, &Event::Tick) {
-                signals.push(Pending::Signal(tick.clone()));
             }
             for &Click { button, origin, direction } in clicks.iter() {
                 if world.handles(entity, &Event::Click(button)) {
-                    signals.push(Pending::Signal(Signal::Click { button, origin, direction }));
+                    hears(Signal::Click { button, origin, direction });
                 }
             }
             if let Some(MouseMove { ray }) = mouse_move
                 && world.handles(entity, &Event::MouseMove)
             {
-                signals.push(Pending::Signal(Signal::MouseMove { ray }));
+                hears(Signal::MouseMove { ray });
             }
             for &key in &keys {
                 if world.handles(entity, &Event::Key(key)) {
-                    signals.push(Pending::Signal(Signal::Key { key }));
+                    hears(Signal::Key { key });
                 }
             }
             if let Some(text) = typed.clone().filter(|_| world.handles(entity, &Event::Text)) {
-                signals.push(Pending::Signal(Signal::Text { text }));
-            }
-            if !signals.is_empty() {
-                first.insert(entity, signals);
+                hears(Signal::Text { text });
             }
         }
         // Its behaviours taken away: any given later start.
-        for (entity, _) in started.iter().filter(|(e, _)| !all.contains(e)) {
+        for (entity, _) in started.iter().filter(|(e, _)| all.binary_search(e).is_err()) {
             set_started.remove(entity);
         }
         let sent = io.read(self.sent);
@@ -704,12 +763,15 @@ impl Block for RunBehaviours {
             to_grids.hear(signal);
             hear(&world, &BTreeMap::new(), &mut first, signal.clone());
         }
+        // After what its player said, to act on it in this step.
+        let ticked = all.iter().filter(|&&e| !world.left_alone(e) && world.handles(e, &Event::Tick));
+        ticked.for_each(|&entity| first.push(entity, Pending::Signal(tick.clone())));
         if let Some(w) = behaviours.world().filter(|_| !self.blocks.rust.is_empty()) {
             let awaited = awaited(w);
             for (kind, of) in self.blocks.rust.iter().enumerate() {
                 let due = of.due(w, step.time, &awaited).into_iter();
                 for due in due.filter(|due| !world.left_alone(due.entity) && !world.is_left_out(due.entity)) {
-                    first.entry(due.entity).or_default().push(Pending::GoOn { kind, wait: due.wait, lost: due.lost });
+                    first.push(due.entity, Pending::GoOn { kind, wait: due.wait, lost: due.lost });
                 }
             }
         }
@@ -731,15 +793,15 @@ impl Block for RunBehaviours {
                         None => continue,
                     },
                 };
-                first.entry(end.owner).or_default().push(next);
+                first.push(end.owner, next);
             }
         }
-        let entering: Vec<Delivered> = input.0.iter().filter(|s| s.wave > 0).cloned().collect();
-        if first.is_empty() && entering.is_empty() {
+        let entering: BumpVec<Delivered> = input.0.iter().filter(|s| s.wave > 0).cloned().collect_in(scratch);
+        if first.0.is_empty() && entering.is_empty() {
             return;
         }
 
-        let done = waves(&world, first, &entering, &mut to_grids);
+        let done = waves(&world, first, &entering, &mut to_grids, &mut self.runners, scratch);
         entered.extend(done.entered);
         if let Some(frame) = behaviours.world().and_then(|w| w.frame())
             && !entered.is_empty()
@@ -755,10 +817,10 @@ impl Block for RunBehaviours {
         }
 
         // Applied in order: a later write of a field wins.
-        let mut set_transforms: Vec<(Entity, Transform)> = Vec::new();
-        let mut components: Vec<ComponentSets> = Vec::new();
-        let mut variables: Vec<(Entity, Behaviour)> = Vec::new();
-        let mut made: Vec<(Entity, Then, NewTimeline)> = Vec::new();
+        let mut set_transforms: BumpVec<(Entity, Transform)> = BumpVec::new_in(scratch);
+        let mut components: BumpVec<ComponentSets> = BumpVec::new_in(scratch);
+        let mut variables: BumpVec<(Entity, Behaviour)> = BumpVec::new_in(scratch);
+        let mut made: BumpVec<(Entity, Then, NewTimeline)> = BumpVec::new_in(scratch);
         let mut given = BlockWrites::default();
         let mut control = io.write(self.control);
         for (from, run, did) in done.effects {
@@ -801,6 +863,14 @@ impl Block for RunBehaviours {
                     given.multiplayer = Some(asked);
                     continue;
                 }
+                Did::Body(body, command) => {
+                    io.write(self.bodies).push(body, command);
+                    continue;
+                }
+                Did::Draw(mut drawn) => {
+                    io.write(self.draw).append(&mut drawn);
+                    continue;
+                }
             };
             match effect {
                 Effect::Set { entity, component, field, value } if &*component == "Transform" => {
@@ -823,9 +893,6 @@ impl Block for RunBehaviours {
                     }
                 }
                 Effect::Set { entity, component, field, value } => {
-                    let Some(value) = value.to_toml() else {
-                        continue;
-                    };
                     match components.iter_mut().find(|(e, c, ..)| *e == entity && *c == component) {
                         Some((_, _, by, fields)) => {
                             *by = from;
@@ -915,10 +982,9 @@ impl Block for RunBehaviours {
             let Some((behaviour,)) = behaviours.get(by) else {
                 continue;
             };
-            let fields: Vec<(&str, toml::Value)> = fields.iter().map(|(f, v)| (&**f, v.clone())).collect();
-            // Not an entity of its scene, or a value the component refuses: skipped.
-            if let Some(Ok(value)) = behaviour.make(entity, &component, &fields) {
-                store.set(entity, value);
+            // Not an entity of its scene: skipped.
+            if let Some(edit) = behaviour.edit(entity, &component, fields) {
+                store.edit(entity, edit);
             }
         }
         // Once: not again when its step is.

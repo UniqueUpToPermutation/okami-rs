@@ -171,6 +171,9 @@ function validElements(list) {
   );
 }
 
+/** What says how the scene's values are animated. */
+const TRACK_PARTS = ["timeline", "animation", "track"];
+
 /** The scene's own tables `names` (none said: all of them) as text (sceneCopy.js). @param {sceneDocument.SceneDocument} document @param {string[]} [names] */
 function partsOf(document, names) {
   return document.session.copy?.partsText(names) ?? "";
@@ -408,6 +411,11 @@ function attach(context, panel, document, dir, rel, file, log) {
       editor.animation = animation;
       if (helper && ready) helper.send({ type: "time", seconds, animation });
       if (switched) showEntity(); // which values are animated
+      else if (source.state?.model?.playhead) {
+        // Only the time (it moves every frame while the Timeline plays).
+        source.state.model.playhead.time = seconds;
+        properties.stream(source, { type: "playhead", source: source.key, time: seconds });
+      }
     },
     // A state machine preview's frame: these animations at their times,
     // blended (the State Machines view runs the machine); the next
@@ -559,7 +567,7 @@ function attach(context, panel, document, dir, rel, file, log) {
       type: "entity",
       source: source.key,
       model: model && {
-        ...sceneModel.withLayers(withChoices(sceneModel.withEffects(sceneModel.withColors(withSets(sceneModel.withoutToolFields(sceneModel.withNotes(model, toolFields, defaults), toolFields)), editor.fieldMarks), effects, file), choices), layerFields, collisionLayers),
+        ...sceneModel.withLayers(withChoices(sceneModel.withEffects(sceneModel.withSpriteLooks(sceneModel.withColors(withSets(sceneModel.withoutToolFields(sceneModel.withNotes(model, toolFields, defaults), toolFields)), editor.fieldMarks)), effects, file), choices), layerFields, collisionLayers),
         file: path.basename(file),
         scene: file,
         available: components,
@@ -568,6 +576,8 @@ function attach(context, panel, document, dir, rel, file, log) {
         // Load errors are notifications now (notify.js), not shown here.
         error: null,
         playing: editor.playing,
+        // Its animated values are shown as they are at the playhead.
+        playhead: sceneModel.isAnimated(model) ? { time: editor.time, animation: editor.animation, text: partsOf(document, TRACK_PARTS) } : null,
       },
     };
     properties.update(source, state);
@@ -640,9 +650,11 @@ function attach(context, panel, document, dir, rel, file, log) {
             // The project's live settings: their schema kept for Properties,
             // the config as it is now to the helper (it starts from disk's).
             projectSettings.described(dir, event.settings || []).catch((err) => log.appendLine(`project settings: ${err}`));
-            projectSettings.configText(dir).then((text) => {
-              if (helper === handle) handle.send({ type: "config", text });
-            });
+            for (const { file } of projectSettings.pagesOf(dir)) {
+              projectSettings.configText(dir, file).then((text) => {
+                if (helper === handle) handle.send({ type: "config", file, text });
+              });
+            }
             showEntity();
             if (size) handle.send(size);
             if (gizmo) handle.send(gizmo);
@@ -754,6 +766,11 @@ function attach(context, panel, document, dir, rel, file, log) {
           case "collision_layers":
             // The config's layers edited: offered at once.
             collisionLayers = sceneModel.layersInfo(event.collision_layers);
+            showEntity();
+            break;
+          case "choices":
+            // The config's render profiles edited: offered at once.
+            choices = event.choices && typeof event.choices === "object" ? event.choices : {};
             showEntity();
             break;
           case "scene_changed": {
@@ -869,7 +886,7 @@ function attach(context, panel, document, dir, rel, file, log) {
   const assetDrops = assetDrag.addTarget({ post, visible: () => panel.visible });
   // The project's config as edited (Properties, typed, undone): shown at once.
   const configWatch = projectSettings.onConfig((change) => {
-    if (change.dir === dir && helper) helper.send({ type: "config", text: change.text });
+    if (change.dir === dir && helper) helper.send({ type: "config", file: change.file, text: change.text });
   });
   panel.onDidDispose(() => {
     configWatch.dispose();
@@ -1088,6 +1105,23 @@ const CSG_GEOMETRY_ICON = `<svg viewBox="0 0 16 16"><path d="M2.5 5.5l5-2.5 5 2.
 const REPLACE_ICON = `<svg viewBox="0 0 16 16"><rect x="5" y="5" width="6" height="6"/><path d="M2.5 6.5a5.5 5.5 0 0 1 9.4-3.4M13.5 9.5a5.5 5.5 0 0 1-9.4 3.4M12 1v2.3H9.7M4 15v-2.3h2.3"/></svg>`;
 /** The snap button's icon: a horseshoe magnet. */
 const MAGNET_ICON = `<svg viewBox="0 0 16 16"><path d="M3 2.5v6a5 5 0 0 0 10 0v-6h-3v6a2 2 0 0 1-4 0v-6zM3 5.5h3M10 5.5h3"/></svg>`;
+/**
+ * Where the viewport sees the scene from (the `view` command's sides): what
+ * the button and the pane are called, and its icon, a cube with that face
+ * filled.
+ */
+const SIDES = /** @type {[string, string, string, string][]} */ ([
+  ["free", "Perspective", "The scene seen freely, from the camera you turn and move", ""],
+  ["top", "Top", "The scene from the top, orthographic", "M2.5 5.2L8 2.5l5.5 2.7L8 8z"],
+  ["front", "Front", "The scene from the front (+Z), orthographic", "M2.5 5.2L8 8v5.5l-5.5-2.7z"],
+  ["side", "Side", "The scene from the side (+X), orthographic", "M8 8l5.5-2.8v5.6L8 13.5z"],
+]);
+const sideIcon = (/** @type {string} */ face) =>
+  `<svg viewBox="0 0 16 16"><path d="M2.5 5.2L8 2.5l5.5 2.7v5.6L8 13.5l-5.5-2.7zM2.5 5.2L8 8l5.5-2.8M8 8v5.5"/>${face && `<path d="${face}" fill="currentColor"/>`}</svg>`;
+/** The four views' button's: a picture in quarters. */
+const SPLIT_ICON = `<svg viewBox="0 0 16 16"><path d="M2 2.5h12v11H2zM8 2.5v11M2 8h12"/></svg>`;
+/** The wireframe button's: a ball of triangles, as its edges (thinner than the other icons' lines: there are many). */
+const WIREFRAME_ICON = `<svg viewBox="0 0 16 16"><path d="M8 1.2l5.9 3.4v6.8L8 14.8l-5.9-3.4V4.6zM8 4.8l3.2 5.4H4.8zM8 1.2v3.6M13.9 4.6L8 4.8 2.1 4.6l2.7 5.6-2.7 1.2M13.9 4.6l-2.7 5.6 2.7 1.2M4.8 10.2L8 14.8l3.2-4.6" stroke-width=".9"/></svg>`;
 /** The look-through button's icon: a film camera. */
 const CAMERA_ICON = `<svg viewBox="0 0 16 16"><rect x="1.5" y="5.5" width="9" height="7" rx="1"/><path d="M10.5 8l4-2.5v6l-4-2.5"/><circle cx="4" cy="3.5" r="1.5"/><circle cx="8" cy="3.5" r="1.5"/></svg>`;
 /** The Play button's icons: a triangle, and (playing) a square to stop. */
@@ -1153,8 +1187,20 @@ function pageHtml(webview, media) {
   #snap { position: absolute; left: 6px; bottom: 6px; display: flex; gap: 1px; align-items: stretch; }
   button { background: var(--vscode-button-secondaryBackground); color: var(--vscode-button-secondaryForeground);
            border: none; padding: 3px 9px; border-radius: 2px; cursor: pointer; font: inherit; }
-  #toolbar button, #snap button { width: 26px; height: 26px; padding: 0; display: flex; align-items: center; justify-content: center; }
-  #toolbar svg, #snap svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.4;
+  /* How the scene is shown, top left. */
+  #views { position: absolute; top: 6px; left: 6px; display: flex; gap: 4px; }
+  #sides { display: flex; gap: 1px; }
+  /* Each pane's name, at the corner in the middle: the edges are the bars'. */
+  #pane-names { display: none; }
+  #pane-names.on { display: block; }
+  #pane-names span { position: absolute; padding: 1px 6px; margin: 5px; border-radius: 2px; font-size: 11px; pointer-events: none;
+                     color: #ddd; background: rgba(0, 0, 0, 0.45); }
+  #pane-names span:nth-child(odd) { right: 50%; }
+  #pane-names span:nth-child(even) { left: 50%; }
+  #pane-names span:nth-child(-n + 2) { bottom: 50%; }
+  #pane-names span:nth-child(n + 3) { top: 50%; }
+  #toolbar button, #snap button, #views button { width: 26px; height: 26px; padding: 0; display: flex; align-items: center; justify-content: center; }
+  #toolbar svg, #snap svg, #views svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.4;
                  stroke-linecap: round; stroke-linejoin: round; }
   button:hover { background: var(--vscode-button-secondaryHoverBackground); }
   button:disabled { opacity: 0.4; cursor: default; }
@@ -1221,6 +1267,8 @@ function pageHtml(webview, media) {
 </head>
 <body>
 <div id="viewport"><img id="view" alt=""></div>
+<div id="pane-names">${SIDES.map(([, name]) => `<span>${name}</span>`).join("")}</div>
+<div id="views"><div id="sides">${SIDES.map(([side, , title, face]) => `<button id="side-${side}" title="${title}" aria-label="${title}">${sideIcon(face)}</button>`).join("")}<button id="split" title="All four at once: perspective, top, front and side" aria-label="Four views">${SPLIT_ICON}</button></div><button id="wireframe" title="Meshes as wireframes" aria-label="Wireframe">${WIREFRAME_ICON}</button></div>
 <div id="toolbar"><button id="play" title="Play the scene as the game would (its behaviours, animations and the game's blocks); edits wait until it stops" aria-label="Play" data-play="${encodeURIComponent(PLAY_ICON)}" data-stop="${encodeURIComponent(STOP_ICON)}">${PLAY_ICON}</button><button id="run" title="Run the scene in a window of its own: saves it, then builds and starts the game with it, in a terminal" aria-label="Run in a separate window">${WINDOW_ICON}</button><div id="modes">${ICONS.map(([mode, title, svg]) => `<button data-mode="${mode}" title="${title}" aria-label="${title}"${mode === "paint" ? ' class="none"' : ""}>${svg}</button>`).join("")}</div><div id="paint-tools"><button id="paint-replace" title="Repaint the cell under the pointer instead of adding one against its face" aria-label="Replace">${REPLACE_ICON}</button><button id="paint-rect" title="Drag out a rectangle (from the cell the drag begins on to the one it ends on) instead of painting every cell the pointer crosses; hold Shift while dragging to raise it into a box (its height across the face it began on)" aria-label="Rectangle">${RECT_ICON}</button></div><div id="csg-tools"><button id="csg-object" title="Object mode (Tab cycles the modes): click primitives to select them, the gizmo moves them" aria-label="Object mode">${CSG_OBJECT_ICON}</button><button id="csg-face" title="Face mode (Tab cycles the modes): press a face to select it, drag it to push it along its normal; the gizmo moves its corners; a Brush Palette tile, or its number key, finishes it" aria-label="Face mode">${CSG_FACE_ICON}</button><button id="csg-vertex" title="Vertex mode (Tab cycles the modes): click a vertex, else an edge, to select it, Ctrl/Cmd-click for more; drag a box to select the vertices in it (Ctrl/Cmd adds, Ctrl/Cmd+Alt takes away); the gizmo moves what's selected" aria-label="Vertex mode">${CSG_GEOMETRY_ICON}</button><button id="csg-xray" class="none" title="X-ray (X): every vertex and edge drawn and picked, seen or not" aria-label="X-ray">${CSG_XRAY_ICON}</button></div><button id="through" title="Look through the scene's camera, at the playhead (turning the view leaves it; while playing, the mouse is then the game's)" aria-label="Look through the scene's camera" disabled>${CAMERA_ICON}</button><button id="home" title="The camera back where it started" aria-label="Home">${HOME_ICON}</button><button id="dump" title="Save the world as it is now as a scene file (while playing: the played world), to load again and see a bug again" aria-label="Dump the world to a scene file">${DUMP_ICON}</button></div>
 <div id="snap"><button id="snap-on" title="Snap the gizmo's drags to steps (Ctrl/Cmd held while dragging: the other way)" aria-label="Snap">${MAGNET_ICON}</button><input id="snap-translate" type="number" min="0" step="0.05" title="Move step" aria-label="Move step"><input id="snap-rotate" type="number" min="0" step="1" title="Turn step (degrees)" aria-label="Turn step in degrees"><input id="snap-scale" type="number" min="0" step="0.05" title="Scale step" aria-label="Scale step"></div>
 <div id="paint-mode"></div>

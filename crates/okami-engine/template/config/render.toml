@@ -1,0 +1,17 @@
+# How the picture is drawn. Also in VS Code: the project's Renderer Settings.
+
+vsync = true         # wait for the display: no tearing, up to a frame more latency
+queued_frames = 1    # with vsync, pictures on their way to the display (1 to 3): each a refresh more lag, but they hide slow frames
+# The passes that draw the picture, in order; left out, they're these. `depth = "clear"`
+# (or `color`) on one starts it afresh instead of keeping what's below.
+# passes = [{ type = "color" }, { type = "transparent" }, { type = "post" }]
+# What a pass draws is a layer, the first of these if it names none. A weapon's, drawn over the
+# scene and never inside a wall: { type = "color", layer = "weapon", depth = "clear" }
+# A pass after `post` draws in the screen's own colours, whatever the exposure: a HUD's.
+# layers = ["scene"]
+
+[shadows]   # how a light with `shadows = true` draws them
+distance = 30.0      # how far from the camera shadows reach
+cascades = 4         # shadow maps sharing that distance (1 to 4): near ones sharp, far ones coarse
+map_size = 1024      # each map's size, in texels each way: 512, 1024, 1536 or 2048
+# layers = ["scene"] # which layers cast them; left out, the first

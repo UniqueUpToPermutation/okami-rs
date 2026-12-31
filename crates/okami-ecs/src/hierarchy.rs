@@ -71,11 +71,13 @@ pub fn scene_of(entity: Entity, parent: impl Fn(Entity) -> Option<Entity>) -> En
     at
 }
 
-/// Switched off, with everything under it: it's in the world, and that's all
-/// ([`World::is_disabled`](crate::World::is_disabled)). Queries and tag look-ups leave it
-/// out, so no block runs it; it hears no signals, doesn't collide and isn't
-/// drawn. (Where it is, is still worked out, and changes to it are still
-/// told: [`Changed`](crate::Changed).) A player nobody plays yet ([`PlayedBy`](crate::PlayedBy)).
+/// Not simulated, with everything under it ([`World::is_disabled`](crate::World::is_disabled)).
+/// Queries and tag look-ups leave it out, so no block runs it; it hears no signals
+/// and doesn't collide. **It's still seen, and its sounds are still heard**, as it
+/// stands ([`EvenDisabled`](crate::EvenDisabled)); its particles stand still. Not to
+/// be seen or heard either: [`Hidden`], too. (Where it is, is still worked out, and changes to it are still
+/// told: [`Changed`](crate::Changed).) A player nobody plays
+/// ([`PlayedBy`](crate::PlayedBy)) is disabled, and hidden without being marked so.
 ///
 /// ```toml
 /// [entity.Disabled]
@@ -99,14 +101,22 @@ pub struct Editing;
 
 impl Component for Editing {}
 
-/// Not drawn, on an entity: it and everything under it (docs/design/csg.md
-/// §9). Unlike [`Disabled`] it's still simulated: its blocks run, it
-/// collides; the renderer leaves it out of every pass, so it can't be
-/// picked either ([`World::is_hidden`](crate::World::is_hidden)). The
-/// scene editor's state (brush mode on a CSG object hides what its face
-/// brushes made), never written to a scene file.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct Hidden;
+/// Invisible and silent, on an entity: it and everything under it
+/// (docs/design/csg.md §9). Unlike [`Disabled`] it's still simulated: its blocks run,
+/// it collides; the renderer leaves it out of every pass, so it can't be
+/// picked either, and its sounds aren't played
+/// ([`World::is_hidden`](crate::World::is_hidden)).
+///
+/// ```toml
+/// [entity.Hidden]
+/// ```
+///
+/// The scene editor uses it too (brush mode on a CSG object hides what its
+/// face brushes made). What a program hides while playing over the network it hides
+/// only for itself: one's own body is hidden to oneself, not to the others.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Hidden {}
 
 impl Component for Hidden {}
 

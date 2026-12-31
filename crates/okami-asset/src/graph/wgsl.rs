@@ -107,6 +107,11 @@ fn stage_input(domain: ShaderKind, stage: Stage, name: &str) -> Option<String> {
         (Post, Fragment, "world_position") => s("okami_picture_position(in.uv)"),
         (Post, Fragment, "view_dir") => s("normalize(globals.camera_position.xyz - okami_picture_position(in.uv))"),
         (Post, ..) => None,
+        // The ground's normal is its heightmap's, per pixel (`fragment`
+        // reads it first: `SURFACE`); its vertices are too far apart.
+        (Terrain, Fragment, "world_normal") => s("surface"),
+        (Terrain, Fragment, "world_tangent") => s("okami_tangent(surface, in.world_tangent)"),
+        (Terrain, Fragment, "world_bitangent") => s("cross(okami_tangent(surface, in.world_tangent), surface)"),
         // Every other domain's fragment stage reads what its vertex stage wrote.
         (_, Fragment, "uv") => s("in.uv"),
         (_, Fragment, "world_position") => s("in.world_position"),
@@ -114,7 +119,7 @@ fn stage_input(domain: ShaderKind, stage: Stage, name: &str) -> Option<String> {
         (_, Fragment, "vertex_color") => s("in.color"),
         (_, Fragment, "view_dir") => s("normalize(globals.camera_position.xyz - in.world_position)"),
         (_, Fragment, "screen_uv") => s("(in.clip.xy / globals.resolution)"),
-        (Mesh | Skinned, Fragment, "position") => s("in.position"),
+        (Mesh | Skinned | Terrain, Fragment, "position") => s("in.position"),
         // Made perpendicular to the interpolated normal again.
         (Mesh | Skinned, Fragment, "world_tangent") => s("okami_tangent(in.world_normal, in.world_tangent)"),
         (Mesh | Skinned, Fragment, "world_bitangent") => s(
@@ -140,6 +145,12 @@ fn stage_input(domain: ShaderKind, stage: Stage, name: &str) -> Option<String> {
         (Mesh | Skinned, Vertex, "view_dir") => {
             s("normalize(globals.camera_position.xyz - (model * vec4<f32>(v.position, 1.0)).xyz)")
         }
+        (Terrain, Vertex, "uv") => s("point.uv"),
+        (Terrain, Vertex, "position") => s("point.position"),
+        (Terrain, Vertex, "world_position") => s("point.world_position"),
+        (Terrain, Vertex, "world_normal") => s("point.world_normal"),
+        (Terrain, Vertex, "vertex_color") => s("vec4<f32>(1.0)"),
+        (Terrain, Vertex, "view_dir") => s("normalize(globals.camera_position.xyz - point.world_position)"),
         (Sprite, Vertex, "uv") => s("corner.uv"),
         (Sprite, Vertex, "world_position") => s("corner.world_position"),
         (Sprite, Vertex, "world_normal") => s("corner.normal"),
@@ -260,17 +271,24 @@ fn okami_light_attenuation(light: OkamiLight, position: vec3<f32>) -> f32 {
 }
 ";
 
-/// What functions in WGSL read textures with: `okami_sample`; per vertex,
-/// where there are no derivatives, the top mip.
+/// What functions in WGSL read textures with: `okami_sample`, given each
+/// texture's sampler by [`super::wgsl_function`]; per vertex, where there
+/// are no derivatives, the top mip.
 pub(super) const SAMPLE_HELPERS: &str = "
-fn okami_sample(image: texture_2d<f32>, uv: vec2<f32>) -> vec4<f32> {
-    return textureSample(image, material_sampler, uv);
+fn okami_sample(image: texture_2d<f32>, image_sampler: sampler, uv: vec2<f32>) -> vec4<f32> {
+    return textureSample(image, image_sampler, uv);
 }
 
-fn okami_sample_top(image: texture_2d<f32>, uv: vec2<f32>) -> vec4<f32> {
-    return textureSampleLevel(image, material_sampler, uv, 0.0);
+fn okami_sample_top(image: texture_2d<f32>, image_sampler: sampler, uv: vec2<f32>) -> vec4<f32> {
+    return textureSampleLevel(image, image_sampler, uv, 0.0);
 }
 ";
+
+/// The sampler of texture `operand`: its slot's.
+fn sampler(operand: &Operand) -> String {
+    let slot = if let Base::Texture(n) = operand.base { n } else { 0 };
+    format!("sampler{slot}")
+}
 
 /// Whether `block` calls function `function`.
 fn calls(block: &[Instr], function: u32) -> bool {
@@ -340,6 +358,10 @@ fn vs_out(compiled: &CompiledMaterial) -> String {
             );
             location = 8;
         }
+        ShaderKind::Terrain => {
+            out.push_str("    @location(5) position: vec3<f32>,\n    @location(6) world_tangent: vec4<f32>,\n");
+            location = 7;
+        }
         ShaderKind::Text => {
             out.push_str("    @location(5) @interpolate(flat) glyph: f32,\n");
             location = 6;
@@ -384,6 +406,13 @@ fn vertex(compiled: &CompiledMaterial, graph: &StageGraph) -> String {
             ),
             "    var out: VsOut;\n    out.clip = globals.view_proj * vec4<f32>(corner.world_position, 1.0);\n    out.world_position = corner.world_position;\n    out.world_normal = corner.normal;\n    out.uv = corner.uv;\n    out.color = sprite.color;\n    out.param_slot = sprite.param_slot;\n    out.entity = sprite.entity;\n".to_owned(),
         ),
+        ShaderKind::Terrain => (
+            format!(
+                "fn vs_main(@builtin(vertex_index) vertex: u32, patch_in: PatchIn) -> VsOut {{\n    let point = terrain_point(vertex, patch_in);\n{}",
+                if instance { "    let inst = instance_data(patch_in);\n" } else { "" }
+            ),
+            "    var out: VsOut;\n    out.clip = globals.view_proj * vec4<f32>(point.world_position, 1.0);\n    out.world_position = point.world_position;\n    out.world_normal = point.world_normal;\n    out.uv = point.uv;\n    out.color = vec4<f32>(1.0);\n    out.param_slot = patch_in.param_slot;\n    out.entity = patch_in.entity;\n    out.position = point.position;\n    out.world_tangent = point.world_tangent;\n".to_owned(),
+        ),
         ShaderKind::Text => (
             format!(
                 "fn vs_main(@builtin(vertex_index) vertex: u32, glyph: GlyphIn) -> VsOut {{\n    let corner = glyph_corner(vertex, glyph);\n    let model = instance_model(glyph);\n    let world = model * vec4<f32>(corner.position, 0.0, 1.0);\n{}",
@@ -414,13 +443,22 @@ fn vertex(compiled: &CompiledMaterial, graph: &StageGraph) -> String {
     without_unused_instance(out)
 }
 
-/// `function` without its `let inst = ..` line if nothing reads `inst`.
+/// `function` without its `let inst = ..` line if nothing reads `inst`,
+/// nor its [`SURFACE`] if nothing reads that.
 fn without_unused_instance(function: String) -> String {
+    let code = function.replace(SURFACE, "");
+    let surface = code.split(|c: char| !(c.is_alphanumeric() || c == '_')).any(|word| word == "surface");
+    let function = if surface { function } else { code };
     if function.contains("inst.") {
         return function;
     }
     function.lines().filter(|l| !l.trim_start().starts_with("let inst = ")).map(|l| format!("{l}\n")).collect()
 }
+
+/// The first line of a terrain material's fragment stage: the ground's
+/// normal. Read once and first, since WGSL lets a texture be sampled at the
+/// right level only where every pixel goes (not in a branch).
+const SURFACE: &str = "    let surface = terrain_normal(in.uv);\n";
 
 /// The fragment stage's parameters.
 fn fragment_input(compiled: &CompiledMaterial) -> String {
@@ -439,6 +477,9 @@ fn fragment_input(compiled: &CompiledMaterial) -> String {
 fn fragment(compiled: &CompiledMaterial) -> String {
     let input = fragment_input(compiled);
     let mut out = format!("\n@fragment\nfn fs_main({input}) -> @location(0) vec4<f32> {{\n");
+    if kind(compiled) == ShaderKind::Terrain {
+        out.push_str(SURFACE);
+    }
     if !compiled.instance.is_empty() {
         out.push_str("    let inst = instances[in.param_slot];\n");
     }
@@ -484,6 +525,9 @@ fn variants(compiled: &CompiledMaterial) -> String {
     let block = needed(&graph.block, discard.into_iter().chain(opacity).chain(alpha));
     writer.block(&block, 1);
     let mut body = String::new();
+    if kind(compiled) == ShaderKind::Terrain {
+        body.push_str(SURFACE);
+    }
     if !compiled.instance.is_empty() {
         body.push_str("    let inst = instances[in.param_slot];\n");
     }
@@ -592,14 +636,20 @@ impl<'c> Writer<'c> {
                 }
                 InstrKind::Call { function, args } => {
                     let function = &self.compiled.functions[*function as usize];
-                    let args: Vec<String> =
-                        function.inputs.iter().zip(args).map(|(input, arg)| self.widened(arg, input.ty)).collect();
+                    let mut given = Vec::with_capacity(args.len());
+                    for (input, arg) in function.inputs.iter().zip(args) {
+                        given.push(self.widened(arg, input.ty));
+                        // A texture goes with its sampler.
+                        if input.ty == Type::Texture {
+                            given.push(sampler(arg));
+                        }
+                    }
                     let name = match &function.wgsl {
                         Some(w) if w.samples && self.stage == Stage::Vertex => w.per_vertex().0,
                         Some(w) => w.name.clone(),
                         None => String::new(),
                     };
-                    let _ = writeln!(self.out, "{pad}let {v} = {name}({});", args.join(", "));
+                    let _ = writeln!(self.out, "{pad}let {v} = {name}({});", given.join(", "));
                 }
                 InstrKind::ForEach { init, body, next } => {
                     let n = format!("n{}", instr.id);
@@ -714,11 +764,12 @@ impl<'c> Writer<'c> {
             }
             "sample" => {
                 let (texture, _) = self.operand(&args[0]);
+                let sampler = sampler(&args[0]);
                 let (uv, _) = self.operand(&args[1]);
                 match self.stage {
                     // No derivatives per vertex: the top mip.
-                    Stage::Vertex => format!("textureSampleLevel({texture}, material_sampler, {uv}, 0.0)"),
-                    Stage::Fragment => format!("textureSample({texture}, material_sampler, {uv})"),
+                    Stage::Vertex => format!("textureSampleLevel({texture}, {sampler}, {uv}, 0.0)"),
+                    Stage::Fragment => format!("textureSample({texture}, {sampler}, {uv})"),
                 }
             }
             "env_brdf" => call("okami_env_brdf", raw().into_iter().map(|(e, _)| e).collect()),

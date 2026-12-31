@@ -42,15 +42,15 @@ black background while the scene loads).
   section; its tags go unmatched without content, a warning), `default scene`
   (`DefaultScene`), `run behaviours` (`RunBehaviours`, `behaviours.rs`,
   design/behaviours.md §4: every entity's `okami_ecs::Behaviour`; wave 0
-  `start` (first step seen: no `Started` on it yet) and `tick`, then waves of
+  `start` (first step seen: no `Started` on it yet), clicks, keys, signals from outside, then `tick`; then waves of
   the signals sent, each wave's entities in parallel with rayon (`par_iter`
-  over a `BTreeMap` in entity order, `collect` keeps it: deterministic),
+  over a flat list sorted by entity, in the step's scratch memory; split in shares of neighbours, each with a `Runner` (its arena and lists, kept), read back in order: deterministic),
   reading only start-of-step queries through a `View` implementing
   `okami_behaviour::World`, until none is pending or `MAX_WAVES` (64; the
   rest dropped, logged once); then the effects in order: `Transform` fields
-  over the start-of-step value (`Store<Transform>`), other components made
-  by `Behaviour::make` over the file's table (`DynamicStore`; a target
-  outside the setter's scene is skipped), `play`/`stop`/`fire` on its
+  over the start-of-step value (`Store<Transform>`), other components as
+  edits of their fields (`Behaviour::edit` → `DynamicStore::edit`, applied to the value the entity has
+  when it's stored; a target outside the setter's scene is skipped), `play`/`stop`/`fire` on its
   `Out<TrackControl>` for the instance (`Behaviour::instance()`,
   the entity placing its scene, the default scene's too;
   none only for entities spawned without one: every instance), variables as
@@ -407,6 +407,14 @@ walks; no `Collider`: skipped; an infinite platform carrying a rider whose
 solid hat it never meets). The `velocity` a game sets in step n is read in
 n + 1 (queries are the start-of-step world).
 
+## Sounds (`sound.rs`)
+
+The components are okami-audio's (`scene.rs`), registered here. If the project has an `audio` module
+(`SimParallel::with_sounds`), `publish sounds` (`PublishSounds`) mails the audio's own world what each step changed,
+after database store ([design/audio.md](../design/audio.md)), so what a step starts is heard at once. `say who
+hears` looks up beforehand what isn't in components (the `Role`, the scenes left out: a block can't both query the world and take
+the step's delta). In Play too: its world holds the edited scene as well, left out.
+
 ## Play (`play.rs`)
 
 The scene editor's ▶ (design/editor-blocks.md §4). With `paused` and
@@ -553,7 +561,7 @@ block that says so). The game adds types through `Game::voxel_brush`
 `chunk_generator::<C>` (a function of its component and a `BuildChunk`);
 `voxel_brush_output` is a function that answers its neighbours' changes too
 (`Output::Keep` or `Replace`); they become `BrushTypes`, factories so each workstream makes its own
-blocks.
+blocks, children of `custom brushes` (`CustomBrushes`, there only if the game has any).
 
 **Pixel grids** (design/2d.md step 1): everything below is generic over a
 `Dim` (`dim.rs`: `Voxels`, `Pixels`: the cell and size types, the

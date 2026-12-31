@@ -1,7 +1,7 @@
 // ---- okami sky contract ----
 //
 // Prepended to every sky shader (after the globals and the material
-// declarations: `material`, `material_sampler`, `texture0`..`texture3`).
+// declarations: `material`, `texture0`..`texture3`, `sampler0`..`sampler3`).
 // The vertex stage is provided: one triangle covering the whole screen,
 // which outputs the view direction. Your shader must define only:
 //

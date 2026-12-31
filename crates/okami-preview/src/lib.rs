@@ -51,8 +51,8 @@ use okami_visual::{
     Transform, View,
     okami_asset::{
         Font, Material, ParticleSystem, Registry, Resource, ShaderKind,
-        graph::{Domain, Folder, GeneratorFile, Library, Made, Part, Split, inline_call, is_variable, view_node, view_variable},
-        import::{CompileContext, ContentError, GeneratorBuild},
+        graph::{Domain, GeneratorFile, Library, Made, Part, Split, inline_call, is_variable, view_node, view_variable},
+        import::{CompileContext, ContentError, GeneratorBuild, ParticlesImporter, UnsavedFolder},
         mesh::MeshGeometry,
     },
     sprite::SpriteDraw,
@@ -315,10 +315,18 @@ impl Preview {
     /// [`new`](Self::new) beside other scenes: its assets in the project's
     /// registry (content announces what's dropped), drawn into the
     /// renderer's target named `target`, playing by the renderer's clock.
-    pub fn new_beside(mail: AssetMail, content: &Path, path: &str, target: String) -> Result<Self, String> {
+    /// `unsaved`: files as their editor has them ([`Command::Unsaved`]).
+    pub fn new_beside(
+        mail: AssetMail,
+        content: &Path,
+        path: &str,
+        target: String,
+        unsaved: BTreeMap<String, String>,
+    ) -> Result<Self, String> {
         let registry = okami_visual::okami_asset::registry().clone();
         let assets = Assets::new_in(registry, mail, content, &own_content(), false);
-        Self::make(assets, content, path, View { target, shows: None }, TimeFrom::Renderer)
+        assets.unsaved().set(content, unsaved);
+        Self::make(assets, content, path, View { target, ..View::default() }, TimeFrom::Renderer)
     }
 
     fn make(assets: Assets, content: &Path, path: &str, view: View, time_from: TimeFrom) -> Result<Self, String> {
@@ -421,6 +429,8 @@ impl Preview {
                     self.again = true;
                 }
             }
+            // (Only if it's to a file this one reads.)
+            Command::Unsaved { files } => self.again |= self.assets.unsaved().set(&self.source.content, files),
             Command::Set { .. } | Command::Open { .. } | Command::Close | Command::Frame | Command::Size { .. } | Command::Unknown => {}
         }
     }
@@ -475,7 +485,9 @@ impl Preview {
     /// The output built again, and drawn (a broken one isn't: the last
     /// good one stays).
     pub fn reload(&mut self) -> Result<(), String> {
-        let drawn = drawn(&self.source, &self.assets, &self.props, &mut self.cards)?;
+        let read = self.assets.unsaved().start();
+        let drawn = drawn(&self.source, &self.assets, &self.props, &mut self.cards)
+            .inspect_err(|_| self.assets.unsaved().also_read(read))?;
         self.assets.replace_material(&self.material, &drawn.material);
         self.current = drawn.material;
         let before = self.effect.take();
@@ -592,8 +604,9 @@ pub fn watch(content: &Path, path: &str) -> Vec<(PathBuf, Option<SystemTime>)> {
 /// for the cards (the material: the card, bare; the cards are
 /// [`Cards::show`]'s), a mesh made to stand in clay; or the node viewed.
 fn drawn(source: &Source, assets: &Assets, props: &Props, cards: &mut Cards) -> Result<Drawn, String> {
-    let file = source.content.join(&source.path);
-    let text = std::fs::read_to_string(&file).map_err(|err| format!("can't read {}: {err}", file.display()))?;
+    let unsaved = assets.unsaved();
+    let text = unsaved.read(&source.content, &source.path).map_err(|err| err.to_string())?;
+    let text = String::from_utf8(text).map_err(|err| format!("{}: not UTF-8: {err}", source.path))?;
     let (outputs, main) = outputs_of(&text)?;
     let shown = source.output.as_ref().filter(|o| outputs.iter().any(|x| &x.name == *o)).or(main.as_ref()).or(outputs.first().map(|o| &o.name));
     let Some(output) = shown.cloned() else {
@@ -608,15 +621,17 @@ fn drawn(source: &Source, assets: &Assets, props: &Props, cards: &mut Cards) -> 
     let kind = kind_of_output(&output);
     let text_error = |err: ContentError| err.to_string();
     let mut build =
-        GeneratorBuild::new(&text, CompileContext::new(&source.content), assets::constants(&source.values))
+        GeneratorBuild::new(&text, CompileContext::new(&source.content).with_unsaved(unsaved.clone()), assets::constants(&source.values))
             .map_err(text_error)?;
     let (generator, name) = output.split_once('.').expect("outputs are named <generator>.<output>");
     let mut part = Part::here(generator, name);
     let viewing = source.viewing.as_deref();
-    if let Some(node) = viewing {
+    // (A variable of an effect's functions is in no graph.)
+    if let Some(node) = viewing.filter(|node| kind != "particles" || !is_variable(node)) {
         part = reading(&build, &part, node);
     }
-    let functions = Library::new(Folder(source.content.clone()));
+    let folder = || UnsavedFolder { content: source.content.clone(), unsaved: unsaved.clone() };
+    let functions = Library::new(folder());
     let done = |material: Material, domain: Domain, model: Option<Model>| Drawn {
         material,
         domain,
@@ -689,7 +704,7 @@ fn drawn(source: &Source, assets: &Assets, props: &Props, cards: &mut Cards) -> 
                 if skinned { (props.clay_skinned.clone(), ShaderKind::Skinned) } else { (props.clay.clone(), ShaderKind::Mesh) };
             Ok(done(material, kind.into(), Some(model)))
         }
-        Split::Particles { particles, .. } => {
+        Split::Particles { graph, particles, .. } => {
             cards.clear();
             // Built as content builds it (which checks it), then drawn with
             // its material compiled here, so an edit to either shows.
@@ -697,6 +712,12 @@ fn drawn(source: &Source, assets: &Assets, props: &Props, cards: &mut Cards) -> 
             let shared = build.shared();
             let compiled = shared.iter().find(|(path, _)| *path == built.path).map(|(_, bytes)| bytes.clone());
             assets.add_shared(shared);
+            // A variable of its functions: each particle a dot of its value.
+            if let Some(seen) = viewing.filter(|node| is_variable(node)) {
+                let compiled = compiled.ok_or("it isn't built")?;
+                let seeing = ParticlesImporter::seeing(&compiled, &particles, &graph.parameters, &folder(), seen);
+                return Ok(Drawn { effect: Some(seeing.map_err(text_error)?), ..done(props.value.clone(), Domain::Particles, None) });
+            }
             let named = particles.material.as_deref().ok_or("it has no `material`")?;
             let material = match Part::parse(named) {
                 Ok(here) if here.file.is_none() => match build.made(&here).map_err(text_error)? {

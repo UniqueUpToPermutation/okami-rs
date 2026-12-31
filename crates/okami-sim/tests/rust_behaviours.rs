@@ -6,7 +6,7 @@ use std::sync::Arc;
 use glam::{Quat, Vec3};
 use okami_block::Workstream;
 use okami_ecs::{Ecs, Entity, Name, PrefabBackend, PrefabImporter, PrefabParams, StateReader, StateWriter};
-use okami_sim::{BehaviourBlocks, BehaviourEnum, Cx, NewTimeline, Sender, SimParallel, SimSettings, TimelineEnd, behaviour};
+use okami_sim::{BehaviourBlocks, BehaviourEnum, Cx, GameBlock, KinematicBody, Messages, NewTimeline, Sender, SignalMail, SimParallel, SimSettings, TimelineEnd, behaviour};
 use okami_visual::{
     Transform,
     okami_asset::{
@@ -167,12 +167,68 @@ impl Counter {
     }
 }
 
+/// A body that goes along x at 4 a second from the step it hears `open`, and is put back by `close`.
+#[behaviour]
+#[derive(Debug, Default)]
+struct Mover {
+    #[state]
+    going: bool,
+}
+
+#[behaviour]
+impl Mover {
+    #[on(Signal::Open)]
+    fn go(&mut self, _cx: &mut Cx) {
+        self.going = true;
+    }
+
+    #[on(Signal::Close)]
+    fn back(&mut self, cx: &mut Cx) {
+        cx.teleport(cx.me(), Vec3::ZERO);
+    }
+
+    #[on(tick)]
+    fn tick(&mut self, cx: &mut Cx) {
+        let me = cx.me();
+        let want = if self.going { Vec3::X * 4.0 } else { Vec3::ZERO };
+        let now = cx.get::<KinematicBody>(me).unwrap().velocity;
+        cx.add_velocity(me, want - now);
+    }
+}
+
+/// Sends the mover `open` in the fourth step, `close` in the eighth, as a player's input comes.
+#[derive(okami_block::Ports, Default)]
+struct Player {
+    #[output]
+    says: okami_block::Out<Messages<SignalMail>>,
+    #[input]
+    movers: okami_block::In<okami_ecs::Query<(Mover,)>>,
+    #[state]
+    step: u32,
+}
+
+#[okami_block::block]
+impl okami_block::Block for Player {
+    fn process(&mut self, io: &okami_block::Io) {
+        self.step += 1;
+        let signal = match self.step {
+            4 => Signal::Open,
+            8 => Signal::Close,
+            _ => return,
+        };
+        for (mover, _) in io.read(self.movers).view().iter() {
+            io.write(self.says).send(SignalMail::to(mover, signal, Default::default(), mover));
+        }
+    }
+}
+
 fn sim(ecs: &Ecs, text: &str) -> Workstream {
     okami_sim::register_components(); // as a program does as it starts
     let mut blocks = BehaviourBlocks::default();
     blocks.add_behaviour::<Door>("Door").unwrap();
     blocks.add_behaviour::<Visitor>("Visitor").unwrap();
     blocks.add_behaviour::<Counter>("Counter").unwrap();
+    blocks.add_behaviour::<Mover>("Mover").unwrap();
     okami_sim::okami_behaviour::declare_signals(Signal::CHOICES.iter().copied());
     let cx = LoadContext::new(Registry::new());
     let compiled = PrefabImporter::compile(text.as_bytes(), &PrefabParams::default()).unwrap();
@@ -181,7 +237,10 @@ fn sim(ecs: &Ecs, text: &str) -> Workstream {
     let scene = registry.insert(&ContentPort::made_in_code(|_| {}), "gen:rust", front, data.clone());
     ecs.world_mut().set_asset(scene.key(), PrefabBackend::Loaded(Arc::new(data)));
     let settings = SimSettings { deltas: 1000, fixed_dt: Some(0.25), ..SimSettings::default() };
-    let parallel = SimParallel::default().with_behaviour_blocks(blocks).with_scene(Some(scene));
+    let parallel = SimParallel::default()
+        .with_behaviour_blocks(blocks)
+        .with_game([GameBlock::new("player", Player::default())])
+        .with_scene(Some(scene));
     okami_sim::workstream_with_parallel(&settings, ecs, parallel).unwrap()
 }
 
@@ -373,4 +432,30 @@ fn a_behaviours_marked_fields() {
     use okami_sim::BehaviourData;
     assert_eq!(Door::MARKS, [("wait", FieldMark::Range { min: -1.0, max: 10.0 }), ("light", FieldMark::Color)]);
     assert_eq!(Door::STATE, ["open", "times"]);
+}
+
+/// What a behaviour is told, its `tick` of the same step acts on, and the solver moves its body in
+/// that step too: none is lost between a key and the picture.
+#[test]
+fn a_body_goes_in_the_step_its_behaviour_is_told() {
+    let ecs = Ecs::new();
+    let text = r#"
+[[entity]]
+name = "mover"
+[entity.Transform]
+[entity.Collider]
+shape = { sphere = { radius = 0.5 } }
+[entity.KinematicBody]
+[entity.Mover]
+"#;
+    let mut ws = sim(&ecs, text);
+    let xs: Vec<f32> = (0..9)
+        .map(|_| {
+            ws.step();
+            let found = ecs.world().storage::<Mover>().and_then(|all| all.entities().first().copied());
+            found.map_or(0.0, |mover| ecs.world().get::<Transform>(mover).unwrap().translation.x)
+        })
+        .collect();
+    // A step is a quarter of a second.
+    assert_eq!(xs, [0.0, 0.0, 0.0, 1.0, 2.0, 3.0, 4.0, 0.0, 1.0]);
 }

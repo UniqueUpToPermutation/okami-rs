@@ -2,11 +2,14 @@
 //! timing from `io.context::<AudioContext>()`.
 //!
 //! - [`LowPass`], [`Delay`], [`Gain`]: audio → audio, with knobs.
+//! - [`ReceiveSounds`], [`BusSounds`]: what the game plays, bus by bus.
 //! - [`AudioOut`]: where the device listens.
 
 mod effects;
+mod sounds;
 
 pub use effects::{Delay, Gain, LowPass};
+pub use sounds::{BusSounds, ReceiveSounds};
 
 use okami_block::{Block, In, Out, Ports, SHOULD_LOOP};
 
@@ -57,6 +60,11 @@ impl Smoothed {
     /// Starts at `value`; covers ~63% of a change every `seconds`.
     pub fn new(value: f32, seconds: f32, sample_rate: f32) -> Self {
         Self { value, coef: (-1.0 / (seconds * sample_rate).max(1.0)).exp() }
+    }
+
+    /// Where it is now.
+    pub fn value(&self) -> f32 {
+        self.value
     }
 
     /// Advance one sample towards `target`.

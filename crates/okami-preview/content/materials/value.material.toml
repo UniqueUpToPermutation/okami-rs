@@ -1,0 +1,13 @@
+[generators.value]
+# A particle while a variable of its functions is seen: a dot, all of it
+# the value's colour, hiding what's behind it (added up they'd say nothing).
+
+[generators.value.nodes]
+off = { op = "sub", a = "uv", b = [0.5, 0.5] }
+far = { op = "length", x = "off" }
+
+[generators.value.outputs.material]
+op = "material"
+domain = "sprite"
+color = "vertex_color.rgb"
+discard = { op = "gt", a = "far", b = 0.5 }

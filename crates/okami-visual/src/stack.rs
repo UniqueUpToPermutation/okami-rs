@@ -3,7 +3,7 @@
 //! picture and the depth below it.
 //!
 //! ```toml
-//! [modules.render]
+//! # config/render.toml
 //! layers = ["scene", "weapon", "hud"]
 //! passes = [
 //!   { type = "color" },                                      # the first layer's opaque things
@@ -71,7 +71,7 @@ pub enum Draws {
 /// A pass that draws, as its block is made from it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DrawnPass {
-    /// Its block's name: `scene color`.
+    /// Its block's name: `scene color pass`.
     pub name: String,
     /// Which layer, by index.
     pub layer: usize,
@@ -163,8 +163,8 @@ impl RenderStack {
         let mut display = false;
         for pass in &self.passes {
             let (settings, draws, what) = match pass {
-                StackPass::Color(settings) => (settings, Draws::Opaque, "color"),
-                StackPass::Transparent(settings) => (settings, Draws::Blended, "transparent"),
+                StackPass::Color(settings) => (settings, Draws::Opaque, "color pass"),
+                StackPass::Transparent(settings) => (settings, Draws::Blended, "transparent pass"),
                 StackPass::Post {} => {
                     display = true;
                     continue;
@@ -253,7 +253,7 @@ mod tests {
         let names: Vec<_> = drawn.iter().map(|p| (p.name.as_str(), p.draws, p.clears)).collect();
         assert_eq!(
             names,
-            [("scene color", Draws::Opaque, cleared(true, true)), ("scene transparent", Draws::Blended, cleared(false, false))]
+            [("scene color pass", Draws::Opaque, cleared(true, true)), ("scene transparent pass", Draws::Blended, cleared(false, false))]
         );
     }
 
@@ -297,7 +297,7 @@ mod tests {
         let stack = RenderStack::new(["scene", "weapon", "hud"].map(String::from).into(), file.passes).unwrap();
         let drawn = stack.drawn();
         let passes: Vec<_> = drawn.iter().map(|p| (p.name.as_str(), p.layer, p.clears.depth)).collect();
-        assert_eq!(passes, [("scene color", 0, true), ("weapon color", 1, true), ("weapon transparent", 1, false)]);
+        assert_eq!(passes, [("scene color pass", 0, true), ("weapon color pass", 1, true), ("weapon transparent pass", 1, false)]);
         assert_eq!(stack.undrawn().collect::<Vec<_>>(), ["hud"]);
     }
 

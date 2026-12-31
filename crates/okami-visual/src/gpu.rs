@@ -21,6 +21,11 @@ pub enum GpuError {
 }
 
 impl Gpu {
+    /// Whether it can draw triangles as their edges ([`View::wireframe`](crate::View)).
+    pub fn draws_wireframes(&self) -> bool {
+        self.device.features().contains(wgpu::Features::POLYGON_MODE_LINE)
+    }
+
     /// Create a wgpu instance with default backends (DX12/Vulkan on Windows).
     ///
     /// Create this first, use it to make your window's `Surface`, then pass
@@ -47,6 +52,9 @@ impl Gpu {
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
                 label: Some("okami device"),
+                // For wireframe views, where there is such a thing (not in
+                // the browser): without it they're drawn as any other.
+                required_features: adapter.features() & wgpu::Features::POLYGON_MODE_LINE,
                 ..Default::default()
             })
             .await?;

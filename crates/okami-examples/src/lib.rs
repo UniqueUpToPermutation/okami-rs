@@ -30,9 +30,11 @@ pub mod notes;
 pub mod post;
 pub mod signals;
 pub mod sky;
+pub mod sounds;
 pub mod sprites;
 pub mod static_mesh;
 pub mod tentacles;
+pub mod terrain;
 pub mod text;
 
 /// What a scene's module gives the sim: its game blocks (and the
@@ -61,9 +63,11 @@ pub const EXAMPLES: &[Example] = &[
     Example { name: "post", about: "Lanterns down a street: fog, glow and a vignette from a prefab under the camera", game: post::game },
     Example { name: "signals", about: "A conductor's beat running along a row of cubes, all behaviours", game: signals::game },
     Example { name: "sky", about: "A procedural sky, its sun circling, over a ring of cubes", game: sky::game },
+    Example { name: "sounds", about: "A music box circling the camera, heard where it is, over a chord", game: sounds::game },
     Example { name: "sprites", about: "Sprites: trees standing in a ring, glowing orbs, a spinning decal", game: sprites::game },
     Example { name: "static_mesh", about: "A ring of textured cubes around a breathing sphere", game: static_mesh::game },
     Example { name: "tentacles", about: "Skinned tentacles swaying under a dusk sky", game: tentacles::game },
+    Example { name: "terrain", about: "Hills from a heightmap, drawn in patches finer near the camera", game: terrain::game },
     Example { name: "text", about: "MSDF text under a violet sky", game: text::game },
 ];
 

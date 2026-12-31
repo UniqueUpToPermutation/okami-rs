@@ -1,0 +1,17 @@
+# Hills from a heightmap picture (docs/design/terrain.md).
+# cargo run -p okami-examples -- terrain
+
+[engine]
+modules = ["winit", "content", "render", "sim"]
+
+[modules.winit]
+title = "terrain"
+width = 1280
+height = 720
+
+[modules.content]
+out = "target/content"
+
+[modules.sim]
+clear_color = [0.45, 0.62, 0.85]
+scene = "scenes/main.scene.toml"

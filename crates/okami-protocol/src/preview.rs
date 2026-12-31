@@ -10,6 +10,8 @@
 //! What it says (`loaded`, `frame`, `working`, `done`, `error`) names the
 //! tab the same way.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 /// The inspector → its preview.
@@ -47,6 +49,13 @@ pub enum PreviewCommand {
         output: Option<String>,
         #[serde(default)]
         node: Option<String>,
+    },
+    /// Every generator and function file of the content folder with changes
+    /// not saved yet, as its editor has it, by path: shown now. One left
+    /// out is as it's saved.
+    Unsaved {
+        #[serde(default)]
+        files: BTreeMap<String, String>,
     },
     /// Anything this version doesn't know (ignored).
     #[serde(other)]

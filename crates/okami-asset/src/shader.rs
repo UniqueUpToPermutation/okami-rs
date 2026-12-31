@@ -24,12 +24,15 @@ pub enum ShaderKind {
     Sprite,
     /// Text, from a font's atlas.
     Text,
+    /// The ground, standing on a heightmap.
+    Terrain,
     /// The whole picture once drawn: an effect over it (post-processing).
     Post,
 }
 
 impl ShaderKind {
-    pub const ALL: [ShaderKind; 6] = [Self::Mesh, Self::Skinned, Self::Sky, Self::Sprite, Self::Text, Self::Post];
+    pub const ALL: [ShaderKind; 7] =
+        [Self::Mesh, Self::Skinned, Self::Sky, Self::Sprite, Self::Text, Self::Terrain, Self::Post];
 
     /// One triangle over the whole screen, from the renderer's own vertex
     /// stage: no geometry, no coverage or ID variants, no blending.
@@ -45,6 +48,7 @@ impl ShaderKind {
             Self::Sky => "sky",
             Self::Sprite => "sprite",
             Self::Text => "text",
+            Self::Terrain => "terrain",
             Self::Post => "post",
         }
     }

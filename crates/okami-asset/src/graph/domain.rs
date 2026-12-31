@@ -34,12 +34,13 @@ pub enum Domain {
 
 impl Domain {
     /// Every domain, in the order messages list them.
-    pub const ALL: [Domain; 7] = [
+    pub const ALL: [Domain; 8] = [
         Self::Shader(ShaderKind::Mesh),
         Self::Shader(ShaderKind::Skinned),
         Self::Shader(ShaderKind::Sky),
         Self::Shader(ShaderKind::Sprite),
         Self::Shader(ShaderKind::Text),
+        Self::Shader(ShaderKind::Terrain),
         Self::Shader(ShaderKind::Post),
         Self::Texture,
     ];

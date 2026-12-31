@@ -29,7 +29,10 @@
 //! (`glow_1f2e3d4c`, by a hash of its text) in the shader, so two files'
 //! helpers never clash.
 
+use std::collections::{HashMap, HashSet};
+
 use naga::{ScalarKind, TypeInner, VectorSize, valid};
+use okami_animation::{Interpolation, Key};
 
 use super::{
     Constant, FunctionGraph, FunctionInput, Graph, GraphError, InputDefault, OUT, Type, Value, compile::fnv1a, is_identifier, ops,
@@ -116,8 +119,21 @@ pub(super) struct ParticleFunction {
     /// What a shader calls it, and the file, its own names suffixed.
     pub name: String,
     pub text: String,
-    pub inputs: Vec<FunctionInput>,
+    pub inputs: Vec<ParticleInput>,
+    /// The same, to look for its variables in.
+    pub code: WgslFunction,
 }
+
+/// What a particle's function takes, after the particle.
+pub(super) enum ParticleInput {
+    Value(FunctionInput),
+    /// A track of `ty`s (`size: TrackF32`), its keys if none are given.
+    Track { name: String, ty: Type, default: Option<Vec<Key>> },
+}
+
+/// The types of tracks, as WGSL names them (`content/particles/helpers.wgsl`).
+pub(super) const TRACK_TYPES: [(&str, Type); 4] =
+    [("TrackF32", Type::F32), ("TrackVec2", Type::Vec2), ("TrackVec3", Type::Vec3), ("TrackVec4", Type::Vec4)];
 
 /// Read `text`, the file of the particles' function `name`.
 pub(super) fn parse_particle(name: &str, text: &str) -> Result<ParticleFunction, Vec<GraphError>> {
@@ -140,12 +156,42 @@ pub(super) fn parse_particle(name: &str, text: &str) -> Result<ParticleFunction,
         return Err(one(format!("`{name}` gives a `Particle`: `fn {name}(p: Particle, ..) -> Particle`")));
     }
     let mut errors = Vec::new();
-    let inputs = inputs(&module, function, &outline, 1, &mut errors);
+    let mut inputs = Vec::new();
+    for (i, argument) in function.arguments.iter().enumerate().skip(1) {
+        let named = module.types[argument.ty].name.as_deref();
+        let Some(&(_, ty)) = TRACK_TYPES.iter().find(|(track, _)| Some(*track) == named) else {
+            inputs.extend(input(&module, argument, &outline, i, &mut errors).map(ParticleInput::Value));
+            continue;
+        };
+        let name = argument.name.clone().unwrap_or_default();
+        let default = outline.defaults.get(i).and_then(Option::as_deref).and_then(|written| {
+            let keys = track_default(written).and_then(|keys| super::particles::check_track(&keys, Some(ty)).map(|()| keys));
+            keys.map_err(|why| errors.push(GraphError::file(format!("input `{name}`: its default `{written}`: {why}")))).ok()
+        });
+        inputs.push(ParticleInput::Track { name, ty, default });
+    }
     if !errors.is_empty() {
         return Err(errors);
     }
     let suffix = suffix(&text);
-    Ok(ParticleFunction { name: format!("{name}{suffix}"), text: outline.renamed(&text, &tokens, &suffix), inputs })
+    let (name, renamed) = (format!("{name}{suffix}"), outline.renamed(&text, &tokens, &suffix));
+    let code = WgslFunction {
+        name: name.clone(),
+        text: renamed.clone(),
+        source: text,
+        cpu: None,
+        returns_struct: true,
+        derivatives: false,
+        samples: false,
+        picture: None,
+        light_helpers: false,
+    };
+    Ok(ParticleFunction { name, text: renamed, inputs, code })
+}
+
+/// Whether naga takes `text`, a particles' function's file as it goes into a shader.
+pub(super) fn takes_particle(text: &str) -> bool {
+    check_with(text, super::particles::HELPERS).is_ok()
 }
 
 /// What a file's own names get in a shader.
@@ -155,28 +201,49 @@ fn suffix(text: &str) -> String {
 
 /// `function`'s inputs from argument `first` on.
 fn inputs(module: &naga::Module, function: &naga::Function, outline: &Outline, first: usize, errors: &mut Vec<GraphError>) -> Vec<FunctionInput> {
-    let mut inputs = Vec::new();
-    for (i, argument) in function.arguments.iter().enumerate().skip(first) {
-        let input = argument.name.clone().unwrap_or_default();
-        let Some(ty) = value_type(&module.types[argument.ty].inner) else {
-            errors.push(GraphError::file(format!("input `{input}`: {VALUES}, or a texture_2d<f32>")));
-            continue;
-        };
-        let default = match outline.defaults.get(i).and_then(Option::as_deref) {
-            None => None,
-            Some(written) => match default(written, ty) {
-                Some(default) => Some(default),
-                None => {
-                    errors.push(GraphError::file(format!(
-                        "input `{input}`: its default `{written}` isn't a {ty} (`//= 0.5`, `//= [1.0, 0.0, 0.0]`, or a stage input: `//= world_normal`)"
-                    )));
-                    None
-                }
-            },
-        };
-        inputs.push(FunctionInput { name: input, ty, default });
+    let arguments = function.arguments.iter().enumerate().skip(first);
+    arguments.filter_map(|(i, argument)| input(module, argument, outline, i, errors)).collect()
+}
+
+/// Argument `i` as an input. `None`: of a type that can't be one.
+fn input(module: &naga::Module, argument: &naga::FunctionArgument, outline: &Outline, i: usize, errors: &mut Vec<GraphError>) -> Option<FunctionInput> {
+    let input = argument.name.clone().unwrap_or_default();
+    let Some(ty) = value_type(&module.types[argument.ty].inner) else {
+        errors.push(GraphError::file(format!("input `{input}`: {VALUES}, or a texture_2d<f32>")));
+        return None;
+    };
+    let default = match outline.defaults.get(i).and_then(Option::as_deref) {
+        None => None,
+        Some(written) => match default(written, ty) {
+            Some(default) => Some(default),
+            None => {
+                errors.push(GraphError::file(format!(
+                    "input `{input}`: its default `{written}` isn't a {ty} (`//= 0.5`, `//= [1.0, 0.0, 0.0]`, or a stage input: `//= world_normal`)"
+                )));
+                None
+            }
+        },
+    };
+    Some(FunctionInput { name: input, ty, default })
+}
+
+/// A track's default: its keys, or one value it always has.
+fn track_default(written: &str) -> Result<Vec<Key>, String> {
+    #[derive(serde::Deserialize)]
+    #[serde(untagged)]
+    enum Default {
+        Always(okami_animation::Value),
+        Keys(Vec<Key>),
     }
-    inputs
+    #[derive(serde::Deserialize)]
+    struct Written {
+        x: Default,
+    }
+    match toml::from_str::<Written>(&format!("x = {written}")) {
+        Ok(Written { x: Default::Always(value) }) => Ok(vec![Key::new(0.0, value, Interpolation::default())]),
+        Ok(Written { x: Default::Keys(keys) }) => Ok(keys),
+        Err(_) => Err("a value (`//= 1.0`), or keys (`//= [{ time = 0.0, value = 1.0 }, { time = 1.0, value = 0.0 }]`)".into()),
+    }
 }
 
 /// Read `text`, the file whose function is called `name` (the file's name
@@ -191,7 +258,7 @@ pub(super) fn parse(name: &str, text: &str) -> Result<FunctionGraph, Vec<GraphEr
     let tokens = tokens(&text);
     let outline = Outline::of(&text, &tokens, name).map_err(|(at, message)| one(format!("line {}: {message}", line(&text, at))))?;
 
-    let module = check(&text).map_err(one)?;
+    let module = check_with(&text, &format!("{DECLARED}{LIGHT_HELPERS}{SAMPLE}")).map_err(one)?;
 
     let Some((_, function)) = module.functions.iter().find(|(_, f)| f.name.as_deref() == Some(name)) else {
         return Err(one(format!("no `fn {name}`: the function called is the one named as the file")));
@@ -220,11 +287,21 @@ pub(super) fn parse(name: &str, text: &str) -> Result<FunctionGraph, Vec<GraphEr
         return Err(errors);
     }
 
+    // In a shader, each texture comes with its sampler.
+    let shader = with_samplers(&text, &tokens, &module).map_err(|(at, message)| one(format!("line {}: {message}", line(&text, at))))?;
     let suffix = suffix(&text);
+    let suffixed = if shader == text {
+        outline.renamed(&text, &tokens, &suffix)
+    } else {
+        check(&shader).map_err(one)?;
+        let tokens = self::tokens(&shader);
+        let outline = Outline::of(&shader, &tokens, name).map_err(|(at, message)| one(format!("line {}: {message}", line(&shader, at))))?;
+        outline.renamed(&shader, &tokens, &suffix)
+    };
     let uses = |names: &[&str]| tokens.iter().any(|t| t.kind == Kind::Name && names.contains(&&text[t.start..t.end]));
     let wgsl = WgslFunction {
         name: format!("{name}{suffix}"),
-        text: outline.renamed(&text, &tokens, &suffix),
+        text: suffixed,
         source: text.clone(),
         cpu: None,
         returns_struct,
@@ -243,8 +320,89 @@ pub(super) fn parse(name: &str, text: &str) -> Result<FunctionGraph, Vec<GraphEr
     })
 }
 
-/// `text` read and checked by naga, with what a function may use. An error
-/// has its line.
+/// `okami_sample` as a function's file calls it: the sampler is the
+/// compiler's to add ([`with_samplers`]).
+const SAMPLE: &str = "
+fn okami_sample(image: texture_2d<f32>, uv: vec2<f32>) -> vec4<f32> { return textureSample(image, material_sampler, uv); }
+";
+
+/// The parameter a function in a shader has after its texture `texture`.
+pub(super) fn sampler_of(texture: &str) -> String {
+    format!("okami_sampler_{texture}")
+}
+
+/// `text` as it goes into a shader, where each texture has a sampler (by its
+/// parameter's `filter`): after every texture parameter one for its sampler,
+/// given along wherever the texture is given to `okami_sample` or to another
+/// of the file's functions. `material_sampler`, after a texture (WGSL's own
+/// `textureSample(map, material_sampler, uv)`), is that texture's. No line
+/// is added. An `Err` is where, and what's wrong.
+fn with_samplers(text: &str, tokens: &[Token], module: &naga::Module) -> Result<String, (usize, String)> {
+    // The file's functions' texture parameters.
+    let textures: HashMap<&str, HashSet<&str>> = module
+        .functions
+        .iter()
+        .filter_map(|(_, f)| {
+            let is_texture = |a: &&naga::FunctionArgument| value_type(&module.types[a.ty].inner) == Some(Type::Texture);
+            let names = f.arguments.iter().filter(is_texture).filter_map(|a| a.name.as_deref()).collect();
+            Some((f.name.as_deref()?, names))
+        })
+        .collect();
+    let code: Vec<Token> = tokens.iter().filter(|t| t.kind != Kind::Note).copied().collect();
+    let word = |i: usize| code.get(i).map_or("", |t| &text[t.start..t.end]);
+    let mut out = String::with_capacity(text.len() + 256);
+    let mut kept = 0;
+    // The function we're in: its textures, and whether it's its parameters.
+    let (mut own, mut header) = (HashSet::new(), false);
+    // The texture parameter whose type is being read.
+    let mut declared = None;
+    // What each open `(` calls.
+    let mut calls: Vec<&str> = Vec::new();
+    for (i, token) in code.iter().enumerate() {
+        let before = if i > 0 { word(i - 1) } else { "" };
+        match word(i) {
+            "fn" => (own, header) = (textures.get(word(i + 1)).cloned().unwrap_or_default(), true),
+            "(" => calls.push(before),
+            ":" if header && calls.len() == 1 && own.contains(before) => declared = Some(before),
+            mark @ ("," | ")") => {
+                if calls.len() == 1
+                    && let Some(texture) = declared.take()
+                {
+                    out += &text[kept..token.start];
+                    out += &format!(", {}: sampler", sampler_of(texture));
+                    kept = token.start;
+                }
+                if mark == ")" {
+                    calls.pop();
+                    header &= !calls.is_empty();
+                }
+            }
+            "material_sampler" => {
+                let texture = if before == "," && i > 1 { word(i - 2) } else { "" };
+                if !own.contains(texture) {
+                    return Err((token.start, "`material_sampler` goes right after a texture parameter: `textureSample(map, material_sampler, uv)`".into()));
+                }
+                out += &text[kept..token.start];
+                out += &sampler_of(texture);
+                kept = token.end;
+            }
+            name if !header && own.contains(name) && matches!(before, "(" | ",") && matches!(word(i + 1), "," | ")") => {
+                let given_along = |called: &&str| textures.get(*called).is_some_and(|t| !t.is_empty());
+                if calls.last().is_some_and(given_along) {
+                    out += &text[kept..token.end];
+                    out += &format!(", {}", sampler_of(name));
+                    kept = token.end;
+                }
+            }
+            _ => {}
+        }
+    }
+    out += &text[kept..];
+    Ok(out)
+}
+
+/// `text`, as it goes into a shader, read and checked by naga, with what a
+/// function may use. An error has its line.
 pub(super) fn check(text: &str) -> Result<naga::Module, String> {
     check_with(text, &format!("{DECLARED}{LIGHT_HELPERS}{SAMPLE_HELPERS}"))
 }

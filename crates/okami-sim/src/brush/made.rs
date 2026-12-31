@@ -13,7 +13,7 @@ use okami_block::{
     Block, In, InterfaceKind, Io, Mark, Marked, Merge, MergeMode, Out, Phase, PortType, Ports, Registrar, Unlinked,
 };
 use okami_visual::Transform;
-use okami_ecs::{Component, Despawn, DynamicStore, DynamicValue, Entity, Parent, Query, Spawn, Store};
+use okami_ecs::{Component, Despawn, DynamicStore, DynamicValue, Entity, Parent, EvenDisabled, Query, Spawn, Store};
 use serde::{Deserialize, Serialize};
 
 use crate::csg::Faces;
@@ -337,9 +337,9 @@ pub struct BrushSpawner {
     #[input(merge = Drain, take)]
     pub made: In<BrushOutputs>,
     #[input]
-    pub existing: In<Query<(BrushMade,)>>,
+    pub existing: In<Query<EvenDisabled<(BrushMade,)>>>,
     #[input]
-    pub overrides: In<Query<(BrushOverride, Parent)>>,
+    pub overrides: In<Query<EvenDisabled<(BrushOverride, Parent)>>>,
     #[output(initial = Spawn::derived())]
     pub spawn: Out<Spawn>,
     #[output(initial = Despawn::derived())]

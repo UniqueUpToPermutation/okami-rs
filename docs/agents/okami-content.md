@@ -8,7 +8,7 @@ library and the `okami-content-builder` executable (`src/bin/`).
 
 - **The importers are in okami-asset** (`okami_asset::import`, owner
   2026-12-03, render-blocks.md V5): `Importer`, `ContentError`, `ktx`,
-  `TextureImporter`, `FontImporter`, `import::<I>()`; re-exported here
+  `TextureImporter`, `FontImporter`, `SoundImporter`, `import::<I>()`; re-exported here
   (`okami_content::font::build_atlas` still works). See
   [okami-asset.md](okami-asset.md).
 - `importer.rs`: `Importers` around okami-asset's `Importer` (`Params`, `Asset`, `KIND`, `CONFIG` = the
@@ -23,7 +23,8 @@ library and the `okami-content-builder` executable (`src/bin/`).
   generated texture, material and mesh is an output of one,
   scene-generators.md), scene (`okami_ecs::PrefabImporter`: content depends on
   okami-ecs for it); `add::<I>()`). `AnyImporter::handles(file_name)`
-  matches a **name suffix** (`okami_asset::import::handles`), so an
+  matches a **name suffix** (`okami_asset::import::handles`; of several, the
+  longest: `a.heightmap.png` is a heightmap, not a texture: `plan::handled_by`), so an
   extension may have several parts (`gen.toml`).
   `AnyImporter::hosted(file_name, bytes)` (`Importer::HOSTED_IN` +
   `hosted`): another kind's file holding sources of this one, a scene's

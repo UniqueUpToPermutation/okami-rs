@@ -12,13 +12,16 @@ pub mod font;
 pub mod generator;
 pub mod gltf;
 pub mod ktx;
+pub mod heightmap;
 pub mod material;
 pub mod mesh;
 mod params;
 pub mod particles;
 pub mod shader;
 pub mod skeleton;
+pub mod sound;
 pub mod texture;
+mod unsaved;
 
 use std::path::{Component, Path, PathBuf};
 
@@ -32,13 +35,16 @@ pub use context::LoadContext;
 pub use font::{FontImporter, FontParams};
 pub use generator::{Built, GeneratorBuild, GeneratorImporter, GeneratorParams, Generators};
 pub use gltf::{GltfImporter, GltfParams, Model};
+pub use heightmap::{HeightmapImporter, HeightmapParams};
 pub use material::{MaterialImporter, MaterialParams};
 pub use mesh::{MeshImporter, MeshParams};
 pub use params::{apply_overrides, params_for};
 pub use particles::{ParticlesImporter, ParticlesParams};
 pub use shader::{ShaderImporter, ShaderParams};
 pub use skeleton::{SkeletonImporter, SkeletonParams};
+pub use sound::{SoundImporter, SoundParams};
 pub use texture::{TextureImporter, TextureParams};
+pub use unsaved::{Unsaved, UnsavedFolder};
 
 /// Anything that can go wrong compiling or loading content.
 #[derive(Debug, thiserror::Error)]
@@ -230,9 +236,13 @@ pub fn is_scene(file_name: &str) -> bool {
 
 /// Whether `file_name` ends in `.` and one of `extensions`, case ignored.
 pub fn has_extension(file_name: &str, extensions: &[&str]) -> bool {
-    let name = file_name.to_ascii_lowercase();
+    // By bytes, copying nothing: a behaviour setting a component's field comes by here every step.
+    let name = file_name.as_bytes();
     extensions.iter().any(|ext| {
-        name.strip_suffix(&ext.to_ascii_lowercase()).is_some_and(|stem| stem.len() > 1 && stem.ends_with('.'))
+        name.len().checked_sub(ext.len()).is_some_and(|at| {
+            let (stem, end) = name.split_at(at);
+            end.eq_ignore_ascii_case(ext.as_bytes()) && stem.len() > 1 && stem.ends_with(b".")
+        })
     })
 }
 
@@ -297,9 +307,8 @@ pub fn load_file<I: Importer>(
         })?;
         return I::load(&bytes, cx);
     }
-    let file = root.join(path);
-    let source = std::fs::read(&file).map_err(ContentError::io(&file))?;
-    let compile = CompileContext::new(root);
+    let source = cx.unsaved().read(root, path)?;
+    let compile = CompileContext::new(root).with_unsaved(cx.unsaved().clone());
     // Generators are compiled as such, whatever is loaded from them.
     let compiled = if reads_generators(path, part, I::KIND) && I::KIND != GeneratorImporter::KIND {
         GeneratorImporter::compile_in(&source, &GeneratorParams::default(), &compile)?

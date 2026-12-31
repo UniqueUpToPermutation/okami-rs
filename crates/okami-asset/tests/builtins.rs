@@ -146,6 +146,33 @@ fn hash_and_noise_stay_in_range_and_meet_the_grid() {
     assert!(close(call("op = \"engine:functions/noise\", p = \"uv\"", "gradient", &corner).as_f32(), 0.0));
 }
 
+/// Whole numbers, as noise's cells are, and points closer than 1: evenly over
+/// 0..1, neighbours unrelated.
+#[test]
+fn a_hash_looks_random() {
+    use okami_asset::functions::engine::hash2;
+    const SIDE: usize = 128;
+    for scale in [1.0, 1.0 / SIDE as f32] {
+        let at = |i: usize| hash2((Vec2::new((i % SIDE) as f32, (i / SIDE) as f32) - 64.0) * scale);
+        let all: Vec<Vec2> = (0..SIDE * SIDE).map(at).collect();
+        let related = |pairs: Vec<(f32, f32)>| {
+            pairs.iter().map(|(a, b)| (a - 0.5) * (b - 0.5)).sum::<f32>() / pairs.len() as f32 * 12.0
+        };
+        for part in 0..2 {
+            let mut tenths = [0; 10];
+            all.iter().for_each(|h| tenths[(h[part] * 10.0) as usize] += 1);
+            assert!(tenths.iter().all(|n| (1450..1830).contains(n)), "{scale}: {tenths:?}");
+            for (step, way) in [(1, "across"), (SIDE, "down"), (SIDE + 1, "both")] {
+                let by = related(all.iter().zip(&all[step..]).map(|(a, b)| (a[part], b[part])).collect());
+                assert!(by.abs() < 0.04, "{scale}, {way}: {by}");
+            }
+        }
+        let by = related(all.iter().map(|h| (h.x, h.y)).collect());
+        assert!(by.abs() < 0.04, "{scale}, a pair: {by}");
+    }
+    assert_eq!(hash2(Vec2::new(-0.0, 3.0)), hash2(Vec2::new(0.0, 3.0)));
+}
+
 #[test]
 fn a_normal_map_tilts_the_normal_along_the_tangents() {
     // A quad facing +Z, u growing along +X and v along -Y (image rows run

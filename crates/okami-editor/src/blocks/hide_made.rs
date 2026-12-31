@@ -139,7 +139,7 @@ impl Block for HideMade {
             }
             let wanted = objects.contains(&made.grid);
             match (wanted, now.is_some()) {
-                (true, false) => hidden.set(entity, Hidden),
+                (true, false) => hidden.set(entity, Hidden {}),
                 (false, true) if roots.contains(&parents.view().scene_of(entity)) => hidden.remove(entity),
                 _ => {}
             }

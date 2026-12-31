@@ -20,7 +20,7 @@
 use std::collections::HashMap;
 
 use okami_asset::{AssetKey, Material, Resource};
-use okami_ecs::{Component, ComponentError, ComponentRegistry, DatabaseDelta, Query, Shown, WorldTransform};
+use okami_ecs::{Component, ComponentError, ComponentRegistry, DatabaseDelta, EvenDisabled, Query, Shown, WorldTransform};
 use glam::Vec4;
 
 use crate::{
@@ -30,15 +30,12 @@ use crate::{
     skinned_mesh::SkinnedDraw,
     sprite::SpriteDraw,
     static_mesh::MeshDraw,
+    terrain::Terrain,
     text::TextDraw,
 };
 
 // ---- components ------------------------------------------------------------------
 
-impl Component for MeshDraw {}
-impl Component for SkinnedDraw {}
-impl Component for SpriteDraw {}
-impl Component for TextDraw {}
 
 /// A skinned mesh's pose: the *local* transform of each joint, in skeleton
 /// order (start from the skeleton's
@@ -128,13 +125,12 @@ impl From<TextString> for TextFile {
 ///
 /// In a scene file: `[entity.SortOffset]` with `towards_camera = -5.0` (in
 /// world units; below 0: drawn earlier, as if farther away).
-#[derive(Debug, Clone, Copy, Default, PartialEq, serde::Deserialize, serde::Serialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, serde::Deserialize, serde::Serialize, okami_ecs::Component)]
 #[serde(default, deny_unknown_fields)]
 pub struct SortOffset {
     pub towards_camera: f32,
 }
 
-impl Component for SortOffset {}
 
 /// Colours' default in scene files.
 pub(crate) fn white() -> glam::Vec4 {
@@ -142,8 +138,8 @@ pub(crate) fn white() -> glam::Vec4 {
 }
 
 /// Register the scene's components that scene files can hold
-/// (`MeshDraw`, `SkinnedDraw`, `SpriteDraw`, `TextDraw`, `TextString`, `ParticleEmitter`,
-/// `Pose`, `Camera`, `CullCamera`, `Sky`, `SortOffset`, `Layer`, `LayerCamera`, `PostProcess`, `EditorIcon`) in `registry`, under their type names. [`register`](crate::register)
+/// (`MeshDraw`, `SkinnedDraw`, `SpriteDraw`, `TextDraw`, `TextString`, `ParticleEmitter`, `Terrain`,
+/// `Pose`, `Camera`, `CullCamera`, `Sky`, `SortOffset`, `Layer`, `LayerCamera`, `PostProcess`, `RenderProfile`, `EditorIcon`) in `registry`, under their type names. [`register`](crate::register)
 /// does it for the global one.
 pub fn register_components(registry: &mut ComponentRegistry) -> Result<(), ComponentError> {
     registry.add::<MeshDraw>("MeshDraw")?;
@@ -151,6 +147,7 @@ pub fn register_components(registry: &mut ComponentRegistry) -> Result<(), Compo
     registry.add::<SpriteDraw>("SpriteDraw")?;
     registry.add::<TextDraw>("TextDraw")?;
     registry.add::<ParticleEmitter>("ParticleEmitter")?;
+    registry.add::<Terrain>("Terrain")?;
     registry.add::<TextString>("TextString")?;
     registry.add::<Pose>("Pose")?;
     registry.add_state::<InstanceValues>("InstanceValues")?;
@@ -163,18 +160,20 @@ pub fn register_components(registry: &mut ComponentRegistry) -> Result<(), Compo
     registry.add_with_defaults::<Layer>("Layer")?;
     registry.add_with_defaults::<LayerCamera>("LayerCamera")?;
     registry.add_with_defaults::<crate::PostProcess>("PostProcess")?;
+    registry.add_with_defaults::<crate::RenderProfile>("RenderProfile")?;
     registry.add_with_defaults::<EditorIcon>("EditorIcon")?;
     registry.set_icons(&[
         // As the asset browser shows what they draw.
         ("MeshDraw", "symbol-structure"),
         ("SpriteDraw", "file-media"),
         ("ParticleEmitter", "sparkle"),
+        ("Terrain", "globe"),
         ("SkinnedDraw", "robot"),
         ("Pose", "type-hierarchy"),
         ("TextDraw", "text-size"),
         ("TextString", "symbol-string"),
         ("Camera", "device-camera-video"),
-        ("CullCamera", "eye-closed"),
+        ("CullCamera", "exclude"),
         ("Sky", "cloud"),
         ("Light", "lightbulb"),
         ("Ambient", "color-mode"),
@@ -183,6 +182,7 @@ pub fn register_components(registry: &mut ComponentRegistry) -> Result<(), Compo
         ("LayerCamera", "device-camera"),
         ("SortOffset", "sort-precedence"),
         ("PostProcess", "wand"),
+        ("RenderProfile", "settings"),
     ])?;
     // What editors show for fields a file leaves out (the asset fields
     // have none): as the types' `Deserialize` fills them in
@@ -219,6 +219,7 @@ const DRAW_DEFAULTS: &[(&str, &str)] = &[
         "size = [1.0, 1.0]\nanchor = [0.5, 0.5]\nspin = 0.0\nuv_rect = [0.0, 0.0, 1.0, 1.0]\ncolor = [1.0, 1.0, 1.0, 1.0]\nbillboard = \"fixed\"",
     ),
     ("TextDraw", "color = [1.0, 1.0, 1.0, 1.0]\nsize = 1.0\nalign = \"left\""),
+    ("Terrain", "size = [1000.0, 1000.0]\nheight = 100.0\ndetail = 1.0"),
 ];
 
 impl TextString {
@@ -237,7 +238,19 @@ impl TextString {
     }
 }
 
-impl Component for TextString {}
+/// In a file it's a table with a `text`.
+impl Component for TextString {
+    fn has_field(name: &str) -> bool {
+        name == "text"
+    }
+    fn set_text(&mut self, name: &str, text: &str) -> Result<(), okami_ecs::FieldError> {
+        if name != "text" {
+            return Err(okami_ecs::FieldError::Unknown);
+        }
+        self.set(text);
+        Ok(())
+    }
+}
 
 /// An object's `struct Instance` field values, set by name. Fields never
 /// set are 0.
@@ -357,7 +370,7 @@ pub enum TimeFrom {
 /// everything (once it has a backend). The first entity's with one.
 ///
 /// In a scene file: `[entity.Sky]` with `material = "..."`.
-#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize, okami_ecs::Component)]
 #[serde(deny_unknown_fields)]
 pub struct Sky {
     pub material: Resource<Material>,
@@ -369,7 +382,6 @@ impl Sky {
     }
 }
 
-impl Component for Sky {}
 
 /// Values set for materials' `struct Material` fields, by name (the rest
 /// use the materials' defaults). On the entity with [`RenderSceneGlobals`].
@@ -424,6 +436,8 @@ pub type RenderSet = (
     crate::View,
     okami_ecs::Disabled,
     okami_ecs::Hidden,
+    // A player nobody plays isn't drawn.
+    okami_ecs::PlayedBy,
     okami_ecs::Editing,
     CullCamera,
     Sky,
@@ -435,6 +449,8 @@ pub type RenderSet = (
     Layer,
     LayerCamera,
     crate::PostProcess,
+    Terrain,
+    crate::RenderProfile,
 );
 
 /// What changed in the scene since the previous frame: the message from
@@ -446,35 +462,40 @@ pub type RenderDelta = DatabaseDelta<RenderSet>;
 //
 // What moves or fades is read as it's `Shown`: between a sim's last two ticks, if they're
 // fixed (docs/design/multiplayer.md §1). Else, and in any other world, as it is.
+// What's disabled is still seen, and through its cameras too.
 
 /// The scene-wide values (one match: the entity with them).
 pub type GlobalsQuery = Query<(Shown<RenderSceneGlobals>, Option<Shown<MaterialValues>>)>;
 /// Scenes' cameras, where their entities are, and which is chosen to look
 /// through ([`looked_through`](crate::looked_through)): not layers' own.
-pub type CameraQuery = Query<(Shown<Camera>, Option<Shown<WorldTransform>>, Option<crate::View>, okami_ecs::Without<LayerCamera>)>;
+pub type CameraQuery = Query<EvenDisabled<(Shown<Camera>, Option<Shown<WorldTransform>>, Option<crate::View>, okami_ecs::Without<LayerCamera>)>>;
 /// Layers' own cameras, and where their entities are.
-pub type LayerCameraQuery = Query<crate::layers::LayerCameraData>;
+pub type LayerCameraQuery = Query<EvenDisabled<crate::layers::LayerCameraData>>;
 /// Cameras culled from instead of the scene's (the first is used).
-pub type CullCameraQuery = Query<(CullCamera, Option<Shown<WorldTransform>>)>;
+pub type CullCameraQuery = Query<EvenDisabled<(CullCamera, Option<Shown<WorldTransform>>)>>;
 /// Skies (the first is drawn).
-pub type SkyQuery = Query<(Sky,)>;
+pub type SkyQuery = Query<EvenDisabled<(Sky,)>>;
+/// The render profiles scenes ask for (a scene's first is used).
+pub type ProfileQuery = Query<EvenDisabled<(crate::RenderProfile,)>>;
 /// Ambient lights (the first is used).
-pub type AmbientQuery = Query<(Ambient,)>;
+pub type AmbientQuery = Query<EvenDisabled<(Ambient,)>>;
 /// Lights, where their entities are.
-pub type LightQuery = Query<(Light, Option<Shown<WorldTransform>>)>;
+pub type LightQuery = Query<EvenDisabled<(Light, Option<Shown<WorldTransform>>)>>;
 /// Static meshes.
-pub type MeshQuery = Query<(Shown<MeshDraw>, Option<Shown<WorldTransform>>, Option<Shown<InstanceValues>>)>;
+pub type MeshQuery = Query<EvenDisabled<(Shown<MeshDraw>, Option<Shown<WorldTransform>>, Option<Shown<InstanceValues>>)>>;
 /// What's moved in the transparent pass's order.
-pub type SortOffsetQuery = Query<(SortOffset,)>;
+pub type SortOffsetQuery = Query<EvenDisabled<(SortOffset,)>>;
 /// Skinned meshes.
 pub type SkinnedQuery =
-    Query<(Shown<SkinnedDraw>, Option<Shown<WorldTransform>>, Option<Shown<Pose>>, Option<Shown<InstanceValues>>)>;
+    Query<EvenDisabled<(Shown<SkinnedDraw>, Option<Shown<WorldTransform>>, Option<Shown<Pose>>, Option<Shown<InstanceValues>>)>>;
 /// Sprites.
-pub type SpriteQuery = Query<(Shown<SpriteDraw>, Option<Shown<WorldTransform>>, Option<Shown<InstanceValues>>)>;
+pub type SpriteQuery = Query<EvenDisabled<(Shown<SpriteDraw>, Option<Shown<WorldTransform>>, Option<Shown<InstanceValues>>)>>;
 /// What gives off particles.
-pub type EmitterQuery = Query<(ParticleEmitter, Option<Shown<WorldTransform>>, Option<Shown<InstanceValues>>)>;
+pub type EmitterQuery = Query<EvenDisabled<(ParticleEmitter, Option<Shown<WorldTransform>>, Option<Shown<InstanceValues>>)>>;
+/// The ground.
+pub type TerrainQuery = Query<EvenDisabled<(Terrain, Option<Shown<WorldTransform>>, Option<Shown<InstanceValues>>)>>;
 /// Texts (those that have a string).
-pub type TextQuery = Query<(Shown<TextDraw>, TextString, Option<Shown<WorldTransform>>, Option<Shown<InstanceValues>>)>;
+pub type TextQuery = Query<EvenDisabled<(Shown<TextDraw>, TextString, Option<Shown<WorldTransform>>, Option<Shown<InstanceValues>>)>>;
 
 #[cfg(test)]
 mod tests {
@@ -503,6 +524,14 @@ mod tests {
             let mesh = "mesh = \"a.mesh\"\nmaterial = \"a.material\"";
             assert_eq!(with("MeshDraw", mesh).try_into::<MeshDraw>().unwrap(), bare(mesh).try_into::<MeshDraw>().unwrap());
             let sprite = "material = \"a.material\"";
+            // One with a texture is written with it again, not with the material showing it.
+            for sprite in ["texture = \"a.png\"", ""] {
+                let read = bare(sprite).try_into::<SpriteDraw>().unwrap();
+                assert_eq!(with("SpriteDraw", sprite).try_into::<SpriteDraw>().unwrap(), read);
+                let written = toml::Value::try_from(&read).unwrap();
+                assert_eq!((written.get("texture").and_then(|t| t.as_str()), written.get("material")), ((!sprite.is_empty()).then_some("a.png"), None));
+                assert_eq!(written.try_into::<SpriteDraw>().unwrap(), read);
+            }
             assert_eq!(with("SpriteDraw", sprite).try_into::<SpriteDraw>().unwrap(), bare(sprite).try_into::<SpriteDraw>().unwrap());
             let embers = "particles = \"embers.particles.toml\"\nvalues = { lift = 2, tint = [1.0, 0.5, 0.0] }";
             let emitter = bare(embers).try_into::<ParticleEmitter>().unwrap();

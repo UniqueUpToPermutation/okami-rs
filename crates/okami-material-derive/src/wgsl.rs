@@ -1,6 +1,5 @@
 //! Rust, a small part of it, as WGSL. A macro sees no types, so nothing
-//! here depends on one: what would (`x.powf(y)`, integers' methods) is
-//! refused, and the maths in scope (`okami_asset::functions::math`) has
+//! here depends on one: what would (`x.powf(y)`) is refused, and the maths in scope (`okami_asset::functions::math`) has
 //! WGSL's own names and types, so what Rust accepts, WGSL does too.
 
 use std::collections::{BTreeMap, HashSet};
@@ -222,11 +221,14 @@ impl<'n> Code<'n> {
                 let Some(op) = operator(&b.op) else {
                     return Err(Error::new_spanned(b.op, "not an operator WGSL has here"));
                 };
-                // `a && b || c` needs its parentheses in WGSL.
+                // `a && b || c` needs its parentheses in WGSL, and so does
+                // `a ^ b >> c`.
                 let mut side = |e: &Expr| -> Result<String> {
                     let text = self.expr(e)?;
                     let logic = |op: &BinOp| matches!(op, BinOp::And(_) | BinOp::Or(_));
-                    let mixed = matches!(e, Expr::Binary(inner) if logic(&inner.op) && logic(&b.op) && operator(&inner.op) != Some(op));
+                    let bits = |op: &BinOp| matches!(op, BinOp::BitXor(_) | BinOp::Shr(_));
+                    let mixed = matches!(e, Expr::Binary(inner) if operator(&inner.op) != Some(op)
+                        && (logic(&inner.op) && logic(&b.op) || bits(&inner.op) || bits(&b.op)));
                     Ok(if mixed { format!("({text})") } else { text })
                 };
                 format!("{} {op} {}", side(&b.left)?, side(&b.right)?)
@@ -238,6 +240,11 @@ impl<'n> Code<'n> {
             },
             Expr::MethodCall(m) => {
                 let name = m.method.to_string();
+                // Whole numbers wrap round in WGSL as it is; Rust has to be told.
+                if let ("wrapping_add" | "wrapping_mul", [by]) = (name.as_str(), &*m.args.iter().collect::<Vec<_>>()) {
+                    let op = if name == "wrapping_add" { "+" } else { "*" };
+                    return Ok(format!("(({}) {op} ({}))", self.expr(&m.receiver)?, self.expr(by)?));
+                }
                 let swizzle = (2..=4).contains(&name.len()) && name.chars().all(|c| "xyzw".contains(c));
                 if !swizzle || !m.args.is_empty() {
                     return Err(Error::new_spanned(
@@ -328,6 +335,7 @@ impl<'n> Code<'n> {
             }
             return match name.as_str() {
                 "vec2" | "vec3" | "vec4" => Ok(format!("{name}<f32>")),
+                "bits" => Ok("bitcast<u32>".into()),
                 _ if BUILTIN.contains(&name.as_str()) => Ok(name),
                 _ => Err(Error::new_spanned(path, format!("no function `{name}` in this module, nor in `functions::math`"))),
             };
@@ -389,6 +397,8 @@ fn operator(op: &BinOp) -> Option<&'static str> {
         BinOp::Le(_) => "<=",
         BinOp::Gt(_) => ">",
         BinOp::Ge(_) => ">=",
+        BinOp::BitXor(_) => "^",
+        BinOp::Shr(_) => ">>",
         _ => return None,
     })
 }
@@ -399,6 +409,7 @@ fn assigns(op: &BinOp) -> Option<&'static str> {
         BinOp::SubAssign(_) => "-=",
         BinOp::MulAssign(_) => "*=",
         BinOp::DivAssign(_) => "/=",
+        BinOp::BitXorAssign(_) => "^=",
         _ => return None,
     })
 }
@@ -428,6 +439,8 @@ mod tests {
         assert_eq!(body("if x < 1.0 { x } else { -x }").unwrap(), "    return select(-x, x, x < 1.0);\n");
         assert_eq!(body("Pair { b: x, a: 1.0 }").unwrap(), "    return Pair(1.0, x);\n", "in the struct's order");
         assert_eq!(body("x < 1.0 && x > 0.0 || x == 2.0").unwrap(), "    return (x < 1.0 && x > 0.0) || x == 2.0;\n");
+        assert_eq!(body("(bits(x) ^ bits(x) >> 16u32) as f32").unwrap(), "    return f32((bitcast<u32>(x) ^ (bitcast<u32>(x) >> 16u)));\n");
+        assert_eq!(body("half(x).wrapping_mul(3).wrapping_add(K)").unwrap(), "    return ((((half(x)) * (3))) + (K));\n");
         assert_eq!(body("x * TAU").unwrap(), "    return x * 6.2831855;\n");
     }
 

@@ -12,10 +12,10 @@ use okami_behaviour::{
     Arg, BehaviourEnum, SignalName, Value,
     catalogue::{self, NodeKind, OpInfo},
 };
-use okami_ecs::{Component, ComponentRegistry, DynamicValue, Entity};
+use okami_ecs::{Children, Component, ComponentRegistry, DynamicValue, Entity};
 use okami_geometry::Ray;
 
-use crate::{ALL_LAYERS, Click, MultiplayerMode, MultiplayerRequest, Collision, NavIndex, NavAlgorithm, NavCosts, NavSearch, NavStep, SceneCollision, navigation::NavCostsFn, behaviours::View, Multiplayer, rust_behaviours::{self, Kind, Of, RustBehaviour}};
+use crate::{ALL_LAYERS, Click, MultiplayerMode, MultiplayerRequest, Collision, NavIndex, NavAlgorithm, NavCosts, NavSearch, NavStep, RayHit, SceneCollision, navigation::NavCostsFn, behaviours::View, Multiplayer, rust_behaviours::{self, Kind, Of, RustBehaviour}};
 
 /// How far `raycast` looks.
 const FAR: f32 = 1.0e6;
@@ -39,6 +39,11 @@ impl<'a> BlockContext<'a> {
 
     pub fn parent(&self, entity: Entity) -> Option<Entity> {
         self.world.parent(entity)
+    }
+
+    /// Its children, those that are disabled too.
+    pub fn children(&self, entity: Entity) -> impl Iterator<Item = Entity> + 'a {
+        self.get::<Children>(entity).into_iter().flat_map(|children| children.iter())
     }
 
     /// The first child of `entity` tagged `tag`.
@@ -69,8 +74,12 @@ impl<'a> BlockContext<'a> {
 
     /// What's clicked: the first collider of this entity's scene that `click` meets, whose it is.
     pub fn clicked(&self, click: &Click) -> Option<Entity> {
-        let ray = Ray::new(click.origin, click.direction);
-        self.scene_collision().raycast(ray, FAR, ALL_LAYERS).map(|hit| hit.entity)
+        self.raycast(click.origin, click.direction).map(|hit| hit.entity)
+    }
+
+    /// The first collider of this entity's scene that a ray meets, however far.
+    pub fn raycast(&self, origin: Vec3, direction: Vec3) -> Option<RayHit> {
+        self.scene_collision().raycast(Ray::new(origin, direction), FAR, ALL_LAYERS)
     }
 
     /// An entity's `Transform`: translation, rotation, scale.
@@ -134,6 +143,13 @@ impl<'a> BlockContext<'a> {
     /// program only watches.
     pub fn own_player(&self) -> Option<Entity> {
         self.world.own_player(self.scene_of(self.me))
+    }
+
+    /// Whether the keys and mouse here reach `entity`
+    /// ([`World::is_controlled_here`](okami_ecs::World::is_controlled_here)): alone, always; among
+    /// several players, not what's another's.
+    pub fn is_controlled_here(&self, entity: Entity) -> bool {
+        self.world.behaviours.world().is_some_and(|w| w.is_controlled_here(entity))
     }
 
     /// The collision world, to ask what's where, every scene's.
@@ -512,7 +528,7 @@ fn own_player(cx: &BlockContext<'_>, _: &BlockArgs<'_>) -> Vec<Value<Entity>> {
 /// rest none.
 fn raycast(cx: &BlockContext<'_>, args: &BlockArgs<'_>) -> Vec<Value<Entity>> {
     let ray = args.vec3("origin").zip(args.vec3("direction"));
-    match ray.and_then(|(origin, direction)| cx.scene_collision().raycast(Ray::new(origin, direction), FAR, ALL_LAYERS)) {
+    match ray.and_then(|(origin, direction)| cx.raycast(origin, direction)) {
         Some(hit) => vec![
             Value::Bool(true),
             Value::Vec3(hit.point),

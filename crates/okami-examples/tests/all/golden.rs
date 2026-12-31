@@ -124,6 +124,11 @@ fn first_person() {
 }
 
 #[test]
+fn terrain() {
+    assert_golden("terrain", okami_examples::terrain::game);
+}
+
+#[test]
 fn post() {
     assert_golden("post", okami_examples::post::game);
 }
@@ -146,6 +151,11 @@ fn signals() {
 #[test]
 fn sky() {
     assert_golden("sky", okami_examples::sky::game);
+}
+
+#[test]
+fn sounds() {
+    assert_golden("sounds", okami_examples::sounds::game);
 }
 
 #[test]

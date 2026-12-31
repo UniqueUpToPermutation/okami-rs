@@ -10,6 +10,8 @@ license.workspace = true
 okami-behaviour-derive.workspace = true
 # The keys `on_key` names.
 okami-core.workspace = true
+# A run's own lists live in the caller's scratch memory.
+bumpalo.workspace = true
 # Vectors and rotations, the workspace's math (builds for WebAssembly).
 glam.workspace = true
 # A run that waits goes to others playing with its timeline.

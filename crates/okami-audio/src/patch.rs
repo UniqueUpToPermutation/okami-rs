@@ -2,6 +2,7 @@
 //!
 //! ```text
 //! audio  Audio        the workstream's root: links the patch to the output
+//! ├─ sounds ReceiveSounds  what the game says is playing, for the patch's `Sounds` nodes
 //! ├─ patch  Patch     data-defined (design §6) from a PatchSpec: the nodes
 //! └─ output AudioOut  what the device plays; sums everything linked to it
 //! ```
@@ -13,7 +14,7 @@ use okami_block::{Block, BlockId, Child, InterfaceId, Key, LinkError, Linker, Po
 
 use crate::{
     AudioConfig, NodeDesc,
-    blocks::{AudioOut, Delay, Gain, LowPass},
+    blocks::{AudioOut, BusSounds, Delay, Gain, LowPass, ReceiveSounds},
 };
 
 /// One end of a wire.
@@ -47,6 +48,8 @@ pub(crate) struct Audio {
     /// Node interfaces wired to the speakers (taken out of the spec: the
     /// patch doesn't own the output).
     speakers: Vec<Endpoint>,
+    #[child]
+    pub sounds: Child<ReceiveSounds>,
     #[child(init = Patch::new(self.config, std::mem::take(&mut self.spec)))]
     pub patch: Child<Patch>,
     #[child(init = AudioOut::new(self.config))]
@@ -58,7 +61,7 @@ impl Audio {
         let (speakers, wires) = spec.wires.into_iter().partition(|(_, to)| *to == Endpoint::Speakers);
         spec.wires = wires;
         let speakers = speakers.into_iter().map(|(from, _)| from).collect();
-        Self { config, spec, speakers, patch: Child::default(), output: Child::default() }
+        Self { config, spec, speakers, sounds: Child::default(), patch: Child::default(), output: Child::default() }
     }
 }
 
@@ -99,6 +102,7 @@ impl Block for Patch {
             match desc {
                 #[cfg(test)]
                 NodeDesc::Constant => drop(r.child_with_id(id, label, crate::tests::Constant::new([0.5, 0.5]))),
+                NodeDesc::Sounds { bus, listener } => drop(r.child_with_id(id, label, BusSounds::new(config, bus, listener))),
                 NodeDesc::Gain => drop(r.child_with_id(id, label, Gain::new(config))),
                 NodeDesc::LowPass => drop(r.child_with_id(id, label, LowPass::new(config))),
                 NodeDesc::Delay => drop(r.child_with_id(id, label, Delay::new(config))),

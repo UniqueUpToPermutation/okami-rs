@@ -26,7 +26,7 @@ about the ECS.
 ## Engine and projects
 
 Projects (Cargo workspaces with `config/`, `content/`, `crates/`) run on
-`okami-engine`: modules named in `config/engine.toml` configure one shared
+`okami-engine`: modules named in `config/engine.toml` (the renderer's and the audio's settings beside it, `render.toml` and `audio.toml`) configure one shared
 block `Engine`; each scheduled workstream gets a thread. See
 [design/engine.md](../design/engine.md).
 

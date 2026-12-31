@@ -72,7 +72,11 @@ OKAMI_PREVIEW_OUT=/some/dir cargo test --workspace --test preview   # and save e
   material compiled here (so an edit to either shows), and mailed again
   under the same key; the values set are its emitter's. A live preview
   goes by the renderer's clock (`new_beside`); one stepped by hand by the
-  time it's given (`plays_for`: how long until it's in full flow).
+  time it's given (`plays_for`: how long until it's in full flow). A
+  variable of its functions (`Show`'s node, `update/<id>@<time>`) is
+  compiled in (`ParticlesImporter::seeing`) and drawn with
+  `value.material`, dots; `okami_low` and `okami_high` (`SEEN_RANGE`), set
+  as parameters are, are black and white.
 - **Backpressure:** at most two frames are in flight (sent, or being
   encoded, and not yet acknowledged with `frame`): with one, each frame
   would wait out the round trip to the view. At most 60 a second, on a
@@ -86,6 +90,17 @@ OKAMI_PREVIEW_OUT=/some/dir cargo test --workspace --test preview   # and save e
   screen's two a point), and `Previews` resizes the tab's target to that
   as its next frame is asked for, when none is being drawn or read back.
   From 16 to 2048 a side; 512 until told.
+- **Unsaved files** (`unsaved { files }`: path → text, every one there is):
+  what an editor has is shown before Ctrl+S, whatever it's in: the generator
+  file, a function (`.wgsl`, `.function.toml`), another generator it reads.
+  The extension sends every dirty one of the content folder
+  (`materialPanel.js`, `tellUnsaved`), at most every 100 ms while changes go
+  on. okami-asset's `Unsaved` holds the texts: `CompileContext`, `load_file`
+  and `UnsavedFolder` read through it, and it notes which files were read, so
+  an edit to one this output doesn't read bakes nothing again, nor does saving.
+  A texture another file makes is baked by the preview itself (`Assets::baked`),
+  not taken from the registry, which hands back the one loaded at that path
+  before; again only if a file it was made from reads differently.
 - **Speed** (2026-12-04, owner: "can we increase the framerate?"): the
   frame is drawn in under 1 ms; encoding it took 21 ms, in the dev
   build the extension runs, because the RGBA → RGB pass and the image

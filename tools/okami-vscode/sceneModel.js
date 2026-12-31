@@ -104,6 +104,14 @@ function shownComponents(components, defaults, animated = new Set()) {
 }
 
 /**
+ * Whether a track animates any field of `model`.
+ * @param {{ components: { fields?: Field[] }[] }} model
+ */
+function isAnimated(model) {
+  return model.components.some((c) => (c.fields || []).some((f) => f.animated));
+}
+
+/**
  * An entity's icon (a Codicon), in the scene tree and Properties.
  * @param {string[]} components their names @param {boolean} children whether it has any
  */
@@ -224,6 +232,25 @@ function withNotes(model, toolFields, defaults) {
       return { ...component, note: `${count} ${count === 1 ? mesh[1] : mesh[2]}, edited in the viewport` };
     }
     return Array.isArray(defaults[component.name]) ? { ...component, note: "" } : component;
+  });
+  return { ...model, components };
+}
+
+/** A sprite: it has one of these, a path to the texture it shows or to a material of its own (okami-visual's `SpriteDraw`). */
+const SPRITE = "SpriteDraw";
+const SPRITE_LOOKS = ["texture", "material"];
+
+/**
+ * `model` with both of a sprite's {@link SPRITE_LOOKS} first, the one it
+ * hasn't got empty: a field to choose one (`asset`, its kind).
+ * @template {{ components: { name: string, fields: { key: string }[] }[] }} M
+ * @param {M} model @returns {M}
+ */
+function withSpriteLooks(model) {
+  const components = model.components.map((component) => {
+    if (component.name !== SPRITE) return component;
+    const looks = SPRITE_LOOKS.map((key) => component.fields.find((f) => f.key === key) ?? { key, value: "", text: '""', default: true, asset: key });
+    return { ...component, fields: [...looks, ...component.fields.filter((f) => !SPRITE_LOOKS.includes(f.key))] };
   });
   return { ...model, components };
 }
@@ -618,6 +645,7 @@ module.exports = {
   componentOf,
   valueOf,
   trackFields,
+  isAnimated,
   entityModel,
   shownComponents,
   behaviourInfo,
@@ -630,6 +658,9 @@ module.exports = {
   layersInfo,
   withLayers,
   withEffects,
+  SPRITE,
+  SPRITE_LOOKS,
+  withSpriteLooks,
   madeModel,
   withBrushComponents,
   csgObjectOf,

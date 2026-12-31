@@ -31,6 +31,14 @@ pub trait DynamicValue: Any + Send + Sync {
     /// The entities it refers to replaced by what `map` gives
     /// ([`Component::map_entities`]).
     fn map_entities_in(&mut self, map: &mut dyn FnMut(Entity) -> Entity);
+    /// A copy.
+    fn boxed_clone(&self) -> Box<dyn DynamicValue>;
+    /// [`Component::field`].
+    fn field_value(&self, name: &str) -> Option<okami_animation::Value>;
+    /// [`Component::set_field`].
+    fn set_field_value(&mut self, name: &str, value: okami_animation::Value) -> Result<(), crate::FieldError>;
+    /// [`Component::set_text`].
+    fn set_field_text(&mut self, name: &str, text: &str) -> Result<(), crate::FieldError>;
     /// As `Any`, to take a known type out (`downcast`).
     fn into_any(self: Box<Self>) -> Box<dyn Any>;
     /// As `Any`, to look at a known type (`downcast_ref`).
@@ -43,6 +51,18 @@ impl<T: Component> DynamicValue for T {
     }
     fn map_entities_in(&mut self, map: &mut dyn FnMut(Entity) -> Entity) {
         self.map_entities(map);
+    }
+    fn boxed_clone(&self) -> Box<dyn DynamicValue> {
+        Box::new(self.clone())
+    }
+    fn field_value(&self, name: &str) -> Option<okami_animation::Value> {
+        self.field(name)
+    }
+    fn set_field_value(&mut self, name: &str, value: okami_animation::Value) -> Result<(), crate::FieldError> {
+        self.set_field(name, value)
+    }
+    fn set_field_text(&mut self, name: &str, text: &str) -> Result<(), crate::FieldError> {
+        self.set_text(name, text)
     }
     fn into_any(self: Box<Self>) -> Box<dyn Any> {
         self
@@ -65,6 +85,22 @@ pub type MakeFn = fn(toml::Value) -> Result<Box<dyn DynamicValue>, String>;
 
 fn make<T: Component + DeserializeOwned>(value: toml::Value) -> Result<Box<dyn DynamicValue>, String> {
     value.try_into::<T>().map(|v| Box::new(v) as Box<dyn DynamicValue>).map_err(|e| e.message().to_owned())
+}
+
+/// Changes an entity's value of one registered type, or gives it the changed second (`None`: it has
+/// neither). The function says whether it changed anything. Whether the entity has the value now.
+pub(crate) type EditFn = fn(&mut World, Entity, Option<&dyn DynamicValue>, &mut dyn FnMut(&mut dyn DynamicValue) -> bool) -> bool;
+
+fn edit<T: Component>(
+    world: &mut World,
+    entity: Entity,
+    base: Option<&dyn DynamicValue>,
+    change: &mut dyn FnMut(&mut dyn DynamicValue) -> bool,
+) -> bool {
+    let base = || base?.as_any().downcast_ref::<T>();
+    let Some(mut value) = world.get::<T>(entity).or_else(base).cloned() else { return false };
+    // (Put back whole, not changed in place: the world keeps track of some, like `Tags`.)
+    !change(&mut value) || world.insert(entity, value)
 }
 
 /// Takes away an entity's value of one registered type
@@ -214,11 +250,16 @@ struct Entry {
     type_name: &'static str,
     set: SetFn,
     make: MakeFn,
+    edit: EditFn,
+    /// [`Component::has_field`].
+    has_field: fn(&str) -> bool,
     remove: fn(&mut World, Entity),
     write: WriteFn,
     /// A dump leaves it out: what it makes is in the world already
     /// ([`set_generates`](ComponentRegistry::set_generates)).
     generates: bool,
+    /// Each program's own: not sent to others playing.
+    own: bool,
     sent: SentType,
     choices: fn() -> BTreeMap<String, Vec<String>>,
     /// Its newtype fields' type names (`field_types`).
@@ -285,7 +326,7 @@ impl ComponentRegistry {
         Self::default()
     }
 
-    /// okami-ecs's own types: `Transform`, `PrefabInstance`, `Tags`, `Client`, `Server`, `PlayedBy`, `Disabled`.
+    /// okami-ecs's own types: `Transform`, `PrefabInstance`, `Tags`, `Client`, `Server`, `PlayedBy`, `Disabled`, `Hidden`.
     pub fn with_builtins() -> Self {
         let mut registry = Self::new();
         registry.add::<okami_asset::Transform>("Transform").expect("an empty registry");
@@ -298,6 +339,10 @@ impl ComponentRegistry {
         registry.add_with_defaults::<crate::Server>("Server").expect("an empty registry");
         registry.add_with_defaults::<crate::PlayedBy>("PlayedBy").expect("an empty registry");
         registry.add_with_defaults::<crate::Disabled>("Disabled").expect("an empty registry");
+        registry.add_with_defaults::<crate::Hidden>("Hidden").expect("an empty registry");
+        if let Some(hidden) = registry.by_name.get_mut("Hidden") {
+            hidden.own = true;
+        }
         let icons = [
             ("Transform", "move"),
             ("PrefabInstance", "extensions"),
@@ -306,6 +351,7 @@ impl ComponentRegistry {
             ("Server", "server"),
             ("PlayedBy", "person"),
             ("Disabled", "circle-slash"),
+            ("Hidden", "eye-closed"),
         ];
         registry.set_icons(&icons).expect("registered just now");
         registry.add_state::<crate::Jump>("Jump").expect("an empty registry");
@@ -338,7 +384,7 @@ impl ComponentRegistry {
     /// same in every program of the same build.
     pub(crate) fn sent() -> Vec<SentType> {
         let registry = Self::global().read().unwrap_or_else(|p| p.into_inner());
-        let mut all: Vec<SentType> = registry.by_name.values().map(|e| &e.sent).chain(registry.state.values()).cloned().collect();
+        let mut all: Vec<SentType> = registry.by_name.values().filter(|e| !e.own).map(|e| &e.sent).chain(registry.state.values()).cloned().collect();
         all.sort_by(|a, b| a.name.cmp(&b.name));
         all
     }
@@ -385,9 +431,12 @@ impl ComponentRegistry {
             type_name: std::any::type_name::<T>(),
             set: set::<T>,
             make: make::<T>,
+            edit: edit::<T>,
+            has_field: T::has_field,
             remove: remove::<T>,
             write: write::<T>,
             generates: false,
+            own: false,
             sent: SentType::of::<T>(name),
             choices: crate::field_choices::<T>,
             types: crate::field_types::<T>,
@@ -577,9 +626,19 @@ impl ComponentRegistry {
     }
 
     /// The function making `name`'s type from TOML, to keep and call
-    /// without the registry (each step, for an animated component).
+    /// without the registry.
     pub fn maker(&self, name: &str) -> Option<MakeFn> {
         self.by_name.get(name).map(|entry| entry.make)
+    }
+
+    /// What changes fields of `name`'s type on an entity.
+    pub(crate) fn editor(&self, name: &str) -> Option<EditFn> {
+        self.by_name.get(name).map(|entry| entry.edit)
+    }
+
+    /// Whether `name`'s type has a field `field` that can be set by name ([`Component::has_field`]).
+    pub fn has_field(&self, name: &str, field: &str) -> bool {
+        self.by_name.get(name).is_some_and(|entry| (entry.has_field)(field))
     }
 
     /// What takes `name`'s type off an entity ([`DynamicStore::remove`](crate::DynamicStore::remove)).

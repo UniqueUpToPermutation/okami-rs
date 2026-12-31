@@ -7,7 +7,7 @@
 
 use std::sync::{Arc, OnceLock};
 
-use okami_asset::{AssetKey, BlendMode, ShaderKind};
+use okami_asset::{AssetKey, BlendMode, HeightTree, ShaderKind};
 use okami_ecs::{Component, DatabaseDelta};
 
 use crate::{
@@ -82,6 +82,16 @@ pub struct MeshBackend {
     /// the rest pose, if skinned): the mesh's `min` and `max`. What
     /// visibility culls by (`BoundsTree`).
     pub bounds: okami_geometry::Aabb,
+}
+
+/// A heightmap on the GPU, and what picks a terrain's patches from it.
+#[derive(Debug, Clone)]
+pub struct HeightmapBackend {
+    /// `R16Uint`, a level of detail per mip.
+    pub(crate) heights: wgpu::TextureView,
+    /// `Rg16Float`, with every mip.
+    pub(crate) slopes: wgpu::TextureView,
+    pub(crate) tree: Arc<HeightTree>,
 }
 
 /// A skeleton, checked, with its inverse bind matrices (skinning is done
@@ -178,8 +188,8 @@ pub struct Pipelines {
     shader: ShaderBackend,
     blend: BlendMode,
     double_sided: bool,
-    /// Coverage, ID, shadow: `None` if it failed (said once).
-    variants: [OnceLock<Option<wgpu::RenderPipeline>>; 3],
+    /// Coverage, ID, shadow, wire: `None` if it failed (said once).
+    variants: [OnceLock<Option<wgpu::RenderPipeline>>; 4],
 }
 
 impl Pipelines {
@@ -199,15 +209,24 @@ impl Pipelines {
         self.blend != BlendMode::Opaque && !self.shader.kind.fullscreen()
     }
 
-    /// The pipeline drawing as `variant`, if the shader has it.
+    /// A wireframe view draws it as edges: a mesh's. Everything else (quads:
+    /// sprites, text, particles) is drawn there as anywhere.
+    pub(crate) fn wired(&self) -> bool {
+        matches!(self.shader.kind, okami_asset::ShaderKind::Mesh | okami_asset::ShaderKind::Skinned)
+    }
+
+    /// The pipeline drawing as `variant`, if the shader has it
+    /// ([`Variant::Wire`]: the main one's of what isn't [`wired`](Self::wired)).
     pub(crate) fn get(&self, variant: Variant) -> Option<&wgpu::RenderPipeline> {
         let slot = match variant {
             Variant::Main => return Some(&self.main),
             Variant::Coverage => 0,
             Variant::Id => 1,
             Variant::Shadow => 2,
+            Variant::Wire if !self.wired() => return Some(&self.main),
+            Variant::Wire => 3,
         };
-        if !self.shader.variants {
+        if variant != Variant::Wire && !self.shader.variants {
             return None;
         }
         self.variants[slot]
@@ -248,11 +267,13 @@ impl Component for TextureBackend {}
 impl Component for FontBackend {}
 impl Component for ShaderBackend {}
 impl Component for MeshBackend {}
+impl Component for HeightmapBackend {}
 impl Component for SkeletonBackend {}
 impl Component for MaterialBackend {}
 
 /// Every backend: what GpuUploader's delta carries.
-pub type Backends = (TextureBackend, FontBackend, ShaderBackend, MeshBackend, SkeletonBackend, MaterialBackend, ParticleBackend);
+pub type Backends =
+    (TextureBackend, FontBackend, ShaderBackend, MeshBackend, SkeletonBackend, MaterialBackend, ParticleBackend, HeightmapBackend);
 
 /// Backends made and dropped this frame, by asset key: from GpuUploader to
 /// database load (applied before the scene's delta's queries are refreshed).

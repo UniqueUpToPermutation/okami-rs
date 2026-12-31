@@ -107,6 +107,11 @@ fn everything(domain: ShaderKind) -> String {
                 "text_reach",
             ],
         ),
+        ShaderKind::Terrain => (
+            "uv",
+            "world_position",
+            &["position", "world_normal", "world_tangent", "world_bitangent", "view_dir", "vertex_color", "screen_uv"],
+        ),
         ShaderKind::Sky => ("screen_uv", "camera_position", &["sky_dir"]),
         ShaderKind::Post => ("uv", "world_position", &["screen_uv", "view_dir", "texture_size"]),
     };
@@ -316,6 +321,7 @@ fn every_built_in_function_validates() {
         ("normal_from_map", "f.normal", "texel = { op = \"sample\", texture = \"map\", uv = \"uv\" }.rgb"),
         ("rim", "f.rim", ""),
         ("triplanar", "f.color.rgb", "texture = \"map\", scale = 2.0"),
+        ("sample_inside", "f.color.rgb", "texture = \"map\""),
         ("remap", "f.x", "x = \"rough\", to_low = -1.0"),
         ("rotate_uv", "f.uv.x", "angle = \"time\""),
         ("hash", "f.hash", "p = \"uv\""),

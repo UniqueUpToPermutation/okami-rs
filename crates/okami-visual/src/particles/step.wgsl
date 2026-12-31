@@ -38,6 +38,16 @@ struct Sprite {
 @group(0) @binding(2) var<storage, read_write> sprites: array<Sprite>;
 @group(0) @binding(3) var<uniform> okami_values: OkamiValues;
 
+// One as `okami_start` gets it: its seed says how long it lives.
+fn newborn(seed: u32) -> Particle {
+    var p: Particle;
+    p.life = mix(emitter.lifetime.x, emitter.lifetime.y, okami_random(seed, 7u));
+    p.color = vec4<f32>(1.0);
+    p.size = 0.2;
+    p.seed = seed;
+    return p;
+}
+
 @compute @workgroup_size(64)
 fn step_particles(@builtin(global_invocation_id) id: vec3<u32>) {
     let slot = id.x;
@@ -59,12 +69,7 @@ fn step_particles(@builtin(global_invocation_id) id: vec3<u32>) {
             born = (f32(nth - emitter.burst) + okami_random(seed, 0u)) / f32(emitter.births - emitter.burst);
         }
         dt *= 1.0 - born;
-        var new_one: Particle;
-        new_one.life = mix(emitter.lifetime.x, emitter.lifetime.y, okami_random(seed, 7u));
-        new_one.color = vec4<f32>(1.0);
-        new_one.size = 0.2;
-        new_one.seed = seed;
-        p = okami_start(new_one, dt, emitter.time, okami_values);
+        p = okami_start(newborn(seed), dt, emitter.time, okami_values);
         // From the emitter's axes into the world: its scale spreads them
         // out, but doesn't speed them up.
         let out = (emitter.world * vec4<f32>(p.velocity, 0.0)).xyz;
@@ -85,18 +90,20 @@ fn step_particles(@builtin(global_invocation_id) id: vec3<u32>) {
         p.life = min(p.life, longest);
         p.seed = seed;
         particles[slot] = p;
+        // As it's drawn (in a preview, a variable's value may be its colour).
+        let drawn = okami_shown(p, newborn(seed), emitter.time, okami_values);
         s.model = mat4x4<f32>(
             vec4<f32>(1.0, 0.0, 0.0, 0.0),
             vec4<f32>(0.0, 1.0, 0.0, 0.0),
             vec4<f32>(0.0, 0.0, 1.0, 0.0),
-            vec4<f32>(p.position, 1.0),
+            vec4<f32>(drawn.position, 1.0),
         );
-        s.color = p.color;
+        s.color = drawn.color;
         s.uv_rect = vec4<f32>(0.0, 0.0, 1.0, 1.0);
         // Over: no size, so nothing is drawn.
-        let size = select(0.0, max(p.size, 0.0) * emitter.scale, p.age < p.life);
+        let size = select(0.0, max(drawn.size, 0.0) * emitter.scale, p.age < p.life);
         s.size_anchor = vec4<f32>(size, size, 0.5, 0.5);
-        s.spin = p.spin;
+        s.spin = drawn.spin;
         s.billboard = 1u; // facing the camera
         s.entity = emitter.entity;
     }

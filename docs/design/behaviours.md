@@ -126,8 +126,8 @@ and writes out as one when it's edited or wired elsewhere.
 `to` of `send` takes an entity, or `"children"` (each child). `of`
 defaults to `self`. In step 1 `get` reads a `Transform`'s `translation`,
 `rotation_degrees` or `scale`; `set` writes those, or a field of any
-registered component of an entity of the behaviour's scene (over the
-file's value, as an animation track does: §6).
+registered component of an entity of the behaviour's scene (the rest
+of it stays as it is: §6).
 
 ## 4. Running: the `RunBehaviours` block (Proposal)
 
@@ -135,8 +135,9 @@ One block in the sim's Parallel phase (`run behaviours`), the
 "dynamic block" of the brief: which entities run and what they do comes
 from the world, not from the block graph.
 
-1. **Wave 0:** every entity with a `Behaviour` gets `tick` (if one of its
-   behaviours has an `on_tick`) and `start` (its first step). Every signal
+1. **Wave 0:** every entity with a `Behaviour` gets `start` (its first step), the step's clicks, keys
+   and signals from outside, and then `tick` (if one of its behaviours has an `on_tick`): last, so that
+   what moves every step does so on what its player said in this one. Every signal
    an entity gets runs each of its behaviours that handles it, in its
    list's order, each reading and writing its own variables.
 2. **A wave** runs every entity with pending signals **in parallel**
@@ -179,11 +180,12 @@ gets in one step counts them all. An action that uses a variable's old value goe
 
 ## 6. Limits of step 1
 
-- `set` on a component other than `Transform` starts from the entity's
-  value in the scene file (as tracks do), so two behaviours setting
-  different fields of one component in one step both land, but a value
-  set by game code is overwritten. Reading any registered component
-  through the registry is later.
+- `set` changes only its field: the rest of the component stays as it is now,
+  whoever set it (an entity without the component gets the file's, or its
+  defaults). The component's type `#[derive(Component)]`s (okami-ecs); a field
+  takes a number, 2–4 of them, true or false, or text: a `String`, an enum's
+  word, an asset's path. Reading any registered component through the
+  registry is later.
 - No timers (`delay`: behaviours in Rust have `cx.wait`), loops over entities, or events from MIDI
   yet (the mouse and keys: §8).
 
@@ -276,8 +278,8 @@ function, given to the sim where the game adds its blocks:
 ```rust
 static FACE_AT: OpInfo = OpInfo::pure("face_at", &[data("point"), data("normal")], &["face"], "...");
 game.behaviour_value(&FACE_AT, |cx, args| vec![/* face */])?;
-static DRAW_PATH: OpInfo = OpInfo::action("draw_path", &[maybe("path")], "...");
-game.behaviour_action(&DRAW_PATH, |cx, args, writes| writes.set(cx.me(), PathHint { /* ... */ }))?;
+static SHOW: OpInfo = OpInfo::action("show", &[maybe("path")], "...");
+game.behaviour_action(&SHOW, |cx, args, writes| writes.set(cx.me(), Shown { /* ... */ }))?;
 static ROLL: OpInfo = OpInfo::timeline("roll_timeline", &[data("in"), data("path")], "...");
 game.behaviour_timeline(&ROLL, |cx, args| Some(NewTimeline::new(entity, within, poses).set(time, component)))?;
 ```

@@ -5,7 +5,10 @@
 //!
 //! `OKAMI_PREVIEW_OUT=<dir>` saves each frame there as a PNG, to look at.
 
-use std::path::{Path, PathBuf};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
 
 use okami_block::{Engine, MailReceiver, MailSender, WorkstreamId};
 use okami_preview::{AssetMail, Command, Event, Image, Preview, domain_name, viewport::{Viewport, add_render}};
@@ -118,8 +121,10 @@ fn each_domain_draws_its_stand_in_scene() {
         ("sprite", "sprites", "orb.material", "sprite"),
         ("text", "text", "title.material", "text"),
         ("sky", "sky", "sky.material", "sky"),
+        ("terrain", "terrain", "ground.material", "terrain"),
     ] {
-        let path = format!("scenes/main.scene.toml#{output}");
+        let file = if domain == "terrain" { "terrain/ground.material.toml" } else { "scenes/main.scene.toml" };
+        let path = format!("{file}#{output}");
         let mut p = preview(&content(project), &path).unwrap_or_else(|e| panic!("{name}: {e}"));
         assert_eq!(domain_name(p.preview.domain()), domain);
         assert_eq!(loaded(&p).0, output);
@@ -584,6 +589,106 @@ fn an_effect_plays() {
     p.preview.command(Command::Show { output: None, node: None });
     p.preview.bake_if_asked().unwrap().unwrap();
     assert_eq!(p.preview.domain(), Domain::Particles);
+}
+
+/// A variable of its functions: every particle a dot of its value, going the way it went; and back.
+#[test]
+fn a_variable_of_an_effect_is_seen() {
+    let mut p = preview(&effects(), "particles/embers.particles.toml").unwrap();
+    let still = p.render(0.0);
+    p.render(0.0);
+    let playing = play(&mut p, 0.0, 1.5);
+    let content = okami_visual::okami_asset::graph::particle_function("particles/embers_update", &okami_visual::okami_asset::graph::Folder(effects()));
+    assert!(content.error.is_none() && !content.variables.is_empty(), "{content:?}");
+    for (i, v) in content.variables.iter().enumerate() {
+        p.preview.command(Command::Show { output: None, node: Some(format!("update/{}", v.id)) });
+        p.preview.bake_if_asked().unwrap().unwrap_or_else(|e| panic!("{}: {e}", v.id));
+        assert_eq!(p.preview.domain(), Domain::Particles);
+        if i % 6 == 0 {
+            let image = p.render(1.5);
+            save(&format!("effect_seen_{i}_{}", v.id.replace([':', '#', '.'], "_")), &image);
+            assert!(changed(&image, &still) > 0.001, "{}: they're still there", v.id);
+        }
+    }
+    p.preview.command(Command::Show { output: None, node: Some("update/embers_update:nothing#0".into()) });
+    assert!(p.preview.bake_if_asked().unwrap().is_err());
+    p.preview.command(Command::Show { output: None, node: None });
+    p.preview.bake_if_asked().unwrap().unwrap();
+    let image = p.render(1.5);
+    assert!(changed(&image, &playing) < 0.02, "the same particles: {}", changed(&image, &playing));
+}
+
+/// Its file changed in the editor, not saved: shown as it is there; broken, the last good one stays.
+#[test]
+fn an_effect_is_shown_unsaved() {
+    let mut p = preview(&effects(), "particles/embers.particles.toml").unwrap();
+    let still = p.render(0.0);
+    p.render(0.0);
+    let playing = play(&mut p, 0.0, 1.5);
+    // (Its size is a track here.)
+    let huge = |size: f32| {
+        format!(
+            "[generators.embers.outputs.particles]\nop = \"particles\"\nrate = 30.0\nlifetime = [2.0, 2.0]\nmaterial = \"engine:materials/sprite.material.toml\"\nupdate = \"engine:particles/over_life\"\n\
+             [generators.embers.outputs.particles.tracks]\nsize = [{{ time = 0.0, value = {size:?} }}]\n"
+        )
+    };
+    let unsaved = |text: String| Command::Unsaved { files: BTreeMap::from([("particles/embers.particles.toml".to_owned(), text)]) };
+    p.preview.command(unsaved(huge(2.0)));
+    p.preview.bake_if_asked().unwrap().unwrap();
+    let big = p.render(1.5);
+    save("effect_unsaved_big", &big);
+    assert!(changed(&big, &still) > 4.0 * changed(&playing, &still), "{} {}", changed(&big, &still), changed(&playing, &still));
+    // The same again: nothing to do.
+    p.preview.command(unsaved(huge(2.0)));
+    assert!(p.preview.bake_if_asked().is_none());
+    p.preview.command(unsaved("size = [".into()));
+    assert!(p.preview.bake_if_asked().unwrap().is_err());
+    assert!(changed(&p.render(1.5), &big) < 0.02, "the last good one stays");
+    // As saved again.
+    p.preview.command(Command::Unsaved { files: BTreeMap::new() });
+    p.preview.bake_if_asked().unwrap().unwrap();
+    assert!(changed(&p.render(1.5), &playing) < 0.02);
+}
+
+/// Any file it's made of, changed and not saved: a material's own, a function's
+/// it calls (WGSL or a graph), another generator's texture it samples. One it
+/// doesn't read builds nothing again.
+#[test]
+fn whatever_it_reads_is_shown_unsaved() {
+    let colour = |rgb: &str| format!("[inputs]\nk = \"f32\"\n[outputs]\ncolor = \"vec3\"\n[output]\ncolor = {{ op = \"mul\", a = {rgb}, b = \"k\" }}\n");
+    let wgsl = |rgb: &str| format!("fn paint(k: f32) -> vec3f {{\n    return vec3f({rgb}) * k;\n}}\n");
+    let own = |call: &str| material("sprite", "", call);
+    let texture = |rgb: &str| format!("[generators.flat]\nsize = 8\n[generators.flat.outputs.color]\nvalue = {rgb}\n");
+    let dir = folder(
+        "unsaved",
+        &[
+            ("m.material.toml", &own("[0.0, 0.0, 1.0]")),
+            ("other.material.toml", &own("[0.0, 0.0, 1.0]")),
+            ("functions/graph.function.toml", &colour("[1.0, 0.0, 0.0]")),
+            ("functions/paint.wgsl", &wgsl("1.0, 0.0, 0.0")),
+            ("flat.texture.toml", &texture("[1.0, 0.0, 0.0]")),
+        ],
+    );
+    let mut p = preview(&dir, "m.material.toml").unwrap();
+    let mut files = BTreeMap::new();
+    let mut shows = |p: &mut Previewing, file: &str, text: String, channel: usize| {
+        files.insert(file.to_owned(), text);
+        p.preview.command(Command::Unsaved { files: files.clone() });
+        p.preview.bake_if_asked().unwrap_or_else(|| panic!("{file}: not built again")).unwrap_or_else(|e| panic!("{file}: {e}"));
+        let c = at(&settle(p), 0.5, 0.5);
+        assert!((0..3).all(|i| (c[i] > 128) == (i == channel)), "{file}: {c:?}");
+    };
+    shows(&mut p, "m.material.toml", own("[0.0, 1.0, 0.0]"), 1);
+    shows(&mut p, "m.material.toml", own("{ op = \"functions/graph\", k = 1.0 }"), 0);
+    shows(&mut p, "functions/graph.function.toml", colour("[0.0, 0.0, 1.0]"), 2);
+    shows(&mut p, "m.material.toml", own("{ op = \"functions/paint\", k = 1.0 }"), 0);
+    shows(&mut p, "functions/paint.wgsl", wgsl("0.0, 1.0, 0.0"), 1);
+    let sampling = material("sprite", "", "\"texel.rgb\"") + "[generators.m.nodes]\ntexel = { op = \"sample\", texture = \"flat.texture.toml#flat.color\", uv = \"uv\" }\n";
+    shows(&mut p, "m.material.toml", sampling, 0);
+    shows(&mut p, "flat.texture.toml", texture("[0.0, 0.0, 1.0]"), 2);
+    files.insert("other.material.toml".into(), own("[1.0, 1.0, 1.0]"));
+    p.preview.command(Command::Unsaved { files });
+    assert!(p.preview.bake_if_asked().is_none(), "it doesn't read that one");
 }
 
 /// Its WGSL saved: it moves by the new one, the particles there going on;

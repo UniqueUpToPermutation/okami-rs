@@ -1,0 +1,17 @@
+# A music box circling the camera, over a quiet chord.
+# cargo run -p okami-examples -- sounds
+
+[engine]
+modules = ["winit", "content", "render", "audio", "sim"]
+
+[modules.winit]
+title = "sounds"
+width = 1280
+height = 720
+
+[modules.content]
+out = "target/content"
+
+[modules.sim]
+clear_color = [0.02, 0.02, 0.05]
+scene = "scenes/main.scene.toml"

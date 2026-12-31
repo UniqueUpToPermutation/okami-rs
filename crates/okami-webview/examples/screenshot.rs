@@ -6,7 +6,7 @@
 //! okami-content-builder --inspect "scenes/main.scene.toml#cube.material" <content> <out> > inspection.json
 //! cargo run -p okami-webview --example screenshot -- material inspection.json shot.png
 //! cargo run -p okami-webview --example screenshot -- graph engine.json shot.png [a workstream's id to show…]
-//! cargo run -p okami-webview --example screenshot -- material inspection.json shot.png [select=<node>] [preview=<file.jpg>] 847,353   # click first
+//! cargo run -p okami-webview --example screenshot -- material inspection.json shot.png [text=<its file>] [select=<node>] [preview=<file.jpg>] 847,353   # click first
 //! cargo run -p okami-webview --example screenshot -- properties message.json shot.png
 //! cargo run -p okami-webview --example screenshot -- content messages.json shot.png [folder=<dir>] [inside=<file>]
 //! cargo run -p okami-webview --example screenshot -- timeline main.scene.toml shot.png [x,y clicks…]
@@ -127,7 +127,10 @@ fn main() {
     let view = match kind.as_str() {
         "material" => {
             let mut app = MaterialInspector::new();
-            app.receive(&format!(r#"{{"type":"inspection","inspection":{json}}}"#));
+            // `text=<file>`: the inspected file's own (an effect's tracks are read from it).
+            let text = rest.iter().find_map(|a| a.strip_prefix("text=")).map(|f| std::fs::read_to_string(f).expect("the file's text"));
+            let inspection: serde_json::Value = serde_json::from_str(&json).expect("an inspection");
+            app.receive(&serde_json::json!({ "type": "inspection", "inspection": inspection, "text": text }).to_string());
             // `preview=<file.jpg>`: that picture in its live preview.
             if let Some(file) = rest.iter().find_map(|a| a.strip_prefix("preview=")) {
                 let jpeg = base64::engine::general_purpose::STANDARD.encode(std::fs::read(file).expect("the picture"));

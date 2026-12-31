@@ -33,9 +33,11 @@
 //! | [`Font`] | [`FontData`]: the MSDF atlas | `.ttf`/`.otf` ([`import::FontImporter`]) |
 //! | [`Shader`]: its [`ShaderKind`] | [`ShaderData`]: WGSL | generated from a material's graph (`@shaders/<key>`, [`import::ShaderImporter`]) |
 //! | [`Mesh`]: counts, bounds | [`MeshGeometry`] | a generator's mesh output (`.gen.toml`, [`import::GeneratorImporter`]) → binary `@meshes/<key>.mesh` ([`import::MeshImporter`]), or code ([`Mesh::insert`]) |
+//! | [`Heightmap`]: its heights | [`HeightmapData`]: levels of detail, slopes, a quadtree | `.heightmap.png` ([`import::HeightmapImporter`]), or code ([`Heightmap::insert`]) |
 //! | [`Skeleton`]: joints, rest pose | [`SkeletonData`]: inverse binds | code ([`Skeleton::insert`]) |
 //! | [`Material`]: shader, textures, blend, defaults | [`MaterialData`]: the same, by key | a generator's material output → `@materials/<key>.material` ([`import::MaterialImporter`]), or code ([`Material::insert`]) |
 //! | [`ParticleSystem`]: material, rate, settings | [`ParticleSystemData`]: the compute shader | a generator's particles output → `@particles/<key>.toml` ([`import::ParticlesImporter`]) |
+//! | [`SoundClip`]: its samples | `()` | `.wav`/`.ogg`/`.mp3`/`.flac` ([`import::SoundImporter`]), or code ([`SoundClip::insert`]) |
 //!
 //! A file can name other assets (a material its shader): loading it loads
 //! them through a [`LoadContext`](import::LoadContext), and its front end
@@ -56,6 +58,7 @@ pub mod env_brdf;
 mod font;
 pub mod functions;
 pub mod graph;
+pub mod heightmap;
 pub mod import;
 mod key;
 mod material;
@@ -66,13 +69,15 @@ mod registry;
 mod resource;
 mod shader;
 mod skeleton;
+mod sound;
 mod texture;
 mod transform;
 
 pub use collision_mesh::CollisionMesh;
 pub use font::{Font, FontData};
+pub use heightmap::{HeightTree, Heightmap, HeightmapData};
 pub use key::AssetKey;
-pub use material::{BlendMode, Material, MaterialData, ParamValue};
+pub use material::{BlendMode, Material, MaterialData, ParamValue, TextureFilter};
 pub use mesh::{Mesh, MeshGeometry};
 pub use message::{ContentPort, Contents, LoadRequest, Loaded, Release, Settle};
 pub use particles::{ParticleSystem, ParticleSystemData};
@@ -80,6 +85,7 @@ pub use registry::{Registry, registry};
 pub use resource::{Asset, Dependency, LoadState, Resource, WeakResource};
 pub use shader::{Shader, ShaderData, ShaderKind};
 pub use skeleton::{Skeleton, SkeletonData};
+pub use sound::SoundClip;
 pub use texture::{Texture, TextureData, TextureDimension, TextureFormat};
 pub use transform::Transform;
 // The maths types in front ends (mesh bounds, rest poses, parameters).

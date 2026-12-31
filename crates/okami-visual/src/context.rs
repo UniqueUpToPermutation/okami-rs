@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use okami_asset::ShaderKind;
+use okami_asset::{ShaderKind, TextureFilter};
 use glam::Mat4;
 use wgpu::util::DeviceExt;
 
@@ -23,7 +23,8 @@ pub const MAX_TEXTURES: usize = 4;
 
 /// Bind groups by number, per kind (see each kind's `PRELUDE`):
 /// 0 globals, 1 material; then, for meshes and sprites, 2 instance params;
-/// for skinned meshes, 2 joints and 3 instance params; for text, 2 the
+/// for skinned meshes, 2 joints and 3 instance params; for terrain, 2 its
+/// place and heightmap and 3 instance params; for text, 2 the
 /// font and 3 instance params; for an effect (`post`), 2 the picture and 3
 /// its own values. The sky has only 0 and 1.
 pub(crate) const MATERIAL_GROUP: u32 = 1;
@@ -49,7 +50,7 @@ pub struct Inner {
     pub(crate) depth_format: wgpu::TextureFormat,
     /// `@group(0)`: the frame's globals.
     pub(crate) globals_layout: wgpu::BindGroupLayout,
-    /// `@group(1)`: a material's uniform buffer, sampler and textures.
+    /// `@group(1)`: a material's uniform buffer, textures and their samplers.
     pub(crate) material_layout: wgpu::BindGroupLayout,
     /// A storage buffer segment of `struct Instance` blocks.
     pub(crate) instance_params_layout: wgpu::BindGroupLayout,
@@ -59,10 +60,19 @@ pub struct Inner {
     pub(crate) font_layout: wgpu::BindGroupLayout,
     /// The picture so far, a sampler and its depth (post effects).
     pub(crate) picture_layout: wgpu::BindGroupLayout,
+    /// A terrain's place, its heights, their slopes and a sampler for those.
+    pub(crate) terrain_layout: wgpu::BindGroupLayout,
+    /// Filters slopes; clamped at the edge.
+    pub(crate) slope_sampler: wgpu::Sampler,
     /// What moving particles binds: the emitter, its particles, their
     /// sprites, the effect's settings (`particles/step.wgsl`).
     pub(crate) particles_layout: wgpu::BindGroupLayout,
+    /// And its effect's tracks (`okami_tracks`).
+    pub(crate) particle_tracks_layout: wgpu::BindGroupLayout,
+    /// The materials' samplers, which all of them share: smooth, sharp
+    /// ([`sampler`](Self::sampler)).
     pub(crate) material_sampler: wgpu::Sampler,
+    pub(crate) sharp_sampler: wgpu::Sampler,
     pub(crate) font_sampler: wgpu::Sampler,
     /// A comparison sampler for the shadow map.
     pub(crate) shadow_sampler: wgpu::Sampler,
@@ -111,6 +121,14 @@ pub(crate) struct GlobalsUniform {
 }
 
 impl RenderContext {
+    /// The shared sampler for a material's texture with `filter`.
+    pub(crate) fn sampler(&self, filter: TextureFilter) -> &wgpu::Sampler {
+        match filter {
+            TextureFilter::Linear => &self.material_sampler,
+            TextureFilter::Nearest => &self.sharp_sampler,
+        }
+    }
+
     /// Everything shared, for drawing into targets of `output_format`.
     pub fn new(gpu: Gpu, output_format: wgpu::TextureFormat) -> Self {
         let device = &gpu.device;
@@ -192,6 +210,9 @@ impl RenderContext {
                 texture(3, both),
                 texture(4, both),
                 texture(5, both),
+                sampler(6, both),
+                sampler(7, both),
+                sampler(8, both),
             ],
         );
         // Differs per shader: sized by its `struct Instance`.
@@ -220,6 +241,25 @@ impl RenderContext {
             ],
         );
 
+        let terrain_layout = layout(
+            "terrain layout",
+            &[
+                uniform(0, both, None),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::VERTEX,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Uint,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                texture(2, both),
+                sampler(3, both),
+            ],
+        );
+
         let compute = |binding, ty| wgpu::BindGroupLayoutEntry {
             binding,
             visibility: wgpu::ShaderStages::COMPUTE,
@@ -230,19 +270,33 @@ impl RenderContext {
         let given = wgpu::BufferBindingType::Uniform;
         let particles_layout =
             layout("particles layout", &[compute(0, given), compute(1, written), compute(2, written), compute(3, given)]);
+        let particle_tracks_layout =
+            layout("particle tracks layout", &[compute(0, wgpu::BufferBindingType::Storage { read_only: true })]);
 
-        let material_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-            label: Some("material sampler"),
-            address_mode_u: wgpu::AddressMode::Repeat,
-            address_mode_v: wgpu::AddressMode::Repeat,
-            mag_filter: wgpu::FilterMode::Linear,
-            min_filter: wgpu::FilterMode::Linear,
-            ..Default::default()
-        });
+        let material_sampler = |label, magnified| {
+            device.create_sampler(&wgpu::SamplerDescriptor {
+                label: Some(label),
+                address_mode_u: wgpu::AddressMode::Repeat,
+                address_mode_v: wgpu::AddressMode::Repeat,
+                mag_filter: magnified,
+                min_filter: wgpu::FilterMode::Linear,
+                ..Default::default()
+            })
+        };
+        let sharp_sampler = material_sampler("material sampler (nearest)", wgpu::FilterMode::Nearest);
+        let material_sampler = material_sampler("material sampler", wgpu::FilterMode::Linear);
         let font_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("font sampler"),
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
+            ..Default::default() // clamp to edge
+        });
+
+        let slope_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("terrain slope sampler"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
             ..Default::default() // clamp to edge
         });
 
@@ -307,6 +361,7 @@ impl RenderContext {
                 ShaderKind::Mesh | ShaderKind::Sprite => groups.push(Some(&instance_params_layout)),
                 ShaderKind::Skinned => groups.extend([Some(&joints_layout), Some(&instance_params_layout)]),
                 ShaderKind::Text => groups.extend([Some(&font_layout), Some(&instance_params_layout)]),
+                ShaderKind::Terrain => groups.extend([Some(&terrain_layout), Some(&instance_params_layout)]),
                 ShaderKind::Post => groups.extend([Some(&picture_layout), Some(&instance_params_layout)]),
             }
             device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -327,8 +382,12 @@ impl RenderContext {
             joints_layout,
             font_layout,
             picture_layout,
+            terrain_layout,
+            slope_sampler,
             particles_layout,
+            particle_tracks_layout,
             material_sampler,
+            sharp_sampler,
             font_sampler,
             shadow_sampler,
             no_shadow_map,

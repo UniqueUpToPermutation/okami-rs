@@ -165,7 +165,7 @@ pub type RenderRoot = okami_block::Phased<
 
 /// Add the `render` workstream drawing into `viewport` to `engine` (its
 /// scene its own ECS, fed by deltas tagged `FRAME_DELTA`), as `settings`
-/// say (a project's `[modules.render]`); its id and the outbox its frames
+/// say (a project's `config/render.toml`); its id and the outbox its frames
 /// come out of.
 pub fn add_render(
     engine: &mut Engine,

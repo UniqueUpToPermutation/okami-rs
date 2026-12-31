@@ -101,7 +101,27 @@ impl Tags {
     }
 }
 
-impl Component for Tags {}
+/// Each of the project's tags is a field, as in a file: had or not.
+impl Component for Tags {
+    fn has_field(name: &str) -> bool {
+        check_tag(name).is_ok()
+    }
+    fn field(&self, name: &str) -> Option<crate::Value> {
+        Some(crate::Value::bool(self.has(name)))
+    }
+    fn set_field(&mut self, name: &str, value: crate::Value) -> Result<(), crate::FieldError> {
+        let on = value.as_bool().ok_or(crate::FieldError::Shape { takes: "true or false", given: "numbers" })?;
+        if !Self::has_field(name) {
+            return Err(crate::FieldError::Unknown);
+        }
+        if on {
+            self.0.insert(name.into());
+        } else {
+            self.0.remove(name);
+        }
+        Ok(())
+    }
+}
 
 impl TryFrom<BTreeMap<String, bool>> for Tags {
     type Error = String;

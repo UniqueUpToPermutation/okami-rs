@@ -34,7 +34,7 @@ use std::{
 
 use glam::{Mat4, Vec2, Vec3};
 use okami_block::{Block, In, Io, Out, Ports, Tag};
-use okami_ecs::{Changed, Children, Component, Disabled, Entity, Parent, PrefabInstance, Query, QueryView, WorldTransform};
+use okami_ecs::{Changed, Children, Disabled, Entity, Parent, PrefabInstance, Query, QueryView, WorldTransform};
 use okami_geometry::{
     Convex, CollisionWorld, CollisionWorldDelta, Flow, NodeCollider, Owner, QueryContext, QueryFilter, Ray, Within,
 };
@@ -128,7 +128,7 @@ pub enum ColliderShape2D {
 /// layers = ["player"]   # as Collider's
 /// mask = ["level"]
 /// ```
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, okami_ecs::Component)]
 #[serde(deny_unknown_fields, default)]
 pub struct Collider2D {
     pub shape: ColliderShape2D,
@@ -177,7 +177,6 @@ impl Collider2D {
     }
 }
 
-impl Component for Collider2D {}
 
 /// An entity's collider in the collision world: its [`Collider`], else its
 /// [`Collider2D`]'s, and whether it's flat (2D).
@@ -240,7 +239,7 @@ impl ColliderShape {
 /// ```
 ///
 /// (`[modules.sim.collision_layers]` in config/engine.toml: [`crate::layers`].)
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, okami_ecs::Component)]
 #[serde(deny_unknown_fields, default)]
 pub struct Collider {
     pub shape: ColliderShape,
@@ -286,7 +285,6 @@ impl Collider {
     }
 }
 
-impl Component for Collider {}
 
 /// A ray's first hit ([`Collision::raycast`]).
 #[derive(Clone, Copy, Debug, PartialEq)]

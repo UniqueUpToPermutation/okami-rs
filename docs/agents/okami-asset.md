@@ -86,7 +86,8 @@ depend on this crate and find each other by its tags.
     checked with the library itself, cached; a cycle's chain named),
     `dependencies()` (project files read; `engine:` ones aren't files);
     implements `Functions` and `FunctionGraphs`. The engine's: `ENGINE_FUNCTIONS` (WGSL:
-    the shading models and `triplanar`; none is a graph any more), files
+    the shading models, `triplanar` and `sample_inside` (a picture shown
+    once: no line of its other side at the edges); none is a graph any more), files
     of `crates/okami-asset/content/functions/` (add a new one to its
     list), and `functions::engine` (Rust); `engine_functions()` names all.
   - `src/functions.rs`: **functions in Rust** (materials.md §2.5):
@@ -134,7 +135,14 @@ depend on this crate and find each other by its tags.
     (`ENGINE_FILES`, `include_str!` of `content/`): `GLTF_MATERIAL` (the
     glTF importer's), `DEFAULT_MATERIAL`,
     `engine:materials/default.material.toml`, a purple and
-    orange checker (lambert) worn by a `MeshDraw` with no `material`.
+    orange checker (lambert) worn by a `MeshDraw` with no `material`;
+    `SPRITE_MATERIAL`, what a `SpriteDraw` with no `material` is drawn in
+    (alpha blended, its `image` × the sprite's colour). A sprite's `texture`
+    becomes the path `engine:sprite/<texture>` (`sprite_material`), which is
+    no file: `engine::load` fills the texture into the built sprite material
+    (`material::with_texture`), so each texture has one material, loaded,
+    shared and released like any other, all with one shader.
+    `sprite_texture` reads the texture back from such a path.
     Prefabs too (`FIRST_PERSON`, okami-character's), read as they are.
     The rest is built on first load from the engine alone (`GeneratorBuild`,
     `CompileContext::detached()`), cached for the process; its shared
@@ -313,9 +321,9 @@ depend on this crate and find each other by its tags.
 - `skeleton.rs`: `Skeleton { parents, rest_pose }` (was okami-visual's
   `SkeletonDesc`; `chain`, `joint_count`, `check`, `model_space`,
   `data`, `insert`), `SkeletonData { inverse_bind }`.
-- `material.rs`: `BlendMode` (moved from okami-visual), `ParamValue`
+- `material.rs`: `BlendMode` (moved from okami-visual), `TextureFilter`, `ParamValue`
   (`F32`/`Vec2`/`Vec3`/`Vec4`, `From` each), `Material { shader, textures,
-  blend, double_sided, defaults, instance_defaults, parameters }` (`new`,
+  blend, double_sided, filters (by slot), defaults, instance_defaults, parameters }` (`new`,
   `with_texture`, `with_blend`,
   `with_double_sided`, `with_param` (replaces by name), `with_instance_param`,
   `with_parameter(name, field)` (a graph material's name → slot), `data`,
@@ -417,8 +425,14 @@ depend on this crate and find each other by its tags.
   data the WGSL. `graph::compile_particles` (graph/particles.rs) makes
   that: the `start` and `update` files (`wgsl_function::parse_particle`),
   `content/particles/helpers.wgsl`, `struct OkamiValues` (each other input a
-  setting) and `okami_start`/`okami_update` calling them, checked by naga
-  in a compute stage. The renderer adds the entry point.
+  setting), `okami_start`/`okami_update` calling them and `okami_shown`
+  (a particle as it's drawn: itself, but with `see_particles`), checked by naga
+  in a compute stage. The renderer adds the entry point. An input of a type
+  in `wgsl_function::TRACK_TYPES` is a track: its keys, the effect's or the
+  line's default, become pieces (`okami_animation::Track::pieces`, five
+  `vec4`s each) in `CompiledParticles::tracks`, and the call gets where
+  they are (`TrackF32(0u, 3u)`). `particle_tracks` lists them for the
+  inspector, even if the effect doesn't compile; `particle_function` reads one, with its variables.
   - `brushes.rs`: `BrushesImporter` (no source extensions: a brush set
   is a generator's `brushes` output; docs/design/content-brushes.md):
   `build_brushes` reads the split graph's one output, a `tileset` node
@@ -475,6 +489,13 @@ depend on this crate and find each other by its tags.
   follow the redirect (the target must start with `@`; a part of what
   isn't a redirect, a missing part, or the bare name of what makes
   several without a `color` is an error naming the parts).
+  - `sound.rs`: `SoundImporter` (`wav`/`ogg`/`mp3`/`flac`, decoded by symphonia when content is built →
+    16-bit samples; `SoundParams { mono }`, `sounds.toml`) → `SoundClip` (`Arc<SoundSamples>`, okami-core's).
+  - `heightmap.rs`: `HeightmapImporter` (`heightmap.png`, config
+  `heightmaps.toml`, nothing to set; docs/design/terrain.md): a grey picture as
+  16-bit samples (`OKHM`, the size, `u16`s); loading makes the
+  `HeightmapData`: levels of detail (every other sample), slopes with
+  mips (`Rg16Float`), the `HeightTree` (lowest and highest per patch).
   - `font.rs`: `FontImporter` (`ttf`/`otf` → `ktx2`; `FontParams { chars
   (default DEFAULT_CHARS), glyph_px 48, range_px 6 }`, folder file
   `fonts.toml`), `build_atlas(bytes, params) -> okami_core::FontAtlas`

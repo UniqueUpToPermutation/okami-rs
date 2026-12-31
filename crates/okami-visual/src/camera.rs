@@ -19,7 +19,7 @@ use okami_asset::Transform;
 /// The scene is drawn in HDR (light may go past 1.0); `exposure` scales it
 /// (in stops: +1 doubles it) and `tonemap` brings it into what the screen
 /// shows (the `Tonemap` block, after the colour pass).
-#[derive(Debug, Clone, Copy, PartialEq, serde::Deserialize, serde::Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Deserialize, serde::Serialize, okami_ecs::Component)]
 #[serde(default, deny_unknown_fields)]
 pub struct Camera {
     /// Vertical field of view, in radians.
@@ -139,7 +139,6 @@ impl Camera {
     }
 }
 
-impl okami_ecs::Component for Camera {}
 
 /// A [`Camera`] where it is: what's needed to look through it.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -220,11 +219,17 @@ pub struct View {
     /// a parent, else the whole world (every entity at the top: a world
     /// built by hand).
     pub shows: Option<okami_ecs::Entity>,
+    /// Meshes drawn as their triangles' edges, seen through, all in one
+    /// colour on a dark background: no sky, tone mapping or effects. The rest
+    /// (sprites, text, particles, debug drawing) as always. Where the GPU
+    /// can't ([`Gpu::draws_wireframes`](crate::Gpu::draws_wireframes)): drawn
+    /// as any other view.
+    pub wireframe: bool,
 }
 
 impl Default for View {
     fn default() -> Self {
-        Self { target: MAIN_TARGET.to_owned(), shows: None }
+        Self { target: MAIN_TARGET.to_owned(), shows: None, wireframe: false }
     }
 }
 
@@ -256,7 +261,8 @@ pub fn looked_through_entity(cameras: &crate::CameraQuery) -> Option<(okami_ecs:
     let view = cameras.view();
     let mut viewed = None;
     let mut first = None;
-    for (entity, (camera, world, chosen, _)) in view.iter() {
+    let played = |entity| !view.world().is_some_and(|w| w.is_unplayed(entity));
+    for (entity, (camera, world, chosen, _)) in view.iter().filter(|&(e, _)| played(e)) {
         let placed = PlacedCamera::new(*camera, world.map_or(glam::Mat4::IDENTITY, |w| w.matrix()));
         match chosen {
             Some(chosen) if chosen.target == MAIN_TARGET => return Some((entity, placed)),
@@ -276,6 +282,8 @@ pub struct ActiveView {
     pub target: String,
     /// The scene it shows, by its root (`None`: the whole world).
     pub scene: Option<okami_ecs::Entity>,
+    /// [`View::wireframe`].
+    pub wireframe: bool,
 }
 
 /// The views to draw this frame: every camera with a [`View`] whose scene
@@ -297,17 +305,18 @@ pub fn active_views(
     };
     let mut views: Vec<ActiveView> = Vec::new();
     let mut any = false;
-    for (entity, (camera, world, view, _)) in cameras.iter() {
+    let played = |entity: okami_ecs::Entity| !cameras.world().is_some_and(|w| w.is_unplayed(entity));
+    for (entity, (camera, world, view, _)) in cameras.iter().filter(|&(e, _)| played(e)) {
         let Some(view) = view else { continue };
         any = true;
         let scene = view.shows.or_else(|| own_scene(entity));
         if off(entity, scene) || views.iter().any(|v| v.target == view.target) {
             continue;
         }
-        views.push(ActiveView { camera: Some(entity), placed: placed(&camera, world.as_deref()), target: view.target.clone(), scene });
+        views.push(ActiveView { camera: Some(entity), placed: placed(&camera, world.as_deref()), target: view.target.clone(), scene, wireframe: view.wireframe });
     }
     if !any {
-        let first = cameras.iter().next();
+        let first = cameras.iter().find(|&(e, _)| played(e));
         let view = match first {
             Some((entity, (camera, world, ..))) => {
                 let scene = own_scene(entity);
@@ -316,6 +325,7 @@ pub fn active_views(
                     placed: placed(&camera, world.as_deref()),
                     target: MAIN_TARGET.to_owned(),
                     scene,
+                    wireframe: false,
                 })
             }
             None => Some(ActiveView {
@@ -323,6 +333,7 @@ pub fn active_views(
                 placed: PlacedCamera::default(),
                 target: MAIN_TARGET.to_owned(),
                 scene: None,
+                wireframe: false,
             }),
         };
         views.extend(view);
@@ -345,7 +356,21 @@ pub fn active_views(
 #[serde(transparent)]
 pub struct CullCamera(pub Camera);
 
-impl okami_ecs::Component for CullCamera {}
+/// Its lens's fields are its own, as a file has them.
+impl okami_ecs::Component for CullCamera {
+    fn has_field(name: &str) -> bool {
+        Camera::has_field(name)
+    }
+    fn set_text(&mut self, name: &str, text: &str) -> Result<(), okami_ecs::FieldError> {
+        self.0.set_text(name, text)
+    }
+    fn field(&self, name: &str) -> Option<okami_ecs::Value> {
+        self.0.field(name)
+    }
+    fn set_field(&mut self, name: &str, value: okami_ecs::Value) -> Result<(), okami_ecs::FieldError> {
+        self.0.set_field(name, value)
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -434,7 +459,7 @@ mod tests {
             world.insert(inside, Camera::default());
             world.insert(inside, View::default());
             world.insert(editor, Camera::default());
-            world.insert(editor, View { target: "tab".into(), shows: Some(two) });
+            world.insert(editor, View { target: "tab".into(), shows: Some(two), ..View::default() });
             world.insert(other, Camera::default());
             world.insert(other, View::default());
             (one, two, inside, editor, other)
@@ -470,6 +495,37 @@ mod tests {
         ecs.world_mut().insert(editor, Disabled {});
         ecs.world_mut().remove::<Disabled>(two);
         assert_eq!(active(), [(editor, "tab".to_owned(), Some(two))], "its shown scene's root decides");
+    }
+
+    /// Disabled in a scene, a camera is looked through all the same, unless
+    /// it's a player's nobody plays.
+    #[test]
+    fn a_disabled_camera_is_looked_through_unless_nobody_plays_it() {
+        use okami_ecs::{Disabled, Parent, PlayedBy};
+        let ecs = okami_ecs::Ecs::new();
+        let (player, eyes, other) = {
+            let mut world = ecs.world_mut();
+            let [scene, player, eyes, other] = [(); 4].map(|_| world.spawn());
+            world.insert(player, Parent::new(scene));
+            world.insert(player, Disabled {});
+            world.insert(eyes, Parent::new(player));
+            world.insert(eyes, Camera::default());
+            world.insert(other, Parent::new(scene));
+            world.insert(other, Camera::default());
+            (player, eyes, other)
+        };
+        let seen = || {
+            let (mut cameras, mut parents) = (crate::CameraQuery::default(), okami_ecs::ParentQuery::default());
+            cameras.refresh_from(&ecs);
+            parents.refresh_from(&ecs);
+            let disabled = okami_ecs::Query::<(Disabled,)>::default();
+            active_views(&cameras, &parents.view(), &disabled.view()).first().and_then(|v| v.camera)
+        };
+        assert_eq!(seen(), Some(eyes));
+        ecs.world_mut().insert(player, PlayedBy { player: 2 });
+        assert_eq!(seen(), Some(other));
+        ecs.world_mut().remove::<Disabled>(player);
+        assert_eq!(seen(), Some(eyes), "somebody joined");
     }
 
     /// Scales (a parent's) move it, but don't stretch what it sees; a

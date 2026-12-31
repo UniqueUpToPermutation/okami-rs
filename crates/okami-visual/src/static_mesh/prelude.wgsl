@@ -1,7 +1,7 @@
 // ---- okami static mesh contract ----
 //
 // Prepended to every static mesh shader (after the globals and the material
-// declarations: `material`, `material_sampler`, `texture0`..`texture3`).
+// declarations: `material`, `texture0`..`texture3`, `sampler0`..`sampler3`).
 // Your shader must define:
 //
 //   @vertex   fn vs_main(v: VertexIn, i: InstanceIn) -> <your output struct>

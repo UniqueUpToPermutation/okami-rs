@@ -81,6 +81,28 @@ fn an_effect_loads_by_its_files_path_with_its_material() {
     assert!(own("heat") && own("tint"), "{:?} {:?}", material.parameters, material.instance_defaults);
 }
 
+/// Its keys reach the asset, by way of the built file; two effects that
+/// differ only by them are two files.
+#[test]
+fn an_effects_tracks_load_with_it() {
+    let rise = "fn rise(p: Particle, dt: f32, size: TrackF32) -> Particle {
+    var q = p;
+    q.size = okami_track_f32(size, okami_life(p));
+    return q;
+}
+";
+    let tracks = |end: &str| {
+        let keys = format!("[generators.embers.outputs.particles.tracks]\nsize = [{{ time = 0, value = 0.5, interpolation = \"linear\" }}, {{ time = 1, value = {end} }}]\n\n");
+        let text = EMBERS.replace("drag  = { type = \"f32\", default = 0.5 }\n", "");
+        text.replace("[generators.embers.outputs.material]", &format!("{keys}[generators.embers.outputs.material]"))
+    };
+    let system = load("tracks", &tracks("2.5"), rise).unwrap();
+    // A piece is its start, then its four terms.
+    assert_eq!((system.tracks.len(), system.tracks[1][0], system.tracks[2][0], system.tracks[5][0]), (10, 0.5, 2.0, 1.0));
+    assert!(!system.values.iter().any(|(name, ..)| name == "size"), "not a setting of an emitter's");
+    assert_ne!(load("tracks-other", &tracks("3.5"), rise).unwrap().tracks, system.tracks);
+}
+
 #[test]
 fn a_files_path_names_what_its_other_outputs_dont_use() {
     let main = |text: &str| GeneratorFile::parse(text).unwrap().main_output();

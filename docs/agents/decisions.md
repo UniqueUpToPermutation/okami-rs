@@ -5018,3 +5018,314 @@ The owner asked for a second depth buffer, so fog works with a weapon's layer
   on the CPU.
 - **Not a second `post`** before the weapon (O4), which would leave weapons out
   of the fog altogether; it may still come for effects that should.
+
+## 2026-12-30: Scratch memory for blocks, not a bump allocator for everything
+
+The owner asked for each workstream to use a bump allocator for all allocations
+of a run, for predictable steps.
+
+- **Only what a block asks for** (`Io::scratch`), not every allocation: some of
+  what a step allocates outlives it (mail, components; 10–15% was freed in a
+  later round), and wgpu and rayon choose their own. Redirecting the program's
+  allocator would leave those pointing into reset memory.
+- **A block's own**, not the workstream's: blocks run in parallel, and a shared
+  one would need a lock. Lifetimes make keeping any of it a compile error.
+- **Outputs and mail** go on reusing their buffers.
+- **Used where lists grew with the scene**: animated values, behaviours' waves.
+  An animated `Transform` is also made without going by TOML, which was most of
+  it (`static_mesh`: 329 allocations a sim step to 95).
+- **A limit in a test** for every example's sim step
+  (`okami-examples/tests/allocations.rs`), so it stays so. Not the renderer's:
+  most are wgpu's, and differ by driver.
+- **Not done**: rayon's one per Parallel block (about 50 a step), and
+  components behaviours set, made through TOML each step.
+
+## 2026-12-30: Animations set fields, with no TOML while playing
+
+The owner: "there is no reason why the timeline should use TOML underneath the
+hood". Each step made an animated component again from its table in the file,
+with the field put in, through serde.
+
+- **The file's component is read once**, as the scene loads; a step copies it
+  and sets the animated fields by name.
+- **`#[derive(Component)]`** writes that setter, on `Component` itself, whose
+  `impl Component for X {}` goes on working: its fields just can't be animated.
+  A track on one is refused as the scene loads, naming the field. No falling back
+  to TOML, which would hide it.
+- **Still from the file's values, not the entity's current ones**: what an
+  animator makes must follow from the animator alone (multiplayer compares it,
+  the editor's playhead shows any time). A game changing another field of an
+  animated component is still overwritten (timeline.md §3).
+- **`Animator::with_base` went**: nothing called it.
+- **Behaviours too** ("Do behaviours too"): `set` was the same table and serde.
+  It changes its field of the component **as it is now**, as it did a
+  `Transform`'s: game code's other fields are no longer overwritten. (Unlike a
+  track's, its result is state, not worked out again from the file.)
+- **Applied by database store** (`DynamicStore::edit`), the one place with the
+  current value of a type chosen at run time to change.
+- **Text through serde** (`set_text`), without TOML: strings, enums' words and
+  assets' paths, which behaviours could set before.
+- **A `set` of a field that can't be is an error when the scene loads**, not
+  skipped in silence; a value that doesn't fit is said once.
+
+## 2026-12-30: Render blocks are named for their sub-renderer
+
+The owner found the render workstream's graph hard to read: six blocks called
+`color pass`, five called `id pass`.
+
+- **A sub-block's label starts with its kind** (`mesh color pass`, `sprite prep`),
+  though its path says it too: the graph draws leaves without their composites.
+- **The graph shows labels only**, no type name or order number (owner). The type
+  is in the selected block's details; the order can be read from the columns.
+
+## 2026-12-30: Properties shows animated values at the playhead
+
+It showed the file's, an open question of [timeline.md](../design/timeline.md)
+§7. The owner set a key, changed its colour, and saw it go back to the prefab's red;
+the key button then wrote that red into the key. What's shown is now what's
+drawn, what an edit changes and what the button keys. The view samples (it has
+okami-animation), so a playing Timeline costs a small message a frame. The selected key is yellow (owner).
+
+## 2026-12-30: A sprite can name just a texture
+
+The owner asked for it: showing a picture took a material file that only sampled it.
+
+- **The texture becomes a material while loading** (`engine:sprite/<texture>`,
+  the engine's sprite material with it filled in), as glTF's materials are made.
+  `SpriteDraw` keeps one `material`, so batching, picking, blending between steps
+  and the games' code are as they were.
+- **Alpha blended**, right for soft and hard edges alike. A cut-out that writes
+  depth is still a material's to ask for.
+- **Neither is a plain square**, so *Add component* gives something to see; both is
+  an error, as neither could win without surprising someone.
+
+## 2026-12-30: Sharp pixels are a texture parameter's setting
+
+The platformer's runner, moved to a plain `texture`, looked blurry: its edges were
+blended where its material had cut them out. Offered a filter on the texture file, the
+owner put it in the material; then, not the material's one for all its textures but
+each texture's own, from a shared pool of samplers.
+
+- **`filter = "nearest"` on a texture parameter**: how a picture is shown, not what it is, so
+  one atlas can be sharp in one material and smooth in another, and one material can
+  have a pixel-art picture beside a smooth mask.
+- **Two samplers in all**, made once in `RenderContext`; each of a material's four slots
+  binds one (`sampler0`..`sampler3`). The shader and pipelines are the same for either.
+- **A function in WGSL is still written without samplers** (`okami_sample(map, uv)`): the
+  compiler gives each texture parameter one beside it, through the file's own functions.
+- **Only magnified.** Drawn smaller, nearest would skip texels, which shimmers as
+  things move.
+- **A sprite's plain `texture` stays smooth and blended.** Pixel art names a material.
+
+## 2026-12-31: The game's brushes under one block; the graph view shows the tree
+
+The owner: every brush type a game registers had a block of its own beside the
+engine's; "it would be better if we had them be children of a custom brushes
+block", and the graph viewer should show the hierarchy, its parents opened and
+contracted.
+
+- **`custom brushes`** holds them (brush types and chunk generators). Only a
+  parent: each is still a block, linked by tags, run in parallel. It isn't there
+  for a game that has none. The game's face, point and edge brush types were
+  already functions run by one engine block each.
+- **A contracted parent has only the pins that link out of it, alike ones as
+  one**: twenty brushes reading `events` are one `events ×20`.
+- **The outermost parents start open, those in them contracted** (agent's
+  choice): the sim and the renderer read as a list of their parts.
+
+## 2026-12-31: Particles sample tracks keyed in the Timeline
+
+- **Owner:** particles take "an animated float/vec", given to the compute shader, sampled "at each particle's life time", and opened
+  in the Timeline. ([particles](../design/particles.md), *Tracks*.)
+- Agent's choices, the format's: tracks are the effect's, in its `particles` output, over 0 to 1 of a life; a function takes one by
+  type (`TrackF32`) and samples it when it likes, instead of the engine setting size and colour itself.
+- **Cubics worked out in the shader, not a table of samples**: exact, small (80 bytes a key), and jumps stay jumps.
+- **The Timeline edits the file's text itself** for an effect: no helper holds a generator file, as one does a scene. The changes are
+  the inspector's own, so there's one undo for the file.
+- **The Timeline follows the editor in front**, as it does between scenes, rather than having a picker.
+
+## 2026-12-31: Sounds, buses and listeners; `Disabled` is still seen and heard
+
+[design/audio.md](../design/audio.md). The owner asked for buses with stacks of filters, sounds as assets
+loaded whole, a `Sound` component naming its bus, and listeners whose filter places a bus's sounds.
+
+- **Each step says all that plays**, not what changed: the audio thread takes only the newest frame, and a
+  delta it missed would be lost.
+- **Buses are settings, sounds aren't nodes**: buses are made once out of `AudioEngine`'s nodes; a node per sound
+  would rebuild the audio graph each time one starts.
+- **A listener filter only first**: placing needs each sound apart, and after the first filter they're mixed.
+- **Decoded when content is built** (symphonia, MPL-2.0, in pure Rust), to 16-bit samples: no decoder in the
+  game, nothing to decode while it plays.
+- **`Disabled` isn't simulated, but is seen and heard; `Hidden` is invisible and silent** (owner). Replaces
+  2026-12-26's "not drawn". What shows the world asks for it (`EvenDisabled`) rather than every simulating
+  block leaving it out: forgetting that would run what's switched off.
+- **A player nobody plays stays hidden** (owner), by the rule rather than by a `Hidden` the `players` block
+  sets: scene files with only `Disabled` go on working, and a client's own hiding isn't mixed up with it.
+- **`Hidden` isn't sent to others playing**: one's own body is hidden from oneself only.
+
+## 2026-12-31: The renderer's and the audio's settings have files of their own
+
+`config/render.toml` and `config/audio.toml`, each with a page in Properties and an item in the Projects view
+(**Renderer Settings**, **Audio Settings**, beside **Project Settings**). Owner: "separate the audio and render
+configs ... separate entries for them in the project view".
+
+- **They belong to a module** (owner): a project without a `render` or `audio` module has neither the item nor
+  any use for the file. Found by the module's kind, not its name, so the file's name is always the same.
+- **Settings at the top** (`[shadows]`, `[buses.world]`): the file already says whose they are.
+- **Left in `engine.toml`, they're an error that says where to move them**, not read from both: two places for one
+  setting would need a rule for which wins, and the editor writes only one of them.
+- **The audio's filters are listed again in okami-webview**, which can't build okami-audio for its web page; a test
+  compares the lists.
+
+## 2026-12-31: The audio has a world of its own
+
+The `audio scene` workstream (okami-audio, `scene.rs`) keeps a copy of what's heard of the scene, sent by
+deltas as the renderer's is. Owner: "I like the idea of an audio renderer having its own version of the world like the
+renderer does, but latency sucks".
+
+- **Sooner, not later**: the delta is made at the end of the step, so a sound is heard the step that makes it;
+  `PlaySounds` in the sim read the step's beginning, a step behind. The hand-off is about 0.1 ms, 0.7 ms with 10,000 entities moving.
+- **Not on the audio thread**: an ECS allocates and frees, and real-time mail drops when full, where a lost delta
+  would be a sound that never stops. That thread is still told in whole what plays.
+- **The sim never waits for it**, unlike for the renderer: deltas that aren't back are made anew.
+- **A mail every step, changes or not**: a clip that has loaded meanwhile starts then, with nothing to poll.
+- **The audio module makes it, and the sim copies nothing without that module**: they belong together.
+- **Moving entities cost**: every `WorldTransform` that changes is sent, heard or not, as to the renderer. A `ComponentSet` can't say
+  "only of entities with a `Sound`"; worth it only for many thousands moving.
+
+## 2026-12-31: Terrain is patches chosen on the CPU, not tessellation
+
+Step 1 of [terrain.md](../design/terrain.md). The owner proposed points turned
+into quads by a geometry shader and refined by tessellation; wgpu has neither
+stage, so, agreed with the owner, a quadtree picks patches per camera and the
+vertex shader lays them on the heightmap (CDLOD).
+
+- **A patch slides into the next level** before it ends, by its vertices'
+  distance alone, so there are no cracks to hide with skirts and no popping.
+- **Levels pick samples, not averages**: a coarser level's vertices are some of the
+  finer's, which the seams depend on. Normals come from averaged slopes instead,
+  per pixel.
+- **Height counts for the distance once for the whole terrain**, not per vertex: a
+  cliff would make neighbours disagree.
+- **Heightmaps are an asset of their own** (`.heightmap.png`), not textures: 16
+  bits, their pixels vertices, read on the CPU too (culling now, collision
+  next). Importers now give a file to the longest suffix that fits.
+- **One entry in the visibility tree a terrain**; its patches are culled by
+  their quadtree.
+
+## 2026-12-31: A terrain's shadow is cast by the ground in the picture
+
+Step 2 of [terrain.md](../design/terrain.md).
+
+- **A shadow map's patches are chosen from the camera's eye**, not the light's,
+  and only culled by the light's frustum. Chosen by the light's, the two grounds
+  differ and one sticks through the other (12% of a test picture in specks).
+- **`shadow_pass!`** makes every kind's shadow sub-block now: with a third kind,
+  a copy each no longer paid.
+- **The editor's box is as high as the terrain could be** (`height`), not as its
+  highest point is: that would mean reading the heightmap every frame.
+
+## 2026-12-31: Render profiles, chosen by the scene
+
+[render-profiles.md](../design/render-profiles.md). The owner: a profile overrides
+a set of the renderer's options, and a scene sets which one it uses.
+
+- **A profile says only what it changes**, laid over the project's as TOML tables
+  and then read as the settings are, so its mistakes are found the same way.
+- **Only what can differ from scene to scene**: shadows and terrain detail. `vsync`,
+  `layers` and `passes` are the window's or blocks made at start: refused.
+- **Resolved per view**, so the editor's tabs each show their own scene's.
+
+## 2026-12-31: Render profiles moved to `config/render.toml` with the rest
+
+- Merged with the settings files of their own: a profile is `[profiles.<name>]`, terrain `[terrain]` there, and the Renderer Settings page
+  edits them (not `[modules.render.profiles]` in `config/engine.toml`, as they were built).
+- **The terrain golden images were made again on macOS**: the speckle of its ground material differs from the machine they came from
+  (the branch by itself draws the same as merged).
+
+## 2026-12-31: The scene editor's four panes are four cameras, one of them the tools'
+
+The owner asked for wireframes, top, bottom and side views, and all four views
+in a split screen.
+
+- **A pane is a renderer view with a target of its own**, put together by
+  `send frame`: the renderer draws any number of views already, and the
+  extension still gets one picture a tab.
+- **The tab's own camera is the pane the pointer is in.** Every tool reads one
+  camera, one size and one pointer; keeping that, none of them had to learn of
+  panes. The price: a pointer entering another pane waits a step.
+- **The fourth pane is the ordinary view**, turned freely.
+- **Wireframe is a view's, not a material's**: the material's vertex stage and
+  a fragment stage of the renderer's. Lines need a device feature browsers
+  don't have; the editor's helper is native.
+- **A play is in one view**: it's what the game would show.
+
+## 2026-12-30: The games' logic is behaviours, not blocks
+
+The owner: "get rid of a bunch of custom blocks in the demo and reimplement them as
+behaviours if possible". Eleven of okami-demos' blocks became behaviours in Rust, each on the
+entity it's about, its state its own fields instead of a component beside it.
+
+- **What `cx` gained for it**: `add_velocity`, `teleport`, `paint`, `draw`, `raycast`, `children`,
+  `is_controlled_here`. Body commands are an output of `RunBehaviours`, so the solver
+  runs after it and moves a body in the step it's told.
+- **`tick` comes last in wave 0**, after the step's input and signals (it was heard before them): a
+  character moving every step would else act on a key one step late.
+- **Blocks stay** where one looks at many entities to decide (`right of way`, `player paint`,
+  `navigation`), makes entities, or runs in the editor (`tiles`, the brushes).
+
+## 2026-12-30: A particle effect's inspector has its tracks and its functions
+
+- **Owner:** "actually show the timeline underneath the parameters"; a bigger preview; only two tabs, the parameters and the particle
+  function, which picks the function "through an asset browser" and shows its code; "if you click on a variable in the source code, it
+  should preview the value of that variable for every particle". ([particles](../design/particles.md), *Seen in VS Code*.)
+- **The Timeline moved, not copied**: the bottom panel no longer follows an effect, so it stays its scene's, and an effect's tracks have
+  one place. The change is made where the text is, so there are no echoes to tell apart.
+- **Every particles' function comes with the inspection**, with its code: one picked is read at once, before the file is saved.
+- **A value seen changes only what's drawn** (`okami_shown`), not the particles, so they're where the effect has them.
+- **A range set by hand** rather than found: the values are on the GPU, and one read back would move as they do.
+
+## 2026-12-30: Number keys are dragged up and down in the Timeline
+
+- **Owner:** asked why keys of scalar values couldn't be moved vertically. No reason: it wasn't built. ([timeline](../design/timeline.md) §5.)
+- **A drag goes one way**, the one it began: moving a key in time shouldn't nudge its value. Alt for both (Shift is snapping, Ctrl/Cmd selecting).
+- **The scale holds while dragging**: fitted to the keys as they moved, it would slide the key away from the pointer.
+- **Rounded to about a pixel's worth**, so files get `2.35`, not `2.3461538`.
+
+## 2026-12-30: No playhead over a particle effect's tracks
+
+- **Owner:** "the playhead has no effect, so perhaps add an option to hide it and all of the related controls". `TimelineApp::playhead`, off
+  for an effect: no line, ruler scrubbing, start, time, *+ Key* or arrow keys. Keys are made by a double-click on a row.
+- **A double-click may take 0.5 s** (egui: 0.3), as the systems have it, in every one of the extension's views; the Timeline's hint tells of it.
+
+## 2026-12-30: A particle effect's preview shows it unsaved; its size stops at 0
+
+- **Owner:** a size keyed to "a ridiculous value" and "nothing in the preview": it wasn't saved, and the preview read the file.
+  Now the panel sends the document's text (`PreviewCommand::Text`), as Bindings' values already showed at once.
+- **Only `*.particles.toml`**: an effect builds in milliseconds; a texture's bake on each key typed wouldn't. WGSL files are read as saved.
+- **Owner:** "I shouldn't be able to set size to be negative": a track named `size` stops at 0, dragged or typed.
+
+## 2026-12-31: Every preview shows what isn't saved yet
+
+- **Owner:** "I shouldn't need to save my changes in order to see them in the preview window. That is ridiculous." Not only an effect's
+  file now: any generator file, and the WGSL, function and other generator files it reads (`PreviewCommand::Unsaved`, instead of `Text`).
+- **All the unsaved files are sent, and the preview knows which it read**: the extension can't tell what a graph reads, and a texture
+  shouldn't bake again for an edit elsewhere.
+- **At most every 100 ms, not once typing stops**: a drag is seen as it goes. A texture slow to bake shows the newest text once it's done.
+- The graph, its blocks and its shader in the inspector are still the saved file's: `okami-content-builder --inspect` reads the disk.
+
+## 2026-12-31: A front view instead of the bottom one; the wireframe button's icon
+
+- **Owner:** "replace bottom view with front view", and the wireframe icon is "not clear enough". The front is +Z, as a CSG box's
+  face called `front` is: X to the right, Y up. What's dropped there lands level with the middle of the view, as from the side.
+- **The icon** was a globe, which reads as "web": now a ball of triangles.
+
+## 2026-12-31: Noise hashes whole numbers, not a sine
+
+- CI drew the terrain example 3% apart from its golden image on Windows and on its Mac: `hash` was `fract(sin(..) * 43758.5)`, and a sine
+  0.0004 off (Direct3D allows 0.0008) is another number altogether, so the material's noise was another on each GPU.
+- **Owner:** replace it for the whole engine, rather than bake that one material's noise. Now PCG2D (Jarzynski and Olano, 2020) on the
+  bits of the point's two numbers. All noise looks as it did but has another pattern; both terrain golden images are new, and
+  okami-visual's hills, made of `fbm`, are other hills.
+- **Not a hash of `fract`s** (Hoskins'), first tried: Metal may fuse a multiply and an add, and what that rounds differently grows too.
+- `#[material_functions]` takes a little more Rust for it: `^`, `>>`, `wrapping_add`, `wrapping_mul`, `bits(x)`.

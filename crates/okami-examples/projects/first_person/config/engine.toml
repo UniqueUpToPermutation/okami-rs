@@ -16,7 +16,3 @@ out = "target/content"
 [modules.sim]
 clear_color = [0.45, 0.6, 0.8]
 scene = "scenes/main.scene.toml"
-
-[modules.render.shadows]
-distance = 40.0
-cascades = 3

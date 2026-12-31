@@ -33,7 +33,7 @@ use super::{
     check_material, ops, wgsl,
 };
 use super::Domain;
-use crate::ShaderKind;
+use crate::{ShaderKind, TextureFilter};
 
 /// A shader stage.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -106,6 +106,9 @@ pub struct TextureSlot {
     pub parameter: String,
     /// Its default texture's path (`None`: white).
     pub default: Option<String>,
+    /// Which of the renderer's samplers it's read with. Not a part of the
+    /// shader, which is the same for either.
+    pub filter: TextureFilter,
 }
 
 /// A stage, lowered: its instructions (the top block) and its outputs.
@@ -332,7 +335,7 @@ impl<'m> Lowering<'m> {
         let parameter = self.material.parameters.iter().find(|p| p.name == name).expect("checked");
         let base = match (&parameter.default, parameter.per) {
             (ParamDefault::Texture(default), _) => {
-                self.textures.push(TextureSlot { parameter: name.to_owned(), default: default.clone() });
+                self.textures.push(TextureSlot { parameter: name.to_owned(), default: default.clone(), filter: parameter.filter });
                 Base::Texture(self.textures.len() as u32 - 1)
             }
             (ParamDefault::Value(value), Per::Instance) => {

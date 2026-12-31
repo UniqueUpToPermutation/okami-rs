@@ -340,7 +340,7 @@ y = { op = "add", a = "1st", b = ["one", "two"] }
         errors,
         [
             "unknown key `colour` (a graph has domain, [parameters], [nodes], [output], [layout], [comments]; a material blend and double_sided; a texture size, srgb, mips and [textures])",
-            "`domain` is one of \"mesh\", \"skinned\", \"sky\", \"sprite\", \"text\", \"post\", \"texture\"",
+            "`domain` is one of \"mesh\", \"skinned\", \"sky\", \"sprite\", \"text\", \"terrain\", \"post\", \"texture\"",
             // In the file's key order: TOML tables are sorted.
             "node `x`: no `op`: what the node does (`\"mul\"`, `\"functions/lambert\"`)",
             "node `y`, input `a`: `1st` isn't a reference (`node`, `node.output`, `param.xyz`)",
@@ -352,7 +352,7 @@ y = { op = "add", a = "1st", b = ["one", "two"] }
     );
     assert_eq!(
         errors_of("blend = \"opaque\"\n"),
-        ["no `domain`: what it makes (\"mesh\", \"skinned\", \"sky\", \"sprite\", \"text\", \"post\", \"texture\")"]
+        ["no `domain`: what it makes (\"mesh\", \"skinned\", \"sky\", \"sprite\", \"text\", \"terrain\", \"post\", \"texture\")"]
     );
     assert_eq!(errors_of("domain = \"mesh\"\nnodes = 1\n"), ["`[nodes]` is a table"]);
 }

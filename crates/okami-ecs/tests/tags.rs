@@ -117,7 +117,7 @@ fn a_placed_scenes_animation_moves_it_from_where_it_is() {
     let animator = world.storage::<Animator>().unwrap().iter().next().unwrap().1;
     let (target, value) = animator.values_at(1.0, None).next().unwrap();
     assert_eq!(target, at);
-    let t = *value.unwrap().into_any().downcast::<Transform>().unwrap();
+    let t = *value.into_any().downcast::<Transform>().unwrap();
     assert!(t.translation.abs_diff_eq(Vec3::new(2.0, 3.0, 0.0), 1e-5), "2 along its own z: {}", t.translation);
     assert!(t.rotation.abs_diff_eq(quarter, 1e-5));
 }

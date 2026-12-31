@@ -66,6 +66,7 @@ impl OkamiView {
                     canvas,
                     options,
                     Box::new(move |cc| {
+                        crate::use_system_double_click(&cc.egui_ctx);
                         shared.borrow_mut().ctx = Some(cc.egui_ctx.clone());
                         Ok(Box::new(App { app: crate::app(app.as_deref().unwrap_or("graph")), shared, post }))
                     }),

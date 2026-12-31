@@ -1,0 +1,4 @@
+# The board is half a unit across: shadows over a short distance, so sharp.
+[shadows]
+distance = 2.0
+cascades = 2

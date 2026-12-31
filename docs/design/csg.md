@@ -494,8 +494,8 @@ Tangents from the projection, for normal maps.
 ## As built (§9 step 2: `Hidden`)
 
 - `okami_ecs::Hidden` beside `Disabled`, and `World::is_hidden(e)` (it or
-  an ancestor; cheap when nothing is hidden). Not registered: never read
-  from or written to a scene file.
+  an ancestor; cheap when nothing is hidden). Not registered at first; in scene
+  files too since 2026-12-31.
 - The renderer: `Hidden` is in `RenderSet`; `Visibility` gives hidden
   entities no frustum (`drawn_entities`), so colour, shadows and the ID
   pass leave them out (not picked; their editor icons, sprites on them,
@@ -548,13 +548,14 @@ A new engine component, beside `Disabled`:
 - **`Hidden`**: the entity and everything under it **aren't drawn**, and
   **can't be picked** (no clicking what you can't see), but they're
   **simulated** as before: their blocks run, **they collide**.
-- **`Disabled`**: not simulated either. (Built since, 2026-12-26: no
-  query matches it; multiplayer.md §3.) On a scene root it does less: the
+- **`Disabled`**: not simulated, but **still seen and heard** (owner, 2026-12-31;
+  multiplayer.md §3). `Hidden` is silent too. On a scene root it does less: the
   scene's views aren't drawn, and nothing else.
 
 The renderer leaves hidden entities out where it leaves out a disabled
 scene (visibility, the ID pass): an entity is hidden if it or an ancestor
-has `Hidden`. Editor state, never written to the file.
+has `Hidden`. A scene file can have it (since 2026-12-31); what the editor hides
+is never written.
 
 ### Geometry editing (a CSG selected, brush mode on)
 

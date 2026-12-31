@@ -3,7 +3,7 @@
 //! [`register`](crate::register).
 //!
 //! ```toml
-//! [modules.render]
+//! # config/render.toml
 //! vsync = true                 # wait for the display (no tearing; may add up to a frame of latency)
 //! queued_frames = 1            # with vsync, pictures on their way to the display (1 to 3): more lag, but slow
 //!                              # frames are hidden by those waiting
@@ -15,10 +15,16 @@
 //!   { type = "post" },         # post-processing
 //! ]
 //!
-//! [modules.render.shadows]     # how the scene's shadow-casting light draws them
+//! [shadows]                    # how the scene's shadow-casting light draws them
 //! distance = 30.0              # how far from the camera shadows reach
 //! cascades = 4                 # shadow maps sharing that distance (1 to 4): near ones sharp
 //! map_size = 1024              # each map's size, in texels each way: 512, 1024, 1536 or 2048
+//!
+//! [terrain]
+//! detail = 1.0                 # times each terrain's own
+//!
+//! [profiles.outdoors.shadows]   # a profile (docs/design/render-profiles.md): only what it changes
+//! distance = 700.0             # of `shadows` and `terrain`, for scenes with a `RenderProfile` naming it
 //! ```
 //!
 //! ```text
@@ -97,7 +103,7 @@
 //!   the last frame until the next delta comes.
 //! - GPU errors are logged, never a panic (wgpu's default is to panic).
 
-use std::{collections::VecDeque, time::Duration};
+use std::{collections::{BTreeMap, VecDeque}, time::Duration};
 
 use okami_block::{Block, Child, In, Inbox, Io, LinkError, Linker, Out, Outbox, Phase, Phased, Ports, Registrar, Repeat, Tag, Waited, Workstream};
 use okami_asset::{AssetKey, Mesh, Resource};
@@ -110,9 +116,9 @@ use okami_engine::{
 use serde::Deserialize;
 
 use crate::{
-    Animated, BoundsTree, ColorPass, DisplayPasses, Draws, Frame, GpuUploader, HdrPasses, IdPass, ParticleRenderer, Picks, PostEffects, Present, RenderStack, ShadowSettings, ShowBounds, StackPass, TonemapPass, TransparentPass, TransparentSort, Visibility,
+    Animated, BoundsTree, ColorPass, DisplayPasses, Draws, Frame, GpuUploader, HdrPasses, IdPass, ParticleRenderer, Picks, PostEffects, Present, Profiles, RenderOptions, RenderStack, ShadowSettings, ShowBounds, TerrainSettings, StackPass, TonemapPass, TransparentPass, TransparentSort, Visibility,
     VisibilitySettings,
-    debug::{AwaitDebugDraw, DebugRenderer}, RenderDelta, SkyRenderer, SpriteRenderer, Target, TextRenderer,
+    debug::{AwaitDebugDraw, DebugRenderer}, RenderDelta, SkyRenderer, SpriteRenderer, Target, TerrainRenderer, TextRenderer,
     skinned_mesh::{SkinnedDraw, SkinnedRenderer}, static_mesh::{MeshDraw, MeshRenderer},
     target::{AwaitDisplay, SURFACE, WindowSurface},
     ticks::{Playback, TICKS, Tick}, Camera, InstanceValues, MaterialValues, Pose, RenderSceneGlobals, sprite::SpriteDraw,
@@ -152,7 +158,7 @@ pub fn register(registry: &mut Registry) {
 /// What [`RenderSettings::queued_frames`] can be.
 pub const QUEUED_FRAMES: std::ops::RangeInclusive<u32> = 1..=3;
 
-/// `[modules.render]`, checked as it's read ([`RenderStack::new`]).
+/// `config/render.toml`, checked as it's read ([`RenderStack::new`]).
 #[derive(Debug, Clone, Deserialize)]
 #[serde(try_from = "SettingsFile")]
 pub struct RenderSettings {
@@ -164,8 +170,12 @@ pub struct RenderSettings {
     /// one, the CPU's and GPU's work for a frame must fit in a refresh together, or
     /// it's shown a refresh late.
     pub queued_frames: u32,
-    /// How shadows are drawn (`[modules.render.shadows]`).
+    /// How shadows are drawn (`[shadows]` in `config/render.toml`).
     pub shadows: ShadowSettings,
+    /// How terrain is (`[terrain]` in `config/render.toml`).
+    pub terrain: TerrainSettings,
+    /// Other settings scenes can ask for (`[profiles]`).
+    pub profiles: Profiles,
     /// The passes that draw the picture (`layers`, `passes`).
     pub stack: RenderStack,
     /// Culling, and drawing the bounds: for tests and examples, not in the
@@ -179,6 +189,8 @@ impl Default for RenderSettings {
             vsync: true,
             queued_frames: 1,
             shadows: ShadowSettings::default(),
+            terrain: TerrainSettings::default(),
+            profiles: Profiles::default(),
             stack: RenderStack::default(),
             visibility: VisibilitySettings::default(),
         }
@@ -192,14 +204,16 @@ struct SettingsFile {
     vsync: bool,
     queued_frames: u32,
     shadows: ShadowSettings,
+    terrain: TerrainSettings,
+    profiles: BTreeMap<String, toml::Table>,
     layers: Vec<String>,
     passes: Vec<StackPass>,
 }
 
 impl Default for SettingsFile {
     fn default() -> Self {
-        let RenderSettings { vsync, queued_frames, shadows, stack, .. } = RenderSettings::default();
-        Self { vsync, queued_frames, shadows, layers: stack.layers().to_vec(), passes: stack.passes().to_vec() }
+        let RenderSettings { vsync, queued_frames, shadows, terrain, stack, .. } = RenderSettings::default();
+        Self { vsync, queued_frames, shadows, terrain, profiles: BTreeMap::new(), layers: stack.layers().to_vec(), passes: stack.passes().to_vec() }
     }
 }
 
@@ -208,20 +222,30 @@ impl TryFrom<SettingsFile> for RenderSettings {
 
     fn try_from(file: SettingsFile) -> Result<Self, String> {
         let stack = RenderStack::new(file.layers, file.passes)?;
-        if let Some(name) = file.shadows.layers.iter().flatten().find(|name| !stack.layers().contains(name)) {
-            return Err(format!("`shadows.layers`: no layer \"{name}\" in `layers` ({})", stack.layers().join(", ")));
+        let options = RenderOptions { shadows: file.shadows, terrain: file.terrain };
+        // (A profile that says nothing of `layers` has the project's: said of the project.)
+        let profiles = Profiles::new(&options, &file.profiles)?;
+        let all = std::iter::once((String::new(), &options)).chain(profiles.iter().map(|(name, its)| (format!("profiles.{name}."), its)));
+        for (of, options) in all {
+            if let Some(name) = options.shadows.layers.iter().flatten().find(|name| !stack.layers().contains(name)) {
+                return Err(format!("`{of}shadows.layers`: no layer \"{name}\" in `layers` ({})", stack.layers().join(", ")));
+            }
         }
         if !QUEUED_FRAMES.contains(&file.queued_frames) {
             return Err(format!("`queued_frames` must be from {} to {}, not {}", QUEUED_FRAMES.start(), QUEUED_FRAMES.end(), file.queued_frames));
         }
-        Ok(Self { vsync: file.vsync, queued_frames: file.queued_frames, shadows: file.shadows, stack, ..Self::default() })
+        let RenderOptions { shadows, terrain } = options;
+        Ok(Self { vsync: file.vsync, queued_frames: file.queued_frames, shadows, terrain, profiles, stack, ..Self::default() })
     }
 }
 
 impl RenderSettings {
     /// The settings that can change while it runs.
     pub fn live(&self) -> LiveRenderSettings {
-        LiveRenderSettings { shadows: self.shadows.clone() }
+        LiveRenderSettings {
+            options: RenderOptions { shadows: self.shadows.clone(), terrain: self.terrain },
+            profiles: self.profiles.clone(),
+        }
     }
 }
 
@@ -229,13 +253,16 @@ impl RenderSettings {
 /// scene editor's, as the project's settings are edited) sends new ones.
 pub const RENDER_SETTINGS: Tag<LiveRenderSettings> = Tag::named("okami_visual::render::settings");
 
-/// The part of `[modules.render]` that can change while the renderer runs
+/// The part of `config/render.toml` that can change while the renderer runs
 /// (the project's "globals": the scene editor's Properties edits them):
 /// mailed to [`Frame`] (tag [`RENDER_SETTINGS`]), applied at its next step.
 /// The rest (`vsync`, `queued_frames`, the stack of passes: a block each) is read once, at start.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct LiveRenderSettings {
-    pub shadows: ShadowSettings,
+    /// A scene's that asks for no profile.
+    pub options: RenderOptions,
+    /// Those a scene can ask for ([`RenderProfile`](crate::RenderProfile)).
+    pub profiles: Profiles,
 }
 
 /// Gets the graphics card ready, once, at startup: the `render` module's
@@ -499,7 +526,7 @@ impl Block for RenderBegin {
         self.display = r.child("await display", AwaitDisplay::default());
         self.deltas = r.child("await deltas", AwaitDeltas::default());
         self.debug = r.child("await debug drawing", AwaitDebugDraw::default());
-        self.target = r.child("target", target);
+        self.target = r.child("acquire target", target);
         self.uploader = r.child("gpu uploader", GpuUploader::default());
         // Waiting for the display takes up to a refresh: what's shown is chosen after it.
         r.order(self.display, self.deltas);
@@ -521,15 +548,17 @@ pub struct Passes {
     pub texts: bool,
     /// Particles (design/particles.md).
     pub particles: bool,
+    /// Ground on a heightmap (design/terrain.md).
+    pub terrain: bool,
     /// Debug drawing (design/debug-draw.md).
     pub debug: bool,
 }
 
 impl Passes {
     /// Every pass.
-    pub const ALL: Self = Self { sky: true, meshes: true, skinned: true, sprites: true, texts: true, particles: true, debug: true };
+    pub const ALL: Self = Self { sky: true, meshes: true, skinned: true, sprites: true, texts: true, particles: true, terrain: true, debug: true };
     /// None (add the ones wanted: `Passes { sky: true, ..Passes::NONE }`).
-    pub const NONE: Self = Self { sky: false, meshes: false, skinned: false, sprites: false, texts: false, particles: false, debug: false };
+    pub const NONE: Self = Self { sky: false, meshes: false, skinned: false, sprites: false, texts: false, particles: false, terrain: false, debug: false };
 }
 
 impl Default for Passes {
@@ -551,7 +580,7 @@ pub enum StackBlock {
 /// [`Frame`] works out what this frame needs (camera, lights, the shadow
 /// map), [`BoundsTree`] keeps the meshes' boxes in a tree and
 /// [`Visibility`] works out what each view sees, then one block per kind of thing (sky, meshes, skinned meshes,
-/// sprites, text, particles, debug drawing), side by side, gets its draws ready and
+/// sprites, text, particles, terrain, debug drawing), side by side, gets its draws ready and
 /// draws them in each pass it takes part in (a sub-block per pass);
 /// [`TransparentSort`] puts the blended draws of them all in order, back to front;
 /// each pass of the project's stack ([`RenderStack`]) has a block that gathers what it
@@ -580,6 +609,7 @@ pub struct RenderParallel {
     pub sprites: Option<Child<SpriteRenderer>>,
     pub texts: Option<Child<TextRenderer>>,
     pub particles: Option<Child<ParticleRenderer>>,
+    pub terrain: Option<Child<TerrainRenderer>>,
     pub debug: Option<Child<DebugRenderer>>,
     /// Puts the blended draws of every kind in order, back to front.
     pub transparent: Child<TransparentSort>,
@@ -627,6 +657,7 @@ impl RenderParallel {
             sprites: None,
             texts: None,
             particles: None,
+            terrain: None,
             debug: None,
             transparent: Child::default(),
             stack_passes: Vec::new(),
@@ -661,9 +692,9 @@ impl Ports for RenderParallel {
 impl Block for RenderParallel {
     fn register(&mut self, r: &mut Registrar) {
         let Some(passes) = self.passes.take() else { return };
-        self.frame = r.child("frame", Frame::with_settings(self.live.clone(), self.culling, &self.stack));
+        self.frame = r.child("frame setup", Frame::with_settings(self.live.clone(), self.culling, &self.stack));
         self.bounds = r.child("bounds tree", BoundsTree::default());
-        self.visibility = r.child("visibility", Visibility::default());
+        self.visibility = r.child("visibility culling", Visibility::default());
         self.show_bounds = r.child("show bounds", ShowBounds::default());
         self.sky = passes.sky.then(|| r.child("sky", SkyRenderer::default()));
         self.meshes = passes.meshes.then(|| r.child("meshes", MeshRenderer::default()));
@@ -671,14 +702,15 @@ impl Block for RenderParallel {
         self.sprites = passes.sprites.then(|| r.child("sprites", SpriteRenderer::default()));
         self.texts = passes.texts.then(|| r.child("text", TextRenderer::default()));
         self.particles = passes.particles.then(|| r.child("particles", ParticleRenderer::default()));
+        self.terrain = passes.terrain.then(|| r.child("terrain", TerrainRenderer::default()));
         self.debug = passes.debug.then(|| r.child("debug drawing", DebugRenderer::default()));
         self.transparent = r.child("transparent sort", TransparentSort::default());
         let drawn = self.stack.drawn();
         if drawn.is_empty() {
-            log::warn!("[modules.render]: no pass in `passes` draws anything");
+            log::warn!("config/render.toml: no pass in `passes` draws anything");
         }
         for layer in self.stack.undrawn() {
-            log::warn!("[modules.render]: no pass in `passes` draws the layer {layer:?}: what's in it isn't seen");
+            log::warn!("config/render.toml: no pass in `passes` draws the layer {layer:?}: what's in it isn't seen");
         }
         self.stack_passes = drawn
             .iter()
@@ -687,15 +719,15 @@ impl Block for RenderParallel {
                 Draws::Blended => StackBlock::Transparent(r.child(pass.name.as_str(), TransparentPass::new(pass.layer, pass.clears))),
             })
             .collect();
-        self.hdr = r.child("hdr passes", HdrPasses::new(drawn.clone()));
-        self.animated = r.child("animated", Animated::default());
-        self.post = r.child("post effects", PostEffects::over_light());
+        self.hdr = r.child("draw hdr passes", HdrPasses::new(drawn.clone()));
+        self.animated = r.child("animated views", Animated::default());
+        self.post = r.child("post effects (hdr)", PostEffects::over_light());
         self.tonemap = r.child("tone mapping", TonemapPass::default());
-        self.screen = r.child("screen effects", PostEffects::over_screen());
-        self.display = r.child("display passes", DisplayPasses::new(drawn.clone()));
+        self.screen = r.child("post effects (after tone mapping)", PostEffects::over_screen());
+        self.display = r.child("draw display passes", DisplayPasses::new(drawn.clone()));
         self.present = r.child("present", Present::default());
-        self.picks = r.child("picks", Picks::default());
-        self.ids = r.child("id pass", IdPass::new(drawn));
+        self.picks = r.child("pick requests", Picks::default());
+        self.ids = r.child("entity id pass", IdPass::new(drawn));
     }
 
     fn link(&mut self, l: &mut Linker) -> Result<(), LinkError> {
@@ -736,7 +768,7 @@ pub fn workstream_with(scene: &Ecs, settings: &RenderSettings) -> Result<Workstr
 pub type RenderRoot = Phased<RenderBegin, EcsParallel<RenderParallel>, Repeat>;
 
 /// A render workstream's root, on `scene`, drawing into `target` with
-/// `passes`, as `settings` say (a project's `[modules.render]`): for
+/// `passes`, as `settings` say (a project's `config/render.toml`): for
 /// examples and tests (an offscreen target, one pass).
 pub fn root(scene: &Ecs, target: Target, passes: Passes, settings: &RenderSettings) -> RenderRoot {
     root_with_end(scene, target, passes, settings, Repeat::default())
@@ -797,7 +829,7 @@ impl Module for RenderModule {
 mod tests {
     use super::*;
 
-    /// `[modules.render]` with its `shadows` table, as a project writes it;
+    /// `config/render.toml` with its `shadows` table, as a project writes it;
     /// what's left out keeps its default.
     #[test]
     fn render_settings_read_their_shadows() {
@@ -819,7 +851,7 @@ mod tests {
         assert_eq!(toml::from_str::<RenderSettings>("").unwrap().stack, RenderStack::default());
         let text = "layers = [\"world\"]\npasses = [{ type = \"color\" }, { type = \"transparent\", layer = \"world\", depth = \"clear\" }]\n";
         let drawn = toml::from_str::<RenderSettings>(text).unwrap().stack.drawn();
-        assert_eq!(drawn.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["world color", "world transparent"]);
+        assert_eq!(drawn.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["world color pass", "world transparent pass"]);
         let err = toml::from_str::<RenderSettings>("passes = [{ type = \"color\", layer = \"hud\" }]\n").unwrap_err().to_string();
         assert!(err.contains("no layer \"hud\""), "{err}");
 

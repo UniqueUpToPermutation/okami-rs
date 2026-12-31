@@ -51,8 +51,8 @@ pub const ROW_HEIGHT: f32 = 18.0;
 
 
 /// A node's header: its icon and title, and under it a smaller, dimmer
-/// subtitle (the workstream viewer: `Volume` over `Gain · #3`; the
-/// material graph: `mul` over `base · per pixel`).
+/// subtitle (the material graph: `mul` over `base · per pixel`), or none
+/// (the workstream viewer).
 pub struct NodeHeader<'a> {
     pub icon: char,
     pub title: &'a str,

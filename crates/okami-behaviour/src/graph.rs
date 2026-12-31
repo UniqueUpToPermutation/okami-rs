@@ -305,13 +305,13 @@ impl Graph {
     }
 
     /// The components its `set` nodes write, each once.
-    pub fn components_set(&self) -> Vec<&str> {
-        let mut out: Vec<&str> = Vec::new();
+    pub fn fields_set(&self) -> Vec<(&str, &str)> {
+        let mut out: Vec<(&str, &str)> = Vec::new();
         for node in &self.nodes {
-            if let Kind::Set { component, .. } = &node.kind
-                && !out.contains(&&**component)
+            if let Kind::Set { component, field, .. } = &node.kind
+                && !out.contains(&(&**component, &**field))
             {
-                out.push(component);
+                out.push((component, field));
             }
         }
         out

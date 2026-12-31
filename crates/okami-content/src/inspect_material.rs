@@ -30,8 +30,8 @@ use okami_asset::{
     import::{material::SHADERS, texture::picture_field},
 };
 use okami_protocol::material::{
-    CompiledInspection, InspectedComment, InspectedFunction, InspectedGeneratorOutput, InspectedGraph, InspectedNode, InspectedOutput, InspectedVariable,
-    InspectedParameter, InspectedPort, InspectedSlot, InspectedTexture, InspectedValue, InspectionError,
+    CompiledInspection, InspectedComment, InspectedEffect, InspectedFunction, InspectedGeneratorOutput, InspectedGraph, InspectedNode, InspectedOutput, InspectedVariable,
+    InspectedTrack, InspectedParameter, InspectedPort, InspectedSlot, InspectedTexture, InspectedValue, InspectionError,
     MaterialInspection, PortSource,
 };
 
@@ -90,6 +90,7 @@ pub fn inspect_function(content: &Path, path: &str) -> MaterialInspection {
                 _ => None,
             },
             per: "input".to_owned(),
+            sharp: false,
         })
         .collect();
     let library = Library::new(graph::Folder(content.to_path_buf()));
@@ -182,9 +183,14 @@ pub fn inspect_generator(content: &Path, out: &Path, path: &str) -> MaterialInsp
         Some(Split::Particles { graph, particles, .. }) => {
             inspection.domain = graph.domain.name().to_owned();
             inspection.parameters = graph.parameters.iter().map(parameter).collect();
-            if let Err(errors) = graph::compile_particles(&particles, &graph.parameters, &graph::Folder(content.to_path_buf())) {
+            let folder = graph::Folder(content.to_path_buf());
+            let tracks = graph::particle_tracks(&particles, &folder).into_iter();
+            inspection.tracks = tracks.map(|t| InspectedTrack { name: t.name, ty: t.ty.to_string(), keys: t.default }).collect();
+            if let Err(errors) = graph::compile_particles(&particles, &graph.parameters, &folder) {
                 inspection.errors.extend(errors.iter().map(inspection_error));
             }
+            inspection.functions = particle_functions(&particles, content);
+            inspection.effect = Some(InspectedEffect { start: particles.start, update: particles.update });
             let mut nothing = InspectedGraph { layout: generator.layout.clone(), ..Default::default() };
             nothing.comments = comments.iter().map(comment).collect();
             inspection.graph = Some(nothing);
@@ -457,6 +463,7 @@ fn parameter(p: &graph::Parameter) -> InspectedParameter {
             Per::Instance => "instance",
         }
         .to_owned(),
+        sharp: p.filter == okami_asset::TextureFilter::Nearest,
     }
 }
 
@@ -718,7 +725,6 @@ fn functions<S: FunctionSource>(graph: &Graph, library: &Library<S>) -> Vec<Insp
                 function.graph = Some(described);
                 if let Some(code) = &graph_.wgsl {
                     function.code = Some(code.source.clone());
-                    let variable = |v: Variable| InspectedVariable { id: v.id, start: v.start, end: v.end, repeats: v.repeats };
                     function.variables = code.variables().into_iter().map(variable).collect();
                 }
                 calls(&graph_.graph, &mut paths);
@@ -728,6 +734,43 @@ fn functions<S: FunctionSource>(graph: &Graph, library: &Library<S>) -> Vec<Insp
         found.push(function);
     }
     found
+}
+
+/// The functions `particles` could use: the engine's, and every WGSL file of
+/// the content folder that is one for particles; its own two, whatever's
+/// wrong with them.
+fn particle_functions(particles: &graph::ParticlesOutput, content: &Path) -> Vec<InspectedFunction> {
+    fn files(dir: &Path, under: &str, into: &mut Vec<String>) {
+        let Ok(entries) = std::fs::read_dir(dir) else { return };
+        for entry in entries.flatten() {
+            let Ok(name) = entry.file_name().into_string() else { continue };
+            if name.starts_with('.') {
+                continue;
+            }
+            if entry.file_type().is_ok_and(|t| t.is_dir()) {
+                files(&entry.path(), &format!("{under}{name}/"), into);
+            } else if let Some(stem) = name.strip_suffix(".wgsl") {
+                into.push(format!("{under}{stem}"));
+            }
+        }
+    }
+    let mut paths: Vec<String> = graph::ENGINE_PARTICLE_FUNCTIONS.iter().map(|(path, _)| format!("engine:{path}")).collect();
+    let mut own = Vec::new();
+    files(content, "", &mut own);
+    own.sort();
+    paths.extend(own);
+    let used = [&particles.start, &particles.update];
+    paths.extend(used.into_iter().filter(|p| !paths.contains(p)).cloned().collect::<BTreeSet<_>>());
+    let folder = graph::Folder(content.to_path_buf());
+    let functions = paths.into_iter().map(|path| {
+        let graph::ParticleCode { code, inputs, variables, error } = graph::particle_function(&path, &folder);
+        InspectedFunction { path, inputs, code, variables: variables.into_iter().map(variable).collect(), error, ..Default::default() }
+    });
+    functions.filter(|f| f.error.is_none() || used.contains(&&f.path)).collect()
+}
+
+fn variable(v: Variable) -> InspectedVariable {
+    InspectedVariable { id: v.id, start: v.start, end: v.end, repeats: v.repeats }
 }
 
 fn compiled_inspection(compiled: &CompiledMaterial, out: &Path, path: &str) -> CompiledInspection {

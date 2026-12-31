@@ -232,13 +232,26 @@ by default** (a title bar with a chevron over it; clicking that closes or
 opens the lane, until the tab is closed: `set_expanded`, `is_expanded`; `show_workstream(id)` opens
 and frames one, `select(block)` opens the block's). Links with a hidden
 end are drawn to the closed lane's title bar (inputs left, outputs
-right); links inside one closed lane aren't drawn. A workstream with
+right); links inside one closed lane aren't drawn. **The block tree is drawn
+nested** (owner, 2026-12-31): a block with children is a frame around them
+(`GroupBox`: its title selects it, its chevron contracts it) or, contracted, one
+box standing for all of them (`NodeBox::contains`), with pins only for what links
+out of it, alike ones (kind, label, type) as one: `events ×6`. What the user opened
+and contracted is kept by block id (`Folds`, `set_block_open`, the toolbar's
+**Expand all** / **Contract all**: `set_all_blocks_open`); until then the outermost
+frames are open and those inside them contracted. `select` opens what the block is
+in. `Tree::arrange` lays out one parent's children, a child parent first by itself
+(`lay_out`), as a box of its size. Two parents can read from each other (a kind's
+passes run at different times): the first to run goes left, and the links back to
+it run leftwards. A workstream with
 phases (`BlockNode::phase`) is laid out in three bands, **Begin**,
 **Parallel**, **End**, left to right (each phase starts right of the previous
 one's columns; an empty phase gets a narrow band of its own). Blocks
-drawn are those with interfaces of their own or leaves (pure composites
-appear only in the tree); column = depth along port links (one pass in
-execution order); rows by execution order. Drawing in an `egui::Scene`
+drawn as boxes are leaves, contracted parents, and an open parent's own interfaces
+(beside its children); the parent holding a phase's blocks is its band, not a frame.
+They're titled by their label alone, a parent's with how many blocks it holds (the type is in the
+details; so a sub-block's label says whose it is: `mesh color pass`, not `color pass`).
+Column = depth along the port links between a parent's children; rows by execution order. Drawing in an `egui::Scene`
 (pan/zoom). **Canvas text is kept sharp** (`CanvasText`): the Scene zooms
 by scaling its layer's finished shapes, which stretches glyphs laid out
 at zoom 1 (blurry). So text is drawn on its own untransformed layer,
@@ -415,16 +428,22 @@ inspector's live preview):
   browser → `error` in the view. The browser refuses a change whose
   owner (the asset, or the folder) is gone, rather than make an orphan
   settings file. Undo/Redo here is the shared history (below).
-- **project settings** (`projectSettings.js`, `project_settings.rs`; its Render
+- **project settings** (`projectSettings.js`, `project_settings.rs`), **a page a file** (`projects.js`'s
+  `SETTINGS_PAGES`): **Project Settings** (`config/engine.toml`), **Renderer Settings** (`config/render.toml`)
+  and **Audio Settings** (`config/audio.toml`: the device, and the buses with their filters,
+  `audio_settings.rs`, whose table of filters a test compares with okami-audio's). A module's page is there only
+  if the project lists a module of its kind (`moduleKinds`), so the items in the Projects view follow
+  `engine.modules`. Each page is a Properties source of its own (`settings:<dir>:<file>`), with its own undo.
+  (The renderer's Render
   Layers section `render_layers.rs`: a layer added with its two passes before
   `post`, removed with them, `casts shadows` and `after post` (its passes moved
   past `post`: a HUD) checkboxes; comments stay with their
-  passes): a
+  passes.) They hold a
   project's **live settings** (owner, 2026-12-10: "project globals ...
-  editable via the properties window"): `settings { title, sections,
+  editable via the properties window"): `settings { title, file, sections,
   text, source, note? }`, the sections the project's scene editor helper
   described in its `ready` (kept per project in `globalState`, so they
-  show with no scene open) and `config/engine.toml`'s text. A project
+  show with no scene open; `file` says whose page each is on) and the file's text. A project
   with none kept (no scene ever opened) has its app asked when shown
   (`describeSettings.js`: `helperRun` with `OKAMI_DESCRIBE=settings`,
   which prints `{ type: "settings", settings }` and exits; `OKAMI_EDITOR`
@@ -440,7 +459,7 @@ the scene editor's Properties, asked the first time a face is selected). `brushT
   adds them to a `block` with a `tileset`, answers the tile grid's `read`
   of its picture and passes its `tile_edit`s to the inspector, which
   writes them.) The view
-  reads each value at `[modules.<module>.<path>]` (unset: the schema's
+  reads each value at `[<path>]` in its file (unset: the schema's
   default) and an edit makes the file's new text with `toml_edit` (tables
   made as headers, comments kept; a reset removes the key), posted as
   `settings_edit { base, text, source }`; the extension writes it as one edit,
@@ -450,10 +469,14 @@ the scene editor's Properties, asked the first time a face is selected). `brushT
   nothing is written, the view shows the file as it is, and says why. The
   file is watched on disk too, since VS Code only tells of documents that are open. Every
   change of that file, however made, goes to the project's scene editors
-  as `config { text }` (also after their helper's `ready`), shown at
-  once. Shown by the Projects view's **Project Settings** item
-  (`okami.projectSettings`) and making a project's `config/engine.toml` the active editor (the Explorer).
-  Above the sections, always (read from the text, not described), two more.
+  as `config { file, text }` (also after their helper's `ready`), shown at
+  once. Shown by the Projects view's items
+  (`okami.projectSettings`) and making the file the active editor (the Explorer).
+  Below the renderer's sections, **Render Profiles** (`profiles_ui`): the same
+  sections again for each of `[profiles]` in `config/render.toml`, what a profile
+  leaves out shown as the project's; added and removed there (one that changes
+  nothing keeps its empty table).
+  Project Settings is read from the text, not described, in two sections.
   **Simulation** (`simulation_ui`): the sim module's `scene`, `server_tick_rate` and `max_players`,
   which a game reads only as it starts, so they aren't live settings. The
   default scene is an asset tile (`assets::file_field`: an `asset_field` that
@@ -1062,10 +1085,11 @@ argument `{ project: { path }, content, file }`; hidden from the palette
   older builder's inspection, without blocks: nothing to show, an empty
   Blocks tab.
 - **The app** (`MaterialInspector`): tabs Graph / Blocks / Bindings /
-  Shader / Errors, drawn as Codicons (owner, 2026-12-07:
+  Shader / Errors (an effect's: Parameters / Particle function), each a
+  Codicon and its name (owner, 2026-12-30:
   `type-hierarchy-sub`, `extensions`, `symbol-parameter` (a function's
   Inputs and outputs: `arrow-swap`), `code`, `pass` or `error` and the
-  count), each named on hover; the header's *Open file* (`go-to-file`)
+  count); the header's *Open file* (`go-to-file`)
   and *Refresh* (`refresh`) and the graph bar's *Reset layout*
   (`discard`), *Fit* (`screen-full`) and a function crumb's *Inspect*
   (`inspect`) are frameless icon buttons (`icon_button`, the glyph by
@@ -1430,6 +1454,11 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   through the scene's camera** (`#through`: sends `through { on }`; lit
   and enabled by the helper's `camera { through, available }`, so it
   goes out when the view is turned; not kept across a restart);
+  **views** (`#views`, top left: `#side-free`, `-top`, `-front`, `-side`,
+  `#split` and `#wireframe`; in the webview's state as `look`, sent as `view {
+  side, split, wireframe }` on change and on `ready`; the sides locked while
+  playing; `#pane-names` over the four panes; the camera button on a side goes
+  to the free view first);
   **snapping** (`#snap`: a magnet button and the translate / rotate° /
   scale increments, in the webview's state as `snap`, sent as `snap {
   on, translate, rotate_degrees, scale }` on change and on `ready`; a
@@ -1786,7 +1815,10 @@ Design: [design/timeline.md](../design/timeline.md) §5.
   before and at each key (a constant key's jump). `marks` is the helper's
   `ready { field_marks }`, kept as `editor.fieldMarks`; Properties gets the
   colours as `Field::color` (`sceneModel.withColors`). While a key is
-  dragged the track drawn is `dragged(…)`.
+  dragged the track drawn is `dragged(…)`. A number's key dragged up or down
+  (`KeyDrag { upright, by, raise }`) changes its value: `graph` still reads the row's own
+  keys, so the scale holds; let go, `move_keys` asks for a `set_key` per number, then `move_keys` if
+  the time changed too (the values first: their keys are still at their indexes).
 - **The rows are a tree** (design T13): `lines()` gives each entity, its
   components, their tracks (a `Transform`, all one track, is a line beside the
   components); `closed` holds what's closed, by name, until another scene is
@@ -1796,7 +1828,19 @@ Design: [design/timeline.md](../design/timeline.md) §5.
   A field's icon is its type's (`entity.rs`, `FieldType`): Properties tells it by
   the value, choices and layers (`of`), the Timeline by the keys (`field_type`).
   A right-click on a track or a key opens `track_menu` (delete it).
-- **Reads only.** `read` parses the text as a `toml::Table`, each `track`
+- **A particle effect's tracks** (design/particles.md, *Tracks*) are shown by
+  the same `TimelineApp` (`playhead: false`: a particle has a time of its own, so no playhead, nothing that moves it, no *+ Key*: a double-click
+  on a row makes one), inside the inspector (`material.rs`, `effect_ui`:
+  `show_effect` with the file's text, `contents`, `take_edits`). A track is
+  a `Row` of field `life.<name>` in one animation of length 1, `fps` 100, so
+  rows, keys and curves are the same code; `effect_bar` instead of the
+  animation's. Here the view **makes the edits itself** (`effect_tracks.rs`,
+  `toml_edit`); each is one of the inspector's own changes (its undo, its
+  `edit`). The inspector's two tabs for an effect are `effect.rs`: the
+  functions come with the inspection (`functions`, those of the file as
+  saved named by `effect`), all of them with their code, so one chosen is
+  shown before it's saved; the preview, and the places to click, wait for that.
+- **Reads only** (a scene's). `read` parses the text as a `toml::Table`, each `track`
   item into an okami-animation `Track` (then `check`), keeping its
   animation, entity and field even when it fails, so a broken track is a
   row with its error; the `[[animation]]`s and `[timeline]` are checked as
@@ -1809,6 +1853,11 @@ Design: [design/timeline.md](../design/timeline.md) §5.
   flight with the old name would otherwise flip it back), unless its
   animation is gone (renamed in the text, deleted): then the first, posted
   as `time`. `pick` starts it from 0 and fits the window to its length.
+- **Selected keys** (`keys`: track and index): a box (`box_select`, a drag of
+  what's behind the rows, over the keys' places as drawn), or clicks. Moved
+  (`MoveKeys`) and deleted (`DeleteKeys`) as one `track_edits` message, the last track's edit
+  first, since a track whose last key goes moves those after it: one step to
+  undo. Found again in the next text by track and time (`selection`, `settle_selection`).
 - **Snap** (`snap`, on): `snap(t, fps, frames)`; Shift inverts it while
   dragging a key, scrubbing or double-clicking. The length field is drawn
   with its value raised into its range (a `DragValue` clamps a 0 shown and
@@ -1825,8 +1874,8 @@ Design: [design/timeline.md](../design/timeline.md) §5.
 - **Asks by kind:** `time { seconds, animation }` (the editor's
   `setTime`: sent to the helper as `time`, again when it restarts; a
   switch redraws Properties, whose `animated` marks are per animation),
-  `track_edit { edit: { kind: set_key | delete_key | delete_track, track,
-  entity, field, … } }`, `key { edit: { animation, entity,
+  `track_edits { edits: [{ kind: set_key | move_keys | delete_keys | delete_track, track,
+  entity, field, … }] }`, `key { edit: { animation, entity,
   field, time, value } }`, `animation_edit { edit:
   { kind: add | set | rename | delete, name, … } }`
   `fps { fps }`, `undo`
@@ -1852,7 +1901,7 @@ Design: [design/timeline.md](../design/timeline.md) §5.
   Transform (from okami-animation's `Track::sample`, else the entity's own;
   a rotation written near the nearest rotation key by `near_degrees`,
   so slerp's 180° rule holds; a scale fitted to the track's shape);
-  `track_edit`'s `set_key` takes `part` with `value`. The view's key bar
+  `track_edits`' `set_key` takes `part` with `value`. The view's key bar
   shows a Transform key's parts (*Move*, *Turn °*, *Scale*) and, on one
   written by hand without all three, *+ Whole Transform*. The view asks
   for one part when it keys a Transform (one edit, one undo). Every key is a diamond; a linear
@@ -1863,7 +1912,9 @@ Design: [design/timeline.md](../design/timeline.md) §5.
   `entity_change { kind: key }`. In the scene editor, `key` and a `set` of
   an animated field go to `keyTrack` at the playhead, in `editor.animation` (a `set` still waits
   `COMMIT_MS`), and a gizmo `moved` keys the animated `Transform` parts
-  and writes the rest. Properties shows the base values.
+  and writes the rest. The model carries the `playhead` (time, animation, the
+  tracks' text) when a field is animated: `EntityView::sample` shows such fields' values there
+  (`Read::values_at`), and a light `playhead { time }` message follows it.
 - **Screenshot:** `cargo run -p okami-webview --example screenshot --
   timeline <file.scene.toml> <out.png> [x,y …]` (playhead at 0.5 s).
 

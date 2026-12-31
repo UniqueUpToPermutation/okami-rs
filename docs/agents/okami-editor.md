@@ -22,7 +22,7 @@ blocks?"):
   true`**: the sim's `configure` runs the game's setup (its components
   registered) and adds only its `play` workstream, which sleeps until the
   scene editor's ▶ (E6; okami-sim.md, *Play*). Its `clear_color` is kept for
-  the editor, and so is `[modules.render]` (not run: its settings, the
+  the editor, and so is `config/render.toml` (not run: its settings, the
   shadows, go to the editor's own render workstream, so the view's
   shadows are the game's).
 - The `editor` module (`EditorModule`, `module::KIND`) is registered and
@@ -97,15 +97,16 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
 - `hello`: says `ready { components, choices, defaults, tool_fields, settings }`
   (`tool_fields`: what Properties doesn't show, `okami_editor::tool_fields`; `field_marks`: colours and ranges, `okami_editor::field_marks`) on the
   first step (`settings`: the project's **live settings**,
-  `okami_editor::live_settings`: sections of `PropertySchema`s at
-  `[modules.<module>.<path>]`, render's `shadows` and `visibility` now;
+  `okami_editor::live_settings`: sections of `PropertySchema`s, each at
+  `[<path>]` in its `file`, `config/render.toml`'s `shadows` and `terrain` now;
   also printed alone by `okami_editor::main` when `OKAMI_DESCRIBE=settings`
   (`describe`: one line `{"type":"settings","settings":[...]}`, checked
   before `OKAMI_EDITOR`); `choices`: per component, the words its enum
-  fields take, `okami_ecs::field_choices`; `defaults`: per component its
+  fields take, `okami_ecs::field_choices`, and the project's render layers and profiles (said again, `choices`, when a `config` text adds or removes a profile); `defaults`: per component its
   fields' defaults as TOML text, `okami_editor::defaults`); a `config {
-  text }` command (`config/engine.toml` as edited) is read by
-  `live_render_settings` and mailed to the renderer's `Frame` on
+  file, text }` command says a settings file as edited: `config/engine.toml`'s
+  collision layers are declared, `config/render.toml` is read by
+  `render_settings` and mailed to the renderer's `Frame` on
   `RENDER_SETTINGS` (a text that doesn't read is an `error`); `visualizers`
   are mailed to the renderer and the play, and are `visualize`'s
   (`SHOWN_VISUALIZERS`). Both act during Play too.
@@ -298,7 +299,7 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
 - `outline` (`Outline`, on top, 3 px): a box round each selected entity,
   the active one brighter: one mesh's bounds, sprite's quad (its anchor and
   spin counted; a billboard's box holds it whichever way it faces) or text's
-  glyphs (`TextDraw::local_bounds`), turned with it; several (a
+  glyphs (`TextDraw::local_bounds`) or terrain's whole size and height, turned with it; several (a
   group, a nested scene, down its `Children`) one world box; nothing drawn
   (a light, a camera) a 0.3 marker box, or one as big as its icon, but not
   round the eye. Icons (tag `ICONS`, said by `icons`) don't count as drawn: a
@@ -334,7 +335,7 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
   (deltas are never skipped; emptied ones come back on `DRAWN` to be
   filled again). Play's mail goes from here (below).
 - `say`: the step's events ──▶ vscode-link. `send frame`: the frames that came
-  back ──▶ encode, each naming its tab (the `frame` event's `tab`; none for
+  back (split, the panes' put together: `compose`) ──▶ encode, each naming its tab (the `frame` event's `tab`; none for
   the default).
 
 **The tab's camera** (`view`): the orbit camera (`OrbitCamera`; a drag
@@ -368,6 +369,27 @@ Shift) that moves less than 4 px before it's let go; further, it turns the
 view by all it moved. **Dropping** (`place`): the pointer's ray on the
 ground (y = 0, when it points down and meets it within 10⁴), else in front
 of the camera; asked with a radius-0 pick.
+
+**Sides, panes and wireframes** (`view { side, split, wireframe }`,
+`blocks/panes.rs`): seen from the `top`, the `front` (+Z) or the `side` (+X), the
+orbit camera is as a flat one is, along that axis (`OrbitCamera::side`,
+`axes`; `is_flat`). `ViewState` keeps one per side; Home frames the scene in
+all of them, `through` is the free view's alone, and drops from the front or the side land
+level with the pointer. **Split**, the picture is four panes (free, top,
+front, side; `layout`), each a camera entity and a renderer target of its own
+(`pane_target`: `tab:<id>`, `tab1:<id>`, ...). Every tool works in one view,
+the tab entity's, so that one *is* the pane the pointer is in: `await editor`
+(`PaneRouter`, which keeps each tab's view and says it as `PANES`) gives
+pointer events in that pane's pixels, `SIZE` is that pane's, and
+`pane cameras` (`PaneCameras`) gives the tab's camera that pane's target and
+makes three more (`PaneCamera`, `EditorOnly`) for the others, placed by
+`view`'s `PANE_VIEWS`. The pointer in another pane: the tab's view moves there
+that step, and the event with the tab's later commands waits for the next,
+which comes at once (tests: step twice). A drag stays its pane's until the
+button is let go. The gizmo is drawn in every pane as that pane's camera sees
+it (`DebugDraw::layer_in`), a box selection in its own. The four pictures are
+one frame to the pacing. `pane cameras` is the only writer of `View`s for the
+tabs. A playing tab is in one free view (its wireframes kept), back after ■.
 
 **The gizmo** (`gizmo`): left on a handle drags it, always from the
 transform it had when the drag began (`moving` once), and on release says

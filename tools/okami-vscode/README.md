@@ -23,6 +23,7 @@ An okami project is a folder (and Cargo workspace):
 my-show/
 ├── okami.toml          the project's name
 ├── config/engine.toml which modules the engine creates, and their settings
+├── config/render.toml the renderer's settings (config/audio.toml: the audio's)
 ├── content/           textures, sounds, ...
 └── crates/            the project's code: app (the binary), and any modules of its own
 ```
@@ -158,6 +159,9 @@ What you see:
 
 - one **lane per workstream**, each block a box in a column by its depth
   along port links, ordered top to bottom by execution order (`#n`);
+- a block with others in it is a **frame** around them, or one box with the
+  pins that link out of it (`events ×6`: six alike); its arrow opens and
+  contracts it, **Expand all** and **Contract all** do every one;
 - **solid curves:** port links (same step), coloured by the type they carry;
 - **dashed grey:** mailbox links inside a workstream;
 - **dashed accent:** mailbox links the engine made, usually between
@@ -194,13 +198,15 @@ again without bringing it in front of the Timeline.
   instead (it does that for any drop on an editor tab). Dropping onto a
   folder tile copies into that folder. Or drop them on a folder in the
   **Projects** view, which needs no Shift.
-- **Project Settings** (an item under each project in the **Projects**
-  view, or selecting the project's `config/engine.toml`): the project's settings that show at
-  once, such as shadows' distance, cascades and map size, in
-  **Properties**. Edits are written into `config/engine.toml` (with
-  Undo/Redo) and the scene editor redraws with them straight away; a
-  game run from the Projects page gets them when started again. They
-  appear once a scene of the project has been opened.
+- **Project Settings**, **Renderer Settings** and **Audio Settings**
+  (items under the project in the **Projects** view, or selecting its
+  `config/engine.toml`, `config/render.toml` or `config/audio.toml`), in
+  **Properties**: the default scene, multiplayer and collision layers;
+  shadows and render layers; the output device, and the buses with their
+  filters. The last two are there only if the project has a `render` or
+  `audio` module. Edits are written into the file (with Undo/Redo). The
+  scene editor redraws with new shadows straight away; the rest is used
+  when the game starts again.
 - **Undo / Redo** (toolbar, Ctrl/Cmd+Z and Ctrl/Cmd+Shift+Z) is one
   history shared by all of okami's panels: settings changes, new folders,
   drops, renames and deletes, from the Content view, the Properties tab and
@@ -242,8 +248,22 @@ one; × removes it), and rotations turn the short way between keys. Drag
 on the ruler to move the playhead (the scene editor draws the animation
 there); ▶ or Space plays; ←/→ step a frame. Click a key to edit its time,
 value and interpolation above; drag it in time (Shift: snapping the
-other way); Delete removes it; double-click a row to add a key there.
+other way), or a number's up and down to change its value (a drag goes the way
+it began; Alt: both); Delete removes it; double-click a row to add a key there.
 Drag the names column's edge to resize it. Ctrl+scroll zooms.
+
+**A particle effect:** open one (`*.particles.toml`) and the inspector plays it,
+with two tabs. *Parameters* has its settings and, under them, what's keyed
+over each particle's life, 0% when it's born to 100% when it goes: *+ Track*
+adds one its functions take; double-click a row to add a key; keys are edited as
+a scene's are (there's no playhead: each particle is at its own age). *Particle
+function* has the WGSL that runs for each particle, every frame or at the
+start: click its tile to choose another. Click a variable in the code and the
+preview shows its value for every particle, black to white over the range you
+set. Ctrl+S saves the effect.
+
+Every preview follows what you change before it's saved: the file itself, and
+any WGSL, function or other generator file it reads.
 
 In the scene editor's **Properties**, a value naming an asset (a file, or
 a generator's output like `#key.material`) is a tile with its preview:
@@ -314,6 +334,15 @@ To see a camera track play, press the camera button in the scene editor
 (beside Home): the viewport looks through the scene's camera at the
 playhead while you scrub or play the Timeline. Turning, panning or zooming
 the view goes back to the editor's own camera, from that spot.
+
+The buttons at the top left choose how the scene is shown: in perspective,
+from the **top**, the **front** or the **side**, or **all four at once** in a
+split view. From a side the view is orthographic: the middle or right button
+(or Shift-drag, Space-drag) pans, the wheel zooms about the pointer. In the
+split view, selecting, dragging the gizmo and painting work in each part; the
+house button brings the scene into view in all of them. The last button draws
+the meshes as **wireframes** (if your graphics card can). While the scene
+plays, it's in one view.
 
 In the scene editor, the magnet button beside Move / Rotate / Scale turns
 **snapping** on (it is by default): moves go in steps of 0.25, turns of

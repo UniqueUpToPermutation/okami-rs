@@ -35,6 +35,7 @@ my-show/
 ├── .okami/            okami, a git submodule (projects.md)
 ├── .gitmodules
 ├── config/engine.toml which modules, in order, and their settings
+├── config/render.toml the renderer's settings; config/audio.toml: the audio's
 ├── content/           assets, found by modules via cx.content_dir()
 └── crates/
     └── app/           main() { okami_engine::main(registry) }; a project's own
@@ -62,13 +63,13 @@ my-show/
 
 ```toml
 [engine]
-modules = ["audio", "sim"]     # created and configured in this order
+modules = ["render", "sim"]    # created and configured in this order
 update_rate = 30               # host updates per second
 # threads = false              # the sim, content and the renderer in turn on one thread, a round per frame (design/web.md)
 
-[modules.audio]                # one module instance, named "audio";
-kind = "audio"                 # optional: the kind defaults to the name
-device = "default"
+[modules.sim]                  # one module instance, named "sim";
+kind = "sim"                   # optional: the kind defaults to the name
+scene = "scenes/main.scene.toml"
 
 [vscode]
 address = "127.0.0.1:7878"     # "off" to not connect; OKAMI_VSCODE overrides
@@ -77,6 +78,12 @@ address = "127.0.0.1:7878"     # "off" to not connect; OKAMI_VSCODE overrides
 - The **list gives the order**, because modules may connect to earlier
   modules' mailboxes while configuring. Sections are named instances, so
   a kind can appear twice (two output windows, say) with `kind = ...`.
+- **The `render` and `audio` modules' settings have files of their own**
+  (owner, 2026-12-31), `config/render.toml` and `config/audio.toml`, the
+  settings at the top: `[shadows]`, not `[modules.render.shadows]`. Found by
+  the module's kind; a missing file is the defaults, one whose module the
+  project hasn't is warned about. In `engine.toml` they're an error that says
+  where they go.
 - Typos are errors (`deny_unknown_fields`), except that a module's own
   settings are checked by the module. A section not listed is warned
   about and ignored: an easy way to switch a module off.

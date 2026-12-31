@@ -22,6 +22,7 @@
 //! - **`voxel brushes`** / **`pixel brushes`** ([`GridBrushes`]) sorts
 //!   those events by type ([`BrushEvents`], tag [`Dim::EVENTS`]) for the
 //!   brush types' blocks.
+//! - **`custom brushes`** ([`CustomBrushes`]) holds the game's own, the two below.
 //! - **A block per brush type** (the game's, [`Game::voxel_brush`](crate::Game::voxel_brush),
 //!   [`Game::pixel_brush`](crate::Game::pixel_brush)) answers with
 //!   descriptions ([`Made`], into an `Out<BrushOutputs>`).
@@ -50,7 +51,7 @@ use std::{
 
 use glam::{IVec3, UVec3};
 use okami_block::{Block, In, Io, LateScope, Out, Ports, Registrar, Tag};
-use okami_ecs::{Changed, Component, Entity, Query};
+use okami_ecs::{Changed, Component, Entity, EvenDisabled, Query};
 use okami_visual::okami_asset::{ContentPort, import::BrushLibrary};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -351,7 +352,7 @@ pub struct ChunkGeneratorBlock<C: ChunkSettings, D: Dim = Voxels> {
     #[input(requests = <D as Dim>::CHANGES)]
     pub changes: In<DataChanges<D>>,
     #[input]
-    pub settings: In<Query<(C,)>>,
+    pub settings: In<Query<EvenDisabled<(C,)>>>,
     #[input]
     pub changed: In<Changed<C>>,
     #[output]
@@ -792,8 +793,37 @@ impl BrushTypes {
     }
 }
 
+/// The game's own brushes: a block per brush type and chunk generator it
+/// registered, under one parent, so the workstream shows them as one thing
+/// to open. (Each is still a block, linked by tags and run in parallel with
+/// the others: the parent only holds them.)
+struct CustomBrushes {
+    types: Vec<Registered>,
+}
+
+impl Ports for CustomBrushes {
+    fn register_ports(&mut self, _r: &mut Registrar<'_>) {}
+
+    fn doc(&self) -> &'static str {
+        "The game's own brushes: a block for each brush type and chunk generator it registered, \
+         answering what happened to its cells or chunks with what to make."
+    }
+}
+
+#[okami_block::block]
+impl Block for CustomBrushes {
+    fn register(&mut self, r: &mut Registrar) {
+        // Set brushes first, then global ones.
+        let (set, global): (Vec<_>, Vec<_>) = self.types.iter().partition(|t| t.over != Over::Chunk);
+        for brush in set.into_iter().chain(global) {
+            let game = (brush.make)();
+            r.child_boxed(game.label, game.block, game.type_name);
+        }
+    }
+}
+
 /// The voxel brushes' blocks (see the [module docs](self)): the keeper,
-/// the collector, a block per brush type and chunk generator, the spawner
+/// the collector, the game's brush types and chunk generators ([`CustomBrushes`]), the spawner
 /// and the late block linking their descriptions to it. A composite in a
 /// Parallel phase with an ECS (the sim's, the play's, the editor's).
 pub struct BrushBlocks {
@@ -839,11 +869,8 @@ impl Block for BrushBlocks {
         let port = self.types.brush_sets.clone();
         r.child("voxel content brushes", ContentBrushes::<Voxels>::new(content(GridKind::Voxels), port.clone()));
         r.child("pixel content brushes", ContentBrushes::<Pixels>::new(content(GridKind::Pixels), port));
-        // Set brushes first, then global ones.
-        let (set, global): (Vec<_>, Vec<_>) = self.types.types.iter().partition(|t| t.over != Over::Chunk);
-        for brush in set.into_iter().chain(global) {
-            let game = (brush.make)();
-            r.child_boxed(game.label, game.block, game.type_name);
+        if !self.types.is_empty() {
+            r.child("custom brushes", CustomBrushes { types: self.types.types.clone() });
         }
         r.child("brush spawner", BrushSpawner::default());
         // Late: every brush type's and generator's descriptions to the spawner.

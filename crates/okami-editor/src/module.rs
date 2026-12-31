@@ -39,7 +39,7 @@ use okami_protocol::scene::TabCommand;
 use okami_visual::{
 
     glam::Vec4,
-    okami_asset::{Asset, ContentPort, Font, Material, Mesh, ParticleSystem, Shader, Skeleton, Texture, import::{BrushLibrary, LoadContext}},
+    okami_asset::{Asset, ContentPort, Font, Heightmap, Material, Mesh, ParticleSystem, Shader, Skeleton, Texture, import::{BrushLibrary, LoadContext}},
 };
 
 use crate::{
@@ -80,7 +80,7 @@ pub fn add_editor(
     engine: &mut Engine,
     viewport: Viewport,
     scene: Option<&str>,
-    render: &crate::RenderModule,
+    render: &okami_visual::runtime::RenderSettings,
     look: EditorLook,
     run: EditorRun,
 ) -> Result<EditorHandles, ModuleError> {
@@ -114,13 +114,14 @@ pub fn add_editor(
     port::<Prefab>(engine, &load);
     port::<BrushLibrary>(engine, &load);
     port::<ParticleSystem>(engine, &load);
+    port::<Heightmap>(engine, &load);
 
     let parts = EditorParts {
         load,
         sim_blocks,
         voxel_sets: voxel_kinds.sets.clone(),
         icons: look.icons,
-        layers: render.settings.stack.layers().into(),
+        layers: render.stack.layers().into(),
         clear_color: { let [r, g, b] = look.clear_color; Vec4::new(r, g, b, 1.0) },
     };
     let root = Phased::new(
@@ -198,9 +199,9 @@ pub struct EditorIo {
     pub scene: String,
     /// The scenes' background (linear RGB): the sim's `clear_color`.
     pub clear_color: [f32; 3],
-    /// The project's render module (`[modules.render]`: its name, and its
-    /// settings, the shadows).
-    pub render: crate::RenderModule,
+    /// The project's render settings (`config/render.toml`: its passes, its
+    /// shadows).
+    pub render: okami_visual::runtime::RenderSettings,
     /// Set when the scene editor says `quit` (or stdin closes).
     pub quit: Arc<AtomicBool>,
     /// Instead of VS Code, the scene thumbnails' driver
@@ -239,7 +240,7 @@ impl Module for EditorModule {
         let io = self.io.take().ok_or("configured twice")?;
         let viewport = Viewport::new(SIZE)?;
         let mut engine = cx.engine();
-        let (render, _readback) = add_render(&mut engine, &viewport, &io.render.settings)?;
+        let (render, _readback) = add_render(&mut engine, &viewport, &io.render)?;
         if let Some(thumbnails) = io.thumbnails {
             // The scene thumbnails: the driver in VS Code's place, the
             // scenes as the game draws them (no icons).

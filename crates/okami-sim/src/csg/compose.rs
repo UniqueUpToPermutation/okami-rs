@@ -15,7 +15,7 @@ use std::{
 
 use glam::{Mat4, Vec3};
 use okami_block::{Block, In, Io, Out, Ports, Tag};
-use okami_ecs::{Changed, Children, Component, Entity, Parent, Query, Store};
+use okami_ecs::{Changed, Children, Component, Entity, Parent, EvenDisabled, Query, Store};
 use okami_geometry::{
     Channels, CsgCache, CsgOp, CsgPrimitive, CsgSolid, EdgeTopology, FaceId, FaceTopology, MeshData, Points, PrimitiveShape,
 };
@@ -155,7 +155,9 @@ impl MeshOuts {
 
 /// An entity with a [`Csg`]: an object or a piece ([`Csg`]), its mesh data,
 /// what's under it, and what it was composed into last.
-type CsgQuery = Query<(Csg, Option<Parent>, Option<Children>, Option<Points>, Option<EdgeTopology>, Option<FaceTopology>, Option<CsgComposite>)>;
+type CompositeQuery = Query<EvenDisabled<(CsgComposite, Option<FaceTopology>)>>;
+type TreeQuery = Query<EvenDisabled<(Option<Parent>, Option<Children>)>>;
+type CsgQuery = Query<EvenDisabled<(Csg, Option<Parent>, Option<Children>, Option<Points>, Option<EdgeTopology>, Option<FaceTopology>, Option<CsgComposite>)>>;
 
 /// Combines each CSG object's pieces into one mesh when one changes (see the
 /// [module docs](self)). An object with no piece has no mesh of its own
@@ -177,12 +179,12 @@ pub struct CsgComposer {
     #[input]
     pub csgs: In<CsgQuery>,
     #[input]
-    pub composites: In<Query<(CsgComposite, Option<FaceTopology>)>>,
+    pub composites: In<CompositeQuery>,
     #[input]
-    pub placed: In<Query<(Transform,)>>,
+    pub placed: In<Query<EvenDisabled<(Transform,)>>>,
     /// Whatever isn't disabled: its parent, its children.
     #[input]
-    pub there: In<Query<(Option<Parent>, Option<Children>)>>,
+    pub there: In<TreeQuery>,
     #[output(provides = COMPOSITES_MADE)]
     pub made: Out<CompositesMade>,
     #[output(initial = Store::derived())]

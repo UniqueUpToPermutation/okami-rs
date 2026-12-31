@@ -126,7 +126,7 @@ pub enum Stage {
     /// Serves what the step asked for (content): after the sim, so a mesh
     /// made in code reaches the renderer in the same round.
     Load,
-    /// Draws the step just made.
+    /// Draws the step just made, and hears it (the audio's scene).
     Draw,
 }
 

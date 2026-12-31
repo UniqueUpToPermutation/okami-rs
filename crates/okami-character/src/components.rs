@@ -24,7 +24,7 @@ use serde::{Deserialize, Serialize};
 /// sensitivity = 0.2          # degrees turned per unit the mouse moves (its own, unaccelerated)
 /// max_pitch = 89.0           # degrees up or down
 /// ```
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Component)]
 #[serde(deny_unknown_fields, default)]
 pub struct FirstPerson {
     pub speed: f32,
@@ -63,8 +63,6 @@ impl Default for FirstPerson {
         }
     }
 }
-
-impl Component for FirstPerson {}
 
 /// Where a [`FirstPerson`] looks from: on its child with the `Camera`, raised
 /// and turned as the player looks.

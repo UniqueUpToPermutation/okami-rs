@@ -1,7 +1,7 @@
 //! Cascaded shadows: a row of pillars running 50 units away from a low
 //! camera, a low sun casting their shadows across a long floor. Shadows
 //! reach 60 units from the camera, in 4 cascades (the render settings,
-//! `SHADOWS`: a project's `[modules.render.shadows]`): a shadow map per
+//! `SHADOWS`: a project's `[shadows]` in `config/render.toml`): a shadow map per
 //! slice of the view, the near ones small (sharp shadows at your feet), the
 //! far ones large. The tests draw it with 4 cascades and with 1 (one map
 //! over the whole distance: the near shadows blurred and blocky), to
@@ -9,7 +9,9 @@
 //! `shadow_cascades.one.png`.
 //!
 //! `CascadesExample<N>` is the example with `N` cascades: a const generic,
-//! so each test names its own version (see `tonemap_pass.rs`).
+//! so each test names its own version (see `tonemap_pass.rs`). With `ASKS`,
+//! its scene asks for a render profile (docs/design/render-profiles.md) after
+//! half a second: one cascade, in place of the project's.
 //!
 //! Run with:   cargo run -p okami-visual --example shadow_cascades
 
@@ -18,7 +20,7 @@ mod common;
 use common::{Example, Setup, Sim};
 use okami_ecs::Entity;
 use okami_visual::{
-    Camera, Light, Passes, ShadowSettings, Transform,
+    Camera, Light, Passes, Profiles, RenderOptions, RenderProfile, ShadowSettings, Transform,
     glam::{Quat, Vec3, Vec4},
     static_mesh::{MeshData, MeshDraw},
 };
@@ -29,7 +31,7 @@ fn main() {
 
 // Its entities are read by the tests only.
 #[cfg_attr(not(test), allow(dead_code))]
-struct CascadesExample<const N: u32 = 4> {
+struct CascadesExample<const N: u32 = 4, const ASKS: bool = false> {
     floor: Entity,
     /// From beside the camera to 50 units away.
     pillars: Vec<Entity>,
@@ -37,7 +39,7 @@ struct CascadesExample<const N: u32 = 4> {
     balls: Vec<Entity>,
 }
 
-impl<const N: u32> Example for CascadesExample<N> {
+impl<const N: u32, const ASKS: bool> Example for CascadesExample<N, ASKS> {
     const TITLE: &'static str = "shadow cascades";
     const PASSES: Passes = Passes { meshes: true, ..Passes::NONE };
     // One cascade keeps the old default map size, 2048 (owner's pick):
@@ -49,6 +51,15 @@ impl<const N: u32> Example for CascadesExample<N> {
         map_size: if N == 1 { 2048 } else { ShadowSettings::DEFAULT.map_size },
         layers: None,
     };
+
+    // Its settings are switched while it runs: drawn before and after.
+    const GOLDEN_DRAWS_ALL: bool = ASKS;
+
+    fn profiles() -> Profiles {
+        let one: toml::Table = toml::from_str("[shadows]\ncascades = 1\nmap_size = 2048\n").unwrap();
+        let project = RenderOptions { shadows: Self::SHADOWS, ..RenderOptions::default() };
+        Profiles::new(&project, &[("one".to_owned(), one)].into()).unwrap()
+    }
 
     fn init(setup: &mut Setup<'_>) -> Self {
         let floor_mesh = setup.mesh("floor", MeshData::quad(120.0));
@@ -91,7 +102,11 @@ impl<const N: u32> Example for CascadesExample<N> {
         Self { floor, pillars, balls }
     }
 
-    fn simulate(&mut self, _time: f64, _sim: &mut Sim<'_>) {}
+    fn simulate(&mut self, time: f64, sim: &mut Sim<'_>) {
+        if ASKS {
+            sim.set(self.floor, RenderProfile::new(if time < 0.5 { "" } else { "one" }));
+        }
+    }
 }
 
 /// `cargo test` renders this example headless and compares it with
@@ -109,6 +124,15 @@ mod tests {
     #[test]
     fn one_cascade_matches_golden_image() {
         assert_golden_image("shadow_cascades.one", &Headless::<crate::CascadesExample<1>>::new().image());
+    }
+
+    /// The project's 4 cascades, then the profile's one: the same picture as
+    /// if the project had one.
+    #[test]
+    fn a_scene_asks_for_a_profile_while_it_runs() {
+        let headless = Headless::<crate::CascadesExample<4, true>>::new();
+        assert_eq!(headless.visible().frustums(), 2);
+        assert_golden_image("shadow_cascades.one", &headless.image());
     }
 
     /// Every mesh has a box; each view (the camera, then the 4 cascades,

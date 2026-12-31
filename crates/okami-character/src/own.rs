@@ -51,7 +51,7 @@ impl Block for OwnView {
         let mut hidden = io.write(self.hidden);
         for (entity, (_, parent, is_hidden)) in io.read(self.bodies).view().iter() {
             match (own == Some(parent.get()), is_hidden.is_some()) {
-                (true, false) => hidden.set(entity, Hidden),
+                (true, false) => hidden.set(entity, Hidden {}),
                 (false, true) => hidden.remove(entity),
                 _ => {}
             }

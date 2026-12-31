@@ -21,17 +21,22 @@ fn load(text: &str) -> Result<(Prefab, DynamicDelta), String> {
 }
 
 /// A brightness, to animate a number.
-#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize, Component)]
 #[serde(deny_unknown_fields)]
 struct Glow {
     level: f32,
     #[serde(default)]
     color: [f32; 3],
 }
-impl Component for Glow {}
 
-fn register_glow() {
-    ComponentRegistry::global().write().unwrap().add::<Glow>("Glow").unwrap();
+/// Every type of this file's, at once: the tests run side by side, and a
+/// host and a guest name components by their place among all registered. (A
+/// game registers its before it starts.)
+fn register() {
+    let mut registry = ComponentRegistry::global().write().unwrap();
+    registry.add::<Glow>("Glow").unwrap();
+    registry.add::<Hint>("Hint").unwrap();
+    registry.add::<Kinds>("Kinds").unwrap();
 }
 
 /// `cube` moving up over two seconds (its Transform's translation only) and
@@ -83,7 +88,7 @@ fn animator_of(data: &DynamicDelta) -> (Entity, Animator) {
 
 /// `entity`'s value of `T` made by the animator at `time`.
 fn value_at<T: Component + Clone>(animator: &Animator, time: f32, entity: Entity) -> Option<T> {
-    animator.values_at(time, None).filter(|(e, _)| *e == entity).find_map(|(_, v)| v.ok()?.into_any().downcast::<T>().ok().map(|b| *b))
+    animator.values_at(time, None).filter(|(e, _)| *e == entity).find_map(|(_, v)| v.into_any().downcast::<T>().ok().map(|b| *b))
 }
 
 #[test]
@@ -106,7 +111,7 @@ fn tracks_are_checked_when_the_scene_builds_and_kept() {
 
 #[test]
 fn loading_makes_an_animator_for_the_scenes_entities() {
-    register_glow();
+    register();
     let (scene, data) = load(SCENE).unwrap();
     assert_eq!(scene.entities.len(), 2, "the animator isn't one of the file's entities");
     let ids: Vec<Entity> = data.entities().collect();
@@ -125,7 +130,7 @@ fn loading_makes_an_animator_for_the_scenes_entities() {
     assert_eq!(value_at::<Glow>(&animator, 1.5, ids[0]), Some(Glow { level: 1.0, color: [1.0, 0.0, 0.0] }));
     assert_eq!(value_at::<Glow>(&animator, 2.5, ids[0]).unwrap().level, 0.0, "looping (length 2)");
     // One animation shown, the other's fields as the file has them.
-    let only = |name| animator.values_at(1.5, Some(name)).filter(|(e, _)| *e == ids[0]).filter_map(|(_, v)| v.ok()?.into_any().downcast::<Glow>().ok()).next();
+    let only = |name| animator.values_at(1.5, Some(name)).filter(|(e, _)| *e == ids[0]).filter_map(|(_, v)| v.into_any().downcast::<Glow>().ok()).next();
     assert_eq!(only("main").unwrap().level, 0.5, "pulse not shown: the file's level");
     assert_eq!(only("pulse").unwrap().level, 1.0);
     // Keyed in degrees, though the file's base is a quaternion; slerped.
@@ -138,7 +143,7 @@ fn loading_makes_an_animator_for_the_scenes_entities() {
 
 #[test]
 fn a_track_the_component_refuses_fails_the_load() {
-    register_glow();
+    register();
     let bad = "[[entity]]\nname = \"a\"\n[entity.Glow]\nlevel = 1\n\
                [[track]]\nentity = \"a\"\nfield = \"Glow.level\"\nkeys = [{ time = 0, value = [1, 2] }]\n";
     let err = load(bad).unwrap_err();
@@ -153,7 +158,7 @@ fn a_track_the_component_refuses_fails_the_load() {
 
 #[test]
 fn playback_is_controlled_by_name() {
-    register_glow();
+    register();
     let (_, data) = load(SCENE).unwrap();
     let (_, mut animator) = animator_of(&data);
     let (pulse, main) = (0, 1);
@@ -172,7 +177,7 @@ fn playback_is_controlled_by_name() {
     // The values follow the playback.
     let ids: Vec<Entity> = data.entities().collect();
     let now = animator.values().find(|(e, _)| *e == ids[0]).unwrap();
-    assert!(now.1.is_ok());
+    assert!(now.1.as_any().is::<Transform>() || now.1.as_any().is::<Glow>());
 
     let mut control = TrackControl::default();
     control.play("pulse").seek("pulse", 1.0).on(ids[0]).stop("pulse");
@@ -204,7 +209,7 @@ impl Block for PlaceTwo {
 
 #[test]
 fn each_instance_animates_its_own_entities() {
-    register_glow();
+    register();
     let (_, data) = load(SCENE).unwrap();
     let registry = Registry::new();
     let ecs = Ecs::new();
@@ -257,7 +262,7 @@ impl Block for WriteGlow {
 
 #[test]
 fn a_dynamic_store_writes_a_type_chosen_at_run_time() {
-    register_glow();
+    register();
     let ecs = Ecs::new();
     let target = ecs.world_mut().spawn();
     let block = WriteGlow { target: Some(target), ..WriteGlow::default() };
@@ -320,12 +325,12 @@ duration = 1.0
 
 #[test]
 fn a_machine_plays_its_state_and_blends_on_a_trigger() {
-    register_glow();
+    register();
     let (_, data) = load(MACHINE).unwrap();
     let (_, mut animator) = animator_of(&data);
     let lamp = data.entities().find(|&e| data.get::<Name>(e).is_some_and(|n| n.as_str() == "lamp")).unwrap();
     let level = |animator: &Animator| {
-        animator.values().filter(|(e, _)| *e == lamp).find_map(|(_, v)| v.ok()?.into_any().downcast::<Glow>().ok()).unwrap().level
+        animator.values().filter(|(e, _)| *e == lamp).find_map(|(_, v)| v.into_any().downcast::<Glow>().ok()).unwrap().level
     };
     assert_eq!(animator.machines().len(), 1);
     assert_eq!(animator.playback(1).map(|p| p.playing), Some(false), "`lit` is the machine's: no autoplay");
@@ -346,7 +351,7 @@ fn a_machine_plays_its_state_and_blends_on_a_trigger() {
 /// The host's machine enters another state: its clients' are in it too, and go on from there alike.
 #[test]
 fn a_shared_machine_is_in_the_same_state_everywhere() {
-    register_glow();
+    register();
     let (_, data) = load(MACHINE).unwrap();
     let scene = |player: u32| {
         let mut world = World::new();
@@ -404,7 +409,7 @@ fn a_shared_machine_is_in_the_same_state_everywhere() {
 }
 
 /// Something shown or not, as a state machine's states say.
-#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize, Component)]
 #[serde(deny_unknown_fields, default)]
 struct Hint {
     show: bool,
@@ -415,11 +420,10 @@ impl Default for Hint {
         Self { show: true, width: 1.0 }
     }
 }
-impl Component for Hint {}
 
 #[test]
 fn a_states_animation_sets_a_bool() {
-    ComponentRegistry::global().write().unwrap().add::<Hint>("Hint").unwrap();
+    register();
     let text = r#"
 [[entity]]
 name = "a"
@@ -464,7 +468,7 @@ duration = 1.0
 "#;
     let (_, data) = load(text).unwrap();
     let (_, mut animator) = animator_of(&data);
-    let hint = |animator: &Animator| *animator.values().next().unwrap().1.unwrap().into_any().downcast::<Hint>().unwrap();
+    let hint = |animator: &Animator| *animator.values().next().unwrap().1.into_any().downcast::<Hint>().unwrap();
     assert_eq!(hint(&animator), Hint { show: true, width: 3.0 });
     assert!(animator.fire("hint", "hide"));
     assert_eq!(hint(&animator), Hint { show: false, width: 3.0 }, "at once, the rest as the file has it");
@@ -480,6 +484,7 @@ duration = 1.0
 /// same tick, else the host's takes its place.
 #[test]
 fn a_timeline_is_sent_and_not_what_it_moves() {
+    register();
     let timeline = |target: Entity, height: f32| {
         let poses: Vec<_> = (0..=20).map(|i| (i as f32 * 0.05, Vec3::new(i as f32 / 3.0, height, 0.0), Quat::from_rotation_y(i as f32 / 7.0))).collect();
         Animator::through(target, &poses, Vec3::ONE).unwrap()
@@ -507,7 +512,7 @@ fn a_timeline_is_sent_and_not_what_it_moves() {
         let mut animator = world.get::<Animator>(at).unwrap().clone();
         animator.advance(0.02);
         let (_, value) = animator.values().next().unwrap();
-        world.insert(cube, *value.unwrap().as_any().downcast_ref::<Transform>().unwrap());
+        world.insert(cube, *value.as_any().downcast_ref::<Transform>().unwrap());
         world.insert(at, animator);
     };
     // Watching another's (1), and its own (2).
@@ -566,4 +571,61 @@ fn a_timeline_is_sent_and_not_what_it_moves() {
         assert!(!guest.contains(wrong));
         assert_eq!(count(&guest), 2);
     }
+}
+
+/// A field of each type a track may set, and one it may not.
+#[derive(Debug, Clone, Default, PartialEq, serde::Deserialize, serde::Serialize, Component)]
+#[serde(default)]
+struct Kinds {
+    number: f64,
+    #[serde(rename = "pair")]
+    two: [f32; 2],
+    maybe: Option<f32>,
+    on: bool,
+    count: u32,
+    label: String,
+}
+
+/// Played, a component is what the scene's own reading of the file gives
+/// with the animated fields replaced; what a track can't set is refused as
+/// the scene loads, naming the field.
+#[test]
+fn a_track_sets_its_field_of_the_component_the_file_has() {
+    register();
+    let scene = |tracks: &[(&str, &str)]| {
+        let mut text = "[[entity]]\nname = \"a\"\n[entity.Kinds]\ncount = 7\nlabel = \"kept\"\nnumber = 9\n".to_owned();
+        for (field, value) in tracks {
+            text += &format!("[[track]]\nentity = \"a\"\nfield = \"Kinds.{field}\"\nkeys = [{{ time = 0, value = {value} }}]\n");
+        }
+        load(&text)
+    };
+    let (_, data) = scene(&[("number", "0.5"), ("pair", "[1, 2]"), ("maybe", "3"), ("on", "true")]).unwrap();
+    let (_, animator) = animator_of(&data);
+    let (_, value) = animator.values().next().unwrap();
+    let is = Kinds { number: 0.5, two: [1.0, 2.0], maybe: Some(3.0), on: true, count: 7, label: "kept".into() };
+    assert_eq!(value.as_any().downcast_ref::<Kinds>(), Some(&is));
+
+    for (field, value, why) in [
+        ("two", "[1, 2]", "no such field"), // the file's name is `pair`
+        ("label", "1", "isn't a field of numbers"),
+        ("count", "1", "isn't a field of numbers"),
+        ("pair", "[1, 2, 3]", "2 numbers, not 3 numbers"),
+        ("on", "1", "true or false, not a number"),
+    ] {
+        let err = scene(&[(field, value)]).err().unwrap();
+        assert!(err.contains(why) && err.contains(field) && err.contains("`a`"), "{field}: {err}");
+    }
+}
+
+/// A component the file doesn't have, with a field that has no default: its
+/// track's first key gives it.
+#[test]
+fn a_track_gives_a_field_the_component_needs() {
+    register();
+    let text = "[[entity]]\nname = \"a\"\n[[track]]\nentity = \"a\"\nfield = \"Glow.level\"\n\
+                keys = [{ time = 0, value = 1 }, { time = 2, value = 3 }]\n";
+    let (_, data) = load(text).unwrap();
+    let a = data.entities().next().unwrap();
+    let (_, animator) = animator_of(&data);
+    assert_eq!(value_at::<Glow>(&animator, 1.0, a), Some(Glow { level: 2.0, color: [0.0; 3] }));
 }

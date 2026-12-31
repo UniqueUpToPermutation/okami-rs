@@ -250,6 +250,18 @@ pub enum SceneCommand {
     /// has it), or through the editor's orbit camera, from there. Turning,
     /// panning or zooming the view turns it off. Off to start.
     Through { on: bool },
+    /// How the viewport shows the scene: seen from `side`; or `split` into
+    /// four panes, free, top, front and side, `side` the one shown once it
+    /// isn't any more; its meshes as wireframes. Nothing said: free, one
+    /// view, solid, as it starts. A play is seen in one free view.
+    View {
+        #[serde(default)]
+        side: ViewSide,
+        #[serde(default)]
+        split: bool,
+        #[serde(default)]
+        wireframe: bool,
+    },
     /// Whether the editor's tab is visible: a hidden tab's scene is
     /// switched off (`Disabled` on its root: not drawn;
     /// docs/design/scene-forest.md). Visible to start.
@@ -263,10 +275,11 @@ pub enum SceneCommand {
     /// Answered by [`SceneEvent::Placed`] once the renderer has picked
     /// there (a frame or so).
     Place { x: f32, y: f32 },
-    /// The project's `config/engine.toml` as it is now (saved or not): its
-    /// live settings ([`SceneEvent::Ready`]'s `settings`) take effect at
-    /// once. Sent when the helper is ready and whenever the text changes.
-    Config { text: String },
+    /// One of the project's `config/` files as it is now (saved or not):
+    /// `file` is `config/engine.toml`, `config/render.toml`, ... Its live
+    /// settings ([`SceneEvent::Ready`]'s `settings`) take effect at once.
+    /// Sent when the helper is ready and whenever the text changes.
+    Config { file: String, text: String },
     /// The debug visualizers turned on ([`HostMessage::Visualizers`](crate::HostMessage::Visualizers),
     /// which comes on the same pipe).
     Visualizers { shown: Vec<String> },
@@ -353,6 +366,28 @@ pub struct Snap {
 impl Default for Snap {
     fn default() -> Self {
         Self { on: true, translate: 0.25, rotate_degrees: 15.0, scale: 0.1 }
+    }
+}
+
+/// Where the viewport sees the scene from ([`SceneCommand::View`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ViewSide {
+    /// The camera turned and moved by hand (or the scene's: `through`).
+    #[default]
+    Free,
+    /// Straight down, orthographic: X to the right, Z towards the bottom.
+    Top,
+    /// From +Z, looking along −Z: X to the right, Y up.
+    Front,
+    /// From +X, looking along −X: Z to the left, Y up.
+    Side,
+}
+
+impl ViewSide {
+    /// Its place among the four.
+    pub fn index(self) -> usize {
+        self as usize
     }
 }
 
@@ -504,7 +539,7 @@ pub enum SceneEvent {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         voxel_sets: Vec<VoxelSet>,
         /// The project's settings that change while it runs (its "globals",
-        /// edited in Properties): where each is in `config/engine.toml`.
+        /// edited in Properties): where each is in the project's `config/`.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         settings: Vec<SettingsSection>,
         /// The game's own blocks for behaviours: what the Behaviours view
@@ -538,6 +573,9 @@ pub enum SceneEvent {
     /// The project's collision layers changed (`config { text }`): those
     /// Properties offers now.
     CollisionLayers { collision_layers: CollisionLayersInfo },
+    /// `ready`'s `choices` changed with the project's config (its render
+    /// profiles): all of them, as they are now.
+    Choices { choices: BTreeMap<String, BTreeMap<String, Vec<String>>> },
     /// A scene text was taken: it's what's drawn now.
     Loaded { entities: usize },
     /// The scene opened ([`SceneCommand::LoadFile`]), all of it, its
@@ -921,12 +959,12 @@ pub struct FieldDefault {
 
 /// A table of a module's settings that can change while the program runs
 /// (a project "global", edited in VS Code's Properties): in
-/// `config/engine.toml` at `[modules.<module>.<path...>]`.
+/// `file` at `[<path...>]`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SettingsSection {
-    /// The module's name in the config (`render`).
-    pub module: String,
-    /// The table under the module's (`["shadows"]`); empty: the module's own.
+    /// The project's file it's in: `config/render.toml`.
+    pub file: String,
+    /// The table there (`["shadows"]`); empty: the file's own.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub path: Vec<String>,
     /// A heading: `Shadows`.
@@ -1032,6 +1070,8 @@ mod tests {
         assert_eq!(snap, SceneCommand::Snap(Snap { on: false, rotate_degrees: 5.0, ..Snap::default() }));
         let through: SceneCommand = serde_json::from_str(r#"{"type":"through","on":true}"#).unwrap();
         assert_eq!(through, SceneCommand::Through { on: true });
+        let view: SceneCommand = serde_json::from_str(r#"{"type":"view","side":"top","wireframe":true}"#).unwrap();
+        assert_eq!(view, SceneCommand::View { side: ViewSide::Top, split: false, wireframe: true });
         let visible: SceneCommand = serde_json::from_str(r#"{"type":"visible","on":false}"#).unwrap();
         assert_eq!(visible, SceneCommand::Visible { on: false });
         let play: SceneCommand = serde_json::from_str(r#"{"type":"play","on":true}"#).unwrap();

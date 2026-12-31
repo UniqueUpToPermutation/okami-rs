@@ -16,13 +16,13 @@ id_pass!(TextIdPass, TEXT_ID, "text", "the text");
 /// draws that list: [`TextColorPass`] (the picture), [`TextTransparent`] (its blended ones) and [`TextIdPass`] (which entity is where, on a click).
 #[derive(Ports, Default)]
 pub struct TextRenderer {
-    #[child(name = "prep", init = TextPrep::default())]
+    #[child(name = "text prep", init = TextPrep::default())]
     pub prep: Child<TextPrep>,
-    #[child(name = "color pass", init = TextColorPass::default())]
+    #[child(name = "text color pass", init = TextColorPass::default())]
     pub color: Child<TextColorPass>,
-    #[child(name = "transparent pass", init = TextTransparent::default())]
+    #[child(name = "text transparent pass", init = TextTransparent::default())]
     pub transparent: Child<TextTransparent>,
-    #[child(name = "id pass", init = TextIdPass::default())]
+    #[child(name = "text id pass", init = TextIdPass::default())]
     pub id: Child<TextIdPass>,
 }
 

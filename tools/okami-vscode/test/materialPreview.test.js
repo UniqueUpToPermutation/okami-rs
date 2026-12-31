@@ -5,6 +5,7 @@
 
 const test = require("node:test");
 const assert = require("node:assert");
+const path = require("node:path");
 const preview = require("../materialPreview");
 
 test("lines come whole, however they're split", () => {
@@ -12,6 +13,25 @@ test("lines come whole, however they're split", () => {
   assert.deepStrictEqual(lines.push('{"a":'), []);
   assert.deepStrictEqual(lines.push('1}\r\n\n{"b"'), ['{"a":1}']);
   assert.deepStrictEqual(lines.push(":2}\n"), ['{"b":2}']);
+});
+
+test("previews are told of every unsaved generator and function file of their content folder", () => {
+  const root = path.resolve("game", "content");
+  const at = (/** @type {string[]} */ ...names) => ({ fsPath: path.join(root, ...names), text: () => names[names.length - 1] });
+  const files = preview.unsavedFiles(root, [
+    at("materials", "rock.material.toml"),
+    at("particles", "embers_update.wgsl"),
+    at("functions", "rings.function.toml"),
+    at("scenes", "main.scene.toml"),
+    at("notes.md"),
+    at("..", "elsewhere", "rock.texture.toml"),
+  ]);
+  assert.deepStrictEqual(files, {
+    "materials/rock.material.toml": "rock.material.toml",
+    "particles/embers_update.wgsl": "embers_update.wgsl",
+    "functions/rings.function.toml": "rings.function.toml",
+    "scenes/main.scene.toml": "main.scene.toml",
+  });
 });
 
 // A stand-in preview: says it loaded, answers each command with a frame

@@ -136,6 +136,12 @@ function register(ctx, output) {
         watcher.onDidDelete(later);
         return watcher;
       });
+      // Which settings a project has goes by its modules.
+      const config = vscode.workspace.createFileSystemWatcher("**/config/engine.toml");
+      config.onDidChange(later);
+      config.onDidCreate(later);
+      config.onDidDelete(later);
+      watchers.push(config);
       return { dispose: () => watchers.forEach((w) => w.dispose()) };
     })(),
   );
@@ -625,19 +631,23 @@ class ProjectTree {
       return [...folders, ...files];
     }
     if (parent) {
-      // A project's settings (its live ones, in Properties), then its
+      // A project's settings (in Properties: its own, then those of the
+      // modules it has), then its
       // content folders: click to browse, inline Build and New Folder;
       // their folders below (collapsed to start with).
       /** @type {vscode.TreeItem[]} */
       const settings = [];
       if (!parent.project.engine) {
-        const item = new vscode.TreeItem("Project Settings", vscode.TreeItemCollapsibleState.None);
-        item.iconPath = new vscode.ThemeIcon("settings-gear");
-        item.tooltip = `${parent.project.path}/config/engine.toml\nIts settings that show at once (shadows, ...), in Properties.`;
-        item.contextValue = "projectSettings";
-        item.id = `${parent.project.path}::settings`;
-        item.command = { command: "okami.projectSettings", title: "Project Settings", arguments: [{ project: parent.project }] };
-        settings.push(Object.assign(item, { project: parent.project }));
+        for (const page of projects.settingsPages(parent.project.kinds)) {
+          const item = new vscode.TreeItem(page.title, vscode.TreeItemCollapsibleState.None);
+          item.iconPath = new vscode.ThemeIcon(page.icon);
+          item.tooltip = `${parent.project.path}/${page.file}\n${page.about}, in Properties.`;
+          item.contextValue = "projectSettings";
+          item.id = `${parent.project.path}::settings::${page.file}`;
+          const arg = { project: parent.project, settings: page.file };
+          item.command = { command: "okami.projectSettings", title: page.title, arguments: [arg] };
+          settings.push(Object.assign(item, arg));
+        }
       }
       const folders = projects.contentFolders(parent.project.path).map((rel) => {
         const item = new vscode.TreeItem(rel, collapsibleIf(path.join(parent.project.path, ...rel.split("/"))));
@@ -655,7 +665,7 @@ class ProjectTree {
   }
 
   /**
-   * This window's project, expanded: its Project Settings, its content
+   * This window's project, expanded: its settings' pages, its content
    * folders, and last the okami it builds against (its `.okami`
    * submodule). okami's own repository is one project: its content
    * folders, nothing else.

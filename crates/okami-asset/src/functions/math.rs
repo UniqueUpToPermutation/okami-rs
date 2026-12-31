@@ -152,6 +152,11 @@ pub fn mix<T: Numbers>(a: T, b: T, t: impl Amount<T>) -> T {
     a.with(change, |a, change| a + change)
 }
 
+/// A number's bits: WGSL's `bitcast<u32>`.
+pub fn bits(x: f32) -> u32 {
+    x.to_bits()
+}
+
 pub fn dot<T: Vector>(a: T, b: T) -> f32 {
     a.wide().dot(b.wide())
 }

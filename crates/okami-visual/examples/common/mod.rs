@@ -34,7 +34,7 @@ use okami_ecs::{Component, Ecs, Entity, World, WorldTransform};
 use okami_visual::{
     Camera, DEBUG_DRAW, DebugDraw, MaterialValues, Passes, RenderDelta, RenderSceneGlobals, SceneDraw, Sky, Target, Transform,
     okami_asset::{
-        Asset, Contents, ContentPort, Font, Loaded, Material, Mesh, ParticleSystem, Registry, Release, Resource, Shader, Skeleton,
+        Asset, Contents, ContentPort, Font, Heightmap, Loaded, Material, Mesh, ParticleSystem, Registry, Release, Resource, Shader, Skeleton,
         Texture, TextureData, TextureFormat,
         import::{LoadContext, MaterialImporter, ParticlesImporter, ShaderImporter, TextureImporter, load_file},
         mesh::MeshGeometry,
@@ -66,14 +66,18 @@ pub trait Example: 'static {
     /// for an example testing a pass block on its own.
     const PASSES: Passes = Passes::ALL;
 
-    /// The stack of passes (a project's `[modules.render] passes`).
+    /// The stack of passes (a project's `passes` in `config/render.toml`).
     fn stack() -> okami_visual::RenderStack {
         okami_visual::RenderStack::default()
     }
     /// The headless target's format (tests): sRGB, as windows usually are.
     const TARGET_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
-    /// How it draws shadows: a project's `[modules.render.shadows]`.
+    /// How it draws shadows: a project's `[shadows]` in `config/render.toml`.
     const SHADOWS: okami_visual::ShadowSettings = okami_visual::ShadowSettings::DEFAULT;
+    /// The profiles its scene can ask for: a project's `[profiles]` (config/render.toml).
+    fn profiles() -> okami_visual::Profiles {
+        okami_visual::Profiles::default()
+    }
     /// Culling, and drawing the bounds.
     const VISIBILITY: okami_visual::VisibilitySettings = okami_visual::VisibilitySettings::DEFAULT;
 
@@ -208,6 +212,10 @@ impl Setup<'_> {
         Mesh::insert(&self.assets.registry, &self.assets.meshes, &format!("gen:{name}"), geometry)
     }
 
+    pub fn heightmap(&mut self, name: &str, map: Heightmap) -> Resource<Heightmap> {
+        map.insert(&self.assets.registry, &self.assets.heightmaps, &format!("gen:{name}"))
+    }
+
     pub fn skeleton(&mut self, name: &str, skeleton: Skeleton) -> Resource<Skeleton> {
         skeleton.insert(&self.assets.registry, &self.assets.skeletons, &format!("gen:{name}")).unwrap()
     }
@@ -235,6 +243,7 @@ struct Assets {
     fonts: ContentPort<Font>,
     meshes: ContentPort<Mesh>,
     skeletons: ContentPort<Skeleton>,
+    heightmaps: ContentPort<Heightmap>,
     materials: ContentPort<Material>,
     /// Effects from files, in `examples/`.
     particle_files: ContentPort<ParticleSystem>,
@@ -257,6 +266,7 @@ struct Releases {
     skeletons: MailSender<Release<Skeleton>>,
     materials: MailSender<Release<Material>>,
     particles: MailSender<Release<ParticleSystem>>,
+    heightmaps: MailSender<Release<Heightmap>>,
 }
 
 /// A port of kind `T` whose `Loaded`s go straight into `mail`.
@@ -290,6 +300,7 @@ impl Assets {
             fonts: ContentPort::made_in_code(mailing(engine.sender(uploader.fonts).unwrap())),
             meshes: ContentPort::made_in_code(mailing(engine.sender(uploader.meshes).unwrap())),
             skeletons: ContentPort::made_in_code(mailing(engine.sender(uploader.skeletons).unwrap())),
+            heightmaps: ContentPort::made_in_code(mailing(engine.sender(uploader.heightmaps).unwrap())),
             materials: ContentPort::made_in_code(mailing(material_mail.clone())),
             material_mail,
             particle_files,
@@ -302,6 +313,7 @@ impl Assets {
                 skeletons: engine.sender(uploader.skeleton_releases).unwrap(),
                 materials: engine.sender(uploader.material_releases).unwrap(),
                 particles: engine.sender(uploader.particle_releases).unwrap(),
+                heightmaps: engine.sender(uploader.heightmap_releases).unwrap(),
             },
             watched: Vec::new(),
             effects: Vec::new(),
@@ -319,6 +331,7 @@ impl Assets {
         }
         let (r, s) = (&self.registry, &self.releases);
         mail(r, &s.particles);
+        mail(r, &s.heightmaps);
         mail(r, &s.materials);
         mail(r, &s.textures);
         mail(r, &s.fonts);
@@ -430,7 +443,7 @@ impl<E: Example> Simulation<E> {
     fn new(target: Target) -> Self {
         let mut engine = Engine::new();
         let settings =
-            okami_visual::runtime::RenderSettings { shadows: E::SHADOWS, visibility: E::VISIBILITY, stack: E::stack(), ..Default::default() };
+            okami_visual::runtime::RenderSettings { shadows: E::SHADOWS, profiles: E::profiles(), visibility: E::VISIBILITY, stack: E::stack(), ..Default::default() };
         let root = okami_visual::runtime::root(&Ecs::new(), target, E::PASSES, &settings);
         let render = engine.add("render", Workstream::build(root).expect("the render workstream builds"));
         let frames = engine.sender_tag(FRAME_DELTA).unwrap();

@@ -11,13 +11,14 @@ use std::{
     sync::{Arc, Mutex, OnceLock},
 };
 
-use super::{CompileContext, ContentError, GeneratorBuild, Importer, LoadContext, split_part};
+use super::{CompileContext, ContentError, GeneratorBuild, Importer, LoadContext, MaterialImporter, material::with_texture, split_part};
 use crate::graph::{ENGINE, GeneratorFile, Part};
 
 /// The engine's generator files and prefabs, by path (without `engine:`).
 pub static ENGINE_FILES: &[(&str, &str)] = &[
     ("materials/default.material.toml", include_str!("../../content/materials/default.material.toml")),
     ("materials/gltf.material.toml", include_str!("../../content/materials/gltf.material.toml")),
+    ("materials/sprite.material.toml", include_str!("../../content/materials/sprite.material.toml")),
     ("meshes/ball.mesh.toml", include_str!("../../content/meshes/ball.mesh.toml")),
     ("prefabs/first_person.prefab.toml", include_str!("../../content/prefabs/first_person.prefab.toml")),
 ];
@@ -29,6 +30,27 @@ pub const GLTF_MATERIAL: &str = "engine:materials/gltf.material.toml";
 /// The default material: what a mesh with no material of its own is drawn
 /// in (a purple and orange checker).
 pub const DEFAULT_MATERIAL: &str = "engine:materials/default.material.toml";
+
+/// What a sprite with no material of its own is drawn in: its texture
+/// tinted by its colour, see-through where the texture is
+/// ([`sprite_material`]); with no texture, a plain square.
+pub const SPRITE_MATERIAL: &str = "engine:materials/sprite.material.toml";
+
+/// Before a texture's path, that texture's [`sprite_material`].
+const SPRITE_OF: &str = "engine:sprite/";
+
+/// The path of [`SPRITE_MATERIAL`] showing `texture` (its path in the
+/// content folder, in full: not a `#part`). There's no such file: loading
+/// it fills the texture in, so sprites of one texture share a material,
+/// and those of all of them a shader.
+pub fn sprite_material(texture: &str) -> String {
+    format!("{SPRITE_OF}{texture}")
+}
+
+/// The texture `material` shows, if it's a [`sprite_material`].
+pub fn sprite_texture(material: &str) -> Option<&str> {
+    material.strip_prefix(SPRITE_OF)
+}
 
 /// The first person character (okami-character), to place in a scene.
 pub const FIRST_PERSON: &str = "engine:prefabs/first_person.prefab.toml";
@@ -51,14 +73,21 @@ pub fn load<I: Importer>(path: &str, cx: &LoadContext) -> Result<(I::Asset, <I::
     if part.is_none() && super::SCENE_EXTENSIONS.iter().any(|ext| file.ends_with(&format!(".{ext}"))) {
         return I::load(&I::compile(text_of(path, file)?.as_bytes(), &I::Params::default())?, cx);
     }
-    let (shared, target) = built(path)?;
+    let sprite = sprite_texture(path);
+    if sprite.is_some() && I::KIND != MaterialImporter::KIND {
+        return Err(ContentError::Invalid(format!("{path}: a material, not a {}", I::KIND)));
+    }
+    let (shared, target) = built(if sprite.is_some() { SPRITE_MATERIAL } else { path })?;
     for (p, bytes) in shared.iter() {
         if cx.generated(p).is_none() {
             cx.add_generated(p, bytes.clone());
         }
     }
     let bytes = cx.generated(&target).ok_or_else(|| ContentError::Invalid(format!("{path}: {target} not made")))?;
-    I::load(&bytes, cx)
+    match sprite {
+        Some(texture) => I::load(&with_texture(&bytes, "image", texture)?, cx),
+        None => I::load(&bytes, cx),
+    }
 }
 
 /// The text of the engine's `file` (named by `path`, for the error).
@@ -93,7 +122,7 @@ fn built(path: &str) -> Result<Made, ContentError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Registry, import::MaterialImporter};
+    use crate::Registry;
 
     #[test]
     fn the_default_material_builds_from_the_engine_alone() {
@@ -110,5 +139,26 @@ mod tests {
         for name in ["base_color_map", "normal_map", "base_color", "roughness", "alpha_cutoff"] {
             assert!(names.contains(&name), "no {name} in {names:?}");
         }
+    }
+
+    #[test]
+    fn a_sprite_material_shows_the_texture_it_names() {
+        let cx = LoadContext::new(Registry::new());
+        cx.set_port(crate::ContentPort::<crate::Shader>::from_fn(|_| {}));
+        cx.set_port(crate::ContentPort::<crate::Texture>::from_fn(|_| {}));
+        let shown = |path: &str| {
+            let (material, _) = load::<MaterialImporter>(path, &cx).expect("loads");
+            let textures: Vec<_> = material.textures.iter().flatten().map(|t| t.path().to_owned()).collect();
+            (material.shader.path().to_owned(), textures)
+        };
+        // (A generator's output, and a scene's own, as any texture.)
+        let (shader, icon) = shown(&sprite_material("icons/a.png"));
+        assert_eq!(icon, ["icons/a.png"]);
+        assert_eq!(shown(&sprite_material("rock.scene.toml#rock.albedo")), (shader.clone(), vec!["rock.scene.toml#rock.albedo".to_owned()]));
+        assert_eq!(shown(SPRITE_MATERIAL), (shader, vec![]), "none: white");
+        assert_eq!(sprite_texture(&sprite_material("icons/a.png")), Some("icons/a.png"));
+        assert_eq!(sprite_texture(SPRITE_MATERIAL), None);
+        assert!(load::<MaterialImporter>(&sprite_material("../a.png"), &cx).is_err());
+        assert!(load::<super::super::ShaderImporter>(&sprite_material("a.png"), &cx).is_err(), "it's a material");
     }
 }

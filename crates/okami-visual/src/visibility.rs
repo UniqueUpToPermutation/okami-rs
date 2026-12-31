@@ -30,7 +30,7 @@ use okami_geometry::{Aabb, DynamicTree, Frustum, ProxyId, QueryStack};
 use rayon::prelude::*;
 
 use crate::{
-    DebugDraw, FontBackend, MeshBackend, MeshQuery, SkinnedQuery, SpriteQuery, TextQuery, TextString,
+    DebugDraw, FontBackend, HeightmapBackend, MeshBackend, MeshQuery, SkinnedQuery, SpriteQuery, Terrain, TerrainQuery, TextQuery, TextString,
     frame::{FRAME, FrameInfo},
     skinned_mesh::SkinnedDraw,
     sprite::SpriteDraw,
@@ -125,10 +125,13 @@ pub enum Source {
     Mesh(AssetKey),
     /// A font's glyph metrics (text's box is its laid-out glyphs).
     Font(AssetKey),
+    /// A heightmap's lowest and highest.
+    Heightmap(AssetKey),
 }
 
-/// The assets one entity's box is made from: at most a mesh and a font.
-pub type Sources = [Option<Source>; 2];
+/// The assets one entity's box is made from: at most a mesh, a font
+/// and a heightmap.
+pub type Sources = [Option<Source>; 3];
 
 /// What an entity draws, as [`SceneBounds::update`] needs it: built by
 /// adding the box of each thing it draws.
@@ -144,7 +147,7 @@ pub struct Drawn {
 
 impl Drawn {
     /// Draws nothing.
-    pub const NOTHING: Self = Self { aabb: Aabb::EMPTY, waiting: false, sources: [None; 2] };
+    pub const NOTHING: Self = Self { aabb: Aabb::EMPTY, waiting: false, sources: [None; 3] };
 
     /// Add a box (made from `source`, if one).
     pub fn add(&mut self, aabb: Aabb, source: Option<Source>) {
@@ -340,7 +343,9 @@ fn mesh_fingerprint(bounds: Aabb) -> u64 {
 /// - a [`SpriteDraw`]: its quad ([`SpriteDraw::world_bounds`], whichever
 ///   way a billboard turns);
 /// - a [`TextDraw`] with its [`TextString`]: the string's glyphs laid out
-///   with its font, in its transform's XY plane.
+///   with its font, in its transform's XY plane;
+/// - a [`Terrain`]: the whole of it, from its lowest to its highest (its
+///   patches are culled one by one as they're picked, by `TerrainPrep`).
 ///
 /// Each step it touches only the entities whose draws or world transform
 /// changed since the last one (`Changed<T>`, from database load), and those
@@ -360,6 +365,8 @@ pub struct BoundsTree {
     #[input]
     pub strings: In<Changed<TextString>>,
     #[input]
+    pub terrain_changes: In<Changed<Terrain>>,
+    #[input]
     pub draws: In<MeshQuery>,
     #[input]
     pub skinned: In<SkinnedQuery>,
@@ -370,7 +377,11 @@ pub struct BoundsTree {
     #[input]
     pub meshes: In<Assets<MeshBackend>>,
     #[input]
+    pub terrains: In<TerrainQuery>,
+    #[input]
     pub fonts: In<Assets<FontBackend>>,
+    #[input]
+    pub heightmaps: In<Assets<HeightmapBackend>>,
     /// Which scene each entity is in: its tree.
     #[input]
     pub parents: In<okami_ecs::ParentQuery>,
@@ -393,12 +404,15 @@ impl Block for BoundsTree {
         let (draws, skinned, sprites, texts) = (draws.view(), skinned.view(), sprites.view(), texts.view());
         let (meshes, fonts) = (io.read(self.meshes), io.read(self.fonts));
         let (meshes, fonts) = (meshes.view(), fonts.view());
+        let (terrain_changes, terrains, heightmaps) = (io.read(self.terrain_changes), io.read(self.terrains), io.read(self.heightmaps));
+        let (terrains, heightmaps) = (terrains.view(), heightmaps.view());
 
         let changed = both(&moved).chain(both(&mesh_draws)).chain(both(&skinned_draws));
-        let changed = changed.chain(both(&sprite_draws)).chain(both(&text_draws)).chain(both(&strings));
+        let changed = changed.chain(both(&sprite_draws)).chain(both(&text_draws)).chain(both(&strings)).chain(both(&terrain_changes));
         let assets = (meshes.iter().map(|(key, mesh)| (Source::Mesh(key), mesh_fingerprint(mesh.bounds))))
             // A font's layout is shared (an `Arc`): a new one, a new font.
-            .chain(fonts.iter().map(|(key, font)| (Source::Font(key), Arc::as_ptr(&font.layout) as u64)));
+            .chain(fonts.iter().map(|(key, font)| (Source::Font(key), Arc::as_ptr(&font.layout) as u64)))
+            .chain(heightmaps.iter().map(|(key, map)| (Source::Heightmap(key), Arc::as_ptr(&map.tree) as u64)));
         let world = |t: Option<Cow<'_, WorldTransform>>| t.map_or(Mat4::IDENTITY, |w| w.matrix());
 
         let parents = io.read(self.parents);
@@ -433,6 +447,16 @@ impl Block for BoundsTree {
                         }
                     }
                     None => drawn.wait(Source::Font(font)),
+                }
+            }
+            if let Some((terrain, transform, _)) = terrains.get(entity) {
+                let key = terrain.heightmap.key();
+                match heightmaps.get(key) {
+                    Some(map) => {
+                        let ground = terrain.ground(world(transform));
+                        drawn.add(ground.bounds(&map.tree).repaired().transformed(ground.world), Some(Source::Heightmap(key)));
+                    }
+                    None => drawn.wait(Source::Heightmap(key)),
                 }
             }
             drawn
@@ -890,7 +914,7 @@ mod tests {
         drawn.add(unit(), Some(Source::Mesh(key(1))));
         drawn.add(unit(), Some(Source::Mesh(key(1))));
         drawn.wait(Source::Font(key(2)));
-        assert_eq!(drawn.sources, [Some(Source::Mesh(key(1))), Some(Source::Font(key(2)))]);
+        assert_eq!(drawn.sources, [Some(Source::Mesh(key(1))), Some(Source::Font(key(2))), None]);
         assert!(drawn.waiting);
     }
 
@@ -903,10 +927,14 @@ mod tests {
         world.insert(other, okami_ecs::Parent::new(root));
         let drawn = |world: &World| drawn_entities(world).collect::<Vec<_>>();
         assert_eq!(drawn(&world).len(), 4);
-        world.insert(lamp, okami_ecs::Hidden);
+        world.insert(lamp, okami_ecs::Hidden {});
         assert_eq!(drawn(&world), [(root, root), (other, root)], "the lamp and its light left out");
         world.remove::<okami_ecs::Hidden>(lamp);
         assert_eq!(drawn(&world).len(), 4, "drawn again");
+        world.insert(lamp, okami_ecs::Disabled {});
+        assert_eq!(drawn(&world).len(), 4, "disabled: not simulated, still seen");
+        world.insert(lamp, okami_ecs::PlayedBy { player: 2 });
+        assert_eq!(drawn(&world), [(root, root), (other, root)], "a player nobody plays");
     }
 
     fn by(frustum: Frustum, scene: Option<Entity>) -> SeenBy {

@@ -22,9 +22,10 @@ use std::{
 use glam::{IVec2, IVec3, Quat, Vec2, Vec3, Vec4};
 use okami_behaviour::{Button, Effect, Event, Key, Signal, SignalName, Value};
 use okami_ecs::{Component, DynamicStore, DynamicValue, Entity, World};
+use okami_visual::{DebugDraw, SceneDraw};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
-use crate::{Click, MultiplayerRequest, SimStep, behaviour_blocks::{BlockContext, NewTimeline}, behaviours::TimelineEnd};
+use crate::{BodyCommand, Click, MultiplayerRequest, SignalMail, SimStep, behaviour_blocks::{BlockContext, NewTimeline}, behaviours::TimelineEnd};
 
 /// What a behaviour can keep: a field of its struct, or a variable needed after a wait.
 ///
@@ -218,6 +219,8 @@ pub struct Cx<'a> {
     world: BlockContext<'a>,
     step: SimStep,
     pub(crate) did: Vec<Did>,
+    /// What it draws for this step.
+    pub(crate) drawn: DebugDraw,
     /// What began to wait since the behaviour was called.
     parked: Vec<Parked>,
 }
@@ -231,6 +234,9 @@ pub(crate) enum Did {
     Animate(Animate),
     Scene(Arc<str>),
     Multiplayer(MultiplayerRequest),
+    /// To the body solver, which carries it out this step.
+    Body(Entity, BodyCommand),
+    Draw(DebugDraw),
 }
 
 /// To the nearest scene having it, from the behaviour's outwards.
@@ -273,7 +279,7 @@ impl<'a> Deref for Cx<'a> {
 
 impl<'a> Cx<'a> {
     pub(crate) fn new(world: BlockContext<'a>, step: SimStep) -> Self {
-        Self { world, step, did: Vec::new(), parked: Vec::new() }
+        Self { world, step, did: Vec::new(), drawn: DebugDraw::default(), parked: Vec::new() }
     }
 
     /// How long the step is, in seconds.
@@ -300,6 +306,34 @@ impl<'a> Cx<'a> {
     pub fn send_value(&mut self, to: Entity, signal: impl Into<SignalName>, value: Value<Entity>) {
         let signal: SignalName = signal.into();
         self.did.push(Did::Effect(Effect::Send { to, signal: signal.into(), value }));
+    }
+
+    /// Change the velocity of `body` (a [`KinematicBody`](crate::KinematicBody)) by `change`: it's moved by it
+    /// in this step already. Everybody's changes add up, so to have it go at `want`, ask for what it
+    /// lacks: `want - body.velocity`.
+    pub fn add_velocity(&mut self, body: Entity, change: Vec3) {
+        if change != Vec3::ZERO {
+            self.did.push(Did::Body(body, BodyCommand::AddVelocity(change)));
+        }
+    }
+
+    /// Put `body` (a [`KinematicBody`](crate::KinematicBody)) at `to`, in its parent's space, in this step,
+    /// instead of moving it. Its velocity stays.
+    pub fn teleport(&mut self, body: Entity, to: Vec3) {
+        self.did.push(Did::Body(body, BodyCommand::Teleport(to)));
+    }
+
+    /// Paint `cell` of the grid on `grid` (z 0 on a pixel grid) with the brush numbered `id` in its
+    /// [`BrushSets`](crate::brush::BrushSets), 0 to erase ([`SignalMail::paint`]).
+    pub fn paint(&mut self, grid: Entity, cell: IVec3, id: u32) {
+        let SignalMail { signal, value, .. } = SignalMail::paint(grid, cell, id, self.me());
+        self.send_value(grid, signal, value);
+    }
+
+    /// To draw lines, points and text in this entity's scene, for this step only.
+    pub fn draw(&mut self) -> &mut SceneDraw {
+        let scene = self.scene_of(self.me());
+        self.drawn.scene(scene)
     }
 
     /// Make a timeline: it plays from the next step. `.await` it to go on once it's over.

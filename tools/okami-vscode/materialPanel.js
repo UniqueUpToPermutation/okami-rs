@@ -38,6 +38,9 @@ const SCENE_VIEW_TYPE = "okami.sceneInspector";
 /** Wait this long after a change before inspecting again (saves come in bursts). */
 const SETTLE_MS = 300;
 
+/** The least time between two times a preview is told of unsaved changes, while they go on. */
+const TYPED_MS = 100;
+
 /**
  * The open inspectors: each one's panel, what Ctrl+S does in it, and how
  * to tell its view something (Ctrl+Z: `undo`).
@@ -267,8 +270,28 @@ function attach(context, panel, document, dir, rel, file, log) {
   if (!panel.visible) held.hide();
   /** Bindings' values, by name. @type {Map<string, any>} */
   const values = new Map();
-  /** The view's last `size` and `show` (its node), said again to a helper started again. @type {Map<string, any>} */
+  /** The view's last `size` and `show` (its node), and the `unsaved` files, said again to a helper started again. @type {Map<string, any>} */
   const told = new Map();
+  // What it shows is as the editors have it, not only as it's saved: this
+  // file, and any other of the content folder it may read (a function's
+  // WGSL). The helper knows which it does read.
+  /** @type {NodeJS.Timeout | undefined} */
+  let typed;
+  const tellUnsaved = () => {
+    typed = undefined;
+    const dirty = vscode.workspace.textDocuments.filter((d) => d.isDirty && d.uri.scheme === "file");
+    const files = materialPreview.unsavedFiles(root, dirty.map((d) => ({ fsPath: d.uri.fsPath, text: () => textOf(d) })));
+    const command = { type: "unsaved", files };
+    if (JSON.stringify(command) === JSON.stringify(told.get("unsaved") || { type: "unsaved", files: {} })) return;
+    told.set("unsaved", command);
+    if (previewing) previewing.send(command);
+  };
+  // (Not at once: a change may be told before that it made the document
+  // dirty. Nor put off while more come, so a drag is seen as it goes.)
+  const unsavedSoon = () => {
+    if (!typed) typed = setTimeout(tellUnsaved, TYPED_MS);
+  };
+  tellUnsaved();
   const toView = (/** @type {any} */ event) => {
     if (held.pass(event)) post({ type: "preview", event });
   };
@@ -395,6 +418,7 @@ function attach(context, panel, document, dir, rel, file, log) {
   open.add(inspector);
   // Saved some other way (Save All, the text editor): the functions too.
   const onSave = vscode.workspace.onDidSaveTextDocument((d) => {
+    unsavedSoon();
     if (d === document) save();
     else if ([...touched.values()].includes(d)) unsaved();
   });
@@ -408,6 +432,7 @@ function attach(context, panel, document, dir, rel, file, log) {
   const onChange = vscode.workspace.onDidChangeTextDocument((event) => {
     if (disposed) return;
     const d = event.document;
+    unsavedSoon();
     const rel = d === document ? undefined : [...touched].find(([, t]) => t === d)?.[0];
     if (d !== document && rel === undefined) return;
     unsaved();
@@ -427,6 +452,7 @@ function attach(context, panel, document, dir, rel, file, log) {
     open.delete(inspector);
     onSave.dispose();
     onChange.dispose();
+    clearTimeout(typed);
     clearTimeout(timer);
     watcher.dispose();
     stopPreview();
@@ -540,7 +566,11 @@ function attach(context, panel, document, dir, rel, file, log) {
         return;
       }
       case "open_file": {
-        const target = content.resolveInside(root, message.path);
+        // (The engine's own are in the project's okami.)
+        const engine = typeof message.path === "string" && message.path.startsWith("engine:") ? message.path.slice("engine:".length) : null;
+        const target = engine
+          ? content.resolveInside(path.join(dir, ".okami", "crates", "okami-asset", "content"), engine)
+          : content.resolveInside(root, message.path);
         // As text: "default" is the text editor, not this inspector.
         if (target) await vscode.commands.executeCommand("vscode.openWith", vscode.Uri.file(target), "default", vscode.ViewColumn.Beside);
         return;

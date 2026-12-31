@@ -56,6 +56,17 @@ test("a value set is written like the one it replaces, or its default; taken out
   assert.deepEqual(set(9, "ParticleEmitter", "values.heat", null), [field(9, "ParticleEmitter", ["values", "heat"])]);
 });
 
+test("a sprite's texture and material take each other's place", () => {
+  const sprite = { name: "SpriteDraw", text: 'material = "a.material.toml"\nsize = [2, 1]' };
+  const set = (key, value, text = sprite.text) => change(0, { kind: "set", component: "SpriteDraw", key, value }, { brush: [{ ...sprite, text }] });
+  const copied = (text = sprite.text) => ({ change: "set", entity: 0, component: "SpriteDraw", value: text });
+  assert.deepEqual(set("texture", "a.png"), [copied(), field(0, "SpriteDraw", ["material"]), field(0, "SpriteDraw", ["texture"], '"a.png"')]);
+  assert.deepEqual(set("material", "b.material.toml"), [copied(), field(0, "SpriteDraw", ["material"], '"b.material.toml"')]);
+  assert.deepEqual(set("size", [3, 1]), [copied(), field(0, "SpriteDraw", ["size"], "[3, 1]")]);
+  const shown = 'texture = "a.png"';
+  assert.deepEqual(set("material", "b.material.toml", shown), [copied(shown), field(0, "SpriteDraw", ["texture"]), field(0, "SpriteDraw", ["material"], '"b.material.toml"')]);
+});
+
 test("components added and taken away, an entity renamed, its behaviours", () => {
   const add = (id, component) => change(id, { kind: "add_component", component });
   assert.deepEqual(add(0, "Orbit"), [{ change: "set", entity: 0, component: "Orbit", value: "" }]);

@@ -12,7 +12,7 @@ rotation_degrees = [-23.1986, 0, 0]
 
 # A sun, cold and low, casting shadows: it shines along its -Z, turned to
 # point down from the left, so the shadows fall to the right. How they're
-# drawn: config/engine.toml. With it, a faint ambient light (`ridged`
+# drawn: config/render.toml. With it, a faint ambient light (`ridged`
 # starts from it): what no light reaches isn't black.
 [[entity]]
 name = "sun"

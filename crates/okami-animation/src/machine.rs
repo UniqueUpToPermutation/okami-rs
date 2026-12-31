@@ -404,21 +404,24 @@ impl MachinePlayer {
     /// in over its duration and the state's fading out.
     pub fn layers(&self, machine: &Machine) -> Vec<Layer> {
         let mut out = Vec::new();
-        let Some(state) = machine.states.get(self.state) else { return out };
-        let Some(running) = self.running else {
-            out.extend(state.animations.iter().map(|&clip| Layer { clip, time: self.time, weight: 1.0 }));
-            return out;
-        };
+        self.each_layer(machine, |layer| out.push(layer));
+        out
+    }
+
+    /// [`layers`](Self::layers), each given to `each`: no list made.
+    pub fn each_layer(&self, machine: &Machine, mut each: impl FnMut(Layer)) {
+        let Some(state) = machine.states.get(self.state) else { return };
+        let mut all = |clips: &[usize], time, weight| clips.iter().for_each(|&clip| each(Layer { clip, time, weight }));
+        let Some(running) = self.running else { return all(&state.animations, self.time, 1.0) };
         let t = &machine.transitions[running.transition];
         let w = if t.duration > 0.0 { (running.time / t.duration).clamp(0.0, 1.0) } else { 1.0 };
         if w < 1.0 {
-            out.extend(state.animations.iter().map(|&clip| Layer { clip, time: self.time, weight: 1.0 - w }));
+            all(&state.animations, self.time, 1.0 - w);
         }
         match t.animation {
-            Some((clip, _)) => out.push(Layer { clip, time: running.time, weight: w }),
-            None => out.extend(machine.states[t.to].animations.iter().map(|&clip| Layer { clip, time: running.time, weight: w })),
+            Some((clip, _)) => all(&[clip], running.time, w),
+            None => all(&machine.states[t.to].animations, running.time, w),
         }
-        out
     }
 }
 
@@ -465,30 +468,28 @@ pub fn blend_values(base: Option<Value>, samples: &[(f32, Value)]) -> Option<Val
 /// [`KEEP_WAY`], that way is kept instead. The margin keeps the short way
 /// where the ways barely differ (a blend just starting).
 pub fn blend_rotations(base: Option<Quat>, samples: &[(f32, Quat)], near: Option<Quat>) -> Option<Quat> {
-    let mut items: Vec<(f32, glam::Vec4)> = samples.iter().filter(|(w, _)| *w > 0.0).map(|(w, q)| (*w, glam::Vec4::from(*q))).collect();
-    let total: f32 = items.iter().map(|(w, _)| w).sum();
-    let first = items.first()?.1;
-    if let Some(base) = base
-        && total < 1.0
-    {
-        items.push((1.0 - total, glam::Vec4::from(base)));
-    }
+    // Gone through again for each way, rather than listed: this runs for every turning entity, every step.
+    let weighed = samples.iter().filter(|(w, _)| *w > 0.0).map(|(w, q)| (*w, glam::Vec4::from(*q)));
+    let total: f32 = weighed.clone().map(|(w, _)| w).sum();
+    let first = weighed.clone().next()?.1;
+    let rest = base.filter(|_| total < 1.0).map(|base| (1.0 - total, glam::Vec4::from(base)));
+    let items = weighed.chain(rest);
     // One way: each on the first's side (bit i set: item i + 1 turned over).
     let way = |flips: u32| {
-        let sum = items.iter().enumerate().fold(glam::Vec4::ZERO, |sum, (i, (w, q))| {
+        let sum = items.clone().enumerate().fold(glam::Vec4::ZERO, |sum, (i, (w, q))| {
             let flipped = i > 0 && flips & (1 << (i - 1)) != 0;
             let sign = if (q.dot(first) < 0.0) != flipped { -1.0 } else { 1.0 };
-            sum + *q * (sign * *w)
+            sum + q * (sign * w)
         });
         let q = Quat::from_vec4(sum);
         (q.length_squared() > 1e-12).then(|| q.normalize())
     };
     let short = way(0);
     // Up to 8 rotations at once (128 ways); more: the short way.
-    let (Some(near), 2..=8) = (near, items.len()) else { return short };
+    let (Some(near), 2..=8) = (near, items.clone().count()) else { return short };
     let off = |q: Quat| 2.0 * q.dot(near).abs().min(1.0).acos();
     let short_off = short.map_or(f32::INFINITY, off);
-    let best = (1..1u32 << (items.len() - 1)).filter_map(way).map(|q| (off(q), q)).min_by(|a, b| a.0.total_cmp(&b.0));
+    let best = (1..1u32 << (items.clone().count() - 1)).filter_map(way).map(|q| (off(q), q)).min_by(|a, b| a.0.total_cmp(&b.0));
     match best {
         Some((best_off, q)) if best_off + KEEP_WAY < short_off => Some(q),
         _ => short,

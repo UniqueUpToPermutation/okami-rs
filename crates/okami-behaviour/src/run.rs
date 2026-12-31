@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use bumpalo::{Bump, collections::Vec as BumpVec};
 use glam::{EulerRot, Quat, Vec3};
 use okami_core::Key;
 
@@ -138,10 +139,18 @@ impl<E: Copy> Resume<E> {
 
 /// Run `graph` for `signal` reaching `me`: every event node waiting for it
 /// (in name order), each down its exec wires. What it does is pushed on
-/// `effects`; nothing else changes.
-pub fn run<W: World>(graph: &Graph, world: &W, me: W::Entity, signal: &Signal<W::Entity>, effects: &mut Vec<Effect<W::Entity>>) {
+/// `effects`; nothing else changes. What it works out on the way is in
+/// `scratch`, for the caller to reset.
+pub fn run<W: World>(
+    graph: &Graph,
+    world: &W,
+    me: W::Entity,
+    signal: &Signal<W::Entity>,
+    scratch: &Bump,
+    effects: &mut Vec<Effect<W::Entity>>,
+) {
     let event = signal.event();
-    let mut run = Run::new(graph, world, me, signal, effects);
+    let mut run = Run::new(graph, world, me, signal, scratch, effects);
     let mut budget = MAX_ACTIONS;
     for &start in &graph.events {
         if matches!(&graph.nodes[start].kind, Kind::Event(e) if *e == event) {
@@ -153,10 +162,17 @@ pub fn run<W: World>(graph: &Graph, world: &W, me: W::Entity, signal: &Signal<W:
 /// Go on with a run that waited: what follows its node, in `then` order.
 /// The event's outputs are as they were; everything else (variables,
 /// transforms, blocks) is read as it is now.
-pub fn resume<W: World>(graph: &Graph, world: &W, me: W::Entity, at: &Resume<W::Entity>, effects: &mut Vec<Effect<W::Entity>>) {
+pub fn resume<W: World>(
+    graph: &Graph,
+    world: &W,
+    me: W::Entity,
+    at: &Resume<W::Entity>,
+    scratch: &Bump,
+    effects: &mut Vec<Effect<W::Entity>>,
+) {
     // (The graph changed since, when its scene was loaded again: nothing.)
     let Some(node) = graph.nodes.get(at.node).filter(|n| n.waits()) else { return };
-    Run::new(graph, world, me, &at.signal, effects).exec(&node.then, &mut MAX_ACTIONS.clone());
+    Run::new(graph, world, me, &at.signal, scratch, effects).exec(&node.then, &mut MAX_ACTIONS.clone());
 }
 
 struct Run<'a, W: World> {
@@ -165,15 +181,23 @@ struct Run<'a, W: World> {
     me: W::Entity,
     signal: &'a Signal<W::Entity>,
     /// Each pure node's value, once asked for: the same until a variable is set.
-    cache: Vec<Option<Value<W::Entity>>>,
+    cache: BumpVec<'a, Option<Value<W::Entity>>>,
     /// Each pure block's outputs, once asked for.
-    outputs: Vec<(usize, Vec<Value<W::Entity>>)>,
+    outputs: BumpVec<'a, (usize, Vec<Value<W::Entity>>)>,
     effects: &'a mut Vec<Effect<W::Entity>>,
 }
 
 impl<'a, W: World> Run<'a, W> {
-    fn new(graph: &'a Graph, world: &'a W, me: W::Entity, signal: &'a Signal<W::Entity>, effects: &'a mut Vec<Effect<W::Entity>>) -> Self {
-        Self { graph, world, me, signal, cache: vec![None; graph.nodes.len()], outputs: Vec::new(), effects }
+    fn new(
+        graph: &'a Graph,
+        world: &'a W,
+        me: W::Entity,
+        signal: &'a Signal<W::Entity>,
+        scratch: &'a Bump,
+        effects: &'a mut Vec<Effect<W::Entity>>,
+    ) -> Self {
+        let cache = bumpalo::vec![in scratch; None; graph.nodes.len()];
+        Self { graph, world, me, signal, cache, outputs: BumpVec::new_in(scratch), effects }
     }
 
     /// Run `actions` in order, each followed by what it leads to (depth
@@ -211,11 +235,10 @@ impl<'a, W: World> Run<'a, W> {
                     let value = value.as_ref().map_or(Value::None, |v| self.eval(v));
                     match to {
                         Target::Children => {
-                            let mut children = Vec::new();
-                            self.world.children(self.me, &mut |c| children.push(c));
-                            for to in children {
-                                self.effects.push(Effect::Send { to, signal: signal.clone(), value: value.clone() });
-                            }
+                            let effects = &mut *self.effects;
+                            self.world.children(self.me, &mut |to| {
+                                effects.push(Effect::Send { to, signal: signal.clone(), value: value.clone() });
+                            });
                         }
                         Target::Entity(to) => {
                             if let Some(to) = self.eval(to).as_entity() {
@@ -438,7 +461,7 @@ mod tests {
 
     fn effects(graph: &Graph, world: &Fake, me: usize, signal: Signal<usize>) -> Vec<Effect<usize>> {
         let mut out = Vec::new();
-        run(graph, world, me, &signal, &mut out);
+        run(graph, world, me, &signal, &Bump::new(), &mut out);
         out
     }
 
@@ -618,7 +641,7 @@ mod tests {
         };
         let go_on = |world: &Fake, at: &Resume<usize>| {
             let mut out = Vec::new();
-            resume(&g, world, 0, at, &mut out);
+            resume(&g, world, 0, at, &Bump::new(), &mut out);
             out
         };
         let mut at = walked(effects(&g, &world(), 0, ask));

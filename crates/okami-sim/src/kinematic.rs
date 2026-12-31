@@ -93,7 +93,7 @@ use crate::{COLLISION_WORLD, Collider, Collider2D, Collision, SIM_STEP, SimStep,
 /// skin = 0.01                  # the gap it keeps from what it touches
 /// up = [0.0, 1.0, 0.0]         # which way is up, for ground and slopes
 /// ```
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, okami_ecs::Component)]
 #[serde(deny_unknown_fields, default)]
 pub struct KinematicBody {
     /// The velocity it goes at: the solver's record (what blocked it
@@ -126,7 +126,6 @@ impl KinematicBody {
     }
 }
 
-impl Component for KinematicBody {}
 
 /// What a game block tells kinematic bodies this step: an output any
 /// number of blocks have (`#[output] pub bodies: Out<BodyCommands>`),
@@ -164,6 +163,10 @@ impl BodyCommands {
     pub fn teleport(&mut self, entity: Entity, to: Vec3) -> &mut Self {
         self.commands.push((entity, BodyCommand::Teleport(to)));
         self
+    }
+
+    pub(crate) fn push(&mut self, entity: Entity, command: BodyCommand) {
+        self.commands.push((entity, command));
     }
 
     /// The commands, in the order given.

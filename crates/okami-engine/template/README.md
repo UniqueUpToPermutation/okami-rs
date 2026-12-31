@@ -2,7 +2,8 @@
 
 An okami project.
 
-- `config/engine.toml`: which modules the engine creates, and their settings.
+- `config/engine.toml`: which modules the engine creates, and their settings;
+  `config/render.toml` and `config/audio.toml`: the renderer's and the audio's.
 - `content/`: textures, sounds and other assets.
 - `crates/`: this project's code. `app` is the binary; add module crates
   next to it and register them in `app/src/main.rs`.

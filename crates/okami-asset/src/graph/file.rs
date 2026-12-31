@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use super::{Constant, Domain, GraphError, TextureOverride, TextureSettings, Type, ops};
-use crate::BlendMode;
+use crate::{BlendMode, TextureFilter};
 
 /// A material or texture graph: a graph and what it makes (its domain).
 /// A generator file's output splits into one (`GeneratorFile::split`);
@@ -20,6 +20,7 @@ pub struct MaterialGraph {
     pub domain: Domain,
     pub blend: BlendMode,
     pub double_sided: bool,
+    /// How its textures look magnified.
     /// A texture graph's `size`, `srgb` and `mips` (defaults otherwise):
     /// its outputs' unless `[textures]` says otherwise.
     pub texture: TextureSettings,
@@ -63,6 +64,8 @@ pub struct Parameter {
     /// from the last tick's (`smooth = false`: it changes at once, as a
     /// bool always does).
     pub smooth: bool,
+    /// A texture's: how it looks magnified.
+    pub filter: TextureFilter,
 }
 
 /// A parameter's default: a value, or a texture by path (`None`: white).
@@ -547,7 +550,7 @@ pub(super) fn read_parameters(table: &toml::Table, errors: &mut Vec<GraphError>)
                 continue;
             }
         };
-        let mut parameter = Parameter { name: name.clone(), ty, default: zero(ty), range: None, per: Per::Material, smooth: ty != Type::Bool };
+        let mut parameter = Parameter { name: name.clone(), ty, default: zero(ty), range: None, per: Per::Material, smooth: ty != Type::Bool, filter: TextureFilter::Linear };
         for (key, value) in t {
             match key.as_str() {
                 "type" => {}
@@ -572,7 +575,11 @@ pub(super) fn read_parameters(table: &toml::Table, errors: &mut Vec<GraphError>)
                     Some(smooth) if !matches!(ty, Type::Bool | Type::Texture) => parameter.smooth = smooth,
                     _ => errors.push(fail("`smooth` is true or false, for numbers (a bool or a texture never is)".into())),
                 },
-                other => errors.push(fail(format!("unknown key `{other}` (type, default, range, per, smooth)"))),
+                "filter" => match value.clone().try_into::<TextureFilter>() {
+                    Ok(filter) if ty == Type::Texture => parameter.filter = filter,
+                    _ => errors.push(fail("`filter` is \"linear\" (smooth) or \"nearest\" (sharp pixels), for a texture".into())),
+                },
+                other => errors.push(fail(format!("unknown key `{other}` (type, default, range, per, smooth, filter)"))),
             }
         }
         out.push(parameter);

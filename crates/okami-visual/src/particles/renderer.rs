@@ -18,13 +18,13 @@ id_pass!(ParticleIdPass, PARTICLE_ID, "particle", "the particles");
 /// on its emitter).
 #[derive(Ports, Default)]
 pub struct ParticleRenderer {
-    #[child(name = "prep", init = ParticlePrep::default())]
+    #[child(name = "particle prep", init = ParticlePrep::default())]
     pub prep: Child<ParticlePrep>,
-    #[child(name = "color pass", init = ParticleColorPass::default())]
+    #[child(name = "particle color pass", init = ParticleColorPass::default())]
     pub color: Child<ParticleColorPass>,
-    #[child(name = "transparent pass", init = ParticleTransparent::default())]
+    #[child(name = "particle transparent pass", init = ParticleTransparent::default())]
     pub transparent: Child<ParticleTransparent>,
-    #[child(name = "id pass", init = ParticleIdPass::default())]
+    #[child(name = "particle id pass", init = ParticleIdPass::default())]
     pub id: Child<ParticleIdPass>,
 }
 

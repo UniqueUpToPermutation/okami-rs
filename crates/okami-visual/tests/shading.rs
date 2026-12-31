@@ -76,7 +76,7 @@ fn okami_ambient() -> vec3<f32> {{ return vec3<f32>({:?}); }}
 fn okami_env_brdf(n_dot_v: f32, roughness: f32) -> vec2<f32> {{ return vec2<f32>({:?}, {:?}); }}
 fn okami_shadow(position: vec3<f32>) -> f32 {{ return 1.0; }}
 {LIGHT_HELPERS}
-fn okami_sample(texture: u32, uv: vec2<f32>) -> vec4<f32> {{ return vec4<f32>(uv, f32(texture), 1.0); }}
+fn okami_sample(texture: u32, texture_sampler: u32, uv: vec2<f32>) -> vec4<f32> {{ return vec4<f32>(uv, f32(texture), 1.0); }}
 {}
 const UP: vec3<f32> = vec3<f32>(0.0, 1.0, 0.0);
 const AT: vec3<f32> = vec3<f32>(0.0);
@@ -85,8 +85,8 @@ const AT: vec3<f32> = vec3<f32>(0.0);
         scene.ambient,
         scene.table.x,
         scene.table.y,
-        // A texture here is its uv: a number in its place.
-        wgsl.text.replace("texture_2d<f32>", "u32"),
+        // A texture here is its uv: numbers in its and its sampler's place.
+        wgsl.text.replace("texture_2d<f32>", "u32").replace(": sampler", ": u32"),
     );
     compute(gpu, &source, &calls, 1, &[]).into_iter().map(|v| v.truncate()).collect()
 }
@@ -235,7 +235,7 @@ fn shading_follows_the_lights() {
 #[test]
 fn triplanar_samples_along_the_axis_the_surface_faces() {
     let gpu = gpu();
-    let facing = |normal: &str| format!("7u, 1.0, 8.0, vec3<f32>(1.0, 2.0, 3.0), {normal}");
+    let facing = |normal: &str| format!("7u, 0u, 1.0, 8.0, vec3<f32>(1.0, 2.0, 3.0), {normal}");
     let calls = ["UP", "vec3<f32>(-1.0, 0.0, 0.0)", "vec3<f32>(0.0, 0.0, 1.0)", "normalize(vec3<f32>(1.0, 1.0, 0.0))"].map(facing);
     let sampled = run(&gpu, "triplanar", &calls.each_ref().map(String::as_str), &Scene::default());
     let planes = [(1.0, 3.0, "up: x and z"), (3.0, 2.0, "-x: z and y"), (1.0, 2.0, "z: x and y"), (2.0, 2.5, "between x and y: half of each")];
@@ -300,10 +300,6 @@ fn a_variable_is_seen_as_the_code_computes_it() {
 #[test]
 fn functions_in_rust_say_the_same_on_the_gpu() {
     const POINTS: usize = 64;
-    /// The table of hashes: cells from -1, across and down.
-    const CELLS: usize = 128;
-    /// What a hash's point is dotted with, then its sine taken.
-    const SINES: [Vec2; 2] = [Vec2::new(127.1, 311.7), Vec2::new(269.5, 183.3)];
     let gpu = gpu();
     let library = Library::new(EngineOnly);
     let mut seed = 1u32;
@@ -321,72 +317,32 @@ fn functions_in_rust_say_the_same_on_the_gpu() {
         let name = function.name;
         let read = library.function(&format!("engine:functions/{name}")).unwrap();
         let wgsl = read.wgsl.as_ref().unwrap();
-        // A hash multiplies a sine by 43758: a last bit that differs is
-        // another number, and GPUs' sines do differ (Direct3D lets one be
-        // 0.0008 off). So one is checked against the GPU's own sine, and
-        // what uses one gets it from a table made here.
-        let is_hash = name.starts_with("hash");
-        let scale = if is_hash { 0.002 } else { 1.9 };
-
-        let mut given: Vec<Vec4> = (0..POINTS * read.inputs.len()).map(|_| Vec4::from_array([(); 4].map(|_| random() * scale))).collect();
+        let given: Vec<Vec4> = (0..POINTS * read.inputs.len()).map(|_| Vec4::from_array([(); 4].map(|_| random() * 1.9))).collect();
         // One call in the shader, run at each point, as a material has: of
         // 192 `voronoi`s in one, Windows' software renderer got some wrong.
         let given_at = |i: usize| format!("given[point * {}u + {i}u]", read.inputs.len());
         let args: Vec<String> = read.inputs.iter().enumerate().map(|(i, input)| format!("{}{}", given_at(i), swizzle(input.ty))).collect();
         let call = format!("{}({})", wgsl.name, args.join(", "));
-        let mut values: Vec<String> = (read.outputs.iter())
+        let values: Vec<String> = (read.outputs.iter())
             .map(|(output, ty)| {
                 let field = if wgsl.returns_struct { format!(".{output}") } else { String::new() };
                 format!("vec4<f32>({call}{field}{})", ", 0.0".repeat(4 - ty.width().unwrap()))
             })
             .collect();
-        if is_hash {
-            // The sines it's made of, after it.
-            let [a, b] = SINES.map(|by| format!("sin(dot({}.xy, vec2<f32>({:?}, {:?})))", given_at(0), by.x, by.y));
-            values.push(format!("vec4<f32>({a}, {b}, 0.0, 0.0)"));
-        }
-        let inputs: Vec<Vec4> = given.clone();
         let here = |point: usize| -> Vec<Value> {
-            let at = &inputs[point * read.inputs.len()..];
+            let at = &given[point * read.inputs.len()..];
             let args: Vec<Value> =
                 read.inputs.iter().zip(at).map(|(input, v)| Value::Float { v: *v, width: input.ty.width().unwrap() }).collect();
             (function.run)(&args)
         };
-        let mut text = wgsl.text.clone();
-        for (hash, swizzle) in [("hash", ".x"), ("hash2", ".xy")] {
-            let Some(start) = text.find(&format!("fn {hash}_")).filter(|_| !is_hash) else { continue };
-            let body = start + text[start..].find(" {").unwrap() + 2;
-            let end = body + text[body..].find("\n}").unwrap();
-            let lookup = format!(" return given[{}u + u32(p.x + 1.0) + u32(p.y + 1.0) * {CELLS}u]{swizzle};", given.len());
-            text.replace_range(body..end, &lookup);
-            let run = functions::engine::FUNCTIONS.iter().find(|f| f.name == hash).unwrap().run;
-            let cell = |i: usize| Vec2::new((i % CELLS) as f32, (i / CELLS) as f32) - 1.0;
-            given.extend((0..CELLS * CELLS).map(|i| run(&[Value::vec2(cell(i))])[0].floats().iter().zip(0..).fold(Vec4::ZERO, |mut v, (x, k)| {
-                v[k] = *x;
-                v
-            })));
-        }
-        let there = compute(&gpu, &text, &values, POINTS, &given);
+        let there = compute(&gpu, &wgsl.text, &values, POINTS, &given);
         for (point, there) in there.chunks(values.len()).enumerate() {
             let here = here(point);
-            if is_hash {
-                let (sines, p) = (there[1], inputs[point].truncate().truncate());
-                for (k, here) in here[0].floats().iter().enumerate() {
-                    let (gpus, ours) = (sines[k], p.dot(SINES[k]).sin());
-                    assert!((gpus - ours).abs() < 1e-3, "{name}: the GPU's sine is {gpus}, not {ours}");
-                    for (hash, sine, whose) in [(there[0][k], gpus, "the GPU's"), (*here, ours, "Rust's")] {
-                        // A fraction wraps round: 0.999 is next to 0.001.
-                        let apart = (hash - sine * 43758.547).rem_euclid(1.0);
-                        assert!(apart.min(1.0 - apart) < 0.05, "{name}: {whose} is {hash}, of a sine of {sine}");
-                    }
-                }
-                continue;
-            }
             for (((output, _), there), here) in read.outputs.iter().zip(there).zip(&here) {
                 for (k, here) in here.floats().iter().enumerate() {
                     // (Not NaN either.)
                     let near = (there[k] - here).abs() / here.abs().max(1.0) < 1e-3;
-                    let from = &inputs[point * read.inputs.len()..][..read.inputs.len()];
+                    let from = &given[point * read.inputs.len()..][..read.inputs.len()];
                     assert!(near, "{name}'s {output}[{k}] is {} on the GPU, {here} in Rust, from {from:?}", there[k]);
                 }
             }

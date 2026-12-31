@@ -16,13 +16,13 @@ id_pass!(SpriteIdPass, SPRITE_ID, "sprite", "the sprites");
 /// draws that list: [`SpriteColorPass`] (the picture), [`SpriteTransparent`] (its blended ones) and [`SpriteIdPass`] (which entity is where, on a click).
 #[derive(Ports, Default)]
 pub struct SpriteRenderer {
-    #[child(name = "prep", init = SpritePrep::default())]
+    #[child(name = "sprite prep", init = SpritePrep::default())]
     pub prep: Child<SpritePrep>,
-    #[child(name = "color pass", init = SpriteColorPass::default())]
+    #[child(name = "sprite color pass", init = SpriteColorPass::default())]
     pub color: Child<SpriteColorPass>,
-    #[child(name = "transparent pass", init = SpriteTransparent::default())]
+    #[child(name = "sprite transparent pass", init = SpriteTransparent::default())]
     pub transparent: Child<SpriteTransparent>,
-    #[child(name = "id pass", init = SpriteIdPass::default())]
+    #[child(name = "sprite id pass", init = SpriteIdPass::default())]
     pub id: Child<SpriteIdPass>,
 }
 

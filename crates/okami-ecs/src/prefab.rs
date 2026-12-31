@@ -16,7 +16,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     AssetStore, Component, ComponentRegistry, DynamicDelta, Entity, Name, Parent,
+    MakeFn,
     animation::{Animator, AnimatorData, Group},
+    behaviour::SetComponent,
     behaviour::{Behaviour, RunStart, SceneBehaviours},
 };
 use okami_behaviour::Graph;
@@ -493,18 +495,23 @@ fn load_scene((_, file, tracks, behaviours): FileScene, cx: &LoadContext, skip_u
                     if let Some(err) = graph.tags_used().into_iter().find_map(|t| crate::check_tag(t).err()) {
                         return Err(invalid(format!("behaviour `{name}`: {err}")));
                     }
-                    if let Some(component) = graph.components_set().into_iter().find(|c| !registry.contains(c)) {
-                        return Err(invalid(format!("behaviour `{name}`: no component type is registered as `{component}`")));
+                    for (component, field) in graph.fields_set() {
+                        if !registry.contains(component) {
+                            return Err(invalid(format!("behaviour `{name}`: no component type is registered as `{component}`")));
+                        }
+                        if !registry.has_field(component, field) {
+                            return Err(invalid(format!(
+                                "behaviour `{name}`: `{component}` has no field `{field}` to set (or its type doesn't `#[derive(Component)]`)"
+                            )));
+                        }
                     }
                 }
             }
+            let sets = set_components(&behaviours, &file, &registry, &load);
             let scene = Arc::new(SceneBehaviours {
                 graphs: behaviours,
                 names: file.iter().map(|e| e.name.clone()).collect(),
-                bases: file
-                    .iter()
-                    .map(|e| e.components.iter().filter_map(|(c, v)| Some((c.clone(), v.as_table()?.clone()))).collect())
-                    .collect(),
+                sets,
                 load: Some(load.clone()),
             });
             for (i, entity) in file.iter().enumerate() {
@@ -541,9 +548,41 @@ fn load_scene((_, file, tracks, behaviours): FileScene, cx: &LoadContext, skip_u
     }
 }
 
+/// The components the scene's behaviours set fields of (those registered), and each entity's as the
+/// file has it: read here, once, so that setting a field reads no TOML.
+fn set_components(
+    behaviours: &[(String, okami_behaviour::Graph)],
+    file: &[FileEntity],
+    registry: &ComponentRegistry,
+    (cx, path): &(LoadContext, Option<String>),
+) -> Vec<SetComponent> {
+    let mut sets: Vec<SetComponent> = Vec::new();
+    for (name, _) in behaviours.iter().flat_map(|(_, graph)| graph.fields_set()) {
+        // (The sim sets a `Transform` itself.)
+        if name == "Transform" || sets.iter().any(|set| set.name == name) {
+            continue;
+        }
+        let (Some(component), Some(edit), Some(make)) = (registry.type_of(name), registry.editor(name), registry.maker(name)) else {
+            continue; // a tool that knows only the engine's
+        };
+        let read = |value: toml::Value| cx.reenter(path.as_deref(), || make(value)).ok().map(Arc::from);
+        let defaults = read(toml::Value::Table(toml::Table::new()));
+        let of = |entity: &FileEntity| {
+            let written = entity.components.iter().find(|(c, _)| c == name);
+            written.and_then(|(_, value)| read(value.clone())).or_else(|| defaults.clone())
+        };
+        sets.push(SetComponent { name: name.into(), component, edit, bases: file.iter().map(of).collect(), said: Default::default() });
+    }
+    sets
+}
+
+/// An animated component: the entity it's on, its registered name, what reads it, and its tracks (each the
+/// field it sets).
+type Tracked = (usize, String, MakeFn, Vec<(usize, Option<String>)>);
+
 /// The scene's animations as an [`Animator`] for its entities `ids`
-/// (`None`: it has no tracks nor state machines); each animated component checked by making it with its
-/// tracks' first keys. With `skip_unknown`, tracks of components nobody
+/// (`None`: it has no tracks nor state machines); each animated component read here, once, and
+/// its tracks checked against it. With `skip_unknown`, tracks of components nobody
 /// registered are left out.
 fn animator(
     file: &[FileEntity],
@@ -551,10 +590,10 @@ fn animator(
     ids: &[Entity],
     registry: &ComponentRegistry,
     skip_unknown: bool,
-    load: (LoadContext, Option<String>),
+    (cx, path): (LoadContext, Option<String>),
 ) -> Result<Option<Animator>, ContentError> {
     let mut kept: Vec<Track> = Vec::new();
-    let mut groups: Vec<Group> = Vec::new();
+    let mut groups: Vec<Tracked> = Vec::new();
     for FileTrack { track, entity } in tracks {
         let (component, field) = track.target().map(|(c, f)| (c.to_owned(), f.map(str::to_owned))).expect("checked by read");
         let Some(make) = registry.maker(&component) else {
@@ -564,17 +603,9 @@ fn animator(
             return Err(invalid(format!("track `{}`: no component type is registered as `{component}`", track.label())));
         };
         let index = kept.len();
-        match groups.iter_mut().find(|g| g.target == entity && g.component == component) {
-            Some(group) => group.tracks.push((index, field)),
-            None => {
-                let base = file[entity]
-                    .components
-                    .iter()
-                    .find(|(name, _)| *name == component)
-                    .and_then(|(_, value)| value.as_table().cloned())
-                    .unwrap_or_default();
-                groups.push(Group { target: entity, component, base, make, tracks: vec![(index, field)] });
-            }
+        match groups.iter_mut().find(|(target, name, ..)| *target == entity && *name == component) {
+            Some((.., tracks)) => tracks.push((index, field)),
+            None => groups.push((entity, component, make, vec![(index, field)])),
         }
         kept.push(track);
     }
@@ -599,14 +630,16 @@ fn animator(
             owned[c] = true;
         }
     }
-    let data = AnimatorData { tracks: file_tracks.tracks, clips, clip_of, groups, machines, owned, load: Some(load) };
-    for group in &data.groups {
-        let firsts = group.tracks.iter().map(|(i, field)| (field.as_deref(), data.tracks[*i].keys[0].sample()));
-        data.make(group, firsts).map_err(|err| {
-            let who = file[group.target].name.as_deref().unwrap_or("?");
-            invalid(format!("the tracks of `{who}`'s {}: {err}", group.component))
-        })?;
-    }
+    // Each animated component is read here, once: playing sets fields of it.
+    let read = |(target, component, make, tracks): Tracked| {
+        let entity = &file[target];
+        let table = entity.components.iter().find(|(name, _)| *name == component).and_then(|(_, value)| value.as_table().cloned());
+        let read = || Group::read(target, component.clone(), table.unwrap_or_default(), make, tracks, &file_tracks.tracks);
+        cx.reenter(path.as_deref(), read)
+            .map_err(|err| invalid(format!("the tracks of `{}`'s {component}: {err}", entity.name.as_deref().unwrap_or("?"))))
+    };
+    let groups = groups.into_iter().map(read).collect::<Result<_, _>>()?;
+    let data = AnimatorData { tracks: file_tracks.tracks, clips, clip_of, groups, machines, owned, of_file: true };
     Ok(Some(Animator::new(data, ids.to_vec())))
 }
 
@@ -628,7 +661,7 @@ fn animator(
 /// nests one scene in another. Setting a `PrefabInstance` with another scene on
 /// the same entity adds that scene's entities; it doesn't take the old
 /// ones away.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Component)]
 #[serde(deny_unknown_fields)]
 pub struct PrefabInstance {
     pub prefab: Resource<Prefab>,
@@ -640,7 +673,6 @@ impl PrefabInstance {
     }
 }
 
-impl Component for PrefabInstance {}
 
 /// Where an entity of a scene instance came from: the scene's `[[entity]]`
 /// `index` (file order; the scene's tracks' entity after them), of the

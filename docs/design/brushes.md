@@ -214,7 +214,8 @@ the sim's, the play's and the editor's Parallel phase):
    game block), sorts them by type, and hands each type block its own (an
    output per type, by tag). A kind the palette names but the game doesn't
    have is warned once and makes nothing.
-3. **A block per brush type** (the game's, e.g. `crate brush`): reacts to
+3. **A block per brush type** (the game's, e.g. `crate brush`; these and the
+   chunk generators' are children of one block, `custom brushes`): reacts to
    its kind's events: a `Made` for a `Create` (empty: nothing), a `Made`
    or nothing for a `NeighbourChanged`; for a `Remove`, nothing to
    answer (it goes), but anything else. It's an ordinary game block: it

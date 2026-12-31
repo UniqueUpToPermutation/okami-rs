@@ -6,10 +6,10 @@
 //! ([`AssetMail`]: the preview block's outboxes, linked by tag).
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashMap},
     path::Path,
     sync::{
-        Arc,
+        Arc, Mutex, PoisonError,
         atomic::{AtomicU32, Ordering},
     },
     time::{Duration, Instant},
@@ -18,10 +18,10 @@ use std::{
 use okami_block::{Engine, Forwarder, MailSender, Message, WorkstreamId};
 use okami_visual::{
     okami_asset::{
-        Asset, ContentPort, Contents, Dependency, Font, Loaded, Material, Mesh, ParticleSystem, Registry, Release, Resource, Shader, Skeleton,
+        Asset, ContentPort, Contents, Dependency, Font, Heightmap, Loaded, Material, Mesh, ParticleSystem, Registry, Release, Resource, Shader, Skeleton,
         Texture, TextureData, TextureFormat,
-        graph::{Constant, Field, FunctionGraph, MaterialGraph, TextureSettings},
-        import::{ContentError, FontImporter, LoadContext, MaterialImporter, ParticlesImporter, ShaderImporter, TextureImporter, load_file, material::load_graph},
+        graph::{Constant, Field, FunctionGraph, GeneratorFile, MaterialGraph, TextureSettings},
+        import::{ContentError, FontImporter, LoadContext, MaterialImporter, ParticlesImporter, ShaderImporter, TextureImporter, Unsaved, engine::is_engine, load_file, material::load_graph},
         mesh::MeshGeometry,
     },
 };
@@ -68,6 +68,7 @@ pub struct AssetMail {
     pub skeletons: Mail<Loaded<Skeleton>>,
     pub materials: Mail<Loaded<Material>>,
     pub particles: Mail<Loaded<ParticleSystem>>,
+    pub heightmaps: Mail<Loaded<Heightmap>>,
     pub texture_releases: Mail<Release<Texture>>,
     pub font_releases: Mail<Release<Font>>,
     pub shader_releases: Mail<Release<Shader>>,
@@ -75,6 +76,7 @@ pub struct AssetMail {
     pub skeleton_releases: Mail<Release<Skeleton>>,
     pub material_releases: Mail<Release<Material>>,
     pub particle_releases: Mail<Release<ParticleSystem>>,
+    pub heightmap_releases: Mail<Release<Heightmap>>,
 }
 
 /// Goes nowhere.
@@ -102,6 +104,7 @@ impl AssetMail {
             skeletons: mail(engine.sender(u.skeletons).map_err(to("skeletons"))?),
             materials: mail(engine.sender(u.materials).map_err(to("materials"))?),
             particles: mail(engine.sender(u.particles).map_err(to("particles"))?),
+            heightmaps: mail(engine.sender(u.heightmaps).map_err(to("heightmaps"))?),
             texture_releases: mail(engine.sender(u.texture_releases).map_err(to("releases"))?),
             font_releases: mail(engine.sender(u.font_releases).map_err(to("releases"))?),
             shader_releases: mail(engine.sender(u.shader_releases).map_err(to("releases"))?),
@@ -109,6 +112,7 @@ impl AssetMail {
             skeleton_releases: mail(engine.sender(u.skeleton_releases).map_err(to("releases"))?),
             material_releases: mail(engine.sender(u.material_releases).map_err(to("releases"))?),
             particle_releases: mail(engine.sender(u.particle_releases).map_err(to("releases"))?),
+            heightmap_releases: mail(engine.sender(u.heightmap_releases).map_err(to("releases"))?),
         })
     }
 }
@@ -125,7 +129,10 @@ pub(crate) struct Assets {
     skeletons: ContentPort<Skeleton>,
     materials: ContentPort<Material>,
     particles: ContentPort<ParticleSystem>,
+    heightmaps: ContentPort<Heightmap>,
     mail: AssetMail,
+    /// Other files' textures its materials sample, by path.
+    baked: Mutex<HashMap<String, Baked>>,
     /// What its own assets' paths start with (`gen:preview/3`): a registry
     /// hands back the live asset at a path in use, and several previews may
     /// share one.
@@ -136,6 +143,14 @@ pub(crate) struct Assets {
     /// Whether it announces what the registry dropped (else content does:
     /// the helper's registry is the project's).
     releases: bool,
+}
+
+/// A texture another generator file makes, and what each file it was made
+/// from held.
+#[derive(Clone)]
+struct Baked {
+    from: Vec<(String, Vec<u8>)>,
+    texture: Resource<Texture>,
 }
 
 /// How long to wait for an asset someone else is loading.
@@ -179,7 +194,9 @@ impl Assets {
             skeletons: ContentPort::made_in_code(mailing(&mail.skeletons)),
             materials: ContentPort::made_in_code(mailing(&mail.materials)),
             particles: ContentPort::made_in_code(mailing(&mail.particles)),
+            heightmaps: ContentPort::made_in_code(mailing(&mail.heightmaps)),
             mail,
+            baked: Mutex::default(),
             registry,
             load,
             prefix,
@@ -188,10 +205,16 @@ impl Assets {
         }
     }
 
+    /// What's read in place of the project's files.
+    pub fn unsaved(&self) -> &Unsaved {
+        self.load.unsaved()
+    }
+
     /// The material `root/<path>` (a generator's output:
     /// `materials/studio.material.toml`), compiled.
     pub fn compile(&self, root: &Path, path: &str) -> Result<Material, String> {
-        load_file::<MaterialImporter>(root, path, &self.load).map(|(m, _)| m).map_err(|e| e.to_string())
+        let (material, _) = load_file::<MaterialImporter>(root, path, &self.load).map_err(|e| e.to_string())?;
+        self.with_baked(root, material)
     }
 
     /// `graph` (a generator's material, or a node of it viewed) compiled
@@ -212,7 +235,53 @@ impl Assets {
         while !named.iter().all(Dependency::is_settled) && Instant::now() < until {
             std::thread::sleep(Duration::from_millis(1));
         }
-        material.map_err(|e| e.to_string())
+        self.with_baked(root, material.map_err(|e| e.to_string())?)
+    }
+
+    /// `material` with the textures other generator files of `root` make
+    /// baked here, as those files are now: the registry hands back the one
+    /// already loaded at such a path, however its file changed since. (Not
+    /// mailed under that one's key: a scene open beside the preview draws
+    /// it as it's saved.)
+    fn with_baked(&self, root: &Path, mut material: Material) -> Result<Material, String> {
+        for slot in &mut material.textures {
+            let Some(path) = slot.as_ref().map(|t| t.path().to_owned()) else { continue };
+            let file = path.split('#').next().unwrap_or_default();
+            if !path.starts_with('@') && !is_engine(&path) && GeneratorFile::holds(file) {
+                *slot = Some(self.baked(root, &path)?);
+            }
+        }
+        Ok(material)
+    }
+
+    /// The texture output at `path`, baked again only if a file it was made
+    /// from reads differently.
+    fn baked(&self, root: &Path, path: &str) -> Result<Resource<Texture>, String> {
+        let unsaved = self.unsaved();
+        let known = self.baked.lock().unwrap_or_else(PoisonError::into_inner).get(path).cloned();
+        if let Some(Baked { from, texture }) = known
+            && from.iter().all(|(file, bytes)| unsaved.read(root, file).ok().as_ref() == Some(bytes))
+        {
+            return Ok(texture);
+        }
+        // What this bake reads, apart from what the build around it did.
+        let before = unsaved.start();
+        let loaded = load_file::<TextureImporter>(root, path, &self.load);
+        let read = unsaved.start();
+        unsaved.also_read(before);
+        unsaved.also_read(read.clone());
+        let (texture, data) = loaded.map_err(|e| e.to_string())?;
+        let texture = self.registry.insert(&self.textures, &self.unique("baked"), texture, data);
+        let from = read
+            .into_iter()
+            .filter_map(|file| {
+                let bytes = unsaved.read(root, &file).ok()?;
+                Some((file, bytes))
+            })
+            .collect();
+        let baked = Baked { from, texture: texture.clone() };
+        self.baked.lock().unwrap_or_else(PoisonError::into_inner).insert(path.to_owned(), baked);
+        Ok(texture)
     }
 
     /// Files a generator build shared (`@textures/<key>.ktx2`), for what's
@@ -297,6 +366,11 @@ impl Assets {
     /// made is new).
     pub fn mesh(&self, name: &str, geometry: impl Into<MeshGeometry>) -> Resource<Mesh> {
         Mesh::insert(&self.registry, &self.meshes, &self.unique(name), geometry)
+    }
+
+    /// `map` mailed as a heightmap named `name` (and a number, as a mesh).
+    pub fn heightmap(&self, name: &str, map: Heightmap) -> Resource<Heightmap> {
+        map.insert(&self.registry, &self.heightmaps, &self.unique(name))
     }
 
     pub fn skeleton(&self, name: &str, skeleton: Skeleton) -> Result<Resource<Skeleton>, String> {

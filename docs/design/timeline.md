@@ -132,10 +132,11 @@ keys = [{ time = 0.0, value = [1, 0, 0, 1] }, { time = 2.0, value = [0, 0, 1, 1]
   same value: `Track::seamless`) runs on through its end: the first and
   last keys' slopes see the keys across the loop, so a circle keyed every
   30° stays round (within 1%) and a bob has no hitch.
-- A component whose table names assets (`MeshDraw`'s `mesh` and
-  `material`, a `#gen.out`) is made each step where the scene was loaded:
-  the `Animator` keeps the scene's `LoadContext` and file
-  (`LoadContext::reenter`).
+- A component is read from its table once, when the scene loads; its assets
+  (`MeshDraw`'s `mesh` and `material`, a `#gen.out`) are looked up then.
+- A field a track can set is a number (`f32`, `f64`), 2–4 of them (`[f32; 3]`,
+  `Vec3`, …), true or false, or an `Option` of one, of a component that
+  `#[derive(Component)]`s (okami-ecs).
 - A track names an entity and a component it has, or one it doesn't have:
   then its other fields are the component's defaults.
 - Tracks name only the file's own entities. Entities inside a nested
@@ -144,8 +145,8 @@ keys = [{ time = 0.0, value = [1, 0, 0, 1] }, { time = 2.0, value = [0, 0, 1, 1]
 Compiling keeps the tracks, checked: the entity exists, the field is
 `Component.field`, there are keys, times aren't negative and are in order,
 values are numbers, lists of 2–4 numbers, or true or false, of one shape. Loading also checks
-that the component is registered and that the first key's value makes a
-valid component, naming the track.
+that the component is registered and that the track's first value fits
+its field, naming the entity, component and field.
 
 ## 2. Evaluation: `okami-animation` (Proposal)
 
@@ -162,11 +163,10 @@ tracks and length; `local_time` wraps when looping, else clamps;
 - **Loading** gives a scene with tracks one more entity, a child of the
   instance: `Animator`, holding the tracks (`Arc`), their targets (the
   scene's entities: mapped to each instance's own by `map_entities`, as a
-  `Parent` is), each animated component's base value (its table in the
-  file), the function that makes the component from TOML (the registry's),
-  and each animation's playback (time, playing, speed).
+  `Parent` is), each animated component as the file has it (read once,
+  typed), and each animation's playback (time, playing, speed).
 - **Writing components chosen at run time**: a new staged output,
-  `DynamicStore` (values made by the registry from TOML, of any registered
+  `DynamicStore` (boxed values of any registered
   type), applied by database store with the typed stores. `Transform`s are
   written through a typed `Store<Transform>` so `PropagateTransforms` sees
   them the same step.
@@ -175,8 +175,8 @@ tracks and length; `local_time` wraps when looping, else clamps;
   each animation's time by `dt × speed` while playing, then applies the
   commands (one started this step starts from where it is; one sought
   shows the time asked for); samples each track in its animation;
-  writes each animated component: the base table with the animated fields
-  set, made by the registry. It is the only writer of `Animator`s.
+  writes each animated component: a copy of the file's with the animated fields
+  set by name (`Component::set_field`): no TOML once loaded. It is the only writer of `Animator`s.
 - **The game controls animations** (by name) through `TrackControl`, an output any
   number of game blocks declare (`#[output] tracks: Out<TrackControl>`, no
   tag): `play(name)`, `stop(name)`, `seek(name, seconds)`,
@@ -217,7 +217,12 @@ every one at that time.
   interpolation.
   Keys are dragged in time (snapped to frames; Shift: the other way),
   deleted (Delete), added at the playhead (*+ Key*) or by double-clicking
-  a row. The names column's edge drags. A track that doesn't check shows
+  a row. A box dragged over the lanes selects keys on any track (Ctrl/Cmd
+  adds; Ctrl/Cmd-click takes one in or out); several selected are dragged
+  and deleted together. A number's key is dragged up and down too, its value: a
+  drag goes the way it began, in time or value (Alt: both), the numbers selected
+  all by as much, one step to undo. The lane's scale is what it was until it's let go;
+  past its edge the value goes on, but not out of a field's marked range. The names column's edge drags. A track that doesn't check shows
   why on its row. A scene newly shown opens on the editor's animation if
   the file has it, else its first.
 - **Curves and gradients** (T12). The marks are the component registry's
@@ -239,7 +244,7 @@ every one at that time.
   it).
 - **The view only reads** (the text with `toml`, sampled with
   okami-animation). **The scene editor's helper makes the edits** it asks for by kind
-  (`track_edit`, `key`, `animation_edit`, `fps`; okami-editor `scene::animations`), as one
+  (`track_edits`, `key`, `animation_edit`, `fps`; okami-editor `scene::animations`), as one
   edit of the document (VS Code's undo and save). Each edit names its
   track's entity and field, so one made against an older scene is refused.
   Every scene edit is made there, so keying from Properties and the gizmo
@@ -259,19 +264,23 @@ every one at that time.
   track plays them, else the entity's own).
 - Renaming an entity renames it in its tracks; deleting an entity or
   removing a component deletes their tracks.
-- Properties shows the file's (base) values, not the values at the
-  playhead, for now.
+- Properties shows an animated field's value **at the playhead**, sampled by
+  the view with okami-animation (on a key: that key's, also at a loop's end);
+  the rest are the file's. It showed the file's for all at first: the value
+  went back to it after every edit, and the key button then keyed that.
+
+**A particle effect's tracks** are edited by the same view, inside the effect's inspector, over a particle's life:
+[particles](particles.md), *Tracks*.
 
 ## 6. Not yet
 
-Dragging a key up and down its curve; a curve view with handle editing; tracks on nested prefabs' entities; beats
+A curve view with handle editing; tracks on nested prefabs' entities; beats
 as a clock; events/markers; blending several tracks on one field;
 animating other types (integers, assets) with `constant` keys.
 
 ## 7. Open
 
-- Whether `Properties` should show values at the playhead (Blender does,
-  tinted).
+Nothing at the moment.
 
 ## 8. Build order
 

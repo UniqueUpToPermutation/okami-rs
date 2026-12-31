@@ -13,6 +13,7 @@ use std::{
 };
 
 use atomic_refcell::AtomicRefCell;
+use bumpalo::Bump;
 
 use crate::{
     AccessError, Block, BlockId, BuildError, Interface, InterfaceId, InterfaceKind, MergeMode, Phase, PortHandle,
@@ -232,6 +233,9 @@ pub(crate) struct Graph {
     pub inboxes: Vec<u32>,
     /// How the Parallel phase runs on a pool (phased workstreams only).
     pub parallel: Option<ParallelPlan>,
+    /// The scratch memory of the blocks run one after another, on the
+    /// workstream's thread.
+    pub scratch: Bump,
     pub layout: Arc<Layout>,
 }
 
@@ -259,7 +263,17 @@ pub(crate) struct ParallelPlan {
     /// Per step: the blocks, moved here so each pool thread can take the
     /// one it runs (a block runs on one thread at a time; `Mutex` only
     /// needs `Block: Send`). Moved back after the phase.
-    pub cells: Vec<Mutex<Option<Box<dyn Block>>>>,
+    pub cells: Vec<Mutex<Cell>>,
+}
+
+/// A Parallel block while its phase runs on the pool, and the scratch memory
+/// it runs with ([`Io::scratch`](crate::Io::scratch)): one each, so none waits
+/// for another's. Not one per pool thread: a block that waits for work it gave
+/// the pool may run another block meanwhile, on the same thread.
+#[derive(Default)]
+pub(crate) struct Cell {
+    pub block: Option<Box<dyn Block>>,
+    pub scratch: Bump,
 }
 
 /// Compile a built tree. Inbox mailboxes of `previous` are reused for
@@ -484,6 +498,7 @@ pub(crate) fn compile(
         budget: (0..port_count).map(|_| AtomicUsize::new(0)).collect(),
         inboxes,
         parallel,
+        scratch: Bump::new(),
         layout: Arc::new(layout),
     };
     Ok((graph, targets))
@@ -560,7 +575,7 @@ fn parallel_plan(build: &Build, phase: &HashMap<u32, Phase>, order: &[u32]) -> O
         start,
         end,
         remaining: deps.iter().map(|&d| AtomicU32::new(d)).collect(),
-        cells: blocks.iter().map(|_| Mutex::new(None)).collect(),
+        cells: blocks.iter().map(|_| Mutex::default()).collect(),
         parallel: with_ports > 1,
         blocks,
         deps,

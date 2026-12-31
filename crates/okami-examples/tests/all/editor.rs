@@ -112,14 +112,39 @@ fn project() -> PathBuf {
         copy(&from.join(part), &to.join(part));
     }
     std::fs::copy(from.join("okami.toml"), to.join("okami.toml")).unwrap();
-    let config = to.join("config/engine.toml");
-    let mut text = std::fs::read_to_string(&config).unwrap();
-    text.push_str("\n[modules.render]\nlayers = [\"scene\", \"weapon\"]\npasses = [{ type = \"color\" }, { type = \"transparent\" }, ");
-    text.push_str("{ type = \"color\", layer = \"weapon\", depth = \"clear\" }, { type = \"transparent\", layer = \"weapon\" }]\n");
+    let config = to.join("config/render.toml");
+    let mut text = String::new();
+    text.push_str("layers = [\"scene\", \"weapon\"]\npasses = [{ type = \"color\" }, { type = \"transparent\" }, ");
+    text.push_str("{ type = \"color\", layer = \"weapon\", depth = \"clear\" }, { type = \"transparent\", layer = \"weapon\" }]\n[profiles.plain]\n");
     std::fs::write(config, text).unwrap();
+    // Ground (terrain_is_picked_and_outlined).
+    copy(&okami_examples::project_dir("terrain").join("content/terrain"), &to.join("content/terrain"));
     // An effect (the_orbit_view_has_the_scene_cameras_effects): only the green.
     let effect = "[generators.green.nodes]\npicture = { op = \"picture\", uv = \"screen_uv\" }\n[generators.green.outputs.material]\nop = \"material\"\ndomain = \"post\"\ncolor = { op = \"vec3\", x = 0.0, y = \"picture.x\", z = 0.0 }\n";
     std::fs::write(to.join("content/green.material.toml"), effect).unwrap();
+    // Green, its right half see-through.
+    let half = image::RgbaImage::from_fn(16, 16, |x, _| image::Rgba([0, 255, 0, if x < 8 { 255 } else { 0 }]));
+    half.save(to.join("content/textures/half.png")).unwrap();
+    // It again, twice in one material, one of them with sharp pixels: the
+    // colour is one's (the other's, read where it's solid, only tints it).
+    let twice = |color: &str| {
+        format!(
+            "[generators.twice.parameters]\npixels = {{ type = \"texture\", default = \"textures/half.png\", filter = \"nearest\" }}\n\
+             smooth = {{ type = \"texture\", default = \"textures/half.png\" }}\n\
+             [generators.twice.outputs.material]\nop = \"material\"\ndomain = \"sprite\"\nblend = \"alpha\"\ncolor = {color}\n"
+        )
+    };
+    let sample = |op: &str, texture: &str, uv: &str| format!("{{ op = \"{op}\", texture = \"{texture}\", uv = {uv} }}");
+    for (name, op, shown, other) in [
+        ("sharp", "sample", "pixels", "smooth"),
+        ("smooth", "sample", "smooth", "pixels"),
+        // Through a function, which is given the sampler too.
+        ("sharp_inside", "engine:functions/sample_inside", "pixels", "smooth"),
+        ("smooth_inside", "engine:functions/sample_inside", "smooth", "pixels"),
+    ] {
+        let color = format!("{{ op = \"mul\", a = {}, b = {} }}", sample(op, shown, "\"uv\""), sample("sample", other, "[0.25, 0.5]"));
+        std::fs::write(to.join(format!("content/{name}.material.toml")), twice(&color)).unwrap();
+    }
     to
 }
 
@@ -268,8 +293,9 @@ fn a_scene_from_text_is_drawn_and_its_entities_moved_turned_and_scaled_with_the_
     assert!(!grid.iter().any(|f| f == "sets" || f == "cells"), "{grid:?}");
     let brushes = &okami_editor::defaults()["BrushSets"];
     assert!(brushes.iter().any(|d| d.field == "sets" && d.value == "[]"), "brush sets are a component of their own: {brushes:?}");
-    let choices = okami_editor::choices(&["scene".into(), "weapon".into()]);
+    let choices = okami_editor::choices(&okami_editor::render_settings(&std::fs::read_to_string(project().join("config/render.toml")).unwrap()).unwrap());
     assert_eq!((choices["Layer"]["name"].len(), choices["LayerCamera"]["layer"].len()), (2, 2), "the project's layers");
+    assert_eq!(choices["RenderProfile"]["name"], ["plain"], "its profiles");
     assert_eq!(choices["LayerCamera"]["place"], ["view", "entity"]);
     assert_eq!(choices["SpriteDraw"]["billboard"], ["fixed", "camera", "upright"], "an enum field's words, as files write them");
     assert_eq!(session.scene(SCENE), Ok(2));
@@ -478,6 +504,7 @@ fn a_scene_from_text_is_drawn_and_its_entities_moved_turned_and_scaled_with_the_
     hidden_tab_is_disabled(&mut session);
     several_move(&mut session);
     clicks_pick(&mut session);
+    terrain_is_picked_and_outlined(&mut session);
     layers_are_edited_where_they_are_seen(&mut session);
     the_orbit_view_has_the_scene_cameras_effects(&mut session);
     clicks_add_and_take_away(&mut session);
@@ -488,6 +515,7 @@ fn a_scene_from_text_is_drawn_and_its_entities_moved_turned_and_scaled_with_the_
     meshes_of_no_object_are_edited(&mut session);
     default_material(&mut session);
     icons_show(&mut session);
+    sprites_show_a_texture(&mut session);
     components_are_put_on_their_entities(&mut session);
     visualizers_in_play(&mut session);
     voxels_in_the_editor_and_play(&mut session);
@@ -512,8 +540,139 @@ fn a_scene_from_text_is_drawn_and_its_entities_moved_turned_and_scaled_with_the_
     session.set_through(true);
     assert!(session.through());
     session.set_through(false);
+    views_and_panes(&mut session);
     two_tabs(&mut session);
     session.stop();
+}
+
+/// The scene from its sides, in four panes at once, and as wireframes. The
+/// tools work in each pane as they do in one view.
+fn views_and_panes(session: &mut Session) {
+    use okami_protocol::scene::ViewSide;
+    let look = |session: &mut Session, side, split, wireframe| {
+        session.command(SceneCommand::View { side, split, wireframe });
+        session.step(false);
+    };
+    let keep = |name: &str, image: &Image| {
+        let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("views_{name}.png"));
+        image::save_buffer(path, &image.pixels, image.width, image.height, image::ExtendedColorType::Rgba8).unwrap();
+    };
+    // Several steps: the pointer in another pane is the next step's.
+    let pointed = |session: &mut Session, kind, at| {
+        let mut said = session.pointer(pointer(kind, at));
+        said.extend(session.step(false));
+        said
+    };
+    let centre = Vec2::new(WIDTH as f32 / 2.0, HEIGHT as f32 / 2.0);
+    let red = |image: &Image, at: Vec2| {
+        let c = pixel(image, at);
+        c[0] > 40 && c[0] > c[2]
+    };
+    assert_eq!(session.scene(SCENE), Ok(2));
+    session.home();
+    session.select(None);
+    keep("free", &render_until_drawn(session));
+    let free = session.view();
+
+    // One side at a time: orthographic, on the scene; the free view as it was after.
+    for (name, side, forward) in [
+        ("top", ViewSide::Top, okami_visual::glam::Vec3::NEG_Y),
+        ("front", ViewSide::Front, okami_visual::glam::Vec3::NEG_Z),
+        ("side", ViewSide::Side, okami_visual::glam::Vec3::NEG_X),
+    ] {
+        look(session, side, false, false);
+        let view = session.view();
+        assert_eq!(view.camera.projection, okami_visual::Projection::Orthographic);
+        assert!(view.forward().abs_diff_eq(forward, 1e-4), "{name}: {}", view.forward());
+        let image = session.render().unwrap();
+        keep(name, &image);
+        let at = view.view_proj(WIDTH as f32 / HEIGHT as f32).project_point3(okami_visual::glam::Vec3::ZERO);
+        assert!(at.x.abs() < 1.0 && at.y.abs() < 1.0, "{name}: the cube's in view: {at}");
+    }
+    look(session, ViewSide::Free, false, false);
+    assert_eq!(session.view(), free);
+
+    // Four at once, in a picture as big as ever: a camera and a target each.
+    session.select(Some(1));
+    look(session, ViewSide::Free, true, false);
+    let image = session.render().unwrap();
+    assert_eq!((image.width, image.height), (WIDTH, HEIGHT));
+    keep("split", &image);
+    assert_eq!(pixel(&image, centre), [90, 90, 90], "the line between the panes");
+    let views = |session: &Session| session.world().storage::<okami_visual::View>().map_or(0, |s| s.iter().count());
+    assert_eq!(views(session), 4);
+    // Where the cube is in each pane, by that pane's camera.
+    let panes = okami_editor::blocks::layout((WIDTH, HEIGHT));
+    let cube_in = |session: &Session, pane: usize| {
+        let rect = panes[pane];
+        let view = session.view_from(okami_editor::blocks::SIDES[pane]);
+        let at = view.view_proj(rect.width as f32 / rect.height as f32).project_point3(okami_visual::glam::Vec3::ZERO);
+        Vec2::new(
+            rect.x as f32 + (at.x + 1.0) * 0.5 * rect.width as f32,
+            rect.y as f32 + (1.0 - at.y) * 0.5 * rect.height as f32,
+        )
+    };
+    session.select(None);
+    let image = session.render().unwrap();
+    for pane in 0..4 {
+        let at = cube_in(session, pane);
+        assert!(red(&image, at), "the cube in pane {pane} at {at}: {:?}", pixel(&image, at));
+        // Clicked there: picked, and the view the tools work in is that pane's.
+        session.select(None);
+        pointed(session, PointerKind::Move, at);
+        pointed(session, PointerKind::Down, at);
+        pointed(session, PointerKind::Up, at);
+        session.picks.clear();
+        session.render().unwrap();
+        assert_eq!(std::mem::take(&mut session.picks), [Some(1)], "pane {pane}");
+        assert_eq!(session.selected(), Some(1));
+    }
+
+    // The gizmo dragged in the top pane: along X, what's right there.
+    let at = cube_in(session, 1);
+    pointed(session, PointerKind::Move, at);
+    let gizmo = session.gizmo().expect("on the cube");
+    let corner = Vec2::new(panes[1].x as f32, panes[1].y as f32);
+    let (from, tip) = gizmo.line(0).expect("X, seen from the top");
+    let grab = corner + from.lerp(tip, 0.7);
+    pointed(session, PointerKind::Down, grab);
+    pointed(session, PointerKind::Move, grab + Vec2::new(10.0, 0.0));
+    let said = pointed(session, PointerKind::Up, grab + Vec2::new(20.0, 0.0));
+    let moved = said.iter().find_map(|e| match e {
+        SceneEvent::Moved { translation, .. } => *translation,
+        _ => None,
+    });
+    let moved = moved.unwrap_or_else(|| panic!("moved: {said:?}"));
+    assert!(moved[0] > 0.05 && moved[1].abs() < 1e-4 && moved[2].abs() < 1e-4, "{moved:?}");
+
+    // A play is in one free view; the panes are back after.
+    assert!(session.play());
+    session.render().unwrap();
+    session.step(false);
+    assert_eq!(views(session), 1, "one view while it plays");
+    let image = session.render().unwrap();
+    keep("played", &image);
+    assert_ne!(pixel(&image, centre), [90, 90, 90]);
+    session.stop_play();
+    session.step(false);
+    let image = session.render().unwrap();
+    assert_eq!((views(session), pixel(&image, centre)), (4, [90, 90, 90]));
+
+    // As wireframes: the cube seen through, its edges there.
+    session.select(None);
+    look(session, ViewSide::Free, true, true);
+    keep("split_wireframe", &session.render().unwrap());
+    look(session, ViewSide::Free, false, true);
+    assert_eq!(views(session), 1, "the panes' cameras gone");
+    let wire = session.render().unwrap();
+    keep("wireframe", &wire);
+    let lines = wire.pixels.as_chunks::<4>().0.iter().filter(|c| c[2] > 100 && c[2] > c[0]).count();
+    assert!((100..(WIDTH * HEIGHT / 10) as usize).contains(&lines), "{lines} pixels of edges");
+    // Solid again, the cube back where it was.
+    look(session, ViewSide::Free, false, false);
+    assert_eq!(session.scene(SCENE), Ok(2));
+    session.home();
+    assert!(red(&render_until_drawn(session), centre));
 }
 
 /// Two tabs in the one helper: each its own scene in the one world, its
@@ -1411,6 +1570,74 @@ fn components_are_put_on_their_entities(session: &mut Session) {
     assert!(session.world().get::<SpriteDraw>(after[2]).is_none());
 }
 
+/// A sprite naming only a texture is drawn in the engine's sprite material:
+/// tinted, see-through (to a click too) where the texture is; one naming
+/// nothing, a plain square.
+fn sprites_show_a_texture(session: &mut Session) {
+    let scene = |look: &str| {
+        format!(
+            "[[entity]]\nname = \"camera\"\n[entity.Transform]\ntranslation = [0, 0, 4]\n[entity.Camera]\n\n\
+             [[entity]]\nname = \"behind\"\n[entity.Transform]\ntranslation = [0, 0, -1]\n[entity.SpriteDraw]\ncolor = [1, 0, 0, 1]\nsize = [3, 3]\n\n\
+             [[entity]]\nname = \"front\"\n[entity.Transform]\n[entity.SpriteDraw]\nsize = [2, 2]\n{look}\n"
+        )
+    };
+    let (left, right) = (Vec2::new(WIDTH as f32 / 2.0 - 12.0, HEIGHT as f32 / 2.0), Vec2::new(WIDTH as f32 / 2.0 + 12.0, HEIGHT as f32 / 2.0));
+    let last_image = std::cell::RefCell::new(session.render().unwrap());
+    let mut shows = |look: &str, expected: fn([u8; 3], [u8; 3]) -> bool| {
+        assert_eq!(session.scene(&scene(look)), Ok(3));
+        session.select(None);
+        session.home();
+        let mut last = Default::default();
+        let drawn = (0..500).any(|_| {
+            thread::sleep(Duration::from_millis(10));
+            let image = session.render().expect("a frame");
+            last = (pixel(&image, left), pixel(&image, right));
+            if let Ok(path) = std::env::var("OKAMI_SAVE_SPRITE") {
+                image::save_buffer(path, &image.pixels, image.width, image.height, image::ColorType::Rgba8).unwrap();
+            }
+            // From its middle on all red: no line of its other side at its edge.
+            let clear = (102..135).all(|x| is(pixel(&image, Vec2::new(x as f32, right.y)), [true, false, false]));
+            *last_image.borrow_mut() = image;
+            expected(last.0, last.1) && (clear || !look.starts_with("texture"))
+        });
+        assert!(drawn, "{look}: {last:?}");
+        [left, right].map(|at| {
+            // (What the last one selected has a gizmo in the way.)
+            session.select(None);
+            session.pointer(pointer(PointerKind::Down, at));
+            session.pointer(pointer(PointerKind::Up, at));
+            let answered = (0..100).any(|_| {
+                session.render().unwrap();
+                !session.picks.is_empty()
+            });
+            assert!(answered, "{look}: no answer to a click at {at}");
+            std::mem::take(&mut session.picks)[0]
+        })
+    };
+    fn is([r, g, b]: [u8; 3], want: [bool; 3]) -> bool {
+        [r, g, b].iter().zip(want).all(|(&c, on)| if on { c > 180 } else { c < 60 })
+    }
+    let picked = shows("texture = \"textures/half.png\"", |l, r| is(l, [false, true, false]) && is(r, [true, false, false]));
+    assert_eq!(picked, [Some(2), Some(1)], "through its clear half, the one behind");
+    // A material may ask for sharp pixels of one texture: no mix where the two
+    // halves meet, and still one in its other texture.
+    let row = |image: &Image| -> Vec<[u8; 3]> { (75..125).map(|x| pixel(image, Vec2::new(x as f32, HEIGHT as f32 / 2.0))).collect() };
+    let mixed = |row: &[[u8; 3]]| row.iter().filter(|p| !is(**p, [false, true, false]) && !is(**p, [true, false, false])).count();
+    for (look, sharp) in [
+        ("material = \"sharp.material.toml\"", true),
+        ("material = \"smooth.material.toml\"", false),
+        ("material = \"sharp_inside.material.toml\"", true),
+        ("material = \"smooth_inside.material.toml\"", false),
+        ("texture = \"textures/half.png\"", false),
+    ] {
+        shows(look, |l, r| is(l, [false, true, false]) && is(r, [true, false, false]));
+        let mixed = mixed(&row(&last_image.borrow()));
+        assert_eq!(mixed == 0, sharp, "{look}: {mixed} mixed pixels");
+    }
+    let picked = shows("color = [0, 0, 1, 1]", |l, r| is(l, [false, false, true]) && is(r, [false, false, true]));
+    assert_eq!(picked, [Some(2), Some(2)]);
+}
+
 /// An entity with an `EditorIcon` (here behind the cube) is drawn as it, in
 /// front of everything but nearer icons, by the sprite renderer, and picked
 /// by a click; not while the scene plays.
@@ -1419,7 +1646,7 @@ fn icons_show(session: &mut Session) {
     let scene = format!(
         "{SCENE}\n[[entity]]\nname = \"controller\"\n[entity.Transform]\ntranslation = [0, -0.5625, -1.5]\n[entity.EditorIcon]\nicon = \"circle-filled\"\ncolor = [0, 1, 0, 1]\n"
     );
-    assert!(!okami_editor::choices(&[])["EditorIcon"]["icon"].is_empty(), "a drop-down in Properties");
+    assert!(!okami_editor::choices(&Default::default())["EditorIcon"]["icon"].is_empty(), "a drop-down in Properties");
     assert_eq!(session.scene(&scene), Ok(3));
     session.select(None);
     session.home();
@@ -1578,6 +1805,31 @@ fn clicks_pick(session: &mut Session) {
     assert!(click(session, centre, centre + Vec2::new(30.0, 0.0)).is_empty());
     assert_ne!(session.orbit().camera().eye, view.eye, "the view turned");
     assert_eq!(session.selected(), None);
+}
+
+/// Ground is selected by a click, a box round all of it.
+fn terrain_is_picked_and_outlined(session: &mut Session) {
+    let scene = "[[entity]]\nname = \"land\"\n[entity.Transform]\n[entity.Terrain]\nheightmap = \"terrain/hills.heightmap.png\"\nmaterial = \"terrain/ground.material.toml#ground.material\"\nsize = [4.0, 4.0]\nheight = 1.0\n[entity.Ambient]\nintensity = 1.0\n";
+    assert_eq!(session.scene(scene), Ok(1));
+    session.select(None);
+    session.home();
+    let plain = render_until_drawn(session);
+    session.picks.clear();
+    // Beside the middle, where the gizmo comes.
+    let at = Vec2::new(WIDTH as f32 / 2.0, HEIGHT as f32 / 2.0 + 6.0);
+    session.pointer(pointer(PointerKind::Down, at));
+    session.pointer(pointer(PointerKind::Up, at));
+    let outlined = session.render().unwrap();
+    assert_eq!(std::mem::take(&mut session.picks), [Some(0)]);
+    let boxed = |image: &Image| {
+        let pixels = image.pixels.as_chunks::<4>().0.iter();
+        pixels.filter(|p| p[0] > 220 && (200..245).contains(&p[1]) && (100..190).contains(&p[2])).count()
+    };
+    assert_eq!(boxed(&plain), 0);
+    // (Drawn a step behind.)
+    let boxed = boxed(&outlined).max(boxed(&session.render().unwrap()));
+    assert!(boxed > 60, "a box round the land: {boxed} pixels");
+    session.select(None);
 }
 
 /// The orbit camera isn't the scene's, but its picture is drawn through the

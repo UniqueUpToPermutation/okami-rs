@@ -6,7 +6,8 @@ use std::{any::Any, collections::HashMap, sync::Arc};
 use okami_asset::AssetKey;
 use okami_block::{Mark, Marked, Merge, MergeMode, PortType};
 
-use crate::{Component, DynamicValue, Entity, Parent, PrefabInstance, Prefab, RemoveFn, World};
+use crate::{
+    behaviour::FieldEdit, Component, DynamicValue, Entity, Parent, PrefabInstance, Prefab, RemoveFn, World};
 use okami_asset::Resource;
 
 /// Staged writes of component `T`, applied by database store at the end of the
@@ -95,6 +96,7 @@ pub struct DynamicStore {
 enum DynamicWrite {
     Set(Box<dyn DynamicValue>),
     Remove(RemoveFn),
+    Edit(FieldEdit),
 }
 
 impl DynamicStore {
@@ -106,6 +108,12 @@ impl DynamicStore {
     /// Give `entity` this value (added, or replacing its type's).
     pub fn set(&mut self, entity: Entity, value: Box<dyn DynamicValue>) {
         self.writes.push((entity, DynamicWrite::Set(value), self.derived));
+    }
+
+    /// Change fields of a component of `entity`'s, the rest as they are when it's applied
+    /// ([`Behaviour::edit`](crate::Behaviour::edit)).
+    pub fn edit(&mut self, entity: Entity, edit: FieldEdit) {
+        self.writes.push((entity, DynamicWrite::Edit(edit), self.derived));
     }
 
     /// Take away `entity`'s value of the type `remove` is of
@@ -354,6 +362,7 @@ fn apply_dynamic_store(buffer: &mut dyn Any, world: &mut World, resolve: &mut Re
         let component = match &write {
             DynamicWrite::Set(value) => (**value).as_any().type_id(),
             DynamicWrite::Remove(remove) => remove.component,
+            DynamicWrite::Edit(edit) => edit.component(),
         };
         let entity = resolve.real(entity);
         if !counts && entity.is_some_and(|entity| world.drops_type(entity, component, false)) {
@@ -368,6 +377,7 @@ fn apply_dynamic_store(buffer: &mut dyn Any, world: &mut World, resolve: &mut Re
                 (remove.remove)(world, entity);
                 world.contains(entity)
             }
+            DynamicWrite::Edit(edit) => edit.apply(world, entity),
         });
         if !applied {
             world.count_dropped();

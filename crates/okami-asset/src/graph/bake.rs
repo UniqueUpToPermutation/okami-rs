@@ -552,6 +552,7 @@ impl Planner<'_> {
                 default: ParamDefault::Value(zero),
                 range: None,
                 smooth: true,
+                filter: Default::default(),
                 per: Default::default(),
             });
             call.inputs.push((name.clone(), Input::Ref(Ref::to(parameter))));

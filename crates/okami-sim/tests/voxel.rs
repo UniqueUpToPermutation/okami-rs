@@ -498,3 +498,24 @@ fn a_chunk_of_values_alone_is_built() {
     counts.sort();
     assert_eq!(counts, [0, 3]);
 }
+
+/// The game's brush types and chunk generators are one block's children,
+/// beside the engine's own brush blocks; without any, there's no such block.
+#[test]
+fn the_games_brushes_are_in_a_block_of_their_own() {
+    let children = |ws: okami_block::Workstream, parent: &str| -> Option<Vec<String>> {
+        let mut engine = okami_block::Engine::new();
+        engine.add("sim", ws);
+        let snapshot = engine.snapshot();
+        let blocks = &snapshot.workstreams[0].blocks;
+        let parent = blocks.iter().find(|b| b.label == parent)?;
+        Some(parent.children.iter().map(|id| blocks.iter().find(|b| b.id == *id).unwrap().label.clone()).collect())
+    };
+    let custom = children(game(maze(), 1).ws, "custom brushes").unwrap();
+    assert_eq!(custom, ["crate brush", "wall brush", "fence brush", "Walls chunks"]);
+    let voxels = children(game(maze(), 1).ws, "voxels").unwrap();
+    assert!(voxels.contains(&"custom brushes".to_owned()) && !voxels.contains(&"crate brush".to_owned()), "{voxels:?}");
+    let settings = SimSettings { deltas: 1000, ..SimSettings::default() };
+    let none = okami_sim::workstream_with_parallel(&settings, &Ecs::new(), SimParallel::default()).unwrap();
+    assert_eq!(children(none, "custom brushes"), None);
+}

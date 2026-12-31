@@ -175,7 +175,7 @@ impl Headless {
         // The render module isn't run (the harness draws offscreen), but its
         // settings are the project's, as in a window.
         let render_settings = match config.modules.iter().find(|m| m.kind == "render") {
-            Some(module) => module.settings.parse::<RenderSettings>().map_err(|err| format!("[modules.render]: {err}"))?,
+            Some(module) => module.settings.parse::<RenderSettings>().map_err(|err| format!("config/render.toml: {err}"))?,
             None => RenderSettings::default(),
         };
         config.modules.retain(|m| m.kind == "content" || m.kind == "sim");
@@ -277,7 +277,12 @@ impl Headless {
     /// One frame: the sim's step, content, the frame drawn. An error if a
     /// block failed.
     pub fn round(&mut self) -> Result<(), String> {
-        self.runtime.round();
+        self.round_by(|_| {})
+    }
+
+    /// [`round`](Self::round), telling `stepped` each workstream's label once its turn is over.
+    pub fn round_by(&mut self, stepped: impl FnMut(&str)) -> Result<(), String> {
+        self.runtime.round_by(stepped);
         match self.runtime.round_failures().next() {
             Some(failure) => Err(format!("{}: {}", failure.path, failure.message)),
             None => Ok(()),

@@ -16,6 +16,8 @@ okami-geometry.workspace = true
 # The world, shared by database load (reading, from any pool thread) and database
 # store (writing, at End): a checked borrow, no locks.
 atomic_refcell.workspace = true
+# An animator's values are worked out in the caller's scratch memory.
+bumpalo.workspace = true
 # World transforms (Mat4), computed from the hierarchy of Transforms.
 glam.workspace = true
 # Registered components are read from scene files: serde, from TOML values.
@@ -25,6 +27,8 @@ toml.workspace = true
 okami-animation.workspace = true
 # A scene's [behaviours] graphs, held by its entities' `Behaviour`s.
 okami-behaviour.workspace = true
+# `#[derive(Component)]`, re-exported beside the trait.
+okami-ecs-derive.workspace = true
 thiserror.workspace = true
 # What can't be sent to others playing is said once.
 log.workspace = true

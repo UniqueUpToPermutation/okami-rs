@@ -21,6 +21,8 @@ pub struct ParticleSystem {
     /// What an emitter may set: a name, its field in the shader's
     /// `struct OkamiValues`, its default.
     pub values: Vec<(String, String, ParamValue)>,
+    /// Its functions' tracks, as the shader reads them (`okami_tracks`).
+    pub tracks: Vec<[f32; 4]>,
 }
 
 impl ParticleSystem {
@@ -33,6 +35,7 @@ impl ParticleSystem {
             burst: self.burst,
             lifetime: self.lifetime,
             values: self.values.clone(),
+            tracks: self.tracks.clone(),
         }
     }
 }
@@ -48,6 +51,8 @@ pub struct ParticleSystemData {
     pub burst: u32,
     pub lifetime: [f32; 2],
     pub values: Vec<(String, String, ParamValue)>,
+    /// Its functions' tracks, as the shader reads them (`okami_tracks`).
+    pub tracks: Vec<[f32; 4]>,
 }
 
 impl Asset for ParticleSystem {

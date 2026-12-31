@@ -22,7 +22,7 @@ use crate::{
     RenderContext, RenderError,
     backend::ShaderBackend,
     params::{ParamLayout, declares_struct},
-    post, skinned_mesh, sky, sprite, static_mesh, text,
+    post, skinned_mesh, sky, sprite, static_mesh, terrain, text,
 };
 
 /// Which fragment stage a pipeline draws a material's shader with
@@ -41,6 +41,10 @@ pub enum Variant {
     /// Coverage into the shadow map: depth only, pushed back a little
     /// (depth bias) so a surface doesn't shadow itself.
     Shadow,
+    /// A mesh's triangles as their edges, in one colour, the far side's too
+    /// ([`View::wireframe`](crate::View)). Its fragment stage is the
+    /// renderer's own, so every material has it.
+    Wire,
 }
 
 /// The format of the [`Variant::Id`] target.
@@ -49,6 +53,10 @@ pub const ID_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R32Uint;
 /// The opacity below which a blended material's variants leave a fragment
 /// out (`okami_cutoff` in the generated shader).
 const BLENDED_CUTOFF: f64 = 0.5;
+
+/// [`Variant::Wire`]'s fragment stage. It reads nothing of what the material's
+/// vertex stage hands on.
+const WIRE_WGSL: &str = "@fragment fn fs_wire() -> @location(0) vec4<f32> { return vec4<f32>(0.42, 0.5, 0.62, 1.0); }";
 
 /// Frame-wide uniforms, bound at `@group(0)` for every kind of shader.
 /// Must match `GlobalsUniform` in `context.rs` byte for byte.
@@ -252,7 +260,7 @@ pub(crate) fn instance_group(kind: ShaderKind) -> Option<u32> {
     match kind {
         ShaderKind::Sky => None,
         ShaderKind::Mesh | ShaderKind::Sprite => Some(2),
-        ShaderKind::Skinned | ShaderKind::Text | ShaderKind::Post => Some(3),
+        ShaderKind::Skinned | ShaderKind::Text | ShaderKind::Terrain | ShaderKind::Post => Some(3),
     }
 }
 
@@ -271,6 +279,7 @@ pub fn compose_shader(kind: ShaderKind, source: &str) -> String {
                 ShaderKind::Mesh => (static_mesh::PRELUDE, static_mesh::DEFAULT_VERTEX),
                 ShaderKind::Skinned => (skinned_mesh::PRELUDE, skinned_mesh::DEFAULT_VERTEX),
                 ShaderKind::Sprite => (sprite::PRELUDE, sprite::DEFAULT_VERTEX),
+                ShaderKind::Terrain => (terrain::PRELUDE, terrain::DEFAULT_VERTEX),
                 _ => (text::PRELUDE, text::DEFAULT_VERTEX),
             };
             let parts: &[&str] =
@@ -333,7 +342,7 @@ pub(crate) fn pipeline(
     let device = &ctx.gpu.device;
     let layout = ctx.pipeline_layout(shader.kind);
     let label = &*shader.label;
-    if variant != Variant::Main && !shader.variants {
+    if variant != Variant::Main && (shader.kind.fullscreen() || !shader.variants && variant != Variant::Wire) {
         return Err(RenderError::ShaderCompile {
             label: label.to_owned(),
             message: format!("the shader has no {variant:?} variant (not made by the material compiler, the sky's or an effect's)"),
@@ -389,6 +398,8 @@ pub(crate) fn pipeline(
         ShaderKind::Skinned => (&skinned_mesh::VERTEX_BUFFERS, double_sided),
         // Fixed sprites can be seen from behind; billboards never need culling.
         ShaderKind::Sprite => (&sprite::VERTEX_BUFFERS, true),
+        // From under it too, a hill keeps out the light.
+        ShaderKind::Terrain => (&terrain::VERTEX_BUFFERS, double_sided || variant == Variant::Shadow),
         // Glyph quads must be visible from behind too (text spinning in 3D).
         _ => (&text::VERTEX_BUFFERS, true),
     };
@@ -424,13 +435,26 @@ pub(crate) fn pipeline(
             true,
             Some(blend),
         ),
+        Variant::Wire => (
+            "fs_wire",
+            vec![Some(wgpu::ColorTargetState { format: ctx.color_format, blend: None, write_mask: wgpu::ColorWrites::ALL })],
+            true,
+            None,
+        ),
     };
+    let wire = variant == Variant::Wire;
     let constants = cutoff.map(|blend| [("okami_cutoff", if blend == BlendMode::Opaque { 0.0 } else { BLENDED_CUTOFF })]);
     let fragment_options = wgpu::PipelineCompilationOptions {
         constants: constants.as_ref().map_or(&[], |c| &c[..]),
         ..Default::default()
     };
     capture_errors(device, label, || {
+        let wire_module = wire.then(|| {
+            device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("okami wireframe"),
+                source: wgpu::ShaderSource::Wgsl(WIRE_WGSL.into()),
+            })
+        });
         device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some(label),
             layout: Some(layout),
@@ -443,7 +467,8 @@ pub(crate) fn pipeline(
             primitive: wgpu::PrimitiveState {
                 topology: wgpu::PrimitiveTopology::TriangleList,
                 front_face: wgpu::FrontFace::Ccw,
-                cull_mode: (!double_sided).then_some(wgpu::Face::Back),
+                cull_mode: (!double_sided && !wire).then_some(wgpu::Face::Back),
+                polygon_mode: if wire { wgpu::PolygonMode::Line } else { wgpu::PolygonMode::Fill },
                 ..Default::default()
             },
             depth_stencil: Some(wgpu::DepthStencilState {
@@ -456,7 +481,7 @@ pub(crate) fn pipeline(
             }),
             multisample: Default::default(),
             fragment: Some(wgpu::FragmentState {
-                module: &shader.module,
+                module: wire_module.as_ref().unwrap_or(&shader.module),
                 entry_point: Some(entry),
                 compilation_options: fragment_options,
                 targets: &targets,
@@ -512,7 +537,10 @@ mod tests {
             assert_eq!(shader.variants, !kind.fullscreen(), "{kind}");
             assert!(build_shader(&ctx, kind, "alpha", &compile_alpha(kind)).is_ok(), "{kind}: a vec4 colour");
             for blend in [BlendMode::Opaque, BlendMode::Alpha] {
-                for variant in [Variant::Main, Variant::Coverage, Variant::Id] {
+                for variant in [Variant::Main, Variant::Coverage, Variant::Id, Variant::Wire] {
+                    if variant == Variant::Wire && !ctx.gpu().draws_wireframes() {
+                        continue;
+                    }
                     let built = pipeline(&ctx, &shader, blend, false, variant);
                     if kind.fullscreen() && variant != Variant::Main {
                         assert!(built.is_err(), "{kind} has no {variant:?} variant");

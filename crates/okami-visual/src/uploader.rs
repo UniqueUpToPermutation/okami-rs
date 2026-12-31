@@ -6,7 +6,7 @@ use std::{
 };
 
 use okami_asset::{
-    Asset, AssetKey, BlendMode, Contents, Font, Loaded, Material, MaterialData, Mesh, MeshGeometry, ParticleSystem, Release, Shader,
+    Asset, AssetKey, BlendMode, Contents, Font, Heightmap, HeightmapData, Loaded, Material, MaterialData, Mesh, MeshGeometry, ParticleSystem, Release, Shader,
     Skeleton as SkeletonAsset, Texture, TextureDimension, TextureFormat,
 };
 use okami_block::{Block, In, Inbox, Io, Out, Ports, Waited};
@@ -15,7 +15,7 @@ use wgpu::util::DeviceExt;
 use crate::{
     RenderContext, Variant,
     backend::{
-        BackendDelta, FontBackend, MaterialBackend, MeshBackend, Pipelines, ShaderBackend, SkeletonBackend,
+        BackendDelta, FontBackend, HeightmapBackend, MaterialBackend, MeshBackend, Pipelines, ShaderBackend, SkeletonBackend,
         TextureBackend,
     },
     context::MAX_TEXTURES,
@@ -35,7 +35,7 @@ use crate::{
 /// Turns loaded assets into backends and released ones into nothing, in
 /// the render workstream's Begin phase. Listens (by tag) to content's
 /// `Loaded<T>` and `Release<T>` for textures, fonts, shaders, meshes,
-/// skeletons, materials and particle systems; writes what changed to its `delta` (unlinked:
+/// skeletons, materials, particle systems and heightmaps; writes what changed to its `delta` (unlinked:
 /// database load applies it to the render world's asset section, before the
 /// passes read it).
 ///
@@ -92,6 +92,10 @@ pub struct GpuUploader {
     pub particles: Inbox<Loaded<ParticleSystem>>,
     #[inbox(capacity = 64, requests = ParticleSystem::RELEASE)]
     pub particle_releases: Inbox<Release<ParticleSystem>>,
+    #[inbox(capacity = 64, requests = Heightmap::LOADED)]
+    pub heightmaps: Inbox<Loaded<Heightmap>>,
+    #[inbox(capacity = 64, requests = Heightmap::RELEASE)]
+    pub heightmap_releases: Inbox<Release<Heightmap>>,
     /// This step's changes. Unlinked: database load applies (and empties) it.
     #[output]
     pub delta: Out<BackendDelta>,
@@ -271,6 +275,21 @@ impl Block for GpuUploader {
             delta.remove_asset::<ParticleBackend>(release.key);
         }
 
+        for loaded in io.receive(self.heightmaps) {
+            match &loaded.result {
+                Ok(contents) => match heightmap_backend(&ctx, contents) {
+                    Ok(backend) => {
+                        delta.set_asset(loaded.key, backend);
+                    }
+                    Err(err) => log::error!("render: heightmap {}: {err}", loaded.path),
+                },
+                Err(err) => log::error!("render: heightmap {} failed to load: {err}", loaded.path),
+            }
+        }
+        for release in io.receive(self.heightmap_releases) {
+            delta.remove_asset::<HeightmapBackend>(release.key);
+        }
+
         // Materials to (re)build: new ones, and those whose shader or a
         // texture changed.
         let todo: Vec<AssetKey> = known
@@ -349,6 +368,39 @@ fn upload_texture(ctx: &RenderContext, contents: &Contents<Texture>) -> Result<w
         &bytes,
     );
     Ok(gpu_texture.create_view(&Default::default()))
+}
+
+fn heightmap_backend(ctx: &RenderContext, contents: &Contents<Heightmap>) -> Result<HeightmapBackend, String> {
+    let (map, data): (&Heightmap, &HeightmapData) = (&contents.front, &contents.data);
+    let gpu = ctx.gpu();
+    let upload = |label, (width, height): (u32, u32), mips: usize, format, bytes: &[u8]| {
+        let most = gpu.device.limits().max_texture_dimension_2d;
+        if width.max(height) > most {
+            return Err(format!("{width} × {height} texels, this GPU takes {most} a side"));
+        }
+        let texture = gpu.device.create_texture_with_data(
+            &gpu.queue,
+            &wgpu::TextureDescriptor {
+                label: Some(label),
+                size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+                mip_level_count: mips as u32,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            },
+            wgpu::util::TextureDataOrder::LayerMajor,
+            bytes,
+        );
+        Ok(texture.create_view(&Default::default()))
+    };
+    let finest = data.levels.first().ok_or("no heights")?;
+    let texels: Vec<u16> = data.levels.iter().flat_map(|level| &level.texels).copied().collect();
+    let heights =
+        upload("heights", (finest.width, finest.height), data.levels.len(), wgpu::TextureFormat::R16Uint, bytemuck::cast_slice(&texels))?;
+    let slopes = upload("slopes", (map.width, map.height), data.slopes.len(), wgpu::TextureFormat::Rg16Float, &data.slopes.concat())?;
+    Ok(HeightmapBackend { heights, slopes, tree: data.tree.clone() })
 }
 
 fn font_backend(ctx: &RenderContext, contents: &Contents<Font>) -> Result<FontBackend, String> {
@@ -481,17 +533,21 @@ fn material_backend(
         contents: &default_bytes,
         usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
     });
+    let sampler = |i: usize| wgpu::BindingResource::Sampler(ctx.sampler(data.filters.get(i).copied().unwrap_or_default()));
     let view = |i: usize| wgpu::BindingResource::TextureView(&views[i]);
     let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("material"),
         layout: &ctx.material_layout,
         entries: &[
             wgpu::BindGroupEntry { binding: 0, resource: buffer.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&ctx.material_sampler) },
+            wgpu::BindGroupEntry { binding: 1, resource: sampler(0) },
             wgpu::BindGroupEntry { binding: 2, resource: view(0) },
             wgpu::BindGroupEntry { binding: 3, resource: view(1) },
             wgpu::BindGroupEntry { binding: 4, resource: view(2) },
             wgpu::BindGroupEntry { binding: 5, resource: view(3) },
+            wgpu::BindGroupEntry { binding: 6, resource: sampler(1) },
+            wgpu::BindGroupEntry { binding: 7, resource: sampler(2) },
+            wgpu::BindGroupEntry { binding: 8, resource: sampler(3) },
         ],
     });
     Ok(MaterialBackend {

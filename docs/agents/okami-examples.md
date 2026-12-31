@@ -7,8 +7,8 @@ cubes, each cube its own `place` and the last its own `lit` colour (its
 behaviour's variables, set per entity), the ball spun between beats; all
 behaviours, no game blocks), `post` (design/render-stack.md §5: lanterns down
 a street; fog, glow and a vignette from `prefabs/post.prefab.toml` under the
-camera), and
-`lights` (materials.md step 4: a sun (casting shadows: the only engine example that does, drawn as its `config/engine.toml`'s `[modules.render.shadows]` says) and three lamps, all
+camera), `terrain` (design/terrain.md: hills from a 16-bit heightmap picture), and
+`lights` (materials.md step 4: a sun (casting shadows: the only engine example that does, drawn as its `config/render.toml`'s `[shadows]` says) and three lamps, all
 `[entity.Light]`s in the scene file; each lamp an entity with a bulb
 `MeshDraw` and a point `Light`, circled by the game; ridged shapes lit
 along their tangents), and `chess` (a glTF scene, `models/ABeautifulGame.glb`,
@@ -89,7 +89,7 @@ cargo xtask golden                             # review failures (examples/golde
   write with stores; `notes` spawns its sparks (a `Spark` component, so
   no entity ids are kept across steps: a `Spawn` placeholder is only
   good for its own step) and despawns them.
-- `projects/<scene>/`: `okami.toml`, `config/engine.toml` (`modules =
+- `projects/<scene>/`: `okami.toml`, `config/render.toml` and `config/audio.toml` where it sets those up, `config/engine.toml` (`modules =
   ["winit", "content", "render", "sim"]`, `[modules.sim] scene =
   "scenes/main.scene.toml"`, clear colour), `content/`. Compiled content
   goes to `projects/<scene>/target` (git-ignored).
@@ -125,3 +125,7 @@ cargo xtask golden                             # review failures (examples/golde
   content has loaded it and everything it names: write motion against
   `SIM_STEP`, not wall time.
 - Not yet: shader hot reload is the content workstream's to add.
+
+`tests/allocations.rs` (a binary of its own, for its counting allocator): how
+often the sim's step allocates, per example, has a limit (`LIMITS`; a new
+example needs one). It tells the sim from the renderer by `Headless::round_by`.

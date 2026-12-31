@@ -28,7 +28,7 @@ use crate::{Children, Component, ComponentRegistry, Entity, Parent, World, World
 /// [entity.Server]
 /// predicted = true     # what players are, touch or push
 /// ```
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Component)]
 #[serde(deny_unknown_fields, default)]
 pub struct Server {
     /// A client steps it ahead of the host, rather than wait to be told: it
@@ -37,7 +37,6 @@ pub struct Server {
     pub predicted: bool,
 }
 
-impl Component for Server {}
 
 /// On an entity under a [`Server`] one that isn't shared after all: a sound, a name
 /// over a player. It and everything under it are local, as if unmarked.
@@ -164,6 +163,15 @@ impl World {
     /// Whether `entity` is a player's ([`PlayedBy`]), and not `player`'s.
     fn is_played_by_another(&self, entity: Entity, player: u32) -> bool {
         self.marked_by::<PlayedBy>(entity).and_then(|e| self.get::<PlayedBy>(e)).is_some_and(|p| p.player != player)
+    }
+
+    /// Whether `entity` is a player's ([`PlayedBy`], on it or above it) who isn't the one
+    /// playing here. Played alone: never.
+    pub fn is_another_players(&self, entity: Entity) -> bool {
+        match self.role {
+            Role::Alone => false,
+            Role::Host { player } | Role::Client { player } => self.is_played_by_another(entity, player),
+        }
     }
 
     /// Whether `entity` is `player`'s ([`PlayedBy`], on it or above it).
@@ -399,7 +407,12 @@ mod tests {
         assert_eq!(found(&ecs), [scene, player, hat], "only not looked at");
         ecs.world_mut().insert(player, crate::Disabled {});
         assert_eq!(found(&ecs), [scene]);
-        assert!(ecs.world().is_hidden(hat) && !ecs.world().is_hidden(scene));
+        assert!(!ecs.world().is_hidden(hat), "still seen and heard");
+        let mut seen = crate::Query::<crate::EvenDisabled<(N,)>>::default();
+        seen.refresh_from(&ecs);
+        assert_eq!(seen.entities(), [scene, player, hat]);
+        ecs.world_mut().insert(player, PlayedBy { player: 2 });
+        assert!(ecs.world().is_hidden(hat) && !ecs.world().is_hidden(scene), "a player nobody plays isn't");
         ecs.world_mut().insert(scene, crate::Editing);
         assert_eq!(found(&ecs), [scene, player, hat], "worked on in the editor");
         ecs.world_mut().remove::<crate::Editing>(scene);

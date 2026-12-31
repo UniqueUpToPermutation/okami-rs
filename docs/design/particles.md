@@ -1,7 +1,7 @@
 # Particles
 
 Built: a basic particle system, moved by a compute shader (2026-12-27); effects as assets, their motion in WGSL (2026-12-28, step 1
-of *Effects as assets* below).
+of *Effects as assets* below); tracks over a particle's life, edited in the Timeline (2026-12-31).
 
 ## Owner's brief (2026-12-27)
 
@@ -99,6 +99,53 @@ values = { heat = 1.5 }                        # instead of its settings' own
 A one-off (a pickup, an explosion): an entity with a `burst` and `rate = 0`, removed after its `lifetime`. To end a stream softly, set
 its `rate` to 0 first: removing the entity removes its particles.
 
+## Tracks
+
+Owner, 2026-12-31: "I want to be able to use the timeline for particles. I think we should allow particles to accept an animated
+"float/vec". These animated tracks will then be given to the compute shader, which may then sample its value at each particle's life
+time. We should have the ability to open a particles animated tracks in the timeline editor."
+
+A track is a number, or 2 to 4 of them, keyed over a **particle's life: 0 its birth, 1 its end**. The effect has the keys
+(okami-animation's: `bezier` unless said, `linear`, `constant`), a function takes the track as an input and samples it:
+
+```toml
+[generators.embers.outputs.particles.tracks]
+size = [
+  { time = 0.0, value = 0.0 },
+  { time = 0.2, value = 0.1 },
+  { time = 1.0, value = 0.0 },
+]
+```
+
+```wgsl
+fn embers_update(p: Particle, dt: f32, size: TrackF32, tint: TrackVec3, //= [1.0, 0.6, 0.2]
+) -> Particle {
+    var q = p;
+    q.size = okami_track_f32(size, okami_life(p));
+    ...
+```
+
+- **Types:** `TrackF32`, `TrackVec2`, `TrackVec3`, `TrackVec4`, each with its `okami_track_f32(track, t)` ... `okami_track_vec4`.
+  `okami_life(p)` is how far a particle is through its life; `t` may be any other number (its speed, a random one). Before the first
+  key a track is its first value, after the last its last.
+- **A default** on the input's line, one value or keys (`//= [{ time = 0.0, value = 1.0 }, { time = 1.0, value = 0.0 }]`), is played
+  while the effect has no such track. None: an error, as is a track nothing reads, one of another size, or a key past 1. Taken by
+  `start` and `update` alike, it's the same track.
+- **`engine:particles/over_life`** is the engine's `update` with `size` and `color` as tracks: a simple effect needs no WGSL.
+- **An emitter can't set one** (`values`): it's the effect's, the same for all.
+- **Exact, not a table of samples:** the build turns the keys into a cubic from each to the next (`okami_animation::Track::pieces`), the
+  shader finds the piece and works it out, so a particle has the value the Timeline draws, jumps included. They're a storage buffer of
+  the `ParticleBackend`'s (group 1, `okami_tracks`), apart from the WGSL, so moving a key doesn't change the shader's text.
+
+**In the inspector** (okami-webview `timeline.rs`, `show_effect`): an effect's tracks are under its parameters, 0% to 100% of a life,
+with no playhead (owner, 2026-12-30: it "has no effect"; every particle is at a time of its own).
+A track called `size` can't be set below 0 there (`least_of`): the step draws a smaller one as 0.
+*+ Track* lists the ones its functions take and don't have keys yet. Edits are the inspector's: its Ctrl+Z, and Ctrl+S saves them. The
+preview shows them at once, unsaved (`PreviewCommand::Unsaved`, its WGSL too; the particles in the air going on). They were in the bottom panel's Timeline at first, which had to be given
+back to a scene each time; the owner wanted them "underneath the parameters" (2026-12-30).
+
+The `particle_tracks` example: a column where height is age, and particles along a keyed way.
+
 ## Whose clock
 
 A game's particles and materials go by **their scene's time** (`RenderSceneGlobals::time`): they stand still while it's paused. A
@@ -109,6 +156,7 @@ editor's `apply edits` says so (not for ▶, where the scene's own time is back)
 - there is **one clock for every scene**, so an edit, which places the scene again, doesn't set materials back to 0;
 - an emitter **edited** is the same emitter (the editor puts the edited component on its entity, scene-editor.md), so its particles go
   on; one placed again, by an edit that has its scene made again, **goes on with the particles it had** (the nearest one gone in that frame, of the same effect).
+  What's `Disabled` itself gives off no more, and what it gave off stands still.
   A scene that isn't drawn (`Disabled` on its root) begins none: an edit's new scene is in the world a few frames before it's
   shown and the old one goes;
 - an effect that's **only a burst comes again**, half a second after it's over;
@@ -119,12 +167,19 @@ editor's `apply edits` says so (not for ▶, where the scene's own time is back)
 
 - **The inspector's preview**: the effect rising from a checkered floor in a dim room, its functions' settings and its material's
   parameters in Bindings; read again as the file, its WGSL or its material is saved, the particles in the air going on. A node of
-  its material is shown on a sprite. An emitter that must move to show anything (a comet's trail) is a small glow.
+  its material is shown on a sprite. An effect's preview is bigger than others' until it's resized. An emitter that must move to show anything (a comet's trail) is a small glow.
+- **Two tabs** (owner, 2026-12-30; okami-webview `effect.rs`): *Parameters*, with the tracks under them, and *Particle function*: what
+  runs every frame (`update`) and at the start (`start`), each picked from the particles' functions there are (the engine's, and every
+  WGSL file of the content folder that is one), and its code. What's wrong with the effect is said above either.
+- **A variable clicked in the code is seen for every particle**: each a dot of one size, coloured by its own value, black to white over
+  a range set beside it (0 to 1 at first); a vector as red, green and blue; magenta where the code didn't get to it. `graph::see_particles`
+  records the value (as a material's variables are: `WgslFunction::recording`) and gives it to `okami_shown`, which the step calls for
+  what's drawn only: the particles go the way they went. In `start`, it's run again as it was at their birth.
 - **Its thumbnail moves**: a loop of two seconds (a burst: its whole life), an animated PNG (okami-preview.md, Thumbnails).
 
 ## What it doesn't do
 
-- **No scrubbing** on the timeline (owner): in the editor they go by the renderer's clock, whatever the playhead says.
+- **No scrubbing** on the scene's timeline (owner): in the editor they go by the renderer's clock, whatever the playhead says.
 - **Blended ones aren't sorted** within an emitter (oldest first); emitters are, back to front, among
   everything else blended ([render-stack](render-stack.md) §4). Additive and cut-out ones need no order.
 - **Not culled**, no shadows, no collisions.
@@ -141,7 +196,7 @@ editor's `apply edits` says so (not for ▶, where the scene's own time is back)
   the effect has no setting for (another effect chosen, a parameter renamed) has a warning; it's kept, as it changes nothing.
   Which settings there are the helper says (`effects`, okami-editor's `EffectSettings`), again when the effect is saved.
 - `values` is written as an inline table on one line; one written as a table of its own is shown, and edited, only in the text.
-- An emitter's settings aren't keyed on the Timeline.
+- An emitter's settings aren't keyed on the Timeline (an effect's tracks are: *Tracks*, above).
 
 ## Later, maybe
 

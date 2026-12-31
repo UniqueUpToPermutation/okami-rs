@@ -18,7 +18,7 @@ use okami_visual::{
     okami_asset::{
         ContentPort, Loaded, Registry,
         import::{
-            ContentError, FontImporter, Importer, LoadContext, MaterialImporter, MeshImporter, ParticlesImporter, ShaderImporter,
+            ContentError, FontImporter, HeightmapImporter, Importer, LoadContext, MaterialImporter, MeshImporter, ParticlesImporter, ShaderImporter,
             SkeletonImporter, TextureImporter,
         },
     },
@@ -188,11 +188,13 @@ fn loading(registry: &Registry, mail: &AssetMail, out: &Path) -> (LoadContext, N
     let load = LoadContext::new(registry.clone());
     load.set_port(port::<TextureImporter>(&load, out, Some(mail.textures.clone())));
     load.set_port(port::<FontImporter>(&load, out, Some(mail.fonts.clone())));
+    load.set_port(port::<okami_visual::okami_asset::import::SoundImporter>(&load, out, None));
     load.set_port(port::<ShaderImporter>(&load, out, Some(mail.shaders.clone())));
     load.set_port(port::<MeshImporter>(&load, out, Some(mail.meshes.clone())));
     load.set_port(port::<SkeletonImporter>(&load, out, Some(mail.skeletons.clone())));
     load.set_port(port::<MaterialImporter>(&load, out, Some(mail.materials.clone())));
     load.set_port(port::<ParticlesImporter>(&load, out, Some(mail.particles.clone())));
+    load.set_port(port::<HeightmapImporter>(&load, out, Some(mail.heightmaps.clone())));
     let nested: Nested = Arc::new(Mutex::new(Vec::new()));
     let keep = nested.clone();
     load.set_port(port::<PrefabImporter>(

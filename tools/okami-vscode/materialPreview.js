@@ -9,6 +9,7 @@
 "use strict";
 
 const { spawn } = require("child_process");
+const path = require("path");
 const { isScene } = require("./sceneFiles");
 const inspection = require("./inspection");
 
@@ -38,6 +39,27 @@ function holdsGenerators(file) {
  */
 function hasPreview(file) {
   return holdsGenerators(file);
+}
+
+/**
+ * The files previews may read that have changes not saved yet, by their path
+ * in the content folder `root`: generators and functions (`.function.toml`,
+ * `.wgsl`). Previews show them as they are here (`unsaved { files }`).
+ * @param {string} root
+ * @param {{ fsPath: string, text: () => string }[]} dirty the documents with unsaved changes
+ * @returns {Record<string, string>}
+ */
+function unsavedFiles(root, dirty) {
+  /** @type {Record<string, string>} */
+  const files = {};
+  for (const { fsPath, text } of dirty) {
+    const name = fsPath.toLowerCase();
+    if (!name.endsWith(".wgsl") && !name.endsWith(".function.toml") && !holdsGenerators(name)) continue;
+    const rel = path.relative(root, fsPath);
+    if (rel.startsWith("..") || path.isAbsolute(rel)) continue;
+    files[rel.split(path.sep).join("/")] = text();
+  }
+  return files;
 }
 
 /**
@@ -179,4 +201,4 @@ class HeldFrames {
   }
 }
 
-module.exports = { hasPreview, holdsGenerators, Lines, startPreview, HeldFrames };
+module.exports = { hasPreview, unsavedFiles, holdsGenerators, Lines, startPreview, HeldFrames };

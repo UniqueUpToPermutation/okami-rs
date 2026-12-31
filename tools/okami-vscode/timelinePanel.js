@@ -6,10 +6,11 @@
 // playhead. The view only reads; what it changes comes back by kind and is
 // asked of the scene editor's helper, which holds the scene and makes it
 // (okami-editor `scene::animations`), as one edit of the scene editor's
-// document (its undo, its save).
+// document (its undo, its save). (A particle effect's tracks are in its
+// inspector: materialPanel.js.)
 //
 //   Timeline ──time { seconds, animation }──▶ the editor's playhead (its helper draws that animation there)
-//            ──track_edit { edit }───────────▶ the helper's `track` change
+//            ──track_edits { edits }─────────▶ the helper's `track` changes, one step to undo
 //            ──key { edit }──────────────────▶ `key`
 //            ──animation_edit { edit }───────▶ `animation`
 //            ──fps { fps }───────────────────▶ `fps`
@@ -100,16 +101,16 @@ function attach(view, log) {
     }
     const editor = sceneEditor.currentEditor();
     if (!editor) return;
-    /** @param {import("./sceneCopy").EditChange} change */
-    const ask = async (change) => {
-      if (!(await editor.change(() => [change]))) send(); // the view's own copy back to the scene's
+    /** One step to undo. @param {import("./sceneCopy").EditChange[]} changes */
+    const ask = async (...changes) => {
+      if (!(await editor.change(() => changes))) send(); // the view's own copy back to the scene's
     };
     switch (message.type) {
       case "time":
         editor.setTime(Number(message.seconds), typeof message.animation === "string" ? message.animation : undefined);
         return;
-      case "track_edit":
-        await ask({ change: "track", edit: message.edit });
+      case "track_edits":
+        if (Array.isArray(message.edits)) await ask(...message.edits.map((/** @type {any} */ edit) => ({ change: "track", edit })));
         return;
       case "key":
         await ask({ change: "key", edit: message.edit });

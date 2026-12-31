@@ -1,9 +1,10 @@
 //! The editor's camera: it turns around a point, moves closer or further,
 //! and slides sideways; the scene's own cameras aren't looked through. In a
 //! 2D scene it's flat ([`OrbitCamera::flat`]): looking down −Z,
-//! orthographic, panning and zooming about the pointer, never turning.
+//! orthographic, panning and zooming about the pointer, never turning. So
+//! are the views from a side ([`OrbitCamera::from_side`]), each along its axis.
 
-use okami_protocol::scene::{Pointer, PointerButton, PointerKind};
+use okami_protocol::scene::{Pointer, PointerButton, PointerKind, ViewSide};
 use okami_visual::{
     Camera, PlacedCamera, Projection,
     glam::{Mat4, Vec2, Vec3},
@@ -22,9 +23,12 @@ pub struct OrbitCamera {
     /// tall as a perspective view `distance` away would be at the target
     /// (so panning and zooming read the same); never turned.
     pub flat: bool,
+    /// Straight at `target` from this side, orthographic and never turned,
+    /// as a flat view is. [`ViewSide::Free`]: from where `yaw` and `pitch` say.
+    pub side: ViewSide,
 }
 
-/// A flat view's eye: this far in front of the target, along +Z (so what's
+/// A flat view's eye: this far in front of the target (so what's
 /// a little in front of the plane is still seen).
 const FLAT_DEPTH: f32 = 500.0;
 
@@ -54,6 +58,7 @@ impl OrbitCamera {
             distance,
             fov_y: camera.camera.fov_y,
             flat: false,
+            side: ViewSide::Free,
         }
     }
 
@@ -64,7 +69,7 @@ impl OrbitCamera {
         let fov_y = Self::default().fov_y;
         let half = camera.camera.half_height_at(ahead.max(0.01), f32::INFINITY);
         let target = camera.eye + camera.forward() * ahead;
-        Self { target, yaw: 0.0, pitch: 0.0, distance: (half / (fov_y / 2.0).tan()).max(0.01), fov_y, flat: true }
+        Self { target, yaw: 0.0, pitch: 0.0, distance: (half / (fov_y / 2.0).tan()).max(0.01), fov_y, flat: true, side: ViewSide::Free }
     }
 
     /// Flat (`flat`: looking down −Z, the same distance), or not.
@@ -72,6 +77,26 @@ impl OrbitCamera {
         self.flat = flat;
         if flat {
             (self.yaw, self.pitch) = (0.0, 0.0);
+        }
+    }
+
+    /// The same place, as big, from `side`.
+    pub fn from_side(self, side: ViewSide) -> Self {
+        Self { side, ..self }
+    }
+
+    /// Orthographic, along an axis: a 2D scene's, or from a side.
+    pub fn is_flat(&self) -> bool {
+        self.flat || self.side != ViewSide::Free
+    }
+
+    /// A flat view's right, up, and back (from the target to the eye).
+    fn axes(&self) -> [Vec3; 3] {
+        match self.side {
+            ViewSide::Free => [Vec3::X, Vec3::Y, Vec3::Z],
+            ViewSide::Top => [Vec3::X, Vec3::NEG_Z, Vec3::Y],
+            ViewSide::Front => [Vec3::X, Vec3::Y, Vec3::Z],
+            ViewSide::Side => [Vec3::NEG_Z, Vec3::Y, Vec3::X],
         }
     }
 
@@ -90,8 +115,8 @@ impl OrbitCamera {
     }
 
     pub fn eye(&self) -> Vec3 {
-        if self.flat {
-            return self.target + Vec3::Z * FLAT_DEPTH;
+        if self.is_flat() {
+            return self.target + self.axes()[2] * FLAT_DEPTH;
         }
         let (sin_yaw, cos_yaw) = self.yaw.sin_cos();
         let (sin_pitch, cos_pitch) = self.pitch.sin_cos();
@@ -101,7 +126,7 @@ impl OrbitCamera {
     /// As the renderer's camera (near and far follow the distance; flat:
     /// orthographic, as tall as [`half_height`](Self::half_height) says).
     pub fn camera(&self) -> PlacedCamera {
-        if self.flat {
+        if self.is_flat() {
             let lens = Camera {
                 fov_y: self.fov_y,
                 projection: Projection::Orthographic,
@@ -110,7 +135,9 @@ impl OrbitCamera {
                 far: 2.0 * FLAT_DEPTH,
                 ..Camera::default()
             };
-            return PlacedCamera::looking_at(lens, self.eye(), self.target);
+            // (Not `looking_at`: along Y it can't tell which way is up.)
+            let [right, up, back] = self.axes().map(|axis| axis.extend(0.0));
+            return PlacedCamera::new(lens, Mat4::from_cols(right, up, back, self.eye().extend(1.0)));
         }
         let lens = Camera {
             fov_y: self.fov_y,
@@ -128,7 +155,7 @@ impl OrbitCamera {
 
     /// Dragged by `delta` pixels: turned (flat: never).
     pub fn turn(&mut self, delta: Vec2) {
-        if self.flat {
+        if self.is_flat() {
             return;
         }
         self.yaw -= delta.x * TURN;
@@ -138,9 +165,14 @@ impl OrbitCamera {
     /// Dragged by `delta` pixels in a frame `height` pixels tall: the
     /// target slid with the pointer.
     pub fn pan(&mut self, delta: Vec2, height: f32) {
-        let forward = (self.target - self.eye()).normalize_or_zero();
-        let right = forward.cross(Vec3::Y).normalize_or_zero();
-        let up = right.cross(forward);
+        let (right, up) = if self.is_flat() {
+            let [right, up, _] = self.axes();
+            (right, up)
+        } else {
+            let forward = (self.target - self.eye()).normalize_or_zero();
+            let right = forward.cross(Vec3::Y).normalize_or_zero();
+            (right, right.cross(forward))
+        };
         // World units per pixel at the target's distance.
         let scale = 2.0 * self.half_height() / height.max(1.0);
         self.target += (-right * delta.x + up * delta.y) * scale;
@@ -155,7 +187,7 @@ impl OrbitCamera {
     /// frame `size`): flat, what's under the pointer stays under it; else
     /// as [`zoom`](Self::zoom).
     pub fn zoom_at(&mut self, lines: f32, at: Vec2, size: Vec2) {
-        if !self.flat {
+        if !self.is_flat() {
             return self.zoom(lines);
         }
         // From the middle, in world units: right and up.
@@ -165,7 +197,9 @@ impl OrbitCamera {
         };
         let before = offset(self);
         self.zoom(lines);
-        self.target += (before - offset(self)).extend(0.0);
+        let moved = before - offset(self);
+        let [right, up, _] = self.axes();
+        self.target += right * moved.x + up * moved.y;
     }
 }
 
@@ -328,6 +362,37 @@ mod tests {
         let scene = PlacedCamera::looking_at(lens, Vec3::new(5.0, 4.0, 10.0), Vec3::new(5.0, 4.0, 0.0));
         let flat = OrbitCamera::looking_flat(&scene, 10.0);
         assert!((flat.half_height() - 6.0).abs() < 1e-4 && flat.target.truncate().distance(Vec2::new(5.0, 4.0)) < 1e-4);
+    }
+
+    /// From each side: straight at the target, which stays in the middle, what's
+    /// to the right and what's up as they should be; panning and zooming
+    /// stay across the way it looks.
+    #[test]
+    fn sides_look_along_their_axis() {
+        let target = Vec3::new(3.0, 2.0, -1.0);
+        let size = Vec2::new(400.0, 200.0);
+        for (side, forward, right, up) in [
+            (ViewSide::Top, Vec3::NEG_Y, Vec3::X, Vec3::NEG_Z),
+            (ViewSide::Front, Vec3::NEG_Z, Vec3::X, Vec3::Y),
+            (ViewSide::Side, Vec3::NEG_X, Vec3::NEG_Z, Vec3::Y),
+        ] {
+            let mut orbit = OrbitCamera::framing(target, 4.0, false).from_side(side);
+            assert_eq!(orbit.camera().camera.projection, Projection::Orthographic);
+            assert!(orbit.camera().forward().abs_diff_eq(forward, 1e-5), "{side:?}: {}", orbit.camera().forward());
+            let on_screen = |orbit: &OrbitCamera, point: Vec3| orbit.view_proj(size).project_point3(point).truncate();
+            assert!(on_screen(&orbit, target).length() < 1e-4, "{side:?}");
+            assert!(on_screen(&orbit, target + right).x > 0.05 && on_screen(&orbit, target + up).y > 0.05, "{side:?}");
+            // What's under the pointer stays under it, zooming and panning.
+            let point = target + right * 1.5 + up;
+            let ndc = on_screen(&orbit, point);
+            let at = Vec2::new((ndc.x + 1.0) * 0.5 * size.x, (1.0 - ndc.y) * 0.5 * size.y);
+            orbit.zoom_at(-3.0, at, size);
+            assert!(on_screen(&orbit, point).distance(ndc) < 1e-3, "{side:?}");
+            orbit.pan(Vec2::new(40.0, 20.0), size.y);
+            let moved = on_screen(&orbit, point) - ndc;
+            assert!(moved.distance(Vec2::new(0.2, -0.2)) < 1e-3, "{side:?}: {moved}");
+            assert!((orbit.target - target).dot(forward).abs() < 1e-4, "{side:?}");
+        }
     }
 
     #[test]

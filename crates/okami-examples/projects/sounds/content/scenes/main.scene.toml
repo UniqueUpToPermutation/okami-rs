@@ -1,0 +1,90 @@
+# The camera on a floor, a music box circling it (heard all round, loudest
+# in front, where it passes nearest), and a chord that's everywhere.
+
+[[entity]]
+name = "camera"
+[entity.Transform]
+translation = [0, 1.6, 0]
+[entity.Camera]
+[entity.Listener3D]
+
+[[entity]]
+name = "sun"
+[entity.Transform]
+rotation_degrees = [-50.0, -40.0, 0.0]
+[entity.Light]
+kind = "directional"
+intensity = 1.5
+shadows = true
+[entity.Ambient]
+intensity = 0.15
+
+[[entity]]
+name = "floor"
+[entity.Transform]
+rotation_degrees = [-90.0, 0.0, 0.0]
+[entity.MeshDraw]
+mesh = "#floor.mesh"
+material = "#plain.material"
+color = [0.25, 0.3, 0.45, 1]
+
+# Turned by the track below, about a place a little behind the camera.
+[[entity]]
+name = "circle"
+[entity.Transform]
+translation = [0, 1.4, 1.5]
+
+[[entity]]
+name = "music box"
+parent = "circle"
+[entity.Transform]
+translation = [0, 0, -5]
+[entity.MeshDraw]
+mesh = "#box.mesh"
+material = "#plain.material"
+color = [1, 0.6, 0.25, 1]
+[entity.Sound]
+clip = "sounds/music_box.ogg"
+bus = "world"
+looping = true
+near = 3.0
+far = 30.0
+
+# No Transform: it's nowhere, and its bus has no listener anyway.
+[[entity]]
+name = "chord"
+[entity.Sound]
+clip = "sounds/chord.ogg"
+bus = "music"
+looping = true
+
+[[animation]]
+name = "round"
+length = 12
+loop = true
+
+[[track]]
+animation = "round"
+entity = "circle"
+field = "Transform"
+keys = [
+  { time = 0, rotation_degrees = [0, 40, 0], interpolation = "linear" },
+  { time = 3, rotation_degrees = [0, -50, 0], interpolation = "linear" },
+  { time = 6, rotation_degrees = [0, -140, 0], interpolation = "linear" },
+  { time = 9, rotation_degrees = [0, -230, 0], interpolation = "linear" },
+  { time = 12, rotation_degrees = [0, -320, 0] },
+]
+
+[generators.floor.outputs.mesh]
+value = { op = "quad", size = 40.0 }
+
+[generators.box.outputs.mesh]
+value = { op = "cube", size = 0.8 }
+
+[generators.plain.nodes]
+lit = { op = "engine:functions/lambert", base_color = "vertex_color.rgb" }
+
+[generators.plain.outputs.material]
+op = "material"
+domain = "mesh"
+color = { op = "add", a = "lit.color", b = { op = "mul", a = "vertex_color.rgb", b = 0.1 } }

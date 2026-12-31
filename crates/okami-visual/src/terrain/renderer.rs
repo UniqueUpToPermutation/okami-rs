@@ -1,0 +1,38 @@
+//! [`TerrainRenderer`]: the terrain kind as one block, a sub-block per pass
+//! it takes part in.
+
+use okami_block::{Block, Child, LinkError, Linker, Ports};
+
+use super::TerrainPrep;
+use crate::kind_pass::{color_pass, id_pass, shadow_pass};
+
+color_pass!(TerrainColorPass, TERRAIN_COLOR, "terrain", "the ground");
+id_pass!(TerrainIdPass, TERRAIN_ID, "terrain", "the ground");
+shadow_pass!(TerrainShadow, TERRAIN_SHADOW, "terrain", "the ground");
+
+/// Draws the scene's ground (terrain), once a frame, into every pass it takes part in.
+///
+/// [`TerrainPrep`] gets it ready (output `list`); each pass's sub-block
+/// draws that list: [`TerrainColorPass`] (the picture), [`TerrainIdPass`]
+/// (which entity is where, on a click) and [`TerrainShadow`] (into the
+/// shadow map).
+#[derive(Ports, Default)]
+pub struct TerrainRenderer {
+    #[child(name = "terrain prep", init = TerrainPrep::default())]
+    pub prep: Child<TerrainPrep>,
+    #[child(name = "terrain color pass", init = TerrainColorPass::default())]
+    pub color: Child<TerrainColorPass>,
+    #[child(name = "terrain id pass", init = TerrainIdPass::default())]
+    pub id: Child<TerrainIdPass>,
+    #[child(name = "terrain shadow pass", init = TerrainShadow::default())]
+    pub shadow: Child<TerrainShadow>,
+}
+
+#[okami_block::block]
+impl Block for TerrainRenderer {
+    fn link(&mut self, l: &mut Linker) -> Result<(), LinkError> {
+        l.connect(l[self.prep].list, l[self.color].list)?;
+        l.connect(l[self.prep].list, l[self.id].list)?;
+        l.connect(l[self.prep].list, l[self.shadow].list)
+    }
+}

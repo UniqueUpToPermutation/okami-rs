@@ -169,7 +169,7 @@ pub struct Thumbnail {
     pub kind: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 pub struct FileInfo {
     pub path: String,
     #[serde(default)]
