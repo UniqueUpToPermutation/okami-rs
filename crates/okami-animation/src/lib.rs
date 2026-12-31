@@ -461,6 +461,15 @@ fn exp(v: Vec3) -> Quat {
     }
 }
 
+/// A track from one key to the next ([`Track::pieces`]): `d` seconds after
+/// `start`, its value is `terms[0] + terms[1]·d + terms[2]·d² + terms[3]·d³`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Piece {
+    pub start: f32,
+    /// Of a value of fewer than 4 numbers, the rest are 0.
+    pub terms: [[f32; 4]; 4],
+}
+
 impl Track {
     /// `entity.Component.field` (`entity.Transform`), naming it in messages.
     pub fn label(&self) -> String {
@@ -740,6 +749,38 @@ impl Track {
             out.values[i] = m.clamp(-limit, limit);
         }
         out
+    }
+
+    /// A field's track in pieces, from its first key on, that anything able
+    /// to add and multiply can play (a shader): the same values as
+    /// [`sample`](Self::sample) of an animation that doesn't loop. Empty: no
+    /// keys, or a `Transform`'s.
+    pub fn pieces(&self) -> Vec<Piece> {
+        let keys: Vec<usize> = self.with(Part::Value).collect();
+        let piece = |n: usize| {
+            let i = keys[n];
+            let a = self.at(i, Part::Value);
+            let mut piece = Piece { start: self.keys[i].time, terms: [a.values, [0.0; 4], [0.0; 4], [0.0; 4]] };
+            let Some(&j) = keys.get(n + 1) else { return piece };
+            let (b, h) = (self.at(j, Part::Value), self.keys[j].time - self.keys[i].time);
+            match self.keys[i].interpolation {
+                _ if a.switch => {}
+                Interpolation::Constant => {}
+                Interpolation::Linear => piece.terms[1] = a.zip(b, |x, y| (y - x) / h).values,
+                Interpolation::Bezier => {
+                    // `curve`'s cubic, by its powers.
+                    let (ma, mb) = (self.slope(i, Part::Value, None), self.slope(j, Part::Value, None));
+                    for c in 0..a.len() {
+                        let (rise, ma, mb) = ((b.values[c] - a.values[c]) / h, ma.values[c], mb.values[c]);
+                        piece.terms[1][c] = ma;
+                        piece.terms[2][c] = (3.0 * rise - 2.0 * ma - mb) / h;
+                        piece.terms[3][c] = (ma + mb - 2.0 * rise) / (h * h);
+                    }
+                }
+            }
+            piece
+        };
+        (0..keys.len()).map(piece).collect()
     }
 
     /// The rotation at `t`: held (constant), slerped (linear), or a cubic
@@ -1296,6 +1337,33 @@ keys = [{ time = 1, value = 3 }]
                         assert!(got.dot(want).abs() > 1.0 - 1e-5, "{how:?}, axis {axis}, {from} by {turn}: {:?}", degrees(got));
                     }
                 }
+            }
+        }
+    }
+
+    /// The pieces play what `sample` does, whatever the interpolation.
+    #[test]
+    fn pieces_are_the_track() {
+        let v = |x: [f32; 3]| Value::vector(&x).unwrap();
+        let keys = [
+            Key::new(0.1, v([0.0, 1.0, 5.0]), Interpolation::Bezier),
+            Key::new(0.3, v([1.0, 3.0, 4.0]), Interpolation::Bezier),
+            Key::new(0.5, v([4.0, 2.0, 1.0]), Interpolation::Linear),
+            Key::new(0.6, v([0.5, 0.5, 0.5]), Interpolation::Constant),
+            Key::new(0.9, v([2.0, 0.0, 1.0]), Interpolation::Bezier),
+        ];
+        let track = Track { animation: MAIN.into(), entity: String::new(), field: "a.b".into(), keys: keys.to_vec() };
+        let pieces = track.pieces();
+        assert_eq!(pieces.len(), 5);
+        for n in 0..=200 {
+            let t = n as f32 / 200.0;
+            let piece = pieces.iter().rev().find(|p| p.start <= t).unwrap_or(&pieces[0]);
+            let d = (t - piece.start).max(0.0);
+            let value = track.sample(t, None).unwrap().value().unwrap();
+            for (c, x) in value.as_slice().iter().enumerate() {
+                let [a, b, q, r] = piece.terms.map(|term| term[c]);
+                let played = a + d * (b + d * (q + d * r));
+                assert!((played - x).abs() < 1e-4, "at {t}: {played}, not {x}");
             }
         }
     }

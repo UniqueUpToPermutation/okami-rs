@@ -245,6 +245,13 @@ value and interpolation above; drag it in time (Shift: snapping the
 other way); Delete removes it; double-click a row to add a key there.
 Drag the names column's edge to resize it. Ctrl+scroll zooms.
 
+**A particle effect's tracks:** open an effect (`*.particles.toml`) and the
+Timeline shows what's keyed over each particle's life, 0% when it's born to
+100% when it goes (the inspector's Timeline button brings it forward).
+*+ Track* adds one its functions take; keys are edited as a scene's are.
+Ctrl+S saves, and the preview follows. Go back to a scene editor for its
+animations.
+
 In the scene editor's **Properties**, a value naming an asset (a file, or
 a generator's output like `#key.material`) is a tile with its preview:
 click it to pick another of the same kind, from the content folder's
@@ -401,6 +408,8 @@ like asset fields: click one to choose from the scene's.
   previews, path checks, `--describe`), tested by `npm test`.
 - `timelinePanel.js`: the Timeline view; the edits it asks for are
   made by the scene editor's helper, as every scene edit is.
+- `effectTracks.js`: which particle effect the Timeline shows, if any; no
+  `vscode`; tested by `npm test`.
 - `machinesPanel.js`: the State Machines view; its edits (and the
   Properties form's) are the helper's too.
 - `sceneCopy.js`: the scene as the helper told it; `sceneModel.js`: what the

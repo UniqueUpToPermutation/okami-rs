@@ -1,0 +1,23 @@
+[generators.path]
+# Tracks a function of its own takes (along_path.wgsl): where a particle is
+# is keyed too, and its size in steps.
+
+[generators.path.outputs.particles]
+op = "particles"
+rate = 40.0
+lifetime = [2.0, 2.0]
+update = "particles/along_path"
+material = "particles/puff.material.toml"
+
+[generators.path.outputs.particles.tracks]
+way = [
+  { time = 0.0, value = [0.0, 0.0, 0.0] },
+  { time = 0.35, value = [0.9, 1.0, 0.0] },
+  { time = 0.65, value = [-0.4, 2.0, 0.0] },
+  { time = 1.0, value = [0.5, 3.0, 0.0] },
+]
+size = [
+  { time = 0.0, value = 0.15, interpolation = "constant" },
+  { time = 0.4, value = 0.4, interpolation = "constant" },
+  { time = 0.7, value = 0.15, interpolation = "constant" },
+]

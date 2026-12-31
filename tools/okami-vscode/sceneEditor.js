@@ -35,6 +35,7 @@ const sceneModel = require("./sceneModel");
 const sceneEdits = require("./sceneEdits");
 const sceneDocument = require("./sceneDocument");
 const sceneMenu = require("./sceneMenu");
+const effectTracks = require("./effectTracks");
 const properties = require("./propertiesView");
 const recentScenes = require("./recentScenes");
 const content = require("./content");
@@ -484,6 +485,7 @@ function attach(context, panel, document, dir, rel, file, log) {
     };
   }
   editors.add(editor);
+  effectTracks.leave();
   current = editor;
   changed.fire(undefined);
   // The content browser goes inside the scene: shown now it's opened (from
@@ -513,6 +515,8 @@ function attach(context, panel, document, dir, rel, file, log) {
     // A hidden tab's scene isn't drawn (its root `Disabled` in the helper).
     if (helper && ready) helper.send({ type: "visible", on: panel.visible });
     if (panel.active) properties.follow(source);
+    // The Timeline is the scene's again, not a particle effect's.
+    if (panel.active) effectTracks.leave();
     if (panel.active) recentScenes.record(document.uri.fsPath);
     if (panel.active && current !== editor) {
       current = editor;

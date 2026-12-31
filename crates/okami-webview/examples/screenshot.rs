@@ -155,6 +155,19 @@ fn main() {
             }
             View::Content(Box::new(app))
         }
+        // An effect's inspection (`okami-content-builder --inspect`), its file's text beside it (`<input>.toml`).
+        "effect" => {
+            let inspection: serde_json::Value = serde_json::from_str(&json).expect("an inspection");
+            let text = std::fs::read_to_string(format!("{input}.toml")).expect("the effect's file");
+            let mut app = TimelineApp::new();
+            app.receive(
+                &serde_json::json!({
+                    "type": "effect", "file": inspection["path"], "output": inspection["output"], "text": text, "tracks": inspection["tracks"],
+                })
+                .to_string(),
+            );
+            View::Timeline(Box::new(app))
+        }
         "timeline" => {
             let mut app = TimelineApp::new();
             let file = std::path::Path::new(input).file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
@@ -204,7 +217,7 @@ fn main() {
     };
     let size = match kind.as_str() {
         "properties" => [420.0, 520.0],
-        "timeline" => [1100.0, 260.0],
+        "timeline" | "effect" => [1100.0, 260.0],
         "machines" | "behaviours" => [1100.0, 360.0],
         _ => [1400.0, 800.0],
     };

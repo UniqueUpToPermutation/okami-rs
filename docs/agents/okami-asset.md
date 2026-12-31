@@ -418,7 +418,12 @@ depend on this crate and find each other by its tags.
   that: the `start` and `update` files (`wgsl_function::parse_particle`),
   `content/particles/helpers.wgsl`, `struct OkamiValues` (each other input a
   setting) and `okami_start`/`okami_update` calling them, checked by naga
-  in a compute stage. The renderer adds the entry point.
+  in a compute stage. The renderer adds the entry point. An input of a type
+  in `wgsl_function::TRACK_TYPES` is a track: its keys, the effect's or the
+  line's default, become pieces (`okami_animation::Track::pieces`, five
+  `vec4`s each) in `CompiledParticles::tracks`, and the call gets where
+  they are (`TrackF32(0u, 3u)`). `particle_tracks` lists them for the
+  Timeline, even if the effect doesn't compile.
   - `brushes.rs`: `BrushesImporter` (no source extensions: a brush set
   is a generator's `brushes` output; docs/design/content-brushes.md):
   `build_brushes` reads the split graph's one output, a `tileset` node

@@ -62,6 +62,8 @@ pub struct Inner {
     /// What moving particles binds: the emitter, its particles, their
     /// sprites, the effect's settings (`particles/step.wgsl`).
     pub(crate) particles_layout: wgpu::BindGroupLayout,
+    /// And its effect's tracks (`okami_tracks`).
+    pub(crate) particle_tracks_layout: wgpu::BindGroupLayout,
     pub(crate) material_sampler: wgpu::Sampler,
     pub(crate) font_sampler: wgpu::Sampler,
     /// A comparison sampler for the shadow map.
@@ -230,6 +232,8 @@ impl RenderContext {
         let given = wgpu::BufferBindingType::Uniform;
         let particles_layout =
             layout("particles layout", &[compute(0, given), compute(1, written), compute(2, written), compute(3, given)]);
+        let particle_tracks_layout =
+            layout("particle tracks layout", &[compute(0, wgpu::BufferBindingType::Storage { read_only: true })]);
 
         let material_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("material sampler"),
@@ -328,6 +332,7 @@ impl RenderContext {
             font_layout,
             picture_layout,
             particles_layout,
+            particle_tracks_layout,
             material_sampler,
             font_sampler,
             shadow_sampler,

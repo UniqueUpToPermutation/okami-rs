@@ -31,7 +31,7 @@ use okami_asset::{
 };
 use okami_protocol::material::{
     CompiledInspection, InspectedComment, InspectedFunction, InspectedGeneratorOutput, InspectedGraph, InspectedNode, InspectedOutput, InspectedVariable,
-    InspectedParameter, InspectedPort, InspectedSlot, InspectedTexture, InspectedValue, InspectionError,
+    InspectedTrack, InspectedParameter, InspectedPort, InspectedSlot, InspectedTexture, InspectedValue, InspectionError,
     MaterialInspection, PortSource,
 };
 
@@ -182,7 +182,10 @@ pub fn inspect_generator(content: &Path, out: &Path, path: &str) -> MaterialInsp
         Some(Split::Particles { graph, particles, .. }) => {
             inspection.domain = graph.domain.name().to_owned();
             inspection.parameters = graph.parameters.iter().map(parameter).collect();
-            if let Err(errors) = graph::compile_particles(&particles, &graph.parameters, &graph::Folder(content.to_path_buf())) {
+            let folder = graph::Folder(content.to_path_buf());
+            let tracks = graph::particle_tracks(&particles, &folder).into_iter();
+            inspection.tracks = tracks.map(|t| InspectedTrack { name: t.name, ty: t.ty.to_string(), keys: t.default }).collect();
+            if let Err(errors) = graph::compile_particles(&particles, &graph.parameters, &folder) {
                 inspection.errors.extend(errors.iter().map(inspection_error));
             }
             let mut nothing = InspectedGraph { layout: generator.layout.clone(), ..Default::default() };

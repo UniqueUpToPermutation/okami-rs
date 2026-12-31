@@ -30,6 +30,7 @@
 //! helpers never clash.
 
 use naga::{ScalarKind, TypeInner, VectorSize, valid};
+use okami_animation::{Interpolation, Key};
 
 use super::{
     Constant, FunctionGraph, FunctionInput, Graph, GraphError, InputDefault, OUT, Type, Value, compile::fnv1a, is_identifier, ops,
@@ -116,8 +117,19 @@ pub(super) struct ParticleFunction {
     /// What a shader calls it, and the file, its own names suffixed.
     pub name: String,
     pub text: String,
-    pub inputs: Vec<FunctionInput>,
+    pub inputs: Vec<ParticleInput>,
 }
+
+/// What a particle's function takes, after the particle.
+pub(super) enum ParticleInput {
+    Value(FunctionInput),
+    /// A track of `ty`s (`size: TrackF32`), its keys if none are given.
+    Track { name: String, ty: Type, default: Option<Vec<Key>> },
+}
+
+/// The types of tracks, as WGSL names them (`content/particles/helpers.wgsl`).
+pub(super) const TRACK_TYPES: [(&str, Type); 4] =
+    [("TrackF32", Type::F32), ("TrackVec2", Type::Vec2), ("TrackVec3", Type::Vec3), ("TrackVec4", Type::Vec4)];
 
 /// Read `text`, the file of the particles' function `name`.
 pub(super) fn parse_particle(name: &str, text: &str) -> Result<ParticleFunction, Vec<GraphError>> {
@@ -140,7 +152,20 @@ pub(super) fn parse_particle(name: &str, text: &str) -> Result<ParticleFunction,
         return Err(one(format!("`{name}` gives a `Particle`: `fn {name}(p: Particle, ..) -> Particle`")));
     }
     let mut errors = Vec::new();
-    let inputs = inputs(&module, function, &outline, 1, &mut errors);
+    let mut inputs = Vec::new();
+    for (i, argument) in function.arguments.iter().enumerate().skip(1) {
+        let named = module.types[argument.ty].name.as_deref();
+        let Some(&(_, ty)) = TRACK_TYPES.iter().find(|(track, _)| Some(*track) == named) else {
+            inputs.extend(input(&module, argument, &outline, i, &mut errors).map(ParticleInput::Value));
+            continue;
+        };
+        let name = argument.name.clone().unwrap_or_default();
+        let default = outline.defaults.get(i).and_then(Option::as_deref).and_then(|written| {
+            let keys = track_default(written).and_then(|keys| super::particles::check_track(&keys, Some(ty)).map(|()| keys));
+            keys.map_err(|why| errors.push(GraphError::file(format!("input `{name}`: its default `{written}`: {why}")))).ok()
+        });
+        inputs.push(ParticleInput::Track { name, ty, default });
+    }
     if !errors.is_empty() {
         return Err(errors);
     }
@@ -155,28 +180,49 @@ fn suffix(text: &str) -> String {
 
 /// `function`'s inputs from argument `first` on.
 fn inputs(module: &naga::Module, function: &naga::Function, outline: &Outline, first: usize, errors: &mut Vec<GraphError>) -> Vec<FunctionInput> {
-    let mut inputs = Vec::new();
-    for (i, argument) in function.arguments.iter().enumerate().skip(first) {
-        let input = argument.name.clone().unwrap_or_default();
-        let Some(ty) = value_type(&module.types[argument.ty].inner) else {
-            errors.push(GraphError::file(format!("input `{input}`: {VALUES}, or a texture_2d<f32>")));
-            continue;
-        };
-        let default = match outline.defaults.get(i).and_then(Option::as_deref) {
-            None => None,
-            Some(written) => match default(written, ty) {
-                Some(default) => Some(default),
-                None => {
-                    errors.push(GraphError::file(format!(
-                        "input `{input}`: its default `{written}` isn't a {ty} (`//= 0.5`, `//= [1.0, 0.0, 0.0]`, or a stage input: `//= world_normal`)"
-                    )));
-                    None
-                }
-            },
-        };
-        inputs.push(FunctionInput { name: input, ty, default });
+    let arguments = function.arguments.iter().enumerate().skip(first);
+    arguments.filter_map(|(i, argument)| input(module, argument, outline, i, errors)).collect()
+}
+
+/// Argument `i` as an input. `None`: of a type that can't be one.
+fn input(module: &naga::Module, argument: &naga::FunctionArgument, outline: &Outline, i: usize, errors: &mut Vec<GraphError>) -> Option<FunctionInput> {
+    let input = argument.name.clone().unwrap_or_default();
+    let Some(ty) = value_type(&module.types[argument.ty].inner) else {
+        errors.push(GraphError::file(format!("input `{input}`: {VALUES}, or a texture_2d<f32>")));
+        return None;
+    };
+    let default = match outline.defaults.get(i).and_then(Option::as_deref) {
+        None => None,
+        Some(written) => match default(written, ty) {
+            Some(default) => Some(default),
+            None => {
+                errors.push(GraphError::file(format!(
+                    "input `{input}`: its default `{written}` isn't a {ty} (`//= 0.5`, `//= [1.0, 0.0, 0.0]`, or a stage input: `//= world_normal`)"
+                )));
+                None
+            }
+        },
+    };
+    Some(FunctionInput { name: input, ty, default })
+}
+
+/// A track's default: its keys, or one value it always has.
+fn track_default(written: &str) -> Result<Vec<Key>, String> {
+    #[derive(serde::Deserialize)]
+    #[serde(untagged)]
+    enum Default {
+        Always(okami_animation::Value),
+        Keys(Vec<Key>),
     }
-    inputs
+    #[derive(serde::Deserialize)]
+    struct Written {
+        x: Default,
+    }
+    match toml::from_str::<Written>(&format!("x = {written}")) {
+        Ok(Written { x: Default::Always(value) }) => Ok(vec![Key::new(0.0, value, Interpolation::default())]),
+        Ok(Written { x: Default::Keys(keys) }) => Ok(keys),
+        Err(_) => Err("a value (`//= 1.0`), or keys (`//= [{ time = 0.0, value = 1.0 }, { time = 1.0, value = 0.0 }]`)".into()),
+    }
 }
 
 /// Read `text`, the file whose function is called `name` (the file's name

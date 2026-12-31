@@ -2998,6 +2998,7 @@ dependencies = [
  "image",
  "ktx2",
  "naga",
+ "okami-animation",
  "okami-block",
  "okami-core",
  "okami-geometry",

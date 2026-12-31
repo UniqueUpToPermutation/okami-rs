@@ -36,6 +36,17 @@
 //!              · animation_edit { edit } · fps { fps } · undo · redo──
 //! ```
 //!
+//! **A particle effect's tracks** too (docs/design/particles.md, *Tracks*),
+//! of the one open in the inspector: over a particle's life, 0% to 100%, so
+//! there's nothing to play and no animation to pick, and tracks are added
+//! from those its functions take. Those edits are made here, in the file's
+//! text (`effect_tracks`), and become changes of the inspector's:
+//!
+//! ```text
+//! extension ──effect { file, output, text, tracks }──▶ Timeline
+//!           ◀──effect_edit { before, after } · undo · redo──
+//! ```
+//!
 //! Changes show at once in the view's copy where they're dragged; the
 //! extension sends the text again once it has them.
 
@@ -45,10 +56,11 @@ use egui::{Align2, Color32, FontId, Pos2, Rect, RichText, Sense, Shape, Stroke, 
 use okami_animation::{Animation, Clip, DEFAULT_FPS, Interpolation, Key, MAIN, Part, Sample, TimelineSettings, Track, Tracks, Value as TrackValue, degrees_near,
     edit::{AnimationEdit, KeyEdit, TrackEdit, TrackEditKind},
 };
-use okami_protocol::scene::{FieldMark, FieldMarks};
+use okami_protocol::{material::InspectedTrack, scene::{FieldMark, FieldMarks}};
 use okami_ui::{icons, spaced};
 use serde::{Deserialize, Serialize};
 
+use crate::effect_tracks;
 use crate::entity::{FieldType, icon_of};
 use crate::history::{self, HistoryRequest};
 
@@ -89,6 +101,15 @@ pub enum TimelineMessage {
         #[serde(default)]
         component_icons: BTreeMap<String, String>,
     },
+    /// A particle effect open in the inspector: its file and output
+    /// (`embers.particles`), the file's text, the tracks its functions take.
+    Effect {
+        file: String,
+        output: String,
+        text: String,
+        #[serde(default)]
+        tracks: Vec<InspectedTrack>,
+    },
     /// No scene editor is open.
     Clear,
     /// Show this animation (the content browser asked).
@@ -109,7 +130,24 @@ pub enum TimelineRequest {
     AnimationEdit { edit: AnimationEdit },
     /// The scene's frame rate (`[timeline] fps`).
     Fps { fps: f32 },
+    /// The effect's file changed.
+    EffectEdit { before: String, after: String },
 }
+
+/// The particle effect shown.
+#[derive(Debug, Clone)]
+struct Effect {
+    output: String,
+    /// Its file's text, the changes made here in it.
+    text: String,
+    /// What its functions take.
+    tracks: Vec<InspectedTrack>,
+    /// The texts made here that haven't come back yet, oldest first.
+    sent: Vec<String>,
+}
+
+/// An effect's ruler counts hundredths of a life.
+const HUNDREDTHS: f32 = 100.0;
 
 /// One `[[track]]` of the file.
 #[derive(Debug, Clone)]
@@ -281,8 +319,10 @@ impl Step {
             Step::Frames(frames) => (n * frames) as f32 / fps,
         }
     }
-    fn label(self, n: i64) -> String {
+    /// `life`: a particle's, in hundredths.
+    fn label(self, n: i64, life: bool) -> String {
         match self {
+            _ if life => format!("{}%", trim(self.time(n, HUNDREDTHS) * HUNDREDTHS)),
             Step::Seconds(s) => seconds(n as f32 * s),
             Step::Frames(frames) => format!("{}f", n * frames),
         }
@@ -348,6 +388,8 @@ struct KeyDrag {
 pub struct TimelineApp {
     /// The scene's file name, and its tracks' rows (none: no scene editor).
     file: Option<String>,
+    /// It's a particle effect's file, not a scene.
+    effect: Option<Effect>,
     rows: Vec<Row>,
     /// The scene's animations, each with its rows and length.
     clips: Vec<Clip>,
@@ -390,6 +432,7 @@ impl Default for TimelineApp {
     fn default() -> Self {
         Self {
             file: None,
+            effect: None,
             rows: Vec::new(),
             clips: Vec::new(),
             fps: DEFAULT_FPS,
@@ -431,14 +474,9 @@ impl TimelineApp {
                 self.marks = marks;
                 self.entity_icons = entity_icons;
                 self.component_icons = component_icons;
-                let new_file = self.file.as_ref() != Some(&file);
+                let new_file = self.effect.take().is_some() || self.file.as_ref() != Some(&file);
                 if new_file {
-                    self.track = None;
-                    self.key = None;
-                    self.reselect = None;
-                    self.closed.clear();
-                    self.playing = false;
-                    self.fit = true;
+                    self.new_file();
                 }
                 if !self.playing && time.is_finite() {
                     self.time = time.max(0.0);
@@ -464,6 +502,7 @@ impl TimelineApp {
                 }
                 self.settle_selection();
             }
+            TimelineMessage::Effect { file, output, text, tracks } => self.receive_effect(file, output, text, tracks),
             TimelineMessage::Clear => {
                 *self = Self { window: self.window, names_width: self.names_width, snap: self.snap, ..Self::default() }
             }
@@ -474,6 +513,95 @@ impl TimelineApp {
             }
             TimelineMessage::Unknown => {}
         }
+    }
+
+    /// What's selected and closed was another file's.
+    fn new_file(&mut self) {
+        self.track = None;
+        self.key = None;
+        self.reselect = None;
+        self.drag = None;
+        self.closed.clear();
+        self.playing = false;
+        self.fit = true;
+    }
+
+    fn receive_effect(&mut self, file: String, output: String, text: String, tracks: Vec<InspectedTrack>) {
+        let same = self.file.as_ref() == Some(&file) && self.effect.as_ref().is_some_and(|e| e.output == output);
+        match &mut self.effect {
+            Some(effect) if same => {
+                effect.tracks = tracks;
+                // One of the changes made here, with later ones on their way.
+                if effect.sent.first() == Some(&text) {
+                    effect.sent.remove(0);
+                    if !effect.sent.is_empty() {
+                        return;
+                    }
+                } else if effect.text == text || effect.sent.contains(&text) {
+                    return;
+                }
+                effect.sent.clear();
+                effect.text = text;
+            }
+            _ => {
+                self.new_file();
+                self.time = 0.0;
+                self.file = Some(file);
+                self.animation = MAIN.to_owned();
+                self.marks = FieldMarks::new();
+                self.fps = HUNDREDTHS;
+                self.effect = Some(Effect { output, text, tracks, sent: Vec::new() });
+            }
+        }
+        self.read_effect();
+    }
+
+    /// The rows, from the effect's text.
+    fn read_effect(&mut self) {
+        let Some(effect) = &self.effect else { return };
+        match effect_tracks::read(&effect.text, &effect.output) {
+            Ok(tracks) => {
+                let row = |(name, track)| Row { animation: MAIN.to_owned(), entity: effect.output.clone(), field: format!("life.{name}"), track };
+                self.rows = tracks.into_iter().map(row).collect();
+                self.error = None;
+            }
+            Err(error) => self.error = Some(error),
+        }
+        let life = Animation { length: Some(1.0), ..Animation::new(MAIN) };
+        self.clips = vec![Clip { animation: life, tracks: (0..self.rows.len()).collect(), length: 1.0 }];
+        self.settle_selection();
+    }
+
+    /// Change the keys of the effect's track `name`, in its file's text.
+    fn change_effect(&mut self, name: &str, change: impl FnOnce(&mut Vec<Key>)) {
+        let Some(effect) = &mut self.effect else { return };
+        match effect_tracks::edit(&effect.text, &effect.output, name, change) {
+            Ok(after) if after == effect.text => {}
+            Ok(after) => {
+                let before = std::mem::replace(&mut effect.text, after.clone());
+                effect.sent.push(after.clone());
+                self.post(&TimelineRequest::EffectEdit { before, after });
+                self.read_effect();
+            }
+            Err(error) => self.error = Some(error),
+        }
+    }
+
+    /// `kind` of one of the effect's tracks.
+    fn edit_effect(&mut self, name: &str, kind: TrackEditKind) {
+        self.change_effect(name, |keys| match kind {
+            TrackEditKind::DeleteTrack => keys.clear(),
+            TrackEditKind::DeleteKey { key } if key < keys.len() => _ = keys.remove(key),
+            TrackEditKind::SetKey { key, time, value, interpolation, .. } if key < keys.len() => {
+                // Moved onto another key, it takes that one's place: it's last.
+                let mut key = keys.remove(key);
+                key.time = time.unwrap_or(key.time).clamp(0.0, 1.0);
+                key.value = value.or(key.value);
+                key.interpolation = interpolation.unwrap_or(key.interpolation);
+                keys.push(key);
+            }
+            _ => {}
+        });
     }
 
     pub fn take_outgoing(&mut self) -> Vec<String> {
@@ -530,9 +658,12 @@ impl TimelineApp {
     }
 
     fn set_time(&mut self, seconds: f32) {
-        let seconds = seconds.max(0.0);
+        let seconds = seconds.clamp(0.0, self.latest());
         if seconds != self.time {
             self.time = seconds;
+            if self.effect.is_some() {
+                return; // no one time: each particle is at its own
+            }
             self.post(&TimelineRequest::Time { seconds, animation: self.animation.clone() });
         }
     }
@@ -540,6 +671,11 @@ impl TimelineApp {
     /// Ask for `kind` on track `track`.
     fn edit(&mut self, track: usize, kind: TrackEditKind) {
         let Some(row) = self.rows.get(track) else { return };
+        if self.effect.is_some() {
+            let name = parts_of(&row.field).1.unwrap_or_default().to_owned();
+            self.edit_effect(&name, kind);
+            return;
+        }
         let edit = TrackEdit { kind, track, entity: row.entity.clone(), field: row.field.clone() };
         self.post(&TimelineRequest::TrackEdit { edit });
     }
@@ -594,6 +730,14 @@ impl TimelineApp {
         let Some(row) = self.rows.get(track) else { return };
         let Ok(t) = &row.track else { return };
         let Some((_, field, value)) = self.keyable_at(t, time).into_iter().next() else { return };
+        if self.effect.is_some() {
+            let name = parts_of(&field).1.unwrap_or_default().to_owned();
+            let before = t.keys.iter().rev().find(|k| k.time <= time).or(t.keys.first());
+            let key = Key::new(time.clamp(0.0, 1.0), value, before.map_or(Interpolation::default(), |k| k.interpolation));
+            self.reselect = Some((track, key.time));
+            self.change_effect(&name, |keys| keys.push(key));
+            return;
+        }
         let request = TimelineRequest::Key { edit: KeyEdit { animation: row.animation.clone(), entity: row.entity.clone(), field, time, value } };
         self.post(&request);
     }
@@ -601,7 +745,17 @@ impl TimelineApp {
     /// `t` on the frame grid when snapping (`invert`: Shift held), else to
     /// the millisecond.
     fn snap(&self, t: f32, invert: bool) -> f32 {
-        snap(t, self.fps, self.snap != invert)
+        snap(t, self.fps, self.snap != invert).min(self.latest())
+    }
+
+    /// The latest a key can be: an effect's, at the end of a life.
+    fn latest(&self) -> f32 {
+        if self.effect.is_some() { 1.0 } else { f32::MAX }
+    }
+
+    /// A time as the bars' fields write it.
+    fn unit(&self) -> &'static str {
+        if self.effect.is_some() { "" } else { " s" }
     }
 
     /// The animation's length (seconds; none or 0: at least 1 shown).
@@ -618,16 +772,23 @@ impl TimelineApp {
         }
         egui::CentralPanel::default().show(ui, |ui| {
             if self.file.is_none() {
-                ui.weak("Open a scene (a .scene.toml) to see its animations.");
+                ui.weak("Open a scene (a .scene.toml) to see its animations, or a particle effect to see its tracks.");
                 return;
             }
             self.play(ui);
             self.keys_pressed(ui);
-            self.animation_bar(ui);
+            match self.effect.is_some() {
+                true => self.effect_bar(ui),
+                false => self.animation_bar(ui),
+            }
             self.toolbar(ui);
             ui.separator();
             if let Some(error) = &self.error {
                 ui.colored_label(ui.visuals().warn_fg_color, format!("{} {error}", icons::WARNING));
+            }
+            if self.effect.is_some() && self.rows.is_empty() {
+                ui.weak("No tracks yet: add one the effect's functions take.");
+                return;
             }
             if !self.rows.iter().any(|r| r.animation == self.animation) {
                 ui.weak(format!(
@@ -643,6 +804,9 @@ impl TimelineApp {
     /// Play or pause; played at the end of one that doesn't loop: again
     /// from the start.
     fn toggle_play(&mut self) {
+        if self.effect.is_some() {
+            return;
+        }
         if !self.playing && let Some(clip) = self.clip()
             && !clip.animation.looping
             && self.time >= clip.length
@@ -702,6 +866,42 @@ impl TimelineApp {
             self.edit(track, TrackEditKind::DeleteKey { key });
             self.key = None;
         }
+    }
+
+    /// The effect: its name, tracks to add, snapping.
+    fn effect_bar(&mut self, ui: &mut Ui) {
+        let Some(effect) = &self.effect else { return };
+        let taken = |name: &str| self.rows.iter().any(|r| parts_of(&r.field).1 == Some(name));
+        let offered: Vec<InspectedTrack> = effect.tracks.iter().filter(|t| !taken(&t.name)).cloned().collect();
+        let output = effect.output.clone();
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(output).strong()).on_hover_text("The particle effect open in the inspector");
+            ui.weak("over a particle's life");
+            ui.separator();
+            let mut added = None;
+            ui.add_enabled_ui(!offered.is_empty(), |ui| {
+                let menu = ui.menu_button(format!("{} Track", icons::ADD), |ui| {
+                    for track in &offered {
+                        if ui.button(format!("{}  ·  {}", track.name, track.ty)).clicked() {
+                            added = Some(track.clone());
+                            ui.close();
+                        }
+                    }
+                });
+                menu.response.on_hover_text("Key one of the tracks its functions take").on_disabled_hover_text(
+                    "Every track its functions take is here. A function takes one as an input (`size: TrackF32`) and samples it: \
+                     `okami_track_f32(size, okami_life(p))`",
+                );
+            });
+            if let Some(track) = added {
+                self.change_effect(&track.name, |keys| *keys = track.keys);
+                self.track = self.rows.iter().position(|r| parts_of(&r.field).1 == Some(track.name.as_str()));
+                self.key = None;
+            }
+            ui.separator();
+            let tip = "Snap keys and the playhead to hundredths of a life. Shift while dragging: the other way";
+            ui.toggle_value(&mut self.snap, format!("{} Snap", icon("magnet", '⌗'))).on_hover_text(tip);
+        });
     }
 
     /// The animation: picked, added, renamed, deleted; its length, loop and
@@ -819,16 +1019,18 @@ impl TimelineApp {
             }
             let (glyph, tip) =
                 if self.playing { (icon("debug-pause", '⏸'), "Pause (Space)") } else { (icon("play", '▶'), "Play (Space)") };
-            if ui.button(glyph.to_string()).on_hover_text(tip).clicked() {
+            if self.effect.is_none() && ui.button(glyph.to_string()).on_hover_text(tip).clicked() {
                 self.toggle_play();
             }
             let mut t = self.time;
-            let drag = egui::DragValue::new(&mut t).speed(0.01).range(0.0..=f32::MAX).max_decimals(3).suffix(" s");
+            let drag = egui::DragValue::new(&mut t).speed(0.01).range(0.0..=self.latest()).max_decimals(3).suffix(self.unit());
             if steady(ui, "00.000 s", drag).on_hover_text("The playhead").changed() {
                 self.set_time(t);
             }
-            let frame = egui::Label::new(RichText::new(format!("frame {}", (self.time * self.fps).round() as i64)).weak());
-            steady(ui, "frame 0000", frame).on_hover_text("←/→: a frame back or on");
+            if self.effect.is_none() {
+                let frame = egui::Label::new(RichText::new(format!("frame {}", (self.time * self.fps).round() as i64)).weak());
+                steady(ui, "frame 0000", frame).on_hover_text("←/→: a frame back or on");
+            }
             if ui.button(icon("screen-full", '⛶').to_string()).on_hover_text("Fit the animation in view").clicked() {
                 self.fit = true;
             }
@@ -854,10 +1056,12 @@ impl TimelineApp {
             return;
         };
         let Some(key) = self.selected_track().and_then(|t| t.keys.get(k)).copied() else { return };
-        ui.label(RichText::new(&self.rows[track].field).strong());
+        let field = &self.rows[track].field;
+        let field = if self.effect.is_some() { parts_of(field).1.unwrap_or(field) } else { field };
+        ui.label(RichText::new(field).strong());
         let mut time = key.time;
         let response =
-            steady(ui, "00.000 s", egui::DragValue::new(&mut time).speed(0.01).range(0.0..=f32::MAX).max_decimals(3).suffix(" s"));
+            steady(ui, "00.000 s", egui::DragValue::new(&mut time).speed(0.01).range(0.0..=self.latest()).max_decimals(3).suffix(self.unit()));
         if response.changed() {
             self.set_key_local(track, k, |key| key.time = time);
         }
@@ -1030,6 +1234,9 @@ impl TimelineApp {
     /// left out.
     fn lines(&self) -> Vec<Line> {
         let shown: Vec<usize> = (0..self.rows.len()).filter(|&i| self.rows[i].animation == self.animation).collect();
+        if self.effect.is_some() {
+            return shown.into_iter().map(Line::Track).collect();
+        }
         let component = |i: usize| parts_of(&self.rows[i].field).0;
         let mut lines = Vec::new();
         let mut entities: Vec<&str> = Vec::new();
@@ -1173,7 +1380,7 @@ impl TimelineApp {
             painter.text(
                 pos2(x + 3.0, ruler.center().y - 2.0),
                 Align2::LEFT_CENTER,
-                step.label(n),
+                step.label(n, self.effect.is_some()),
                 FontId::proportional(11.0),
                 visuals.weak_text_color(),
             );
@@ -1235,7 +1442,11 @@ impl TimelineApp {
             // Under its component; one that's all one track, beside the others' names.
             let (_, field) = parts_of(&row.field);
             let name = field.map_or_else(|| spaced(&row.field), str::to_owned);
-            let indent = if field.is_some() { 2.0 * INDENT } else { INDENT };
+            let indent = match field {
+                _ if self.effect.is_some() => 0.0,
+                Some(_) => 2.0 * INDENT,
+                None => INDENT,
+            };
             ui.add_space(NAME - 4.0 + indent);
             // Its icon: what's wrong, a component's own, else the field's type's.
             let (glyph, size, color) = match &row.track {
@@ -1350,10 +1561,12 @@ impl TimelineApp {
                 self.reselect = Some((i, drag.time));
                 self.edit(i, TrackEditKind::SetKey { key: k, time: Some(drag.time), value: None, part: None, interpolation: None });
             }
+            let when = match self.effect.is_some() {
+                true => format!("{}% of its life", trim(time * HUNDREDTHS)),
+                false => format!("{} (frame {})", seconds(time), trim(time * self.fps)),
+            };
             let response = response.on_hover_text(format!(
-                "{} (frame {}) · {} · {}",
-                seconds(time),
-                trim(time * self.fps),
+                "{when} · {} · {}",
                 key.interpolation.word(),
                 key_text(key)
             ));
@@ -1777,8 +1990,8 @@ keys = [{ time = 1, value = 3 }, { time = 0.5, value = 1 }]
         assert_eq!([step(224.0, 30.0), step(300.0, 30.0)], [Step::Frames(10), Step::Frames(6)]);
         // Not a whole number of frames a second; a frame a second.
         assert_eq!([step(240.0, 23.976), step(4000.0, 1.0)], [Step::Frames(10), Step::Seconds(1.0)]);
-        assert_eq!((Step::Frames(12).label(3), Step::Frames(12).time(3, 24.0)), ("36f".into(), 1.5));
-        assert_eq!(Step::Seconds(2.0).label(3), "6s");
+        assert_eq!((Step::Frames(12).label(3, false), Step::Frames(12).time(3, 24.0)), ("36f".into(), 1.5));
+        assert_eq!(Step::Seconds(2.0).label(3, false), "6s");
     }
 
     #[test]
@@ -1979,5 +2192,69 @@ keys = [{ time = 1, value = 3 }, { time = 0.5, value = 1 }]
         app.outgoing.clear();
         click(&mut app, Some((delete, egui::PointerButton::Primary)), "Delete track");
         assert!(app.outgoing.iter().any(|m| m.contains("delete_track")), "{:?}", app.outgoing);
+    }
+
+    const EMBERS: &str = "[generators.embers.outputs.particles]\nop = \"particles\"\n\n[generators.embers.outputs.particles.tracks]\nsize = [{ time = 0, value = 0 }, { time = 0.5, value = 2 }]\n";
+
+    fn effect(text: &str) -> String {
+        let keys = serde_json::json!([{ "time": 0.0, "value": [1, 1, 1, 1] }, { "time": 1.0, "value": [1, 1, 1, 0] }]);
+        let tracks = serde_json::json!([{ "name": "size", "ty": "f32", "keys": [] }, { "name": "color", "ty": "vec4", "keys": keys }]);
+        serde_json::json!({ "type": "effect", "file": "embers.particles.toml", "output": "embers.particles", "text": text, "tracks": tracks }).to_string()
+    }
+
+    /// The last change made to the effect's text: its text after.
+    fn edited(app: &mut TimelineApp) -> String {
+        let sent = app.take_outgoing();
+        let last: serde_json::Value = serde_json::from_str(sent.last().expect("an edit")).unwrap();
+        assert_eq!(last["type"], "effect_edit");
+        last["after"].as_str().unwrap().to_owned()
+    }
+
+    #[test]
+    fn an_effects_tracks_are_edited_in_its_text() {
+        let mut app = TimelineApp::new();
+        app.receive(&scene(SCENE, 3.0));
+        app.receive(&effect(EMBERS));
+        assert_eq!((app.lines(), app.length(), app.time), (vec![Line::Track(0)], 1.0, 0.0));
+        app.take_outgoing();
+
+        // The playhead stays here, within a life.
+        app.set_time(4.0);
+        assert_eq!((app.time, app.take_outgoing().len()), (1.0, 0));
+        app.key_at(0, 1.0);
+        let one = edited(&mut app);
+        assert!(one.contains("{ time = 1.0, value = 2.0 }"), "{one}");
+        assert_eq!(app.key, Some(2), "the new key is selected");
+        app.edit(0, TrackEditKind::SetKey { key: 1, time: Some(0.25), value: Some(TrackValue::number(3.0)), part: None, interpolation: Some(Interpolation::Linear) });
+        let two = edited(&mut app);
+        assert!(two.contains("{ time = 0.25, value = 3.0, interpolation = \"linear\" }"), "{two}");
+
+        // The first change comes back after the second was made: not undone.
+        app.receive(&effect(&one));
+        assert_eq!(app.rows[0].track.as_ref().unwrap().keys[1].time, 0.25);
+        app.receive(&effect(&two));
+        // An undo is.
+        app.receive(&effect(&one));
+        assert_eq!(app.rows[0].track.as_ref().unwrap().keys[1].time, 0.5);
+
+        app.edit(0, TrackEditKind::DeleteTrack);
+        assert!(!edited(&mut app).contains("tracks"));
+        // Back to the scene: its own animation and rows.
+        app.receive(&scene(SCENE, 3.0));
+        assert!(app.effect.is_none() && app.rows.len() == 2);
+        assert_eq!((app.time, app.fps), (3.0, 10.0));
+    }
+
+    #[test]
+    fn an_effect_is_drawn_with_colours_as_gradients() {
+        let mut app = TimelineApp::new();
+        app.receive(&effect(EMBERS));
+        frame(&mut app, egui::RawInput::default());
+        app.change_effect("color", |keys| keys.push(Key::new(0.0, TrackValue::vector(&[1.0, 0.5, 0.0, 1.0]).unwrap(), Interpolation::Linear)));
+        let track = app.rows[1].track.as_ref().unwrap();
+        assert_eq!(graph(track, app.clip(), &app.marks), Some(Graph::Gradient));
+        assert_eq!(graph(app.rows[0].track.as_ref().unwrap(), app.clip(), &app.marks), Some(Graph::Curve { min: 0.0, max: 2.0 }));
+        frame(&mut app, egui::RawInput::default());
+        assert_eq!(Step::Frames(20).label(2, true), "40%");
     }
 }

@@ -38,6 +38,8 @@ pub struct MaterialInspection {
     pub blend: String,
     pub double_sided: bool,
     pub parameters: Vec<InspectedParameter>,
+    /// Of particles: the tracks their functions take (docs/design/particles.md).
+    pub tracks: Vec<InspectedTrack>,
     /// The graph as written; `None` when the file didn't parse.
     pub graph: Option<InspectedGraph>,
     /// The functions it calls, directly or not, each once, by path.
@@ -52,6 +54,17 @@ pub struct MaterialInspection {
     /// function's), stepped once. Each of `graph`'s nodes names its block
     /// ([`InspectedNode::block`]). `None` when the file didn't parse.
     pub blocks: Option<crate::EngineGraph>,
+}
+
+/// A track a particles' function takes.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct InspectedTrack {
+    pub name: String,
+    /// `"f32"`, `"vec3"`, ...
+    pub ty: String,
+    /// What it plays while the effect gives it none.
+    pub keys: Vec<okami_animation::Key>,
 }
 
 /// One output of a generator file.

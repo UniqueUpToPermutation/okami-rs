@@ -5018,3 +5018,14 @@ The owner asked for a second depth buffer, so fog works with a weapon's layer
   on the CPU.
 - **Not a second `post`** before the weapon (O4), which would leave weapons out
   of the fog altogether; it may still come for effects that should.
+
+## 2026-12-31: Particles sample tracks keyed in the Timeline
+
+- **Owner:** particles take "an animated float/vec", given to the compute shader, sampled "at each particle's life time", and opened
+  in the Timeline. ([particles](../design/particles.md), *Tracks*.)
+- Agent's choices, the format's: tracks are the effect's, in its `particles` output, over 0 to 1 of a life; a function takes one by
+  type (`TrackF32`) and samples it when it likes, instead of the engine setting size and colour itself.
+- **Cubics worked out in the shader, not a table of samples**: exact, small (80 bytes a key), and jumps stay jumps.
+- **The Timeline edits the file's text itself** for an effect: no helper holds a generator file, as one does a scene. The changes are
+  the inspector's own, so there's one undo for the file.
+- **The Timeline follows the editor in front**, as it does between scenes, rather than having a picker.
