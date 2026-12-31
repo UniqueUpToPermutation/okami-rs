@@ -165,8 +165,8 @@ mod tests {
         let (land, posts) = (h.example().land, h.example().posts.clone());
         assert_eq!(h.pick(320, 300, 0).entity, Some(land));
         assert_eq!(h.pick(320, 10, 0).entity, None);
-        // The post in front of the picture's left.
-        let post = h.pick(116, 288, 0).entity.expect("a post");
+        // The post in the middle of the picture.
+        let post = h.pick(380, 152, 0).entity.expect("a post");
         assert!(posts.contains(&post));
     }
 

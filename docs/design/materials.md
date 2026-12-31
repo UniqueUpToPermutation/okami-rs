@@ -566,17 +566,20 @@ pub fn checker(#[default(uv)] uv: Vec2, #[default([8.0, 8.0])] cells: Vec2) -> f
   returning one value; a struct of the module's gives an output per field.
 - **A small part of Rust**: `let`, `let mut`, `if`, `for` over a fixed
   range (each step written out, see §2.4 on loops), vectors, swizzles
-  (`v.xy()`), calls. A macro sees no types, so the maths is
+  (`v.xy()`), calls, and on a `u32` `^`, `>>`, `wrapping_add` and
+  `wrapping_mul` (`bits(x)`: a number's). A macro sees no types, so the maths is
   `functions::math`'s, with WGSL's names *and* types: what Rust accepts
   there, WGSL does. Anything else is a compile error at its line.
 - **Not a project's own** (yet): content is built by a program without the
   game's code. Those are WGSL or graphs.
 - **The same numbers on both** is a test (okami-visual
-  `tests/shading.rs`): every function at 64 points. But for `hash` and
-  what's made of it: it multiplies a sine by 43758, so a last bit that
-  differs is another number, and a pattern may differ between a baked
-  texture and a material (as it did as a graph). GPUs' sines differ, so
-  the test checks a hash against the sine of the GPU it runs on.
+  `tests/shading.rs`): every function at 64 points.
+- **`hash` is made of whole numbers** (PCG2D, on the bits of its point;
+  2026-12-31), so noise is the same on every GPU and in baked textures. It
+  was a sine times 43758, and GPUs' sines differ by enough to make other
+  noise of it: write no hash that way in a project's WGSL either. Only a
+  point that's itself the same is hashed the same: whole numbers (a cell)
+  are, a computed `uv` may differ in its last bit.
 - Its variables can be seen where a material calls it (§2.6), not where a
   texture does.
 

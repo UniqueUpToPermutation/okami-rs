@@ -5319,3 +5319,13 @@ entity it's about, its state its own fields instead of a component beside it.
 - **Owner:** "replace bottom view with front view", and the wireframe icon is "not clear enough". The front is +Z, as a CSG box's
   face called `front` is: X to the right, Y up. What's dropped there lands level with the middle of the view, as from the side.
 - **The icon** was a globe, which reads as "web": now a ball of triangles.
+
+## 2026-12-31: Noise hashes whole numbers, not a sine
+
+- CI drew the terrain example 3% apart from its golden image on Windows and on its Mac: `hash` was `fract(sin(..) * 43758.5)`, and a sine
+  0.0004 off (Direct3D allows 0.0008) is another number altogether, so the material's noise was another on each GPU.
+- **Owner:** replace it for the whole engine, rather than bake that one material's noise. Now PCG2D (Jarzynski and Olano, 2020) on the
+  bits of the point's two numbers. All noise looks as it did but has another pattern; both terrain golden images are new, and
+  okami-visual's hills, made of `fbm`, are other hills.
+- **Not a hash of `fract`s** (Hoskins'), first tried: Metal may fuse a multiply and an add, and what that rounds differently grows too.
+- `#[material_functions]` takes a little more Rust for it: `^`, `>>`, `wrapping_add`, `wrapping_mul`, `bits(x)`.

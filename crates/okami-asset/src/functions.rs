@@ -7,7 +7,8 @@
 //! In such a module: functions (`pub`: a material's to call; others help),
 //! structs (a function returning one has an output per field), constants.
 //! In a function: `let`, `let mut`, `if`, `for i in 0..5` (a shader gets
-//! each step written out), numbers and vectors, swizzles (`v.xy()`), and
+//! each step written out), numbers and vectors, swizzles (`v.xy()`), a
+//! `u32`'s `^`, `^=`, `>>`, `wrapping_add` and `wrapping_mul`, and
 //! the maths of [`math`], named and typed as WGSL's. Anything else is an error where it's
 //! written. An `if` used as a value computes both its sides in a shader.
 //!
@@ -175,11 +176,18 @@ pub mod engine {
         mix(high, low, step(color, Vec3::splat(0.0031308)))
     }
 
+    /// What `hash2` starts from: a number's bits, 0 and -0 the same.
+    fn seed(x: f32) -> u32 {
+        let bits = if x == 0.0 { 0u32 } else { bits(x) };
+        // A whole number's lower bits are all 0.
+        bits ^ (bits >> 16u32)
+    }
+
     /// A number 0..1 that looks random, the same for the same point: what noise
-    /// is made of. The big numbers only scramble; any will do.
+    /// is made of.
     #[output(hash)]
     pub fn hash(p: Vec2) -> f32 {
-        fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.547)
+        hash2(p).x
     }
 
     /// Two pseudo-random numbers in 0..1 from a 2D point: the same point always
@@ -187,8 +195,20 @@ pub mod engine {
     /// a random colour per tile).
     #[output(hash)]
     pub fn hash2(p: Vec2) -> Vec2 {
-        let d = vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)));
-        fract(sin(d) * 43758.547)
+        // Whole numbers only (PCG2D: Jarzynski and Olano, "Hash Functions for
+        // GPU Rendering", 2020): every GPU makes the same of them.
+        let mut x = seed(p.x).wrapping_mul(1664525u32).wrapping_add(1013904223u32);
+        let mut y = seed(p.y).wrapping_mul(1664525u32).wrapping_add(1013904223u32);
+        x = x.wrapping_add(y.wrapping_mul(1664525u32));
+        y = y.wrapping_add(x.wrapping_mul(1664525u32));
+        x ^= x >> 16u32;
+        y ^= y >> 16u32;
+        x = x.wrapping_add(y.wrapping_mul(1664525u32));
+        y = y.wrapping_add(x.wrapping_mul(1664525u32));
+        x ^= x >> 16u32;
+        y ^= y >> 16u32;
+        // The upper 24 bits, as many as a number holds, over 2^24.
+        vec2((x >> 8u32) as f32, (y >> 8u32) as f32) * 5.9604645e-8
     }
 
     pub struct Noise {

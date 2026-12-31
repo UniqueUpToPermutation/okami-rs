@@ -87,8 +87,10 @@ fn expand(mut module: ItemMod) -> syn::Result<Tokens> {
         // What it uses, through others too, in the module's order.
         let mut needed = vec![name.to_string()];
         let mut next = 0;
-        while let Some(part) = needed.get(next).and_then(|n| parts.iter().find(|p| p.name == *n)) {
-            needed.extend(part.uses.iter().filter(|u| !needed.contains(u)).cloned().collect::<Vec<_>>());
+        while let Some(name) = needed.get(next) {
+            // (Not a part: a type of WGSL's own, `Vec2`.)
+            let uses = parts.iter().find(|p| p.name == *name).map_or(&[][..], |p| &p.uses);
+            needed.extend(uses.iter().filter(|u| !needed.contains(u)).cloned().collect::<Vec<_>>());
             next += 1;
         }
         let needed = || parts.iter().filter(|p| needed.contains(&p.name));
