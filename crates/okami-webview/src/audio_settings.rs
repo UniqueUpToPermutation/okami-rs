@@ -324,6 +324,11 @@ impl AudioPage {
     fn bus_ui(&mut self, ui: &mut Ui, audio: &Audio, bus: &Bus, change: &mut Option<Change>) {
         let name = &bus.name;
         ui.horizontal(|ui| {
+            // A mixer's faders; the speakers for what they play.
+            let icon = if name == MASTER { "unmute" } else { "settings" };
+            if let Some(icon) = icons::by_name(icon) {
+                ui.label(icon.to_string());
+            }
             ui.strong(name);
             if name == MASTER {
                 ui.weak("what the speakers play");
@@ -492,6 +497,11 @@ output = "world"
         let inline = change("buses = { a = { volume_db = 2.0 } }\n", Change::AddBus("b".into()));
         assert_eq!(read(&inline).buses.iter().map(|b| b.volume_db).collect::<Vec<_>>(), [2.0, 0.0, 0.0], "{inline}");
         assert!(bus_name_problem("master", &read("")).is_some() && bus_name_problem("a b", &read("")).is_some());
+    }
+
+    #[test]
+    fn the_buses_icons_are_in_the_font() {
+        assert!(["unmute", "settings"].iter().all(|name| icons::by_name(name).is_some()));
     }
 
     /// This table of filters is the audio engine's.
