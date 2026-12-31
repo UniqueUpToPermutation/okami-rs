@@ -1,7 +1,8 @@
 [generators.ground]
 # A terrain's: grass where it's flat, rock where it's steep, snow high up,
 # all broken up by noise; lit by the scene's lights and its ambient light.
-# (okami-visual's `terrain` example draws with the same.)
+# (okami-visual's `terrain` example draws with the same, but for its noise:
+# terrain/ground_noise.wgsl is the same on every GPU.)
 
 [generators.ground.parameters]
 grass = { type = "vec3", default = [0.16, 0.27, 0.07] }
@@ -11,8 +12,8 @@ snow_line = { type = "f32", default = 95.0 }   # how high the snow begins
 
 [generators.ground.nodes]
 at      = { op = "vec2", x = "world_position.x", y = "world_position.z" }
-broad   = { op = "engine:functions/fbm", p = { op = "mul", a = "at", b = 0.02 } }
-fine    = { op = "engine:functions/fbm", p = { op = "mul", a = "at", b = 0.6 } }
+broad   = { op = "terrain/ground_noise", p = { op = "mul", a = "at", b = 0.02 } }
+fine    = { op = "terrain/ground_noise", p = { op = "mul", a = "at", b = 0.6 } }
 steep   = { op = "smoothstep", low = 0.12, high = 0.3, x = { op = "add", a = { op = "sub", a = 1.0, b = "world_normal.y" }, b = { op = "mul", a = "fine.gradient", b = 0.08 } } }
 high    = { op = "smoothstep", low = 0.0, high = 25.0, x = { op = "add", a = { op = "sub", a = "world_position.y", b = "snow_line" }, b = { op = "mul", a = "broad.gradient", b = 40.0 } } }
 bare    = { op = "mix", a = "grass", b = "rock", t = "steep" }

@@ -5319,3 +5319,18 @@ entity it's about, its state its own fields instead of a component beside it.
 - **Owner:** "replace bottom view with front view", and the wireframe icon is "not clear enough". The front is +Z, as a CSG box's
   face called `front` is: X to the right, Y up. What's dropped there lands level with the middle of the view, as from the side.
 - **The icon** was a globe, which reads as "web": now a ball of triangles.
+
+## 2026-12-31: The terrain example's noise is its own, the same on every GPU
+
+`terrain`'s golden image failed CI on Windows and macOS (3% of the pixels, 2%
+allowed). The engine's `hash` multiplies a sine by 43758, so what a GPU's `sin`
+gets wrong in its last digits changes the number wholly, and with it where snow
+and rock begin.
+
+- **The example has a noise of its own** (`terrain/ground_noise.wgsl`): fbm on
+  a hash of whole numbers, which are exact everywhere. Not baked to a texture:
+  it would repeat across the ground.
+- **The engine's hash stays as it is.** Another one would change every noise, in
+  the games too. Until then a material that computes `noise`, `fbm` or
+  `voronoi` per pixel differs a little from GPU to GPU; a baked texture doesn't.
+- The golden image was made again with it, by Mesa's software renderer.
