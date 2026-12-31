@@ -80,12 +80,13 @@ impl TerrainUniform {
 }
 
 /// Gets the scene's ground ready to draw, once a frame, for every pass that
-/// draws it: which patches of each terrain a camera sees, and how fine.
+/// draws it: which patches of each terrain a camera (or a shadow map) sees, and how fine.
 ///
-/// The scene's [`Terrain`](super::Terrain)s: for each camera that sees one
+/// The scene's [`Terrain`](super::Terrain)s: for each frustum that sees one
 /// ([`Visible`](crate::Visible)), its quadtree walked from the whole down
-/// (docs/design/terrain.md §2): what's outside the camera's frustum is left
-/// out, what's near the camera is split into finer patches. Each patch is
+/// (docs/design/terrain.md §2): what's outside the frustum is left
+/// out, what's near the camera is split into finer patches (a shadow map's as
+/// for its view's camera: the ground casts shadows as it's drawn). Each patch is
 /// one instance of the same flat grid; the vertex shader lays it over the
 /// heightmap. Listed as draws for the passes (output `list`, linked by
 /// [`TerrainRenderer`](super::TerrainRenderer)). A terrain whose heightmap
@@ -172,7 +173,7 @@ impl Block for TerrainPrep {
         let visible = io.read(self.visible);
         for (entity, (terrain, transform, values)) in terrains.iter() {
             let seen = visible.mask(entity);
-            if seen & frame.camera_frustums() == 0 {
+            if seen & frame.all_frustums() == 0 {
                 continue;
             }
             let material_key = terrain.material.key();
@@ -187,10 +188,14 @@ impl Block for TerrainPrep {
             let ground = terrain.ground(transform.map_or(Mat4::IDENTITY, |w| w.matrix()));
             let values = values.as_ref().map_or(&[][..], |v| &v.0[..]);
             let key = BatchKey { blended: false, shader: material.shader, material: material_key, mesh: entity };
-            for f in frame.cameras().filter(|f| seen & (1 << f) != 0) {
+            for f in (0..frame.frustums.len()).filter(|f| seen & (1 << f) != 0) {
                 let camera = &frame.frustums[f];
-                // The camera's own place, whatever it's culled from.
-                let Some(eye) = ground.eye(&heights.tree, camera.to_view.inverse().transform_point3(Vec3::ZERO)) else { continue };
+                // Its own place, whatever it's culled from; for a shadow map,
+                // the camera's that sees the shadows, so that what casts them is
+                // the ground drawn, vertex for vertex, not one that sticks out
+                // of it here and there.
+                let from = if camera.cascade.is_some() { frame.seen_from(camera.view, seen) } else { camera };
+                let Some(eye) = ground.eye(&heights.tree, from.to_view.inverse().transform_point3(Vec3::ZERO)) else { continue };
                 self.patches.clear();
                 let frustum = frame.visibility.cull.then_some(&camera.frustum);
                 select(&heights.tree, &ground, eye, terrain.detail, frustum, &mut self.patches);

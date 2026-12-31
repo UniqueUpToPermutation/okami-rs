@@ -62,6 +62,14 @@ impl FrameInfo {
         self.cameras().fold(0, |mask, frustum| mask | 1 << frustum)
     }
 
+    /// The camera of view `view` that something seen by the frustums `seen`
+    /// is drawn through: its layer's; the view's own if none of them sees it
+    /// (it only casts shadows into the picture).
+    pub(crate) fn seen_from(&self, view: usize, seen: u64) -> &FrustumInfo {
+        let its = self.cameras().find(|&f| self.frustums[f].view == view && seen & (1 << f) != 0);
+        &self.frustums[its.unwrap_or(self.views[view].frustum)]
+    }
+
     /// Those, by index.
     pub(crate) fn cameras(&self) -> impl Iterator<Item = usize> + '_ {
         (0..self.frustums.len()).filter(|&f| self.frustums[f].cascade.is_none())

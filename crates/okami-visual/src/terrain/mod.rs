@@ -3,7 +3,7 @@
 //!
 //! The scene component is [`Terrain`] (a [`Heightmap`] asset, a material
 //! whose shader is of kind `terrain`, how big it is); [`TerrainPrep`] picks
-//! each camera's patches and draws them. The shader side of the contract is
+//! each camera's patches (and each shadow map's) and lists them for the passes. The shader side of the contract is
 //! [`PRELUDE`] (`prelude.wgsl`).
 
 mod patches;
@@ -17,7 +17,9 @@ use okami_ecs::Component;
 pub(crate) use patches::Ground;
 pub use prep::TerrainPrep;
 pub(crate) use prep::VERTEX_BUFFERS;
-pub use renderer::{TERRAIN_COLOR, TerrainColorPass, TerrainRenderer};
+pub use renderer::{
+    TERRAIN_COLOR, TERRAIN_ID, TERRAIN_SHADOW, TerrainColorPass, TerrainIdPass, TerrainRenderer, TerrainShadow,
+};
 
 /// The WGSL contract prepended to every `terrain` shader (after the globals
 /// and material declarations).

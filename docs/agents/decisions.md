@@ -5038,3 +5038,15 @@ vertex shader lays them on the heightmap (CDLOD).
   next). Importers now give a file to the longest suffix that fits.
 - **One entry in the visibility tree a terrain**; its patches are culled by
   their quadtree.
+
+## 2026-12-31: A terrain's shadow is cast by the ground in the picture
+
+Step 2 of [terrain.md](../design/terrain.md).
+
+- **A shadow map's patches are chosen from the camera's eye**, not the light's,
+  and only culled by the light's frustum. Chosen by the light's, the two grounds
+  differ and one sticks through the other (12% of a test picture in specks).
+- **`shadow_pass!`** makes every kind's shadow sub-block now: with a third kind,
+  a copy each no longer paid.
+- **The editor's box is as high as the terrain could be** (`height`), not as its
+  highest point is: that would mean reading the heightmap every frame.

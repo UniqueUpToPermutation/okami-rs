@@ -298,7 +298,7 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
 - `outline` (`Outline`, on top, 3 px): a box round each selected entity,
   the active one brighter: one mesh's bounds, sprite's quad (its anchor and
   spin counted; a billboard's box holds it whichever way it faces) or text's
-  glyphs (`TextDraw::local_bounds`), turned with it; several (a
+  glyphs (`TextDraw::local_bounds`) or terrain's whole size and height, turned with it; several (a
   group, a nested scene, down its `Children`) one world box; nothing drawn
   (a light, a camera) a 0.3 marker box, or one as big as its icon, but not
   round the eye. Icons (tag `ICONS`, said by `icons`) don't count as drawn: a

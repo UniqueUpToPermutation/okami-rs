@@ -1,6 +1,6 @@
 # Terrain
 
-Step 1 built (2026-12-31): ground on a heightmap, drawn in patches, culled per view. Next: shadows and picking (step 2).
+Steps 1 and 2 built (2026-12-31): ground on a heightmap, drawn in patches, culled per view; it casts shadows and is picked. Next: collision (step 3).
 
 ## Owner's brief (2026-12-30)
 
@@ -76,19 +76,24 @@ doesn't change as patches morph.
 ## 4. Visibility
 
 The renderer's tree of boxes ([visibility](visibility.md)) has **one box a terrain**, the whole of it: a camera that sees none of it does
-nothing. The patches are the quadtree's, tested against the same frustum. Each camera gets its own patches, for its own eye. A `CullCamera`
+nothing. The patches are the quadtree's, tested against the same frustum. Each camera gets its own patches, for its own eye, and so does each shadow map (§5). A `CullCamera`
 culls them from elsewhere, but their detail stays the real camera's.
 
 ## 5. Where it's drawn
 
-In the colour pass, after the scene's other opaque kinds (they hide much of it). It receives shadows, fog and the scene's lights as meshes do.
+- **The colour pass**, after the scene's other opaque kinds (they hide much of it). It receives shadows, fog and the scene's lights as meshes do.
+- **The shadow maps**, a cascade's patches culled by the cascade's frustum but **as fine as the camera's that sees them**, not the light's: what
+  casts the shadow is then the ground in the picture, vertex for vertex, and it doesn't shade itself in specks. Its underside is drawn too, so a sun
+  below the horizon doesn't shine through. Shadows reach as far as the project's `[modules.render.shadows] distance`, 30 by default: hills want
+  hundreds, and a bigger `map_size`.
+- **The ID pass**, on a click: the scene editor selects a terrain as it does a mesh, a box round all it could fill.
+
 VS Code's preview shows a terrain material on a few hills.
 
 ## Steps
 
 1. **Heightmaps, patches, culling, an example.** Built. Examples: `cargo run -p okami-visual --example terrain`, `cargo run -p okami-examples -- terrain`.
-2. **Shadows and picking.** Patches for each cascade: chosen by the *camera's* eye (the same ground in the shadow map as in the picture, or it shadows
-   itself), culled by the cascade's frustum. An ID pass, so a click in the scene editor picks it. Until then it casts no shadow, and a click goes through it.
+2. **Shadows and picking** (§5). Built.
 3. **Collision.** The ground as a `Collider` on the heightmap, for characters to stand on.
 4. **Editing in VS Code.** Sculpting; painting materials (weights per cell).
 

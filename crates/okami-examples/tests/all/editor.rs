@@ -117,6 +117,8 @@ fn project() -> PathBuf {
     text.push_str("\n[modules.render]\nlayers = [\"scene\", \"weapon\"]\npasses = [{ type = \"color\" }, { type = \"transparent\" }, ");
     text.push_str("{ type = \"color\", layer = \"weapon\", depth = \"clear\" }, { type = \"transparent\", layer = \"weapon\" }]\n");
     std::fs::write(config, text).unwrap();
+    // Ground (terrain_is_picked_and_outlined).
+    copy(&okami_examples::project_dir("terrain").join("content/terrain"), &to.join("content/terrain"));
     // An effect (the_orbit_view_has_the_scene_cameras_effects): only the green.
     let effect = "[generators.green.nodes]\npicture = { op = \"picture\", uv = \"screen_uv\" }\n[generators.green.outputs.material]\nop = \"material\"\ndomain = \"post\"\ncolor = { op = \"vec3\", x = 0.0, y = \"picture.x\", z = 0.0 }\n";
     std::fs::write(to.join("content/green.material.toml"), effect).unwrap();
@@ -478,6 +480,7 @@ fn a_scene_from_text_is_drawn_and_its_entities_moved_turned_and_scaled_with_the_
     hidden_tab_is_disabled(&mut session);
     several_move(&mut session);
     clicks_pick(&mut session);
+    terrain_is_picked_and_outlined(&mut session);
     layers_are_edited_where_they_are_seen(&mut session);
     the_orbit_view_has_the_scene_cameras_effects(&mut session);
     clicks_add_and_take_away(&mut session);
@@ -1578,6 +1581,31 @@ fn clicks_pick(session: &mut Session) {
     assert!(click(session, centre, centre + Vec2::new(30.0, 0.0)).is_empty());
     assert_ne!(session.orbit().camera().eye, view.eye, "the view turned");
     assert_eq!(session.selected(), None);
+}
+
+/// Ground is selected by a click, a box round all of it.
+fn terrain_is_picked_and_outlined(session: &mut Session) {
+    let scene = "[[entity]]\nname = \"land\"\n[entity.Transform]\n[entity.Terrain]\nheightmap = \"terrain/hills.heightmap.png\"\nmaterial = \"terrain/ground.material.toml#ground.material\"\nsize = [4.0, 4.0]\nheight = 1.0\n[entity.Ambient]\nintensity = 1.0\n";
+    assert_eq!(session.scene(scene), Ok(1));
+    session.select(None);
+    session.home();
+    let plain = render_until_drawn(session);
+    session.picks.clear();
+    // Beside the middle, where the gizmo comes.
+    let at = Vec2::new(WIDTH as f32 / 2.0, HEIGHT as f32 / 2.0 + 6.0);
+    session.pointer(pointer(PointerKind::Down, at));
+    session.pointer(pointer(PointerKind::Up, at));
+    let outlined = session.render().unwrap();
+    assert_eq!(std::mem::take(&mut session.picks), [Some(0)]);
+    let boxed = |image: &Image| {
+        let pixels = image.pixels.as_chunks::<4>().0.iter();
+        pixels.filter(|p| p[0] > 220 && (200..245).contains(&p[1]) && (100..190).contains(&p[2])).count()
+    };
+    assert_eq!(boxed(&plain), 0);
+    // (Drawn a step behind.)
+    let boxed = boxed(&outlined).max(boxed(&session.render().unwrap()));
+    assert!(boxed > 60, "a box round the land: {boxed} pixels");
+    session.select(None);
 }
 
 /// The orbit camera isn't the scene's, but its picture is drawn through the

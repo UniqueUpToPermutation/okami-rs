@@ -7,7 +7,7 @@ use okami_block::{Block, In, Inbox, Io, Out, Outbox, Ports, Tag};
 use okami_ecs::Entity;
 
 use crate::{
-    EmitterQuery, ID_FORMAT, MESH_ID, MeshQuery, PARTICLE_ID, SKINNED_ID, SPRITE_ID, SkinnedQuery, SpriteQuery, TEXT_ID, TextQuery,
+    EmitterQuery, ID_FORMAT, MESH_ID, MeshQuery, PARTICLE_ID, SKINNED_ID, SPRITE_ID, SkinnedQuery, SpriteQuery, TERRAIN_ID, TEXT_ID, TerrainQuery, TextQuery,
     draws::{DrawList, PassBundle, Recorded, entity_id, record},
     frame::{FRAME, FrameInfo},
     stack::{Clears, DrawnPass, Draws, runs},
@@ -190,6 +190,8 @@ pub struct IdPass {
     pub texts: In<IdBundles>,
     #[input(requests = PARTICLE_ID)]
     pub particles: In<IdBundles>,
+    #[input(requests = TERRAIN_ID)]
+    pub terrain: In<IdBundles>,
     /// The drawing entities, to turn an ID back into one.
     #[input]
     pub mesh_draws: In<MeshQuery>,
@@ -201,6 +203,8 @@ pub struct IdPass {
     pub text_draws: In<TextQuery>,
     #[input]
     pub emitters: In<EmitterQuery>,
+    #[input]
+    pub terrains: In<TerrainQuery>,
     #[outbox(provides = PICKED)]
     pub picked: Outbox<Picked>,
     /// The ID image and its depth buffer, remade when the target's size
@@ -244,7 +248,7 @@ impl Block for IdPass {
         let images = self.images.as_ref().expect("made above");
 
         let mut encoder = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("okami ids") });
-        let kinds = [self.meshes, self.skinned, self.sprites, self.particles, self.texts].map(|b| io.read(b));
+        let kinds = [self.meshes, self.skinned, self.sprites, self.particles, self.texts, self.terrain].map(|b| io.read(b));
         let layers = &frame.views[picked].layers;
         let bundles: Vec<Vec<&wgpu::RenderBundle>> = self
             .stack
@@ -295,7 +299,7 @@ impl Block for IdPass {
 
         let (meshes, skinned, sprites, texts) =
             (io.read(self.mesh_draws), io.read(self.skinned_draws), io.read(self.sprite_draws), io.read(self.text_draws));
-        let emitters = io.read(self.emitters);
+        let (emitters, terrains) = (io.read(self.emitters), io.read(self.terrains));
         let entity = |id: u32| -> Option<Entity> {
             let matches = |e: &Entity| entity_id(*e) == id;
             (meshes.view().iter().map(|(e, _)| e).find(matches))
@@ -303,6 +307,7 @@ impl Block for IdPass {
                 .or_else(|| sprites.view().iter().map(|(e, _)| e).find(matches))
                 .or_else(|| texts.view().iter().map(|(e, _)| e).find(matches))
                 .or_else(|| emitters.view().iter().map(|(e, _)| e).find(matches))
+                .or_else(|| terrains.view().iter().map(|(e, _)| e).find(matches))
         };
         for (i, (request, mut region, buffer)) in reads.into_iter().enumerate() {
             if let Some((buffer, padded_row)) = buffer.filter(|_| mapped[i]) {

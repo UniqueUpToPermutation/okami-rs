@@ -12,6 +12,10 @@ height = 720
 [modules.content]
 out = "target/content"
 
+[modules.render.shadows]
+distance = 700.0   # far enough for the hills' own
+map_size = 2048
+
 [modules.sim]
 clear_color = [0.45, 0.62, 0.85]
 scene = "scenes/main.scene.toml"

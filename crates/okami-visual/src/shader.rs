@@ -390,7 +390,8 @@ pub(crate) fn pipeline(
         ShaderKind::Skinned => (&skinned_mesh::VERTEX_BUFFERS, double_sided),
         // Fixed sprites can be seen from behind; billboards never need culling.
         ShaderKind::Sprite => (&sprite::VERTEX_BUFFERS, true),
-        ShaderKind::Terrain => (&terrain::VERTEX_BUFFERS, double_sided),
+        // From under it too, a hill keeps out the light.
+        ShaderKind::Terrain => (&terrain::VERTEX_BUFFERS, double_sided || variant == Variant::Shadow),
         // Glyph quads must be visible from behind too (text spinning in 3D).
         _ => (&text::VERTEX_BUFFERS, true),
     };
